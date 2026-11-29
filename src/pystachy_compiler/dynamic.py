@@ -381,6 +381,8 @@ def gen_dyn_boxable(self, t: str) -> str:
         # box where its typed code reads a number: copying it would break its identity)
         which = "list[Any]" if is_list(t) else "dict[Any, Any]"
         return f"a {typestr(t)} cannot become an Any value: its items are typed, and Any's containers hold Any items (make it a {which} from the start, or copy it)"
+    if t.startswith("fn[d:") and t[t.find(":", 5) + 1 : -1] in ["str", "list[dyn]", "dict[dyn,dyn]"]:
+        return ""  # (a method bound to a value an Any value holds, as dyn_builtin_method_values boxes it)
     if t.startswith("fn[b:") or t.startswith("fn[d:") or t.startswith("fn[u:"):
         return f"a builtin function or method as an Any value is not supported yet ({typestr(t)})"
     if is_gen(t):
@@ -3611,6 +3613,7 @@ def gen_dyn_body(self, key: str) -> None:
         word = "0" if key == "get.__name__" else "1" if key == "get.__qualname__" else "2"
         self.ret_(self.dyn_box(Val(self.mload("str", self.maddr("%ptr", rec.v, word)), "str")))
         self.place(miss)
+        dyn_function_names(self, key, o)
     if (key.startswith("get.") or key.startswith("has.") or key.startswith("call.")) and key not in ["get.__name__", "get.__qualname__", "get.__module__"]:
         dyn_class_members(self, f, key, o, ps[1:])
     arith = (key.startswith("op") or key.startswith("iop")) and dunder != ""
@@ -3661,10 +3664,77 @@ def gen_dyn_body(self, key: str) -> None:
             self.dyn_reflected(f, c, r, o, ps[1], ok)
     if key.startswith("call.") or key.startswith("has."):
         self.dyn_builtin_methods(f, key, o, ps[1:])
+    if key.startswith("get."):
+        dyn_builtin_method_values(self, key, o)
     if key.startswith("callv."):
         self.dyn_fn_arms(f, key, o, ps[1:])
     dyn_generator_arms(self, key, o)
     self.dyn_fallback(f, key, ps)
+
+
+BOUND_RECEIVERS = ["list[dyn]", "list[int]", "dict[dyn,dyn]", "str", "vtuple[dyn]", "int", "bool", "float"]
+
+
+def dyn_builtin_method_values(self, key: str, o: Val) -> None:
+    # o.m read as a value, for a boxed builtin value whose type has method m: the method bound to
+    # it, as CPython's o.m is (not an AttributeError, which getattr()'s default would take), boxed
+    # as a function value of type fn[d:m:T], which call_value and callv.<shape> call as o.m(...)
+    # (dyn_bound_call). Its payload is o's object (a str, list, dict or tuple), so that == and
+    # hash() compare the method and its object's identity, as CPython's do; a number's, whose
+    # payload is no object, is o's box
+    m = key[4:]
+    t = Val(self.dyn_typeof(o), "dyntype")
+    for bt in BOUND_RECEIVERS:
+        if not self.dyn_builtin_takes(bt, m, -1):
+            continue
+        hit = self.label()
+        nxt = self.label()
+        test = self.dyn_test(o, ["int"]) if bt == "int" and int_program() else self.ptr_cmp("==", t, Val(self.dyn_type(bt), "dyntype")).v
+        self.cbr(test, hit, nxt)
+        self.place(hit)
+        held = o.v if bt in ["int", "bool", "float"] else self.dyn_payload(o, bt).v
+        self.ret_(self.dyn_fn_box(Val(held, f"fn[d:{m}:{bt}]")))
+        self.place(nxt)
+
+
+def dyn_bound_call(self, f: FnInfo, key: str, ft: str, o: Val, args: list[Val]) -> None:
+    # a call of box o of builtin method value type ft = fn[d:m:T] (dyn_builtin_method_values):
+    # its object's m called with the arguments, through call.<m>.<shape>, as the call of o.m(...)
+    # of that object held as an Any value is, binding and errors included
+    m = ft[5 : ft.find(":", 5)]
+    bt = ft[ft.find(":", 5) + 1 : -1]
+    held = self.dyn_payload(o, ft)
+    # (the object's box again, of the DynType its value was read from: as a list[int]'s, too)
+    recv = Val(held.v, DYN) if bt in ["int", "bool", "float"] else Val(self.rt("pys_dyn_ref", "ptr", [f"ptr {self.dyn_type(bt)}", f"ptr {held.v}"]), DYN)
+    shape = key[len("callv.") :]
+    call = self.dyn_dispatcher(f"call.{m}.{shape}", [DYN] * (len(args) + 1), DYN, m)
+    self.dyn_return(f, self.dyn_call(call, [recv] + args))
+
+
+def dyn_function_names(self, key: str, o: Val) -> None:
+    # f.__name__, f.__qualname__ or f.__module__ (key get.<that>) of a function value held as an
+    # Any value, which its box's DynType fixes: its def's, closure's or bound method's, as
+    # CPython's function and method objects give them, or a builtin method's (whose __module__ is
+    # None). A Callable's, whose function the type does not name, is not among these
+    typ = Val(self.dyn_typeof(o), "dyntype")
+    which = 0 if key == "get.__name__" else 1 if key == "get.__qualname__" else 2
+    for ft in [x for x in self.dynfuncs]:
+        if ft.startswith("fn[d:"):
+            m = ft[5 : ft.find(":", 5)]
+            bt = ft[ft.find(":", 5) + 1 : -1]
+            names = [m, tname(bt) + "." + m, ""]  # (CPython names the type of its object: bool.bit_length)
+        else:
+            fm = dyn_packed_function(self, ft)
+            if fm is None:
+                continue
+            q = self.qualname(fm)
+            names = [q[q.rfind(".") + 1 :], q, fm.mod if fm.mod != "" else "__main__"]
+        hit = self.label()
+        rest = self.label()
+        self.cbr(self.ptr_cmp("==", typ, Val(self.dynfnt[ft], "dyntype")).v, hit, rest)
+        self.place(hit)
+        self.ret_(Val(self.rtdata("pys_dyn_none_box"), DYN) if names[which] == "" else self.dyn_box(Val(self.sconst(names[which]), "str")))
+        self.place(rest)
 
 
 def dyn_generator_arms(self, key: str, o: Val) -> None:
@@ -3721,6 +3791,10 @@ def gen_dyn_fn_arms(self, f: FnInfo, key: str, o: Val, args: list[Val]) -> None:
         nxt = self.label()
         self.cbr(self.ptr_cmp("==", t, Val(self.dynfnt[ft], "dyntype")).v, hit, nxt)
         self.place(hit)
+        if ft.startswith("fn[d:"):
+            dyn_bound_call(self, f, key, ft, o, args)
+            self.place(nxt)
+            continue
         if ft == f"fn[m:{COMPLEXC}.__init__]":
             # (object.__init__ of a complex number, bound, m = x.__init__: it takes any arguments,
             # which the caller evaluated, and returns None, as the call.__init__ arm does)
@@ -5255,10 +5329,10 @@ def gen_dyn_fn_type(self, ft: str) -> str:
     self.dynfnt[ft] = name
     self.dynfuncs.append(ft)
     dt = Data("dyntype", name)
-    tn = "method" if ft.startswith("fn[m:") else "function"
+    tn = "method" if ft.startswith("fn[m:") else "builtin_function_or_method" if ft.startswith("fn[d:") else "function"
     dt.refs = [self.sconst("Z"), self.sconst(tn), "null"]
     # (a bound method's box is its identity, as each evaluation of o.m makes a new method object)
-    dt.items = [Val(str(DK_FUNC), "int"), Val("-1", "int"), Val(str(DF_BOXID) if ft.startswith("fn[m:") else "0", "int")]
+    dt.items = [Val(str(DK_FUNC), "int"), Val("-1", "int"), Val(str(DF_BOXID) if ft.startswith("fn[m:") or ft.startswith("fn[d:") else "0", "int")]
     self.consts.append(dt)
     return name
 
