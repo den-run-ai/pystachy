@@ -676,6 +676,10 @@ and `reversed()`. Iteration reads live items and rejects endpoint mutations, whi
 snapshots when item comparison callbacks mutate a queue. Searches (`count`, `index`,
 containment and `remove`) read live items and detect structural mutations with
 CPython's operation-specific errors; same-size replacements are preserved.
+`deque.copy()` and `Counter.copy()` construct the object's exact subclass and retain
+shallow element aliases; their inherited representations name that subclass. A deque's
+iterator reads its stored items even when a subclass overrides `__len__` or `__getitem__`
+([copy tests](../tests/programs/library/lib_collections_copy_subclass_deque.py)).
 
 The mappings hold dicts rather than derive from `dict`; `isinstance(x, dict)` and
 `isinstance(x, collections.abc.Mapping)` are true all the same, as CPython's are. They support indexing,
@@ -986,7 +990,12 @@ as it makes dataclasses and `NamedTuple` classes ([test](../tests/programs/libra
   [strings](../tests/programs/classes/cmp_notimplemented_strenum_scalar.py)). The builtin
   fallback uses the member's original scalar value. Reassigning `_value_` is qualified only
   for these comparison paths; inherited hashing and other methods still use the changed
-  attribute and can differ from CPython after such a reassignment.
+  attribute and can differ from CPython after such a reassignment. An ordering with a value that
+  int or str has none with (a list, an object of a class deriving from list, a str beside an
+  `IntEnum`) raises CPython's `TypeError`, naming the operator as written and the operands in
+  source order, in either operand order
+  ([test](../tests/programs/library/lib_enum_ordering_other.py),
+  [list and dict subclasses](../tests/programs/library/lib_enum_ordering_subclass.py)).
 - `sys.exit()` and `SystemExit` take the member of an `IntEnum` or `IntFlag` class, or of a class
   of `int` and `Enum`, as CPython takes its `int`: the value is the exit status, and nothing is
   written to stderr ([test](../tests/programs/exceptions/exit_enum_member_caught.py)).
