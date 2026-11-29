@@ -21,10 +21,9 @@ def pkey(prefix: str, name: str) -> str:
     # word's bits, T: a tag value, D: a dynamic value's type, phi: a phi's incoming fact)
     if prefix not in PREFIXED:
         PREFIXED[prefix] = {}
-    known = PREFIXED[prefix]
-    if name not in known:
-        known[name] = prefix + name
-    return known[name]
+    if name not in PREFIXED[prefix]:
+        PREFIXED[prefix][name] = prefix + name
+    return PREFIXED[prefix][name]
 
 
 def key_value(k: str) -> str:
@@ -108,10 +107,8 @@ NO_DOMAINS: dict[str, list[str]] = {}
 NO_NAMES: dict[str, str] = {}
 NO_IMPLICATIONS: dict[str, dict[str, list[str]]] = {}
 NO_TRUTHS: dict[str, int] = {}
-# (and the facts of a boolean that has none, which are only read, and a join's table of the keys
-# that share a first representative with others: union_join makes its own where it has any)
+# (and the facts of a boolean that has none, which are only read)
 NO_FACTS: dict[str, list[str]] = {}
-NO_GROUPS: dict[str, dict[str, str]] = {}
 # (a domain that union_join gives each key until it gives it its own)
 NO_TAGS: list[str] = []
 OWN_D = 1
@@ -244,14 +241,8 @@ class UnionState:
         yes: dict[str, list[str]] = NO_FACTS
         no: dict[str, list[str]] = NO_FACTS
         if implied:
-            yes = {}
-            no = {}
-            for b in self.bt:
-                if v in self.bt[b]:
-                    yes[b] = self.bt[b][v]
-            for b in self.bf:
-                if v in self.bf[b]:
-                    no[b] = self.bf[b][v]
+            yes = self.implications_of(self.bt, v)
+            no = self.implications_of(self.bf, v)
         self.forget(k)
         self.wd()[k] = domain
         if v not in self.eq:
@@ -266,6 +257,14 @@ class UnionState:
             facts = dict(self.bf[b])
             facts[k] = no[b]
             self.wbf()[b] = facts
+
+    def implications_of(self, table: dict[str, dict[str, list[str]]], v: str) -> dict[str, list[str]]:
+        # what each boolean of a table of implications implies of key v, by the boolean (copy)
+        found: dict[str, list[str]] = {}
+        for b in table:
+            if v in table[b]:
+                found[b] = table[b][v]
+        return found
 
     def narrow(self, k: str, domain: list[str]) -> None:
         rep = self.eq.get(k, k)
@@ -530,10 +529,10 @@ def union_join(a: UnionState, b: UnionState) -> UnionState:
     implied_keys(b.bf, d)
     keys = sorted(d)
     # (each key's representative is the first key whose pair of representatives (lr, rr) it
-    # shares; most lr meet one rr alone, so a table of the others is made only where a second
-    # rr meets it, and the first key's rr is found again rather than kept, #1644)
+    # shares; most lr meet one rr alone, which others holds no table for, and the first key's
+    # rr is found again rather than kept, #1644)
     first_key: dict[str, str] = {}
-    others: dict[str, dict[str, str]] = NO_GROUPS
+    others: dict[str, dict[str, str]] = {}
     eq = state.weq()
     for k in keys:
         left = a.dom(k)
@@ -547,8 +546,6 @@ def union_join(a: UnionState, b: UnionState) -> UnionState:
         elif join_rep(b.dom(first_key[lr]), b.eq.get(first_key[lr], first_key[lr])) == rr:
             eq[k] = first_key[lr]
         else:
-            if len(others) == 0:
-                others = {}
             if lr not in others:
                 others[lr] = {}
             if rr not in others[lr]:

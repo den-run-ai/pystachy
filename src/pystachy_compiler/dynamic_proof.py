@@ -166,11 +166,12 @@ class DynamicProof:
                 elif i.op == "ptr.cmp":
                     found = [a.v for a in i.a if a.t == "dyntype" and a.v in types.kind]
                 elif i.op == "switch" and len(i.a) > 0 and i.a[0].v in self.numbers:
-                    found = []
+                    cases: list[str] = []
                     for j in range(1, len(i.a)):
                         if i.a[j].v not in self.cases:
                             self.cases[i.a[j].v] = types.numbered(i.a[j].v)
-                            found.extend(self.cases[i.a[j].v])
+                            cases.extend(self.cases[i.a[j].v])
+                    found = cases
                 for t in found:
                     self.named[t] = True
         self.full: list[str] = ["?"] + sorted([t for t in self.named])

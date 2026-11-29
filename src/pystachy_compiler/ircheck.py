@@ -272,13 +272,12 @@ def constraint_inner(c: str, t: str) -> str:
         return t
     if c not in INNERS:
         INNERS[c] = {}
-    known = INNERS[c]
-    if t not in known:
+    if t not in INNERS[c]:
         inner = ""
         if len(t) > len(prefix) + len(suffix) and t.startswith(prefix) and t.endswith(suffix):
             inner = t[len(prefix) : len(t) - len(suffix)]
-        known[t] = inner
-    return known[t]
+        INNERS[c][t] = inner
+    return INNERS[c][t]
 
 
 def placed(j: int) -> str:

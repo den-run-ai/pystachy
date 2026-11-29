@@ -277,14 +277,18 @@ def slot_register(i: Ins) -> str:
         if n not in SLOT_STACK:
             SLOT_STACK[n] = f"%stk.{n}"
         return SLOT_STACK[n]
-    name = i.s if i.k == 1 or i.s != "" else "h"
-    table = SLOT_FLAGS if i.k == 1 else SLOT_NAMES
-    if name not in table:
-        table[name] = {}
-    known = table[name]
-    if n not in known:
-        known[n] = f"%{name}.def.{n}" if i.k == 1 else f"%{name}.{n}"
-    return known[n]
+    if i.k == 1:
+        if i.s not in SLOT_FLAGS:
+            SLOT_FLAGS[i.s] = {}
+        if n not in SLOT_FLAGS[i.s]:
+            SLOT_FLAGS[i.s][n] = f"%{i.s}.def.{n}"
+        return SLOT_FLAGS[i.s][n]
+    name = i.s if i.s != "" else "h"
+    if name not in SLOT_NAMES:
+        SLOT_NAMES[name] = {}
+    if n not in SLOT_NAMES[name]:
+        SLOT_NAMES[name][n] = f"%{name}.{n}"
+    return SLOT_NAMES[name][n]
 
 
 def param_name(j: int, identity: bool) -> str:

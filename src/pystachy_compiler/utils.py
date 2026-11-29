@@ -291,11 +291,6 @@ def rt_subst(sig: str, bound: dict[str, str]) -> str:
     return out
 
 
-# rt_instance_error's bindings of the type variables, emptied for each op: one table, where the
-# verifier checks every rt op after each pass and most bind nothing (#1644)
-RT_BOUND: dict[str, str] = {}
-
-
 def rt_instance_error(i: Ins, sig: list[str]) -> str:
     # What makes rt op i's operand and result types no instance of its runtime function's
     # signature sig (rtsig), or "": with one type for each type variable (rt_bind, strict), each
@@ -306,9 +301,7 @@ def rt_instance_error(i: Ins, sig: list[str]) -> str:
     # against its items here (a list write's is: list_write_error).
     if len(i.a) != len(sig) - 1:
         return f"rt {i.s} has {len(i.a)} operands, but its signature {len(sig) - 1}"
-    bound = RT_BOUND
-    if len(bound) > 0:
-        bound.clear()
+    bound: dict[str, str] = {}
     # (rt_operand_order's order, without making its list: the verifier checks each rt op after
     # each pass, PYSTACHY_IRCHECK, and its allocations cost most under GC stress, #1644)
     for j in range(1, len(sig)):
