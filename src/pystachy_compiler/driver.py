@@ -138,6 +138,10 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # of ImportError (Loader.keep_site, #1504), the passes after it keep their except clauses at
     # run time (diagnostics.TRIAL); if one of those fails, the program is compiled from the start
     # as before, keeping none, and that compilation reports what it finds.
+    # Comparisons keep a builtin-container subclass's object (Gen.bkept), and an
+    # inherited class method keeps its actual class (Gen.inherit). Neither can fall
+    # back to a base representation: doing so silently changes observable Python
+    # behavior. Unsupported storage or method bodies report their own diagnostics.
     keeps: dict[str, bool] = {}
     nokeep = False
     hints: dict[str, str] = {}
@@ -256,11 +260,11 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
         except Exception:
             if not diagnostics.TRIAL:
                 raise
-            # (diagnostics.Untried, or any other failure of a pass that kept except clauses: the
-            # program is compiled as if that had never been tried)
+            # A failed optional-import handler pass retries without those handlers;
+            # the object's class and inherited methods are unchanged on every pass.
+            nokeep = True
             diagnostics.TRIAL = False
             keeps = {}
-            nokeep = True
             hints = {}
             xnot = {}
             xwant = {}
