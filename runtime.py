@@ -8123,10 +8123,20 @@ def hitem(k: int, d: _rt.Ptr) -> int:
     return pys_rt_hash_long(k)
 
 
+@_rt.inline
+@_rt.unchecked
+def hdesc(k: int, d: _rt.Ptr) -> int:
+    # hitem, a tuple's tuplehash first: hash() of a tuple and the hash of a set's tuple go
+    # straight to its loop, not through the frame of hitem's dispatch
+    if _rt.byte_at(d, 0) == ord("T"):
+        return pys_rt_htuple(_rt.ptr(k), _rt.byte_at(d, 1) - 48, _rt.offset(d, 2), 1)
+    return hitem(k, d)
+
+
 @_rt.unchecked
 def pys_hash(v: int, d: _rt.Ptr) -> int:
     # hash(v) of a value of descriptor d (an object's by its class's __hash__: H<id>)
-    return hitem(v, desc_of(d))
+    return hdesc(v, desc_of(d))
 
 
 @_rt.unchecked
@@ -8138,7 +8148,7 @@ def pys_rt_hitem_at(k: int, d: _rt.Ptr) -> int:
 @_rt.unchecked
 def pys_rt_hitem(k: int, kind: int) -> int:
     # a set's element's hash, kind the Str * of its descriptor
-    return hitem(k, desc_of(_rt.ptr(kind)))
+    return hdesc(k, desc_of(_rt.ptr(kind)))
 
 
 @_rt.unchecked

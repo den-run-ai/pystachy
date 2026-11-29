@@ -1215,6 +1215,7 @@ def fuzz_dicts():
                 Key.hook = None
                 if made is not None:
                     dicts.append(made)
+                twice = []
                 if hooked:
                     # no CPython outcome to compare with: no fault, and the tables stay sound
                     cases += 1
@@ -1223,11 +1224,21 @@ def fuzz_dicts():
                         stop()
                         print(f"FAIL dict {op} ({mode}), with an __eq__ that changes a dict: {got}")
                     for s in dicts:
-                        s.ref = dict(dict_table(s, mode)[0])
+                        items = dict_table(s, mode)[0]
+                        s.ref = dict(items)
+                        if len(s.ref) != len(items):
+                            # an __eq__ stored the key being stored in a hole that its lookup had
+                            # passed: CPython's dict holds that key twice too (its lookup starts
+                            # again only where the table or the entry it compared changed), which
+                            # no dict of CPython's can stand for, so the rounds leave it
+                            twice.append(s)
+                    dicts[:] = [s for s in dicts if s not in twice]
+                    if not dicts:
+                        new([], atomic)
                     got = want
                 same(f"dict-{op}", got, want, (mode, x if mode != "obj" else repr(x)))
                 for s in (d, o, made):
-                    if s is not None and not sound(s, op):
+                    if s is not None and s not in twice and not sound(s, op):
                         return
 
 
