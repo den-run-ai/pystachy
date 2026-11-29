@@ -4370,8 +4370,6 @@ def builtin_arity(bt: str, m: str, n: int) -> str:
         return "sort() takes no positional arguments"
     if bt == "str" and m == "replace":
         return f"replace() takes {'at least 2 positional' if n < 2 else 'at most 3'} arguments ({n} given)"
-    if is_dict(bt) and m == "setdefault":
-        lo = 1
     if hi == 0:
         return f"{base}.{m}() takes no arguments ({n} given)"
     if lo == hi and hi == 1:
