@@ -306,7 +306,8 @@ class Module:
         names = [""] * len(objects)
         for cls in objects:
             idx = objects[cls]
-            if cls == "" or cls not in self.classes:
+            # (a class, or a union of a class deriving from list or dict with other types, Gen.ocls)
+            if cls == "" or (cls not in self.classes and not cls.startswith("union[")):
                 raise Refused(f"unknown object dispatch class {cls}")
             if idx < 0 or idx >= len(names) or names[idx] != "":
                 raise Refused("object dispatch IDs must be distinct and dense from zero")
@@ -314,6 +315,9 @@ class Module:
         for cls in list(compared) + list(hashed):
             if cls not in objects:
                 raise Refused(f"no object dispatch ID for {cls}")
+        for cls in hashed:
+            if cls not in self.classes:
+                raise Refused(f"hash of object dispatch union {cls}")
         self.objects = names
         self.compared = compared
         self.hashed = hashed
@@ -1270,13 +1274,16 @@ class Emitter:
             functions = {fn.name: fn for fn in self.m.funcs}
             if len(functions) != len(self.m.funcs):
                 raise Refused("duplicate function in object dispatch module")
-            for cls in self.m.objects:
-                # wasm/reactor.c indexes these four wasm32 function pointers by class ID.
+            for idx in range(len(self.m.objects)):
+                cls = self.m.objects[idx]
+                # wasm/reactor.c indexes these four wasm32 function pointers by class ID. A union's
+                # helpers take its ID's name, as lower_module.gen_dispatch calls them
+                symbol = cls if cls in self.m.classes else "union." + str(idx)
                 for op in ("repr", "eq", "cmp", "hash"):
                     if (op in ("eq", "cmp") and cls not in self.m.compared) or (op == "hash" and cls not in self.m.hashed):
                         self.ref("null")
                         continue
-                    target = "@o." + op + "." + cls
+                    target = "@o." + op + "." + symbol
                     params = ["int", cls, cls] if op == "cmp" else [cls] if op == "hash" else [cls, cls]
                     result = "str" if op == "repr" else "int" if op == "hash" else "bool"
                     if target not in functions or functions[target].ptypes != params or functions[target].ret != result:

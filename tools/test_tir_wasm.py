@@ -112,9 +112,39 @@ class TirWasm(unittest.TestCase):
             ("objects=[E:0]", "unknown object dispatch class"),
             ("compared=[C]", "no object dispatch ID"),
             ("objects=[C:0] hashed=[D]", "no object dispatch ID"),
+            ("objects=[union[C,list[int]]:0] hashed=[union[C,list[int]]]", "hash of object dispatch union"),
         ]:
             with self.subTest(attrs=attrs), self.assertRaisesRegex(T.Refused, reason):
                 T.parse(f"module complete {attrs} {{\n  class C\n  class D\n}}")
+
+    def test_a_container_subclass_union_dispatches_to_its_id_s_helpers(self):
+        # Gen.ocls gives a union of a class deriving from list with other types its own ID, whose
+        # helpers lower_module.gen_dispatch names by it: @o.repr.union.<ID>
+        text = """module complete objects=[C:0 union[C,list[int]]:1] {
+  class C
+}
+function @main.init() -> None kind=block {
+entry:
+  ret
+}
+function @o.repr.C(a: C, b: C) -> str {
+entry:
+  ret (str null)
+}
+function @o.repr.union.1(a: union[C,list[int]], b: union[C,list[int]]) -> str {
+entry:
+  ret (str null)
+}
+"""
+        module = T.parse(text)
+        self.assertEqual(module.objects, ["C", "union[C,list[int]]"])
+        emitter = T.Emitter(module)
+        emitter.module()
+        # four wasm32 function pointers per ID (repr, eq, cmp, hash), set at start: the reprs
+        rows = emitter.object_rows
+        self.assertEqual(emitter.callbacks, {"@o.repr.C": [rows], "@o.repr.union.1": [rows + 16]})
+        with self.assertRaisesRegex(T.Refused, "object callback @o.repr.union.1"):
+            emit(text.replace("@o.repr.union.1", "@o.repr.union.0"))
 
     def test_module(self):
         out = emit(HELLO)
