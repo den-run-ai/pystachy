@@ -49,8 +49,8 @@ COUNTS = {"scalar": 120000000, "range": 60000000, "power": 60000000,
           "walk-repr-ints": 800000, "walk-repr-strs": 750000, "walk-repr-floats": 250000, "walk-repr-nested": 250000,
           "walk-eq-tuples": 800000, "walk-eq-dicts": 600000, "walk-sort-tuples": 50000, "walk-in-tuples": 1000000,
           "walk-order-lists": 6000000,
-          "key-hash-tuples": 40000000, "key-str-pairs": 30000000, "key-nested": 20000000, "key-objects": 20000000,
-          "key-float-set": 40000000}
+          "key-hash-tuples": 100000000, "key-str-pairs": 45000000, "key-nested": 15000000, "key-objects": 45000000,
+          "key-hash-floats": 150000000}
 # The cases of a later migration have a source of their own, so that workload.py keeps the hash
 # that the first recorded report names.
 INT_TEXT_CASES = ("str-int", "str-int-short", "int-str", "int-str-short", "int-str-hex", "int-str-padded")
@@ -67,7 +67,7 @@ DICT_CASES = ("dict-set", "dict-get", "dict-get-large", "dict-str", "dict-tuple"
               "dict-pop", "dict-columns", "dict-setdefault")
 WALK_CASES = ("walk-repr-ints", "walk-repr-strs", "walk-repr-floats", "walk-repr-nested", "walk-eq-tuples", "walk-eq-dicts",
               "walk-sort-tuples", "walk-in-tuples", "walk-order-lists")
-KEY_CASES = ("key-hash-tuples", "key-str-pairs", "key-nested", "key-objects", "key-float-set")
+KEY_CASES = ("key-hash-tuples", "key-str-pairs", "key-nested", "key-objects", "key-hash-floats")
 SOURCES = dict.fromkeys(COUNTS, SOURCE)
 for source, workload_cases in ((INT_TEXT, INT_TEXT_CASES), (REDUCTIONS, REDUCTION_CASES),
                                (NUMERIC, NUMERIC_CASES), (INTEGERS, INTEGER_CASES), (LISTS, LIST_CASES),

@@ -64,19 +64,12 @@ def object_keys(n: int, ps: list[Point]) -> int:
     return total + len(d)
 
 
-def float_set(n: int, fs: list[float]) -> int:
-    # a set of floats: CPython's hash of a float
+def hash_floats(n: int, fs: list[float]) -> int:
+    # hash() of floats: CPython's, m * 2**e modulo 2**61 - 1
     total = 0
-    s: set[float] = set()
     for i in range(n):
-        x = fs[i & 511]
-        if x in s:
-            total += 1
-        else:
-            s.add(x)
-        if (i & 4095) == 4095:
-            s.clear()
-    return total + len(s)
+        total ^= hash(fs[i & 511])
+    return total & 1023
 
 
 kind = sys.argv[1]
@@ -93,8 +86,8 @@ elif kind == "key-nested":
     result = nested_keys(n)
 elif kind == "key-objects":
     result = object_keys(n, points)
-elif kind == "key-float-set":
-    result = float_set(n, floats)
+elif kind == "key-hash-floats":
+    result = hash_floats(n, floats)
 else:
     raise ValueError("unknown workload")
 elapsed = perf_counter() - start
