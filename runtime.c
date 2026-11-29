@@ -1836,6 +1836,32 @@ Big pys_big_from_float(double d) {             /* int(d): truncated toward zero,
   Mpz *t = pys_mpz_shift(pys_mpz_from_int((I)ldexp(m, 53)), e - 53, 0);
   return big_of(d < 0 ? pys_mpz_unary(t, 0) : t);
 }
+I pys_round(double d);
+Big pys_big_round(double d) {                  /* round(d): half to even, exactly */
+  /* from 2**52 on, d is whole (NaN fails the test too): int(d)'s value, and its errors */
+  return fabs(d) < 0x1p52 ? big_small(pys_round(d)) : pys_big_from_float(d);
+}
+Big pys_big_round_int(I lo, void *hi, I n) {   /* round(x, n) of an int: x for n >= 0, else the
+                                                  nearest multiple of 10**-n, ties to the even one */
+  if (n >= 0) { Big r = {lo, hi}; return r; }
+  if (!hi && n >= -18) {                       /* 10**18 < 2**63: q * m in 128 bits */
+    I m = 1, q, r;
+    for (I k = n; k; k++) m *= 10;
+    q = lo / m; r = lo % m;
+    if (r < 0) { r += m; q--; }                /* lo = q * m + r, 0 <= r < m */
+    if (2 * r > m || (2 * r == m && (q & 1))) q++;
+    return big_wide((__int128)q * m);
+  }
+  MpzTmp t; Mpz *x = big_mpz(lo, hi, &t);
+  /* |x| < 2**b for b bits, and 10**k >= 2**(b + 1) for k > b: there x rounds to 0, without
+     computing 10**k, which past b bits could exhaust memory (CPython computes it) */
+  if (n < -pys_mpz_bit_length(x)) return big_small(0);
+  Mpz *m = pys_mpz_pow(pys_mpz_from_int(10), -n);
+  Mpz *q = pys_mpz_binop(x, m, 3), *r = pys_mpz_binop(x, m, 4);   /* floor division: 0 <= r < m */
+  I c = pys_mpz_cmp(pys_mpz_shift(r, 1, 0), m);
+  if (c > 0 || (c == 0 && zn(q) && (q->d[0] & 1))) q = pys_mpz_binop(q, pys_mpz_from_int(1), 0);
+  return big_of(pys_mpz_binop(q, m, 2));
+}
 I pys_big_hash(I lo, void *hi) {               /* CPython's: the magnitude modulo 2^61 - 1, then the sign */
   if (hi) return pys_mpz_hash(hi);
   uint64_t m = (lo < 0 ? 0 - (uint64_t)lo : (uint64_t)lo) % ((UINT64_C(1) << 61) - 1);

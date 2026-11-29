@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LLVM = os.environ.get("PYSTACHY_TEST_LLVM", "")
 LIBM = {"floor", "ceil", "trunc", "nearbyint", "rint", "round", "fmod",
         "llvm.floor.f64", "llvm.ceil.f64", "llvm.trunc.f64", "llvm.nearbyint.f64", "llvm.rint.f64", "llvm.round.f64"}
-FUNCTIONS = ["pys_floor", "pys_ceil", "pys_m_trunc", "pys_round", "pys_float_is_integer", "pys_fmod", "pys_ffloordiv"]
+FUNCTIONS = ["pys_floor", "pys_ceil", "pys_m_trunc", "pys_round", "pys_big_round", "pys_float_is_integer", "pys_fmod", "pys_ffloordiv"]
 
 
 def defined(text, name):

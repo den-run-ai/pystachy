@@ -1,0 +1,6 @@
+100000000000000000000 9223372036854775810
+2
+fixed-width round(): float too large for a 64-bit int
+9223372036854775800
+fixed-width round(x, n): integer result does not fit in 64 bits
+[exit 0]
