@@ -3703,9 +3703,13 @@ def dyn_bound_call(self, f: FnInfo, key: str, ft: str, o: Val, args: list[Val]) 
     # of that object held as an Any value is, binding and errors included
     m = ft[5 : ft.find(":", 5)]
     bt = ft[ft.find(":", 5) + 1 : -1]
-    held = self.dyn_payload(o, ft)
-    # (the object's box again, of the DynType its value was read from: as a list[int]'s, too)
-    recv = Val(held.v, DYN) if bt in ["int", "bool", "float"] else Val(self.rt("pys_dyn_ref", "ptr", [f"ptr {self.dyn_type(bt)}", f"ptr {held.v}"]), DYN)
+    if bt in ["int", "bool", "float"]:
+        # (a number's box, which the payload slot holds: read as one, as a class box's record is)
+        recv = Val(boxed_class_record(self, o, DYN), DYN)
+    else:
+        # (the object's box again, of the DynType its value was read from: as a list[int]'s, too)
+        held = self.dyn_payload(o, ft)
+        recv = Val(self.rt("pys_dyn_ref", "ptr", [f"ptr {self.dyn_type(bt)}", f"ptr {held.v}"]), DYN)
     shape = key[len("callv.") :]
     call = self.dyn_dispatcher(f"call.{m}.{shape}", [DYN] * (len(args) + 1), DYN, m)
     self.dyn_return(f, self.dyn_call(call, [recv] + args))
