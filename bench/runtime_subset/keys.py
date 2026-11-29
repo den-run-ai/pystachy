@@ -76,7 +76,7 @@ kind = sys.argv[1]
 n = int(sys.argv[2])
 triples = [(i, i * 7, i * 13) for i in range(256)]
 points = [Point(i & 15, i >> 4) for i in range(128)]
-floats = [i / 8 for i in range(512)]
+floats = [i / 7 for i in range(512)]  # (whose hashes' low bits vary: i / 8's are i >> 3)
 start = perf_counter()
 if kind == "key-hash-tuples":
     result = hash_tuples(n, triples)
