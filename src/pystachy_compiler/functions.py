@@ -9,6 +9,7 @@ from src.pystachy_compiler.names import short
 from src.pystachy_compiler.optimizations import recursion_unsnapshot
 from src.pystachy_compiler.specs import BIG, CTYPES, NONEVAR, RTSYM
 from src.pystachy_compiler.syntax import Node, mk
+from src.pystachy_compiler.variables import inferred_container_signature
 from src.pystachy_compiler.utils import (
     RtFn,
     clone,
@@ -27,6 +28,7 @@ from src.pystachy_compiler.utils import (
 
 def gen_enter(self, f: FnInfo, body: list[Node]) -> None:
     # the code generator's state at the start of function f, whose statements are body
+    inferred_container_signature(self, f)
     self.fn = IFn(f)
     self.fn.located = True  # (each op it adds takes the line being compiled: Gen.add)
     self.blk = self.fn.blocks[0]
@@ -109,7 +111,12 @@ def gen_materialize(self, f: FnInfo) -> None:
         return
     f.pending = False
     f.node.kids[2] = clone(f.orig.kids[2])
-    rename(f.node.kids[2], f.orig.kids[0].kids[0].s, f.cls)
+    c = f.cls
+    if c in self.classes and self.classes[c].origin in self.classes:
+        # (a specialization's: its template's name, as in the methods declared from the
+        # template's own defs, whose cls(...) makes the specialization that fits the arguments)
+        c = self.classes[c].origin
+    rename(f.node.kids[2], f.orig.kids[0].kids[0].s, c)
     mod = self.flowmod
     self.flowmod = f.mod
     ctx = self.flowctx[f.mod]
