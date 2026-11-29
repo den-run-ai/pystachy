@@ -3757,9 +3757,6 @@ def dyn_nt_fields_arm(self, f: FnInfo, c: str, x: Val) -> None:
     self.xtry = ""
 
 
-BOUND_RECEIVERS = ["list[dyn]", "list[int]", "dict[dyn,dyn]", "str", "vtuple[dyn]", "int", "bool", "float"]
-
-
 def dyn_builtin_method_values(self, key: str, o: Val) -> None:
     # o.m read as a value, for a boxed builtin value whose type has method m: the method bound to
     # it, as CPython's o.m is (not an AttributeError, which getattr()'s default would take), boxed
@@ -3769,7 +3766,7 @@ def dyn_builtin_method_values(self, key: str, o: Val) -> None:
     # payload is no object, is o's box
     m = key[4:]
     t = Val(self.dyn_typeof(o), "dyntype")
-    for bt in BOUND_RECEIVERS:
+    for bt in ["list[dyn]", "list[int]", "dict[dyn,dyn]", "str", "vtuple[dyn]", "int", "bool", "float"]:
         if not self.dyn_builtin_takes(bt, m, -1):
             continue
         hit = self.label()
