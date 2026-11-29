@@ -186,8 +186,9 @@ jobs:
           python3 -m unittest wasm.test_wasmtime wasm.test_wasmtime_codemode
           wasm/build.sh compiler-wasm
           node --no-warnings --test wasm/test_codemode.mjs
-          # Code mode without Node (web.mjs): its Chromium test skips where Playwright is not installed.
-          node --no-warnings --test wasm/test_web.mjs
+          # Code mode without Node (web.mjs), under Node and in the runner's Chrome through Playwright.
+          npm install --prefix "$RUNNER_TEMP/playwright" --no-audit --no-fund --ignore-scripts playwright-core@1.63.0
+          NODE_PATH="$RUNNER_TEMP/playwright/node_modules" node --no-warnings --test wasm/test_web.mjs
           direct_cases=(tests/programs/apps/ouro2_*.py tests/programs/runtime/rt_float_hex.py
                         tests/programs/strings/str_dict_hash.py tests/programs/language/varargs_tuple_lifetime.py
                         tests/programs/numbers/int_masked_low32.py

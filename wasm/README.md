@@ -232,7 +232,7 @@ program that raises `sys.setrecursionlimit()` traps (status 134) and loses its b
 output, as Node's main thread did before its guests moved to threads. In Chromium on Linux
 x86-64, the first call took 139 ms with the modules' loading, then a short snippet compiled
 in 6–13 ms and ran in 1–5 ms. `test_web.mjs` runs the examples above in Chromium through
-Playwright.
+Playwright, which CI installs (`playwright-core`, with the runner's Chrome).
 
 ## Calling tools from a Wasmtime host
 

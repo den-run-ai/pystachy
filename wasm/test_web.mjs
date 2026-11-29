@@ -76,12 +76,19 @@ test("web compilation reports errors and refusals", async () => {
 });
 
 test("web code mode runs in Chromium", async (t) => {
-  let chromium;
+  const load = createRequire(import.meta.url);
+  let chromium, channel;
   try {
-    ({ chromium } = createRequire(import.meta.url)("playwright"));
+    ({ chromium } = load("playwright"));
   } catch {
-    t.skip("Playwright is not installed");
-    return;
+    try {
+      // (playwright-core brings no browser: the host's Chrome, which CI's runner image has)
+      ({ chromium } = load("playwright-core"));
+      channel = "chrome";
+    } catch {
+      t.skip("Playwright is not installed");
+      return;
+    }
   }
   const types = { ".mjs": "text/javascript", ".wasm": "application/wasm", ".bundle": "application/octet-stream" };
   const served = new Map([
@@ -96,7 +103,7 @@ test("web code mode runs in Chromium", async (t) => {
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(channel === undefined ? {} : { channel });
   t.after(() => browser.close());
   const page = await browser.newPage();
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
