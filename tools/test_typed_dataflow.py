@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.pystachy_compiler import dynamic_proof, union_proof
-from src.pystachy_compiler.dataflow import flow_targets, forward_fixpoint, live_values
+from src.pystachy_compiler.dataflow import flow_targets, forward_fixpoint, live_values, live_values_by_block
 from src.pystachy_compiler.dynamic_proof import DynamicProof, DynTypes
 from src.pystachy_compiler.ir import Blk, FnInfo, IFn, Ins, Val
 from src.pystachy_compiler.syntax import Node
@@ -154,6 +154,31 @@ class Liveness(unittest.TestCase):
         v = c.op("scalar.bin", "int", "add", [("%a1", "int"), ("1", "int")], results=1)
         c.op("ret", a=[(v, "int")])
         self.assertEqual(live_values(c.fn, c.positions()), {"entry": {"%a1": True}})
+
+    def test_one_table_of_definitions_reads_as_each_blocks_own(self):
+        # (live_values finds which block defines each value in one table, #1644; a value that two
+        # blocks define, which SSA has none of, falls back to each block's own table)
+        def loop():
+            c = Fn()
+            step = c.op("scalar.bin", "int", "add", [("%a1", "int"), ("1", "int")], results=1)
+            c.op("br", b=["head"])
+            c.block("head")
+            i = c.op("phi", "int", a=[("0", "int"), ("%t9", "int")], b=["entry", "body"], results=1)
+            more = c.op("num.cmp", "bool", "<", [(i, "int"), ("%a2", "int")], results=1)
+            c.op("cbr", a=[(more, "bool")], b=["body", "done"])
+            c.block("body")
+            c.fn.n = 8
+            c.op("scalar.bin", "int", "add", [(i, "int"), (step, "int")], results=1)
+            c.op("br", b=["head"])
+            c.block("done")
+            c.op("ret", a=[(i, "int")])
+            return c
+        for c in (diamond()[0], loop()):
+            self.assertEqual(live_values(c.fn, c.positions()), live_values_by_block(c.fn, c.positions()))
+        twice = loop()
+        twice.fn.blocks[3].code[0].r = [9]  # (done defines %t9 too)
+        self.assertEqual(live_values(twice.fn, twice.positions()), live_values_by_block(twice.fn, twice.positions()))
+        self.assertNotIn("%t9", live_values(twice.fn, twice.positions())["done"])
 
     def test_label_of_no_block_is_skipped(self):
         c = Fn()

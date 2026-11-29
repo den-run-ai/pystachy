@@ -515,9 +515,11 @@ def union_join(a: UnionState, b: UnionState) -> UnionState:
         state.mine |= OWN_LOADED
     # (the keys: a's, b's and those their implications name, which the new state's domains
     # hold as they are found, and then in sorted order each its domain, #1644)
-    d = state.wd()
-    for k in a.d:
-        d[k] = NO_TAGS
+    # (a copy of a's domains, sized at once, rather than a table grown key by key: each value is
+    # replaced below)
+    d = dict(a.d)
+    state.d = d
+    state.mine |= OWN_D
     for k in b.d:
         if k not in d:
             d[k] = NO_TAGS
