@@ -613,3 +613,70 @@ at fewer instructions than it: `eqitem` called `eqv` for every item, and a tuple
 called `pys_rt_skip` for every item's descriptor, where the C code had inlined `skip`.
 Inlined into the list searches, the item comparison also made a search of a `list[int]` by
 its slots 7% slower under the JIT; it is a function of its own again, as in `runtime.c`.
+
+## Keys by descriptor
+
+The hashes, comparison and probes of keys that a type descriptor describes moved next:
+CPython's hashes of floats, tuples, frozensets and objects of a class with `__hash__`, a
+tuple key compared item by item, and the probes of such keys in dicts and sets. Their
+workload is [`keys.py`](keys.py):
+
+| Case | Default iterations | Work measured |
+|---|---:|---|
+| `key-hash-tuples` | 100,000,000 | `hash()` of a tuple of three ints, from 256 |
+| `key-str-pairs` | 45,000,000 | `in`, then a read or a store, in a dict of 64 `(int, str)` keys |
+| `key-nested` | 15,000,000 | `in`, then an `add`, in a set of 32 tuples of an int and a pair of ints |
+| `key-objects` | 45,000,000 | `in`, then a read or a store, in a dict of 128 objects whose class defines `__hash__` and `__eq__` |
+| `key-hash-floats` | 150,000,000 | `hash()` of a float, from 512 |
+
+```sh
+taskset -c "$BENCH_CPU" python3.13 bench/runtime_subset/compare.py \
+  --before "$BENCH_BASELINE" --after . --pairs 7 \
+  --cases key-hash-tuples key-str-pairs key-nested key-objects key-hash-floats dict-tuple \
+          set-tuple dict-get set-has \
+  --json /tmp/keys.json
+```
+
+The [recorded report](keys.json) compares
+`d6c217147d7a93b23fbb629985928666e09a763e`, whose keys are `runtime.c`'s, with
+`194c0712be664d51404e689699762d58959c051f`, both with freshly built compilers, on an x86-64
+host (an Intel Xeon of family 6, model 173) with CPython 3.13.16 and LLVM 18.1.3. The run
+was pinned to CPU 2 and the load average was 0.38 when it began. Each workload produced the
+CPython checksum in both modes.
+
+| Case | AOT after / C | JIT after / C | AOT ns per iteration, C to after |
+|---|---:|---:|---:|
+| `key-hash-tuples` | 0.980 | 0.784 | 9.01 to 9.02 |
+| `key-str-pairs` | 0.932 | 0.965 | 17.0 to 15.9 |
+| `key-nested` | 0.954 | 0.928 | 57.8 to 54.0 |
+| `key-objects` | 0.942 | 0.948 | 21.2 to 20.0 |
+| `key-hash-floats` | 0.935 | 0.925 | 3.94 to 3.69 |
+| `dict-tuple` | 0.899 | 1.165 | 16.6 to 14.9 |
+| `set-tuple` | 0.930 | 0.896 | 19.0 to 17.7 |
+| `dict-get` | 0.985 | 0.944 | 4.30 to 4.26 |
+| `set-has` | 1.037 | 1.015 | 3.93 to 4.07 |
+
+Ratios are medians of 7 alternating pairs; single pairs range from 0.759 to 1.199. A
+tuple's hash is CPython's tuplehash in one loop, which hashes an int item in place, and
+`hash()` of a tuple and a set's hash of one enter that loop directly. A tuple key's items
+that are ints, bools and strs are compared in the probe's loop; only another item calls a
+comparison of its own. `dict-get` and `set-has` are controls whose int keys reach none of
+this code; they are within 4% of the C code or faster.
+
+`dict-tuple` under `run` is the exception, at 1.165 with 9% fewer instructions than the C
+code (callgrind counts 755,643,943 against 831,218,242 for 2,000,000 iterations). That mode
+runs the program cache's executable, which links the runtime's object. Built from the
+`runtime.py` of `18d5ca8eb`, which calls `hitem` where this one calls `hdesc` (code that
+the dict probes never reach), the executable runs the same number of instructions in each
+function; only their addresses differ. Run directly and interleaved on CPU 2, nine runs
+each, this commit's executable took a median 0.596 s and that one 0.478 s, against 0.513 s
+for the C code's. With the runtime's object compiled with `-falign-loops=32`, both took
+0.48 s (0.487 and 0.484 s). The difference is where the probe's loop lies, not its work;
+aligning the runtime's loops is left to a change of its own, measured over every case.
+
+A first version of this code hashed tuples 8 to 11% slower than the C code
+(`key-hash-tuples` 1.114 under AOT, `set-tuple` 1.08 to 1.11), at nearly its instructions:
+`hash()` and a set's hash called `hitem`, which saved six registers before its tail call of
+the tuple's loop, where the C code had inlined that loop. `hdesc` tests for a tuple before
+that dispatch: `set-tuple` and `key-hash-tuples` take 7% and 12% fewer instructions than the
+C code.
