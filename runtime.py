@@ -4453,12 +4453,8 @@ def pys_bytes_list(s: str) -> _rt.Ptr:
 # arithmetic wraps, as C's unsigned arithmetic does there, and its shift is logical.
 
 
-def pys_rt_keymem(kind: int, n: int) -> _rt.Ptr: ...
-def pys_rt_hitem(k: int, kind: int) -> int: ...
-def pys_rt_set_eq(s: _rt.Ptr, j: int, x: int, k: int, add: int) -> int: ...
 def pys_rt_set_keyerr(s: _rt.Ptr, k: int) -> None: ...
 def pys_rt_bkeyerr(m: _rt.Ptr) -> None: ...
-def pys_rt_khash(kind: int) -> int: ...
 def pys_rt_dict_lacks(d: _rt.Ptr, k: int, h: int, m: _rt.Ptr, c: int) -> int: ...
 def pys_mpz_hash(m: _rt.Ptr) -> int: ...
 def pys_mpz_cmp(a: _rt.Ptr, b: _rt.Ptr) -> int: ...
@@ -5466,8 +5462,6 @@ def pys_set_list(s: _rt.Ptr) -> _rt.Ptr:
 # empty slot its probes met).
 
 
-def pys_rt_hobj(kind: int, k: int) -> int: ...
-def pys_rt_dfind_obj(d: _rt.Ptr, k: int, h: int) -> int: ...
 def pys_rt_dict_keyerr(d: _rt.Ptr, k: int) -> None: ...
 def pys_rt_probe() -> None: ...
 def pys_big_box(v: int, m: _rt.Ptr) -> _rt.Ptr: ...
@@ -7981,6 +7975,565 @@ def pys_cmpop(a: int, b: int, d: _rt.Ptr, op: int) -> int:
 @_rt.unchecked
 def pys_rt_opv(a: int, b: int, d: _rt.Ptr, op: int) -> int:
     return 1 if opv(a, b, d, op) else 0
+
+
+# ---------- keys by descriptor: their hashes, equality and the probes of their tables ----------
+# A set's element or a dict's key of a kind above 1 is a value that a type descriptor describes:
+# a tuple, an object, an optional or a union, an Any value. Its hash is CPython's (hitem) where
+# a set keeps it or a dict's kind says so (KTAG, 2 on the kind: an H<id> or an A in the
+# descriptor, a key of a dynamic Any program), else the dict's own (hval), which runs no code:
+# FNV over a tuple's items' hashes. A probe of such keys compares a tuple of ints, bools and strs
+# in place (keq), and calls the walks' equality only for an item that may run the program's
+# code (dkeyeq), after which it starts again where an __eq__ changed the table or the entry, as
+# CPython's lookdict does. runtime.c keeps a dynamic value's hash and equality, the KeyErrors,
+# and the counts that tools/dictprobe.c takes of the generic hashes and the comparisons.
+
+
+def pys_dyn_hash(x: _rt.Ptr) -> int: ...
+def pys_rt_hdyn(x: _rt.Ptr) -> int: ...
+def pys_rt_dyn_keyeq(a: _rt.Ptr, b: _rt.Ptr) -> int: ...
+def pys_rt_keyeq_probe() -> None: ...
+def pys_rt_hash_generic_probe() -> None: ...
+
+
+@_rt.unchecked
+def pys_hash_id(p: _rt.Ptr) -> int:
+    # object.__hash__: _Py_HashPointer, the address rotated right by 4 bits
+    y = _rt.lshr(_rt.addr(p), 4) | _rt.shl(_rt.addr(p), 60)
+    return -2 if y == -1 else y
+
+
+@_rt.unchecked
+def pys_rt_hash_float(v: float) -> int:
+    # _Py_HashDouble: v is m * 2**e for an int m of 53 bits, and its hash m * 2**e modulo
+    # 2**61 - 1 (where 2**61 is 1), with v's sign, as CPython's loop over frexp's bits makes it;
+    # a NaN's is 0, as a float here has no identity
+    b = _rt.float_bits(v)
+    e = _rt.lshr(b, 52) & 0x7FF
+    m = b & 0xFFFFFFFFFFFFF
+    if e == 0x7FF:
+        if m != 0:
+            return 0
+        return -314159 if b < 0 else 314159
+    if e != 0:
+        m = m | 0x10000000000000
+    else:
+        e = 1  # (a subnormal's)
+    e -= 1075
+    e = _rt.urem(e, 61) if e >= 0 else 60 - _rt.urem(-1 - e, 61)
+    x = (_rt.shl(m, e) & 0x1FFFFFFFFFFFFFFF) | _rt.lshr(m, 61 - e)
+    if b < 0:
+        x = _rt.wrap_sub(0, x)
+    return -2 if x == -1 else x
+
+
+@_rt.unchecked
+def pys_complex_hash(re: float, im: float) -> int:
+    # complex_hash: hash(re) + 1000003 * hash(im), as a Py_uhash_t
+    h = _rt.wrap_add(pys_rt_hash_float(re), _rt.wrap_mul(1000003, pys_rt_hash_float(im)))
+    return -2 if h == -1 else h
+
+
+@_rt.unchecked
+def pys_rt_str_hash(s: _rt.Ptr) -> int:
+    # a str's hash as a key, which it keeps (str_key_hash), for runtime.c's dynamic values
+    return str_key_hash(_rt.addr(s))
+
+
+@_rt.unchecked
+def pys_rt_htuple(t: _rt.Ptr, n: int, e: _rt.Ptr, each: int) -> int:
+    # tuplehash of the n items at t (xxHash's rounds over their hashes), of descriptors from e
+    # on (each: a fixed tuple's, whose promoting ints are two words) or all of descriptor e
+    acc = 2870177450012600261
+    w = _rt.words(2)
+    i = 0
+    while i < n:
+        x = _rt.word(t, i)
+        h = 0
+        c = _rt.byte_at(e, 0)
+        if each != 0 and (c == ord("i") or (c == ord("J") and x != -9223372036854775807 - 1)):
+            h = pys_rt_hash_long(x)  # (an int item's, and a promoting int's that fits, in place)
+        else:
+            h = hitem(tuple_item(t, n, i, e, w) if each != 0 else x, e)
+        acc = _rt.wrap_add(acc, _rt.wrap_mul(h, -4417276706812531889))
+        acc = _rt.shl(acc, 31) | _rt.lshr(acc, 33)
+        acc = _rt.wrap_mul(acc, -7046029288634856825)
+        if each != 0:
+            e = desc_next(e)
+        i += 1
+    acc = _rt.wrap_add(acc, n ^ (2870177450012600261 ^ 3527539))
+    return 1546275796 if acc == -1 else acc
+
+
+@_rt.unchecked
+def hfset(s: _rt.Ptr) -> int:
+    # frozenset_hash: of the hashes that its table keeps (hs, -1 where a slot holds none), in any
+    # order: CPython xors each shuffled one and then adds its size
+    h = 0
+    j = 0
+    while j <= _rt.get(s, "Set.mask"):
+        x = _rt.word(_rt.getp(s, "Set.hs"), j)
+        if x != -1:
+            h = h ^ _rt.wrap_mul((x ^ 89869747) ^ _rt.shl(x, 16), 3644798167)
+        j += 1
+    h = h ^ _rt.wrap_mul(_rt.get(s, "Set.len") + 1, 1927868237)
+    h = h ^ (_rt.lshr(h, 11) ^ _rt.lshr(h, 25))
+    h = _rt.wrap_add(_rt.wrap_mul(h, 69069), 907133923)
+    return 590923713 if h == -1 else h
+
+
+@_rt.unchecked
+def hitem(k: int, d: _rt.Ptr) -> int:
+    # CPython's hash of value k (a set's element, a tuple's item) by its descriptor d
+    c = _rt.byte_at(d, 0)
+    if c == ord("?") or c == ord("s") or c == ord("P") or c == ord("H"):
+        if k == 0:
+            return 4238894112  # (None, also a looked-up key's: hash(None) since CPython 3.12)
+        if c == ord("?"):
+            d = _rt.offset(d, 1)
+            k = unbox(k, d)
+            c = _rt.byte_at(d, 0)
+    if c == ord("b"):
+        return k
+    if c == ord("s"):
+        return str_key_hash(k)
+    if c == ord("f"):
+        return pys_rt_hash_float(_rt.bits_float(k))
+    if c == ord("T"):
+        return pys_rt_htuple(_rt.ptr(k), _rt.byte_at(d, 1) - 48, _rt.offset(d, 2), 1)
+    if c == ord("F"):
+        return hfset(_rt.ptr(k))
+    if c == ord("V"):
+        return pys_rt_htuple(vtuple_items(_rt.ptr(k)), _rt.get(_rt.ptr(k), "VTuple.len"), _rt.offset(d, 1), 0)
+    if c == ord("P") or c == ord("C") or c == ord("Y"):
+        return pys_hash_id(_rt.ptr(k))  # (class objects too: by identity, as object's)
+    if c == ord("U"):
+        if k == 0:
+            return 4238894112
+        box = _rt.ptr(k)  # (a union of classes: the object its box holds, #1452)
+        return hitem(_rt.word(box, 1), pys_rt_utype(_rt.word(box, 0), d))
+    if c == ord("H"):
+        return pys_obj_eq(-1 - pys_rt_ocls(_rt.offset(d, 1)), k, 0)
+    if c == ord("A"):
+        return pys_dyn_hash(_rt.ptr(k))
+    if c == ord("J"):
+        pys_rt_opt_in()  # (a promoting int's two words)
+        m = jbig_hi(k)
+        return pys_mpz_hash(m) if not _rt.null(m) else pys_rt_hash_long(jbig_lo(k))
+    return pys_rt_hash_long(k)
+
+
+@_rt.unchecked
+def pys_hash(v: int, d: _rt.Ptr) -> int:
+    # hash(v) of a value of descriptor d (an object's by its class's __hash__: H<id>)
+    return hitem(v, desc_of(d))
+
+
+@_rt.unchecked
+def pys_rt_hitem_at(k: int, d: _rt.Ptr) -> int:
+    # for runtime.c's dynamic values and tools/dictprobe.c: hitem of descriptor d's bytes
+    return hitem(k, d)
+
+
+@_rt.unchecked
+def pys_rt_hitem(k: int, kind: int) -> int:
+    # a set's element's hash, kind the Str * of its descriptor
+    return hitem(k, desc_of(_rt.ptr(kind)))
+
+
+@_rt.unchecked
+def kind_raw(kind: int) -> _rt.Ptr:
+    # the key descriptor of a dict's kind above 1, with the '!' that asks for CPython's hash
+    return str_bytes("!s") if kind == 3 else desc_of(_rt.ptr(kind & -3))
+
+
+@_rt.unchecked
+def desc_has(d: _rt.Ptr, c: int) -> bool:
+    # does the descriptor at d, to its end, hold the letter c
+    i = 0
+    while _rt.byte_at(d, i) != 0:
+        if _rt.byte_at(d, i) == c:
+            return True
+        i += 1
+    return False
+
+
+@_rt.unchecked
+def part_has(d: _rt.Ptr, c: int) -> bool:
+    # does the part at d (to pys_rt_skip's end) hold the letter c
+    n = _rt.addr(pys_rt_skip(d)) - _rt.addr(d)
+    i = 0
+    while i < n:
+        if _rt.byte_at(d, i) == c:
+            return True
+        i += 1
+    return False
+
+
+@_rt.unchecked
+def pys_rt_khash(kind: int) -> int:
+    # are a dict's keys hashed by CPython's hash (KTAG, or a descriptor that asks for it with a '!',
+    # or that holds an H<id> or an A), which a set takes as its own
+    if kind & 2 != 0:
+        return 1
+    if kind <= 1:
+        return 0
+    d = kind_raw(kind)
+    return 1 if _rt.byte_at(d, 0) == ord("!") or desc_has(d, ord("H")) or desc_has(d, ord("A")) else 0
+
+
+@_rt.unchecked
+def pys_rt_keymem(kind: int, n: int) -> _rt.Ptr:
+    # the key array of a dict or set of this kind: an int key holds no pointer
+    if kind == 0:
+        return pys_alloc_atomic(n * 8)
+    if kind > 3:
+        c = _rt.byte_at(kind_desc(kind), 0)
+        if c == ord("i") or c == ord("b"):
+            return pys_alloc_atomic(n * 8)
+    return pys_alloc(n * 8)
+
+
+@_rt.unchecked
+def hint1(k: int) -> int:
+    # an int key's hash in a dict's own scheme: 0 marks a hole
+    h = pys_hash_int(k)
+    return h if h != 0 else 1
+
+
+@_rt.unchecked
+def hval(k: int, d: _rt.Ptr) -> int:
+    # a tuple or object key's hash (or its item's) in a dict's own scheme, by its descriptor d,
+    # never 0; 0 where d holds an H<id> (khash), before any item is hashed by its class: the
+    # table then takes CPython's hash. The items before it are ints, strs, None, objects by
+    # identity and such tuples, which run no code
+    c = _rt.byte_at(d, 0)
+    if c == ord("H") or c == ord("A") or (c == ord("?") and _rt.byte_at(d, 1) == ord("H")):
+        return 0
+    if c == ord("U"):
+        if k == 0:
+            return -7046029254386353131  # (None: see below)
+        box = _rt.ptr(k)  # (a union of classes: the object its box holds, #1452)
+        return hval(_rt.word(box, 1), pys_rt_utype(_rt.word(box, 0), d))
+    if k == 0 and (c == ord("?") or c == ord("s") or c == ord("T") or c == ord("V") or c == ord("P")):
+        # None (also a looked-up key's)
+        if (c == ord("?") or c == ord("T") or c == ord("V")) and part_has(d, ord("H")):
+            return 0
+        return -7046029254386353131
+    if c == ord("?"):
+        d = _rt.offset(d, 1)  # (an int | None key that is an int: the int its box holds)
+        k = unbox(k, d)
+        c = _rt.byte_at(d, 0)
+    if c == ord("V"):
+        # a runtime-length tuple: its items, of its one descriptor, hashed as a fixed tuple's
+        # below, and its length
+        t = _rt.ptr(k)
+        h = 2870177450012600261
+        e = _rt.offset(d, 1)
+        ec = _rt.byte_at(e, 0)
+        i = 0
+        while i < _rt.get(t, "VTuple.len"):
+            x = _rt.word(vtuple_items(t), i)
+            v = 0
+            if ec == ord("i") or ec == ord("b"):
+                v = hint1(x)
+            elif ec == ord("s") or (ec == ord("?") and _rt.byte_at(e, 1) == ord("s")):
+                v = str_key_hash(x) if x != 0 else -7046029254386353131
+            else:
+                v = hval(x, e)
+                if v == 0:
+                    return 0
+            h = _rt.wrap_mul(h ^ v, 1099511628211)
+            i += 1
+        h = _rt.wrap_mul(h ^ _rt.get(t, "VTuple.len"), 1099511628211)
+        h = h ^ _rt.lshr(h, 29)
+        return h if h != 0 else 1
+    if c == ord("F"):
+        # (of the hashes its table keeps: no code runs. Where its elements' hashes are CPython's,
+        # an H<id> or an A in its descriptor, so is its own: 0, as for a tuple's)
+        if part_has(d, ord("H")) or part_has(d, ord("A")):
+            return 0
+        h = hfset(_rt.ptr(k))
+        return h if h != 0 else 1
+    if c != ord("T"):
+        return str_key_hash(k) if c == ord("s") else hint1(k)  # (a P<id>'s: its address's)
+    n = _rt.byte_at(d, 1) - 48
+    t = _rt.ptr(k)
+    h = 2870177450012600261
+    e = _rt.offset(d, 2)
+    i = 0
+    while i < n:
+        # an int, bool, str or str | None item (a key's tuple holds only those, objects and such
+        # tuples) is hashed in place, without walking its descriptor again; a promoting int (J)
+        # too, by its slot, or where that holds -2**63 by its Mpz word's hash (-2**63 itself has
+        # none)
+        x = _rt.word(t, i)
+        ec = _rt.byte_at(e, 0)
+        v = 0
+        if ec == ord("i") or ec == ord("b") or (ec == ord("J") and x != -9223372036854775807 - 1):
+            v = hint1(x)
+            e = _rt.offset(e, 1)
+        elif ec == ord("s") or (ec == ord("?") and _rt.byte_at(e, 1) == ord("s")):
+            v = str_key_hash(x) if x != 0 else -7046029254386353131
+            e = _rt.offset(e, 2 if ec == ord("?") else 1)
+        elif ec == ord("J") and pys_rt_opt_in() != 0:
+            m = _rt.ptr(_rt.word(t, n + i))
+            v = pys_mpz_hash(m) if not _rt.null(m) else pys_hash_int(x)
+            v = v if v != 0 else 1
+            e = _rt.offset(e, 1)
+        else:
+            v = hval(x, e)
+            if v == 0:
+                return 0
+            e = pys_rt_skip(e)
+        h = _rt.wrap_mul(h ^ v, 1099511628211)
+        i += 1
+    h = h ^ _rt.lshr(h, 29)
+    return h if h != 0 else 1
+
+
+@_rt.noinline
+@_rt.unchecked
+def hash_by_class(k: int, d: _rt.Ptr) -> int:
+    # CPython's hash of a key whose descriptor d holds an H<id>: a call of its own, which keeps
+    # the lookups of int and str keys small; tools/dictprobe.c counts them (DICT_HASH_GENERIC)
+    pys_rt_hash_generic_probe()
+    return hitem(k, d)
+
+
+@_rt.unchecked
+def hkey(k: int, d: _rt.Ptr) -> int:
+    # a tuple or object key's hash, or an Any key's (runtime.c's hdyn)
+    if _rt.byte_at(d, 0) == ord("A") and _rt.byte_at(d, 1) == 0:
+        return pys_rt_hdyn(_rt.ptr(k))
+    h = hval(k, d)
+    return h if h != 0 else hash_by_class(k, d)
+
+
+@_rt.inline
+@_rt.unchecked
+def pys_rt_hobj(kind: int, k: int) -> int:
+    # the hash of key k of a table of kind > 1. Marked native str and int keys (!s, !i) take
+    # hitem's hashes, None's and -1's too, without its walk; another marked descriptor its walk
+    d = kind_raw(kind)
+    if _rt.byte_at(d, 0) != ord("!"):
+        return hkey(k, d)
+    if _rt.byte_at(d, 2) == 0:
+        if _rt.byte_at(d, 1) == ord("s"):
+            return str_key_hash(k) if k != 0 else 4238894112
+        if _rt.byte_at(d, 1) == ord("i"):
+            return pys_rt_hash_long(k)
+    return hash_by_class(k, _rt.offset(d, 1))
+
+
+@_rt.noinline
+@_rt.unchecked
+def jeq(x: _rt.Ptr, y: _rt.Ptr, n: int, i: int) -> bool:
+    # items i of tuples x and y of n items, promoting ints (J) one of whose slots holds -2**63:
+    # equal, by their two words; a call of its own, which keeps keq small
+    hx = _rt.ptr(_rt.word(x, n + i)) if _rt.word(x, i) == -9223372036854775807 - 1 else _rt.nil()
+    hy = _rt.ptr(_rt.word(y, n + i)) if _rt.word(y, i) == -9223372036854775807 - 1 else _rt.nil()
+    return pys_big_cmp(0 if not _rt.null(hx) else _rt.word(x, i), hx, 0 if not _rt.null(hy) else _rt.word(y, i), hy) == 0
+
+
+@_rt.inline
+@_rt.unchecked
+def keq(a: int, b: int, d: _rt.Ptr, pure: bool) -> int:
+    # tuple keys of descriptor d: eqv's answer; pure: 2 instead at the first item whose comparison
+    # may run the program's code (an object, a tuple of its own), before comparing it. Inlined into
+    # the probes (dict_look), whose loop so compares tuples of ints, bools and strs without a call
+    if a == 0 or b == 0:
+        return 1 if a == b else 0
+    x = _rt.ptr(a)
+    y = _rt.ptr(b)
+    n = _rt.byte_at(d, 1) - 48
+    e = _rt.offset(d, 2)
+    i = 0
+    while i < n:
+        # an int, bool, str or str | None item in place, a promoting int (J) too, by its slots
+        # where neither is -2**63 (else jeq), another as eqitem compares it
+        c = _rt.byte_at(e, 0)
+        p = _rt.word(x, i)
+        q = _rt.word(y, i)
+        if c == ord("i") or c == ord("b"):
+            if p != q:
+                return 0
+            e = _rt.offset(e, 1)
+        elif c == ord("s") or (c == ord("?") and _rt.byte_at(e, 1) == ord("s")):
+            if p != q and (p == 0 or q == 0 or pys_str_eq(_rt.as_str(_rt.ptr(p)), _rt.as_str(_rt.ptr(q))) == 0):
+                return 0
+            e = _rt.offset(e, 2 if c == ord("?") else 1)
+        elif c == ord("J") and pys_rt_opt_in() != 0:
+            if (not jeq(x, y, n, i)) if p == -9223372036854775807 - 1 or q == -9223372036854775807 - 1 else p != q:
+                return 0
+            e = _rt.offset(e, 1)
+        else:
+            if pure:
+                return 2
+            if not eqitem(p, q, e):
+                return 0
+            e = pys_rt_skip(e)
+        i += 1
+    return 1
+
+
+@_rt.unchecked
+def keyeq(a: int, b: int, d: _rt.Ptr) -> bool:
+    # keys of descriptor d: an Any key is found as itself first, as an item is
+    c = _rt.byte_at(d, 0)
+    if c == ord("T"):
+        return keq(a, b, d, False) != 0
+    if c == ord("A"):
+        return pys_rt_dyn_eqitem(_rt.ptr(a), _rt.ptr(b)) != 0
+    return eqv(a, b, d)
+
+
+@_rt.noinline
+@_rt.unchecked
+def dkeyeq(d: _rt.Ptr, e: int, x: int, k: int) -> int:
+    # is d's key x, of entry e, equal to k (kind > 1): 1 or 0, or -1 where an __eq__ changed the
+    # table or that entry, after which CPython's lookdict starts again. Out of the probe's loop,
+    # which compares tuples of ints, bools and strs in place (keq's pure) and keeps its state in
+    # registers; tools/dictprobe.c counts the keys it compares (DICT_KEYEQ)
+    pys_rt_keyeq_probe()
+    ix = _rt.getp(d, "Dict.idx")
+    eq = keyeq(x, k, kind_desc(_rt.get(d, "Dict.kind")))
+    if _rt.addr(_rt.getp(d, "Dict.idx")) != _rt.addr(ix) or _rt.word(_rt.getp(d, "Dict.keys"), e) != x:
+        return -1
+    return 1 if eq else 0
+
+
+@_rt.noinline
+@_rt.unchecked
+def dmoved(d: _rt.Ptr, e: int) -> int:
+    # The idx slot of entry e, whose key an __eq__ found equal while it moved the entry out of
+    # the slot the probe read: it removed the entry and stored its key again (popitem(), then
+    # d[x] = v), which gives the key the same entry and another slot, so dkeyeq's test holds.
+    # CPython's lookdict returns the entry there, and its callers find the slot by the entry's
+    # position (lookdict_index), as this does: starting again would call __eq__ once more. -1:
+    # the entry is a hole (a None key's word is 0, as a hole's is), after which the lookup starts
+    # again (#1580)
+    if not dict_live(d, e):
+        return -1
+    m = dict_mask(d)
+    p = _rt.word(_rt.getp(d, "Dict.hs"), e)
+    i = p & m
+    pys_rt_probe()
+    while _rt.i32_at(_rt.getp(d, "Dict.idx"), i) != e + 1:
+        p = _rt.lshr(p, 5)
+        i = dict_step(i, p, m)
+        pys_rt_probe()
+    return i
+
+
+@_rt.inline
+@_rt.unchecked
+def dict_look(d: _rt.Ptr, k: int, h: int, m: int, objs: int) -> int:
+    # The probes for key k, whose hash is h, over idx's m + 1 slots: k's idx slot, or -2 less the
+    # slot to insert it in (the first hole or empty slot they met; after an __eq__, which may have
+    # filled that hole, the one pys_rt_dempty finds then, as CPython's insertdict takes
+    # find_empty_slot's). d's keys are tuples or objects (kind > 1), compared by keq or dkeyeq, an
+    # Any key's by runtime.c's dyn_keyeq first. objs 2: the keys are hashed by CPython's hash
+    # (KTAG), so a key is found as itself before its hash is compared, as compare_generic does,
+    # whatever the hash its __hash__ gives now; only it skips the entries of int keys past 64
+    # bits, whose slots hold -2**63, before it finds a key as itself; in the other's tables such
+    # an entry never has the hash of a lookup of -2**63: its hash test skips it
+    f = -1
+    ran = False
+    i = h & m
+    p = h
+    while True:
+        pys_rt_probe()
+        e = _rt.i32_at(_rt.getp(d, "Dict.idx"), i)
+        if e == 0:
+            return -2 - (pys_rt_dempty(d, h) if ran else i if f < 0 else f)
+        if e < 0:
+            if f < 0:
+                f = i
+        elif objs == 2 and not _rt.null(dict_key_big(d, e - 1)):
+            pass  # (a wide key's sentinel is never the native scalar looked up)
+        elif objs == 2 and _rt.word(_rt.getp(d, "Dict.keys"), e - 1) == k:
+            return i
+        elif _rt.word(_rt.getp(d, "Dict.hs"), e - 1) == h:
+            x = _rt.word(_rt.getp(d, "Dict.keys"), e - 1)
+            if x == k:
+                return i
+            s = kind_desc(_rt.get(d, "Dict.kind"))
+            c = _rt.byte_at(s, 0)
+            eq = 2
+            if c == ord("T"):
+                eq = keq(x, k, s, True)
+            elif c == ord("A") and _rt.byte_at(s, 1) == 0:
+                eq = pys_rt_dyn_keyeq(_rt.ptr(x), _rt.ptr(k))
+            if eq == 2:
+                eq = dkeyeq(d, e - 1, x, k)
+                ran = True
+                if eq > 0 and _rt.i32_at(_rt.getp(d, "Dict.idx"), i) != e:
+                    j = dmoved(d, e - 1)
+                    if j >= 0:
+                        return j
+                    eq = -1
+            if eq < 0:
+                return dict_find_obj(d, k, h)
+            if eq != 0:
+                return i
+        p = _rt.lshr(p, 5)
+        i = dict_step(i, p, m)
+    return -1  # (not reached)
+
+
+@_rt.noinline
+@_rt.unchecked
+def dict_find_ktag(d: _rt.Ptr, k: int, h: int) -> int:
+    # the probe of a table whose keys a descriptor describes and CPython's hash hashes, whose idx
+    # has size slots: a function of its own (tools/dictprobe.c's build checks that only it tests
+    # entries for a key past 64 bits)
+    return dict_look(d, k, h, _rt.get(d, "Dict.size") - 1, 2)
+
+
+@_rt.noinline
+@_rt.unchecked
+def dict_find_obj(d: _rt.Ptr, k: int, h: int) -> int:
+    # and of any table whose keys a descriptor describes: the generic probe over 2 * size slots
+    if _rt.get(d, "Dict.size") == 0:
+        return -1  # (an __eq__ cleared the dict: the lookup that starts again finds no table)
+    if _rt.get(d, "Dict.kind") & 2 != 0:
+        return dict_find_ktag(d, k, h)
+    return dict_look(d, k, h, _rt.get(d, "Dict.size") * 2 - 1, 1)
+
+
+@_rt.noinline
+@_rt.unchecked
+def set_elem_eq(s: _rt.Ptr, j: int, x: int, k: int, add: int) -> int:
+    # Is x, the element in slot j, equal to k (kind > 1; their hashes are): 1 or 0, or -1 where an
+    # __eq__ changed the table or that slot, after which CPython's set_lookkey and set_add_entry
+    # start again; add (set_add_entry's): 1 where x is equal, whatever changed (its found_active
+    # comes before that test). A table of 8 slots is CPython's smalltable, which stays the same
+    # table when it is rebuilt at that size, cleared or swapped (s &= t): only its slot j tells.
+    # Out of the probes' loops, as dkeyeq is out of the dict's
+    keys = _rt.getp(s, "Set.keys")
+    m = _rt.get(s, "Set.mask")
+    eq = eqv(x, k, desc_of(_rt.ptr(_rt.get(s, "Set.kind"))))
+    if eq and add != 0:
+        return 1
+    if (_rt.addr(_rt.getp(s, "Set.keys")) != _rt.addr(keys) and (m != 7 or _rt.get(s, "Set.mask") != 7)) or _rt.word(_rt.getp(s, "Set.keys"), j) != x:
+        return -1
+    return 1 if eq else 0
+
+
+@_rt.unchecked
+def pys_rt_set_eq(s: _rt.Ptr, j: int, x: int, k: int, add: int) -> int:
+    # set_elem_eq's answer; a tuple of ints, bools and strs is compared in place
+    d = desc_of(_rt.ptr(_rt.get(s, "Set.kind")))
+    eq = keq(x, k, d, True) if _rt.byte_at(d, 0) == ord("T") else 2
+    return set_elem_eq(s, j, x, k, add) if eq == 2 else eq
+
+
+@_rt.inline
+@_rt.unchecked
+def pys_rt_dfind_obj(d: _rt.Ptr, k: int, h: int) -> int:
+    # the dicts' probe of a key that a descriptor describes, as theirs: k's idx slot, or below zero
+    return dict_find_obj(d, k, h)
 
 
 # ---------- floats and ints: division, conversion, rounding, comparison ----------

@@ -490,6 +490,8 @@ class CSide:
         self.probes = 0  # the idx slots that the dicts' probes have visited (runtime.c's DICT_PROBE)
         self.busy = set()  # the containers whose repr is under way (pys_repr_enter)
         self.eqs = 0     # the comparisons the walks made (runtime.c's EQ_PROBE)
+        self.keyeqs = 0  # the keys that the dict probes compared by the walks (DICT_KEYEQ)
+        self.generic_hashes = 0  # and the keys hashed by their class (DICT_HASH_GENERIC)
 
     # ---- raw words
     def w(self, addr):
@@ -637,37 +639,11 @@ class CSide:
         x, y = self.mpz[self.heap.of(a)], self.mpz[self.heap.of(b)]
         return (x > y) - (x < y)
 
-    def pys_rt_keymem(self, kind, n):
-        # runtime.c's keymem: an int key holds no pointer
-        ints = kind == 0 or (kind > 3 and self.text(kind & ~2).lstrip("!")[0] in "ib")
-        return self.pys_alloc_atomic(n * 8) if ints else self.pys_alloc(n * 8)
-
-    def pys_rt_hitem(self, k, kind):
-        return hash(self.element(k, kind))
-
-    def pys_rt_set_eq(self, s, j, x, k, add):
-        # runtime.c's seq and sxeq: the comparison, then whether it left the table and the slot
-        a = self.heap.of(s)
-        keys, mask, kind = self.w(a + self.SET_KEYS), self.w(a + self.SET_MASK), self.w(a + 8)
-        eq = int(self.element(x, kind) == self.element(k, kind))
-        if eq and add:
-            return 1
-        now = self.w(a + self.SET_KEYS)
-        if (now != keys and (mask != 7 or self.w(a + self.SET_MASK) != 7)) or self.w(now + 8 * j) != x:
-            return -1
-        return eq
-
     def pys_rt_set_keyerr(self, s, k):
         raise KeyError(self.element(k, self.w(self.heap.of(s) + 8)))
 
     def pys_rt_bkeyerr(self, m):
         raise KeyError(self.mpz[self.heap.of(m)])
-
-    def pys_rt_khash(self, kind):
-        # runtime.c's khash: are the keys hashed by CPython's hash (marked so, or by their descriptor)
-        if kind & 2:
-            return 1
-        return int(kind > 3 and (self.text(kind)[0] == "!" or "H" in self.text(kind) or "A" in self.text(kind)))
 
     def pys_rt_dict_lacks(self, d, k, h, m, c):
         d = self.heap.of(d)
@@ -687,9 +663,6 @@ class CSide:
     def pys_rt_hash_str(self, s):
         return self.rt.pys_hash_str(self.heap.as_str(self.heap.of(s)))
 
-    def pys_rt_hobj(self, kind, k):
-        return hash(self.element(k, kind))
-
     def pys_big_box(self, v, m):
         m = self.heap.of(m)
         return self.heap.P(self.box(("big", m) if m else v))
@@ -697,56 +670,6 @@ class CSide:
     def pys_rt_dict_keyerr(self, d, k):
         raise KeyError(self.element(k, self.w(self.heap.of(d) + self.D_KIND)))
 
-    def pys_rt_dfind_obj(self, dp, k, h):
-        # runtime.c's dfindo and dlook, of a table whose keys are hashed by CPython's hash (dfindc)
-        # or not (dfindg): a key is found as itself, then by the comparison that may run an __eq__
-        # (dkeyeq), after which the lookup starts again if the table or the entry changed, and
-        # takes the slot the entry moved to if only that did (dmoved)
-        d = self.heap.of(dp)
-        while True:
-            size, kind = self.w(d + self.D_SIZE), self.w(d + self.D_KIND)
-            if size == 0:
-                return -1
-            m = (size if kind & 2 else size * 2) - 1
-            f, ran, again = -1, False, False
-            i, p = h & m, h & M64
-            while not again:
-                self.probes += 1
-                e = self.i32(self.w(d + self.D_IDX) + 4 * i)
-                if e == 0:
-                    return -2 - (self.rt.pys_rt_dempty(dp, h) if ran else i if f < 0 else f)
-                if e < 0:
-                    if f < 0:
-                        f = i
-                else:
-                    x = self.w(self.w(d + self.D_KEYS) + 8 * (e - 1))
-                    if kind & 2 and self.rt.dict_key_big(dp, e - 1).addr:
-                        pass  # (a key past 64 bits is never the 64-bit one looked up)
-                    elif kind & 2 and x == k:
-                        return i
-                    elif self.w(self.w(d + self.D_HS) + 8 * (e - 1)) == h:
-                        if x == k:
-                            return i
-                        ix = self.w(d + self.D_IDX)
-                        eq = int(self.element(x, kind) == self.element(k, kind))
-                        ran = True
-                        if self.w(d + self.D_IDX) != ix or self.w(self.w(d + self.D_KEYS) + 8 * (e - 1)) != x:
-                            eq = -1
-                        elif eq and self.i32(ix + 4 * i) != e:
-                            if self.rt.dict_live(dp, e - 1):
-                                return self.rt.pys_rt_dslot(dp, e - 1)
-                            eq = -1
-                        if eq < 0:
-                            again = True
-                        elif eq:
-                            return i
-                p >>= 5
-                i = (i * 5 + p + 1) & m
-
-    # ---- what the walks call: the marks of the reprs under way, an object's __eq__, ordering
-    # and __repr__ (the program's: here a CPython object's, where on_eq may change a container),
-    # an Mpz's text and comparisons, a float's text, the order of strs, the printable characters,
-    # the errors whose text runtime.c formats, and the count of comparisons
     def heap_str(self, s):
         return self.heap.as_str(self.heap.new_str(s.encode("utf-8"), 0))
 
@@ -820,15 +743,32 @@ class CSide:
     def pys_rt_eq_probe(self):
         self.eqs += 1
 
+    # ---- and what runtime.py's hashes and probes of keys by descriptor ask of runtime.c: the counts
+    # that tools/dictprobe.c takes, and a dynamic value's hash and equality, which the model has none of
+    def pys_rt_keyeq_probe(self):
+        self.keyeqs += 1
+
+    def pys_rt_hash_generic_probe(self):
+        self.generic_hashes += 1
+
+    def pys_dyn_hash(self, x):
+        raise Fault("the model has no dynamic values")
+
+    def pys_rt_hdyn(self, x):
+        raise Fault("the model has no dynamic values")
+
+    def pys_rt_dyn_keyeq(self, a, b):
+        raise Fault("the model has no dynamic values")
+
     NAMES = ("pys_alloc pys_alloc_atomic pys_rt_raw pys_rt_oom pys_rt_opt_in pys_rt_empty_list pys_rt_empty_atomic "
              "pys_rt_empty_inline pys_rt_empty_identity pys_rt_atomic_items pys_rt_list_box pys_rt_big_list "
              "pys_list_identity pys_str_eq pys_rt_not_in_list pys_dyn_big pys_dyn_big_ptr "
              "pys_repr_enter pys_repr_leave pys_obj_eq pys_obj_cmp pys_obj_repr pys_str pys_str_float pys_str_cmp "
              "pys_rt_printable pys_rt_mpz_digits pys_rt_mpz_cmp_float pys_big_cmp pys_rt_rec_deep pys_rt_digits_deep "
              "pys_rt_order_error pys_rt_eq_probe "
-             "pys_mpz_hash pys_mpz_cmp pys_rt_keymem pys_rt_hitem pys_rt_set_eq pys_rt_set_keyerr pys_rt_bkeyerr "
-             "pys_rt_khash pys_rt_dict_lacks pys_rt_probe pys_rt_hash_str pys_rt_hobj pys_big_box pys_rt_dict_keyerr "
-             "pys_rt_dfind_obj").split()
+             "pys_mpz_hash pys_mpz_cmp pys_rt_set_keyerr pys_rt_bkeyerr pys_rt_dict_lacks pys_rt_probe pys_rt_hash_str "
+             "pys_big_box pys_rt_dict_keyerr pys_rt_keyeq_probe pys_rt_hash_generic_probe pys_dyn_hash pys_rt_hdyn "
+             "pys_rt_dyn_keyeq").split()
 
     def install(self, module):
         # give module (runtime.py, loaded) these in place of its declarations

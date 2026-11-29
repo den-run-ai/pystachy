@@ -3715,159 +3715,28 @@ I pys_hash_str(Str *s);                  /* the hash functions are in runtime.py
 I pys_hash_int(I k);
 static I hint(I k);
 static I hstr(Str *s);
-static uint64_t hsh(Dict *d, I k);
-static uint64_t hstrd(Str *s) {                      /* a str key's hash */
-  if (!s->dict_hash) {                  /* zeroed allocations and writable literals start uncached */
-    uint64_t h = (uint64_t)pys_hash_str(s);
-    s->dict_hash = h == (uint64_t)-1 ? (uint64_t)-2 : h ? h : 1;   /* cache both sentinel normalizations, also for tuple items */
-  }
-  return s->dict_hash;
-}
-static I ohash(I k, const char *d) { return pys_obj_eq(-1 - ocls(d + 1), k, 0); }   /* hash(k) of an H<id> */
-static I hitem(I k, const char *d);
-static I hfset(Set *s);
+/* The hashes of keys that a descriptor describes, their comparison and the probes of their tables
+   are runtime.py's ("keys by descriptor"): this file's dynamic values and tools/dictprobe.c take
+   them through these, and runtime.py counts what dictprobe.c counts through the probes below */
+void pys_rt_keyeq_probe(void) { DICT_KEYEQ(); }
+void pys_rt_hash_generic_probe(void) { DICT_HASH_GENERIC(); }
+I pys_rt_str_hash(Str *s);                           /* a str key's hash, which the str keeps */
+I pys_rt_hitem_at(I k, const char *d);               /* CPython's hash of k by descriptor d's bytes */
+I pys_rt_hobj(I kind, I k);                          /* the hash of key k of a table of kind > 1 */
+__attribute__((unused)) static inline I hitem(I k, const char *d) { return pys_rt_hitem_at(k, d); }   /* (tools/dictprobe.c's) */
+__attribute__((unused)) static inline uint64_t hobj(I kind, I k) { return (uint64_t)pys_rt_hobj(kind, k); }
 static uint64_t dmask(Dict *d) { return (uint64_t)(d->kind & KTAG ? d->size : d->size * 2) - 1; }   /* idx's slots, less one */
-static int khash(I kind) { return (kind & KTAG) || (kind > 1 && (*kraw(kind) == '!' || strchr(kdesc(kind), 'H') || strchr(kdesc(kind), 'A'))); }   /* keys hashed by CPython's hash */
-/* a tuple or object key's hash (or its item's), by its descriptor d, never 0; 0 where d holds an
-   H<id> (khash), before any item is hashed by its class: hsh then takes CPython's hash. The items
-   before it are ints, strs, None, objects by identity and such tuples, which run no code */
-static uint64_t hval(I k, const char *d) {
-  if (*d == 'H' || *d == 'A' || (*d == '?' && d[1] == 'H')) return 0;
-  if (*d == 'U') { if (!k) return 0x9E3779B97F4A7C15ULL; d = umember(&k, d); return hval(k, d); }   /* (a union of classes: the object its box holds, #1452; None, see below) */
-  if ((*d == '?' || *d == 's' || *d == 'T' || *d == 'V' || *d == 'P') && !k) {   /* None (also a looked-up key's) */
-    for (const char *z = *d == 's' || *d == 'P' ? d : skip(d); d < z; d++) if (*d == 'H') return 0;
-    return 0x9E3779B97F4A7C15ULL;
-  }
-  if (*d == '?') { d++; k = unbox(k, d); }           /* (an int | None key that is an int: the int its box holds) */
-  if (*d == 'V') {   /* a runtime-length tuple: its items, of its one descriptor, hashed as a tuple's below, and its length */
-    VTuple *t = (VTuple *)k; uint64_t h = 0x27D4EB2F165667C5ULL; const char *e = d + 1;
-    for (I i = 0; i < t->len; i++) {
-      I x = t->a[i]; uint64_t v;
-      if (*e == 'i' || *e == 'b') { v = (uint64_t)pys_hash_int(x); v = v ? v : 1; }
-      else if (*e == 's' || (*e == '?' && e[1] == 's')) v = x ? hstrd((Str *)x) : 0x9E3779B97F4A7C15ULL;
-      else { v = hval(x, e); if (!v) return 0; }
-      h = (h ^ v) * 0x100000001B3ULL;
-    }
-    h = (h ^ (uint64_t)t->len) * 0x100000001B3ULL;
-    h ^= h >> 29;
-    return h ? h : 1;
-  }
-  if (*d == 'F') {   /* (of the hashes its table keeps: no code runs) */
-    /* where its elements' hashes are CPython's (an H<id> or A in its descriptor), so is its own,
-       in a table that keeps CPython's hashes (khash), 0 too: hcls takes it, as for a tuple's */
-    for (const char *c = d, *z = skip(d); c < z; c++) if (*c == 'H' || *c == 'A') return 0;
-    uint64_t h = (uint64_t)hfset((Set *)k); return h ? h : 1;
-  }
-  if (*d != 'T') { Dict t = {.kind = *d == 's'}; return hsh(&t, k); }   /* (a P<id>'s: its address's) */
-  uint64_t h = 0x27D4EB2F165667C5ULL; const char *e = d + 2;
-  for (int i = 0; i < d[1] - '0'; i++) {
-    /* an int, bool, str or str | None item (a key's tuple holds only those, objects and such
-       tuples) is hashed in place, as the call for it would hash it, without walking its
-       descriptor again; a promoting int (J) too, by its slot, or where that holds -2**63 by its
-       Mpz word's hash (titem's; -2**63 itself has none) */
-    I x = ((I *)k)[i]; uint64_t v;
-    if (*e == 'i' || *e == 'b' || (*e == 'J' && x != INT64_MIN)) { v = (uint64_t)pys_hash_int(x); v = v ? v : 1; e++; }
-    else if (*e == 's' || (*e == '?' && e[1] == 's')) { v = x ? hstrd((Str *)x) : 0x9E3779B97F4A7C15ULL; e += 1 + (*e == '?'); }
-    else if (*e == 'J' && opt_in()) { Mpz *m = (Mpz *)((I *)k)[d[1] - '0' + i]; v = (uint64_t)(m ? pys_mpz_hash(m) : pys_hash_int(x)); v = v ? v : 1; e++; }
-    else { v = hval(x, e); if (!v) return 0; e = skip(e); }
-    h = (h ^ v) * 0x100000001B3ULL;
-  }
-  h ^= h >> 29;
-  return h ? h : 1;
-}
-/* CPython's hash of a key whose descriptor d holds an H<id>; a call of its own, which keeps hsh as
-   small as the lookups of int and str keys need */
-__attribute__((noinline)) static uint64_t hcls(I k, const char *d) { DICT_HASH_GENERIC(); return (uint64_t)hitem(k, d); }
-static uint64_t hkey(I k, const char *d) {   /* a tuple or object key's, or an Any key's (hdyn) */
-  if (*d == 'A' && !d[1]) return hdyn((Dyn *)k);
-  uint64_t h = hval(k, d); return h ? h : hcls(k, d);
-}
-static uint64_t hint1(I k) { uint64_t h = (uint64_t)pys_hash_int(k); return h ? h : 1; }   /* an int key's: 0 marks a hole */
-/* A wide key follows its table's hash scheme too. Python-hash tables compare
-   across native and dynamic layouts, so a wide key there can have the hash of
-   -2**63, its slot's sentinel: their probe (dfindc) skips wide entries (dlook).
-   Legacy tables mix the Python hash through hint1, which gives -2**63 a hash of
-   its own (pys_hash_int is a bijection, and is neither 0 nor 1 at -2**63), and
-   CPython's hash is never -2**63: a lookup of the 64-bit key -2**63 there never
-   meets a wide entry of its hash, so their probes need no such test. */
 I pys_rt_hbig(Dict *d, Mpz *m);   /* runtime.py's */
 static uint64_t hbig(Dict *d, Mpz *m) { return (uint64_t)pys_rt_hbig(d, m); }
-/* The hash of key k of a table of kind > 1. Marked native str/int keys use the same
-   hashes as hitem, including None and -1 normalization, without its descriptor walk.
-   Other marked descriptors retain the general path and its callback behavior. */
-static inline __attribute__((always_inline)) uint64_t hobj(I kind, I k) {
-  const char *d = kraw(kind);
-  if (*d != '!') return hkey(k, d);
-  if (!d[2]) {
-    if (d[1] == 's') return (uint64_t)(k ? hstr((Str *)k) : NONE_HASH);
-    if (d[1] == 'i') return (uint64_t)hint(k);
-  }
-  return hcls(k, d + 1);
-}
-static uint64_t hsh(Dict *d, I k) {                  /* kind: 0 int keys, 1 str keys, else a tuple or object key's descriptor */
-  return (d->kind & ~(I)KTAG) == 1 ? hstrd((Str *)k) : d->kind > 1 ? hobj(d->kind, k) : hint1(k);
-}
-/* items i of tuples x and y of n items, promoting ints (J) one of whose slots holds -2**63: equal,
-   by their two words (titem); a call of its own, which keeps keq small */
-__attribute__((noinline)) static int jeq(const I *x, const I *y, I n, I i) {
-  I wx[2], wy[2]; return eqv(titem(x, n, i, "J", wx), titem(y, n, i, "J", wy), "J");
-}
-/* tuple keys of descriptor d: eqv's answer; pure: 2 instead at the first item whose comparison
-   may run the program's code (an object, a tuple of its own), before comparing it. Inlined into
-   the probes (dlook), whose loop so compares tuples of ints, bools and strs without a call */
-static inline __attribute__((always_inline)) int keq(I a, I b, const char *d, int pure) {
-  I *x = (I *)a, *y = (I *)b; const char *e = d + 2;
-  if (!x || !y) return x == y;
-  for (int i = 0; i < d[1] - '0'; i++) {
-    /* an int, bool, str or str | None item in place, a promoting int (J) too, by its slots where
-       neither is -2**63 (else jeq), another as eqitem compares it */
-    if (*e == 'i' || *e == 'b') { if (x[i] != y[i]) return 0; e++; }
-    else if (*e == 's' || (*e == '?' && e[1] == 's')) {
-      if (x[i] != y[i] && (!x[i] || !y[i] || !pys_str_eq((Str *)x[i], (Str *)y[i]))) return 0;
-      e += 1 + (*e == '?');
-    }
-    else if (*e == 'J' && opt_in()) { if (x[i] == INT64_MIN || y[i] == INT64_MIN ? !jeq(x, y, d[1] - '0', i) : x[i] != y[i]) return 0; e++; }
-    else { if (pure) return 2; if (!eqitem(x[i], y[i], e)) return 0; e = skip(e); }
-  }
-  return 1;
-}
-static int keyeq(I a, I b, const char *d) {   /* keys of descriptor d: an Any key is found as itself first, as an item is */
-  return *d == 'T' ? keq(a, b, d, 0) : *d == 'A' ? dyn_eqitem((Dyn *)a, (Dyn *)b) : eqv(a, b, d);
-}
 I pys_rt_keysize(I n);                               /* calculate_log2_keysize, which is runtime.py's */
 static inline I keysize(I n) { return pys_rt_keysize(n); }
-static I *keymem(I kind, I n) {      /* the key array of a dict or set of this kind: an int key holds no pointer */
-  return kind && !(kind > (1 | KTAG) && (*kdesc(kind) == 'i' || *kdesc(kind) == 'b')) ? pys_alloc(n * 8) : pys_alloc_atomic(n * 8);
-}
-/* is d's key x, of entry e, equal to k (kind > 1): 1 or 0, or -1 where an __eq__ changed the table
-   or that entry, after which CPython's lookdict starts again. Out of dfind's loop, which compares
-   tuples of ints, bools and strs in place (keq's pure), and keeps the lookup's state in registers */
-__attribute__((noinline)) static int dkeyeq(Dict *d, I e, I x, I k) {
-  DICT_KEYEQ();
-  int32_t *ix = d->idx; int eq = keyeq(x, k, kdesc(d->kind));
-  return d->idx != ix || d->keys[e] != x ? -1 : eq;
-}
-/* The idx slot of entry e, whose key an __eq__ found equal while it moved the entry out of the
-   slot the probe read: it removed the entry and stored its key again (popitem(), then d[x] = v),
-   which gives the key the same entry and another slot, so dkeyeq's test holds. CPython's lookdict
-   returns the entry there, and its callers find the slot by the entry's position
-   (lookdict_index), as this does: starting again would call __eq__ once more. -1: the entry is
-   a hole (a None key's word is 0, as a hole's is), after which the lookup starts again (#1580) */
-__attribute__((noinline)) static I dmoved(Dict *d, I e) {
-  if (!dlive(d, e)) return -1;
-  uint64_t m = dmask(d), p = d->hs[e], i = p & m;
-  DICT_PROBE();
-  while (d->idx[i] != e + 1) { p >>= 5; i = (i * 5 + p + 1) & m; DICT_PROBE(); }
-  return (I)i;
-}
 /* The dict's table is runtime.py's (dicts): the probes of int and str keys, insertion, deletion,
    the rebuilds, the copies and the entry points the compiler calls. A lookup's result there is an
    idx slot, or below zero where the key is not there: -1 in a dict with no table, else -2 less the
-   slot an insertion of the key takes. What it asks of this file follows: the hash of a key that a
-   descriptor describes (pys_rt_hobj), the probes of such keys (pys_rt_dfind_obj), the KeyError,
-   whose text is a repr, and the count of the slots that probes visit (pys_rt_probe: DICT_PROBE,
-   which is nothing in the runtime and tools/dictprobe.c's counter there). The entry points that
-   return a promoting int's two words are runtime.py's too */
+   slot an insertion of the key takes, and the keys that a descriptor describes are runtime.py's
+   too. What it asks of this file follows: the KeyError, whose text is a repr, and the count of the
+   slots that probes visit (pys_rt_probe: DICT_PROBE, which is nothing in the runtime and
+   tools/dictprobe.c's counter there) */
 I pys_rt_dhash(Dict *d, I k);                       /* hsh of d's key k */
 I pys_rt_dfind(Dict *d, I k, I h);                  /* k's idx slot, its hash h, or below zero */
 I pys_rt_dbfind(Dict *d, Mpz *m, I h);              /* and of a key past 64 bits, its Mpz m */
@@ -3903,8 +3772,6 @@ void pys_dict_clear(Dict *d);
 void pys_dict_update(Dict *d, Dict *o);
 void pys_rt_probe(void) { DICT_PROBE(); }
 I pys_rt_hash_str(Str *s) { return pys_hash_str(s); }   /* (which tools/dictprobe.c counts: a str is hashed once) */
-/* (a copy in each of runtime.py's entry points that hash a key, as hobj was in each of this file's) */
-__attribute__((always_inline)) I pys_rt_hobj(I kind, I k) { return (I)hobj(kind, k); }
 /* runtime.py's lookups and steps, as this file's code and tools/dictprobe.c take them: *free is
    where to insert the key, left as it was where the dict has no table */
 static I dfind(Dict *d, I k, uint64_t h, I *free) {
@@ -3919,61 +3786,11 @@ static I dbfind(Dict *d, Mpz *m, uint64_t h, I *free) {
   if (free && r <= -2) *free = -2 - r;
   return -1;
 }
-static inline I dempty(Dict *d, uint64_t h) { return pys_rt_dempty(d, (I)h); }
 static inline I entry(Dict *d, I k) { return pys_dict_find(d, k); }
 static inline I dset(Dict *d, I k, uint64_t h, I v) { return pys_rt_dset(d, k, (I)h, v); }
 static inline void build(Dict *d, Dict *src, I size) { pys_rt_dbuild(d, src, size); }
 static inline void retable(Dict *r, Dict *d) { pys_rt_dretable(r, d); }
 static inline int clean(Dict *d) { return (int)pys_rt_dclean(d); }
-static I dfindo(Dict *d, I k, uint64_t h, I *free);
-/* the probes for key k, whose hash is h, over idx's m + 1 slots: k's idx slot or -1, and *free
-   where to insert it (the first hole or empty slot they met; after an __eq__, which may have
-   filled that hole, the one dempty finds then, as CPython's insertdict takes find_empty_slot's);
-   d's keys are tuples or objects (kind > 1, compared by keq or dkeyeq, an Any key's by dyn_keyeq
-   first): the probes of int and str keys are runtime.py's (dict_find_int, dict_find_str). objs 2:
-   the keys are hashed by CPython's hash (KTAG), so a key is found as itself before its hash is
-   compared, as compare_generic does, whatever the hash its __hash__ gives now; only it skips the
-   entries of int keys past 64 bits (kbig), whose slots hold -2**63, before it finds a key as
-   itself; in the other's tables such an entry never has the hash of a lookup of -2**63 (hbig):
-   its hash test skips it. */
-static inline __attribute__((always_inline)) I dlook(Dict *d, I k, uint64_t h, I *free, uint64_t m, int objs) {
-  I f = -1; int ran = 0;
-  for (uint64_t i = h & m, p = h;; p >>= 5, i = (i * 5 + p + 1) & m) {
-    DICT_PROBE();
-    int32_t e = d->idx[i];
-    if (!e) { if (free) *free = ran ? dempty(d, h) : f < 0 ? (I)i : f; return -1; }
-    if (e < 0) { if (f < 0) f = i; }
-    else if (objs == 2 && kbig(d, e - 1)) continue;   /* (a wide key's sentinel is never the native scalar query) */
-    else if (objs == 2 && d->keys[e - 1] == k) return i;
-    else if (d->hs[e - 1] == h) {
-      I x = d->keys[e - 1];
-      if (x == k) return i;
-      {
-        const char *s = kdesc(d->kind);
-        int eq = *s == 'T' ? keq(x, k, s, 1) : *s == 'A' && !s[1] ? dyn_keyeq((Dyn *)x, (Dyn *)k) : 2;
-        if (eq == 2) {
-          eq = dkeyeq(d, e - 1, x, k); ran = 1;
-          if (eq > 0 && d->idx[i] != e) { I j = dmoved(d, e - 1); if (j >= 0) return j; eq = -1; }
-        }
-        if (eq < 0) return dfindo(d, k, h, free);
-        if (eq) return i;
-      }
-    }
-  }
-}
-/* the probe of a table whose keys a descriptor describes: dfindc's where they are hashed by
-   CPython's hash, whose idx has size slots, a function of its own, else the generic one over
-   2*size slots, here (tools/dictprobe.c's build checks that only dfindc tests entries for a key
-   past 64 bits) */
-__attribute__((noinline)) static I dfindc(Dict *d, I k, uint64_t h, I *free) { return dlook(d, k, h, free, d->size - 1, 2); }
-__attribute__((noinline)) static I dfindo(Dict *d, I k, uint64_t h, I *free) {
-  if (!d->size) return -1;   /* (an __eq__ cleared the dict: the lookup that starts again finds no table) */
-  return d->kind & KTAG ? dfindc(d, k, h, free) : dlook(d, k, h, free, d->size * 2 - 1, 1);
-}
-__attribute__((always_inline)) I pys_rt_dfind_obj(Dict *d, I k, I h) {   /* (a copy in each caller: one call, dfindo's) */
-  I f = -1, i = dfindo(d, k, (uint64_t)h, &f);
-  return i >= 0 ? i : f < 0 ? -1 : -2 - f;
-}
 static _Noreturn NOMERGE void keyerr(Dict *d, I k) {
   Buf b = {0}; put(&b, "KeyError: ", 10); repr(&b, k, d->kind > 1 ? kdesc(d->kind) : d->kind ? "s" : "i"); put(&b, "", 1); pys_fail(b.p);
 }
@@ -4040,93 +3857,13 @@ static _Noreturn NOMERGE void bkeyerr(Mpz *m) {   /* the KeyError of a dict's ke
 #define LINEAR_PROBES 9
 I pys_rt_hash_long(I v);                             /* long_hash, which is runtime.py's */
 static inline I hint(I v) { return pys_rt_hash_long(v); }
-static I hstr(Str *s) { return (I)hstrd(s); }   /* hstrd caches both sentinel normalizations */
-static I hptr(I p) { uint64_t y = (uint64_t)p; y = y >> 4 | y << 60; return (I)y == -1 ? -2 : (I)y; }   /* _Py_HashPointer */
-static I hdbl(double v) {                            /* _Py_HashDouble; a NaN's is 0, as a float here has no identity */
-  /* v is m * 2**e for an int m of 53 bits: m * 2**e modulo 2**61 - 1 (where 2**61 is 1), with
-     v's sign, as CPython's loop over frexp's bits makes it */
-  if (!isfinite(v)) return isinf(v) ? (v > 0 ? 314159 : -314159) : 0;
-  const uint64_t M = (1ULL << 61) - 1;
-  uint64_t b, m, x; memcpy(&b, &v, 8);
-  int e = (int)(b >> 52 & 0x7ff);
-  m = b & ((1ULL << 52) - 1);
-  if (e) m |= 1ULL << 52; else e = 1;                /* (a subnormal's) */
-  e -= 1075;
-  e = e >= 0 ? e % 61 : 61 - 1 - ((-1 - e) % 61);
-  x = ((m << e) & M) | m >> (61 - e);
-  x = b >> 63 ? 0 - x : x;
-  return (I)x == -1 ? -2 : (I)x;
-}
-I pys_complex_hash(double re, double im) {   /* complex_hash: hash(re) + 1000003 * hash(im), as a Py_uhash_t */
-  uint64_t h = (uint64_t)hdbl(re) + 1000003ULL * (uint64_t)hdbl(im);
-  return h == (uint64_t)-1 ? -2 : (I)h;
-}
-static I hitem(I k, const char *d);
-static I htuple(I *t, I n, const char *e, int each) {   /* tuplehash of n items, of descriptors from e on (each), or all e */
-  uint64_t acc = 2870177450012600261ULL; I w[2];
-  for (I i = 0; i < n; i++) {
-    /* (an int item's hash, and a promoting int's that fits, in place: hitem's) */
-    I x = t[i], h = each && (*e == 'i' || (*e == 'J' && x != INT64_MIN)) ? hint(x) : hitem(each ? titem(t, n, i, e, w) : x, e);
-    acc += (uint64_t)h * 14029467366897019727ULL;
-    acc = acc << 31 | acc >> 33;
-    acc *= 11400714785074694791ULL;
-    if (each) e = skip(e);
-  }
-  acc += (uint64_t)n ^ (2870177450012600261ULL ^ 3527539ULL);
-  return acc == (uint64_t)-1 ? 1546275796 : (I)acc;
-}
-/* frozenset_hash: of the hashes of a frozenset's elements, which its table keeps (hs, -1 where a
-   slot holds none), in any order, as CPython's xors each shuffled one and then adds its size */
-static I hfset(Set *s) {
-  uint64_t h = 0;
-  for (uint64_t j = 0; j <= (uint64_t)s->mask; j++) {
-    uint64_t x = (uint64_t)s->hs[j];
-    if (s->hs[j] != -1) h ^= ((x ^ 89869747ULL) ^ (x << 16)) * 3644798167ULL;
-  }
-  h ^= ((uint64_t)s->len + 1) * 1927868237ULL;
-  h ^= (h >> 11) ^ (h >> 25);
-  h = h * 69069U + 907133923ULL;
-  return h == (uint64_t)-1 ? 590923713 : (I)h;
-}
-static I hitem(I k, const char *d) {                 /* the hash of a value k (a set's element, a tuple's item), by its descriptor */
-  if (*d == '?' || *d == 's' || *d == 'P' || *d == 'H') {   /* (an object's static type may hold None) */
-    if (!k) return NONE_HASH;                        /* (None: also a looked-up key's, see hval) */
-    k = unbox(k, d + (*d == '?'));
-    d += *d == '?';
-  }
-  switch (*d) {
-  case 'b': return k;
-  case 's': return hstr((Str *)k);
-  case 'f': return hdbl(dbl(k));
-  case 'T': return htuple((I *)k, d[1] - '0', d + 2, 1);
-  case 'F': return hfset((Set *)k);
-  case 'V': return htuple(((VTuple *)k)->a, ((VTuple *)k)->len, d + 1, 0);
-  case 'P': case 'C': case 'Y': return hptr(k);   /* (class objects: by identity, as object's) */
-  case 'U': if (!k) return NONE_HASH; d = umember(&k, d); return hitem(k, d);   /* (a union of classes: the object its box holds, #1452) */
-  case 'H': return ohash(k, d);
-  case 'A': return pys_dyn_hash((Dyn *)k);
-  case 'J': { opt_in(); Big x = jbig(k); return x.hi ? pys_mpz_hash(x.hi) : hint(x.lo); }   /* (a promoting int's two words) */
-  }
-  return hint(k);
-}
-/* is x, the element in slot j, equal to k (kind > 1; their hashes are): 1 or 0, or -1 where an
-   __eq__ changed the table or that slot, after which CPython's set_lookkey and set_add_entry start
-   again; add (set_add_entry's): 1 where x is equal, whatever changed (its found_active comes
-   before that test). A table of 8 slots is CPython's smalltable, which stays the same table when
-   it is rebuilt at that size, cleared or swapped (s &= t): only its slot j tells. Out of their
-   loops, as dkeyeq is out of dfind's */
-__attribute__((noinline)) static int sxeq(Set *s, uint64_t j, I x, I k, int add) {
-  I *keys = s->keys; uint64_t m = s->mask; int eq = eqv(x, k, ((Str *)s->kind)->s);
-  if (eq && add) return 1;
-  return (s->keys != keys && (m != 7 || s->mask != 7)) || s->keys[j] != x ? -1 : eq;
-}
-static int seq(Set *s, uint64_t j, I x, I k, int add) {   /* sxeq's answer, a tuple of ints, bools and strs in place */
-  const char *d = ((Str *)s->kind)->s; int eq = *d == 'T' ? keq(x, k, d, 1) : 2;
-  return eq == 2 ? sxeq(s, j, x, k, add) : eq;
-}
-/* hash(v) of a value of descriptor d (an object's by its class's __hash__: H<id>) */
-I pys_hash(I v, Str *d) { return hitem(v, d->s); }
-I pys_hash_id(void *p) { return hptr((I)p); }        /* object.__hash__ */
+static inline I hstr(Str *s) { return pys_rt_str_hash(s); }   /* (which caches both sentinel normalizations) */
+I pys_hash_id(void *p);                               /* runtime.py's: _Py_HashPointer, object.__hash__ */
+I pys_rt_hash_float(double v);                       /* _Py_HashDouble */
+I pys_rt_htuple(I *t, I n, const char *e, I each);   /* tuplehash */
+static inline I hptr(I p) { return pys_hash_id((void *)p); }
+static inline I hdbl(double v) { return pys_rt_hash_float(v); }
+static inline I htuple(I *t, I n, const char *e, int each) { return pys_rt_htuple(t, n, e, each); }
 /* ---------- dynamic values ----------
    A module whose first lines, before any code, hold the comment "# pystachy: dynamic-any"
    compiles typing.Any as a dynamic type (docs/dynamic-any.md). A value of it is a pointer to
@@ -4443,6 +4180,7 @@ static int dyn_keyeq(Dyn *a, Dyn *b) {
   if (dwide(a)) return pys_mpz_cmp((Mpz *)a->v, (Mpz *)b->v) == 0;
   return k == DK_STR ? a->v == b->v || pys_str_eq((Str *)a->v, (Str *)b->v) : k == DK_INT || k == DK_BOOL ? a->v == b->v : 2;
 }
+I pys_rt_dyn_keyeq(Dyn *a, Dyn *b) { return dyn_keyeq(a, b); }   /* (runtime.py's probes: 2 asks for the walk) */
 static _Noreturn NOMERGE void dyn_noorder(Dyn *a, Dyn *b, I op) {
   failf("TypeError: '%s' not supported between instances of '%s' and '%s'", op == 0 ? "<" : op == 1 ? "<=" : op == 2 ? ">" : ">=", DNAME(a), DNAME(b));
 }
@@ -4474,6 +4212,7 @@ I pys_dyn_cmp(Dyn *a, Dyn *b, I op) {   /* a OP b, op 0..3: < <= > >= */
 }
 /* an Any key's hash (hkey): a str's cached one in one call, else pys_dyn_hash's, which is the same */
 static uint64_t hdyn(Dyn *x) { return (uint64_t)(DKIND(x) == DK_STR ? hstr((Str *)x->v) : pys_dyn_hash(x)); }
+I pys_rt_hdyn(Dyn *x) { return (I)hdyn(x); }          /* (an Any key's hash, runtime.py's hkey's) */
 I pys_dyn_hash(Dyn *x) {
   switch (DKIND(x)) {
   case DK_NONE: return NONE_HASH;
@@ -5301,15 +5040,10 @@ Set *pys_set_copy(Set *s);
 List *pys_set_list(Set *s);
 void pys_rt_set_table(Set *s, I size);              /* an empty table of size slots */
 I pys_rt_set_clean(Set *s, I k, I h);               /* set_insert_clean: k's slot in a table without dummies, nor k */
-I *pys_rt_keymem(I kind, I n) { return keymem(kind, n); }
-I pys_rt_hitem(I k, I kind) { return hitem(k, ((Str *)kind)->s); }
-/* is x, the element in slot j, equal to k (kind > 1; their hashes are): seq's answer */
-I pys_rt_set_eq(Set *s, I j, I x, I k, I add) { return seq(s, (uint64_t)j, x, k, (int)add); }
 _Noreturn NOMERGE void pys_rt_set_keyerr(Set *s, I k) {   /* s.remove(k) of an element s has not */
   Buf b = {0}; put(&b, "KeyError: ", 10); repr(&b, k, s->kind > 1 ? ((Str *)s->kind)->s : s->kind ? "s" : "i"); put(&b, "", 1); pys_fail(b.p);
 }
 _Noreturn NOMERGE void pys_rt_bkeyerr(Mpz *m) { bkeyerr(m); }
-I pys_rt_khash(I kind) { return khash(kind); }      /* are a dict's keys hashed by CPython's hash, which a set takes as its own */
 /* has dict d no key k of the set's hash h (m: its Mpz past 64 bits; c: d keeps CPython's hashes) */
 I pys_rt_dict_lacks(Dict *d, I k, I h, Mpz *m, I c) { return (m ? dbfind(d, m, hbig(d, m), 0) : c ? dfind(d, k, (uint64_t)h, 0) : entry(d, k)) < 0; }
 LOOKUP I pys_set_int_find_any(Set *s, Dyn *query) {

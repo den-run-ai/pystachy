@@ -5,7 +5,7 @@ run without complaint: a write past a block, a stale slot that the collector wou
 read that breaks an alias rule, arithmetic that overflows unchecked, an identity that a
 companion loses, a set whose table is no longer CPython's slot for slot, a dict whose
 entries are no longer CPython's items, a repr, == or ordering of a value by its descriptor that
-is no longer CPython's. The heap model of
+is no longer CPython's, a key's hash or comparison that is not. The heap model of
 tools/rt_cpython/rt_heap.py must report every one of them at the size this test runs, and
 nothing in the code as it is.
 """
@@ -21,6 +21,9 @@ ROUNDS = "600"
 
 # (what the fault is, the text of runtime.py that it replaces, the replacement)
 SET_MUTANTS = [
+    ("an element's comparison misses the table an __eq__ replaced",
+     '    if (_rt.addr(_rt.getp(s, "Set.keys")) != _rt.addr(keys) and (m != 7 or _rt.get(s, "Set.mask") != 7)) or _rt.word(_rt.getp(s, "Set.keys"), j) != x:',
+     '    if _rt.word(_rt.getp(s, "Set.keys"), j) != x:'),
     ("an insertion's probe looks at one slot less beside the first",
      '        free = -1\n        again = False\n        while not again:\n            probes = 9 if i + 9 <= mask else 0',
      '        free = -1\n        again = False\n        while not again:\n            probes = 8 if i + 9 <= mask else 0'),
@@ -80,6 +83,9 @@ SET_MUTANTS = [
      '    while i < _rt.get(o, "Set.mask"):  # (an __eq__ may change o: its table is read again)'),
 ]
 DICT_MUTANTS = [
+    ("a lookup goes on after an __eq__ changed the dict",
+     '            if eq < 0:\n                return dict_find_obj(d, k, h)',
+     '            if eq < 0:\n                return -1'),
     ("a deleted entry keeps its key",
      '    _rt.put(_rt.getp(d, "Dict.keys"), e, 0)\n    _rt.put(_rt.getp(d, "Dict.vals"), e, 0)\n    dict_val_clear(d, e)',
      '    _rt.put(_rt.getp(d, "Dict.vals"), e, 0)\n    dict_val_clear(d, e)'),
@@ -248,6 +254,28 @@ WALK_MUTANTS = [
 ]
 
 
+KEY_MUTANTS = [
+    ("a tuple's hash takes another prime",
+     '        acc = _rt.wrap_add(acc, _rt.wrap_mul(h, -4417276706812531889))',
+     '        acc = _rt.wrap_add(acc, _rt.wrap_mul(h, -4417276706812531887))'),
+    ("a frozenset's hash shuffles its elements' hashes another way",
+     '            h = h ^ _rt.wrap_mul((x ^ 89869747) ^ _rt.shl(x, 16), 3644798167)',
+     '            h = h ^ _rt.wrap_mul((x ^ 89869746) ^ _rt.shl(x, 16), 3644798167)'),
+    ("an infinity's hash has the other sign",
+     '        return -314159 if b < 0 else 314159',
+     '        return 314159 if b < 0 else -314159'),
+    ("None's hash is 0",
+     '            return 4238894112  # (None, also a looked-up key\'s: hash(None) since CPython 3.12)',
+     '            return 0'),
+    ("a tuple key's ints are compared at its first item only",
+     '        if c == ord("i") or c == ord("b"):\n            if p != q:\n                return 0\n            e = _rt.offset(e, 1)',
+     '        if c == ord("i") or c == ord("b"):\n            if p != q and i == 0:\n                return 0\n            e = _rt.offset(e, 1)'),
+    ("a tuple key's strs are equal only as one object",
+     '            if p != q and (p == 0 or q == 0 or pys_str_eq(_rt.as_str(_rt.ptr(p)), _rt.as_str(_rt.ptr(q))) == 0):',
+     '            if p != q:'),
+]
+
+
 def check(runtime, part="memory"):
     # (--stop: a seeded bug's run ends at its first failure)
     return subprocess.run([sys.executable, os.path.join(ROOT, "tools", "rtcheck.py"), ROUNDS, "1", "--runtime", runtime, "--only", part, "--stop"],
@@ -266,16 +294,18 @@ class Memory(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             def run(j):
                 # (each against the part of the fuzz that is about its code)
-                name, old, new = (MUTANTS + SET_MUTANTS + DICT_MUTANTS + WALK_MUTANTS)[j]
+                name, old, new = (MUTANTS + SET_MUTANTS + DICT_MUTANTS + WALK_MUTANTS + KEY_MUTANTS)[j]
                 self.assertEqual(source.count(old), 1, f"{name}: runtime.py no longer has the text this mutant replaces")
                 path = os.path.join(tmp, f"runtime{j}.py")
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(source.replace(old, new))
                 k = len(MUTANTS) + len(SET_MUTANTS)
-                return name, check(path, "lists" if j < len(MUTANTS) else "sets" if j < k else "dicts" if j < k + len(DICT_MUTANTS) else "walks")
+                w = k + len(DICT_MUTANTS) + len(WALK_MUTANTS)
+                part = "lists" if j < len(MUTANTS) else "sets" if j < k else "dicts" if j < k + len(DICT_MUTANTS) else "walks" if j < w else "keys"
+                return name, check(path, part)
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-                for name, r in pool.map(run, range(len(MUTANTS) + len(SET_MUTANTS) + len(DICT_MUTANTS) + len(WALK_MUTANTS))):
+                for name, r in pool.map(run, range(len(MUTANTS) + len(SET_MUTANTS) + len(DICT_MUTANTS) + len(WALK_MUTANTS) + len(KEY_MUTANTS))):
                     with self.subTest(name):
                         self.assertNotEqual(r.returncode, 0, f"{name}: not found\n{r.stdout[-400:]}")
 

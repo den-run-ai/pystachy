@@ -63,8 +63,8 @@ compiler builds for runtime.py, in this process:
     (pys_format_str formatting with a nested spec, which calls runtime.c's pys_format, which calls
     pys_format_str) would recurse without end where nothing in the source shows a call. Recursion
     by name stays allowed. A cycle through a walk of a value by its descriptor (eqv, repr, and
-    the two with a depth guard) is not one: the walk goes as deep as the value's type and guards
-    a recursive alias itself, so a set of frozensets may compare its elements with the set's own
+    the two with a depth guard, and the hashes by descriptor) is not one: the walk goes as deep as
+    the value's type and guards a recursive alias itself, so a set of frozensets may compare its elements with the set's own
     functions, and a dict look a key up whose comparison looks up another dict's.
 The runtime the driver builds must also call no function that only a recent C library has under
 that name: glibc 2.38 compiles strtol(), atoi() and sscanf() to __isoc23_* names, which an older
@@ -134,6 +134,9 @@ DYN_WALKS = {"pys_dyn_eq", "pys_dyn_cmp", "pys_dyn_hash", "dyn_eqitem", "pys_rt_
 BY_DESC = {"eqv", "opv", "repr", "eqitem", "eqpair", "big_eq", "pys_rt_eqv", "pys_rt_opv", "pys_rt_repr_to", "pys_rt_eqitem",
            "pys_rt_eqpair", "pys_rt_big_eq", "pys_rt_repr_str", "pys_repr", "pys_eq", "pys_cmpop", "pys_eq_pair",
            "f.repr_walk", "f.eqv", "f.eqitem", "f.eqpair_walk", "f.opv", "f.dict_eq", "f.dict_eqpair"}
+# and the hashes of a value by its descriptor, which hash a tuple's items (an Any item through the
+# dynamic value's hash, in runtime.c): as deep as the value's type, as the walks above
+HASH_WALKS = {"f.hitem", "pys_rt_htuple", "f.hval"}
 # the messages of the subset's implicit checks that fire only on a bug of runtime.py: an index out
 # of range (its primitives' and s[i]'s), a zero divisor, a negative shift count, a float that does
 # not fit an int, a square root's domain (runtime.py raises what a caller may cause with raise)
@@ -1016,10 +1019,10 @@ def main():
     # as deep as the value's type, and its own guard counts the edges of a recursive alias (a set
     # of frozensets compares frozensets, and a dict's lookup of a key that holds a dict looks
     # that dict's keys up, with the set's and the dict's own functions)
-    graph = {n: set() if n in BY_DESC | DEEP_WALKS else v[3] for n, v in fns.items() if v[4] == "define"}
+    graph = {n: set() if n in BY_DESC | DEEP_WALKS | HASH_WALKS else v[3] for n, v in fns.items() if v[4] == "define"}
     for f, ops in rpy_ops.items():
         graph[f] = set()
-        for op, x, _ in ops if f not in BY_DESC | DEEP_WALKS else []:
+        for op, x, _ in ops if f not in BY_DESC | DEEP_WALKS | HASH_WALKS else []:
             g = pys.rtsym(x) if op == "rt" else x[1:] if op == "call" else ""
             if op == "rt" and g in rpy_ops:
                 graph[f].add("rt:" + g)

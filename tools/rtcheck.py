@@ -15,7 +15,7 @@ The memory code (lists, strs, sets and dicts in runtime.c's layouts, and the wal
 by its descriptor: repr, == and ordering) runs on a model of the heap that checks each access,
 tools/rt_cpython/rt_heap.py, against CPython's own list, str, set, dict, repr and comparisons.
 
-usage: python3 tools/rtcheck.py [N] [SEED] [--runtime FILE] [--only memory|lists|sets|dicts|walks] [--stop]
+usage: python3 tools/rtcheck.py [N] [SEED] [--runtime FILE] [--only memory|lists|sets|dicts|walks|keys] [--stop]
 (N rounds of cases, default 5000; FILE in place of runtime.py; the memory code's checks alone, or
 a part of them; --stop: end at the first failure)
 """
@@ -53,8 +53,8 @@ for flag in ("--runtime", "--only"):
         else:
             ONLY = ARGS[at + 1]
         del ARGS[at : at + 2]
-if ONLY not in ("", "memory", "lists", "sets", "dicts", "walks"):
-    sys.exit("rtcheck: --only takes memory, or lists, sets, dicts or walks for a part of it")
+if ONLY not in ("", "memory", "lists", "sets", "dicts", "walks", "keys"):
+    sys.exit("rtcheck: --only takes memory, or lists, sets, dicts, walks or keys for a part of it")
 HEAP = rt_heap.Heap(RTRECORDS)
 _rt.use(rt_heap.primitives(HEAP))
 rt = rt_heap.load(RUNTIME)
@@ -603,7 +603,9 @@ def fuzz_sets():
             C.setup()
             C.opt = int(mode == "big")
             Key.hook = None
-            kind = {"int": 0, "big": 0, "str": 1}.get(mode) if mode != "obj" else HEAP.new_str(b"P000", 0)
+            # (objects of a class that defines __hash__ and __eq__: H, hashed and compared by the
+            # program's methods, here Key's)
+            kind = {"int": 0, "big": 0, "str": 1}.get(mode) if mode != "obj" else HEAP.new_str(b"H000", 0)
             sets = []
             if mode == "obj":
                 pool = [Key(hv, v) for hv in (0, 0, 1, 8, 16, 17, -2, 1 << 40) for v in range(4)]
@@ -1570,6 +1572,131 @@ def fuzz_walks():
     same("walk-busy", wout(rt.pys_repr, HEAP.of(l), ds), ("ok", "[...]"), ())
 
 
+KEY_TYPES = ["T2ii", "T2is", "T3ibs", "T2iT2ii", "Vi", "T2Ji", "T2iO000", "T2i?i", "T2sT1s", "VT2ii"]
+
+
+def ktype(d):
+    # the type of descriptor d, as wtype makes them (O: an object of a class with __hash__, H)
+    def part(i):
+        c = d[i]
+        if c in "ibsfJ":
+            return (c,), i + 1
+        if c == "O":
+            return ("O",), i + 4
+        if c == "?":
+            t, j = part(i + 1)
+            return ("?", t), j
+        if c == "V":
+            t, j = part(i + 1)
+            return ("V", t), j
+        n = int(d[i + 1])
+        items, j = [], i + 2
+        for _ in range(n):
+            t, j = part(j)
+            items.append(t)
+        return ("T", items), j
+    return part(0)[0]
+
+
+def kdesc(t):
+    # wdesc's, but an object of a class with __hash__ is H<id>
+    return wdesc(t).replace("O000", "H000")
+
+
+def kvalue(t):
+    # a small value of type t, so that keys collide and repeat
+    k = t[0]
+    if k == "i":
+        return R.choice([0, 1, 2, 3, -1, 7, MAXI])
+    if k == "b":
+        return R.choice([False, True])
+    if k == "s":
+        return R.choice(["", "a", "b", "ab"])
+    if k == "J":
+        return R.choice([0, 1, -1, 1 << 64, -(1 << 70)])
+    if k == "O":
+        v = R.randrange(4)
+        return Key(v // 2, v)  # (equal objects hash alike; unequal ones may collide)
+    if k == "?":
+        return None if R.randrange(3) == 0 else kvalue(t[1])
+    if k == "V":
+        return tuple(kvalue(t[1]) for _ in range(R.randrange(3)))
+    return tuple(kvalue(x) for x in t[1])
+
+
+def fuzz_keys():
+    # hash() by descriptor against CPython's, of ints, bools, floats, None, objects with a __hash__,
+    # promoting ints, frozensets and tuples of them (a str's hash is not CPython's); and sets and
+    # dicts whose elements and keys are tuples: a set of tuples whose hashes are CPython's iterates
+    # in CPython's order, membership and the dict's items are CPython's
+    for _ in range(N):
+        HEAP.reset()
+        C.setup()
+        C.opt = 1
+        t = wtype(R.randrange(3), True) if R.randrange(2) else (R.choice([("i",), ("b",), ("f",), ("J",)]) if R.randrange(3) else ("F", ("i",)))
+        if t[0] == "J":
+            t = ("T", [("J",), ("i",)])
+        if t[0] in "LU" or has(t, "LU"):
+            t = ("T", [("i",), ("f",)])
+        v = wvalue(t)
+        p = wpy(v)
+        same("key-hash", outcome(rt.pys_hash, wlay(t, v), HEAP.as_str(HEAP.new_str(wdesc(t).encode(), 0))), outcome(lambda: hash(p)), (wdesc(t), p))
+    for _ in range(N):
+        HEAP.reset()
+        C.setup()
+        C.opt = 1
+        d = R.choice(KEY_TYPES)
+        t = ktype(d)
+        kd = kdesc(t)
+        kind = HEAP.new_str(kd.encode(), 0)
+        cpython_hash = "s" not in kd  # (a str's hash is not CPython's: those sets' order is not)
+        keys = [kvalue(t) for _ in range(R.randrange(1, 24))]
+        words = {}
+
+        def lay(v):
+            w = wlay(t, v)
+            words[w] = v
+            return w
+
+        # a set: its order, if its hashes are CPython's, and membership
+        s = rt.pys_set_new(kind)
+        ref = set()
+        for v in keys:
+            got = outcome(rt.pys_set_add, s, lay(v))
+            ref.add(v)
+            if got[0] != "ok":
+                same("key-set-add", got, ("ok", None), (kd, v))
+        have = [words[w] for w in HEAP.words(C.w(HEAP.of(rt.pys_set_list(s)) + 16), len(ref))]
+        same("key-set-items", have if cpython_hash else sorted(map(repr, have)), list(ref) if cpython_hash else sorted(map(repr, ref)), (kd, keys))
+        for _ in range(4):
+            q = kvalue(t)
+            same("key-set-has", outcome(rt.pys_set_has, s, lay(q)), ("ok", int(q in ref)), (kd, q, keys))
+        # a dict: get, del and its items in insertion order
+        dt = rt.pys_dict_new(kind, 0)
+        dref = {}
+        for i, v in enumerate(keys):
+            if R.randrange(4) == 0 and dref:
+                q = R.choice(list(dref)) if R.randrange(2) else kvalue(t)
+                got = outcome(rt.pys_dict_del, dt, lay(q))
+                want = ("ok", None) if q in dref else ("KeyError", "")
+                if q in dref:
+                    del dref[q]
+                same("key-dict-del", got[0], want[0], (kd, q, keys))
+            else:
+                rt.pys_dict_set(dt, lay(v), i)
+                dref[v] = i
+        for _ in range(4):
+            q = kvalue(t)
+            same("key-dict-get", outcome(rt.pys_dict_get, dt, lay(q), -1), ("ok", dref.get(q, -1)), (kd, q, keys))
+        a = HEAP.of(dt)
+        n = C.w(a + 16)
+        items = []
+        for e in range(n):
+            if rt.dict_live(dt, e):
+                items.append((words[C.w(C.w(a + 32) + 8 * e)], C.w(C.w(a + 40) + 8 * e)))
+        same("key-dict-items", items, list(dref.items()), (kd, keys))
+
+
 def u8count(data):
     # the code points of a str's bytes as runtime.c's u8char reads them: a sequence that chr()
     # writes, else a byte
@@ -2465,6 +2592,8 @@ if ONLY in ("", "memory", "dicts"):
     fuzz_dicts()
 if ONLY in ("", "memory", "walks"):
     fuzz_walks()
+if ONLY in ("", "memory", "keys"):
+    fuzz_keys()
 if ONLY != "":
     print(f"{cases} cases, {fails} failed")
     sys.exit(1 if fails else 0)

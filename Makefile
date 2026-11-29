@@ -199,26 +199,26 @@ bench-match: $(BENCH_COMPILER)
 # counts, so the run fails above a fixed limit; the timings it prints are for information only
 # (it includes runtime.c, whose dict tables are runtime.py's: llvm-link adds those, and their
 # probes call the counter that it defines). It also checks that the collector scans no key table
-# of ints, and those of strs, tuples and objects, and that only dfindc, runtime.c's probe of
-# CPython-hashed (KTAG) tables, tests entries for a key past 64 bits (kbig's -2**63): not
-# runtime.py's dict_find_str, the probe of every str key, its dict_find_int, that of native int
-# keys, which compares no strs, or dfindo, runtime.c's generic one, whose tuple items it compares
-# as dfindc does (keq)
+# of ints, and those of strs, tuples and objects, and that only dict_find_ktag, the probe of
+# CPython-hashed (KTAG) tables, tests entries for a key past 64 bits (dict_key_big's -2**63), in
+# the linked module that -O2 makes: not dict_find_str, the probe of every str key, dict_find_int,
+# that of native int keys, which compares no strs, or dict_find_obj, the generic one, whose tuple
+# items it compares as dict_find_ktag does (keq); all four are runtime.py's
 LLVMBIN = $(if $(PYSTACHY_LLVM),"$(PYSTACHY_LLVM)/")
 dictprobe: tools/dictprobe.c runtime.c runtime.py pystachy
 	mkdir -p build
 	./pystachy rt runtime.py -o build/dictprobe-rt.ll
 	$(LLVMBIN)clang -O2 -S -emit-llvm tools/dictprobe.c -o build/dictprobe.ll
 	@if grep -Eq '^define[^@]*@hobj[.(]' build/dictprobe.ll; then echo 'dictprobe: scalar-key hashing must inline hobj' >&2; exit 1; fi
-	@if [ "$$(grep -Ec '^define[^@]*@dfind[co]\(' build/dictprobe.ll)" != 2 ]; then echo 'dictprobe: build/dictprobe.ll must define dfindc and dfindo' >&2; exit 1; fi
-	@if [ "$$(grep -Ec '^define[^@]*@f\.dict_find_(int|str)\(' build/dictprobe-rt.ll)" != 2 ]; then echo 'dictprobe: build/dictprobe-rt.ll must define dict_find_int and dict_find_str' >&2; exit 1; fi
+	@if [ "$$(grep -Ec '^define[^@]*@f\.dict_find_(int|str|ktag|obj)\(' build/dictprobe-rt.ll)" != 4 ]; then echo 'dictprobe: build/dictprobe-rt.ll must define dict_find_int, dict_find_str, dict_find_ktag and dict_find_obj' >&2; exit 1; fi
 	@if sed -n '/^define[^@]*@f\.dict_find_str(/,/^}/p' build/dictprobe-rt.ll | grep -q -- '-9223372036854775808'; then echo 'dictprobe: the str-key probe (dict_find_str) must not test entries for wide int keys' >&2; exit 1; fi
 	@if sed -n '/^define[^@]*@f\.dict_find_int(/,/^}/p' build/dictprobe-rt.ll | grep -Eq '@(bcmp|memcmp|pys_str_eq|f\.same_str)\('; then echo 'dictprobe: dict_find_int, the probe of native int keys, must compare no strs (str keys use dict_find_str)' >&2; exit 1; fi
 	@if sed -n '/^define[^@]*@f\.dict_find_int(/,/^}/p' build/dictprobe-rt.ll | grep -q -- '-9223372036854775808'; then echo 'dictprobe: dict_find_int, the probe of native int keys, must not test entries for wide int keys (hbig)' >&2; exit 1; fi
-	@ktag=$$(sed -n '/^define[^@]*@dfindc(/,/^}/p' build/dictprobe.ll | grep -c -- '-9223372036854775808'); \
-	generic=$$(sed -n '/^define[^@]*@dfindo(/,/^}/p' build/dictprobe.ll | grep -c -- '-9223372036854775808'); \
-	if [ "$$ktag" -le "$$generic" ]; then echo "dictprobe: dfindc must test entries for wide int keys, and dfindo, the generic probe, must not: they compare $$ktag and $$generic words with -2**63" >&2; exit 1; fi
 	$(LLVMBIN)llvm-link build/dictprobe-rt.ll build/dictprobe.ll -o build/dictprobe.bc
+	$(LLVMBIN)opt -O2 -S build/dictprobe.bc -o build/dictprobe-opt.ll
+	@ktag=$$(sed -n '/^define[^@]*@f\.dict_find_ktag(/,/^}/p' build/dictprobe-opt.ll | grep -c -- '-9223372036854775808'); \
+	generic=$$(sed -n '/^define[^@]*@f\.dict_find_obj(/,/^}/p' build/dictprobe-opt.ll | grep -c -- '-9223372036854775808'); \
+	if [ "$$ktag" -le "$$generic" ]; then echo "dictprobe: dict_find_ktag must test entries for wide int keys, and dict_find_obj, the generic probe, must not: they compare $$ktag and $$generic words with -2**63" >&2; exit 1; fi
 	$(LLVMBIN)clang -O2 build/dictprobe.bc -o build/dictprobe -lm
 	build/dictprobe
 	PYSTACHY_GC_STRESS=1 build/dictprobe --hash-cache

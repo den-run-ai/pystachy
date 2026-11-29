@@ -356,11 +356,11 @@ and growth made of it, because one allocation may serve a `list[int]` context an
 A set's table is `runtime.py`'s as well: the probes, insertion, removal, the rebuilds,
 merges and differences, comparison, iteration and `pop`, for 64-bit elements and for the
 ints past 64 bits whose `Mpz` a second array holds. It is CPython 3.13's table, so a set
-of ints iterates in CPython's order. `runtime.py` hashes ints and strs itself. For an
-element that a type descriptor describes it calls `runtime.c`, whose hash and equality
-may run the program's `__hash__` and `__eq__`: every loop that makes such a call reads
-the table again afterwards, and starts again where CPython's does. The 8 slots of a new
-or cleared set are scanned whatever its kind; a larger table of ints is atomic.
+of ints iterates in CPython's order. `runtime.py` hashes its elements itself, with
+CPython's hashes but a str's: of ints, floats, None, tuples, frozensets and objects, whose
+`__hash__` and `__eq__` are the program's. Every loop that may run them reads the table
+again afterwards, and starts again where CPython's does. The 8 slots of a new or cleared
+set are scanned whatever its kind; a larger table of ints is atomic.
 
 So is a dict's: the entries in insertion order, the index over them, the probes of int
 and str keys, insertion, deletion and its holes, the rebuilds, `popitem`, the copies and
@@ -368,10 +368,15 @@ merges as CPython 3.13 sizes them, the views and a loop's steps. A lookup return
 index slot of the key, or a value below zero that names the slot an insertion takes, so
 that one probe serves both without a result in memory. An entry point that hashes a key
 keeps `runtime.c`'s shape: the hash and the choice of probe are inlined into it, and the
-probe is a function of its own. `runtime.c` keeps the hash of a key that a type
-descriptor describes and the probes of such keys, which may run the program's code, and
-four entry points whose result is two words. Each probe calls `pys_rt_probe`, which is
-empty in the runtime and counts slots in `tools/dictprobe.c`.
+probe is a function of its own: one for int keys, one for str keys, one for keys that a
+descriptor describes and CPython's hash hashes (the dict of a class with `__hash__`, or of a
+dynamic program), and the generic one. A tuple key's items that are ints, bools and strs
+are compared in the probe's loop; another item, which may run the program's `__eq__`, in a
+function of its own, after which the lookup starts again where the table or the entry
+changed. Each probe calls `pys_rt_probe`, which is empty in the runtime and counts slots in
+`tools/dictprobe.c`; `pys_rt_keyeq_probe` and `pys_rt_hash_generic_probe` count the keys it
+compares and hashes by their class. `runtime.c` keeps a dynamic value's hash and equality
+and the `KeyError`s.
 
 Dict value arrays follow the same rule. The compiler makes a dict whose values are ints,
 floats or bools with `pys_dict_new_atomic`, which sets the dict's `vatomic` word. Every value
@@ -504,6 +509,11 @@ values. After each operation the entries must be CPython's items in CPython's or
 every live entry must be on the probes of its hash, and holes and the entries past
 the last must hold nothing that the collector would keep.
 
+The keys of a type descriptor run against CPython too: `hash()` of ints, bools, floats,
+None, promoting ints, frozensets and tuples of them, a set of tuples iterating in CPython's
+order wherever their hashes are CPython's, and the membership and items of sets and dicts
+of tuples, some of whose items are objects with a `__hash__` of their own.
+
 The walks run on values of random types laid out as `runtime.c` lays them out: lists,
 dicts, sets, both kinds of tuple with promoting ints among their items, optional boxes,
 unions and objects whose `__eq__`, ordering and `__repr__` are the program's. `repr` must
@@ -552,9 +562,8 @@ container code move; the table gives the state and the order.
 | Unicode and other constant tables | 1,390 | Stay as data; `runtime.py` reads them through pure helpers. |
 | Lists and tuples | 840 | Next: the identity companion's entry points, counted tuples, `min`/`max`, then the sort. |
 | Strings | 620 | Slices, indexed text access and its hints, `chr`/`ord`, float text. Float formatting and parsing stay with libc. |
-| Keys by descriptor: their hashes, equality and probes | 460 | Next: the walks they call are `runtime.py`'s. The tables of sets and dicts, and their entry points, are too. |
 | Descriptor walks' services | 230 | Stays: the marks of reprs under way, boxes, reflection records and the errors formatted without allocating. The walks are `runtime.py`'s. |
-| Dynamic values | 1,230 | After the keys: boxes, dispatch and the `Any` operators. |
+| Dynamic values | 1,230 | Next: boxes, dispatch, the `Any` operators and their hashes; the keys that a descriptor describes, and their probes, are `runtime.py`'s. |
 | Promoting ints and `math` | 930 | Last: needs `mpz/` beside it. libm wrappers keep their LLVM-specific guards. |
 
 Each step adds the records it needs to `RTRECORDS` and removes the accessors that
