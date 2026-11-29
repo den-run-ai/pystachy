@@ -8201,13 +8201,54 @@ def hint1(k: int) -> int:
     return h if h != 0 else 1
 
 
+@_rt.inline
+@_rt.unchecked
+def hval_tuple(k: int, d: _rt.Ptr) -> int:
+    # hval of a fixed tuple, which is not None: an int, bool, str or str | None item (a key's
+    # tuple holds only those, objects and such tuples) is hashed in place, without walking its
+    # descriptor again; a promoting int (J) too, by its slot, or where that holds -2**63 by its Mpz
+    # word's hash (-2**63 itself has none)
+    n = _rt.byte_at(d, 1) - 48
+    t = _rt.ptr(k)
+    h = 2870177450012600261
+    e = _rt.offset(d, 2)
+    i = 0
+    while i < n:
+        x = _rt.word(t, i)
+        ec = _rt.byte_at(e, 0)
+        v = 0
+        if ec == ord("i") or ec == ord("b") or (ec == ord("J") and x != -9223372036854775807 - 1):
+            v = hint1(x)
+            e = _rt.offset(e, 1)
+        elif ec == ord("s") or (ec == ord("?") and _rt.byte_at(e, 1) == ord("s")):
+            v = str_key_hash(x) if x != 0 else -7046029254386353131
+            e = _rt.offset(e, 2 if ec == ord("?") else 1)
+        elif ec == ord("J") and pys_rt_opt_in() != 0:
+            m = _rt.ptr(_rt.word(t, n + i))
+            v = pys_mpz_hash(m) if not _rt.null(m) else pys_hash_int(x)
+            v = v if v != 0 else 1
+            e = _rt.offset(e, 1)
+        else:
+            v = hval(x, e)
+            if v == 0:
+                return 0
+            e = pys_rt_skip(e)
+        h = _rt.wrap_mul(h ^ v, 1099511628211)
+        i += 1
+    h = h ^ _rt.lshr(h, 29)
+    return h if h != 0 else 1
+
+
 @_rt.unchecked
 def hval(k: int, d: _rt.Ptr) -> int:
     # a tuple or object key's hash (or its item's) in a dict's own scheme, by its descriptor d,
     # never 0; 0 where d holds an H<id> (khash), before any item is hashed by its class: the
     # table then takes CPython's hash. The items before it are ints, strs, None, objects by
-    # identity and such tuples, which run no code
+    # identity and such tuples, which run no code. A tuple, the key that most often has a
+    # descriptor, first
     c = _rt.byte_at(d, 0)
+    if c == ord("T") and k != 0:
+        return hval_tuple(k, d)
     if c == ord("H") or c == ord("A") or (c == ord("?") and _rt.byte_at(d, 1) == ord("H")):
         return 0
     if c == ord("U"):
@@ -8257,39 +8298,7 @@ def hval(k: int, d: _rt.Ptr) -> int:
         return h if h != 0 else 1
     if c != ord("T"):
         return str_key_hash(k) if c == ord("s") else hint1(k)  # (a P<id>'s: its address's)
-    n = _rt.byte_at(d, 1) - 48
-    t = _rt.ptr(k)
-    h = 2870177450012600261
-    e = _rt.offset(d, 2)
-    i = 0
-    while i < n:
-        # an int, bool, str or str | None item (a key's tuple holds only those, objects and such
-        # tuples) is hashed in place, without walking its descriptor again; a promoting int (J)
-        # too, by its slot, or where that holds -2**63 by its Mpz word's hash (-2**63 itself has
-        # none)
-        x = _rt.word(t, i)
-        ec = _rt.byte_at(e, 0)
-        v = 0
-        if ec == ord("i") or ec == ord("b") or (ec == ord("J") and x != -9223372036854775807 - 1):
-            v = hint1(x)
-            e = _rt.offset(e, 1)
-        elif ec == ord("s") or (ec == ord("?") and _rt.byte_at(e, 1) == ord("s")):
-            v = str_key_hash(x) if x != 0 else -7046029254386353131
-            e = _rt.offset(e, 2 if ec == ord("?") else 1)
-        elif ec == ord("J") and pys_rt_opt_in() != 0:
-            m = _rt.ptr(_rt.word(t, n + i))
-            v = pys_mpz_hash(m) if not _rt.null(m) else pys_hash_int(x)
-            v = v if v != 0 else 1
-            e = _rt.offset(e, 1)
-        else:
-            v = hval(x, e)
-            if v == 0:
-                return 0
-            e = pys_rt_skip(e)
-        h = _rt.wrap_mul(h ^ v, 1099511628211)
-        i += 1
-    h = h ^ _rt.lshr(h, 29)
-    return h if h != 0 else 1
+    return hval_tuple(k, d)
 
 
 @_rt.noinline
@@ -8301,6 +8310,7 @@ def hash_by_class(k: int, d: _rt.Ptr) -> int:
     return hitem(k, d)
 
 
+@_rt.inline
 @_rt.unchecked
 def hkey(k: int, d: _rt.Ptr) -> int:
     # a tuple or object key's hash, or an Any key's (runtime.c's hdyn)
