@@ -27,7 +27,7 @@ from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, owner, retoken, short
 from src.pystachy_compiler.reflection import hook_of
-from src.pystachy_compiler.specs import BIG, BYTEARRAYC, COMPLEXC, GLUE, ITERS, JSONANY, METHODS, NONEVAR, RANGEC, RANGES, RTDATA
+from src.pystachy_compiler.specs import BIG, BYTEARRAYC, COMPLEXC, GLUE, ITERS, JSONANY, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA
 from src.pystachy_compiler.syntax import Node, has_kind, made_var, mentions, mk
 from src.pystachy_compiler.utils import ListLayout, builtin_key, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_callable, is_clsval, is_const, is_dict, is_fn, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
 
@@ -3659,12 +3659,30 @@ def gen_dyn_body(self, key: str) -> None:
                 # dict.__ior__ updates or raises: it never declines to the right's __ror__.
                 ok = self.scalar("and", [Val(ok, "bool"), self.ptr_cmp("!=", t, Val(self.dyn_type("dict[dyn,dyn]"), "dyntype"))])
             self.dyn_reflected(f, c, r, o, ps[1], ok)
+    if key.split(".")[0] in ["op5", "iop5"] and PERCENT + "$percent_format" in self.funcs:
+        # a str's % of any right operand: its formatting, as CPython's str.__mod__ formats it
+        # (another class's __rmod__ is not tried, above), of a format only the run time knows
+        hit = self.label()
+        rest = self.label()
+        self.cbr(self.dyn_test(o, ["str"]), hit, rest)
+        self.place(hit)
+        self.dyn_return(f, self.dyn_percent(self.dyn_payload(o, "str"), ps[1]))
+        self.place(rest)
     if key.startswith("call.") or key.startswith("has."):
         self.dyn_builtin_methods(f, key, o, ps[1:])
     if key.startswith("callv."):
         self.dyn_fn_arms(f, key, o, ps[1:])
     dyn_generator_arms(self, key, o)
     self.dyn_fallback(f, key, ps)
+
+
+def gen_dyn_percent(self, fmt: Val, args: Val) -> Val:
+    # fmt % args, of a str fmt, by lib's printf-style formatting (PERCENT's percent_format), which
+    # takes args as an Any value: what CPython's str.__mod__ gives of a format known only at run
+    # time, its errors included (the loader adds the module where a module that compiles Any as
+    # dynamic values has a %)
+    self.add(Ins("init", "", PERCENT))  # (its module's code, as an import runs it: nothing may import it)
+    return self.call_fn(self.funcs[PERCENT + "$percent_format"], [], [self.vnode(fmt), self.vnode(args)], "str")
 
 
 def dyn_generator_arms(self, key: str, o: Val) -> None:

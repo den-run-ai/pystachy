@@ -41,6 +41,7 @@ from src.pystachy_compiler.analysis import (
     own_specials,
     complex_values,
     object_values,
+    percent_values,
     range_values,
     read_names,
     rebound,
@@ -78,6 +79,7 @@ from src.pystachy_compiler.specs import (
     ITERS,
     JSONANY,
     MODNAMES,
+    PERCENT,
     MODULES,
     NOCALL,
     IMPLEMENTATION,
@@ -2845,6 +2847,16 @@ class Loader:
             self.order = [self.order[-1]] + self.order[:-1]
             for x in users:
                 x.deps[ITERS] = True
+        dyn = [FILES[k][2:] if FILES[k].startswith("./") else FILES[k] for k in DYNFILES if k < len(FILES)]
+        users = [x for x in self.order if (x.path[2:] if x.path.startswith("./") else x.path) in dyn and percent_values(x.body)] if not self.rtmode and len(self.dirs) > 0 and PERCENT not in self.mods else []
+        if len(users) > 0:
+            # % of an Any value, or of a format only the run time knows, in a module that compiles
+            # Any as dynamic values: lib's printf-style formatting (dyn_percent), whose module
+            # nothing imports where logging does not (as range's)
+            self.load(PERCENT, self.dirs[-1] + "/" + PERCENT + ".py", "")
+            self.order = [self.order[-1]] + self.order[:-1]
+            for x in users:
+                x.deps[PERCENT] = True
         if not self.rtmode and len(self.dirs) > 0 and JSONANY not in self.mods and "json" in self.mods and self.mods["json"].path == self.dirs[-1] + "/json.py" and len(DYNFILES) > 0:
             # json.loads() and json.dumps() of Any values (#779), which the compiler calls in the
             # modules that compile Any as dynamic values (Gen.json_any): lib's, whose module nothing

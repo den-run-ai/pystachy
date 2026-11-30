@@ -135,6 +135,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_builtin as dynamic_dyn_builtin,
     gen_dyn_builtin_methods as dynamic_dyn_builtin_methods,
     gen_dyn_builtin_takes as dynamic_dyn_builtin_takes,
+    gen_dyn_percent as dynamic_dyn_percent,
     gen_dyn_call as dynamic_dyn_call,
     gen_dyn_call_args as dynamic_dyn_call_args,
     gen_dyn_call_value as dynamic_dyn_call_value,
@@ -2326,6 +2327,9 @@ class Gen:
 
     def rtdata(self, sym: str) -> str:
         return dynamic_rtdata(self, sym)
+
+    def dyn_percent(self, fmt: Val, args: Val) -> Val:
+        return dynamic_dyn_percent(self, fmt, args)
 
     def dyn_boxable(self, t: str) -> str:
         return dynamic_dyn_boxable(self, t)

@@ -1129,8 +1129,11 @@ can still need an explicit `list[Any]` destination.
   `NotImplementedError`; its existing supported calls still work. Restoring the
   original callable's identity remains tracked by #858.
 
-- `%` of an `Any` str raises `TypeError`: printf-style formatting is implemented for a str that
-  is known as such, which formats `Any` values (`tests/deviations/dynany_str_mod.py`).
+- printf-style `%` formats `Any` values as CPython does: an `Any` right operand is a tuple's
+  items, a mapping's keys or one argument as the run time finds it, a number conversion takes an
+  object by `int()`, `__index__()` or `float()`, and a format held in `Any` (or a typed `str`
+  with an `Any` right operand) formats by lib's `_pystachy_percent`. Only a dict or a list
+  counts as a mapping (CPython takes any object with `__getitem__`).
 
 - A slice of an object through an `Any` value raises `TypeError`: its `__getitem__` would take a
   slice object, which Pystachy does not have (typed code rejects the slice at compile time).
