@@ -1075,8 +1075,14 @@ can still need an explicit `list[Any]` destination.
 - A builtin method read from an `Any` value (`xs.append`, `getattr(s, "split")`) is its bound
   method, a `builtin_function_or_method`: it calls as `xs.append(...)` does, binding and
   errors included, and compares equal to the same method of the same object. The same holds
-  for a method of a typed `str`, `list[Any]` or `dict[Any, Any]`. Builtin functions (`len`)
-  and methods of other typed values (`list[int]`, sets, files) cannot become `Any` values yet.
+  for a method of a typed `str`, `list[Any]` or `dict[Any, Any]`. Methods of other typed values
+  (`list[int]`, sets, files) cannot become `Any` values yet.
+
+- A builtin function (`len`, `sorted`, `print`, `math.sqrt`) is an `Any` value, the same object at
+  each read, called as typed code calls it with `Any` arguments, keywords included. A call that
+  typed code does not compile for that builtin raises `TypeError` saying so, where CPython raises
+  its own binding error or, for a `math` function of an `Any` value, returns its result
+  ([deviation](../tests/deviations/dynany_builtin_function_shapes.py)).
 
 - Calls of `Any` values and their methods take positional and keyword arguments, and what a
   typed call unpacks (a tuple's items, a dict display with str keys, a function's `**kwargs`).

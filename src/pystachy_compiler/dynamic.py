@@ -383,7 +383,9 @@ def gen_dyn_boxable(self, t: str) -> str:
         return f"a {typestr(t)} cannot become an Any value: its items are typed, and Any's containers hold Any items (make it a {which} from the start, or copy it)"
     if t.startswith("fn[d:") and t[t.find(":", 5) + 1 : -1] in ["str", "list[dyn]", "dict[dyn,dyn]"]:
         return ""  # (a method bound to a value an Any value holds, as dyn_builtin_method_values boxes it)
-    if t.startswith("fn[b:") or t.startswith("fn[d:") or t.startswith("fn[u:"):
+    if t.startswith("fn[b:"):
+        return ""  # (a builtin function, a constant box: dyn_fn_box; a builtin class is a class box)
+    if t.startswith("fn[d:") or t.startswith("fn[u:"):
         return f"a builtin function or method as an Any value is not supported yet ({typestr(t)})"
     if is_gen(t):
         why = self.dyn_boxable(gelem(t))
@@ -3694,6 +3696,26 @@ def dyn_builtin_method_values(self, key: str, o: Val) -> None:
         self.place(nxt)
 
 
+def dyn_builtin_fn_call(self, f: FnInfo, key: str, ft: str, args: list[Val]) -> None:
+    # a call of the box of builtin function value type ft = fn[b:name] (len, sorted, math.sqrt):
+    # the builtin's own call of the arguments, as typed code compiles name(...) of Any values.
+    # Optional, as a protocol method's case is: a call shape the builtin does not compile raises
+    # where it is made, instead of failing the program (the function as a value is no error)
+    name = ft[5:-1]
+    attempt = f"protocol:builtin:{name}:{key[len('callv.') :]}"
+    if attempt in self.xnot:
+        self.raise_("TypeError", self.sconst(f"{name}() of these arguments through an Any value is not supported"))
+        return
+    previous = self.xtry
+    self.xtry = attempt
+    try:
+        r = self.obj_call(Val("null", ft), self.dyn_call_args(key, args), "")
+        if not self.term:
+            self.dyn_return(f, r)
+    finally:
+        self.xtry = previous
+
+
 def dyn_bound_call(self, f: FnInfo, key: str, ft: str, o: Val, args: list[Val]) -> None:
     # a call of box o of builtin method value type ft = fn[d:m:T] (dyn_builtin_method_values):
     # its object's m called with the arguments, through call.<m>.<shape>, as the call of o.m(...)
@@ -3724,6 +3746,10 @@ def dyn_function_names(self, key: str, o: Val) -> None:
             m = ft[5 : ft.find(":", 5)]
             bt = ft[ft.find(":", 5) + 1 : -1]
             names = [m, tname(bt) + "." + m, ""]  # (CPython names the type of its object: bool.bit_length)
+        elif ft.startswith("fn[b:"):
+            path = ft[5:-1]
+            short_name = path[path.rfind(".") + 1 :]
+            names = [short_name, short_name, path[: path.rfind(".")] if "." in path else "builtins"]
         else:
             fm = dyn_packed_function(self, ft)
             if fm is None:
@@ -3794,6 +3820,10 @@ def gen_dyn_fn_arms(self, f: FnInfo, key: str, o: Val, args: list[Val]) -> None:
         self.place(hit)
         if ft.startswith("fn[d:"):
             dyn_bound_call(self, f, key, ft, o, args)
+            self.place(nxt)
+            continue
+        if ft.startswith("fn[b:"):
+            dyn_builtin_fn_call(self, f, key, ft, args)
             self.place(nxt)
             continue
         if ft == f"fn[m:{COMPLEXC}.__init__]":
@@ -5330,7 +5360,7 @@ def gen_dyn_fn_type(self, ft: str) -> str:
     self.dynfnt[ft] = name
     self.dynfuncs.append(ft)
     dt = Data("dyntype", name)
-    tn = "method" if ft.startswith("fn[m:") else "builtin_function_or_method" if ft.startswith("fn[d:") else "function"
+    tn = "method" if ft.startswith("fn[m:") else "builtin_function_or_method" if ft.startswith("fn[d:") or ft.startswith("fn[b:") else "function"
     dt.refs = [self.sconst("Z"), self.sconst(tn), "null"]
     # (a bound method's box is its identity, as each evaluation of o.m makes a new method object)
     dt.items = [Val(str(DK_FUNC), "int"), Val("-1", "int"), Val(str(DF_BOXID) if ft.startswith("fn[m:") or ft.startswith("fn[d:") else "0", "int")]
@@ -5352,7 +5382,7 @@ def gen_dyn_fn_box(self, v: Val) -> Val:
             t = gen_dyn_tagged_type(self, Val(v.v, cls), v.t[dot + 1 : -1])
             return Val(self.rt("pys_dyn_ref", "ptr", [f"ptr {t}", f"ptr {v.v}"]), DYN)
     t = self.dyn_fn_type(v.t)
-    if v.t.startswith("fn[f:"):
+    if v.t.startswith("fn[f:") or v.t.startswith("fn[b:"):
         g = "@dbx." + t[5:]
         if g not in self.dynboxes:
             self.dynboxes[g] = True
