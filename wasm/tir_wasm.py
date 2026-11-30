@@ -795,7 +795,10 @@ def spill_type(i: Inst, index: int) -> str:
         if key in RUNTIME:
             ll = rtll(rtsig(key)[0])
     wt = wasm_type(ll)
-    return "int" if wt == I64 else "float" if wt == F64 else "%i32"
+    if wt == I64:
+        # (a packed slot, which may hold a reference, stays a word the collector sees: %slot)
+        return "int" if i.t in SCALARS or i.op == "ovf" else "%slot"
+    return "float" if wt == F64 else "%i32"
 
 
 def generator_spills(fn: Func, labels: dict[str, int]) -> dict[str, list[Operand]]:
