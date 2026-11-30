@@ -558,15 +558,15 @@ container code move; the table gives the state and the order.
 
 | Section of `runtime.c` | Lines | Plan |
 |---|---:|---|
-| Collector and page heap | 860 | Stays. |
-| Exception unwinding and tracebacks | 860 | Stays: the Itanium ABI's tables and personality, and the line tables that a traceback reads. |
+| Collector and page heap | 870 | Stays. |
+| Exception unwinding and tracebacks | 930 | Stays: the Itanium ABI's tables and personality, and the line tables that a traceback reads. |
 | I/O, processes, time, `select`, `errno`, temporary directories | 2,340 | Stays: system calls and libc streams. Buffering policy and text decoding can move later. |
 | Unicode and other constant tables | 1,390 | Stay as data; `runtime.py` reads them through pure helpers. |
 | Lists and tuples | 840 | Next: the identity companion's entry points, counted tuples, `min`/`max`, then the sort. |
 | Strings | 620 | Slices, indexed text access and its hints, `chr`/`ord`, float text. Float formatting and parsing stay with libc. |
 | Descriptor walks' services | 230 | Stays: the marks of reprs under way, boxes, reflection records and the errors formatted without allocating. The walks are `runtime.py`'s. |
-| Dynamic values | 820 | `==`, `!=`, the orderings, the hashes and the truth of `Any` values are `runtime.py`'s, and so are their `len()`, items, membership, slices, list methods and `dict.update`. Next: iteration (`runtime.c`'s `DynIter`, which a list's extend by an iterator also drives), once #1796 to #1801 land, which give these and iteration sets of `Any`; then argument binding, then the operators (after #1771, which changes them). The boxes, the `DynType`s and the tests of a box's type (`pys_dyn_isa`, `pys_dyn_role_isa`) stay: `tools/lean_boundary` models those tests and reads `pys_dyn_ref` and `gc_box`'s C. |
-| Promoting ints and `math` | 930 | Last: needs `mpz/` beside it. libm wrappers keep their LLVM-specific guards. |
+| Dynamic values | 870 | `==`, `!=`, the orderings, the hashes and the truth of `Any` values are `runtime.py`'s, and so are their `len()`, items, membership, slices, list methods and `dict.update`. Next: iteration (`runtime.c`'s `DynIter`, which a list's extend by an iterator also drives), once #1796 to #1801 land, which give these and iteration sets of `Any`; then argument binding, then the operators (after #1771, which changes them). The boxes, the `DynType`s and the tests of a box's type (`pys_dyn_isa`, `pys_dyn_role_isa`) stay: `tools/lean_boundary` models those tests and reads `pys_dyn_ref` and `gc_box`'s C. |
+| Promoting ints and `math` | 960 | Last: needs `mpz/` beside it. libm wrappers keep their LLVM-specific guards. |
 
 Each step adds the records it needs to `RTRECORDS` and removes the accessors that
 `runtime.c` then no longer has to export. What a section still needs from runtime mode
