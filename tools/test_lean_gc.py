@@ -247,5 +247,50 @@ class ArrayKindTests(unittest.TestCase):
             gc.check_all(snapshot, CHECKER)
 
 
+class BoxPayloadTests(unittest.TestCase):
+    """A list or dict that becomes an Any value by reference (dyn.ref) is a box's payload, whose
+    arrays the runtime writes boxes into, in the functions of
+    tests/programs/inference/dynany_box_gc_payloads.py. The box is a use of the container at its own
+    type and at its DynType's payload type (BOXES), whatever the signature's %ptr says: a list made
+    atomic, as a compiler bug could make it, and an int list given the box of a list of Any values
+    are rejected, where a function whose containers only become boxes was not checked at all."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not CHECKER.is_file():
+            if os.environ.get("LEAN_BOUNDARY_REQUIRED") == "1":
+                raise RuntimeError("Lean checker required for box payload controls")
+            raise unittest.SkipTest("build the Lean boundary checker")
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.temp.cleanup)
+        cls.snapshot = inspect(ROOT / "tests/programs/inference/dynany_box_gc_payloads.py", Path(cls.temp.name) / "boxes")
+
+    def record(self, snapshot, symbol):
+        report, _ = gc.check_all(snapshot, CHECKER)
+        return next(r for r in report["records"] if r["function"] == symbol)
+
+    def test_original_proves_every_box(self):
+        report, code = gc.check_all(copy.deepcopy(self.snapshot), CHECKER)
+        self.assertEqual(code, 0, [r for r in report["records"] if r["status"] != "accepted"])
+        self.assertEqual(report["proved_obligations"], report["obligations"])
+        self.assertEqual(self.record(copy.deepcopy(self.snapshot), "@f.made")["status"], "accepted")
+
+    def test_atomic_payloads_are_rejected(self):
+        # (made's list and mapped's dict become boxes alone; held's list is also in a typed variable)
+        for symbol, maker, atomic in (("@f.made", "list.new", "list.new_atomic"), ("@f.held", "list.new", "list.new_atomic"),
+                                      ("@f.mapped", "dict.new", "dict.new_atomic")):
+            with self.subTest(symbol=symbol):
+                snapshot = copy.deepcopy(self.snapshot)
+                ArrayKindTests.maker(ArrayKindTests.function(snapshot, symbol), maker)["text"] = atomic
+                self.assertEqual(self.record(snapshot, symbol)["status"], "rejected")
+
+    def test_int_list_in_a_box_of_any_values_is_rejected(self):
+        snapshot = copy.deepcopy(self.snapshot)
+        boxed = ArrayKindTests.maker(ArrayKindTests.function(snapshot, "@f.ints"), "dyn.ref")
+        self.assertEqual(boxed["operands"][0]["value"], "@pys_dyntype_intlist")
+        boxed["operands"][0]["value"] = "@pys_dyntype_list"
+        self.assertEqual(self.record(snapshot, "@f.ints")["status"], "rejected")
+
+
 if __name__ == "__main__":
     unittest.main()

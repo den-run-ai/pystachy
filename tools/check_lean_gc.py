@@ -19,8 +19,9 @@ and key kind), a runtime copy or column (an operand's), a phi or select (its ope
 may be what its declared type allows: either kind of a numeric array, a scanned other. A memory
 word is typed once for the program (memory_types; an open global by what its stores hold), and a
 list's items or a dict's values that a declared result type leaves open are scanned. That rests on
-every use that stores, passes or returns such a value being checked, in every function: a program
-is proved where Lean accepts each of its functions.
+every use that stores, passes or returns such a value being checked, in every function (a
+container a runtime function takes as a pointer, as an Any box's payload, at its own type and its
+box's payload type, BOXES): a program is proved where Lean accepts each of its functions.
 """
 from __future__ import annotations
 
@@ -254,6 +255,10 @@ COPIES = frozenset({"list.slice", "list.slice_step", "list.copy", "list.add", "l
 NUMERIC_MAKERS = {"list.new_atomic": [ATOMIC], "list.from_const": [ATOMIC], "range.list": [ATOMIC],
                   "bytes.list": [ATOMIC], "m.floats": [ATOMIC, SCANNED], "m.ufloats": [ATOMIC]}
 COLUMNS = {"dict.keys": KEYS, "dict.values": "", "set.list": ""}
+# The payload type of the boxes of each builtin container DynType (runtime.c's): the runtime writes
+# boxes into the arrays of a list, dict or set that dyn.ref makes such a box of, through Any.
+BOXES = {"@pys_dyntype_list": "list[dyn]", "@pys_dyntype_dict": "dict[dyn,dyn]", "@pys_dyntype_set": "set[dyn]",
+         "@pys_dyntype_frozenset": "frozenset[dyn]"}
 
 # Runtime functions that write words into an array of their receiver (specs.py's RUNTIME with wL or
 # wD; removals, pops and clears write none, and a big int's other words are in dbig, kbig and sbig):
@@ -760,6 +765,13 @@ def normalize(snapshot, fn, memory=None, declared=None):
                         required.update(open_results(fn.get("return_representation") or ""))
                     if kind in ("mem.store", "mach.store") and position == 1 and args[0]["type"].startswith("&"):
                         views.append(args[0]["type"][1:])
+                    if kind == "rt" and operand["type"] == "%ptr" and family(types.get(operand["value"], "")):
+                        # (a container a runtime function takes as a pointer, as dyn.ref's payload or
+                        # dyn.update's receiver, is used at its own type; a box dyn.ref makes of it,
+                        # at its DynType's payload type too)
+                        views.append(types[operand["value"]])
+                        if op["text"] == "dyn.ref" and position == 1:
+                            views.append(BOXES.get(args[0]["value"], ""))
                     key = memory_key(context, producers, args[0]["value"]) if kind in ("mem.store", "mach.store") \
                         and position == 1 and direct_access(op) else None
                     if key in words or key in invariants:
@@ -924,12 +936,18 @@ def explain(candidate, origins):
 
 def relevant(fn, declared, stored=frozenset()):
     """Whether fn uses a list, dict or set whose arrays may hold pointers: by an operand's view, its
-    return type, a store's memory or a callee's parameter (declared: symbol -> parameter types), or
+    return type, a store's memory or a callee's parameter (declared: symbol -> parameter types), a
+    runtime function's pointer operand's own type or a box of a container DynType (BOXES), or
     writes such an array or a memory word whose stores are checked (stored: its addresses)."""
     def restricts(typ):
         return any(tags is not None for _, tags in arrays(typ))
+    types = {f"%t{n}": op["type"] for block in fn["blocks"] for op in block["operations"] for n in op["results"]}
     for block in fn["blocks"]:
         for op in block["operations"]:
+            if op["op"] == "rt" and op["text"] == "dyn.ref" and op["operands"] and op["operands"][0]["value"] in BOXES:
+                return True
+            if op["op"] == "rt" and any(a["type"] == "%ptr" and restricts(types.get(a["value"], "")) for a in op["operands"]):
+                return True
             if op["op"] in ("mem.store", "mach.store") and op["operands"] and op["operands"][0]["value"] in stored:
                 return True
             if any(restricts(a["type"]) for a in op["operands"]):
