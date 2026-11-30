@@ -15,10 +15,10 @@ not the table.
 """
 from __future__ import annotations
 
-from src.pystachy_compiler.dataflow import forward_fixpoint, live_values
+from src.pystachy_compiler.dataflow import forward_fixpoint, live_values, truth_read
 from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, slot_register, tmpname
 from src.pystachy_compiler.union_proof import proof_number
-from src.pystachy_compiler.union_state import UnionState, pkey, union_join
+from src.pystachy_compiler.union_state import LiveAt, UnionState, pkey, union_join
 
 # (the types an op names that DynamicProof's domains hold, where it names none: a list each op
 # would make otherwise, which none writes, #1644)
@@ -114,11 +114,12 @@ class DynTypes:
 
 
 class DynamicProof:
-    def __init__(self, fn: IFn, types: DynTypes):
+    def __init__(self, fn: IFn, types: DynTypes, live: dict[str, LiveAt] | None = None, blocks: dict[str, int] | None = None):
         self.fn = fn
         self.types = types
         self.base: dict[str, list[str]] = {}
-        self.blocks: dict[str, int] = {}
+        # (each label's block's position: gen_verify's, where it gives it, #1644)
+        self.blocks: dict[str, int] = {} if blocks is None else blocks
         self.private: dict[str, str] = {}
         self.bad: list[str] = []
         self.badblocks: list[str] = []
@@ -185,7 +186,8 @@ class DynamicProof:
                 self.private[slot_register(i)] = i.t
         for bn in range(len(fn.blocks)):
             b = fn.blocks[bn]
-            self.blocks[b.label] = bn
+            if blocks is None:
+                self.blocks[b.label] = bn
             for i in b.code:
                 # An address is private only if EVERY use is a direct load/store.
                 # Passing it to a callee, aliasing it or using machine addressing
@@ -195,7 +197,8 @@ class DynamicProof:
                     v = i.a[j].v
                     if v in self.private and (j != 0 or (i.op != "mem.load" and i.op != "mem.store")):
                         del self.private[v]
-        self.livevalues: dict[str, dict[str, bool]] = live_values(fn, self.blocks)
+        # (gen_verify gives each proof of a function the same liveness, #1644)
+        self.livevalues: dict[str, LiveAt] = live_values(fn, self.blocks) if live is None else live
 
     def key(self, s: UnionState, v: str, tag: bool = False) -> str:
         # the state's key of value v, a box or (tag) a DynType; a constant's key gets its tag
@@ -409,19 +412,21 @@ class DynamicProof:
             self.transfer(s, i, label, False)
         last = b.code[-1]
         if last.op == "cbr":
+            v = last.a[0].v
             targets.extend(last.b)
-            edges.append(s.conditional(last.a[0].v, True))
-            s.cond(last.a[0].v, False)
+            edges.append(s.conditional(v, True, truth_read(self.fn, self.blocks, self.livevalues, v, b.label, last.b[0])))
+            s.cond(v, False, truth_read(self.fn, self.blocks, self.livevalues, v, b.label, last.b[1]))
             edges.append(s)
         elif last.op == "check":
+            v = last.a[0].v
             targets.append(last.b[0])
             key = last.x if last.x != "" else last.s
             if key in self.fn.cold:
-                edges.append(s.conditional(last.a[0].v, False))
+                edges.append(s.conditional(v, False, truth_read(self.fn, self.blocks, self.livevalues, v, b.label, self.fn.cold[key])))
                 targets.append(self.fn.cold[key])
-                s.cond(last.a[0].v, True)
+                s.cond(v, True, truth_read(self.fn, self.blocks, self.livevalues, v, b.label, last.b[0]))
             else:
-                s.cond(last.a[0].v, False)
+                s.cond(v, False, truth_read(self.fn, self.blocks, self.livevalues, v, b.label, last.b[0]))
             edges.append(s)
         elif last.op == "switch" and len(last.a) > 0 and last.a[0].v in self.numbers and len(last.a) == len(last.b):
             # A class dispatcher: each case takes the tags of its class number, and the

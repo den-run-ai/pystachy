@@ -5,11 +5,11 @@ The worklist joins tag possibilities and loses equalities/conditional implicatio
 stable. It keeps one state per block, not a product of whole-function execution paths.
 """
 from __future__ import annotations
-from src.pystachy_compiler.dataflow import forward_fixpoint, live_values
+from src.pystachy_compiler.dataflow import forward_fixpoint, live_values, truth_read
 from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, Val, slot_register, tmpname
 from src.pystachy_compiler.specs import BIG, FXBIT, RAWW, RUNTIME
 from src.pystachy_compiler.symbols import ClassInfo
-from src.pystachy_compiler.union_state import UnionState, intersect_tags, pkey, union_join, union_tags
+from src.pystachy_compiler.union_state import LiveAt, UnionState, intersect_tags, pkey, union_join, union_tags
 from src.pystachy_compiler.utils import gelem, is_dict, is_gen, is_opt, is_set, is_union, is_vtuple, nullable_union_members, rt_generic, rtsig, targs, umembers
 
 
@@ -416,7 +416,7 @@ def private_optional_reads(fn: IFn, narrowed: dict[str, dict[str, bool]], at: di
 
 
 class UnionProof:
-    def __init__(self, fn: IFn, utags: dict[str, int], calls: dict[str, dict[str, dict[str, int]]] | None = None, globals: dict[str, str] | None = None, declarations: list[Val] | None = None, consts: dict[str, Data] | None = None, narrowed: dict[str, dict[str, bool]] | None = None, kin: dict[str, dict[str, bool]] | None = None, unions: bool = True, classes: dict[str, ClassInfo] | None = None, ureads: dict[str, dict[str, bool]] | None = None):
+    def __init__(self, fn: IFn, utags: dict[str, int], calls: dict[str, dict[str, dict[str, int]]] | None = None, globals: dict[str, str] | None = None, declarations: list[Val] | None = None, consts: dict[str, Data] | None = None, narrowed: dict[str, dict[str, bool]] | None = None, kin: dict[str, dict[str, bool]] | None = None, unions: bool = True, classes: dict[str, ClassInfo] | None = None, ureads: dict[str, dict[str, bool]] | None = None, live: dict[str, LiveAt] | None = None, blocks: dict[str, int] | None = None):
         self.fn = fn
         self.classes: dict[str, ClassInfo] = {} if classes is None else classes
         # (the effects of each call op of fn, by its op, s and x, where they are known
@@ -454,7 +454,8 @@ class UnionProof:
         self.memtypes: dict[str, str] = {}
         self.declaredtypes: dict[str, str] = {}  # (declared(), by value)
         self.defs: dict[str, Ins] = {}
-        self.blocks: dict[str, int] = {}
+        # (each label's block's position: gen_verify's, where it gives it, #1644)
+        self.blocks: dict[str, int] = {} if blocks is None else blocks
         self.raw: dict[str, bool] = {}
         self.rawslots: dict[str, bool] = {}
         self.bitsneeded: dict[str, bool] = {}
@@ -520,7 +521,8 @@ class UnionProof:
             self.typebase(pkey("MU:", v), i.t)
         for bn in range(len(fn.blocks)):
             b = fn.blocks[bn]
-            self.blocks[b.label] = bn
+            if blocks is None:
+                self.blocks[b.label] = bn
             for i in b.code:
                 for number in i.r:
                     v = tmpname(number)
@@ -675,7 +677,8 @@ class UnionProof:
                 self.base["MB:" + v] = [self.memtypes[v]]
         # Facts matter only while their value or storage address can still be read.
         # Retaining completed selectors at every later join multiplies unrelated work.
-        self.livevalues: dict[str, dict[str, bool]] = live_values(fn, self.blocks)
+        # (gen_verify gives each proof of a function the same liveness, #1644)
+        self.livevalues: dict[str, LiveAt] = live_values(fn, self.blocks) if live is None else live
 
     def transport_closure(self, i: Ins, vals: dict[str, bool], slots: dict[str, bool], bits: bool) -> None:
         r = tmpname(i.r[0]) if len(i.r) > 0 else ""
@@ -1305,19 +1308,21 @@ class UnionProof:
                 edges.append(ex)
         last = b.code[-1]
         if last.op == "cbr":
+            v = last.a[0].v
             dests.extend(last.b)
-            edges.append(s.conditional(last.a[0].v, True))
-            s.cond(last.a[0].v, False)
+            edges.append(s.conditional(v, True, truth_read(self.fn, self.blocks, self.livevalues, v, label, last.b[0])))
+            s.cond(v, False, truth_read(self.fn, self.blocks, self.livevalues, v, label, last.b[1]))
             edges.append(s)
         elif last.op == "check":
+            v = last.a[0].v
             dests.append(last.b[0])
             ck = last.x if last.x != "" else last.s
             if ck in self.fn.cold:
-                edges.append(s.conditional(last.a[0].v, False))
+                edges.append(s.conditional(v, False, truth_read(self.fn, self.blocks, self.livevalues, v, label, self.fn.cold[ck])))
                 dests.append(self.fn.cold[ck])
-                s.cond(last.a[0].v, True)
+                s.cond(v, True, truth_read(self.fn, self.blocks, self.livevalues, v, label, last.b[0]))
             else:
-                s.cond(last.a[0].v, False)
+                s.cond(v, False, truth_read(self.fn, self.blocks, self.livevalues, v, label, last.b[0]))
             edges.append(s)
         elif last.op == "switch" and last.a[0].v in self.tagvals:
             key = self.tag(s, last.a[0].v)

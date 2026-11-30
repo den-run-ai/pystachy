@@ -16,6 +16,7 @@ from src.pystachy_compiler.ir import Blk, IFn, Ins, NOLABELS, Val, slot_register
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.syntax import Node
 from src.pystachy_compiler.specs import IROPS
+from src.pystachy_compiler.dataflow import live_sets
 from src.pystachy_compiler.union_state import UnionState, union_join
 from src.pystachy_compiler.union_proof import UnionProof, proof_number, simple_union_proof
 
@@ -425,6 +426,39 @@ class UnionProofTests(unittest.TestCase):
         before.adopt(union_join(before.conditional("U:%t1", True), before.conditional("U:%t1", False)))
         merged.narrow("U:%t1", [])
         self.assertTrue(state.same(before))
+
+    def test_retain_rebases_each_group_on_its_least_kept_key(self):
+        # (retain rebases equalities in place rather than rebuilding them in sorted order, #1644:
+        # each kept key's representative is the least kept key that shared its old one)
+        def rebuilt(eq, kept):
+            representatives, equal = {}, {}
+            for k in sorted(eq):
+                if k in kept:
+                    representatives.setdefault(eq[k], k)
+                    equal[k] = representatives[eq[k]]
+            return equal
+
+        groups = [
+            {"U:%t1": "U:%t1", "U:%t2": "U:%t1", "U:%t3": "U:%t1", "U:%t9": "U:%t9"},
+            {"U:%t5": "U:%t2", "U:%t3": "U:%t2", "U:%t4": "U:%t4", "U:%t7": "U:%t4"},
+            {"U:%t2": "U:%t1", "U:%t1": "U:%t3", "U:%t3": "U:%t3", "U:%t4": "U:%t2"},
+            {"U:%t8": "U:%t8", "U:%t6": "U:%t8", "M:@g": "U:%t8"},
+        ]
+        for eq in groups:
+            for dead in [[], ["%t1"], ["%t3"], ["%t1", "%t2"], ["%t8"], ["%t4", "%t5"]]:
+                for owned in (False, True):
+                    with self.subTest(eq=eq, dead=dead, owned=owned):
+                        names = [k[k.find(":") + 1:] for k in eq]
+                        values = {v: True for v in names if v not in dead}
+                        s = UnionState({}, ["int", "str"])
+                        s.eq = dict(eq) if owned else eq
+                        before = dict(eq)
+                        if owned:
+                            s.mine = 63
+                        s.retain(live_sets({"b": values})["b"])
+                        kept = {k for k in eq if not k[k.find(":") + 1:].startswith("%") or k[k.find(":") + 1:] in values}
+                        self.assertEqual(s.eq, rebuilt(eq, kept))
+                        self.assertEqual(eq, before)
 
     def test_union_store_into_recursive_alias_admits_all_source_members(self):
         g = Gen()
