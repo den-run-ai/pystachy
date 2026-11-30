@@ -1,7 +1,7 @@
 # Pystachy code mode
 
-Compile short Python programs to WebAssembly and run them with host tools, in Node 22 or later,
-Deno or a browser. The package holds everything it needs: the
+Compile short Python programs to WebAssembly and run them with host tools, in Node 22 or later
+or a browser. The package holds everything it needs: the
 [Pystachy](https://github.com/den-run-ai/pystachy) source compiler and runtime as WebAssembly,
 and Pystachy's library as `lib.bundle`. Nothing is installed or downloaded at run time, and no
 native compiler or LLVM is used.
@@ -25,7 +25,7 @@ codeMode.close();
 compile resolves too, with the compiler's diagnostics in `stderr` and a nonzero status, so an
 agent can correct its code and try again.
 
-Programs run on worker threads where shared memory allows: always in Node and Deno, and in a
+Programs run on worker threads where shared memory allows: always in Node, and in a
 browser on a cross-origin isolated page (`Cross-Origin-Opener-Policy: same-origin` and
 `Cross-Origin-Embedder-Policy: require-corp`). There a tool may return a promise, a run can have
 a deadline (`executionTimeoutMs`), and the page keeps running. Elsewhere programs run on the

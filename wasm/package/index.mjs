@@ -1,5 +1,5 @@
 // Pystachy code mode: compile Python snippets to WebAssembly and run them with host tools, from
-// this package's files alone, in Node 22 or later, Deno or a browser. No native compiler, LLVM or
+// this package's files alone, in Node 22 or later or a browser. No native compiler, LLVM or
 // repository checkout is needed (wasm/README.md, "Deploying code mode").
 import { createWebCodeMode } from "./web.mjs";
 import { createWorkerCodeMode } from "./web_worker.mjs";

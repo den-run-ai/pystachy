@@ -1,4 +1,4 @@
-// Code mode on worker threads: web.mjs's compiler and guests run on Web Workers (browsers, Deno)
+// Code mode on worker threads: web.mjs's compiler and guests run on Web Workers (browsers)
 // or Node's worker threads, so the thread that creates the host (a page's main thread) keeps
 // running. A guest's tool call blocks its worker with Atomics.wait until this thread replies
 // through shared memory: a tool may answer with a promise, and a deadline ends a run by

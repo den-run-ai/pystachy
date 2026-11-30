@@ -82,7 +82,7 @@ export function writePackage(out) {
     name: "pystachy-codemode",
     version: packageVersion(),
     private: true,
-    description: "Compile and run Python code mode snippets as WebAssembly in Node, Deno and browsers",
+    description: "Compile and run Python code mode snippets as WebAssembly in Node and browsers",
     license: "MIT",
     type: "module",
     exports: { ".": "./index.mjs", "./web": "./web.mjs", "./worker": "./web_worker.mjs" },

@@ -234,7 +234,7 @@ uses the dynamic `Any` decoder; it now runs directly too. The typed decoder has 
 ## Deploying code mode
 
 `wasm/build.sh package DIR` (or `node wasm/package.mjs DIR`) writes code mode as one
-self-contained npm package, which runs in Node 22 or later, Deno and browsers without a
+self-contained npm package, which runs in Node 22 or later and browsers without a
 native binary, LLVM or a checkout: `index.mjs`, the five host modules below, `runtime.wasm`,
 the source compiler as `compiler.wasm` (both without their DWARF and name sections),
 `lib.bundle` (`lib/`'s Python files), the licenses, a `package.json` at `VERSION` and
@@ -252,7 +252,7 @@ const { status, stdout, stderr } = await codeMode.execute(source, {
 ```
 
 `createCodeMode` runs the compiler and programs on worker threads where shared memory allows:
-in Node and Deno, and on a cross-origin isolated page, with `web_worker.mjs`, whose Node
+in Node, and on a cross-origin isolated page, with `web_worker.mjs`, whose Node
 threads have run.mjs's 256 MiB stack. Elsewhere it runs them on the calling thread with
 `web.mjs`. `execute` resolves to the program's status and output as text, and a compile error
 to its diagnostics, so an agent can retry. The hosts below remain for callers that want
@@ -304,7 +304,7 @@ x86-64, the first call took 139 ms with the modules' loading, then a short snipp
 in 6–13 ms and ran in 1–5 ms.
 
 On a cross-origin isolated page (`Cross-Origin-Opener-Policy: same-origin`,
-`Cross-Origin-Embedder-Policy: require-corp`), and in Node or Deno, `createWorkerCodeMode` in
+`Cross-Origin-Embedder-Policy: require-corp`), and in Node, `createWorkerCodeMode` in
 `web_worker.mjs` takes the same arguments and runs the compiler and each program on a Web
 Worker (in Node, a worker thread), so the page keeps running. A tool runs on the page while the guest waits for its reply through a
 `SharedArrayBuffer`, so it may answer with a promise of up to 64 MiB of UTF-8. `run` also
