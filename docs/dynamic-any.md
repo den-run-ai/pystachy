@@ -1148,9 +1148,10 @@ can still need an explicit `list[Any]` destination.
   indexing and iteration raise `TypeError`, and an object of another NamedTuple class compares
   with it by identity (an ordering raises `TypeError`), where CPython compares their fields.
 
-- A static or class method read through an object held in `Any` without a call raises `AttributeError`
-  (typed code rejects a static method as a value at compile time), and so does a call of a
-  property's value (`x.p(...)`). A field's value is called as a function value is.
+- A static or class method read through an object or class held in `Any` is its value, as
+  CPython's is: a static method's function (`o.sm is C.sm`), a class method bound to the
+  object's class. A call of a property's value (`x.p(...)`) raises `AttributeError`. A field's
+  value is called as a function value is.
 
 - Outside the proven literal comparison writes, assigning an attribute that the object's
   class does not have raises `AttributeError` (the native layout remains fixed).

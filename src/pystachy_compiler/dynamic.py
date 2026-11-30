@@ -3696,6 +3696,17 @@ def dyn_builtin_method_values(self, key: str, o: Val) -> None:
         self.place(nxt)
 
 
+def dyn_class_method_value(self, c: str, m: str) -> Val:
+    # static or class method m of class c read as a value through an object of c: a static
+    # method's function, one constant box for the class that defines it (o.sm is C.sm), or the
+    # method bound to c, a new box at each read that holds c's class box (o.cm == C.cm)
+    fm = self.classes[c].methods[m]
+    if fm.deco == "staticmethod":
+        own = fm.cls if fm.cls in self.classes else c
+        return self.dyn_fn_box(Val("null", f"fn[s:{own}.{m}]"))
+    return self.dyn_fn_box(Val(self.refl_class_value(c).v, f"fn[k:{c}.{m}]"))
+
+
 def dyn_builtin_fn_call(self, f: FnInfo, key: str, ft: str, args: list[Val]) -> None:
     # a call of the box of builtin function value type ft = fn[b:name] (len, sorted, math.sqrt):
     # the builtin's own call of the arguments, as typed code compiles name(...) of Any values.
@@ -3746,6 +3757,18 @@ def dyn_function_names(self, key: str, o: Val) -> None:
             m = ft[5 : ft.find(":", 5)]
             bt = ft[ft.find(":", 5) + 1 : -1]
             names = [m, tname(bt) + "." + m, ""]  # (CPython names the type of its object: bool.bit_length)
+        elif ft.startswith("fn[s:") or ft.startswith("fn[k:"):
+            # (the names of the function the class that defines it has: a class's own copy of an
+            # inherited class method is the same definition, named by that class)
+            dot = ft.rfind(".")
+            m = ft[dot + 1 : -1]
+            owner = ft[5:dot]
+            fm = self.classes[owner].methods[m]
+            while self.classes[owner].base in self.classes and m in self.classes[self.classes[owner].base].methods and self.classes[self.classes[owner].base].methods[m].node.line == fm.node.line:
+                owner = self.classes[owner].base
+            fm = self.classes[owner].methods[m]
+            q = self.qualname(fm)
+            names = [q[q.rfind(".") + 1 :], q, fm.mod if fm.mod != "" else "__main__"]
         elif ft.startswith("fn[b:"):
             path = ft[5:-1]
             short_name = path[path.rfind(".") + 1 :]
@@ -3824,6 +3847,15 @@ def gen_dyn_fn_arms(self, f: FnInfo, key: str, o: Val, args: list[Val]) -> None:
             continue
         if ft.startswith("fn[b:"):
             dyn_builtin_fn_call(self, f, key, ft, args)
+            self.place(nxt)
+            continue
+        if ft.startswith("fn[s:") or ft.startswith("fn[k:"):
+            # (a static method: its class's call of it; a class method: the call of the class it is
+            # bound to, which its box holds; as the class object's call.<m>.<shape> calls them)
+            dot = ft.rfind(".")
+            cls = Val(self.refl_class_value(ft[5:dot]).v if ft.startswith("fn[s:") else boxed_class_record(self, o, DYN), DYN)
+            call = self.dyn_dispatcher(f"call.{ft[dot + 1 : -1]}.{key[len('callv.') :]}", [DYN] * (len(args) + 1), DYN, ft[dot + 1 : -1])
+            self.dyn_return(f, self.dyn_call(call, [cls] + args))
             self.place(nxt)
             continue
         if ft == f"fn[m:{COMPLEXC}.__init__]":
@@ -3905,7 +3937,7 @@ def gen_dyn_supports(self, c: str, key: str, dunder: str, nargs: int) -> bool:
         return len(missing) > 0 and all(a in expected for a in missing) and "__getattr__" not in ci.methods and "__getattribute__" not in ci.methods and all(a in missing or a in compatible for a in fields) and (ci.slotlimit or "frozen" in ci.dcopts or comparison_reads(proof, method.params[1], missing))
     if key.startswith("get."):
         a = key[4:]
-        return a in ci.ftypes or (a in ci.methods and (ci.methods[a].prop or (ci.methods[a].deco == "" and ci.methods[a].bad == "")))  # (a method's: the bound method)
+        return a in ci.ftypes or (a in ci.methods and (ci.methods[a].prop or (ci.methods[a].deco in ["", "staticmethod", "classmethod"] and ci.methods[a].bad == "")))  # (a method's: the bound method; a static method's function, a class method's bound to the class)
     if key.startswith("set."):
         a = key[4:]
         return a in ci.ftypes or (a in ci.methods and ci.methods[a].prop)  # (a property's setter, or CPython's error without one)
@@ -4065,6 +4097,9 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         r = numeric_result(self, self.expr(mk("call", "", line, [mk("attr", dunder, line, [xn])]), ""), dunder, x.t)
         if not self.term:
             self.dyn_return(f, self.as_float(r) if key == "float" else r)
+        return
+    if key.startswith("get.") and key[4:] not in self.classes[x.t].ftypes and key[4:] in self.classes[x.t].methods and self.classes[x.t].methods[key[4:]].deco in ["staticmethod", "classmethod"]:
+        self.dyn_return(f, dyn_class_method_value(self, x.t, key[4:]))
         return
     if key.startswith("get."):
         r = self.expr(mk("attr", key[4:], line, [xn]), "")
@@ -4842,7 +4877,9 @@ def dyn_class_members(self, f: FnInfo, key: str, o: Val, args: list[Val]) -> Non
             continue  # (the classes without the name share one case, below)
         self.place(hit)
         shown = self.refl_type_name(c, "__name__")
-        if kind == "method" and key.startswith("get."):
+        if kind == "method" and key.startswith("get.") and self.classes[c].methods[name].deco in ["staticmethod", "classmethod"]:
+            self.ret_(dyn_class_method_value(self, c, name))  # (C.sm is o.sm; C.cm is bound to C)
+        elif kind == "method" and key.startswith("get."):
             self.raise_("NotImplementedError", self.sconst(f"{shown}.{name} of a class held as an Any value is not supported as a value: it is a method (call it)"))
         elif kind == "attr" and not dyn_class_boxes(self, self.classes[c].ftypes[name]):
             # (a value whose layout no Any value holds: no read, and it is not callable either)
@@ -5360,10 +5397,10 @@ def gen_dyn_fn_type(self, ft: str) -> str:
     self.dynfnt[ft] = name
     self.dynfuncs.append(ft)
     dt = Data("dyntype", name)
-    tn = "method" if ft.startswith("fn[m:") else "builtin_function_or_method" if ft.startswith("fn[d:") or ft.startswith("fn[b:") else "function"
+    tn = "method" if ft.startswith("fn[m:") or ft.startswith("fn[k:") else "builtin_function_or_method" if ft.startswith("fn[d:") or ft.startswith("fn[b:") else "function"
     dt.refs = [self.sconst("Z"), self.sconst(tn), "null"]
     # (a bound method's box is its identity, as each evaluation of o.m makes a new method object)
-    dt.items = [Val(str(DK_FUNC), "int"), Val("-1", "int"), Val(str(DF_BOXID) if ft.startswith("fn[m:") or ft.startswith("fn[d:") else "0", "int")]
+    dt.items = [Val(str(DK_FUNC), "int"), Val("-1", "int"), Val(str(DF_BOXID) if ft.startswith("fn[m:") or ft.startswith("fn[d:") or ft.startswith("fn[k:") else "0", "int")]
     self.consts.append(dt)
     return name
 
@@ -5382,7 +5419,7 @@ def gen_dyn_fn_box(self, v: Val) -> Val:
             t = gen_dyn_tagged_type(self, Val(v.v, cls), v.t[dot + 1 : -1])
             return Val(self.rt("pys_dyn_ref", "ptr", [f"ptr {t}", f"ptr {v.v}"]), DYN)
     t = self.dyn_fn_type(v.t)
-    if v.t.startswith("fn[f:") or v.t.startswith("fn[b:"):
+    if v.t.startswith("fn[f:") or v.t.startswith("fn[b:") or v.t.startswith("fn[s:"):
         g = "@dbx." + t[5:]
         if g not in self.dynboxes:
             self.dynboxes[g] = True
