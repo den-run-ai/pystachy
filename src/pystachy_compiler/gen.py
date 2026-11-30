@@ -2647,6 +2647,7 @@ class Gen:
 
     def dyn_packed_fixed_fn(self, fm: FnInfo) -> bool:
         return dynamic_dyn_packed_fixed_fn(self, fm)
+
     def dyn_attr_runtime(self, op: str, o: Val, name: Val, v: Val) -> Val:
         return dynamic_dyn_attr_runtime(self, op, o, name, v)
     def dyn_fresh_items(self, v: Val) -> Val:
