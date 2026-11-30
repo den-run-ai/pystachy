@@ -1135,6 +1135,11 @@ can still need an explicit `list[Any]` destination.
   for a method of a typed `str`, `list[Any]` or `dict[Any, Any]`. Methods of other typed values
   (`list[int]`, sets, files) cannot become `Any` values yet.
 
+- `str`'s, `dict`'s and `list`'s methods called unbound on an `Any` value (`key=str.lower` over
+  `Any` items, `dict.get(d, k)`) evaluate their arguments, then check that the receiver is of that
+  type, raising CPython's `TypeError` otherwise, and run that type's own method
+  (`tests/programs/inference/dynany_unbound_methods.py`).
+
 - A builtin function (`len`, `sorted`, `print`, `math.sqrt`) is an `Any` value, the same object at
   each read, called as typed code calls it with `Any` arguments, keywords included. A call that
   typed code does not compile for that builtin raises `TypeError` saying so, where CPython raises
@@ -1231,7 +1236,9 @@ can still need an explicit `list[Any]` destination.
   boundary described in [The typed/dynamic contract](#the-typeddynamic-contract).
 
 - Rejected at compile time where an argument is an `Any` value: `hasattr()` and `setattr()` of a
-  name only the run time knows, and `del` of an attribute. Literal-name `getattr()` uses
+  name only the run time knows, and `del` of an attribute. The name itself may be an `Any` value
+  where the object is typed: once every argument is evaluated it must be a `str`, else CPython's
+  `TypeError` (`tests/programs/inference/dynany_attr_name_any.py`). Literal-name `getattr()` uses
   dynamic attribute lookup, including the default form described under
   [Literal-name attribute reads](#literal-name-attribute-reads); this
   does not establish general runtime-name reflection. The supported forms of

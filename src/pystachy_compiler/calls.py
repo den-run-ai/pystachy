@@ -1101,6 +1101,22 @@ def gen_unbound_call(self, tn: str, m: str, args: list[Node], want: str = "") ->
             captured.append(mk("kw", a.s, a.line, [v]) if a.kind == "kw" else v)
         self.rt("pys_dyn_list_descriptor", "void", [f"ptr {o.v}", f"ptr {self.sconst(m)}"])
         return self.method(o, m, captured)
+    if (tn == "str" or tn == "dict") and o.t == "dyn":
+        # (str's and dict's descriptors likewise, key=str.lower of Any items: the arguments
+        # evaluated and kept, then the receiver checked to be a str (a dict), CPython's TypeError
+        # otherwise, then its method through its box, whose case is the str's (the dict's) own)
+        captured = []
+        for a in args[1:]:
+            v = self.vnode(self.dyn_box(self.expr(a.kids[0] if a.kind == "kw" else a, "dyn")))
+            captured.append(mk("kw", a.s, a.line, [v]) if a.kind == "kw" else v)
+        hit = self.label()
+        bad = self.label()
+        self.cbr(self.dyn_test(o, ["str" if tn == "str" else "dict[dyn,dyn]"]), hit, bad)
+        self.place(bad)
+        msg = self.concat([Val(self.sconst(f"descriptor '{m}' for '{tn}' objects doesn't apply to a '"), "str"), self.dyn_type_name(o), Val(self.sconst("' object"), "str")])
+        self.raise_("TypeError", msg.v)
+        self.place(hit)
+        return self.method(o, m, captured)
     t = unopt(o.t)
     if ("list" if is_list(t) else "dict" if is_dict(t) else t) != tn:
         self.err(f"descriptor '{m}' for '{tn}' objects doesn't apply to a '{tname(t)}' object")
