@@ -156,7 +156,7 @@ and receive the named refusal as error code 3. That configuration needs no LLVM 
 
 The source compiler also runs as WebAssembly, so that configuration needs no native binary
 either. `wasm/build.sh compiler-wasm` builds `build/wasm/wasm_from_source.wasm` (about 6 MB)
-through LLVM, and a `compiler` path ending in `.wasm` runs it in the host's process, on a guest
+through LLVM, without the collector's frames, since each compile runs in fresh memory, and a `compiler` path ending in `.wasm` runs it in the host's process, on a guest
 thread that reads `lib/` and the source's imports from the host's files, as the CLI's programs
 do. Where only that file is built, it is the default. It writes the same modules as the native
 compiler. In a warm host on Linux x86-64, a short snippet took 9–24 ms to compile, against
