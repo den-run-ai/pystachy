@@ -28,6 +28,7 @@ from src.pystachy_compiler.utils import (
     is_callable,
     is_dict,
     is_fn,
+    is_fset,
     is_gen,
     is_kw,
     is_list,
@@ -513,13 +514,18 @@ def gen_refl_dynamic_type(self, v: Val) -> None:
     typ = Val(self.dyn_typeof(v), "dyntype")
     kind = Val(self.mload("int", typ.v), "int")
     builtin = ["None", "bool", "int", "float", "str", "list[int]", "dict[int,int]", "tuple[int]"]
+    sets = ["set[int]", "frozenset[int]"]  # (DK_SET and DK_FSET, after DK_TYPE: dynamic.py)
     labels = [self.label() for _ in builtin]
+    setlabels = [self.label() for _ in sets]
     meta = self.label()
     other = self.label()
-    self.switch(kind, [str(i) for i in range(len(builtin))] + ["12"], labels + [meta], other)
+    self.switch(kind, [str(i) for i in range(len(builtin))] + ["12", "13", "14"], labels + [meta] + setlabels, other)
     for i in range(len(builtin)):
         self.place(labels[i])
         self.ret_(self.refl_class_value(builtin[i]))
+    for i in range(len(sets)):
+        self.place(setlabels[i])
+        self.ret_(self.refl_class_value(sets[i]))
     self.place(meta)
     self.ret_(self.refl_class_value("%class:type"))
     self.place(other)
@@ -546,7 +552,7 @@ def gen_refl_dynamic_type(self, v: Val) -> None:
         self.place(miss)
     # Function, generator and builtin iterator layouts have canonical Python
     # names. User classes were tested by their dense class IDs above, never name.
-    names = "function method generator list_iterator tuple_iterator dict_keyiterator str_ascii_iterator list_reverseiterator dict_reversekeyiterator reversed range_iterator".split()
+    names = "function method generator list_iterator tuple_iterator dict_keyiterator str_ascii_iterator list_reverseiterator dict_reversekeyiterator reversed range_iterator set_iterator".split()
     name = self.dyn_type_name(v)
     for n in names:
         hit = self.label()
@@ -648,7 +654,7 @@ def gen_refl_dyn_type_cmp(self, n: Node) -> Val:
     # types, as CPython compares type(x) (a bool's is no int's, a subclass's object's no base's):
     # a box's, the one of a typed value's type by the value it holds (dyn_value_type: None's for
     # an optional list that is None), of a class or builtin type named, or null where no box
-    # holds a value of that type (an exception, a set, bytes), which no DynType is
+    # holds a value of that type (an exception, bytes), which no DynType is
     neg = n.s == "is not" or n.s == "!="
     # A template denotes one Python class, but has no single object descriptor.
     # Its exact type test is the existing family predicate: templates cannot be
@@ -674,10 +680,10 @@ def gen_refl_dyn_type_cmp(self, n: Node) -> Val:
             ts.append("null")  # (an exception class: no Any value is an exception yet)
         elif (k.kind == "name" and k.s not in self.ltype and k.s not in self.gtypes) or (k.kind == "call" and len(k.kids) == 2 and k.kids[1].kind == "None"):
             c = self.refl_type_operand(k)
-            b = "list[dyn]" if is_list(c) else "dict[dyn,dyn]" if is_dict(c) else "vtuple[dyn]" if is_tuple(c) else c
+            b = "list[dyn]" if is_list(c) else "dict[dyn,dyn]" if is_dict(c) else "vtuple[dyn]" if is_tuple(c) else "frozenset[dyn]" if is_fset(c) else "set[dyn]" if is_set(c) else c
             if b in self.classes and self.classes[b].exc == "":
                 ts.append(self.dyn_class_type(b))
-            elif b in ["None", "bool", "int", "float", "str", "list[dyn]", "dict[dyn,dyn]", "vtuple[dyn]"]:
+            elif b in ["None", "bool", "int", "float", "str", "list[dyn]", "dict[dyn,dyn]", "vtuple[dyn]", "set[dyn]", "frozenset[dyn]"]:
                 ts.append(self.dyn_type(b))
             else:
                 ts.append("null")

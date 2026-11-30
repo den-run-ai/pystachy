@@ -27,9 +27,9 @@ from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, owner, retoken, short
 from src.pystachy_compiler.reflection import hook_of
-from src.pystachy_compiler.specs import BIG, BYTEARRAYC, COMPLEXC, GLUE, ITERS, JSONANY, METHODS, NONEVAR, RANGEC, RANGES, RTDATA
+from src.pystachy_compiler.specs import BIG, BYTEARRAYC, COMPLEXC, EMPTYFS, FSETMETHODS, GLUE, ITERS, JSONANY, METHODS, NONEVAR, RANGEC, RANGES, RTDATA, SETMETHODS
 from src.pystachy_compiler.syntax import Node, has_kind, made_var, mentions, mk
-from src.pystachy_compiler.utils import ListLayout, builtin_key, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_callable, is_clsval, is_const, is_dict, is_fn, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
+from src.pystachy_compiler.utils import ListLayout, builtin_key, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
 
 DYN = "dyn"
 # what isinstance(x, int) narrows a dyn local to: still the box (a bool passes the test too),
@@ -66,7 +66,7 @@ BINDUNDERS: dict[str, str] = {"+": "__add__", "-": "__sub__", "*": "__mul__", "/
 # the builtin types' DynTypes (RTDATA), by the static type of the payload
 BUILTIN: dict[str, str] = {"None": "pys_dyntype_none", "bool": "pys_dyntype_bool", "int": "pys_dyntype_int", "float": "pys_dyntype_float",
                            "str": "pys_dyntype_str", "dict[dyn,dyn]": "pys_dyntype_dict",
-                           "vtuple[dyn]": "pys_dyntype_tuple"}
+                           "vtuple[dyn]": "pys_dyntype_tuple", "set[dyn]": "pys_dyntype_set", "frozenset[dyn]": "pys_dyntype_frozenset"}
 
 
 def dyn_builtin_type(t: str) -> str:
@@ -332,8 +332,8 @@ def gen_rtdata(self, sym: str) -> str:
 def gen_dyn_boxable(self, t: str) -> str:
     # why a value of static type t cannot become a dyn value, or "": a scalar, None, a str, an
     # object of the program's classes, a container of boxes, a tuple (made one of boxes), a union
-    # of these, and dyn
-    if t == DYN or dyn_builtin_type(t) != "" or t == BIG or t == NONEVAR or self.refl_builtin_class(t) != "":
+    # of these, and dyn (and frozenset() that nothing typed, an empty frozenset of boxes: dyn_box)
+    if t == DYN or dyn_builtin_type(t) != "" or t == BIG or t == NONEVAR or t == EMPTYFS or self.refl_builtin_class(t) != "":
         return ""
     if is_clsval(t):
         return ""  # (an ordinary class's class object: its class box, class_values.py)
@@ -372,10 +372,15 @@ def gen_dyn_boxable(self, t: str) -> str:
         # Match dyn_box here so a tentative comparison can choose its concrete
         # adapter before a later attribute dispatcher encounters this layout.
         return f"a {typestr(t)} as an Any value is not supported yet"
+    if is_aset(t):
+        # (set[Any] and frozenset[Any] have boxes of their own, BUILTIN; whether an AbstractSet's
+        # value is a set or a frozenset, its type does not tell)
+        return f"an {typestr(t)} cannot become an Any value: it is a set or a frozenset, which its type does not tell (make it a set[Any] or a frozenset[Any])"
     if is_set(t):
-        # (no box holds a set or frozenset yet, #775; a list comprehension of its items, for an Any
-        # target, builds a list[Any], which one does, #1591)
-        return f"a {typestr(t)} cannot become an Any value: Any values hold no sets yet (a list comprehension of its items can become one)"
+        # (as a typed list's: a box's set holds boxes, whose table hashes and compares them as
+        # Python's; an alias of a typed set would read its elements with another layout)
+        which = "frozenset[Any]" if is_fset(t) else "set[Any]"
+        return f"a {typestr(t)} cannot become an Any value: its elements are typed, and Any's sets hold Any elements (make it a {which} from the start, or copy it)"
     if is_list(t) or is_dict(t):
         # (an alias of a typed container would read its slots with another layout, or store a
         # box where its typed code reads a number: copying it would break its identity)
@@ -1803,6 +1808,10 @@ def gen_dyn_box(self, v: Val) -> Val:
             d.refs = [self.dyn_type("str"), v.v]
             self.consts.append(d)
         return Val(g, DYN)
+    if t == EMPTYFS:
+        # frozenset() that nothing typed: an empty frozenset of Any values (coerce), whose table
+        # hashes its elements as Python's
+        return self.dyn_box(self.coerce(v, "frozenset[dyn]"))
     why = self.dyn_boxable(t)
     if why != "":
         self.err(why)
@@ -2494,15 +2503,15 @@ def gen_dyn_union_box(self, v: Val) -> Val:
 
 def gen_dyn_value_type(self, v: Val) -> str:
     # the DynType of typed value v's exact type, as type(v) compares with an Any value's
-    # (refl_dyn_type_cmp): its box's; else a list's, a dict's or a tuple's for one whose items no
-    # box holds, null where no box holds a value of its type (bytes, a set), and for an optional
-    # or a union whose value may be one of these, the one of the value it holds: None's for None,
-    # a member's by its tag, as dyn_union_box selects the member's box
+    # (refl_dyn_type_cmp): its box's; else a list's, a dict's, a tuple's, a set's or a frozenset's
+    # for one whose items no box holds, null where no box holds a value of its type (bytes), and for
+    # an optional or a union whose value may be one of these, the one of the value it holds: None's
+    # for None, a member's by its tag, as dyn_union_box selects the member's box
     t = self.rec_type(v.t)
     if self.dyn_boxable(t) == "":
         return self.dyn_typeof(self.dyn_box(v))
-    if is_list(t) or is_dict(t) or is_tuple(t) or is_vtuple(t):
-        return self.dyn_type("list[dyn]" if is_list(t) else "dict[dyn,dyn]" if is_dict(t) else "vtuple[dyn]")
+    if is_list(t) or is_dict(t) or is_tuple(t) or is_vtuple(t) or (is_set(t) and not is_aset(t)):
+        return self.dyn_type("list[dyn]" if is_list(t) else "dict[dyn,dyn]" if is_dict(t) else "frozenset[dyn]" if is_fset(t) else "set[dyn]" if is_set(t) else "vtuple[dyn]")
     if not is_union(unopt(t)) and not (is_opt(t) and t != NONEVAR):
         return "null"
     u = Val(v.v, unopt(t))
@@ -2839,10 +2848,10 @@ def gen_dyn_isinst_types(self, c: Node) -> list[str]:
             raise TupleBoxes()
         self.nttests = True
     m = {"int": ["int", "bool"], "bool": ["bool"], "float": ["float"], "str": ["str"], "list": ["list[dyn]", "list[int]"], "dict": ["dict[dyn,dyn]"],
-         "tuple": ["vtuple[dyn]"], "object": ["*"], "type": ["%class:type"]}
+         "tuple": ["vtuple[dyn]"], "set": ["set[dyn]"], "frozenset": ["frozenset[dyn]"], "object": ["*"], "type": ["%class:type"]}
     if c.s in m:
         return m[c.s]
-    if c.s in "set frozenset bytes bytearray complex range type memoryview slice".split():
+    if c.s in "bytes bytearray complex range type memoryview slice".split():
         return []  # (no box holds one yet)
     return [""]
 
@@ -4203,16 +4212,17 @@ def gen_dyn_return(self, f: FnInfo, r: Val) -> None:
 
 def gen_dyn_builtin_methods(self, f: FnInfo, key: str, o: Val, args: list[Val]) -> None:
     # the cases of a method call's dispatcher (call.<m>.<shape>, and has.<m>.<shape>, which only finds it)
-    # for the builtin types that box: list[Any] and dict[Any, Any]'s methods, which keep their
-    # boxes, and str's, tuple's and the numbers', whose arguments unbox (dyn_unbox) and whose fresh
-    # results box (a bool's are int's, of its payload, 0 or 1)
+    # for the builtin types that box: list[Any], dict[Any, Any], set[Any] and frozenset[Any]'s
+    # methods, which keep their boxes (a set's take another Any value as typed code's set of Any
+    # values takes one: siter), and str's, tuple's and the numbers', whose arguments unbox
+    # (dyn_unbox) and whose fresh results box (a bool's are int's, of its payload, 0 or 1)
     m = key[key.find(".") + 1 : key.rfind(".")]
     n = shape_npos(key)
     ks = shape_kws(key)
     dup = dup_kw(key)
     t = Val(self.dyn_typeof(o), "dyntype")
     line = self.line
-    for bt in ["list[dyn]", "list[int]", "dict[dyn,dyn]", "str", "vtuple[dyn]", "int", "bool", "float"]:
+    for bt in ["list[dyn]", "list[int]", "dict[dyn,dyn]", "str", "vtuple[dyn]", "int", "bool", "float", "set[dyn]", "frozenset[dyn]"]:
         # Attribute lookup finds a supported method independently of its call shape. Binding
         # fails only in call., after every argument has run (including for positional arity).
         if not self.dyn_builtin_takes(bt, m, -1):
@@ -4226,6 +4236,8 @@ def gen_dyn_builtin_methods(self, f: FnInfo, key: str, o: Val, args: list[Val]) 
             self.ret_(Val("null", DYN))  # (a method, which call.<m>.<shape> calls)
         elif dup >= 0:
             self.raise_("TypeError", self.sconst(f"{tname('int' if bt == 'bool' else bt)}.{m}() got multiple values for keyword argument '{ks[dup]}'"))
+        elif len(ks) > 0 and is_set(bt):
+            self.raise_("TypeError", self.sconst(f"{tname(bt)}.{m}() takes no keyword arguments"))  # (CPython's: a set's methods take none)
         elif len(ks) > 0 and is_list(bt) and m == "sort" and n > 0:
             self.raise_("TypeError", self.sconst("sort() takes no positional arguments"))  # (CPython's, before the keywords)
         elif len(ks) > 0 and bt == "dict[dyn,dyn]" and m == "update" and n > 1:
@@ -4280,6 +4292,14 @@ def dynamic_list_method(self, o: Val, method: str, args: list[Val]) -> Val:
 
 def builtin_limits(bt: str, m: str) -> list[int]:
     # Positional bounds of a supported boxed builtin method; -1 marks a missing method.
+    if is_set(bt):
+        # (a set's and a frozenset's methods, those that change nothing a frozenset's, take no
+        # argument, exactly one, or any number of iterables: containers.py's smethod)
+        if m not in (FSETMETHODS if is_fset(bt) else SETMETHODS):
+            return [-1, -1]
+        if m in ["pop", "clear", "copy"]:
+            return [0, 0]
+        return [0, 2147483647] if m in ["update", "union", "intersection", "intersection_update", "difference", "difference_update"] else [1, 1]
     base = "list" if is_list(bt) else "dict" if is_dict(bt) else "vtuple" if is_vtuple(bt) else "int" if bt == "bool" else bt
     special = {"list.sort": "0 0", "dict.update": "0 1", "dict.pop": "1 2", "dict.setdefault": "2 2", "str.join": "1 1"}
     k = base + "." + m
@@ -4440,7 +4460,7 @@ def dyn_factory_work(self) -> list[list[str]]:
     # These append-only worklists can activate user bodies after function()
     # returns. Ordinary runtime scalar helpers do not; dynamic iteration's
     # implicit callbacks do, even before dyn_dispatchers has made their arms.
-    callbacks = [k for k in self.rtfns if k in ["dyn.iter", "dyn.list", "dyn.strs", "dyn.unpack", "dyn.update", "dyn.inplace", "dyn.inplace_promote", "dyn.contains", "dyn.list_method", "dyn.list_set_slice", "dyn.star_extend"]]
+    callbacks = [k for k in self.rtfns if k in ["dyn.iter", "dyn.list", "dyn.strs", "dyn.unpack", "dyn.update", "dyn.inplace", "dyn.inplace_promote", "dyn.contains", "dyn.list_method", "dyn.list_set_slice", "dyn.star_extend"] + set_dyn_rts()]
     return [list(self.dynclasses), list(self.dynfuncs), list(self.dynfns), list(self.ocls), list(self.ocmp), list(self.one), list(self.xobj), list(self.hcls), list(self.xcls), list(self.xctors), callbacks]
 
 
@@ -4916,12 +4936,20 @@ def gen_dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
         self.raise_("AttributeError", msg.v)
 
 
+def set_dyn_rts() -> list[str]:
+    # runtime.c's methods of a set of Any values that take another Any value (containers.py's
+    # sitems), which take the items of one that is no set or dict as dyn.list does (pys_dyn_list:
+    # its class's __iter__ and __next__, and __len__ for the list's size)
+    return ["set.update_dyn", "set.union_more_dyn", "set.isub_dyn", "set.ixor_dyn", "set.and_dyn", "set.sub_dyn",
+            "set.xor_dyn", "set.le_dyn", "set.ge_dyn", "set.isdisjoint_dyn", "set.frozen_dyn"]
+
+
 def dyn_iteration_hooks(self) -> None:
     # Runtime consumers need callbacks even without an explicit iter()/next().
     # Resolve these after the main walk, using only existing program registries.
-    iterate = any(k in self.rtfns for k in ["dyn.iter", "dyn.list", "dyn.strs", "dyn.unpack", "dyn.update", "dyn.inplace", "dyn.inplace_promote", "dyn.contains", "dyn.list_method", "dyn.list_set_slice", "dyn.star_extend"]) or "iter" in self.dynfns
+    iterate = any(k in self.rtfns for k in ["dyn.iter", "dyn.list", "dyn.strs", "dyn.unpack", "dyn.update", "dyn.inplace", "dyn.inplace_promote", "dyn.contains", "dyn.list_method", "dyn.list_set_slice", "dyn.star_extend"] + set_dyn_rts()) or "iter" in self.dynfns
     advance = iterate or "next" in self.dynfns or "nextvalue" in self.dynfns
-    length = any(k in self.rtfns for k in ["dyn.list", "dyn.strs", "dyn.update", "dyn.inplace", "dyn.inplace_promote", "dyn.list_method", "dyn.list_set_slice", "dyn.star_extend"])
+    length = any(k in self.rtfns for k in ["dyn.list", "dyn.strs", "dyn.update", "dyn.inplace", "dyn.inplace_promote", "dyn.list_method", "dyn.list_set_slice", "dyn.star_extend"] + set_dyn_rts())
     for c in self.dynclasses:
         ms = self.classes[c].methods
         for key in ["iter", "next", "lengthhint"]:

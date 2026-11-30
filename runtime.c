@@ -5215,10 +5215,11 @@ I pys_hash_id(void *p) { return hptr((I)p); }        /* object.__hash__ */
    (and a class's objects) apart, name is type(x).__name__, desc the payload's layout as the
    descriptor walks above read it, cls a class's O<id> and base its base class's DynType. v is
    the payload's slot: an int's, float's or bool's bits, or the original pointer of a str,
-   list, dict, tuple or object, so that boxing never copies a container or gives an alias a
+   list, dict, tuple, set or object, so that boxing never copies a container or gives an alias a
    second layout. Most containers a box may hold have boxes for items (list[Any] LA, dict[Any,
-   Any] DAA, tuple VA): descriptor A is such a slot, which the walks follow through its box's
-   DynType. Native list[int] also crosses by reference, under a distinct descriptor: its
+   Any] DAA, tuple VA, set[Any] SA, frozenset[Any] FA): descriptor A is such a slot, which the
+   walks follow through its box's DynType; a set's table of them has that descriptor as its kind,
+   so it hashes and compares its elements as Python's do. Native list[int] also crosses by reference, under a distinct descriptor: its
    numeric backing stays atomic, its identity companion holds the item boxes, and every
    dynamic store checks the native element contract before changing that slot. The checked
    and promoting variants both have payload descriptor Li; their distinct DynTypes record
@@ -5229,16 +5230,17 @@ I pys_hash_id(void *p) { return hptr((I)p); }        /* object.__hash__ */
    immutable Mpz digits through a scanned box, under the same Python kind with its own
    payload descriptor. An int's, a float's and a bound method's box is its
    identity for `is` and id() (pys_dyn_id), other values' their payload's (#797). */
-enum { DK_NONE, DK_BOOL, DK_INT, DK_FLOAT, DK_STR, DK_LIST, DK_DICT, DK_TUPLE, DK_OBJ, DK_FUNC, DK_ITER, DK_GEN, DK_TYPE };
+enum { DK_NONE, DK_BOOL, DK_INT, DK_FLOAT, DK_STR, DK_LIST, DK_DICT, DK_TUPLE, DK_OBJ, DK_FUNC, DK_ITER, DK_GEN, DK_TYPE, DK_SET, DK_FSET };
 enum { DF_EQ = 1, DF_CMP = 2, DF_HASH = 4, DF_BOXID = 8, DF_NE = 16, DF_X = 32, DF_ITER = 64, DF_BIG = 128, DF_ROLE = 256 };   /* a class's ==, ordering, hash and != run the program's
                                                                      helpers; a box of this type is its own identity (a bound method's);
                                                                      the class's comparison methods take a value of any type (dobj) */
 #define DSTR(id, lit) static struct { I len; uint64_t h; I c1; char s[sizeof lit]; } id = {sizeof lit - 1, 0, sizeof lit, lit}
 DSTR(dd_none, "?s"); DSTR(dd_bool, "b"); DSTR(dd_int, "i"); DSTR(dd_bigint, "j"); DSTR(dd_float, "f"); DSTR(dd_str, "s");
 DSTR(dd_list, "LA"); DSTR(dd_intlist, "Li"); DSTR(dd_dict, "DAA"); DSTR(dd_tuple, "VA");
+DSTR(dd_set, "SA"); DSTR(dd_fset, "FA");
 DSTR(dd_type, "Y"); DSTR(dn_type, "type");
 DSTR(dn_none, "NoneType"); DSTR(dn_bool, "bool"); DSTR(dn_int, "int"); DSTR(dn_float, "float"); DSTR(dn_str, "str");
-DSTR(dn_list, "list"); DSTR(dn_dict, "dict"); DSTR(dn_tuple, "tuple");
+DSTR(dn_list, "list"); DSTR(dn_dict, "dict"); DSTR(dn_tuple, "tuple"); DSTR(dn_set, "set"); DSTR(dn_fset, "frozenset");
 #define DTYPE(id, k, d, n) const DynType id = {k, (Str *)&d, (Str *)&n, -1, 0, 0, 0, 0, 0} /* GC_NO_ROOT(pys_dyntype_none, pys_dyntype_bool, pys_dyntype_int, pys_dyntype_float, pys_dyntype_str, pys_dyntype_list, pys_dyntype_intlist, pys_dyntype_biglist, pys_dyntype_dict, pys_dyntype_tuple): immutable descriptors reference only static strings. */
 DTYPE(pys_dyntype_none, DK_NONE, dd_none, dn_none); DTYPE(pys_dyntype_bool, DK_BOOL, dd_bool, dn_bool);
 DTYPE(pys_dyntype_int, DK_INT, dd_int, dn_int); DTYPE(pys_dyntype_float, DK_FLOAT, dd_float, dn_float);
@@ -5249,6 +5251,8 @@ DTYPE(pys_dyntype_intlist, DK_LIST, dd_intlist, dn_list); DTYPE(pys_dyntype_bigl
 DTYPE(pys_dyntype_dict, DK_DICT, dd_dict, dn_dict); DTYPE(pys_dyntype_tuple, DK_TUPLE, dd_tuple, dn_tuple);
 /* GC_NO_ROOT(pys_dyntype_type): immutable descriptor references only static strings. */
 DTYPE(pys_dyntype_type, DK_TYPE, dd_type, dn_type);
+/* GC_NO_ROOT(pys_dyntype_set, pys_dyntype_frozenset): immutable descriptors reference only static strings. */
+DTYPE(pys_dyntype_set, DK_SET, dd_set, dn_set); DTYPE(pys_dyntype_frozenset, DK_FSET, dd_fset, dn_fset);
 const Dyn pys_dyn_none_box = {&pys_dyntype_none, 0}; /* GC_NO_ROOT(pys_dyn_none_box, pys_dyn_true_box, pys_dyn_false_box): immutable scalar boxes reference only static type descriptors. */
 const Dyn pys_dyn_true_box = {&pys_dyntype_bool, 1}, pys_dyn_false_box = {&pys_dyntype_bool, 0};
 #define DI(v) {&pys_dyntype_int, v}
@@ -5262,6 +5266,11 @@ static const Dyn smallint[262] = {DI4(-5), DI(-1), DI64(0), DI64(64), DI64(128),
 #define DNAME(x) ((x)->t->name->s)
 static int dnum(const Dyn *x) { return DKIND(x) == DK_INT || DKIND(x) == DK_BOOL; }
 static int dwide(const Dyn *x) { return x->t == &pys_dyntype_bigint; }
+/* a set's or a frozenset's box: its payload is a Set whose elements are boxes (kind: descriptor A) */
+static int dsetk(const Dyn *x) { return DKIND(x) == DK_SET || DKIND(x) == DK_FSET; }
+Set *pys_set_new(I kind); Set *pys_set_copy(Set *s); LOOKUP I pys_set_has(Set *s, I k);
+Set *pys_set_or(Set *a, Set *b); Set *pys_set_and(Set *a, Set *b); Set *pys_set_sub(Set *a, Set *b); Set *pys_set_xor(Set *a, Set *b);
+void pys_set_update(Set *s, Set *o); void pys_set_assign(Set *s, Set *t); void pys_set_isub(Set *s, Set *o); void pys_set_ixor(Set *s, Set *o);
 /* The native dynamic-list paths need companions. Plain programs can still use
    generic formatting helpers, but cannot carry either opt-in descriptor. */
 static int dyn_native_list_type(const DynType *t) { return (t == &pys_dyntype_intlist || t == &pys_dyntype_biglist) && opt_in(); }
@@ -5363,8 +5372,8 @@ I pys_dyn_role_isa(Dyn *x, const DynType *t) {
 }
 /* is box x its own copy (lib/copy.py's __pys_copy_is_own and __pys_deepcopy_is_own of an Any
    value): None, a bool, an int, a float or a str, as CPython's copy gives it; for copy.copy()
-   (deep 0) also a tuple or a function */
-I pys_dyn_copy_is_own(Dyn *x, I deep) { int k = DKIND(x); return k <= DK_STR || k == DK_TYPE || (!deep && (k == DK_TUPLE || k == DK_FUNC)); }
+   (deep 0) also a tuple, a frozenset or a function */
+I pys_dyn_copy_is_own(Dyn *x, I deep) { int k = DKIND(x); return k <= DK_STR || k == DK_TYPE || (!deep && (k == DK_TUPLE || k == DK_FUNC || k == DK_FSET)); }
 /* lib/copy.py's memo retains the payload, so typed and Any aliases have one key and
    one copy. A deep list copy preserves its original physical layout; reboxing a
    memo hit uses that descriptor. Shallow dynamic copy() remains unrestricted. */
@@ -5425,6 +5434,7 @@ I pys_dyn_truth(Dyn *x) {
   case DK_LIST: return ((List *)x->v)->len != 0;
   case DK_DICT: return ((Dict *)x->v)->len != 0;
   case DK_TUPLE: return ((VTuple *)x->v)->len != 0;
+  case DK_SET: case DK_FSET: return ((Set *)x->v)->len != 0;
   }
   return 1;   /* an object of a class without __bool__ and __len__ (the program tests those first) */
 }
@@ -5492,6 +5502,7 @@ I pys_dyn_eq(Dyn *a, Dyn *b) {
     if (kb == DK_FLOAT && dnum(a)) { Big x = dbigint(a); return pys_big_cmp_float(x.lo, x.hi, dbl(b->v)) == 0; }
     return 0;
   }
+  if (dsetk(a) && dsetk(b)) return pys_set_cmp((Set *)a->v, (Set *)b->v, 4);   /* (a set equals a frozenset of its elements) */
   if (ka != kb) return 0;
   if (ka == DK_NONE) return 1;
   if (ka == DK_FUNC) return a->t == b->t && a->v == b->v;   /* the same function, and object or env */
@@ -5548,6 +5559,7 @@ I pys_dyn_cmp(Dyn *a, Dyn *b, I op) {   /* a OP b, op 0..3: < <= > >= */
     I c = ka == DK_FLOAT ? -pys_big_cmp_float(x.lo, x.hi, dbl(a->v)) : pys_big_cmp_float(x.lo, x.hi, dbl(b->v));
     return c == 2 || c == -2 ? 0 : cmpop(c, op);   /* (a NaN: unordered, every comparison false) */
   }
+  if (dsetk(a) && dsetk(b)) return pys_set_cmp((Set *)a->v, (Set *)b->v, op) != 0;   /* (subsets and supersets, of either kind) */
   if (ka != kb || (ka != DK_STR && ka != DK_LIST && ka != DK_TUPLE)) dyn_noorder(a, b, op);
   if (ka == DK_LIST && a->t != b->t) return dyn_list_compare(a, b, op);
   return opv(a->v, b->v, a->t->desc->s, op);
@@ -5561,6 +5573,7 @@ I pys_dyn_hash(Dyn *x) {
   case DK_FLOAT: return hdbl(dbl(x->v));
   case DK_STR: return hstr((Str *)x->v);
   case DK_TUPLE: return htuple(((VTuple *)x->v)->a, ((VTuple *)x->v)->len, "A", 0);
+  case DK_FSET: return hfset((Set *)x->v);   /* (of its elements' hashes, which its table keeps; a set is unhashable) */
   case DK_OBJ: return x->t->flags & DF_HASH ? pys_obj_eq(-1 - x->t->cls, x->v, 0) : hptr(x->v);
   case DK_FUNC: case DK_ITER: case DK_GEN: case DK_TYPE: return hptr(x->v);
   }
@@ -5679,6 +5692,12 @@ static Dyn *dyn_binop(Dyn *a, Dyn *b, I op, int inplace, int promote) {   /* a O
     memcpy(r->a, x->a, x->len * sizeof(I)); memcpy(r->a + x->len, y->a, y->len * sizeof(I));
     return dtuple(r);
   }
+  if (dsetk(a) && dsetk(b) && (op == 1 || op >= 9)) {
+    /* s - t, s & t, s | t and s ^ t of sets and frozensets: a new one of the left operand's type, as
+       set_sub, set_and, set_or and set_xor make it (the typed operators' runtime functions) */
+    Set *x = (Set *)a->v, *y = (Set *)b->v;
+    return pys_dyn_ref(a->t, op == 1 ? pys_set_sub(x, y) : op == 9 ? pys_set_and(x, y) : op == 10 ? pys_set_or(x, y) : pys_set_xor(x, y));
+  }
   if (op == 10 && ka == DK_DICT && kb == DK_DICT) {   /* d | e: a new dict of d's items updated with e's, as dict.__or__ */
     Dict *r = pys_dict_copy((Dict *)a->v);
     pys_dict_update(r, (Dict *)b->v);
@@ -5697,11 +5716,20 @@ static Dyn *dyn_binop(Dyn *a, Dyn *b, I op, int inplace, int promote) {   /* a O
 Dyn *pys_dyn_binop(Dyn *a, Dyn *b, I op) { return dyn_binop(a, b, op, 0, 0); }
 Dyn *pys_dyn_binop_promote(Dyn *a, Dyn *b, I op) { return dyn_binop(a, b, op, 0, 1); }
 void pys_dyn_update(Dict *d, Dyn *x);
-/* a OP= b: a list extends or repeats itself in place, as list's __iadd__ and __imul__ do, and a
-   dict updates itself, as dict's __ior__ does (dict.update(b): a mapping, or pairs); other values
-   have no in-place operation and make a new value */
+/* a OP= b: a list extends or repeats itself in place, as list's __iadd__ and __imul__ do, a
+   dict updates itself, as dict's __ior__ does (dict.update(b): a mapping, or pairs), and a set
+   by another set or frozenset, as set's __ior__, __iand__, __isub__ and __ixor__ do (a frozenset
+   has none of these); other values have no in-place operation and make a new value */
 static Dyn *dyn_inplace(Dyn *a, Dyn *b, I op, int promote) {
   if (DKIND(a) == DK_DICT && op == 10) { pys_dyn_update((Dict *)a->v, b); return a; }
+  if (DKIND(a) == DK_SET && dsetk(b) && (op == 1 || op >= 9)) {
+    Set *s = (Set *)a->v, *o = (Set *)b->v;
+    if (op == 10) pys_set_update(s, o);
+    else if (op == 9) pys_set_assign(s, pys_set_and(s, o));   /* (s takes the intersection's table, set_swap_bodies) */
+    else if (op == 1) pys_set_isub(s, o);
+    else pys_set_ixor(s, o);
+    return a;
+  }
   if (DKIND(a) == DK_LIST && op == 0) {
     dyn_list_extend(a, b); return a;
   }
@@ -5750,6 +5778,7 @@ I pys_dyn_len(Dyn *x) {
   case DK_LIST: return ((List *)x->v)->len;
   case DK_DICT: return ((Dict *)x->v)->len;
   case DK_TUPLE: return ((VTuple *)x->v)->len;
+  case DK_SET: case DK_FSET: return ((Set *)x->v)->len;
   }
   failf("TypeError: object of type '%s' has no len()", DNAME(x));
 }
@@ -5789,6 +5818,7 @@ I pys_dyn_contains(Dyn *o, Dyn *k) {   /* k in o */
   }
   case DK_TUPLE: { VTuple *t = (VTuple *)o->v; for (I i = 0; i < t->len; i++) if (dyn_eqitem((Dyn *)t->a[i], k)) return 1; return 0; }
   case DK_DICT: return pys_dict_has((Dict *)o->v, (I)k);
+  case DK_SET: case DK_FSET: return pys_set_has((Set *)o->v, (I)k);   /* (a set k as a frozenset of its elements: dyn_set_key) */
   case DK_STR:
     if (DKIND(k) != DK_STR) failf("TypeError: 'in <string>' requires string as left operand, not %s", DNAME(k));
     return pys_str_contains((Str *)o->v, (Str *)k->v);
@@ -5806,20 +5836,21 @@ DSTR(dd_iter, "Q");
 DSTR(dn_listiter, "list_iterator"); DSTR(dn_tupleiter, "tuple_iterator");
 DSTR(dn_dictiter, "dict_keyiterator"); DSTR(dn_striter, "str_ascii_iterator");
 DSTR(dn_listrev, "list_reverseiterator"); DSTR(dn_dictrev, "dict_reversekeyiterator");
-DSTR(dn_reverse, "reversed"); DSTR(dn_rangeiter, "range_iterator");
+DSTR(dn_reverse, "reversed"); DSTR(dn_rangeiter, "range_iterator"); DSTR(dn_setiter, "set_iterator");
 /* GC_NO_ROOT(dt_listiter, dt_tupleiter, dt_dictiter, dt_striter, dt_listrev, dt_dictrev,
-   dt_reverse, dt_rangeiter): immutable iterator descriptors reference only static strings. */
+   dt_reverse, dt_rangeiter, dt_setiter): immutable iterator descriptors reference only static strings. */
 DTYPE(dt_listiter, DK_ITER, dd_iter, dn_listiter); DTYPE(dt_tupleiter, DK_ITER, dd_iter, dn_tupleiter);
 DTYPE(dt_dictiter, DK_ITER, dd_iter, dn_dictiter); DTYPE(dt_striter, DK_ITER, dd_iter, dn_striter);
 DTYPE(dt_listrev, DK_ITER, dd_iter, dn_listrev); DTYPE(dt_dictrev, DK_ITER, dd_iter, dn_dictrev);
 DTYPE(dt_reverse, DK_ITER, dd_iter, dn_reverse); DTYPE(dt_rangeiter, DK_ITER, dd_iter, dn_rangeiter);
+DTYPE(dt_setiter, DK_ITER, dd_iter, dn_setiter);
 /* These wrappers are user-code boundaries, also tracked by check_runtime.py. */
 static Dyn *dyn_user_iter(Dyn *o) { return o->t->iter(o); }
 static Dyn *dyn_user_next(Dyn *o) { return o->t->next(o); }
 static I dyn_user_len(Dyn *o) { return o->t->len(o); }
 static int dyn_builtin_iterable(Dyn *o) {
   I k = DKIND(o);
-  return k == DK_LIST || k == DK_TUPLE || k == DK_DICT || k == DK_STR;
+  return k == DK_LIST || k == DK_TUPLE || k == DK_DICT || k == DK_STR || k == DK_SET || k == DK_FSET;
 }
 static int dyn_iterable(Dyn *o) { return dyn_builtin_iterable(o) || DKIND(o) == DK_ITER || o->t->iter; }
 Dyn *pys_dyn_iter_check(Dyn *o) {
@@ -5833,6 +5864,8 @@ static DynIter *dyn_builtin_iter(Dyn *o, int reverse) {
     Dict *d = (Dict *)o->v;
     it->used = d->len;
     if (reverse) it->i = d->n - 1;
+  } else if (k == DK_SET || k == DK_FSET) {
+    it->used = ((Set *)o->v)->len;   /* (its slots from the first: CPython's set iterator, which no reversed() makes) */
   } else if (reverse) {
     it->i = k == DK_LIST ? ((List *)o->v)->len - 1 : k == DK_TUPLE ? ((VTuple *)o->v)->len - 1 : ((Str *)o->v)->len;
   }
@@ -5841,7 +5874,7 @@ static DynIter *dyn_builtin_iter(Dyn *o, int reverse) {
 Dyn *pys_dyn_iter_box(Dyn *o) {
   if (DKIND(o) == DK_ITER) return o;
   if (dyn_builtin_iterable(o)) {
-    const DynType *t = DKIND(o) == DK_LIST ? &dt_listiter : DKIND(o) == DK_TUPLE ? &dt_tupleiter : DKIND(o) == DK_DICT ? &dt_dictiter : &dt_striter;
+    const DynType *t = DKIND(o) == DK_LIST ? &dt_listiter : DKIND(o) == DK_TUPLE ? &dt_tupleiter : DKIND(o) == DK_DICT ? &dt_dictiter : dsetk(o) ? &dt_setiter : &dt_striter;
     return pys_dyn_ref(t, dyn_builtin_iter(o, 0));
   }
   if (o->t->iter) return pys_dyn_iter_check(dyn_user_iter(o));
@@ -5911,13 +5944,22 @@ Dyn *pys_dyn_next(DynIter *it) {   /* the next item, or null at the end */
     Str *c = pys_text_at(s, it->i); it->i = pys_text_next(s, it->i);
     return dstr(c);
   }
+  case DK_SET: case DK_FSET: {
+    /* CPython's setiter_iternext: a change of size is an error, which stays one even if the size
+       is restored; else the element of the next slot that holds one, from where the last was */
+    Set *s = (Set *)o->v;
+    if (it->used != s->len) { it->used = -1; pys_fail("RuntimeError: Set changed size during iteration"); }
+    while (it->i <= s->mask && s->hs[it->i] == -1) it->i++;
+    if (it->i > s->mask) break;
+    return (Dyn *)s->keys[it->i++];
+  }
   default: return pys_dyn_next_box(o);
   }
   it->done = 1; it->o = 0;
   return 0;
 }
 Dyn *pys_dyn_reversed(Dyn *o) {
-  if (!dyn_builtin_iterable(o)) failf("TypeError: '%s' object is not reversible", DNAME(o));
+  if (!dyn_builtin_iterable(o) || dsetk(o)) failf("TypeError: '%s' object is not reversible", DNAME(o));
   const DynType *t = DKIND(o) == DK_LIST ? &dt_listrev : DKIND(o) == DK_DICT ? &dt_dictrev : &dt_reverse;
   return pys_dyn_ref(t, dyn_builtin_iter(o, 1));
 }
@@ -6281,7 +6323,7 @@ List *pys_dyn_bind(List *pos, Dict *kw, Str *fname, Str *names, Str *required, I
 /* list(o): a new list of o's items; str.join's items, which must be strs (CPython's message) */
 List *pys_dyn_list(Dyn *o) {
   DynIter *it = pys_dyn_iter(o);   /* __iter__ and its validation precede __len__'s hint */
-  I cap = o->t->len ? dyn_user_len(o) : DKIND(o) == DK_LIST ? ((List *)o->v)->len : 0;
+  I cap = o->t->len ? dyn_user_len(o) : DKIND(o) == DK_LIST ? ((List *)o->v)->len : dsetk(o) ? ((Set *)o->v)->len : 0;
   if (cap < 0) cap = 0;   /* TypeError in a length hint is declined, unlike a negative __len__ */
   if (cap > INT64_MAX / (I)sizeof(I)) pys_fail("MemoryError");
   List *l = pys_list_new(cap);
@@ -6537,11 +6579,22 @@ static int ssubset(Set *a, Set *b) {                 /* set_issubset of a set */
   for (I i = 0; i <= a->mask; i++) if (a->hs[i] != -1 && !shasm(b, a->keys[i], a->hs[i], sbig(a, i))) return 0;
   return 1;
 }
+/* k as a set of Any values looks it up: a set, which is unhashable, as a new frozenset of its
+   elements, as CPython's set_contains, set_discard and set_remove look one up again after the
+   TypeError of its hash (an element that is added is hashed as it is: set.add() raises it). Only
+   a table of descriptor A takes this path, whose op the compiler gives every effect (Gen.opfx), as
+   a descriptor walk's dynamic boxes (check_runtime.py's DYN_WALKS) */
+static I dyn_set_key(Set *s, I k) {
+  const char *d = s->kind > 1 ? ((Str *)s->kind)->s : "";
+  if (d[0] != 'A' || d[1] || DKIND((Dyn *)k) != DK_SET) return k;
+  return (I)pys_dyn_ref(&pys_dyntype_frozenset, pys_set_copy((Set *)((Dyn *)k)->v));
+}
 LOOKUP void pys_set_add(Set *s, I k) { sadd(s, k, shash(s, k)); }
-LOOKUP I pys_set_has(Set *s, I k) { return shas(s, k, shash(s, k)); }
-LOOKUP void pys_set_discard(Set *s, I k) { sdiscard(s, k, shash(s, k)); }
+LOOKUP I pys_set_has(Set *s, I k) { k = dyn_set_key(s, k); return shas(s, k, shash(s, k)); }
+LOOKUP void pys_set_discard(Set *s, I k) { k = dyn_set_key(s, k); sdiscard(s, k, shash(s, k)); }
 LOOKUP void pys_set_remove(Set *s, I k) {
-  if (sdiscard(s, k, shash(s, k))) return;
+  I q = dyn_set_key(s, k);   /* (the KeyError names k itself) */
+  if (sdiscard(s, q, shash(s, q))) return;
   Buf b = {0}; put(&b, "KeyError: ", 10); repr(&b, k, s->kind > 1 ? ((Str *)s->kind)->s : s->kind ? "s" : "i"); put(&b, "", 1); pys_fail(b.p);
 }
 I pys_set_pop(Set *s) {                              /* set_pop: the first element from the finger on */
@@ -6558,6 +6611,7 @@ I pys_set_pop(Set *s) {                              /* set_pop: the first eleme
 LOOKUP void pys_set_big_add(Set *s, I lo, Mpz *m) { if (m) sbadd(s, m, pys_mpz_hash(m)); else pys_set_add(s, lo); }
 LOOKUP I pys_set_big_has(Set *s, I lo, Mpz *m) { return m ? sbhas(s, m, pys_mpz_hash(m)) : pys_set_has(s, lo); }
 LOOKUP I pys_set_int_find_any(Set *s, Dyn *query) {
+  if (DKIND(query) == DK_SET) return -1;            /* (a set, which CPython looks up as the frozenset of its elements: no int) */
   I h = (I)hdyn(query);                             /* preserve __hash__ side effects */
 restart:;
   uint64_t mask = s->mask, i = (uint64_t)h & mask, perturb = (uint64_t)h;
@@ -6750,6 +6804,49 @@ List *pys_set_list(Set *s) {
     l->a[l->len++] = m ? INT64_MIN : s->keys[i];
   }
   return l;
+}
+/* The methods of a set of Any values (descriptor A, the kind of every boxed set's table) whose
+   argument is an Any value o: as the typed methods take a set, a dict or a list of items, chosen
+   here by o's box. A set's or a frozenset's table is merged or walked as setobject.c takes another
+   set (set_merge: one resize first, then its slots in order), a dict's keys with their hashes
+   where CPython's method takes a dict so (update, difference, symmetric_difference), and any other
+   iterable's items as the list of them (pys_dyn_list), which the typed methods take of an Any value */
+void pys_set_update_dyn(Set *s, Dyn *o) {
+  if (dsetk(o)) smerge(s, (Set *)o->v);
+  else if (DKIND(o) == DK_DICT) pys_set_update_dict(s, (Dict *)o->v);
+  else pys_set_update_list(s, pys_dyn_list(o));
+}
+/* s.union(..., o, ...) into r, the union so far: not s itself, which set_union skips */
+void pys_set_union_more_dyn(Set *r, Set *s, Dyn *o) { if (!dsetk(o) || (Set *)o->v != s) pys_set_update_dyn(r, o); }
+void pys_set_isub_dyn(Set *s, Dyn *o) {
+  if (dsetk(o)) pys_set_isub(s, (Set *)o->v); else pys_set_isub_list(s, pys_dyn_list(o));
+}
+void pys_set_ixor_dyn(Set *s, Dyn *o) {
+  if (dsetk(o)) pys_set_ixor(s, (Set *)o->v);
+  else if (DKIND(o) == DK_DICT) pys_set_ixor_dict(s, (Dict *)o->v);
+  else pys_set_ixor_list(s, pys_dyn_list(o));
+}
+Set *pys_set_and_dyn(Set *s, Dyn *o) { return dsetk(o) ? pys_set_and(s, (Set *)o->v) : pys_set_and_list(s, pys_dyn_list(o)); }
+Set *pys_set_sub_dyn(Set *s, Dyn *o) {
+  if (dsetk(o)) return pys_set_sub(s, (Set *)o->v);
+  if (DKIND(o) == DK_DICT) return pys_set_sub_dict(s, (Dict *)o->v);
+  Set *r = pys_set_copy(s);   /* (before o's items are taken, as set_copy_and_difference copies s first) */
+  pys_set_isub_list(r, pys_dyn_list(o));
+  return r;
+}
+Set *pys_set_xor_dyn(Set *s, Dyn *o) {
+  if (dsetk(o)) return pys_set_xor(s, (Set *)o->v);
+  if (DKIND(o) == DK_DICT) return pys_set_xor_dict(s, (Dict *)o->v);
+  return pys_set_xor_list(s, pys_dyn_list(o));
+}
+I pys_set_le_dyn(Set *s, Dyn *o) { return dsetk(o) ? pys_set_cmp(s, (Set *)o->v, 1) : pys_set_le_list(s, pys_dyn_list(o)); }
+I pys_set_ge_dyn(Set *s, Dyn *o) { return dsetk(o) ? pys_set_cmp(s, (Set *)o->v, 3) : pys_set_ge_list(s, pys_dyn_list(o)); }
+I pys_set_isdisjoint_dyn(Set *s, Dyn *o) { return dsetk(o) ? pys_set_isdisjoint(s, (Set *)o->v) : pys_set_isdisjoint_list(s, pys_dyn_list(o)); }
+/* frozenset(o) of an Any value o: o's own frozenset where it holds one, as CPython's frozenset()
+   gives an exact frozenset itself, else a new one of o's elements (kind: descriptor A), as set(o) */
+Set *pys_set_frozen_dyn(Dyn *o, I kind) {
+  if (DKIND(o) == DK_FSET) return (Set *)o->v;
+  Set *r = pys_set_new(kind); pys_set_update_dyn(r, o); return r;
 }
 
 /* ---------- formatting: f"{x:spec}" ---------- */

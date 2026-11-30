@@ -32,14 +32,16 @@ CLASS_FIELD = "3"
 BUILTIN_KINDS: dict[str, int] = {
     "@pys_dyntype_none": 0, "@pys_dyntype_bool": 1, "@pys_dyntype_int": 2, "@pys_dyntype_bigint": 2,
     "@pys_dyntype_float": 3, "@pys_dyntype_str": 4, "@pys_dyntype_list": 5, "@pys_dyntype_intlist": 5,
-    "@pys_dyntype_biglist": 5, "@pys_dyntype_dict": 6, "@pys_dyntype_tuple": 7, "@pys_dyntype_type": 12}
+    "@pys_dyntype_biglist": 5, "@pys_dyntype_dict": 6, "@pys_dyntype_tuple": 7, "@pys_dyntype_type": 12,
+    "@pys_dyntype_set": 13, "@pys_dyntype_frozenset": 14}
 # Builtin payload types and the DynTypes whose boxes have that payload layout, sorted: a
 # bool's payload is its int value, and checked and promoting int lists share one layout.
 BUILTIN_PAYLOADS: dict[str, list[str]] = {
     "bool": ["@pys_dyntype_bool"], "int": ["@pys_dyntype_bool", "@pys_dyntype_int"],
     "float": ["@pys_dyntype_float"], "str": ["@pys_dyntype_str"],
     "dict[dyn,dyn]": ["@pys_dyntype_dict"], "vtuple[dyn]": ["@pys_dyntype_tuple"],
-    "list[dyn]": ["@pys_dyntype_list"], "list[int]": ["@pys_dyntype_biglist", "@pys_dyntype_intlist"]}
+    "list[dyn]": ["@pys_dyntype_list"], "list[int]": ["@pys_dyntype_biglist", "@pys_dyntype_intlist"],
+    "set[dyn]": ["@pys_dyntype_set"], "frozenset[dyn]": ["@pys_dyntype_frozenset"]}
 # runtime.c's constant boxes and their DynTypes
 BOX_TAGS: dict[str, str] = {"@pys_dyn_true_box": "@pys_dyntype_bool", "@pys_dyn_false_box": "@pys_dyntype_bool",
                             "@pys_dyn_none_box": "@pys_dyntype_none"}

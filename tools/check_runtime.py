@@ -124,8 +124,9 @@ USER = {"pys_obj_eq", "pys_obj_cmp", "pys_obj_repr", "dyn_user_iter", "dyn_user_
 # a dynamic value's box in a descriptor walk (A): what its DynType holds decides what the walk
 # runs, an object's helpers among them, so that the compiler gives an op whose descriptor holds
 # an A every effect, as it does for an O (Gen.opfx). The walks of other entries do not look into
-# them, as they do not into user code; the dyn.* entries are checked from their own bodies
-DYN_WALKS = {"pys_dyn_eq", "pys_dyn_cmp", "pys_dyn_hash", "dyn_eqitem"}
+# them, as they do not into user code; the dyn.* entries are checked from their own bodies.
+# dyn_set_key looks a set up in a set of Any values (a table of descriptor A) as a frozenset
+DYN_WALKS = {"pys_dyn_eq", "pys_dyn_cmp", "pys_dyn_hash", "dyn_eqitem", "dyn_set_key"}
 # the functions that walk a value by its descriptor (its static type), reading the lists and dicts in it
 BY_DESC = {"eqv", "opv", "repr"}
 # the messages of the subset's implicit checks that fire only on a bug of runtime.py: an index out

@@ -1,0 +1,13 @@
+a True True True
+2 empty
+True True False True True
+2 False
+KeyError {7}
+TypeError unhashable type: 'set'
+TypeError unhashable type: 'set'
+TypeError unhashable type: 'list'
+TypeError unhashable type: 'set'
+TypeError unhashable type: 'set'
+2 True
+True 1
+[exit 0]
