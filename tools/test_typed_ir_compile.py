@@ -194,6 +194,48 @@ class RoundTripTests(unittest.TestCase):
                 with self.assertRaisesRegex(text.TextError, expected):
                     text.compile_module(changed)
 
+    def test_a_runtime_module_compiles_to_the_compilers_llvm(self):
+        # (pystachy rt: runtime.py's functions under their C names, with runtime.c's types, which
+        # the module defines and so does not declare; a small file of them, as rt compiles it)
+        source = ("import math\n\nimport _rt\n\n\ndef pys_m_degrees(x: float) -> float:\n"
+                  "    return x * (180.0 / 3.141592653589793)\n\n\n"
+                  "def pys_m_isclose(a: float, b: float, rel_tol: float, abs_tol: float) -> int:\n"
+                  "    if rel_tol < 0.0 or abs_tol < 0.0:\n        raise ValueError(\"tolerances must be non-negative\")\n"
+                  "    return 1 if a == b else 0\n\n\n"
+                  "def pys_m_radians(x: float) -> float:\n"
+                  "    return x / (math.degrees(x) / x) if x != 0.0 else 0.0\n")
+        with tempfile.TemporaryDirectory() as directory:
+            program = Path(directory) / "rt_small.py"
+            program.write_text(source)
+            report, snapshot, llvm = text.inspected(program, Path(directory), runtime=True)
+        self.assertEqual(report["status"], "ok", report["diagnostics"])
+        self.assertEqual(report["settings"]["command"], "rt")
+        self.assertIn("define double @pys_m_degrees(double", llvm)
+        module = text.module_from_snapshot(snapshot)
+        self.assertEqual(text.refusals(module), [])
+        self.assertTrue(module["attributes"]["rtmode"])
+        self.assertEqual([x["symbol"] for x in module["runtime_definitions"]], ["pys_m_degrees", "pys_m_isclose", "pys_m_radians"])
+        written = text.format_module(module)
+        self.assertIn("\n  rtdef pys_m_degrees\n", written)
+        parsed = text.parse_module(written)
+        self.assertEqual(text.format_module(parsed), written)
+        lowered = text.compile_module(parsed)
+        self.assertTrue(lowered == llvm, text.first_difference(llvm, lowered) if lowered != llvm else "")
+        # (a runtime function the module defines is not declared where another one calls it:
+        # without its rtdef, it would be)
+        self.assertNotIn("declare double @pys_m_degrees", llvm)
+        undefined = json.loads(json.dumps(parsed))
+        undefined["runtime_definitions"] = [x for x in undefined["runtime_definitions"] if x["symbol"] != "pys_m_degrees"]
+        self.assertIn("declare double @pys_m_degrees", text.compile_module(undefined))
+        for change, expected in ((lambda m: m["runtime_definitions"].append({"symbol": "pys_none"}), "rtdef pys_none: no function @pys_none"),
+                                 (lambda m: m["runtime_definitions"].append(dict(m["runtime_definitions"][0])), "defined twice"),
+                                 (lambda m: m["attributes"].update(rtmode=False), "runtime definitions are runtime.py's module's")):
+            with self.subTest(expected=expected):
+                changed = json.loads(json.dumps(parsed))
+                change(changed)
+                with self.assertRaisesRegex(text.TextError, expected):
+                    text.compile_module(changed)
+
     def test_state_left_out_of_the_text_changes_the_llvm(self):
         # (each of these is state lowering reads: without it, the module compiles to other LLVM,
         # which the round trip finds, or is refused)
@@ -219,7 +261,6 @@ class RoundTripTests(unittest.TestCase):
         module, _ = self.module("tests/programs/exceptions/exc_as_rebind.py")
         for change, expected in (
                 (lambda a: a.update(complete=False), "does not declare the state that lowering reads"),
-                (lambda a: a.update(rtmode=True), "runtime.py's module (pystachy rt"),
                 (lambda a: a.update(debuglines=True), "but no files or directory for them to name"),
                 (lambda a: a["unsupported"].append("something new"), "something new")):
             with self.subTest(expected=expected):

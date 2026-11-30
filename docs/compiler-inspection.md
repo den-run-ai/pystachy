@@ -56,6 +56,9 @@ read `report.json` first.
 after its file, whose LLVM module `llvm.ll` holds, without building the shared library. The
 report's `settings.extension` names the module.
 
+`--runtime` compiles the file as `pystachy rt` compiles `runtime.py`: its `pys_*` functions under
+their C names, with runtime.c's types. The report's `settings.command` is then `rt`.
+
 To inspect retained typed IR without serializing LLVM, add `--stop-after finalize`.
 This still prepares, discovers, analyzes, optimizes and finalizes the whole
 reachable program, including inference retries and module admission checks.
