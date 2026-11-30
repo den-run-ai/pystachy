@@ -125,7 +125,8 @@ has the full table, startup and memory costs, and reproduction commands.
 ## How it works
 
 The experimental [WebAssembly backend](wasm/README.md) compiles supported typed Python
-snippets directly from typed IR for Node and Wasmtime. Typed containers can call a
+snippets, and modules that opt in to dynamic `Any`, directly from typed IR for Node and
+Wasmtime. Typed containers can call a
 class's comparison, hash and representation methods. The same function table handles
 typed callbacks, closures, bound methods and plain generator resumes. Python
 handlers can catch exceptions across these calls.

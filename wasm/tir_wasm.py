@@ -33,7 +33,7 @@ from src.pystachy_compiler.diagnostics import LINES
 from src.pystachy_compiler.machine_ir import WORD_READS
 from src.pystachy_compiler.specs import (CONTAINER_HEADERS, GENCLEAN, GENCMD, GENDONE, GENNAME, GENNEW, GENRET, GENRUN, GENSTATE,
                                          GENVAL, OP_TEMPS, RTRECORDS, RTSYM, RUNTIME, rt_record_offset)
-from src.pystachy_compiler.utils import atomic_dict, atomic_list, generator_slots, is_tuple, lt, rtll, rtsig, rtsym, tslots
+from src.pystachy_compiler.utils import atomic_dict, atomic_list, generator_slots, is_tuple, lt, numeric_identity, rtll, rtsig, rtsym, tslots
 from wasm.wasi_abi import LIBC_WRAPPERS
 
 # runtime.c's records (RTRECORDS) as wasm32 lays them out: a pointer is four bytes
@@ -316,12 +316,17 @@ class Module:
         self.objects: list[str] = []
         self.compared: dict[str, bool] = {}
         self.hashed: dict[str, bool] = {}
+        # dynamic Any's comparisons through a class's own methods (Gen.one: @o.ne.<class>; Gen.xobj:
+        # @o.x.<class>), which runtime.c reaches through pys_obj_cmp(-1 - id, ...)
+        self.unequal: dict[str, bool] = {}
+        self.crossed: dict[str, bool] = {}
         self.holes: dict[int, str] = {}
         self.keykinds: dict[str, str] = {}
         self.builtkinds: dict[str, str] = {}
         self.funcs: list[Func] = []
         self.plain_generators: dict[str, int] = {}
         self.files: list[str] = []  # the source files that a line's index names (lines section)
+        self.rtdatas: list[str] = []   # the runtime's data the module names (RTDATA), imported by address
 
     def set_object_tables(self, objects: dict[str, int], compared: dict[str, bool], hashed: dict[str, bool]) -> None:
         # Descriptors hold the numeric ID, independent of declaration or attribute order.
@@ -343,6 +348,13 @@ class Module:
         self.objects = names
         self.compared = compared
         self.hashed = hashed
+
+    def set_dynamic_tables(self, unequal: dict[str, bool], crossed: dict[str, bool]) -> None:
+        for cls in list(unequal) + list(crossed):
+            if cls not in self.objects or cls not in self.classes:
+                raise Refused(f"no object dispatch ID for {cls}")
+        self.unequal = unequal
+        self.crossed = crossed
 
 
 def unquote(text: str, at: int) -> tuple[str, int]:
@@ -570,6 +582,10 @@ def parse(text: str) -> Module:
         compared = {c: True for c in object_table(m.attrs.get("compared", "[]"), "compared")}
         hashed = {c: True for c in object_table(m.attrs.get("hashed", "[]"), "hashed")}
         m.set_object_tables(objects, compared, hashed)
+    if "unequal" in m.attrs or "crossed" in m.attrs:
+        unequal = {c: True for c in object_table(m.attrs.get("unequal", "[]"), "unequal")}
+        crossed = {c: True for c in object_table(m.attrs.get("crossed", "[]"), "crossed")}
+        m.set_dynamic_tables(unequal, crossed)
     return m
 
 
@@ -663,6 +679,8 @@ def declaration(m: Module, line: str) -> None:
         f = fields(line, at, len(line))
         m.keykinds[name] = f.get("kind", "")
         m.builtkinds[name] = f.get("built", "")
+    elif keyword == "rtdata":
+        m.rtdatas.append(name)
     elif keyword == "root":
         if not name or at != len(line):
             raise Refused("invalid global root declaration")
@@ -1188,6 +1206,9 @@ class Emitter:
         self.spills = False             # whether this function's calls keep values in frames (spill_sets)
         self.spill_local = -1           # the address of the call frame that keeps them
         self.late: list[str] = []       # kept values whose locals a call's frame needed before their definition
+        self.rtdata_globals: dict[str, int] = {}   # @SYMBOL: the global index of its imported address
+        self.rtdata_refs: list[tuple[int, str]] = []   # constants' words that hold a runtime data address
+        self.dynamic_rows = 0                     # the data offset of the dynamic dispatch rows
         self.types = Types()
         self.imports: dict[str, Import] = {}
         self.import_order: list[str] = []
@@ -1327,6 +1348,16 @@ class Emitter:
                         else:
                             raise Refused(f"ReflField field {f}")
                     self.pad_to(start, rt_record_offset("ReflField", "", PTR))
+            elif dyn_const_shape(c):
+                if not functions:
+                    functions = {fn.name: fn for fn in self.m.funcs}
+                    strings = {data.name for data in self.m.consts if data.kind == "string"}
+                self.dyn_record(c, functions)
+            elif c.kind == "mpz" and c.text.lstrip("-").isdigit():
+                # mpz/mpz.c's magnitude: its signed limb count, then its base-2**30 limbs
+                self.word(int(c.text))
+                for limb in c.items:
+                    self.data.extend(struct.pack("<I", int(limb.v)))
             else:
                 raise Refused(f"constants of kind {c.kind}")
         for g in self.m.order:
@@ -1357,6 +1388,19 @@ class Emitter:
                     if target not in functions or functions[target].ptypes != params or functions[target].ret != result:
                         raise Refused(f"object callback {target} must take {params} and return {result}")
                     self.callback_ref(target)
+        if self.m.unequal or self.m.crossed:
+            # wasm/reactor.c's DynamicDispatch by class ID: @o.ne.<class> and @o.x.<class>
+            functions = {fn.name: fn for fn in self.m.funcs}
+            self.dynamic_rows = len(self.data)
+            for cls in self.m.objects:
+                if cls in self.m.unequal:
+                    self.function_ref("@o.ne." + cls, [cls, cls], "bool", "object callback", functions)
+                else:
+                    self.ref("null")
+                if cls in self.m.crossed:
+                    self.function_ref("@o.x." + cls, ["int", cls, "dyn"], "int", "object callback", functions)
+                else:
+                    self.ref("null")
         self.root_table = len(self.data)
         for g in self.m.roots:
             if g not in self.m.globals or lt(self.m.globals[g]) != "ptr":
@@ -1416,14 +1460,62 @@ class Emitter:
         self.data.extend(bytes(4))
 
     def ref(self, name: str) -> None:
-        # a 4-byte address: null, or a constant's (relocated)
+        # a 4-byte address: null, a constant's (relocated), or the runtime's data (RTDATA), which
+        # is in the reactor's memory: the start function stores it (rtdata_refs)
         if name == "null":
             self.data.extend(bytes(4))
         elif name in self.addr:
             self.relocs.append(len(self.data))
             self.data.extend(struct.pack("<I", self.addr[name]))
+        elif name.startswith("@") and name[1:] in self.m.rtdatas:
+            self.rtdata_refs.append((len(self.data), name))
+            self.data.extend(bytes(4))
         else:
             raise Refused(f"a constant's reference to {name}")
+
+    def function_ref(self, target: str, params: list[str], result: str, what: str, functions: dict[str, Func]) -> None:
+        # a C function pointer that the runtime calls: the table index of a program function of
+        # exactly that signature (call_indirect checks it)
+        if target == "null":
+            self.ref("null")
+            return
+        if target not in functions or functions[target].ptypes != params or functions[target].ret != result:
+            raise Refused(f"{what} {target} must take {params} and return {result}")
+        self.callback_ref(target)
+
+    def dyn_record(self, c: Const, functions: dict[str, Func]) -> None:
+        # runtime.c's DynType, Dyn or DynRoleType at wasm32's offsets (RTRECORDS), as
+        # lower_module.lower_data lays out a dynamic constant
+        start = len(self.data)
+        if c.kind == "dyntype":
+            # (refs past those given are null, as rt_record_values makes them)
+            refs = c.refs[:6] + ["null" for _ in range(6 - min(6, len(c.refs)))]
+            nref = 0
+            nword = 0
+            for f in RTRECORDS["DynType"].split():
+                self.pad_to(start, rt_record_offset("DynType", f, PTR))
+                if f in ("iter*", "next*", "len*"):
+                    self.function_ref(refs[nref], ["dyn"], "int" if f == "len*" else "dyn", "DynType callback", functions)
+                    nref += 1
+                elif f.endswith("*"):
+                    self.ref(refs[nref])
+                    nref += 1
+                else:
+                    self.slot(c.items[nword])
+                    nword += 1
+            self.pad_to(start, rt_record_offset("DynType", "", PTR))
+            if len(c.refs) == 7:
+                self.ref(c.refs[6])  # (DynRoleType's role, after its DynType)
+            return
+        self.ref(c.refs[0])  # the box's DynType
+        self.pad_to(start, rt_record_offset("Dyn", "v", PTR))
+        if c.kind == "dynbox":
+            self.ref(c.refs[-1])  # (its payload: that constant's address, zero-extended)
+            self.data.extend(bytes(4))
+        elif c.kind == "dynint":
+            self.word(int(c.items[0].v))
+        else:
+            self.data.extend(float_bytes(c.items[0].v))
 
     def slot(self, v: Operand) -> None:
         # an 8-byte slot of a constant tuple's item: as lower_module.const_slot gives it
@@ -1542,6 +1634,8 @@ class Emitter:
             self.runtime("exit_hook")
         if self.m.objects:
             self.import_table_setter("pys_wasi_set_object_dispatch")
+        if self.m.unequal or self.m.crossed:
+            self.import_table_setter("pys_wasi_set_dynamic_dispatch")
         if self.m.roots:
             self.import_table_setter("pys_wasi_set_global_roots")
         if self.guest_roots:
@@ -1847,6 +1941,9 @@ class Emitter:
         elif v.startswith("@"):
             if v in self.addr and wt == I32:
                 self.data_addr(v, 0)
+            elif v in self.rtdata_globals and wt == I32:
+                self.code.append(0x23)  # global.get rt.SYMBOL: the runtime's data address
+                uleb(self.code, self.rtdata_globals[v])
             elif v in self.fnindex and ll == "ptr":
                 # Bound and captured callables store code in heap objects. Read its
                 # relocated table index from a slot populated by the start function.
@@ -1873,9 +1970,13 @@ class Emitter:
             if sym.startswith("getelementptr (i8, ptr @") and sym.endswith(", i64 2)"):
                 sym = sym[len("getelementptr (i8, ptr "):len(sym) - len(", i64 2)")]
                 tag = 2
-            if sym not in self.addr:
+            if sym in self.rtdata_globals and tag == 0:
+                self.code.append(0x23)  # global.get rt.SYMBOL (the runtime's data, as a word)
+                uleb(self.code, self.rtdata_globals[sym])
+            elif sym in self.addr:
+                self.data_addr(sym, tag)
+            else:
                 raise Refused(f"symbol {sym} as a value")
-            self.data_addr(sym, tag)
             self.op(0xAD)
         elif wt == F64:
             self.op(0x44)
@@ -2518,8 +2619,12 @@ class Emitter:
         elif op == "ret.none":
             self.restore_frame()
             if self.fn.ret == "dyn":
-                raise Refused("dynamic values")
-            if self.fn.ret != "None":
+                # (None as a dynamic value: its constant box, as lowering returns it)
+                if "@pys_dyn_none_box" not in self.rtdata_globals:
+                    raise Refused("a dynamic None without the runtime's box (rtdata pys_dyn_none_box)")
+                self.code.append(0x23)  # global.get rt.pys_dyn_none_box
+                uleb(self.code, self.rtdata_globals["@pys_dyn_none_box"])
+            elif self.fn.ret != "None":
                 self.i32c(0)
             self.op(0x0F)
         elif op == "br":
@@ -2648,6 +2753,15 @@ class Emitter:
                 if key not in [str(k) for k in range(len(members))]:
                     raise Refused(f"field {key} of {element}")
                 self.i32c(self.member_offset(members, int(key)))
+            elif element in RECORD_ELEMENTS:
+                # field k of runtime.c's DynType or ReflRec (maddr("dyntype" or "classrec", t, k)),
+                # at wasm32's offset (RTRECORDS)
+                record = RECORD_ELEMENTS[element]
+                fs = RTRECORDS[record].split()
+                key = i.args[1].v
+                if key not in [str(k) for k in range(len(fs))]:
+                    raise Refused(f"field {key} of {element}")
+                self.i32c(rt_record_offset(record, fs[int(key)], PTR))
             else:
                 if element not in ("int", "%ptr", "%byte"):
                     raise Refused(f"mach.addr element {element}")
@@ -3047,6 +3161,8 @@ class Emitter:
             j += 1
         if self.m.objects:
             self.register_table("pys_wasi_set_object_dispatch", self.object_rows, len(self.m.objects))
+        if self.m.unequal or self.m.crossed:
+            self.register_table("pys_wasi_set_dynamic_dispatch", self.dynamic_rows, len(self.m.objects))
 
     def register_table(self, sym: str, offset: int, count: int) -> None:
         self.code.extend(b"\x23\x00")  # global.get env.data
@@ -3062,6 +3178,12 @@ class Emitter:
             self.install_callbacks()
         else:
             self.code = bytearray([0])
+        for offset, sym in self.rtdata_refs:
+            # (a constant's reference to the runtime's data: its address, which the runtime exports)
+            self.code.extend(b"\x23\x00")  # global.get env.data
+            self.code.append(0x23)  # global.get rt.SYMBOL
+            uleb(self.code, self.rtdata_globals[sym])
+            self.mem(0x36, 2, offset)  # i32.store
         if self.m.roots:
             # Start hands the reactor the table address. The loader relocates its
             # entries before pys_wasi_run uses them to initialize the collector.
@@ -3084,16 +3206,25 @@ class Emitter:
         if attrs.get("version", TEXT_VERSION) != TEXT_VERSION:
             # (a text written for another version may mean something else: tools/typed_ir_text.py)
             raise Refused(f"a module text of version {attrs['version']}, where this emitter reads version {TEXT_VERSION}")
-        for flag in ("dynamic", "promoting", "rtmode", "extension", "debuglines"):
+        for flag in ("rtmode", "extension", "debuglines"):
             if flag in attrs:
                 raise Refused(f"module attribute {flag}")
-        for table in ("unequal", "crossed", "unsupported"):
+        for table in ("unsupported",):
             if table in attrs and attrs[table] != "[]":
                 raise Refused(f"module attribute {table}")
+        for fn in self.m.funcs:
+            if "dynamic" in attrs and fn.attrs.get("kind", "def") == "def":
+                identity_params(fn)
+            addressed_slots(fn)
         self.funcs = generator_functions(self.m, self.generator_targets, self.generator_handles)
         self.rooted = self.rooted_functions()
         self.lay_out_data()
         self.collect_imports()
+        # The runtime exports each data symbol's address as a global; the program imports those it
+        # names after env.data, rt.pys_recursion_state and, with frames or handlers, rt.__stack_pointer.
+        first = 3 if self.stack_frames or self.catches else 2
+        for k in range(len(self.m.rtdatas)):
+            self.rtdata_globals["@" + self.m.rtdatas[k]] = first + k
         tag_type = self.types.of([I32], []) if self.catches else -1
         for sym in self.import_order:
             self.fnindex[sym] = len(self.fnindex)
@@ -3112,7 +3243,7 @@ class Emitter:
         bodies: list[bytearray] = []
         for fn in self.funcs:
             bodies.append(self.function(fn))
-        if self.callbacks or self.m.roots or self.guest_roots:
+        if self.callbacks or self.m.roots or self.guest_roots or self.rtdata_refs:
             own.append(self.types.of([], []))
             bodies.append(self.initializer())
         out = bytearray(b"\x00asm\x01\x00\x00\x00")
@@ -3120,7 +3251,7 @@ class Emitter:
         imp = bytearray()
         stack = self.stack_frames or self.catches
         table = self.indirect_calls or len(self.callbacks) != 0
-        uleb(imp, 3 + len(self.import_order) + int(stack) + int(self.catches) + int(table))
+        uleb(imp, 3 + len(self.m.rtdatas) + len(self.import_order) + int(stack) + int(self.catches) + int(table))
         name_bytes(imp, "env")
         name_bytes(imp, "memory")
         imp.append(0x02)
@@ -3142,6 +3273,12 @@ class Emitter:
             imp.append(0x03)
             imp.append(I32)
             imp.append(0x01)  # mutable global shared with the reactor
+        for sym in self.m.rtdatas:
+            name_bytes(imp, "rt")
+            name_bytes(imp, sym)
+            imp.append(0x03)
+            imp.append(I32)
+            imp.append(0x00)
         if self.catches:
             name_bytes(imp, "env")
             name_bytes(imp, "pystachy_exception")
@@ -3169,7 +3306,7 @@ class Emitter:
         exp.append(0x00)
         uleb(exp, self.fnindex["@main.init"])
         section(out, 7, exp)
-        if self.callbacks or self.m.roots or self.guest_roots:
+        if self.callbacks or self.m.roots or self.guest_roots or self.rtdata_refs:
             start = bytearray()
             uleb(start, len(self.import_order) + len(self.funcs))
             section(out, 8, start)
@@ -3296,7 +3433,73 @@ def const_size(c: Const) -> int:
         return rt_record_offset("ReflName", "", PTR) * len(c.refs)
     if c.kind == "classfields":
         return rt_record_offset("ReflField", "", PTR) * (len(c.refs) // 2)
+    if dyn_const_shape(c):
+        if c.kind == "dyntype":
+            return rt_record_offset("DynType", "", PTR) + PTR * max(0, len(c.refs) - 6)
+        return rt_record_offset("Dyn", "", PTR)
+    if c.kind == "mpz":
+        return 8 + 4 * len(c.items)
     raise Refused(f"constants of kind {c.kind}")
+
+
+def identity_params(fn: Func) -> None:
+    # dynamic Any's identity ABI (utils.identity_abi, lowering.gen_lower): in a module with
+    # dynamic values, a def also takes the identity box of each numeric parameter (%aid<j>) and,
+    # where it returns a number, %idret, after its own parameters, as its calls pass them. They
+    # become parameters %a<k> past its own, so that its type, locals and roots include them
+    names: dict[str, str] = {}
+    n = len(fn.ptypes)
+    for j in range(n):
+        if fn.ptypes[j] != "None" and numeric_identity(fn.ptypes[j]):
+            names[f"%aid{j}"] = f"%a{len(fn.ptypes)}"
+            fn.ptypes.append("dyn")
+    if fn.ret != "None" and numeric_identity(fn.ret):
+        names["%idret"] = f"%a{len(fn.ptypes)}"
+        fn.ptypes.append("dyn")
+    if not names:
+        return
+    for block in fn.blocks:
+        for ins in block.code:
+            for a in ins.args:
+                if a.v in names:
+                    a.v = names[a.v]
+
+
+# machine IR's records, which mach.addr addresses a field of: their runtime.c records
+RECORD_ELEMENTS = {"dyntype": "DynType", "classrec": "ReflRec"}
+
+# the operations whose first operand names a slot to read or write, as a local can be
+SLOT_ACCESSES = ("mem.load", "mem.store", "mach.load", "mach.store", "store", "landing")
+
+
+def addressed_slots(fn: Func) -> None:
+    # A slot whose address is a value (an identity ABI's &dyn result, which the callee stores
+    # through) cannot be a local: it gets a word of the function's frame on the reactor's stack,
+    # as a fixed tuple does, where loads, stores and the collector's stack scan reach it
+    escaped: list[str] = []
+    for block in fn.blocks:
+        for ins in block.code:
+            for k in range(len(ins.args)):
+                v = ins.args[k].v
+                if v in fn.slots and v not in escaped and not (k == 0 and ins.op in SLOT_ACCESSES):
+                    escaped.append(v)
+    for v in escaped:
+        del fn.slots[v]
+        fn.tuple_offsets[v] = fn.frame_bytes
+        fn.tuple_words[v] = 1
+        fn.frame_bytes += 8
+
+
+def dyn_const_shape(c: Const) -> bool:
+    # a dynamic constant as dynamic.py makes it: a DynType (six refs, a seventh for a role; three
+    # words), a box of a constant (dynbox) or of an int or float literal
+    if c.kind == "dyntype":
+        return len(c.refs) <= 7 and len(c.items) == 3
+    if c.kind == "dynbox":
+        return len(c.refs) >= 1 and len(c.items) == 0
+    if c.kind in ("dynint", "dynfloat"):
+        return len(c.refs) == 1 and len(c.items) == 1
+    return False
 
 
 def wasm_ll(wt: int, ll: str) -> str:

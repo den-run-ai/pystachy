@@ -116,9 +116,18 @@ resumes with the close command, so `GeneratorExit` runs its `finally` blocks. Wh
 generator's body can recur, `@wasm.gen.drop.counted` runs that cleanup one recursion
 frame deeper and reports what escapes it as unraisable. For programs using `send()` or
 `throw()`, the frame also has space for the sent value and thrown exception. A new
-generator rejects a non-None first send, as Python does. Programs using explicit dynamic
-values or promoting integers receive a named refusal. `wasm/build.sh tir` then builds the
-program through LLVM, and `WASM_TIR_LOG` records the route taken.
+generator rejects a non-None first send, as Python does.
+
+Modules that opt in to [dynamic `Any`](../docs/dynamic-any.md) are emitted too. Their constant
+boxes and `DynType`s take wasm32's offsets of runtime.c's records (`RTRECORDS`), and a
+reference to the runtime's own data, such as int's `DynType`, imports its address, which the
+module's start function stores. A def also takes each numeric parameter's identity box, and a
+slot whose address a call takes lives in the function's frame on the reactor's stack. A class's
+`!=` and its comparisons with another type's value run its `@o.ne` and `@o.x` helpers through a
+second row of callbacks (`pys_wasi_set_dynamic_dispatch`). What the emitter cannot emit yet,
+such as a promoting int's wide `{i64, ptr}` values, gets a named refusal. `wasm/build.sh tir`
+then builds the program through LLVM, and `WASM_TIR_LOG` records the route taken.
+`WASM_DIRECT=0` refuses every module, for tests of that route.
 
 The source compiler passes the finalized functions and declarations directly to the emitter.
 `build/wasm/wasm_from_source SOURCE.py OUT.wasm` compiles a file in one process. Use `- -`
@@ -203,7 +212,7 @@ and fresh Node processes. It checks a distinct snippet for every sample, coverin
 a directly emitted tool-result filter, and two filters for the same JSON records.
 The [typed filter](../bench/startup/wasm_json_filter.py) uses `json.loads` and narrows its
 recursive `JSONValue` with `isinstance`; it runs directly. The original `json` benchmark
-uses the dynamic `Any` decoder and takes the LLVM fallback. The typed decoder has the
+uses the dynamic `Any` decoder, whose ints promote, and takes the LLVM fallback. The typed decoder has the
 [same integer and nesting limits](../docs/json.md) as on the native backend.
 
 ## Code mode without Node
