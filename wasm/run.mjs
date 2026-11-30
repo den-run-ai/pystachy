@@ -8,7 +8,7 @@ import { WASI } from "node:wasi";
 import {
   isMainThread, MessageChannel, parentPort, receiveMessageOnPort, Worker, workerData,
 } from "node:worker_threads";
-import { runProgram } from "./link.mjs";
+import { checkMemoryLimit, runProgram } from "./link.mjs";
 import { checkTools } from "./tools.mjs";
 
 const defaultRuntime = new URL("../build/wasm/runtime.wasm", import.meta.url);
@@ -44,10 +44,11 @@ export function createFileRunner(runtimeSource = defaultRuntime) {
 function runner(runtimeSource, cli, here = cli, files = cli) {
   let compiledRuntime;
   async function run(source, {
-    args = ["program"], env = {}, stdin = 0, stdout = 1, stderr = 2, tools, preopens, executionTimeoutMs,
+    args = ["program"], env = {}, stdin = 0, stdout = 1, stderr = 2, tools, preopens, executionTimeoutMs, memoryLimit,
   } = {}) {
     if (preopens !== undefined) throw new TypeError("directory mounts are unavailable in embedded runs");
     checkTools(tools);
+    checkMemoryLimit(memoryLimit);
     const { runInNewContext } = await import("node:vm");
     // vm validates a deadline as it does for the run's own timer
     if (executionTimeoutMs !== undefined) runInNewContext("0", {}, { timeout: executionTimeoutMs });
@@ -65,9 +66,9 @@ function runner(runtimeSource, cli, here = cli, files = cli) {
     if (!here) {
       // (node:wasi takes each variable as a string, as a guest thread's run then does)
       const vars = Object.fromEntries(Object.entries(env).map(([k, v]) => [k, String(v)]));
-      return onGuestThread(module, runtimeModule, { args, env: vars, stdin, stdout, stderr }, tools, executionTimeoutMs, files);
+      return onGuestThread(module, runtimeModule, { args, env: vars, stdin, stdout, stderr, memoryLimit }, tools, executionTimeoutMs, files);
     }
-    const options = { args, env, stdin, stdout, stderr, tools };
+    const options = { args, env, stdin, stdout, stderr, tools, memoryLimit };
     if (executionTimeoutMs === undefined) return instantiateAndRun(module, runtimeModule, options);
     // V8 can interrupt synchronous Wasm and JS across this call. Loading and
     // compilation have already finished. A blocking native host call can delay return.
@@ -75,7 +76,7 @@ function runner(runtimeSource, cli, here = cli, files = cli) {
     return runInNewContext("execute()", { execute }, { timeout: executionTimeoutMs });
   }
 
-  function instantiateAndRun(module, runtimeModule, { args, env, stdin, stdout, stderr, tools }) {
+  function instantiateAndRun(module, runtimeModule, { args, env, stdin, stdout, stderr, tools, memoryLimit }) {
     const wasi = new WASI({
       version: "preview1", args, env, preopens: files ? { "/": "/" } : {}, stdin, stdout, stderr, returnOnExit: true,
     });
@@ -93,7 +94,7 @@ function runner(runtimeSource, cli, here = cli, files = cli) {
       io.fd_close = (fd) => (fd >>> 0) < 3 ? notSupported : close(fd);
       io.fd_renumber = (from, to) => (from >>> 0) < 3 || (to >>> 0) < 3 ? notSupported : renumber(from, to);
     }
-    return runProgram(module, runtimeModule, { wasi, io, tools, writeError: (text) => writeSync(stderr, text) });
+    return runProgram(module, runtimeModule, { wasi, io, tools, memoryLimit, writeError: (text) => writeSync(stderr, text) });
   }
   return run;
 }

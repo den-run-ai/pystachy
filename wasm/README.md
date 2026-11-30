@@ -197,6 +197,13 @@ compilation occur before the timer starts. A tool may already have performed ext
 A hard deadline over the complete request requires a separately supervised
 process. The Node host has no fuel accounting or suspend/resume API.
 
+Both runner APIs also accept `memoryLimit`, a cap in bytes on the guest's linear memory (whole
+64 KiB pages of it, up to 4 GiB). The C library's `malloc` then cannot grow memory past it,
+so a program that needs more ends with `MemoryError` and status 1, as a native build does when
+the system has no more. A cap below the memory a guest starts with (about 12 MB for the
+reactor) rejects the call with `ERR_OUT_OF_RANGE`, and so does one that is not a positive
+integer. A module built before caps cannot take one, so the call is rejected: rebuild it with `wasm/build.sh`.
+
 Run `node --no-warnings bench/startup/wasm.mjs 11` from the checkout to measure
 source compilation, a fresh guest in a warm host, and source-to-exit latency in warm
 and fresh Node processes. It checks a distinct snippet for every sample, covering hello,
@@ -234,9 +241,9 @@ print("open", states.count("open"))
 
 `compile(source)` resolves to a `WebAssembly.Module` and `run(module, options)` to the exit
 status. Options are `args`, `env`, `stdin` (text or bytes), `stdout` and `stderr` callbacks,
-`tools` and `files`, a `Map` of absolute paths to bytes that the program reads and may
-change. A snippet that the direct emitter refuses rejects with code 3: there is no LLVM
-fallback. Tools must answer synchronously. The program shares the page's stack: in
+`tools`, `files`, a `Map` of absolute paths to bytes that the program reads and may
+change, and `memoryLimit`, as on Node. A snippet that the direct emitter refuses rejects with
+code 3: there is no LLVM fallback. Tools must answer synchronously. The program shares the page's stack: in
 Chromium a page held 5,000 frames of a small recursive function but not 10,000, where a
 program that raises `sys.setrecursionlimit()` traps (status 134) and loses its buffered
 output, as Node's main thread did before its guests moved to threads. In Chromium on Linux
@@ -307,7 +314,8 @@ covers a 2,000-container round trip and catching `RecursionError` on deeper inpu
   the pass rewrote and, under the reactor, only when the program's start function reports
   its roots: `WASM_GUEST_ROOTS=0` emits a program without them, which runs without collection.
   The shared heap tracer scans complete four-byte pointer words on wasm32. Freed memory is
-  reused, never returned: linear memory cannot shrink. The engine caps it (4 GiB for wasm32).
+  reused, never returned: linear memory cannot shrink. The engine caps it (4 GiB for wasm32),
+  and a host's `memoryLimit` can cap it lower.
 - **LLVM/WASI commands use WebAssembly exception handling.** The adapter lowers native
   landing pads to Wasm catches for Pystachy's exception payload. A catch unwinds to the
   handler of the enclosing `try`, as clang's nested catches do: LLVM counts the handler's
@@ -377,5 +385,5 @@ python3 wasm/check_corpus.py --log report.txt      # a tests/run.sh report of th
 | `wasm32_ir.py` | Adapts constants, command entry, exception landing pads and libc calls to wasm32 |
 | `spill_roots.py`, `check_no_collect.py` | Store references held in the locals of a linked command or `runtime.wasm` where the collector's stack scan finds them; check the runtime calls the direct emitter's frames skip |
 | `command_eh.c` | Transfers exception payloads to LLVM/WASI command handlers and resumes uncaught reporting |
-| `wasi_stubs.c` | Missing POSIX functions, unwinder stubs, working directory |
+| `wasi_stubs.c` | Missing POSIX functions, unwinder stubs, working directory, the memory cap's `sbrk` |
 | `include/` | Headers that `wasi-libc` lacks (`dlfcn.h`, `pthread.h`, `pwd.h`, `sys/wait.h`) and declarations `runtime.c` needs (`pystachy_wasi.h`) |

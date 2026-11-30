@@ -68,6 +68,14 @@ test("web code mode compiles and runs snippets with tools, files and stdio", asy
   assert.match(trapped.err, /wasm trap: tool failed/);
 });
 
+test("a memory limit ends a web program that outgrows it", async () => {
+  const mode = createWebCodeMode({ runtime, compiler, library });
+  const big = "xs = [i for i in range(20_000_000)]\nprint(len(xs))\n";
+  assert.deepEqual(await captured(mode, big, { memoryLimit: 64 << 20 }), { status: 1, out: "", err: "MemoryError\n" });
+  assert.deepEqual(await captured(mode, 'print("fits")', { memoryLimit: 32 << 20 }), { status: 0, out: "fits\n", err: "" });
+  await assert.rejects(captured(mode, 'print("fits")', { memoryLimit: 1 << 20 }), { code: "ERR_OUT_OF_RANGE" });
+});
+
 test("in-memory files are distinct inodes that outlive their names", async () => {
   const mode = createWebCodeMode({ runtime, compiler, library });
   const files = new Map([["/a.txt", new TextEncoder().encode("a")], ["/b.txt", new TextEncoder().encode("b")]]);

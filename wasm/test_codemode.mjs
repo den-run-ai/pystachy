@@ -220,6 +220,27 @@ except BaseException:
   assert.equal(await readFile(err, "utf8"), "wasm trap: host tool failed\n");
 });
 
+test("a memory limit ends a program that outgrows it with MemoryError on both routes", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pystachy-memory-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const out = join(dir, "out"), err = join(dir, "err");
+  const stdout = await open(out, "w"), stderr = await open(err, "w");
+  t.after(() => Promise.all([stdout.close(), stderr.close()]));
+  const run = createRunner();
+  const big = "xs = [i for i in range(20_000_000)]\nprint(len(xs))\n";
+  for (const prefix of ["", refused]) {
+    const options = memoryLimit => ({ memoryLimit, stdout: stdout.fd, stderr: stderr.fd });
+    const { module, backend } = await createCompiler()(prefix + big);
+    assert.equal(backend, prefix === "" ? "direct" : "llvm");
+    assert.equal(await run(module, options(64 << 20)), 1);
+    const small = (await createCompiler()(prefix + 'print("fits")\n')).module;
+    assert.equal(await run(small, options(32 << 20)), 0);
+    await assert.rejects(run(small, options(1 << 20)), { code: "ERR_OUT_OF_RANGE", message: /initial memory/ });
+  }
+  assert.equal(await readFile(out, "utf8"), "fits\nfits\n");
+  assert.equal(await readFile(err, "utf8"), "MemoryError\n".repeat(2));
+});
+
 test("a JSON tool result runs directly with the typed decoder", async t => {
   const source = await readFile(new URL("../bench/startup/wasm_json_filter.py", import.meta.url), "utf8");
   const { module, backend } = await createCompiler({ fallback: false })(source + `

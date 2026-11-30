@@ -121,6 +121,19 @@ function countdown(entry, runAtInstantiation) {
   );
 }
 
+// Exit with the pages that the host's pys_wasi_memory_cap stored, 0 if it stored none before
+// _start; with cap false the command has no such export, as one built before caps.
+function capped(cap = true) {
+  return wasm(
+    section(1, 2, fn([i32], []), fn([], [])),
+    section(2, 1, imp("wasi_snapshot_preview1", "proc_exit", 0, 0)),
+    section(3, cap ? 2 : 1, 1, ...(cap ? [0] : [])),
+    section(5, 1, 0, 1),
+    section(7, cap ? 3 : 2, exp("memory", 2, 0), exp("_start", 0, 1), ...(cap ? [exp("pys_wasi_memory_cap", 0, 2)] : [])),
+    section(10, cap ? 2 : 1, body(0x41, 0, 0x28, 2, 0, 0x10, 0), ...(cap ? [body(0x41, 0, 0x20, 0, 0x36, 2, 0)] : [])),
+  );
+}
+
 async function temp(t) {
   const dir = await mkdtemp(join(tmpdir(), "pystachy-runner-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -174,6 +187,21 @@ test("embedded guests hold a million frames and wait for each tool on the caller
   await assert.rejects(run(toolCaller(), { tools: hung, executionTimeoutMs: 50 }), { code: "ERR_SCRIPT_EXECUTION_TIMEOUT" });
   assert.equal(await run(toolCaller(), { tools, executionTimeoutMs: 2000 }), 3);
   await assert.rejects(run(toolCaller(), { tools: [] }), /tools must be a Map/);
+});
+
+test("a memory limit reaches the module that owns the memory before it starts", async () => {
+  const run = createRunner(reactor());
+  assert.equal(await run(capped()), 0);
+  assert.equal(await run(capped(), { memoryLimit: 3 * 65536 + 5 }), 3); // (whole pages)
+  assert.equal(await run(capped(), { memoryLimit: 2 ** 32 }), 65536);
+  await assert.rejects(run(capped(), { memoryLimit: 65535 }), { code: "ERR_OUT_OF_RANGE", message: /initial memory of 65536 bytes/ });
+  for (const memoryLimit of [0, -1, 1.5, 2 ** 32 + 1, "64M"]) {
+    await assert.rejects(run(capped(), { memoryLimit }), { code: "ERR_OUT_OF_RANGE" });
+  }
+  // a module built before caps runs without one, and is refused one
+  assert.equal(await run(capped(false)), 0);
+  await assert.rejects(run(capped(false), { memoryLimit: 1 << 20 }), /cannot cap its memory/);
+  await assert.rejects(run(program(), { memoryLimit: 1 << 20 }), /cannot cap its memory/);
 });
 
 test("embedded runs cannot close or renumber borrowed stdio or mount directories", async (t) => {
