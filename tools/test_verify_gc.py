@@ -144,7 +144,9 @@ text = "fixed point\\n"
 if args[0] != "build" and stress:
     assert stress == "7000", stress
     assert os.environ["PYSTACHY_GC"] == "stats"
-    Path("gc-child.pid").write_text(str(os.getpid()))
+    # Publish the PID whole: a reader polling for the file must never see it empty.
+    Path("gc-child.pid.tmp").write_text(str(os.getpid()))
+    os.replace("gc-child.pid.tmp", "gc-child.pid")
     if mode in ("timeout", "timeout-kill", "signal"):
         time.sleep(30)
     if mode == "failure":
