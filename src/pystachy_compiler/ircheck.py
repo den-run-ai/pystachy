@@ -7,7 +7,9 @@ from src.pystachy_compiler.ir import Blk, IFn, Ins, Loop, digits, merged_blocks,
 from src.pystachy_compiler.scalar_ir import SCALAR_INTS
 from src.pystachy_compiler.structure import Structure
 from src.pystachy_compiler.symbols import ClassInfo
+from src.pystachy_compiler.dataflow import live_values
 from src.pystachy_compiler.union_proof import UnionProof, private_optional_reads, simple_union_proof
+from src.pystachy_compiler.union_state import LiveAt
 from src.pystachy_compiler.specs import BIG, CAST_KINDS, EMPTYFS, FX, FXALL, FXBIT, ICMP, IROPS, LIST_READS, LIST_WRITES, NONEVAR, RAWR, RAWW, RUNTIME, TYPE_CLASSES
 from src.pystachy_compiler.specs import OPS, OP_ENTRY, OP_FIELDS, OP_INVOKE, OP_K, OP_LABELS, OP_MAX, OP_MIN, OP_OPERAND_TYPES, OP_PER_OPERAND, OP_RESULT_TYPE, OP_S, OP_T, OP_TEMPS, OP_X, RESULT_NUMBERS
 from src.pystachy_compiler.utils import RT_VARS, gelem, generator_identity, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_union, list_read_error, list_receiver_error, list_write_error, lt, packed_item, rt_generic, rt_instance_error, same_kind, targs, tslots, umembers, unopt
@@ -941,9 +943,11 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                 self.bad_ir(fn, b, "a landing op after other ops")
             if inv and i.b[1] not in lands:
                 self.bad_ir(fn, b, f"an invoke whose unwind edge goes to {i.b[1]}, which is no landing block")
-            for l in i.b[:1] if inv else i.b if i.op != "phi" else i.b[:0]:
-                if l in lands:
-                    self.bad_ir(fn, b, f"a branch to the landing block {l}, which only unwind edges may reach")
+            # (an invoke's normal edge, a phi's none, another op's every label: counted rather
+            # than sliced, as the verifier reads each op after each pass, #1644)
+            for x in range(1 if inv else 0 if i.op == "phi" else len(i.b)):
+                if i.b[x] in lands:
+                    self.bad_ir(fn, b, f"a branch to the landing block {i.b[x]}, which only unwind edges may reach")
             if eh and b.handler != "" and (i.op == "raise" or i.op == "throw" or (not inv and (i.op == "rt" or i.op == "call" or i.op == "icall" or i.op == "init" or i.op == "gen.resume") and self.opfx(i, fn.fa) & FXBIT["R"] != 0)):
                 self.bad_ir(fn, b, f"{i.op} {i.s} may raise, in a block {b.handler} covers, but goes to no landing block")
             if i.op == "phi" and j > 0 and b.code[j - 1].op != "phi":
@@ -1096,8 +1100,11 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
     check_structure(self, fn, at)
     if dynamic_raw:
         verify_dynamic_raw(self, fn)
+    # (the values each block may still read, which every proof below reads: found once, #1644)
+    live: dict[str, LiveAt] | None = None
     if dynamic_proofs:
-        dynamic = DynamicProof(fn, DynTypes(self.consts, self.dyntypes, self.dynfnt))
+        live = live_values(fn, at)
+        dynamic = DynamicProof(fn, DynTypes(self.consts, self.dyntypes, self.dynfnt), live, at)
         dynamic.run()
         for j in range(len(dynamic.bad)):
             self.bad_ir(fn, fn.blocks[at[dynamic.badblocks[j]]], dynamic.bad[j])
@@ -1138,13 +1145,17 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
         for left in kin:
             for right in kin:
                 kin[left][right] = left == right or left not in self.classes or right not in self.classes or related(self, left, right)
-        proof = UnionProof(fn, self.utags, calls, self.gtypes, self.globs, self.tconstdata, narrowed, kin, unions, self.classes, ureads)
+        if live is None:
+            live = live_values(fn, at)
+        proof = UnionProof(fn, self.utags, calls, self.gtypes, self.globs, self.tconstdata, narrowed, kin, unions, self.classes, ureads, live, at)
         proof.run()
         for j in range(len(proof.bad)):
             self.bad_ir(fn, fn.blocks[at[proof.badblocks[j]]], proof.bad[j])
     reads = class_reads(self, fn, defined)
     if len(reads) > 0:
-        cproof = ClassProof(fn, self.classes, class_members(self, fn, defined, reads), defined, reads)
+        if live is None:
+            live = live_values(fn, at)
+        cproof = ClassProof(fn, self.classes, class_members(self, fn, defined, reads), defined, reads, live, at)
         cproof.run()
         for j in range(len(cproof.bad)):
             self.bad_ir(fn, fn.blocks[at[cproof.badblocks[j]]], cproof.bad[j])

@@ -120,6 +120,23 @@ OWN_TRUTH = 32
 OWN_ALL = 63
 
 
+class LiveAt:
+    # the values that some path may still read from one block's first op that is no phi
+    # (live_values): bits of words, 32 to a word from words[base], over the function's values as
+    # index numbers them. A function's blocks share index and words: a table and a set of its own
+    # for each block cost most of the verifier's liveness allocations (#1644)
+    def __init__(self, index: dict[str, int], words: list[int], base: int) -> None:
+        self.index = index
+        self.words = words
+        self.base = base
+
+    def has(self, v: str) -> bool:
+        if v not in self.index:
+            return False
+        n = self.index[v]
+        return (self.words[self.base + (n >> 5)] >> (n & 31)) & 1 != 0
+
+
 class UnionState:
     def __init__(self, base: dict[str, list[str]], full: list[str], source: UnionState | None = None) -> None:
         self.base = base
@@ -276,12 +293,14 @@ class UnionState:
                 self.wd()[x] = intersect_tags(self.dom(x), want)
         self.wd()[k] = want
 
-    def cond(self, b: str, yes: bool) -> None:
+    def cond(self, b: str, yes: bool, kept: bool = True) -> None:
+        # b holds (yes) or fails from here: kept, unless the edge that this state is drops b
+        # (dataflow.truth_read), where only its facts and whether the edge is live remain
         mask = self.truth.get(b, 2 if b == "true" else 1 if b == "false" else 3)
         if mask & (2 if yes else 1) == 0:
             self.live = False
             return
-        if b not in self.truth or self.truth[b] != (2 if yes else 1):
+        if kept and (b not in self.truth or self.truth[b] != (2 if yes else 1)):
             self.wtruth()[b] = 2 if yes else 1
         self.assume(self.facts(b, yes))
 
@@ -311,9 +330,9 @@ class UnionState:
                 if len(self.d[k]) == 0:
                     self.live = False
 
-    def conditional(self, b: str, yes: bool) -> UnionState:
+    def conditional(self, b: str, yes: bool, kept: bool = True) -> UnionState:
         other = self.clone()
-        other.cond(b, yes)
+        other.cond(b, yes, kept)
         return other
 
     def conditional_domains(self, b: str, yes: bool) -> UnionState:
@@ -382,25 +401,25 @@ class UnionState:
         # States in one proof share the immutable base and full domain.
         return self.d == other.d and self.eq == other.eq and self.loaded == other.loaded and self.bt == other.bt and self.bf == other.bf and self.truth == other.truth and self.live == other.live
 
-    def needed(self, k: str, values: dict[str, bool]) -> bool:
+    def needed(self, k: str, values: LiveAt) -> bool:
         v = key_value(k)
-        return not v.startswith("%") or v in values
+        return not v.startswith("%") or values.has(v)
 
-    def retain(self, values: dict[str, bool]) -> None:
+    def retain(self, values: LiveAt) -> None:
         # (a map is made again only where it holds something no longer needed: most edges drop
         # little of it)
         drop = False
         for v in self.loaded:
-            if v not in values:
+            if not values.has(v):
                 drop = True
                 break
         # (what is dropped goes from a table this state owns, in place, and from one it shares
         # into a table of its own made without it, #1644)
         if drop and self.mine & OWN_LOADED != 0:
-            for v in [v for v in self.loaded if v not in values]:
+            for v in [v for v in self.loaded if not values.has(v)]:
                 del self.loaded[v]
         elif drop:
-            self.loaded = {v: self.loaded[v] for v in self.loaded if v in values}
+            self.loaded = {v: self.loaded[v] for v in self.loaded if values.has(v)}
             self.mine |= OWN_LOADED
         drop = False
         for k in self.d:
@@ -424,26 +443,17 @@ class UnionState:
                 rebase = True
                 break
         if rebase:
-            representatives: dict[str, str] = {}
-            equal: dict[str, str] = {}
-            for k in sorted(self.eq):
-                if self.needed(k, values):
-                    old = self.eq[k]
-                    if old not in representatives:
-                        representatives[old] = k
-                    equal[k] = representatives[old]
-            self.eq = equal
-            self.mine |= OWN_EQ
+            self.rebase(values)
         drop = False
         for k in self.truth:
-            if k not in values:
+            if not values.has(k):
                 drop = True
                 break
         if drop and self.mine & OWN_TRUTH != 0:
-            for k in [k for k in self.truth if k not in values]:
+            for k in [k for k in self.truth if not values.has(k)]:
                 del self.truth[k]
         elif drop:
-            self.truth = {k: self.truth[k] for k in self.truth if k in values}
+            self.truth = {k: self.truth[k] for k in self.truth if values.has(k)}
             self.mine |= OWN_TRUTH
         if self.stale(self.bt, values):
             if self.mine & OWN_BT != 0:
@@ -458,36 +468,68 @@ class UnionState:
                 self.bf = self.kept_implications(self.bf, values)
                 self.mine |= OWN_BF
 
-    def drop_implications(self, table: dict[str, dict[str, list[str]]], values: dict[str, bool]) -> None:
+    def rebase(self, values: LiveAt) -> None:
+        # retain's equalities: each key still needed, with the least such key of its group (the
+        # keys that had its representative) as its own, as rebuilding them in sorted order would
+        # give. Most keys are a group of their own, which stays as it is: only the groups that
+        # another key names are looked at, in a table this state owns (#1644)
+        dead = False
+        for k in self.eq:
+            if not self.needed(k, values):
+                dead = True
+                break
+        if self.mine & OWN_EQ == 0:
+            self.eq = {k: self.eq[k] for k in self.eq if self.needed(k, values)} if dead else dict(self.eq)
+            self.mine |= OWN_EQ
+        elif dead:
+            for k in [k for k in self.eq if not self.needed(k, values)]:
+                del self.eq[k]
+        # (each group another key names, by its old representative: its least member, which is
+        # the representative itself where that is still its own)
+        least: dict[str, str] = {}
+        for k in self.eq:
+            rep = self.eq[k]
+            if rep != k and (rep not in least or k < least[rep]):
+                least[rep] = k
+        if len(least) == 0:
+            return
+        for rep in least:
+            if rep in self.eq and self.eq[rep] == rep and rep < least[rep]:
+                least[rep] = rep
+        for k in self.eq:
+            if self.eq[k] in least:
+                self.eq[k] = least[self.eq[k]]
+
+    def drop_implications(self, table: dict[str, dict[str, list[str]]], values: LiveAt) -> None:
         # retain's of a table of implications this state owns: the booleans no longer needed go,
         # and an implication map that names a key no longer needed is made again without it (a
         # map is immutable once shared)
         for b in [b for b in table]:
-            if b not in values:
+            if not values.has(b):
                 del table[b]
             elif self.stale_facts(table[b], values):
                 table[b] = {k: table[b][k] for k in table[b] if self.needed(k, values)}
 
-    def kept_implications(self, table: dict[str, dict[str, list[str]]], values: dict[str, bool]) -> dict[str, dict[str, list[str]]]:
+    def kept_implications(self, table: dict[str, dict[str, list[str]]], values: LiveAt) -> dict[str, dict[str, list[str]]]:
         # a table of implications made of one this state shares, as drop_implications leaves it
         kept: dict[str, dict[str, list[str]]] = {}
         for b in table:
-            if b in values:
+            if values.has(b):
                 facts = table[b]
                 kept[b] = {k: facts[k] for k in facts if self.needed(k, values)} if self.stale_facts(facts, values) else facts
         return kept
 
-    def stale_facts(self, facts: dict[str, list[str]], values: dict[str, bool]) -> bool:
+    def stale_facts(self, facts: dict[str, list[str]], values: LiveAt) -> bool:
         # does an implication map name a key no longer needed
         for k in facts:
             if not self.needed(k, values):
                 return True
         return False
 
-    def stale(self, implications: dict[str, dict[str, list[str]]], values: dict[str, bool]) -> bool:
+    def stale(self, implications: dict[str, dict[str, list[str]]], values: LiveAt) -> bool:
         # does retain drop something of implications: a boolean or a key no longer needed
         for b in implications:
-            if b not in values:
+            if not values.has(b):
                 return True
             for k in implications[b]:
                 if not self.needed(k, values):
