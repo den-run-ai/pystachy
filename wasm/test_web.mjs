@@ -100,8 +100,11 @@ test("web compilation reports errors and refusals", async () => {
   const mode = createWebCodeMode({ runtime, compiler, library: unbundle(library) });
   await assert.rejects(mode.compile("print(unknown_name)\n"), { code: 1, message: /unknown_name/ });
   await assert.rejects(mode.compile("def broken(:\n"), { code: 1 });
-  // (the direct emitter refuses a promoting int's wide values, #1746; no LLVM here)
-  await assert.rejects(mode.compile("# pystachy: python-int\nprint(2 ** 100)\n"), { code: 3, message: /refused/ });
+  // (a refusal: WASM_DIRECT=0 refuses every module; there is no LLVM here)
+  const refusing = createWebCodeMode({ runtime, compiler, library, compilerEnv: { WASM_DIRECT: "0" } });
+  await assert.rejects(refusing.compile("print(1)\n"), { code: 3, message: /refused: WASM_DIRECT=0/ });
+  // dynamic Any and promoting ints are emitted
+  assert.deepEqual(await captured(mode, "# pystachy: python-int\nprint(2 ** 100)\n"), { status: 0, out: "1267650600228229401496703205376\n", err: "" });
   await assert.rejects(mode.compile(new TextEncoder().encode("print(1)")), TypeError);
   await assert.rejects(mode.run(await mode.compile("print(1)\n"), { files: {} }), TypeError);
 });

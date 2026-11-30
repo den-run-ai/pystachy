@@ -31,8 +31,8 @@ import sys
 
 from src.pystachy_compiler.diagnostics import LINES
 from src.pystachy_compiler.machine_ir import WORD_READS
-from src.pystachy_compiler.specs import (CONTAINER_HEADERS, GENCLEAN, GENCMD, GENDONE, GENNAME, GENNEW, GENRET, GENRUN, GENSTATE,
-                                         GENVAL, OP_TEMPS, RTRECORDS, RTSYM, RUNTIME, rt_record_offset)
+from src.pystachy_compiler.specs import (CONTAINER_HEADERS, GENCLEAN, GENCMD, GENDONE, GENNAME, GENNEW, GENRET, GENRETP, GENRUN, GENSTATE,
+                                         GENVAL, GENVALP, OP_TEMPS, RTRECORDS, RTSYM, RUNTIME, rt_record_offset)
 from src.pystachy_compiler.utils import atomic_dict, atomic_list, generator_slots, is_tuple, lt, numeric_identity, rtll, rtsig, rtsym, tslots
 from wasm.wasi_abi import LIBC_WRAPPERS
 
@@ -756,6 +756,33 @@ def wasm_type(ll: str) -> int:
     raise Refused(f"values of LLVM type {ll}")
 
 
+# A promoting int (python-int, int+): {i64 lo, ptr hi}, a 64-bit value or, with hi set, a wide one.
+# Its value is two locals, %v (lo) and %v.hi (hi, a reference the collector must see); calls pass
+# and return both, its memory holds lo at 0 and hi at 8, and the runtime returns one through a
+# pointer to a 16-byte result (wasm32's C ABI for a struct, which the emitter's frame holds)
+BIG = "int+"
+BIG_LL = "{i64, ptr}"
+HI = ".hi"
+SRET = "%wasm.sret"
+BIG_ROOT = "getelementptr inbounds ({i64, ptr}, ptr "   # (a promoting int global's hi word, a root)
+BIG_ROOT_END = ", i32 0, i32 1)"
+
+
+def wasm_types(t: str) -> list[int]:
+    # the WebAssembly values that carry a typed-IR value of type t
+    if t == BIG:
+        return [I64, I32]
+    return [wasm_type(value_ll(t))]
+
+
+def size_align(ll: str) -> tuple[int, int]:
+    # the bytes and alignment of an LLVM type in wasm32's memory
+    if ll == BIG_LL:
+        return 16, 8
+    size = access(ll)[3]
+    return size, size
+
+
 def value_ll(t: str) -> str:
     # the LLVM type of a typed-IR value of type t (None as a value: a null pointer)
     return "ptr" if t == "None" else "ptr" if t.startswith("&") else lt(t)
@@ -808,12 +835,20 @@ class Import:
         self.sym = sym
         self.ll = ll
         self.typ = typ
+        self.sret = ll[0] == BIG_LL   # (its result through a pointer, its first parameter)
 
 
 # The public promise starts at the handle. Its optional send and throw slots
 # precede the private resume label, function-table index, source slots and spills.
 def promise_words(m: Module) -> int:
-    return generator_slots("protocol" in m.attrs, False, False)
+    # (as lowering's promise_slots: send and throw's words, a promoting int's hi words GENVALP and
+    # GENRETP, and in a module with dynamic values a yielded number's identity box after them)
+    return generator_slots("protocol" in m.attrs, "promoting" in m.attrs, "dynamic" in m.attrs)
+
+
+def identity_word(m: Module) -> int:
+    # the promise's word that holds a yielded number's identity box (-1: none)
+    return generator_slots("protocol" in m.attrs, "promoting" in m.attrs, False) if "dynamic" in m.attrs else -1
 
 
 def frame_inst(op: str, args: list[Operand], result: str = "", t: str = "") -> Inst:
@@ -835,14 +870,19 @@ def frame_store(block: Block, address: str, value: Operand) -> None:
     block.code.append(frame_inst("mach.store", [Operand("%ptr", address), value]))
 
 
-def frame_addresses(block: Block, fn: Func, promise: int) -> None:
-    for name, index in [("%wasm.value", GENVAL), ("%wasm.return", GENRET), ("%wasm.state", GENSTATE),
-                        ("%wasm.name", GENNAME), ("%wasm.pc", promise), ("%wasm.target", promise + 1)]:
+def frame_addresses(block: Block, fn: Func, promise: int, m: Module) -> None:
+    words = [("%wasm.value", GENVAL), ("%wasm.return", GENRET), ("%wasm.state", GENSTATE),
+             ("%wasm.name", GENNAME), ("%wasm.pc", promise), ("%wasm.target", promise + 1)]
+    if "promoting" in m.attrs:
+        words += [("%wasm.value.hi", GENVALP), ("%wasm.return.hi", GENRETP)]
+    if identity_word(m) >= 0:
+        words.append(("%wasm.identity", identity_word(m)))
+    for name, index in words:
         frame_address(block, name, index)
     at = promise + 2
     for slot in fn.slots:
         frame_address(block, slot, at)
-        at += 1
+        at += 2 if fn.slots[slot] == BIG else 1  # (a promoting int's two words)
 
 
 def spill_type(i: Inst, index: int) -> str:
@@ -930,7 +970,7 @@ def split_generator(fn: Func, resume: Func, target_slot: str, m: Module) -> Func
         raise Refused(f"generator initial suspension in {fn.name}")
     spills = generator_spills(fn, labels)
     promise = promise_words(m)
-    first_spill = promise + 2 + len(fn.slots)
+    first_spill = promise + 2 + sum([2 if fn.slots[slot] == BIG else 1 for slot in fn.slots])
     words: dict[str, int] = {}
     for saved in spills.values():
         for value in saved:
@@ -951,7 +991,7 @@ def split_generator(fn: Func, resume: Func, target_slot: str, m: Module) -> Func
     alloc = frame_inst("rt", [Operand("int", str(size))], "%wasm.frame", "%ptr")
     alloc.fields["entry"] = "alloc"
     init.code.append(alloc)
-    frame_addresses(init, fn, promise)
+    frame_addresses(init, fn, promise, m)
     init.code.extend(entry.code[:-1])
     frame_store(init, "%wasm.name", start.args[0])
     if "protocol" in m.attrs:
@@ -964,7 +1004,7 @@ def split_generator(fn: Func, resume: Func, target_slot: str, m: Module) -> Func
     dispatch = Block(entry.label)
     resume.blocks.append(dispatch)
     dispatch.code.append(frame_inst("cast", [Operand("%ptr", "%a0")], "%wasm.frame", "%ptr"))
-    frame_addresses(dispatch, fn, promise)
+    frame_addresses(dispatch, fn, promise, m)
     dispatch.code.append(frame_inst("mach.load", [Operand("%ptr", "%wasm.pc")], "%wasm.position", "int"))
     switch = frame_inst("switch", [Operand("int", "%wasm.position")])
     switch.targets = ["wasm.invalid.position"]
@@ -1008,18 +1048,29 @@ def split_generator(fn: Func, resume: Func, target_slot: str, m: Module) -> Func
         resume.blocks.append(out)
         for i in block.code:
             if i.op == "gen.yield":
-                if len(i.args) != 1:
+                # (as lowering's gen.yield: a promoting int's hi word, then a number's identity box)
+                if len(i.args) > 3 or (len(i.args) >= 2 and "promoting" not in m.attrs and (len(i.args) == 2 or i.args[1].v != "null")) \
+                        or (len(i.args) == 3 and identity_word(m) < 0):
                     raise Refused(f"generator yield with an extended promise in {fn.name}")
                 frame_store(out, "%wasm.value", i.args[0])
+                if len(i.args) >= 2 and "promoting" in m.attrs:
+                    frame_store(out, "%wasm.value.hi", i.args[1])
+                if len(i.args) == 3:
+                    frame_store(out, "%wasm.identity", i.args[2])
                 save_generator_position(out, spills[block.label], words, positions[block.label])
                 # (GENCLEAN where closing it here runs its code: generator_drops)
                 frame_store(out, "%wasm.state", Operand("int", i.fields.get("cleanup", "0")))
                 out.code.append(frame_inst("ret", []))
             elif i.op == "gen.ret":
-                if len(i.args) > 1:
+                if len(i.args) > 2 or (len(i.args) == 2 and "promoting" not in m.attrs):
                     raise Refused(f"extended generator return in {fn.name}")
                 if i.args:
                     frame_store(out, "%wasm.return", i.args[0])
+                elif fn.attrs.get("gret", "") == "dyn":
+                    # (a bare return in an Any return channel: None's box, as lowering stores it)
+                    frame_store(out, "%wasm.return", Operand("dyn", "@pys_dyn_none_box"))
+                if len(i.args) == 2:
+                    frame_store(out, "%wasm.return.hi", i.args[1])
                 frame_store(out, "%wasm.state", Operand("int", str(GENDONE)))
                 out.code.append(frame_inst("ret", []))
             elif i.op == "gen.promise" and not i.args:
@@ -1364,7 +1415,7 @@ class Emitter:
             self.align8()
             self.addr[g] = len(self.data)
             t = self.m.globals[g]
-            n = access(value_ll(t))[3]
+            n = size_align(value_ll(t))[0]
             for _ in range(n):
                 self.data.append(0)
         self.align8()
@@ -1403,6 +1454,12 @@ class Emitter:
                     self.ref("null")
         self.root_table = len(self.data)
         for g in self.m.roots:
+            # (a promoting int's root is its hi word, which lowering names by a GEP of its global)
+            hi = g[len(BIG_ROOT):-len(BIG_ROOT_END)] if g.startswith(BIG_ROOT) and g.endswith(BIG_ROOT_END) else ""
+            if hi != "" and self.m.globals.get(hi, "") == BIG:
+                self.relocs.append(len(self.data))
+                self.data.extend(struct.pack("<I", self.addr[hi] + 8))
+                continue
             if g not in self.m.globals or lt(self.m.globals[g]) != "ptr":
                 raise Refused(f"global root requires a pointer slot: {g}")
             self.ref(g)
@@ -1556,7 +1613,9 @@ class Emitter:
         if sym not in self.imports:
             ll = [rtll(t) for t in rtsig(key)]
             params = [wasm_type(t) for t in ll[1:]]
-            results: list[int] = [] if ll[0] == "void" else [wasm_type(ll[0])]
+            results: list[int] = [] if ll[0] == "void" else [wasm_type(ll[0])] if ll[0] != BIG_LL else []
+            if ll[0] == BIG_LL:
+                params = [I32] + params
             self.imports[sym] = Import(sym, ll, self.types.of(params, results))
             self.import_order.append(sym)
         return self.imports[sym]
@@ -1728,9 +1787,9 @@ class Emitter:
             if name not in self.locals:
                 self.late.append(name)   # (defined further on: function emits fn again)
                 continue
-            k = self.locals[name]
-            if k in self.refs and k not in ks:
-                ks.append(k)
+            for k in (self.locals[name], self.locals.get(name + HI, -1)):
+                if k in self.refs and k not in ks:
+                    ks.append(k)
         if not ks:
             return 0
         size = (8 * len(ks) + 15) // 16 * 16
@@ -1915,6 +1974,10 @@ class Emitter:
 
     def push(self, a: Operand, ll: str) -> None:
         # push operand a as LLVM type ll
+        if ll == BIG_LL:
+            self.push_half(a, 0)
+            self.push_half(a, 1)
+            return
         v = a.v
         wt = wasm_type(ll)
         if v in self.fn.tuple_offsets:
@@ -1989,6 +2052,9 @@ class Emitter:
             self.i32c(int(v))
 
     def define(self, name: str, t: str) -> int:
+        if t == BIG:
+            self.local(name + HI, I32, True)
+            return self.local(name, I64, False)
         return self.local(name, wasm_type(value_ll(t)), t not in SCALARS)
 
     def function(self, fn: Func) -> bytearray:
@@ -1996,8 +2062,8 @@ class Emitter:
         # is live across: a second pass declares those values' locals first (spill)
         out = self.emit_function(fn, [])
         if self.late:
-            late = [(name, self.ltypes[self.locals[name]], self.locals[name] in self.refs)
-                    for name in self.late if name in self.locals]
+            late = [(x, self.ltypes[self.locals[x]], self.locals[x] in self.refs)
+                    for name in self.late for x in (name, name + HI) if x in self.locals]
             self.sites.pop()
             out = self.emit_function(fn, late)
             if self.late:
@@ -2020,14 +2086,17 @@ class Emitter:
         self.depth_local = -1
         # (a parameter of type None is not passed, as lowering's IFn.ps: its uses read a null local)
         for j in range(len(fn.ptypes)):
-            if fn.ptypes[j] != "None":
+            if fn.ptypes[j] == BIG:
+                self.local(f"%a{j}", I64, False)
+                self.local(f"%a{j}{HI}", I32, True)
+            elif fn.ptypes[j] != "None":
                 self.local(f"%a{j}", wasm_type(value_ll(fn.ptypes[j])), fn.ptypes[j] not in SCALARS)
         self.nparams = len(self.ltypes)
         for j in range(len(fn.ptypes)):
             if fn.ptypes[j] == "None":
                 self.local(f"%a{j}", I32)
         for s in fn.slots:
-            self.local(s, wasm_type(value_ll(fn.slots[s])), fn.slots[s] not in SCALARS)
+            self.define(s, fn.slots[s])
         for name, wt, ref in late:
             self.local(name, wt, ref)
         self.frame_local = self.scratch(I32) if fn.frame_bytes else -1
@@ -2385,6 +2454,8 @@ class Emitter:
                 raise Refused(f"phi in {label} without a value from {here}")
             self.push(p.args[k], value_ll(p.t))
         for j in range(len(phis) - 1, -1, -1):
+            if phis[j].t == BIG:
+                self.set(self.locals[phis[j].res[0] + HI])
             self.set(self.locals[phis[j].res[0]])
 
     def goto(self, label: str, extra_depth: int) -> None:
@@ -2427,6 +2498,8 @@ class Emitter:
     def call_import(self, imp: Import, args: list[Operand]) -> None:
         if len(args) != len(imp.ll) - 1:
             raise Refused(f"call of {imp.sym} with {len(args)} arguments")
+        if imp.sret:
+            self.sret_address()
         for j in range(len(args)):
             self.push(args[j], imp.ll[j + 1])
         self.call_op(0x10)
@@ -2473,7 +2546,29 @@ class Emitter:
             self.goto(i.targets[0], 0)
 
     def result(self, i: Inst, k: int, t: str) -> None:
-        self.set(self.define(i.res[k], t))
+        lo = self.define(i.res[k], t)
+        if t == BIG:
+            self.set(self.locals[i.res[k] + HI])  # (the stack holds lo, then hi)
+        self.set(lo)
+
+    def sret_address(self) -> None:
+        # the 16 bytes of this function's frame where the runtime returns a promoting int
+        self.get(self.frame_local)
+        self.i32c(self.fn.tuple_offsets[SRET])
+        self.op(0x6A)
+
+    def push_half(self, a: Operand, half: int) -> None:
+        # one word of a promoting int: lo (0), an i64, or hi (1), a pointer
+        if a.v in ("null", "zeroinitializer"):
+            if half == 0:
+                self.i64c(0)
+            else:
+                self.i32c(0)
+            return
+        name = a.v + HI if half == 1 else a.v
+        if not a.v.startswith("%") or a.v in self.fn.slots or a.v + HI not in self.locals:
+            raise Refused(f"value {a.v} used before it is defined")
+        self.get(self.locals[name])
 
     def address(self, a: Operand) -> None:
         # a computed address (an i32 value)
@@ -2533,7 +2628,14 @@ class Emitter:
                 kind = self.m.keykinds.get(h, "0") if h != "" else "0"
                 args = [key_kind_operand(kind)] + args[1:]
             self.call_import(imp, args)
-            if imp.ll[0] != "void":
+            if imp.sret:
+                if len(i.res) > 0:
+                    self.sret_address()
+                    self.mem(0x29, 3, 0)  # i64.load: lo
+                    self.sret_address()
+                    self.mem(0x28, 2, 8)  # i32.load: hi
+                    self.result(i, 0, BIG)
+            elif imp.ll[0] != "void":
                 if len(i.res) == 0:
                     self.op(0x1A)
                 else:
@@ -2549,8 +2651,8 @@ class Emitter:
                     self.push(a, value_ll(a.t))
             if op == "icall":
                 self.indirect_calls = True
-                params = [wasm_type(value_ll(a.t)) for a in args if a.t != "None"]
-                results: list[int] = [] if i.t == "None" else [wasm_type(value_ll(i.t))]
+                params = [w for a in args if a.t != "None" for w in wasm_types(a.t)]
+                results: list[int] = [] if i.t == "None" else wasm_types(i.t)
                 self.push(i.args[0], "ptr")
                 self.call_op(0x11)  # call_indirect expects the index after the arguments
                 uleb(self.code, self.types.of(params, results))
@@ -2709,6 +2811,22 @@ class Emitter:
                 self.push(a, "i64")
                 self.op(0xB9)  # (f64.convert_i64_s)
             self.result(i, 0, i.t)
+        elif op == "select" and i.t == BIG:
+            for half in (0, 1):
+                self.push_half(i.args[1], half)
+                self.push_half(i.args[2], half)
+                self.push(i.args[0], "i1")
+                self.op(0x1B)
+            self.result(i, 0, BIG)
+        elif op in ("big.make", "big.lo", "big.hi"):
+            # (lowering's insertvalue and extractvalue: a promoting int's two words)
+            if op == "big.make":
+                self.push(i.args[0], "i64")
+                self.push(i.args[1], "ptr")
+                self.result(i, len(i.res) - 1, BIG)
+            else:
+                self.push_half(i.args[0], 0 if op == "big.lo" else 1)
+                self.result(i, 0, "int" if op == "big.lo" else "%ptr")
         elif op == "select":
             ll = value_ll(i.t)
             self.push(i.args[1], ll)
@@ -3070,6 +3188,20 @@ class Emitter:
         a = i.args[0]
         k = self.slot_target(a)
         ll = value_ll(i.t)
+        if i.t == BIG:
+            if k >= 0:
+                self.get(k)
+                self.get(self.locals[a.v + HI])
+            else:
+                for at, opcode, align in ((0, 0x29, 3), (8, 0x28, 2)):
+                    if a.v.startswith("@") and a.v in self.m.globals:
+                        self.code.extend(b"\x23\x00")  # global.get env.data
+                        self.mem(opcode, align, self.addr[a.v] + at)
+                    else:
+                        self.address(a)
+                        self.mem(opcode, align, at)
+            self.result(i, 0, BIG)
+            return
         if k >= 0:
             self.get(k)
         elif a.v.startswith("@") and a.v in self.m.globals:
@@ -3086,6 +3218,22 @@ class Emitter:
         v = i.args[1]
         k = self.slot_target(a)
         ll = value_ll(v.t)
+        if v.t == BIG:
+            if k >= 0:
+                self.push(v, BIG_LL)
+                self.set(self.locals[a.v + HI])
+                self.set(k)
+                return
+            for half, opcode, align in ((0, 0x37, 3), (1, 0x36, 2)):
+                if a.v.startswith("@") and a.v in self.m.globals:
+                    self.code.extend(b"\x23\x00")  # global.get env.data
+                    self.push_half(v, half)
+                    self.mem(opcode, align, self.addr[a.v] + 8 * half)
+                else:
+                    self.address(a)
+                    self.push_half(v, half)
+                    self.mem(opcode, align, 8 * half)
+            return
         if k >= 0:
             self.push(v, wasm_ll(self.ltypes[k], ll))
             self.set(k)
@@ -3120,8 +3268,8 @@ class Emitter:
     def member_offset(self, ms: list[str], k: int) -> int:
         at = 0
         for j in range(k + 1):
-            size = access(ms[j])[3]
-            at = (at + size - 1) // size * size
+            size, align = size_align(ms[j])
+            at = (at + align - 1) // align * align
             if j < k:
                 at += size
         return at
@@ -3130,9 +3278,9 @@ class Emitter:
         at = 0
         most = 1
         for t in self.members(c):
-            size = access(t)[3]
-            at = (at + size - 1) // size * size + size
-            most = max(most, size)
+            size, align = size_align(t)
+            at = (at + align - 1) // align * align + size
+            most = max(most, align)
         return max(most, (at + most - 1) // most * most)
 
     def install_callbacks(self) -> None:
@@ -3212,6 +3360,8 @@ class Emitter:
         for table in ("unsupported",):
             if table in attrs and attrs[table] != "[]":
                 raise Refused(f"module attribute {table}")
+        if "dynamic" in attrs and "pys_dyn_none_box" not in self.m.rtdatas:
+            self.m.rtdatas.append("pys_dyn_none_box")  # (None's box, which lowering names as it lowers)
         for fn in self.m.funcs:
             if "dynamic" in attrs and fn.attrs.get("kind", "def") == "def":
                 identity_params(fn)
@@ -3234,8 +3384,8 @@ class Emitter:
             callback = kind == "class" and fn.name in self.callbacks
             if (kind not in ("def", "block") and not callback) or "export" in fn.attrs or "extern" in fn.attrs:
                 raise Refused(f"function {fn.name} of kind {kind}")
-            params = [wasm_type(value_ll(t)) for t in fn.ptypes if t != "None"]
-            results: list[int] = [] if fn.ret == "None" else [wasm_type(value_ll(fn.ret))]
+            params = [w for t in fn.ptypes if t != "None" for w in wasm_types(t)]
+            results: list[int] = [] if fn.ret == "None" else wasm_types(fn.ret)
             own.append(self.types.of(params, results))
             self.fnindex[fn.name] = len(self.fnindex)
         if "@main.init" not in self.fnindex:
@@ -3484,10 +3634,16 @@ def addressed_slots(fn: Func) -> None:
                 if v in fn.slots and v not in escaped and not (k == 0 and ins.op in SLOT_ACCESSES):
                     escaped.append(v)
     for v in escaped:
+        words = 2 if fn.slots[v] == BIG else 1
         del fn.slots[v]
         fn.tuple_offsets[v] = fn.frame_bytes
-        fn.tuple_words[v] = 1
-        fn.frame_bytes += 8
+        fn.tuple_words[v] = words
+        fn.frame_bytes += 8 * words
+    # the 16 bytes where the runtime returns a promoting int (Import.sret), where any call does
+    if any(ins.op == "rt" and ins.t == BIG for block in fn.blocks for ins in block.code):
+        fn.tuple_offsets[SRET] = fn.frame_bytes
+        fn.tuple_words[SRET] = 2
+        fn.frame_bytes += 16
 
 
 def dyn_const_shape(c: Const) -> bool:

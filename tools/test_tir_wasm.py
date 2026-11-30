@@ -1400,8 +1400,50 @@ entry:
         if shutil.which("node"):
             subprocess.run(["node", "-e", "process.exit(WebAssembly.validate(require('node:fs').readFileSync(0)) ? 0 : 1)"],
                            input=module, check=True, timeout=10)
-        with self.assertRaisesRegex(T.Refused, "a dynamic None without the runtime's box"):
-            emit(text.replace("  rtdata pys_dyn_none_box\n", ""))
+        # (None's box is the runtime's data, which a dynamic module imports where its text names none)
+        bare = T.Emitter(T.parse(text.replace("  rtdata pys_dyn_none_box\n", "")))
+        bare.module()
+        self.assertIn("@pys_dyn_none_box", bare.rtdata_globals)
+
+    def test_promoting_ints_are_two_words_in_locals_calls_memory_and_roots(self):
+        # int+, {i64 lo, ptr hi}: two locals, two parameters and results, two words in memory; the
+        # runtime returns one through a 16-byte result in the frame (wasm32's C ABI), and a global's
+        # hi word, which lowering names by a GEP, is a root
+        text = """module complete promoting {
+  global @g.v type=int+
+  root "getelementptr inbounds ({i64, ptr}, ptr @g.v, i32 0, i32 1)"
+  runtime big.op
+}
+function @main.init() -> None kind=block {
+entry:
+  ~%t1 %t2 = big.make(int 3, %ptr null) : int+
+  %t3 = call callee=@f (int+ %t2) : int+
+  ret
+}
+function @f(x: int+) -> int+ kind=def {
+entry:
+  %t1 = big.lo(int+ %a0) : int
+  %t2 = big.hi(int+ %a0) : %ptr
+  %t3 = rt entry=big.op (int %t1, %ptr %t2, int %t1, %ptr %t2, int 10) : int+
+  mem.store(&int+ @g.v, int+ %t3)
+  %t4 = mem.load(&int+ @g.v) : int+
+  ret (int+ %t4)
+}
+"""
+        m = T.parse(text)
+        emitter = T.Emitter(m)
+        module = bytes(emitter.module())
+        self.assertIn("I64,I32>I64,I32".replace("I64", str(T.I64)).replace("I32", str(T.I32)), emitter.types.sigs)
+        self.assertEqual(emitter.imports["pys_big_op"].sret, True)
+        self.assertEqual(m.funcs[1].tuple_offsets, {T.SRET: 0})
+        root = emitter.root_table
+        self.assertEqual(struct.unpack_from("<I", emitter.data, root)[0], emitter.addr["@g.v"] + 8)
+        self.assertIn(root, emitter.relocs)
+        if shutil.which("node"):
+            subprocess.run(["node", "-e", "process.exit(WebAssembly.validate(require('node:fs').readFileSync(0)) ? 0 : 1)"],
+                           input=module, check=True, timeout=10)
+        with self.assertRaisesRegex(T.Refused, "global root requires a pointer slot"):
+            emit(text.replace("  global @g.v type=int+", "  global @g.v type=int"))
 
     def test_refusals_name_what(self):
         cases = {

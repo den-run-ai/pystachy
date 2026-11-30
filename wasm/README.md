@@ -124,9 +124,16 @@ reference to the runtime's own data, such as int's `DynType`, imports its addres
 module's start function stores. A def also takes each numeric parameter's identity box, and a
 slot whose address a call takes lives in the function's frame on the reactor's stack. A class's
 `!=` and its comparisons with another type's value run its `@o.ne` and `@o.x` helpers through a
-second row of callbacks (`pys_wasi_set_dynamic_dispatch`). What the emitter cannot emit yet,
-such as a promoting int's wide `{i64, ptr}` values, gets a named refusal. `wasm/build.sh tir`
-then builds the program through LLVM, and `WASM_TIR_LOG` records the route taken.
+second row of callbacks (`pys_wasi_set_dynamic_dispatch`).
+
+[Promoting ints](../docs/python-int.md) are emitted as well. Such a value, `{i64, ptr}`, is two
+locals: the 64-bit value, and the pointer to a wide one, which guest root frames keep. Calls
+pass and return both; memory, a generator's frame included, holds them in two words, and the
+runtime returns one through a 16-byte result in the caller's frame, as wasm32's C ABI returns a
+struct. A generator's promise has the native layout's words for a wide yielded or returned int
+and a yielded number's identity box. What the emitter cannot emit yet gets a named refusal.
+`wasm/build.sh tir` then builds the program through LLVM, and `WASM_TIR_LOG` records the route
+taken.
 `WASM_DIRECT=0` refuses every module, for tests of that route.
 
 The source compiler passes the finalized functions and declarations directly to the emitter.
@@ -212,7 +219,7 @@ and fresh Node processes. It checks a distinct snippet for every sample, coverin
 a directly emitted tool-result filter, and two filters for the same JSON records.
 The [typed filter](../bench/startup/wasm_json_filter.py) uses `json.loads` and narrows its
 recursive `JSONValue` with `isinstance`; it runs directly. The original `json` benchmark
-uses the dynamic `Any` decoder, whose ints promote, and takes the LLVM fallback. The typed decoder has the
+uses the dynamic `Any` decoder; it now runs directly too. The typed decoder has the
 [same integer and nesting limits](../docs/json.md) as on the native backend.
 
 ## Code mode without Node
@@ -244,7 +251,8 @@ print("open", states.count("open"))
 `compile(source)` resolves to a `WebAssembly.Module` and `run(module, options)` to the exit
 status. Options are `args`, `env`, `stdin` (text or bytes), `stdout` and `stderr` callbacks,
 `tools` and `files`, a `Map` of absolute paths to bytes that the program reads and may
-change. A snippet that the direct emitter refuses rejects with code 3: there is no LLVM
+change. `createWebCodeMode`'s `compilerEnv` sets the compiler's variables, such as
+`WASM_LINES=0`. A snippet that the direct emitter refuses rejects with code 3: there is no LLVM
 fallback. Tools must answer synchronously. The program shares the page's stack: in
 Chromium a page held 5,000 frames of a small recursive function but not 10,000, where a
 program that raises `sys.setrecursionlimit()` traps (status 134) and loses its buffered

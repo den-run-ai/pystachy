@@ -62,8 +62,9 @@ export function unbundle(bytes) {
 // where options are args (with argv[0]), env, stdin (a string or bytes), stdout and stderr
 // (functions given each chunk of bytes written), tools (a Map of synchronous functions from a
 // string to a string) and files (a Map of absolute paths to bytes, which the program reads and
-// may change). Each call has fresh memory, and no files but those.
-export function createWebCodeMode({ runtime, compiler, library }) {
+// may change). Each call has fresh memory, and no files but those. compilerEnv: variables for
+// the compiler (WASM_LINES=0 omits the lines section that tracebacks read).
+export function createWebCodeMode({ runtime, compiler, library, compilerEnv = {} }) {
   let ready;
   const prepare = () => {
     ready ??= Promise.all([
@@ -89,7 +90,7 @@ export function createWebCodeMode({ runtime, compiler, library }) {
     for (const [path, bytes] of lib) files.set(`${HOME}/lib/${path}`, bytes);
     const output = [], diagnostics = [];
     const wasi = new MemoryWasi({
-      args: ["wasm_from_source", "-", "-"], env: { PYSTACHY_HOME: HOME, PWD: "/" }, files,
+      args: ["wasm_from_source", "-", "-"], env: { ...compilerEnv, PYSTACHY_HOME: HOME, PWD: "/" }, files,
       stdin: encoder.encode(source), stdout: (b) => output.push(b), stderr: (b) => diagnostics.push(b),
     });
     const status = await runProgramAsync(compilerModule, undefined, {

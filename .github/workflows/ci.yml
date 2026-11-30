@@ -195,10 +195,10 @@ jobs:
                         tests/programs/classes/builtin_list_gc.py tests/programs/classes/builtin_dict_gc.py
                         tests/programs/inference/dynany_bound_methods.py
                         tests/programs/inference/dynany_identity_promote_generic.py
-                        tests/programs/inference/dynany_cmp_union_fields.py)
+                        tests/programs/inference/dynany_cmp_union_fields.py
+                        tests/programs/library/lib_argparse_python_int.py)
           routes=$(mktemp)
           WASM_TIR_LOG="$routes" tests/run.sh "$PYSTACHY" "wasm wasm-tir" "${direct_cases[@]}" \
-            tests/programs/library/lib_argparse_python_int.py \
             tests/programs/language/varargs_stack.py tests/programs/reflection/reflect_vars_widths.py \
             tests/programs/reflection/getattr_hook_lookup.py \
             tests/programs/io/bfile_basic.py tests/programs/io/bfile_truncate_read.py \

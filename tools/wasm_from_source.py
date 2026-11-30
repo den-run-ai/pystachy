@@ -67,6 +67,8 @@ def function(fn: IFn, closed: bool, exceptions: bool) -> Func:
         out.attrs["extern"] = ""
     if closed:
         out.attrs["closed"] = ""
+    if f.gret != "":
+        out.attrs["gret"] = f.gret  # (a generator's return value's type, as typed_ir_text prints it)
     out.cold = fn.cold
     for slot in fn.slots:
         out.add_slot(slot_register(slot), slot.t, slot.k)
