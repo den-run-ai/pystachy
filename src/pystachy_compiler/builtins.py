@@ -1022,7 +1022,7 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
     if name == "sum" and len(kws) == 0 and 1 <= len(vals) <= 2 and (vals[0].t == "dyn" or vals[0].t == "list[dyn]" or (len(vals) == 2 and vals[1].t == "dyn")):
         # A boxed accumulator accepts a wide start without narrowing it to int64.
         return self.dyn_sum(vals[0] if vals[0].t == "dyn" else self.as_list(vals[0], name), vals[1] if len(vals) == 2 else Val("0", "int"))
-    if len([v for v in vals if v.t == BIG]) > 0 or ((name == "int" or name == "abs" or name == "pow" or name == "sum") and self.int_policy(self.line)):
+    if len([v for v in vals if v.t == BIG]) > 0 or ((name == "int" or name == "abs" or name == "pow" or name == "sum" or name == "round") and self.int_policy(self.line)):
         if name == "sum" and len(vals) == 2 and (vals[1].t == "int" or vals[1].t == BIG) and (is_tuple(vals[0].t) or is_dict(vals[0].t) or (vals[0].t in self.classes and not self.iter_object(vals[0].t))):
             vals[0] = self.as_list(vals[0], name)  # (as below: sum(o, start) iterates o once start is evaluated)
         bv = self.big_builtin(name, vals) if len(kws) == 0 else Val("", "")  # (promoting ints: bigints.py)
@@ -1048,7 +1048,19 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         vals[0] = self.as_list(vals[0], name)  # (sum(o, start) iterates o once start is evaluated)
     if name == "round" and len(vals) == 2 and vals[1].t == "None":
         vals = vals[:1]  # round(x, None) is round(x)
-    elif name == "round" and len(vals) == 2 and is_sopt(vals[1].t) and (unopt(vals[0].t) == "int" or unopt(vals[0].t) == "bool"):
+    elif name == "round" and len(vals) == 2 and vals[1].t == "opt[float]" and unopt(vals[0].t) in ["int", "bool", BIG]:
+        # a float | None ndigits for an int: None is round(x); a float is CPython's TypeError, after
+        # x's own None check (CPython looks up x's __round__ first)
+        if is_opt(vals[0].t):
+            vals[0] = self.unwrap(vals[0], "TypeError: " + NONEARG["round"])
+        floated = self.label()
+        nodigits = self.label()
+        self.cbr(self.ptr_cmp("!=", vals[1], Val("null", "None")).v, floated, nodigits)
+        self.place(floated)
+        self.raise_("TypeError", self.sconst("'float' object cannot be interpreted as an integer"))
+        self.place(nodigits)
+        vals = vals[:1]
+    elif name == "round" and len(vals) == 2 and is_sopt(vals[1].t) and (unopt(vals[0].t) == "int" or unopt(vals[0].t) == "bool" or (vals[0].t == BIGOPT and vals[1].t != "opt[float]")):
         # an ndigits that may be None: for an int, round(x, None) is round(x, 0)
         vals[1] = self.coerce(Val(self.optint(vals[1], "0"), "int"), "int")
     elif name == "round" and len(vals) == 2 and is_opt(vals[1].t):
@@ -1099,8 +1111,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
                 # (not for the value it holds either)
                 self.err(f"unsupported call {name}({','.join([typestr(v.t) for v in vals])})")
             self.err(f"argument {i + 1} of {name}() may be None ({typestr(vals[i].t)}); test it with 'is not None' first")
-    if len([v for v in vals if v.t == BIG]) > 0:
-        bv = self.big_builtin(name, vals) if len(kws) == 0 else Val("", "")  # (an int | None's promoting int, unwrapped: bigints.py)
+    if len([v for v in vals if v.t == BIG]) > 0 or (name == "round" and self.int_policy(self.line)):
+        bv = self.big_builtin(name, vals) if len(kws) == 0 else Val("", "")  # (an int | None's promoting int, or a float, unwrapped: bigints.py)
         if bv.t != "":
             return bv
         if not ((name == "min" or name == "max") and (keyv.t != "" or BIGOPT in [v.t for v in vals])):
