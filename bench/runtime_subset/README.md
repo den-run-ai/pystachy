@@ -729,3 +729,55 @@ measured 1.045 and 0.924 for `str-slice` in an earlier run at the same instructi
 the swing of the controls here (0.947 to 1.028). The first version of the step slice read
 each byte through `_rt.byte`, which checks its index, and took 15.8% more instructions; it
 reads through `_rt.byte_at` now, as the C code read its bytes.
+
+## Code-point strs and `max()`
+
+The items, slices, searches and cursors of strs by code point, with their position hints,
+moved next, with `min()` and `max()` of a list and the identity companion's searches. A
+program's `s[i]`, `s[a:b]`, `s.find()` and `for c in s` of a str reach them. Their workload
+is [`text.py`](text.py):
+
+| Case | Default iterations | Work measured |
+|---|---:|---|
+| `text-item` | 150,000,000 | `s[i]` of an ASCII str of 64 |
+| `text-wide-item` | 60,000,000 | `ord(s[i])` of a str of 64 characters, a third of them of 2 or 3 bytes, near the last index reached |
+| `text-wide-slice` | 30,000,000 | `s[a:a + 6]` of that str |
+| `text-wide-find` | 40,000,000 | `s.find("é", a)` of that str |
+| `text-wide-iter` | 1,500,000 | `for c in s` over that str |
+| `list-max-str` | 1,500,000 | `max()` of 64 strs |
+
+```sh
+taskset -c "$BENCH_CPU" python3.13 bench/runtime_subset/compare.py \
+  --before "$BENCH_BASELINE" --after . --pairs 7 \
+  --cases text-item text-wide-item text-wide-slice text-wide-find text-wide-iter list-max-str dict-get list-in \
+  --json /tmp/text.json
+```
+
+The [recorded report](text.json) compares `a5f48cb06f00b967c96d36d36bb51e43dbed0db0`, whose
+code-point walks and `min()`/`max()` are `runtime.c`'s, with
+`4987d24d025ff38bc428ed690fe629956de85f49`, on the same host, CPython and LLVM as the str
+items' report. The run was pinned to CPU 2 and the load average was 0.56 when it began. Each
+workload produced the CPython checksum in both modes. The instructions are callgrind's counts
+of each commit's AOT executable, over the whole process, for the iterations given:
+
+| Case | AOT after / C | JIT after / C | AOT ns per iteration, C to after | Instructions, after / C |
+|---|---:|---:|---:|---:|
+| `text-item` | 1.082 | 1.041 | 1.97 to 2.16 | 1.000 (200,000) |
+| `text-wide-item` | 1.060 | 1.065 | 6.75 to 7.17 | 1.035 (200,000) |
+| `text-wide-slice` | 1.018 | 1.039 | 34.5 to 35.0 | 1.003 (200,000) |
+| `text-wide-find` | 1.014 | 1.005 | 64.6 to 65.4 | 1.001 (200,000) |
+| `text-wide-iter` | 0.915 | 0.845 | 394 to 360 | 0.990 (200,000) |
+| `list-max-str` | 1.024 | 0.998 | 289 to 296 | 1.000 (200,000) |
+| `dict-get` | 1.010 | 0.995 | 4.30 to 4.28 | |
+| `list-in` | 0.999 | 1.007 | 36.9 to 36.8 | |
+
+Ratios are medians of 7 alternating pairs; single pairs range from 0.833 to 1.239. `text-item`
+runs the same instructions in both (10,358,011 and 10,360,931): its difference is placement.
+Built with `PYSTACHY_CFLAGS=-falign-loops=64`, the best of five runs of each is 0.2948 s
+before and 0.2952 s after, against 0.2947 s and 0.3057 s with LLVM's default alignment.
+`ord(s[i])` of the wide str takes 6 instructions more per item than the C code, in the walk
+from the hint (`pys_rt_text_offset`) and in `pys_text_ord_at`. The first version read each
+character through `uchar`, whose `_rt.byte` checks every index, and stepped back over
+continuation bytes in a loop that LLVM did not unroll: 9.8% more instructions for
+`text-wide-item` and 15.1% for `text-wide-slice`. It reads through `u8_point` now, the
+unchecked reader that the C code's `u8char` was, and steps back a fixed three times at most.
