@@ -328,14 +328,26 @@ esac
         self.add_strata()
         result, report, logs = self.run_group("hosted")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual([step["name"] for step in report["steps"]], ["bootstrap", "tests-cpython"])
-        step = report["steps"][-1]
-        # every case's IR, messages and status (tools/irsame.sh), both syntax cases' check (tools/irsame.sh
-        # --check), and end to end, JIT and AOT, shard 0 of 64 (the plain program alone here) and the
-        # first program of each kind
+        self.assertEqual([step["name"] for step in report["steps"]], ["bootstrap", "tests-cpython", "tests-cpython-1"])
+        step, other = report["steps"][1], report["steps"][2]
+        # every case's IR, messages and status (tools/irsame.sh) in two disjoint halves, both syntax cases'
+        # check (tools/irsame.sh --check), and end to end, JIT and AOT, shard 0 of 64 (the plain program
+        # alone here) and the first program of each kind
         cases = 5 + 1 + 2 * len(STRATA) + 1
+        halves = ((cases + 1) // 2, cases // 2)
         self.assertEqual((step["ir_cases"], step["ir_identical"], step["check_cases"], step["check_identical"]),
-                         (cases, True, 2, True))
+                         (halves[0], True, 2, True))
+        self.assertEqual((other["ir_cases"], other["ir_identical"], other["reference"], other["result"]),
+                         (halves[1], True, "stage2", "pass"))
+        self.assertEqual([(part["ir_shard_index"], part["ir_shard_count"]) for part in (step, other)], [(0, 2), (1, 2)])
+        self.assertEqual(halves, tuple(merge_verification.hosted_ir_cases(cases, index) for index in (0, 1)))
+        # (the halves are the corpus's cases at even and odd positions: together each case once)
+        corpus = self.root / "build/verify/tests-cpython-cases.log"
+        parts = [(self.root / f"build/verify/{name}").read_text().splitlines()
+                 for name in ("tests-cpython-ir-cases.log", "tests-cpython-1-cases.log")]
+        whole = corpus.read_text().splitlines()
+        self.assertEqual(parts, [whole[0::2], whole[1::2]])
+        self.assertIn(f"{halves[1]} programs identical", logs["tests-cpython-1"])
         self.assertEqual((report["sources"]["corpus_cases"], report["sources"]["syntax_cases"]), (cases, 2))
         self.assertEqual((report["sources"]["test_programs"], report["sources"]["rejection_tests"]), (cases - 4, 3))
         self.assertEqual((step["reference"], step["modes"], step["sample_index"], step["sample_count"]),
@@ -347,7 +359,7 @@ esac
         # (the final gate draws the same sample from the checkout)
         self.assertEqual(merge_verification.hosted_sample(step["sample_strata"], self.root), sample)
         self.assertEqual((step["passed"], step["failed"], step["expected"]), (2 * len(sample), 0, 2 * len(sample)))
-        self.assertIn(f"{cases} programs identical", logs["tests-cpython"])
+        self.assertIn(f"{halves[0]} programs identical", logs["tests-cpython"])
         self.assertIn("== check of the 2 syntax_*.py cases: stage 2, then CPython-hosted (tools/irsame.sh --check)\n"
                       "2 programs identical", logs["tests-cpython"])
         for kind, case in strata.items():
@@ -357,12 +369,16 @@ esac
             with self.subTest(failure=failure):
                 result, report, logs = self.run_group("hosted", failure)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(report["steps"][-1]["result"], "fail")
+                # (only the half that compares the differing case fails; the sample and the syntax
+                # checks are tests-cpython's)
+                half = 2 if failure == "hosted-ir-differs" and "tests/programs/x/example.py" in whole[1::2] else 1
+                self.assertEqual(report["steps"][half]["result"], "fail")
+                self.assertEqual(report["steps"][3 - half]["result"], "pass")
                 if failure == "hosted-ir-differs":
-                    self.assertFalse(report["steps"][-1]["ir_identical"])
-                    self.assertIn("DIFF tests/programs/x/example.py", logs["tests-cpython"])
+                    self.assertFalse(report["steps"][half]["ir_identical"])
+                    self.assertIn("DIFF tests/programs/x/example.py", logs[report["steps"][half]["name"]])
                 if failure == "hosted-check-differs":
-                    self.assertFalse(report["steps"][-1]["check_identical"])
+                    self.assertFalse(report["steps"][1]["check_identical"])
                     check = logs["tests-cpython"].split("(tools/irsame.sh --check)\n", 1)[1]
                     self.assertTrue(check.startswith("DIFF tests/programs/x/syntax_example.py\n"), check)
 
@@ -373,7 +389,7 @@ esac
                 self.add_strata(kind)
                 result, report, logs = self.run_group("hosted")
                 self.assertNotEqual(result.returncode, 0)
-                step = report["steps"][-1]
+                step = report["steps"][1]
                 self.assertEqual(step["result"], "fail")
                 self.assertIsNone(step["sample_strata"][kind])
                 self.assertIn(f"  {kind} none\n", logs["tests-cpython"])

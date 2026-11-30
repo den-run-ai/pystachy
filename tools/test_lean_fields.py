@@ -267,6 +267,41 @@ class FieldInitTests(unittest.TestCase):
                         result = self.statuses(snapshot)[0]["@main.init"]
                         self.assertEqual(result["status"], "accepted" if mode == "header" else "rejected", result)
 
+    def test_subclass_header_words_are_field_obligations(self):
+        # A list or dict subclass's header words are fields its runtime reads unflagged: the
+        # object escapes (to a global and to append) only once each is stored (#1729)
+        for base, words in (("list[str]", 4), ("dict[str, int]", 12)):
+            with self.subTest(base=base), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                source = root / "subclass.py"
+                source.write_text(f"class Box({base}):\n    def __init__(self, label: str) -> None:\n"
+                                  "        self.label = label\n\nbox = Box('ok')\nprint(len(box), box.label)\n")
+                reference = inspect(source, root / "snapshot")
+                for mode in ("header", "missing header store", "header read before store", "header store to label"):
+                    with self.subTest(mode=mode):
+                        snapshot = copy.deepcopy(reference)
+                        fn = self.function(snapshot, "@main.init")
+                        operations = fn["blocks"][0]["operations"]
+                        obj = next(f"%t{op['results'][0]}" for op in operations if op["op"] == "alloc.fixed")
+                        addresses = [i for i, op in enumerate(operations)
+                                     if op["op"] == "field.addr" and op["operands"][0]["value"] == obj]
+                        self.assertEqual([operations[i]["immediate"] for i in addresses[:words]], list(range(words)))
+                        pos = addresses[0]
+                        dest = f"%t{operations[pos]['results'][0]}"
+                        store = next(i for i in range(pos + 1, len(operations))
+                                     if operations[i]["op"] == "mem.store"
+                                     and operations[i]["operands"][0]["value"] == dest)
+                        if mode == "missing header store":
+                            del operations[store]
+                        elif mode == "header read before store":
+                            word = operations[pos]["type"]
+                            operations.insert(store, instruction("mem.load", word[1:], results=[1000],
+                                                                 operands=[(dest, word)]))
+                        elif mode == "header store to label":
+                            operations[pos]["immediate"] = words
+                        result = self.statuses(snapshot)[0]["@main.init"]
+                        self.assertEqual(result["status"], "accepted" if mode == "header" else "rejected", result)
+
     def test_each_call_meets_its_contract(self):
         # (Python infers contracts; Lean checks every call against its callee's: a closure's
         # pre-condition that also demands width, which __init__ assigns after the call)
