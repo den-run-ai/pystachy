@@ -1836,6 +1836,32 @@ Big pys_big_from_float(double d) {             /* int(d): truncated toward zero,
   Mpz *t = pys_mpz_shift(pys_mpz_from_int((I)ldexp(m, 53)), e - 53, 0);
   return big_of(d < 0 ? pys_mpz_unary(t, 0) : t);
 }
+I pys_round(double d);
+Big pys_big_round(double d) {                  /* round(d): half to even, exactly */
+  /* from 2**52 on, d is whole (NaN fails the test too): int(d)'s value, and its errors */
+  return fabs(d) < 0x1p52 ? big_small(pys_round(d)) : pys_big_from_float(d);
+}
+Big pys_big_round_int(I lo, void *hi, I n) {   /* round(x, n) of an int: x for n >= 0, else the
+                                                  nearest multiple of 10**-n, ties to the even one */
+  if (n >= 0) { Big r = {lo, hi}; return r; }
+  if (!hi && n >= -18) {                       /* 10**18 < 2**63: q * m in 128 bits */
+    I m = 1, q, r;
+    for (I k = n; k; k++) m *= 10;
+    q = lo / m; r = lo % m;
+    if (r < 0) { r += m; q--; }                /* lo = q * m + r, 0 <= r < m */
+    if (2 * r > m || (2 * r == m && (q & 1))) q++;
+    return big_wide((__int128)q * m);
+  }
+  MpzTmp t; Mpz *x = big_mpz(lo, hi, &t);
+  /* |x| < 2**b for b bits, and 10**k >= 2**(b + 1) for k > b: there x rounds to 0, without
+     computing 10**k, which past b bits could exhaust memory (CPython computes it) */
+  if (n < -pys_mpz_bit_length(x)) return big_small(0);
+  Mpz *m = pys_mpz_pow(pys_mpz_from_int(10), -n);
+  Mpz *q = pys_mpz_binop(x, m, 3), *r = pys_mpz_binop(x, m, 4);   /* floor division: 0 <= r < m */
+  I c = pys_mpz_cmp(pys_mpz_shift(r, 1, 0), m);
+  if (c > 0 || (c == 0 && zn(q) && (q->d[0] & 1))) q = pys_mpz_binop(q, pys_mpz_from_int(1), 0);
+  return big_of(pys_mpz_binop(q, m, 2));
+}
 I pys_big_hash(I lo, void *hi) {               /* CPython's: the magnitude modulo 2^61 - 1, then the sign */
   if (hi) return pys_mpz_hash(hi);
   uint64_t m = (lo < 0 ? 0 - (uint64_t)lo : (uint64_t)lo) % ((UINT64_C(1) << 61) - 1);
@@ -5588,9 +5614,15 @@ LOOKUP I pys_dict_find_int_nobox(Dict *d, I value) {
   }
 }
 
-/* arithmetic: op 0..11 = + - * / // % ** << >> & | ^ (the program runs a class's dunders first) */
+/* arithmetic: op 0..11 = + - * / // % ** << >> & | ^, and 12 = divmod() (the program runs a class's
+   dunders first) */
 /* GC_NO_ROOT(dops): operator names are C string literals. */
-static const char *const dops[] = {"+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^"};
+static const char *const dops[] = {"+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^", "divmod()"};
+static Dyn *dyn_pair(Dyn *x, Dyn *y) {   /* the tuple (x, y), as divmod() returns its quotient and remainder */
+  VTuple *t = pys_alloc(sizeof(VTuple) + 2 * sizeof(I)); t->len = 2;
+  t->a[0] = (I)x; t->a[1] = (I)y;
+  return dtuple(t);
+}
 /* (CPython's text names an in-place operator by its own symbol, **= too, and ** as "** or pow()") */
 static _Noreturn NOMERGE void dyn_unsupported(Dyn *a, Dyn *b, I op, int inplace) {
   failf("TypeError: unsupported operand type(s) for %s%s: '%s' and '%s'", dops[op], inplace ? "=" : op == 6 ? " or pow()" : "", DNAME(a), DNAME(b));
@@ -5621,6 +5653,10 @@ static Dyn *dyn_binop(Dyn *a, Dyn *b, I op, int inplace, int promote) {   /* a O
   if (dnum(a) && dnum(b)) {
     if (promote || dwide(a) || dwide(b)) {
       Big x = dbigint(a), y = dbigint(b);
+      if (op == 12) {   /* (x // y first: its ZeroDivisionError is divmod()'s) */
+        Dyn *q = dboxbig(pys_big_op(x.lo, x.hi, y.lo, y.hi, 3));
+        return dyn_pair(q, dboxbig(pys_big_op(x.lo, x.hi, y.lo, y.hi, 4)));
+      }
       if (op == 3) return pys_dyn_float(pys_big_truediv(x.lo, x.hi, y.lo, y.hi));
       if (op == 6 && (y.hi ? ((Mpz *)y.hi)->size < 0 : y.lo < 0))
         return pys_dyn_float(pys_fpow(pys_big_float(x.lo, x.hi), pys_big_float(y.lo, y.hi)));
@@ -5645,9 +5681,10 @@ static Dyn *dyn_binop(Dyn *a, Dyn *b, I op, int inplace, int promote) {   /* a O
       r = op == 9 ? x & y : op == 10 ? x | y : x ^ y;
       return ka == DK_BOOL && kb == DK_BOOL ? dbool(r) : pys_dyn_int(r);   /* (True & False is a bool) */
     }
+    case 12: { Dyn *q = pys_dyn_int(pys_floordiv(x, y)); return dyn_pair(q, pys_dyn_int(pys_mod(x, y))); }
     }
   }
-  if ((ka == DK_FLOAT || dnum(a)) && (kb == DK_FLOAT || dnum(b)) && op <= 6) {
+  if ((ka == DK_FLOAT || dnum(a)) && (kb == DK_FLOAT || dnum(b)) && (op <= 6 || op == 12)) {
     Big ax = dbigint(a), bx = dbigint(b);
     double x = ka == DK_FLOAT ? dbl(a->v) : pys_big_float(ax.lo, ax.hi), y = kb == DK_FLOAT ? dbl(b->v) : pys_big_float(bx.lo, bx.hi);
     switch (op) {
@@ -5658,6 +5695,11 @@ static Dyn *dyn_binop(Dyn *a, Dyn *b, I op, int inplace, int promote) {   /* a O
     case 4: return pys_dyn_float(pys_ffloordiv(x, y));
     case 5: return pys_dyn_float(pys_fmod(x, y));
     case 6: return pys_dyn_float(pys_fpow(x, y));
+    case 12: {   /* (CPython's float_divmod, whose quotient and remainder // and % give) */
+      if (y == 0) pys_fail("ZeroDivisionError: float divmod()");
+      Dyn *q = pys_dyn_float(pys_ffloordiv(x, y));
+      return dyn_pair(q, pys_dyn_float(pys_fmod(x, y)));
+    }
     }
   }
   if (op == 0 && dseq(a)) {
@@ -5742,6 +5784,39 @@ static Dyn *dyn_unary(Dyn *a, I op, int promote) {   /* op 0..3: - + ~ abs */
 }
 Dyn *pys_dyn_unary(Dyn *a, I op) { return dyn_unary(a, op, 0); }
 Dyn *pys_dyn_unary_promote(Dyn *a, I op) { return dyn_unary(a, op, 1); }
+/* round(x, nd) of an int x past 64 bits, or in a module that promotes ints, for nd < 0: the
+   nearest multiple of m = 10**-nd, a tie to the even multiple, as CPython's _PyLong_DivmodNear
+   gives it; 0 where |x| < m / 2, without making m */
+static Dyn *dyn_round_big(Big x, I nd) {
+  if (nd < -pys_big_bit_length(x.lo, x.hi)) return pys_dyn_int(0);
+  Big m = pys_big_op(10, NULL, -nd, NULL, 10);
+  Big q = pys_big_op(x.lo, x.hi, m.lo, m.hi, 3), r = pys_big_op(x.lo, x.hi, m.lo, m.hi, 4);   /* (0 <= r < m) */
+  Big twice = pys_big_op(r.lo, r.hi, 2, NULL, 2);
+  I c = pys_big_cmp(twice.lo, twice.hi, m.lo, m.hi);
+  if (c > 0 || (c == 0 && pys_big_op(q.lo, q.hi, 1, NULL, 5).lo)) q = pys_big_op(q.lo, q.hi, 1, NULL, 0);
+  return dboxbig(pys_big_op(q.lo, q.hi, m.lo, m.hi, 2));
+}
+/* round(x) (n NULL) and round(x, n) of an int, a bool or a float, as int.__round__ and
+   float.__round__ give them; the program runs a class's own __round__ first, and passes the
+   __index__() of an object n. An exact int stays itself where no digits are dropped, as
+   CPython's does; a float rounds half to even, to an int, or with n to a float */
+static Dyn *dyn_round(Dyn *x, Dyn *n, int promote) {
+  int k = DKIND(x);
+  if (!dnum(x) && k != DK_FLOAT) failf("TypeError: type %s doesn't define __round__ method", DNAME(x));
+  if (n && !dnum(n)) failf("TypeError: '%s' object cannot be interpreted as an integer", DNAME(n));
+  /* (an n past 64 bits is clipped, as PyNumber_AsSsize_t clips it for float.__round__) */
+  I nd = !n ? 0 : !dwide(n) ? n->v : ((Mpz *)n->v)->size < 0 ? INT64_MIN : INT64_MAX;
+  if (k == DK_FLOAT) {
+    double d = dbl(x->v);
+    if (n) return pys_dyn_float(pys_round_n(d, nd));
+    return promote ? dboxbig(pys_big_from_float(nearbyint(d))) : pys_dyn_int(pys_round(d));
+  }
+  if (!n || nd >= 0) return k == DK_INT ? x : pys_dyn_int(x->v);   /* (round(True) is 1) */
+  if (promote || dwide(x)) return dyn_round_big(dbigint(x), nd);
+  return pys_dyn_int(pys_round_int(x->v, nd));
+}
+Dyn *pys_dyn_round(Dyn *x, Dyn *n) { return dyn_round(x, n, 0); }
+Dyn *pys_dyn_round_promote(Dyn *x, Dyn *n) { return dyn_round(x, n, 1); }
 
 /* len(), items, membership and iteration of the builtin containers and str */
 I pys_dyn_len(Dyn *x) {

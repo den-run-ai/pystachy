@@ -26,11 +26,6 @@ class BuiltinArityTests(unittest.TestCase):
                 continue
             bt = types.get(base, base)
             lo, hi = builtin_limits(bt, method)
-            # These two existing subset restrictions reject a shape CPython accepts.
-            if key == "str.replace":
-                hi = 3
-            if key == "dict.setdefault":
-                lo = 1
             for count in range(hi + 3):
                 if lo <= count <= hi:
                     continue
@@ -41,11 +36,23 @@ class BuiltinArityTests(unittest.TestCase):
                 cases += 1
         self.assertGreater(cases, 150)
 
+    def test_cpython_positional_bounds(self):
+        # Three-argument replace() and one-argument setdefault() bind as CPython's do.
+        self.assertEqual(builtin_limits("str", "replace"), [2, 3])
+        self.assertEqual(builtin_limits("dict[dyn,dyn]", "setdefault"), [1, 2])
+        self.assertEqual(builtin_arity("str", "replace", 4), "replace() takes at most 3 arguments (4 given)")
+        self.assertEqual(builtin_arity("dict[dyn,dyn]", "setdefault", 0),
+                         "setdefault expected at least 1 argument, got 0")
+
     def test_unsupported_shapes_are_explicit(self):
-        self.assertEqual(builtin_arity("str", "replace", 3),
-                         "str.replace() with 3 positional arguments is not supported")
-        self.assertEqual(builtin_arity("dict[dyn,dyn]", "setdefault", 1),
-                         "dict.setdefault() with 1 positional argument is not supported")
+        # CPython takes replace()'s count by keyword; typed code does not, so the call names that
+        # limitation instead of claiming a binding error. A method typed code lacks is no arm.
+        root = Path(__file__).resolve().parent.parent
+        source = ('# pystachy: dynamic-any\nfrom typing import Any\ns: Any = "aa"\n'
+                  'print(s.replace("a", "b", count=1))\n')
+        ir = driver.compile_program("replace_keyword_probe.py", source, [str(root / "lib")], "")
+        self.assertIn("keyword arguments to str.replace() are not supported; pass them by position", ir)
+        self.assertEqual(builtin_limits("str", "translate"), [-1, -1])
 
 
 class GeneratorContextTests(unittest.TestCase):

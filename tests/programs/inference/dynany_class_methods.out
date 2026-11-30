@@ -1,0 +1,8 @@
+False False
+2 6 20
+6 15 50 True True True True False False
+function method sm C.sm C.cm C.cm __main__
+3 6
+True True 2 3 C.cm
+TypeError C.sm() missing 1 required positional argument: 'x'
+[exit 0]
