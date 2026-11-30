@@ -648,8 +648,14 @@ value), or generator `StopIteration.value`.
 A generator held in `Any` takes `send()` and `close()` as typed code compiles them: a sent
 value reaches the yield where the generator is suspended, unboxed to its send type with the
 annotation `TypeError` of another boundary; `send(None)` is `next()`; a just-started generator
-takes only `None`; a generator that reads no sent value drops one, as CPython's does; and other
-arguments raise CPython's `TypeError` (`tests/programs/inference/dynany_generator_send.py`).
+takes only `None`; and other arguments raise CPython's `TypeError`
+(`tests/programs/inference/dynany_generator_send.py`). A generator whose send type is `None` (one
+with no `Generator[Y, S, R]` annotation) gives `None` for each yield's value: a value sent to it
+is dropped, as CPython's is, where no generator function of its type uses a yield's value or
+yields from another, and else raises the `TypeError` that typed code's `send()` of it reports at
+compile time, where CPython delivers it
+([deviation](../tests/deviations/dynany_generator_send_lost.py), and for `yield from`
+[this one](../tests/deviations/dynany_generator_send_lost_from.py)).
 
 A generator cannot box an aliased mutable container whose native layout is
 unsupported, such as `list[float]` or a typed dict. Choose a boxable yield channel,
@@ -1118,6 +1124,11 @@ can still need an explicit `list[Any]` destination.
   errors included, and compares equal to the same method of the same object. The same holds
   for a method of a typed `str`, `list[Any]` or `dict[Any, Any]`. Builtin functions (`len`)
   and methods of other typed values (`list[int]`, sets, files) cannot become `Any` values yet.
+
+- `send()` through `Any` of a value other than `None` to a generator whose send type is `None`
+  raises `TypeError` where a generator function of its type uses a yield's value or yields from
+  another, where CPython delivers the value
+  ([unsupported protocols](#unsupported-protocols-and-errors)).
 
 - Calls of `Any` values and their methods take positional and keyword arguments, and what a
   typed call unpacks (a tuple's items, a dict display with str keys, a function's `**kwargs`).

@@ -543,6 +543,7 @@ def gen_yield_value(self, n: Node) -> Val:
         self.err("the value of yield from is supported assigned to a variable (r = yield from g()); a yield from elsewhere in an expression is not")
     self.yield_stmt(n)
     if f.gsend == "None":
+        self.genreads[f.ret] = True
         return Val("null", "None")
     t = self.optional(f.gsend)
     if self.term:
@@ -593,6 +594,8 @@ def gen_yield_from(self, x: Node) -> Val:
     f = self.curfn
     if not f.gen:
         self.err("'yield' outside function")
+    if f.gsend == "None":
+        self.genreads[f.ret] = True  # (CPython sends a sent value on: genreads)
     y = gelem(f.ret) if f.ret != "" else ""
     if self.is_mapcall(x):
         x = self.mapgen(x)  # (map(f, xs) or filter(f, xs): the generator expression it is)
