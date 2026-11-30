@@ -1482,8 +1482,22 @@ def gen_big_builtin(self, name: str, vals: list[Val]) -> Val:
         return self.big_hash(vals[0])
     if name == "bool" and n == 1 and t == BIG:
         return Val(self.big_truth(vals[0]), "bool")
+    if name == "round" and n == 2 and vals[1].t == "None":
+        n = 1  # (round(x, None) is round(x))
     if name == "round" and n == 1 and t == BIG:
         return vals[0]
+    if name == "round" and n == 1 and t == "float" and self.int_policy(self.line):
+        # round(x) of a float, in a module that opts in: the nearest int, ties to even, also past 64
+        # bits, as int(x) converts one (NaN's ValueError, infinity's OverflowError)
+        return Val(self.rt("pys_big_round", BIGLL, [f"double {vals[0].v}"]), BIG)
+    if name == "round" and n == 2 and (t == BIG or (t == "int" and self.int_policy(self.line))) and (vals[1].t in nums or vals[1].t in ["dyn", "opt[int]", "opt[bool]", BIGOPT]):
+        # round(x, n) of an int: x where n >= 0 (or None), else the nearest multiple of 10**-n, ties
+        # to the even one, exactly; n is taken as for a 64-bit x (Gen.builtin), past 64 bits NARROW
+        nd = Val(self.optint(vals[1], "0"), "int") if is_sopt(vals[1].t) else self.coerce(self.as_int(vals[1]), "int")
+        x = self.to_big(vals[0])
+        if nd.v.isdigit():
+            return x  # (a constant n >= 0)
+        return Val(self.rt("pys_big_round_int", BIGLL, [f"i64 {self.big_lo(x).v}", f"ptr {self.big_hi(x).v}", f"i64 {nd.v}"]), BIG)
     if name == "sum" and n == 2 and vals[1].t == BIG and (self.iter_object(t) or is_gen(t)):
         # (an iterator's or a generator's items, added as they come: reduce)
         item = made_var("__item", self.line)
