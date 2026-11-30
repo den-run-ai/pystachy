@@ -133,8 +133,13 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_id_box as dynamic_dyn_id_box,
     gen_dyn_boxable as dynamic_dyn_boxable,
     gen_dyn_builtin as dynamic_dyn_builtin,
+    gen_dyn_update as dynamic_dyn_update,
+    gen_dyn_tuple as dynamic_dyn_tuple,
+    gen_dyn_hasattr as dynamic_dyn_hasattr,
+    gen_dyn_builtin_arg as dynamic_dyn_builtin_arg,
     gen_dyn_builtin_methods as dynamic_dyn_builtin_methods,
     gen_dyn_builtin_takes as dynamic_dyn_builtin_takes,
+    gen_dyn_percent as dynamic_dyn_percent,
     gen_dyn_call as dynamic_dyn_call,
     gen_dyn_call_args as dynamic_dyn_call_args,
     gen_dyn_call_value as dynamic_dyn_call_value,
@@ -153,6 +158,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_field_stores as dynamic_dyn_field_stores,
     gen_dyn_fields as dynamic_dyn_fields,
     gen_dyn_float as dynamic_dyn_float,
+    gen_dyn_real as dynamic_dyn_real,
     gen_dyn_format as dynamic_dyn_format,
     gen_dyn_fn_arms as dynamic_dyn_fn_arms,
     gen_dyn_fn_box as dynamic_dyn_fn_box,
@@ -2327,6 +2333,9 @@ class Gen:
     def rtdata(self, sym: str) -> str:
         return dynamic_rtdata(self, sym)
 
+    def dyn_percent(self, fmt: Val, args: Val) -> Val:
+        return dynamic_dyn_percent(self, fmt, args)
+
     def dyn_boxable(self, t: str) -> str:
         return dynamic_dyn_boxable(self, t)
 
@@ -2555,6 +2564,9 @@ class Gen:
     def dyn_float(self, v: Val) -> Val:
         return dynamic_dyn_float(self, v)
 
+    def dyn_real(self, v: Val) -> Val:
+        return dynamic_dyn_real(self, v)
+
     def dyn_type_name(self, v: Val) -> Val:
         return dynamic_dyn_type_name(self, v)
 
@@ -2612,8 +2624,20 @@ class Gen:
     def dyn_dispatchers(self) -> bool:
         return dynamic_dyn_dispatchers(self)
 
-    def dyn_builtin(self, name: str, v: Val) -> Val:
-        return dynamic_dyn_builtin(self, name, v)
+    def dyn_builtin(self, name: str, vals: list[Val]) -> Val:
+        return dynamic_dyn_builtin(self, name, vals)
+
+    def dyn_builtin_arg(self, name: str, v: Val, none: str) -> Val:
+        return dynamic_dyn_builtin_arg(self, name, v, none)
+
+    def dyn_update(self, d: Val, x: Val) -> None:
+        return dynamic_dyn_update(self, d, x)
+
+    def dyn_tuple(self, v: Val) -> Val:
+        return dynamic_dyn_tuple(self, v)
+
+    def dyn_hasattr(self, v: Val, a: str) -> Val:
+        return dynamic_dyn_hasattr(self, v, a)
 
     def dyn_getattr(self, o: Val, a: str) -> Val:
         return dynamic_dyn_getattr(self, o, a)

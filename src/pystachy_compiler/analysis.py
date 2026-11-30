@@ -1244,6 +1244,24 @@ def complex_values(n: Node, ann: bool) -> bool:
     return False
 
 
+def percent_values(n: Node) -> bool:
+    # may code n %-format a value that only the run time knows (Loader.program)? A % of a str
+    # literal may, and a % or %= of operands that are no number literals; not i % 2, which is
+    # arithmetic. Only reading the tree (a false True only loads the module)
+    if (n.kind == "binop" or n.kind == "augassign") and n.s == "%" and len(n.kids) == 2:
+        if n.kids[0].kind == "str" or not (number_literal(n.kids[0]) or number_literal(n.kids[1])):
+            return True
+    for k in n.kids:
+        if percent_values(k):
+            return True
+    return False
+
+
+def number_literal(n: Node) -> bool:
+    # is n an int or float literal, or one negated
+    return n.kind == "int" or n.kind == "float" or (n.kind == "unary" and n.s == "-" and len(n.kids) == 1 and number_literal(n.kids[0]))
+
+
 def object_values(n: Node) -> bool:
     # may code n call the builtin object(), which makes an object of lib's class (Loader.program)?
     # Any call of the name may (a false True only loads the module); only reading the tree

@@ -11,8 +11,9 @@ values (docs/dynamic-any.md).
 
 Limits: the arguments are `Any` values, so a list or dict of typed items cannot be one (the
 compiler says so where it is passed). Only a dict or a list counts as a mapping (CPython's
-PyMapping_Check() also takes any object with `__getitem__`), and only ints, bools and floats as
-numbers (CPython also converts objects with `__int__`, `__float__` or `__index__`).
+PyMapping_Check() also takes any object with `__getitem__`). Besides ints, bools and floats, a
+number conversion takes an object by `int()` (%d, %i, %u), `__index__()` (%o, %x, %X) or
+`float()` (the float conversions), as CPython converts it.
 """
 from typing import Any
 
@@ -219,13 +220,34 @@ def _format_value(ctx: _Formatter, ch: str) -> str:
     raise ValueError(f"unsupported format character '{shown}' ({hex(c)}) at index {ctx.pos - 1}")
 
 
+def _number(v: Any, ch: str) -> Any:
+    # v for number conversion ch: an int, a bool or a float as it is, another object as CPython's
+    # PyNumber_Long() (int()), _PyNumber_Index() (__index__()) or PyFloat_AsDouble() (float())
+    # converts it, or None where that raises TypeError (CPython's wrong-type error then); a str,
+    # a container or None is no number
+    if isinstance(v, int) or isinstance(v, float):
+        return v
+    if v is None or isinstance(v, str) or isinstance(v, list) or isinstance(v, dict) or isinstance(v, tuple):
+        return None
+    try:
+        if ch == "o" or ch == "x" or ch == "X":
+            return v.__index__()
+        if ch == "e" or ch == "E" or ch == "f" or ch == "F" or ch == "g" or ch == "G":
+            return float(v)
+        return int(v)
+    except (TypeError, AttributeError):
+        return None
+
+
 def _format_long(ctx: _Formatter, v: Any, ch: str) -> str:
     # mainformatlong() and _PyUnicode_FormatLong(): "-"? ("0x" | "0X" | "0o")? digit+, with at
     # least the precision's digits
+    shown = type(v).__name__
+    v = _number(v, ch)
     if not isinstance(v, int) and not isinstance(v, float):
         if ch == "o" or ch == "x" or ch == "X":
-            raise TypeError(f"%{ch} format: an integer is required, not {type(v).__name__}")
-        raise TypeError(f"%{ch} format: a real number is required, not {type(v).__name__}")
+            raise TypeError(f"%{ch} format: an integer is required, not {shown}")
+        raise TypeError(f"%{ch} format: a real number is required, not {shown}")
     if isinstance(v, float):
         if ch == "o" or ch == "x" or ch == "X":
             raise TypeError(f"%{ch} format: an integer is required, not float")
@@ -259,12 +281,14 @@ def _format_long(ctx: _Formatter, v: Any, ch: str) -> str:
 
 def _format_float(ctx: _Formatter, v: Any, ch: str) -> str:
     # formatfloat(): PyFloat_AsDouble(), then PyOS_double_to_string(), which format() also runs
+    shown = type(v).__name__
+    v = _number(v, ch)
     if isinstance(v, float):
         x: float = v
     elif isinstance(v, int):
         x = float(_as_int(v)) if isinstance(v, bool) else float(v)
     else:
-        raise TypeError(f"must be real number, not {type(v).__name__}")
+        raise TypeError(f"must be real number, not {shown}")
     prec = ctx.prec if ctx.prec >= 0 else 6
     return format(x, ("#" if ctx.flags & _F_ALT else "") + "." + str(prec) + ch)
 

@@ -1,0 +1,9 @@
+4.0 4 256.0 16.492422502470642 2 True 4.0 
+1.5 TypeError:'float' object cannot be interpreted as an integer 5.0625 4.589389937671455 TypeError:'float' object cannot be interpreted as an integer True 1.1699250014423124 
+1.0 1 1.0 4.123105625617661 1 True 0.0 
+1.5 TypeError:'F' object cannot be interpreted as an integer 5.0625 4.589389937671455 TypeError:'F' object cannot be interpreted as an integer True 1.1699250014423124 
+3.0 3 81.0 9.848857801796104 3 True 3.1699250014423126 
+TypeError:must be real number, not str TypeError:'str' object cannot be interpreted as an integer TypeError:must be real number, not str TypeError:must be real number, not str TypeError:'str' object cannot be interpreted as an integer TypeError:must be real number, not str TypeError:must be real number, not str 
+TypeError:must be real number, not NoneType TypeError:'NoneType' object cannot be interpreted as an integer TypeError:must be real number, not NoneType TypeError:must be real number, not NoneType TypeError:'NoneType' object cannot be interpreted as an integer TypeError:must be real number, not NoneType TypeError:must be real number, not NoneType 
+TypeError:must be real number, not list TypeError:'list' object cannot be interpreted as an integer TypeError:must be real number, not list TypeError:must be real number, not list TypeError:'list' object cannot be interpreted as an integer TypeError:must be real number, not list TypeError:must be real number, not list 
+[exit 0]
