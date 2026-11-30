@@ -6345,6 +6345,13 @@ double pys_dyn_float_of(Dyn *x) {
   }
   failf("TypeError: float() argument must be a string or a real number, not '%s'", DNAME(x));
 }
+double pys_dyn_real_of(Dyn *x) {               /* a builtin box as PyFloat_AsDouble() takes it: a number */
+  switch (DKIND(x)) {
+  case DK_BOOL: case DK_INT: { Big a = dbigint(x); return pys_big_float(a.lo, a.hi); }
+  case DK_FLOAT: return dbl(x->v);
+  }
+  failf("TypeError: must be real number, not %s", DNAME(x));
+}
 /* An Any query does not have to have the integer table's storage type. Numeric
    comparisons need no allocation; a user's comparison may retain its argument,
    so that path receives a heap box, never the address of this temporary. */

@@ -3306,6 +3306,13 @@ def gen_dyn_float(self, v: Val) -> Val:
     return self.dyn_call(self.dyn_dispatcher("float", [DYN], "float", "__float__"), [v])
 
 
+def gen_dyn_real(self, v: Val) -> Val:
+    # an Any value as a float where a math function takes one, as CPython's PyFloat_AsDouble()
+    # gives it: a number's value, an object's __float__() or else __index__(), else CPython's
+    # TypeError (no str is parsed, as float() would)
+    return self.dyn_call(self.dyn_dispatcher("real", [DYN], "float", "__float__"), [v])
+
+
 def index_value(self, v: Val) -> Val:
     # Keep non-index values unchanged: the consumer supplies its own error, and a
     # dict or user-defined __getitem__ must receive the original key instead.
@@ -3825,7 +3832,7 @@ def gen_dyn_supports(self, c: str, key: str, dunder: str, nargs: int) -> bool:
         return "__len__" in ci.methods or "__length_hint__" in ci.methods
     if key == "str":
         return "__str__" in ci.methods or "__repr__" in ci.methods
-    if key == "int" or key == "float":
+    if key == "int" or key == "float" or key == "real":
         return dunder in ci.methods or "__index__" in ci.methods
     if key.startswith("iop"):
         return ("__i" + dunder[2:]) in ci.methods or dunder in ci.methods
@@ -3945,10 +3952,10 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         self.xtry = ""
         self.ret_(Val(self.select(condition, Val("1", "int"), Val("0", "int")), "int"))
         return
-    if key == "int" or key == "float":
+    if key == "int" or key == "float" or key == "real":
         if dunder not in self.classes[x.t].methods:
             dunder = "__index__"
-    if key in ["un3", "int", "float", "index"]:
+    if key in ["un3", "int", "float", "real", "index"]:
         fm = self.classes[x.t].methods[dunder]
         own = 0 if fm.deco != "" else 1
         if fm.bad == "" and len(fm.defaults) >= len(fm.params) and not self.dyn_takes(fm, own, len(an)):
@@ -3956,10 +3963,10 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
             # after the operand has been evaluated, as an ordinary dynamic call does.
             self.raise_("TypeError", self.sconst(self.dyn_arity(fm, own, len(an))))
             return
-    if key in ["int", "float", "index"]:
+    if key in ["int", "float", "real", "index"]:
         r = numeric_result(self, self.expr(mk("call", "", line, [mk("attr", dunder, line, [xn])]), ""), dunder, x.t)
         if not self.term:
-            self.dyn_return(f, self.as_float(r) if key == "float" else r)
+            self.dyn_return(f, self.as_float(r) if key == "float" or key == "real" else r)
         return
     if key.startswith("get."):
         r = self.expr(mk("attr", key[4:], line, [xn]), "")
@@ -4841,6 +4848,8 @@ def gen_dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
         self.ret_(Val(self.rt("pys_dyn_int_box_of", "ptr", [f"ptr {o.v}"]), DYN) if promote else Val(self.rt("pys_dyn_int_of", "i64", [f"ptr {o.v}"]), "int"))
     elif key == "float":
         self.ret_(Val(self.rt("pys_dyn_float_of", "double", [f"ptr {o.v}"]), "float"))
+    elif key == "real":
+        self.ret_(Val(self.rt("pys_dyn_real_of", "double", [f"ptr {o.v}"]), "float"))
     elif key == "index":
         self.ret_(o)
     elif key == "module":

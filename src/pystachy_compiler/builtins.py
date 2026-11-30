@@ -1174,6 +1174,17 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
     if key not in CALLS and name == "math.ldexp" and len(vals) == 2:
         vals = [self.as_float(self.as_int(vals[0])), self.as_int(vals[1])]
         key = f"{name}({','.join([v.t for v in vals])})"
+    if key not in CALLS and name.startswith("math.") and name not in PROTOCOL_MATH and "dyn" in [v.t for v in vals]:
+        # an Any argument of a math function: what its parameter takes, once every argument is
+        # evaluated, as CPython's function converts them in order: a float as PyFloat_AsDouble()
+        # gives it (dyn_real), an int by the index protocol
+        mathsigs = [k[len(name) + 1 : -1].split(",") for k in CALLS if k.startswith(name + "(") and len(k[len(name) + 1 : -1].split(",")) == len(vals)]
+        for i in range(len(vals)):
+            if vals[i].t == "dyn" and len([s for s in mathsigs if s[i] == "float"]) > 0:
+                vals[i] = self.dyn_real(vals[i])
+            elif vals[i].t == "dyn" and len([s for s in mathsigs if s[i] == "int"]) > 0:
+                vals[i] = self.dyn_index(vals[i], "TypeError: 'NoneType' object cannot be interpreted as an integer")
+        key = f"{name}({','.join([v.t for v in vals])})"
     if key not in CALLS and name.startswith("math.") and f"{name}({','.join(['int' if v.t == 'bool' else v.t for v in vals])})" in CALLS:
         vals = [self.as_int(v) for v in vals]  # (a bool where an int is taken: comb(True, False))
         key = f"{name}({','.join([v.t for v in vals])})"

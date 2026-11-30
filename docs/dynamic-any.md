@@ -678,6 +678,7 @@ boundaries documented below and under [Deviations](#deviations).
 | Containers | Indexing; str/list/tuple slicing; item assignment and deletion; unpacking; `len()`; `list()`; `dict.update()` |
 | Conversion and formatting | `str()`, `repr()`, `int()`, `float()`, `bool()`, `abs()`, `hash()`, `id()`, f-strings and `format()` |
 | Reductions and ordering | `sum()`, `sorted()`, `min()` and `max()`, including streamed generators |
+| Math | `math` functions of numbers, converting a float parameter's argument as `PyFloat_AsDouble()` does (`__float__()`, then `__index__()`) and an int parameter's by `__index__()`; `math.floor()`, `math.ceil()` and `math.trunc()` of `Any` values are not supported |
 | Iteration | `iter()`, `next()` with an optional default, and `reversed()`; see [Iteration](#iteration) |
 | Strings | `str.join()` and supported builtin methods |
 | Type queries | `type(x).__name__`, `__qualname__`, `__module__`, `type(x) is C` and `type(x) == type(y)` |

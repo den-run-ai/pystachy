@@ -153,6 +153,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_field_stores as dynamic_dyn_field_stores,
     gen_dyn_fields as dynamic_dyn_fields,
     gen_dyn_float as dynamic_dyn_float,
+    gen_dyn_real as dynamic_dyn_real,
     gen_dyn_format as dynamic_dyn_format,
     gen_dyn_fn_arms as dynamic_dyn_fn_arms,
     gen_dyn_fn_box as dynamic_dyn_fn_box,
@@ -2554,6 +2555,9 @@ class Gen:
 
     def dyn_float(self, v: Val) -> Val:
         return dynamic_dyn_float(self, v)
+
+    def dyn_real(self, v: Val) -> Val:
+        return dynamic_dyn_real(self, v)
 
     def dyn_type_name(self, v: Val) -> Val:
         return dynamic_dyn_type_name(self, v)
