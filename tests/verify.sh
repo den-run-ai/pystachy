@@ -491,7 +491,8 @@ if want gc-self && [ -x "$V/pystachy2" ]; then
     status=$?
     # A signal interrupts wait; stay alive until the compiler exits so timeout can
     # escalate to KILL if it ignores TERM, and cancellation reaps it before returning.
-    if [ "$status" -gt 128 ]; then wait "$child"; status=$?; fi
+    # timeout sends TERM to this shell and then its group: each can interrupt a wait.
+    while [ "$status" -gt 128 ] && kill -0 "$child" 2>/dev/null; do wait "$child"; status=$?; done
     echo "gc-self: finished after $(($(date +%s) - started))s, exit $status"
     exit "$status"
   ' gc-self env PYSTACHY_GC=stats PYSTACHY_GC_STRESS=7000 \

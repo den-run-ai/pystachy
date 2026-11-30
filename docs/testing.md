@@ -633,11 +633,11 @@ from the budget. Each test runner uses at most four processes within its worker.
 |---|---:|---|
 | Linux bootstrap | 1 | x86-64 compiler/runtime fixed points, one inference attempt for the compiler's source and verified compiler bundle. |
 | Hosted | 1 | Half of the corpus (even positions): hosted/native IR, diagnostics and check parity; hosted driver end-to-end strata. The first safety worker compares the other half first, since one job neared 15 minutes. |
-| Native AOT | 4 | Disjoint quarters of the **complete** corpus in AOT; the third worker then runs both runtime-cache checks, side by side, and the fourth checks scaling's second half. |
+| Native AOT | 4 | Disjoint quarters of the **complete** corpus in AOT; the second worker then runs the bounded Lean null/union proofs and native thread-stack controls, the third both runtime-cache checks, side by side, and the fourth checks scaling's second half. |
 | Native JIT and variants | 2 | Disjoint halves of the **complete** corpus in JIT, then seven sampled configurations split across the same workers; the first then checks native program-cache invalidation and execution, the second runtime ABI, cache and GC controls. |
 | Safety | 2 | Representative and changed cases: optimizer off, Python-free rebuild, UBSan rebuild, JIT/AOT GC stress; generated ASan controls on the second worker. |
 | Opt-in compatibility | 1 | Selected programs with dynamic `Any` and promoting ints, against fresh CPython oracles; shared pytest example APIs and native runner qualification. |
-| Contracts | 1 | Complete IR/runtime/FFI and behavioral contract checks; bounded Lean null/union proofs. |
+| Contracts | 1 | Complete IR/runtime/FFI and behavioral contract checks. |
 | Compiler GC | 1 | Collector-stressed self-compilation, alone in its job within its own 10-minute bound. |
 | Benchmarks and scaling | 1 | Correctness, scaling's first half, BLAS and large upstream regex. |
 | Full-only qualification | 1 skipped | O1 bootstrap comparison and native archive smoke run on main/manual CI. |
@@ -1104,7 +1104,7 @@ bounds and live, followed by `make check-lean-int` for promoting-integer
 `lean-corpus.json` and `lean-int.json`. Full-run x86 `scaling`
 runs `make check-lean-storage` for [storage guards](../tools/lean_boundary/STORAGE.md),
 including programs that import opted-in modules, and upload `lean-storage.json`.
-Code PRs and full CI retain `make check-lean-guards` in the x86 `contracts` group on the explicit
+Code PRs run `make check-lean-guards` in the x86 `native-aot-1` job, and full CI in `contracts`, on the explicit
 `null_guards.py`, `null_reloads.py`, `union_effects.py`, `union_guards.py`, `union_split.py`,
 `union_memory.py`, `union_defaults.py`, `gc_arrays.py` and `field_init.py` examples, uploading
 `lean-guards.json`. The selection and its limits are recorded in
