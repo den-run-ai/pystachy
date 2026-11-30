@@ -642,8 +642,14 @@ ordinary typed `len()` rules unchanged.
 
 Legacy iteration through `__getitem__` and the `__len__`/`__getitem__` reverse
 fallback remain unsupported, as in typed code. This prototype does not add
-`__length_hint__`, generator `send`/`throw`/`close` through `Any`, or generator
-`StopIteration.value`.
+`__length_hint__`, generator `throw()` through `Any` (an exception cannot become an `Any`
+value), or generator `StopIteration.value`.
+
+A generator held in `Any` takes `send()` and `close()` as typed code compiles them: a sent
+value reaches the yield where the generator is suspended, unboxed to its send type with the
+annotation `TypeError` of another boundary; `send(None)` is `next()`; a just-started generator
+takes only `None`; a generator that reads no sent value drops one, as CPython's does; and other
+arguments raise CPython's `TypeError` (`tests/programs/inference/dynany_generator_send.py`).
 
 A generator cannot box an aliased mutable container whose native layout is
 unsupported, such as `list[float]` or a typed dict. Choose a boxable yield channel,
@@ -675,8 +681,8 @@ boundaries documented below and under [Deviations](#deviations).
 | Category | Operations |
 | --- | --- |
 | Operators | Arithmetic, comparisons, truth, `is`, `in` and augmented assignment |
-| Containers | Indexing; str/list/tuple slicing; item assignment and deletion; unpacking; `len()`; `list()`; `dict.update()` |
-| Conversion and formatting | `str()`, `repr()`, `int()`, `float()`, `bool()`, `abs()`, `hash()`, `id()`, f-strings and `format()` |
+| Containers | Indexing; str/list/tuple slicing; item assignment and deletion; unpacking; `len()`; `list()`; `tuple()`; `dict()`; `dict.update()` |
+| Conversion and formatting | `str()`, `repr()`, `int()`, `float()`, `bool()`, `abs()`, `round()`, `divmod()`, `chr()`, `ord()`, `hex()`, `oct()`, `bin()`, `hash()`, `id()`, f-strings and `format()` |
 | Reductions and ordering | `sum()`, `sorted()`, `min()` and `max()`, including streamed generators |
 | Iteration | `iter()`, `next()` with an optional default, and `reversed()`; see [Iteration](#iteration) |
 | Strings | `str.join()` and supported builtin methods |
@@ -742,12 +748,30 @@ A nonnegative typed `int` also retains its identity when `abs(x)` reaches an
 `Any` consumer such as `inspect.Parameter.default`. A negative input computes
 a new magnitude, subject to the small-integer cache.
 
+`divmod()` runs as a binary operator does: the left operand's `__divmod__`, else the right
+operand's `__rdivmod__` (a subclass's first), else the numbers' own quotient and remainder,
+with CPython's `ZeroDivisionError` text for ints and floats. `round()` calls a boxed object's
+`__round__`, with no argument where `ndigits` is `None`, as CPython calls it. An int keeps its
+identity where no digits are dropped, a float rounds half to even, and an `ndigits` is taken by
+its `__index__()`, once the rounded value's type is found to have `__round__`. `chr()`, `hex()`,
+`oct()` and `bin()` take an `Any` value by the index protocol, and `ord()` a `str`, each with
+CPython's `TypeError` for another value (`tests/programs/inference/dynany_divmod.py`,
+`dynany_round.py`, `dynany_chr_ord_hex.py`). The calling module's integer policy applies as
+for `abs()`: rounding a float past 64 bits raises `OverflowError` in a dynamic-only module and
+promotes with both opt-ins, where ints past 64 bits also round to a multiple of a power of ten
+and print in hexadecimal (`dynany_builtins_promote.py`).
+
 ### Dictionary union and updates
 
-`dict.update()` accepts a dict or pairs, where each pair is an iterable of two
-items. Dict union `d | e` makes a new dict, with the right dict's values taking precedence. `d |= e`
-updates the existing dict through `dict.update()`, accepting a dict or builtin iterable of
-pairs and preserving aliases. Its key comparisons may run user code. A dict's `|=` updates or
+`dict.update()` accepts a dict, an object whose class has `keys()`, or pairs, where each pair
+is an iterable of two items. It takes such an object as CPython's `dict_update_arg` takes a
+mapping that is no dict: its `keys()` first, as a list, then `x[k]` for each key in turn, never
+its iteration as pairs; a class without `__getitem__` raises CPython's `TypeError` at the first
+key (`tests/programs/inference/dynany_update_mapping.py`). `dict(x)` of an `Any` value is a new
+dict updated so, and `tuple(x)` the tuple `x` holds itself, else a new tuple of the items its
+iteration gives (`dynany_tuple_of.py`). Dict union `d | e` makes a new dict, with the right dict's
+values taking precedence. `d |= e` updates the existing dict through `dict.update()`, accepting
+the same values and preserving aliases. Its key comparisons may run user code. A dict's `|=` updates or
 raises before considering a right operand's reflected operator, as CPython does (#810).
 
 ### Runtime dispatch
@@ -794,6 +818,15 @@ and keywords; argument errors use the function's qualified name.
 Each case calls the class's operation with `Any` arguments: a method whose parameters are
 unannotated or `Any` takes them as they are (a template is instantiated for `Any` once), and
 one annotated with a concrete type unboxes them as above.
+
+A NamedTuple's object held in `Any` is the tuple of its fields to the tuple operations its class
+does not define, as CPython's NamedTuple inherits them: it compares and hashes as that tuple with
+tuples and with other NamedTuple classes' objects, and `len()`, indexing and slicing, `in`,
+iteration (`for`, `list()`, unpacking, `reversed()`), truth, `count()`, `index()`, `+` and `*` run
+as the tuple's (`tests/programs/inference/dynany_namedtuple.py`,
+`dynany_namedtuple_sequence.py`); `isinstance(x, tuple)` is true for it
+(`dynany_isinstance_namedtuple.py`). A class whose fields no `Any` value holds raises
+`TypeError` where its object would run as that tuple.
 
 `==` and ordering between objects of
 one class (or of a class and its subclass) run the class's `__eq__`, `__lt__` and so on through
@@ -973,7 +1006,13 @@ methods, identity-first container matches and supported operand types remain ava
 #### Literal-name attribute reads
 
 A literal-name `getattr(value, "field", default)` through `Any` evaluates its default before
-lookup and catches only `AttributeError`, including from a property getter. Comparison
+lookup and catches only `AttributeError`, including from a property getter. A number's `real`,
+`imag`, `numerator` and `denominator` are CPython's (an int's and a float's `real` the number
+itself; `tests/programs/inference/dynany_builtin_attributes.py`). A literal-name
+`hasattr(value, "name")` answers as `hasattr()` of a typed object of the value's class does (a
+field `__init__` may leave unassigned, a property's getter), and for a builtin type by CPython
+3.13's attributes; a function, a class or an iterator held as an `Any` value raises
+`NotImplementedError` (`dynany_hasattr.py`). Comparison
 bodies using it execute normally; a missing field is not a reason to skip the method
 (`tests/programs/inference/dynany_cmp_getattr_default.py`).
 
@@ -1104,9 +1143,11 @@ can still need an explicit `list[Any]` destination.
   `int.as_integer_ratio()`) raises `AttributeError` where it is called through an `Any` value;
   typed code rejects it at compile time. Supported builtin methods evaluate their arguments
   before raising CPython's positional arity `TypeError`, while missing attributes fail before
-  argument evaluation (`tests/programs/inference/dynany_builtin_arity.py`). The typed subset
-  still lacks three-argument `str.replace()` and one-argument `dict.setdefault()`; those shapes
-  raise an explicit unsupported-call `TypeError` after evaluating their arguments. Static
+  argument evaluation (`tests/programs/inference/dynany_builtin_arity.py`). A str's
+  `replace()` takes its count and a dict's `setdefault()` a key alone, as CPython's do
+  (`dynany_replace_setdefault.py`); typed code rejects the latter at compile time. A str's
+  `split()`, `rsplit()` and `strip()` methods take `None`, and `startswith()` and `endswith()` a
+  tuple of affixes (`dynany_str_method_args.py`). Static
   unpacking uses the direct-call error wording: a bool's unpacked `bit_count()`/`bit_length()`
   arity error names `int` where CPython names `bool`
   (`tests/deviations/dynany_builtin_star_error.py`).
@@ -1142,12 +1183,6 @@ can still need an explicit `list[Any]` destination.
 - A slice of an object through an `Any` value raises `TypeError`: its `__getitem__` would take a
   slice object, which Pystachy does not have (typed code rejects the slice at compile time).
 
-- A NamedTuple's object compares and hashes as the tuple of its fields through `Any` values
-  (`tests/programs/inference/dynany_namedtuple.py`), and `isinstance(x, tuple)` is true for it
-  (`tests/programs/inference/dynany_isinstance_namedtuple.py`), but it is no sequence there: `len()`,
-  indexing and iteration raise `TypeError`, and an object of another NamedTuple class compares
-  with it by identity (an ordering raises `TypeError`), where CPython compares their fields.
-
 - A static or class method read through an object or class held in `Any` is its value, as
   CPython's is: a static method's function (`o.sm is C.sm`), a class method bound to the
   object's class. A call of a property's value (`x.p(...)`) raises `AttributeError`. A field's
@@ -1163,9 +1198,8 @@ can still need an explicit `list[Any]` destination.
   mutable-container layouts remain unsupported except for the native `list[int]`
   boundary described in [The typed/dynamic contract](#the-typeddynamic-contract).
 
-- Rejected at compile time where an argument is an `Any` value: `divmod()`, `round()`,
-  `chr()`, `ord()`, `bin()`, `hex()`, `oct()`, `dict()`, `tuple()` (`tuple(list(x))` works),
-  `hasattr()`, `setattr()` and `del` of an attribute. Literal-name `getattr()` uses
+- Rejected at compile time where an argument is an `Any` value: `hasattr()` and `setattr()` of a
+  name only the run time knows, and `del` of an attribute. Literal-name `getattr()` uses
   dynamic attribute lookup, including the default form described under
   [Literal-name attribute reads](#literal-name-attribute-reads); this
   does not establish general runtime-name reflection. The supported forms of

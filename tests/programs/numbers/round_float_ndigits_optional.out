@@ -1,0 +1,18 @@
+5
+5
+TypeError 'float' object cannot be interpreted as an integer
+TypeError 'float' object cannot be interpreted as an integer
+TypeError 'float' object cannot be interpreted as an integer
+TypeError 'float' object cannot be interpreted as an integer
+-1234
+-1234
+TypeError 'float' object cannot be interpreted as an integer
+TypeError 'float' object cannot be interpreted as an integer
+TypeError 'float' object cannot be interpreted as an integer
+TypeError 'float' object cannot be interpreted as an integer
+TypeError type NoneType doesn't define __round__ method
+TypeError type NoneType doesn't define __round__ method
+TypeError type NoneType doesn't define __round__ method
+1
+TypeError 'float' object cannot be interpreted as an integer
+[exit 0]
