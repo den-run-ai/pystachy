@@ -567,15 +567,15 @@ container code move; the table gives the state and the order.
 
 | Section of `runtime.c` | Lines | Plan |
 |---|---:|---|
-| Collector and page heap | 860 | Stays. |
-| Exception unwinding and tracebacks | 860 | Stays: the Itanium ABI's tables and personality, and the line tables that a traceback reads. |
+| Collector and page heap | 870 | Stays. |
+| Exception unwinding and tracebacks | 930 | Stays: the Itanium ABI's tables and personality, and the line tables that a traceback reads. |
 | I/O, processes, time, `select`, `errno`, temporary directories | 2,340 | Stays: system calls and libc streams. Buffering policy and text decoding can move later. |
 | Unicode and other constant tables | 1,390 | Stay as data; `runtime.py` reads them through pure helpers. |
 | Lists and tuples | 365 | `min`/`max`, counted tuples, the sort, the identity companion's searches, pops and inserts, and the pop and searches of promoting ints are `runtime.py`'s. What is left stays: the companion's gets, sets, appends and materialization with the checks that pin them, the sort's unwind actions, and the promoting ints' sorts until `mpz/` moves. |
 | Strings | 395 | `chr()`, `ord()` and `%c`, the items, slices, searches and cursors of strs by byte and by code point, with their position hints, the count of code points, the byte scans, and the equality and order of strs are `runtime.py`'s. What is left stays: allocation and owned appends, which the collector's segments size, and float formatting and parsing, which libc does. |
 | Descriptor walks' services | 230 | Stays: the marks of reprs under way, boxes, reflection records and the errors formatted without allocating. The walks are `runtime.py`'s. |
-| Dynamic values | 1,230 | Next: boxes, dispatch, the `Any` operators and their hashes; the keys that a descriptor describes, and their probes, are `runtime.py`'s. |
-| Promoting ints and `math` | 930 | Last: needs `mpz/` beside it. libm wrappers keep their LLVM-specific guards. |
+| Dynamic values | 1,280 | Next: boxes, dispatch, the `Any` operators and their hashes; the keys that a descriptor describes, and their probes, are `runtime.py`'s. |
+| Promoting ints and `math` | 960 | Last: needs `mpz/` beside it. libm wrappers keep their LLVM-specific guards. |
 
 Each step adds the records it needs to `RTRECORDS` and removes the accessors that
 `runtime.c` then no longer has to export. What a section still needs from runtime mode
