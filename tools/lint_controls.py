@@ -1,6 +1,8 @@
-"""Run Lint's two hosted control suites, and optionally make targets, at once from the repository root.
+"""Run Lint's hosted control suites, make targets and tool tasks at once from the repository root.
 
-Each suite is mostly one CPython process; three of them fit the runner's four CPUs (#1525).
+Each suite or task is mostly one CPython process. --jobs bounds how many run at once, so the
+remaining tasks fill CPUs that the longest suites leave idle (#1525). Commands start in order:
+make targets, then the two suites, then each --task (a bash -e script), longest first.
 """
 
 import argparse
@@ -37,16 +39,34 @@ def stop(processes):
         process.wait(timeout=5)
 
 
-def suite_commands(patterns, make_targets=()):
+def suite_commands(patterns, make_targets=(), tasks=()):
     if len(patterns) != 2:
         raise ValueError("Lint requires exactly two hosted control suites")
     commands = [["make", *make_targets]] if make_targets else []
-    return commands + [[sys.executable, "-m", "unittest", "discover", "-s", "tools", "-p", pattern]
-                       for pattern in patterns]
+    commands += [[sys.executable, "-m", "unittest", "discover", "-s", "tools", "-p", pattern]
+                 for pattern in patterns]
+    for task in tasks:
+        if not task.strip():
+            raise ValueError("a Lint task must name a command")
+        commands.append(["bash", "-e", "-c", task])
+    return commands
 
 
-def run_controls(patterns, make_targets=()):
-    commands = suite_commands(patterns, make_targets)
+def label(command):
+    text = command[-1] if command[:3] == ["bash", "-e", "-c"] else " ".join(command)
+    first = text.strip().splitlines()[0]
+    return first if len(first) <= 100 else first[:97] + "..."
+
+
+def report(text):
+    print("lint_controls: " + text, file=sys.stderr, flush=True)
+
+
+def run_controls(patterns, make_targets=(), tasks=(), jobs=0):
+    commands = suite_commands(patterns, make_targets, tasks)
+    if jobs < 0:
+        raise ValueError("--jobs must not be negative")
+    limit = jobs or len(commands)
     cancelled = 0
 
     def cancel(signum, _frame):
@@ -59,27 +79,41 @@ def run_controls(patterns, make_targets=()):
         for signum in (signal.SIGINT, signal.SIGTERM):
             previous[signum] = signal.signal(signum, cancel)
         with tempfile.TemporaryDirectory(prefix="lint-controls-") as directory, ExitStack() as stack:
-            processes, logs = [], []
+            processes, logs, started, finished = [], [], [], set()
             try:
-                for index, command in enumerate(commands):
-                    if cancelled:
+                while not cancelled:
+                    # Count only unreaped processes, so a finished suite frees its slot.
+                    active = sum(process.poll() is None for process in processes)
+                    for index, process in enumerate(processes):
+                        if index not in finished and process.returncode is not None:
+                            finished.add(index)
+                            outcome = "passed" if process.returncode == 0 else f"FAILED ({process.returncode})"
+                            report(f"{outcome} in {time.monotonic() - started[index]:.1f}s: "
+                                   f"{label(commands[index])}")
+                    if len(processes) < len(commands) and active < limit:
+                        path = Path(directory) / f"{len(processes)}.log"
+                        output = stack.enter_context(path.open("w"))
+                        logs.append(path)
+                        started.append(time.monotonic())
+                        process = subprocess.Popen(
+                            commands[len(processes)], stdin=subprocess.DEVNULL, stdout=output,
+                            stderr=subprocess.STDOUT, start_new_session=True,
+                        )
+                        # Signal handlers must not raise between launch and registration.
+                        processes.append(process)
+                        continue
+                    if len(finished) == len(commands):
                         break
-                    path = Path(directory) / f"{index}.log"
-                    output = stack.enter_context(path.open("w"))
-                    logs.append(path)
-                    process = subprocess.Popen(
-                        command, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
-                        start_new_session=True,
-                    )
-                    # Signal handlers must not raise between launch and registration.
-                    processes.append(process)
-                while not cancelled and any(process.poll() is None for process in processes):
                     time.sleep(.05)
             finally:
                 stop(processes)
                 for path in logs:
                     with path.open() as output:
                         shutil.copyfileobj(output, sys.stdout)
+                sys.stdout.flush()
+            failed = [label(commands[index]) for index, process in enumerate(processes) if process.returncode]
+            for name in failed:
+                report("failed: " + name)
             status = next((process.returncode for process in processes if process.returncode), 0)
     finally:
         for signum, handler in previous.items():
@@ -91,9 +125,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--make", default="", metavar="TARGETS",
                         help="space-separated make targets to run beside the two suites")
+    parser.add_argument("--task", action="append", default=[], metavar="SCRIPT",
+                        help="a bash -e script to run after the suites start; repeatable")
+    parser.add_argument("--jobs", type=int, default=0,
+                        help="at most this many commands at once (default: all of them)")
     parser.add_argument("patterns", nargs=2)
     arguments = parser.parse_args()
-    return run_controls(arguments.patterns, arguments.make.split())
+    return run_controls(arguments.patterns, arguments.make.split(), arguments.task, arguments.jobs)
 
 
 if __name__ == "__main__":
