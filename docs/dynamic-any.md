@@ -833,8 +833,10 @@ tuples and with other NamedTuple classes' objects, and `len()`, indexing and sli
 iteration (`for`, `list()`, unpacking, `reversed()`), truth, `count()`, `index()`, `+` and `*` run
 as the tuple's (`tests/programs/inference/dynany_namedtuple.py`,
 `dynany_namedtuple_sequence.py`); `isinstance(x, tuple)` is true for it
-(`dynany_isinstance_namedtuple.py`). A class whose fields no `Any` value holds raises
-`TypeError` where its object would run as that tuple.
+(`dynany_isinstance_namedtuple.py`). `+` and `*` run tuple's operation only after the operands'
+own and reflected methods decline, and those methods receive the NamedTuple's object itself
+(`dynany_namedtuple_reflected.py`, `dynany_namedtuple_forward.py`, `dynany_namedtuple_own_add.py`).
+A class whose fields no `Any` value holds raises `TypeError` where its object would run as that tuple.
 
 `==` and ordering between objects of
 one class (or of a class and its subclass) run the class's `__eq__`, `__lt__` and so on through

@@ -3622,13 +3622,14 @@ def gen_dyn_body(self, key: str) -> None:
         self.ret_(o)
         return
     own = nt_operand(self, key)
-    if own != "":
+    # + and * of a NamedTuple: its operands reach the classes' methods and reflected methods as
+    # themselves, and tuple's own operation after them (dyn_nt_operands)
+    ntarith = own != "" and (key.startswith("op") or key.startswith("iop"))
+    if own != "" and not ntarith:
         # A NamedTuple's object is the tuple of its fields to the sequence operations its class
-        # does not define, as CPython's tuple methods give them: each such operand runs as that tuple
+        # does not define, as CPython's tuple methods give them: such an operand runs as that tuple
         o = dyn_nt_tuple(self, o, own)
         ps[0] = o
-        if key.startswith("op") or key.startswith("iop"):
-            ps[1] = dyn_nt_tuple(self, ps[1], own)
     t = Val(self.dyn_typeof(o), "dyntype")
     if key in ["get.__name__", "get.__qualname__", "get.__module__"]:
         hit = self.label()
@@ -3698,6 +3699,8 @@ def gen_dyn_body(self, key: str) -> None:
     if key.startswith("callv."):
         self.dyn_fn_arms(f, key, o, ps[1:])
     dyn_generator_arms(self, key, o, ps[1:])
+    if ntarith:
+        ps = dyn_nt_operands(self, key, own, ps)
     self.dyn_fallback(f, key, ps)
 
 
@@ -3717,6 +3720,37 @@ def nt_operand(self, key: str) -> str:
     if k.startswith("call.count.") or k.startswith("call.index."):
         return k[5 : k.rfind(".")]  # (tuple's count() and index())
     return ""
+
+
+def dyn_nt_operands(self, key: str, own: str, ps: list[Val]) -> list[Val]:
+    # The operands of tuple's own + or * (dyn_fallback), which runs once no class's method or
+    # reflected method has taken them: a NamedTuple on the left whose class defines none of own's
+    # methods runs as the tuple of its fields, and any NamedTuple on the right runs so where tuple's
+    # operation takes it, as CPython's: concatenation after a tuple, repetition after a value
+    # that is not a sequence. Elsewhere it stays itself, as errors name it and list += iterates it
+    a = dyn_nt_tuple(self, ps[0], own)
+    k = key[:-8] if key.endswith(".promote") else key
+    if k == "op0" or k == "iop0":
+        takes = self.dyn_test(a, ["vtuple[dyn]"])
+    else:
+        seq = self.dyn_test(a, ["list[dyn]", "list[int]", "vtuple[dyn]", "str"])
+        takes = self.scalar("xor", [Val(seq, "bool"), Val("true", "bool")])
+    hit = self.label()
+    rest = self.label()
+    end = self.label()
+    self.cbr(takes, hit, rest)
+    self.place(hit)
+    b = dyn_nt_tuple(self, ps[1], "")
+    got = self.cur
+    self.br(end)
+    self.place(rest)
+    kept = self.cur
+    self.br(end)
+    self.place(end)
+    ph = Ins("phi", DYN, "")
+    self.incoming(ph, b.v, got)
+    self.incoming(ph, ps[1].v, kept)
+    return [a, Val(self.phi(ph), DYN)] + ps[2:]
 
 
 def dyn_nt_tuple(self, v: Val, own: str) -> Val:
