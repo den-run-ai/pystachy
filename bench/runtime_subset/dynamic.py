@@ -51,7 +51,7 @@ def dict_keys(n: int, keys: list[Any]) -> int:
 
 
 def hash_values(n: int, keys: list[Any]) -> int:
-    # hash() of Any values: ints, strs, floats and tuples
+    # hash() of Any values: ints, bools, floats and tuples of ints (a str's hash is not CPython's)
     total = 0
     for i in range(n):
         total ^= hash(keys[i & 255])
@@ -107,7 +107,7 @@ for i in range(256):
     keys.append(i % 97 if i % 2 == 0 else "k" + str(i % 89))
 hashed: list[Any] = []
 for i in range(256):
-    hashed.append(i if i % 4 == 0 else "h" + str(i) if i % 4 == 1 else i / 7 if i % 4 == 2 else (i, "t"))
+    hashed.append(i if i % 4 == 0 else i % 2 == 1 if i % 4 == 1 else i / 7 if i % 4 == 2 else (i, i * 3))
 hay: list[Any] = []
 for i in range(32):
     hay.append(i * 3 if i % 2 == 0 else "w" + str(i))
