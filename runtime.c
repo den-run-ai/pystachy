@@ -1159,67 +1159,18 @@ Str *pys_bytes_slice_step(Str *s, I lo, I hi, I st);
    contracts. chars1 caches the logical length; equality with len + 1 gives the byte fast
    path. UTF-8 surrogates are individual code points, as in Python strings. Invalid raw
    bytes retain u8char's one-byte fallback until the separate decoding-boundary work. */
-static I ascii_end(const char *p, I i, I n) {   /* the first index from i of a byte >= 128 in p[:n], or n */
-  for (; i + 32 <= n; i += 32) {                 /* (32 bytes at a time, which compilers vectorize) */
-    uint64_t w[4];
-    memcpy(w, p + i, 32);
-    if ((w[0] | w[1] | w[2] | w[3]) & 0x8080808080808080ULL) break;
-  }
-  while (i < n && (unsigned char)p[i] < 128) i++;
-  return i;
-}
 #ifndef BYTESCAN_WORD
 #define BYTESCAN_WORD() ((void)0)
 #endif
 #ifndef BYTESCAN_BYTE
 #define BYTESCAN_BYTE() ((void)0)
 #endif
-static I byte_scan(const char *p, I i, I end, unsigned first, unsigned second, unsigned below) {
-  /* Skip eight bytes only after proving all are ordinary. memcpy permits every alignment
-     and reads only within [i, end); neither a NUL terminator nor allocation padding is read.
-     Refine a matching word in byte order: subtraction can mark neighboring lanes through
-     borrowing, and the same code must work on both little- and big-endian targets. */
-  if (below <= 128 && end - i >= 8) {
-    const uint64_t ones = UINT64_C(0x0101010101010101), highs = UINT64_C(0x8080808080808080);
-    uint64_t a = ones * first, b = ones * second, low = ones * below;
-    do {
-      uint64_t w;
-      memcpy(&w, p + i, sizeof w);
-      BYTESCAN_WORD();
-      uint64_t x = w ^ a, y = w ^ b;
-      if ((((x - ones) & ~x) | ((y - ones) & ~y) | ((w - low) & ~w)) & highs) break;
-      i += 8;
-    } while (end - i >= 8);
-  }
-  while (i < end) {
-    unsigned c = (unsigned char)p[i];
-    BYTESCAN_BYTE();
-    if (c == first || c == second || c < below) break;
-    i++;
-  }
-  return i;
-}
-I pys_bytes_scan(Str *s, I start, I end, I first, I second, I below) {
-  if (start < 0 || end < start) pys_fail("IndexError: byte scan out of range");
-  if (!s) pys_fail("TypeError: object of type 'NoneType' has no len()");
-  if (end > s->len) pys_fail("IndexError: byte scan out of range");
-  if ((uint64_t)first > 255 || (uint64_t)second > 255 || (uint64_t)below > 256)
-    pys_fail("ValueError: invalid byte scan predicate");
-  return byte_scan(s->s, start, end, (unsigned)first, (unsigned)second, (unsigned)below);
-}
-I pys_text_len(Str *s) {
-  if (!s->chars1) {
-    I n = 0, cp, i = 0;
-    while (i < s->len) {              /* an ASCII run is a code point per byte, as u8char reads it */
-      I j = ascii_end(s->s, i, s->len);
-      n += j - i;
-      i = j;
-      if (i < s->len) { i += u8char(s->s + i, s->len - i, &cp); n++; }
-    }
-    s->chars1 = n + 1;
-  }
-  return s->chars1 - 1;
-}
+/* the byte scans and the count of code points, which read a word at a time, are runtime.py's;
+   these count their steps for tools/bytescanprobe.c, else they are nothing */
+void pys_rt_bytescan_word(void) { BYTESCAN_WORD(); }
+void pys_rt_bytescan_byte(void) { BYTESCAN_BYTE(); }
+I pys_bytes_scan(Str *s, I start, I end, I first, I second, I below);
+I pys_text_len(Str *s);
 static TextHint *text_hint_slot(Str *s) {
   uintptr_t p = (uintptr_t)s;
   return &text_hints[((p >> 4) ^ (p >> 12) ^ (p >> 20)) & 63];
@@ -2609,13 +2560,11 @@ static I entry(Dict *d, I k);
 static I dfind(Dict *d, I k, uint64_t h, I *free);
 static I dbfind(Dict *d, Mpz *m, uint64_t h, I *free);
 I pys_set_cmp(Set *a, Set *b, I op);
-/* runtime.py's walks, for this file's (d: a descriptor's bytes): a == b (eqv), the same as a
-   container's items, identity first (eqitem), and a OP b for op 0..3 = < <= > >= (opv) */
+/* runtime.py's walks, for this file's (d: a descriptor's bytes): a == b (eqv) and a OP b for
+   op 0..3 = < <= > >= (opv) */
 I pys_rt_eqv(I a, I b, const char *d);
-I pys_rt_eqitem(I a, I b, const char *d);
 I pys_rt_opv(I a, I b, const char *d, I op);
 static inline int eqv(I a, I b, const char *d) { return pys_rt_eqv(a, b, d) != 0; }
-static inline int eqitem(I a, I b, const char *d) { return pys_rt_eqitem(a, b, d) != 0; }
 static inline int opv(I a, I b, const char *d, I op) { return pys_rt_opv(a, b, d, op) != 0; }
 /* what the walks ask of this file: an item of dynamic values compared as a container's, an Mpz
    against a float without allocating, and EQ_PROBE (tools/eqprobe.c's count of comparisons) */
@@ -2656,113 +2605,20 @@ void pys_unpack_ex_check(I have, I want) {
   pys_fail(b);
 }
 
-/* Variable-length tuples own copied slots; later list mutation cannot change the
-   tuple. Scanned allocation retains pointer-valued elements and optional boxes.
-   The source remains live through the allocation because memcpy reads it after. */
 void pys_list_identity(List *l, I kind);
 static I list_box(I value, I kind);
 
-/* Identities are immutable once materialized. Copies own their companion arrays,
-   but share the item boxes. Materialize before sharing a pending numeric item. */
-static void vtuple_ids(VTuple *t, I kind) {
-  opt_in();
-  if (!t->ids) {
-    if (t->len > INT64_MAX / (I)sizeof(I) - 1) oom();
-    I *ids = pys_alloc((t->len + 1) * sizeof(I));
-    ids[0] = kind; t->ids = ids;
-  }
-}
-static void vtuple_identity(VTuple *t) {
-  if (t->ids && opt_in())
-    for (I i = 0; i < t->len; i++)
-      if (!t->ids[i + 1]) t->ids[i + 1] = list_box(t->a[i], t->ids[0]);
-}
-void pys_vtuple_set_identity(VTuple *t, I index, Dyn *box, I kind) {
-  vtuple_ids(t, kind); t->ids[index + 1] = (I)box;
-}
-Dyn *pys_vtuple_get_identity(VTuple *t, I index, I kind) {
-  if (!t) pys_fail("TypeError: 'NoneType' object is not subscriptable");
-  index = idx(index, t->len, "IndexError: tuple index out of range");
-  vtuple_ids(t, kind);
-  if (!t->ids[index + 1]) t->ids[index + 1] = list_box(t->a[index], kind);
-  return (Dyn *)t->ids[index + 1];
-}
-
-VTuple *pys_vtuple_from(I *src, I count) {
-  if (count < 0 || count > (INT64_MAX - (I)sizeof(VTuple)) / (I)sizeof(I)) pys_fail("MemoryError");
-  if (count && !src) pys_fail("TypeError: 'NoneType' object is not iterable");
-  VTuple *t = pys_alloc(sizeof(VTuple) + count * sizeof(I));
-  t->len = count;
-  if (count) memcpy(t->a, src, count * sizeof(I));
-  return t;
-}
-VTuple *pys_vtuple_new(List *src) {
-  if (!src) pys_fail("TypeError: 'NoneType' object is not iterable");
-  list_narrow(src);   /* (a tuple[int, ...] holds 64-bit ints: BIGIDS) */
-  VTuple *t = pys_vtuple_from(src->a, src->len);
-  if (src->ids && !big_list(src) && opt_in()) {
-    pys_list_identity(src, src->ids[0]);
-    vtuple_ids(t, src->ids[0]);
-    memcpy(t->ids + 1, src->ids + 1, src->len * sizeof(I));
-  }
-  return t;
-}
-/* Immutable widening from int/float/bool to the same scalar | None. The
-   compiler restricts this helper to unboxed scalar source elements. */
-VTuple *pys_vtuple_box(VTuple *src) {
-  if (!src) pys_fail("TypeError: 'NoneType' object is not iterable");
-  VTuple *t = pys_vtuple_from(src->a, src->len);
-  for (I i = 0; i < src->len; i++) t->a[i] = (I)pys_box(src->a[i]);
-  if (src->ids && opt_in()) {
-    vtuple_identity(src);
-    vtuple_ids(t, src->ids[0] | 8);
-    memcpy(t->ids + 1, src->ids + 1, src->len * sizeof(I));
-  }
-  return t;
-}
-I pys_vtuple_get(VTuple *t, I index) {
-  if (!t) pys_fail("TypeError: 'NoneType' object is not subscriptable");
-  return t->a[idx(index, t->len, "IndexError: tuple index out of range")];
-}
-/* a + b: a new tuple of the items of both, or the other operand itself where one is empty, as
-   CPython's tupleconcat gives it */
-VTuple *pys_vtuple_concat(VTuple *a, VTuple *b) {
-  if (!a->len) return b;
-  if (!b->len) return a;
-  if (a->len > (INT64_MAX - (I)sizeof(VTuple)) / (I)sizeof(I) - b->len) pys_fail("MemoryError");
-  VTuple *t = pys_alloc(sizeof(VTuple) + (a->len + b->len) * sizeof(I));
-  t->len = a->len + b->len;
-  memcpy(t->a, a->a, a->len * sizeof(I));
-  memcpy(t->a + a->len, b->a, b->len * sizeof(I));
-  if ((a->ids || b->ids) && opt_in()) {
-    I kind = a->ids ? a->ids[0] : b->ids[0];
-    vtuple_ids(a, kind); vtuple_ids(b, kind);
-    vtuple_identity(a); vtuple_identity(b); vtuple_ids(t, kind);
-    memcpy(t->ids + 1, a->ids + 1, a->len * sizeof(I));
-    memcpy(t->ids + a->len + 1, b->ids + 1, b->len * sizeof(I));
-  }
-  return t;
-}
-VTuple *pys_vtuple_slice(VTuple *t, I lo, I hi, I st) {   /* t[lo:hi:st]; all of t is t itself, as in CPython */
-  I n = sspan(&lo, hi, &st, t->len);
-  if (st == 1 && n == t->len) return t;
-  VTuple *r = pys_alloc(sizeof(VTuple) + n * sizeof(I));
-  r->len = n;
-  for (I i = 0; i < n; i++) r->a[i] = t->a[lo + i * st];
-  if (t->ids && opt_in()) {
-    vtuple_identity(t); vtuple_ids(r, t->ids[0]);
-    for (I i = 0; i < n; i++) r->ids[i + 1] = t->ids[lo + i * st + 1];
-  }
-  return r;
-}
-static int eqitem(I a, I b, const char *d);
-I pys_vtuple_index(VTuple *t, I v, Str *d, I st, I en) {   /* tuple.index(v, start, stop), as tuple_index_impl */
-  if (st < 0 && (st += t->len) < 0) st = 0;
-  if (en < 0) en += t->len;
-  for (I j = st; j < en && j < t->len; j++) if (eqitem(t->a[j], v, d->s)) return j;
-  pys_fail("ValueError: tuple.index(x): x not in tuple");
-}
-I pys_vtuple_count(VTuple *t, I v, Str *d) { I c = 0; for (I i = 0; i < t->len; i++) c += eqitem(t->a[i], v, d->s); return c; }
+/* counted tuples (VTuple) are runtime.py's */
+void pys_vtuple_set_identity(VTuple *t, I index, Dyn *box, I kind);
+Dyn *pys_vtuple_get_identity(VTuple *t, I index, I kind);
+VTuple *pys_vtuple_from(I *src, I count);
+VTuple *pys_vtuple_new(List *src);
+VTuple *pys_vtuple_box(VTuple *src);
+I pys_vtuple_get(VTuple *t, I index);
+VTuple *pys_vtuple_concat(VTuple *a, VTuple *b);
+VTuple *pys_vtuple_slice(VTuple *t, I lo, I hi, I st);
+I pys_vtuple_index(VTuple *t, I v, Str *d, I st, I en);
+I pys_vtuple_count(VTuple *t, I v, Str *d);
 
 /* ---------- lists ----------
    A list's header is scanned. Its item array is atomic when the items cannot be pointers: the
@@ -2872,19 +2728,7 @@ _Noreturn void pys_rt_oom(void) { oom(); }
 void pys_list_forget_identity(List *l);   /* runtime.py's: fresh identities after the CPython FFI twin's copy back */
 
 List *pys_m_ufloats(List *l, Str *d);   /* runtime.py's: math.fsum()'s floats of a list of a union's numbers */
-List *pys_vtuple_list(VTuple *t) {
-  if (!t) pys_fail("TypeError: 'NoneType' object is not iterable");
-  List *l = pys_list_new(t->len);
-  if (t->len) memcpy(l->a, t->a, t->len * sizeof(I));
-  l->len = t->len;
-  if (t->ids && opt_in()) {
-    vtuple_identity(t);
-    if (l->cap > INT64_MAX / (I)sizeof(I) - 1) oom();
-    l->ids = pys_alloc((l->cap + 1) * sizeof(I));
-    memcpy(l->ids, t->ids, (t->len + 1) * sizeof(I));
-  }
-  return l;
-}
+List *pys_vtuple_list(VTuple *t);
 void pys_list_reserve(List *l, I n);        /* runtime.py's: room for n items */
 static inline void reserve(List *l, I n) { pys_list_reserve(l, n); }
 /* element access through a distinct struct type: TBAA then knows a store to an element

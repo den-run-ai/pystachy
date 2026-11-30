@@ -2008,9 +2008,6 @@ def pys_str_istitle(s: str) -> int:
     return utitled(s) if hi else seen
 
 
-def pys_text_len(s: str) -> int: ...
-
-
 def ulen(s: str) -> int:
     # the length in characters: runtime.c's count, which len() gives (u8char's characters, as
     # uchar reads them, counted once and kept in the str)
@@ -4671,6 +4668,207 @@ def pys_m_ufloats(l: _rt.Ptr, d: str) -> _rt.Ptr:
         i += 1
     _rt.set(r, "List.len", _rt.get(l, "List.len"))
     return r
+
+
+# ---- counted tuples (runtime.c's VTuple): a tuple[X, ...], its items after its header. Its
+# copies own their identity companions but share the items' boxes, which are immutable once
+# made: a pending numeric item's is made before it is shared
+
+
+def pys_box(v: int) -> _rt.Ptr: ...
+
+
+@_rt.unchecked
+def vtuple_ids(t: _rt.Ptr, kind: int) -> None:
+    # t's identity companion, made where it has none
+    pys_rt_opt_in()
+    if _rt.null(_rt.getp(t, "VTuple.ids")):
+        if _rt.get(t, "VTuple.len") > 1152921504606846974:
+            pys_rt_oom()
+        ids = pys_alloc((_rt.get(t, "VTuple.len") + 1) * 8)
+        _rt.put(ids, 0, kind)
+        _rt.setp(t, "VTuple.ids", ids)
+
+
+@_rt.unchecked
+def vtuple_identity(t: _rt.Ptr) -> None:
+    # the boxes of t's pending items
+    if not _rt.null(_rt.getp(t, "VTuple.ids")) and pys_rt_opt_in() != 0:
+        ids = _rt.getp(t, "VTuple.ids")
+        for i in range(_rt.get(t, "VTuple.len")):
+            if _rt.word(ids, i + 1) == 0:
+                _rt.put(ids, i + 1, pys_rt_list_box(_rt.word(vtuple_items(t), i), _rt.word(ids, 0)))
+
+
+@_rt.unchecked
+def pys_vtuple_set_identity(t: _rt.Ptr, index: int, box: _rt.Ptr, kind: int) -> None:
+    vtuple_ids(t, kind)
+    _rt.put(_rt.getp(t, "VTuple.ids"), index + 1, _rt.addr(box))
+
+
+@_rt.unchecked
+def pys_vtuple_get_identity(t: _rt.Ptr, index: int, kind: int) -> _rt.Ptr:
+    if _rt.null(t):
+        raise TypeError("'NoneType' object is not subscriptable")
+    n = _rt.get(t, "VTuple.len")
+    if index < 0:
+        index += n
+    if index < 0 or index >= n:
+        raise IndexError("tuple index out of range")
+    vtuple_ids(t, kind)
+    if _rt.word(_rt.getp(t, "VTuple.ids"), index + 1) == 0:
+        box = pys_rt_list_box(_rt.word(vtuple_items(t), index), kind)
+        _rt.put(_rt.getp(t, "VTuple.ids"), index + 1, box)
+    return _rt.ptr(_rt.word(_rt.getp(t, "VTuple.ids"), index + 1))
+
+
+@_rt.unchecked
+def pys_vtuple_from(src: _rt.Ptr, count: int) -> _rt.Ptr:
+    # a tuple of count items copied from src: they are its own, which a later change to the list
+    # that held them does not reach. A scanned allocation keeps pointer items and boxes alive
+    if count < 0 or count > _rt.udiv(9223372036854775807 - _rt.sizeof("VTuple"), 8):
+        raise MemoryError
+    if count != 0 and _rt.null(src):
+        raise TypeError("'NoneType' object is not iterable")
+    t = pys_alloc(_rt.sizeof("VTuple") + count * 8)
+    _rt.set(t, "VTuple.len", count)
+    if count != 0:
+        _rt.cpy(vtuple_items(t), src, count * 8)
+    return t
+
+
+@_rt.unchecked
+def pys_vtuple_new(src: _rt.Ptr) -> _rt.Ptr:
+    # tuple(l)
+    if _rt.null(src):
+        raise TypeError("'NoneType' object is not iterable")
+    pys_list_narrow(src)  # (a tuple[int, ...] holds 64-bit ints: BIGIDS)
+    t = pys_vtuple_from(_rt.getp(src, "List.a"), _rt.get(src, "List.len"))
+    if not _rt.null(_rt.getp(src, "List.ids")) and pys_rt_big_list(src) == 0 and pys_rt_opt_in() != 0:
+        pys_list_identity(src, _rt.word(_rt.getp(src, "List.ids"), 0))
+        vtuple_ids(t, _rt.word(_rt.getp(src, "List.ids"), 0))
+        _rt.cpy(_rt.at(_rt.getp(t, "VTuple.ids"), 1), _rt.at(_rt.getp(src, "List.ids"), 1), _rt.get(src, "List.len") * 8)
+    return t
+
+
+@_rt.unchecked
+def pys_vtuple_box(src: _rt.Ptr) -> _rt.Ptr:
+    # the immutable widening of a tuple of ints, floats or bools to one of X | None: a box of each
+    if _rt.null(src):
+        raise TypeError("'NoneType' object is not iterable")
+    t = pys_vtuple_from(vtuple_items(src), _rt.get(src, "VTuple.len"))
+    for i in range(_rt.get(src, "VTuple.len")):
+        _rt.put(vtuple_items(t), i, _rt.addr(pys_box(_rt.word(vtuple_items(src), i))))
+    if not _rt.null(_rt.getp(src, "VTuple.ids")) and pys_rt_opt_in() != 0:
+        vtuple_identity(src)
+        vtuple_ids(t, _rt.word(_rt.getp(src, "VTuple.ids"), 0) | 8)
+        _rt.cpy(_rt.at(_rt.getp(t, "VTuple.ids"), 1), _rt.at(_rt.getp(src, "VTuple.ids"), 1), _rt.get(src, "VTuple.len") * 8)
+    return t
+
+
+@_rt.unchecked
+def pys_vtuple_get(t: _rt.Ptr, index: int) -> int:
+    if _rt.null(t):
+        raise TypeError("'NoneType' object is not subscriptable")
+    n = _rt.get(t, "VTuple.len")
+    if index < 0:
+        index += n
+    if index < 0 or index >= n:
+        raise IndexError("tuple index out of range")
+    return _rt.word(vtuple_items(t), index)
+
+
+@_rt.unchecked
+def pys_vtuple_concat(a: _rt.Ptr, b: _rt.Ptr) -> _rt.Ptr:
+    # a + b: a new tuple of the items of both, or the other operand itself where one is empty, as
+    # CPython's tupleconcat gives it
+    na = _rt.get(a, "VTuple.len")
+    nb = _rt.get(b, "VTuple.len")
+    if na == 0:
+        return b
+    if nb == 0:
+        return a
+    if na > _rt.udiv(9223372036854775807 - _rt.sizeof("VTuple"), 8) - nb:
+        raise MemoryError
+    t = pys_alloc(_rt.sizeof("VTuple") + (na + nb) * 8)
+    _rt.set(t, "VTuple.len", na + nb)
+    _rt.cpy(vtuple_items(t), vtuple_items(a), na * 8)
+    _rt.cpy(_rt.at(vtuple_items(t), na), vtuple_items(b), nb * 8)
+    if (not _rt.null(_rt.getp(a, "VTuple.ids")) or not _rt.null(_rt.getp(b, "VTuple.ids"))) and pys_rt_opt_in() != 0:
+        kind = _rt.word(_rt.getp(a, "VTuple.ids"), 0) if not _rt.null(_rt.getp(a, "VTuple.ids")) else _rt.word(_rt.getp(b, "VTuple.ids"), 0)
+        vtuple_ids(a, kind)
+        vtuple_ids(b, kind)
+        vtuple_identity(a)
+        vtuple_identity(b)
+        vtuple_ids(t, kind)
+        _rt.cpy(_rt.at(_rt.getp(t, "VTuple.ids"), 1), _rt.at(_rt.getp(a, "VTuple.ids"), 1), na * 8)
+        _rt.cpy(_rt.at(_rt.getp(t, "VTuple.ids"), na + 1), _rt.at(_rt.getp(b, "VTuple.ids"), 1), nb * 8)
+    return t
+
+
+@_rt.unchecked
+def pys_vtuple_slice(t: _rt.Ptr, lo: int, hi: int, st: int) -> _rt.Ptr:
+    # t[lo:hi:st]; all of t is t itself, as in CPython
+    st = slice_step(st)
+    lo = slice_lo(lo, st, _rt.get(t, "VTuple.len"))
+    n = slice_count(lo, hi, st, _rt.get(t, "VTuple.len"))
+    if st == 1 and n == _rt.get(t, "VTuple.len"):
+        return t
+    r = pys_alloc(_rt.sizeof("VTuple") + n * 8)
+    _rt.set(r, "VTuple.len", n)
+    for i in range(n):
+        _rt.put(vtuple_items(r), i, _rt.word(vtuple_items(t), lo + i * st))
+    if not _rt.null(_rt.getp(t, "VTuple.ids")) and pys_rt_opt_in() != 0:
+        vtuple_identity(t)
+        vtuple_ids(r, _rt.word(_rt.getp(t, "VTuple.ids"), 0))
+        for i in range(n):
+            _rt.put(_rt.getp(r, "VTuple.ids"), i + 1, _rt.word(_rt.getp(t, "VTuple.ids"), lo + i * st + 1))
+    return r
+
+
+@_rt.unchecked
+def pys_vtuple_index(t: _rt.Ptr, v: int, d: str, st: int, en: int) -> int:
+    # tuple.index(v, start, stop), as tuple_index_impl
+    if st < 0:
+        st += _rt.get(t, "VTuple.len")
+        if st < 0:
+            st = 0
+    if en < 0:
+        en += _rt.get(t, "VTuple.len")
+    j = st
+    while j < en and j < _rt.get(t, "VTuple.len"):
+        if eqitem(_rt.word(vtuple_items(t), j), v, str_bytes(d)):
+            return j
+        j += 1
+    raise ValueError("tuple.index(x): x not in tuple")
+
+
+@_rt.unchecked
+def pys_vtuple_count(t: _rt.Ptr, v: int, d: str) -> int:
+    c = 0
+    for i in range(_rt.get(t, "VTuple.len")):
+        c += 1 if eqitem(_rt.word(vtuple_items(t), i), v, str_bytes(d)) else 0
+    return c
+
+
+@_rt.unchecked
+def pys_vtuple_list(t: _rt.Ptr) -> _rt.Ptr:
+    # list(t)
+    if _rt.null(t):
+        raise TypeError("'NoneType' object is not iterable")
+    n = _rt.get(t, "VTuple.len")
+    l = pys_list_new(n)
+    if n != 0:
+        _rt.cpy(_rt.getp(l, "List.a"), vtuple_items(t), n * 8)
+    _rt.set(l, "List.len", n)
+    if not _rt.null(_rt.getp(t, "VTuple.ids")) and pys_rt_opt_in() != 0:
+        vtuple_identity(t)
+        if _rt.get(l, "List.cap") > 1152921504606846974:
+            pys_rt_oom()
+        ids = pys_alloc((_rt.get(l, "List.cap") + 1) * 8)
+        _rt.cpy(ids, _rt.getp(t, "VTuple.ids"), (n + 1) * 8)
+        _rt.setp(l, "List.ids", ids)
+    return l
 
 
 # ---- lists made of a range and of a bytes
@@ -9623,3 +9821,94 @@ def pys_str_list(s: str) -> _rt.Ptr:
     for i in range(len(s)):
         pys_list_append(l, _rt.addr(pys_rt_byte1(_rt.byte_at(str_bytes(s), i))))
     return l
+
+
+# ---- the scans that read a word at a time: the count of code points and the byte scans. A
+# word at any alignment is 8 bytes copied to the frame (_rt.words), which LLVM makes one load,
+# as runtime.c's memcpy was
+
+
+def pys_rt_bytescan_word() -> None: ...
+def pys_rt_bytescan_byte() -> None: ...
+
+
+@_rt.unchecked
+def ascii_end(p: _rt.Ptr, i: int, n: int) -> int:
+    # the first index from i of a byte of 128 or more in p[:n], or n: 32 bytes at a time, which
+    # LLVM vectorizes
+    w = _rt.words(4)
+    while i + 32 <= n:
+        _rt.cpy(w, _rt.offset(p, i), 32)
+        if (_rt.word(w, 0) | _rt.word(w, 1) | _rt.word(w, 2) | _rt.word(w, 3)) & -9187201950435737472 != 0:
+            break
+        i += 32
+    while i < n and _rt.byte_at(p, i) < 128:
+        i += 1
+    return i
+
+
+@_rt.unchecked
+def pys_text_len(s: str) -> int:
+    # len(s) in code points, counted once: an ASCII run is a code point per byte, as u8_point
+    # reads it
+    if _rt.get(s, "Str.chars1") == 0:
+        p = str_bytes(s)
+        m = len(s)
+        n = 0
+        i = 0
+        while i < m:
+            j = ascii_end(p, i, m)
+            n += j - i
+            i = j
+            if i < m:
+                i += u8_point(_rt.offset(p, i), m - i) & 7
+                n += 1
+        _rt.set(s, "Str.chars1", n + 1)
+    return _rt.get(s, "Str.chars1") - 1
+
+
+@_rt.unchecked
+def pys_rt_byte_scan(p: _rt.Ptr, i: int, end: int, first: int, second: int, below: int) -> int:
+    # the first index from i of a byte in p[:end] that is first or second or below below, or end.
+    # Eight bytes are skipped only once all are shown ordinary: the copy reads only within
+    # [i, end), neither a NUL terminator nor allocation padding. A matching word is refined in
+    # byte order, as subtraction can mark neighboring lanes through borrowing, and the same code
+    # must hold on little- and big-endian targets (tools/bytescanprobe.c checks every alignment)
+    if below <= 128 and end - i >= 8:
+        ones = 72340172838076673  # (0x0101010101010101)
+        highs = -9187201950435737472  # (0x8080808080808080)
+        a = _rt.wrap_mul(ones, first)
+        b = _rt.wrap_mul(ones, second)
+        low = _rt.wrap_mul(ones, below)
+        w = _rt.words(1)
+        while True:
+            _rt.cpy(w, _rt.offset(p, i), 8)
+            v = _rt.word(w, 0)
+            pys_rt_bytescan_word()
+            x = v ^ a
+            y = v ^ b
+            if (_rt.wrap_sub(x, ones) & (x ^ -1) | _rt.wrap_sub(y, ones) & (y ^ -1) | _rt.wrap_sub(v, low) & (v ^ -1)) & highs != 0:
+                break
+            i += 8
+            if end - i < 8:
+                break
+    while i < end:
+        c = _rt.byte_at(p, i)
+        pys_rt_bytescan_byte()
+        if c == first or c == second or c < below:
+            break
+        i += 1
+    return i
+
+
+@_rt.unchecked
+def pys_bytes_scan(s: str, start: int, end: int, first: int, second: int, below: int) -> int:
+    if start < 0 or end < start:
+        raise IndexError("byte scan out of range")
+    if _rt.null(s):
+        raise TypeError("object of type 'NoneType' has no len()")
+    if end > len(s):
+        raise IndexError("byte scan out of range")
+    if _rt.ult(255, first) or _rt.ult(255, second) or _rt.ult(256, below):
+        raise ValueError("invalid byte scan predicate")
+    return pys_rt_byte_scan(str_bytes(s), start, end, first, second, below)

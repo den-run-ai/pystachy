@@ -258,6 +258,10 @@ conservative scan sees it in a local as it sees a C pointer.
 | `cpy(d, s, n)`, `move(d, s, n)` | `memcpy` and `memmove` of `n` bytes. |
 | `fill(p, c, n)`, `cmp(p, q, n)` | `memset`, and `memcmp`'s sign as an int. |
 
+A word at any alignment is C's idiom: `cpy` of 8 bytes into `words(1)`, then `word`, which
+LLVM makes one load. The byte scans and the count of a str's code points read 8 or 32 bytes
+at a time so, as their C did.
+
 A record is one of `runtime.c`'s structs, listed with its fields in `RTRECORDS`
 (`specs.py`): `Str`, `List`, `VTuple`, `Dict`, `Set`, the text `Buf` that `repr` grows, a
 dynamic value's `Dyn` and `DynType`, and a class's reflection record `ReflRec`. The compiler addresses a field
@@ -561,8 +565,8 @@ container code move; the table gives the state and the order.
 | Exception unwinding and tracebacks | 860 | Stays: the Itanium ABI's tables and personality, and the line tables that a traceback reads. |
 | I/O, processes, time, `select`, `errno`, temporary directories | 2,340 | Stays: system calls and libc streams. Buffering policy and text decoding can move later. |
 | Unicode and other constant tables | 1,390 | Stay as data; `runtime.py` reads them through pure helpers. |
-| Lists and tuples | 730 | `min`/`max`, the identity companion's searches, pops and inserts, and the pop and searches of promoting ints are `runtime.py`'s. Next: counted tuples, then the sort. The companion's gets, sets, appends and materialization stay with the checks that pin them. |
-| Strings | 445 | `chr()`, `ord()` and `%c`, the items, slices, searches and cursors of strs by byte and by code point, with their position hints, and the equality and order of strs are `runtime.py`'s. Next: the byte scans and the count of code points, which read a word at a time, then float text. Float formatting and parsing stay with libc. |
+| Lists and tuples | 620 | `min`/`max`, counted tuples, the identity companion's searches, pops and inserts, and the pop and searches of promoting ints are `runtime.py`'s. Next: the sort. The companion's gets, sets, appends and materialization stay with the checks that pin them. |
+| Strings | 395 | `chr()`, `ord()` and `%c`, the items, slices, searches and cursors of strs by byte and by code point, with their position hints, the count of code points, the byte scans, and the equality and order of strs are `runtime.py`'s. What is left stays: allocation and owned appends, which the collector's segments size, and float formatting and parsing, which libc does. |
 | Descriptor walks' services | 230 | Stays: the marks of reprs under way, boxes, reflection records and the errors formatted without allocating. The walks are `runtime.py`'s. |
 | Dynamic values | 1,230 | Next: boxes, dispatch, the `Any` operators and their hashes; the keys that a descriptor describes, and their probes, are `runtime.py`'s. |
 | Promoting ints and `math` | 930 | Last: needs `mpz/` beside it. libm wrappers keep their LLVM-specific guards. |
@@ -575,7 +579,6 @@ decides its place in the order:
 |---|---|
 | The checks moved with the code | The identity companion's gets, sets, appends and materialization: `check_lean_companion.py` pins their text, and `test_runtime_list_identity.py` their cost, in `runtime.c`. |
 | The address of a static | The one-byte strs, the table of text position hints, the sentinels, dynamic values (each builtin type's descriptor and the small ints' boxes). Accessor functions stand in today. |
-| A word read at any alignment | The byte scans that test eight or 32 bytes at a time. |
 
 A result of two words, which promoting ints return (a 64-bit part and an `Mpz`), runtime
 mode has: the dict and set entry points that return one are `runtime.py`'s. So it has a
