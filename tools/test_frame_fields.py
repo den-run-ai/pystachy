@@ -67,6 +67,8 @@ NOT_RESET = {
 # holeops and holefns keep the op of each hole and its function, as holes keeps its type, which
 # Gen.decide_hole gives the op whichever function decides it; openfns the built functions a
 # placeholder was left in, which gen_settle_program revisits once the program is built.
+# genreads is the generator types whose functions use a yield's value: what dry() adds is read from
+# a body's text, and an extra type only makes send() of a value through Any raise, never lose it.
 PROGRAM = """
     pipeline classes tmpl compiling utags specdone funcs aliases imports fglobals mvars gtypes globs gcroots
     consts fieldnames bconsts tconsts tconstdata lconsts strs bstrs strvals vnodes cmexit rtfns opfxs out source_lines fns fll callsites summaries xcls xvals
@@ -83,7 +85,7 @@ PROGRAM = """
     pep695 taliases recursive reflrecs reflstores refllate refltexts rtdatas dyntypes dynclasses
     dynfns dynkeys dynlines dynsig dynfuncs dynfnt dynboxes dynwide dynrets dynrline dynseen gidbox
     idoff idfull idevent idsplit idtry idhint gendrops_counted genplain rdpass entries resumes_counted
-    genargs earlycopies sentinelglobals globvalues globowners globalts pseq pcall pstamps plogk plogv pdry
+    genargs genreads earlycopies sentinelglobals globvalues globowners globalts pseq pcall pstamps plogk plogv pdry
     implicitgen iterabc clsany clsused clsbodies clsannfiles clsann bsubn bsub
 """.split()
 # Gen's fields that hold a module's state, one lowering's, or one operation's, which the operation
