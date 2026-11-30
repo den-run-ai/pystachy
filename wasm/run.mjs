@@ -62,7 +62,11 @@ function runner(runtimeSource, cli, here = cli, files = cli) {
       });
       runtimeModule = await compiledRuntime;
     }
-    if (!here) return onGuestThread(module, runtimeModule, { args, env, stdin, stdout, stderr }, tools, executionTimeoutMs, files);
+    if (!here) {
+      // (node:wasi takes each variable as a string, as a guest thread's run then does)
+      const vars = Object.fromEntries(Object.entries(env).map(([k, v]) => [k, String(v)]));
+      return onGuestThread(module, runtimeModule, { args, env: vars, stdin, stdout, stderr }, tools, executionTimeoutMs, files);
+    }
     const options = { args, env, stdin, stdout, stderr, tools };
     if (executionTimeoutMs === undefined) return instantiateAndRun(module, runtimeModule, options);
     // V8 can interrupt synchronous Wasm and JS across this call. Loading and
@@ -115,15 +119,37 @@ async function main(argv) {
 // the guest waits for its reply. Idle threads do not keep the process alive.
 const idleGuests = [];
 
+// The host's Node options for a thread that runs this file: without those that give the main
+// script as a string (-e, -p, --input-type), with which Node rejects a thread's file URL.
+function threadArgv() {
+  const out = [];
+  const argv = process.execArgv;
+  for (let k = 0; k < argv.length; k++) {
+    const a = argv[k];
+    if (a === "-e" || a === "--eval" || a === "-p" || a === "--print" || a === "--input-type") k++;
+    else if (!/^--(input-type|eval|print)=/.test(a)) out.push(a);
+  }
+  return out;
+}
+
 function guestThread() {
   const signal = new SharedArrayBuffer(4);
   const { port1, port2 } = new MessageChannel();
   const worker = new Worker(new URL(import.meta.url), {
     workerData: { pystachyGuest: true, signal, replies: port2 }, transferList: [port2],
-    resourceLimits: { stackSizeMb: STACK_MB },
+    resourceLimits: { stackSizeMb: STACK_MB }, execArgv: threadArgv(),
   });
   worker.unref();
-  return { worker, wake: new Int32Array(signal), replies: port1 };
+  const guest = { worker, wake: new Int32Array(signal), replies: port1 };
+  // (a thread that fails or exits while idle, as one that cannot start does, leaves the pool;
+  // during a run the run's own listeners report it)
+  const drop = () => {
+    const k = idleGuests.indexOf(guest);
+    if (k >= 0) idleGuests.splice(k, 1);
+  };
+  worker.on("error", drop);
+  worker.on("exit", drop);
+  return guest;
 }
 
 function timedOut(ms) {
@@ -187,7 +213,12 @@ async function onGuestThread(module, runtimeModule, options, tools, timeoutMs, f
     worker.on("error", failed);
     worker.on("exit", exited);
     const names = tools === undefined ? undefined : [...tools].filter(([, f]) => typeof f === "function").map(([n]) => n);
-    worker.postMessage({ module, runtimeModule, options, names, files });
+    try {
+      worker.postMessage({ module, runtimeModule, options, names, files });
+    } catch (error) {
+      finish(reject, error, true); // (nothing reached the thread, which stays idle)
+      return;
+    }
     if (timeoutMs !== undefined) timer = setTimeout(stop, timeoutMs);
   });
 }
@@ -220,6 +251,7 @@ if (!isMainThread && workerData?.pystachyGuest) {
 } else if (import.meta.main ?? (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url)) {
   const worker = new Worker(new URL(import.meta.url), {
     workerData: { pystachyRun: true, argv: process.argv.slice(2) }, resourceLimits: { stackSizeMb: STACK_MB },
+    execArgv: threadArgv(),
   });
   worker.on("error", (error) => writeSync(2, `${error?.stack ?? error}\n`));
   process.exitCode = await new Promise((resolve) => worker.on("exit", resolve));
