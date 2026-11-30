@@ -17,6 +17,7 @@ points list [Point(1), Point(2)]
 zip list [('b', 2.5), ('a', 1.5)]
 enumerate list [(0, 'b'), (1, 'a'), (2, 'c')]
 same items True 3 2
+identity False True False True
 source ['b', 'a', 'c'] [2.5, 1.5] [Point(1), Point(2)]
 dict dict {'a': 1, 'b': 2, 'c': 'three'}
 copy dict {'a': 1, 'b': 2}

@@ -356,7 +356,10 @@ and `{**d}` of a typed dict, whose source is unchanged. The result stays rejecte
 an item is a typed container that the source still holds (`list(rows)` of a
 `list[list[str]]`), and where a dict's keys hash by their class's `__hash__`, which
 inserting them again would call (`tests/programs/inference/dynany_fresh_results.py`,
-`tests/errors/inference/dynany_fresh_*.py`).
+`tests/errors/inference/dynany_fresh_*.py`). Such a typed container is no `Any` value's object,
+so `is` with an `Any` value gives `False` (`is not` gives `True`); `==` and ordering against one
+remain rejected at compile time, since comparing a copy would miss changes that the items'
+`__eq__` makes to it meanwhile (`tests/errors/inference/dynany_typed_list_compare.py`).
 
 Tuples convert item by item into a new tuple when typed and dynamic item layouts
 differ. For example, returning `tuple[int, str]` as `tuple[int, Any]` boxes its
