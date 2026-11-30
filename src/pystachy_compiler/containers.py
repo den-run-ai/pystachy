@@ -782,6 +782,8 @@ def gen_fromkeys(self, args: list[Node], want: str, resultsoft: bool = False) ->
             self.err("dict.fromkeys() takes no keyword arguments")
     if len(args) == 0 or len(args) > 2:
         self.err(f"fromkeys expected {'at least 1 argument' if len(args) == 0 else 'at most 2 arguments'}, got {len(args)}")
+    if want == "dyn":
+        want = "dict[dyn,dyn]"  # (a new dict that flows into Any storage holds Any items, as a display does)
     kv = targs(want) if is_dict(want) and "?" not in want else ["", ""]
     w = self.ctype("list", [kv[0]]) if kv[0] != "" and (args[0].kind == "list" or args[0].kind == "listcomp") else ""
     if kv[0] != "" and args[0].kind == "dict" and len(args[0].kids) == 0:

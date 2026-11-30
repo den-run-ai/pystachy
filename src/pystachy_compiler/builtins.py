@@ -1252,7 +1252,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         r = spec[1] if spec[1] != "" else vals[0].t
         # (getenv's result, the variable's value or else the default, is a str where the default
         # is one: its RUNTIME result R, which the call gives)
-        return self.rres(self.rt(spec[0], rtt(r), [self.rarg(v) for v in vals], "", r if spec[0] == "pys_getenv" else ""), r)
+        res = self.rres(self.rt(spec[0], rtt(r), [self.rarg(v) for v in vals], "", r if spec[0] == "pys_getenv" else ""), r)
+        return self.dyn_fresh_items(res) if name == "list" and want == "dyn" and not resultsoft else res  # (list(s): a new list)
     if len(vals) == 0:
         self.err(f"unsupported call {name}()")
     v = vals[0]
@@ -1423,7 +1424,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
     elif name == "dict" and is_dict(t):
         # not d.copy(): dict(d) merges d into an empty dict, whose table can differ (runtime.c),
         # comparing keys hashed by their class (key_fx)
-        return Val(self.rt("pys_dict_from", "ptr", [f"ptr {v.v}"], self.key_fx(targs(t)[0])), t)
+        made = Val(self.rt("pys_dict_from", "ptr", [f"ptr {v.v}"], self.key_fx(targs(t)[0])), t)
+        return self.dyn_fresh_items(made) if want == "dyn" and not resultsoft else made
     elif name == "list" and is_dict(t):
         return self.typed_list(Val(self.rt("pys_dict_keys", "ptr", [f"ptr {v.v}"]), self.ctype("list", [targs(t)[0]])), "" if resultsoft else want)
     elif name == "reversed" and t == "dyn":
@@ -2423,6 +2425,8 @@ def gen_typed_list(self, v: Val, want: str) -> Val:
     # annotation expects; and of tuples that hold Any items (a dict's items(), list() or sorted()
     # of them), a list of the tuples of their items unboxed, the list[tuple[str, Any]] expected
     # of d.items(). Nothing else holds v yet, and CPython's list() makes a new list either way
+    if want == "dyn":
+        return self.dyn_fresh_items(v)  # (where it flows into Any storage: the boxes of its items)
     w = unopt(want)
     if not is_list(v.t) or not is_list(w) or elem(v.t) == elem(w) or "?" in w:
         return v
@@ -3670,8 +3674,10 @@ def gen_dict_pairs(self, v: Val, want: str, found: str = "") -> Val:
     kv = targs(et)
     if self.key_problem(kv[0]) != "":
         self.err(self.key_problem(kv[0]))
-    if self.ctype("dict", kv) == "dict[dyn,dyn]" and kv != ["dyn", "dyn"]:
-        # (a dict of Any containers holds boxes, keys too, ctype: pairs of boxes made first)
+    if (self.ctype("dict", kv) == "dict[dyn,dyn]" or (want == "dyn" and self.dyn_boxable(self.rec_type(et)) == "")) and kv != ["dyn", "dyn"]:
+        # (a dict of Any containers holds boxes, keys too, ctype: pairs of boxes made first; and so
+        # does a new dict that flows into Any storage, as a display there does, each key hashed
+        # once, as CPython's are)
         item = made_var("__item", self.line)
         v = self.listcomp(mk("listcomp", "", self.line, [mk("name", "__item", self.line, []), item, self.vnode(v)]), "list[tuple[dyn,dyn]]")
         kv = ["dyn", "dyn"]

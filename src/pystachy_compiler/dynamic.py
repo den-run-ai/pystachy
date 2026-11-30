@@ -4870,6 +4870,39 @@ def gen_dyn_fresh(self, v: Val) -> Val:
     return Val(self.rt("pys_dyn_list_of", "ptr", [f"ptr {v.v}", f"ptr {self.sconst(d)}"]), "list[dyn]")
 
 
+def rehash_free(t: str) -> bool:
+    # whether a key of static type t hashes and compares without the program's code (a str, a
+    # number, None, or a tuple of them), so that inserting it into another dict again is unseen
+    if t in ["str", "int", "float", "bool", BIG, "None"]:
+        return True
+    if is_opt(t):
+        return rehash_free(unopt(t))
+    return is_tuple(t) and all(rehash_free(x) for x in targs(t))
+
+
+def gen_dyn_fresh_items(self, v: Val) -> Val:
+    # v, a list or dict that a builtin made just now (nothing else refers to it yet), where it flows
+    # into Any storage: as a display that does holds Any items from the start, a list of the boxes
+    # of its items, a dict of its keys' and values' boxes (inserted in its order, where a key's hash
+    # runs none of the program's code); else v as it is, which crosses as it would (list[int], a
+    # container of Any items) or is rejected there (an item that is itself an aliased container)
+    t = self.rec_type(v.t)
+    if self.dyn_boxable(t) == "":
+        return v
+    if is_list(t) and self.dyn_boxable(self.rec_type(elem(t))) == "":
+        return Val(v.v, "list[dyn]") if self.drying > 0 else boxed_list_items(self, [Val(v.v, t)])
+    if is_dict(t) and rehash_free(targs(t)[0]) and self.dyn_boxable(self.rec_type(targs(t)[1])) == "":
+        if self.drying > 0:
+            return Val(v.v, "dict[dyn,dyn]")
+        key = made_var("__pys_fresh_key", self.line)
+        val = made_var("__pys_fresh_value", self.line)
+        pair = mk("tuple", "", self.line, [key, val])
+        items = mk("call", "", self.line, [mk("attr", "items", self.line, [self.vnode(Val(v.v, t))])])
+        comp = mk("listcomp", "", self.line, [pair, pair, items])
+        return self.expr(mk("dictcomp", "", self.line, [comp]), "dict[dyn,dyn]")
+    return v
+
+
 def dyn_class_initializer(self, c: str) -> FnInfo | None:
     # Inheritance makes self a template parameter even with fully annotated
     # arguments. Reuse an existing concrete instance; never infer another one.

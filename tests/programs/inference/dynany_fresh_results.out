@@ -1,0 +1,33 @@
+split list ['a', 'b', '', 'c', 1]
+rsplit list ['x y', 'z']
+splitlines list ['one', 'two']
+list(str) list ['a', 'b', 'c']
+sorted(str) list ['a', 'b', 'c']
+returned list ['a', 'b', '', 'c']
+argument 5
+slice list ['a', 'c', 0]
+step list ['c', 'a', 'b']
+concat list ['b', 'a', 'c', 'z']
+repeat list ['b', 'a', 'c', 'b', 'a', 'c']
+copy list ['b', 'a', 'c']
+list list ['b', 'a', 'c']
+sorted list ['a', 'b', 'c']
+floats list [1.5, 2.5]
+points list [Point(1), Point(2)]
+zip list [('b', 2.5), ('a', 1.5)]
+enumerate list [(0, 'b'), (1, 'a'), (2, 'c')]
+same items True 3 2
+source ['b', 'a', 'c'] [2.5, 1.5] [Point(1), Point(2)]
+dict dict {'a': 1, 'b': 2, 'c': 'three'}
+copy dict {'a': 1, 'b': 2}
+pairs dict {'x': 1.5, 'y': 2.5}
+zip dict {'p': Point(3), 'q': Point(4)}
+union dict {'a': 1, 'b': 2, 'z': 26}
+star dict {'a': 1, 'b': 2, 'd': 4}
+fromkeys dict {'k': 0, 'l': 0}
+fromkeys None dict {'k': None, 'l': None}
+tuple keys dict {(1, 'a'): 'x'}
+keys list ['a', 'b']
+source {'a': 1, 'b': 2}
+[['u', 'v', 1]] {'k': ['m', 'n', 2]} ['u', 'v', 'w', 3] ['u', 'v']
+[exit 0]
