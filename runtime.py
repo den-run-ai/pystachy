@@ -4871,6 +4871,649 @@ def pys_vtuple_list(t: _rt.Ptr) -> _rt.Ptr:
     return l
 
 
+# ---- list.sort(): CPython 3.13's timsort (Objects/listobject.c, designed in listsort.txt), ported
+# function by function so that it makes exactly CPython's sequence of `<` comparisons, which is
+# observable (where NaNs end up, what an __lt__ with side effects sees): each ISLT(x, y) there is
+# one islt(x, y) here, in the same order. Portions derived from CPython's Objects/listobject.c:
+# Copyright (c) 2001-2024 Python Software Foundation; All Rights Reserved; used under the PSF
+# License Agreement (see THIRD_PARTY_NOTICES).
+# Natural runs, extended to minrun items by binary insertion, are merged as the powersort policy
+# decides; a merge copies the shorter run to a buffer and gallops while one side keeps winning.
+# key= sorts records of the keys and the items (pys_list_keyed). As in CPython, the list looks
+# empty while it is sorted (its items are the sentinel's), and growing it from __lt__ makes the
+# sort fail afterwards. Items can exist only in the merge buffer while a comparison runs the
+# collector: the buffer's address is a word of the sort's state in its frame, which merge_at,
+# a call of its own, keeps in memory. A comparison that raises into a try leaves the list with
+# all its items, in the order reached, as in CPython: runtime.c's unwind action (sort_undo, whose
+# record pys_rt_sort_guard makes) copies back the items that are only in the buffer, from where
+# the merge noted them last (pys_rt_sort_note, before each comparison that may raise), undoes
+# reverse='s reversal and gives the list its array back. The merges that note are separate
+# copies (keep), which only a program with try or with calls: one without them keeps its sort.
+# The sort's state is words in its frame: 0 the merge buffer, 1 its size, 2 min_gallop, 3 the
+# pending runs, 4 the items; from 5, each run's start, length and powersort power. Item kinds
+# whose comparison is inline: 1 int or bool, 2 float, 3 str, 4 object; 0 any other (opv).
+
+
+def pys_rt_eh() -> int: ...
+def pys_rt_sorting() -> _rt.Ptr: ...
+def pys_rt_keep_u() -> _rt.Ptr: ...
+def pys_rt_set_keep_u(u: _rt.Ptr) -> None: ...
+def pys_rt_sort_guard(l: _rt.Ptr, a: _rt.Ptr, n: int, cap: int, rev: int) -> _rt.Ptr: ...
+def pys_rt_sort_note(dst: _rt.Ptr, src: _rt.Ptr, k: int) -> None: ...
+def pys_rt_sort_noted() -> None: ...
+def pys_unwind_pop() -> None: ...
+def pys_rt_big_sort(l: _rt.Ptr, d: str, reverse: int) -> None: ...
+def pys_rt_big_ranks(k: _rt.Ptr) -> _rt.Ptr: ...
+def pys_rt_taken_records(t: _rt.Ptr, p: _rt.Ptr) -> None: ...
+def pys_list_take(l: _rt.Ptr) -> _rt.Ptr: ...
+def pys_list_give(t: _rt.Ptr) -> None: ...
+
+
+@_rt.inline
+@_rt.unchecked
+def islt(kind: int, d: _rt.Ptr, cls: int, x: int, y: int) -> bool:
+    # ISLT: opv(x, y, d, 0), its common cases inline
+    if kind == 1:
+        return x < y
+    if kind == 2:
+        return _rt.bits_float(x) < _rt.bits_float(y)
+    if kind == 3:
+        return pys_str_cmp(_rt.as_str(_rt.ptr(x)), _rt.as_str(_rt.ptr(y))) < 0
+    if kind == 4:
+        return pys_obj_cmp(cls, 0, x, y) != 0
+    return opv(x, y, d, 0)
+
+
+@_rt.unchecked
+def binarysort(kind: int, d: _rt.Ptr, cls: int, a: _rt.Ptr, n: int, ok: int) -> None:
+    # a[:ok] is sorted: binary insertion of the rest. Random data makes the comparison's branch
+    # unpredictable: each step is a select
+    if ok == 0:
+        ok = 1
+    while ok < n:
+        lo = 0
+        hi = ok
+        x = _rt.word(a, ok)
+        while True:
+            m = (lo + hi) >> 1
+            c = islt(kind, d, cls, x, _rt.word(a, m))
+            hi = m if c else hi
+            lo = lo if c else m + 1
+            if lo >= hi:
+                break
+        _rt.move(_rt.at(a, lo + 1), _rt.at(a, lo), (ok - lo) * 8)
+        _rt.put(a, lo, x)
+        ok += 1
+
+
+@_rt.unchecked
+def count_run(kind: int, d: _rt.Ptr, cls: int, a: _rt.Ptr, n: int) -> int:
+    # the length of the run that starts a[:n], made ascending
+    k = 1
+    neq = 0
+    while k < n and not islt(kind, d, cls, _rt.word(a, k), _rt.word(a, k - 1)):
+        k += 1
+    if k == n:
+        return k
+    if k > 1:
+        if islt(kind, d, cls, _rt.word(a, 0), _rt.word(a, k - 1)):
+            return k
+        rev_words(a, k)  # (all equal so far: descending)
+    k += 1
+    while k < n:
+        # descending: stretches of equal items are reversed on the way, so that the final
+        # reversal keeps them in order
+        if islt(kind, d, cls, _rt.word(a, k), _rt.word(a, k - 1)):
+            rev_words(_rt.at(a, k - neq - 1), neq + 1)
+            neq = 0
+        elif islt(kind, d, cls, _rt.word(a, k - 1), _rt.word(a, k)):
+            break
+        else:
+            neq += 1
+        k += 1
+    rev_words(_rt.at(a, k - neq - 1), neq + 1)
+    rev_words(a, k)
+    while k < n and not islt(kind, d, cls, _rt.word(a, k), _rt.word(a, k - 1)):
+        k += 1  # (reversed, it may go on ascending)
+    return k
+
+
+@_rt.inline
+@_rt.unchecked
+def goes_before(kind: int, d: _rt.Ptr, cls: int, key: int, x: int, right: bool) -> bool:
+    # gallop's PRE(x): x < key for gallop_left, not key < x for gallop_right
+    if right:
+        return not islt(kind, d, cls, key, x)
+    return islt(kind, d, cls, x, key)
+
+
+@_rt.unchecked
+def gallop(kind: int, d: _rt.Ptr, cls: int, key: int, a: _rt.Ptr, n: int, hint: int, right: bool) -> int:
+    # gallop_left (right False) and gallop_right (True): where key goes in the sorted a[:n],
+    # searching outwards from a[hint]; the k with a[k-1] < key <= a[k], or a[k-1] <= key < a[k]
+    ofs = 1
+    last = 0
+    if goes_before(kind, d, cls, key, _rt.word(a, hint), right):
+        # right, until a[hint + ofs] does not go before key
+        mx = n - hint
+        while ofs < mx and goes_before(kind, d, cls, key, _rt.word(a, hint + ofs), right):
+            last = ofs
+            ofs = (ofs << 1) + 1
+        if ofs > mx:
+            ofs = mx
+        last += hint
+        ofs += hint
+    else:
+        # left, until a[hint - ofs] goes before key
+        mx = hint + 1
+        while ofs < mx and not goes_before(kind, d, cls, key, _rt.word(a, hint - ofs), right):
+            last = ofs
+            ofs = (ofs << 1) + 1
+        if ofs > mx:
+            ofs = mx
+        k = last
+        last = hint - ofs
+        ofs = hint - k
+    last += 1
+    while last < ofs:
+        m = last + ((ofs - last) >> 1)
+        if goes_before(kind, d, cls, key, _rt.word(a, m), right):
+            last = m + 1
+        else:
+            ofs = m
+    return ofs
+
+
+@_rt.unchecked
+def getmem(ms: _rt.Ptr, kind: int, need: int) -> _rt.Ptr:
+    # merge_getmem, growing geometrically (ints and floats: nothing in it to scan)
+    if need > _rt.word(ms, 1):
+        nt = need if need > 2 * _rt.word(ms, 1) else 2 * _rt.word(ms, 1)
+        _rt.put(ms, 1, nt)
+        t = pys_alloc_atomic(nt * 8) if kind == 1 or kind == 2 else pys_alloc(nt * 8)
+        _rt.put(ms, 0, _rt.addr(t))
+    return _rt.ptr(_rt.word(ms, 0))
+
+
+@_rt.inline
+@_rt.unchecked
+def merge_lo(ms: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, a: _rt.Ptr, na: int, nb: int, keep: bool) -> None:
+    # na <= nb: run a goes to the buffer, and the merge fills a[:na + nb] from the left. a's
+    # items are at t[pi:], b's at a[bi:], the next slot is a[di]
+    t = getmem(ms, kind, na)
+    _rt.cpy(t, a, na * 8)
+    di = 0
+    pi = 0
+    bi = na
+    mg = _rt.word(ms, 2)
+    _rt.put(a, di, _rt.word(a, bi))
+    di += 1
+    bi += 1
+    nb -= 1
+    end = 1 if nb == 0 else 2 if na == 1 else 0  # (1: done, 2: the last of a goes after b)
+    while end == 0:
+        ac = 0  # (the times a and b won in a row)
+        bc = 0
+        if kind == 1 or kind == 2:
+            while True:
+                # one item at a time: scalars by selects. A step moves one side, and the loop
+                # takes all of CPython's exits
+                x = _rt.word(a, bi)
+                y = _rt.word(t, pi)
+                w = 1 if islt(kind, d, cls, x, y) else 0
+                _rt.put(a, di, x if w != 0 else y)
+                di += 1
+                bi += w
+                nb -= w
+                pi += 1 - w
+                na -= 1 - w
+                bc = bc + 1 if w != 0 else 0
+                ac = 0 if w != 0 else ac + 1
+                if nb == 0 or na <= 1 or ac >= mg or bc >= mg:
+                    break
+        else:
+            while True:
+                # the others by branches, which let the CPU fetch their data early
+                if keep:
+                    pys_rt_sort_note(_rt.at(a, di), _rt.at(t, pi), na)
+                if islt(kind, d, cls, _rt.word(a, bi), _rt.word(t, pi)):
+                    _rt.put(a, di, _rt.word(a, bi))
+                    di += 1
+                    bi += 1
+                    bc += 1
+                    ac = 0
+                    nb -= 1
+                    if nb == 0 or bc >= mg:
+                        break
+                else:
+                    _rt.put(a, di, _rt.word(t, pi))
+                    di += 1
+                    pi += 1
+                    ac += 1
+                    bc = 0
+                    na -= 1
+                    if na == 1 or ac >= mg:
+                        break
+        if nb == 0:
+            end = 1
+            break
+        if na == 1:
+            end = 2
+            break
+        mg += 1
+        while True:
+            # galloping
+            mg -= 1 if mg > 1 else 0
+            _rt.put(ms, 2, mg)
+            if keep:
+                pys_rt_sort_note(_rt.at(a, di), _rt.at(t, pi), na)
+            k = gallop(kind, d, cls, _rt.word(a, bi), _rt.at(t, pi), na, 0, True)
+            ac = k
+            if k != 0:
+                _rt.cpy(_rt.at(a, di), _rt.at(t, pi), k * 8)
+                di += k
+                pi += k
+                na -= k
+                if na == 1:
+                    end = 2
+                    break
+                if na == 0:
+                    end = 1
+                    break
+            _rt.put(a, di, _rt.word(a, bi))
+            di += 1
+            bi += 1
+            nb -= 1
+            if nb == 0:
+                end = 1
+                break
+            if keep:
+                pys_rt_sort_note(_rt.at(a, di), _rt.at(t, pi), na)
+            k = gallop(kind, d, cls, _rt.word(t, pi), _rt.at(a, bi), nb, 0, False)
+            bc = k
+            if k != 0:
+                _rt.move(_rt.at(a, di), _rt.at(a, bi), k * 8)
+                di += k
+                bi += k
+                nb -= k
+                if nb == 0:
+                    end = 1
+                    break
+            _rt.put(a, di, _rt.word(t, pi))
+            di += 1
+            pi += 1
+            na -= 1
+            if na == 1:
+                end = 2
+                break
+            if ac < 7 and bc < 7:  # (MIN_GALLOP)
+                break
+        if end != 0:
+            break
+        mg += 1  # (leaving galloping mode is penalized)
+        _rt.put(ms, 2, mg)
+    if end == 1:
+        if na != 0:
+            _rt.cpy(_rt.at(a, di), _rt.at(t, pi), na * 8)
+    else:
+        _rt.move(_rt.at(a, di), _rt.at(a, bi), nb * 8)
+        _rt.put(a, di + nb, _rt.word(t, pi))
+
+
+@_rt.inline
+@_rt.unchecked
+def merge_hi(ms: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, a: _rt.Ptr, na: int, nb: int, keep: bool) -> None:
+    # na > nb: run b goes to the buffer, and the merge fills a[:na + nb] from the right. The next
+    # slot is a[di - 1], a's last item a[ai - 1], b's t[bi - 1]
+    t = getmem(ms, kind, nb)
+    _rt.cpy(t, _rt.at(a, na), nb * 8)
+    di = na + nb
+    ai = na
+    bi = nb
+    mg = _rt.word(ms, 2)
+    di -= 1
+    ai -= 1
+    _rt.put(a, di, _rt.word(a, ai))
+    na -= 1
+    end = 1 if na == 0 else 2 if nb == 1 else 0  # (1: done, 2: the first of b goes before a)
+    while end == 0:
+        ac = 0
+        bc = 0
+        if kind == 1 or kind == 2:
+            while True:
+                x = _rt.word(t, bi - 1)
+                y = _rt.word(a, ai - 1)
+                w = 1 if islt(kind, d, cls, x, y) else 0
+                di -= 1
+                _rt.put(a, di, y if w != 0 else x)
+                ai -= w
+                na -= w
+                bi -= 1 - w
+                nb -= 1 - w
+                ac = ac + 1 if w != 0 else 0
+                bc = 0 if w != 0 else bc + 1
+                if na == 0 or nb <= 1 or ac >= mg or bc >= mg:
+                    break
+        else:
+            while True:
+                if keep:
+                    pys_rt_sort_note(_rt.at(a, di - nb), t, nb)
+                if islt(kind, d, cls, _rt.word(t, bi - 1), _rt.word(a, ai - 1)):
+                    di -= 1
+                    ai -= 1
+                    _rt.put(a, di, _rt.word(a, ai))
+                    ac += 1
+                    bc = 0
+                    na -= 1
+                    if na == 0 or ac >= mg:
+                        break
+                else:
+                    di -= 1
+                    bi -= 1
+                    _rt.put(a, di, _rt.word(t, bi))
+                    bc += 1
+                    ac = 0
+                    nb -= 1
+                    if nb == 1 or bc >= mg:
+                        break
+        if na == 0:
+            end = 1
+            break
+        if nb == 1:
+            end = 2
+            break
+        mg += 1
+        while True:
+            mg -= 1 if mg > 1 else 0
+            _rt.put(ms, 2, mg)
+            if keep:
+                pys_rt_sort_note(_rt.at(a, di - nb), t, nb)
+            k = na - gallop(kind, d, cls, _rt.word(t, bi - 1), a, na, na - 1, True)
+            ac = k
+            if k != 0:
+                di -= k
+                ai -= k
+                _rt.move(_rt.at(a, di), _rt.at(a, ai), k * 8)
+                na -= k
+                if na == 0:
+                    end = 1
+                    break
+            di -= 1
+            bi -= 1
+            _rt.put(a, di, _rt.word(t, bi))
+            nb -= 1
+            if nb == 1:
+                end = 2
+                break
+            if keep:
+                pys_rt_sort_note(_rt.at(a, di - nb), t, nb)
+            k = nb - gallop(kind, d, cls, _rt.word(a, ai - 1), t, nb, nb - 1, False)
+            bc = k
+            if k != 0:
+                di -= k
+                bi -= k
+                _rt.cpy(_rt.at(a, di), _rt.at(t, bi), k * 8)
+                nb -= k
+                if nb == 1:
+                    end = 2
+                    break
+                if nb == 0:
+                    end = 1
+                    break
+            di -= 1
+            ai -= 1
+            _rt.put(a, di, _rt.word(a, ai))
+            na -= 1
+            if na == 0:
+                end = 1
+                break
+            if ac < 7 and bc < 7:
+                break
+        if end != 0:
+            break
+        mg += 1
+        _rt.put(ms, 2, mg)
+    if end == 1:
+        if nb != 0:
+            _rt.cpy(_rt.at(a, di - nb), t, nb * 8)
+    else:
+        di -= na
+        ai -= na
+        _rt.move(_rt.at(a, di), _rt.at(a, ai), na * 8)
+        _rt.put(a, di - 1, _rt.word(t, bi - 1))
+
+
+@_rt.noinline
+@_rt.unchecked
+def merge_keep(ms: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, a: _rt.Ptr, na: int, nb: int) -> None:
+    # the merges that note where the items only in the buffer go back (a program with try or with)
+    if na <= nb:
+        merge_lo(ms, kind, d, cls, a, na, nb, True)
+    else:
+        merge_hi(ms, kind, d, cls, a, na, nb, True)
+
+
+@_rt.noinline
+@_rt.unchecked
+def merge_at(ms: _rt.Ptr, items: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, i: int) -> None:
+    # merge pending runs i and i + 1
+    r = 5 + 3 * i
+    a = _rt.at(items, _rt.word(ms, r))
+    na = _rt.word(ms, r + 1)
+    nb = _rt.word(ms, r + 4)
+    _rt.put(ms, r + 1, na + nb)
+    if i == _rt.word(ms, 3) - 3:
+        _rt.put(ms, r + 3, _rt.word(ms, r + 6))
+        _rt.put(ms, r + 4, _rt.word(ms, r + 7))
+        _rt.put(ms, r + 5, _rt.word(ms, r + 8))
+    _rt.put(ms, 3, _rt.word(ms, 3) - 1)
+    # a[:k] and then b[nb:] are in place already
+    k = gallop(kind, d, cls, _rt.word(a, na), a, na, 0, True)
+    a = _rt.at(a, k)
+    na -= k
+    if na == 0:
+        return
+    nb = gallop(kind, d, cls, _rt.word(a, na - 1), _rt.at(a, na), nb, nb - 1, False)
+    if nb == 0:
+        return
+    if pys_rt_eh() != 0 and not _rt.null(pys_rt_keep_u()):
+        merge_keep(ms, kind, d, cls, a, na, nb)
+        pys_rt_sort_noted()  # (every item is in the array again)
+    elif na <= nb:
+        merge_lo(ms, kind, d, cls, a, na, nb, False)
+    else:
+        merge_hi(ms, kind, d, cls, a, na, nb, False)
+
+
+@_rt.unchecked
+def found_new_run(ms: _rt.Ptr, items: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, n2: int) -> None:
+    # powersort: merge the runs below of greater power than the boundary before a new run of n2
+    np = _rt.word(ms, 3)
+    if np == 0:
+        return
+    r = 5 + 3 * (np - 1)
+    n = _rt.word(ms, 4)
+    a = 2 * _rt.word(ms, r) + _rt.word(ms, r + 1)  # (powerloop: twice the two runs' midpoints)
+    b = a + _rt.word(ms, r + 1) + n2
+    power = 0
+    while True:
+        # the first bit where a/n and b/n differ
+        power += 1
+        if a >= n:
+            a -= n
+            b -= n
+        elif b >= n:
+            break
+        a <<= 1
+        b <<= 1
+    while _rt.word(ms, 3) > 1 and _rt.word(ms, 5 + 3 * (_rt.word(ms, 3) - 2) + 2) > power:
+        merge_at(ms, items, kind, d, cls, _rt.word(ms, 3) - 2)
+    _rt.put(ms, 5 + 3 * (_rt.word(ms, 3) - 1) + 2, power)
+
+
+@_rt.unchecked
+def list_has_big(l: _rt.Ptr) -> bool:
+    # does l hold an item past 64 bits
+    if not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0:
+        for i in range(_rt.get(l, "List.len")):
+            if not _rt.null(pys_rt_lbig(l, i)):
+                return True
+    return False
+
+
+@_rt.unchecked
+def pys_list_sort_r(l: _rt.Ptr, d: str, reverse: int) -> None:
+    if pys_rt_big_list(l) != 0 and not list_has_big(l):
+        # (promoting ints that fit: no companion entry to move)
+        ids = _rt.getp(l, "List.ids")
+        _rt.setp(l, "List.ids", _rt.nil())
+        pys_list_sort_r(l, d, reverse)
+        _rt.setp(l, "List.ids", ids)
+        return
+    if pys_rt_big_list(l) != 0:
+        pys_rt_big_sort(l, d, reverse)
+        return
+    if not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0:
+        # Numeric comparisons cannot call user code. Records of the number and its box move
+        # through the same stable timsort, which keeps NaNs' order. They sort by K and the items'
+        # whole descriptor (K?i for int | None: K? alone would compare the boxes), and the list
+        # gives its items up meanwhile, as for key=, so that a comparison with None that raises
+        # leaves them in the order the sort reached
+        dn = len(d)
+        kd = pys_rt_raw(_rt.sizeof("Str") + dn + 2)
+        _rt.set(kd, "Str.len", dn + 1)
+        _rt.set(kd, "Str.dict_hash", 0)
+        _rt.set(kd, "Str.chars1", dn + 2)
+        _rt.put_byte(str_bytes(_rt.as_str(kd)), 0, ord("K"))
+        _rt.cpy(_rt.offset(str_bytes(_rt.as_str(kd)), 1), str_bytes(d), dn + 1)
+        t = pys_list_take(l)
+        pys_list_sort_r(pys_list_keyed(t, t, 1), _rt.as_str(kd), reverse)
+        pys_list_give(t)
+        return
+    pys_rt_sort_items(l, d, reverse)
+
+
+@_rt.unchecked
+def pys_rt_sort_items(l: _rt.Ptr, d: str, reverse: int) -> None:
+    # the timsort of l's items, which have no companion to move with them (runtime.c's big_sort
+    # sorts the ints that fit with it)
+    n = _rt.get(l, "List.len")
+    cap = _rt.get(l, "List.cap")
+    a = _rt.getp(l, "List.a")
+    c = _rt.byte_at(str_bytes(d), 0)
+    kind = 1 if c == ord("i") or c == ord("b") else 2 if c == ord("f") else 3 if c == ord("s") else 4 if c == ord("O") else 0
+    cls = pys_rt_ocls(_rt.offset(str_bytes(d), 1)) if c == ord("O") else 0
+    ms = _rt.words(197)
+    _rt.put(ms, 0, 0)
+    _rt.put(ms, 1, 0)
+    _rt.put(ms, 2, 7)  # (MIN_GALLOP)
+    _rt.put(ms, 3, 0)
+    _rt.put(ms, 4, n)
+    eh = pys_rt_eh()
+    u = _rt.nil()
+    outer = pys_rt_keep_u()
+    if eh != 0 and n > 1 and (kind == 4 or kind == 0):
+        u = pys_rt_sort_guard(l, a, n, cap, 1 if reverse != 0 else 0)  # (a comparison may raise into a try)
+    if eh != 0:
+        pys_rt_set_keep_u(u)
+    _rt.set(l, "List.len", 0)
+    _rt.set(l, "List.cap", 0)
+    _rt.setp(l, "List.a", pys_rt_sorting())
+    if n > 1:
+        if reverse != 0:
+            rev_words(a, n)  # (reverse=True: reverse, sort stably, reverse back)
+        m = n
+        r = 0
+        while m >= 64:
+            # merge_compute_minrun
+            r |= m & 1
+            m >>= 1
+        m += r
+        lo = 0
+        while lo < n:
+            k = count_run(kind, str_bytes(d), cls, _rt.at(a, lo), n - lo)
+            if k < m:
+                f = n - lo if n - lo < m else m
+                binarysort(kind, str_bytes(d), cls, _rt.at(a, lo), f, k)  # (extended to minrun)
+                k = f
+            found_new_run(ms, a, kind, str_bytes(d), cls, k)
+            np = _rt.word(ms, 3)
+            _rt.put(ms, 5 + 3 * np, lo)
+            _rt.put(ms, 6 + 3 * np, k)
+            _rt.put(ms, 7 + 3 * np, 0)
+            _rt.put(ms, 3, np + 1)
+            lo += k
+        while _rt.word(ms, 3) > 1:
+            # merge_force_collapse
+            i = _rt.word(ms, 3) - 2
+            if i > 0 and _rt.word(ms, 5 + 3 * (i - 1) + 1) < _rt.word(ms, 5 + 3 * (i + 1) + 1):
+                i -= 1
+            merge_at(ms, a, kind, str_bytes(d), cls, i)
+        if reverse != 0:
+            rev_words(a, n)
+    if eh != 0:
+        pys_rt_set_keep_u(outer)
+        if not _rt.null(u):
+            pys_unwind_pop()
+    if _rt.addr(_rt.getp(l, "List.a")) != _rt.addr(pys_rt_sorting()):
+        # (items added meanwhile are dropped, as in CPython)
+        if eh != 0:
+            _rt.set(l, "List.len", n)
+            _rt.set(l, "List.cap", cap)
+            _rt.setp(l, "List.a", a)
+        raise ValueError("list modified during sort")
+    _rt.set(l, "List.len", n)
+    _rt.set(l, "List.cap", cap)
+    _rt.setp(l, "List.a", a)
+
+
+def pys_list_sort(l: _rt.Ptr, d: str) -> None:
+    pys_list_sort_r(l, d, 0)
+
+
+@_rt.unchecked
+def pys_list_keyed(l: _rt.Ptr, keys: _rt.Ptr, taken: int) -> _rt.Ptr:
+    # key= (sorted(xs, key=f), xs.sort(key=f)): CPython sorts the keys and moves the values with
+    # them. Here each key and its value make a record {key, value}, and a list of the records
+    # sorts by the descriptor K followed by the keys' (opv compares two records' first slots),
+    # so that the sort makes CPython's comparisons, in its order; the values go back in the
+    # records' order (pys_list_unkey). xs.sort(key=f) gives its items up while compiled code
+    # calls f on each (pys_list_take, runtime.c's, with the unwind action that gives them back).
+    # A list of numbers with identities sorts through the same records, its items their own keys,
+    # so each box moves with its number
+    if not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0:
+        pys_list_identity(l, _rt.word(_rt.getp(l, "List.ids"), 0))
+    if list_has_big(keys):
+        keys = pys_rt_big_ranks(keys)  # (ints past 64 bits: sorted by their ranks)
+    n = _rt.get(l, "List.len")
+    boxed = not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0
+    width = 3 if boxed else 2
+    if boxed and n > _rt.udiv(9223372036854775799, width * 8):
+        pys_rt_oom()
+    r = pys_alloc(n * width * 8 + 8)
+    p = pys_list_new(n)
+    for i in range(n):
+        _rt.put(r, width * i, _rt.word(_rt.getp(keys, "List.a"), i))
+        _rt.put(r, width * i + 1, _rt.word(_rt.getp(l, "List.a"), i))
+        if boxed:
+            _rt.put(r, width * i + 2, _rt.word(_rt.getp(l, "List.ids"), i + 1))
+        _rt.put(_rt.getp(p, "List.a"), i, _rt.addr(_rt.at(r, width * i)))
+    _rt.set(p, "List.len", n)
+    if taken != 0:
+        pys_rt_taken_records(l, p)  # (l is what pys_list_take returned)
+    return p
+
+
+@_rt.unchecked
+def pys_list_unkey(l: _rt.Ptr, p: _rt.Ptr) -> None:
+    # the values of the sorted records p back into l
+    for i in range(_rt.get(p, "List.len")):
+        rec = _rt.ptr(_rt.word(_rt.getp(p, "List.a"), i))
+        _rt.put(_rt.getp(l, "List.a"), i, _rt.word(rec, 1))
+        if not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0:
+            _rt.put(_rt.getp(l, "List.ids"), i + 1, _rt.word(rec, 2))
+
+
 # ---- lists made of a range and of a bytes
 
 

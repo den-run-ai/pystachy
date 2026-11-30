@@ -2407,7 +2407,6 @@ DynIter *pys_dyn_iter(Dyn *o);
 Dyn *pys_dyn_next(DynIter *it);
 static I dyn_user_len(Dyn *o);
 I pys_rt_ocls(const char *d);   /* runtime.py's: an object's class number, from its id's digits */
-static inline I ocls(const char *d) { return pys_rt_ocls(d); }
 Str *pys_default_repr(Str *cls, void *p) {
   const char *f = "<%s object at %p>"; int n = snprintf(0, 0, f, cls->s, p);
   Str *s = pys_alloc_atomic(sizeof(Str) + n + 1); s->len = n; snprintf(s->s, n + 1, f, cls->s, p); return s;
@@ -2809,217 +2808,25 @@ I pys_list_count_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind);
 void pys_list_remove_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind);
 static void rev(I *a, I n) { for (I i = 0, j = n - 1; i < j; i++, j--) { I t = a[i]; a[i] = a[j]; a[j] = t; } }
 void pys_list_reverse(List *l);                /* runtime.py's */
-/* Portions derived from CPython's Objects/listobject.c: Copyright (c) 2001-2024 Python Software
-   Foundation; All Rights Reserved; used under the PSF License Agreement (see THIRD_PARTY_NOTICES). */
-/* list.sort is CPython 3.13's timsort (Objects/listobject.c, designed in listsort.txt), ported
-   function by function so that it makes exactly CPython's sequence of `<` comparisons, which is
-   observable (where NaNs end up, what an __lt__ with side effects sees): each ISLT(x, y) there is
-   one LT(x, y) here, in the same order. Natural runs, extended to minrun items by binary insertion,
-   are merged as the powersort policy decides; a merge copies the shorter run to a buffer and
-   gallops while one side keeps winning. key= sorts records of the keys and the items (below,
-   pys_list_keyed); CPython's type-specialized compares make the same comparisons as opv. As in CPython (ob_item NULL, allocated -1), the list looks empty while it is
-   sorted, and growing it from __lt__ makes the sort fail afterwards. Items can exist only in the
-   merge buffer when a comparison runs the collector: the buffer is scanned memory, and it and the
-   item array stay in volatile fields of the MergeState (MS) on the stack. A comparison that
-   raises into a try leaves the list with all its items, in the order reached, as in CPython: an
-   unwind action (sort_undo) copies back the items that are only in the merge buffer, from where
-   the merge noted them last (KEEP, before each comparison that may raise), undoes reverse='s
-   reversal and gives the list its array back. What it needs is in a record on the heap (Undo),
-   so that it can run when the sort's frame is gone, and the merges find it in a static (keep_u),
-   not in the MS: a program without try or with (eh 0) keeps the sort it had, instruction for
-   instruction. In one with either, the notes (3 stores a comparison) cost a sort of objects a
-   few percent. Speed: the common item types compare inline, and binary insertion and the
-   one-at-a-time merging of ints and floats use selects, as random data makes their branches
-   unpredictable (merging strings or objects keeps the branches, which let the CPU fetch their
-   data early). */
-#define MIN_GALLOP 7
-typedef struct { I s, n; int power; } Run;          /* a pending run: start, length, powersort power */
-typedef struct {
-  const char *d; int kind; I cls;                   /* element descriptor; its kind (below) and class id */
-  I *volatile a, *volatile t;                       /* item array and merge buffer: roots for the collector */
-  I n, nt, min_gallop; int np; Run p[64];           /* items; buffer size; the stack of pending runs */
-} MS;
+/* list.sort is runtime.py's: CPython 3.13's timsort, ported so that it makes CPython's sequence of
+   comparisons (see its comment there). What it takes from here: whether the program has try or with
+   (eh), the sentinel that a list's items are while it is sorted, and the unwind action that a
+   comparison raising into a try runs. That action (sort_undo) copies back the items that are only
+   in the merge buffer, from where the merge noted them last (pys_rt_sort_note, before each
+   comparison that may raise), undoes reverse='s reversal and gives the list its array back. What it
+   needs is in a record on the heap (Undo), so that it can run when the sort's frame is gone, and
+   the merges find it in a static (keep_u): a program without try or with makes none, and its sort
+   calls none of these. The promoting ints' sorts (big_sort, big_ranks) stay with promoting ints,
+   and take/give with their unwind action (untake). */
 typedef struct Undo {                               /* for sort_undo: the list, its item array, length, */
-  List *l; I *a, n, cap; int rev;                   /* capacity and reverse=; KEEP notes fs[:fn], the */
+  List *l; I *a, n, cap; int rev;                   /* capacity and reverse=; the notes fs[:fn], the */
   I *fd, *fs, fn;                                   /* items only in the buffer, and fd, where they go back; */
   struct Undo *outer;                               /* keep_u when the sort began */
 } Undo;
 /* GC_NO_ROOT(keep_u): points to the active sort frame; its stack/unwind action roots the values. */
 static Undo *keep_u;                                /* the Undo of the sort running (a comparison may sort */
                                                     /* another list), NULL if it needs none; set only when eh */
-#define KEEP(dst, src, k) do { Undo *u_ = keep_u; u_->fd = (dst); u_->fs = (src); u_->fn = (k); } while (0)
 static I sorting[1];                                /* the items of a list while it is being sorted */
-enum { INT = 1, FLOAT, STR, OBJ };                  /* kinds of items whose ISLT is inline */
-static inline int islt(MS *ms, I x, I y) {          /* ISLT: opv(x, y, d, 0), its common cases inline */
-  int k = ms->kind;
-  return k == INT ? x < y : k == FLOAT ? dbl(x) < dbl(y) : k == STR ? pys_str_cmp((Str *)x, (Str *)y) < 0 :
-         k == OBJ ? pys_obj_cmp(ms->cls, 0, x, y) != 0 : opv(x, y, ms->d, 0);
-}
-#define LT(x, y) islt(ms, x, y)
-static void binarysort(MS *ms, I *a, I n, I ok) {   /* a[:ok] is sorted: binary insertion of the rest */
-  for (ok += !ok; ok < n; ok++) {
-    I L = 0, R = ok, x = a[ok];
-    do { I M = (L + R) >> 1; if (__builtin_unpredictable(LT(x, a[M]))) R = M; else L = M + 1; } while (L < R);   /* selects */
-    memmove(a + L + 1, a + L, (ok - L) * 8); a[L] = x;
-  }
-}
-static I count_run(MS *ms, I *a, I n) {             /* length of the run that starts a[:n], made ascending */
-  I k = 1, neq = 0;
-  while (k < n && !LT(a[k], a[k - 1])) k++;
-  if (k == n) return k;
-  if (k > 1) { if (LT(a[0], a[k - 1])) return k; rev(a, k); }   /* all equal so far: descending */
-  for (k++; k < n; k++) {                           /* descending: stretches of equal items are */
-    if (LT(a[k], a[k - 1])) { rev(a + k - neq - 1, neq + 1); neq = 0; }   /* reversed on the way, */
-    else if (LT(a[k - 1], a[k])) break;             /* so the final reversal keeps them in order */
-    else neq++;
-  }
-  rev(a + k - neq - 1, neq + 1); rev(a, k);
-  while (k < n && !LT(a[k], a[k - 1])) k++;         /* reversed, it may go on ascending */
-  return k;
-}
-/* gallop_left (right 0) and gallop_right (right 1): where key goes in the sorted a[:n], searching
-   outwards from a[hint]; the k with a[k-1] < key <= a[k], or a[k-1] <= key < a[k]. PRE(x) says x
-   goes before key: x < key for gallop_left, not key < x for gallop_right. */
-static I gallop(MS *ms, I key, I *a, I n, I hint, int right) {
-#define PRE(x) (right ? !LT(key, x) : LT(x, key))
-  I ofs = 1, last = 0, k;
-  if (PRE(a[hint])) {                               /* right, until a[hint+ofs] does not go before key */
-    I max = n - hint;
-    while (ofs < max && PRE(a[hint + ofs])) { last = ofs; ofs = (ofs << 1) + 1; }
-    if (ofs > max) ofs = max;
-    last += hint; ofs += hint;
-  } else {                                          /* left, until a[hint-ofs] goes before key */
-    I max = hint + 1;
-    while (ofs < max && !PRE(a[hint - ofs])) { last = ofs; ofs = (ofs << 1) + 1; }
-    if (ofs > max) ofs = max;
-    k = last; last = hint - ofs; ofs = hint - k;
-  }
-  for (last++; last < ofs;) { I m = last + ((ofs - last) >> 1); if (PRE(a[m])) last = m + 1; else ofs = m; }
-  return ofs;
-#undef PRE
-}
-static I *getmem(MS *ms, I need) {                  /* merge_getmem, growing geometrically */
-  if (need > ms->nt) {                               /* (ints and floats: nothing in it to scan) */
-    ms->nt = need > 2 * ms->nt ? need : 2 * ms->nt;
-    ms->t = ms->kind == INT || ms->kind == FLOAT ? pys_alloc_atomic(ms->nt * 8) : pys_alloc(ms->nt * 8);
-  }
-  return ms->t;
-}
-/* The merges, written once (MERGES) and compiled twice: merge_lo and merge_hi, where NOTE notes
-   nothing, are those merge_at calls for a sort that needs no Undo, the code they had before;
-   merge_lo_k and merge_hi_k, where NOTE is KEEP, those it calls (by merge_keep) when eh and
-   keep_u: a program without try or with does not keep them */
-#define MERGES(SFX, NOTE) \
-static void merge_lo##SFX(MS *ms, I *a, I na, I *b, I nb) {   /* na <= nb: a goes to the buffer, merge from the left */ \
-  I *d = a, *pa = memcpy(getmem(ms, na), a, na * 8), *pb = b, k, mg = ms->min_gallop;                                   \
-  *d++ = *pb++;                                                                                                         \
-  if (--nb == 0) goto done;                                                                                             \
-  if (na == 1) goto copyb;                                                                                              \
-  for (;;) {                                                                                                            \
-    I ac = 0, bc = 0, w;                            /* times a and b won in a row */                                    \
-    if (ms->kind == INT || ms->kind == FLOAT) do {  /* one item at a time: scalars by selects */                        \
-      w = LT(*pb, *pa); *d++ = w ? *pb : *pa;                                                                           \
-      pb += w; nb -= w; pa += !w; na -= !w; bc = w ? bc + 1 : 0; ac = w ? 0 : ac + 1;                                   \
-    } while (nb && na > 1 && ac < mg && bc < mg);   /* a step moves one side: all of CPython's exits */                 \
-    else for (;;) {                                 /* the others by branches */                                        \
-      NOTE(d, pa, na);                                                                                                  \
-      if (LT(*pb, *pa)) { *d++ = *pb++; bc++; ac = 0; if (--nb == 0 || bc >= mg) break; }                               \
-      else { *d++ = *pa++; ac++; bc = 0; if (--na == 1 || ac >= mg) break; }                                            \
-    }                                                                                                                   \
-    if (!nb) goto done;                                                                                                 \
-    if (na == 1) goto copyb;                                                                                            \
-    mg++;                                                                                                               \
-    do {                                            /* galloping */                                                     \
-      mg -= mg > 1; ms->min_gallop = mg;                                                                                \
-      NOTE(d, pa, na);                                                                                                  \
-      ac = k = gallop(ms, *pb, pa, na, 0, 1);                                                                           \
-      if (k) { memcpy(d, pa, k * 8); d += k; pa += k; na -= k; if (na == 1) goto copyb; if (!na) goto done; }           \
-      *d++ = *pb++;                                                                                                     \
-      if (--nb == 0) goto done;                                                                                         \
-      NOTE(d, pa, na);                                                                                                  \
-      bc = k = gallop(ms, *pa, pb, nb, 0, 0);                                                                           \
-      if (k) { memmove(d, pb, k * 8); d += k; pb += k; if ((nb -= k) == 0) goto done; }                                 \
-      *d++ = *pa++;                                                                                                     \
-      if (--na == 1) goto copyb;                                                                                        \
-    } while (ac >= MIN_GALLOP || bc >= MIN_GALLOP);                                                                     \
-    ms->min_gallop = ++mg;                          /* penalize leaving galloping mode */                               \
-  }                                                                                                                     \
-done:                                                                                                                   \
-  if (na) memcpy(d, pa, na * 8);                                                                                        \
-  return;                                                                                                               \
-copyb:                                              /* the last of a goes after the rest of b */                        \
-  memmove(d, pb, nb * 8); d[nb] = *pa;                                                                                  \
-}                                                                                                                       \
-static void merge_hi##SFX(MS *ms, I *a, I na, I *b, I nb) {   /* na > nb: b goes to the buffer, merge from the right */ \
-  I *t = memcpy(getmem(ms, nb), b, nb * 8), *d = b + nb, *pa = b, *pb = t + nb, k, mg = ms->min_gallop;                 \
-  *--d = *--pa;                                     /* d, pa, pb: just past the next slot, a's and b's last */          \
-  if (--na == 0) goto done;                                                                                             \
-  if (nb == 1) goto copya;                                                                                              \
-  for (;;) {                                                                                                            \
-    I ac = 0, bc = 0, w;                                                                                                \
-    if (ms->kind == INT || ms->kind == FLOAT) do {                                                                      \
-      w = LT(pb[-1], pa[-1]); *--d = w ? pa[-1] : pb[-1];                                                               \
-      pa -= w; na -= w; pb -= !w; nb -= !w; ac = w ? ac + 1 : 0; bc = w ? 0 : bc + 1;                                   \
-    } while (na && nb > 1 && ac < mg && bc < mg);                                                                       \
-    else for (;;) {                                                                                                     \
-      NOTE(d - nb, t, nb);                                                                                              \
-      if (LT(pb[-1], pa[-1])) { *--d = *--pa; ac++; bc = 0; if (--na == 0 || ac >= mg) break; }                         \
-      else { *--d = *--pb; bc++; ac = 0; if (--nb == 1 || bc >= mg) break; }                                            \
-    }                                                                                                                   \
-    if (!na) goto done;                                                                                                 \
-    if (nb == 1) goto copya;                                                                                            \
-    mg++;                                                                                                               \
-    do {                                                                                                                \
-      mg -= mg > 1; ms->min_gallop = mg;                                                                                \
-      NOTE(d - nb, t, nb);                                                                                              \
-      ac = k = na - gallop(ms, pb[-1], a, na, na - 1, 1);                                                               \
-      if (k) { d -= k; pa -= k; memmove(d, pa, k * 8); if ((na -= k) == 0) goto done; }                                 \
-      *--d = *--pb;                                                                                                     \
-      if (--nb == 1) goto copya;                                                                                        \
-      NOTE(d - nb, t, nb);                                                                                              \
-      bc = k = nb - gallop(ms, pa[-1], t, nb, nb - 1, 0);                                                               \
-      if (k) { d -= k; pb -= k; memcpy(d, pb, k * 8); nb -= k; if (nb == 1) goto copya; if (!nb) goto done; }           \
-      *--d = *--pa;                                                                                                     \
-      if (--na == 0) goto done;                                                                                         \
-    } while (ac >= MIN_GALLOP || bc >= MIN_GALLOP);                                                                     \
-    ms->min_gallop = ++mg;                                                                                              \
-  }                                                                                                                     \
-done:                                                                                                                   \
-  if (nb) memcpy(d - nb, t, nb * 8);                                                                                    \
-  return;                                                                                                               \
-copya:                                              /* the first of b goes before the rest of a */                      \
-  d -= na; pa -= na; memmove(d, pa, na * 8); d[-1] = pb[-1];                                                            \
-}
-#define NOTHING(dst, src, k)
-MERGES(, NOTHING)
-MERGES(_k, KEEP)
-static __attribute__((noinline)) void merge_keep(MS *ms, I *a, I na, I *b, I nb) {
-  if (na <= nb) merge_lo_k(ms, a, na, b, nb); else merge_hi_k(ms, a, na, b, nb);
-}
-static void merge_at(MS *ms, int i) {               /* merge pending runs i and i+1 */
-  Run *p = ms->p;
-  I *a = ms->a + p[i].s, na = p[i].n, *b = a + na, nb = p[i + 1].n, k;
-  p[i].n = na + nb;
-  if (i == ms->np - 3) p[i + 1] = p[i + 2];
-  ms->np--;
-  k = gallop(ms, *b, a, na, 0, 1);                  /* a[:k] and then b[nb:] are in place already */
-  a += k;
-  if (!(na -= k) || !(nb = gallop(ms, a[na - 1], b, nb, nb - 1, 0))) return;
-  if (eh && keep_u) { merge_keep(ms, a, na, b, nb); keep_u->fn = 0; }   /* every item is in the array again */
-  else if (na <= nb) merge_lo(ms, a, na, b, nb); else merge_hi(ms, a, na, b, nb);
-}
-static void found_new_run(MS *ms, I n2) {           /* powersort: merge the runs below of greater power */
-  if (!ms->np) return;
-  Run *p = ms->p + ms->np - 1;
-  I n = ms->n, a = 2 * p->s + p->n, b = a + p->n + n2;   /* powerloop: twice the two runs' midpoints */
-  int power = 0;
-  for (;; a <<= 1, b <<= 1) {                       /* the first bit where a/n and b/n differ */
-    power++;
-    if (a >= n) { a -= n; b -= n; } else if (b >= n) break;
-  }
-  while (ms->np > 1 && ms->p[ms->np - 2].power > power) merge_at(ms, ms->np - 2);
-  ms->p[ms->np - 1].power = power;
-}
 static void sort_undo(void *p) {
   Undo *u = p;
   if (u->fn) memcpy(u->fd, u->fs, u->fn * 8);
@@ -3027,6 +2834,21 @@ static void sort_undo(void *p) {
   u->l->len = u->n; u->l->cap = u->cap; u->l->a = u->a;
   keep_u = u->outer;
 }
+I pys_rt_eh(void) { return eh; }
+I *pys_rt_sorting(void) { return sorting; }
+Undo *pys_rt_keep_u(void) { return keep_u; }
+void pys_rt_set_keep_u(Undo *u) { keep_u = u; }
+Undo *pys_rt_sort_guard(List *l, I *a, I n, I cap, I rev) {   /* the Undo of a sort whose comparisons may raise */
+  Undo *u = pys_alloc(sizeof(Undo));
+  u->l = l; u->a = a; u->n = n; u->cap = cap; u->rev = rev != 0; u->outer = keep_u;
+  unwind_push(sort_undo, u);
+  return u;
+}
+void pys_rt_sort_note(I *dst, I *src, I k) { Undo *u = keep_u; u->fd = dst; u->fs = src; u->fn = k; }
+void pys_rt_sort_noted(void) { keep_u->fn = 0; }   /* every item is in the array again */
+void pys_list_sort_r(List *l, Str *d, I reverse);   /* runtime.py's, as the four below */
+void pys_rt_sort_items(List *l, Str *d, I reverse);   /* its timsort of items without a companion */
+void pys_list_sort(List *l, Str *d);
 List *pys_list_keyed(List *l, List *keys, I taken);
 void pys_list_unkey(List *l, List *p);
 List *pys_list_take(List *l);
@@ -3055,7 +2877,6 @@ static List *big_ranks(List *k) {   /* k's ints, some past 64 bits (BIGIDS), as 
   }
   r->len = n; return r;
 }
-void pys_list_sort_r(List *l, Str *d, I reverse);
 static void big_merge_sort(Mpz **v, Mpz **t, I n) {   /* v[0, n) by value, through t (n slots) */
   for (I w = 1; w < n; w *= 2) {
     for (I lo = 0; lo < n; lo += 2 * w) {
@@ -3079,7 +2900,7 @@ static void big_sort(List *l, Str *d, I reverse) {
     Mpz *m = lbig(l, i);
     if (m) { b[nb++] = m; neg += m->size < 0; } else l->a[k++] = l->a[i];
   }
-  l->len = k; l->ids = NULL; pys_list_sort_r(l, d, 0); l->len = n; l->ids = ids;
+  l->len = k; l->ids = NULL; pys_rt_sort_items(l, d, 0); l->len = n; l->ids = ids;
   big_merge_sort(b, b + nb, nb);
   memmove(l->a + neg, l->a, k * 8);
   for (I i = 0; i < n; i++) {
@@ -3089,69 +2910,14 @@ static void big_sort(List *l, Str *d, I reverse) {
   }
   if (reverse) { rev(l->a, n); rev(ids + 1, n); }
 }
-void pys_list_sort_r(List *l, Str *d, I reverse) {
-  if (big_list(l) && !list_has_big(l)) {   /* (promoting ints that fit: no companion entry to move) */
-    I *ids = l->ids; l->ids = NULL; pys_list_sort_r(l, d, reverse); l->ids = ids; return;
-  }
-  if (big_list(l)) { big_sort(l, d, reverse); return; }
-  if (l->ids && opt_in()) {
-    /* Numeric comparisons cannot call user code. Move a record containing the number
-       and its box through the same stable timsort, preserving NaN comparison order. The
-       records sort by K and the items' whole descriptor (K?i for int | None: K? alone
-       would compare the boxes), and the list gives its items up meanwhile, as for key=,
-       so a comparison with None that raises leaves them in the order the sort reached. */
-    I dn = d->len;
-    Str *kd = pys_alloc_atomic(sizeof(Str) + dn + 2);
-    kd->len = dn + 1; kd->chars1 = dn + 2; kd->s[0] = 'K'; memcpy(kd->s + 1, d->s, dn + 1);
-    List *t = pys_list_take(l);
-    pys_list_sort_r(pys_list_keyed(t, t, 1), kd, reverse); pys_list_give(t); return;
-  }
-  I n = l->len, cap = l->cap, *a = l->a, m = n, r = 0, c = *d->s;
-  MS ms = {.d = d->s, .kind = c == 'i' || c == 'b' ? INT : c == 'f' ? FLOAT : c == 's' ? STR : c == 'O' ? OBJ : 0,
-           .cls = c == 'O' ? ocls(d->s + 1) : 0, .a = a, .n = n, .min_gallop = MIN_GALLOP};
-  Undo *u = 0, *outer = keep_u;
-  if (eh && n > 1 && (ms.kind == OBJ || !ms.kind)) {   /* a comparison may raise into a try */
-    u = pys_alloc(sizeof(Undo));
-    u->l = l; u->a = a; u->n = n; u->cap = cap; u->rev = reverse != 0; u->outer = outer;
-    unwind_push(sort_undo, u);
-  }
-  if (eh) keep_u = u;
-  l->len = l->cap = 0; l->a = sorting;
-  if (n > 1) {
-    if (reverse) rev(a, n);                         /* reverse=True: reverse, sort stably, reverse back */
-    while (m >= 64) { r |= m & 1; m >>= 1; }        /* merge_compute_minrun */
-    m += r;
-    for (I lo = 0, k; lo < n; lo += k) {
-      k = count_run(&ms, a + lo, n - lo);
-      if (k < m) { I f = n - lo < m ? n - lo : m; binarysort(&ms, a + lo, f, k); k = f; }   /* extend to minrun */
-      found_new_run(&ms, k);
-      ms.p[ms.np++] = (Run){lo, k, 0};
-    }
-    while (ms.np > 1) {                             /* merge_force_collapse */
-      int i = ms.np - 2;
-      if (i > 0 && ms.p[i - 1].n < ms.p[i + 1].n) i--;
-      merge_at(&ms, i);
-    }
-    if (reverse) rev(a, n);
-  }
-  if (eh) { keep_u = outer; if (u) unwind_pop(); }
-  if (l->a != sorting) {                            /* items added meanwhile are dropped, as in CPython */
-    if (eh) { l->len = n; l->cap = cap; l->a = a; }
-    pys_fail("ValueError: list modified during sort");
-  }
-  l->len = n; l->cap = cap; l->a = a;
-}
-void pys_list_sort(List *l, Str *d) { pys_list_sort_r(l, d, 0); }
-/* key= (sorted(xs, key=f), xs.sort(key=f)): CPython sorts the keys and moves the values along with
-   them (its sortslice). Here each key and its value make a record {key, value}, and a list of the
-   records sorts by the descriptor K followed by the keys' (opv compares two records' first slots),
-   so the sort makes CPython's comparisons, in its order; the values then go back in the order of
-   the records (pys_list_unkey). xs.sort(key=f) gives its items up while compiled code calls f on
-   each (pys_list_take), as CPython's list does: it looks empty meanwhile, a change to it makes the
-   sort fail afterwards (pys_list_give), and a raise gives it its items back (untake): as they were
-   if a key call raised, else in the order the sort reached when a comparison raised. A list of
-   numbers with identity companions sorts through the same records and take/give, its items being
-   their own keys, so each box moves with its number (pys_list_sort_r). */
+void pys_rt_big_sort(List *l, Str *d, I reverse) { big_sort(l, d, reverse); }
+List *pys_rt_big_ranks(List *k) { return big_ranks(k); }
+/* key= sorts records of the keys and the items (runtime.py's pys_list_keyed). xs.sort(key=f) gives
+   its items up while compiled code calls f on each (pys_list_take), as CPython's list does: it
+   looks empty meanwhile, a change to it makes the sort fail afterwards (pys_list_give), and a raise
+   gives it its items back (untake): as they were if a key call raised, else in the order the sort
+   reached when a comparison raised. A list of numbers with identity companions sorts through the
+   same records and take/give, its items being their own keys, so each box moves with its number */
 typedef struct { List t; List *l, *p; } Taken;     /* the items l gave up, and the records sorting them */
 static void untake(void *p) {
   Taken *k = p;
@@ -3166,28 +2932,7 @@ List *pys_list_take(List *l) {
   if (eh) unwind_push(untake, k);
   return &k->t;
 }
-List *pys_list_keyed(List *l, List *keys, I taken) {   /* the records of l's items and their keys */
-  if (l->ids && opt_in()) pys_list_identity(l, l->ids[0]);
-  if (list_has_big(keys)) keys = big_ranks(keys);   /* (ints past 64 bits: sorted by their ranks) */
-  I n = l->len, width = l->ids && opt_in() ? 3 : 2;
-  if (l->ids && opt_in() && n > (INT64_MAX - 8) / (width * 8)) oom();
-  I *r = pys_alloc(n * width * 8 + 8);
-  List *p = pys_list_new(n);
-  for (I i = 0; i < n; i++) {
-    r[width * i] = keys->a[i]; r[width * i + 1] = l->a[i];
-    if (l->ids && opt_in()) r[width * i + 2] = l->ids[i + 1];
-    p->a[i] = (I)(r + width * i);
-  }
-  p->len = n;
-  if (taken) ((Taken *)l)->p = p;                    /* (l is what pys_list_take returned) */
-  return p;
-}
-void pys_list_unkey(List *l, List *p) {
-  for (I i = 0; i < p->len; i++) {
-    l->a[i] = ((I *)p->a[i])[1];
-    if (l->ids && opt_in()) l->ids[i + 1] = ((I *)p->a[i])[2];
-  }
-}
+void pys_rt_taken_records(List *t, List *p) { ((Taken *)t)->p = p; }   /* t: what pys_list_take returned */
 void pys_list_give(List *t) {
   Taken *k = (Taken *)t;
   int changed = k->l->a != sorting;                 /* items added meanwhile are dropped, as in CPython */

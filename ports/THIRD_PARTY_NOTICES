@@ -842,10 +842,10 @@ Software License, Version 1.0. Pystachy uses them under the Boost Software Licen
 whose text is in ryu/LICENSE-Boost; their copyright notice ("Copyright 2018 Ulf Adams") is kept in
 each file's header.
 
-CPython's list sort (runtime.c)
--------------------------------
+CPython's list sort (runtime.py)
+--------------------------------
 
-The list sort in runtime.c (the section that starts with "list.sort is CPython 3.13's
+The list sort in runtime.py (the section that starts with "list.sort(): CPython 3.13's
 timsort") is a port of the sort in CPython 3.13's Objects/listobject.c, designed in
 Objects/listsort.txt. It is a derivative work of Python and is used under the Python
 Software Foundation License Version 2, reproduced below.

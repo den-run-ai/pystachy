@@ -855,8 +855,8 @@ def machine_primitive(self, name: str, vals: list[Val]) -> Val:
         n = 0
         if name == "words":
             n = int(a[0]) if a[0].isdigit() else 0
-            if n < 1 or n > 16:
-                self.err("_rt.words() takes the count of words, from 1 to 16, as an int literal")
+            if n < 1 or n > 256:
+                self.err("_rt.words() takes the count of words, from 1 to 256, as an int literal")
         else:
             if not a[0].startswith("@rec.") or a[0][5:] not in RTRECORDS:
                 self.err("_rt.local() takes a record of the runtime (RTRECORDS) as a str literal")

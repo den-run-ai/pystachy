@@ -359,8 +359,8 @@ def primitives(heap):
         return heap.P(heap.new(8 * len(heap.records[rec]), "frame", rec))
 
     def words(n):
-        if not 1 <= n <= 16:
-            raise Fault(f"_rt.words({n}): from 1 to 16 words")
+        if not 1 <= n <= 256:
+            raise Fault(f"_rt.words({n}): from 1 to 256 words")
         return heap.P(heap.new(8 * n, "frame", "words"))
 
     def move(d, s, n):
