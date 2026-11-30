@@ -2623,9 +2623,9 @@ Dyn *pys_dyn_int(I v);
 Dyn *pys_dyn_big(I lo, void *hi);
 Dyn *pys_dyn_float(double x);
 extern const Dyn pys_dyn_none_box;
-static int dyn_eqitem(Dyn *a, Dyn *b);
-static int dyn_keyeq(Dyn *a, Dyn *b);
-static uint64_t hdyn(Dyn *x);
+I pys_rt_dyn_eqitem(Dyn *a, Dyn *b);   /* (runtime.py's: a container item's ==, identity first) */
+I pys_rt_hdyn(Dyn *x);
+I pys_dict_find_int_nobox(Dict *d, I value);   /* (runtime.py's probe of a typed int in an Any-keyed dict, which tools/dictprobe.c counts) */
 DynIter *pys_dyn_iter(Dyn *o);
 Dyn *pys_dyn_next(DynIter *it);
 static I dyn_user_len(Dyn *o);
@@ -2805,7 +2805,6 @@ static EqValue eqresolve(I v, const char *d) {
 }
 /* what the walks ask of this file: an item of dynamic values compared as a container's, an Mpz
    against a float without allocating, and EQ_PROBE (tools/eqprobe.c's count of comparisons) */
-I pys_rt_dyn_eqitem(Dyn *a, Dyn *b) { return dyn_eqitem(a, b); }
 static I mpz_cmp_float(Mpz *m, double d);
 I pys_rt_mpz_cmp_float(Mpz *m, double d) { return mpz_cmp_float(m, d); }
 #ifndef EQ_PROBE
@@ -3906,6 +3905,10 @@ DTYPE(pys_dyntype_intlist, DK_LIST, dd_intlist, dn_list); DTYPE(pys_dyntype_bigl
 DTYPE(pys_dyntype_dict, DK_DICT, dd_dict, dn_dict); DTYPE(pys_dyntype_tuple, DK_TUPLE, dd_tuple, dn_tuple);
 /* GC_NO_ROOT(pys_dyntype_type): immutable descriptor references only static strings. */
 DTYPE(pys_dyntype_type, DK_TYPE, dd_type, dn_type);
+/* the addresses of builtin DynTypes, for runtime.py, which has no address of a static: inlined into it */
+const DynType *pys_rt_dyntype_bigint(void) { return &pys_dyntype_bigint; }
+const DynType *pys_rt_dyntype_int(void) { return &pys_dyntype_int; }
+const DynType *pys_rt_dyntype_bool(void) { return &pys_dyntype_bool; }
 const Dyn pys_dyn_none_box = {&pys_dyntype_none, 0}; /* GC_NO_ROOT(pys_dyn_none_box, pys_dyn_true_box, pys_dyn_false_box): immutable scalar boxes reference only static type descriptors. */
 const Dyn pys_dyn_true_box = {&pys_dyntype_bool, 1}, pys_dyn_false_box = {&pys_dyntype_bool, 0};
 #define DI(v) {&pys_dyntype_int, v}
@@ -3961,6 +3964,7 @@ static Dyn *ddict(Dict *d) { return pys_dyn_ref(&pys_dyntype_dict, d); }
 static Dyn *dyn_list_at(Dyn *o, I i) {
   return dyn_native_list(o) ? pys_list_get_identity((List *)o->v, i, 1) : (Dyn *)pys_list_get((List *)o->v, i);
 }
+Dyn *pys_rt_dyn_list_at(Dyn *o, I i) { return dyn_list_at(o, i); }   /* (runtime.py's comparison of lists of two descriptors) */
 static I dyn_list_slot(Dyn *o, Dyn *v) {
   if (DKIND(v) != DK_INT) failf("TypeError: native list[int] requires int, got %s", DNAME(v));
   if (dwide(v) && o->t == &pys_dyntype_intlist) pys_fail(NARROW);
@@ -4038,21 +4042,6 @@ Dyn *pys_dyn_copy_list(Dyn *x) {
   return pys_dyn_ref(x->t, pys_list_copy((List *)x->v));
 }
 
-/* type(x) is type(y) of the boxes of DynTypes a and b (null where no box holds a value of that
-   type). Generators, functions and builtin iterators can have distinct storage descriptors
-   for one Python type. Only compiler-owned builtin iterator classes carry DF_ITER: a user
-   class with the same name remains distinct. This does not make their payloads interchangeable. */
-I pys_dyn_same_type(const DynType *a, const DynType *b) {
-  if (a == b) return 1;
-  if (!a || !b) return 0;
-  if (a->kind == DK_INT && b->kind == DK_INT) return 1;
-  if (a->kind == DK_LIST && b->kind == DK_LIST) return 1;
-  if (a->kind == DK_GEN && b->kind == DK_GEN) return 1;
-  if (a->kind == DK_FUNC && b->kind == DK_FUNC) return strcmp(a->name->s, b->name->s) == 0;
-  int ai = a->kind == DK_ITER || (a->kind == DK_OBJ && (a->flags & DF_ITER));
-  int bi = b->kind == DK_ITER || (b->kind == DK_OBJ && (b->flags & DF_ITER));
-  return ai && bi && strcmp(a->name->s, b->name->s) == 0;
-}
 /* x as a value of type t, which the compiler expects: its payload (None's is 0) where x has that
    type (pys_dyn_isa), else TypeError, where CPython would not check the annotation
    (docs/dynamic-any.md) */
@@ -4073,179 +4062,7 @@ Big pys_dyn_big_unbox(Dyn *x) {
 /* repr(), str(), truth, format() */
 Str *pys_dyn_repr(Dyn *x) { return pys_repr(x->v, x->t->desc); }
 Str *pys_dyn_str(Dyn *x) { return DKIND(x) == DK_STR ? (Str *)x->v : pys_repr(x->v, x->t->desc); }
-I pys_dyn_truth(Dyn *x) {
-  switch (DKIND(x)) {
-  case DK_NONE: return 0;
-  case DK_BOOL: case DK_INT: return x->v != 0;
-  case DK_FLOAT: return dbl(x->v) != 0;
-  case DK_STR: return ((Str *)x->v)->len != 0;
-  case DK_LIST: return ((List *)x->v)->len != 0;
-  case DK_DICT: return ((Dict *)x->v)->len != 0;
-  case DK_TUPLE: return ((VTuple *)x->v)->len != 0;
-  }
-  return 1;   /* an object of a class without __bool__ and __len__ (the program tests those first) */
-}
 
-/* ==, ordering and hash, also of a box in a container (descriptor A). Objects of one class, or of a
-   class and its subclass, compare as typed code compares them, through the program's helpers of the
-   class both are objects of (dhier); an object and another value, an object of an unrelated class
-   among them, as CPython's do_richcompare: the left operand's method, else the right one's reflected
-   method (dobj), else identity for == and != and TypeError for an ordering. There is no
-   NotImplemented (#499): the first method that runs gives the result. An unavailable compiled
-   body raises explicitly, rather than silently replacing the method with identity. */
-static const DynType *dhier(Dyn *a, Dyn *b) {
-  if (DKIND(a) != DK_OBJ || DKIND(b) != DK_OBJ) return 0;
-  return pys_dyn_role_isa(b, a->t) ? a->t : pys_dyn_role_isa(a, b->t) ? b->t : 0;
-}
-/* comparison k (0 ==, 1 !=, 2 <, 3 <=, 4 >, 5 >=) of the object a with b by a's class's own method,
-   which the program's helper calls with b as an Any value (pys_obj_cmp(-1 - id, 1 + k, a, b)): 0 or 1,
-   its result, 2 where a is no object or its class has no such method, as object's methods decline,
-   or 3 where its method's body cannot compile for b. Only absence may try the reflected method;
-   an unavailable body is not Python's NotImplemented and must never become a boolean result. */
-static I dobj(Dyn *a, Dyn *b, I k) {
-  if (DKIND(a) != DK_OBJ || !(a->t->flags & DF_X)) return 2;
-  I r = pys_obj_cmp(-1 - a->t->cls, 1 + k, a->v, (I)b);
-  if (r == 3) {
-    const char *method = k == 0 ? "__eq__" : k == 1 ? "__ne__" : k == 2 ? "__lt__" : k == 3 ? "__le__" : k == 4 ? "__gt__" : "__ge__";
-    failf("TypeError: unsupported dynamic comparison: %s.%s could not be compiled for %s", DNAME(a), method, DNAME(b));
-  }
-  return r;
-}
-/* Different list descriptors still denote the same Python type. Compare each payload
-   through its own item reader; decoding both with the left descriptor would reinterpret
-   integers as pointers (or pointers as integers). Keep the ordinary same-layout paths in
-   eqv/opv, including their existing treatment of nested dynamic graphs. A callback may
-   change either list, so lengths, and the ordering pair after equality, are read again. */
-static I dyn_list_compare(Dyn *a, Dyn *b, I op) {   /* op -1 ==, 0..3 ordering */
-  List *x = (List *)a->v, *y = (List *)b->v; I i = 0;
-  if (op < 0 && x->len != y->len) return 0;
-  while (i < x->len && i < y->len) {
-    Dyn *left = dyn_list_at(a, i), *right = dyn_list_at(b, i);
-    if (!dyn_eqitem(left, right)) break;
-    i++;
-  }
-  if (i >= x->len || i >= y->len)
-    return op < 0 ? x->len == y->len : cmpop((x->len > y->len) - (x->len < y->len), op);
-  if (op < 0) return 0;
-  Dyn *left = dyn_list_at(a, i), *right = dyn_list_at(b, i);
-  return pys_dyn_cmp(left, right, op);
-}
-I pys_dyn_eq(Dyn *a, Dyn *b) {
-  int ka = DKIND(a), kb = DKIND(b);
-  if (ka == DK_OBJ || kb == DK_OBJ) {
-    const DynType *t = dhier(a, b);
-    if (t) return t->flags & DF_EQ ? pys_obj_eq(t->cls, a->v, b->v) : a->v == b->v;   /* (x == x runs __eq__ too; a container's search tries identity first) */
-    I r = dobj(a, b, 0);
-    if (r == 2) r = dobj(b, a, 0);
-    return r >= 2 ? 0 : r;   /* (no method that runs: identity, and these are not one object) */
-  }
-  if (dnum(a) && dnum(b)) {
-    if (!dwide(a) && !dwide(b)) return a->v == b->v;
-    Big x = dbigint(a), y = dbigint(b); return pys_big_cmp(x.lo, x.hi, y.lo, y.hi) == 0;
-  }
-  if (ka == DK_FLOAT || kb == DK_FLOAT) {
-    if (ka == DK_FLOAT && kb == DK_FLOAT) return dbl(a->v) == dbl(b->v);
-    if (ka == DK_FLOAT && dnum(b)) { Big y = dbigint(b); return pys_big_cmp_float(y.lo, y.hi, dbl(a->v)) == 0; }
-    if (kb == DK_FLOAT && dnum(a)) { Big x = dbigint(a); return pys_big_cmp_float(x.lo, x.hi, dbl(b->v)) == 0; }
-    return 0;
-  }
-  if (ka != kb) return 0;
-  if (ka == DK_NONE) return 1;
-  if (ka == DK_FUNC) return a->t == b->t && a->v == b->v;   /* the same function, and object or env */
-  if (ka == DK_LIST && a->t != b->t) return dyn_list_compare(a, b, -1);
-  return eqv(a->v, b->v, a->t->desc->s);
-}
-/* a != b: where the class both objects are of (as for ==) or a subclass defines __ne__ (DF_NE),
-   the program's helper, pys_obj_cmp(-1 - id, 0, a, b), runs it as typed code does; else not ==,
-   as object.__ne__ inverts __eq__. An object and another value: as for ==, by __ne__ */
-I pys_dyn_ne(Dyn *a, Dyn *b) {
-  if (DKIND(a) == DK_OBJ || DKIND(b) == DK_OBJ) {
-    const DynType *t = dhier(a, b);
-    if (t) return t->flags & DF_NE ? pys_obj_cmp(-1 - t->cls, 0, a->v, b->v) != 0 : !pys_dyn_eq(a, b);
-    I r = dobj(a, b, 1);   /* (a's __ne__, else not its __eq__, as object.__ne__ inverts it) */
-    if (r == 2) r = dobj(b, a, 1);
-    return r >= 2 ? 1 : r;
-  }
-  return !pys_dyn_eq(a, b);
-}
-/* the items of a container: identity first, as CPython's PyObject_RichCompareBool (a float box
-   is a float object here, so a NaN equals itself in a list) */
-static int dyn_eqitem(Dyn *a, Dyn *b) { return a == b || (DKIND(a) != DK_FLOAT && a->t == b->t && a->v == b->v) || pys_dyn_eq(a, b); }
-/* two keys of an Any-keyed dict whose comparison runs no code (dlook, #780): 1 or 0 for boxes of
-   one type that compares by payload, a str by its bytes and an int or a bool by its value; else 2,
-   for dkeyeq to compare as dyn_eqitem does (1, 1.0 and True are one key; a NaN; objects) */
-static int dyn_keyeq(Dyn *a, Dyn *b) {
-  if (a->t != b->t) return 2;
-  int k = DKIND(a);
-  if (dwide(a)) return pys_mpz_cmp((Mpz *)a->v, (Mpz *)b->v) == 0;
-  return k == DK_STR ? a->v == b->v || pys_str_eq((Str *)a->v, (Str *)b->v) : k == DK_INT || k == DK_BOOL ? a->v == b->v : 2;
-}
-I pys_rt_dyn_keyeq(Dyn *a, Dyn *b) { return dyn_keyeq(a, b); }   /* (runtime.py's probes: 2 asks for the walk) */
-static _Noreturn NOMERGE void dyn_noorder(Dyn *a, Dyn *b, I op) {
-  failf("TypeError: '%s' not supported between instances of '%s' and '%s'", op == 0 ? "<" : op == 1 ? "<=" : op == 2 ? ">" : ">=", DNAME(a), DNAME(b));
-}
-I pys_dyn_cmp(Dyn *a, Dyn *b, I op) {   /* a OP b, op 0..3: < <= > >= */
-  int ka = DKIND(a), kb = DKIND(b);
-  if (ka == DK_OBJ || kb == DK_OBJ) {
-    const DynType *t = dhier(a, b);
-    if (t && (t->flags & DF_CMP)) return pys_obj_cmp(t->cls, op, a->v, b->v) != 0;
-    if (!t) {
-      I r = dobj(a, b, 2 + op);
-      if (r == 2) r = dobj(b, a, 2 + (op ^ 2));   /* (the reflected method: < and >, <= and >= swap) */
-      if (r < 2) return r;
-    }
-    dyn_noorder(a, b, op);
-  }
-  if (dnum(a) && dnum(b)) {
-    if (!dwide(a) && !dwide(b)) return cmpop((a->v > b->v) - (a->v < b->v), op);
-    Big x = dbigint(a), y = dbigint(b); return cmpop(pys_big_cmp(x.lo, x.hi, y.lo, y.hi), op);
-  }
-  if ((ka == DK_FLOAT || dnum(a)) && (kb == DK_FLOAT || dnum(b))) {
-    if (ka == DK_FLOAT && kb == DK_FLOAT) return opv(a->v, b->v, "f", op);
-    Big x = dbigint(ka == DK_FLOAT ? b : a);
-    I c = ka == DK_FLOAT ? -pys_big_cmp_float(x.lo, x.hi, dbl(a->v)) : pys_big_cmp_float(x.lo, x.hi, dbl(b->v));
-    return c == 2 || c == -2 ? 0 : cmpop(c, op);   /* (a NaN: unordered, every comparison false) */
-  }
-  if (ka != kb || (ka != DK_STR && ka != DK_LIST && ka != DK_TUPLE)) dyn_noorder(a, b, op);
-  if (ka == DK_LIST && a->t != b->t) return dyn_list_compare(a, b, op);
-  return opv(a->v, b->v, a->t->desc->s, op);
-}
-/* an Any key's hash (hkey): a str's cached one in one call, else pys_dyn_hash's, which is the same */
-static uint64_t hdyn(Dyn *x) { return (uint64_t)(DKIND(x) == DK_STR ? hstr((Str *)x->v) : pys_dyn_hash(x)); }
-I pys_rt_hdyn(Dyn *x) { return (I)hdyn(x); }          /* (an Any key's hash, runtime.py's hkey's) */
-I pys_dyn_hash(Dyn *x) {
-  switch (DKIND(x)) {
-  case DK_NONE: return NONE_HASH;
-  case DK_BOOL: case DK_INT: return dwide(x) ? pys_mpz_hash((Mpz *)x->v) : hint(x->v);
-  case DK_FLOAT: return hdbl(dbl(x->v));
-  case DK_STR: return hstr((Str *)x->v);
-  case DK_TUPLE: return htuple(((VTuple *)x->v)->a, ((VTuple *)x->v)->len, "A", 0);
-  case DK_OBJ: return x->t->flags & DF_HASH ? pys_obj_eq(-1 - x->t->cls, x->v, 0) : hptr(x->v);
-  case DK_FUNC: case DK_ITER: case DK_GEN: case DK_TYPE: return hptr(x->v);
-  }
-  failf("TypeError: unhashable type: '%s'", DNAME(x));
-}
-
-/* A typed integer query in a canonical Any dictionary, without materializing its box.
-   Return the entry, -1 for absence, or -2 before a comparison that needs the original
-   query object. The caller boxes its original value on that last path and repeats the
-   ordinary lookup. All comparisons before the fallback were pure, so this preserves
-   callback order, identity and mutation restarts. Hashes and probe order stay unchanged;
-   this helper neither allocates nor mutates the dictionary. */
-LOOKUP I pys_dict_find_int_nobox(Dict *d, I value) {
-  if (!d->size) return -1;
-  uint64_t h = (uint64_t)hint(value), m = d->size - 1;
-  for (uint64_t i = h & m, p = h;; p >>= 5, i = (i * 5 + p + 1) & m) {
-    DICT_PROBE();
-    int32_t e = d->idx[i];
-    if (!e) return -1;
-    if (e > 0 && d->hs[e - 1] == h) {
-      Dyn *key = (Dyn *)d->keys[e - 1];
-      if (key->t != &pys_dyntype_int && key->t != &pys_dyntype_bool) return -2;
-      if (key->v == value) return e - 1;
-    }
-  }
-}
 
 /* arithmetic: op 0..11 = + - * / // % ** << >> & | ^ (the program runs a class's dunders first) */
 /* GC_NO_ROOT(dops): operator names are C string literals. */
@@ -4443,10 +4260,10 @@ I pys_dyn_contains(Dyn *o, Dyn *k) {   /* k in o */
   switch (DKIND(o)) {
   case DK_LIST: {   /* (an __eq__ may change the list: re-read its length at every step) */
     List *l = (List *)o->v;
-    for (I i = 0; i < l->len; i++) if (dyn_eqitem(dyn_list_at(o, i), k)) return 1;
+    for (I i = 0; i < l->len; i++) if (pys_rt_dyn_eqitem(dyn_list_at(o, i), k)) return 1;
     return 0;
   }
-  case DK_TUPLE: { VTuple *t = (VTuple *)o->v; for (I i = 0; i < t->len; i++) if (dyn_eqitem((Dyn *)t->a[i], k)) return 1; return 0; }
+  case DK_TUPLE: { VTuple *t = (VTuple *)o->v; for (I i = 0; i < t->len; i++) if (pys_rt_dyn_eqitem((Dyn *)t->a[i], k)) return 1; return 0; }
   case DK_DICT: return pys_dict_has((Dict *)o->v, (I)k);
   case DK_STR:
     if (DKIND(k) != DK_STR) failf("TypeError: 'in <string>' requires string as left operand, not %s", DNAME(k));
@@ -4454,7 +4271,7 @@ I pys_dyn_contains(Dyn *o, Dyn *k) {   /* k in o */
   }
   if (DKIND(o) != DK_ITER && !o->t->iter) failf("TypeError: argument of type '%s' is not iterable", DNAME(o));
   DynIter *it = pys_dyn_iter(o);
-  for (Dyn *v; (v = pys_dyn_next(it));) if (dyn_eqitem(v, k)) return 1;
+  for (Dyn *v; (v = pys_dyn_next(it));) if (pys_rt_dyn_eqitem(v, k)) return 1;
   return 0;
 }
 /* Builtin iterators retain the original container and read its live items. Exhaustion is
@@ -4662,7 +4479,7 @@ Dyn *pys_dyn_list_method(Dyn *o, I op, Dyn *a, Dyn *b, Dyn *c) {
       if (stop < 0 && (stop += l->len) < 0) stop = 0;
     }
     for (I i = start; i < stop && i < l->len; i++) {
-      if (!dyn_eqitem(dyn_list_at(o, i), a)) continue;
+      if (!pys_rt_dyn_eqitem(dyn_list_at(o, i), a)) continue;
       if (op == 4) { count++; continue; }
       if (op == 5) return pys_dyn_int(i);
       if (i < l->len) pys_list_del(l, i);   /* an equality callback may have removed this index */
@@ -5012,7 +4829,7 @@ static int int_query_eq(I lo, Mpz *m, Dyn *query) {
   return pys_dyn_eq(DKIND(query) == DK_OBJ ? pys_dyn_big(lo, m) : &key, query);
 }
 LOOKUP I pys_dict_int_find_any(Dict *d, Dyn *query) {
-  uint64_t h = hdyn(query);                         /* hash once, even when empty */
+  uint64_t h = (uint64_t)pys_rt_hdyn(query);                         /* hash once, even when empty */
 restart:;
   if (!d->size) return -1;
   for (uint64_t mask = dmask(d), i = h & mask, p = h;; p >>= 5, i = (i * 5 + p + 1) & mask) {
@@ -5047,7 +4864,7 @@ _Noreturn NOMERGE void pys_rt_bkeyerr(Mpz *m) { bkeyerr(m); }
 /* has dict d no key k of the set's hash h (m: its Mpz past 64 bits; c: d keeps CPython's hashes) */
 I pys_rt_dict_lacks(Dict *d, I k, I h, Mpz *m, I c) { return (m ? dbfind(d, m, hbig(d, m), 0) : c ? dfind(d, k, (uint64_t)h, 0) : entry(d, k)) < 0; }
 LOOKUP I pys_set_int_find_any(Set *s, Dyn *query) {
-  I h = (I)hdyn(query);                             /* preserve __hash__ side effects */
+  I h = pys_rt_hdyn(query);                                           /* preserve __hash__ side effects */
 restart:;
   uint64_t mask = s->mask, i = (uint64_t)h & mask, perturb = (uint64_t)h;
   for (;; perturb >>= 5, i = (i * 5 + 1 + perturb) & mask) {

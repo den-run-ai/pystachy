@@ -563,7 +563,7 @@ container code move; the table gives the state and the order.
 | Lists and tuples | 840 | Next: the identity companion's entry points, counted tuples, `min`/`max`, then the sort. |
 | Strings | 620 | Slices, indexed text access and its hints, `chr`/`ord`, float text. Float formatting and parsing stay with libc. |
 | Descriptor walks' services | 230 | Stays: the marks of reprs under way, boxes, reflection records and the errors formatted without allocating. The walks are `runtime.py`'s. |
-| Dynamic values | 1,230 | Next: boxes, dispatch, the `Any` operators and their hashes; the keys that a descriptor describes, and their probes, are `runtime.py`'s. |
+| Dynamic values | 1,050 | `==`, `!=`, the orderings, the hashes and the truth of `Any` values are `runtime.py`'s. Next: their containers and iteration, then argument binding, then the operators (after #1771, which changes them). The boxes, the `DynType`s and the tests of a box's type (`pys_dyn_isa`, `pys_dyn_role_isa`) stay: `tools/lean_boundary` models those tests and reads `pys_dyn_ref` and `gc_box`'s C. |
 | Promoting ints and `math` | 930 | Last: needs `mpz/` beside it. libm wrappers keep their LLVM-specific guards. |
 
 Each step adds the records it needs to `RTRECORDS` and removes the accessors that

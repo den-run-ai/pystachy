@@ -1,6 +1,6 @@
 # pystachy: dynamic-any
 # A native list[int] and a list of Any values have different layouts, compared item by item
-# (runtime.c's dyn_list_compare): past an equal prefix, to the end of the shorter list, and
+# (runtime.py's dyn_list_compare): past an equal prefix, to the end of the shorter list, and
 # at a later item that differs, for equality and each ordering, in both operand orders.
 from typing import Any
 

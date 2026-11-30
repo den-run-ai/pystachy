@@ -6749,9 +6749,6 @@ def pys_obj_repr(c: int, a: int, b: int) -> str: ...
 def pys_exc_repr(e: _rt.Ptr) -> str: ...
 def pys_exc_type(e: _rt.Ptr) -> str: ...
 def pys_exc_id(e: _rt.Ptr) -> _rt.Ptr: ...
-def pys_dyn_eq(a: _rt.Ptr, b: _rt.Ptr) -> int: ...
-def pys_dyn_cmp(a: _rt.Ptr, b: _rt.Ptr, op: int) -> int: ...
-def pys_rt_dyn_eqitem(a: _rt.Ptr, b: _rt.Ptr) -> int: ...
 def pys_rt_mpz_digits(m: _rt.Ptr) -> _rt.Ptr: ...
 def pys_rt_mpz_cmp_float(m: _rt.Ptr, x: float) -> int: ...
 def pys_big_cmp(alo: int, ahi: _rt.Ptr, blo: int, bhi: _rt.Ptr) -> int: ...
@@ -7985,13 +7982,10 @@ def pys_rt_opv(a: int, b: int, d: _rt.Ptr, op: int) -> int:
 # FNV over a tuple's items' hashes. A probe of such keys compares a tuple of ints, bools and strs
 # in place (keq), and calls the walks' equality only for an item that may run the program's
 # code (dkeyeq), after which it starts again where an __eq__ changed the table or the entry, as
-# CPython's lookdict does. runtime.c keeps a dynamic value's hash and equality, the KeyErrors,
-# and the counts that tools/dictprobe.c takes of the generic hashes and the comparisons.
+# CPython's lookdict does. runtime.c keeps the KeyErrors and the counts that tools/dictprobe.c
+# takes of the generic hashes and the comparisons; a dynamic value's hash and equality are below.
 
 
-def pys_dyn_hash(x: _rt.Ptr) -> int: ...
-def pys_rt_hdyn(x: _rt.Ptr) -> int: ...
-def pys_rt_dyn_keyeq(a: _rt.Ptr, b: _rt.Ptr) -> int: ...
 def pys_rt_keyeq_probe() -> None: ...
 def pys_rt_hash_generic_probe() -> None: ...
 
@@ -8484,7 +8478,7 @@ def dict_look(d: _rt.Ptr, k: int, h: int, m: int, objs: int) -> int:
             if c == ord("T"):
                 eq = keq(x, k, s, True)
             elif c == ord("A") and _rt.byte_at(s, 1) == 0:
-                eq = pys_rt_dyn_keyeq(_rt.ptr(x), _rt.ptr(k))
+                eq = dyn_keyeq(_rt.ptr(x), _rt.ptr(k))
             if eq == 2:
                 eq = dkeyeq(d, e - 1, x, k)
                 ran = True
@@ -8554,6 +8548,401 @@ def pys_rt_set_eq(s: _rt.Ptr, j: int, x: int, k: int, add: int) -> int:
 def pys_rt_dfind_obj(d: _rt.Ptr, k: int, h: int) -> int:
     # the dicts' probe of a key that a descriptor describes, as theirs: k's idx slot, or below zero
     return dict_find_obj(d, k, h)
+
+
+# ---------- dynamic values: ==, ordering, hashes and truth of Any's boxes ----------
+# A box (runtime.c's Dyn) holds its type's DynType and a payload word. A DynType's kind (DK_*): 0
+# None, 1 bool, 2 int, 3 float, 4 str, 5 list, 6 dict, 7 tuple, 8 an object, 9 a function, 10 a
+# builtin iterator, 11 a generator, 12 a type. Its flags (DF_*): 1, 2, 4 and 16 the class's ==,
+# ordering, hash and != run the program's helpers; 32 its comparison methods take a value of any
+# type (dobj); 64 a compiler-owned iterator class; 128 an int past 64 bits, whose payload is its
+# Mpz. runtime.c keeps the boxes, their DynTypes and the tests of a box's type (pys_dyn_isa,
+# pys_dyn_role_isa), whose payload guards tools/lean_boundary checks; docs/dynamic-any.md gives
+# what these comparisons support.
+
+
+def pys_dyn_role_isa(x: _rt.Ptr, t: _rt.Ptr) -> int: ...
+def pys_big_cmp_float(lo: int, hi: _rt.Ptr, d: float) -> int: ...
+def pys_rt_dyntype_bigint() -> _rt.Ptr: ...
+def pys_rt_dyntype_int() -> _rt.Ptr: ...
+def pys_rt_dyntype_bool() -> _rt.Ptr: ...
+def pys_rt_dyn_list_at(o: _rt.Ptr, i: int) -> _rt.Ptr: ...
+
+
+@_rt.inline
+@_rt.unchecked
+def dtype(x: _rt.Ptr) -> _rt.Ptr:
+    return _rt.getp(x, "Dyn.t")
+
+
+@_rt.inline
+@_rt.unchecked
+def dkind(x: _rt.Ptr) -> int:
+    return _rt.get(_rt.getp(x, "Dyn.t"), "DynType.kind")
+
+
+@_rt.inline
+@_rt.unchecked
+def dval(x: _rt.Ptr) -> int:
+    return _rt.get(x, "Dyn.v")
+
+
+@_rt.inline
+@_rt.unchecked
+def dnum(x: _rt.Ptr) -> bool:
+    # an int or a bool
+    k = dkind(x)
+    return k == 2 or k == 1
+
+
+@_rt.inline
+@_rt.unchecked
+def dwide(x: _rt.Ptr) -> bool:
+    # an int past 64 bits (pys_dyntype_bigint's box), whose payload is its Mpz
+    return _rt.addr(_rt.getp(x, "Dyn.t")) == _rt.addr(pys_rt_dyntype_bigint())
+
+
+@_rt.inline
+@_rt.unchecked
+def dlo(x: _rt.Ptr) -> int:
+    # a number's 64-bit part as a promoting int's two words give it (0 past 64 bits), and dhi its Mpz
+    return 0 if dwide(x) else dval(x)
+
+
+@_rt.inline
+@_rt.unchecked
+def dhi(x: _rt.Ptr) -> _rt.Ptr:
+    return _rt.ptr(dval(x)) if dwide(x) else _rt.nil()
+
+
+@_rt.unchecked
+def dname(x: _rt.Ptr) -> str:
+    # the name of box x's type, for an error's text
+    return _rt.as_str(_rt.getp(_rt.getp(x, "Dyn.t"), "DynType.name"))
+
+
+@_rt.unchecked
+def same_name(a: _rt.Ptr, b: _rt.Ptr) -> bool:
+    return pys_str_eq(_rt.as_str(_rt.getp(a, "DynType.name")), _rt.as_str(_rt.getp(b, "DynType.name"))) != 0
+
+
+@_rt.unchecked
+def pys_dyn_same_type(a: _rt.Ptr, b: _rt.Ptr) -> int:
+    # type(x) is type(y) of the boxes of DynTypes a and b (null where no box holds a value of that
+    # type). Generators, functions and builtin iterators can have distinct storage descriptors for
+    # one Python type. Only compiler-owned builtin iterator classes carry DF_ITER: a user class
+    # with the same name remains distinct. This does not make their payloads interchangeable
+    if _rt.addr(a) == _rt.addr(b):
+        return 1
+    if _rt.null(a) or _rt.null(b):
+        return 0
+    ka = _rt.get(a, "DynType.kind")
+    kb = _rt.get(b, "DynType.kind")
+    if ka == kb and (ka == 2 or ka == 5 or ka == 11):
+        return 1
+    if ka == 9 and kb == 9:
+        return 1 if same_name(a, b) else 0
+    ai = ka == 10 or (ka == 8 and _rt.get(a, "DynType.flags") & 64 != 0)
+    bi = kb == 10 or (kb == 8 and _rt.get(b, "DynType.flags") & 64 != 0)
+    return 1 if ai and bi and same_name(a, b) else 0
+
+
+@_rt.unchecked
+def pys_dyn_truth(x: _rt.Ptr) -> int:
+    # bool(x): an object of a class without __bool__ and __len__ is true (the program tests those
+    # first)
+    k = dkind(x)
+    if k == 0:
+        return 0
+    if k == 1 or k == 2:
+        return 1 if dval(x) != 0 else 0
+    if k == 3:
+        return 1 if _rt.bits_float(dval(x)) != 0.0 else 0
+    if k == 4:
+        return 1 if _rt.get(_rt.ptr(dval(x)), "Str.len") != 0 else 0
+    if k == 5:
+        return 1 if _rt.get(_rt.ptr(dval(x)), "List.len") != 0 else 0
+    if k == 6:
+        return 1 if _rt.get(_rt.ptr(dval(x)), "Dict.len") != 0 else 0
+    if k == 7:
+        return 1 if _rt.get(_rt.ptr(dval(x)), "VTuple.len") != 0 else 0
+    return 1
+
+
+# ==, ordering and hash, also of a box in a container (descriptor A). Objects of one class, or of a
+# class and its subclass, compare as typed code compares them, through the program's helpers of the
+# class both are objects of (dhier); an object and another value, an object of an unrelated class
+# among them, as CPython's do_richcompare: the left operand's method, else the right one's reflected
+# method (dobj), else identity for == and != and TypeError for an ordering. There is no
+# NotImplemented (#499): the first method that runs gives the result. An unavailable compiled body
+# raises explicitly, rather than silently replacing the method with identity.
+
+
+@_rt.unchecked
+def dhier(a: _rt.Ptr, b: _rt.Ptr) -> _rt.Ptr:
+    if dkind(a) != 8 or dkind(b) != 8:
+        return _rt.nil()
+    if pys_dyn_role_isa(b, dtype(a)) != 0:
+        return dtype(a)
+    if pys_dyn_role_isa(a, dtype(b)) != 0:
+        return dtype(b)
+    return _rt.nil()
+
+
+@_rt.cold
+@_rt.noinline
+@_rt.unchecked
+def dobj_uncompiled(a: _rt.Ptr, b: _rt.Ptr, k: int) -> None:
+    m = "__eq__" if k == 0 else "__ne__" if k == 1 else "__lt__" if k == 2 else "__le__" if k == 3 else "__gt__" if k == 4 else "__ge__"
+    raise TypeError("unsupported dynamic comparison: " + dname(a) + "." + m + " could not be compiled for " + dname(b))
+
+
+@_rt.unchecked
+def dobj(a: _rt.Ptr, b: _rt.Ptr, k: int) -> int:
+    # comparison k (0 ==, 1 !=, 2 <, 3 <=, 4 >, 5 >=) of the object a with b by a's class's own
+    # method, which the program's helper calls with b as an Any value (pys_obj_cmp(-1 - id, 1 + k,
+    # a, b)): 0 or 1, its result, 2 where a is no object or its class has no such method, as
+    # object's methods decline, or 3 where its method's body cannot compile for b. Only absence may
+    # try the reflected method; an unavailable body is not Python's NotImplemented and must never
+    # become a boolean result
+    if dkind(a) != 8 or _rt.get(dtype(a), "DynType.flags") & 32 == 0:
+        return 2
+    r = pys_obj_cmp(-1 - _rt.get(dtype(a), "DynType.cls"), 1 + k, dval(a), _rt.addr(b))
+    if r == 3:
+        dobj_uncompiled(a, b, k)
+    return r
+
+
+@_rt.unchecked
+def dyn_list_compare(a: _rt.Ptr, b: _rt.Ptr, op: int) -> int:
+    # Lists of different descriptors (op -1 ==, 0..3 an ordering) still denote the same Python type.
+    # Compare each payload through its own item reader; decoding both with the left descriptor
+    # would reinterpret integers as pointers (or pointers as integers). Keep the ordinary
+    # same-layout paths in eqv/opv, including their existing treatment of nested dynamic graphs. A
+    # callback may change either list, so lengths, and the ordering pair after equality, are read
+    # again
+    x = _rt.ptr(dval(a))
+    y = _rt.ptr(dval(b))
+    i = 0
+    if op < 0 and _rt.get(x, "List.len") != _rt.get(y, "List.len"):
+        return 0
+    while i < _rt.get(x, "List.len") and i < _rt.get(y, "List.len"):
+        if pys_rt_dyn_eqitem(pys_rt_dyn_list_at(a, i), pys_rt_dyn_list_at(b, i)) == 0:
+            break
+        i += 1
+    if i >= _rt.get(x, "List.len") or i >= _rt.get(y, "List.len"):
+        xn = _rt.get(x, "List.len")
+        yn = _rt.get(y, "List.len")
+        if op < 0:
+            return 1 if xn == yn else 0
+        return 1 if cmpop((1 if xn > yn else 0) - (1 if xn < yn else 0), op) else 0
+    if op < 0:
+        return 0
+    return pys_dyn_cmp(pys_rt_dyn_list_at(a, i), pys_rt_dyn_list_at(b, i), op)
+
+
+@_rt.unchecked
+def pys_dyn_eq(a: _rt.Ptr, b: _rt.Ptr) -> int:
+    ka = dkind(a)
+    kb = dkind(b)
+    if ka == 8 or kb == 8:
+        t = dhier(a, b)
+        if not _rt.null(t):
+            # (x == x runs __eq__ too; a container's search tries identity first)
+            if _rt.get(t, "DynType.flags") & 1 != 0:
+                return pys_obj_eq(_rt.get(t, "DynType.cls"), dval(a), dval(b))
+            return 1 if dval(a) == dval(b) else 0
+        r = dobj(a, b, 0)
+        if r == 2:
+            r = dobj(b, a, 0)
+        return 0 if r >= 2 else r  # (no method that runs: identity, and these are not one object)
+    if dnum(a) and dnum(b):
+        if not dwide(a) and not dwide(b):
+            return 1 if dval(a) == dval(b) else 0
+        return 1 if pys_big_cmp(dlo(a), dhi(a), dlo(b), dhi(b)) == 0 else 0
+    if ka == 3 or kb == 3:
+        if ka == 3 and kb == 3:
+            return 1 if _rt.bits_float(dval(a)) == _rt.bits_float(dval(b)) else 0
+        if ka == 3 and dnum(b):
+            return 1 if pys_big_cmp_float(dlo(b), dhi(b), _rt.bits_float(dval(a))) == 0 else 0
+        if kb == 3 and dnum(a):
+            return 1 if pys_big_cmp_float(dlo(a), dhi(a), _rt.bits_float(dval(b))) == 0 else 0
+        return 0
+    if ka != kb:
+        return 0
+    if ka == 0:
+        return 1
+    if ka == 9:
+        # (the same function, and object or env)
+        return 1 if _rt.addr(dtype(a)) == _rt.addr(dtype(b)) and dval(a) == dval(b) else 0
+    if ka == 5 and _rt.addr(dtype(a)) != _rt.addr(dtype(b)):
+        return dyn_list_compare(a, b, -1)
+    return 1 if eqv(dval(a), dval(b), desc_of(_rt.getp(dtype(a), "DynType.desc"))) else 0
+
+
+@_rt.unchecked
+def pys_dyn_ne(a: _rt.Ptr, b: _rt.Ptr) -> int:
+    # a != b: where the class both objects are of (as for ==) or a subclass defines __ne__ (DF_NE),
+    # the program's helper, pys_obj_cmp(-1 - id, 0, a, b), runs it as typed code does; else not ==,
+    # as object.__ne__ inverts __eq__. An object and another value: as for ==, by __ne__
+    if dkind(a) == 8 or dkind(b) == 8:
+        t = dhier(a, b)
+        if not _rt.null(t):
+            if _rt.get(t, "DynType.flags") & 16 != 0:
+                return 1 if pys_obj_cmp(-1 - _rt.get(t, "DynType.cls"), 0, dval(a), dval(b)) != 0 else 0
+            return 0 if pys_dyn_eq(a, b) != 0 else 1
+        r = dobj(a, b, 1)  # (a's __ne__, else not its __eq__, as object.__ne__ inverts it)
+        if r == 2:
+            r = dobj(b, a, 1)
+        return 1 if r >= 2 else r
+    return 0 if pys_dyn_eq(a, b) != 0 else 1
+
+
+@_rt.unchecked
+def pys_rt_dyn_eqitem(a: _rt.Ptr, b: _rt.Ptr) -> int:
+    # the items of a container: identity first, as CPython's PyObject_RichCompareBool (a float box is
+    # a float object here, so a NaN equals itself in a list)
+    if _rt.addr(a) == _rt.addr(b):
+        return 1
+    if dkind(a) != 3 and _rt.addr(dtype(a)) == _rt.addr(dtype(b)) and dval(a) == dval(b):
+        return 1
+    return 1 if pys_dyn_eq(a, b) != 0 else 0
+
+
+@_rt.unchecked
+def dyn_keyeq(a: _rt.Ptr, b: _rt.Ptr) -> int:
+    # two keys of an Any-keyed dict whose comparison runs no code (the probes', #780): 1 or 0 for
+    # boxes of one type that compares by payload, a str by its bytes and an int or a bool by its
+    # value; else 2, for dkeyeq to compare as pys_rt_dyn_eqitem does (1, 1.0 and True are one key;
+    # a NaN; objects)
+    if _rt.addr(dtype(a)) != _rt.addr(dtype(b)):
+        return 2
+    k = dkind(a)
+    if dwide(a):
+        return 1 if pys_mpz_cmp(_rt.ptr(dval(a)), _rt.ptr(dval(b))) == 0 else 0
+    if k == 4:
+        if dval(a) == dval(b):
+            return 1
+        return 1 if pys_str_eq(_rt.as_str(_rt.ptr(dval(a))), _rt.as_str(_rt.ptr(dval(b)))) != 0 else 0
+    if k == 2 or k == 1:
+        return 1 if dval(a) == dval(b) else 0
+    return 2
+
+
+@_rt.cold
+@_rt.noinline
+@_rt.unchecked
+def dyn_noorder(a: _rt.Ptr, b: _rt.Ptr, op: int) -> None:
+    raise TypeError("'" + ("<" if op == 0 else "<=" if op == 1 else ">" if op == 2 else ">=")
+                    + "' not supported between instances of '" + dname(a) + "' and '" + dname(b) + "'")
+
+
+@_rt.unchecked
+def pys_dyn_cmp(a: _rt.Ptr, b: _rt.Ptr, op: int) -> int:
+    # a OP b, op 0..3: < <= > >=
+    ka = dkind(a)
+    kb = dkind(b)
+    if ka == 8 or kb == 8:
+        t = dhier(a, b)
+        if not _rt.null(t) and _rt.get(t, "DynType.flags") & 2 != 0:
+            return 1 if pys_obj_cmp(_rt.get(t, "DynType.cls"), op, dval(a), dval(b)) != 0 else 0
+        if _rt.null(t):
+            r = dobj(a, b, 2 + op)
+            if r == 2:
+                r = dobj(b, a, 2 + (op ^ 2))  # (the reflected method: < and >, <= and >= swap)
+            if r < 2:
+                return r
+        dyn_noorder(a, b, op)
+        return 0  # (not reached)
+    if dnum(a) and dnum(b):
+        if not dwide(a) and not dwide(b):
+            return 1 if cmpop((1 if dval(a) > dval(b) else 0) - (1 if dval(a) < dval(b) else 0), op) else 0
+        return 1 if cmpop(pys_big_cmp(dlo(a), dhi(a), dlo(b), dhi(b)), op) else 0
+    if (ka == 3 or dnum(a)) and (kb == 3 or dnum(b)):
+        if ka == 3 and kb == 3:
+            return 1 if opv(dval(a), dval(b), str_bytes("f"), op) else 0
+        c = 0
+        if ka == 3:
+            c = -pys_big_cmp_float(dlo(b), dhi(b), _rt.bits_float(dval(a)))
+        else:
+            c = pys_big_cmp_float(dlo(a), dhi(a), _rt.bits_float(dval(b)))
+        return 0 if c == 2 or c == -2 else 1 if cmpop(c, op) else 0  # (a NaN: unordered, every comparison false)
+    if ka != kb or (ka != 4 and ka != 5 and ka != 7):
+        dyn_noorder(a, b, op)
+    if ka == 5 and _rt.addr(dtype(a)) != _rt.addr(dtype(b)):
+        return dyn_list_compare(a, b, op)
+    return 1 if opv(dval(a), dval(b), desc_of(_rt.getp(dtype(a), "DynType.desc")), op) else 0
+
+
+@_rt.unchecked
+def pys_rt_hdyn(x: _rt.Ptr) -> int:
+    # an Any key's hash (hkey's): a str's cached one in one call, else pys_dyn_hash's, which is the same
+    if dkind(x) == 4:
+        return pys_rt_str_hash(_rt.ptr(dval(x)))
+    return pys_dyn_hash(x)
+
+
+@_rt.cold
+@_rt.noinline
+@_rt.unchecked
+def dyn_unhashable(x: _rt.Ptr) -> None:
+    raise TypeError("unhashable type: '" + dname(x) + "'")
+
+
+@_rt.unchecked
+def pys_dyn_hash(x: _rt.Ptr) -> int:
+    k = dkind(x)
+    if k == 0:
+        return 4238894112  # (hash(None) since CPython 3.12)
+    if k == 1 or k == 2:
+        return pys_mpz_hash(_rt.ptr(dval(x))) if dwide(x) else pys_rt_hash_long(dval(x))
+    if k == 3:
+        return pys_rt_hash_float(_rt.bits_float(dval(x)))
+    if k == 4:
+        return pys_rt_str_hash(_rt.ptr(dval(x)))
+    if k == 7:
+        t = _rt.ptr(dval(x))
+        return pys_rt_htuple(vtuple_items(t), _rt.get(t, "VTuple.len"), str_bytes("A"), 0)
+    if k == 8:
+        if _rt.get(dtype(x), "DynType.flags") & 4 != 0:
+            return pys_obj_eq(-1 - _rt.get(dtype(x), "DynType.cls"), dval(x), 0)
+        return pys_hash_id(_rt.ptr(dval(x)))
+    if k == 9 or k == 10 or k == 11 or k == 12:
+        return pys_hash_id(_rt.ptr(dval(x)))
+    dyn_unhashable(x)
+    return 0  # (not reached)
+
+
+@_rt.noinline
+@_rt.unchecked
+def pys_dict_find_int_nobox(d: _rt.Ptr, value: int) -> int:
+    # A typed integer query in a canonical Any dictionary, without materializing its box. Return
+    # the entry, -1 for absence, or -2 before a comparison that needs the original query object.
+    # The caller boxes its original value on that last path and repeats the ordinary lookup. All
+    # comparisons before the fallback were pure, so this preserves callback order, identity and
+    # mutation restarts. Hashes and probe order stay unchanged; this helper neither allocates nor
+    # mutates the dictionary
+    if _rt.get(d, "Dict.size") == 0:
+        return -1
+    h = pys_rt_hash_long(value)
+    m = _rt.get(d, "Dict.size") - 1
+    i = h & m
+    p = h
+    while True:
+        pys_rt_probe()
+        e = _rt.i32_at(_rt.getp(d, "Dict.idx"), i)
+        if e == 0:
+            return -1
+        if e > 0 and _rt.word(_rt.getp(d, "Dict.hs"), e - 1) == h:
+            key = _rt.ptr(_rt.word(_rt.getp(d, "Dict.keys"), e - 1))
+            t = _rt.addr(dtype(key))
+            if t != _rt.addr(pys_rt_dyntype_int()) and t != _rt.addr(pys_rt_dyntype_bool()):
+                return -2
+            if dval(key) == value:
+                return e - 1
+        p = _rt.lshr(p, 5)
+        i = dict_step(i, p, m)
+    return -1  # (not reached)
 
 
 # ---------- floats and ints: division, conversion, rounding, comparison ----------

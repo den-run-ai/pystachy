@@ -744,20 +744,30 @@ class CSide:
         self.eqs += 1
 
     # ---- and what runtime.py's hashes and probes of keys by descriptor ask of runtime.c: the counts
-    # that tools/dictprobe.c takes, and a dynamic value's hash and equality, which the model has none of
+    # that tools/dictprobe.c takes, and for a dynamic value, which the model has none of, the
+    # addresses of builtin DynTypes, a box's type test and a boxed list's item
     def pys_rt_keyeq_probe(self):
         self.keyeqs += 1
 
     def pys_rt_hash_generic_probe(self):
         self.generic_hashes += 1
 
-    def pys_dyn_hash(self, x):
+    def pys_dyn_role_isa(self, x, t):
         raise Fault("the model has no dynamic values")
 
-    def pys_rt_hdyn(self, x):
+    def pys_big_cmp_float(self, lo, hi, d):
         raise Fault("the model has no dynamic values")
 
-    def pys_rt_dyn_keyeq(self, a, b):
+    def pys_rt_dyntype_bigint(self):
+        raise Fault("the model has no dynamic values")
+
+    def pys_rt_dyntype_int(self):
+        raise Fault("the model has no dynamic values")
+
+    def pys_rt_dyntype_bool(self):
+        raise Fault("the model has no dynamic values")
+
+    def pys_rt_dyn_list_at(self, o, i):
         raise Fault("the model has no dynamic values")
 
     NAMES = ("pys_alloc pys_alloc_atomic pys_rt_raw pys_rt_oom pys_rt_opt_in pys_rt_empty_list pys_rt_empty_atomic "
@@ -767,8 +777,8 @@ class CSide:
              "pys_rt_printable pys_rt_mpz_digits pys_rt_mpz_cmp_float pys_big_cmp pys_rt_rec_deep pys_rt_digits_deep "
              "pys_rt_order_error pys_rt_eq_probe "
              "pys_mpz_hash pys_mpz_cmp pys_rt_set_keyerr pys_rt_bkeyerr pys_rt_dict_lacks pys_rt_probe pys_rt_hash_str "
-             "pys_big_box pys_rt_dict_keyerr pys_rt_keyeq_probe pys_rt_hash_generic_probe pys_dyn_hash pys_rt_hdyn "
-             "pys_rt_dyn_keyeq").split()
+             "pys_big_box pys_rt_dict_keyerr pys_rt_keyeq_probe pys_rt_hash_generic_probe pys_dyn_role_isa "
+             "pys_big_cmp_float pys_rt_dyntype_bigint pys_rt_dyntype_int pys_rt_dyntype_bool pys_rt_dyn_list_at").split()
 
     def install(self, module):
         # give module (runtime.py, loaded) these in place of its declarations
