@@ -176,32 +176,6 @@ test("embedded guests hold a million frames and wait for each tool on the caller
   await assert.rejects(run(toolCaller(), { tools: [] }), /tools must be a Map/);
 });
 
-test("a tool may answer with a promise, which the guest waits for within the deadline", async (t) => {
-  const path = join(await temp(t), "err");
-  const fd = await open(path, "w");
-  try {
-    const run = createRunner("unused-runtime.wasm");
-    const later = (value, ms = 20) => () => new Promise((resolve) => setTimeout(() => resolve(value), ms));
-    const options = (tool, more) => ({ tools: new Map([["", tool]]), stderr: fd.fd, ...more });
-    assert.equal(await run(toolCaller(), options(async () => "abcd")), 4);
-    assert.equal(await run(toolCaller(), options(later("abcde"), { executionTimeoutMs: 2000 })), 5);
-    assert.equal(await run(toolCaller(), options(async () => { throw new Error("async tool failed"); })), 134);
-    assert.equal(await run(toolCaller(), options(async () => 42)), 134);
-    assert.equal(await run(toolCaller(), options(() => ({ then() { throw new Error("bad thenable"); } }))), 134);
-    // a promise that settles after the deadline ended the run reaches no guest
-    await assert.rejects(run(toolCaller(), options(later("late", 100), { executionTimeoutMs: 30 })),
-      { code: "ERR_SCRIPT_EXECUTION_TIMEOUT" });
-    await assert.rejects(run(toolCaller(), options(() => new Promise(() => {}), { executionTimeoutMs: 30 })),
-      { code: "ERR_SCRIPT_EXECUTION_TIMEOUT" });
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    assert.equal(await run(toolCaller(), options(() => "xy")), 2);
-  } finally {
-    await fd.close();
-  }
-  assert.match(await readFile(path, "utf8"),
-    /^wasm trap: async tool failed\nwasm trap: tool  must return a Unicode string\nwasm trap: bad thenable\n$/);
-});
-
 test("embedded runs cannot close or renumber borrowed stdio or mount directories", async (t) => {
   const handle = await open(join(await temp(t), "stdout"), "w");
   try {
@@ -267,4 +241,30 @@ console.log(await run(module));
   assert.equal(child.error, undefined);
   assert.equal(child.status, 0, child.stderr);
   assert.deepEqual(child.stdout.trim().split("\n"), ["7", "DataCloneError", "7"]);
+});
+
+test("a tool may answer with a promise, which the guest waits for within the deadline", async (t) => {
+  const path = join(await temp(t), "err");
+  const fd = await open(path, "w");
+  try {
+    const run = createRunner("unused-runtime.wasm");
+    const later = (value, ms = 20) => () => new Promise((resolve) => setTimeout(() => resolve(value), ms));
+    const options = (tool, more) => ({ tools: new Map([["", tool]]), stderr: fd.fd, ...more });
+    assert.equal(await run(toolCaller(), options(async () => "abcd")), 4);
+    assert.equal(await run(toolCaller(), options(later("abcde"), { executionTimeoutMs: 2000 })), 5);
+    assert.equal(await run(toolCaller(), options(async () => { throw new Error("async tool failed"); })), 134);
+    assert.equal(await run(toolCaller(), options(async () => 42)), 134);
+    assert.equal(await run(toolCaller(), options(() => ({ then() { throw new Error("bad thenable"); } }))), 134);
+    // a promise that settles after the deadline ended the run reaches no guest
+    await assert.rejects(run(toolCaller(), options(later("late", 100), { executionTimeoutMs: 30 })),
+      { code: "ERR_SCRIPT_EXECUTION_TIMEOUT" });
+    await assert.rejects(run(toolCaller(), options(() => new Promise(() => {}), { executionTimeoutMs: 30 })),
+      { code: "ERR_SCRIPT_EXECUTION_TIMEOUT" });
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    assert.equal(await run(toolCaller(), options(() => "xy")), 2);
+  } finally {
+    await fd.close();
+  }
+  assert.match(await readFile(path, "utf8"),
+    /^wasm trap: async tool failed\nwasm trap: tool  must return a Unicode string\nwasm trap: bad thenable\n$/);
 });

@@ -238,8 +238,7 @@ print("open", states.count("open"))
 status. Options are `args`, `env`, `stdin` (text or bytes), `stdout` and `stderr` callbacks,
 `tools` and `files`, a `Map` of absolute paths to bytes that the program reads and may
 change. A snippet that the direct emitter refuses rejects with code 3: there is no LLVM
-fallback. Tools must answer synchronously: a promise traps the guest, which runs on the
-calling thread and cannot wait for one. The program shares the page's stack: in
+fallback. Tools must answer synchronously. The program shares the page's stack: in
 Chromium a page held 5,000 frames of a small recursive function but not 10,000, where a
 program that raises `sys.setrecursionlimit()` traps (status 134) and loses its buffered
 output, as Node's main thread did before its guests moved to threads. In Chromium on Linux
