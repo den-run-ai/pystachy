@@ -1209,7 +1209,8 @@ def gen_for(fn, classes=None, functions=(), holes=None):
             if i.op == "rt":
                 require(i.s in specs.RUNTIME, f"no RUNTIME entry for {i.s}")
                 g.runtime(specs.RUNTIME[i.s].split("|")[2] or "pys_" + i.s.replace(".", "_"))
-            if i.k > 0 and (i.op == "empty.kind" or (i.op == "rt" and i.s in ("list.new", "dict.new", "set.new"))):
+            # (an empty.kind without its one operand names no type: the verifier reports its shape)
+            if holes is None and i.k > 0 and ((i.op == "empty.kind" and len(i.a) == 1) or (i.op == "rt" and i.s in ("list.new", "dict.new", "set.new"))):
                 own.extend([""] * (i.k + 1 - len(own)))
                 t = i.a[0].t if i.op == "empty.kind" else i.t
                 if "?" not in t:

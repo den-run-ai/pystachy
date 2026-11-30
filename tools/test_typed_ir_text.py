@@ -761,16 +761,27 @@ entry:
   %t1 = empty.kind hole=4 (dict[int,int] %a0)
   ret.none
 }
+
+function @an_empty_kind_without_its_container() -> None {
+entry:
+  ; expected-error {{empty.kind with 0 operands, where the operation table has 1}}
+  %t1 = empty.kind hole=4
+  ret.none
+}
 """
 
     def test_a_container_made_empty_has_its_holes_type(self):
         source = self.HOLES.replace("VERSION", str(text.TEXT_VERSION))
         self.assertEqual(text.verify_errors(source), [])
-        self.assertEqual(sum(1 for e in text.expectations(source) if e), 4)
-        # (a function alone names no module's holes: each has the type its own op gives it)
-        alone = text.format_function(text.parse_function(next(t for t in source.split("\n\n") if "@a_list_typed_apart" in t)))
-        self.assertIn("list.new hole=1 (int 0) : list[int]", alone)
-        self.assertEqual(text.verify_errors(alone), [])
+        self.assertEqual(sum(1 for e in text.expectations(source) if e), 5)
+        # (a function alone names no module's holes: each has the type its own op gives it, and an
+        # op of the wrong shape names none, which the verifier reports as of any function; the
+        # function printed alone has no expected-error comments)
+        shape = "@an_empty_kind_without_its_container: unexpected error in block entry: empty.kind with 0 operands, where the operation table has 1"
+        for name, op, errors in (("@a_list_typed_apart", "list.new hole=1 (int 0) : list[int]", []), ("@an_empty_kind_without", "empty.kind hole=4\n", [shape])):
+            alone = text.format_function(text.parse_function(next(t for t in source.split("\n\n") if name in t)))
+            self.assertIn(op, alone)
+            self.assertEqual(text.verify_errors(alone), errors)
 
     def test_a_class_read_needs_a_test_of_the_objects_class_word(self):
         source = self.CLASS_READS.read_text()
