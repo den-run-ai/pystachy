@@ -6371,6 +6371,17 @@ def dyn_packed_invoke(self, f: FnInfo, fm: FnInfo, pre: list[Val], pos: Val, kws
         self.xtry = previous
 
 
+def gen_dyn_packed_fixed(self, t: str) -> bool:
+    # whether runtime unpacking binds the arguments of function value type t (dyn_packed_invoke):
+    # a function with retained parameter names and a fixed signature, no *args or **kwargs
+    fm = dyn_packed_function(self, t)
+    return fm is not None and gen_dyn_packed_fixed_fn(self, fm)
+
+
+def gen_dyn_packed_fixed_fn(self, fm: FnInfo) -> bool:
+    return fm.bad == "" and fm.vararg < 0 and fm.kwarg < 0 and not fm.pyexport and len(fm.defaults) == len(fm.params)
+
+
 def dyn_packed_body(self, f: FnInfo, o: Val, pos: Val, kws: Val, method: str) -> None:
     # One runtime binder per reachable fixed signature, independent of the
     # number of argument lengths or keyword combinations a program supplies.

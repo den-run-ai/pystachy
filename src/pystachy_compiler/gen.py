@@ -165,6 +165,8 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_fn_takes as dynamic_dyn_fn_takes,
     gen_dyn_fn_type as dynamic_dyn_fn_type,
     gen_dyn_fresh as dynamic_dyn_fresh,
+    gen_dyn_packed_fixed as dynamic_dyn_packed_fixed,
+    gen_dyn_packed_fixed_fn as dynamic_dyn_packed_fixed_fn,
     gen_dyn_getattr as dynamic_dyn_getattr,
     gen_dyn_getitem as dynamic_dyn_getitem,
     gen_dyn_global_ahead as dynamic_dyn_global_ahead,
@@ -2637,6 +2639,12 @@ class Gen:
 
     def dyn_fresh(self, v: Val) -> Val:
         return dynamic_dyn_fresh(self, v)
+
+    def dyn_packed_fixed(self, t: str) -> bool:
+        return dynamic_dyn_packed_fixed(self, t)
+
+    def dyn_packed_fixed_fn(self, fm: FnInfo) -> bool:
+        return dynamic_dyn_packed_fixed_fn(self, fm)
 
     def dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
         return dynamic_dyn_fallback(self, f, key, ps)
