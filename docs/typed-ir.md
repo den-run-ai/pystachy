@@ -1220,7 +1220,8 @@ decides a fixed tuple's slots while its function is printed.
   to the classes its module declares, `fields.tir` its `field.addr` rule to their structs
   (see [text form](#text-form)), and `structure.tir` its [control-flow](#control-flow) rules.
 - `tools/test_typed_ir_compile.py` (in `make check-fast`) prints a sample of programs' modules,
-  compiles them from text and requires the compiler's LLVM byte for byte;
+  verifies and compiles them from text and requires the compiler's LLVM byte for byte, and a
+  module whose text breaks a verifier rule is not lowered;
   `tools/typed_ir_text.py roundtrip` measures it for any programs.
 - `make check-runtime` checks runtime signature/effect declarations.
 - `make irsame` and `make irsame-py` compare a refactor's IR, diagnostics and exit status with a
@@ -1274,7 +1275,7 @@ layouts, which the verifier reads (the module's other attributes and lowering's 
 below, are left out here):
 
 ```text
-module version=2 complete opts=[...] {
+module version=3 complete opts=[...] {
   class Both base=Storage roles=[Reader] tag=1 fields=[" class":int value:int " Storage.0":bool " Storage.box.0":dyn] flags=[value:2] boxes=[value:3]
   class Reader overlaps=[Storage] tag=2 fields=[" class":int]
   class Storage overlaps=[Reader] tag=3 fields=[" class":int value:int] flags=[value:2] boxes=[value:3]
@@ -1310,7 +1311,7 @@ program with a class, a dict filled after it was made empty and a recursive func
 its declarations left out):
 
 ```text
-module version=2 complete opts=[charslots listget listguard dictfuse tupleiter listfast moduleints fieldtbaa tupleret unionslots nullcheck allocelide callbacks] {
+module version=3 complete opts=[charslots listget listguard dictfuse tupleiter listfast moduleints fieldtbaa tupleret unionslots nullcheck allocelide callbacks] {
   class Point fields=[x:int y:int]
   hole 1 type=dict[str,int]
   global @g.counts type=dict[?,?]
@@ -1348,16 +1349,31 @@ function @f.fact(n: int) -> int effects="R I" name=fact rdepth=%t1 closed {
 | `IFn.ps`, `pads` and `n` | derived from the parameters not typed `None`, the landing ops and the largest number the function names (its casts' too); the printer names a function whose `ps` or `pads` differ `unsupported` |
 | Lowering's own state (`Gen.out`, `tbaa`, `ftags`, `coros`, `rangeused` and its other flags) | none: lowering starts it empty |
 
+The module also holds what the [verifier](#validation) reads beyond its functions, classes and
+holes:
+
+| What the verifier reads | In the text |
+|---|---|
+| The tag number of each type a union holds (`Gen.utags`), each module global's type (`gtypes`), each named recursive type (`recursive`), the exception classes whose objects are made (`xcls`, which `opfx` reads of an `E` call) | module attributes `unions`, `globaltypes`, `recursive`, `excclasses` |
+| A specialization's class template (`ClassInfo.origin`), a second builtin exception base (`excsecond`), a class with no objects or one that cannot be compiled (`excluded`, `bad`, which `ClassProof`'s domains leave out) | `class` fields `origin`, `excsecond`, `excluded`, `bad` |
+| The builtin container a class derives from (`Gen.bsubn`, `bkind`) and the type its objects begin as (`bsub`), which the class view reads | `class` field `builtin`: `list[int]`, or `list` where the type is not decided |
+| The DynType of each payload type boxes hold (`Gen.dyntypes`, `dynfnt`), which the dynamic proof reads alike | `dyntype ... payload=T` |
+| Each function by its symbol (`Gen.fll`) and its effects (`IFn.fx`), which calls and the union proof read | the functions, and each one's `effects` |
+
+`tools/inspect_compiler.py` takes these at the boundary with lowering's state (`lowering_state`).
+
 Lowering asks the frontend nothing. The key kind of a dict or set that a hole made (`key_kind`)
 may add a descriptor's string constant or number an object class, which lowering used to do;
 `Gen.key_kinds` now resolves them when finalization ends, in the order lowering reads them, and
 lowering reads the tables. `complete` says that a module holds this state; `unsupported` names
 what the printer found it cannot hold yet.
 
-`compile` builds a fresh `Gen` that holds a module's state (`gen_for_module`) and runs the
-compiler's own `Gen.lower_program`, with the module's opt-ins set as lowering reads them, so
-a module printed from a snapshot compiles to the LLVM module that the compiler emitted for the
-program, byte for byte, as MLIR's printed modules round-trip:
+`compile` builds a fresh `Gen` that holds a module's state (`gen_for_module`), runs the
+compiler's verifier on each of its functions (`Gen.verify`, as `PYSTACHY_IRCHECK=1` checks the
+program once finalization has run) and then the compiler's own `Gen.lower_program`, with the
+module's opt-ins set as both read them. A module printed from a snapshot compiles to the LLVM
+module that the compiler emitted for the program, byte for byte, as MLIR's printed modules
+round-trip, and a module whose functions do not verify is not lowered:
 
 ```sh
 python3 tools/inspect_compiler.py prog.py --output /tmp/inspect --typed-after-only
@@ -1372,8 +1388,9 @@ python3 tools/typed_ir_text.py roundtrip runtime.py --runtime  # (as pystachy rt
 [`tools/test_typed_ir_compile.py`](../tools/test_typed_ir_compile.py) requires of a sample:
 classes, closures, generators, exceptions, unions, dynamic Any, promoting ints, tuples returned
 by value, closed recursion, key kinds, object dispatchers, C externs, an extension module and a
-runtime module. `compile` fails closed: it refuses a module that is not `complete` or that names
-something `unsupported`. A
+runtime module. `compile` fails closed: it refuses a module that is not `complete`, one that names
+something `unsupported` and one with a function that does not verify, which it names with the
+verifier's first error. A
 module with LLVM line tables (`PYSTACHY_DEBUG_LINES`, which an executable's build turns on)
 gives its files, their directory, each definition's line and each instruction's location, and
 compiles to the same tables. An extension module (`inspect_compiler.py --extension` inspects a
@@ -1403,7 +1420,8 @@ at most. [`invalid.tir`](../tools/fixtures/typed_ir/invalid.tir) breaks one rule
 function: each kind of shape and type rule of an operation's row, some operations' own
 checks, block structure, and the values operands name. Its last function verifies. A
 module's functions are verified with its classes, which the class view of an operand's type
-relates by their bases, secondary bases and overlaps, and with its holes; a function list
+relates by their bases, secondary bases and overlaps, and with its holes and its other tables
+that the verifier reads; a function list
 declares no class, and each hole it names has the type that its own op gives the container.
 [`classes.tir`](../tools/fixtures/typed_ir/classes.tir) reads a class as its base, as a
 derived class, as a secondary base, as a class it overlaps and as `object`, which verify, and
@@ -1415,8 +1433,10 @@ such as a field declared twice or a flag past the class's members, is an error o
 
 ### Versions and grammar
 
-A module's first attribute is its text's version, `version=2` (`TEXT_VERSION` in
-`tools/typed_ir_text.py`); version 2 added LLVM line tables, extension modules and runtime.py's module. What a module text means changes
+A module's first attribute is its text's version, `version=3` (`TEXT_VERSION` in
+`tools/typed_ir_text.py`); version 2 added LLVM line tables, extension modules and runtime.py's
+module, and version 3 the verifier's tables (`unions`, `globaltypes`, `recursive`, `excclasses`)
+and class fields (`origin`, `excsecond`, `builtin`, `excluded`, `bad`). What a module text means changes
 only with its version, so that the WebAssembly emitter's own parser (`wasm/tir_wasm.py`,
 written in the subset to compile natively) and any other reader can tell a text they were not
 written for. `parse` and `tir_wasm.py` refuse another version, and the module that
@@ -1499,8 +1519,8 @@ It proves no typing or lowering property.
 ## Remaining work
 
 Typed instruction coverage is complete for the LLVM backend, and a module's [text](#text-form)
-holds what lowering reads of a program: printed at the lowering boundary, it compiles to the
-compiler's LLVM, as does runtime.py's module; its tables follow `Gen`'s, and its
+holds what lowering and the verifier read of a program: printed at the lowering boundary, it
+verifies and compiles to the compiler's LLVM, as does runtime.py's module; its tables follow `Gen`'s, and its
 [version](#versions-and-grammar) changes with its form. Further backend neutrality needs shared compiler/runtime layout definitions and a
 clearer separation of frontend elaboration from machine contracts. A value has one type, as
 MLIR's do, but where a view of `TYPE_VIEWS` reads it: an empty container or a first `None`
