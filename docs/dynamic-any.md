@@ -768,7 +768,9 @@ and print in hexadecimal (`dynany_builtins_promote.py`).
 is an iterable of two items. It takes such an object as CPython's `dict_update_arg` takes a
 mapping that is no dict: its `keys()` first, as a list, then `x[k]` for each key in turn, never
 its iteration as pairs; a class without `__getitem__` raises CPython's `TypeError` at the first
-key (`tests/programs/inference/dynany_update_mapping.py`). `dict(x)` of an `Any` value is a new
+key (`tests/programs/inference/dynany_update_mapping.py`). A list that `keys()` returns is the
+list iterated, so an `x[k]` that changes it changes the keys still to come
+(`dynany_update_keys_list.py`). `dict(x)` of an `Any` value is a new
 dict updated so, and `tuple(x)` the tuple `x` holds itself, else a new tuple of the items its
 iteration gives (`dynany_tuple_of.py`). Dict union `d | e` makes a new dict, with the right dict's
 values taking precedence. `d |= e` updates the existing dict through `dict.update()`, accepting
