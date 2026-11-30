@@ -808,7 +808,8 @@ Coverage in `tests/programs/inference/`: `dynany_set_box.py`, `dynany_set_operat
 `dynany_set_methods.py`, `dynany_set_protocols.py`, `dynany_set_iteration.py`,
 `dynany_set_order.py`, `dynany_set_dict_order.py`, `dynany_set_keys.py`, `dynany_set_copy.py`,
 `dynany_set_narrow.py`, `dynany_set_typed_any.py`, `dynany_set_gc.py`, `dynany_set_any_box.py`
-and `dynany_frozenset_arg_box.py`.
+and `dynany_frozenset_arg_box.py`; Lean's collector check covers the writes of another `Any`
+value's elements (`dynany_set_gc_writes.py`, `tools/test_lean_gc.py`).
 
 ### Runtime dispatch
 
