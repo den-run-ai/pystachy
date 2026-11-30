@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, relative } from "node:path";
 import test from "node:test";
 import { createCodeMode, createCompiler } from "./codemode.mjs";
 import { createRunner } from "./run.mjs";
@@ -281,4 +281,21 @@ test("the frontend built as Wasm compiles in this process as the native one does
   }
   assert.equal(await readFile(join(dir, "out"), "utf8"),
     "item α\nitem α\nitem α\n42\nitem α\n42\n" + '{"a": [1, 2.5, null]}\n'.repeat(2));
+});
+
+test("both frontends import a snippet's modules from a relative working directory", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pystachy-cwd-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, "helper_mod.py"), "def seven() -> int:\n    return 7\n");
+  const path = join(dir, "out");
+  const output = await open(path, "w");
+  t.after(() => output.close());
+  const run = createRunner();
+  // (the native frontend's process starts there; the Wasm one takes an absolute PWD)
+  const cwd = relative(process.cwd(), dir);
+  for (const compiler of [undefined, new URL("../build/wasm/wasm_from_source.wasm", import.meta.url).pathname]) {
+    const { module } = await createCompiler({ compiler, cwd, fallback: false })("import helper_mod\nprint(helper_mod.seven())\n");
+    assert.equal(await run(module, { stdout: output.fd }), 0);
+  }
+  assert.equal(await readFile(path, "utf8"), "7\n7\n");
 });

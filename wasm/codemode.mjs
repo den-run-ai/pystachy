@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createFileRunner, createRunner } from "./run.mjs";
 
@@ -78,6 +78,8 @@ function checked(result) {
 // A compiler path ending in .wasm runs in this process; by default, the native frontend, or else
 // the Wasm one where only that is built.
 export function createCompiler({ compiler, cwd = process.cwd(), fallback = true } = {}) {
+  // (the Wasm frontend takes its directory from PWD, which wasi_stubs.c follows only when absolute)
+  cwd = resolve(cwd);
   compiler ??= existsSync(nativeCompiler) || !existsSync(wasmCompiler) ? nativeCompiler : wasmCompiler;
   const frontend = compiler.endsWith(".wasm") ? wasmInvoker(compiler)
     : (args, input, at) => invoke(compiler, args, input, at);
