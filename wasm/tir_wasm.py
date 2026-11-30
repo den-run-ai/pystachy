@@ -2980,7 +2980,8 @@ class Emitter:
         word(out, 1)
         word(out, len(self.m.files))
         for f in self.m.files:
-            text = f.encode()
+            # (a path's undecodable bytes, as Python's surrogate escapes give them back: runtime.c opens it)
+            text = f.encode("utf-8", "surrogateescape")
             word(out, len(text))
             out.extend(text)
             out.append(0)
