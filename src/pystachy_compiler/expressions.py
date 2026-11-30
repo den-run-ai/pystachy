@@ -19,6 +19,7 @@ from src.pystachy_compiler.specs import (
     ABC_TYPING,
     BIG,
     BIGOPT,
+    PERCENT,
     STR_HEADER_SIZE,
     CHECKED,
     DUNDER,
@@ -2109,6 +2110,10 @@ def gen_percent(self, fmt: str, rhs: Node, lit: bool) -> Val:
             items.append(self.expr(x, ""))
     else:
         v = self.expr(rhs, "")
+        if v.t == "dyn" and PERCENT + "$percent_format" in self.funcs:
+            # (an Any value: a tuple's items, a mapping's keys or one argument, as the run time
+            # finds it, so lib's formatting of the whole format: dyn_percent)
+            return self.dyn_percent(Val(self.sconst(fmt), "str"), v)
         if self.nt_wide(v):
             return self.percent_opt(fmt, v)  # (None, or its fields as they are: nt_wide)
         v = self.ntup(v)  # (a NamedTuple is a tuple: its fields are the arguments)
@@ -2246,6 +2251,11 @@ def gen_pformat(self, fmt: str, items: list[Val], rtnone: bool, lazy: list[Node]
             return self.fmt_error(self.nonefmt(t))
         if is_sopt(v.t) and t not in "sra":
             v = self.unwrap(v, "TypeError: " + self.nonefmt(t))
+        if v.t == "dyn" and t not in "sra" and PERCENT + "$percent_format" in self.funcs:
+            # (a number conversion of an Any value: lib's, of this conversion alone, as its value's
+            # type is known only at run time; str(), repr() and ascii() take any value here)
+            parts.append(self.dyn_percent(Val(self.sconst("%" + flags + width + prec + t), "str"), self.tuple_([v])))
+            continue
         parts.append(self.conversion(v, flags, width, prec, t))
     if used < count:
         return self.fmt_error("not all arguments converted during string formatting")
