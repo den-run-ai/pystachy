@@ -1164,9 +1164,9 @@ can still need an explicit `list[Any]` destination.
   through `Any` before a static call compiles its initializer, where
   v0.5.0-alpha.3 rejected the program at compile time.
 
-- A stored class gives its class attributes, static methods and class methods. A
-  method of its objects, a property, a static or class method read without a
-  call, and a member whose use cannot be compiled raise `NotImplementedError`,
+- A stored class gives its class attributes, static methods and class methods, read
+  with or without a call. A method of its objects, a property, and a member whose use
+  cannot be compiled raise `NotImplementedError`,
   where CPython gives a function, a property object or the value; they do not
   raise the `AttributeError` of a missing name. Assigning a class attribute
   through a stored class, enum and NamedTuple classes' members, and the names
