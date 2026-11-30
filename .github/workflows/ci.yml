@@ -234,11 +234,12 @@ jobs:
             tools/check_cpu_buffers.sh --negative-control '-fsanitize=address,undefined'
 
       # Exhaustive Lean corpora stay in full verification; every PR retains the kernel,
-      # checker negative controls and bounded union/null proofs in contracts and Lint.
+      # checker negative controls and bounded union/null proofs in Lint and native-aot-1
+      # (contracts in full runs): contracts neared 15 minutes on slow runners, native-aot-1 took 4.
       # Each proof command uses two local processes and finishes before the next begins.
       # The pinned release archive is for x86_64 Linux.
       - name: Cache the pinned Lean release archive
-        if: matrix.machine == 'x86_64' && (matrix.group == 'gc-jit-1' || matrix.group == 'scaling' || matrix.group == 'contracts')
+        if: matrix.machine == 'x86_64' && (matrix.group == 'gc-jit-1' || matrix.group == 'scaling' || matrix.group == 'native-aot-1' || (github.event_name != 'pull_request' && matrix.group == 'contracts'))
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         timeout-minutes: 3
         with:
@@ -246,7 +247,7 @@ jobs:
           key: lean-${{ runner.os }}-${{ runner.arch }}-7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d
 
       - name: Lean proofs of compiler guard obligations
-        if: matrix.machine == 'x86_64' && (matrix.group == 'gc-jit-1' || matrix.group == 'scaling' || matrix.group == 'contracts')
+        if: matrix.machine == 'x86_64' && (matrix.group == 'gc-jit-1' || matrix.group == 'scaling' || matrix.group == 'native-aot-1' || (github.event_name != 'pull_request' && matrix.group == 'contracts'))
         env:
           VERIFY_GROUP: ${{ matrix.group }}
         run: |
@@ -261,7 +262,7 @@ jobs:
                 make check-lean-int LEAN_INT_FLAGS='--jobs 2 --report build/verify/lean-int.json' ;;
           esac
           case "$VERIFY_GROUP" in
-            contracts)
+            contracts|native-aot-1)
               PATH="$lean_bin:$PATH" \
                 make check-lean-guards LEAN_GUARD_FLAGS='--jobs 2 --report build/verify/lean-guards.json tools/lean_boundary/examples/null_guards.py tools/lean_boundary/examples/null_reloads.py tools/lean_boundary/examples/union_effects.py tools/lean_boundary/examples/union_guards.py tools/lean_boundary/examples/union_split.py tools/lean_boundary/examples/union_memory.py tools/lean_boundary/examples/union_defaults.py tools/lean_boundary/examples/gc_arrays.py tools/lean_boundary/examples/field_init.py' ;;
           esac
@@ -282,7 +283,7 @@ jobs:
           fi
 
       - name: Native thread stack-size edge cases, the native stack's floor and ABI controls
-        if: matrix.group == 'contracts'
+        if: matrix.group == 'native-aot-1' || (github.event_name != 'pull_request' && matrix.group == 'contracts')
         run: |
           python3 -m unittest discover -s tools -p test_runtime_thread.py
           python3 -m unittest discover -s tools -p test_stack_floor.py
