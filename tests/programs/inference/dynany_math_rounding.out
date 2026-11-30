@@ -1,0 +1,42 @@
+floor 2
+ceil 3
+trunc 2
+floor -3
+ceil -2
+trunc -2
+floor 3
+ceil 3
+trunc 3
+floor 1
+ceil 1
+trunc 1
+floor 0
+ceil 0
+trunc 0
+floor 4611686018427387904
+ceil 4611686018427387904
+trunc 4611686018427387904
+floor floored
+ceil 7
+trunc 1.5
+floor 2
+ceil 3
+floor 9
+ceil 9
+TypeError must be real number, not str
+TypeError must be real number, not str
+TypeError type str doesn't define __trunc__ method
+TypeError must be real number, not NoneType
+TypeError must be real number, not NoneType
+TypeError type NoneType doesn't define __trunc__ method
+TypeError must be real number, not Bare
+TypeError must be real number, not Bare
+TypeError type Bare doesn't define __trunc__ method
+ValueError cannot convert float NaN to integer
+ValueError cannot convert float NaN to integer
+ValueError cannot convert float NaN to integer
+OverflowError cannot convert float infinity to integer
+OverflowError cannot convert float infinity to integer
+OverflowError cannot convert float infinity to integer
+3 6 -2
+[exit 0]

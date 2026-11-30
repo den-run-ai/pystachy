@@ -6427,6 +6427,21 @@ double pys_dyn_real_of(Dyn *x) {               /* a builtin box as PyFloat_AsDou
   }
   failf("TypeError: must be real number, not %s", DNAME(x));
 }
+/* math.floor(x) (mode 0), math.ceil(x) (1) and math.trunc(x) (2) of a builtin box: an int itself, a
+   bool's 0 or 1, a float's integer below, above or toward 0 (exact past 64 bits where promote, else
+   as the typed functions give it), else CPython's TypeError */
+Dyn *pys_dyn_rounding(Dyn *x, I mode, I promote) {
+  int k = DKIND(x);
+  if (k == DK_INT) return x;
+  if (k == DK_BOOL) return pys_dyn_int(x->v);
+  if (k == DK_FLOAT) {
+    double d = dbl(x->v);
+    if (promote) return dboxbig(pys_big_from_float(mode == 0 ? floor(d) : mode == 1 ? ceil(d) : trunc(d)));
+    return pys_dyn_int(mode == 0 ? pys_floor(d) : mode == 1 ? pys_ceil(d) : pys_m_trunc(d));
+  }
+  if (mode == 2) failf("TypeError: type %s doesn't define __trunc__ method", DNAME(x));
+  failf("TypeError: must be real number, not %s", DNAME(x));
+}
 /* An Any query does not have to have the integer table's storage type. Numeric
    comparisons need no allocation; a user's comparison may retain its argument,
    so that path receives a heap box, never the address of this temporary. */

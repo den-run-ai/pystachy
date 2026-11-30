@@ -1197,6 +1197,12 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
     if key not in CALLS and name == "math.ldexp" and len(vals) == 2:
         vals = [self.as_float(self.as_int(vals[0])), self.as_int(vals[1])]
         key = f"{name}({','.join([v.t for v in vals])})"
+    if name in PROTOCOL_MATH and len(vals) == 1 and vals[0].t == "dyn":
+        # math.floor(x), math.ceil(x) or math.trunc(x) of an Any x, as CPython's: an int itself, a
+        # float's integer, an object's __floor__() (__ceil__(), __trunc__()), or for floor() and
+        # ceil() its PyFloat_AsDouble() (__float__(), else __index__()), else CPython's TypeError
+        protocol = name[5:] + (".promote" if self.int_policy(self.line) else "")
+        return self.dyn_call(self.dyn_dispatcher(protocol, ["dyn"], "dyn", PROTOCOL_MATH[name]), [vals[0]])
     if key not in CALLS and name.startswith("math.") and name not in PROTOCOL_MATH and "dyn" in [v.t for v in vals]:
         # an Any argument of a math function: what its parameter takes, once every argument is
         # evaluated, as CPython's function converts them in order: a float as PyFloat_AsDouble()

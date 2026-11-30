@@ -684,7 +684,7 @@ boundaries documented below and under [Deviations](#deviations).
 | Containers | Indexing; str/list/tuple slicing; item assignment and deletion; unpacking; `len()`; `list()`; `tuple()`; `dict()`; `dict.update()` |
 | Conversion and formatting | `str()`, `repr()`, `int()`, `float()`, `bool()`, `abs()`, `round()`, `divmod()`, `chr()`, `ord()`, `hex()`, `oct()`, `bin()`, `hash()`, `id()`, f-strings and `format()` |
 | Reductions and ordering | `sum()`, `sorted()`, `min()` and `max()`, including streamed generators |
-| Math | `math` functions of numbers, converting a float parameter's argument as `PyFloat_AsDouble()` does (`__float__()`, then `__index__()`) and an int parameter's by `__index__()`; `math.floor()`, `math.ceil()` and `math.trunc()` of `Any` values are not supported |
+| Math | `math` functions of numbers, converting a float parameter's argument as `PyFloat_AsDouble()` does (`__float__()`, then `__index__()`) and an int parameter's by `__index__()`; `math.floor()`, `math.ceil()` and `math.trunc()` run an object's `__floor__()`, `__ceil__()` or `__trunc__()` (`floor()` and `ceil()` else its float); `math.isclose()` and the functions of an iterable of `Any` values (`fsum()`, `prod()`, `sumprod()`, `dist()`) are not supported |
 | Iteration | `iter()`, `next()` with an optional default, and `reversed()`; see [Iteration](#iteration) |
 | Strings | `str.join()` and supported builtin methods |
 | Type queries | `type(x).__name__`, `__qualname__`, `__module__`, `type(x) is C` and `type(x) == type(y)` |
@@ -1123,7 +1123,7 @@ can still need an explicit `list[Any]` destination.
 - A builtin function (`len`, `sorted`, `print`, `math.sqrt`) is an `Any` value, the same object at
   each read, called as typed code calls it with `Any` arguments, keywords included. A call that
   typed code does not compile for that builtin raises `TypeError` saying so, where CPython raises
-  its own binding error or, for `math.floor()` of an `Any` value, returns its result
+  its own binding error or, for `math.fsum()` of a list of `Any` values, returns its result
   ([deviation](../tests/deviations/dynany_builtin_function_shapes.py)).
 
 - Calls of `Any` values and their methods take positional and keyword arguments, and what a

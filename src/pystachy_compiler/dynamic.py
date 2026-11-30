@@ -3315,6 +3315,38 @@ def gen_dyn_float(self, v: Val) -> Val:
     return self.dyn_call(self.dyn_dispatcher("float", [DYN], "float", "__float__"), [v])
 
 
+# math.floor(), math.ceil() and math.trunc() of an Any value: pys_dyn_rounding's modes
+ROUNDINGS: dict[str, int] = {"floor": 0, "ceil": 1, "trunc": 2}
+
+
+def dyn_rounding(self, o: Val, key: str, promote: bool) -> Val:
+    # math.floor(o) (key "floor", or another of ROUNDINGS) of a builtin box o: promote, a float's
+    # exact integer past 64 bits
+    mode = ROUNDINGS[key.split(".")[0]]
+    return Val(self.rt("pys_dyn_rounding", "ptr", [f"ptr {o.v}", f"i64 {mode}", f"i64 {1 if promote else 0}"]), DYN)
+
+
+def dyn_rounding_arm(self, f: FnInfo, key: str, dunder: str, x: Val, xn: Node, line: int) -> None:
+    # dispatcher f's case for an object x of a class: its __floor__() (__ceil__(), __trunc__()),
+    # which may return any value, else for floor() and ceil() the float its __float__() or else
+    # __index__() gives, rounded so (PyFloat_AsDouble(), as CPython's math_floor converts it)
+    ci = self.classes[x.t]
+    if dunder in ci.methods:
+        fm = ci.methods[dunder]
+        own = 0 if fm.deco != "" else 1
+        if fm.bad == "" and len(fm.defaults) >= len(fm.params) and not self.dyn_takes(fm, own, 0):
+            self.raise_("TypeError", self.sconst(self.dyn_arity(fm, own, 0)))
+            return
+        r = self.expr(mk("call", "", line, [mk("attr", dunder, line, [xn])]), "")
+        if not self.term:
+            self.dyn_return(f, r)
+        return
+    conv = "__float__" if "__float__" in ci.methods else "__index__"
+    r = numeric_result(self, self.expr(mk("call", "", line, [mk("attr", conv, line, [xn])]), ""), conv, x.t)
+    if not self.term:
+        self.dyn_return(f, dyn_rounding(self, self.dyn_box(self.as_float(r)), key, key.endswith(".promote")))
+
+
 def gen_dyn_real(self, v: Val) -> Val:
     # an Any value as a float where a math function takes one, as CPython's PyFloat_AsDouble()
     # gives it: a number's value, an object's __float__() or else __index__(), else CPython's
@@ -4110,6 +4142,8 @@ def gen_dyn_supports(self, c: str, key: str, dunder: str, nargs: int) -> bool:
         return "__str__" in ci.methods or "__repr__" in ci.methods
     if key == "int" or key == "float" or key == "real":
         return dunder in ci.methods or "__index__" in ci.methods
+    if key.split(".")[0] == "floor" or key.split(".")[0] == "ceil":
+        return dunder in ci.methods or "__float__" in ci.methods or "__index__" in ci.methods
     if key.startswith("iop"):
         return ("__i" + dunder[2:]) in ci.methods or dunder in ci.methods
     if key.startswith("hasattr."):
@@ -4263,6 +4297,9 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         condition = self.truth(self.call_fn(method, [receiver, x], [], direct=True))
         self.xtry = ""
         self.ret_(Val(self.select(condition, Val("1", "int"), Val("0", "int")), "int"))
+        return
+    if key.split(".")[0] in ["floor", "ceil", "trunc"]:
+        dyn_rounding_arm(self, f, key, dunder, x, xn, line)
         return
     if key == "int" or key == "float" or key == "real":
         if dunder not in self.classes[x.t].methods:
@@ -5280,6 +5317,8 @@ def gen_dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
         self.ret_(Val(self.rt("pys_dyn_float_of", "double", [f"ptr {o.v}"]), "float"))
     elif key == "real":
         self.ret_(Val(self.rt("pys_dyn_real_of", "double", [f"ptr {o.v}"]), "float"))
+    elif key.split(".")[0] in ROUNDINGS:
+        self.ret_(dyn_rounding(self, o, key, promote))
     elif key == "index":
         self.ret_(o)
     elif key == "module":
