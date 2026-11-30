@@ -24,3 +24,7 @@ for v in vals:
         except (TypeError, ValueError) as e:
             print(type(e).__name__ + ":" + str(e), end=" ")
     print()
+
+# (a math function held in an Any value converts its arguments the same way)
+sq: Any = math.sqrt
+print(sq(16.0), sq(X()))
