@@ -270,6 +270,16 @@ The `rt-abi` contract compares clang's `offsetof`/`sizeof` probes with that cons
 checks literal header values against their bytes, so exchanging same-typed cache fields
 cannot pass merely because their LLVM types match.
 
+The records of `runtime.c` that compiled code reads, writes or emits as constants, and that
+`runtime.py` reads and writes by field (`Str`, `List`, `DynType`, class reflection records and
+others), have one layout definition: `RTRECORDS`
+in `specs.py` lists each record's fields in order, each a 64-bit word or a pointer. Lowering
+derives the records' LLVM types from it, so each target's ABI places their fields, and
+`STR_HEADER_SIZE` is the `Str` record's size. `wasm/tir_wasm.py` takes wasm32's byte offsets
+from `rt_record_offset`. `make check-runtime` compares each record with clang's layout of the
+`runtime.c` struct of its name. Frames, generator promises and closure environments are still
+laid out by each backend.
+
 `runtime.py` is compiled in a restricted runtime mode using `_rt` primitives, then linked with
 `runtime.c`. This reuses the compiler for string methods, formatting and numeric helpers.
 The [runtime guide](runtime-in-subset.md) covers those primitives and their constraints.
@@ -372,6 +382,12 @@ forced unwind passes, so an exception that a bare `raise` or a `finally` raises 
 frames below its handler. The runtime and the compiler's wrappers have no lines and show no
 frames. Chained exceptions' tracebacks, CPython's `~^` markers, JIT code, macOS and
 `PYSTACHY_DEBUG_LINES=0` print the last line alone.
+
+A directly emitted WebAssembly program has no return addresses or DWARF. Its Node host reads
+the engine's stack instead: a raise of a new exception asks it to keep the stack, and the
+report asks for the program's frames, each as the module offset of its call. The emitter's
+`pystachy.lines` section maps those offsets to lines and functions ([wasm/README.md](../wasm/README.md)).
+LLVM-built WebAssembly commands and the Wasmtime host print the last line alone.
 
 Handlers match exception classes and rethrow unmatched exceptions. `finally` and `with`
 cleanup run on the relevant normal and exceptional exits. Nested `finally` handling avoids

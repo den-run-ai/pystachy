@@ -16,6 +16,7 @@ from src.pystachy_compiler.ir import Blk, IFn, Ins, NOLABELS, Val, slot_register
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.syntax import Node
 from src.pystachy_compiler.specs import IROPS
+from src.pystachy_compiler.dataflow import live_sets
 from src.pystachy_compiler.union_state import UnionState, union_join
 from src.pystachy_compiler.union_proof import UnionProof, proof_number, simple_union_proof
 
@@ -374,17 +375,90 @@ class UnionProofTests(unittest.TestCase):
         c.ret()
         proof = UnionProof(c.fn, c.g.utags)
         left = UnionState(proof.base, proof.full)
-        left.loaded[obj] = "%owner.1"
+        left.wloaded()[obj] = "%owner.1"
         left.set("U:" + obj, ["Node"])
         left.set("MU:%owner.1", ["Node"])
         right = left.clone()
         same = union_join(left, right)
         self.assertEqual(proof.field_key(same, obj, 1, "Node"), "MF:owner.1#1")
-        del right.loaded[obj]
+        # (a copy shares its source's tables until it writes one: writes go through the writers)
+        del right.wloaded()[obj]
         changed = union_join(left, right)
         self.assertEqual(changed.eq["U:" + obj], changed.eq["MU:%owner.1"])
         self.assertNotEqual(proof.field_key(changed, obj, 1, "Node"), "MF:owner.1#1")
         self.assertFalse(left.same(right))
+
+    def test_a_copy_and_its_source_write_their_own_tables(self):
+        # (a copy shares its source's tables until either writes one, which it copies first:
+        # neither sees the other's writes, through any table, #1644)
+        def filled():
+            s = UnionState({}, ["?", "None", "int", "str"])
+            s.set("U:%t1", ["int"])
+            s.copy("U:%t2", "U:%t1")
+            s.wloaded()["%t3"] = "%x.1"
+            s.boolean("%t4", s.conditional("U:%t1", True), s.conditional("U:%t1", False))
+            s.test("%t5", "U:%t1", ["int"], ["str"])
+            return s
+
+        writes = {
+            "d": lambda s: s.narrow("U:%t1", []),
+            "eq": lambda s: s.forget("U:%t2"),
+            "loaded": lambda s: s.wloaded().pop("%t3"),
+            "bt": lambda s: s.wbt().pop("%t5"),
+            "bf": lambda s: s.wbf().pop("%t5"),
+            "truth": lambda s: s.cond("%t4", True),
+        }
+        for name, write in writes.items():
+            for writer in ("copy", "source"):
+                with self.subTest(table=name, writer=writer):
+                    source = filled()
+                    copy = source.clone()
+                    untouched = filled()
+                    write(copy if writer == "copy" else source)
+                    self.assertTrue((source if writer == "copy" else copy).same(untouched))
+                    self.assertFalse(source.same(copy))
+        # (a state that adopts another's tables takes its claim to them: the other copies first)
+        left = filled()
+        merged = union_join(left.conditional("U:%t1", True), left.conditional("U:%t1", False))
+        state = filled()
+        state.adopt(merged)
+        before = filled()
+        before.adopt(union_join(before.conditional("U:%t1", True), before.conditional("U:%t1", False)))
+        merged.narrow("U:%t1", [])
+        self.assertTrue(state.same(before))
+
+    def test_retain_rebases_each_group_on_its_least_kept_key(self):
+        # (retain rebases equalities in place rather than rebuilding them in sorted order, #1644:
+        # each kept key's representative is the least kept key that shared its old one)
+        def rebuilt(eq, kept):
+            representatives, equal = {}, {}
+            for k in sorted(eq):
+                if k in kept:
+                    representatives.setdefault(eq[k], k)
+                    equal[k] = representatives[eq[k]]
+            return equal
+
+        groups = [
+            {"U:%t1": "U:%t1", "U:%t2": "U:%t1", "U:%t3": "U:%t1", "U:%t9": "U:%t9"},
+            {"U:%t5": "U:%t2", "U:%t3": "U:%t2", "U:%t4": "U:%t4", "U:%t7": "U:%t4"},
+            {"U:%t2": "U:%t1", "U:%t1": "U:%t3", "U:%t3": "U:%t3", "U:%t4": "U:%t2"},
+            {"U:%t8": "U:%t8", "U:%t6": "U:%t8", "M:@g": "U:%t8"},
+        ]
+        for eq in groups:
+            for dead in [[], ["%t1"], ["%t3"], ["%t1", "%t2"], ["%t8"], ["%t4", "%t5"]]:
+                for owned in (False, True):
+                    with self.subTest(eq=eq, dead=dead, owned=owned):
+                        names = [k[k.find(":") + 1:] for k in eq]
+                        values = {v: True for v in names if v not in dead}
+                        s = UnionState({}, ["int", "str"])
+                        s.eq = dict(eq) if owned else eq
+                        before = dict(eq)
+                        if owned:
+                            s.mine = 63
+                        s.retain(live_sets({"b": values})["b"])
+                        kept = {k for k in eq if not k[k.find(":") + 1:].startswith("%") or k[k.find(":") + 1:] in values}
+                        self.assertEqual(s.eq, rebuilt(eq, kept))
+                        self.assertEqual(eq, before)
 
     def test_union_store_into_recursive_alias_admits_all_source_members(self):
         g = Gen()
@@ -865,7 +939,10 @@ class UnionProofTests(unittest.TestCase):
                         c.g.verify(c.fn, False)
                 self.assertEqual(calls, [True])
 
-    def test_cached_graph_borrows_labels_without_mutating_shared_edges(self):
+    def test_successors_leave_shared_edges_unchanged(self):
+        # (gen_verify collects every block's successors in one list, and makes each block's own
+        # list only for the checks that read them so, #1644: it changes no op's labels, which
+        # ops may share)
         c = Case("borrowed_edges", [U])
         c.op("union.tag", "int", a=[("%a0", U)])
         c.op("cbr", a=[("true", "bool")], b=["next", "next"])
@@ -880,9 +957,6 @@ class UnionProofTests(unittest.TestCase):
         before = [(i, i.b, list(i.b)) for b in c.fn.blocks for i in b.code]
 
         def observe(fn, tags, at, successors, types, classes):
-            self.assertIs(successors[0], shared)
-            self.assertIs(successors[1], shared)
-            self.assertIs(successors[2], NOLABELS)
             self.assertEqual(successors, [["next", "next"], ["next", "next"], []])
             return simple_union_proof(fn, tags, at, successors, types, classes)
 
@@ -1659,14 +1733,15 @@ class UnionProofTests(unittest.TestCase):
                 c.block("object")
                 bits = c.op("slot.pack", "%slot", a=[("%a0", "Item")])
                 if mode == "optional-box":
-                    box = c.op("rt", "%ptr", "ubox_opt", [(str(c.g.utags["Item"]), "int"), ("%a0", "%ptr"), ("0", "int")])
+                    raw = c.op("rt", "%ptr", "ubox_opt", [(str(c.g.utags["Item"]), "int"), ("%a0", "%ptr"), ("0", "int")])
+                    box = c.op("cast", mixed, "bits", [(raw, "%ptr")])  # (its word, read as the union: Gen.settle)
                 else:
-                    box = c.op("rt", "%ptr", "ubox", [(str(c.g.utags["Item"]), "int"), (bits, "*T")])
+                    box = c.op("rt", mixed, "ubox", [(str(c.g.utags["Item"]), "int"), (bits, "*T")])
                 absent = c.op("ptr.cmp", "bool", "==", [("%a0", "Item"), ("null", "None")])
                 chosen = c.op("select", mixed, a=[(absent, "bool"), ("null", mixed), ("%a3" if mode == "unknown" else box, mixed)])
                 c.op("br", b=["join"])
                 c.block("number")
-                number = c.op("rt", "%ptr", "ubox", [(str(c.g.utags["int"]), "int"), ("%a1", "*T")])
+                number = c.op("rt", mixed, "ubox", [(str(c.g.utags["int"]), "int"), ("%a1", "*T")])
                 c.op("br", b=["join"])
                 c.block("join")
                 value = c.op("phi", mixed, a=[(chosen, mixed), (number, mixed)], b=["object", "number"])

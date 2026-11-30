@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.pystachy_compiler import dynamic_proof, union_proof
-from src.pystachy_compiler.dataflow import flow_targets, forward_fixpoint, live_values
+from src.pystachy_compiler.dataflow import flow_targets, forward_fixpoint, live_values, live_values_by_block
 from src.pystachy_compiler.dynamic_proof import DynamicProof, DynTypes
 from src.pystachy_compiler.ir import Blk, FnInfo, IFn, Ins, Val
 from src.pystachy_compiler.syntax import Node
@@ -101,10 +101,15 @@ class Targets(unittest.TestCase):
         self.assertEqual(flow_targets(c.fn, c.b), ["next", "landing"])
 
 
+def sets(live):
+    """live_values's bit sets as each block's table of the values it may still read."""
+    return {label: {v: True for v in at.index if at.has(v)} for label, at in live.items()}
+
+
 class Liveness(unittest.TestCase):
     def test_phi_operand_is_live_on_its_own_edge_only(self):
         c, x, y, p = diamond()
-        live = live_values(c.fn, c.positions())
+        live = sets(live_values(c.fn, c.positions()))
         self.assertEqual(live["entry"], {"%a0": True, "%a1": True, "%a2": True})
         self.assertEqual(live["left"], {x: True})
         self.assertEqual(live["right"], {y: True})
@@ -126,7 +131,7 @@ class Liveness(unittest.TestCase):
         c.op("br", b=["head"])
         c.block("done")
         c.op("ret", a=[(i, "int")])
-        live = live_values(c.fn, c.positions())
+        live = sets(live_values(c.fn, c.positions()))
         # step and the bound are read in the loop on every later iteration
         self.assertEqual(live["head"], {i: True, step: True, "%a2": True})
         self.assertEqual(live["body"], {i: True, step: True, "%a2": True})
@@ -145,7 +150,7 @@ class Liveness(unittest.TestCase):
         c.op("ret", a=[("%a1", "int")])
         c.block("cold")
         c.op("ret", a=[("%a2", "int")])
-        live = live_values(c.fn, c.positions())
+        live = sets(live_values(c.fn, c.positions()))
         self.assertEqual(live["body"], {"%a0": True, "%a1": True, "%a2": True})
         self.assertEqual(live["after"], {})
 
@@ -153,12 +158,52 @@ class Liveness(unittest.TestCase):
         c = Fn()
         v = c.op("scalar.bin", "int", "add", [("%a1", "int"), ("1", "int")], results=1)
         c.op("ret", a=[(v, "int")])
-        self.assertEqual(live_values(c.fn, c.positions()), {"entry": {"%a1": True}})
+        self.assertEqual(sets(live_values(c.fn, c.positions())), {"entry": {"%a1": True}})
+
+    def test_one_table_of_definitions_reads_as_each_blocks_own(self):
+        # (live_values finds which block defines each value in one table, #1644; a value that two
+        # blocks define, which SSA has none of, falls back to each block's own table)
+        def loop():
+            c = Fn()
+            step = c.op("scalar.bin", "int", "add", [("%a1", "int"), ("1", "int")], results=1)
+            c.op("br", b=["head"])
+            c.block("head")
+            i = c.op("phi", "int", a=[("0", "int"), ("%t9", "int")], b=["entry", "body"], results=1)
+            more = c.op("num.cmp", "bool", "<", [(i, "int"), ("%a2", "int")], results=1)
+            c.op("cbr", a=[(more, "bool")], b=["body", "done"])
+            c.block("body")
+            c.fn.n = 8
+            c.op("scalar.bin", "int", "add", [(i, "int"), (step, "int")], results=1)
+            c.op("br", b=["head"])
+            c.block("done")
+            c.op("ret", a=[(i, "int")])
+            return c
+        for c in (diamond()[0], loop()):
+            self.assertEqual(sets(live_values(c.fn, c.positions())), live_values_by_block(c.fn, c.positions()))
+        twice = loop()
+        twice.fn.blocks[3].code[0].r = [9]  # (done defines %t9 too)
+        self.assertEqual(sets(live_values(twice.fn, twice.positions())), live_values_by_block(twice.fn, twice.positions()))
+        self.assertNotIn("%t9", sets(live_values(twice.fn, twice.positions()))["done"])
+
+    def test_values_past_one_word_of_bits_keep_their_own_bits(self):
+        # (32 values to a word: values numbered past the first word, and blocks after the first,
+        # read their own bits, #1644)
+        c = Fn()
+        made = [c.op("scalar.bin", "int", "add", [("%a1", "int"), (str(k), "int")], results=1) for k in range(40)]
+        c.op("br", b=["next"])
+        c.block("next")
+        for v in made[::3]:
+            c.op("scalar.bin", "int", "add", [(v, "int"), ("1", "int")], results=1)
+        c.op("ret.none")
+        live = live_values(c.fn, c.positions())
+        self.assertEqual(sets(live), live_values_by_block(c.fn, c.positions()))
+        self.assertEqual(sorted(sets(live)["next"]), sorted(made[::3]))
+        self.assertEqual(sets(live)["entry"], {"%a1": True})
 
     def test_label_of_no_block_is_skipped(self):
         c = Fn()
         c.op("br", b=["missing"])
-        self.assertEqual(live_values(c.fn, c.positions()), {"entry": {}})
+        self.assertEqual(sets(live_values(c.fn, c.positions())), {"entry": {}})
 
 
 class Recorder:
@@ -278,7 +323,7 @@ class Proofs(unittest.TestCase):
     def test_union_proof_uses_the_shared_liveness_and_worklist(self):
         c = self.union_guard()
         proof = UnionProof(c.fn, {"int": 1, "float": 2})
-        self.assertEqual(proof.livevalues, live_values(c.fn, proof.blocks))
+        self.assertEqual(sets(proof.livevalues), sets(live_values(c.fn, proof.blocks)))
         with patch.object(union_proof, "forward_fixpoint") as shared:
             proof.run()
         shared.assert_called_once_with(proof)
@@ -303,7 +348,7 @@ class Proofs(unittest.TestCase):
         c.block("skip")
         c.op("ret.none")
         proof = DynamicProof(c.fn, DynTypes([], {}, {}))
-        self.assertEqual(proof.livevalues, live_values(c.fn, proof.blocks))
+        self.assertEqual(sets(proof.livevalues), sets(live_values(c.fn, proof.blocks)))
         with patch.object(dynamic_proof, "forward_fixpoint") as shared:
             proof.run()
         shared.assert_called_once_with(proof)
