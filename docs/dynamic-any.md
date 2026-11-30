@@ -655,7 +655,10 @@ is dropped, as CPython's is, where no generator function of its type uses a yiel
 yields from another, and else raises the `TypeError` that typed code's `send()` of it reports at
 compile time, where CPython delivers it
 ([deviation](../tests/deviations/dynany_generator_send_lost.py), and for `yield from`
-[this one](../tests/deviations/dynany_generator_send_lost_from.py)).
+[this one](../tests/deviations/dynany_generator_send_lost_from.py)). `close()` gives what
+CPython 3.13's does, which typed code does not take: what the generator returns where `close()`
+resumed it in a `try` and it returned, else `None`
+(`tests/programs/inference/dynany_generator_close_value.py`).
 
 A generator cannot box an aliased mutable container whose native layout is
 unsupported, such as `list[float]` or a typed dict. Choose a boxable yield channel,

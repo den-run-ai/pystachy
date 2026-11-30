@@ -361,6 +361,9 @@ def gen_gen_end(self, f: FnInfo) -> None:
         self.rt("pys_gen_unraisable", "void", [f"ptr {e.v}", f"ptr {name}", f"ptr {p}"])
         self.br(lf)
         self.place(lf)
+        # (the command is done once an exception ends the generator, as throw()'s is once raised:
+        # close() through Any tells so a generator that returns as it closes, dyn_generator_close)
+        self.mstore("int", "0", self.maddr("int", p, str(GENCMD)))
         self.gen_ret(Val("null", "None"))
         self.place(lp)
         ls = self.label()

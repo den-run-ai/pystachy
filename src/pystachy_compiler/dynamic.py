@@ -27,7 +27,7 @@ from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, owner, retoken, short
 from src.pystachy_compiler.reflection import hook_of
-from src.pystachy_compiler.specs import BIG, BYTEARRAYC, COMPLEXC, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, METHODS, NONEVAR, RANGEC, RANGES, RTDATA
+from src.pystachy_compiler.specs import BIG, BYTEARRAYC, COMPLEXC, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, METHODS, NONEVAR, RANGEC, RANGES, RTDATA
 from src.pystachy_compiler.syntax import Node, has_kind, made_var, mentions, mk
 from src.pystachy_compiler.utils import ListLayout, builtin_key, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_callable, is_clsval, is_const, is_dict, is_fn, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
 
@@ -3799,8 +3799,7 @@ def dyn_generator_call(self, key: str, method: str, handle: Val, args: list[Val]
         if n != 0:
             self.raise_("TypeError", self.sconst(f"generator.close() takes no arguments ({n} given)"))
             return
-        self.gen_close(handle)
-        self.ret_(self.dyn_box(Val("null", "None")))
+        dyn_generator_close(self, handle)
         return
     if n != 1:
         self.raise_("TypeError", self.sconst(f"generator.send() takes exactly one argument ({n} given)"))
@@ -3815,6 +3814,46 @@ def dyn_generator_call(self, key: str, method: str, handle: Val, args: list[Val]
     if handle.t in self.genreads or "" in self.genreads:
         self.guard(some, "TypeError: cannot send a value other than None to a generator whose send type is None: annotate its generator function -> Generator[Y, S, R]")
     self.ret_(self.dyn_box(self.gen_next_value(handle, Val("", ""))))
+
+
+def dyn_generator_close(self, handle: Val) -> None:
+    # g.close() of a generator held in Any: typed code's close (gen_close), and its value, which
+    # typed code does not take: as CPython 3.13 gives it, what the generator returns where close()
+    # resumed it in a try (GENCLEAN) and it returned (its command still close's: an exception that
+    # ends it clears it), else None. The value's type is the return type of the generator function
+    # that made g, told by g's name (GENNAME) among those of handle's type; None where none of them
+    # returns a value, or functions of one name return different types
+    p = self.gen_promise(handle)
+    s0 = self.mload("int", self.maddr("int", p, str(GENSTATE)))
+    self.gen_close(handle)
+    rets: dict[str, str] = {}
+    mixed: list[str] = []
+    for x in [fn for fn in self.fns if fn.coro and fn.f.ret == handle.t]:
+        nm = self.gen_name(x.f)
+        if nm in rets and rets[nm] != x.f.gret:
+            mixed.append(nm)
+        rets[nm] = x.f.gret
+    names = [nm for nm in rets if nm not in mixed and rets[nm] != "None" and rets[nm] != ""]
+    if len(names) == 0 or not self.eh:
+        self.ret_(self.dyn_box(Val("null", "None")))
+        return
+    cmd = self.mload("int", self.maddr("int", p, str(GENCMD)))
+    closed = self.scalar("and", [self.num_cmp("==", Val(s0, "int"), Val(str(GENCLEAN), "int")), self.num_cmp("==", Val(cmd, "int"), Val(str(GENCLOSEC), "int"))])
+    hit = self.label()
+    none = self.label()
+    self.cbr(closed, hit, none)
+    self.place(hit)
+    name = Val(self.mload("str", self.maddr("int", p, str(GENNAME))), "str")
+    for nm in names:
+        arm = self.label()
+        nxt = self.label()
+        self.cbr(self.ptr_cmp("==", name, Val(self.sconst(nm), "str")).v, arm, nxt)
+        self.place(arm)
+        self.ret_(self.dyn_box(self.gen_returned(handle, rets[nm])))
+        self.place(nxt)
+    self.br(none)
+    self.place(none)
+    self.ret_(self.dyn_box(Val("null", "None")))
 
 
 def gen_dyn_reflected(self, f: FnInfo, c: str, r: str, a: Val, b: Val, ok: str) -> None:
@@ -5222,7 +5261,7 @@ def gen_dyn_dispatchers(self) -> bool:
     # record, and a later ordinary call can compile an imported initializer.
     # Revisit construction arms for both changes without retaining new state.
     constructors = len([c for c in self.classes if "@pys.refl.c." + c in self.reflrecs and dyn_class_initializer(self, c) is not None])
-    sig = f"{len(self.dynclasses)} {len(self.dynfns)} {len(self.dynfuncs)} {len(self.dyntypes)} {len(self.reflrecs)} {constructors} {len(self.genreads)}"
+    sig = f"{len(self.dynclasses)} {len(self.dynfns)} {len(self.dynfuncs)} {len(self.dyntypes)} {len(self.reflrecs)} {constructors} {len(self.genreads)} {len([x for x in self.fns if x.coro])}"
     if sig == self.dynsig:
         return False
     self.dynsig = sig
@@ -5240,7 +5279,7 @@ def gen_dyn_dispatchers(self) -> bool:
         # Settle that universe before optional packed adapters introduce more
         # operations; their proof must not become stale on a subsequent pass.
         ready = len([c for c in self.classes if "@pys.refl.c." + c in self.reflrecs and dyn_class_initializer(self, c) is not None])
-        now = f"{len(self.dynclasses)} {len(self.dynfns)} {len(self.dynfuncs)} {len(self.dyntypes)} {len(self.reflrecs)} {ready} {len(self.genreads)}"
+        now = f"{len(self.dynclasses)} {len(self.dynfns)} {len(self.dynfuncs)} {len(self.dyntypes)} {len(self.reflrecs)} {ready} {len(self.genreads)} {len([x for x in self.fns if x.coro])}"
         if dyn_packed_work(self) != work or now != sig or any(g.ll in self.called and g.ll not in self.compiled and not g.generic for g in self.lazy.values()):
             self.dynsig = ""
             return True
