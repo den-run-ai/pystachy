@@ -1156,7 +1156,8 @@ can still need an explicit `list[Any]` destination.
   `replace()` takes its count and a dict's `setdefault()` a key alone, as CPython's do
   (`dynany_replace_setdefault.py`); typed code rejects the latter at compile time. A str's
   `split()`, `rsplit()` and `strip()` methods take `None`, and `startswith()` and `endswith()` a
-  tuple of affixes (`dynany_str_method_args.py`). Static
+  tuple of affixes (`dynany_str_method_args.py`), whose bounds they convert once, before reading
+  the tuple, as CPython does (`dynany_affix_bounds.py`). Static
   unpacking uses the direct-call error wording: a bool's unpacked `bit_count()`/`bit_length()`
   arity error names `int` where CPython names `bool`
   (`tests/deviations/dynany_builtin_star_error.py`).
