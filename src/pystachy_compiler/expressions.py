@@ -3287,7 +3287,8 @@ def gen_tuple_const(self, n: Node, vals: list[Val]) -> Val:
 
 def gen_stack_tuple(self, vals: list[Val]) -> Val:
     # tuple_, in this function's frame (a slot of its items, lowered to an array): the *args of
-    # a call of a function that copies them to the heap before it could keep them (stack_ok)
+    # a call of a function that copies them to the heap before it could keep them (stack_ok),
+    # made outside a coroutine, whose slots need not be on the stack where pys_on_stack looks
     t = self.ctype("tuple", [v.t for v in vals])
     self.n += 1
     i = Ins("slot", t, "")
