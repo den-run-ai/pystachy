@@ -90,6 +90,18 @@ function recurse() {
   );
 }
 
+// Exit with the length of the reply to call("", ""), the code mode tool import.
+function toolCaller() {
+  return wasm(
+    section(1, 3, fn([i32, i32, i32, i32], [i32]), fn([i32], []), fn([], [])),
+    section(2, 2, imp("codemode", "call", 0, 0), imp("wasi_snapshot_preview1", "proc_exit", 0, 1)),
+    section(3, 1, 2),
+    section(5, 1, 0, 1),
+    section(7, 2, exp("memory", 2, 0), exp("_start", 0, 2)),
+    section(10, 1, body(0x41, 0, 0x41, 0, 0x41, 0, 0x41, 0, 0x10, 0, 0x10, 1)),
+  );
+}
+
 // Do finite CPU work in the normal entry point, or in the Wasm start section
 // that runs before the instance constructor returns. Both routes use the same loop.
 function countdown(entry, runAtInstantiation) {
@@ -153,6 +165,17 @@ test("execution deadlines interrupt command and reactor guests and leave the run
   await assert.rejects(run(command(), { executionTimeoutMs: 0 }), { code: "ERR_OUT_OF_RANGE" });
 });
 
+test("embedded guests hold a million frames and wait for each tool on the caller's thread", { timeout: 60000 }, async () => {
+  const run = createRunner("unused-runtime.wasm");
+  assert.equal(await run(recurse()), 64);
+  const tools = new Map([["", () => "abc"]]);
+  assert.equal(await run(toolCaller(), { tools }), 3);
+  const hung = new Map([["", () => { for (;;); }]]);
+  await assert.rejects(run(toolCaller(), { tools: hung, executionTimeoutMs: 50 }), { code: "ERR_SCRIPT_EXECUTION_TIMEOUT" });
+  assert.equal(await run(toolCaller(), { tools, executionTimeoutMs: 2000 }), 3);
+  await assert.rejects(run(toolCaller(), { tools: [] }), /tools must be a Map/);
+});
+
 test("embedded runs cannot close or renumber borrowed stdio or mount directories", async (t) => {
   const handle = await open(join(await temp(t), "stdout"), "w");
   try {
@@ -194,4 +217,28 @@ test("CLI runs the guest on a stack that holds a million frames", async (t) => {
   await writeFile(path, recurse());
   const cli = spawnSync(process.execPath, [fileURLToPath(new URL("./run.mjs", import.meta.url)), path]);
   assert.equal(cli.status, 64, cli.stderr.toString());
+});
+
+test("a host whose own script is a string starts guest threads, and a request it cannot send leaves no thread busy", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "pystachy-runner-host-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const runtime = join(dir, "runtime.wasm"), exits = join(dir, "exit7.wasm");
+  await writeFile(runtime, reactor());
+  await writeFile(exits, program(7));
+  const runner = new URL("./run.mjs", import.meta.url).href;
+  // (Node gives a thread the host's options unless told otherwise; with --input-type it then
+  // rejects the thread's file URL)
+  const script = `
+import { readFileSync } from "node:fs";
+import { createRunner } from ${JSON.stringify(runner)};
+const run = createRunner(readFileSync(${JSON.stringify(runtime)}));
+const module = readFileSync(${JSON.stringify(exits)});
+console.log(await run(module, { env: { KEY: () => "coerced, as node:wasi does" } }));
+await run(module, { args: ["program", () => 1] }).catch((error) => console.log(error.name));
+console.log(await run(module));
+`;
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 20000 });
+  assert.equal(child.error, undefined);
+  assert.equal(child.status, 0, child.stderr);
+  assert.deepEqual(child.stdout.trim().split("\n"), ["7", "DataCloneError", "7"]);
 });

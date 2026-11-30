@@ -1,9 +1,10 @@
 // Integration tests use the native source frontend, the WASI runtime and the LLVM fallback.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, relative } from "node:path";
 import test from "node:test";
 import { createCodeMode, createCompiler } from "./codemode.mjs";
 import { createRunner } from "./run.mjs";
@@ -18,10 +19,12 @@ def values():
 for v in values():
     print(v)
 `;
-const generator = source + generatorBody;
+// (the direct emitter refuses a module that opts in to dynamic Any, #1746: LLVM builds it)
+const refused = "# pystachy: dynamic-any\n";
+const generator = refused + source + generatorBody;
 
 test("LLVM fallback catches Python exceptions and lets host errors escape", async t => {
-  const script = `from codemode import call
+  const script = `${refused}from codemode import call
 
 def parse():
     try:
@@ -105,10 +108,10 @@ print(os.environ[name])
   const output = await open(path, "w");
   t.after(() => output.close());
   for (const backend of ["direct", "llvm"]) {
-    const artifact = await compile(backend === "direct" ? stateful : stateful + generatorBody);
+    const artifact = await compile((backend === "direct" ? "" : refused) + stateful + generatorBody);
     assert.ok(artifact.module instanceof WebAssembly.Module);
     assert.equal(artifact.backend, backend);
-    if (backend === "llvm") assert.match(artifact.refusal, /^tir_wasm: refused: .*generator/);
+    if (backend === "llvm") assert.match(artifact.refusal, /^tir_wasm: refused: .*dynamic/);
     else assert.equal(artifact.refusal, null);
     for (const reply of ["first", "second"]) {
       const tools = new Map([["lookup", previous => {
@@ -118,9 +121,38 @@ print(os.environ[name])
       assert.equal(await run(artifact.module, { tools, stdout: output.fd }), 0);
     }
   }
-  assert.equal(await readFile(path, "utf8"), "first\nsecond\nfirst\n42\nsecond\n42\n");
+  assert.equal(await readFile(path, "utf8"), "first\n42\nsecond\n42\nfirst\n42\nsecond\n42\n");
   await assert.rejects(compile("print(unknown_name)\n"), { code: 1, message: /unknown_name/ });
-  await assert.rejects(createCompiler({ fallback: false })(generator), { code: 3, message: /refused: .*generator/ });
+  await assert.rejects(createCompiler({ fallback: false })(generator), { code: 3, message: /refused: .*dynamic/ });
+});
+
+test("Python's recursion limit, not the host's stack, ends deep recursion on both routes", async t => {
+  const program = `import sys
+from codemode import call
+
+def depth(n: int) -> int:
+    if n == 0:
+        return int(call("leaf", "bottom"))
+    return depth(n - 1) + 1
+
+sys.setrecursionlimit(60000)
+print(depth(50000))
+try:
+    depth(100000)
+except RecursionError:
+    print("RecursionError")
+`;
+  const dir = await mkdtemp(join(tmpdir(), "pystachy-depth-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const output = await open(join(dir, "out"), "w");
+  t.after(() => output.close());
+  const tools = new Map([["leaf", () => "7"]]);
+  for (const backend of ["direct", "llvm"]) {
+    const artifact = await createCompiler()(backend === "direct" ? program : refused + program);
+    assert.equal(artifact.backend, backend);
+    assert.equal(await createRunner()(artifact.module, { tools, stdout: output.fd }), 0);
+  }
+  assert.equal(await readFile(join(dir, "out"), "utf8"), "50007\nRecursionError\n50007\nRecursionError\n");
 });
 
 test("a deadline applies to a directly compiled Python loop", async () => {
@@ -160,10 +192,12 @@ test("direct exceptions, object dispatch and key layouts match CPython", async t
         if (error.code === "ENOENT") return "";
         throw error;
       });
-      // CPython recordings keep the last stderr line. Check both ignored callbacks in full.
+      // CPython recordings keep the last stderr line. Check both ignored callbacks in full,
+      // and the rest without a traceback (tests/run.sh's untraced; see the traceback test below).
       const prefixError = name === "lib_atexit" ?
         "Exception ignored in atexit callback:\nSystemExit: 3\nException ignored in atexit callback:\n" : "";
-      assert.equal(await readFile(err, "utf8"), prefixError + expectedError);
+      const untraced = (await readFile(err, "utf8")).replace(/^Traceback \(most recent call last\):\n(?: {2}.*\n)*/gm, "");
+      assert.equal(untraced, prefixError + expectedError);
     });
   }
 });
@@ -217,7 +251,7 @@ except TypeError as e:
     "2\n0\nexpected an array of issues\nexpected an issue object\nIllegal trailing comma before end of array 4\n");
 });
 
-test("the direct JSON codec reaches the recorded nesting limit on the default Node stack", async t => {
+test("the direct JSON codec reaches the recorded nesting limit", async t => {
   const prefix = "tests/programs/library/json_depth";
   const dir = await mkdtemp(join(tmpdir(), "pystachy-json-depth-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -227,4 +261,117 @@ test("the direct JSON codec reaches the recorded nesting limit on the default No
   const status = await run(await readFile(`${prefix}.py`, "utf8"), { stdout: output.fd });
   assert.equal(await readFile(join(dir, "out"), "utf8") + `[exit ${status}]\n`,
     await readFile(`${prefix}.out`, "utf8"));
+});
+
+test("the frontend built as Wasm compiles in this process as the native one does", {
+  skip: !existsSync("build/wasm/wasm_from_source.wasm") && "wasm/build.sh compiler-wasm builds it",
+}, async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pystachy-wasm-frontend-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const output = await open(join(dir, "out"), "w");
+  t.after(() => output.close());
+  const compilers = ["build/wasm/wasm_from_source", "build/wasm/wasm_from_source.wasm"].map(compiler => createCompiler({ compiler }));
+  const tools = new Map([["lookup", key => `item ${key}`]]);
+  for (const program of [source, generator, "import json\nprint(json.dumps({'a': [1, 2.5, None]}))\n"]) {
+    const [native, wasm] = await Promise.all(compilers.map(compile => compile(program)));
+    assert.equal(wasm.backend, native.backend);
+    assert.equal(wasm.refusal, native.refusal);
+    for (const artifact of [native, wasm]) assert.equal(await createRunner()(artifact.module, { tools, stdout: output.fd }), 0);
+  }
+  for (const bad of ["print(unknown_name)\n", "def f(:\n"]) {
+    const errors = await Promise.all(compilers.map(compile => compile(bad).then(() => null, error => error)));
+    assert.equal(errors[1].code, errors[0].code);
+    assert.equal(errors[1].message, errors[0].message);
+  }
+  assert.equal(await readFile(join(dir, "out"), "utf8"),
+    "item α\nitem α\nitem α\n42\nitem α\n42\n" + '{"a": [1, 2.5, null]}\n'.repeat(2));
+});
+
+test("both frontends import a snippet's modules from a relative working directory", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pystachy-cwd-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, "helper_mod.py"), "def seven() -> int:\n    return 7\n");
+  const path = join(dir, "out");
+  const output = await open(path, "w");
+  t.after(() => output.close());
+  const run = createRunner();
+  // (the native frontend's process starts there; the Wasm one takes an absolute PWD)
+  const cwd = relative(process.cwd(), dir);
+  for (const compiler of [undefined, new URL("../build/wasm/wasm_from_source.wasm", import.meta.url).pathname]) {
+    const { module } = await createCompiler({ compiler, cwd, fallback: false })("import helper_mod\nprint(helper_mod.seven())\n");
+    assert.equal(await run(module, { stdout: output.fd }), 0);
+  }
+  assert.equal(await readFile(path, "utf8"), "7\n7\n");
+});
+
+// tools/test_source_lines.py's executables, directly emitted: the same tracebacks, each frame
+// found from the engine's stack (runtime.c, run.mjs) and the module's pystachy.lines section
+const traced = `import sys
+
+
+def divide(a: int, b: int, c: int) -> int:
+    x = a // b
+    y = a // c
+    return x + y
+
+
+def lookup(d: dict[str, int], k: str) -> int:
+    return d[k]
+
+
+def down(n: int) -> int:
+    return down(n + 1) + 1
+
+
+def chain(k: str) -> int:
+    try:
+        return lookup({"a": 1}, k)
+    finally:
+        print("finally")
+
+
+if sys.argv[1] == "divide":
+    print(divide(6, 2, 3))
+    print(divide(6, 2, 0))
+elif sys.argv[1] == "lookup":
+    print(lookup({"a": 1}, "b"))
+elif sys.argv[1] == "down":
+    print(down(0))
+else:
+    print(chain("b"))
+`;
+
+test("uncaught errors in direct programs print CPython's tracebacks", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pystachy-traceback-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const cases = {
+    divide: [[[27, "<module>", "print(divide(6, 2, 0))"], [6, "divide", "y = a // c"]],
+      "ZeroDivisionError: integer division or modulo by zero"],
+    lookup: [[[29, "<module>", 'print(lookup({"a": 1}, "b"))'], [11, "lookup", "return d[k]"]], "KeyError: 'b'"],
+    down: [[[31, "<module>", "print(down(0))"], ...Array(3).fill([15, "down", "return down(n + 1) + 1"])],
+      "RecursionError: maximum recursion depth exceeded"],
+    chain: [[[33, "<module>", 'print(chain("b"))'], [20, "chain", 'return lookup({"a": 1}, k)'],
+      [11, "lookup", "return d[k]"]], "KeyError: 'b'"],
+  };
+  for (const [name, text] of [["try", traced], ["plain", traced.replace("    try:\n", '    if k == "":\n').replace("    finally:\n", "    else:\n")]]) {
+    const path = join(dir, `${name}.py`), wasm = join(dir, `${name}.wasm`);
+    await writeFile(path, text);
+    const build = spawnSync("wasm/build.sh", ["direct", path, wasm], { encoding: "utf8" });
+    assert.equal(build.status, 0, build.stderr);
+    for (const [arg, [frames, last]] of Object.entries(cases)) {
+      if (name === "plain" && arg === "chain") continue;
+      const run = spawnSync(process.execPath, ["--no-warnings", "wasm/run.mjs", wasm, arg], { encoding: "utf8" });
+      const expected = ["Traceback (most recent call last):"];
+      for (const [line, fn, source] of frames) expected.push(`  File "${path}", line ${line}, in ${fn}`, `    ${source}`);
+      if (arg === "down") expected.push("  [Previous line repeated 996 more times]");
+      assert.equal(run.status, 1, run.stderr);
+      assert.equal(run.stderr, [...expected, last, ""].join("\n"), `${name} ${arg}`);
+    }
+  }
+  // a code mode snippet has no file whose lines it could show
+  const err = await open(join(dir, "err"), "w");
+  t.after(() => err.close());
+  const snippet = "def f(x: int) -> int:\n    return 10 // x\n\nprint(f(0))\n";
+  assert.equal(await createCodeMode({ fallback: false })(snippet, { stderr: err.fd }), 1);
+  assert.equal(await readFile(join(dir, "err"), "utf8"), 'Traceback (most recent call last):\n  File "<codemode>.py", line 4, in <module>\n  File "<codemode>.py", line 2, in f\nZeroDivisionError: integer division or modulo by zero\n');
 });

@@ -1,0 +1,8 @@
+int+ unsupported operand type(s) for +: 'int' and 'N'
+list+ can only concatenate list (not "N") to list
+str+ can only concatenate str (not "N") to str
+tuple* can't multiply sequence by non-int of type 'N'
+str* can't multiply sequence by non-int of type 'N'
+None* can't multiply sequence by non-int of type 'NoneType'
+[0, 2] (0, 2) (2, 3) (2, 2, 2) (2, 2)
+[exit 0]

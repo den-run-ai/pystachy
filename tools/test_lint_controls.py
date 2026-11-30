@@ -1,6 +1,6 @@
 """Failure, cancellation and launch ownership controls for hosted Lint overlap."""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import os
 from pathlib import Path
@@ -178,7 +178,8 @@ class ControlTests(unittest.TestCase):
             os.kill(os.getpid(), signal.SIGTERM)
             return child
 
-        with patch.object(lint_controls.subprocess, "Popen", side_effect=launch), redirect_stdout(io.StringIO()):
+        with patch.object(lint_controls.subprocess, "Popen", side_effect=launch), redirect_stdout(io.StringIO()), \
+                redirect_stderr(io.StringIO()):
             self.assertEqual(lint_controls.run_controls(PATTERNS), 143)
         self.assertEqual(len(children), 1)
         self.assertIsNotNone(children[0].returncode)
@@ -195,7 +196,8 @@ class ControlTests(unittest.TestCase):
             children.append(child)
             return child
 
-        with patch.object(lint_controls.subprocess, "Popen", side_effect=launch), redirect_stdout(io.StringIO()):
+        with patch.object(lint_controls.subprocess, "Popen", side_effect=launch), redirect_stdout(io.StringIO()), \
+                redirect_stderr(io.StringIO()):
             with self.assertRaisesRegex(OSError, "second launch failure"):
                 lint_controls.run_controls(PATTERNS)
         self.assertEqual(len(children), 1)
@@ -223,7 +225,7 @@ class ControlTests(unittest.TestCase):
 
         with patch.object(lint_controls.subprocess, "Popen", side_effect=launch), \
                 patch.object(lint_controls.os, "killpg", side_effect=interrupt_cleanup), \
-                redirect_stdout(io.StringIO()):
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             self.assertEqual(lint_controls.run_controls(PATTERNS), 143)
         self.assertEqual(len(children), 2)
         self.assertEqual([child.returncode for child in children], [-signal.SIGKILL] * 2)
@@ -234,6 +236,70 @@ class ControlTests(unittest.TestCase):
                     self.assertRaises(ValueError):
                 lint_controls.run_controls([*PATTERNS, "test_extra.py"], targets)
             launch.assert_not_called()
+
+    def task(self, number, status=0):
+        # Sample how many suites and tasks are running once every peer that will overlap started.
+        return (f"touch t{number}.started; sleep .2; "
+                "echo $(( $(ls | grep -c '[.]started$') - $(ls | grep -c '[.]finished$') )) >> concurrency.txt; "
+                f"sleep .2; touch t{number}.finished; echo 'task {number} "
+                + ("failed'; exit " + str(status) if status else "complete'"))
+
+    def test_tasks_queue_behind_the_suites_within_the_job_limit_and_keep_their_order(self):
+        for failed, status in (((), 0), ((2,), 5), ((1, 3), 4)):
+            with self.subTest(failed=failed):
+                self.clean()
+                tasks = [arg for number in (1, 2, 3)
+                         for arg in ("--task", self.task(number, status if number in failed else 0))]
+                result = subprocess.run([*self.command[:2], "--jobs", "2", *tasks, *PATTERNS],
+                                        cwd=self.root, env=self.env, capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                self.assertEqual(result.stdout.splitlines(), [
+                    "verification complete", "state complete",
+                    *(f"task {number} " + ("failed" if number in failed else "complete") for number in (1, 2, 3))])
+                running = [int(line) for line in (self.root / "concurrency.txt").read_text().split()]
+                # Never more than two at once, and two tasks did overlap after both suites ended.
+                self.assertEqual(len(running), 3)
+                self.assertLessEqual(max(running), 2)
+                self.assertEqual(running.count(2), 2)
+                for number in failed:
+                    self.assertIn(f"lint_controls: failed: touch t{number}.started", result.stderr)
+                self.assert_reaped()
+
+    def test_failing_suite_status_precedes_a_failing_task_and_every_task_still_runs(self):
+        result = subprocess.run([*self.command[:2], "--jobs", "3", "--task", self.task(1, 5), *PATTERNS],
+                                cwd=self.root, env=dict(self.env, LINT_FAIL="state"),
+                                capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["verification complete", "state complete", "task 1 failed"])
+
+    def test_cancellation_never_starts_queued_tasks(self):
+        process = subprocess.Popen([*self.command[:2], "--jobs", "2", "--task", "touch queued.ran", *PATTERNS],
+                                   cwd=self.root, env=dict(self.env, LINT_BLOCK="1"),
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            self.wait_started()
+            process.send_signal(signal.SIGTERM)
+            stdout, stderr = process.communicate(timeout=5)
+            self.assertEqual(process.returncode, 128 + signal.SIGTERM, stdout + stderr)
+            self.assertEqual(stdout.splitlines(), ["verification canceled", "state canceled"])
+            self.assertFalse((self.root / "queued.ran").exists())
+            self.assert_reaped()
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.communicate(timeout=5)
+
+    def test_task_commands_follow_the_suites_and_empty_tasks_or_negative_limits_are_rejected(self):
+        commands = lint_controls.suite_commands(PATTERNS, ["lint"], ["make check-recordings"])
+        self.assertEqual(commands[0], ["make", "lint"])
+        self.assertEqual(commands[-1], ["bash", "-e", "-c", "make check-recordings"])
+        self.assertEqual(len(commands), 4)
+        with patch.object(lint_controls.subprocess, "Popen") as launch:
+            with self.assertRaises(ValueError):
+                lint_controls.run_controls(PATTERNS, tasks=[" "])
+            with self.assertRaises(ValueError):
+                lint_controls.run_controls(PATTERNS, jobs=-1)
+        launch.assert_not_called()
 
 
 if __name__ == "__main__":
