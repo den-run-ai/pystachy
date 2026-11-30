@@ -827,3 +827,56 @@ Ratios are medians of 7 alternating pairs; single pairs range from 0.644 to 1.34
 generated scan is C's: the 32-byte ASCII test is two unaligned 16-byte loads and their `or`,
 and no `memcpy` call is left. `tuple-concat`'s `+` runs the same instructions as the C code;
 its 0.7% is the collector's work at a different heap layout.
+
+## `list.sort()`
+
+The timsort moved last of the list code, with `key=`'s records. Its state is words in its
+frame, as C's was a struct on its stack. Its workload is [`sorts.py`](sorts.py); each
+iteration sorts a fresh copy:
+
+| Case | Default iterations | Work measured |
+|---|---:|---|
+| `sort-ints` | 60,000 | 1,000 random ints |
+| `sort-floats` | 60,000 | 1,000 random floats |
+| `sort-strs` | 20,000 | `sorted()` of 1,000 strs |
+| `sort-objects` | 20,000 | `sorted()` of 300 objects with `__lt__` |
+| `sort-key` | 20,000 | `sorted(xs, key=len)` of 1,000 strs |
+| `sort-runs` | 40,000 | 4,000 ints in 8 ascending runs, which overlap |
+
+```sh
+taskset -c "$BENCH_CPU" python3.13 bench/runtime_subset/compare.py \
+  --before "$BENCH_BASELINE" --after . --pairs 7 \
+  --cases sort-ints sort-floats sort-strs sort-objects sort-key sort-runs str-sort walk-sort-tuples dict-get list-in \
+  --json /tmp/sorts.json
+```
+
+The [recorded report](sorts.json) compares `a37b427b219c128754866316a8759553c27560fe`, whose sort
+is `runtime.c`'s, with `a0248dfe6a54e6bdc1800795266be2f4c68930d1`, on the same host, CPython and LLVM as the tuples' report.
+The run was pinned to CPU 2 and the load average was 0.51 when it began. Each workload produced
+the CPython checksum in both modes. The instructions are callgrind's counts of each commit's AOT
+executable, over the whole process, for the iterations given:
+
+| Case | AOT after / C | JIT after / C | AOT µs per iteration, C to after | Instructions, after / C |
+|---|---:|---:|---:|---:|
+| `sort-ints` | 0.779 | 0.768 | 31.6 to 24.7 | 0.940 (300) |
+| `sort-floats` | 0.721 | 0.709 | 40.5 to 29.2 | 0.958 (300) |
+| `sort-strs` | 0.705 | 0.893 | 81.5 to 57.3 | 1.043 (300) |
+| `sort-objects` | 0.731 | 0.679 | 10.4 to 7.71 | 0.981 (300) |
+| `sort-key` | 0.902 | 0.881 | 42.9 to 38.8 | 0.969 (300) |
+| `sort-runs` | 1.083 | 1.097 | 35.9 to 38.9 | 0.977 (300) |
+| `str-sort` | 0.489 | 0.446 | 3.04 to 1.49 | 1.045 (5,000) |
+| `walk-sort-tuples` | 0.997 | 1.036 | 13.8 to 13.8 | 0.992 (2,000) |
+| `dict-get` | 0.999 | 1.105 | | |
+| `list-in` | 1.000 | 1.001 | | |
+
+Ratios are medians of 7 alternating pairs; single pairs range from 0.440 to 1.218. The sort
+runs as many instructions as the C code, within 5% either way, so its times differ by how the
+comparisons' outcomes are used. The C code forced selects (`__builtin_unpredictable`) in binary
+insertion and in the one-item-at-a-time merge of ints and floats, which runtime mode cannot
+ask for; LLVM chooses selects or branches for each here. That is the likely cause of both the
+faster cases and `sort-runs`, 8% slower at 2% fewer instructions, whose overlapping runs make
+the merge's choices regular; branch counters were not available to confirm it, and
+`-falign-loops=64` does not change it. Two variants were tried and dropped: the merges in C's
+pointer form ran `sort-runs` 20% slower than C, and comparing ints and floats inline in that
+merge cut its instructions by 15% but let LLVM turn its selects into branches: `sort-runs` 39%
+slower, `sort-ints` 0.91 instead of 0.78.
