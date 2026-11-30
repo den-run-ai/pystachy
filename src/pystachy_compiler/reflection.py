@@ -2468,11 +2468,27 @@ def gen_refl_names_table(self, c: str) -> str:
 
 
 def gen_refl_runtime_name(self, a: Node, what: str) -> Val:
-    # a run-time attribute name, which must be a str (CPython raises TypeError for another type)
+    # a run-time attribute name, which must be a str (CPython raises TypeError for another type);
+    # one held in Any is checked once the call's other arguments are evaluated (refl_name_str)
     v = self.expr(a, "str")
-    if v.t != "str":
+    if v.t != "str" and v.t != "dyn":
         self.err(f"{what}(): attribute name must be string, not '{typestr(v.t)}'")
     return v
+
+
+def refl_name_str(self, v: Val) -> Val:
+    # a run-time attribute name held in Any, once every argument of the call is evaluated, as
+    # CPython's hasattr(), getattr() and setattr() check it: its str, else their TypeError
+    if v.t != "dyn":
+        return v
+    ok = self.label()
+    bad = self.label()
+    self.cbr(self.dyn_test(v, ["str"]), ok, bad)
+    self.place(bad)
+    msg = self.concat([Val(self.sconst("attribute name must be string, not '"), "str"), self.dyn_type_name(v), Val(self.sconst("'"), "str")])
+    self.raise_("TypeError", msg.v)
+    self.place(ok)
+    return self.dyn_payload(v, "str")
 
 
 def gen_refl_find(self, c: str, name: Val) -> str:
@@ -2488,7 +2504,7 @@ def gen_refl_hasattr(self, args: list[Node]) -> Val:
     self.refl_args("hasattr", args, 2, 2)
     o = self.expr(args[0], "")
     known = self.knownobj(args[0])
-    nv = self.refl_runtime_name(args[1], "hasattr")
+    nv = refl_name_str(self, self.refl_runtime_name(args[1], "hasattr"))
     if o.t == "exc" or (o.t in self.classes and self.classes[o.t].exc != ""):
         self.err("hasattr() of an exception object is not supported (#489)")
     vals: list[Val] = []
@@ -2659,6 +2675,7 @@ def gen_refl_lookup(self, n: Node) -> RText:
     known = self.knownobj(args[0])
     nv = self.refl_runtime_name(args[1], "getattr")
     d = self.expr(args[2], "") if len(args) == 3 else Val("", "")
+    nv = refl_name_str(self, nv)
     if o.t == "exc" or (o.t in self.classes and self.classes[o.t].exc != ""):
         self.err("getattr() of an exception object is not supported (#489)")
     r = RText("getattr", o, known)
@@ -2820,6 +2837,7 @@ def gen_refl_setattr_runtime(self, args: list[Node]) -> Val:
     known = self.knownobj(args[0])
     nv = self.refl_runtime_name(args[1], "setattr")
     v = self.expr(args[2], "")
+    nv = refl_name_str(self, nv)
     if o.t == "exc" or (o.t in self.classes and self.classes[o.t].exc != ""):
         self.err("setattr() of an exception object is not supported (#489)")
     end = self.label()
