@@ -61,8 +61,10 @@ from 1), globals, GC roots, module data (ir.Data), runtime functions and data, e
 (lower_module.ExternDecl), the key kinds of holes' dicts and sets, in the compiler's order,
 where the module has LLVM line tables (debuglines), the program's files (diagnostics.FILES, by
 number from 0), which its instructions' locations and its functions' `line` attributes name,
-and, where it is an extension module (extension=NAME: pystachy ext), the functions CPython sees,
-in the order of its table (lower_module.extension_entries):
+where it is an extension module (extension=NAME: pystachy ext), the functions CPython sees,
+in the order of its table (lower_module.extension_entries), and, where it is runtime.py's
+module (rtmode: pystachy rt), the runtime functions it defines under their C names, which it
+does not declare (Gen.rtdefs: each the function @NAME):
 
     hole N [type=TYPE]
     global SYMBOL type=TYPE
@@ -74,6 +76,7 @@ in the order of its table (lower_module.extension_entries):
     keykind TYPE [kind=KIND] [built=KIND]
     file N path=PATH
     entry SYMBOL
+    rtdef NAME
 
 A module with line tables also gives the directory its files' nodes name (`directory`, the
 compiler's working directory), and the text prints each instruction's location.
@@ -81,10 +84,10 @@ compiler's working directory), and the text prints each instruction's location.
 `compile` builds a code generator that holds a module's state (gen_for_module) and runs the
 compiler's own lowering on it (compile_module): a module printed from a typed-after snapshot
 compiles to the LLVM module that the compiler emitted, byte for byte. It refuses (refusals) a
-module that does not declare lowering's state (complete), one whose printer named what it could
-not hold (unsupported) and runtime.py's module. `roundtrip` inspects programs
-(tools/inspect_compiler.py; --extension: as pystachy ext compiles them), prints each one's
-module, compiles it and compares the LLVM with what the compiler emitted.
+module that does not declare lowering's state (complete) and one whose printer named what it
+could not hold (unsupported). `roundtrip` inspects programs (tools/inspect_compiler.py;
+--extension: as pystachy ext compiles them, --runtime: as pystachy rt compiles runtime.py),
+prints each one's module, compiles it and compares the LLVM with what the compiler emitted.
 
 One instruction is one line:
 
@@ -188,6 +191,7 @@ DECLARATIONS = {
     "keykind": ("key_kinds", "type", (("kind", "atom", ""), ("built", "atom", ""))),
     "file": ("source_files", "number", (("path", "atom", None),)),
     "entry": ("entries", "function", ()),
+    "rtdef": ("runtime_definitions", "symbol", ()),
 }
 # The tables a typed-after snapshot holds for the verifier (inspect_compiler.py): a snapshot with
 # them is printed as a module, whose other tables come from its "lowering" record, if any
@@ -1247,6 +1251,10 @@ def lowering_state(gen):
     for f in entries:
         if lowered.get(f.ll) is not f:
             unsupported.append(f"extension entry {f.name}: {f.ll} is not a function the program lowers")
+    # (pystachy rt: the runtime functions the module defines, which it does not declare)
+    for sym, f in gen.rtdefs.items():
+        if f.ll != "@" + sym or lowered.get(f.ll) is not f:
+            unsupported.append(f"runtime definition {sym}: @{sym} is not the function the program lowers for it")
     for table, keys in (("rdpass", list(gen.rdpass)), ("vrets", list(gen.vrets)), ("vconst", list(gen.vconst)),
                         ("vcalls", [key[: key.find(" ")] for key in gen.vcalls])):
         if any(key not in lowered for key in keys):
@@ -1278,6 +1286,7 @@ def lowering_state(gen):
                     for key, p in gen.externs.items()],
         "key_kinds": [{"type": t, "kind": gen.keykinds.get(t, ""), "built": gen.builtkinds.get(t, "")} for t in kinds],
         "entries": [{"function": f.ll} for f in entries],
+        "runtime_definitions": [{"symbol": sym} for sym in gen.rtdefs],
         "functions": {fn.f.ll: function_attributes(fn, gen) for fn in gen.fns},
         "function_order": [fn.f.ll for fn in gen.fns],
     }
@@ -1291,8 +1300,6 @@ def refusals(module):
     if not a["complete"]:
         found.append("the module does not declare the state that lowering reads: print it from a typed-after "
                       "snapshot (tools/inspect_compiler.py), taken at the lowering boundary")
-    if a["rtmode"]:
-        found.append("runtime.py's module (pystachy rt: Gen.rtdefs) is not serializable yet")
     if a["debuglines"] and (len(module["source_files"]) == 0 or a["directory"] == ""):
         found.append("the module has LLVM line tables (PYSTACHY_DEBUG_LINES), but no files or directory for them to name")
     return found + list(a["unsupported"])
@@ -1318,6 +1325,7 @@ def gen_for_module(module):
             "files are numbered from 0, in order")
     g.opts = {o: True for o in a["opts"]}
     g.ext = a["extension"]
+    g.rtmode = a["rtmode"]
     g.eh = a["exceptions"]
     g.gproto = a["protocol"]
     g.genplain = {t: True for t in a["plain"]}
@@ -1391,6 +1399,14 @@ def gen_for_module(module):
         require(extension_entries({f.name: f}) == [f], f"entry {x['function']}: {f.name} is not a public function of the main module")
         require(f.name not in g.funcs, f"entry {x['function']}: a second entry named {f.name}")
         g.funcs[f.name] = f
+    # pystachy rt: the runtime functions runtime.py's module defines under their C names, which
+    # lowering does not declare (gen_lower_module reads Gen.rtdefs)
+    require(not module["runtime_definitions"] or a["rtmode"], "runtime definitions are runtime.py's module's")
+    for x in module["runtime_definitions"]:
+        f = compiled.get("@" + x["symbol"])
+        require(f is not None, f"rtdef {x['symbol']}: no function @{x['symbol']} of the module")
+        require(x["symbol"] not in g.rtdefs, f"rtdef {x['symbol']}: defined twice")
+        g.rtdefs[x["symbol"]] = f
     # (the typed program is final: lowering is the next stage, pipeline.py)
     g.pipeline.stage = "finalize"
     g.pipeline.history = ["prepare", "discover", "analyze", "optimize", "finalize"]
@@ -1527,11 +1543,12 @@ def module_roundtrip_errors(module):
     return []
 
 
-def inspected(program, directory, timeout=300.0, extension=False):
+def inspected(program, directory, timeout=300.0, extension=False, runtime=False):
     """(report, typed-after snapshot or None, LLVM text or None) of a program, inspected in a
     new directory under directory (tools/inspect_compiler.py, typed-after only), with the
     PYSTACHY_PATH that tests/run.sh gives it where it has a NAME.path; extension: as pystachy
-    ext compiles it, the extension module named after its file."""
+    ext compiles it, the extension module named after its file; runtime: as pystachy rt compiles
+    runtime.py."""
     output = Path(directory) / "inspect"
     env = dict(os.environ)
     program = Path(program).resolve()
@@ -1540,7 +1557,8 @@ def inspected(program, directory, timeout=300.0, extension=False):
                                   capture_output=True, text=True, check=True)
         env["PYSTACHY_PATH"] = str((ROOT / prepared.stdout.strip()).resolve())
     subprocess.run([sys.executable, str(ROOT / "tools/inspect_compiler.py"), str(program), "--output", str(output),
-                    "--typed-after-only", "--timeout", str(timeout)] + (["--extension"] if extension else []),
+                    "--typed-after-only", "--timeout", str(timeout)] + (["--extension"] if extension else [])
+                   + (["--runtime"] if runtime else []),
                    cwd=ROOT, env=env, capture_output=True, check=False)
     report = json.loads((output / "report.json").read_text(encoding="utf-8"))
     snapshot = json.loads((output / "typed-after.json").read_text(encoding="utf-8")) if (output / "typed-after.json").exists() else None
@@ -1557,15 +1575,16 @@ def first_difference(want, got):
     return f"the compiler's LLVM has {len(left)} lines, the text's {len(right)}"
 
 
-def roundtrip_program(program, timeout=300.0, extension=False):
+def roundtrip_program(program, timeout=300.0, extension=False, runtime=False):
     """(status, detail) of a program's round trip: its typed-after module printed, parsed back and
     compiled (compile_module), the LLVM compared byte for byte with what the compiler emitted in
-    the same inspection (extension: as pystachy ext compiles it). status: ok; differs (detail:
+    the same inspection (extension: as pystachy ext compiles it; runtime: as pystachy rt does).
+    status: ok; differs (detail:
     where); refused (detail: what the module cannot hold yet, refusals); rejected (the compiler
     rejects the program); error."""
     with tempfile.TemporaryDirectory(prefix=".typed-ir-roundtrip-") as directory:
         try:
-            report, snapshot, llvm = inspected(program, directory, timeout, extension)
+            report, snapshot, llvm = inspected(program, directory, timeout, extension, runtime)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             return "error", f"inspection failed: {error}"
     if report["status"] != "ok" or snapshot is None or llvm is None:
@@ -1590,9 +1609,9 @@ def roundtrip_program(program, timeout=300.0, extension=False):
 
 
 def roundtrip_worker(job):
-    program, timeout, extension = job
+    program, timeout, extension, runtime = job
     try:
-        return program, roundtrip_program(program, timeout, extension)
+        return program, roundtrip_program(program, timeout, extension, runtime)
     except Exception as error:  # (a measurement records every program, as an error)
         return program, ("error", f"{type(error).__name__}: {error}")
 
@@ -1609,6 +1628,8 @@ def main():
     parser.add_argument("--records", type=Path, help="roundtrip: write each program's result here, as JSON lines")
     parser.add_argument("--extension", action="store_true",
                         help="roundtrip: compile each program as pystachy ext does, the extension module named after its file")
+    parser.add_argument("--runtime", action="store_true",
+                        help="roundtrip: compile each file as pystachy rt compiles runtime.py")
     args = parser.parse_args()
     if args.mode != "roundtrip" and len(args.path) != 1:
         parser.error(f"{args.mode} takes one file")
@@ -1671,7 +1692,7 @@ def roundtrip_main(args):
     the most common reasons of the programs that do not round-trip."""
     from collections import Counter
     from concurrent.futures import ProcessPoolExecutor
-    jobs = [(str(p), args.timeout, args.extension) for p in args.path]
+    jobs = [(str(p), args.timeout, args.extension, args.runtime) for p in args.path]
     results = {}
     out = args.records.open("w", encoding="utf-8") if args.records is not None else None
     try:
