@@ -3582,6 +3582,9 @@ def gen_dyn_body(self, key: str) -> None:
     if key == "typevalue":
         self.refl_dynamic_type(o)
         return
+    if key.startswith("rtattr."):
+        dyn_runtime_attr(self, key, o, ps)
+        return
     if key == "sametype":
         # Physical descriptors of one generic Python class remain different:
         # only type identity, never payload access, uses their shared origin.
@@ -5508,6 +5511,93 @@ def gen_dyn_hasattr(self, v: Val, a: str) -> Val:
     if not attr_name(a):
         self.err(f"hasattr() of '{a}' on a {tname(v.t)} is not supported")
     return self.dyn_call(self.dyn_dispatcher("hasattr." + a, [DYN], "bool", a), [v])
+
+
+# the builtin types whose attributes (HASATTR) an Any value's object may have, besides the program's
+# classes, and the names the dispatchers give of functions and class objects (dyn_runtime_names)
+RUNTIME_ATTR_TYPES = ["any", "obj", "int", "float", "str", "list", "tuple", "dict", "generator"]
+RUNTIME_ATTR_EXTRA = ["__class__", "__dict__", "__doc__", "__module__", "__name__", "__qualname__"]
+
+
+def dyn_runtime_names(self) -> list[str]:
+    # every attribute name the object of an Any value may have: those of the builtin types, and
+    # each method and field of a class whose objects or class values are boxed (the dispatchers are
+    # compiled again when another class is: dyn_dispatchers)
+    names: dict[str, bool] = {}
+    for b in RUNTIME_ATTR_TYPES:
+        for n in HASATTR[b].split():
+            names[n] = True
+    for n in RUNTIME_ATTR_EXTRA:
+        names[n] = True
+    for c in self.classes:
+        ci = self.classes[c]
+        if ci.exc == "" and (c in self.dynclasses or "@pys.refl.c." + c in self.reflrecs):
+            for m in ci.methods:
+                if "." not in m:
+                    names[m] = True
+            for fl in ci.ftypes:
+                if not fl.startswith(" "):
+                    names[fl] = True
+            for fl in ci.slots:
+                names[fl] = True
+    return sorted(names.keys())
+
+
+def gen_dyn_attr_runtime(self, op: str, o: Val, name: Val, v: Val) -> Val:
+    # hasattr(o, name) (op "has"), getattr(o, name) ("get") or setattr(o, name, v) ("set") of an Any
+    # o, where str name is known only at run time: as the attribute of that name is, through Any
+    # (dyn_runtime_attr)
+    if op == "has":
+        return self.dyn_call(self.dyn_dispatcher("rtattr.has", [DYN, "str"], "bool", ""), [o, name])
+    if op == "get":
+        return self.dyn_call(self.dyn_dispatcher("rtattr.get", [DYN, "str"], DYN, ""), [o, name])
+    self.dyn_call(self.dyn_dispatcher("rtattr.set", [DYN, "str", DYN], "None", ""), [o, name, self.dyn_box(v)])
+    return Val("null", "None")
+
+
+def dyn_runtime_attr(self, key: str, o: Val, ps: list[Val]) -> None:
+    # the body of @dyn.rtattr.<op> (dyn_attr_runtime): for each name the object may have
+    # (dyn_runtime_names), where ps[1] is that name, its attribute as that literal name gives it
+    # (get.<a>, hasattr.<a>, set.<a>). Another name, which no such object has, is CPython's
+    # AttributeError (hasattr()'s False), as the literal name's dispatcher, which trusts the same
+    # names, gives it
+    op = key[len("rtattr.") :]
+    name = ps[1]
+    for a in dyn_runtime_names(self):
+        hit = self.label()
+        miss = self.label()
+        self.cbr(self.cmp2("==", name, Val(self.sconst(a), "str")).v, hit, miss)
+        self.place(hit)
+        if op == "get":
+            self.ret_(self.dyn_getattr(o, a))
+        elif op == "has":
+            self.ret_(self.dyn_call(self.dyn_dispatcher("hasattr." + a, [DYN], "bool", a), [o]))
+        else:
+            self.dyn_setattr(o, a, ps[2])
+            if not self.term:
+                self.ret_(Val("null", "None"))
+        self.place(miss)
+    if op == "has":
+        # (False for an object of a boxed class or a builtin value, whose names those are; a class
+        # object, a function or a generator has others, which the literal name's dispatcher does
+        # not answer either)
+        known = self.label()
+        other = self.label()
+        self.cbr(self.dyn_test(o, ["None", "bool", "int", "float", "str", "list[dyn]", "list[int]", "dict[dyn,dyn]", "vtuple[dyn]"] + [c for c in self.dynclasses]), known, other)
+        self.place(known)
+        self.ret_(Val("false", "bool"))
+        self.place(other)
+        self.raise_("NotImplementedError", self.concat([Val(self.sconst("hasattr() of '"), "str"), name, Val(self.sconst("' on a "), "str"), self.dyn_type_name(o), Val(self.sconst(" through Any is not supported"), "str")]).v)
+        return
+    instance = self.label()
+    klass = self.label()
+    self.cbr(self.ptr_cmp("==", Val(self.dyn_typeof(o), "dyntype"), Val(self.rtdata("pys_dyntype_type"), "dyntype")).v, klass, instance)
+    self.place(klass)
+    # (a class object's: CPython's message names the class, which its record holds)
+    cname = Val(self.mload("str", self.maddr("%ptr", boxed_class_record(self, o), "0")), "str")
+    self.raise_("AttributeError", self.concat([Val(self.sconst("type object '"), "str"), cname, Val(self.sconst("' has no attribute '"), "str"), name, Val(self.sconst("'"), "str")]).v)
+    self.place(instance)
+    self.raise_("AttributeError", self.concat([Val(self.sconst("'"), "str"), self.dyn_type_name(o), Val(self.sconst("' object has no attribute '"), "str"), name, Val(self.sconst("'"), "str")]).v)
 
 
 def attr_name(a: str) -> bool:

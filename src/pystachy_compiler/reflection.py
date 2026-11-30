@@ -873,7 +873,19 @@ def gen_refl_phi(self, vals: list[Val], blocks: list[str], end: str, what: str) 
     return r
 
 
-def gen_refl_catch_attr(self, x: Val, a: str, d: Val, vals: list[Val], blocks: list[str], end: str, truth: bool = False, body: Node | None = None) -> None:
+def refl_runtime_getattr(self, o: Val, nv: Val, d: Val) -> Val:
+    # getattr(o, name[, default]) of an Any o and a run-time name nv: the attribute of that name,
+    # else, for a default, its AttributeError gives the default (evaluated first), as CPython's does
+    if d.t == "":
+        return self.dyn_attr_runtime("get", o, nv, Val("", ""))
+    vals: list[Val] = []
+    blocks: list[str] = []
+    end = self.label()
+    self.refl_catch_attr(o, "", self.dyn_box(d), vals, blocks, end, False, None, nv)
+    return self.refl_phi(vals, blocks, end, "getattr(o, name, default)")
+
+
+def gen_refl_catch_attr(self, x: Val, a: str, d: Val, vals: list[Val], blocks: list[str], end: str, truth: bool = False, body: Node | None = None, runtime: Val | None = None) -> None:
     # x.a, a property read, where an AttributeError its getter raises gives d instead (getattr's
     # default, or hasattr's False): the getter in a try block of its own, as CPython catches it;
     # with truth, True where the getter returns (hasattr). body: the lookup, where it is not the
@@ -886,7 +898,10 @@ def gen_refl_catch_attr(self, x: Val, a: str, d: Val, vals: list[Val], blocks: l
     l = self.label()
     c.tr.body = l
     self.place(l)
-    v = self.expr(body if body is not None else mk("attr", a, self.line, [self.vnode(x)]), "")
+    if runtime is not None:
+        v = self.dyn_attr_runtime("get", x, runtime, Val("", ""))  # (x's attribute named at run time: an Any x's)
+    else:
+        v = self.expr(body if body is not None else mk("attr", a, self.line, [self.vnode(x)]), "")
     self.handler = outer
     if truth:
         v = Val("true", "bool")  # (hasattr: the getter returned)
@@ -915,7 +930,13 @@ def gen_refl_getattr(self, args: list[Node], want: str, split: bool = False) -> 
     self.refl_args("getattr", args, 2, 3)
     a = self.refl_name(args[1])
     if a == "":
-        self.err("getattr() of a name only the run time knows is supported where its text is used (print(), str(), repr(), an f-string field without a format spec): elsewhere its value would need a type of its own (#487, #489); use a str literal or a constant set of names (#486)")
+        # (of an Any object, whose attribute is an Any value: that of the name, as dynamic.py finds it)
+        o = self.expr(args[0], "")
+        if o.t != "dyn":
+            self.err("getattr() of a name only the run time knows is supported where its text is used (print(), str(), repr(), an f-string field without a format spec): elsewhere its value would need a type of its own (#487, #489); use a str literal or a constant set of names (#486)")
+        nv = self.refl_runtime_name(args[1], "getattr")
+        d = self.expr(args[2], "") if len(args) == 3 else Val("", "")
+        return refl_runtime_getattr(self, o, refl_name_str(self, nv), d)
     if len(args) == 2 and not split and not self.refl_derived_only(args[0], a):
         return self.expr(mk("attr", a, args[0].line, [args[0]]), want)
     o = self.expr(args[0], "")
@@ -2505,6 +2526,8 @@ def gen_refl_hasattr(self, args: list[Node]) -> Val:
     o = self.expr(args[0], "")
     known = self.knownobj(args[0])
     nv = refl_name_str(self, self.refl_runtime_name(args[1], "hasattr"))
+    if o.t == "dyn":
+        return self.dyn_attr_runtime("has", o, nv, Val("", ""))  # (the name's dispatcher: dynamic.py)
     if o.t == "exc" or (o.t in self.classes and self.classes[o.t].exc != ""):
         self.err("hasattr() of an exception object is not supported (#489)")
     vals: list[Val] = []
@@ -2680,6 +2703,14 @@ def gen_refl_lookup(self, n: Node) -> RText:
         self.err("getattr() of an exception object is not supported (#489)")
     r = RText("getattr", o, known)
     r.sel = self.alloca("int", "")
+    if o.t == "dyn":
+        # (an Any object's attribute, an Any value found now, whose text is made as a default's is)
+        arm = RArm(0, "", "d", "")
+        arm.t = "dyn"
+        arm.slot = refl_runtime_getattr(self, o, nv, d).v
+        r.arms.append(arm)
+        self.mstore("int", "0", r.sel)
+        return r
     if d.t != "":
         r.arms.append(RArm(0, "", "d", ""))
         r.arms[0].t = d.t
@@ -2838,6 +2869,8 @@ def gen_refl_setattr_runtime(self, args: list[Node]) -> Val:
     nv = self.refl_runtime_name(args[1], "setattr")
     v = self.expr(args[2], "")
     nv = refl_name_str(self, nv)
+    if o.t == "dyn":
+        return self.dyn_attr_runtime("set", o, nv, v)  # (the name's dispatcher: dynamic.py)
     if o.t == "exc" or (o.t in self.classes and self.classes[o.t].exc != ""):
         self.err("setattr() of an exception object is not supported (#489)")
     end = self.label()

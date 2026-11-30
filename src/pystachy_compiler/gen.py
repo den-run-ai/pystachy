@@ -167,6 +167,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_fresh as dynamic_dyn_fresh,
     gen_dyn_packed_fixed as dynamic_dyn_packed_fixed,
     gen_dyn_packed_fixed_fn as dynamic_dyn_packed_fixed_fn,
+    gen_dyn_attr_runtime as dynamic_dyn_attr_runtime,
     gen_dyn_getattr as dynamic_dyn_getattr,
     gen_dyn_getitem as dynamic_dyn_getitem,
     gen_dyn_global_ahead as dynamic_dyn_global_ahead,
@@ -2645,6 +2646,8 @@ class Gen:
 
     def dyn_packed_fixed_fn(self, fm: FnInfo) -> bool:
         return dynamic_dyn_packed_fixed_fn(self, fm)
+    def dyn_attr_runtime(self, op: str, o: Val, name: Val, v: Val) -> Val:
+        return dynamic_dyn_attr_runtime(self, op, o, name, v)
 
     def dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
         return dynamic_dyn_fallback(self, f, key, ps)
@@ -2804,8 +2807,8 @@ class Gen:
     def refl_phi(self, vals: list[Val], blocks: list[str], end: str, what: str) -> Val:
         return reflection_refl_phi(self, vals, blocks, end, what)
 
-    def refl_catch_attr(self, x: Val, a: str, d: Val, vals: list[Val], blocks: list[str], end: str, truth: bool = False, body: Node | None = None) -> None:
-        return reflection_refl_catch_attr(self, x, a, d, vals, blocks, end, truth, body)
+    def refl_catch_attr(self, x: Val, a: str, d: Val, vals: list[Val], blocks: list[str], end: str, truth: bool = False, body: Node | None = None, runtime: Val | None = None) -> None:
+        return reflection_refl_catch_attr(self, x, a, d, vals, blocks, end, truth, body, runtime)
 
     def refl_getattr(self, args: list[Node], want: str, split: bool = False) -> Val:
         return reflection_refl_getattr(self, args, want, split)
