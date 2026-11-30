@@ -258,6 +258,13 @@ threads have run.mjs's 256 MiB stack. Elsewhere it runs them on the calling thre
 to its diagnostics, so an agent can retry. The hosts below remain for callers that want
 their own loading, callbacks or a single thread.
 
+Measured locally on Linux x86-64 with Node 22.23: the package is 10.4 MB, 2.6 MB as npm's
+tarball and about 2.0 MB over HTTP with brotli. Once warm, a snippet that calls a tool compiled
+and ran in 6–10 ms; the first call took 120–150 ms on worker threads, which start then, and
+34 ms on the calling thread. Imports cost compile time: a snippet importing `json` compiled in
+about 60 ms and one importing `re` in about 460 ms, which grew the compiler's memory to 538 MiB,
+since the compiler built as Wasm never collects (each compile starts with fresh memory).
+
 ## Code mode without Node
 
 `web.mjs` compiles and runs snippets where Node's APIs are absent: in a browser page or Web
