@@ -17,16 +17,16 @@ from src.pystachy_compiler.gen import Gen  # noqa: E402
 
 class PythonIntRetryTests(unittest.TestCase):
     def compile(self, path, source, enabled, retry_error=False):
-        loads = []
+        passes = []  # (whole-program inference passes: a restart is another)
         bodies = Counter()
-        load = driver.Loader.program
+        program = Gen.program
         body = Gen.function_body
         saved = {name: getattr(driver, name).copy()
                  for name in ("LAMBDAS", "RENAMED", "LIBS", "LINKDL")}
 
-        def observed_load(loader, filename, code):
-            loads.append(filename)
-            return load(loader, filename, code)
+        def observed_program(generator, modules):
+            passes.append(generator)
+            return program(generator, modules)
 
         def observed_body(generator, function, statements):
             name = function.name.rsplit("$", 1)[-1]
@@ -38,7 +38,7 @@ class PythonIntRetryTests(unittest.TestCase):
 
         try:
             with ExitStack() as stack:
-                stack.enter_context(patch.object(driver.Loader, "program", observed_load))
+                stack.enter_context(patch.object(Gen, "program", observed_program))
                 stack.enter_context(patch.object(Gen, "function_body", observed_body))
                 if not enabled:
                     # A negative control: run the same compiler with only local retry removed.
@@ -53,7 +53,7 @@ class PythonIntRetryTests(unittest.TestCase):
                 else:
                     current.clear()
                     current.update(value)
-        return ir, len(loads), bodies
+        return ir, len(passes), bodies
 
     def pair(self, source, modules=None, retry_error=False):
         source = textwrap.dedent(source).lstrip()

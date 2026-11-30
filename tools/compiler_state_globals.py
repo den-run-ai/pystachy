@@ -68,6 +68,8 @@ REWOUND = {
     "specs.LIBS": "truncate appended link libraries to the entry length",
     "specs.LINKDL": "truncate appended dynamic-link requirements to the entry length",
 }
+# The loader rebuilds these with each load; an inference attempt that reuses the load restores the
+# load's copies (loader.restore_tables), so each attempt starts from the tables of its load.
 RESET = {
     "diagnostics.FILES": "loader rebuilds the program file-index space before parsing",
     "diagnostics.DYNFILES": "loader resets file-index opt-ins with the file table",
@@ -121,22 +123,22 @@ WRITERS = {
     # Only fail appends terminal records inside the compiler. The hosted observer's
     # pre-request clear is outside this source inventory; see docs/testing.md.
     "diagnostics.CAPTURED": {"diagnostics.fail"},
-    "diagnostics.FILES": {"loader.Loader.program", "loader.Loader.parse"},
-    "diagnostics.DYNFILES": {"loader.Loader.program", "loader.Loader.pragmas"},
-    "diagnostics.STATICFILES": {"loader.Loader.program", "loader.Loader.pragmas"},
-    "diagnostics.IDINERT": {"loader.Loader.program", "loader.Loader.pragmas"},
-    "diagnostics.INTFILES": {"loader.Loader.program", "loader.Loader.pragmas"},
-    "diagnostics.INTSPANS": {"loader.Loader.program", "loader.Loader.int_spans"},
+    "diagnostics.FILES": {"loader.Loader.program", "loader.Loader.parse", "loader.restore_tables"},
+    "diagnostics.DYNFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
+    "diagnostics.STATICFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
+    "diagnostics.IDINERT": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
+    "diagnostics.INTFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
+    "diagnostics.INTSPANS": {"loader.Loader.program", "loader.Loader.int_spans", "loader.restore_tables"},
     "syntax.LAMBDAS": {"parser.Parser.test1", "driver.compile_program"},
     "syntax.WRITES": {"syntax.put_kids", "syntax.put_kid", "syntax.add_kid", "syntax.put_kind", "syntax.put_s",
                       "syntax.put_chk", "syntax.put_mchk", "syntax.put_memo", "syntax.undo_writes",
                       "driver.compile_program"},
     "syntax.WRITING": {"driver.compile_program"},
     "names.RENAMED": {"program.gen_prepare_program", "pipeline.gen_lower_program", "driver.compile_program"},
-    "names.ENUMCLASSES": {"loader.Loader.program", "loader.enum_classes"},
-    "names.NESTED": {"loader.Loader.program", "loader.hoist_nested"},
-    "names.LOCALWHY": {"loader.Loader.program", "loader.local_classes"},
-    "names.ORDERED": {"loader.Loader.program", "loader.functools_classes"},
+    "names.ENUMCLASSES": {"loader.Loader.program", "loader.enum_classes", "loader.restore_tables"},
+    "names.NESTED": {"loader.Loader.program", "loader.hoist_nested", "loader.restore_tables"},
+    "names.LOCALWHY": {"loader.Loader.program", "loader.local_classes", "loader.restore_tables"},
+    "names.ORDERED": {"loader.Loader.program", "loader.functools_classes", "loader.restore_tables"},
     "program_cache.ACTIVE": {"program_cache.start", "program_cache.stop"},
     "program_cache.VALID": {"program_cache.start", "program_cache._record", "program_cache.tracked_kind",
                             "program_cache.track_source", "program_cache.track_static", "program_cache.track_layout"},

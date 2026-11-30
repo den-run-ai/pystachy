@@ -9,7 +9,7 @@ from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_
 from src.pystachy_compiler.diagnostics import MAXNEST, RAW, ClassBoxes, NeedHandlers, NeedHierarchy, NeedSliceEH, Rejoin, TupleBoxes, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text
-from src.pystachy_compiler.loader import Loader
+from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
 from src.pystachy_compiler.lower_module import OBJHOOKS, OBJHOOKS_MAIN, address_runtime_ir, jit_alloc, unprofiled_generators
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import RENAMED
@@ -180,6 +180,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     reload = True
     fresh = True  # (ld has loaded nothing)
     parsed = lambdas  # (LAMBDAS[0] after the load)
+    tables = LoadedTables()  # (and its file-index tables)
     while True:
         attempt = timing_start()
         g = Gen()
@@ -212,6 +213,9 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                 mods = ld.program(path, src)
                 timing_end("program.load", loaded)
                 parsed = LAMBDAS[0]
+                tables = loaded_tables()
+            else:
+                restore_tables(tables)
             WRITING[0] = True
             # Alternate backends take the finalized IR before LLVM consumes its
             # bodies. Keep their optional LLVM fallback inside the same retry scope.
