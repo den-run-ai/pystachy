@@ -156,12 +156,25 @@ def native_type(t: str, classes: dict[str, ClassInfo]) -> bool:
     return t != "" and not t.startswith("%") and not t.startswith("&") and not t.startswith("*") and t != "#" and (t not in RT_VARS or t in classes)
 
 
+FIXED_TUPLES: dict[str, bool] = {}
+
+
 def fixed_tuple(t: str) -> bool:
-    # a fixed tuple's type: every item's type given, none a runtime length (...)
-    if not is_tuple(t) or not t.endswith("]") or t.count("[") != t.count("]"):
-        return False
-    ts = targs(t)
-    return "" not in ts and "..." not in ts
+    # a fixed tuple's type: every item's type given, none a runtime length (...); found once for
+    # each type, as the verifier asks of the same types in every function and pass (#1644)
+    if t in FIXED_TUPLES:
+        return FIXED_TUPLES[t]
+    ok = False
+    if is_tuple(t) and t.endswith("]") and t.count("[") == t.count("]"):
+        ts = targs(t)
+        ok = "" not in ts and "..." not in ts
+    FIXED_TUPLES[t] = ok
+    return ok
+
+
+def packed_of(p: str, t: str) -> bool:
+    # is type p the packed slot *t, without making the string "*" + t (#1644)
+    return len(p) == len(t) + 1 and p.startswith("*") and p.endswith(t)
 
 
 def union_members(u: str, classes: dict[str, ClassInfo]) -> list[str]:
@@ -1030,9 +1043,9 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                     self.bad_ir(fn, b, f"{i.op} of item {i.k} needs *{packed_item(ts[i.k])}, got {got}")
                 if i.k >= len(ts) and got != "%slot":
                     self.bad_ir(fn, b, f"{i.op} of an Mpz word needs %slot, got {got}")
-            if i.op == "slot.unpack" and len(i.a) == 1 and i.a[0].t != "%slot" and i.a[0].t != "*" + i.t:
+            if i.op == "slot.unpack" and len(i.a) == 1 and i.a[0].t != "%slot" and not packed_of(i.a[0].t, i.t):
                 self.bad_ir(fn, b, f"slot.unpack of a {i.t} needs *{i.t} or %slot, got {i.a[0].t}")
-            if i.op == "slot.pack" and i.t != "%slot" and len(i.a) == 1 and i.t != "*" + i.a[0].t:
+            if i.op == "slot.pack" and i.t != "%slot" and len(i.a) == 1 and not packed_of(i.t, i.a[0].t):
                 self.bad_ir(fn, b, f"slot.pack of a {i.a[0].t} needs *{i.a[0].t} or %slot, got {i.t}")
             if i.op == "cast" and len(i.a) == 1:
                 error = cast_error(self, fn, i, objects, defined)
@@ -1051,13 +1064,13 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                 union_proofs = True
                 if i.op == "union.payload" and i.s not in union_types[i.a[0].t]:
                     self.bad_ir(fn, b, f"union.payload of {i.s or 'no member'}, which {i.a[0].t} does not hold")
-                if i.op == "union.payload" and i.t != "%slot" and i.t != "*" + i.s:
+                if i.op == "union.payload" and i.t != "%slot" and not packed_of(i.t, i.s):
                     self.bad_ir(fn, b, f"union.payload of {i.s} needs the packed slot *{i.s}, got {i.t}")
             if i.op == "dyn.payload":
                 dynamic_proofs = True
                 if i.s == "" or i.s == "dyn" or i.s.startswith("%"):
                     self.bad_ir(fn, b, "dyn.payload needs the type of the payload it reads")
-                if i.t != "%slot" and i.t != "*" + i.s:
+                if i.t != "%slot" and not packed_of(i.t, i.s):
                     self.bad_ir(fn, b, f"dyn.payload of {i.s} needs the packed slot *{i.s}, got {i.t}")
             if i.op == "dyn.raw":
                 dynamic_raw = True

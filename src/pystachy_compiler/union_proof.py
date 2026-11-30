@@ -941,9 +941,7 @@ class UnionProof:
                     bt[k] = yt
                 if nt != s.dom(k):
                     bf[k] = nt
-        s.wtruth()[r] = (2 if len(yes if equal else no) > 0 else 0) | (1 if len(no if equal else yes) > 0 else 0)
-        s.wbt()[r] = bt if equal else bf
-        s.wbf()[r] = bf if equal else bt
+        s.put_bool(r, (2 if len(yes if equal else no) > 0 else 0) | (1 if len(no if equal else yes) > 0 else 0), bt if equal else bf, bf if equal else bt)
 
     def error(self, b: str, message: str) -> None:
         self.badblocks.append(b)
@@ -1009,12 +1007,7 @@ class UnionProof:
                 if v in s.loaded:
                     del s.wloaded()[v]
             if self.native[v] == "bool":
-                if v in s.truth:
-                    del s.wtruth()[v]
-                if v in s.bt:
-                    del s.wbt()[v]
-                if v in s.bf:
-                    del s.wbf()[v]
+                s.drop_bool(v)
         if (op != "phi" and op != "select" and op != "mem.load" and op != "mach.load" and op != "union.payload" and op != "union.raw" and op != "slot.pack" and op != "cast"):
             for n in i.r:
                 v = tmpname(n)
@@ -1268,7 +1261,7 @@ class UnionProof:
             # phi destinations. Do not restore those implications after the
             # simultaneous assignments. Only captured incoming-value facts
             # describe the new destinations, including a paired value/guard.
-            for facts in [q.bt[bools[j]], q.bf[bools[j]]]:
+            for facts in [q.yes_of(bools[j]), q.no_of(bools[j])]:
                 for k in dests:
                     if k in facts:
                         del facts[k]
@@ -1282,9 +1275,7 @@ class UnionProof:
             z.forget(pkey("phi:", k))
         for j in range(len(bools)):
             k = bools[j]
-            z.wtruth()[k] = bc[j].truth[k]
-            z.wbt()[k] = bc[j].bt[k]
-            z.wbf()[k] = bc[j].bf[k]
+            z.put_bool(k, bc[j].tmask(k, -1), bc[j].yes_of(k), bc[j].no_of(k))
         z.retain(self.livevalues[to])
         return z
 

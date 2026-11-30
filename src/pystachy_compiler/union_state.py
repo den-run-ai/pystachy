@@ -62,8 +62,12 @@ def within(a: list[str], b: list[str]) -> bool:
 
 
 def union_tags(a: list[str], b: list[str]) -> list[str]:
-    if a == b:
+    # (a domain that holds the other's tags is their union, which need not be made again, and a
+    # new one is made in one list, #1644)
+    if a == b or within(b, a):
         return a
+    if within(a, b):
+        return b
     out: list[str] = []
     i = 0
     j = 0
@@ -78,7 +82,13 @@ def union_tags(a: list[str], b: list[str]) -> list[str]:
             out.append(a[i])
             i += 1
             j += 1
-    return out + a[i:] + b[j:]
+    while i < len(a):
+        out.append(a[i])
+        i += 1
+    while j < len(b):
+        out.append(b[j])
+        j += 1
+    return out
 
 
 def intersect_tags(a: list[str], b: list[str]) -> list[str]:
@@ -109,6 +119,9 @@ NO_IMPLICATIONS: dict[str, dict[str, list[str]]] = {}
 NO_TRUTHS: dict[str, int] = {}
 # (and the facts of a boolean that has none, which are only read)
 NO_FACTS: dict[str, list[str]] = {}
+# (what a state's one boolean held inline implies where no table entry is: as a key a table
+# lacks, it is told apart by identity from an empty map of facts, which a boolean may imply)
+ABSENT: dict[str, list[str]] = {}
 # (a domain that union_join gives each key until it gives it its own)
 NO_TAGS: list[str] = []
 OWN_D = 1
@@ -157,6 +170,17 @@ class UnionState:
         self.bt: dict[str, dict[str, list[str]]] = NO_IMPLICATIONS if source is None else source.bt
         self.bf: dict[str, dict[str, list[str]]] = NO_IMPLICATIONS if source is None else source.bf
         self.truth: dict[str, int] = NO_TRUTHS if source is None else source.truth
+        # (A state's one boolean, where the truth and implication tables hold none, is held here
+        # rather than in them: most states know of one boolean or none, and a table of one entry
+        # costs a native dict's five allocations, three for a boolean, #1644. b1 names it, ""
+        # for none; m1 is its truth, -1 where truth holds none; y1 and n1 what bt and bf hold of
+        # it, ABSENT where they hold nothing. A second boolean moves it to the tables (spill), and
+        # retain and drop_bool move a last one back (inline), so that a state's booleans have one
+        # representation, which same compares)
+        self.b1: str = "" if source is None else source.b1
+        self.m1: int = -1 if source is None else source.m1
+        self.y1: dict[str, list[str]] = ABSENT if source is None else source.y1
+        self.n1: dict[str, list[str]] = ABSENT if source is None else source.n1
         self.live: bool = True if source is None else source.live
         self.mine = 0
         if source is not None:
@@ -210,9 +234,124 @@ class UnionState:
         self.bt = other.bt
         self.bf = other.bf
         self.truth = other.truth
+        self.b1 = other.b1
+        self.m1 = other.m1
+        self.y1 = other.y1
+        self.n1 = other.n1
         kept = OWN_D | OWN_EQ | OWN_BT | OWN_BF | OWN_TRUTH
         self.mine = (self.mine & OWN_LOADED) | (other.mine & kept)
         other.mine = other.mine & OWN_LOADED
+
+    def tmask(self, b: str, default: int) -> int:
+        # boolean b's truth (truth's entry), or default where there is none
+        if b == self.b1 and b != "":
+            return self.m1 if self.m1 >= 0 else default
+        return self.truth.get(b, default)
+
+    def yes_of(self, b: str) -> dict[str, list[str]]:
+        # what boolean b implies where it holds (bt's entry), or ABSENT
+        if b == self.b1 and b != "":
+            return self.y1
+        return self.bt[b] if b in self.bt else ABSENT
+
+    def no_of(self, b: str) -> dict[str, list[str]]:
+        # and where it fails (bf's entry), or ABSENT
+        if b == self.b1 and b != "":
+            return self.n1
+        return self.bf[b] if b in self.bf else ABSENT
+
+    def held(self, b: str) -> bool:
+        # may boolean b's facts be written inline: it is the one held there, or the state knows of
+        # none; else the one held inline moves to the tables (spill)
+        if b != "" and b == self.b1:
+            return True
+        if b != "" and self.b1 == "" and len(self.truth) == 0 and len(self.bt) == 0 and len(self.bf) == 0:
+            self.b1 = b
+            return True
+        self.spill()
+        return False
+
+    def spill(self) -> None:
+        # the boolean held inline, to the tables, where a second one is written
+        if self.b1 == "":
+            return
+        b = self.b1
+        if self.m1 >= 0:
+            self.wtruth()[b] = self.m1
+        if self.y1 is not ABSENT:
+            self.wbt()[b] = self.y1
+        if self.n1 is not ABSENT:
+            self.wbf()[b] = self.n1
+        self.b1 = ""
+        self.m1 = -1
+        self.y1 = ABSENT
+        self.n1 = ABSENT
+
+    def inline(self) -> None:
+        # where the tables hold one boolean alone and none is inline, it moves inline (once one is
+        # dropped): a state's booleans have one representation
+        if self.b1 != "":
+            return
+        b = ""
+        for k in self.truth:
+            if b == "":
+                b = k
+            elif k != b:
+                return
+        # (each table on its own, without a list of the two: retain asks this of every edge, #1644)
+        b = lone_boolean(self.bt, b)
+        if b != "\n":
+            b = lone_boolean(self.bf, b)
+        if b == "" or b == "\n":
+            return
+        self.b1 = b
+        self.m1 = self.truth[b] if b in self.truth else -1
+        self.y1 = self.bt[b] if b in self.bt else ABSENT
+        self.n1 = self.bf[b] if b in self.bf else ABSENT
+        self.truth = NO_TRUTHS
+        self.bt = NO_IMPLICATIONS
+        self.bf = NO_IMPLICATIONS
+        self.mine = self.mine & (OWN_ALL - OWN_TRUTH - OWN_BT - OWN_BF)
+
+    def put_truth(self, b: str, mask: int) -> None:
+        if self.held(b):
+            self.m1 = mask
+        else:
+            self.wtruth()[b] = mask
+
+    def put_bool(self, b: str, mask: int, yes: dict[str, list[str]], no: dict[str, list[str]]) -> None:
+        # boolean b's truth and what it implies where it holds (yes) and fails (no), as truth,
+        # bt and bf hold them (-1 and ABSENT: nothing)
+        if mask < 0 and yes is ABSENT and no is ABSENT:
+            self.drop_bool(b)
+            return
+        if self.held(b):
+            self.m1 = mask
+            self.y1 = yes
+            self.n1 = no
+            return
+        if mask >= 0:
+            self.wtruth()[b] = mask
+        if yes is not ABSENT:
+            self.wbt()[b] = yes
+        if no is not ABSENT:
+            self.wbf()[b] = no
+
+    def drop_bool(self, b: str) -> None:
+        # forget all that the state knows of boolean b
+        if b == self.b1 and b != "":
+            self.b1 = ""
+            self.m1 = -1
+            self.y1 = ABSENT
+            self.n1 = ABSENT
+            return
+        if b in self.truth:
+            del self.wtruth()[b]
+        if b in self.bt:
+            del self.wbt()[b]
+        if b in self.bf:
+            del self.wbf()[b]
+        self.inline()
 
     def dom(self, k: str) -> list[str]:
         return self.d.get(k, self.base.get(k, self.full))
@@ -240,6 +379,10 @@ class UnionState:
         for b in self.bf:
             if k in self.bf[b]:
                 self.wbf()[b] = {x: self.bf[b][x] for x in self.bf[b] if x != k}
+        if self.y1 is not ABSENT and k in self.y1:
+            self.y1 = {x: self.y1[x] for x in self.y1 if x != k}
+        if self.n1 is not ABSENT and k in self.n1:
+            self.n1 = {x: self.n1[x] for x in self.n1 if x != k}
 
     def set(self, k: str, domain: list[str]) -> None:
         self.forget(k)
@@ -250,7 +393,7 @@ class UnionState:
         if k == v:
             return
         domain = self.dom(v)
-        implied = False
+        implied = (self.y1 is not ABSENT and v in self.y1) or (self.n1 is not ABSENT and v in self.n1)
         for b in self.bt:
             implied = implied or v in self.bt[b]
         for b in self.bf:
@@ -258,8 +401,8 @@ class UnionState:
         yes: dict[str, list[str]] = NO_FACTS
         no: dict[str, list[str]] = NO_FACTS
         if implied:
-            yes = self.implications_of(self.bt, v)
-            no = self.implications_of(self.bf, v)
+            yes = self.implications_of(self.bt, self.y1, v)
+            no = self.implications_of(self.bf, self.n1, v)
         self.forget(k)
         self.wd()[k] = domain
         if v not in self.eq:
@@ -267,17 +410,26 @@ class UnionState:
             self.wd()[v] = domain
         self.weq()[k] = self.eq[v]
         for b in yes:
-            facts = dict(self.bt[b])
+            facts = dict(self.yes_of(b))
             facts[k] = yes[b]
-            self.wbt()[b] = facts
+            if b == self.b1:
+                self.y1 = facts
+            else:
+                self.wbt()[b] = facts
         for b in no:
-            facts = dict(self.bf[b])
+            facts = dict(self.no_of(b))
             facts[k] = no[b]
-            self.wbf()[b] = facts
+            if b == self.b1:
+                self.n1 = facts
+            else:
+                self.wbf()[b] = facts
 
-    def implications_of(self, table: dict[str, dict[str, list[str]]], v: str) -> dict[str, list[str]]:
-        # what each boolean of a table of implications implies of key v, by the boolean (copy)
+    def implications_of(self, table: dict[str, dict[str, list[str]]], held: dict[str, list[str]], v: str) -> dict[str, list[str]]:
+        # what each boolean of a table of implications, and the one held inline (its map held),
+        # implies of key v, by the boolean (copy)
         found: dict[str, list[str]] = {}
+        if held is not ABSENT and v in held:
+            found[self.b1] = held[v]
         for b in table:
             if v in table[b]:
                 found[b] = table[b][v]
@@ -296,18 +448,18 @@ class UnionState:
     def cond(self, b: str, yes: bool, kept: bool = True) -> None:
         # b holds (yes) or fails from here: kept, unless the edge that this state is drops b
         # (dataflow.truth_read), where only its facts and whether the edge is live remain
-        mask = self.truth.get(b, 2 if b == "true" else 1 if b == "false" else 3)
+        mask = self.tmask(b, 2 if b == "true" else 1 if b == "false" else 3)
         if mask & (2 if yes else 1) == 0:
             self.live = False
             return
-        if kept and (b not in self.truth or self.truth[b] != (2 if yes else 1)):
-            self.wtruth()[b] = 2 if yes else 1
+        if kept and self.tmask(b, -1) != (2 if yes else 1):
+            self.put_truth(b, 2 if yes else 1)
         self.assume(self.facts(b, yes))
 
     def facts(self, b: str, yes: bool) -> dict[str, list[str]]:
         # what boolean b implies of keys' domains where it holds (yes) or fails: only read
-        table = self.bt if yes else self.bf
-        return table[b] if b in table else NO_FACTS
+        facts = self.yes_of(b) if yes else self.no_of(b)
+        return NO_FACTS if facts is ABSENT else facts
 
     def assume(self, facts: dict[str, list[str]]) -> None:
         # narrow the domains of facts' keys, and of the keys equal to them, to theirs (cond)
@@ -339,7 +491,7 @@ class UnionState:
         # conditional(b, yes) for its domains and whether it is live, all that a join's
         # implications read (union_join_domains, boolean): without its truth of b, and this
         # state itself where b's facts narrow nothing (#1644)
-        mask = self.truth.get(b, 2 if b == "true" else 1 if b == "false" else 3)
+        mask = self.tmask(b, 2 if b == "true" else 1 if b == "false" else 3)
         facts = self.facts(b, yes)
         if mask & (2 if yes else 1) != 0 and len(facts) == 0:
             return self
@@ -351,9 +503,7 @@ class UnionState:
         return other
 
     def boolean(self, b: str, yes: UnionState, no: UnionState) -> None:
-        self.wtruth()[b] = (2 if yes.live else 0) | (1 if no.live else 0)
-        self.wbt()[b] = self.changed(yes) if yes.live else NO_FACTS
-        self.wbf()[b] = self.changed(no) if no.live else NO_FACTS
+        self.put_bool(b, (2 if yes.live else 0) | (1 if no.live else 0), self.changed(yes) if yes.live else NO_FACTS, self.changed(no) if no.live else NO_FACTS)
 
     def changed(self, other: UnionState) -> dict[str, list[str]]:
         # the domains of other's keys that differ from this state's, as a boolean implies them
@@ -371,9 +521,7 @@ class UnionState:
         fails = intersect_tags(self.dom(k), no)
         live_yes = self.live and len(holds) > 0
         live_no = self.live and len(fails) > 0
-        self.wtruth()[b] = (2 if live_yes else 0) | (1 if live_no else 0)
-        self.wbt()[b] = self.narrowed(k, holds) if live_yes else {}
-        self.wbf()[b] = self.narrowed(k, fails) if live_no else {}
+        self.put_bool(b, (2 if live_yes else 0) | (1 if live_no else 0), self.narrowed(k, holds) if live_yes else {}, self.narrowed(k, fails) if live_no else {})
 
     def narrowed(self, k: str, want: list[str]) -> dict[str, list[str]]:
         # the domains that narrowing k to want, a part of its domain, changes: of k and of each
@@ -393,13 +541,11 @@ class UnionState:
         yes = self.conditional(v, True)
         no = self.conditional(v, False)
         # Keep incoming-edge facts too, so a join preserves a boolean phi's implication.
-        self.wtruth()[b] = (2 if yes.live else 0) | (1 if no.live else 0)
-        self.wbt()[b] = dict(yes.d) if yes.live else {}
-        self.wbf()[b] = dict(no.d) if no.live else {}
+        self.put_bool(b, (2 if yes.live else 0) | (1 if no.live else 0), dict(yes.d) if yes.live else {}, dict(no.d) if no.live else {})
 
     def same(self, other: UnionState) -> bool:
         # States in one proof share the immutable base and full domain.
-        return self.d == other.d and self.eq == other.eq and self.loaded == other.loaded and self.bt == other.bt and self.bf == other.bf and self.truth == other.truth and self.live == other.live
+        return self.d == other.d and self.eq == other.eq and self.loaded == other.loaded and self.bt == other.bt and self.bf == other.bf and self.truth == other.truth and self.live == other.live and self.b1 == other.b1 and self.m1 == other.m1 and same_facts(self.y1, other.y1) and same_facts(self.n1, other.n1)
 
     def needed(self, k: str, values: LiveAt) -> bool:
         v = key_value(k)
@@ -467,6 +613,16 @@ class UnionState:
             else:
                 self.bf = self.kept_implications(self.bf, values)
                 self.mine |= OWN_BF
+        if self.b1 != "" and not values.has(self.b1):
+            self.b1 = ""
+            self.m1 = -1
+            self.y1 = ABSENT
+            self.n1 = ABSENT
+        if self.y1 is not ABSENT and self.stale_facts(self.y1, values):
+            self.y1 = {k: self.y1[k] for k in self.y1 if self.needed(k, values)}
+        if self.n1 is not ABSENT and self.stale_facts(self.n1, values):
+            self.n1 = {k: self.n1[k] for k in self.n1 if self.needed(k, values)}
+        self.inline()
 
     def rebase(self, values: LiveAt) -> None:
         # retain's equalities: each key still needed, with the least such key of its group (the
@@ -478,6 +634,15 @@ class UnionState:
             if not self.needed(k, values):
                 dead = True
                 break
+        kept = 0
+        for k in self.eq:
+            if self.needed(k, values):
+                kept += 1
+        if kept == 0:
+            # (none is left: the shared empty table, which a write copies first, #1644)
+            self.eq = NO_NAMES
+            self.mine = self.mine & (OWN_ALL - OWN_EQ)
+            return
         if self.mine & OWN_EQ == 0:
             self.eq = {k: self.eq[k] for k in self.eq if self.needed(k, values)} if dead else dict(self.eq)
             self.mine |= OWN_EQ
@@ -485,14 +650,20 @@ class UnionState:
             for k in [k for k in self.eq if not self.needed(k, values)]:
                 del self.eq[k]
         # (each group another key names, by its old representative: its least member, which is
-        # the representative itself where that is still its own)
+        # the representative itself where that is still its own; none where each key is its
+        # own, so that no table is made for them, #1644)
+        grouped = False
+        for k in self.eq:
+            if self.eq[k] != k:
+                grouped = True
+                break
+        if not grouped:
+            return
         least: dict[str, str] = {}
         for k in self.eq:
             rep = self.eq[k]
             if rep != k and (rep not in least or k < least[rep]):
                 least[rep] = k
-        if len(least) == 0:
-            return
         for rep in least:
             if rep in self.eq and self.eq[rep] == rep and rep < least[rep]:
                 least[rep] = rep
@@ -537,6 +708,74 @@ class UnionState:
         return False
 
 
+def lone_boolean(table: dict[str, dict[str, list[str]]], b: str) -> str:
+    # UnionState.inline's: the one boolean that b ("" for none yet) and table's keys name, or "\n"
+    # where they name two
+    for k in table:
+        if b == "":
+            b = k
+        elif k != b:
+            return "\n"
+    return b
+
+
+def implied_within(implications: dict[str, dict[str, list[str]]], d: dict[str, list[str]]) -> bool:
+    # does d hold each key that an implication of the table names (implied_keys would add none)
+    for condition in implications:
+        for k in implications[condition]:
+            if k not in d:
+                return False
+    return True
+
+
+def same_facts(a: dict[str, list[str]], b: dict[str, list[str]]) -> bool:
+    # do two inline maps of facts say the same: both ABSENT, or equal maps
+    return (a is ABSENT) == (b is ABSENT) and a == b
+
+
+def held_truth_or_yes(s: UnionState) -> bool:
+    # does s hold a boolean inline that truth or bt would hold (union_join's booleans)
+    return s.b1 != "" and (s.m1 >= 0 or s.y1 is not ABSENT)
+
+
+def add_truths(found: list[str], table: dict[str, int], held: str) -> None:
+    # the booleans of a truth table, then the one held inline (held, "" for none), to found, each
+    # once
+    for v in table:
+        if v not in found:
+            found.append(v)
+    if held != "" and held not in found:
+        found.append(held)
+
+
+def add_implying(found: list[str], table: dict[str, dict[str, list[str]]], held: str) -> None:
+    # and of a table of implications
+    for v in table:
+        if v not in found:
+            found.append(v)
+    if held != "" and held not in found:
+        found.append(held)
+
+
+def held_within(s: UnionState, d: dict[str, list[str]]) -> bool:
+    # does d hold each key that the implications of s's boolean held inline name
+    for facts in [s.y1, s.n1]:
+        if facts is not ABSENT:
+            for k in facts:
+                if k not in d:
+                    return False
+    return True
+
+
+def held_keys(s: UnionState, d: dict[str, list[str]]) -> None:
+    # add to a join's domains each key that the implications of s's boolean held inline name
+    for facts in [s.y1, s.n1]:
+        if facts is not ABSENT:
+            for k in facts:
+                if k not in d:
+                    d[k] = NO_TAGS
+
+
 def implied_keys(implications: dict[str, dict[str, list[str]]], d: dict[str, list[str]]) -> None:
     # add to a join's domains each key that an implication of the table names and they lack
     for condition in implications:
@@ -555,57 +794,98 @@ def union_join(a: UnionState, b: UnionState) -> UnionState:
     if len(a.loaded) > 0 and len(b.loaded) > 0:
         state.loaded = {v: a.loaded[v] for v in a.loaded if b.loaded.get(v, "") == a.loaded[v]}
         state.mine |= OWN_LOADED
-    # (the keys: a's, b's and those their implications name, which the new state's domains
-    # hold as they are found, and then in sorted order each its domain, #1644)
-    # (a copy of a's domains, sized at once, rather than a table grown key by key: each value is
-    # replaced below)
-    d = dict(a.d)
-    state.d = d
-    state.mine |= OWN_D
+    # (the keys: a's, b's and those their implications name, in that order. Where they are a's
+    # and each domain is a's, the new state shares a's domains rather than copying them, and so
+    # its equalities, where each key's representative is a's, #1644)
+    shared = True
     for k in b.d:
-        if k not in d:
-            d[k] = NO_TAGS
-    # A parameter-backed comparison can have no unconditional override at all.
-    # Its domain still has to participate in a join of the saved condition.
-    implied_keys(a.bt, d)
-    implied_keys(a.bf, d)
-    implied_keys(b.bt, d)
-    implied_keys(b.bf, d)
+        if k not in a.d:
+            shared = False
+            break
+    if shared:
+        shared = implied_within(a.bt, a.d) and implied_within(a.bf, a.d) and implied_within(b.bt, a.d) and implied_within(b.bf, a.d) and held_within(a, a.d) and held_within(b, a.d)
+    if shared:
+        for k in a.d:
+            if union_tags(a.d[k], b.dom(k)) is not a.d[k]:
+                shared = False
+                break
+    d = a.d
+    if shared:
+        # (shared as a clone shares them: a copies them before it writes them again)
+        state.d = d
+        a.mine = a.mine & (OWN_ALL - OWN_D)
+    else:
+        d = dict(a.d)
+        state.d = d
+        state.mine |= OWN_D
+        for k in b.d:
+            if k not in d:
+                d[k] = NO_TAGS
+        # A parameter-backed comparison can have no unconditional override at all.
+        # Its domain still has to participate in a join of the saved condition.
+        held_keys(a, d)
+        implied_keys(a.bt, d)
+        implied_keys(a.bf, d)
+        held_keys(b, d)
+        implied_keys(b.bt, d)
+        implied_keys(b.bf, d)
     keys = sorted(d)
     # (each key's representative is the first key whose pair of representatives (lr, rr) it
     # shares; most lr meet one rr alone, which others holds no table for, and the first key's
-    # rr is found again rather than kept, #1644)
-    first_key: dict[str, str] = {}
+    # rr is found again rather than kept. The first keys are two lists rather than a table: a
+    # join has a few, #1644)
+    lrs: list[str] = []
+    firsts: list[str] = []
     others: dict[str, dict[str, str]] = {}
-    eq = state.weq()
-    for k in keys:
+    # (the equalities are a's until a key's representative is not: then a table of their own)
+    eq = a.eq
+    own = len(a.eq) != len(keys)
+    if own:
+        eq = state.weq()
+    for x in range(len(keys)):
+        k = keys[x]
         left = a.dom(k)
         right = b.dom(k)
-        d[k] = union_tags(left, right)
+        if not shared:
+            d[k] = union_tags(left, right)
         lr = join_rep(left, a.eq.get(k, k))
         rr = join_rep(right, b.eq.get(k, k))
-        if lr not in first_key:
-            first_key[lr] = k
-            eq[k] = k
-        elif join_rep(b.dom(first_key[lr]), b.eq.get(first_key[lr], first_key[lr])) == rr:
-            eq[k] = first_key[lr]
+        at = -1
+        for y in range(len(lrs)):
+            if lrs[y] == lr:
+                at = y
+                break
+        rep = k
+        if at < 0:
+            lrs.append(lr)
+            firsts.append(k)
+        elif join_rep(b.dom(firsts[at]), b.eq.get(firsts[at], firsts[at])) == rr:
+            rep = firsts[at]
         else:
             if lr not in others:
                 others[lr] = {}
             if rr not in others[lr]:
                 others[lr][rr] = k
-            eq[k] = others[lr][rr]
-    if len(a.truth) + len(b.truth) + len(a.bt) + len(b.bt) == 0:
+            rep = others[lr][rr]
+        if not own and (k not in a.eq or a.eq[k] != rep):
+            own = True
+            eq = state.weq()
+            for y in range(x):
+                eq[keys[y]] = a.eq[keys[y]]
+        if own:
+            eq[k] = rep
+    if not own:
+        state.eq = a.eq
+        a.mine = a.mine & (OWN_ALL - OWN_EQ)
+    if len(a.truth) + len(b.truth) + len(a.bt) + len(b.bt) == 0 and not held_truth_or_yes(a) and not held_truth_or_yes(b):
         return state
-    booleans: dict[str, bool] = {}
-    for v in a.truth:
-        booleans[v] = True
-    for v in b.truth:
-        booleans[v] = True
-    for v in a.bt:
-        booleans[v] = True
-    for v in b.bt:
-        booleans[v] = True
+    # (the booleans that truth or bt holds, a's and then b's, in a list rather than a table: a
+    # join has a few, #1644)
+    booleans: list[str] = []
+    add_truths(booleans, a.truth, a.b1 if a.m1 >= 0 else "")
+    add_truths(booleans, b.truth, b.b1 if b.m1 >= 0 else "")
+    add_implying(booleans, a.bt, a.b1 if a.y1 is not ABSENT else "")
+    add_implying(booleans, b.bt, b.b1 if b.y1 is not ABSENT else "")
     for v in booleans:
         yes = union_join_domains(a.conditional_domains(v, True), b.conditional_domains(v, True), keys)
         no = union_join_domains(a.conditional_domains(v, False), b.conditional_domains(v, False), keys)
