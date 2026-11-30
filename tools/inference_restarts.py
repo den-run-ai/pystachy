@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Name what made the compiler start a program's type inference again.
 
-Each restart (diagnostics.Rejoin or a subclass) compiles the whole program again,
-from loading through every frontend phase, so a variable that holds two types can
+Each restart (diagnostics.Rejoin or a subclass) runs every frontend phase on the
+whole program again (on the program as loaded, which the driver reuses unless the
+restart changes what the loader reads), so a variable that holds two types can
 double a program's compile time. The bootstrap requires the compiler's own source
 to compile in one attempt (tools/self_compile_once.sh); run this under CPython to
 list each restart's kind, the error that raised it and the joins it found.
@@ -50,6 +51,7 @@ def restarts(path):
             raise
 
     def observed_program(gen, mods):
+        attempts[0] += 1
         error.clear()
         try:
             return program(gen, mods)
@@ -63,10 +65,11 @@ def restarts(path):
             raise
 
     def observed_load(loader, filename, code):
-        attempts[0] += 1
+        # (an attempt starts each Gen.program call, or ends in the loader: loads are reused)
         try:
             return load(loader, filename, code)
         except diagnostics.Rejoin as retry:
+            attempts[0] += 1
             found.append([type(retry).__name__] + [f"  keeps the handlers of {key}" for key in loader.newkeeps])
             raise
 

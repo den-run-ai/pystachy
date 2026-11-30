@@ -8,7 +8,7 @@ from src.pystachy_compiler.local_versions import local_versions
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.optimizations import recursion_unsnapshot
 from src.pystachy_compiler.specs import BIG, CTYPES, NONEVAR, RTSYM
-from src.pystachy_compiler.syntax import Node, mk
+from src.pystachy_compiler.syntax import Node, mk, put_kid, put_kids
 from src.pystachy_compiler.variables import inferred_container_signature
 from src.pystachy_compiler.utils import (
     RtFn,
@@ -110,7 +110,7 @@ def gen_materialize(self, f: FnInfo) -> None:
     if not f.pending:
         return
     f.pending = False
-    f.node.kids[2] = clone(f.orig.kids[2])
+    put_kid(f.node, 2, clone(f.orig.kids[2]))
     c = f.cls
     if c in self.classes and self.classes[c].origin in self.classes:
         # (a specialization's: its template's name, as in the methods declared from the
@@ -137,10 +137,10 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
             # another copy of the statements it replaces)
             block = f.node.kids[2]
             kept = block.kids
-            block.kids = []
+            put_kids(block, [])
             f.node = clone(f.node)
-            block.kids = kept
-            f.node.kids[2].kids = body
+            put_kids(block, kept)
+            put_kids(f.node.kids[2], body)
     if f.cls != "" and self.classes[f.cls].bad != "":
         self.err(self.classes[f.cls].bad)
     if f.bad != "" and not f.generic:

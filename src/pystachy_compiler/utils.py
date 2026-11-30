@@ -36,7 +36,7 @@ from src.pystachy_compiler.specs import (
     SPECIAL,
     SPECSHOW,
 )
-from src.pystachy_compiler.syntax import Node
+from src.pystachy_compiler.syntax import Node, put_s
 
 
 def generator_identity(t: str, tracking: bool) -> bool:
@@ -1405,7 +1405,7 @@ def clone(n: Node) -> Node:
 def rename(n: Node, name: str, to: str) -> None:
     # the reads of name in n read to instead (a class method's cls is its class)
     if n.kind == "name" and n.s == name:
-        n.s = to
+        put_s(n, to)
     for k in n.kids:
         rename(k, name, to)
 

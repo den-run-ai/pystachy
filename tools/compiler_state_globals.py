@@ -58,10 +58,12 @@ syntax.DCOPTS syntax.EXPRNAMES syntax.STARTS syntax.CMPOPS syntax.AUGOPS syntax.
 unions.ANNTYPES utils.DECRUNS
 """.split())
 
-# These four rewind boundaries have executable removal controls in
+# These rewind boundaries have executable removal controls in
 # test_compiler_state_probe.py. This inventory does not substitute for them.
 REWOUND = {
-    "syntax.LAMBDAS": "restore the entry counter",
+    "syntax.LAMBDAS": "restore the entry counter, or the load's when the next pass reuses the load",
+    "syntax.WRITES": "undo the pass's logged writes into the loaded tree, which the next pass reuses",
+    "syntax.WRITING": "log writes only during a pass: off after each, so loading and other compilations do not",
     "names.RENAMED": "clear class display-name discoveries",
     "specs.LIBS": "truncate appended link libraries to the entry length",
     "specs.LINKDL": "truncate appended dynamic-link requirements to the entry length",
@@ -126,6 +128,10 @@ WRITERS = {
     "diagnostics.INTFILES": {"loader.Loader.program", "loader.Loader.pragmas"},
     "diagnostics.INTSPANS": {"loader.Loader.program", "loader.Loader.int_spans"},
     "syntax.LAMBDAS": {"parser.Parser.test1", "driver.compile_program"},
+    "syntax.WRITES": {"syntax.put_kids", "syntax.put_kid", "syntax.add_kid", "syntax.put_kind", "syntax.put_s",
+                      "syntax.put_chk", "syntax.put_mchk", "syntax.put_memo", "syntax.undo_writes",
+                      "driver.compile_program"},
+    "syntax.WRITING": {"driver.compile_program"},
     "names.RENAMED": {"program.gen_prepare_program", "pipeline.gen_lower_program", "driver.compile_program"},
     "names.ENUMCLASSES": {"loader.Loader.program", "loader.enum_classes"},
     "names.NESTED": {"loader.Loader.program", "loader.hoist_nested"},
