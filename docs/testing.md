@@ -632,7 +632,7 @@ from the budget. Each test runner uses at most four processes within its worker.
 | PR work | Jobs | Coverage |
 |---|---:|---|
 | Linux bootstrap | 1 | x86-64 compiler/runtime fixed points, one inference attempt for the compiler's source and verified compiler bundle. |
-| Hosted | 1 | Every corpus case: hosted/native IR, diagnostics and check parity; hosted driver end-to-end strata. |
+| Hosted | 1 | Half of the corpus (even positions): hosted/native IR, diagnostics and check parity; hosted driver end-to-end strata. The first safety worker compares the other half first, since one job neared 15 minutes. |
 | Native AOT | 4 | Disjoint quarters of the **complete** corpus in AOT; the third worker then runs both runtime-cache checks, side by side, and the fourth checks scaling's second half. |
 | Native JIT and variants | 2 | Disjoint halves of the **complete** corpus in JIT, then seven sampled configurations split across the same workers; the first then checks native program-cache invalidation and execution, the second runtime ABI, cache and GC controls. |
 | Safety | 2 | Representative and changed cases: optimizer off, Python-free rebuild, UBSan rebuild, JIT/AOT GC stress; generated ASan controls on the second worker. |
@@ -691,7 +691,7 @@ benchmark correctness, and Lint checks CPython port preservation. The full group
 
 | Group | Work after bootstrap |
 |---|---|
-| `hosted` | The CPython-hosted compiler against stage 2 on every corpus case: identical IR, messages and exit status (`tools/irsame.sh`) and `check` results (`tools/irsame.sh --check`); one case in 64 and a program of each hosted-driver path after the IR also run end to end, JIT and AOT. |
+| `hosted` | The CPython-hosted compiler against stage 2 on every corpus case, in two halves (`tests-cpython` and `tests-cpython-1`): identical IR, messages and exit status (`tools/irsame.sh`) and `check` results (`tools/irsame.sh --check`); one case in 64 and a program of each hosted-driver path after the IR also run end to end, JIT and AOT. |
 | `native-0`, `native-1`, `native-2` | Three disjoint thirds of the native differential suite, JIT and AOT. |
 | `opt-off-0`, `opt-off-1`, `opt-off-2` | Three disjoint thirds of the native suite with IR optimizations disabled. |
 | `python-free-0`, `python-free-1`, `python-free-2`, `python-free-3` | Rebuild with no Python on `PATH`; four disjoint quarters of the suite with that compiler. |
@@ -905,7 +905,10 @@ shards and Python-free four, retaining their complete corpus and mode counts. Th
 still needs repeated CI timing evidence for the headroom target; the 15-minute job limit is unchanged.
 The CPython-hosted compiler is checked by identity rather than by executing its output again:
 `hosted` requires its IR (`rt` for `rtmode_*` cases, with the IR check on), every message and the
-exit status to equal stage 2's for every case (`sources.corpus_cases`), and its `check` results
+exit status to equal stage 2's for every case (`sources.corpus_cases`): `tests-cpython` compares the
+cases at even positions of the corpus in C order and `tests-cpython-1` the others, and the gate
+requires each half's count (`HOSTED_IR_SHARDS`). A PR runs `tests-cpython-1` first in `safety-0`,
+because the whole comparison took 9.5 to 15.3 minutes of one 15-minute job. It requires its `check` results
 for every `syntax_*` case (`sources.syntax_cases`; both counted in `tests/corpus.sh`'s corpus), each
 comparison in a worker per CPU. The LLVM tools build the same program from the
 same IR, and the `native-*` groups run every case's stage-2 output in JIT and AOT, so executing
