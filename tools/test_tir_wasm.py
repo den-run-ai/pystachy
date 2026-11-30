@@ -339,10 +339,12 @@ console.log(JSON.stringify([Number(view.getBigInt64(Number(process.argv[2]), tru
                 self.assertEqual(json.loads(out.stdout), expected)
 
     @unittest.skipUnless(shutil.which("node"), "node runs the module")
-    def test_generator_tuple_slots_live_in_its_heap_frame(self):
-        # A tuple an ordinary function keeps in its linear-memory stack frame outlives each of a
-        # generator's suspensions: the frame that pys_alloc gives the generator holds it. A call
-        # between the resumes reuses the linear stack below the generator's caller.
+    def test_generator_tuple_slots_stay_on_each_activation_s_stack(self):
+        # A generator's *args tuple is on its activation's linear-memory stack, where pys_on_stack
+        # finds it, so a callee that keeps it copies it (Gen.keep_stack), as in an ordinary
+        # function: a heap frame's tuple would be shared by every call the generator makes. Only a
+        # tuple that each block storing all its words before reading it, so that no contents
+        # outlive a suspension, may be so; another generator is refused.
         source = """module complete {
   global @result type=int
   const @name kind=string text=gen
@@ -351,62 +353,89 @@ function @main.init() -> None kind=block {
 entry:
   %t0 = call callee=@values (int 41) : gen[int]
   gen.resume (gen[int] %t0)
-  call callee=@clobber : None
   gen.resume (gen[int] %t0)
   ret
-}
-function @clobber() -> None {
-  %stk.1 = slot kind=2 : tuple[int,int,int,int]
-entry:
-  ~%t0 = tuple.store item=int (tuple[int,int,int,int] %stk.1, *int 7)
-  ~%t1 = tuple.store item=int index=1 (tuple[int,int,int,int] %stk.1, *int 7)
-  ~%t2 = tuple.store item=int index=2 (tuple[int,int,int,int] %stk.1, *int 7)
-  ~%t3 = tuple.store item=int index=3 (tuple[int,int,int,int] %stk.1, *int 7)
-  ret.none
 }
 function @values(seed: int) -> gen[int] coroutine {
   %stk.1 = slot kind=2 : tuple[int,int]
 entry:
-  %t0 = scalar.bin mul (int %a0, int 2) : int
-  ~%t1 = tuple.store item=int (tuple[int,int] %stk.1, *int %a0)
-  ~%t2 = tuple.store item=int index=1 (tuple[int,int] %stk.1, *int %t0)
-  %t3 = scalar.bin add (int %a0, int 100) : int
+  %t0 = scalar.bin add (int %a0, int 0) : int
   gen.start (str @name) -> initial
 initial:
-  ~%t4 ~%t5 = gen.yield (%slot 1) -> after
+  ~%t1 ~%t2 = gen.yield (%slot 1) -> after
 after:
-  ~%t6 %t7 = tuple.load item=int (tuple[int,int] %stk.1) : *int
-  ~%t8 %t9 = tuple.load item=int index=1 (tuple[int,int] %stk.1) : *int
-  %t10 = scalar.bin mul (int %t7, int 1000000) : int
-  %t11 = scalar.bin mul (int %t9, int 1000) : int
-  %t12 = scalar.bin add (int %t10, int %t11) : int
-  %t13 = scalar.bin add (int %t12, int %t3) : int
-  mem.store (&int @result, int %t13)
-  ~%t14 ~%t15 = gen.ret
+  ~%t3 = tuple.store item=int (tuple[int,int] %stk.1, *int %t0)
+  ~%t4 = tuple.store item=int index=1 (tuple[int,int] %stk.1, *int 7)
+  %t5 = rt entry=on_stack (%ptr %stk.1) : int
+  ~%t6 %t7 = tuple.load item=int index=1 (tuple[int,int] %stk.1) : *int
+  %t8 = scalar.bin add (int %t5, int %t7) : int
+  mem.store (&int @result, int %t8)
+  ~%t9 ~%t10 = gen.ret
 }
 """
         script = """
 const mod = new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]));
 const memory = new WebAssembly.Memory({initial: 1});
 let heap = 4096;
-const rt = {__stack_pointer: new WebAssembly.Global({value: "i32", mutable: true}, 2048), pys_recursion_state: 0,
+const stack = new WebAssembly.Global({value: "i32", mutable: true}, 2048);
+const seen = [];
+const rt = {__stack_pointer: stack, pys_recursion_state: 0,
   __indirect_function_table: new WebAssembly.Table({initial: 1, element: "anyfunc"}),
   pys_recursion_stack_error() { throw Error("stack floor"); },
+  pys_on_stack(p) { seen.push(p); return p < 2048 && p >= stack.value ? 1000n : 0n; },
   pys_alloc(size) { const base = heap; heap += Number(size); return base; }};
 const instance = new WebAssembly.Instance(mod, {env: {memory, data: 0}, rt});
 instance.exports.init();
-console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2]), true)));
+console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2]), true)), seen.length, stack.value);
 """
         emitter = T.Emitter(T.parse(source))
         out = emitter.module()
-        generator = [fn for fn in emitter.funcs if fn.name == "@values"][0]
-        self.assertEqual(generator.frame_bytes, 0)
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "frame.wasm"
             path.write_bytes(out)
             run = subprocess.run(["node", "-e", script, str(path), str(emitter.addr["@result"])],
                                  check=True, capture_output=True, text=True, timeout=10)
-        self.assertEqual(run.stdout.strip(), "41082141")  # (41, 82 and the saved 141)
+        self.assertEqual(run.stdout.split(), ["1007", "1", "2048"])  # (on the stack, then released)
+        # its contents would cross the suspension, or its address leaves the block
+        crossing = source.replace("""  gen.start (str @name)""", """  ~%t11 = tuple.store item=int (tuple[int,int] %stk.1, *int 1)
+  ~%t12 = tuple.store item=int index=1 (tuple[int,int] %stk.1, *int 2)
+  gen.start (str @name)""").replace("""  ~%t3 = tuple.store item=int (tuple[int,int] %stk.1, *int %t0)
+  ~%t4 = tuple.store item=int index=1 (tuple[int,int] %stk.1, *int 7)
+""", "")
+        for before, after in (
+            (source, crossing),
+            ("  ~%t4 = tuple.store item=int index=1 (tuple[int,int] %stk.1, *int 7)\n", ""),
+            ("  %t5 = rt entry=on_stack (%ptr %stk.1) : int", "  %t5 = cast (%ptr %stk.1) : %ptr"),
+        ):
+            with self.subTest(after=after[:40]), self.assertRaisesRegex(T.Refused, "generator frame or entry"):
+                emit(source.replace(before, after))
+
+    @unittest.skipUnless(shutil.which("node"), "node runs the module")
+    def test_long_chains_of_blocks_and_merges_take_no_recursion(self):
+        # 300 if statements in a row (each a merge node the next one's dominator) and 300 blocks
+        # that each branch to the next: structured emission keeps its pending work on a stack, so
+        # neither nests Python calls per block (the default recursion limit allows 1,000)
+        lines = ["module complete {", "  global @g type=int", "}", "function @main.init() -> None kind=block {",
+                 "entry:", "  br -> c0"]
+        for k in range(300):
+            lines += [f"c{k}:", f"  %t{k} = mem.load (&int @g) : int", f"  %b{k} = num.cmp == (int %t{k}, int {k}) : bool",
+                      f"  cbr (bool %b{k}) -> y{k}, n{k}", f"y{k}:", f"  mem.store (&int @g, int {k + 1})",
+                      f"  br -> c{k + 1}", f"n{k}:", f"  br -> c{k + 1}"]
+        lines += ["c300:", "  br -> d0"] + [f"d{k}:\n  br -> d{k + 1}" for k in range(300)] + ["d300:", "  ret", "}"]
+        emitter = T.Emitter(T.parse("\n".join(lines) + "\n"))
+        script = """
+const mod = new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]));
+const memory = new WebAssembly.Memory({initial: 1});
+const instance = new WebAssembly.Instance(mod, {env: {memory, data: 0}, rt: {pys_recursion_state: 0}});
+instance.exports.init();
+console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2]), true)));
+"""
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "chain.wasm"
+            path.write_bytes(emitter.module())
+            run = subprocess.run(["node", "-e", script, str(path), str(emitter.addr["@g"])],
+                                 check=True, capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.stdout.strip(), "300")
 
     @unittest.skipUnless(shutil.which("node"), "node runs the module")
     def test_generator_resumes_at_the_yielding_phi_predecessor(self):
@@ -520,6 +549,64 @@ entry:
             path.write_bytes(emit(HELLO))
             check = "new WebAssembly.Module(require('fs').readFileSync(process.argv[1]))"
             subprocess.run(["node", "-e", check, str(path)], check=True)
+
+    @unittest.skipUnless(shutil.which("node"), "node runs the module")
+    def test_a_packed_reference_saved_across_a_yield_stays_a_root(self):
+        # A generator reloads a value it saved across a yield at the type spill_type gives it: a
+        # packed slot (slot.pack's *T) must stay a reference that a collection's stack scan sees
+        source = """module complete {
+  const @name kind=string text=gen
+}
+function @main.init() -> None kind=block {
+entry:
+  %t0 = call callee=@values : gen[int]
+  gen.resume (gen[int] %t0)
+  gen.resume (gen[int] %t0)
+  ret
+}
+function @values() -> gen[int] coroutine {
+entry:
+  gen.start (str @name) -> initial
+initial:
+  %t0 = rt entry=list.new_atomic (int 3) : list[int]
+  %t1 = slot.pack (list[int] %t0) : *list[int]
+  ~%t2 ~%t3 = gen.yield (%slot 1) -> after
+after:
+  rt entry=gc_collect : None
+  %t4 = slot.unpack (*list[int] %t1) : list[int]
+  rt entry=list.clear (list[int] %t4) : None
+  ~%t5 ~%t6 = gen.ret
+}
+"""
+        script = """
+const mod = new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]));
+const memory = new WebAssembly.Memory({initial: 1});
+const stack = new WebAssembly.Global({value: "i32", mutable: true}, 2048);
+const view = new DataView(memory.buffer);
+let heap = 4096;
+const seen = [];
+const rt = {__stack_pointer: stack, pys_recursion_state: 0,
+  __indirect_function_table: new WebAssembly.Table({initial: 1, element: "anyfunc"}),
+  pys_recursion_stack_error() { throw Error("stack floor"); },
+  pys_wasi_set_guest_roots() {},
+  pys_alloc(size) { const base = heap; heap += Number(size); return base; },
+  pys_list_new_atomic() { return 0x5000; },
+  pys_list_clear(list) { seen.push(`clear ${list}`); },
+  pys_gc_collect() {
+    let found = false;
+    for (let at = stack.value; at < 2048; at += 4) found ||= view.getUint32(at, true) === 0x5000;
+    seen.push(`collect ${found}`);
+  }};
+const instance = new WebAssembly.Instance(mod, {env: {memory, data: 0}, rt});
+instance.exports.init();
+console.log(seen.join(", "));
+"""
+        emitter = T.Emitter(T.parse(source), False, True)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "packed.wasm"
+            path.write_bytes(emitter.module())
+            run = subprocess.run(["node", "-e", script, str(path)], check=True, capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.stdout.strip(), f"collect true, clear {0x5000}")
 
     def test_guest_root_frames_keep_live_references_across_collecting_calls(self):
         text = """module complete {

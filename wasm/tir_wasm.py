@@ -128,6 +128,7 @@ class Func:
         self.coroutine = False
         self.generator_exceptions: set[str] = set()
         self.tuple_offsets: dict[str, int] = {}
+        self.tuple_words: dict[str, int] = {}
         self.frame_bytes = 0
         self.blocks: list[Block] = []
         self.cold: dict[str, str] = {}
@@ -164,6 +165,7 @@ class Func:
             if not is_tuple(t) or not t.endswith("]"):
                 raise Refused(f"frame slot {name} requires a fixed tuple, got {t}")
             self.tuple_offsets[name] = self.frame_bytes
+            self.tuple_words[name] = tslots(t)
             self.frame_bytes += 8 * max(1, tslots(t))
         else:
             self.slots[name] = t
@@ -809,9 +811,6 @@ def frame_addresses(block: Block, fn: Func, promise: int) -> None:
     for slot in fn.slots:
         frame_address(block, slot, at)
         at += 1
-    # (a tuple an ordinary function keeps in its stack frame: here it must outlive each suspension)
-    for name in fn.tuple_offsets:
-        frame_address(block, name, at + fn.tuple_offsets[name] // 8)
 
 
 def spill_type(i: Inst, index: int) -> str:
@@ -825,7 +824,10 @@ def spill_type(i: Inst, index: int) -> str:
         if key in RUNTIME:
             ll = rtll(rtsig(key)[0])
     wt = wasm_type(ll)
-    return "int" if wt == I64 else "float" if wt == F64 else "%i32"
+    if wt == I64:
+        # (a packed slot, which may hold a reference, stays a word the collector sees: %slot)
+        return "int" if i.t in SCALARS or i.op == "ovf" else "%slot"
+    return "float" if wt == F64 else "%i32"
 
 
 def generator_spills(fn: Func, labels: dict[str, int]) -> dict[str, list[Operand]]:
@@ -862,17 +864,41 @@ def save_generator_position(block: Block, saved: list[Operand], words: dict[str,
     frame_store(block, "%wasm.pc", Operand("int", str(position)))
 
 
+def block_local_tuples(fn: Func) -> bool:
+    # Whether each block that reads one of fn's stack tuples (a call's argument, tuple.load) stores
+    # every word of it first, and nothing else takes its address: then no tuple's contents outlive
+    # a suspension, and each activation keeps its tuples on its own linear-memory stack. There
+    # pys_on_stack sees them, so a callee that keeps one copies it (Gen.keep_stack), as it would
+    # not for a heap frame's tuple that the next resume overwrites.
+    for block in fn.blocks:
+        stored: dict[str, dict[int, bool]] = {}
+        for i in block.code:
+            for j in range(len(i.args)):
+                name = i.args[j].v
+                if name not in fn.tuple_offsets:
+                    continue
+                if i.op == "tuple.store" and j == 0:
+                    if name not in stored:
+                        stored[name] = {}
+                    stored[name][int(i.fields.get("index", "0"))] = True
+                elif i.op not in ("tuple.load", "call", "icall", "rt"):
+                    return False
+                elif name not in stored or len(stored[name]) < fn.tuple_words[name]:
+                    return False
+    return True
+
+
 def split_generator(fn: Func, resume: Func, target_slot: str, m: Module) -> Func:
     labels = fn.block_indices()
-    if not fn.blocks or not fn.blocks[0].code:
-        raise Refused(f"generator entry in {fn.name}")
+    if not fn.blocks or not fn.blocks[0].code or not block_local_tuples(fn):
+        raise Refused(f"generator frame or entry in {fn.name}")
     entry = fn.blocks[0]
     start = entry.code[-1]
     if start.op != "gen.start" or len(start.args) != 1 or len(start.targets) != 1:
         raise Refused(f"generator initial suspension in {fn.name}")
     spills = generator_spills(fn, labels)
     promise = promise_words(m)
-    first_spill = promise + 2 + len(fn.slots) + fn.frame_bytes // 8
+    first_spill = promise + 2 + len(fn.slots)
     words: dict[str, int] = {}
     for saved in spills.values():
         for value in saved:
@@ -883,6 +909,10 @@ def split_generator(fn: Func, resume: Func, target_slot: str, m: Module) -> Func
     constructor.ptypes = fn.ptypes
     constructor.ret = fn.ret
     constructor.attrs = fn.attrs
+    for part in (constructor, resume):
+        part.tuple_offsets = fn.tuple_offsets
+        part.tuple_words = fn.tuple_words
+        part.frame_bytes = fn.frame_bytes
     init = Block(entry.label)
     constructor.blocks = [init]
     size = 8 * (first_spill + len(words))
@@ -2020,13 +2050,24 @@ class Emitter:
         self.op(0x24)  # global.set rt.__stack_pointer
         uleb(self.code, 2)
 
-    def emit_block(self, j: int) -> None:
+    def emit_block(self, j: int) -> int:
+        # block j's code; where it ends with a br to the block structured emission places right
+        # after it (its one forward edge, from its immediate dominator), that block, for do_tree
+        # to emit next, else -1
         self.cur = j
-        for i in self.fn.blocks[j].code:
+        code = self.fn.blocks[j].code
+        for n in range(len(code)):
+            i = code[n]
+            if n == len(code) - 1 and i.op == "br" and self.structured and i.targets[0] in self.bindex:
+                target = self.bindex[i.targets[0]]
+                if self.tree_pos[target] > self.tree_pos[j] and not self.tree_merge[target]:
+                    self.move_phis(i.targets[0])
+                    return target
             if i.is_invoke():
                 self.invoke(i)
             else:
                 self.inst(i)
+        return -1
 
     def structure(self, fn: Func) -> bool:
         # Structured control flow (Ramsey, "Beyond Relooper", ICFP 2022). For a reducible CFG,
@@ -2133,41 +2174,60 @@ class Emitter:
         self.tree_children = children
         return True
 
-    def do_tree(self, x: int) -> None:
-        # x's code within the blocks that its merge-node children follow, the latest outermost
-        merges: list[list[int]] = []
-        for c in self.tree_children[x]:
-            if self.tree_merge[c]:
-                merges.append([self.tree_pos[c], c])
-        merges.sort()
-        nodes: list[int] = []
-        for k in range(len(merges) - 1, -1, -1):
-            nodes.append(merges[k][1])
-        if self.tree_header[x]:
-            self.op(0x03)
-            self.op(VOID)
-            self.ctx_kind.append(1)
-            self.ctx_node.append(x)
-            self.node_within(x, nodes, 0)
-            self.ctx_kind.pop()
-            self.ctx_node.pop()
-            self.op(0x0B)
-        else:
-            self.node_within(x, nodes, 0)
-
-    def node_within(self, x: int, nodes: list[int], k: int) -> None:
-        if k == len(nodes):
-            self.emit_block(x)
-            return
-        self.op(0x02)
-        self.op(VOID)
-        self.ctx_kind.append(2)
-        self.ctx_node.append(nodes[k])
-        self.node_within(x, nodes, k + 1)
-        self.ctx_kind.pop()
-        self.ctx_node.pop()
-        self.op(0x0B)
-        self.do_tree(nodes[k])
+    def do_tree(self, root: int) -> None:
+        # root's subtree of the dominator tree: each node's code within the blocks that its
+        # merge-node children follow, the latest outermost, inside its loop if it heads one
+        # (Ramsey's doTree and nodeWithin). Pending work is a stack, not recursion: a long chain
+        # of blocks, or of merge nodes as a sequence of if statements makes, nests no Python calls
+        # (emit_block passes on the target of a block's final br, which it does not emit).
+        # Work items: [0, x] a subtree; [1, x, n, k] x within its merge children nodes[n][k:];
+        # [2, c] after the block that merge child c follows; [3] after a loop.
+        nodes: list[list[int]] = []
+        work: list[list[int]] = [[0, root]]
+        while work:
+            item = work.pop()
+            if item[0] == 0:
+                x = item[1]
+                merges: list[list[int]] = []
+                for c in self.tree_children[x]:
+                    if self.tree_merge[c]:
+                        merges.append([self.tree_pos[c], c])
+                merges.sort()
+                order: list[int] = []
+                for k in range(len(merges) - 1, -1, -1):
+                    order.append(merges[k][1])
+                nodes.append(order)
+                if self.tree_header[x]:
+                    self.op(0x03)
+                    self.op(VOID)
+                    self.ctx_kind.append(1)
+                    self.ctx_node.append(x)
+                    work.append([3])
+                work.append([1, x, len(nodes) - 1, 0])
+            elif item[0] == 1:
+                x = item[1]
+                within = nodes[item[2]]
+                k = item[3]
+                if k == len(within):
+                    tail = self.emit_block(x)
+                    if tail >= 0:
+                        work.append([0, tail])
+                    continue
+                self.op(0x02)
+                self.op(VOID)
+                self.ctx_kind.append(2)
+                self.ctx_node.append(within[k])
+                work.append([2, within[k]])
+                work.append([1, x, item[2], k + 1])
+            elif item[0] == 2:
+                self.ctx_kind.pop()
+                self.ctx_node.pop()
+                self.op(0x0B)
+                work.append([0, item[1]])
+            else:
+                self.ctx_kind.pop()
+                self.ctx_node.pop()
+                self.op(0x0B)
 
     def br_to(self, kind: int, node: int, extra_depth: int) -> None:
         for k in range(len(self.ctx_kind) - 1, -1, -1):
@@ -2177,11 +2237,8 @@ class Emitter:
                 return
         raise Refused(f"no enclosing construct for {self.fn.blocks[node].label} in {self.fn.name}")
 
-    def goto(self, label: str, extra_depth: int) -> None:
-        # from block self.cur, to label: its phis' values (all read, then all set), then a br
-        if label not in self.bindex:
-            raise Refused(f"branch to unknown block {label}")
-        target = self.bindex[label]
+    def move_phis(self, label: str) -> None:
+        # from block self.cur, to label: its phis' values, all read, then all set
         phis = self.phis.get(label, [])
         here = self.fn.blocks[self.cur].label
         for p in phis:
@@ -2191,6 +2248,13 @@ class Emitter:
             self.push(p.args[k], value_ll(p.t))
         for j in range(len(phis) - 1, -1, -1):
             self.set(self.locals[phis[j].res[0]])
+
+    def goto(self, label: str, extra_depth: int) -> None:
+        # from block self.cur, to label: its phis' values (all read, then all set), then a br
+        if label not in self.bindex:
+            raise Refused(f"branch to unknown block {label}")
+        target = self.bindex[label]
+        self.move_phis(label)
         if self.structured:
             if self.tree_pos[target] <= self.tree_pos[self.cur]:
                 self.br_to(1, target, extra_depth)  # a back edge: continue its loop
@@ -3138,7 +3202,8 @@ class Emitter:
         word(out, 1)
         word(out, len(self.m.files))
         for f in self.m.files:
-            text = f.encode()
+            # (a path's undecodable bytes, as Python's surrogate escapes give them back: runtime.c opens it)
+            text = f.encode("utf-8", "surrogateescape")
             word(out, len(text))
             out.extend(text)
             out.append(0)
