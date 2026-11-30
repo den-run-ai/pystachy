@@ -792,7 +792,7 @@ or CPython's `AttributeError`/`TypeError`:
 | `format` | `__format__`, including an empty spec; otherwise `str()` for an empty spec or a class-naming `TypeError` |
 | `slice`, `module` | Slice operations with dynamic bounds and step; `type(x).__module__` |
 | `getitem`, `setitem`, `delitem`, `contains` | Container protocols |
-| `get.<a>`, `set.<a>` | Named fields, properties and methods; an instance method reads as a bound method |
+| `get.<a>`, `set.<a>` | Named fields, properties and methods; an instance method reads as a bound method, a builtin value's method as its builtin method |
 | `has.<m>.<n>`, `call.<m>.<shape>` | Method lookup followed by argument binding and a call |
 | `callv.<shape>` | Calls of boxed functions, bound methods or objects with `__call__` |
 
@@ -1110,13 +1110,14 @@ can still need an explicit `list[Any]` destination.
 
 ### Calls and builtin methods
 
-- A function value prints as `<function>`; builtin functions and methods (`len`, `"".join`)
-  cannot become `Any` values yet.
+- A function value prints as `<function>`. Its `__name__`, `__qualname__` and `__module__`
+  are those of its def, closure, lambda or bound method.
 
-- Literal-name `getattr()` of an `Any`-held builtin still treats its methods as missing:
-  `getattr(xs, "append", None)` returns `None` for a list instead of its bound method.
-  This accepted wrong result also occurs in v0.6.1 and remains tracked in
-  [the builtin-method call gap](https://github.com/den-run-ai/pystachy/issues/774#issuecomment-7153347568).
+- A builtin method read from an `Any` value (`xs.append`, `getattr(s, "split")`) is its bound
+  method, a `builtin_function_or_method`: it calls as `xs.append(...)` does, binding and
+  errors included, and compares equal to the same method of the same object. The same holds
+  for a method of a typed `str`, `list[Any]` or `dict[Any, Any]`. Builtin functions (`len`)
+  and methods of other typed values (`list[int]`, sets, files) cannot become `Any` values yet.
 
 - Calls of `Any` values and their methods take positional and keyword arguments, and what a
   typed call unpacks (a tuple's items, a dict display with str keys, a function's `**kwargs`).
