@@ -193,12 +193,26 @@ echo "$checks passed, 0 failed"
         suite.chmod(0o755)
         timeout = self.root / "bin/timeout"
         timeout.write_text(f"#!{sys.executable}\n" + f'''import os
+import signal
+import subprocess
 import sys
+import time
 assert sys.argv[1:4] == ["--verbose", "--kill-after=10s", "10m"]
 mode = os.environ["VERIFY_MOCK_MODE"]
-# timeout-kill's mock must ignore TERM before it comes: 0.2s is less than a cold Python's start
-limit = "3s" if mode == "timeout-kill" else "0.2s" if mode.startswith("timeout") else "10s"
-os.execv({TIMEOUT!r}, [{TIMEOUT!r}, "--verbose", "--kill-after=0.2s", limit, *sys.argv[4:]])
+command = [{TIMEOUT!r}, "--verbose", "--kill-after=0.2s"]
+if mode == "timeout-kill":
+    # The mock must ignore TERM before it comes, and it does before it publishes its PID. A
+    # fixed 3s lost that race to a cold Python start on a loaded runner, so expire the limit
+    # once the PID is there: SIGALRM is timeout's own expiry, and KILL follows 0.2s later.
+    if os.path.exists("gc-child.pid"):  # (an earlier run's)
+        os.unlink("gc-child.pid")
+    process = subprocess.Popen([*command, "50s", *sys.argv[4:]])
+    while not os.path.exists("gc-child.pid") and process.poll() is None:
+        time.sleep(0.02)
+    if process.poll() is None:
+        process.send_signal(signal.SIGALRM)
+    sys.exit(process.wait())
+os.execv(command[0], [*command, "0.2s" if mode == "timeout" else "10s", *sys.argv[4:]])
 ''')
         timeout.chmod(0o755)
         self.env = {**os.environ, "PY": str(compiler), "LC_ALL": "C.UTF-8",
