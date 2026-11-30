@@ -148,11 +148,11 @@ except RecursionError:
   t.after(() => output.close());
   const tools = new Map([["leaf", () => "7"]]);
   for (const backend of ["direct", "llvm"]) {
-    const artifact = await createCompiler()(backend === "direct" ? program : program + generatorBody);
+    const artifact = await createCompiler()(backend === "direct" ? program : refused + program);
     assert.equal(artifact.backend, backend);
     assert.equal(await createRunner()(artifact.module, { tools, stdout: output.fd }), 0);
   }
-  assert.equal(await readFile(join(dir, "out"), "utf8"), "50007\nRecursionError\n50007\nRecursionError\n42\n");
+  assert.equal(await readFile(join(dir, "out"), "utf8"), "50007\nRecursionError\n50007\nRecursionError\n");
 });
 
 test("a deadline applies to a directly compiled Python loop", async () => {
