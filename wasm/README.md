@@ -206,6 +206,44 @@ recursive `JSONValue` with `isinstance`; it runs directly. The original `json` b
 uses the dynamic `Any` decoder and takes the LLVM fallback. The typed decoder has the
 [same integer and nesting limits](../docs/json.md) as on the native backend.
 
+## Code mode without Node
+
+`web.mjs` compiles and runs snippets where Node's APIs are absent: in a browser page or Web
+Worker, Deno, or Node itself. It runs the compiler built as Wasm and the program in the
+calling thread, on `wasi.mjs`, a WASI that keeps files in memory and hands standard streams
+to callbacks. `wasm/build.sh web DIR` writes what a page serves: `runtime.wasm`,
+`wasm_from_source.wasm`, `lib.bundle` (`lib/`'s Python files) and the four modules. This
+page prints `open 2`.
+
+```js
+import { createWebCodeMode } from "./web.mjs";
+
+const mode = createWebCodeMode({
+  runtime: "runtime.wasm", compiler: "wasm_from_source.wasm", library: "lib.bundle",
+});
+const decoder = new TextDecoder();
+await mode.codeMode(`
+from codemode import call
+states = call("issues", "pystachy").split("\\n")
+print("open", states.count("open"))
+`, {
+  tools: new Map([["issues", project => "closed\nopen\nopen"]]),
+  stdout: bytes => console.log(decoder.decode(bytes)),
+});
+```
+
+`compile(source)` resolves to a `WebAssembly.Module` and `run(module, options)` to the exit
+status. Options are `args`, `env`, `stdin` (text or bytes), `stdout` and `stderr` callbacks,
+`tools` and `files`, a `Map` of absolute paths to bytes that the program reads and may
+change. A snippet that the direct emitter refuses rejects with code 3: there is no LLVM
+fallback. Tools must answer synchronously. The program shares the page's stack: in
+Chromium a page held 5,000 frames of a small recursive function but not 10,000, where a
+program that raises `sys.setrecursionlimit()` traps (status 134) and loses its buffered
+output, as Node's main thread did before its guests moved to threads. In Chromium on Linux
+x86-64, the first call took 139 ms with the modules' loading, then a short snippet compiled
+in 6–13 ms and ran in 1–5 ms. `test_web.mjs` runs the examples above in Chromium through
+Playwright, which CI installs (`playwright-core`, with the runner's Chrome).
+
 ## Calling tools from a Wasmtime host
 
 Install `wasmtime==51.0.0` in the Python environment running the host. Build a program with
@@ -332,6 +370,7 @@ python3 wasm/check_corpus.py --log report.txt      # a tests/run.sh report of th
 | `check_corpus.py`, `known_differences.txt` | The corpus in the Wasm modes against its known, explained differences |
 | `run.mjs`, `run_wasmtime.py` | Node and Python/Wasmtime runners for commands and direct modules |
 | `codemode.mjs`, `tools.mjs` | String-source host and synchronous tool imports |
+| `web.mjs`, `wasi.mjs`, `link.mjs`, `bundle.mjs` | Code mode without Node: the host, WASI in memory, the linking `run.mjs` shares, and `lib/`'s bundle |
 | `../tools/wasm_from_source.py` | Source to Wasm from finalized compiler records |
 | `tir_wasm.py` | Typed IR module text to a WebAssembly module, without LLVM |
 | `reactor.c` | `runtime.wasm`'s entry: arguments, `pys_init`, the program's code, `pys_finish` |

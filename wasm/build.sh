@@ -11,6 +11,8 @@
 #        wasm/build.sh emitter                 build native tools for source and module-text input
 #        wasm/build.sh compiler-wasm           build/wasm/wasm_from_source.wasm: the source compiler,
 #                                              through LLVM, as a WASI command (codemode.mjs)
+#        wasm/build.sh web DIR                 DIR: what a page serves for web.mjs's code mode, the
+#                                              runtime and compiler modules, lib.bundle and the hosts
 #        wasm/build.sh direct FILE.py OUT.wasm emit from finalized typed IR, exit 3 on refusal
 #        wasm/build.sh link                    stream retained LLVM IR to a WASI command on stdout
 #                                              at -O0 for one-shot calls (WASM_OPT overrides)
@@ -230,7 +232,13 @@ case ${1:-} in
   # (without the collector's frames: each compile runs in fresh memory, and the frames would make the
   # module four times larger and its compiles ten times slower)
   compiler-wasm) PYSTACHY_PATH=. collect=no program source tools/wasm_from_source.py "$RT/wasm_from_source.wasm" ;;
+  web) [ $# = 2 ] || { echo "usage: wasm/build.sh web DIR" >&2; exit 2; }
+    for f in runtime.wasm wasm_from_source.wasm; do
+      [ -f "$RT/$f" ] || { echo "wasm/build.sh: no $RT/$f: run wasm/build.sh runtime-wasm and compiler-wasm" >&2; exit 1; }
+    done
+    mkdir -p "$2" && cp "$RT/runtime.wasm" "$RT/wasm_from_source.wasm" wasm/web.mjs wasm/wasi.mjs wasm/link.mjs wasm/tools.mjs "$2/" &&
+      node wasm/bundle.mjs "$2/lib.bundle" ;;
   direct) [ $# = 3 ] || { echo "usage: wasm/build.sh direct FILE.py OUT.wasm" >&2; exit 2; }; direct "$2" "$3" ;;
   tir) [ $# = 3 ] || { echo "usage: wasm/build.sh tir FILE.py OUT.wasm" >&2; exit 2; }; tir "$2" "$3" ;;
-  *) echo "usage: wasm/build.sh runtime | program FILE.py OUT.wasm | runtime-wasm | emitter | compiler-wasm | link | {direct|tir} FILE.py OUT.wasm | gc-mark-probe OUT.wasm | gc-globals-probe" >&2; exit 2 ;;
+  *) echo "usage: wasm/build.sh runtime | program FILE.py OUT.wasm | runtime-wasm | emitter | compiler-wasm | web DIR | link | {direct|tir} FILE.py OUT.wasm | gc-mark-probe OUT.wasm | gc-globals-probe" >&2; exit 2 ;;
 esac
