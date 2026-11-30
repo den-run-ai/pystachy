@@ -1,0 +1,10 @@
+g g __main__ g
+inner outer.<locals>.inner __main__ inner
+get C.get __main__ get
+append list.append None append
+upper str.upper None upper
+bit_length bool.bit_length None bit_length
+count tuple.count None count
+get dict.get None get
+<lambda> <lambda>
+[exit 0]

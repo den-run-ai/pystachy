@@ -1,0 +1,15 @@
+False
+[1, 2] True True False True True
+False True builtin_function_or_method
+['a', 'b'] ['a,b'] default
+1 5 None
+3 True
+2 True 1
+[2, 1] {'a': 1, 'b': 2, 'c': 3}
+9 ['a', 'b', 'c'] [2, 1]
+1 True None
+TypeError replace() takes at least 2 positional arguments (0 given)
+TypeError sort() takes no positional arguments
+TypeError list.append() takes exactly one argument (2 given)
+AttributeError 'list' object has no attribute 'nosuch'
+[exit 0]

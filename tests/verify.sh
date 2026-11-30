@@ -4,12 +4,14 @@
 # toolchain versions, git commit and a timestamp. Exit status 0 only if every step passed.
 #   bootstrap      CPython -> stage1 -> stage2 -> stage3 compilers emit identical LLVM IR, and stage 3
 #                  infers the compiler's types in one attempt (tools/self_compile_once.sh)
-#   tests-cpython  the CPython-hosted compiler against stage 2 on every case of the corpus
-#                  (tools/irsame.sh): the same IR (`ir`, `rt` for rtmode_*), messages and exit status,
-#                  byte for byte, and the same `check` output and status for each syntax_*.py, so that
-#                  tests-native's JIT and AOT runs execute exactly what it compiles; a sample (shard 0
+#   tests-cpython  the CPython-hosted compiler against stage 2 on the cases at even positions of the
+#                  corpus (tools/irsame.sh): the same IR (`ir`, `rt` for rtmode_*), messages and exit
+#                  status, byte for byte, and the same `check` output and status for each syntax_*.py, so
+#                  that tests-native's JIT and AOT runs execute exactly what it compiles; a sample (shard 0
 #                  of HOSTED_SAMPLE_OF, a program of each hosted_strata kind) runs end to end too, JIT
 #                  and AOT
+#   tests-cpython-1 the same IR comparison on the corpus's other cases, so the two halves compare
+#                  every case (HOSTED_IR_SHARDS); a PR runs this half in another job
 #   tests-native-0/-1/-2 tests/run.sh with the stage-2 native compiler, JIT and AOT, each on one of
 #                  three disjoint thirds of the corpus (shard_cases)
 #   tests-opt-off-0/-1/-2 tests/run.sh with the stage-2 compiler and every optimization on the IR
@@ -155,17 +157,19 @@ esac
 plan() {
   if [ "$PROFILE" = pr ]; then
     case $1 in
-      all) echo 'bootstrap tests-cpython tests-native-jit-0 tests-native-jit-1 tests-native-aot-0 tests-native-aot-1 tests-native-aot-2 tests-native-aot-3 tests-opt-off-0 runtime-cache python-free-0 ubsan-0 gc-self gc-jit-0 gc-aot-0 benchmarks example-cli dynany-optin-0 python-int-optin-0 annotation-widening check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit scaling-0 scaling-1'; return ;;
+      all) echo 'bootstrap tests-cpython tests-cpython-1 tests-native-jit-0 tests-native-jit-1 tests-native-aot-0 tests-native-aot-1 tests-native-aot-2 tests-native-aot-3 tests-opt-off-0 runtime-cache python-free-0 ubsan-0 gc-self gc-jit-0 gc-aot-0 benchmarks example-cli dynany-optin-0 python-int-optin-0 annotation-widening check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit scaling-0 scaling-1'; return ;;
       native-jit-[01]|native-aot-[01]) echo "bootstrap tests-$1"; return ;;
       # (the shortest quarter takes the two runtime-cache lanes; GC self-compilation has a job alone)
       native-aot-2) echo 'bootstrap tests-native-aot-2 runtime-cache'; return ;;
       native-aot-3) echo 'bootstrap tests-native-aot-3 scaling-1'; return ;;
-      safety-0) echo 'bootstrap tests-opt-off-0 python-free-0 gc-jit-0'; return ;;
+      # (the hosted IR oracle's second half fills the lightest job: hosted alone neared 15 minutes)
+      hosted) echo 'bootstrap tests-cpython'; return ;;
+      safety-0) echo 'bootstrap tests-cpython-1 tests-opt-off-0 python-free-0 gc-jit-0'; return ;;
       safety-1) echo 'bootstrap ubsan-0 gc-aot-0'; return ;;
       opt-in) echo 'bootstrap dynany-optin-0 python-int-optin-0 annotation-widening'; return ;;
       gc-self) echo 'bootstrap gc-self'; return ;;
       benchmarks) echo 'bootstrap benchmarks example-cli scaling-0'; return ;;
-      bootstrap|hosted|contracts) ;; # shared names and steps below
+      bootstrap|contracts) ;; # shared names and steps below
       *) echo "verify: unknown PR group: $1" >&2; return 2 ;;
     esac
   fi
@@ -173,8 +177,8 @@ plan() {
     bootstrap) echo 'bootstrap' ;;
     # (in the order a run of all records them: the contracts' steps, as their lanes report them, after
     # the opt-in sweeps)
-    all) echo 'bootstrap tests-cpython tests-native-0 tests-native-1 tests-native-2 tests-opt-off-0 tests-opt-off-1 tests-opt-off-2 runtime-cache python-free-0 python-free-1 python-free-2 python-free-3 ubsan-0 ubsan-1 ubsan-2 ubsan-3 ubsan-4 gc-self gc-ir-0 gc-ir-1 gc-ir-2 gc-jit-0 gc-jit-1 gc-aot-0 gc-aot-1 gc-aot-2 benchmarks example-cli dynany-optin-0 dynany-optin-1 dynany-optin-2 python-int-optin-0 python-int-optin-1 python-int-optin-2 annotation-widening check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit scaling-0 scaling-1' ;;
-    hosted) echo 'bootstrap tests-cpython' ;;
+    all) echo 'bootstrap tests-cpython tests-cpython-1 tests-native-0 tests-native-1 tests-native-2 tests-opt-off-0 tests-opt-off-1 tests-opt-off-2 runtime-cache python-free-0 python-free-1 python-free-2 python-free-3 ubsan-0 ubsan-1 ubsan-2 ubsan-3 ubsan-4 gc-self gc-ir-0 gc-ir-1 gc-ir-2 gc-jit-0 gc-jit-1 gc-aot-0 gc-aot-1 gc-aot-2 benchmarks example-cli dynany-optin-0 dynany-optin-1 dynany-optin-2 python-int-optin-0 python-int-optin-1 python-int-optin-2 annotation-widening check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit scaling-0 scaling-1' ;;
+    hosted) echo 'bootstrap tests-cpython tests-cpython-1' ;;
     native-0) echo 'bootstrap tests-native-0' ;;
     native-1) echo 'bootstrap tests-native-1' ;;
     native-2) echo 'bootstrap tests-native-2' ;;
@@ -487,7 +491,8 @@ if want gc-self && [ -x "$V/pystachy2" ]; then
     status=$?
     # A signal interrupts wait; stay alive until the compiler exits so timeout can
     # escalate to KILL if it ignores TERM, and cancellation reaps it before returning.
-    if [ "$status" -gt 128 ]; then wait "$child"; status=$?; fi
+    # timeout sends TERM to this shell and then its group: each can interrupt a wait.
+    while [ "$status" -gt 128 ] && kill -0 "$child" 2>/dev/null; do wait "$child"; status=$?; done
     echo "gc-self: finished after $(($(date +%s) - started))s, exit $status"
     exit "$status"
   ' gc-self env PYSTACHY_GC=stats PYSTACHY_GC_STRESS=7000 \
@@ -512,6 +517,11 @@ start_gc_self
 # compiler's source again at every start; each module is checked by hash, as an
 # edit within the same second may keep its mtime and size)
 HOSTED_SAMPLE_OF=64
+# tests-cpython compares the IR of shard 0 of HOSTED_IR_SHARDS (sample_cases: the cases at positions 0
+# modulo it of the corpus in C order) and tests-cpython-1 that of shard 1: the halves are disjoint and
+# together every case (tools/merge_verification.py's HOSTED_IR_SHARDS checks their counts)
+HOSTED_IR_SHARDS=2
+HOSTED_BYTECODE='import glob, py_compile as c; [c.compile(p, doraise=True, invalidation_mode=c.PycInvalidationMode.CHECKED_HASH) for p in ["pystachy.py"] + sorted(glob.glob("src/**/*.py", recursive=True))]'
 # hosted_strata CASES: KIND CASE for each kind of program whose run takes the hosted driver past the IR
 # along a path of its own, CASE the first program of that kind in the list CASES (none if there is
 # none): sigint, one that sends itself SIGINT (of tests/run.sh's SIG cases); full, one with NAME.full
@@ -539,19 +549,20 @@ if want tests-cpython; then
   (LC_ALL=C; export LC_ALL; corpus) > "$V/tests-cpython-cases.log"
   hosted_strata "$V/tests-cpython-cases.log" > "$V/tests-cpython-strata.log"
   sample_cases 0 $HOSTED_SAMPLE_OF "$V/tests-cpython-shard.log"
+  sample_cases 0 $HOSTED_IR_SHARDS "$V/tests-cpython-ir-cases.log"
   # the sample: shard 0's cases and the strata's programs, once each, in the corpus's order
   sed 's/^[a-z]* //' "$V/tests-cpython-strata.log" | cat "$V/tests-cpython-shard.log" - > "$V/tests-cpython-want.log"
   grep -Fx -f "$V/tests-cpython-want.log" "$V/tests-cpython-cases.log" > "$V/tests-cpython-sample.log"
   grep '/syntax_[^/]*\.py$' "$V/tests-cpython-cases.log" > "$V/tests-cpython-syntax.log"
   chk_n=$(lines "$V/tests-cpython-syntax.log")
   set --
-  while IFS= read -r f; do set -- "$@" "$f"; done < "$V/tests-cpython-cases.log"
+  while IFS= read -r f; do set -- "$@" "$f"; done < "$V/tests-cpython-ir-cases.log"
   cases=$#
   {
-    $PY -c 'import glob, py_compile as c; [c.compile(p, doraise=True, invalidation_mode=c.PycInvalidationMode.CHECKED_HASH) for p in ["pystachy.py"] + sorted(glob.glob("src/**/*.py", recursive=True))]' || cases=0
+    $PY -c "$HOSTED_BYTECODE" || cases=0
     # An empty corpus must not silently invoke irsame's or run.sh's whole-corpus default.
     if [ "$cases" != 0 ]; then
-      echo "== IR, messages and exit status of $cases cases: stage 2, then CPython-hosted (tools/irsame.sh)"
+      echo "== IR, messages and exit status of $cases cases (shard 0 of $HOSTED_IR_SHARDS): stage 2, then CPython-hosted (tools/irsame.sh)"
       PYSTACHY_IRCHECK=1 tools/irsame.sh "$V/pystachy2" "$PY -m pystachy" "$@" > "$V/tests-cpython-ir.log" 2>&1
       st=$?; cat "$V/tests-cpython-ir.log"
       ir_n=$(tail -1 "$V/tests-cpython-ir.log" | sed -n 's/^\([0-9]*\) programs identical$/\1/p')
@@ -591,7 +602,31 @@ if want tests-cpython; then
   strata=$(while read -r k f; do
     if [ "$f" = none ]; then printf ', "%s": null' "$k"; else printf ', "%s": %s' "$k" "$(js "$f")"; fi
   done < "$V/tests-cpython-strata.log")
-  step tests-cpython $r "$s" "$L" ', "compiler": "CPython-hosted", "reference": "stage2", "ir_cases": '"${ir_n:-0}"', "ir_identical": '"$ir_ok"', "check_cases": '"$chk_n"', "check_identical": '"$chk_ok"', "modes": ["jit", "aot"], "sample_index": 0, "sample_count": '"$HOSTED_SAMPLE_OF"', "sample_cases": '"$#"', "sample": ['"${sample#, }"'], "sample_strata": {'"${strata#, }"'}'"$x"
+  step tests-cpython $r "$s" "$L" ', "compiler": "CPython-hosted", "reference": "stage2", "ir_shard_index": 0, "ir_shard_count": '"$HOSTED_IR_SHARDS"', "ir_cases": '"${ir_n:-0}"', "ir_identical": '"$ir_ok"', "check_cases": '"$chk_n"', "check_identical": '"$chk_ok"', "modes": ["jit", "aot"], "sample_index": 0, "sample_count": '"$HOSTED_SAMPLE_OF"', "sample_cases": '"$#"', "sample": ['"${sample#, }"'], "sample_strata": {'"${strata#, }"'}'"$x"
+fi
+# tests-cpython-1: the IR, messages and exit status of shard 1 of HOSTED_IR_SHARDS, compared as
+# tests-cpython compares shard 0 (a job of its own byte-compiles the hosted compiler as that one does)
+if want tests-cpython-1; then
+  L=$V/tests-cpython-1.log; s=$(now); r=fail; ir_n=0
+  sample_cases 1 $HOSTED_IR_SHARDS "$V/tests-cpython-1-cases.log"
+  set --
+  while IFS= read -r f; do set -- "$@" "$f"; done < "$V/tests-cpython-1-cases.log"
+  cases=$#
+  {
+    $PY -c "$HOSTED_BYTECODE" || cases=0
+    # An empty shard must not silently invoke irsame's whole-corpus default.
+    if [ "$cases" != 0 ]; then
+      echo "== IR, messages and exit status of $cases cases (shard 1 of $HOSTED_IR_SHARDS): stage 2, then CPython-hosted (tools/irsame.sh)"
+      PYSTACHY_IRCHECK=1 tools/irsame.sh "$V/pystachy2" "$PY -m pystachy" "$@" > "$V/tests-cpython-1-ir.log" 2>&1
+      st=$?; cat "$V/tests-cpython-1-ir.log"
+      ir_n=$(tail -1 "$V/tests-cpython-1-ir.log" | sed -n 's/^\([0-9]*\) programs identical$/\1/p')
+      [ $st = 0 ] && [ "${ir_n:-0}" = "$cases" ] && r=pass
+    else
+      echo 'no CPython-hosted cases in shard 1 (an empty shard, or the compiler did not byte-compile)'
+    fi
+  } > "$L" 2>&1
+  ir_ok=false; [ $r = pass ] && ir_ok=true
+  step tests-cpython-1 $r "$s" "$L" ', "compiler": "CPython-hosted", "reference": "stage2", "ir_shard_index": 1, "ir_shard_count": '"$HOSTED_IR_SHARDS"', "ir_cases": '"${ir_n:-0}"', "ir_identical": '"$ir_ok"
 fi
 native_steps='tests-native-0 tests-native-1 tests-native-2'
 [ "$PROFILE" != pr ] || native_steps='tests-native-jit-0 tests-native-jit-1 tests-native-aot-0 tests-native-aot-1 tests-native-aot-2 tests-native-aot-3'

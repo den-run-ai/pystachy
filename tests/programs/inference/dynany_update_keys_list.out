@@ -1,0 +1,37 @@
+getitem a
+{'a': 1}
+getitem a
+getitem ax
+getitem axx
+{'a': 2, 'ax': 3, 'axx': 3}
+getitem 1
+{1: 4}
+getitem a
+getitem b
+{'a': 3, 'b': 3}
+{}
+getitem a
+{'z': 0, 'a': 1}
+getitem a
+getitem ax
+getitem axx
+{'z': 0, 'a': 2, 'ax': 3, 'axx': 3}
+getitem 1
+{'z': 0, 1: 4}
+getitem a
+getitem b
+{'z': 0, 'a': 3, 'b': 3}
+{'z': 0}
+getitem a
+{'a': 1}
+getitem a
+getitem ax
+getitem axx
+{'a': 2, 'ax': 3, 'axx': 3}
+getitem 1
+{1: 4}
+getitem a
+getitem b
+{'a': 3, 'b': 3}
+{}
+[exit 0]
