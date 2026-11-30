@@ -32,6 +32,7 @@ recursion past the engine's own stack still traps (status 134).
 `wasm/build.sh program` runs `pystachy ir`, adapts the IR to wasm32 (`wasm32_ir.py`),
 compiles it with `clang --target=wasm32-wasi -O2` and links it with `wasm-ld` against the
 runtime. The link treats a signature mismatch as an error, because a mismatched call traps.
+`spill_roots.py` then rewrites the linked command so the collector can find its references.
 
 ## Without LLVM: the typed IR emitter
 
@@ -51,15 +52,19 @@ tests/run.sh ./pystachy wasm-tir tests/programs/apps/ouro2_*.py
 ```
 
 Each typed IR value is a WebAssembly local, and so is a slot that only loads and stores
-read. In a recursion-counted function, values of one type whose lifetimes do not overlap
-share a local. Fixed-size tuple temporaries use the reactor's 16-byte-aligned stack. A
+read. Values of one type whose lifetimes do not overlap share a local: V8 runs a long call's
+loops in its baseline compiler, whose cost grows with a function's locals. Fixed-size tuple temporaries use the reactor's 16-byte-aligned stack. A
 callee can recognize and copy a `*args` tuple before it escapes its caller.
-Modules with tuple frames or exception landing pads import the stack pointer.
+Modules import the stack pointer for these frames, their landing pads and their roots (below).
 
-A function's blocks lie in order inside nested `block`s. A forward branch is a `br` to its
-target's label, or falls through to the next block. A function with a backward branch also
-has a `loop` around them: that branch sets the next block's index and continues the loop,
-whose `br_table` dispatches it. The emitter handles the operations
+A function's blocks follow its dominator tree, as in Ramsey's "Beyond Relooper"
+(ICFP 2022): a loop header opens a `loop`, which its backward branches continue; a block that
+two or more forward branches reach follows a `block` that they leave; any other block's code
+lies where its one forward branch is. An irreducible CFG, such as a generator's resume
+function entering its loops at their suspension points, keeps the earlier layout: its blocks
+lie in order inside nested `block`s, and a backward branch sets the next block's index and
+continues a `loop` around them, whose `br_table` dispatches it. Float division and
+`math.sqrt` are Wasm instructions, calling the runtime only where Python raises. The emitter handles the operations
 of scalar code, runtime calls, direct calls, globals, class fields, tuples and list items,
 and constants (strings, tuples, field-name tables, class records), whose addresses
 `run.mjs` relocates once it has allocated the program's data. Masked integer expressions such
@@ -99,24 +104,29 @@ bound method keeps its receiver. An indirect call uses its finalized IR signatur
 including its exception handler. Both hosts also run registered Python exit handlers
 on normal return, on `sys.exit()` and while reporting an uncaught exception.
 
-Plain generators start on first resume. Each instance has its own heap frame, which
-keeps the next instruction, the producer's function-table index and its local slots.
-At each suspension it saves the typed temporary values needed on that edge. Resuming
-restores them before the successor block selects its phi inputs. This allows different
-producers to share an `Iterator[T]` interface. A loop can drop a recursively resumed
-generator when its handle comes directly from a constructor whose yields need no cleanup.
-For programs using `send()` or `throw()`,
-the frame also has space for the sent value and thrown exception. A new generator
-rejects a non-None first send, as Python does. Yields requiring cleanup during close
-and programs using explicit dynamic values receive a named refusal. `wasm/build.sh tir` then builds the program through LLVM, and
-`WASM_TIR_LOG` records the route taken.
+Generators start on first resume. Each instance has its own heap frame, which keeps the
+next instruction, the producer's function-table index, its local slots and the tuples an
+ordinary function would keep on its stack. At each suspension it saves the typed
+temporary values needed on that edge. Resuming restores them before the successor block
+selects its phi inputs. This allows different producers to share an `Iterator[T]`
+interface. Where a program has a yield whose closing runs code (in a `try`, a `with`
+block, a `yield from` or a loop of its own), a loop leaves its generator through
+`@wasm.gen.drop`, the native `pys.gen.drop`: a generator suspended at such a yield
+resumes with the close command, so `GeneratorExit` runs its `finally` blocks. Where the
+generator's body can recur, `@wasm.gen.drop.counted` runs that cleanup one recursion
+frame deeper and reports what escapes it as unraisable. For programs using `send()` or
+`throw()`, the frame also has space for the sent value and thrown exception. A new
+generator rejects a non-None first send, as Python does. Programs using explicit dynamic
+values or promoting integers receive a named refusal. `wasm/build.sh tir` then builds the
+program through LLVM, and `WASM_TIR_LOG` records the route taken.
 
 The source compiler passes the finalized functions and declarations directly to the emitter.
 `build/wasm/wasm_from_source SOURCE.py OUT.wasm` compiles a file in one process. Use `- -`
 for UTF-8 source on stdin and binary Wasm on stdout. For existing module text, use
-`build/wasm/tir_wasm MODULE.tir OUT.wasm`. The shell build can also run the source compiler
-on Python when the native executable is absent. In fallback mode a named refusal reuses
-the same compilation's LLVM IR. Input errors and failed builds propagate to the caller.
+`build/wasm/tir_wasm MODULE.tir OUT.wasm`. The shell build runs the source compiler on
+Python when the native executable is absent or older than a source it was built from. In
+fallback mode a named refusal reuses the same compilation's LLVM IR. Input errors and
+failed builds propagate to the caller.
 
 ## Calling tools from a Node host
 
@@ -280,15 +290,24 @@ covers a 2,000-container round trip and catching `RecursionError` on deeper inpu
 
 ## What differs from a native build
 
-- **The collector is off.** The conservative stack scan cannot see WebAssembly locals, so
-  `runtime.c` disables collection under WASI. The direct reactor registers the program’s global pointer slots before execution.
-  For collector testing, compile a direct program with `WASM_GUEST_ROOTS=1`. The emitter
-  mirrors its named i32 and i64 locals, including packed references, on the runtime's linear
-  stack. Its conservative scan can retain dead temporaries until their activation returns
-  or unwinds. The setting increases stack usage and code size. Automatic collection stays
-  disabled because active runtime C and compiled runtime.py locals can still hide references.
-  The shared heap tracer scans complete four-byte pointer words on wasm32.
-  The engine caps memory (4 GiB for wasm32).
+- **The collector needs help to find references.** It scans the stack conservatively,
+  but WebAssembly keeps values in locals and on the operand stack, where no scan reaches.
+  Around each call that may reach the collector, `spill_roots.py`'s rewrite reserves a frame
+  on the linear-memory stack. The frame holds the `i32` and `i64` locals live after the call,
+  and such values beneath its arguments. A callee that collects only on its way to an
+  exception or exit, as `pys_fail` does, needs only what a catch reads. The pass rewrites
+  each LLVM/WASI command and `runtime.wasm`. The direct emitter gives its programs the same
+  frames from typed IR liveness, leaving out `int`, `bool` and `float` values, and a word's
+  address, a promise or a cast whose base is kept too or is a parameter: the collector moves
+  nothing and finds an object from any pointer into it. It counts a runtime call as
+  collecting and returning unless `tir_wasm.py`'s `RETURNS_UNCOLLECTED` names it.
+  `check_no_collect.py` checks that list against the code of each `runtime.wasm` the build
+  links. The reactor registers the program's global pointer slots.
+  The collector scans the stack up to `__stack_high`. `runtime.c` collects only in a module
+  the pass rewrote and, under the reactor, only when the program's start function reports
+  its roots: `WASM_GUEST_ROOTS=0` emits a program without them, which runs without collection.
+  The shared heap tracer scans complete four-byte pointer words on wasm32. Freed memory is
+  reused, never returned: linear memory cannot shrink. The engine caps it (4 GiB for wasm32).
 - **LLVM/WASI commands use WebAssembly exception handling.** The adapter lowers native
   landing pads to Wasm catches for Pystachy's exception payload. A catch unwinds to the
   handler of the enclosing `try`, as clang's nested catches do: LLVM counts the handler's
@@ -296,6 +315,16 @@ covers a 2,000-container round trip and catching `RecursionError` on deeper inpu
   runtime. WASI errno numbers can differ from Linux,
   including which subclass a numeric `OSError` constructs. For example, both Wasm routes
   report missing files with WASI errno 44, while Linux reports errno 2.
+- **Tracebacks come from the engine's stack.** Wasm code has no return addresses or DWARF to
+  read. When a new exception is first raised, the runtime asks its host to keep the stack
+  (`pystachy.trace`); its report asks for the program's frames (`pystachy.frames`), each as the
+  module offset of its call. The emitter's `pystachy.lines` section maps those offsets to each
+  frame's file, line and function. Keeping the stack costs each raise of a new exception
+  about 2 µs, plus about 0.08 µs a frame: 100,000 raises caught twelve frames deep took
+  0.55 s instead of 0.18 s (natively 0.12 s; CPython 0.15 s). `WASM_LINES=0` omits the section
+  and that cost. The Node host gives directly emitted programs CPython's traceback; a code mode
+  snippet has no file, so its frames show no source lines. LLVM-built commands, whose code has no such table, and the
+  Wasmtime host, whose Python API gives a host function no stack, print the last line alone.
 - **No processes, signals, users or dynamic loading.** `wasi_stubs.c` defines those calls to
   fail with `ENOSYS`, so the runtime raises the matching `OSError`.
 - **Filesystem access depends on the runner.** The CLI preopens `/` and passes Node's working
@@ -307,7 +336,8 @@ covers a 2,000-container round trip and catching `RecursionError` on deeper inpu
   types, which follow the target's layout. Constants that hold an address in a 64-bit slot are
   rewritten as the address and a zero word (`wasm32_ir.py`). Dynamic class dispatch and
   reflection read the name, class id and flags at their target-specific offsets in `DynType`
-  and the flags in a class reflection record.
+  and the flags in a class reflection record. Lowering's types for the runtime's records and
+  the direct emitter's offsets come from one table (`RTRECORDS`, [internals](../docs/internals.md)).
   A boxed class record pointer occupies an eight-byte payload slot on both targets.
   `vars()` reads an object's reference fields at the target's pointer width beside its 8-byte
   ints and floats. A frame keeps its locals above its frame address on wasm32, `@main`'s too,
@@ -345,6 +375,7 @@ python3 wasm/check_corpus.py --log report.txt      # a tests/run.sh report of th
 | `tir_wasm.py` | Typed IR module text to a WebAssembly module, without LLVM |
 | `reactor.c` | `runtime.wasm`'s entry: arguments, `pys_init`, the program's code, `pys_finish` |
 | `wasm32_ir.py` | Adapts constants, command entry, exception landing pads and libc calls to wasm32 |
+| `spill_roots.py`, `check_no_collect.py` | Store references held in the locals of a linked command or `runtime.wasm` where the collector's stack scan finds them; check the runtime calls the direct emitter's frames skip |
 | `command_eh.c` | Transfers exception payloads to LLVM/WASI command handlers and resumes uncaught reporting |
 | `wasi_stubs.c` | Missing POSIX functions, unwinder stubs, working directory |
 | `include/` | Headers that `wasi-libc` lacks (`dlfcn.h`, `pthread.h`, `pwd.h`, `sys/wait.h`) and declarations `runtime.c` needs (`pystachy_wasi.h`) |
