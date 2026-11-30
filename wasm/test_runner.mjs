@@ -218,3 +218,27 @@ test("CLI runs the guest on a stack that holds a million frames", async (t) => {
   const cli = spawnSync(process.execPath, [fileURLToPath(new URL("./run.mjs", import.meta.url)), path]);
   assert.equal(cli.status, 64, cli.stderr.toString());
 });
+
+test("a host whose own script is a string starts guest threads, and a request it cannot send leaves no thread busy", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "pystachy-runner-host-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const runtime = join(dir, "runtime.wasm"), exits = join(dir, "exit7.wasm");
+  await writeFile(runtime, reactor());
+  await writeFile(exits, program(7));
+  const runner = new URL("./run.mjs", import.meta.url).href;
+  // (Node gives a thread the host's options unless told otherwise; with --input-type it then
+  // rejects the thread's file URL)
+  const script = `
+import { readFileSync } from "node:fs";
+import { createRunner } from ${JSON.stringify(runner)};
+const run = createRunner(readFileSync(${JSON.stringify(runtime)}));
+const module = readFileSync(${JSON.stringify(exits)});
+console.log(await run(module, { env: { KEY: () => "coerced, as node:wasi does" } }));
+await run(module, { args: ["program", () => 1] }).catch((error) => console.log(error.name));
+console.log(await run(module));
+`;
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 20000 });
+  assert.equal(child.error, undefined);
+  assert.equal(child.status, 0, child.stderr);
+  assert.deepEqual(child.stdout.trim().split("\n"), ["7", "DataCloneError", "7"]);
+});
