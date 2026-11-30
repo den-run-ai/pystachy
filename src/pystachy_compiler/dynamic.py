@@ -26,7 +26,7 @@ from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, owner, retoken, short
-from src.pystachy_compiler.reflection import hook_of
+from src.pystachy_compiler.reflection import hook_of, refl_dir_list, refl_dir_ok
 from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, COMPLEXC, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA
 from src.pystachy_compiler.syntax import Node, has_kind, made_var, mentions, mk
 from src.pystachy_compiler.utils import ListLayout, builtin_key, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_callable, is_clsval, is_const, is_dict, is_fn, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
@@ -3585,6 +3585,9 @@ def gen_dyn_body(self, key: str) -> None:
     if key.startswith("rtattr."):
         dyn_runtime_attr(self, key, o, ps)
         return
+    if key == "dir":
+        dyn_dir_body(self, o)
+        return
     if key == "sametype":
         # Physical descriptors of one generic Python class remain different:
         # only type identity, never payload access, uses their shared origin.
@@ -5581,6 +5584,34 @@ def dyn_runtime_attr(self, key: str, o: Val, ps: list[Val]) -> None:
     self.raise_("AttributeError", self.concat([Val(self.sconst("type object '"), "str"), cname, Val(self.sconst("' has no attribute '"), "str"), name, Val(self.sconst("'"), "str")]).v)
     self.place(instance)
     self.raise_("AttributeError", self.concat([Val(self.sconst("'"), "str"), self.dyn_type_name(o), Val(self.sconst("' object has no attribute '"), "str"), name, Val(self.sconst("'"), "str")]).v)
+
+
+def gen_dyn_dir(self, o: Val) -> Val:
+    # dir(o) of an Any o: the list of the names of its exact class (dyn_dir_body)
+    return self.dyn_call(self.dyn_dispatcher("dir", [DYN], "list[str]", ""), [o])
+
+
+def dyn_dir_body(self, o: Val) -> None:
+    # the body of @dyn.dir: for each exact class whose objects are boxed, and each builtin type,
+    # dir() of the value as its typed code gives it (refl_dir_list); another value's, a class's or
+    # a function's, raises NotImplementedError
+    typ = Val(self.dyn_typeof(o), "dyntype")
+    for t in ["None", "bool", "int", "float", "str", "list[dyn]", "list[int]", "dict[dyn,dyn]", "vtuple[dyn]"] + [c for c in self.dynclasses]:
+        hit = self.label()
+        rest = self.label()
+        if t in self.classes:
+            self.cbr(self.ptr_cmp("==", typ, Val(self.dyn_type(t), "dyntype")).v, hit, rest)
+        else:
+            self.cbr(self.dyn_test(o, [t]), hit, rest)
+        self.place(hit)
+        if refl_dir_ok(self, t):
+            # (a builtin type's names do not depend on the value, nor is its payload read: a box
+            # the int test takes may hold a big int)
+            self.ret_(refl_dir_list(self, t, self.dyn_payload(o, t) if t in self.classes else Val("null", "None")))
+        else:
+            self.raise_("NotImplementedError", self.sconst(f"dir() of a {short(t)} object through Any is not supported"))
+        self.place(rest)
+    self.raise_("NotImplementedError", self.concat([Val(self.sconst("dir() of a "), "str"), self.dyn_type_name(o), Val(self.sconst(" through Any is not supported"), "str")]).v)
 
 
 def attr_name(a: str) -> bool:

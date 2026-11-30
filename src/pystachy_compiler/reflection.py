@@ -1189,8 +1189,12 @@ def gen_refl_const_names(self, it: Node) -> list[str] | None:
         return lits
     if it.kind == "name" and not it.chk:
         return self.refl_bound_once(it.s)
-    if self.refl_dir_of(it) is not None:
-        return []  # (dir(x)'s, once x is evaluated: refl_unroll_for)
+    dx = self.refl_dir_of(it)
+    if dx is not None:
+        # (dir(x)'s, once x is evaluated: refl_unroll_for; but those of an Any x are the run-time
+        # names its getattr() takes, in a loop over the list dir() makes of them)
+        anyx = self.static_type(dx) == "dyn" if dx.kind == "name" else self.dyn_policy(self.line) and self.dry(dx) == "dyn"
+        return None if anyx else []
     return None
 
 
@@ -1971,6 +1975,8 @@ def gen_refl_dir(self, x: Node) -> Val:
     # class it may have; a field __init__ may leave unassigned is listed where its flag is set
     o = self.expr(x, "")
     known = self.knownobj(x)
+    if o.t == "dyn":
+        return self.dyn_dir(o)  # (by its box's exact class: dynamic.py)
     if o.t == "exc" or (o.t in self.classes and self.classes[o.t].exc != "") or o.t == "file" or o.t.startswith("fn[") or o.t.startswith("callable["):
         self.err(f"dir() of a {typestr(o.t)} is not supported (#486)")
     vals: list[Val] = []
@@ -1978,23 +1984,39 @@ def gen_refl_dir(self, x: Node) -> Val:
     end = self.label()
     for lf in self.refl_split(o, known):
         self.place(lf.label)
-        names = self.refl_dir_names(lf.c)
-        r = self.rt("pys_list_new", "ptr", [f"i64 {len(names)}"], t="list[str]")
-        for nk in names:
-            if lf.c in self.classes and not self.refl_listed(lf.c, nk):
-                yes = self.label()
-                no = self.label()
-                self.cbr(self.mem_load(Val(self.fgep(lf.v, self.classes[lf.c].fflag[nk[0]]), "&bool")).v, yes, no)
-                self.place(yes)
-                self.list_write("list.append", [Val(r, "list[str]"), Val(self.to_slot(Val(self.sconst(nk[0]), "str")), "*str")])
-                self.br(no)
-                self.place(no)
-            else:
-                self.list_write("list.append", [Val(r, "list[str]"), Val(self.to_slot(Val(self.sconst(nk[0]), "str")), "*str")])
-        vals.append(Val(r, "list[str]"))
+        vals.append(refl_dir_list(self, lf.c, lf.v))
         blocks.append(self.cur)
         self.br(end)
     return self.refl_phi(vals, blocks, end, "dir()")
+
+
+def refl_dir_list(self, c: str, v: Val) -> Val:
+    # dir() of value v of exact type c: a new list of its names (refl_dir_names), a field __init__
+    # may leave unassigned where its flag is set
+    names = self.refl_dir_names(c)
+    r = self.rt("pys_list_new", "ptr", [f"i64 {len(names)}"], t="list[str]")
+    for nk in names:
+        if c in self.classes and not self.refl_listed(c, nk):
+            yes = self.label()
+            no = self.label()
+            self.cbr(self.mem_load(Val(self.fgep(v, self.classes[c].fflag[nk[0]]), "&bool")).v, yes, no)
+            self.place(yes)
+            self.list_write("list.append", [Val(r, "list[str]"), Val(self.to_slot(Val(self.sconst(nk[0]), "str")), "*str")])
+            self.br(no)
+            self.place(no)
+        else:
+            self.list_write("list.append", [Val(r, "list[str]"), Val(self.to_slot(Val(self.sconst(nk[0]), "str")), "*str")])
+    return Val(r, "list[str]")
+
+
+def refl_dir_ok(self, c: str) -> bool:
+    # can dir() list the names of an object of exact type c without an error: those of the classes
+    # refl_supported takes (an Any value's dir(), which has no compile-time error to give, raises
+    # NotImplementedError for another)
+    if c not in self.classes:
+        return True
+    ci = self.classes[c]
+    return not (ci.exc != "" or c in self.nts or c.startswith(ITERS + "$") or c == RANGEC or c == COMPLEXC or self.iterabc_derived(c) or ci.mod in GLUE or opaque_class(ci, self.libdir) or ci.bad != "")
 
 
 def gen_refl_dir_of(self, it: Node) -> Node | None:

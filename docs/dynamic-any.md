@@ -1235,7 +1235,10 @@ can still need an explicit `list[Any]` destination.
   stay: `setattr()` of a name the object's class does not have raises `AttributeError`, and
   `hasattr()` of a class or function held in `Any` raises `NotImplementedError`
   (`tests/programs/inference/dynany_attr_runtime_names.py`,
-  `tests/deviations/dynany_attr_runtime_limits.py`). The name may be an `Any` value where the
+  `tests/deviations/dynany_attr_runtime_limits.py`). `dir()` of an `Any` value lists the names of
+  its exact class, or of its builtin type, as typed code does, and a loop over them takes each
+  name at run time (`tests/programs/inference/dynany_dir_any.py`); `dir()` of a class or
+  function held in `Any` raises `NotImplementedError`. The name may be an `Any` value where the
   object is typed too (`tests/programs/inference/dynany_attr_name_any.py`). `del` of an attribute
   of an `Any` value is rejected at compile time. Literal-name `getattr()` is described under
   [Literal-name attribute reads](#literal-name-attribute-reads), and the supported forms of

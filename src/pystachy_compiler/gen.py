@@ -166,6 +166,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_fn_type as dynamic_dyn_fn_type,
     gen_dyn_fresh as dynamic_dyn_fresh,
     gen_dyn_attr_runtime as dynamic_dyn_attr_runtime,
+    gen_dyn_dir as dynamic_dyn_dir,
     gen_dyn_getattr as dynamic_dyn_getattr,
     gen_dyn_getitem as dynamic_dyn_getitem,
     gen_dyn_global_ahead as dynamic_dyn_global_ahead,
@@ -2639,6 +2640,9 @@ class Gen:
 
     def dyn_attr_runtime(self, op: str, o: Val, name: Val, v: Val) -> Val:
         return dynamic_dyn_attr_runtime(self, op, o, name, v)
+
+    def dyn_dir(self, o: Val) -> Val:
+        return dynamic_dyn_dir(self, o)
 
     def dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
         return dynamic_dyn_fallback(self, f, key, ps)
