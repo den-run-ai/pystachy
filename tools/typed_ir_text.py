@@ -128,7 +128,8 @@ its verification must fail with an error that contains MESSAGE, in the block the
 at its first error, so a function expects one at most. A module's functions are verified with
 its classes (class_infos): the class view of an operand's type (specs.TYPE_VIEWS) relates them
 by their bases, secondary bases and overlaps, and a field.addr addresses a member of its
-operand's class's struct, of that member's declared type. A function list declares no class.
+operand's class's struct, of that member's declared type. They are verified with its holes too
+(gen_for). A function list declares no class, and each hole it names has its own op's type.
 """
 import argparse
 from contextlib import redirect_stderr
@@ -1207,9 +1208,12 @@ def class_infos(module):
     return infos
 
 
-def gen_for(fn, classes=None, functions=()):
+def gen_for(fn, classes=None, functions=(), holes=None):
     """A fresh code generator that has declared the runtime functions fn calls and knows the
-    classes of its module (class_infos), if any, and its functions, which its calls call."""
+    classes of its module (class_infos), if any, its functions, which its calls call, and its
+    holes' types (Gen.holes, from 1). A function alone names no module's holes: each hole that it
+    makes a container of, or stores the key kind of, has the type its op gives the container, or
+    none while that is open."""
     ir, specs, symbols, syntax, utils = compiler()
     from src.pystachy_compiler.gen import Gen
     g = Gen()
@@ -1217,11 +1221,19 @@ def gen_for(fn, classes=None, functions=()):
     for other in functions:
         g.fll[other.f.ll] = len(g.fns)
         g.fns.append(other)
+    own = [""]
     for block in fn.blocks:
         for i in block.code:
             if i.op == "rt":
                 require(i.s in specs.RUNTIME, f"no RUNTIME entry for {i.s}")
                 g.runtime(specs.RUNTIME[i.s].split("|")[2] or "pys_" + i.s.replace(".", "_"))
+            # (an empty.kind without its one operand names no type: the verifier reports its shape)
+            if holes is None and i.k > 0 and ((i.op == "empty.kind" and len(i.a) == 1) or (i.op == "rt" and i.s in ("list.new", "dict.new", "set.new"))):
+                own.extend([""] * (i.k + 1 - len(own)))
+                t = i.a[0].t if i.op == "empty.kind" else i.t
+                if "?" not in t:
+                    own[i.k] = t
+    g.holes = own if holes is None else holes
     return g
 
 
@@ -1478,11 +1490,12 @@ def expectations(text):
 
 def verify_errors(text, eh=False):
     """Why the functions of a text do not verify as their expected errors say, or []. A module's
-    are verified with its classes, and with its functions, which their calls may call."""
+    are verified with its classes and holes, and with its functions, which their calls may call."""
     parsed = parse(text)
     records = parsed["functions"] if isinstance(parsed, dict) else parsed
     classes = class_infos(parsed) if isinstance(parsed, dict) else {}
     functions = [to_ifn(r) for r in records] if isinstance(parsed, dict) else []
+    holes = [""] + [h["type"] for h in parsed["holes"]] if isinstance(parsed, dict) else None
     problems = []
     for record, expected in zip(records, expectations(text), strict=True):
         name = record["symbol"]
@@ -1493,7 +1506,7 @@ def verify_errors(text, eh=False):
         errors = StringIO()
         try:
             with redirect_stderr(errors):
-                gen_for(fn, classes, functions).verify(fn, eh)
+                gen_for(fn, classes, functions, holes).verify(fn, eh)
             reported = None
         except SystemExit:
             reported = REPORTED.search(errors.getvalue())

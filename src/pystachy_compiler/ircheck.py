@@ -1043,6 +1043,21 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                 h = self.holes[i.k] if i.k > 0 else t
                 if h != "" and (not same_kind(t, h) or "?" in h):
                     self.bad_ir(fn, b, "empty.kind needs a concrete hole of the same dict/set kind")
+                if "?" not in t and h != t:
+                    # (lowering stores the key kind of the hole's type: that of the container read,
+                    # once its type is decided)
+                    self.bad_ir(fn, b, f"empty.kind of hole {i.k} reads a {t}, where its hole holds {h or 'no type'}")
+            if i.op == "rt" and i.k > 0 and (i.s == "list.new" or i.s == "dict.new" or i.s == "set.new"):
+                # A container made empty (Gen.hole) is lowered by its hole's type (Gen.holes), not by
+                # its own: its allocator, atomic or scanned, and a dict's or set's key kind. So a
+                # decided hole is the op's type, which Gen.decide_hole gives it at once, and an
+                # undecided one leaves the type open: a list of strs made with an atomic array would
+                # hold pointers that the collector does not scan
+                if i.k >= len(self.holes):
+                    self.bad_ir(fn, b, f"{i.s} needs a valid type hole")
+                h = self.holes[i.k]
+                if (h == "" and not placeholder(i.t)) or (h != "" and h != i.t):
+                    self.bad_ir(fn, b, f"{i.s} of hole {i.k} has type {i.t}, where its hole holds {h or 'no type'}")
             if i.op == "scalar.bin" or i.op == "scalar.cast" or i.op == "scalar.cmp":
                 self.verify_scalar(fn, b, i)
             if i.op == "switch":
