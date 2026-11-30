@@ -781,3 +781,49 @@ character through `uchar`, whose `_rt.byte` checks every index, and stepped back
 continuation bytes in a loop that LLVM did not unroll: 9.8% more instructions for
 `text-wide-item` and 15.1% for `text-wide-slice`. It reads through `u8_point` now, the
 unchecked reader that the C code's `u8char` was, and steps back a fixed three times at most.
+
+## Counted tuples, byte scans and `len()` of strs
+
+Counted tuples (`tuple[X, ...]`), the byte scan of json's parser and the count of a str's code
+points moved next. The scan and the count read 8 or 32 bytes at a time, as C's `memcpy` into
+a local did: `runtime.py` copies them into `_rt.words`, which LLVM makes unaligned (vector)
+loads. Their workload is [`tuples.py`](tuples.py):
+
+| Case | Default iterations | Work measured |
+|---|---:|---|
+| `tuple-item` | 200,000,000 | `t[i]` of a tuple of 64 ints |
+| `tuple-slice` | 40,000,000 | `t[a:a + 8]` of that tuple |
+| `tuple-concat` | 40,000,000 | `a + b` of two tuples of 4 |
+| `tuple-of-list` | 20,000,000 | `tuple(xs)` of a list of 16 ints, and `index()` of its last |
+| `json-string` | 400,000 | `json.loads()` of a str of 4 KiB, which the parser scans a word at a time |
+| `text-len` | 500,000 | `len()` of a joined str of 4 KiB, ASCII but its last character |
+
+```sh
+taskset -c "$BENCH_CPU" python3.13 bench/runtime_subset/compare.py \
+  --before "$BENCH_BASELINE" --after . --pairs 7 \
+  --cases tuple-item tuple-slice tuple-concat tuple-of-list json-string text-len dict-get list-in \
+  --json /tmp/tuples.json
+```
+
+The [recorded report](tuples.json) compares `73a3e5489381cb1b87bab9cfe765c4a6993c8ceb`, whose
+counted tuples, scans and count are `runtime.c`'s, with
+`29105a7871dd3a9ef38f7ae0d26dc3c35f8f0e3c`, on the same host, CPython and LLVM as the
+code-point report. The run was pinned to CPU 2 and the load average was 0.51 when it began.
+Each workload produced the CPython checksum in both modes. The instructions are callgrind's
+counts of each commit's AOT executable, over the whole process, for the iterations given:
+
+| Case | AOT after / C | JIT after / C | AOT ns per iteration, C to after | Instructions, after / C |
+|---|---:|---:|---:|---:|
+| `tuple-item` | 0.993 | 0.996 | 0.411 to 0.412 | 0.946 (200,000) |
+| `tuple-slice` | 0.967 | 0.948 | 11.0 to 10.6 | 0.976 (200,000) |
+| `tuple-concat` | 1.015 | 0.986 | 11.7 to 11.8 | 1.007 (200,000) |
+| `tuple-of-list` | 1.013 | 0.762 | 22.6 to 22.9 | 1.010 (200,000) |
+| `json-string` | 0.978 | 0.994 | 3,417 to 3,342 | 0.982 (20,000) |
+| `text-len` | 1.007 | 0.997 | 813 to 818 | 1.001 (20,000) |
+| `dict-get` | 1.005 | 0.960 | 4.28 to 4.30 | |
+| `list-in` | 1.001 | 0.990 | 36.8 to 36.9 | |
+
+Ratios are medians of 7 alternating pairs; single pairs range from 0.644 to 1.342. The
+generated scan is C's: the 32-byte ASCII test is two unaligned 16-byte loads and their `or`,
+and no `memcpy` call is left. `tuple-concat`'s `+` runs the same instructions as the C code;
+its 0.7% is the collector's work at a different heap layout.
