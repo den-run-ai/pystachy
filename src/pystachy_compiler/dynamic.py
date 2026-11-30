@@ -3874,7 +3874,7 @@ def dyn_class_method_value(self, c: str, m: str) -> Val:
     return self.dyn_fn_box(Val(self.refl_class_value(c).v, f"fn[k:{c}.{m}]"))
 
 
-def dyn_builtin_fn_call(self, f: FnInfo, key: str, ft: str, args: list[Val]) -> None:
+def dyn_builtin_fn_call(self, f: FnInfo, key: str, ft: str, args: list[Val], want: str = "") -> None:
     # a call of the box of builtin function value type ft = fn[b:name] (len, sorted, math.sqrt):
     # the builtin's own call of the arguments, as typed code compiles name(...) of Any values.
     # Optional, as a protocol method's case is: a call shape the builtin does not compile raises
@@ -3887,7 +3887,7 @@ def dyn_builtin_fn_call(self, f: FnInfo, key: str, ft: str, args: list[Val]) -> 
     previous = self.xtry
     self.xtry = attempt
     try:
-        r = self.obj_call(Val("null", ft), self.dyn_call_args(key, args), "")
+        r = self.obj_call(Val("null", ft), self.dyn_call_args(key, args), want)
         if not self.term:
             self.dyn_return(f, r)
     finally:
@@ -5006,7 +5006,12 @@ def dyn_prepare_factory(self, c: str) -> None:
     self.xtry = previous
 
 
-def dyn_class_calls(self, key: str, o: Val, args: list[Val]) -> None:
+# the builtin classes that a call of their class value held in Any makes as typed code calls
+# them (dyn_builtin_fn_call): CPython's conversions and container constructors, and type()
+CALLABLE_BUILTIN_CLASSES = ["bool", "int", "float", "str", "list", "dict", "tuple", "type"]
+
+
+def dyn_class_calls(self, f: FnInfo, key: str, o: Val, args: list[Val]) -> None:
     # A class box identifies its canonical record, not one instance layout.
     # Reuse the program's adapters/initializers, including the annotation-backed
     # factories prepared separately under the whole-compilation retry contract.
@@ -5053,6 +5058,16 @@ def dyn_class_calls(self, key: str, o: Val, args: list[Val]) -> None:
                     if not self.term:
                         self.ret_(self.dyn_box(value))
         self.place(rest)
+    for b in CALLABLE_BUILTIN_CLASSES:
+        # (a builtin class's value, type(x) of a value or the name itself: the builtin's call of
+        # the arguments, as typed code compiles int(x) of an Any x)
+        if "@pys.refl.b." + b in self.reflrecs:
+            hit = self.label()
+            rest = self.label()
+            self.cbr(self.scalar_cmp("eq", rec, Val("@pys.refl.b." + b, "%ptr")), hit, rest)
+            self.place(hit)
+            dyn_builtin_fn_call(self, f, key, f"fn[b:{b}]", args, DYN)  # (list() is a list of Any values, as a: Any = list() is)
+            self.place(rest)
     self.raise_("NotImplementedError", self.sconst("calling a class held as an Any value is not supported"))
 
 
@@ -5464,7 +5479,7 @@ def gen_dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
         other = self.label()
         self.cbr(self.ptr_cmp("==", Val(self.dyn_typeof(o), "dyntype"), Val(self.rtdata("pys_dyntype_type"), "dyntype")).v, unsupported, other)
         self.place(unsupported)
-        dyn_class_calls(self, key, o, ps[1:])
+        dyn_class_calls(self, f, key, o, ps[1:])
         self.place(other)
         dup = dup_kw(key)
         if dup >= 0:
