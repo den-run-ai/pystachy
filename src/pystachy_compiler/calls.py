@@ -1750,7 +1750,10 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         if j in f.pats:
             vals[j] = self.pat_arg(vals[j], f.pats[j])
     if f.vararg >= 0:
-        vals[f.vararg] = self.stack_tuple(extra) if len(extra) > 0 and self.stack_ok(f) else self.tuple_(extra)
+        # (in this function's frame only outside a coroutine: a generator's slots may be in its heap
+        # frame, where pys_on_stack finds none, so f would keep the slot itself and the next call
+        # would overwrite what it kept)
+        vals[f.vararg] = self.stack_tuple(extra) if len(extra) > 0 and self.stack_ok(f) and not self.fn.coro else self.tuple_(extra)
     if f.kwarg >= 0:
         vals[f.kwarg] = self.kw_record(kwn, kwv)
     if none != "":

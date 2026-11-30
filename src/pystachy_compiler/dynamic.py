@@ -27,7 +27,7 @@ from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, owner, retoken, short
 from src.pystachy_compiler.reflection import hook_of
-from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, COMPLEXC, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, METHODS, NONEVAR, RANGEC, RANGES, RTDATA
+from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, COMPLEXC, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, METHODS, NONEVAR, RANGEC, RANGES, RTDATA
 from src.pystachy_compiler.syntax import Node, has_kind, made_var, mentions, mk
 from src.pystachy_compiler.utils import ListLayout, builtin_key, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_callable, is_clsval, is_const, is_dict, is_fn, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
 
@@ -3622,13 +3622,14 @@ def gen_dyn_body(self, key: str) -> None:
         self.ret_(o)
         return
     own = nt_operand(self, key)
-    if own != "":
+    # + and * of a NamedTuple: its operands reach the classes' methods and reflected methods as
+    # themselves, and tuple's own operation after them (dyn_nt_operands)
+    ntarith = own != "" and (key.startswith("op") or key.startswith("iop"))
+    if own != "" and not ntarith:
         # A NamedTuple's object is the tuple of its fields to the sequence operations its class
-        # does not define, as CPython's tuple methods give them: each such operand runs as that tuple
+        # does not define, as CPython's tuple methods give them: such an operand runs as that tuple
         o = dyn_nt_tuple(self, o, own)
         ps[0] = o
-        if key.startswith("op") or key.startswith("iop"):
-            ps[1] = dyn_nt_tuple(self, ps[1], own)
     t = Val(self.dyn_typeof(o), "dyntype")
     if key in ["get.__name__", "get.__qualname__", "get.__module__"]:
         hit = self.label()
@@ -3698,6 +3699,8 @@ def gen_dyn_body(self, key: str) -> None:
     if key.startswith("callv."):
         self.dyn_fn_arms(f, key, o, ps[1:])
     dyn_generator_arms(self, key, o, ps[1:])
+    if ntarith:
+        ps = dyn_nt_operands(self, key, own, ps)
     self.dyn_fallback(f, key, ps)
 
 
@@ -3717,6 +3720,37 @@ def nt_operand(self, key: str) -> str:
     if k.startswith("call.count.") or k.startswith("call.index."):
         return k[5 : k.rfind(".")]  # (tuple's count() and index())
     return ""
+
+
+def dyn_nt_operands(self, key: str, own: str, ps: list[Val]) -> list[Val]:
+    # The operands of tuple's own + or * (dyn_fallback), which runs once no class's method or
+    # reflected method has taken them: a NamedTuple on the left whose class defines none of own's
+    # methods runs as the tuple of its fields, and any NamedTuple on the right runs so where tuple's
+    # operation takes it, as CPython's: concatenation after a tuple, repetition after a value
+    # that is not a sequence. Elsewhere it stays itself, as errors name it and list += iterates it
+    a = dyn_nt_tuple(self, ps[0], own)
+    k = key[:-8] if key.endswith(".promote") else key
+    if k == "op0" or k == "iop0":
+        takes = self.dyn_test(a, ["vtuple[dyn]"])
+    else:
+        seq = self.dyn_test(a, ["list[dyn]", "list[int]", "vtuple[dyn]", "str"])
+        takes = self.scalar("xor", [Val(seq, "bool"), Val("true", "bool")])
+    hit = self.label()
+    rest = self.label()
+    end = self.label()
+    self.cbr(takes, hit, rest)
+    self.place(hit)
+    b = dyn_nt_tuple(self, ps[1], "")
+    got = self.cur
+    self.br(end)
+    self.place(rest)
+    kept = self.cur
+    self.br(end)
+    self.place(end)
+    ph = Ins("phi", DYN, "")
+    self.incoming(ph, b.v, got)
+    self.incoming(ph, ps[1].v, kept)
+    return [a, Val(self.phi(ph), DYN)] + ps[2:]
 
 
 def dyn_nt_tuple(self, v: Val, own: str) -> Val:
@@ -3856,8 +3890,11 @@ def dyn_generator_arms(self, key: str, o: Val, args: list[Val]) -> None:
 def dyn_generator_call(self, key: str, method: str, handle: Val, args: list[Val]) -> None:
     # g.send(v) or g.close() of a generator held in Any, as typed code compiles them (gen_send,
     # gen_close), with CPython's TypeError for other arguments, once they are evaluated. A
-    # generator whose send type is None reads no sent value: send(None) is next(g), another value
-    # resumes it so too, but raises CPython's TypeError where g has not started
+    # generator whose send type is None takes None: send(None) is next(g), and another value
+    # raises CPython's TypeError where g has not started. A started one resumes so too where no
+    # generator function of its type uses a yield's value (or yields from another, which CPython
+    # sends it on to): its value is unread, as in CPython. Else another value raises the
+    # TypeError that typed code's send() of it reports at compile time (genreads)
     n = shape_npos(key)
     named = len(shape_kws(key))
     if named > 0:
@@ -3867,8 +3904,7 @@ def dyn_generator_call(self, key: str, method: str, handle: Val, args: list[Val]
         if n != 0:
             self.raise_("TypeError", self.sconst(f"generator.close() takes no arguments ({n} given)"))
             return
-        self.gen_close(handle)
-        self.ret_(self.dyn_box(Val("null", "None")))
+        dyn_generator_close(self, handle)
         return
     if n != 1:
         self.raise_("TypeError", self.sconst(f"generator.send() takes exactly one argument ({n} given)"))
@@ -3880,7 +3916,49 @@ def dyn_generator_call(self, key: str, method: str, handle: Val, args: list[Val]
     fresh = self.num_cmp("==", Val(self.mload("int", self.maddr("int", p, str(GENSTATE))), "int"), Val(str(GENNEW), "int")).v
     some = self.scalar("xor", [Val(self.dyn_test(args[0], ["None"]), "bool"), Val("true", "bool")])
     self.guard(self.scalar("and", [Val(fresh, "bool"), Val(some, "bool")]), "TypeError: can't send non-None value to a just-started generator")
+    if handle.t in self.genreads or "" in self.genreads:
+        self.guard(some, "TypeError: cannot send a value other than None to a generator whose send type is None: annotate its generator function -> Generator[Y, S, R]")
     self.ret_(self.dyn_box(self.gen_next_value(handle, Val("", ""))))
+
+
+def dyn_generator_close(self, handle: Val) -> None:
+    # g.close() of a generator held in Any: typed code's close (gen_close), and its value, which
+    # typed code does not take: as CPython 3.13 gives it, what the generator returns where close()
+    # resumed it in a try (GENCLEAN) and it returned (its command still close's: an exception that
+    # ends it clears it), else None. The value's type is the return type of the generator function
+    # that made g, told by g's name (GENNAME) among those of handle's type; None where none of them
+    # returns a value, or functions of one name return different types
+    p = self.gen_promise(handle)
+    s0 = self.mload("int", self.maddr("int", p, str(GENSTATE)))
+    self.gen_close(handle)
+    rets: dict[str, str] = {}
+    mixed: list[str] = []
+    for x in [fn for fn in self.fns if fn.coro and fn.f.ret == handle.t]:
+        nm = self.gen_name(x.f)
+        if nm in rets and rets[nm] != x.f.gret:
+            mixed.append(nm)
+        rets[nm] = x.f.gret
+    names = [nm for nm in rets if nm not in mixed and rets[nm] != "None" and rets[nm] != ""]
+    if len(names) == 0 or not self.eh:
+        self.ret_(self.dyn_box(Val("null", "None")))
+        return
+    cmd = self.mload("int", self.maddr("int", p, str(GENCMD)))
+    closed = self.scalar("and", [self.num_cmp("==", Val(s0, "int"), Val(str(GENCLEAN), "int")), self.num_cmp("==", Val(cmd, "int"), Val(str(GENCLOSEC), "int"))])
+    hit = self.label()
+    none = self.label()
+    self.cbr(closed, hit, none)
+    self.place(hit)
+    name = Val(self.mload("str", self.maddr("int", p, str(GENNAME))), "str")
+    for nm in names:
+        arm = self.label()
+        nxt = self.label()
+        self.cbr(self.ptr_cmp("==", name, Val(self.sconst(nm), "str")).v, arm, nxt)
+        self.place(arm)
+        self.ret_(self.dyn_box(self.gen_returned(handle, rets[nm])))
+        self.place(nxt)
+    self.br(none)
+    self.place(none)
+    self.ret_(self.dyn_box(Val("null", "None")))
 
 
 def gen_dyn_reflected(self, f: FnInfo, c: str, r: str, a: Val, b: Val, ok: str) -> None:
@@ -4512,18 +4590,26 @@ def gen_dyn_builtin_methods(self, f: FnInfo, key: str, o: Val, args: list[Val]) 
                 other = self.label()
                 self.cbr(self.dyn_test(args[0], ["vtuple[dyn]"]), tup, other)
                 self.place(tup)
-                self.dyn_return(f, dyn_affix_any(self, x, m, args[0], an[1:]))
+                self.dyn_return(f, dyn_affix_any(self, x, m, args[0], args[1:n]))
                 self.place(other)
             r = self.expr(mk("call", "", line, [mk("attr", m, line, [self.vnode(x)])] + an), "")
             self.dyn_return(f, self.dyn_fresh(r))
         self.place(nxt)
 
 
-def dyn_affix_any(self, x: Val, m: str, tup: Val, rest: list[Node]) -> Val:
+def dyn_affix_any(self, x: Val, m: str, tup: Val, bounds: list[Val]) -> Val:
     # x.m(t, ...) of a str x and a tuple t held in Any, m startswith or endswith: whether one of
     # t's items is such an affix, tried in turn, as CPython's tailmatch loop answers, with its
     # TypeError for an item that is no str where the loop reaches it (an earlier match answers
-    # first). Each try is typed code's m of x and the item, with the call's other arguments
+    # first). Each try is typed code's m of x and the item, with the call's bounds, which are
+    # converted and checked once first, as CPython's stringlib_parse_args_finds does before it
+    # reads t: each __index__() runs once, and an empty t still rejects a bound that is no index
+    rest: list[Node] = []
+    for b in bounds:
+        c = index_value(self, b)
+        ok = self.scalar("or", [Val(self.dyn_test(c, ["None"]), "bool"), Val(self.dyn_test(c, ["int", "bool"]), "bool")])
+        self.guard(self.scalar("xor", [Val(ok, "bool"), Val("true", "bool")]), "TypeError: slice indices must be integers or None or have an __index__ method")
+        rest.append(self.vnode(c))
     tv = self.dyn_payload(tup, "vtuple[dyn]")
     count = Val(self.mload("int", tv.v), "int")
     entry = self.cur
@@ -5350,7 +5436,7 @@ def gen_dyn_dispatchers(self) -> bool:
     # record, and a later ordinary call can compile an imported initializer.
     # Revisit construction arms for both changes without retaining new state.
     constructors = len([c for c in self.classes if "@pys.refl.c." + c in self.reflrecs and dyn_class_initializer(self, c) is not None])
-    sig = f"{len(self.dynclasses)} {len(self.dynfns)} {len(self.dynfuncs)} {len(self.dyntypes)} {len(self.reflrecs)} {constructors}"
+    sig = f"{len(self.dynclasses)} {len(self.dynfns)} {len(self.dynfuncs)} {len(self.dyntypes)} {len(self.reflrecs)} {constructors} {len(self.genreads)} {len([x for x in self.fns if x.coro])}"
     if sig == self.dynsig:
         return False
     self.dynsig = sig
@@ -5368,7 +5454,7 @@ def gen_dyn_dispatchers(self) -> bool:
         # Settle that universe before optional packed adapters introduce more
         # operations; their proof must not become stale on a subsequent pass.
         ready = len([c for c in self.classes if "@pys.refl.c." + c in self.reflrecs and dyn_class_initializer(self, c) is not None])
-        now = f"{len(self.dynclasses)} {len(self.dynfns)} {len(self.dynfuncs)} {len(self.dyntypes)} {len(self.reflrecs)} {ready}"
+        now = f"{len(self.dynclasses)} {len(self.dynfns)} {len(self.dynfuncs)} {len(self.dyntypes)} {len(self.reflrecs)} {ready} {len(self.genreads)} {len([x for x in self.fns if x.coro])}"
         if dyn_packed_work(self) != work or now != sig or any(g.ll in self.called and g.ll not in self.compiled and not g.generic for g in self.lazy.values()):
             self.dynsig = ""
             return True

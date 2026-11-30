@@ -2032,6 +2032,10 @@ class Gen:
         self.dynkeys: dict[str, str] = {}
         self.dynlines: dict[str, int] = {}
         self.dynsig = ""
+        # the generator types (gen[Y], "" while a generator's type is undecided) of generator
+        # functions whose send type is None that use a yield's value or yield from another
+        # (gen_yield_value, gen_yield_from): send() of another value through Any would lose it
+        self.genreads: dict[str, bool] = {}
         # and the function value types boxed, with their DynTypes, and the constant boxes of defs
         self.dynfuncs: list[str] = []
         self.dynfnt: dict[str, str] = {}
