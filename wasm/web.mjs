@@ -12,7 +12,8 @@ const MAGIC = "PYSTACHY-LIB 1\n";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-async function load(source) {
+// A compiled module, given compiled, as its bytes or as its URL (resolved as fetch does)
+export async function load(source) {
   if (source instanceof WebAssembly.Module) return source;
   if (typeof source === "string" || source instanceof URL) {
     const response = await fetch(source);

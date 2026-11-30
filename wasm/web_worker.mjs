@@ -4,10 +4,11 @@
 // with a promise, and a deadline ends a run by terminating its worker. SharedArrayBuffer needs
 // a cross-origin isolated page (Cross-Origin-Opener-Policy: same-origin and
 // Cross-Origin-Embedder-Policy: require-corp). The same file is the workers' script.
-import { createWebCodeMode, loadArtifacts } from "./web.mjs";
+import { createWebCodeMode, load, loadArtifacts } from "./web.mjs";
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder("utf-8", { fatal: true });
+// (ignoreBOM: a reply that starts with U+FEFF keeps it, as tools.mjs does)
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const REPLY = 1, FAILED = 2; // control[0] after a reply: its bytes, or an error's message
 const MAX_REPLY = 64 * 1024 * 1024; // a tool's reply, in UTF-8 bytes
 
@@ -125,7 +126,9 @@ export function createWorkerCodeMode({ runtime, compiler, library, script = new 
       throw Object.assign(new RangeError("executionTimeoutMs must be a positive integer"), { code: "ERR_OUT_OF_RANGE" });
     }
     const names = tools === undefined ? undefined : [...tools].filter(([, f]) => typeof f === "function").map(([n]) => n);
-    const result = await request({ run: module, names, files, options: rest }, { tools, stdout, stderr, executionTimeoutMs });
+    // (compiled here: a URL object cannot be posted, and a relative URL is this thread's)
+    const program = await load(module);
+    const result = await request({ run: program, names, files, options: rest }, { tools, stdout, stderr, executionTimeoutMs });
     files.clear();
     for (const [path, bytes] of result.files) files.set(path, bytes);
     return result.status;
