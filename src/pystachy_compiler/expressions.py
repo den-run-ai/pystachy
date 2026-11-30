@@ -1229,7 +1229,7 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
     if k == "binop" and n.s == "|" and n.kids[0].kind == "dict" and len(n.kids[0].kids) == 0 and not is_dict(unopt(want)):
         # {} | d: the empty display takes d's type (it has nothing to evaluate first)
         b = self.expr(n.kids[1], "", resultsoft=resultsoft)
-        return self.arith(n.s, self.expr(n.kids[0], unopt(b.t) if is_dict(unopt(b.t)) else ""), b)
+        return fresh_arith(self, n.s, want, resultsoft, self.expr(n.kids[0], unopt(b.t) if is_dict(unopt(b.t)) else ""), b)
     if k == "binop":
         scalar_fn = self.fn
         scalar_held = scalar_fn.build.scalar_reads
@@ -1242,15 +1242,15 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
                 a = self.expr(n.kids[0], want, resultsoft=resultsoft)
                 # ({None} | {x}: a set of None alone does not type the display beside it)
                 bw = "" if is_set(a.t) and selem(a.t) == "None" and n.kids[1].kind == "set" else a.t
-                return self.arith(n.s, a, self.expr(n.kids[1], bw, resultsoft=resultsoft))
+                return fresh_arith(self, n.s, want, resultsoft, a, self.expr(n.kids[1], bw, resultsoft=resultsoft))
             ka: list[str] = []
             a = left_operand(self, n.kids[0], want, resultsoft, ka)  # (an operand is not the result)
             if len(ka) == 0:
-                return self.arith(n.s, a, self.expr(n.kids[1], a.t, resultsoft=resultsoft))
+                return fresh_arith(self, n.s, want, resultsoft, a, self.expr(n.kids[1], a.t, resultsoft=resultsoft))
             kb: list[str] = []
             b = left_operand(self, n.kids[1], ka[0], resultsoft, kb)
             ab = operand_pair(self, n.s, a, ka[0], b, kb[0] if len(kb) > 0 else "")
-            return self.arith(n.s, ab[0], ab[1])
+            return fresh_arith(self, n.s, want, resultsoft, ab[0], ab[1])
         finally:
             scalar_fn.build.scalar_reads = scalar_held
     if k == "unary":
@@ -1515,9 +1515,12 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
             self.err(f"'{o.t}' cannot be sliced")
         if step == "1":
             fn = "pys_str_slice" if o.t == "str" else "pys_bytes_slice" if o.t == "bytes" else "pys_list_slice"
-            return Val(self.rt(fn, "ptr", [f"ptr {o.v}", f"i64 {bnd[0]}", f"i64 {bnd[1]}"]), o.t)
-        fn = "pys_str_slice_step" if o.t == "str" else "pys_bytes_slice_step" if o.t == "bytes" else "pys_list_slice_step"
-        return Val(self.rt(fn, "ptr", [f"ptr {o.v}", f"i64 {bnd[0]}", f"i64 {bnd[1]}", f"i64 {step}"]), o.t)
+            sliced = Val(self.rt(fn, "ptr", [f"ptr {o.v}", f"i64 {bnd[0]}", f"i64 {bnd[1]}"]), o.t)
+        else:
+            fn = "pys_str_slice_step" if o.t == "str" else "pys_bytes_slice_step" if o.t == "bytes" else "pys_list_slice_step"
+            sliced = Val(self.rt(fn, "ptr", [f"ptr {o.v}", f"i64 {bnd[0]}", f"i64 {bnd[1]}", f"i64 {step}"]), o.t)
+        # (a list's slice is a new list: where it flows into Any storage, of its items' boxes)
+        return self.dyn_fresh_items(sliced) if want == "dyn" and not resultsoft and is_list(o.t) else sliced
     if (k == "list" or k == "tuple") and len([x for x in n.kids if x.kind == "starred"]) > 0:
         return self.star_display(n, want)  # ([a, *xs], (a, *xs))
     if k == "list":
@@ -3148,6 +3151,11 @@ def gen_dict_merge(self, n: Node, want: str) -> Val:
             continue
         v = self.bdecay(self.expr(x.kids[0], want if is_dict(want) and r.t == "" else r.t), BITER)  # ({**o}: a dict subclass's items, builtin_bases.py)
         self.line = x.line
+        if not kw and (want == "dyn" or want == "dict[dyn,dyn]") and is_dict(unopt(v.t)) and unopt(v.t) != "dict[dyn,dyn]" and (r.t == "" or r.t == "dict[dyn,dyn]"):
+            # (a display that flows into Any storage holds Any items: a typed dict's entries are
+            # merged as their boxes, from a new dict of them, where its keys hash without the
+            # program's code; the dict itself is unchanged)
+            v = self.dyn_fresh_items(self.unwrap(v, "TypeError: 'NoneType' object is not a mapping"))
         if is_kw(v.t) and r.t == "" and len([k for k in keys if k.kind != "str"]) == 0:
             if not kw:
                 kw = True
@@ -5801,6 +5809,14 @@ def gen_wexpr(self, e: Node, want: str, resultsoft: bool, op: str = "", kept: li
         return [Val(self.select(big, Val("0", "int"), sh), "int"), self.wflag("or", flag, inexact)]
     return [Val(self.scalar(IOPS[e.s], [x, y]), "int"), flag]
 
+
+def fresh_arith(self, op: str, want: str, resultsoft: bool, a: Val, b: Val) -> Val:
+    # a op b, where a new list (two lists' concatenation, a list's repetition) or dict (two dicts'
+    # union) that flows into Any storage holds the boxes of its items, as a display there does
+    r = self.arith(op, a, b)
+    if want == "dyn" and not resultsoft and ((op == "+" and is_list(a.t) and is_list(b.t)) or (op == "*" and (is_list(a.t) or is_list(b.t))) or (op == "|" and is_dict(a.t) and is_dict(b.t))):
+        return self.dyn_fresh_items(r)
+    return r
 
 def gen_arith(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
     if a.t == EMPTYFS or b.t == EMPTYFS:

@@ -1123,7 +1123,10 @@ def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsof
             # before evaluating call arguments, as CPython does.
             self.raise_("AttributeError", self.sconst(f"'{tname(o.t)}' object has no attribute '{m}'"))
             return Val("undef", want if want not in ["", "?"] else "None")
-    return self.bmethod(o, m, args)
+    r = self.bmethod(o, m, args)
+    if want == "dyn" and not resultsoft and ((o.t == "str" and m in ["split", "rsplit", "splitlines"]) or ((is_list(o.t) or is_dict(o.t)) and m == "copy")):
+        return self.dyn_fresh_items(r)  # (a new list or dict, where it flows into Any storage)
+    return r
 
 def gen_unbound_call(self, tn: str, m: str, args: list[Node], want: str = "") -> Val:
     # T.m(o, args) of builtin type T (str.lower(s), list.append(xs, x)): o.m(args), where o must

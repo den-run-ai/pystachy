@@ -345,10 +345,18 @@ A display flowing into `Any` storage automatically gets dynamic items, including
 an empty display and displays stored through a dynamic item or attribute:
 `cont[k] = {}`, `o.kids = [1, 2]`, or `f()[k] = {}` when `f` is declared `-> Any`.
 A concrete field or `__setitem__` parameter can still reject that dynamic layout
-at compile time. Fresh builtin-method results, such as `str.split()` and an
-`Any` dict's `items()`, can be converted because no existing alias refers to them.
-See `tests/programs/inference/dynany_store_display.py` and
+at compile time. See `tests/programs/inference/dynany_store_display.py` and
 `tests/errors/inference/dynany_store_display_typed.py`.
+
+A new list or dict that a builtin makes flows into `Any` storage the same way, holding
+the boxes of its items, since no existing alias refers to it: `str.split()`, `rsplit()`
+and `splitlines()`, `list()`, `sorted()`, `dict()`, `dict.fromkeys()`, a list's or dict's
+`copy()`, `keys()`, `values()` and `items()`, a list's slice, `+` and `*`, a dict's `|`,
+and `{**d}` of a typed dict, whose source is unchanged. The result stays rejected where
+an item is a typed container that the source still holds (`list(rows)` of a
+`list[list[str]]`), and where a dict's keys hash by their class's `__hash__`, which
+inserting them again would call (`tests/programs/inference/dynany_fresh_results.py`,
+`tests/errors/inference/dynany_fresh_*.py`).
 
 Tuples convert item by item into a new tuple when typed and dynamic item layouts
 differ. For example, returning `tuple[int, str]` as `tuple[int, Any]` boxes its
