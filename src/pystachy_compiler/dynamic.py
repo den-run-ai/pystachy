@@ -3433,7 +3433,7 @@ def gen_dyn_type_module(self, v: Val) -> Val:
 def gen_dyn_bound(self, v: Val, bound: bool) -> str:
     # a typed sequence's slice's bound (or, not bound, its step) that is an Any value (slice_dyn):
     # an int's or a bool's value, None as an omitted one, else CPython's TypeError; a given bound of
-    # -2**63 is -2**63 + 1, as slice_bound clamps it (runtime.c's dbound for an Any value's slice)
+    # -2**63 is -2**63 + 1, as slice_bound clamps it (runtime.py's dyn_bound for an Any value's slice)
     return index_bound(self, index_value(self, v), bound)
 
 
@@ -3464,7 +3464,7 @@ def index_bound(self, v: Val, bound: bool) -> str:
 def gen_dyn_slice(self, o: Val, bs: list[Node]) -> Val:
     # o[lo:hi:st] for a dyn o, bs its bounds and step (omit nodes where omitted, no step where no
     # second colon): their values, evaluated in turn, as Any values (None where omitted), which
-    # runtime.c's pys_dyn_slice converts once it has tested o, as CPython's sequences do (an
+    # runtime.py's pys_dyn_slice converts once it has tested o, as CPython's sequences do (an
     # object's __getitem__ would take a slice object, which Pystachy does not have)
     vs = [o]
     for i in range(3):

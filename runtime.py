@@ -8976,6 +8976,7 @@ def pys_dyn_next(it: _rt.Ptr) -> _rt.Ptr: ...
 def pys_dyn_iter_box(o: _rt.Ptr) -> _rt.Ptr: ...
 def pys_dyn_list(o: _rt.Ptr) -> _rt.Ptr: ...
 def pys_fail(m: _rt.Ptr) -> None: ...
+def pys_rt_dyn_type_error(m: int, s: str, x: _rt.Ptr) -> None: ...
 
 
 @_rt.inline
@@ -9072,7 +9073,8 @@ def pys_dyn_len(x: _rt.Ptr) -> int:
         return _rt.get(dlist(x), "Dict.len")
     if k == 7:
         return _rt.get(dlist(x), "VTuple.len")
-    raise TypeError("object of type '" + dname(x) + "' has no len()")
+    pys_rt_dyn_type_error(0, "", x)  # (formatted without allocating: RUNTIME gives len() no A)
+    return -1  # (not reached)
 
 
 @_rt.unchecked
@@ -9202,7 +9204,7 @@ def dyn_method_index(x: _rt.Ptr) -> int:
 @_rt.unchecked
 def pys_dyn_list_descriptor(o: _rt.Ptr, method: str) -> None:
     if dkind(o) != 5:
-        raise TypeError("descriptor '" + method + "' for 'list' objects doesn't apply to a '" + dname(o) + "' object")
+        pys_rt_dyn_type_error(4, method, o)
 
 
 @_rt.unchecked
@@ -9283,13 +9285,8 @@ def pys_dyn_list_check(o: _rt.Ptr, operation: int) -> None:
     # makes this check before it calls the bounds' __index__ methods, and passes the ints they give:
     # an augmented assignment may read a str's or tuple's slice before its store is refused
     k = dkind(o)
-    if k == 5 or (operation == 0 and (k == 4 or k == 7)):
-        return
-    if operation == 0:
-        raise TypeError("'" + dname(o) + "' object is not subscriptable")
-    if operation == 1:
-        raise TypeError("'" + dname(o) + "' object does not support item assignment")
-    raise TypeError("'" + dname(o) + "' object doesn't support item deletion")
+    if k != 5 and (operation != 0 or (k != 4 and k != 7)):
+        pys_rt_dyn_type_error(operation + 1, "", o)  # (formatted without allocating, as above)
 
 
 @_rt.unchecked

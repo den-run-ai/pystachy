@@ -4203,6 +4203,18 @@ Dyn *pys_dyn_getitem(Dyn *o, Dyn *k);
 void pys_dyn_setitem(Dyn *o, Dyn *k, Dyn *v);
 Dyn *pys_dyn_list_method(Dyn *o, I op, Dyn *a, Dyn *b, Dyn *c);
 Dyn *pys_dyn_list_slice(Dyn *o, I lo, I hi, I st);
+/* their TypeErrors that name box x's type where the entry allocates nothing (RUNTIME gives it no
+   A), formatted here without allocating: m 0 len(), 1 a slice's read, 2 its assignment, 3 its
+   deletion, 4 list method s's descriptor */
+_Noreturn NOMERGE void pys_rt_dyn_type_error(I m, Str *s, Dyn *x) {
+  switch (m) {
+  case 0: failf("TypeError: object of type '%s' has no len()", DNAME(x));
+  case 1: failf("TypeError: '%s' object is not subscriptable", DNAME(x));
+  case 2: failf("TypeError: '%s' object does not support item assignment", DNAME(x));
+  case 3: failf("TypeError: '%s' object doesn't support item deletion", DNAME(x));
+  }
+  failf("TypeError: descriptor '%s' for 'list' objects doesn't apply to a '%s' object", s->s, DNAME(x));
+}
 /* Builtin iterators retain the original container and read its live items. Exhaustion is
    sticky, and releases that container. A custom iterator can recover after StopIteration;
    its callback therefore receives every next() call, even after it returned null. */
