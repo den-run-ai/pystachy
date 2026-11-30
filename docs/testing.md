@@ -632,12 +632,12 @@ from the budget. Each test runner uses at most four processes within its worker.
 | PR work | Jobs | Coverage |
 |---|---:|---|
 | Linux bootstrap | 1 | x86-64 compiler/runtime fixed points, one inference attempt for the compiler's source and verified compiler bundle. |
-| Hosted | 1 | Every corpus case: hosted/native IR, diagnostics and check parity; hosted driver end-to-end strata. |
-| Native AOT | 4 | Disjoint quarters of the **complete** corpus in AOT; the third worker then runs both runtime-cache checks, side by side, and the fourth checks scaling's second half. |
+| Hosted | 1 | Half of the corpus (even positions): hosted/native IR, diagnostics and check parity; hosted driver end-to-end strata. The first safety worker compares the other half first, since one job neared 15 minutes. |
+| Native AOT | 4 | Disjoint quarters of the **complete** corpus in AOT; the second worker then runs the bounded Lean null/union proofs and native thread-stack controls, the third both runtime-cache checks, side by side, and the fourth checks scaling's second half. |
 | Native JIT and variants | 2 | Disjoint halves of the **complete** corpus in JIT, then seven sampled configurations split across the same workers; the first then checks native program-cache invalidation and execution, the second runtime ABI, cache and GC controls. |
 | Safety | 2 | Representative and changed cases: optimizer off, Python-free rebuild, UBSan rebuild, JIT/AOT GC stress; generated ASan controls on the second worker. |
 | Opt-in compatibility | 1 | Selected programs with dynamic `Any` and promoting ints, against fresh CPython oracles; shared pytest example APIs and native runner qualification. |
-| Contracts | 1 | Complete IR/runtime/FFI and behavioral contract checks; bounded Lean null/union proofs. |
+| Contracts | 1 | Complete IR/runtime/FFI and behavioral contract checks. |
 | Compiler GC | 1 | Collector-stressed self-compilation, alone in its job within its own 10-minute bound. |
 | Benchmarks and scaling | 1 | Correctness, scaling's first half, BLAS and large upstream regex. |
 | Full-only qualification | 1 skipped | O1 bootstrap comparison and native archive smoke run on main/manual CI. |
@@ -691,7 +691,7 @@ benchmark correctness, and Lint checks CPython port preservation. The full group
 
 | Group | Work after bootstrap |
 |---|---|
-| `hosted` | The CPython-hosted compiler against stage 2 on every corpus case: identical IR, messages and exit status (`tools/irsame.sh`) and `check` results (`tools/irsame.sh --check`); one case in 64 and a program of each hosted-driver path after the IR also run end to end, JIT and AOT. |
+| `hosted` | The CPython-hosted compiler against stage 2 on every corpus case, in two halves (`tests-cpython` and `tests-cpython-1`): identical IR, messages and exit status (`tools/irsame.sh`) and `check` results (`tools/irsame.sh --check`); one case in 64 and a program of each hosted-driver path after the IR also run end to end, JIT and AOT. |
 | `native-0`, `native-1`, `native-2` | Three disjoint thirds of the native differential suite, JIT and AOT. |
 | `opt-off-0`, `opt-off-1`, `opt-off-2` | Three disjoint thirds of the native suite with IR optimizations disabled. |
 | `python-free-0`, `python-free-1`, `python-free-2`, `python-free-3` | Rebuild with no Python on `PATH`; four disjoint quarters of the suite with that compiler. |
@@ -905,7 +905,10 @@ shards and Python-free four, retaining their complete corpus and mode counts. Th
 still needs repeated CI timing evidence for the headroom target; the 15-minute job limit is unchanged.
 The CPython-hosted compiler is checked by identity rather than by executing its output again:
 `hosted` requires its IR (`rt` for `rtmode_*` cases, with the IR check on), every message and the
-exit status to equal stage 2's for every case (`sources.corpus_cases`), and its `check` results
+exit status to equal stage 2's for every case (`sources.corpus_cases`): `tests-cpython` compares the
+cases at even positions of the corpus in C order and `tests-cpython-1` the others, and the gate
+requires each half's count (`HOSTED_IR_SHARDS`). A PR runs `tests-cpython-1` first in `safety-0`,
+because the whole comparison took 9.5 to 15.3 minutes of one 15-minute job. It requires its `check` results
 for every `syntax_*` case (`sources.syntax_cases`; both counted in `tests/corpus.sh`'s corpus), each
 comparison in a worker per CPU. The LLVM tools build the same program from the
 same IR, and the `native-*` groups run every case's stage-2 output in JIT and AOT, so executing
@@ -1037,12 +1040,15 @@ When Lean validation is selected, Lint builds and audits the pinned checker firs
 `make check-fast` then runs all boundary test groups once with missing checkers treated as
 errors. Ordinary local `make check-fast` retains its existing optional Lean behavior.
 `make check-fast lint` and the verification-harness and compiler-state control suites
-overlap as three isolated processes, which keeps Lint well inside its 15 minutes
-([#1525](https://github.com/den-run-ai/pystachy/issues/1525)). Lint waits for all three,
-prints their logs separately in that order and fails if any suite fails; the same
-coverage runs for documentation PRs, main and manual runs. The coordinator preserves
-normal SIGINT handling, cancels every process group and reaps the suite processes
-before returning from SIGINT or SIGTERM cancellation.
+start first as three isolated processes. Every other Lint command, `make check-recordings`
+included, is a queued task in the same step; [`tools/lint_controls.py`](../tools/lint_controls.py)
+runs at most four at once, longest first, so the queue fills CPUs as suites finish and keeps
+Lint well inside its 15 minutes ([#1525](https://github.com/den-run-ai/pystachy/issues/1525)).
+Lint runs every task even after a failure, prints the logs separately in command order,
+reports each task's time and result on standard error, and fails if any command fails; the
+same coverage runs for documentation PRs, main and manual runs. The coordinator preserves
+normal SIGINT handling, starts no queued task after cancellation, cancels every process
+group and reaps the suite processes before returning from SIGINT or SIGTERM cancellation.
 
 The verification-harness tests run the real `tests/verify.sh` and Makefile bootstrap with
 compiler doubles. The doubles take their bootstrap stage (`build`, the fixed points' `ir`
@@ -1098,7 +1104,7 @@ bounds and live, followed by `make check-lean-int` for promoting-integer
 `lean-corpus.json` and `lean-int.json`. Full-run x86 `scaling`
 runs `make check-lean-storage` for [storage guards](../tools/lean_boundary/STORAGE.md),
 including programs that import opted-in modules, and upload `lean-storage.json`.
-Code PRs and full CI retain `make check-lean-guards` in the x86 `contracts` group on the explicit
+Code PRs run `make check-lean-guards` in the x86 `native-aot-1` job, and full CI in `contracts`, on the explicit
 `null_guards.py`, `null_reloads.py`, `union_effects.py`, `union_guards.py`, `union_split.py`,
 `union_memory.py`, `union_defaults.py`, `gc_arrays.py` and `field_init.py` examples, uploading
 `lean-guards.json`. The selection and its limits are recorded in
@@ -1168,7 +1174,10 @@ and on relevant `main` pushes; no check requires it; [reading coverage](#reading
 does the [Variants workflow](../.github/workflows/variants.yml), which
 [configuration variants](#configuration-variants) describes, and the
 [Python versions workflow](../.github/workflows/python-versions.yml), which
-[other CPython versions](#other-cpython-versions) describes.
+[other CPython versions](#other-cpython-versions) describes. The
+[Wasm corpus workflow](../.github/workflows/wasm-corpus.yml) runs daily and manually, and no check
+requires it either: six shards compare every program in both Wasm modes with
+[the known differences](../wasm/README.md#checking-the-whole-corpus), where PR CI builds a few dozen.
 
 The [LLVM toolchain workflow](../.github/workflows/llvm-toolchain.yml) runs only when a person
 dispatches it, apart from PR CI; no check requires it. Compiling LLVM and clang

@@ -343,8 +343,9 @@ class LimitTests(unittest.TestCase):
         self.assertNotIn("pull_request", workflows()["performance.yml"]["on"])
         self.assertNotIn("distribution", jobs)
 
-    def test_lint_overlaps_check_fast_lint_and_both_control_suites_on_every_event(self):
-        # The three longest suites run at once, so Lint keeps headroom under 15 minutes (#1525).
+    def test_lint_overlaps_check_fast_lint_control_suites_and_queued_tasks_on_every_event(self):
+        # The three longest suites start first; every other command queues behind them on the
+        # runner's four CPUs, so Lint keeps headroom under 15 minutes (#1525).
         steps = workflows()["lint.yml"]["jobs"]["lint"]["steps"]
         controls = [step for step in steps if "test_*verif*.py" in step.get("run", "")]
         self.assertEqual(len(controls), 1)
@@ -354,9 +355,24 @@ class LimitTests(unittest.TestCase):
         commands = "\n".join(step.get("run", "") for step in steps)
         for pattern in ("test_*verif*.py", "test_compiler_state*.py", "check-fast", "check-recordings"):
             self.assertEqual(commands.count(pattern), 1, pattern)
-        self.assertEqual(control["run"].splitlines(), [
-            "python3 -m unittest discover -s tools -p test_lint_controls.py",
-            "python3 tools/lint_controls.py --make 'check-fast lint' 'test_*verif*.py' 'test_compiler_state*.py'",
+        lines = control["run"].splitlines()
+        self.assertEqual(lines[0], "python3 -m unittest discover -s tools -p test_lint_controls.py")
+        self.assertEqual(lines[-1], "python3 tools/lint_controls.py --make 'check-fast lint' --jobs 4 "
+                                    "\"${tasks[@]}\" 'test_*verif*.py' 'test_compiler_state*.py'")
+        # Nothing runs after the queue, so no command escapes its overlap or its failure.
+        self.assertIs(steps[-1], control)
+        queued = lines[lines.index("done <<'TASKS'") + 1:lines.index("TASKS")]
+        expected = [line for line in queued if line and not line.startswith("#")]
+        self.assertEqual(expected[0], "make check-recordings")
+        self.assertEqual(len(expected), len(set(expected)))
+        # Run the step's own reader with a stand-in python3: each queued line is one --task.
+        script = "python3() { printf '%s\\n' \"$@\"; }\n" + "\n".join(lines[1:]) + "\n"
+        result = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True,
+                                check=True, timeout=10)
+        self.assertEqual(result.stdout.splitlines(), [
+            "tools/lint_controls.py", "--make", "check-fast lint", "--jobs", "4",
+            *(arg for task in expected for arg in ("--task", task)),
+            "test_*verif*.py", "test_compiler_state*.py",
         ])
         # check-fast's Lean boundary tests still require the checker that Lint built first.
         self.assertEqual(control["env"]["LEAN_BOUNDARY_REQUIRED"],

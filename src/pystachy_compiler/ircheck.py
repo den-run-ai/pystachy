@@ -3,14 +3,16 @@ from __future__ import annotations
 from src.pystachy_compiler.class_proof import ClassProof
 from src.pystachy_compiler.diagnostics import dynamic_program, fail, int_lists, int_program
 from src.pystachy_compiler.dynamic_proof import DynamicProof, DynTypes
-from src.pystachy_compiler.ir import Blk, IFn, Ins, NOLABELS, merged_blocks, operand_kind, slot_register, tmpname, value_definitions
+from src.pystachy_compiler.ir import Blk, IFn, Ins, Loop, digits, merged_blocks, operand_kind, slot_register, tmpname, value_definitions
 from src.pystachy_compiler.scalar_ir import SCALAR_INTS
 from src.pystachy_compiler.structure import Structure
 from src.pystachy_compiler.symbols import ClassInfo
+from src.pystachy_compiler.dataflow import live_values
 from src.pystachy_compiler.union_proof import UnionProof, private_optional_reads, simple_union_proof
+from src.pystachy_compiler.union_state import LiveAt
 from src.pystachy_compiler.specs import BIG, CAST_KINDS, EMPTYFS, FX, FXALL, FXBIT, ICMP, IROPS, LIST_READS, LIST_WRITES, NONEVAR, RAWR, RAWW, RUNTIME, TYPE_CLASSES
 from src.pystachy_compiler.specs import OPS, OP_ENTRY, OP_FIELDS, OP_INVOKE, OP_K, OP_LABELS, OP_MAX, OP_MIN, OP_OPERAND_TYPES, OP_PER_OPERAND, OP_RESULT_TYPE, OP_S, OP_T, OP_TEMPS, OP_X, RESULT_NUMBERS
-from src.pystachy_compiler.utils import RT_VARS, gelem, generator_identity, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_union, list_read_error, list_receiver_error, list_write_error, lt, packed_item, rt_generic, rt_instance_error, same_kind, targs, tslots, umembers, unopt
+from src.pystachy_compiler.utils import RT_VARS, gelem, generator_identity, identity_abi, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_union, list_read_error, list_receiver_error, list_write_error, lt, numeric_identity, packed_item, rt_generic, rt_instance_error, same_kind, targs, tslots, umembers, unopt
 
 class EffectSummaries:
     # One compilation's completed function contexts. FnInfo retains each context's parameter
@@ -223,6 +225,63 @@ CONSTRAINT_PARTS: dict[str, list[str]] = read_constraints()
 OP_KINDS: dict[str, dict[str, str]] = read_kinds()
 
 
+def branches_to(labels: list[str], sfrom: list[int], j: int, label: str) -> bool:
+    # is label one of block j's successors, labels[sfrom[j]:sfrom[j + 1]] (gen_verify)
+    for x in range(sfrom[j], sfrom[j + 1]):
+        if labels[x] == label:
+            return True
+    return False
+
+
+def holds_index(table: dict[str, int], k: int) -> bool:
+    # is k one of table's numbers (k in table.values(), without making their list, #1644)
+    for name in table:
+        if table[name] == k:
+            return True
+    return False
+
+
+def addresses(a: str, t: str) -> bool:
+    # is a the address type &t (a == "&" + t, without making it, #1644)
+    return len(a) == len(t) + 1 and a.startswith("&") and a.endswith(t)
+
+
+def label_above(l: str, n: int) -> bool:
+    # is label l, an L and its number, numbered above n: the number read in place (int(l[1:])
+    # copies it, and the verifier reads every block's label after each pass, #1644)
+    if not digits(l, 1, len(l)):
+        return int(l[1:]) > n  # (int() reads it, or raises, as it did)
+    v = 0
+    for j in range(1, len(l)):
+        v = v * 10 + ord(l[j]) - 48
+        if v > n:
+            return True
+    return False
+
+
+# Each constraint's inner part of each type it has met (constraint_inner), made once: the
+# verifier checks every op's types after each pass, and the same types recur (#1644)
+INNERS: dict[str, dict[str, str]] = {}
+
+
+def constraint_inner(c: str, t: str) -> str:
+    # the part of type t that constraint c's variable stands for: t without the text before and
+    # after the variable, or "" where t is not that text around one type or more
+    p = CONSTRAINT_PARTS[c]
+    prefix = p[0]
+    suffix = p[3]
+    if prefix == "" and suffix == "":
+        return t
+    if c not in INNERS:
+        INNERS[c] = {}
+    if t not in INNERS[c]:
+        inner = ""
+        if len(t) > len(prefix) + len(suffix) and t.startswith(prefix) and t.endswith(suffix):
+            inner = t[len(prefix) : len(t) - len(suffix)]
+        INNERS[c][t] = inner
+    return INNERS[c][t]
+
+
 def placed(j: int) -> str:
     # where a types column's variable was bound: operand j, or the result where j < 0
     return "the result" if j < 0 else f"operand {j}"
@@ -314,13 +373,14 @@ class OpTypes:
             return "" if t == c else c
         prefix = p[0]
         suffix = p[3]
+        inner = constraint_inner(c, t)
         if self.bound[name] != "":
+            # (t is prefix + the variable's type + suffix where its inner part is that type)
+            if inner == self.bound[name]:
+                return ""
             want = self.bound[name] if prefix == "" and suffix == "" else prefix + self.bound[name] + suffix
-            return "" if t == want else f"{want} (${name} is {self.bound[name]} at {placed(self.where[name])})"
+            return f"{want} (${name} is {self.bound[name]} at {placed(self.where[name])})"
         kind = self.kinds[name]
-        inner = ""
-        if len(t) > len(prefix) + len(suffix) and t.startswith(prefix) and t.endswith(suffix):
-            inner = t[len(prefix) : len(t) - len(suffix)]
         if inner == "" or (kind != "" and not self.admits(kind, inner)):
             what = TYPE_CLASSES[kind] if kind != "" else "a type"
             return what if prefix == "" and suffix == "" else f"{prefix}${name}{suffix}, ${name} {what}"
@@ -359,22 +419,30 @@ def ref_type(t: str) -> bool:
 
 
 def held_none(t: str) -> bool:
-    # may a local first assigned None, whose slot keeps NONEVAR once inference has typed it,
-    # hold a t: a pointer, null for None, but a union's or a dyn's box
+    # may a value first given None (NONEVAR, NONE_ITEM), whose None is a null pointer, be a t once
+    # a later use decides its type (Gen.settle): a pointer, null for None, but a union's or a
+    # dyn's box
     return ref_type(t) and t != "dyn" and not t.startswith("union[") and not t.startswith("opt[dyn")
+
+
+def placeholder(t: str) -> bool:
+    # does type t hold a placeholder of the frontend's: an empty container's (?, NONE_ITEM's
+    # too) or a first None's (NONEVAR, which ends the type of a slot, address, packed slot or
+    # value that holds it; inside another type it is a None-only location's), which a later
+    # use decides (Gen.settle)
+    return "?" in t or t.endswith(NONEVAR)
 
 
 def type_view(self, a: str, b: str, generic: bool, parent: str) -> str:
     # The view of specs.TYPE_VIEWS that reads type a as type b, both of them perhaps inside a
-    # type's brackets, or "": same, instance (a placeholder, or a runtime type variable that names no
-    # class or, where generic, any, stands for any one type), alias, optional or class. generic:
+    # type's brackets, or "": same, instance (a runtime type variable that names no class or, where
+    # generic, any, stands for any one type; value_types reads placeholders), alias, optional or
+    # class. generic:
     # an rt op defines the value or reads it, so the types may be its signature's; parent: the
     # name of the type whose brackets hold them, "" for none
     if a == b:
         return "same"
-    if a == "?" or b == "?" or (a in RT_VARS and (generic or a not in self.classes)) or (b in RT_VARS and (generic or b not in self.classes)):
-        return "instance"
-    if (a == NONEVAR and held_none(b)) or (b == NONEVAR and held_none(a)):
+    if (a in RT_VARS and (generic or a not in self.classes)) or (b in RT_VARS and (generic or b not in self.classes)):
         return "instance"
     if (a == "str" and b == "bytes") or (a == "bytes" and b == "str") or (a == "exc" and b == "exctype") or (a == "exctype" and b == "exc"):
         return "alias"
@@ -588,9 +656,12 @@ def class_members(self, fn: IFn, types: dict[str, str], reads: dict[str, dict[st
     names: dict[str, bool] = {}
     for t in list(types.values()) + [i.t for i in fn.slots] + [t for v in reads for t in reads[v]]:
         c = unopt(t)
-        for m in (umembers(c) if is_union(c) else [c]):
-            if m in self.classes:
-                names[m] = True
+        if is_union(c):
+            for m in umembers(c):
+                if m in self.classes:
+                    names[m] = True
+        elif c in self.classes:
+            names[c] = True
     out: dict[str, list[str]] = {}
     for c in names:
         out[c] = sorted([x for x in self.classes if not self.classes[x].excluded and self.classes[x].bad == "" and self.derives(x, c)])
@@ -615,6 +686,44 @@ def class_union(self, t: str) -> bool:
     # is t a closed union of classes (union_members), whose box holds an object of one of them
     ms = union_members(t, self.classes)
     return len(ms) > 0 and all(m in self.classes for m in ms)
+
+
+def call_error(i: Ins, c: IFn) -> str:
+    # Why call op i does not have the type of c, the compiled function it calls, or "": as an
+    # MLIR func.call has its callee's function type, it passes the parameters that are not typed
+    # None (IFn.ps) at their types, then, under the identity ABI, a dyn for each that may hold a
+    # number's identity and the &dyn of the result's (calls.py, as gen_lower declares them), and
+    # has the callee's return type. A template's empty result whose type each call decides
+    # (Gen.typed_empty) is the container of that kind that its caller decided, and a call cycle's
+    # call built before its callee's return was decided (Gen.adopt) reads it at the placeholder
+    # of that kind its own open result keeps.
+    # (no list of the operand types: the verifier runs after each pass, also under GC stress)
+    f = c.f
+    ids = identity_abi(f)
+    n = len(c.ps)
+    if ids:
+        for j in c.ps:
+            if numeric_identity(f.ptypes[j]):
+                n += 1
+        if numeric_identity(f.ret):
+            n += 1
+    if len(i.a) != n:
+        return f"a call of {i.s} passes {len(i.a)} operands, where it takes {n}"
+    k = 0
+    for j in c.ps:
+        if i.a[k].t != f.ptypes[j]:
+            return f"a call of {i.s} passes operand {k} as {i.a[k].t}, where it takes {f.ptypes[j]}"
+        k += 1
+    for j in c.ps if ids else []:
+        if numeric_identity(f.ptypes[j]):
+            if i.a[k].t != "dyn":
+                return f"a call of {i.s} passes operand {k} as {i.a[k].t}, where it takes dyn"
+            k += 1
+    if ids and numeric_identity(f.ret) and i.a[k].t != "&dyn":
+        return f"a call of {i.s} passes operand {k} as {i.a[k].t}, where it takes &dyn"
+    if i.t != f.ret and not (("?" in f.ret or "?" in i.t) and same_kind(f.ret, i.t)):
+        return f"a call of {i.s} has type {i.t}, where it returns {f.ret}"
+    return ""
 
 
 def cast_error(self, fn: IFn, i: Ins, objects: dict[str, bool], types: dict[str, str]) -> str:
@@ -664,8 +773,13 @@ def value_types(self, fn: IFn, types: dict[str, str] | None = None, makers: dict
         if d == "%ptr" or d == "%slot" or "?" in d or NONEVAR in d or rt_generic(d):
             loose[v] = True
     read: dict[str, str] = {}
-    first: dict[str, str] = {}
-    decided: dict[str, bool] = {}
+    firstop: dict[str, str] = {}
+    firstat: dict[str, int] = {}
+    # (decided by the types, without a string made for each operand, #1644: a view's, by d and
+    # u, two bits for each of the four ways rt ops make or read the value, known and found; and
+    # whether two operands may read one loose value at a and b)
+    views: dict[str, dict[str, int]] = {}
+    pairs: dict[str, dict[str, bool]] = {}
     for b in fn.blocks:
         for i in b.code:
             for j in range(len(i.a)):
@@ -691,28 +805,59 @@ def value_types(self, fn: IFn, types: dict[str, str] | None = None, makers: dict
                 elif u == "%addr":
                     ok = d.startswith("&")
                 elif d == "%ptr" or d == "%slot":
-                    # bits, of an rt op's result, whose type is its RUNTIME signature's, or read by an
-                    # rt op's operand of a runtime type variable (*T, S), which only the rt ops that
-                    # passes add after Gen.instantiate keep (unionslots' boxes): other ops state their
-                    # results' types, and a cast reads a machine word as a typed value
-                    ok = (rt or (i.op == "rt" and rt_generic(u))) and ((u.startswith("&") or ref_type(u)) if d == "%ptr" else (u == "int" or u.startswith("*") or (i.op == "rt" and u == "bool")))
+                    # bits, read by an rt op's operand of a runtime type variable (*T, S), as the
+                    # runtime reads the word: Gen.instantiate leaves the variables of the rt ops that
+                    # passes add after it (unionslots' boxes, dictfuse's lookups). Any other op reads
+                    # a machine word, an rt op's result too (its RUNTIME result type), through a bits
+                    # cast (Gen.settle)
+                    ok = i.op == "rt" and rt_generic(u) and ((u.startswith("&") or ref_type(u)) if d == "%ptr" else (u == "int" or u.startswith("*") or u == "bool"))
+                elif "?" in d or "?" in u:
+                    # (an empty container's placeholder has the type the frontend decided for it,
+                    # Gen.settle, and no use reads it at another: only a runtime signature's
+                    # variable reads one that nothing decided, as a template's empty result is,
+                    # Gen.typed_empty. A None is read as a first None's opt[None], the type of a
+                    # location that only None reached)
+                    ok = "?" in d and i.op == "rt" and rt_generic(u)
+                elif NONEVAR in d and NONEVAR not in u:
+                    # (and a location that only None reached, a first None that nothing gave another
+                    # value, is read as such, or by a runtime signature's variable)
+                    ok = i.op == "rt" and rt_generic(u)
                 else:
-                    key = d + "|" + u + ("|1" if rt else "|0") + ("1" if i.op == "rt" else "0")
-                    if key not in decided:
-                        decided[key] = value_view(self, d, u, rt, i.op == "rt") != ""
-                    ok = decided[key]
+                    if d not in views:
+                        views[d] = {}
+                    seen = views[d].get(u, 0)
+                    known = 1 << (2 * ((2 if rt else 0) + (1 if i.op == "rt" else 0)))
+                    if seen & known == 0:
+                        seen = seen | known | ((known << 1) if value_view(self, d, u, rt, i.op == "rt") != "" else 0)
+                        views[d][u] = seen
+                    ok = seen & (known << 1) != 0
                 if not ok:
                     self.bad_ir(fn, b, f"{i.op} operand {j} reads {v} as {u}, but it is {d}")
                 if v in loose and i.op != "rt" and not u.startswith("%") and "?" not in u and NONEVAR not in u:
                     if v not in read:
                         read[v] = u
-                        first[v] = f"{i.op} operand {j}"
+                        firstop[v] = i.op
+                        firstat[v] = j
                     elif read[v] != u:
-                        key = read[v] + "|" + u + "|reads"
-                        if key not in decided:
-                            decided[key] = related_reads(self, read[v], u)
-                        if not decided[key]:
-                            self.bad_ir(fn, b, f"{i.op} operand {j} reads {v} as {u}, where {first[v]} reads it as {read[v]}")
+                        if read[v] not in pairs:
+                            pairs[read[v]] = {}
+                        if u not in pairs[read[v]]:
+                            pairs[read[v]][u] = related_reads(self, read[v], u)
+                        if not pairs[read[v]][u]:
+                            self.bad_ir(fn, b, f"{i.op} operand {j} reads {v} as {u}, where {firstop[v]} operand {firstat[v]} reads it as {read[v]}")
+
+
+def loop_label(lp: Loop, x: int) -> str:
+    # label x of loop record lp: its head, body, step, exit and then its tests
+    if x == 0:
+        return lp.head
+    if x == 1:
+        return lp.body
+    if x == 2:
+        return lp.step
+    if x == 3:
+        return lp.exit
+    return lp.tests[x - 4]
 
 
 def check_structure(self, fn: IFn, at: dict[str, int]) -> None:
@@ -721,12 +866,14 @@ def check_structure(self, fn: IFn, at: dict[str, int]) -> None:
     # loop of the flow, its body, step and tests are blocks of that loop and its exit is not. (A
     # record's head may be no loop's head, where every path through its body leaves the loop, and
     # its exit may be reached around it, from a test before the loop: neither is an error.)
-    s = Structure(fn)
+    s = Structure(fn, at)
     for e in s.irreducible():
         head = fn.blocks[e[1]].label
         self.bad_ir(fn, fn.blocks[e[0]], f"a branch to {head}, which closes a cycle that {head} does not dominate: control flow that is not structured")
     for lp in fn.loops:
-        for l in [lp.head, lp.body, lp.step, lp.exit] + lp.tests:
+        # (each label of the record, without a list of them for each record and pass, #1644)
+        for x in range(4 + len(lp.tests)):
+            l = loop_label(lp, x)
             if l != "" and l not in at:
                 self.bad_ir(fn, fn.blocks[0], f"the loop at {lp.head} names {l}, which is no block of it")
         if lp.head == "" or not s.reached(at[lp.head]):
@@ -734,7 +881,8 @@ def check_structure(self, fn: IFn, at: dict[str, int]) -> None:
         blocks = s.loop(at[lp.head])
         if len(blocks) == 0:
             continue
-        for l in [lp.body, lp.step] + lp.tests:
+        for x in range(1, 3 + len(lp.tests)):
+            l = loop_label(lp, x) if x < 3 else lp.tests[x - 3]
             if l != "" and s.reached(at[l]) and at[l] not in blocks:
                 self.bad_ir(fn, fn.blocks[at[lp.head]], f"the loop at {lp.head} names {l}, which is not one of its blocks")
         if lp.exit != "" and at[lp.exit] in blocks:
@@ -768,7 +916,8 @@ def verify_dynamic_raw(self, fn: IFn) -> None:
 def gen_verify(self, fn: IFn, eh: bool) -> None:
     # PYSTACHY_IRCHECK=1: fn is well formed. Every op is in IROPS, an rt op's key in RUNTIME;
     # call and init ops call compiled
-    # functions (or, in runtime mode, runtime.c's functions that runtime.py declares); every block
+    # functions (or, in runtime mode, runtime.c's functions that runtime.py declares), a call of
+    # a compiled function at its type (call_error); every block
     # has a label of its own, the first block's being entry; every block ends with its one
     # terminator; branches go to blocks of fn, and the flow is structured (check_structure); a phi
     # starts its block, and its predecessors branch there; each op holds exactly the numbers
@@ -822,16 +971,17 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
             self.bad_ir(fn, fn.blocks[j], "a block named entry that is not the first, or a first that is not entry")
         if l in at:
             self.bad_ir(fn, fn.blocks[j], "a second block of that name")
-        if l.startswith("L") and int(l[1:]) > fn.n:
+        if l.startswith("L") and label_above(l, fn.n):
             self.bad_ir(fn, fn.blocks[j], f"a label above IFn.n ({fn.n})")
         at[l] = j
-    succ: list[list[str]] = []
+    # (each block's successors, by its position j: labels[sfrom[j]:sfrom[j + 1]], in one list
+    # rather than one for each block, #1644)
+    labels: list[str] = []
+    sfrom: list[int] = [0]
     types = OpTypes(fn, self.classes, union_types)
     merged = merged_blocks(fn, self.source_lines.enabled)
     for b in fn.blocks:
-        # Most blocks can borrow their terminator's labels without combining edges.
-        out: list[str] = NOLABELS
-        owned = False
+        start = len(labels)
         for j in range(len(b.code)):
             i = b.code[j]
             if i.op not in IROPS:
@@ -852,9 +1002,11 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                 self.bad_ir(fn, b, "a landing op after other ops")
             if inv and i.b[1] not in lands:
                 self.bad_ir(fn, b, f"an invoke whose unwind edge goes to {i.b[1]}, which is no landing block")
-            for l in i.b[:1] if inv else i.b if i.op != "phi" else i.b[:0]:
-                if l in lands:
-                    self.bad_ir(fn, b, f"a branch to the landing block {l}, which only unwind edges may reach")
+            # (an invoke's normal edge, a phi's none, another op's every label: counted rather
+            # than sliced, as the verifier reads each op after each pass, #1644)
+            for x in range(1 if inv else 0 if i.op == "phi" else len(i.b)):
+                if i.b[x] in lands:
+                    self.bad_ir(fn, b, f"a branch to the landing block {i.b[x]}, which only unwind edges may reach")
             if eh and b.handler != "" and (i.op == "raise" or i.op == "throw" or (not inv and (i.op == "rt" or i.op == "call" or i.op == "icall" or i.op == "init" or i.op == "gen.resume") and self.opfx(i, fn.fa) & FXBIT["R"] != 0)):
                 self.bad_ir(fn, b, f"{i.op} {i.s} may raise, in a block {b.handler} covers, but goes to no landing block")
             if i.op == "phi" and j > 0 and b.code[j - 1].op != "phi":
@@ -891,6 +1043,21 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                 h = self.holes[i.k] if i.k > 0 else t
                 if h != "" and (not same_kind(t, h) or "?" in h):
                     self.bad_ir(fn, b, "empty.kind needs a concrete hole of the same dict/set kind")
+                if "?" not in t and h != t:
+                    # (lowering stores the key kind of the hole's type: that of the container read,
+                    # once its type is decided)
+                    self.bad_ir(fn, b, f"empty.kind of hole {i.k} reads a {t}, where its hole holds {h or 'no type'}")
+            if i.op == "rt" and i.k > 0 and (i.s == "list.new" or i.s == "dict.new" or i.s == "set.new"):
+                # A container made empty (Gen.hole) is lowered by its hole's type (Gen.holes), not by
+                # its own: its allocator, atomic or scanned, and a dict's or set's key kind. So a
+                # decided hole is the op's type, which Gen.decide_hole gives it at once, and an
+                # undecided one leaves the type open: a list of strs made with an atomic array would
+                # hold pointers that the collector does not scan
+                if i.k >= len(self.holes):
+                    self.bad_ir(fn, b, f"{i.s} needs a valid type hole")
+                h = self.holes[i.k]
+                if (h == "" and not placeholder(i.t)) or (h != "" and h != i.t):
+                    self.bad_ir(fn, b, f"{i.s} of hole {i.k} has type {i.t}, where its hole holds {h or 'no type'}")
             if i.op == "scalar.bin" or i.op == "scalar.cast" or i.op == "scalar.cmp":
                 self.verify_scalar(fn, b, i)
             if i.op == "switch":
@@ -915,11 +1082,12 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                 self.bad_ir(fn, b, f"{i.op} needs the alloc runtime declaration")
             if i.op == "field.addr":
                 ci = self.classes[i.a[0].t]
-                if i.k < 0 or (i.k >= len(ci.fields) and i.k not in ci.fflag.values() and i.k not in ci.fbox.values()):
+                if i.k < 0 or (i.k >= len(ci.fields) and not holds_index(ci.fflag, i.k) and not holds_index(ci.fbox, i.k)):
                     self.bad_ir(fn, b, "field.addr needs a declared field, assignment flag or identity box index")
-                t = ci.ftypes[ci.fields[i.k]] if i.k < len(ci.fields) else "dyn" if i.k in ci.fbox.values() else "bool"
-                if i.t != "&" + t and not (i.t == "&" + NONEVAR and lt(t) == "ptr"):
-                    # (but a field compiled while only None had been given to it: Gen.none_field)
+                t = ci.ftypes[ci.fields[i.k]] if i.k < len(ci.fields) else "dyn" if holds_index(ci.fbox, i.k) else "bool"
+                if not addresses(i.t, t):
+                    # (also a field compiled while only None had been given to it, Gen.none_field:
+                    # once the program is built, gen_settle_program gives it the type a store gave it)
                     self.bad_ir(fn, b, "field.addr result must address the declared member type")
             if i.op == "tuple.load" or i.op == "tuple.store":
                 t = i.a[0].t
@@ -987,37 +1155,35 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                     self.bad_ir(fn, b, f"{i.op} {i.s} numbered {x}, above IFn.n ({fn.n})")
             if (i.op == "call" and i.s not in self.fll and i.s not in self.externs) or (i.op == "init" and "@init." + i.s not in self.fll):
                 self.bad_ir(fn, b, f"a call of {i.s}, which is not compiled")
+            if i.op == "call" and i.s in self.fll:
+                error = call_error(i, self.fns[self.fll[i.s]])
+                if error != "":
+                    self.bad_ir(fn, b, error)
             if i.op != "phi" and len(i.b) > 0:
-                if len(out) == 0:
-                    out = i.b
-                else:
-                    if not owned:
-                        out = [l for l in out]
-                        owned = True
-                    out.extend(i.b)
+                labels.extend(i.b)
             if i.op == "check":
                 ck = i.x if i.x != "" else i.s
-                if not owned:
-                    out = [l for l in out]
-                    owned = True
-                out.append(fn.cold[ck] if ck in fn.cold else f"(none for {ck})")
+                labels.append(fn.cold[ck] if ck in fn.cold else f"(none for {ck})")
         if len(b.code) == 0:
             self.bad_ir(fn, b, "no terminator")
-        for l in out:
-            if l not in at or l == "entry":
-                self.bad_ir(fn, b, f"a branch to {l}, which is no block of it")
-        succ.append(out)
+        for x in range(start, len(labels)):
+            if labels[x] not in at or labels[x] == "entry":
+                self.bad_ir(fn, b, f"a branch to {labels[x]}, which is no block of it")
+        sfrom.append(len(labels))
     for b in fn.blocks:
         for i in b.code:
             if i.op == "phi":
                 for l in i.b:
-                    if l not in at or b.label not in succ[at[l]]:
+                    if l not in at or not branches_to(labels, sfrom, at[l], b.label):
                         self.bad_ir(fn, b, f"a phi from {l}, which does not branch there")
     check_structure(self, fn, at)
     if dynamic_raw:
         verify_dynamic_raw(self, fn)
+    # (the values each block may still read, which every proof below reads: found once, #1644)
+    live: dict[str, LiveAt] | None = None
     if dynamic_proofs:
-        dynamic = DynamicProof(fn, DynTypes(self.consts, self.dyntypes, self.dynfnt))
+        live = live_values(fn, at)
+        dynamic = DynamicProof(fn, DynTypes(self.consts, self.dyntypes, self.dynfnt), live, at)
         dynamic.run()
         for j in range(len(dynamic.bad)):
             self.bad_ir(fn, fn.blocks[at[dynamic.badblocks[j]]], dynamic.bad[j])
@@ -1028,20 +1194,25 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
     narrowed = optional_reads(self, fn, defined, makers)
     ureads = union_reads(self, fn, defined)
     unions = union_proofs or (machine_tags and has_machine_union_tag(fn))
+    # (each block's successors as a list of their own, for the checks below that read them so)
+    succ: list[list[str]] = []
+    if unions or len(narrowed) > 0:
+        for j in range(len(fn.blocks)):
+            succ.append(labels[sfrom[j] : sfrom[j + 1]])
     if not unions and len(narrowed) > 0 and private_optional_reads(fn, narrowed, at, succ):
         narrowed.clear()
     if len(narrowed) > 0 or len(ureads) > 0 or (unions and not simple_union_proof(fn, self.utags, at, succ, union_types, self.classes)):
-        writes: dict[str, bool] = {}
-        raises: dict[str, bool] = {}
-        written: dict[str, int] = {}  # (the storage classes each call writes: its RAWW and wG bits)
+        # (each call op's effects, by its op, s and x, which say what it may write and whether
+        # it may raise: UnionProof.call_effects; tables rather than a string key for each, #1644)
+        calls: dict[str, dict[str, dict[str, int]]] = {}
         for b in fn.blocks:
             for i in b.code:
                 if (i.op == "rt" or i.op == "call" or i.op == "icall" or i.op == "init" or i.op == "gen.resume"):
-                    key = i.op + "|" + i.s + "|" + i.x
-                    effects = self.opfx(i, fn.fa)
-                    writes[key] = effects & (RAWW | FXBIT["wG"]) != 0
-                    written[key] = effects & (RAWW | FXBIT["wG"])
-                    raises[key] = effects & FXBIT["R"] != 0
+                    if i.op not in calls:
+                        calls[i.op] = {}
+                    if i.s not in calls[i.op]:
+                        calls[i.op][i.s] = {}
+                    calls[i.op][i.s][i.x] = self.opfx(i, fn.fa)
         # (the classes of the objects whose fields fn addresses, each with those that may be the
         # same object: related, ClassInfo.overlaps, or equal; a store to one's field may change
         # another's only so)
@@ -1053,13 +1224,17 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
         for left in kin:
             for right in kin:
                 kin[left][right] = left == right or left not in self.classes or right not in self.classes or related(self, left, right)
-        proof = UnionProof(fn, self.utags, writes, self.gtypes, raises, self.globs, self.tconstdata, narrowed, written, kin, unions, self.classes, ureads)
+        if live is None:
+            live = live_values(fn, at)
+        proof = UnionProof(fn, self.utags, calls, self.gtypes, self.globs, self.tconstdata, narrowed, kin, unions, self.classes, ureads, live, at)
         proof.run()
         for j in range(len(proof.bad)):
             self.bad_ir(fn, fn.blocks[at[proof.badblocks[j]]], proof.bad[j])
     reads = class_reads(self, fn, defined)
     if len(reads) > 0:
-        cproof = ClassProof(fn, self.classes, class_members(self, fn, defined, reads), defined, reads)
+        if live is None:
+            live = live_values(fn, at)
+        cproof = ClassProof(fn, self.classes, class_members(self, fn, defined, reads), defined, reads, live, at)
         cproof.run()
         for j in range(len(cproof.bad)):
             self.bad_ir(fn, fn.blocks[at[cproof.badblocks[j]]], cproof.bad[j])

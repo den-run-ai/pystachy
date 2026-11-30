@@ -11,25 +11,156 @@ and what it reports once the facts are stable (transfer, checking).
 from __future__ import annotations
 
 from src.pystachy_compiler.ir import Blk, IFn, tmpname
-from src.pystachy_compiler.union_state import UnionState, union_join
+from src.pystachy_compiler.union_state import LiveAt, UnionState, union_join
 
 
 def flow_targets(fn: IFn, b: Blk) -> list[str]:
     # the labels control may go to from b: its terminator's, the landing block of the try
     # statement that covers it (an op of it that raises goes there) and its check's cold block.
-    # A label that names no block of fn is the caller's to skip
+    # A label that names no block of fn is the caller's to skip. (Where there are only the
+    # terminator's, they are its own list, which callers read and never change: the verifier
+    # asks for every block's after each pass, PYSTACHY_IRCHECK, #1644)
     last = b.code[-1]
-    targets = [v for v in last.b]
-    if b.handler != "":
-        targets.append(b.handler)
+    cold = ""
     if last.op == "check":
         key = last.x if last.x != "" else last.s
         if key in fn.cold:
-            targets.append(fn.cold[key])
+            cold = fn.cold[key]
+    if b.handler == "" and cold == "":
+        return last.b
+    targets = [v for v in last.b]
+    if b.handler != "":
+        targets.append(b.handler)
+    if cold != "":
+        targets.append(cold)
     return targets
 
 
-def live_values(fn: IFn, blocks: dict[str, int]) -> dict[str, dict[str, bool]]:
+def truth_read(fn: IFn, blocks: dict[str, int], live: dict[str, LiveAt], v: str, frm: str, to: str) -> bool:
+    # may the edge from block frm to block to read what a branch on boolean v learns of v's truth:
+    # where v is live at to or a phi of to takes it from frm. Elsewhere the edge's retain drops
+    # it at once, so a branch need not write it (UnionState.cond's kept, #1644)
+    if to not in blocks or live[to].has(v):
+        return True
+    for i in fn.blocks[blocks[to]].code:
+        if i.op != "phi":
+            break
+        if frm in i.b and i.a[i.b.index(frm)].v == v:
+            return True
+    return False
+
+
+def live_values(fn: IFn, blocks: dict[str, int]) -> dict[str, LiveAt]:
+    # the values (%tN, parameters, slot addresses) that some path may still read from each
+    # block's first op that is no phi, by label: blocks gives each label's position in
+    # fn.blocks. A block's phis have their values by then, so a phi that is read counts there
+    # as any value does; on an edge into the block it is that edge's operand that is read.
+    # Each block's values start as those it reads before it defines them and only grow, so the
+    # iteration reaches the least solution. (The values are numbered once, with the block that
+    # defines each; where two blocks define a value, live_values_by_block reads each block's)
+    index: dict[str, int] = {}
+    definer: list[int] = []
+    for bn in range(len(fn.blocks)):
+        for i in fn.blocks[bn].code:
+            for a in i.a:
+                if a.v.startswith("%") and a.v not in index:
+                    index[a.v] = len(definer)
+                    definer.append(-1)
+            for n in i.r:
+                v = tmpname(n)
+                if v not in index:
+                    index[v] = len(definer)
+                    definer.append(-1)
+                if i.op != "phi":
+                    if definer[index[v]] != -1 and definer[index[v]] != bn:
+                        return live_sets(live_values_by_block(fn, blocks))
+                    definer[index[v]] = bn
+    width = (len(definer) + 31) >> 5
+    words = [0] * (len(fn.blocks) * width)
+    defs = [0] * (len(fn.blocks) * width)
+    for n in range(len(definer)):
+        if definer[n] >= 0:
+            defs[definer[n] * width + (n >> 5)] |= 1 << (n & 31)
+    # (what each block reads before it defines it: a value it defines later is read here too)
+    seen = [-1] * len(definer)
+    targets: list[list[str]] = []
+    for bn in range(len(fn.blocks)):
+        b = fn.blocks[bn]
+        for i in b.code:
+            if i.op == "phi":
+                continue
+            for a in i.a:
+                if a.v.startswith("%") and seen[index[a.v]] != bn:
+                    n = index[a.v]
+                    words[bn * width + (n >> 5)] |= 1 << (n & 31)
+            for n in i.r:
+                seen[index[tmpname(n)]] = bn
+        # (the targets themselves where each is a block, as in IR that verifies: only read, #1644)
+        ts = flow_targets(fn, b)
+        known = True
+        for t in ts:
+            known = known and t in blocks
+        targets.append(ts if known else [t for t in ts if t in blocks])
+    incoming = [0] * width
+    changed = True
+    while changed:
+        changed = False
+        for bn in range(len(fn.blocks) - 1, -1, -1):
+            b = fn.blocks[bn]
+            for target in targets[bn]:
+                at = blocks[target]
+                code = fn.blocks[at].code
+                source = words
+                start = at * width
+                if len(code) > 0 and code[0].op == "phi":
+                    for w in range(width):
+                        incoming[w] = words[start + w]
+                    source = incoming
+                    start = 0
+                    for i in code:
+                        if i.op != "phi":
+                            break
+                        r = index[tmpname(i.r[0])]
+                        if (incoming[r >> 5] >> (r & 31)) & 1 != 0:
+                            incoming[r >> 5] &= ~(1 << (r & 31))
+                            if b.label in i.b:
+                                v = i.a[i.b.index(b.label)].v
+                                if v.startswith("%"):
+                                    incoming[index[v] >> 5] |= 1 << (index[v] & 31)
+                # (a block that loops to itself without phis reads its own values here, all of
+                # which it already has, so nothing is added to the values being read)
+                for w in range(width):
+                    add = source[start + w] & ~defs[bn * width + w] & ~words[bn * width + w]
+                    if add != 0:
+                        words[bn * width + w] |= add
+                        changed = True
+    live: dict[str, LiveAt] = {}
+    for bn in range(len(fn.blocks)):
+        live[fn.blocks[bn].label] = LiveAt(index, words, bn * width)
+    return live
+
+
+def live_sets(tables: dict[str, dict[str, bool]]) -> dict[str, LiveAt]:
+    # live_values of tables of each block's values (live_values_by_block's)
+    index: dict[str, int] = {}
+    for label in tables:
+        for v in tables[label]:
+            if v not in index:
+                index[v] = len(index)
+    width = (len(index) + 31) >> 5
+    words = [0] * (len(tables) * width)
+    live: dict[str, LiveAt] = {}
+    k = 0
+    for label in tables:
+        for v in tables[label]:
+            words[k * width + (index[v] >> 5)] |= 1 << (index[v] & 31)
+        live[label] = LiveAt(index, words, k * width)
+        k += 1
+    return live
+
+
+def live_values_by_block(fn: IFn, blocks: dict[str, int]) -> dict[str, dict[str, bool]]:
+    # live_values, with a table of each block's own definitions: for a value that two blocks define
     # the values (%tN, parameters, slot addresses) that some path may still read from each
     # block's first op that is no phi, by label: blocks gives each label's position in
     # fn.blocks. A block's phis have their values by then, so a phi that is read counts there
@@ -52,7 +183,12 @@ def live_values(fn: IFn, blocks: dict[str, int]) -> dict[str, dict[str, bool]]:
                 here[tmpname(n)] = True
         live_at[b.label] = uses
         defined[b.label] = here
-        targets.append([t for t in flow_targets(fn, b) if t in blocks])
+        # (the targets themselves where each is a block, as in IR that verifies: only read, #1644)
+        ts = flow_targets(fn, b)
+        known = True
+        for t in ts:
+            known = known and t in blocks
+        targets.append(ts if known else [t for t in ts if t in blocks])
     changed = True
     while changed:
         changed = False
@@ -102,14 +238,18 @@ def forward_fixpoint(self) -> dict[str, UnionState]:
     pending: list[str] = ["entry"]
     queued: dict[str, bool] = {"entry": True}
     head = 0
+    # (each visit's edges, in two lists that every visit empties and fills again, #1644)
+    targets: list[str] = []
+    edges: list[UnionState] = []
     while head < len(pending):
         label = pending[head]
         head += 1
         queued[label] = False
         s = starts[label].clone()
         self.visits += 1
-        targets: list[str] = []
-        edges: list[UnionState] = []
+        if len(targets) > 0:
+            targets.clear()
+            edges.clear()
         self.flow(self.fn.blocks[self.blocks[label]], s, targets, edges)
         for j in range(len(targets)):
             target = targets[j]

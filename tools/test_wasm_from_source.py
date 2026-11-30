@@ -14,8 +14,24 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def source_command(*args, stdin=None, cwd=ROOT, eh="legacy"):
     env = dict(os.environ, PYTHONPATH=str(ROOT), PYSTACHY_HOME=str(ROOT), PYTHONIOENCODING="utf-8", WASM_EH=eh)
+    env.pop("WASM_GUEST_ROOTS", None)   # (the default: guest roots, which the expected modules below name)
     return subprocess.run([sys.executable, str(ROOT / "tools/wasm_from_source.py"), *args],
                           cwd=cwd, env=env, input=stdin, capture_output=True, timeout=30)
+
+
+def without_lines(module):
+    # the module without its last section, pystachy.lines, which only the source path writes: typed
+    # IR text carries no source lines (#1719)
+    name = b"\x0epystachy.lines"
+    at = module.rfind(name)
+    if at < 0:
+        return module, False
+    start = at - 1
+    while module[start - 1] & 0x80:    # (the section's size, a LEB128 before the name)
+        start -= 1
+    start -= 1
+    assert module[start] == 0, "a custom section"
+    return module[:start], True
 
 
 class WasmSourceTests(unittest.TestCase):
@@ -32,10 +48,12 @@ class WasmSourceTests(unittest.TestCase):
                     report, snapshot, _ = typed_ir_text.inspected(program, work)
                     self.assertEqual(report["status"], "ok")
                     printed = typed_ir_text.format_module(typed_ir_text.module_from_snapshot(snapshot))
-                    expected = bytes(Emitter(parse(printed)).module())
+                    expected = bytes(Emitter(parse(printed), False, True).module())
                     result = source_command(program, "-")
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(result.stdout, expected)
+                    module, lines = without_lines(result.stdout)
+                    self.assertTrue(lines)
+                    self.assertEqual(module, expected)
 
     def test_standard_and_legacy_handlers_from_source_and_text(self):
         program = ROOT / "tests/programs/exceptions/exc_raise.py"
@@ -45,10 +63,10 @@ class WasmSourceTests(unittest.TestCase):
             printed = typed_ir_text.format_module(typed_ir_text.module_from_snapshot(snapshot))
             outputs = []
             for encoding in ("legacy", "standard"):
-                expected = bytes(Emitter(parse(printed), encoding == "standard").module())
+                expected = bytes(Emitter(parse(printed), encoding == "standard", True).module())
                 result = source_command(program, "-", eh=encoding)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout, expected)
+                self.assertEqual(without_lines(result.stdout)[0], expected)
                 outputs.append(expected)
             self.assertNotEqual(*outputs)
             invalid = source_command(program, "-", "-", eh="invalid")
@@ -56,14 +74,28 @@ class WasmSourceTests(unittest.TestCase):
             self.assertIn(b"WASM_EH", invalid.stderr)
             self.assertEqual(invalid.stdout, b"")
 
+    def test_a_source_path_that_is_not_utf8_keeps_its_bytes_in_the_lines_section(self):
+        # (POSIX paths are bytes: Python names an undecodable one with surrogate escapes, and the
+        # lines section must give runtime.c's traceback the same bytes to open)
+        with tempfile.TemporaryDirectory() as directory:
+            program = os.path.join(os.fsencode(directory), b"bad_\xff.py")
+            with open(program, "wb") as f:
+                f.write(b"print(42)\n")
+            out = os.path.join(os.fsencode(directory), b"out.wasm")
+            result = source_command(program, out)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with open(out, "rb") as f:
+                self.assertIn(b"bad_\xff.py\x00", f.read())
+
     def test_refusal_reuses_finalized_ir_and_frontend_errors_stay_errors(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
             program = work / "test.py"
             wasm = work / "out.wasm"
             fallback = work / "fallback.ll"
-            program.write_text('def numbers():\n    try:\n        yield "é雪🌲"\n    finally:\n        print("", end="")\n'
-                               'for n in numbers():\n    print(n)\n', encoding="utf-8")
+            # (the emitter refuses a module that opts in to dynamic Any, #1746)
+            program.write_text('# pystachy: dynamic-any\ndef numbers():\n    try:\n        yield "é雪🌲"\n'
+                               '    finally:\n        print("", end="")\nfor n in numbers():\n    print(n)\n', encoding="utf-8")
             result = source_command(program, wasm, fallback)
             self.assertEqual(result.returncode, 3, result.stderr)
             self.assertIn(b"refused:", result.stderr)
