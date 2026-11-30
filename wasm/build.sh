@@ -236,7 +236,7 @@ case ${1:-} in
     for f in runtime.wasm wasm_from_source.wasm; do
       [ -f "$RT/$f" ] || { echo "wasm/build.sh: no $RT/$f: run wasm/build.sh runtime-wasm and compiler-wasm" >&2; exit 1; }
     done
-    mkdir -p "$2" && cp "$RT/runtime.wasm" "$RT/wasm_from_source.wasm" wasm/web.mjs wasm/wasi.mjs wasm/link.mjs wasm/tools.mjs "$2/" &&
+    mkdir -p "$2" && cp "$RT/runtime.wasm" "$RT/wasm_from_source.wasm" wasm/web.mjs wasm/web_worker.mjs wasm/wasi.mjs wasm/link.mjs wasm/tools.mjs "$2/" &&
       node wasm/bundle.mjs "$2/lib.bundle" ;;
   direct) [ $# = 3 ] || { echo "usage: wasm/build.sh direct FILE.py OUT.wasm" >&2; exit 2; }; direct "$2" "$3" ;;
   tir) [ $# = 3 ] || { echo "usage: wasm/build.sh tir FILE.py OUT.wasm" >&2; exit 2; }; tir "$2" "$3" ;;

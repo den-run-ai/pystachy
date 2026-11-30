@@ -213,6 +213,13 @@ compilation occur before the timer starts. A tool may already have performed ext
 A hard deadline over the complete request requires a separately supervised
 process. The Node host has no fuel accounting or suspend/resume API.
 
+Both runner APIs also accept `memoryLimit`, a cap in bytes on the guest's linear memory (whole
+64 KiB pages of it, up to 4 GiB). The C library's `malloc` then cannot grow memory past it,
+so a program that needs more ends with `MemoryError` and status 1, as a native build does when
+the system has no more. A cap below the memory a guest starts with (about 12 MB for the
+reactor) rejects the call with `ERR_OUT_OF_RANGE`, and so does one that is not a positive
+integer. A module built before caps cannot take one, so the call is rejected: rebuild it with `wasm/build.sh`.
+
 Run `node --no-warnings bench/startup/wasm.mjs 11` from the checkout to measure
 source compilation, a fresh guest in a warm host, and source-to-exit latency in warm
 and fresh Node processes. It checks a distinct snippet for every sample, covering hello,
@@ -228,7 +235,7 @@ uses the dynamic `Any` decoder; it now runs directly too. The typed decoder has 
 Worker, Deno, or Node itself. It runs the compiler built as Wasm and the program in the
 calling thread, on `wasi.mjs`, a WASI that keeps files in memory and hands standard streams
 to callbacks. `wasm/build.sh web DIR` writes what a page serves: `runtime.wasm`,
-`wasm_from_source.wasm`, `lib.bundle` (`lib/`'s Python files) and the four modules. This
+`wasm_from_source.wasm`, `lib.bundle` (`lib/`'s Python files) and the five modules. This
 page prints `open 2`.
 
 ```js
@@ -250,16 +257,30 @@ print("open", states.count("open"))
 
 `compile(source)` resolves to a `WebAssembly.Module` and `run(module, options)` to the exit
 status. Options are `args`, `env`, `stdin` (text or bytes), `stdout` and `stderr` callbacks,
-`tools` and `files`, a `Map` of absolute paths to bytes that the program reads and may
-change. `createWebCodeMode`'s `compilerEnv` sets the compiler's variables, such as
-`WASM_LINES=0`. A snippet that the direct emitter refuses rejects with code 3: there is no LLVM
-fallback. Tools must answer synchronously. The program shares the page's stack: in
+`tools`, `files`, a `Map` of absolute paths to bytes that the program reads and may
+change, and `memoryLimit`, as on Node. `createWebCodeMode`'s `compilerEnv` sets the compiler's
+variables, such as `WASM_LINES=0`. A snippet that the direct emitter refuses rejects with
+code 3: there is no LLVM fallback. Tools must answer synchronously: a promise traps the guest,
+which runs on the calling thread (the worker host below can wait for one). The program shares
+the page's stack: in
 Chromium a page held 5,000 frames of a small recursive function but not 10,000, where a
 program that raises `sys.setrecursionlimit()` traps (status 134) and loses its buffered
 output, as Node's main thread did before its guests moved to threads. In Chromium on Linux
 x86-64, the first call took 139 ms with the modules' loading, then a short snippet compiled
-in 6–13 ms and ran in 1–5 ms. `test_web.mjs` runs the examples above in Chromium through
-Playwright, which CI installs (`playwright-core`, with the runner's Chrome).
+in 6–13 ms and ran in 1–5 ms.
+
+On a cross-origin isolated page (`Cross-Origin-Opener-Policy: same-origin`,
+`Cross-Origin-Embedder-Policy: require-corp`), `createWorkerCodeMode` in `web_worker.mjs`
+takes the same arguments and runs the compiler and each program on a Web Worker, so the
+page keeps running. A tool runs on the page while the guest waits for its reply through a
+`SharedArrayBuffer`, so it may answer with a promise of up to 64 MiB of UTF-8. `run` also
+takes `executionTimeoutMs`, which ends the run's worker at the deadline, as on Node, and
+`stdout` and `stderr` receive their chunks on the page before `run` resolves. `files`
+receives the program's changes when it ends. Idle workers serve later calls until `close()`.
+In Chromium on Linux x86-64 the first call took about 130 ms, then a snippet compiled in
+3–12 ms and ran in 1–5 ms. A worker held 4,000 frames of a small recursive function, not
+4,500. `test_web.mjs` runs the examples above in Chromium through Playwright, which CI
+installs (`playwright-core`, with the runner's Chrome), in both hosts.
 
 ## Calling tools from a Wasmtime host
 
@@ -324,7 +345,8 @@ covers a 2,000-container round trip and catching `RecursionError` on deeper inpu
   the pass rewrote and, under the reactor, only when the program's start function reports
   its roots: `WASM_GUEST_ROOTS=0` emits a program without them, which runs without collection.
   The shared heap tracer scans complete four-byte pointer words on wasm32. Freed memory is
-  reused, never returned: linear memory cannot shrink. The engine caps it (4 GiB for wasm32).
+  reused, never returned: linear memory cannot shrink. The engine caps it (4 GiB for wasm32),
+  and a host's `memoryLimit` can cap it lower.
 - **LLVM/WASI commands use WebAssembly exception handling.** The adapter lowers native
   landing pads to Wasm catches for Pystachy's exception payload. A catch unwinds to the
   handler of the enclosing `try`, as clang's nested catches do: LLVM counts the handler's
@@ -389,12 +411,12 @@ python3 wasm/check_corpus.py --log report.txt      # a tests/run.sh report of th
 | `check_corpus.py`, `known_differences.txt` | The corpus in the Wasm modes against its known, explained differences |
 | `run.mjs`, `run_wasmtime.py` | Node and Python/Wasmtime runners for commands and direct modules |
 | `codemode.mjs`, `tools.mjs` | String-source host and synchronous tool imports |
-| `web.mjs`, `wasi.mjs`, `link.mjs`, `bundle.mjs` | Code mode without Node: the host, WASI in memory, the linking `run.mjs` shares, and `lib/`'s bundle |
+| `web.mjs`, `web_worker.mjs`, `wasi.mjs`, `link.mjs`, `bundle.mjs` | Code mode without Node: the host, on the calling thread or on Web Workers, WASI in memory, the linking `run.mjs` shares, and `lib/`'s bundle |
 | `../tools/wasm_from_source.py` | Source to Wasm from finalized compiler records |
 | `tir_wasm.py` | Typed IR module text to a WebAssembly module, without LLVM |
 | `reactor.c` | `runtime.wasm`'s entry: arguments, `pys_init`, the program's code, `pys_finish` |
 | `wasm32_ir.py` | Adapts constants, command entry, exception landing pads and libc calls to wasm32 |
 | `spill_roots.py`, `check_no_collect.py` | Store references held in the locals of a linked command or `runtime.wasm` where the collector's stack scan finds them; check the runtime calls the direct emitter's frames skip |
 | `command_eh.c` | Transfers exception payloads to LLVM/WASI command handlers and resumes uncaught reporting |
-| `wasi_stubs.c` | Missing POSIX functions, unwinder stubs, working directory |
+| `wasi_stubs.c` | Missing POSIX functions, unwinder stubs, working directory, the memory cap's `sbrk` |
 | `include/` | Headers that `wasi-libc` lacks (`dlfcn.h`, `pthread.h`, `pwd.h`, `sys/wait.h`) and declarations `runtime.c` needs (`pystachy_wasi.h`) |

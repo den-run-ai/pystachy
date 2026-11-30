@@ -3,7 +3,7 @@
 // page or Web Worker, Deno or Node can import it; it needs WebAssembly, fetch for URLs, and crypto.
 // Programs that the direct emitter refuses need the LLVM fallback, which has no Wasm build: compile
 // rejects them with code 3.
-import { runProgramAsync } from "./link.mjs";
+import { checkMemoryLimit, runProgramAsync } from "./link.mjs";
 import { checkTools } from "./tools.mjs";
 import { MemoryWasi } from "./wasi.mjs";
 
@@ -56,27 +56,34 @@ export function unbundle(bytes) {
   return files;
 }
 
+// The compiled runtime and compiler modules and lib/'s files that createWebCodeMode takes
+// (web_worker.mjs loads them once for its workers).
+export function loadArtifacts({ runtime, compiler, library }) {
+  return Promise.all([
+    load(runtime), load(compiler),
+    library instanceof Map ? library
+      : typeof library === "string" || library instanceof URL
+        ? fetch(library).then((r) => {
+          if (!r.ok) throw new Error(`cannot fetch ${library}: ${r.status}`);
+          return r.arrayBuffer();
+        }).then(unbundle)
+        : unbundle(library),
+  ]);
+}
+
 // runtime and compiler: runtime.wasm and wasm_from_source.wasm, as URLs, bytes or compiled
 // modules; library: lib/'s files, a Map of relative paths to bytes, a bundle's bytes or its URL.
 // compile(source) resolves to a WebAssembly.Module; run(module, options) to the exit status,
 // where options are args (with argv[0]), env, stdin (a string or bytes), stdout and stderr
 // (functions given each chunk of bytes written), tools (a Map of synchronous functions from a
-// string to a string) and files (a Map of absolute paths to bytes, which the program reads and
-// may change). Each call has fresh memory, and no files but those. compilerEnv: variables for
-// the compiler (WASM_LINES=0 omits the lines section that tracebacks read).
+// string to a string), files (a Map of absolute paths to bytes, which the program reads and
+// may change) and memoryLimit (a cap on the program's memory in bytes). Each call has fresh
+// memory, and no files but those. compilerEnv: variables for the compiler (WASM_LINES=0 omits
+// the lines section that tracebacks read).
 export function createWebCodeMode({ runtime, compiler, library, compilerEnv = {} }) {
   let ready;
   const prepare = () => {
-    ready ??= Promise.all([
-      load(runtime), load(compiler),
-      library instanceof Map ? library
-        : typeof library === "string" || library instanceof URL
-          ? fetch(library).then((r) => {
-            if (!r.ok) throw new Error(`cannot fetch ${library}: ${r.status}`);
-            return r.arrayBuffer();
-          }).then(unbundle)
-          : unbundle(library),
-    ]).catch((error) => {
+    ready ??= loadArtifacts({ runtime, compiler, library }).catch((error) => {
       ready = undefined;
       throw error;
     });
@@ -104,14 +111,15 @@ export function createWebCodeMode({ runtime, compiler, library, compilerEnv = {}
   }
 
   async function run(module, {
-    args = ["program"], env = {}, stdin = "", stdout = () => {}, stderr = () => {}, tools, files = new Map(),
+    args = ["program"], env = {}, stdin = "", stdout = () => {}, stderr = () => {}, tools, files = new Map(), memoryLimit,
   } = {}) {
     checkTools(tools);
+    checkMemoryLimit(memoryLimit);
     if (!(files instanceof Map)) throw new TypeError("files must be a Map of absolute paths to bytes");
     const [runtimeModule] = await prepare();
     const wasi = new MemoryWasi({ args, env, files, stdin: typeof stdin === "string" ? encoder.encode(stdin) : stdin, stdout, stderr });
     return runProgramAsync(await load(module), runtimeModule, {
-      wasi, io: wasi.getImportObject().wasi_snapshot_preview1, tools, writeError: (text) => stderr(encoder.encode(text)),
+      wasi, io: wasi.getImportObject().wasi_snapshot_preview1, tools, memoryLimit, writeError: (text) => stderr(encoder.encode(text)),
     });
   }
 

@@ -99,6 +99,30 @@ double pys_wasi_fma(double x, double y, double z) { return z == 0 && x != 0 && y
 #include <sys/mman.h>
 int munmap(void *p, size_t n) { (void)n; free(p); return 0; }
 
+/* A host's cap on linear memory, in 64 KiB pages (0: none), which it stores before the module's
+   constructors run (wasm/link.mjs). The C library's malloc grows memory only through sbrk, so
+   this sbrk, which replaces wasi-libc's, fails past the cap: the runtime's allocation then ends
+   the program with MemoryError, as a native build's does when the system has no more */
+#define WASM_PAGE 65536
+static size_t page_cap;
+__attribute__((export_name("pys_wasi_memory_cap"))) void pys_wasi_memory_cap(uint32_t pages) { page_cap = pages; }
+void *sbrk(intptr_t increment) {
+  size_t pages = __builtin_wasm_memory_size(0);
+  if (increment == 0) return (void *)(pages * WASM_PAGE);
+  if (increment < 0 || increment % WASM_PAGE) abort();   /* (as wasi-libc's: malloc asks for whole pages) */
+  size_t more = (size_t)increment / WASM_PAGE;
+  if (page_cap && (pages > page_cap || more > page_cap - pages)) {
+    errno = ENOMEM;
+    return (void *)-1;
+  }
+  size_t old = __builtin_wasm_memory_grow(0, more);
+  if (old == SIZE_MAX) {
+    errno = ENOMEM;
+    return (void *)-1;
+  }
+  return (void *)(old * WASM_PAGE);
+}
+
 /* the working directory: WASI's C library starts at "/", and wasm/run.mjs passes node's as PWD */
 __attribute__((constructor)) static void wasi_cwd(void) {
   const char *d = getenv("PWD");
