@@ -31,7 +31,8 @@ async function fetched(source) {
   return response;
 }
 
-async function load(source) {
+// A compiled module, given compiled, as its bytes or as its URL (read as fetched() reads it)
+export async function load(source) {
   if (source instanceof WebAssembly.Module) return source;
   if (typeof source === "string" || source instanceof URL) {
     const got = await fetched(source);

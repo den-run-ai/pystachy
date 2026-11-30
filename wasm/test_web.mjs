@@ -19,6 +19,15 @@ const decoder = new TextDecoder();
 // The README's examples and what they print; each also runs in Chromium below.
 const issues = 'from codemode import call\nstates = call("issues", "pystachy").split("\\n")\nprint("open", states.count("open"))\n';
 const lookup = 'from codemode import call\nprint(call("lookup", "id"))';
+// A WASI command that exits with status 7, to run from bytes or a URL
+const name = (text) => [text.length, ...new TextEncoder().encode(text)];
+const section = (id, body) => [id, body.length, ...body];
+const exit7 = Uint8Array.from([0, 97, 115, 109, 1, 0, 0, 0,
+  ...section(1, [2, 0x60, 1, 0x7f, 0, 0x60, 0, 0]),
+  ...section(2, [1, ...name("wasi_snapshot_preview1"), ...name("proc_exit"), 0, 0]),
+  ...section(3, [1, 1]), ...section(5, [1, 0, 1]),
+  ...section(7, [2, ...name("memory"), 2, 0, ...name("_start"), 0, 1]),
+  ...section(10, [1, 6, 0, 0x41, 7, 0x10, 0, 0x0b])]);
 
 async function captured(mode, source, options = {}) {
   let out = "", err = "";
@@ -138,7 +147,7 @@ async function chromiumPage(t, isolated) {
   const served = new Map([
     ["/runtime.wasm", runtime], ["/compiler.wasm", compiler], ["/lib.bundle", library],
     ...["web.mjs", "web_worker.mjs", "wasi.mjs", "link.mjs", "tools.mjs"].map((f) => [`/${f}`, readFileSync(join(root, "wasm", f))]),
-    ["/", Buffer.from("<!doctype html><title>code mode</title>")],
+    ["/exit7.wasm", Buffer.from(exit7)], ["/", Buffer.from("<!doctype html><title>code mode</title>")],
   ]);
   const isolation = isolated ? { "cross-origin-opener-policy": "same-origin", "cross-origin-embedder-policy": "require-corp" } : {};
   const server = createServer((request, response) => {
@@ -214,6 +223,11 @@ test("worker code mode runs guests off the page in Chromium", async (t) => {
     });
     r.rejected = await capture(lookup, { tools: new Map([["lookup", async () => { throw new Error("async tool failed"); }]]) });
     r.invalid = await capture(lookup, { tools: new Map([["lookup", async () => 42]]) });
+    // a reply that starts with U+FEFF keeps it
+    r.bom = await capture('from codemode import call\nprint(len(call("bom", "")))\n', { tools: new Map([["bom", () => "\ufeffx"]]) });
+    // a program given as a URL object, a URL relative to the page, or bytes
+    const bytes = new Uint8Array(await (await fetch("/exit7.wasm")).arrayBuffer());
+    r.programs = [await mode.run(new URL("/exit7.wasm", location.href)), await mode.run("exit7.wasm"), await mode.run(bytes)];
     // files come back changed, and argv, env and stdin reach the program
     const files = new Map([["/data/in.txt", new TextEncoder().encode("3\n4\n")]]);
     const io = 'import os, sys\nwith open("/data/in.txt") as f:\n    n = sum(int(line) for line in f)\n'
@@ -240,6 +254,7 @@ test("worker code mode runs guests off the page in Chromium", async (t) => {
     lookups: { status: 0, out: "AB 100000\n", err: "" },
     rejected: { status: 134, out: "", err: "wasm trap: async tool failed\n" },
     invalid: { status: 134, out: "", err: "wasm trap: tool lookup must return a Unicode string\n" },
+    bom: { status: 0, out: "2\n", err: "" }, programs: [7, 7, 7],
     io: { status: 0, out: "['a1'] worker line\n", err: "" },
     written: "7",
     spin: 0, ticked: true,
