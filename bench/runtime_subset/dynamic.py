@@ -54,8 +54,8 @@ def hash_values(n: int, keys: list[Any]) -> int:
     # hash() of Any values: ints, bools, floats and tuples of ints (a str's hash is not CPython's)
     total = 0
     for i in range(n):
-        total ^= hash(keys[i & 255])
-    return total & 1048575
+        total = (total + hash(keys[i & 255])) & 1048575  # (a sum: an xor of each value an even number of times is 0)
+    return total
 
 
 def in_list(n: int, hay: list[Any], probes: list[Any]) -> int:
