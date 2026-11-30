@@ -304,6 +304,64 @@ entry:
             check = "new WebAssembly.Module(require('fs').readFileSync(process.argv[1]))"
             subprocess.run(["node", "-e", check, str(path)], check=True)
 
+    @unittest.skipUnless(shutil.which("node"), "node runs the module")
+    def test_a_packed_reference_saved_across_a_yield_stays_a_root(self):
+        # A generator reloads a value it saved across a yield at the type spill_type gives it: a
+        # packed slot (slot.pack's *T) must stay a reference that a collection's stack scan sees
+        source = """module complete {
+  const @name kind=string text=gen
+}
+function @main.init() -> None kind=block {
+entry:
+  %t0 = call callee=@values : gen[int]
+  gen.resume (gen[int] %t0)
+  gen.resume (gen[int] %t0)
+  ret
+}
+function @values() -> gen[int] coroutine {
+entry:
+  gen.start (str @name) -> initial
+initial:
+  %t0 = rt entry=list.new_atomic (int 3) : list[int]
+  %t1 = slot.pack (list[int] %t0) : *list[int]
+  ~%t2 ~%t3 = gen.yield (%slot 1) -> after
+after:
+  rt entry=gc_collect : None
+  %t4 = slot.unpack (*list[int] %t1) : list[int]
+  rt entry=list.clear (list[int] %t4) : None
+  ~%t5 ~%t6 = gen.ret
+}
+"""
+        script = """
+const mod = new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]));
+const memory = new WebAssembly.Memory({initial: 1});
+const stack = new WebAssembly.Global({value: "i32", mutable: true}, 2048);
+const view = new DataView(memory.buffer);
+let heap = 4096;
+const seen = [];
+const rt = {__stack_pointer: stack, pys_recursion_state: 0,
+  __indirect_function_table: new WebAssembly.Table({initial: 1, element: "anyfunc"}),
+  pys_recursion_stack_error() { throw Error("stack floor"); },
+  pys_wasi_set_guest_roots() {},
+  pys_alloc(size) { const base = heap; heap += Number(size); return base; },
+  pys_list_new_atomic() { return 0x5000; },
+  pys_list_clear(list) { seen.push(`clear ${list}`); },
+  pys_gc_collect() {
+    let found = false;
+    for (let at = stack.value; at < 2048; at += 4) found ||= view.getUint32(at, true) === 0x5000;
+    seen.push(`collect ${found}`);
+  }};
+const instance = new WebAssembly.Instance(mod, {env: {memory, data: 0}, rt});
+instance.exports.init();
+console.log(seen.join(", "));
+"""
+        emitter = T.Emitter(T.parse(source), False, True)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "packed.wasm"
+            path.write_bytes(emitter.module())
+            run = subprocess.run(["node", "-e", script, str(path)], check=True, capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.stdout.strip(), f"collect true, clear {0x5000}")
+
     def test_guest_root_frames_keep_live_references_across_collecting_calls(self):
         text = """module complete {
 }
