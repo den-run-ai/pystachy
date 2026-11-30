@@ -1035,6 +1035,18 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         vals[0] = self.as_list(vals[0], name)  # (sum(o, start) iterates o once start is evaluated)
     if name == "round" and len(vals) == 2 and vals[1].t == "None":
         vals = vals[:1]  # round(x, None) is round(x)
+    elif name == "round" and len(vals) == 2 and vals[1].t == "opt[float]" and unopt(vals[0].t) in ["int", "bool", BIG]:
+        # a float | None ndigits for an int: None is round(x); a float is CPython's TypeError, after
+        # x's own None check (CPython looks up x's __round__ first)
+        if is_opt(vals[0].t):
+            vals[0] = self.unwrap(vals[0], "TypeError: " + NONEARG["round"])
+        floated = self.label()
+        nodigits = self.label()
+        self.cbr(self.ptr_cmp("!=", vals[1], Val("null", "None")).v, floated, nodigits)
+        self.place(floated)
+        self.raise_("TypeError", self.sconst("'float' object cannot be interpreted as an integer"))
+        self.place(nodigits)
+        vals = vals[:1]
     elif name == "round" and len(vals) == 2 and is_sopt(vals[1].t) and (unopt(vals[0].t) == "int" or unopt(vals[0].t) == "bool" or (vals[0].t == BIGOPT and vals[1].t != "opt[float]")):
         # an ndigits that may be None: for an int, round(x, None) is round(x, 0)
         vals[1] = self.coerce(Val(self.optint(vals[1], "0"), "int"), "int")
