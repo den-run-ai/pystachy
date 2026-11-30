@@ -680,3 +680,52 @@ A first version of this code hashed tuples 8 to 11% slower than the C code
 the tuple's loop, where the C code had inlined that loop. `hdesc` tests for a tuple before
 that dispatch: `set-tuple` and `key-hash-tuples` take 7% and 12% fewer instructions than the
 C code.
+
+## Str items, slices and order
+
+`chr()`, `ord()` and `%c`, the items and byte slices of strs and bytes, and the equality and
+order of strs moved next. A program's str reaches the byte slices through runtime.c's
+code-point slices, which still hold the position hints, and the order through `sorted()`.
+Their workload is [`strs.py`](strs.py):
+
+| Case | Default iterations | Work measured |
+|---|---:|---|
+| `str-slice` | 60,000,000 | `s[a:a + 6]` of an ASCII str of 64 |
+| `str-slice-step` | 50,000,000 | `s[a::3]` of the same str |
+| `str-ord` | 150,000,000 | `ord()` of one of 32 characters, a third of them not ASCII |
+| `bytes-items` | 120,000,000 | `b[a]` and `b[a:a + 4]` of a bytes object of 128 |
+| `str-sort` | 300,000 | `sorted()` of 64 strs |
+| `str-in-list` | 18,000,000 | `in` of a str in a list of 64 |
+
+```sh
+taskset -c "$BENCH_CPU" python3.13 bench/runtime_subset/compare.py \
+  --before "$BENCH_BASELINE" --after . --pairs 7 \
+  --cases str-slice str-slice-step str-ord bytes-items str-sort str-in-list dict-get list-in \
+  --json /tmp/strs.json
+```
+
+The [recorded report](strs.json) compares `e831053bd66e9829fe89b20903130b7c5d28e5cc`, whose str
+items, slices and order are `runtime.c`'s, with `df5abd55403ccc341297513e5a333a24bb51a249`, on
+the same host, CPython and LLVM as the keys' report. The run was pinned to CPU 2 and the load
+average was 0.58 when it began. Each workload produced the CPython checksum in both modes. The
+instructions are callgrind's counts of each commit's AOT executable, over the whole process, for
+the iterations given:
+
+| Case | AOT after / C | JIT after / C | AOT ns per iteration, C to after | Instructions, after / C |
+|---|---:|---:|---:|---:|
+| `str-slice` | 1.076 | 1.052 | 11.3 to 12.4 | 1.016 (1,000,000) |
+| `str-slice-step` | 0.955 | 0.902 | 21.0 to 19.7 | 0.996 (1,000,000) |
+| `str-ord` | 1.015 | 0.962 | 6.85 to 6.97 | 1.000 (2,000,000) |
+| `bytes-items` | 1.001 | 1.086 | 7.05 to 7.17 | 1.025 (2,000,000) |
+| `str-sort` | 0.978 | 0.956 | 3,130 to 3,080 | 1.006 (5,000) |
+| `str-in-list` | 0.939 | 1.001 | 59.7 to 56.0 | 1.000 (300,000) |
+| `dict-get` | 0.965 | 1.028 | 4.44 to 4.49 | |
+| `list-in` | 0.947 | 1.002 | 40.0 to 38.1 | |
+
+Ratios are medians of 7 alternating pairs; single pairs range from 0.737 to 1.312. The byte
+slice takes 3 instructions more per call than the C code, in `span_lo` and `span_hi`, which
+list slices share; it is all of `str-slice`'s and `bytes-items`' difference. The same code
+measured 1.045 and 0.924 for `str-slice` in an earlier run at the same instructions, within
+the swing of the controls here (0.947 to 1.028). The first version of the step slice read
+each byte through `_rt.byte`, which checks its index, and took 15.8% more instructions; it
+reads through `_rt.byte_at` now, as the C code read its bytes.
