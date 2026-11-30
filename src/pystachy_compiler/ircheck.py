@@ -12,7 +12,7 @@ from src.pystachy_compiler.union_proof import UnionProof, private_optional_reads
 from src.pystachy_compiler.union_state import LiveAt
 from src.pystachy_compiler.specs import BIG, CAST_KINDS, EMPTYFS, FX, FXALL, FXBIT, ICMP, IROPS, LIST_READS, LIST_WRITES, NONEVAR, RAWR, RAWW, RUNTIME, TYPE_CLASSES
 from src.pystachy_compiler.specs import OPS, OP_ENTRY, OP_FIELDS, OP_INVOKE, OP_K, OP_LABELS, OP_MAX, OP_MIN, OP_OPERAND_TYPES, OP_PER_OPERAND, OP_RESULT_TYPE, OP_S, OP_T, OP_TEMPS, OP_X, RESULT_NUMBERS
-from src.pystachy_compiler.utils import RT_VARS, gelem, generator_identity, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_union, list_read_error, list_receiver_error, list_write_error, lt, packed_item, rt_generic, rt_instance_error, same_kind, targs, tslots, umembers, unopt
+from src.pystachy_compiler.utils import RT_VARS, gelem, generator_identity, identity_abi, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_union, list_read_error, list_receiver_error, list_write_error, lt, numeric_identity, packed_item, rt_generic, rt_instance_error, same_kind, targs, tslots, umembers, unopt
 
 class EffectSummaries:
     # One compilation's completed function contexts. FnInfo retains each context's parameter
@@ -432,22 +432,30 @@ def ref_type(t: str) -> bool:
 
 
 def held_none(t: str) -> bool:
-    # may a local first assigned None, whose slot keeps NONEVAR once inference has typed it,
-    # hold a t: a pointer, null for None, but a union's or a dyn's box
+    # may a value first given None (NONEVAR, NONE_ITEM), whose None is a null pointer, be a t once
+    # a later use decides its type (Gen.settle): a pointer, null for None, but a union's or a
+    # dyn's box
     return ref_type(t) and t != "dyn" and not t.startswith("union[") and not t.startswith("opt[dyn")
+
+
+def placeholder(t: str) -> bool:
+    # does type t hold a placeholder of the frontend's: an empty container's (?, NONE_ITEM's
+    # too) or a first None's (NONEVAR, which ends the type of a slot, address, packed slot or
+    # value that holds it; inside another type it is a None-only location's), which a later
+    # use decides (Gen.settle)
+    return "?" in t or t.endswith(NONEVAR)
 
 
 def type_view(self, a: str, b: str, generic: bool, parent: str) -> str:
     # The view of specs.TYPE_VIEWS that reads type a as type b, both of them perhaps inside a
-    # type's brackets, or "": same, instance (a placeholder, or a runtime type variable that names no
-    # class or, where generic, any, stands for any one type), alias, optional or class. generic:
+    # type's brackets, or "": same, instance (a runtime type variable that names no class or, where
+    # generic, any, stands for any one type; value_types reads placeholders), alias, optional or
+    # class. generic:
     # an rt op defines the value or reads it, so the types may be its signature's; parent: the
     # name of the type whose brackets hold them, "" for none
     if a == b:
         return "same"
-    if a == "?" or b == "?" or (a in RT_VARS and (generic or a not in self.classes)) or (b in RT_VARS and (generic or b not in self.classes)):
-        return "instance"
-    if (a == NONEVAR and held_none(b)) or (b == NONEVAR and held_none(a)):
+    if (a in RT_VARS and (generic or a not in self.classes)) or (b in RT_VARS and (generic or b not in self.classes)):
         return "instance"
     if (a == "str" and b == "bytes") or (a == "bytes" and b == "str") or (a == "exc" and b == "exctype") or (a == "exctype" and b == "exc"):
         return "alias"
@@ -693,6 +701,44 @@ def class_union(self, t: str) -> bool:
     return len(ms) > 0 and all(m in self.classes for m in ms)
 
 
+def call_error(i: Ins, c: IFn) -> str:
+    # Why call op i does not have the type of c, the compiled function it calls, or "": as an
+    # MLIR func.call has its callee's function type, it passes the parameters that are not typed
+    # None (IFn.ps) at their types, then, under the identity ABI, a dyn for each that may hold a
+    # number's identity and the &dyn of the result's (calls.py, as gen_lower declares them), and
+    # has the callee's return type. A template's empty result whose type each call decides
+    # (Gen.typed_empty) is the container of that kind that its caller decided, and a call cycle's
+    # call built before its callee's return was decided (Gen.adopt) reads it at the placeholder
+    # of that kind its own open result keeps.
+    # (no list of the operand types: the verifier runs after each pass, also under GC stress)
+    f = c.f
+    ids = identity_abi(f)
+    n = len(c.ps)
+    if ids:
+        for j in c.ps:
+            if numeric_identity(f.ptypes[j]):
+                n += 1
+        if numeric_identity(f.ret):
+            n += 1
+    if len(i.a) != n:
+        return f"a call of {i.s} passes {len(i.a)} operands, where it takes {n}"
+    k = 0
+    for j in c.ps:
+        if i.a[k].t != f.ptypes[j]:
+            return f"a call of {i.s} passes operand {k} as {i.a[k].t}, where it takes {f.ptypes[j]}"
+        k += 1
+    for j in c.ps if ids else []:
+        if numeric_identity(f.ptypes[j]):
+            if i.a[k].t != "dyn":
+                return f"a call of {i.s} passes operand {k} as {i.a[k].t}, where it takes dyn"
+            k += 1
+    if ids and numeric_identity(f.ret) and i.a[k].t != "&dyn":
+        return f"a call of {i.s} passes operand {k} as {i.a[k].t}, where it takes &dyn"
+    if i.t != f.ret and not (("?" in f.ret or "?" in i.t) and same_kind(f.ret, i.t)):
+        return f"a call of {i.s} has type {i.t}, where it returns {f.ret}"
+    return ""
+
+
 def cast_error(self, fn: IFn, i: Ins, objects: dict[str, bool], types: dict[str, str]) -> str:
     # What the rule of cast i's kind (specs.CAST_KINDS) says of its operand and its result, or "".
     # Every kind keeps the operand's LLVM type, since lowering erases the cast and its uses read
@@ -772,11 +818,23 @@ def value_types(self, fn: IFn, types: dict[str, str] | None = None, makers: dict
                 elif u == "%addr":
                     ok = d.startswith("&")
                 elif d == "%ptr" or d == "%slot":
-                    # bits, of an rt op's result, whose type is its RUNTIME signature's, or read by an
-                    # rt op's operand of a runtime type variable (*T, S), which only the rt ops that
-                    # passes add after Gen.instantiate keep (unionslots' boxes): other ops state their
-                    # results' types, and a cast reads a machine word as a typed value
-                    ok = (rt or (i.op == "rt" and rt_generic(u))) and ((u.startswith("&") or ref_type(u)) if d == "%ptr" else (u == "int" or u.startswith("*") or (i.op == "rt" and u == "bool")))
+                    # bits, read by an rt op's operand of a runtime type variable (*T, S), as the
+                    # runtime reads the word: Gen.instantiate leaves the variables of the rt ops that
+                    # passes add after it (unionslots' boxes, dictfuse's lookups). Any other op reads
+                    # a machine word, an rt op's result too (its RUNTIME result type), through a bits
+                    # cast (Gen.settle)
+                    ok = i.op == "rt" and rt_generic(u) and ((u.startswith("&") or ref_type(u)) if d == "%ptr" else (u == "int" or u.startswith("*") or u == "bool"))
+                elif "?" in d or "?" in u:
+                    # (an empty container's placeholder has the type the frontend decided for it,
+                    # Gen.settle, and no use reads it at another: only a runtime signature's
+                    # variable reads one that nothing decided, as a template's empty result is,
+                    # Gen.typed_empty. A None is read as a first None's opt[None], the type of a
+                    # location that only None reached)
+                    ok = "?" in d and i.op == "rt" and rt_generic(u)
+                elif NONEVAR in d and NONEVAR not in u:
+                    # (and a location that only None reached, a first None that nothing gave another
+                    # value, is read as such, or by a runtime signature's variable)
+                    ok = i.op == "rt" and rt_generic(u)
                 else:
                     if d not in views:
                         views[d] = {}
@@ -871,7 +929,8 @@ def verify_dynamic_raw(self, fn: IFn) -> None:
 def gen_verify(self, fn: IFn, eh: bool) -> None:
     # PYSTACHY_IRCHECK=1: fn is well formed. Every op is in IROPS, an rt op's key in RUNTIME;
     # call and init ops call compiled
-    # functions (or, in runtime mode, runtime.c's functions that runtime.py declares); every block
+    # functions (or, in runtime mode, runtime.c's functions that runtime.py declares), a call of
+    # a compiled function at its type (call_error); every block
     # has a label of its own, the first block's being entry; every block ends with its one
     # terminator; branches go to blocks of fn, and the flow is structured (check_structure); a phi
     # starts its block, and its predecessors branch there; each op holds exactly the numbers
@@ -997,6 +1056,21 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                 h = self.holes[i.k] if i.k > 0 else t
                 if h != "" and (not same_kind(t, h) or "?" in h):
                     self.bad_ir(fn, b, "empty.kind needs a concrete hole of the same dict/set kind")
+                if "?" not in t and h != t:
+                    # (lowering stores the key kind of the hole's type: that of the container read,
+                    # once its type is decided)
+                    self.bad_ir(fn, b, f"empty.kind of hole {i.k} reads a {t}, where its hole holds {h or 'no type'}")
+            if i.op == "rt" and i.k > 0 and (i.s == "list.new" or i.s == "dict.new" or i.s == "set.new"):
+                # A container made empty (Gen.hole) is lowered by its hole's type (Gen.holes), not by
+                # its own: its allocator, atomic or scanned, and a dict's or set's key kind. So a
+                # decided hole is the op's type, which Gen.decide_hole gives it at once, and an
+                # undecided one leaves the type open: a list of strs made with an atomic array would
+                # hold pointers that the collector does not scan
+                if i.k >= len(self.holes):
+                    self.bad_ir(fn, b, f"{i.s} needs a valid type hole")
+                h = self.holes[i.k]
+                if (h == "" and not placeholder(i.t)) or (h != "" and h != i.t):
+                    self.bad_ir(fn, b, f"{i.s} of hole {i.k} has type {i.t}, where its hole holds {h or 'no type'}")
             if i.op == "scalar.bin" or i.op == "scalar.cast" or i.op == "scalar.cmp":
                 self.verify_scalar(fn, b, i)
             if i.op == "switch":
@@ -1024,8 +1098,9 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                 if i.k < 0 or (i.k >= len(ci.fields) and not holds_index(ci.fflag, i.k) and not holds_index(ci.fbox, i.k)):
                     self.bad_ir(fn, b, "field.addr needs a declared field, assignment flag or identity box index")
                 t = ci.ftypes[ci.fields[i.k]] if i.k < len(ci.fields) else "dyn" if holds_index(ci.fbox, i.k) else "bool"
-                if not addresses(i.t, t) and not (addresses(i.t, NONEVAR) and lt(t) == "ptr"):
-                    # (but a field compiled while only None had been given to it: Gen.none_field)
+                if not addresses(i.t, t):
+                    # (also a field compiled while only None had been given to it, Gen.none_field:
+                    # once the program is built, gen_settle_program gives it the type a store gave it)
                     self.bad_ir(fn, b, "field.addr result must address the declared member type")
             if i.op == "tuple.load" or i.op == "tuple.store":
                 t = i.a[0].t
@@ -1093,6 +1168,10 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                     self.bad_ir(fn, b, f"{i.op} {i.s} numbered {x}, above IFn.n ({fn.n})")
             if (i.op == "call" and i.s not in self.fll and i.s not in self.externs) or (i.op == "init" and "@init." + i.s not in self.fll):
                 self.bad_ir(fn, b, f"a call of {i.s}, which is not compiled")
+            if i.op == "call" and i.s in self.fll:
+                error = call_error(i, self.fns[self.fll[i.s]])
+                if error != "":
+                    self.bad_ir(fn, b, error)
             if i.op != "phi" and len(i.b) > 0:
                 labels.extend(i.b)
             if i.op == "check":
