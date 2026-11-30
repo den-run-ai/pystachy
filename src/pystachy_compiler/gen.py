@@ -433,6 +433,8 @@ from src.pystachy_compiler.builtins import (
     gen_tmethod as builtins_tmethod,
     gen_dict_pairs as builtins_dict_pairs,
     gen_isclose as builtins_isclose,
+    gen_dist_any as builtins_dist_any,
+    gen_dyn_stream as builtins_dyn_stream,
     gen_prod_seq as builtins_prod_seq,
     gen_prod_item as builtins_prod_item,
     gen_builtin as builtins_builtin,
@@ -6139,6 +6141,12 @@ class Gen:
 
     def isclose(self, args: list[Node]) -> Val:
         return builtins_isclose(self, args)
+
+    def dyn_stream(self, name: str, it: Node, start: Node | None) -> Val:
+        return builtins_dyn_stream(self, name, it, start)
+
+    def dist_any(self, p: Val, q: Val) -> Val:
+        return builtins_dist_any(self, p, q)
 
     def prod_item(self, s: Val, item: Val) -> Val:
         return builtins_prod_item(self, s, item)

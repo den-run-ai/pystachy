@@ -1138,8 +1138,13 @@ can still need an explicit `list[Any]` destination.
 - A builtin function (`len`, `sorted`, `print`, `math.sqrt`) is an `Any` value, the same object at
   each read, called as typed code calls it with `Any` arguments, keywords included. A call that
   typed code does not compile for that builtin raises `TypeError` saying so, where CPython raises
-  its own binding error or, for `math.fsum()` of a list of `Any` values, returns its result
-  ([deviation](../tests/deviations/dynany_builtin_function_shapes.py)).
+  its own binding error ([deviation](../tests/deviations/dynany_builtin_function_shapes.py)).
+
+- `math.fsum()`, `math.prod()`, `math.dist()` and `math.isclose()` take `Any` values as CPython's
+  do: `fsum()`'s and `prod()`'s items as they come (a generator's next item only after the last
+  was converted or multiplied), coordinates and numbers made floats as `PyFloat_AsDouble()`
+  makes them (`__float__`, else `__index__`; no `str` is parsed), and `prod()`'s product by
+  `*` from its start (`tests/programs/inference/dynany_math_iterables.py`).
 
 - `send()` through `Any` of a value other than `None` to a generator whose send type is `None`
   raises `TypeError` where a generator function of its type uses a yield's value or yields from

@@ -867,12 +867,16 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         args = args + base
     if name == "math.isclose":
         return self.isclose(args)
+    if name == "math.fsum" and len(args) == 1 and args[0].kind not in ["kw", "starred", "dstar"] and dyn_iterable(self, args[0]):
+        return self.dyn_stream(name, args[0], None)
     if name == "math.prod":
         # prod(iterable, /, *, start=1): start is sum()'s second argument
         npos = len([a for a in args if a.kind != "kw"])
         if npos != 1:
             self.err(f"prod() takes exactly 1 positional argument ({npos} given)")
         args = [a.kids[0] if a.kind == "kw" and a.s == "start" else a for a in args]
+        if len(args) <= 2 and args[0].kind not in ["starred", "dstar"] and (dyn_iterable(self, args[0]) or (len(args) == 2 and self.dyn_policy(self.line) and not self.iterator_call(args[0]) and self.dry(args[1]) == "dyn")):
+            return self.dyn_stream(name, args[0], args[1] if len(args) == 2 else None)
         # A nonnumeric product must consume lazy inputs one item at a time: the
         # first multiplication may raise or invoke user code before the next item.
         if len(args) == 2 and (self.iterator_call(args[0]) or (args[0].kind == "listcomp" and args[0].s == "gen")):
@@ -1076,6 +1080,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
                 # (p is a list, or the list its __iter__ steps through: not a copy)
                 v = Val(self.rt("pys_list_copy", "ptr", [f"ptr {v.v}"]), v.t) if v.t == "list[float]" else self.floats(v)
             vals[i] = v
+        if len(vals) == 2 and is_list(vals[0].t) and is_list(vals[1].t) and "dyn" in [elem(vals[0].t), elem(vals[1].t)]:
+            return self.dist_any(vals[0], vals[1])
     if name == "int" and len(vals) == 2:
         # CPython checks the base before x: its type (a bool is an int), then its range (as
         # pys_int_str does first; checked here too where x may be None, tested before the call)
@@ -2005,6 +2011,8 @@ def gen_reduce(self, name: str, args: list[Node], stt: str) -> Val:
     if name == "math.prod":
         sv = self.expr(args[1], "")
         self.mstore(r.stt, self.coerce(sv, r.stt).v, r.acc)
+    elif name == "math.fsum":
+        self.mstore("%ptr", self.rt("pys_list_new_atomic", "ptr", ["i64 0"], t="list[float]"), r.acc)
     elif name == "sum" and r.start != "":
         sv = self.expr(args[1], "") if len(args) == 2 else Val("0", "int")
         self.mstore(r.stt if r.stt != "" else "int", self.coerce(sv, r.stt if r.stt != "" else "int").v, r.start)
@@ -2041,6 +2049,8 @@ def gen_reduce(self, name: str, args: list[Node], stt: str) -> Val:
     self.place(back)
     if name == "math.prod":
         return Val(self.mload(r.stt, r.acc), r.stt)
+    if name == "math.fsum":
+        return self.rres(self.rt("pys_m_fsum", "double", [f"ptr {self.mload('list[float]', r.acc)}"]), "float")
     if name == "sum" and r.start != "":
         return self.sum_object_end(r)
     if name != "sum" and r.collect:
@@ -2162,6 +2172,14 @@ def gen_reduce_item(self, r: Reduce, e: Node) -> None:
     # an item of reduce()'s generator: added to the sum, or compared with the item kept. Its
     # accumulators are made at its first compilation, which gives the items' type
     v = self.expr(e, "")
+    if r.name == "math.fsum":
+        # (fsum's item as a float, as math_fsum makes each one as it comes: PyFloat_AsDouble())
+        if r.t == "":
+            r.t = "float"
+            r.acc = self.alloca("list[float]", "")
+        x = self.dyn_real(v) if v.t == "dyn" else self.as_float(v)
+        self.list_store(Val(self.mload("list[float]", r.acc), "list[float]"), self.list_hold(x, "float"), "append")
+        return
     if r.t == "" and r.name == "sum" and self.sum_objects(v.t, r.stt):
         r.t = v.t
         r.start = self.alloca(r.stt if r.stt != "" else "int", "")
@@ -3539,12 +3557,83 @@ def gen_isclose(self, args: list[Node]) -> Val:
     fs: list[str] = []
     for nm in names:
         v = given[nm] if nm in given else Val(fbits("1e-09") if nm == "rel_tol" else fbits("0.0"), "float")
+        if v.t == "dyn":
+            v = self.dyn_real(v)  # (an Any value as PyFloat_AsDouble() makes it: dyn_real)
         if is_opt(v.t) and self.isnum(unopt(v.t)):
             v = self.unwrap(v, "TypeError: must be real number, not NoneType")
         if not self.isnum(v.t) and v.t != BIG:
             self.err(f"must be real number, not {tname(v.t)} (argument '{nm}' of math.isclose())")
         fs.append(f"double {self.as_float(v).v}")  # (a promoting int's float, as CPython's PyFloat_AsDouble gives it: OverflowError past the float range)
     return self.rres(self.rt("pys_m_isclose", "i64", fs), "bool")
+
+def dyn_items(t: str) -> bool:
+    # are the items of a value of type t Any values: an Any iterable's, or a list's, a tuple's or a
+    # generator's of them (math.fsum() and math.prod() take them as they come: dyn_stream)
+    if t == "dyn":
+        return True
+    if is_list(t) or is_vtuple(t):
+        return elem(t) == "dyn" if is_list(t) else targs(t)[0] == "dyn"
+    return is_gen(t) and gelem(t) == "dyn"
+
+def dyn_iterable(self, a: Node) -> bool:
+    # are the items of iterable argument a Any values (dyn_items), as dry() types it: a generator
+    # expression by the list comprehension of its parts, which makes no generator (as consume
+    # types one); an iterator call, range() or zip(), keeps its typed path: dry() takes those
+    # only where they are consumed. Only a module that compiles Any as dynamic values asks (dry()
+    # leaves its probe's slots in the function): a typed module's fsum() and prod() are as before
+    if self.iterator_call(a) or not self.dyn_policy(a.line):
+        return False
+    if a.kind == "listcomp" and a.s == "gen":
+        return dyn_items(self.dry(mk("listcomp", "", a.line, a.kids)))
+    return dyn_items(self.dry(a))
+
+def gen_dyn_stream(self, name: str, it: Node, start: Node | None) -> Val:
+    # math.fsum(it) or math.prod(it, start=start) of Any items (or of an Any start): each item as
+    # it comes, as CPython's loop takes it (reduce), fsum's made a float as PyFloat_AsDouble()
+    # makes it, prod's multiplied into the product by PyNumber_Multiply (an Any value, from start,
+    # else 1). A generator expression is made before start is evaluated, as the call's arguments
+    # are; another iterable is evaluated, then start, then iterated (an iterator call, range() or
+    # zip(), keeps its typed path: dry() takes it only where it is consumed)
+    lazy = it.kind == "listcomp" and it.s == "gen"
+    g = it if lazy else self.vnode(self.expr(it, ""))
+    if g.kind != "listcomp":
+        g = mk("listcomp", "gen", self.line, [mk("name", "__item", self.line, []), made_var("__item", self.line), g])
+    if name == "math.fsum":
+        return self.reduce(name, [g], "")
+    sn = start if start is not None else mk("int", "1", self.line, [])
+    if not lazy:
+        sn = self.vnode(self.expr(sn, ""))
+    return self.reduce(name, [g, sn], "dyn")
+
+def gen_dist_any(self, p: Val, q: Val) -> Val:
+    # math.dist(p, q) where a point's coordinates are Any values, as math_dist_impl takes them once
+    # both are tuples (copies here: a coordinate's __float__ may change the list): the dimensions
+    # compared, then at each index p's coordinate and then q's made a float as PyFloat_AsDouble()
+    # makes it (ASSIGN_DOUBLE), then the distance of those (pys_m_dist)
+    p = Val(self.rt("pys_list_copy", "ptr", [f"ptr {p.v}"], t=p.t), p.t)
+    q = Val(self.rt("pys_list_copy", "ptr", [f"ptr {q.v}"], t=q.t), q.t)
+    n = self.mload("int", p.v)
+    self.guard(self.num_cmp("!=", Val(n, "int"), Val(self.mload("int", q.v), "int")).v, "ValueError: both points must have the same number of dimensions")
+    pf = Val(self.rt("pys_list_new_atomic", "ptr", [f"i64 {n}"], t="list[float]"), "list[float]")
+    qf = Val(self.rt("pys_list_new_atomic", "ptr", [f"i64 {n}"], t="list[float]"), "list[float]")
+    ctr = self.alloca("int", "")
+    self.mstore("int", "0", ctr)
+    lc = self.label()
+    lb = self.label()
+    le = self.label()
+    self.br(lc)
+    self.place(lc)
+    i = Val(self.mload("int", ctr), "int")
+    self.cbr(self.num_cmp("<", i, Val(n, "int")).v, lb, le)
+    self.place(lb)
+    for xs, fs in [(p, pf), (q, qf)]:
+        item = self.list_item(xs, i)
+        x = self.dyn_real(item) if item.t == "dyn" else self.as_float(item)
+        self.list_store(fs, self.list_hold(x, "float"), "append")
+    self.mstore("int", self.scalar("add", [i, Val("1", "int")]), ctr)
+    self.br(lc)
+    self.place(le)
+    return self.rres(self.rt("pys_m_dist", "double", [f"ptr {pf.v}", f"ptr {qf.v}"]), "float")
 
 def gen_prod_seq(self, xs: Val, s: Val) -> Val:
     # math.prod(xs, start=s) of a str, list, dict or set s, as math_prod_impl multiplies:
@@ -3573,6 +3662,8 @@ def gen_prod_seq(self, xs: Val, s: Val) -> Val:
 def gen_prod_item(self, s: Val, item: Val) -> Val:
     # PyNumber_Multiply for a nonnumeric start. Keep the accumulator's static
     # type; unsupported type-changing reflected methods are diagnosed explicitly.
+    if s.t == "dyn":
+        return self.dyn_arith("*", s, item)  # (a product of Any values: dyn_stream)
     if is_opt(item.t) or is_union(unopt(item.t)):
         members = umembers(unopt(item.t)) if is_union(unopt(item.t)) else [unopt(item.t)]
         if is_opt(item.t) or ((self.object_union(item.t) or self.reference_union(item.t)) and item.v not in self.nn):
