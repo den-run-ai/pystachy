@@ -64,6 +64,7 @@ file_descriptor_inheritance process
 files_stdin process
 io_and_exit process
 io_close_pipe process
+io_dropped_buffers process
 io_latin1_codepoints process
 io_latin1_read process
 io_stdout_system process
@@ -95,19 +96,6 @@ lib_thread thread
 io_input_closed_stderr closed-stdio
 io_input_closed_stdin closed-stdio
 io_input_closed_stdout closed-stdio
-
-io_dropped_buffers gc
-lib_gc_collect gc
-lib_threading_lifetime gc
-lib_weakref_callback gc
-lib_weakref_callback_nested gc
-lib_weakref_callback_order gc
-lib_weakref_callback_raise gc
-lib_weakref_dead gc
-lib_weakref_dead_eq gc
-lib_weakref_transition gc
-rt_list_vacated gc
-upstream_weakref gc
 
 float_power_rounding libm
 lib_random_distributions libm

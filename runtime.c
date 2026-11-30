@@ -402,6 +402,14 @@ __attribute__((noinline, no_sanitize("address"))) static void scan(const W *p, c
     mstk[msp++] = (uintptr_t)s->size & ~(sizeof(W) - 1);   /* whole pointer words, in bytes */
   }
 }
+#ifdef __wasi__
+/* 1 in a module wasm/spill_roots.py rewrote: around each call that may collect, it stores the
+   references that WebAssembly locals and operand stacks hold in a frame on the linear-memory
+   stack, which the scan reads (wasm/README.md). The pass replaces this body; the volatile read
+   keeps callers from folding it */
+__attribute__((noinline)) static int wasi_roots_spilled(void) { static volatile int spilled; return spilled; }
+int wasi_guest_unrooted;           /* wasm/reactor.c: a direct program whose locals the scan cannot see */
+#endif
 __attribute__((noinline, no_sanitize("address"))) static void mark_roots(void) {
   scan((const W *)((uintptr_t)__builtin_frame_address(0) & ~(uintptr_t)7), (const W *)gc_bottom);
   for (I i = 0; i < gc_nroots; i++) scan((const W *)gc_roots[i], (const W *)gc_roots[i] + 1);
@@ -963,7 +971,8 @@ static void gc_init(char *sb, I **roots, I nroots) {
 #endif
   gc_off = e && !strcmp(e, "off");
 #ifdef __wasi__
-  gc_off = 1;                          /* (WASI, wasm/README.md: the stack scan cannot see WebAssembly's locals) */
+  if (!wasi_roots_spilled() || wasi_guest_unrooted) gc_off = 1;   /* (WASI: the stack scan cannot see
+                                                                         WebAssembly's locals without them) */
 #endif
   gc_stats = e && !strcmp(e, "stats");
   if (!gc_off && (e = getenv("PYSTACHY_GC_STRESS")) && decnum(e, 0) > 0) gc_stress = decnum(e, 0);
@@ -1570,6 +1579,32 @@ Big pys_big_from_float(double d) {             /* int(d): truncated toward zero,
   int e; double m = frexp(fabs(d), &e);        /* |d| = m * 2^e: an integer, 53 bits shifted left */
   Mpz *t = pys_mpz_shift(pys_mpz_from_int((I)ldexp(m, 53)), e - 53, 0);
   return big_of(d < 0 ? pys_mpz_unary(t, 0) : t);
+}
+I pys_round(double d);
+Big pys_big_round(double d) {                  /* round(d): half to even, exactly */
+  /* from 2**52 on, d is whole (NaN fails the test too): int(d)'s value, and its errors */
+  return fabs(d) < 0x1p52 ? big_small(pys_round(d)) : pys_big_from_float(d);
+}
+Big pys_big_round_int(I lo, void *hi, I n) {   /* round(x, n) of an int: x for n >= 0, else the
+                                                  nearest multiple of 10**-n, ties to the even one */
+  if (n >= 0) { Big r = {lo, hi}; return r; }
+  if (!hi && n >= -18) {                       /* 10**18 < 2**63: q * m in 128 bits */
+    I m = 1, q, r;
+    for (I k = n; k; k++) m *= 10;
+    q = lo / m; r = lo % m;
+    if (r < 0) { r += m; q--; }                /* lo = q * m + r, 0 <= r < m */
+    if (2 * r > m || (2 * r == m && (q & 1))) q++;
+    return big_wide((__int128)q * m);
+  }
+  MpzTmp t; Mpz *x = big_mpz(lo, hi, &t);
+  /* |x| < 2**b for b bits, and 10**k >= 2**(b + 1) for k > b: there x rounds to 0, without
+     computing 10**k, which past b bits could exhaust memory (CPython computes it) */
+  if (n < -pys_mpz_bit_length(x)) return big_small(0);
+  Mpz *m = pys_mpz_pow(pys_mpz_from_int(10), -n);
+  Mpz *q = pys_mpz_binop(x, m, 3), *r = pys_mpz_binop(x, m, 4);   /* floor division: 0 <= r < m */
+  I c = pys_mpz_cmp(pys_mpz_shift(r, 1, 0), m);
+  if (c > 0 || (c == 0 && zn(q) && (q->d[0] & 1))) q = pys_mpz_binop(q, pys_mpz_from_int(1), 0);
+  return big_of(pys_mpz_binop(q, m, 2));
 }
 I pys_big_hash(I lo, void *hi) {               /* CPython's: the magnitude modulo 2^61 - 1, then the sign */
   if (hi) return pys_mpz_hash(hi);
@@ -3536,9 +3571,15 @@ LOOKUP I pys_dict_find_int_nobox(Dict *d, I value) {
   }
 }
 
-/* arithmetic: op 0..11 = + - * / // % ** << >> & | ^ (the program runs a class's dunders first) */
+/* arithmetic: op 0..11 = + - * / // % ** << >> & | ^, and 12 = divmod() (the program runs a class's
+   dunders first) */
 /* GC_NO_ROOT(dops): operator names are C string literals. */
-static const char *const dops[] = {"+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^"};
+static const char *const dops[] = {"+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^", "divmod()"};
+static Dyn *dyn_pair(Dyn *x, Dyn *y) {   /* the tuple (x, y), as divmod() returns its quotient and remainder */
+  VTuple *t = pys_alloc(sizeof(VTuple) + 2 * sizeof(I)); t->len = 2;
+  t->a[0] = (I)x; t->a[1] = (I)y;
+  return dtuple(t);
+}
 /* (CPython's text names an in-place operator by its own symbol, **= too, and ** as "** or pow()") */
 static _Noreturn NOMERGE void dyn_unsupported(Dyn *a, Dyn *b, I op, int inplace) {
   failf("TypeError: unsupported operand type(s) for %s%s: '%s' and '%s'", dops[op], inplace ? "=" : op == 6 ? " or pow()" : "", DNAME(a), DNAME(b));
@@ -3569,6 +3610,10 @@ static Dyn *dyn_binop(Dyn *a, Dyn *b, I op, int inplace, int promote) {   /* a O
   if (dnum(a) && dnum(b)) {
     if (promote || dwide(a) || dwide(b)) {
       Big x = dbigint(a), y = dbigint(b);
+      if (op == 12) {   /* (x // y first: its ZeroDivisionError is divmod()'s) */
+        Dyn *q = dboxbig(pys_big_op(x.lo, x.hi, y.lo, y.hi, 3));
+        return dyn_pair(q, dboxbig(pys_big_op(x.lo, x.hi, y.lo, y.hi, 4)));
+      }
       if (op == 3) return pys_dyn_float(pys_big_truediv(x.lo, x.hi, y.lo, y.hi));
       if (op == 6 && (y.hi ? ((Mpz *)y.hi)->size < 0 : y.lo < 0))
         return pys_dyn_float(pys_fpow(pys_big_float(x.lo, x.hi), pys_big_float(y.lo, y.hi)));
@@ -3593,9 +3638,10 @@ static Dyn *dyn_binop(Dyn *a, Dyn *b, I op, int inplace, int promote) {   /* a O
       r = op == 9 ? x & y : op == 10 ? x | y : x ^ y;
       return ka == DK_BOOL && kb == DK_BOOL ? dbool(r) : pys_dyn_int(r);   /* (True & False is a bool) */
     }
+    case 12: { Dyn *q = pys_dyn_int(pys_floordiv(x, y)); return dyn_pair(q, pys_dyn_int(pys_mod(x, y))); }
     }
   }
-  if ((ka == DK_FLOAT || dnum(a)) && (kb == DK_FLOAT || dnum(b)) && op <= 6) {
+  if ((ka == DK_FLOAT || dnum(a)) && (kb == DK_FLOAT || dnum(b)) && (op <= 6 || op == 12)) {
     Big ax = dbigint(a), bx = dbigint(b);
     double x = ka == DK_FLOAT ? dbl(a->v) : pys_big_float(ax.lo, ax.hi), y = kb == DK_FLOAT ? dbl(b->v) : pys_big_float(bx.lo, bx.hi);
     switch (op) {
@@ -3606,6 +3652,11 @@ static Dyn *dyn_binop(Dyn *a, Dyn *b, I op, int inplace, int promote) {   /* a O
     case 4: return pys_dyn_float(pys_ffloordiv(x, y));
     case 5: return pys_dyn_float(pys_fmod(x, y));
     case 6: return pys_dyn_float(pys_fpow(x, y));
+    case 12: {   /* (CPython's float_divmod, whose quotient and remainder // and % give) */
+      if (y == 0) pys_fail("ZeroDivisionError: float divmod()");
+      Dyn *q = pys_dyn_float(pys_ffloordiv(x, y));
+      return dyn_pair(q, pys_dyn_float(pys_fmod(x, y)));
+    }
     }
   }
   if (op == 0 && dseq(a)) {
@@ -3690,6 +3741,39 @@ static Dyn *dyn_unary(Dyn *a, I op, int promote) {   /* op 0..3: - + ~ abs */
 }
 Dyn *pys_dyn_unary(Dyn *a, I op) { return dyn_unary(a, op, 0); }
 Dyn *pys_dyn_unary_promote(Dyn *a, I op) { return dyn_unary(a, op, 1); }
+/* round(x, nd) of an int x past 64 bits, or in a module that promotes ints, for nd < 0: the
+   nearest multiple of m = 10**-nd, a tie to the even multiple, as CPython's _PyLong_DivmodNear
+   gives it; 0 where |x| < m / 2, without making m */
+static Dyn *dyn_round_big(Big x, I nd) {
+  if (nd < -pys_big_bit_length(x.lo, x.hi)) return pys_dyn_int(0);
+  Big m = pys_big_op(10, NULL, -nd, NULL, 10);
+  Big q = pys_big_op(x.lo, x.hi, m.lo, m.hi, 3), r = pys_big_op(x.lo, x.hi, m.lo, m.hi, 4);   /* (0 <= r < m) */
+  Big twice = pys_big_op(r.lo, r.hi, 2, NULL, 2);
+  I c = pys_big_cmp(twice.lo, twice.hi, m.lo, m.hi);
+  if (c > 0 || (c == 0 && pys_big_op(q.lo, q.hi, 1, NULL, 5).lo)) q = pys_big_op(q.lo, q.hi, 1, NULL, 0);
+  return dboxbig(pys_big_op(q.lo, q.hi, m.lo, m.hi, 2));
+}
+/* round(x) (n NULL) and round(x, n) of an int, a bool or a float, as int.__round__ and
+   float.__round__ give them; the program runs a class's own __round__ first, and passes the
+   __index__() of an object n. An exact int stays itself where no digits are dropped, as
+   CPython's does; a float rounds half to even, to an int, or with n to a float */
+static Dyn *dyn_round(Dyn *x, Dyn *n, int promote) {
+  int k = DKIND(x);
+  if (!dnum(x) && k != DK_FLOAT) failf("TypeError: type %s doesn't define __round__ method", DNAME(x));
+  if (n && !dnum(n)) failf("TypeError: '%s' object cannot be interpreted as an integer", DNAME(n));
+  /* (an n past 64 bits is clipped, as PyNumber_AsSsize_t clips it for float.__round__) */
+  I nd = !n ? 0 : !dwide(n) ? n->v : ((Mpz *)n->v)->size < 0 ? INT64_MIN : INT64_MAX;
+  if (k == DK_FLOAT) {
+    double d = dbl(x->v);
+    if (n) return pys_dyn_float(pys_round_n(d, nd));
+    return promote ? dboxbig(pys_big_from_float(nearbyint(d))) : pys_dyn_int(pys_round(d));
+  }
+  if (!n || nd >= 0) return k == DK_INT ? x : pys_dyn_int(x->v);   /* (round(True) is 1) */
+  if (promote || dwide(x)) return dyn_round_big(dbigint(x), nd);
+  return pys_dyn_int(pys_round_int(x->v, nd));
+}
+Dyn *pys_dyn_round(Dyn *x, Dyn *n) { return dyn_round(x, n, 0); }
+Dyn *pys_dyn_round_promote(Dyn *x, Dyn *n) { return dyn_round(x, n, 1); }
 
 /* len(), items, membership and iteration of the builtin containers and str */
 I pys_dyn_len(Dyn *x) {
@@ -6398,6 +6482,41 @@ Exc *pys_exc_begin(void *ue, I mark) { /* a landing starts: put right what the r
    passes (tb_frame), which the frames past the handler's continue when the same exception is
    raised again: the handler's own frame keeps the line where the exception reached it, as
    CPython's traceback does. */
+#if (defined(__linux__) && defined(__LP64__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__) || defined(__wasi__)
+static void tb_source(const char *path, uint64_t line) {   /* that line of the file, stripped, as CPython shows it */
+  FILE *f = fopen(path, "r");
+  char *s = 0;
+  size_t cap = 0;
+  ssize_t len;
+  if (!f) return;
+  for (uint64_t i = 1; (len = getline(&s, &cap, f)) >= 0; i++)
+    if (i == line) {
+      char *p = s, *e = s + len;
+      while (p < e && isspace((unsigned char)*p)) p++;
+      while (e > p && isspace((unsigned char)e[-1])) e--;
+      if (e > p) { fputs("    ", stderr); fwrite(p, 1, (size_t)(e - p), stderr); fputc('\n', stderr); }
+      break;
+    }
+  free(s);
+  fclose(f);
+}
+typedef struct { char path[4096]; uint64_t line; const char *name; long count; int any; } Shown;   /* the last frame */
+static void tb_repeated(const Shown *s) {   /* CPython's recursion cutoff: a frame's fourth and later repetitions */
+  if (s->count > 3) fprintf(stderr, "  [Previous line repeated %ld more time%s]\n", s->count - 3, s->count > 4 ? "s" : "");
+}
+static void tb_show(Shown *s, const char *path, uint64_t line, const char *name) {
+  if (strcmp(path, s->path) || line != s->line || strcmp(name, s->name)) {
+    tb_repeated(s);
+    snprintf(s->path, sizeof s->path, "%s", path); s->line = line; s->name = name; s->count = 0;
+  }
+  if (++s->count > 3) return;
+  if (!s->any) fputs("Traceback (most recent call last):\n", stderr);
+  s->any = 1;
+  const char *own = strrchr(name, '.');   /* its own name, as CPython's co_name, not the qualified one */
+  fprintf(stderr, "  File \"%s\", line %llu, in %s\n", path, (unsigned long long)line, own ? own + 1 : name);
+  tb_source(path, line);
+}
+#endif
 #if defined(__linux__) && defined(__LP64__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 enum { TBMAX = 4096 };                 /* the frames kept, the innermost (a RecursionError has about 1,000) */
 static uintptr_t tb_ip[TBMAX];         /* their return addresses, less one (in the call), innermost first */
@@ -6683,39 +6802,6 @@ static void tb_image(Image *m) {       /* the executable's segments, where the k
   for (int i = 0; m->ph && i < m->n; i++)
     if (m->ph[i].p_type == PT_PHDR) m->bias = (uintptr_t)m->ph - m->ph[i].p_vaddr;   /* (none: not position-independent) */
 }
-static void tb_source(const char *path, uint64_t line) {   /* that line of the file, stripped, as CPython shows it */
-  FILE *f = fopen(path, "r");
-  char *s = 0;
-  size_t cap = 0;
-  ssize_t len;
-  if (!f) return;
-  for (uint64_t i = 1; (len = getline(&s, &cap, f)) >= 0; i++)
-    if (i == line) {
-      char *p = s, *e = s + len;
-      while (p < e && isspace((unsigned char)*p)) p++;
-      while (e > p && isspace((unsigned char)e[-1])) e--;
-      if (e > p) { fputs("    ", stderr); fwrite(p, 1, (size_t)(e - p), stderr); fputc('\n', stderr); }
-      break;
-    }
-  free(s);
-  fclose(f);
-}
-typedef struct { char path[4096]; uint64_t line; const char *name; long count; int any; } Shown;   /* the last frame */
-static void tb_repeated(const Shown *s) {   /* CPython's recursion cutoff: a frame's fourth and later repetitions */
-  if (s->count > 3) fprintf(stderr, "  [Previous line repeated %ld more time%s]\n", s->count - 3, s->count > 4 ? "s" : "");
-}
-static void tb_show(Shown *s, const char *path, uint64_t line, const char *name) {
-  if (strcmp(path, s->path) || line != s->line || strcmp(name, s->name)) {
-    tb_repeated(s);
-    snprintf(s->path, sizeof s->path, "%s", path); s->line = line; s->name = name; s->count = 0;
-  }
-  if (++s->count > 3) return;
-  if (!s->any) fputs("Traceback (most recent call last):\n", stderr);
-  s->any = 1;
-  const char *own = strrchr(name, '.');   /* its own name, as CPython's co_name, not the qualified one */
-  fprintf(stderr, "  File \"%s\", line %llu, in %s\n", path, (unsigned long long)line, own ? own + 1 : name);
-  tb_source(path, line);
-}
 static void traceback(Exc *e) {        /* "Traceback (most recent call last):" and e's frames (a program without
                                           try or with: the frames now), where line tables give some */
   Shown shown = {0}, held = {0};       /* (held: the frame before it is shown, the innermost one perhaps never) */
@@ -6750,6 +6836,72 @@ static void traceback(Exc *e) {        /* "Traceback (most recent call last):" a
   }
   if (have && !drop) tb_show(&shown, held.path, held.line, held.name);   /* (drop: a RecursionError's entry check) */
   tb_repeated(&shown);
+}
+#elif defined(__wasi__)
+/* (WebAssembly code has no return addresses to read: its host reads the engine's stack. tb_begin
+   asks it to keep the stack of e's raise; traceback reads that stack, or the stack now for an
+   exception that no raise kept: the program's frames, innermost first, each as the offset in the
+   program's module of its call, which the module's pystachy.lines section maps to a line
+   (tir_wasm.py's lines_section). A host or a module without them shows the last line alone.) */
+enum { TBMAX = 4096 };
+__attribute__((import_module("pystachy"), import_name("trace"))) void host_trace(void);
+__attribute__((import_module("pystachy"), import_name("frames"))) int host_frames(int kept, uint32_t *at, int max);
+__attribute__((import_module("pystachy"), import_name("lines"))) uint32_t host_lines(uint8_t *to, uint32_t size);
+static uint32_t tb_at[TBMAX];
+static int tb_drop;
+static void tb_frame(struct _Unwind_Context *ctx) { (void)ctx; }
+static void tb_begin(Exc *e) {
+  if (e != xr.tb) { xr.tb = e; tb_drop = tb_entry; tb_entry = 0; host_trace(); }
+}
+static uint32_t tb_word(const uint8_t **p, const uint8_t *e) {   /* a little-endian word (0 past the end) */
+  uint32_t v = 0;
+  if (e - *p < 4) { *p = e; return 0; }
+  memcpy(&v, *p, 4); *p += 4;
+  return v;
+}
+static const char **tb_strings(const uint8_t **p, const uint8_t *e, uint32_t *n) {   /* a count, then
+                                       each string's length, its bytes and a NUL: pointers to them */
+  *n = tb_word(p, e);
+  const char **v = *n <= (uint32_t)(e - *p) ? malloc((*n + 1) * sizeof *v) : 0;
+  for (uint32_t i = 0; v && i < *n; i++) {
+    uint32_t len = tb_word(p, e);
+    if (len >= (uint32_t)(e - *p) || (*p)[len]) { free(v); return 0; }
+    v[i] = (const char *)*p; *p += len + 1;
+  }
+  return v;
+}
+static void traceback(Exc *e) {
+  int kept = e && e == xr.tb, drop = kept ? tb_drop : tb_entry, have = 0;
+  uint32_t size = host_lines(0, 0), nfiles = 0, nnames = 0, nrows = 0;
+  if (!size) return;
+  int n = host_frames(kept, tb_at, TBMAX);
+  uint8_t *b = n > 0 ? malloc(size) : 0;
+  const char **files = 0, **names = 0;
+  if (b && host_lines(b, size) == size) {
+    const uint8_t *p = b, *end = b + size, *rows;
+    if (tb_word(&p, end) == 1 && (files = tb_strings(&p, end, &nfiles)) && (names = tb_strings(&p, end, &nnames))) {
+      nrows = tb_word(&p, end);
+      rows = p;
+      if (nrows > (uint32_t)(end - p) / 16) nrows = 0;
+      Shown shown = {0}, held = {0};     /* (as the DWARF reader's: the innermost frame shown last, if at all) */
+      for (int i = n - 1; i >= 0; i--) {
+        uint32_t lo = 0, hi = nrows, r[4];
+        while (lo < hi) {              /* the row of this frame's call */
+          uint32_t mid = lo + (hi - lo) / 2, at;
+          memcpy(&at, rows + 16 * mid, 4);
+          if (at < tb_at[i]) lo = mid + 1; else hi = mid;
+        }
+        if (lo == nrows) continue;
+        memcpy(r, rows + 16 * lo, 16);
+        if (r[0] != tb_at[i] || r[1] >= nnames || r[2] >= nfiles || !r[3] || !strncmp(names[r[1]], "<generated", 10)) continue;
+        if (have) tb_show(&shown, held.path, held.line, held.name);
+        snprintf(held.path, sizeof held.path, "%s", files[r[2]]); held.line = r[3]; held.name = names[r[1]]; have = 1;
+      }
+      if (have && !drop) tb_show(&shown, held.path, held.line, held.name);
+      tb_repeated(&shown);
+    }
+  }
+  free(files); free(names); free(b);
 }
 #else                                  /* (elsewhere: the last line alone) */
 static void tb_frame(struct _Unwind_Context *ctx) { (void)ctx; }

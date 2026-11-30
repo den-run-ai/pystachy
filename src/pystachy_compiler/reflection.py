@@ -546,7 +546,7 @@ def gen_refl_dynamic_type(self, v: Val) -> None:
         self.place(miss)
     # Function, generator and builtin iterator layouts have canonical Python
     # names. User classes were tested by their dense class IDs above, never name.
-    names = "function method generator list_iterator tuple_iterator dict_keyiterator str_ascii_iterator list_reverseiterator dict_reversekeyiterator reversed range_iterator".split()
+    names = "function method builtin_function_or_method generator list_iterator tuple_iterator dict_keyiterator str_ascii_iterator list_reverseiterator dict_reversekeyiterator reversed range_iterator".split()
     name = self.dyn_type_name(v)
     for n in names:
         hit = self.label()
