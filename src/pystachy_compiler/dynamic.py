@@ -4437,18 +4437,26 @@ def gen_dyn_builtin_methods(self, f: FnInfo, key: str, o: Val, args: list[Val]) 
                 other = self.label()
                 self.cbr(self.dyn_test(args[0], ["vtuple[dyn]"]), tup, other)
                 self.place(tup)
-                self.dyn_return(f, dyn_affix_any(self, x, m, args[0], an[1:]))
+                self.dyn_return(f, dyn_affix_any(self, x, m, args[0], args[1:n]))
                 self.place(other)
             r = self.expr(mk("call", "", line, [mk("attr", m, line, [self.vnode(x)])] + an), "")
             self.dyn_return(f, self.dyn_fresh(r))
         self.place(nxt)
 
 
-def dyn_affix_any(self, x: Val, m: str, tup: Val, rest: list[Node]) -> Val:
+def dyn_affix_any(self, x: Val, m: str, tup: Val, bounds: list[Val]) -> Val:
     # x.m(t, ...) of a str x and a tuple t held in Any, m startswith or endswith: whether one of
     # t's items is such an affix, tried in turn, as CPython's tailmatch loop answers, with its
     # TypeError for an item that is no str where the loop reaches it (an earlier match answers
-    # first). Each try is typed code's m of x and the item, with the call's other arguments
+    # first). Each try is typed code's m of x and the item, with the call's bounds, which are
+    # converted and checked once first, as CPython's stringlib_parse_args_finds does before it
+    # reads t: each __index__() runs once, and an empty t still rejects a bound that is no index
+    rest: list[Node] = []
+    for b in bounds:
+        c = index_value(self, b)
+        ok = self.scalar("or", [Val(self.dyn_test(c, ["None"]), "bool"), Val(self.dyn_test(c, ["int", "bool"]), "bool")])
+        self.guard(self.scalar("xor", [Val(ok, "bool"), Val("true", "bool")]), "TypeError: slice indices must be integers or None or have an __index__ method")
+        rest.append(self.vnode(c))
     tv = self.dyn_payload(tup, "vtuple[dyn]")
     count = Val(self.mload("int", tv.v), "int")
     entry = self.cur
