@@ -74,6 +74,19 @@ class WasmSourceTests(unittest.TestCase):
             self.assertIn(b"WASM_EH", invalid.stderr)
             self.assertEqual(invalid.stdout, b"")
 
+    def test_a_source_path_that_is_not_utf8_keeps_its_bytes_in_the_lines_section(self):
+        # (POSIX paths are bytes: Python names an undecodable one with surrogate escapes, and the
+        # lines section must give runtime.c's traceback the same bytes to open)
+        with tempfile.TemporaryDirectory() as directory:
+            program = os.path.join(os.fsencode(directory), b"bad_\xff.py")
+            with open(program, "wb") as f:
+                f.write(b"print(42)\n")
+            out = os.path.join(os.fsencode(directory), b"out.wasm")
+            result = source_command(program, out)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with open(out, "rb") as f:
+                self.assertIn(b"bad_\xff.py\x00", f.read())
+
     def test_refusal_reuses_finalized_ir_and_frontend_errors_stay_errors(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
