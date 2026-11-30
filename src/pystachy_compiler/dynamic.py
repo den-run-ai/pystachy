@@ -3785,8 +3785,11 @@ def dyn_generator_arms(self, key: str, o: Val, args: list[Val]) -> None:
 def dyn_generator_call(self, key: str, method: str, handle: Val, args: list[Val]) -> None:
     # g.send(v) or g.close() of a generator held in Any, as typed code compiles them (gen_send,
     # gen_close), with CPython's TypeError for other arguments, once they are evaluated. A
-    # generator whose send type is None reads no sent value: send(None) is next(g), another value
-    # resumes it so too, but raises CPython's TypeError where g has not started
+    # generator whose send type is None takes None: send(None) is next(g), and another value
+    # raises CPython's TypeError where g has not started. A started one resumes so too where no
+    # generator function of its type uses a yield's value (or yields from another, which CPython
+    # sends it on to): its value is unread, as in CPython. Else another value raises the
+    # TypeError that typed code's send() of it reports at compile time (genreads)
     n = shape_npos(key)
     named = len(shape_kws(key))
     if named > 0:
@@ -3809,6 +3812,8 @@ def dyn_generator_call(self, key: str, method: str, handle: Val, args: list[Val]
     fresh = self.num_cmp("==", Val(self.mload("int", self.maddr("int", p, str(GENSTATE))), "int"), Val(str(GENNEW), "int")).v
     some = self.scalar("xor", [Val(self.dyn_test(args[0], ["None"]), "bool"), Val("true", "bool")])
     self.guard(self.scalar("and", [Val(fresh, "bool"), Val(some, "bool")]), "TypeError: can't send non-None value to a just-started generator")
+    if handle.t in self.genreads or "" in self.genreads:
+        self.guard(some, "TypeError: cannot send a value other than None to a generator whose send type is None: annotate its generator function -> Generator[Y, S, R]")
     self.ret_(self.dyn_box(self.gen_next_value(handle, Val("", ""))))
 
 
@@ -5217,7 +5222,7 @@ def gen_dyn_dispatchers(self) -> bool:
     # record, and a later ordinary call can compile an imported initializer.
     # Revisit construction arms for both changes without retaining new state.
     constructors = len([c for c in self.classes if "@pys.refl.c." + c in self.reflrecs and dyn_class_initializer(self, c) is not None])
-    sig = f"{len(self.dynclasses)} {len(self.dynfns)} {len(self.dynfuncs)} {len(self.dyntypes)} {len(self.reflrecs)} {constructors}"
+    sig = f"{len(self.dynclasses)} {len(self.dynfns)} {len(self.dynfuncs)} {len(self.dyntypes)} {len(self.reflrecs)} {constructors} {len(self.genreads)}"
     if sig == self.dynsig:
         return False
     self.dynsig = sig
@@ -5235,7 +5240,7 @@ def gen_dyn_dispatchers(self) -> bool:
         # Settle that universe before optional packed adapters introduce more
         # operations; their proof must not become stale on a subsequent pass.
         ready = len([c for c in self.classes if "@pys.refl.c." + c in self.reflrecs and dyn_class_initializer(self, c) is not None])
-        now = f"{len(self.dynclasses)} {len(self.dynfns)} {len(self.dynfuncs)} {len(self.dyntypes)} {len(self.reflrecs)} {ready}"
+        now = f"{len(self.dynclasses)} {len(self.dynfns)} {len(self.dynfuncs)} {len(self.dyntypes)} {len(self.reflrecs)} {ready} {len(self.genreads)}"
         if dyn_packed_work(self) != work or now != sig or any(g.ll in self.called and g.ll not in self.compiled and not g.generic for g in self.lazy.values()):
             self.dynsig = ""
             return True

@@ -379,6 +379,12 @@ The prototype's [operation matrix](../dynamic-any.md#operations),
 [deviations](../dynamic-any.md#deviations) define comparison adapters, field writes,
 iteration, reflection and identity limits.
 
+`send()` through `Any` of a value other than `None` to a generator whose send type is `None` (no
+`Generator[Y, S, R]` annotation) raises `TypeError` where a generator function of its type uses a
+yield's value or yields from another; CPython delivers the value. See the
+[direct](../../tests/deviations/dynany_generator_send_lost.py) and
+[`yield from`](../../tests/deviations/dynany_generator_send_lost_from.py) cases.
+
 ### Promoting ints (opt-in prototype)
 
 `# pystachy: python-int` enables integer promotion past 64 bits. The
