@@ -318,6 +318,43 @@ class ManagedToolchainTests(unittest.TestCase):
                     server.shutdown()
             self.assertEqual(archive.read_bytes(), payload)
 
+    def test_download_real_mirror_refusing_urllib_agent(self):
+        # Ubuntu's archive and ports mirrors refuse urllib's default User-Agent with 403
+        payload = b"LLVM archive"
+
+        class Unavailable(socketserver.BaseRequestHandler):
+            def handle(self):
+                self.request.recv(4096)
+                self.request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+
+        class Mirror(socketserver.BaseRequestHandler):
+            def handle(self):
+                head = self.request.recv(4096)
+                if b"user-agent: python-urllib" in head.lower():
+                    self.request.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    return
+                self.request.sendall(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%b"
+                    % (len(payload), payload))
+
+        with (socketserver.ThreadingTCPServer(("127.0.0.1", 0), Unavailable) as snapshot,
+              socketserver.ThreadingTCPServer(("127.0.0.1", 0), Mirror) as mirror,
+              tempfile.TemporaryDirectory() as directory,
+              patch.dict(toolchain.os.environ, {"no_proxy": "127.0.0.1", "NO_PROXY": "127.0.0.1"}),
+              patch("time.sleep")):
+            for server in (snapshot, mirror):
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+            archive = Path(directory) / "archive"
+            try:
+                toolchain.download(
+                    f"http://127.0.0.1:{snapshot.server_address[1]}/package.deb",
+                    hashlib.sha256(payload).hexdigest(), archive,
+                    fallback_url=f"http://127.0.0.1:{mirror.server_address[1]}/package.deb")
+            finally:
+                for server in (snapshot, mirror):
+                    server.shutdown()
+            self.assertEqual(archive.read_bytes(), payload)
+
     def test_download_does_not_retry_checksum_mismatches(self):
         with (tempfile.TemporaryDirectory() as directory,
               patch.object(toolchain, "urlopen", return_value=io.BytesIO(b"wrong archive")) as fetch,
