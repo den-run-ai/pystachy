@@ -196,6 +196,33 @@ entry:
             emit(mixed)
 
     @unittest.skipUnless(shutil.which("node"), "node runs the module")
+    def test_long_chains_of_blocks_and_merges_take_no_recursion(self):
+        # 300 if statements in a row (each a merge node the next one's dominator) and 300 blocks
+        # that each branch to the next: structured emission keeps its pending work on a stack, so
+        # neither nests Python calls per block (the default recursion limit allows 1,000)
+        lines = ["module complete {", "  global @g type=int", "}", "function @main.init() -> None kind=block {",
+                 "entry:", "  br -> c0"]
+        for k in range(300):
+            lines += [f"c{k}:", f"  %t{k} = mem.load (&int @g) : int", f"  %b{k} = num.cmp == (int %t{k}, int {k}) : bool",
+                      f"  cbr (bool %b{k}) -> y{k}, n{k}", f"y{k}:", f"  mem.store (&int @g, int {k + 1})",
+                      f"  br -> c{k + 1}", f"n{k}:", f"  br -> c{k + 1}"]
+        lines += ["c300:", "  br -> d0"] + [f"d{k}:\n  br -> d{k + 1}" for k in range(300)] + ["d300:", "  ret", "}"]
+        emitter = T.Emitter(T.parse("\n".join(lines) + "\n"))
+        script = """
+const mod = new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]));
+const memory = new WebAssembly.Memory({initial: 1});
+const instance = new WebAssembly.Instance(mod, {env: {memory, data: 0}, rt: {pys_recursion_state: 0}});
+instance.exports.init();
+console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2]), true)));
+"""
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "chain.wasm"
+            path.write_bytes(emitter.module())
+            run = subprocess.run(["node", "-e", script, str(path), str(emitter.addr["@g"])],
+                                 check=True, capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.stdout.strip(), "300")
+
+    @unittest.skipUnless(shutil.which("node"), "node runs the module")
     def test_generator_resumes_at_the_yielding_phi_predecessor(self):
         source = """module complete {
   global @seed type=int
