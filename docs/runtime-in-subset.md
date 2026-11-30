@@ -260,7 +260,9 @@ conservative scan sees it in a local as it sees a C pointer.
 
 A record is one of `runtime.c`'s structs, listed with its fields in `RTRECORDS`
 (`specs.py`): `Str`, `List`, `VTuple`, `Dict`, `Set`, the text `Buf` that `repr` grows, a
-dynamic value's `Dyn` and `DynType`, and a class's reflection record `ReflRec`. The compiler addresses a field
+dynamic value's `Dyn` and `DynType`, a class's reflection records (`ReflRec`, `ReflName`,
+`ReflField`), an exception class's `ExcClass` and a promoting int's two words, `Big`. The
+compiler addresses a field
 through the record's LLVM type, so the target's layout places it; wasm32's four-byte
 pointers need no second spelling. `tools/check_runtime.py` compares each record with the
 struct that clang compiles. A field holds a word or an address, and reading one as the

@@ -1,0 +1,118 @@
+// Code mode without Node: compile Python source with the source compiler built as Wasm (wasm/build.sh
+// compiler-wasm) and run the result on the runtime reactor, in this thread, with host tools. A browser
+// page or Web Worker, Deno or Node can import it; it needs WebAssembly, fetch for URLs, and crypto.
+// Programs that the direct emitter refuses need the LLVM fallback, which has no Wasm build: compile
+// rejects them with code 3.
+import { runProgramAsync } from "./link.mjs";
+import { checkTools } from "./tools.mjs";
+import { MemoryWasi } from "./wasi.mjs";
+
+const HOME = "/pystachy";
+const MAGIC = "PYSTACHY-LIB 1\n";
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+async function load(source) {
+  if (source instanceof WebAssembly.Module) return source;
+  if (typeof source === "string" || source instanceof URL) {
+    const response = await fetch(source);
+    if (!response.ok) throw new Error(`cannot fetch ${source}: ${response.status}`);
+    return WebAssembly.compile(await response.arrayBuffer());
+  }
+  return WebAssembly.compile(source);
+}
+
+function joined(chunks) {
+  const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+  let at = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, at);
+    at += chunk.length;
+  }
+  return out;
+}
+
+// A bundle of lib/'s files (wasm/bundle.mjs): the magic line, then for each file its UTF-8 path
+// relative to lib/, a newline, its byte length in decimal, a newline and its bytes.
+export function unbundle(bytes) {
+  const data = new Uint8Array(bytes);
+  if (decoder.decode(data.subarray(0, MAGIC.length)) !== MAGIC) throw new Error("not a Pystachy library bundle");
+  const files = new Map();
+  let at = MAGIC.length;
+  const line = () => {
+    const end = data.indexOf(10, at);
+    if (end < 0) throw new Error("truncated Pystachy library bundle");
+    const text = decoder.decode(data.subarray(at, end));
+    at = end + 1;
+    return text;
+  };
+  while (at < data.length) {
+    const path = line();
+    const size = Number(line());
+    if (!Number.isSafeInteger(size) || at + size > data.length) throw new Error(`invalid size for ${path} in library bundle`);
+    files.set(path, data.slice(at, at + size));
+    at += size;
+  }
+  return files;
+}
+
+// runtime and compiler: runtime.wasm and wasm_from_source.wasm, as URLs, bytes or compiled
+// modules; library: lib/'s files, a Map of relative paths to bytes, a bundle's bytes or its URL.
+// compile(source) resolves to a WebAssembly.Module; run(module, options) to the exit status,
+// where options are args (with argv[0]), env, stdin (a string or bytes), stdout and stderr
+// (functions given each chunk of bytes written), tools (a Map of synchronous functions from a
+// string to a string) and files (a Map of absolute paths to bytes, which the program reads and
+// may change). Each call has fresh memory, and no files but those.
+export function createWebCodeMode({ runtime, compiler, library }) {
+  let ready;
+  const prepare = () => {
+    ready ??= Promise.all([
+      load(runtime), load(compiler),
+      library instanceof Map ? library
+        : typeof library === "string" || library instanceof URL
+          ? fetch(library).then((r) => {
+            if (!r.ok) throw new Error(`cannot fetch ${library}: ${r.status}`);
+            return r.arrayBuffer();
+          }).then(unbundle)
+          : unbundle(library),
+    ]).catch((error) => {
+      ready = undefined;
+      throw error;
+    });
+    return ready;
+  };
+
+  async function compile(source) {
+    if (typeof source !== "string") throw new TypeError("expected Python source text");
+    const [, compilerModule, lib] = await prepare();
+    const files = new Map();
+    for (const [path, bytes] of lib) files.set(`${HOME}/lib/${path}`, bytes);
+    const output = [], diagnostics = [];
+    const wasi = new MemoryWasi({
+      args: ["wasm_from_source", "-", "-"], env: { PYSTACHY_HOME: HOME, PWD: "/" }, files,
+      stdin: encoder.encode(source), stdout: (b) => output.push(b), stderr: (b) => diagnostics.push(b),
+    });
+    const status = await runProgramAsync(compilerModule, undefined, {
+      wasi, io: wasi.getImportObject().wasi_snapshot_preview1, writeError: (text) => diagnostics.push(encoder.encode(text)),
+    });
+    if (status !== 0) {
+      const message = decoder.decode(joined(diagnostics)).trimEnd();
+      throw Object.assign(new Error(message || `Wasm compilation exited with ${status}`), { code: status });
+    }
+    return WebAssembly.compile(joined(output));
+  }
+
+  async function run(module, {
+    args = ["program"], env = {}, stdin = "", stdout = () => {}, stderr = () => {}, tools, files = new Map(),
+  } = {}) {
+    checkTools(tools);
+    if (!(files instanceof Map)) throw new TypeError("files must be a Map of absolute paths to bytes");
+    const [runtimeModule] = await prepare();
+    const wasi = new MemoryWasi({ args, env, files, stdin: typeof stdin === "string" ? encoder.encode(stdin) : stdin, stdout, stderr });
+    return runProgramAsync(await load(module), runtimeModule, {
+      wasi, io: wasi.getImportObject().wasi_snapshot_preview1, tools, writeError: (text) => stderr(encoder.encode(text)),
+    });
+  }
+
+  return { compile, run, codeMode: async (source, options) => run(await compile(source), options) };
+}
