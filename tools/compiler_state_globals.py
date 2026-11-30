@@ -28,6 +28,8 @@ dynamic.XCMP dynamic.XOPS dynamic.BINOPS dynamic.UNOPS dynamic.CMPOPS
 dynamic.BINDUNDERS dynamic.BUILTIN dynamic_proof.BUILTIN_KINDS dynamic_proof.BUILTIN_PAYLOADS
 dynamic_proof.BOX_TAGS expressions.ORDERS expressions.CMPDUNDERS
 ir.NONUMS ir.NOVALS ir.NOLABELS ir.OPERAND_KINDS
+dynamic_proof.NO_TYPES union_state.NO_DOMAINS union_state.NO_NAMES union_state.NO_IMPLICATIONS
+union_state.NO_TRUTHS union_state.NO_FACTS union_state.NO_TAGS
 lexer.KEYWORDS lexer.OPS lexer.ESCAPES lexer.PREFIXES lexer.NONPRINT lexer.NOTID
 loader.ENUM_NAMES loader.ENUM_BASES loader.ENUM_HOOKS loader.FUNCTOOLS_NAMES loader.ORDERINGS loader.QUIET_CALLS loader.ONCE_DYNAMIC loader.LOCAL_CLASS_DECOS loader.LOCAL_METHOD_DECOS
 loader.ENUM_BOUNDARIES loader.ENUM_CHECKS loader.ENUM_ELSEWHERE loader.ENUM_UNCALLED
@@ -101,6 +103,15 @@ RETAINED = {
     "union_state.KEY_VALUES": "process-lifetime memo of proof keys' values; entry k is always k[k.find(':') + 1:]",
     "union_state.CONSTANT_REPS": "process-lifetime memo of a join's constant representatives; entry n is always 'c:' + n",
     "union_state.VALUE_REPS": "process-lifetime memo of a join's variable representatives; entry n is always 'v:' + n",
+    "union_state.PREFIXED": "process-lifetime memo of proof keys; entry [p][n] is always p + n",
+    # Names the verifier makes again in every proof and pass (#1644), each a pure function of its key.
+    "ir.SLOT_FLAGS": "process-lifetime memo of flag slots' registers; entry [s][n] is always '%' + s + '.def.' + str(n)",
+    "ir.SLOT_STACK": "process-lifetime memo of stack tuples' registers; entry n is always '%stk.' + str(n)",
+    "ir.SLOT_NAMES": "process-lifetime memo of other slots' registers; entry [s][n] is always '%' + s + '.' + str(n)",
+    "ir.PARAMS": "process-lifetime memo of parameter names; entry j is always '%a' + str(j)",
+    "ir.PARAM_IDS": "process-lifetime memo of identity companions' names; entry j is always '%aid' + str(j)",
+    "ir.ADDRESSES": "process-lifetime memo of address types; entry t is always '&' + t",
+    "ircheck.INNERS": "process-lifetime memo of the types-column constraints' inner parts of types, a pure function of both",
 }
 # Retained means observed policy, not proof that retaining semantic state is safe.
 # Keep #767 open for those contracts and for indirect mutation/alias effects.
@@ -145,11 +156,18 @@ WRITERS = {
     "union_state.KEY_VALUES": {"union_state.key_value"},
     "union_state.CONSTANT_REPS": {"union_state.join_rep"},
     "union_state.VALUE_REPS": {"union_state.join_rep"},
+    "union_state.PREFIXED": {"union_state.pkey"},
+    "ir.SLOT_FLAGS": {"ir.slot_register"},
+    "ir.SLOT_STACK": {"ir.slot_register"},
+    "ir.SLOT_NAMES": {"ir.slot_register"},
+    "ir.PARAMS": {"ir.param_name"},
+    "ir.PARAM_IDS": {"ir.param_name"},
+    "ir.ADDRESSES": {"ir.address_type"},
+    "ircheck.INNERS": {"ircheck.constraint_inner"},
 }
-# gen_verify borrows NOLABELS as out, then copies before append/extend.
-# The conservative alias scan cannot prove that control flow; this local is a
-# reviewed exception, not permission for a direct write to the shared sentinel.
-ALIASES = {("ir.NOLABELS", "ircheck.gen_verify", "out")}
+# Reviewed locals that alias a shared sentinel the conservative alias scan cannot prove
+# unwritten: none now (gen_verify collects successors in a list of its own, #1644).
+ALIASES: set[tuple[str, str, str]] = set()
 MUTATORS = {"append", "extend", "insert", "pop", "remove", "clear", "update", "setdefault",
             "sort", "reverse", "add", "discard", "popitem", "difference_update",
             "intersection_update", "symmetric_difference_update", "__setitem__", "__delitem__",

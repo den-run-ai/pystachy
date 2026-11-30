@@ -25,15 +25,15 @@ static class's domain.
 """
 from __future__ import annotations
 
-from src.pystachy_compiler.dataflow import flow_targets, forward_fixpoint, live_values
+from src.pystachy_compiler.dataflow import flow_targets, forward_fixpoint, live_values, truth_read
 from src.pystachy_compiler.ir import Blk, IFn, Ins, slot_register, tmpname
 from src.pystachy_compiler.symbols import ClassInfo
-from src.pystachy_compiler.union_state import UnionState, union_join
+from src.pystachy_compiler.union_state import LiveAt, UnionState, union_join
 from src.pystachy_compiler.utils import is_opt, is_union, umembers
 
 
 class ClassProof:
-    def __init__(self, fn: IFn, classes: dict[str, ClassInfo], members: dict[str, list[str]], types: dict[str, str], reads: dict[str, dict[str, bool]]):
+    def __init__(self, fn: IFn, classes: dict[str, ClassInfo], members: dict[str, list[str]], types: dict[str, str], reads: dict[str, dict[str, bool]], live: dict[str, LiveAt] | None = None, blocks: dict[str, int] | None = None):
         # fn's reads (ircheck.class_reads): each value an operand reads at a narrower class, with
         # those classes; types: each value's type where it is defined (ir.value_definitions);
         # members: for each class named here, the classes that may have objects and derive
@@ -44,7 +44,8 @@ class ClassProof:
         self.types = types
         self.reads = reads
         self.base: dict[str, list[str]] = {}
-        self.blocks: dict[str, int] = {}
+        # (each label's block's position: gen_verify's, where it gives it, #1644)
+        self.blocks: dict[str, int] = {} if blocks is None else blocks
         self.private: dict[str, str] = {}
         self.bad: list[str] = []
         self.badblocks: list[str] = []
@@ -137,7 +138,8 @@ class ClassProof:
                 self.base[self.private[slot_register(i)]] = self.domain(i.t)
         for bn in range(len(fn.blocks)):
             b = fn.blocks[bn]
-            self.blocks[b.label] = bn
+            if blocks is None:
+                self.blocks[b.label] = bn
             for i in b.code:
                 # (a slot is private while every use of its address is a direct load or store)
                 for j in range(len(i.a)):
@@ -174,7 +176,8 @@ class ClassProof:
                 self.relevant[label] = True
                 for p in preds[label]:
                     work.append(p)
-        self.livevalues: dict[str, dict[str, bool]] = live_values(fn, self.blocks)
+        # (gen_verify gives each proof of a function the same liveness, #1644)
+        self.livevalues: dict[str, LiveAt] = live_values(fn, self.blocks) if live is None else live
 
     def add_word(self, word: str, m: str) -> None:
         if word not in self.wordclasses:
@@ -307,11 +310,11 @@ class ClassProof:
 
     def forget_bool(self, s: UnionState, v: str) -> None:
         if v in s.truth:
-            del s.truth[v]
+            del s.wtruth()[v]
         if v in s.bt:
-            del s.bt[v]
+            del s.wbt()[v]
         if v in s.bf:
-            del s.bf[v]
+            del s.wbf()[v]
 
     def tagged(self, literal: str) -> list[str]:
         # the classes whose objects' class word a tag or descriptor literal is
@@ -333,8 +336,8 @@ class ClassProof:
         rep = s.eq.get(key, key)
         for x in s.eq:
             if s.eq[x] == rep:
-                s.d[x] = domain
-        s.d[key] = domain
+                s.wd()[x] = domain
+        s.wd()[key] = domain
 
     def compare(self, s: UnionState, result: str, key: str, literal: str, equal: bool) -> None:
         # a test of a class word against literal: its value is one of literal's words where it
@@ -362,7 +365,7 @@ class ClassProof:
                 s.forget(self.dkeys[v])
             self.forget_bool(s, v)
             if v in s.loaded:
-                del s.loaded[v]
+                del s.wloaded()[v]
             if v in self.owners:
                 self.forget_fields(s, -1, v)
         if len(self.owners) > 0 and (i.op == "rt" or i.op == "call" or i.op == "icall" or i.op == "init" or i.op == "gen.resume"):
@@ -371,7 +374,7 @@ class ClassProof:
             s.copy(self.key(r), self.key(self.words[r]))
         elif (i.op == "mem.load" or i.op == "mach.load") and len(i.a) == 1 and i.a[0].v in self.private and r != "":
             s.copy(self.key(r), self.private[i.a[0].v])
-            s.loaded[r] = i.a[0].v
+            s.wloaded()[r] = i.a[0].v
         elif i.op == "mem.load" and len(i.a) == 1 and i.a[0].v in self.fields and r != "" and self.tracked(r):
             key = self.field_of(s, i.a[0].v)
             if key in self.base:
@@ -389,7 +392,7 @@ class ClassProof:
                         break
                 if stale:
                     for obj in [o for o in s.loaded if s.loaded[o] == addr]:
-                        del s.loaded[obj]
+                        del s.wloaded()[obj]
                 if addr in self.owners:
                     self.forget_fields(s, -1, addr)
             elif addr in self.fields:
@@ -442,11 +445,7 @@ class ClassProof:
                 yes.copy(self.key(r), self.key(i.a[1].v))
                 no.copy(self.key(r), self.key(i.a[2].v))
             merged = union_join(yes, no)
-            s.d = merged.d
-            s.eq = merged.eq
-            s.bt = merged.bt
-            s.bf = merged.bf
-            s.truth = merged.truth
+            s.adopt(merged)
             s.live = merged.live
         elif i.op == "cast" and len(i.a) == 1 and self.tracked(r):
             # (the object it reads, at another type: lowering erases it. An object cast's is one
@@ -508,9 +507,9 @@ class ClassProof:
             s.forget(self.phikey(k))
         for j in range(len(bools)):
             k = bools[j]
-            s.truth[k] = bs[j].truth[k]
-            s.bt[k] = bs[j].bt[k]
-            s.bf[k] = bs[j].bf[k]
+            s.wtruth()[k] = bs[j].truth[k]
+            s.wbt()[k] = bs[j].bt[k]
+            s.wbf()[k] = bs[j].bf[k]
 
     def flow(self, b: Blk, s: UnionState, targets: list[str], edges: list[UnionState]) -> None:
         # one block for the worklist (dataflow.forward_fixpoint): s, the facts at the block's
@@ -526,10 +525,10 @@ class ClassProof:
             self.transfer(s, i, b.label, False)
         last = b.code[-1]
         if last.op == "cbr":
-            self.branch(s, last.a[0].v, last.b[0], True, last.b[1], targets, edges)
+            self.branch(s, last.a[0].v, b.label, last.b[0], True, last.b[1], targets, edges)
         elif last.op == "check":
             key = last.x if last.x != "" else last.s
-            self.branch(s, last.a[0].v, last.b[0], False, self.fn.cold[key] if key in self.fn.cold else "", targets, edges)
+            self.branch(s, last.a[0].v, b.label, last.b[0], False, self.fn.cold[key] if key in self.fn.cold else "", targets, edges)
         elif last.op == "switch" and len(last.a) > 0 and last.a[0].v in self.words and len(last.a) == len(last.b):
             # (a class dispatcher: each case takes the classes of its tag, the default the rest)
             word = self.key(last.a[0].v)
@@ -557,19 +556,20 @@ class ClassProof:
                     targets.append(label)
                     edges.append(s if n == 0 else s.clone())
 
-    def branch(self, s: UnionState, v: str, first: str, holds: bool, second: str, targets: list[str], edges: list[UnionState]) -> None:
+    def branch(self, s: UnionState, v: str, source: str, first: str, holds: bool, second: str, targets: list[str], edges: list[UnionState]) -> None:
         # the edges of a two-way branch on boolean v that flow keeps: to first where v is holds,
         # and to second ("" for none) where it is not
         if first in self.relevant:
             targets.append(first)
+            kept = truth_read(self.fn, self.blocks, self.livevalues, v, source, first)
             if second in self.relevant:
-                edges.append(s.conditional(v, holds))
+                edges.append(s.conditional(v, holds, kept))
             else:
-                s.cond(v, holds)
+                s.cond(v, holds, kept)
                 edges.append(s)
         if second in self.relevant:
             targets.append(second)
-            s.cond(v, not holds)
+            s.cond(v, not holds, truth_read(self.fn, self.blocks, self.livevalues, v, source, second))
             edges.append(s)
 
     def check_phis(self, starts: dict[str, UnionState]) -> None:
