@@ -9077,16 +9077,25 @@ def pys_dyn_len(x: _rt.Ptr) -> int:
     return -1  # (not reached)
 
 
+@_rt.cold
+@_rt.noinline
 @_rt.unchecked
-def dyn_index(o: _rt.Ptr, k: _rt.Ptr) -> int:
-    # box k as sequence o's index: an int or a bool
+def dyn_index_error(o: _rt.Ptr, k: _rt.Ptr) -> None:
+    # k, which is not an int or a bool of 64 bits, as sequence o's index
     if dnum(k):
-        if dwide(k):
-            raise IndexError("cannot fit 'int' into an index-sized integer")
-        return dval(k)
+        raise IndexError("cannot fit 'int' into an index-sized integer")
     if dkind(o) == 4:
         raise TypeError("string indices must be integers, not '" + dname(k) + "'")
     raise TypeError(dname(o) + " indices must be integers or slices, not " + dname(k))
+
+
+@_rt.inline
+@_rt.unchecked
+def dyn_index(o: _rt.Ptr, k: _rt.Ptr) -> int:
+    # box k as sequence o's index: an int or a bool, inlined into each item's read and store
+    if not dnum(k) or dwide(k):
+        dyn_index_error(o, k)
+    return dval(k)
 
 
 @_rt.unchecked
