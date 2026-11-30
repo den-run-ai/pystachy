@@ -680,3 +680,62 @@ A first version of this code hashed tuples 8 to 11% slower than the C code
 the tuple's loop, where the C code had inlined that loop. `hdesc` tests for a tuple before
 that dispatch: `set-tuple` and `key-hash-tuples` take 7% and 12% fewer instructions than the
 C code.
+
+## Dynamic values
+
+`Any`'s `==`, `!=`, orderings, hashes and truth moved next: a box's comparison by its kind,
+an int against a float, lists of boxes, objects whose class defines `__eq__` or `__lt__`, and
+the probes of `Any` keys. Their workload is [`dynamic.py`](dynamic.py), which compiles with
+dynamic `Any`:
+
+| Case | Default iterations | Work measured |
+|---|---:|---|
+| `dyn-eq-mixed` | 250,000,000 | `==` of two of 256 `Any` ints, floats and strs |
+| `dyn-order` | 250,000,000 | `<` of two of 256 `Any` ints and floats |
+| `dyn-dict-keys` | 60,000,000 | `in`, then a read or a store, in a dict of `Any` ints and strs |
+| `dyn-hash` | 200,000,000 | `hash()` of one of 256 `Any` ints, bools, floats and tuples |
+| `dyn-in-list` | 7,000,000 | `in` of an `Any` int or str in a list of 32 |
+| `dyn-truth` | 900,000,000 | the truth of one of 256 `Any` values of every builtin kind |
+| `dyn-eq-objects` | 320,000,000 | `==` of two of 128 objects whose class defines `__eq__` |
+| `dyn-sort` | 70,000 | `sorted()` of 256 `Any` ints and floats |
+
+```sh
+taskset -c "$BENCH_CPU" python3.13 bench/runtime_subset/compare.py \
+  --before "$BENCH_BASELINE" --after . --pairs 7 \
+  --cases dyn-eq-mixed dyn-order dyn-dict-keys dyn-hash dyn-in-list dyn-truth \
+          dyn-eq-objects dyn-sort key-objects dict-get \
+  --json /tmp/dynamic.json
+```
+
+The [recorded report](dynamic.json) compares
+`e831053bd66e9829fe89b20903130b7c5d28e5cc`, whose dynamic values are `runtime.c`'s, with
+`9389dfc4ed442feead218595d478340f002db35c`, both with freshly built compilers, on the same
+host, CPython and LLVM as the keys' report. The run was pinned to CPU 2 and the load average
+was 0.52 when it began. Each workload produced the CPython checksum in both modes. The
+instructions are callgrind's counts of each commit's AOT executable, over the whole process,
+for the iterations given:
+
+| Case | AOT after / C | JIT after / C | AOT ns per iteration, C to after | Instructions, after / C |
+|---|---:|---:|---:|---:|
+| `dyn-eq-mixed` | 1.116 | 0.979 | 3.57 to 3.93 | 0.973 (2,000,000) |
+| `dyn-order` | 0.677 | 0.951 | 5.78 to 3.92 | 0.977 (2,000,000) |
+| `dyn-dict-keys` | 0.891 | 0.951 | 18.0 to 15.8 | 0.994 (1,000,000) |
+| `dyn-hash` | 0.921 | 1.011 | 4.95 to 4.57 | 1.003 (2,000,000) |
+| `dyn-in-list` | 1.016 | 0.926 | 146 to 150 | 0.980 (100,000) |
+| `dyn-truth` | 0.935 | 0.865 | 1.18 to 1.10 | 1.097 (4,000,000) |
+| `dyn-eq-objects` | 1.061 | 1.083 | 2.76 to 2.83 | 0.998 (1,000,000) |
+| `dyn-sort` | 0.976 | 0.970 | 15,300 to 14,800 | 0.981 (300) |
+| `key-objects` | 1.045 | 0.912 | 19.7 to 20.8 | |
+| `dict-get` | 1.119 | 1.189 | 4.25 to 4.75 | 1.000 (2,000,000) |
+
+Ratios are medians of 7 alternating pairs; single pairs range from 0.656 to 1.219. Every case
+but one runs within 3% of the C code's instructions. The exception is `dyn-truth`: `runtime.py`
+tests a box's kind against each kind in turn, where the C code had a `switch`, and takes 10%
+more instructions, yet runs faster in both modes. The times do not follow the instructions:
+`dict-get` reaches none of this code, runs the same instructions (151,409,381 against
+151,412,170) and reads 1.119 and 1.189, and `dyn-eq-mixed` is 12% slower under AOT at 3%
+fewer instructions. That is where the runtime's loops lie: with them aligned to 32 bytes on
+both sides, `dict-get` reads 0.982 and 1.022 and `dyn-eq-mixed` 1.016 and 1.037
+([the alignment's measurements](https://github.com/den-run-ai/pystachy/blob/bba2804a0d056d98ee79297bd49f1584c3ec3599/bench/runtime_alignment/README.md)).
+`dyn-eq-objects` stays 9 to 20% slower aligned, at the same instructions: its path, the
+program's `__eq__` called through the runtime, holds no loop that alignment reaches.
