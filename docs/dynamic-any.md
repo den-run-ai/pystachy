@@ -1022,7 +1022,11 @@ methods, identity-first container matches and supported operand types remain ava
 A literal-name `getattr(value, "field", default)` through `Any` evaluates its default before
 lookup and catches only `AttributeError`, including from a property getter. A number's `real`,
 `imag`, `numerator` and `denominator` are CPython's (an int's and a float's `real` the number
-itself; `tests/programs/inference/dynany_builtin_attributes.py`). A literal-name
+itself; `tests/programs/inference/dynany_builtin_attributes.py`). Another name a builtin value's
+type has in CPython 3.13 that Pystachy cannot give (`n.conjugate`, `s.translate`, most dunders)
+raises `NotImplementedError` when read or called, never the `AttributeError` the default would
+take for CPython's answer (`dynany_getattr_builtin_default.py`,
+[deviation](../tests/deviations/dynany_builtin_attr_unsupported.py)). A literal-name
 `hasattr(value, "name")` answers as `hasattr()` of a typed object of the value's class does (a
 field `__init__` may leave unassigned, a property's getter), and for a builtin type by CPython
 3.13's attributes; a function, a class or an iterator held as an `Any` value raises

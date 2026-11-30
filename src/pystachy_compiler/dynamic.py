@@ -5299,7 +5299,7 @@ def gen_dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
         # a builtin type's answer, by its attributes in CPython 3.13 (builtin_has); a function's, a
         # class's, an iterator's or a generator's NotImplementedError: Pystachy does not list theirs
         a = key[8:]
-        kinds = ["None", "bool", "int", "float", "str", "list[dyn]", "list[int]", "dict[dyn,dyn]", "vtuple[dyn]"]
+        kinds = BUILTIN_BOXES
         known = self.label()
         other = self.label()
         self.cbr(self.dyn_test(o, kinds), known, other)
@@ -5478,6 +5478,8 @@ def gen_dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
         a = key[4:] if key.startswith("get.") or key.startswith("set.") else key[key.find(".") + 1 : key.rfind(".")]
         if key.startswith("get."):
             dyn_builtin_attr(self, o, a)
+        if not key.startswith("set."):
+            dyn_builtin_unsupported(self, o, a)
         msg = self.concat([Val(self.sconst("'"), "str"), self.dyn_type_name(o), Val(self.sconst(f"' object has no attribute '{a}'"), "str")])
         self.raise_("AttributeError", msg.v)
 
@@ -5511,6 +5513,27 @@ def builtin_has(bt: str, a: str) -> bool:
     if bt == "None":
         return a == "__bool__"
     return a in HASATTR["list" if is_list(bt) else "dict" if is_dict(bt) else "tuple" if is_vtuple(bt) else "int" if bt == "bool" else bt].split()
+
+
+# the static types of the boxes of builtin types whose attributes builtin_has lists
+BUILTIN_BOXES = ["None", "bool", "int", "float", "str", "list[dyn]", "list[int]", "dict[dyn,dyn]", "vtuple[dyn]"]
+
+
+def dyn_builtin_unsupported(self, o: Val, a: str) -> None:
+    # o.a, or a call of it, for a box of a builtin type that has attribute a in CPython 3.13
+    # (builtin_has) where no case before gives it: NotImplementedError, not the AttributeError of
+    # a missing name, which getattr()'s default or an except AttributeError would take as CPython's
+    # answer (#1807). hasattr() answers True for it, as CPython's does. A box of another type goes on
+    has = [bt for bt in BUILTIN_BOXES if builtin_has(bt, a)]
+    if len(has) == 0:
+        return
+    hit = self.label()
+    nxt = self.label()
+    self.cbr(self.dyn_test(o, has), hit, nxt)
+    self.place(hit)
+    msg = self.concat([self.dyn_type_name(o), Val(self.sconst(f".{a} through Any is not supported"), "str")])
+    self.raise_("NotImplementedError", msg.v)
+    self.place(nxt)
 
 
 def dyn_builtin_attr(self, o: Val, a: str) -> None:
