@@ -503,7 +503,9 @@ arguments, its errors included: `type(template)(value)` converts as CPython's do
 `list()` of no arguments is a list of `Any` values. A call shape typed code does not compile
 for that builtin raises `TypeError` saying so, as a builtin function's value does; other
 builtin classes (`set`, `bytes`) keep `NotImplementedError`
-(`tests/programs/inference/dynany_builtin_class_calls.py`).
+(`tests/programs/inference/dynany_builtin_class_calls.py`). `issubclass()` takes a class held
+in `Any` as either argument; a value that is no class raises CPython's `TypeError` once both
+are evaluated (`tests/programs/inference/dynany_issubclass_any.py`).
 
 Stored class values can reconstruct ordinary user classes whose boxed instance
 adapters and matching initializers have already been compiled by the program:

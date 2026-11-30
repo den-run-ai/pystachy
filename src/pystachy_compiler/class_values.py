@@ -386,6 +386,22 @@ def gen_class_value_isinst(self, v: Val, k: Val, known: bool) -> Val:
     return Val(self.phi(ph), "bool")
 
 
+def gen_dyn_class_object(self, v: Val) -> Val:
+    # the class object (type[object], its record) that Any value v holds, else None: a value that
+    # is no class, which issubclass() raises CPython's TypeError for where it checks it
+    # (the record is read only from a class box: another kind's payload is no record)
+    end = self.label()
+    box = self.label()
+    ph = Ins("phi", "type[object]", "")
+    self.incoming(ph, "null", self.cur)
+    self.cbr(self.ptr_cmp("==", Val(self.dyn_typeof(v), "dyntype"), Val(self.rtdata("pys_dyntype_type"), "dyntype")).v, box, end)
+    self.place(box)
+    self.incoming(ph, boxed_class_record(self, v, "type[object]"), self.cur)
+    self.br(end)
+    self.place(end)
+    return Val(self.phi(ph), "opt[type[object]]")
+
+
 def gen_class_value_issub(self, k: Val, t: Node) -> Val:
     # issubclass(k, t) of class object k: t names an ordinary class, or is a class object, or a
     # tuple of them, one of which k derives from (every item is read before k is checked)
@@ -431,6 +447,8 @@ def gen_class_value_issub(self, k: Val, t: Node) -> Val:
         self.isinst_reads(t)
     elif not anyclass:
         o = self.expr(t, "")
+        if o.t == "dyn":
+            o = self.dyn_class_object(o)  # (the class object an Any value holds, else None: TypeError)
         if o.t.startswith("fn[b:") and o.t[5:-1] not in "int float bool str bytes bytearray list dict set frozenset tuple object type range complex memoryview slice".split():
             # (a builtin function, such as len, is no class: CPython's TypeError)
             self.err("issubclass() arg 2 must be a class, a tuple of classes, or a union")

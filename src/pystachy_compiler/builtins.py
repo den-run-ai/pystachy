@@ -788,10 +788,12 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             # class object type() gives of an exception that is None)
             return self.ptr_cmp('!=', v, self.exc_none_class())
         return self.exc_isinst(Val(v.v, "exc"), args[1])
-    if name == "issubclass" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw" and args[0].kind != "starred" and args[1].kind != "starred" and (self.class_value_holds(self.dry(args[0])) or (self.refl_builtin_class(self.dry(args[0])) != "" and not self.puretype(args[1], False))):
+    if name == "issubclass" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw" and args[0].kind != "starred" and args[1].kind != "starred" and (self.class_value_holds(self.dry(args[0])) or (self.refl_builtin_class(self.dry(args[0])) != "" and not self.puretype(args[1], False)) or (self.dyn_policy(self.line) and self.dry(args[0]) == "dyn")):
         # issubclass(t, c) of an ordinary class's class object t, c no exception class
-        # (class_values.py)
-        return self.class_value_issub(self.expr(args[0], ""), args[1])
+        # (class_values.py); of an Any t, the class object it holds, else None, which raises
+        # CPython's TypeError once c is evaluated
+        klass = self.expr(args[0], "")
+        return self.class_value_issub(self.dyn_class_object(klass) if klass.t == "dyn" else klass, args[1])
     if name == "isinstance" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw":
         # decided by the static types, or by whether it is None (an optional value, an object)
         v = self.expr(args[0], "")
