@@ -3909,8 +3909,13 @@ DTYPE(pys_dyntype_type, DK_TYPE, dd_type, dn_type);
 const DynType *pys_rt_dyntype_bigint(void) { return &pys_dyntype_bigint; }
 const DynType *pys_rt_dyntype_int(void) { return &pys_dyntype_int; }
 const DynType *pys_rt_dyntype_bool(void) { return &pys_dyntype_bool; }
+const DynType *pys_rt_dyntype_str(void) { return &pys_dyntype_str; }
+const DynType *pys_rt_dyntype_list(void) { return &pys_dyntype_list; }
+const DynType *pys_rt_dyntype_tuple(void) { return &pys_dyntype_tuple; }
+const DynType *pys_rt_dyntype_intlist(void) { return &pys_dyntype_intlist; }
 const Dyn pys_dyn_none_box = {&pys_dyntype_none, 0}; /* GC_NO_ROOT(pys_dyn_none_box, pys_dyn_true_box, pys_dyn_false_box): immutable scalar boxes reference only static type descriptors. */
 const Dyn pys_dyn_true_box = {&pys_dyntype_bool, 1}, pys_dyn_false_box = {&pys_dyntype_bool, 0};
+const Dyn *pys_rt_dyn_none(void) { return &pys_dyn_none_box; }   /* (runtime.py's None box) */
 #define DI(v) {&pys_dyntype_int, v}
 #define DI4(v) DI(v), DI(v + 1), DI(v + 2), DI(v + 3)
 #define DI16(v) DI4(v), DI4(v + 4), DI4(v + 8), DI4(v + 12)
@@ -3926,6 +3931,7 @@ static int dwide(const Dyn *x) { return x->t == &pys_dyntype_bigint; }
    generic formatting helpers, but cannot carry either opt-in descriptor. */
 static int dyn_native_list_type(const DynType *t) { return (t == &pys_dyntype_intlist || t == &pys_dyntype_biglist) && opt_in(); }
 static int dyn_native_list(const Dyn *x) { return dyn_native_list_type(x->t); }
+I pys_rt_dyn_native(const Dyn *x) { return dyn_native_list(x); }   /* (runtime.py's: inlined into it) */
 static Big dbigint(const Dyn *x) { return dwide(x) ? (Big){0, (void *)x->v} : big_small(x->v); }
 void *pys_dyn_big_ptr(Dyn *x) { return dwide(x) ? (void *)x->v : NULL; }
 static I dsmall(const Dyn *x) { if (dwide(x)) pys_fail(NARROW); return x->v; }
@@ -3957,44 +3963,14 @@ static Dyn *dlist(List *l) { return pys_dyn_ref(&pys_dyntype_list, l); }
 static Dyn *dstr(Str *s) { return pys_dyn_ref(&pys_dyntype_str, s); }
 static Dyn *dtuple(VTuple *t) { return pys_dyn_ref(&pys_dyntype_tuple, t); }
 static Dyn *ddict(Dict *d) { return pys_dyn_ref(&pys_dyntype_dict, d); }
-/* A Python list tag is not a proof that its slots hold Dyn pointers. Keep every dynamic
-   list read/write behind the payload descriptor, including method calls and iterators.
-   The native companion gives reads the original integer box, even in a checked caller
-   reading a promoting list. Wide integers use the existing -2**63 slot sentinel. */
-static Dyn *dyn_list_at(Dyn *o, I i) {
-  return dyn_native_list(o) ? pys_list_get_identity((List *)o->v, i, 1) : (Dyn *)pys_list_get((List *)o->v, i);
-}
-Dyn *pys_rt_dyn_list_at(Dyn *o, I i) { return dyn_list_at(o, i); }   /* (runtime.py's comparison of lists of two descriptors) */
-static I dyn_list_slot(Dyn *o, Dyn *v) {
-  if (DKIND(v) != DK_INT) failf("TypeError: native list[int] requires int, got %s", DNAME(v));
-  if (dwide(v) && o->t == &pys_dyntype_intlist) pys_fail(NARROW);
-  return dwide(v) ? INT64_MIN : v->v;
-}
-static void dyn_list_store(Dyn *o, I i, Dyn *v, I method) {   /* 0 append, 1 insert, 2 item assignment */
-  List *l = (List *)o->v;
-  if (method == 2) i = idx(i, l->len, "IndexError: list assignment index out of range");
-  if (dyn_native_list(o)) {
-    I slot = dyn_list_slot(o, v);
-    if (method == 0) pys_list_append_identity(l, slot, v, 1);
-    else if (method == 1) pys_list_insert_identity(l, i, slot, v, 1);
-    else pys_list_set_identity(l, i, slot, v, 1);
-  } else {
-    if (method == 0) pys_list_append(l, (I)v);
-    else if (method == 1) pys_list_insert(l, i, (I)v);
-    else pys_list_set(l, i, (I)v);
-  }
-}
-/* A fresh dynamic list has unrestricted boxed storage; it inherits item identities,
-   never the native source's future store restriction. This is also copy()'s path. */
-static List *dyn_list_boxed_slice(Dyn *o, I lo, I hi, I st) {
-  List *l = (List *)o->v;
-  if (!dyn_native_list(o)) return st == 1 ? pys_list_slice(l, lo, hi) : pys_list_slice_step(l, lo, hi, st);
-  I n = sspan(&lo, hi, &st, l->len);
-  pys_list_identity(l, 1);
-  List *r = pys_list_new(n);
-  for (I i = 0; i < n; i++) r->a[i] = l->ids[lo + i * st + 1];
-  r->len = n; return r;
-}
+/* runtime.py's: an item of list box o, its store (0 append, 1 insert, 2 item assignment) and a
+   slice of boxes, which keep a native list[int]'s slots and identity companion in step */
+Dyn *pys_rt_dyn_list_at(Dyn *o, I i);
+void pys_rt_dyn_list_store(Dyn *o, I i, Dyn *v, I method);
+List *pys_rt_dyn_list_boxed_slice(Dyn *o, I lo, I hi, I st);
+static Dyn *dyn_list_at(Dyn *o, I i) { return pys_rt_dyn_list_at(o, i); }
+static void dyn_list_store(Dyn *o, I i, Dyn *v, I method) { pys_rt_dyn_list_store(o, i, v, method); }
+static List *dyn_list_boxed_slice(Dyn *o, I lo, I hi, I st) { return pys_rt_dyn_list_boxed_slice(o, lo, hi, st); }
 static void dyn_list_extend(Dyn *a, Dyn *b) {
   if (DKIND(b) == DK_LIST) {
     if (a->t == b->t) { pys_list_extend((List *)a->v, (List *)b->v); return; }
@@ -4011,6 +3987,7 @@ static void dyn_list_extend(Dyn *a, Dyn *b) {
   if (b->t->len && dyn_user_len(b) > INT64_MAX / (I)sizeof(I)) pys_fail("MemoryError");
   for (Dyn *v; (v = pys_dyn_next(it));) dyn_list_store(a, 0, v, 0);
 }
+void pys_rt_dyn_list_extend(Dyn *a, Dyn *b) { dyn_list_extend(a, b); }   /* (runtime.py's list.extend) */
 /* DF_ROLE descriptors extend the ordinary layout with one fieldless secondary base. */
 typedef struct { DynType type; const DynType *role; } DynRoleType;
 static int derives(const DynType *a, const DynType *b) { for (; a; a = a->base) if (a == b) return 1; return 0; }
@@ -4219,61 +4196,13 @@ static Dyn *dyn_unary(Dyn *a, I op, int promote) {   /* op 0..3: - + ~ abs */
 Dyn *pys_dyn_unary(Dyn *a, I op) { return dyn_unary(a, op, 0); }
 Dyn *pys_dyn_unary_promote(Dyn *a, I op) { return dyn_unary(a, op, 1); }
 
-/* len(), items, membership and iteration of the builtin containers and str */
-I pys_dyn_len(Dyn *x) {
-  switch (DKIND(x)) {
-  case DK_STR: return pys_text_len((Str *)x->v);
-  case DK_LIST: return ((List *)x->v)->len;
-  case DK_DICT: return ((Dict *)x->v)->len;
-  case DK_TUPLE: return ((VTuple *)x->v)->len;
-  }
-  failf("TypeError: object of type '%s' has no len()", DNAME(x));
-}
-static I dindex(Dyn *o, Dyn *k) {   /* k as a sequence's index: an int or a bool */
-  if (dnum(k)) {
-    if (dwide(k)) pys_fail("IndexError: cannot fit 'int' into an index-sized integer");
-    return k->v;
-  }
-  if (DKIND(o) == DK_STR) failf("TypeError: string indices must be integers, not '%s'", DNAME(k));
-  failf("TypeError: %s indices must be integers or slices, not %s", DNAME(o), DNAME(k));
-}
-Dyn *pys_dyn_getitem(Dyn *o, Dyn *k) {
-  switch (DKIND(o)) {
-  case DK_LIST: return dyn_list_at(o, dindex(o, k));
-  case DK_DICT: return (Dyn *)pys_dict_getitem((Dict *)o->v, (I)k);
-  case DK_TUPLE: { VTuple *t = (VTuple *)o->v; return (Dyn *)t->a[idx(dindex(o, k), t->len, "IndexError: tuple index out of range")]; }
-  case DK_STR: return dstr(pys_text_get((Str *)o->v, dindex(o, k)));
-  }
-  failf("TypeError: '%s' object is not subscriptable", DNAME(o));
-}
-void pys_dyn_setitem(Dyn *o, Dyn *k, Dyn *v) {
-  if (DKIND(o) == DK_LIST) { dyn_list_store(o, dindex(o, k), v, 2); return; }
-  if (DKIND(o) == DK_DICT) { pys_dict_set((Dict *)o->v, (I)k, (I)v); return; }
-  failf("TypeError: '%s' object does not support item assignment", DNAME(o));
-}
-void pys_dyn_delitem(Dyn *o, Dyn *k) {
-  if (DKIND(o) == DK_LIST) { pys_list_del((List *)o->v, dindex(o, k)); return; }
-  if (DKIND(o) == DK_DICT) { pys_dict_del((Dict *)o->v, (I)k); return; }
-  failf("TypeError: '%s' object doesn't support item deletion", DNAME(o));
-}
-I pys_dyn_contains(Dyn *o, Dyn *k) {   /* k in o */
-  switch (DKIND(o)) {
-  case DK_LIST: {   /* (an __eq__ may change the list: re-read its length at every step) */
-    List *l = (List *)o->v;
-    for (I i = 0; i < l->len; i++) if (pys_rt_dyn_eqitem(dyn_list_at(o, i), k)) return 1;
-    return 0;
-  }
-  case DK_TUPLE: { VTuple *t = (VTuple *)o->v; for (I i = 0; i < t->len; i++) if (pys_rt_dyn_eqitem((Dyn *)t->a[i], k)) return 1; return 0; }
-  case DK_DICT: return pys_dict_has((Dict *)o->v, (I)k);
-  case DK_STR:
-    if (DKIND(k) != DK_STR) failf("TypeError: 'in <string>' requires string as left operand, not %s", DNAME(k));
-    return pys_str_contains((Str *)o->v, (Str *)k->v);
-  }
-  if (DKIND(o) != DK_ITER && !o->t->iter) failf("TypeError: argument of type '%s' is not iterable", DNAME(o));
-  DynIter *it = pys_dyn_iter(o);
-  for (Dyn *v; (v = pys_dyn_next(it));) if (pys_rt_dyn_eqitem(v, k)) return 1;
-  return 0;
-}
+/* iteration of the builtin containers and str (len(), items and membership are runtime.py's) */
+/* runtime.py's: len(), items, membership, slices and list methods of Any values (the probes call
+   some; the program, all) */
+Dyn *pys_dyn_getitem(Dyn *o, Dyn *k);
+void pys_dyn_setitem(Dyn *o, Dyn *k, Dyn *v);
+Dyn *pys_dyn_list_method(Dyn *o, I op, Dyn *a, Dyn *b, Dyn *c);
+Dyn *pys_dyn_list_slice(Dyn *o, I lo, I hi, I st);
 /* Builtin iterators retain the original container and read its live items. Exhaustion is
    sticky, and releases that container. A custom iterator can recover after StopIteration;
    its callback therefore receives every next() call, even after it returned null. */
@@ -4434,152 +4363,6 @@ List *pys_dyn_list_of(List *src, Str *d) {   /* a list of boxes of src's items, 
     pys_list_append(l, ids ? src->ids[i + 1] : m ? (I)pys_dyn_big(0, m) : (I)dyn_of(src->a[i], d->s));
   }
   return l;
-}
-/* a slice's bound (or, not bound, its step) that is an Any value: None is an omitted one (NONE, a
-   step's 1), an int or a bool its value (a bound of -2**63 is -2**63 + 1, as the compiler clamps a
-   typed one's), else CPython's TypeError (no object here has __index__) */
-static I dbound(Dyn *x, int bound) {
-  if (DKIND(x) == DK_NONE) return bound ? NONE : 1;
-  if (DKIND(x) != DK_INT && DKIND(x) != DK_BOOL) pys_fail("TypeError: slice indices must be integers or None or have an __index__ method");
-  if (dwide(x)) return ((Mpz *)x->v)->size < 0 ? -INT64_MAX : INT64_MAX;
-  return bound && x->v == NONE ? NONE + 1 : x->v;
-}
-I pys_dyn_index_bound(Dyn *x, I bound) { return dbound(x, bound != 0); }
-/* The compiler resolves a method argument's __index__ before this call, retaining
-   its integer box. insert/pop need Py_ssize_t, while index's bounds clamp wide ints. */
-static I dyn_list_method_index(Dyn *x) {
-  if (!dnum(x)) failf("TypeError: '%s' object cannot be interpreted as an integer", DNAME(x));
-  if (dwide(x)) pys_fail("OverflowError: Python int too large to convert to C ssize_t");
-  return x->v;
-}
-void pys_dyn_list_descriptor(Dyn *o, Str *method) {
-  if (DKIND(o) != DK_LIST)
-    failf("TypeError: descriptor '%s' for 'list' objects doesn't apply to a '%s' object", method->s, DNAME(o));
-}
-Dyn *pys_dyn_list_method(Dyn *o, I op, Dyn *a, Dyn *b, Dyn *c) {
-  /* Arity and keyword checks belong to the shared compiler binder. Missing optional
-     arguments are null, not None. Both boxed and native lists use these operations so
-     an Any source can extend either layout without an unchecked list[Any] payload. */
-  if (DKIND(o) != DK_LIST) failf("TypeError: expected list, got %s", DNAME(o));
-  List *l = (List *)o->v;
-  switch (op) {
-  case 0: dyn_list_store(o, 0, a, 0); return DNONE;   /* append */
-  case 1: dyn_list_store(o, dyn_list_method_index(a), b, 1); return DNONE;   /* insert */
-  case 2: {   /* pop: return the full stored integer, including its identity */
-    I i = a ? dyn_list_method_index(a) : -1;
-    return dyn_native_list(o) ? pys_list_pop_identity(l, i, 1) : (Dyn *)pys_list_pop(l, i);
-  }
-  case 3: dyn_list_extend(o, a); return DNONE;   /* extend: checked, incremental stores */
-  case 4: case 5: case 6: {   /* count, index, remove: queries need not be integers */
-    I start = 0, stop = INT64_MAX, count = 0;
-    if (op == 5) {
-      if ((b && !dnum(b)) || (c && !dnum(c))) pys_fail("TypeError: slice indices must be integers or have an __index__ method");
-      start = b ? dbound(b, 1) : 0; stop = c ? dbound(c, 1) : INT64_MAX;
-      if (start < 0 && (start += l->len) < 0) start = 0;
-      if (stop < 0 && (stop += l->len) < 0) stop = 0;
-    }
-    for (I i = start; i < stop && i < l->len; i++) {
-      if (!pys_rt_dyn_eqitem(dyn_list_at(o, i), a)) continue;
-      if (op == 4) { count++; continue; }
-      if (op == 5) return pys_dyn_int(i);
-      if (i < l->len) pys_list_del(l, i);   /* an equality callback may have removed this index */
-      return DNONE;
-    }
-    if (op == 4) return pys_dyn_int(count);
-    if (op == 5) not_in_list((I)a, "A");
-    pys_fail("ValueError: list.remove(x): x not in list");
-  }
-  case 7: return dlist(dyn_list_boxed_slice(o, NONE, NONE, 1));   /* copy */
-  case 8: pys_list_clear(l); return DNONE;
-  case 9: pys_list_reverse(l); return DNONE;
-  }
-  pys_fail("TypeError: unsupported dynamic list method");
-}
-/* Slice assignment uses the same explicit list-layout contract as item stores.
-   The compiler performs receiver checks before executing the bounds' __index__
-   methods, and supplies converted bounds here. Augmented assignment may read a str
-   or tuple slice before its eventual assignment is rejected. */
-void pys_dyn_list_check(Dyn *o, I operation) {   /* 0 read, 1 assignment, 2 deletion */
-  int k = DKIND(o);
-  if (k == DK_LIST || (!operation && (k == DK_STR || k == DK_TUPLE))) return;
-  if (!operation) failf("TypeError: '%s' object is not subscriptable", DNAME(o));
-  if (operation == 1) failf("TypeError: '%s' object does not support item assignment", DNAME(o));
-  failf("TypeError: '%s' object doesn't support item deletion", DNAME(o));
-}
-Dyn *pys_dyn_list_slice(Dyn *o, I lo, I hi, I st) {
-  pys_dyn_list_check(o, 0);
-  if (!st) pys_fail("ValueError: slice step cannot be zero");
-  if (DKIND(o) == DK_LIST) return dlist(dyn_list_boxed_slice(o, lo, hi, st));
-  if (DKIND(o) == DK_STR) return dstr(st == 1 ? pys_text_slice((Str *)o->v, lo, hi) : pys_text_slice_step((Str *)o->v, lo, hi, st));
-  return dtuple(pys_vtuple_slice((VTuple *)o->v, lo, hi, st));
-}
-List *pys_dyn_list(Dyn *o);
-/* PySequence_Fast replaces TypeError only while obtaining the first iterator.
-   The compiler wraps this call when a user iterator may throw. Re-iteration,
-   the length hint and consumption of the items remain outside that handler. */
-Dyn *pys_dyn_slice_source(Dyn *value) {
-  if (!dyn_iterable(value)) pys_fail("TypeError: must assign iterable to extended slice");
-  return DKIND(value) == DK_LIST || DKIND(value) == DK_TUPLE ? value : pys_dyn_iter_box(value);
-}
-void pys_dyn_list_set_slice(Dyn *o, I lo, I hi, I st, Dyn *value) {
-  pys_dyn_list_check(o, 1);
-  if (!st) pys_fail("ValueError: slice step cannot be zero");
-  List *v = pys_dyn_list(value);
-  List *l = (List *)o->v;
-  if (dyn_native_list(o)) {
-    I first = lo, step = st, n = sspan(&first, hi, &step, l->len);
-    if (step != 1 && v->len != n)
-      failf("ValueError: attempt to assign sequence of size %lld to extended slice of size %lld", (long long)v->len, (long long)n);
-    /* Validate every replacement before modifying the target, while retaining
-       callbacks' effects during materialization. The scratch native list uses the
-       same numeric slots and scanned identity companion as the original. */
-    for (I i = 0; i < v->len; i++) dyn_list_slot(o, (Dyn *)v->a[i]);
-    List *native = pys_list_new_atomic(v->len);
-    for (I i = 0; i < v->len; i++) {
-      Dyn *item = (Dyn *)v->a[i];
-      pys_list_append_identity(native, dwide(item) ? INT64_MIN : item->v, item, 1);
-    }
-    v = native;
-  }
-  pys_list_set_slice(l, lo, hi, st, v);
-}
-void pys_dyn_list_del_slice(Dyn *o, I lo, I hi, I st) {
-  pys_dyn_list_check(o, 2);
-  pys_list_del_slice((List *)o->v, lo, hi, st);
-}
-/* o[lo:hi:st] of an Any value, with its bounds and step as Any values (None where omitted), as
-   CPython's sequences take the slice: a str's, list's or tuple's items, a new value of its type (all
-   of a str or tuple is itself), the step converted first, as PySlice_Unpack does; a dict's KeyError
-   is the slice's, which no dict holds as a key, once the slice is hashed as CPython 3.12's are (its
-   start, stop and step in turn: an unhashable one's TypeError, an object's __hash__) */
-Dyn *pys_dyn_slice(Dyn *o, Dyn *lo, Dyn *hi, Dyn *st) {
-  int k = DKIND(o);
-  if (k == DK_DICT) {
-    pys_dyn_hash(lo); pys_dyn_hash(hi); pys_dyn_hash(st);
-    Buf b = {0}; put(&b, "KeyError: slice(", 16); repr(&b, (I)lo, "A"); put(&b, ", ", 2); repr(&b, (I)hi, "A");
-    put(&b, ", ", 2); repr(&b, (I)st, "A"); put(&b, ")", 2); pys_fail(b.p);
-  }
-  if (k != DK_STR && k != DK_LIST && k != DK_TUPLE) failf("TypeError: '%s' object is not subscriptable", DNAME(o));
-  I s = dbound(st, 0);
-  if (!s) pys_fail("ValueError: slice step cannot be zero");
-  I a = dbound(lo, 1), z = dbound(hi, 1);
-  return pys_dyn_list_slice(o, a, z, s);
-}
-/* d.update(x) of a dict of Any values: another dict's items, else x's items, each an iterable of
-   two, whose items it takes as CPython's dict.update does (a dict's are its keys), with its
-   messages for one of another length, or no iterable */
-void pys_dyn_update(Dict *d, Dyn *x) {
-  if (DKIND(x) == DK_DICT) { pys_dict_update(d, (Dict *)x->v); return; }
-  DynIter *it = pys_dyn_iter(x);
-  I n = 0;
-  for (Dyn *e; (e = pys_dyn_next(it)); n++) {
-    if (!dyn_iterable(e)) failf("TypeError: cannot convert dictionary update sequence element #%lld to a sequence", (long long)n);
-    /* PySequence_Fast uses a builtin list/tuple directly; otherwise it materializes the
-       iterator, calling that iterator's __iter__ and length hint, not the original pair's. */
-    List *kv = pys_dyn_list(DKIND(e) == DK_LIST || DKIND(e) == DK_TUPLE ? e : pys_dyn_iter_box(e));
-    if (kv->len != 2) failf("ValueError: dictionary update sequence element #%lld has length %lld; 2 is required", (long long)n, (long long)kv->len);
-    pys_dict_set(d, kv->a[0], kv->a[1]);
-  }
 }
 /* Runtime-sized call packs own fresh scanned containers. Their elements retain the original
    boxes (including native-list identity companions); no typed aliased storage is reinterpreted.

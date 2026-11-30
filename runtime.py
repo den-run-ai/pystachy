@@ -8566,7 +8566,6 @@ def pys_big_cmp_float(lo: int, hi: _rt.Ptr, d: float) -> int: ...
 def pys_rt_dyntype_bigint() -> _rt.Ptr: ...
 def pys_rt_dyntype_int() -> _rt.Ptr: ...
 def pys_rt_dyntype_bool() -> _rt.Ptr: ...
-def pys_rt_dyn_list_at(o: _rt.Ptr, i: int) -> _rt.Ptr: ...
 
 
 @_rt.inline
@@ -8943,6 +8942,471 @@ def pys_dict_find_int_nobox(d: _rt.Ptr, value: int) -> int:
         p = _rt.lshr(p, 5)
         i = dict_step(i, p, m)
     return -1  # (not reached)
+
+
+# ---------- dynamic values: len(), items, membership, slices and list methods ----------
+# A list box's list holds boxes, but a native list[int]'s box (pys_dyntype_intlist's or
+# pys_dyntype_biglist's, in a program that opts in to one) holds int slots, with each item's box
+# in the list's identity companion: dnative tells them apart, and every read and store of an
+# item below goes through pys_rt_dyn_list_at and pys_rt_dyn_list_store, which keep the two in
+# step. A Python list tag is not a proof that its slots hold boxes. Iteration (runtime.c's
+# DynIter) and a list's extend by an iterator, which runtime.c's iterators drive, stay in C.
+
+
+def pys_dyn_int(v: int) -> _rt.Ptr: ...
+def pys_dyn_ref(t: _rt.Ptr, p: _rt.Ptr) -> _rt.Ptr: ...
+def pys_rt_dyntype_str() -> _rt.Ptr: ...
+def pys_rt_dyntype_list() -> _rt.Ptr: ...
+def pys_rt_dyntype_tuple() -> _rt.Ptr: ...
+def pys_rt_dyntype_intlist() -> _rt.Ptr: ...
+def pys_rt_dyn_none() -> _rt.Ptr: ...
+def pys_rt_dyn_native(o: _rt.Ptr) -> int: ...
+def pys_rt_dyn_list_extend(a: _rt.Ptr, b: _rt.Ptr) -> None: ...
+def pys_list_get_identity(l: _rt.Ptr, i: int, kind: int) -> _rt.Ptr: ...
+def pys_list_set_identity(l: _rt.Ptr, i: int, v: int, box: _rt.Ptr, kind: int) -> None: ...
+def pys_list_append_identity(l: _rt.Ptr, v: int, box: _rt.Ptr, kind: int) -> None: ...
+def pys_list_insert_identity(l: _rt.Ptr, i: int, v: int, box: _rt.Ptr, kind: int) -> None: ...
+def pys_list_pop_identity(l: _rt.Ptr, i: int, kind: int) -> _rt.Ptr: ...
+def pys_text_get(s: str, i: int) -> str: ...
+def pys_text_slice(s: str, lo: int, hi: int) -> str: ...
+def pys_text_slice_step(s: str, lo: int, hi: int, st: int) -> str: ...
+def pys_vtuple_slice(t: _rt.Ptr, lo: int, hi: int, st: int) -> _rt.Ptr: ...
+def pys_dyn_iter(o: _rt.Ptr) -> _rt.Ptr: ...
+def pys_dyn_next(it: _rt.Ptr) -> _rt.Ptr: ...
+def pys_dyn_iter_box(o: _rt.Ptr) -> _rt.Ptr: ...
+def pys_dyn_list(o: _rt.Ptr) -> _rt.Ptr: ...
+def pys_fail(m: _rt.Ptr) -> None: ...
+
+
+@_rt.inline
+@_rt.unchecked
+def dnative(o: _rt.Ptr) -> bool:
+    return pys_rt_dyn_native(o) != 0
+
+
+@_rt.inline
+@_rt.unchecked
+def dlist(o: _rt.Ptr) -> _rt.Ptr:
+    # the list, dict, tuple or str of a box of one
+    return _rt.ptr(dval(o))
+
+
+@_rt.unchecked
+def dyn_iterable(o: _rt.Ptr) -> bool:
+    # a builtin container, a str, a builtin iterator or an object whose class defines __iter__
+    k = dkind(o)
+    return (k >= 4 and k <= 7) or k == 10 or not _rt.null(_rt.getp(dtype(o), "DynType.iter"))
+
+
+@_rt.unchecked
+def pys_rt_dyn_list_at(o: _rt.Ptr, i: int) -> _rt.Ptr:
+    # o[i] of list box o (IndexError past its ends): a native list gives the original int's box
+    if dnative(o):
+        return pys_list_get_identity(dlist(o), i, 1)
+    return _rt.ptr(pys_list_get(dlist(o), i))
+
+
+@_rt.unchecked
+def dyn_list_slot(o: _rt.Ptr, v: _rt.Ptr) -> int:
+    # box v's slot in native list box o: an int's value, or -2**63 for one past 64 bits, which only a
+    # promoting list (pys_dyntype_biglist's) holds
+    if dkind(v) != 2:
+        raise TypeError("native list[int] requires int, got " + dname(v))
+    if dwide(v) and _rt.addr(dtype(o)) == _rt.addr(pys_rt_dyntype_intlist()):
+        raise OverflowError("Python int too large to convert to C long")
+    return -9223372036854775807 - 1 if dwide(v) else dval(v)
+
+
+@_rt.unchecked
+def pys_rt_dyn_list_store(o: _rt.Ptr, i: int, v: _rt.Ptr, method: int) -> None:
+    # list box o's append of v (method 0), insert of v at i (1) or o[i] = v (2)
+    l = dlist(o)
+    if method == 2:
+        n = _rt.get(l, "List.len")
+        if i < 0:
+            i += n
+        if i < 0 or i >= n:
+            raise IndexError("list assignment index out of range")
+    if dnative(o):
+        slot = dyn_list_slot(o, v)
+        if method == 0:
+            pys_list_append_identity(l, slot, v, 1)
+        elif method == 1:
+            pys_list_insert_identity(l, i, slot, v, 1)
+        else:
+            pys_list_set_identity(l, i, slot, v, 1)
+    elif method == 0:
+        pys_list_append(l, _rt.addr(v))
+    elif method == 1:
+        pys_list_insert(l, i, _rt.addr(v))
+    else:
+        pys_list_set(l, i, _rt.addr(v))
+
+
+@_rt.unchecked
+def pys_rt_dyn_list_boxed_slice(o: _rt.Ptr, lo: int, hi: int, st: int) -> _rt.Ptr:
+    # o[lo:hi:st] of list box o, a new list of boxes: it takes its items' identities, never a native
+    # source's restriction of what it may store (copy()'s path too)
+    l = dlist(o)
+    if not dnative(o):
+        return pys_list_slice(l, lo, hi) if st == 1 else pys_list_slice_step(l, lo, hi, st)
+    st = slice_step(st)
+    lo = slice_lo(lo, st, _rt.get(l, "List.len"))
+    n = slice_count(lo, hi, st, _rt.get(l, "List.len"))
+    pys_list_identity(l, 1)
+    r = pys_list_new(n)
+    for i in range(n):
+        _rt.put(_rt.getp(r, "List.a"), i, _rt.word(_rt.getp(l, "List.ids"), lo + i * st + 1))
+    _rt.set(r, "List.len", n)
+    return r
+
+
+@_rt.unchecked
+def pys_dyn_len(x: _rt.Ptr) -> int:
+    k = dkind(x)
+    if k == 4:
+        return pys_text_len(_rt.as_str(dlist(x)))
+    if k == 5:
+        return _rt.get(dlist(x), "List.len")
+    if k == 6:
+        return _rt.get(dlist(x), "Dict.len")
+    if k == 7:
+        return _rt.get(dlist(x), "VTuple.len")
+    raise TypeError("object of type '" + dname(x) + "' has no len()")
+
+
+@_rt.unchecked
+def dyn_index(o: _rt.Ptr, k: _rt.Ptr) -> int:
+    # box k as sequence o's index: an int or a bool
+    if dnum(k):
+        if dwide(k):
+            raise IndexError("cannot fit 'int' into an index-sized integer")
+        return dval(k)
+    if dkind(o) == 4:
+        raise TypeError("string indices must be integers, not '" + dname(k) + "'")
+    raise TypeError(dname(o) + " indices must be integers or slices, not " + dname(k))
+
+
+@_rt.unchecked
+def pys_dyn_getitem(o: _rt.Ptr, k: _rt.Ptr) -> _rt.Ptr:
+    kind = dkind(o)
+    if kind == 5:
+        return pys_rt_dyn_list_at(o, dyn_index(o, k))
+    if kind == 6:
+        return _rt.ptr(pys_dict_getitem(dlist(o), _rt.addr(k)))
+    if kind == 7:
+        t = dlist(o)
+        i = dyn_index(o, k)
+        n = _rt.get(t, "VTuple.len")
+        if i < 0:
+            i += n
+        if i < 0 or i >= n:
+            raise IndexError("tuple index out of range")
+        return _rt.ptr(_rt.word(vtuple_items(t), i))
+    if kind == 4:
+        return pys_dyn_ref(pys_rt_dyntype_str(), _rt.ref(pys_text_get(_rt.as_str(dlist(o)), dyn_index(o, k))))
+    raise TypeError("'" + dname(o) + "' object is not subscriptable")
+
+
+@_rt.unchecked
+def pys_dyn_setitem(o: _rt.Ptr, k: _rt.Ptr, v: _rt.Ptr) -> None:
+    if dkind(o) == 5:
+        pys_rt_dyn_list_store(o, dyn_index(o, k), v, 2)
+        return
+    if dkind(o) == 6:
+        pys_dict_set(dlist(o), _rt.addr(k), _rt.addr(v))
+        return
+    raise TypeError("'" + dname(o) + "' object does not support item assignment")
+
+
+@_rt.unchecked
+def pys_dyn_delitem(o: _rt.Ptr, k: _rt.Ptr) -> None:
+    if dkind(o) == 5:
+        pys_list_del(dlist(o), dyn_index(o, k))
+        return
+    if dkind(o) == 6:
+        pys_dict_del(dlist(o), _rt.addr(k))
+        return
+    raise TypeError("'" + dname(o) + "' object doesn't support item deletion")
+
+
+@_rt.unchecked
+def pys_dyn_contains(o: _rt.Ptr, k: _rt.Ptr) -> int:
+    # k in o
+    kind = dkind(o)
+    if kind == 5:
+        # (an __eq__ may change the list: its length is read again at every step)
+        l = dlist(o)
+        i = 0
+        while i < _rt.get(l, "List.len"):
+            if pys_rt_dyn_eqitem(pys_rt_dyn_list_at(o, i), k) != 0:
+                return 1
+            i += 1
+        return 0
+    if kind == 7:
+        t = dlist(o)
+        for i in range(_rt.get(t, "VTuple.len")):
+            if pys_rt_dyn_eqitem(_rt.ptr(_rt.word(vtuple_items(t), i)), k) != 0:
+                return 1
+        return 0
+    if kind == 6:
+        return pys_dict_has(dlist(o), _rt.addr(k))
+    if kind == 4:
+        if dkind(k) != 4:
+            raise TypeError("'in <string>' requires string as left operand, not " + dname(k))
+        return pys_str_contains(_rt.as_str(dlist(o)), _rt.as_str(dlist(k)))
+    if kind != 10 and _rt.null(_rt.getp(dtype(o), "DynType.iter")):
+        raise TypeError("argument of type '" + dname(o) + "' is not iterable")
+    it = pys_dyn_iter(o)
+    v = pys_dyn_next(it)
+    while not _rt.null(v):
+        if pys_rt_dyn_eqitem(v, k) != 0:
+            return 1
+        v = pys_dyn_next(it)
+    return 0
+
+
+@_rt.unchecked
+def dyn_bound(x: _rt.Ptr, bound: bool) -> int:
+    # a slice's bound (or, not bound, its step) that is an Any value: None an omitted one (-2**63, a
+    # step's 1), an int or a bool its value (a bound of -2**63 is -2**63 + 1, as the compiler clamps
+    # a typed one's), else CPython's TypeError (no object here has __index__)
+    k = dkind(x)
+    if k == 0:
+        return -9223372036854775807 - 1 if bound else 1
+    if k != 2 and k != 1:
+        raise TypeError("slice indices must be integers or None or have an __index__ method")
+    if dwide(x):
+        return -9223372036854775807 if _rt.word(dlist(x), 0) < 0 else 9223372036854775807
+    if bound and dval(x) == -9223372036854775807 - 1:
+        return -9223372036854775807
+    return dval(x)
+
+
+@_rt.unchecked
+def pys_dyn_index_bound(x: _rt.Ptr, bound: int) -> int:
+    return dyn_bound(x, bound != 0)
+
+
+@_rt.unchecked
+def dyn_method_index(x: _rt.Ptr) -> int:
+    # a list method's index: the compiler has called an object's __index__ before the method, and
+    # passes the int box it gave. insert and pop take a Py_ssize_t, where index's bounds clamp
+    if not dnum(x):
+        raise TypeError("'" + dname(x) + "' object cannot be interpreted as an integer")
+    if dwide(x):
+        raise OverflowError("Python int too large to convert to C ssize_t")
+    return dval(x)
+
+
+@_rt.unchecked
+def pys_dyn_list_descriptor(o: _rt.Ptr, method: str) -> None:
+    if dkind(o) != 5:
+        raise TypeError("descriptor '" + method + "' for 'list' objects doesn't apply to a '" + dname(o) + "' object")
+
+
+@_rt.unchecked
+def pys_dyn_list_method(o: _rt.Ptr, op: int, a: _rt.Ptr, b: _rt.Ptr, c: _rt.Ptr) -> _rt.Ptr:
+    # list box o's method op (0 append, 1 insert, 2 pop, 3 extend, 4 count, 5 index, 6 remove, 7
+    # copy, 8 clear, 9 reverse) of arguments a, b and c, null where one is omitted (None is not):
+    # the compiler's binder checks arity and keywords. A boxed list and a native one both take
+    # them, so that an Any source extends either layout without an unchecked list[Any] payload
+    if dkind(o) != 5:
+        raise TypeError("expected list, got " + dname(o))
+    l = dlist(o)
+    if op == 0:
+        pys_rt_dyn_list_store(o, 0, a, 0)
+        return pys_rt_dyn_none()
+    if op == 1:
+        pys_rt_dyn_list_store(o, dyn_method_index(a), b, 1)
+        return pys_rt_dyn_none()
+    if op == 2:
+        # (the stored int itself, with its identity)
+        i = -1 if _rt.null(a) else dyn_method_index(a)
+        if dnative(o):
+            return pys_list_pop_identity(l, i, 1)
+        return _rt.ptr(pys_list_pop(l, i))
+    if op == 3:
+        # (each item checked and stored before the next is taken)
+        pys_rt_dyn_list_extend(o, a)
+        return pys_rt_dyn_none()
+    if op >= 4 and op <= 6:
+        # count, index and remove, whose queries need not be ints
+        start = 0
+        stop = 9223372036854775807
+        count = 0
+        if op == 5:
+            if (not _rt.null(b) and not dnum(b)) or (not _rt.null(c) and not dnum(c)):
+                raise TypeError("slice indices must be integers or have an __index__ method")
+            if not _rt.null(b):
+                start = dyn_bound(b, True)
+            if not _rt.null(c):
+                stop = dyn_bound(c, True)
+            if start < 0:
+                start += _rt.get(l, "List.len")
+                if start < 0:
+                    start = 0
+            if stop < 0:
+                stop += _rt.get(l, "List.len")
+                if stop < 0:
+                    stop = 0
+        i = start
+        while i < stop and i < _rt.get(l, "List.len"):
+            if pys_rt_dyn_eqitem(pys_rt_dyn_list_at(o, i), a) != 0:
+                if op == 5:
+                    return pys_dyn_int(i)
+                if op == 6:
+                    if i < _rt.get(l, "List.len"):  # (an __eq__ may have removed this index)
+                        pys_list_del(l, i)
+                    return pys_rt_dyn_none()
+                count += 1
+            i += 1
+        if op == 4:
+            return pys_dyn_int(count)
+        if op == 5:
+            pys_rt_not_in_list(_rt.addr(a), "A")
+        raise ValueError("list.remove(x): x not in list")
+    if op == 7:
+        return pys_dyn_ref(pys_rt_dyntype_list(), pys_rt_dyn_list_boxed_slice(o, -9223372036854775807 - 1, -9223372036854775807 - 1, 1))
+    if op == 8:
+        pys_list_clear(l)
+        return pys_rt_dyn_none()
+    if op == 9:
+        pys_list_reverse(l)
+        return pys_rt_dyn_none()
+    raise TypeError("unsupported dynamic list method")
+
+
+@_rt.unchecked
+def pys_dyn_list_check(o: _rt.Ptr, operation: int) -> None:
+    # may box o be sliced (operation 0), assigned a slice (1) or have one deleted (2). The compiler
+    # makes this check before it calls the bounds' __index__ methods, and passes the ints they give:
+    # an augmented assignment may read a str's or tuple's slice before its store is refused
+    k = dkind(o)
+    if k == 5 or (operation == 0 and (k == 4 or k == 7)):
+        return
+    if operation == 0:
+        raise TypeError("'" + dname(o) + "' object is not subscriptable")
+    if operation == 1:
+        raise TypeError("'" + dname(o) + "' object does not support item assignment")
+    raise TypeError("'" + dname(o) + "' object doesn't support item deletion")
+
+
+@_rt.unchecked
+def pys_dyn_list_slice(o: _rt.Ptr, lo: int, hi: int, st: int) -> _rt.Ptr:
+    pys_dyn_list_check(o, 0)
+    if st == 0:
+        raise ValueError("slice step cannot be zero")
+    k = dkind(o)
+    if k == 5:
+        return pys_dyn_ref(pys_rt_dyntype_list(), pys_rt_dyn_list_boxed_slice(o, lo, hi, st))
+    if k == 4:
+        s = _rt.as_str(dlist(o))
+        return pys_dyn_ref(pys_rt_dyntype_str(), _rt.ref(pys_text_slice(s, lo, hi) if st == 1 else pys_text_slice_step(s, lo, hi, st)))
+    return pys_dyn_ref(pys_rt_dyntype_tuple(), pys_vtuple_slice(dlist(o), lo, hi, st))
+
+
+@_rt.unchecked
+def pys_dyn_slice_source(value: _rt.Ptr) -> _rt.Ptr:
+    # the items of a slice assignment: PySequence_Fast replaces a TypeError only while it takes the
+    # first iterator, which the compiler's handler around this call covers where a user iterator
+    # may raise; taking the items again, their length hint and their reading stay outside it
+    if not dyn_iterable(value):
+        raise TypeError("must assign iterable to extended slice")
+    k = dkind(value)
+    return value if k == 5 or k == 7 else pys_dyn_iter_box(value)
+
+
+@_rt.unchecked
+def pys_dyn_list_set_slice(o: _rt.Ptr, lo: int, hi: int, st: int, value: _rt.Ptr) -> None:
+    pys_dyn_list_check(o, 1)
+    if st == 0:
+        raise ValueError("slice step cannot be zero")
+    v = pys_dyn_list(value)
+    l = dlist(o)
+    if dnative(o):
+        step = slice_step(st)
+        first = slice_lo(lo, step, _rt.get(l, "List.len"))
+        n = slice_count(first, hi, step, _rt.get(l, "List.len"))
+        m = _rt.get(v, "List.len")
+        if step != 1 and m != n:
+            raise ValueError("attempt to assign sequence of size " + str(m) + " to extended slice of size " + str(n))
+        # Every replacement is checked before the target changes, after the callbacks that made
+        # them have run. The scratch native list has the original's int slots and scanned
+        # identity companion
+        for i in range(m):
+            dyn_list_slot(o, _rt.ptr(_rt.word(_rt.getp(v, "List.a"), i)))
+        native = pys_list_new_atomic(m)
+        for i in range(m):
+            item = _rt.ptr(_rt.word(_rt.getp(v, "List.a"), i))
+            pys_list_append_identity(native, -9223372036854775807 - 1 if dwide(item) else dval(item), item, 1)
+        v = native
+    pys_list_set_slice(l, lo, hi, st, v)
+
+
+@_rt.unchecked
+def pys_dyn_list_del_slice(o: _rt.Ptr, lo: int, hi: int, st: int) -> None:
+    pys_dyn_list_check(o, 2)
+    pys_list_del_slice(dlist(o), lo, hi, st)
+
+
+@_rt.cold
+@_rt.noinline
+@_rt.unchecked
+def dyn_slice_key(lo: _rt.Ptr, hi: _rt.Ptr, st: _rt.Ptr) -> None:
+    # a dict's KeyError of slice(lo, hi, st), which no dict holds as a key, once the slice is hashed
+    # as CPython 3.12's are: its start, stop and step in turn (an unhashable one's TypeError, an
+    # object's __hash__). The message is the KeyError's own text, as pys_fail takes one
+    pys_dyn_hash(lo)
+    pys_dyn_hash(hi)
+    pys_dyn_hash(st)
+    a = _rt.ref("A")
+    m = "KeyError: slice(" + pys_repr(_rt.addr(lo), a) + ", " + pys_repr(_rt.addr(hi), a) + ", " + pys_repr(_rt.addr(st), a) + ")"
+    pys_fail(_rt.offset(_rt.ref(m), _rt.sizeof("Str")))
+
+
+@_rt.unchecked
+def pys_dyn_slice(o: _rt.Ptr, lo: _rt.Ptr, hi: _rt.Ptr, st: _rt.Ptr) -> _rt.Ptr:
+    # o[lo:hi:st] of an Any value, with its bounds and step as Any values (None where omitted), as
+    # CPython's sequences take the slice: a str's, list's or tuple's items, a new value of its type
+    # (all of a str or tuple is itself), the step converted first, as PySlice_Unpack does
+    k = dkind(o)
+    if k == 6:
+        dyn_slice_key(lo, hi, st)
+    if k != 4 and k != 5 and k != 7:
+        raise TypeError("'" + dname(o) + "' object is not subscriptable")
+    s = dyn_bound(st, False)
+    if s == 0:
+        raise ValueError("slice step cannot be zero")
+    a = dyn_bound(lo, True)
+    z = dyn_bound(hi, True)
+    return pys_dyn_list_slice(o, a, z, s)
+
+
+@_rt.unchecked
+def pys_dyn_update(d: _rt.Ptr, x: _rt.Ptr) -> None:
+    # d.update(x) of a dict of Any values: another dict's items, else x's items, each an iterable of
+    # two, whose items it takes as CPython's dict.update does (a dict's are its keys), with its
+    # messages for one of another length, or no iterable
+    if dkind(x) == 6:
+        pys_dict_update(d, dlist(x))
+        return
+    it = pys_dyn_iter(x)
+    n = 0
+    e = pys_dyn_next(it)
+    while not _rt.null(e):
+        if not dyn_iterable(e):
+            raise TypeError("cannot convert dictionary update sequence element #" + str(n) + " to a sequence")
+        # PySequence_Fast takes a builtin list or tuple itself; of another iterable it makes a list
+        # of the iterator's items, calling that iterator's __iter__ and length hint, not the pair's
+        k = dkind(e)
+        kv = pys_dyn_list(e if k == 5 or k == 7 else pys_dyn_iter_box(e))
+        if _rt.get(kv, "List.len") != 2:
+            raise ValueError("dictionary update sequence element #" + str(n) + " has length "
+                             + str(_rt.get(kv, "List.len")) + "; 2 is required")
+        pys_dict_set(d, _rt.word(_rt.getp(kv, "List.a"), 0), _rt.word(_rt.getp(kv, "List.a"), 1))
+        n += 1
+        e = pys_dyn_next(it)
 
 
 # ---------- floats and ints: division, conversion, rounding, comparison ----------

@@ -745,7 +745,8 @@ class CSide:
 
     # ---- and what runtime.py's hashes and probes of keys by descriptor ask of runtime.c: the counts
     # that tools/dictprobe.c takes, and for a dynamic value, which the model has none of, the
-    # addresses of builtin DynTypes, a box's type test and a boxed list's item
+    # addresses of builtin DynTypes and None's box, a box's type test, a native list's identity
+    # companion and the iterators
     def pys_rt_keyeq_probe(self):
         self.keyeqs += 1
 
@@ -767,7 +768,58 @@ class CSide:
     def pys_rt_dyntype_bool(self):
         raise Fault("the model has no dynamic values")
 
-    def pys_rt_dyn_list_at(self, o, i):
+    def pys_dyn_int(self, v):
+        raise Fault("the model has no dynamic values")
+
+    def pys_dyn_ref(self, t, p):
+        raise Fault("the model has no dynamic values")
+
+    def pys_rt_dyntype_str(self):
+        raise Fault("the model has no dynamic values")
+
+    def pys_rt_dyntype_list(self):
+        raise Fault("the model has no dynamic values")
+
+    def pys_rt_dyntype_tuple(self):
+        raise Fault("the model has no dynamic values")
+
+    def pys_rt_dyntype_intlist(self):
+        raise Fault("the model has no dynamic values")
+
+    def pys_rt_dyn_none(self):
+        raise Fault("the model has no dynamic values")
+
+    def pys_rt_dyn_native(self, o):
+        raise Fault("the model has no dynamic values")
+
+    def pys_rt_dyn_list_extend(self, a, b):
+        raise Fault("the model has no dynamic values")
+
+    def pys_list_get_identity(self, l, i, kind):
+        raise Fault("the model has no dynamic values")
+
+    def pys_list_set_identity(self, l, i, v, box, kind):
+        raise Fault("the model has no dynamic values")
+
+    def pys_list_append_identity(self, l, v, box, kind):
+        raise Fault("the model has no dynamic values")
+
+    def pys_list_insert_identity(self, l, i, v, box, kind):
+        raise Fault("the model has no dynamic values")
+
+    def pys_list_pop_identity(self, l, i, kind):
+        raise Fault("the model has no dynamic values")
+
+    def pys_dyn_iter(self, o):
+        raise Fault("the model has no dynamic values")
+
+    def pys_dyn_next(self, it):
+        raise Fault("the model has no dynamic values")
+
+    def pys_dyn_iter_box(self, o):
+        raise Fault("the model has no dynamic values")
+
+    def pys_dyn_list(self, o):
         raise Fault("the model has no dynamic values")
 
     NAMES = ("pys_alloc pys_alloc_atomic pys_rt_raw pys_rt_oom pys_rt_opt_in pys_rt_empty_list pys_rt_empty_atomic "
@@ -778,7 +830,11 @@ class CSide:
              "pys_rt_order_error pys_rt_eq_probe "
              "pys_mpz_hash pys_mpz_cmp pys_rt_set_keyerr pys_rt_bkeyerr pys_rt_dict_lacks pys_rt_probe pys_rt_hash_str "
              "pys_big_box pys_rt_dict_keyerr pys_rt_keyeq_probe pys_rt_hash_generic_probe pys_dyn_role_isa "
-             "pys_big_cmp_float pys_rt_dyntype_bigint pys_rt_dyntype_int pys_rt_dyntype_bool pys_rt_dyn_list_at").split()
+             "pys_big_cmp_float pys_rt_dyntype_bigint pys_rt_dyntype_int pys_rt_dyntype_bool "
+             "pys_dyn_int pys_dyn_ref pys_rt_dyntype_str pys_rt_dyntype_list pys_rt_dyntype_tuple "
+             "pys_rt_dyntype_intlist pys_rt_dyn_none pys_rt_dyn_native pys_rt_dyn_list_extend pys_list_get_identity "
+             "pys_list_set_identity pys_list_append_identity pys_list_insert_identity pys_list_pop_identity "
+             "pys_dyn_iter pys_dyn_next pys_dyn_iter_box pys_dyn_list").split()
 
     def install(self, module):
         # give module (runtime.py, loaded) these in place of its declarations
