@@ -240,12 +240,13 @@ test("a memory limit ends a program that outgrows it with MemoryError on both ro
   t.after(() => Promise.all([stdout.close(), stderr.close()]));
   const run = createRunner();
   const big = "xs = [i for i in range(20_000_000)]\nprint(len(xs))\n";
-  for (const prefix of ["", refused]) {
+  for (const route of ["direct", "llvm"]) {
+    const compile = source => (route === "direct" ? createCompiler()(source) : viaLLVM(() => createCompiler()(source)));
     const options = memoryLimit => ({ memoryLimit, stdout: stdout.fd, stderr: stderr.fd });
-    const { module, backend } = await createCompiler()(prefix + big);
-    assert.equal(backend, prefix === "" ? "direct" : "llvm");
+    const { module, backend } = await compile(big);
+    assert.equal(backend, route);
     assert.equal(await run(module, options(64 << 20)), 1);
-    const small = (await createCompiler()(prefix + 'print("fits")\n')).module;
+    const small = (await compile('print("fits")\n')).module;
     assert.equal(await run(small, options(32 << 20)), 0);
     await assert.rejects(run(small, options(1 << 20)), { code: "ERR_OUT_OF_RANGE", message: /initial memory/ });
   }
@@ -422,9 +423,9 @@ print(call("lookup", "a") + call("lookup", "b"))
 `;
   const lookup = key => new Promise(resolve => setTimeout(() => resolve(key.toUpperCase()), 5));
   const run = createRunner();
-  for (const prefix of ["", refused]) {
-    const { module, backend } = await createCompiler()(prefix + program);
-    assert.equal(backend, prefix === "" ? "direct" : "llvm");
+  for (const route of ["direct", "llvm"]) {
+    const { module, backend } = await (route === "direct" ? createCompiler()(program) : viaLLVM(() => createCompiler()(program)));
+    assert.equal(backend, route);
     const options = tool => ({ tools: new Map([["lookup", tool]]), stdout: stdout.fd, stderr: stderr.fd });
     assert.equal(await run(module, { ...options(lookup), executionTimeoutMs: 5000 }), 0);
     assert.equal(await run(module, options(async () => { throw new Error("async tool failed"); })), 134);
