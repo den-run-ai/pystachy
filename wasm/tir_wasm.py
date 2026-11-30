@@ -1284,22 +1284,39 @@ class Emitter:
                         nword += 1
                 self.align8()
             elif c.kind == "classnames" and len(c.items) == len(c.refs):
-                # runtime.c's ReflName {Str *name; I kind;} for each name, at wasm32's offsets 0 and 8
+                # runtime.c's ReflName for each name, at wasm32's offsets (RTRECORDS)
                 for j in range(len(c.refs)):
-                    self.ref(c.refs[j])
-                    self.align8()
-                    self.slot(c.items[j])
+                    start = len(self.data)
+                    for f in RTRECORDS["ReflName"].split():
+                        self.pad_to(start, rt_record_offset("ReflName", f, PTR))
+                        if f == "name*":
+                            self.ref(c.refs[j])
+                        elif f == "kind":
+                            self.slot(c.items[j])
+                        else:
+                            raise Refused(f"ReflName field {f}")
+                    self.pad_to(start, rt_record_offset("ReflName", "", PTR))
             elif c.kind == "classfields" and len(c.items) == len(c.refs) and c.text.startswith("%C."):
-                # runtime.c's ReflField {Str *name, *desc; I off, flag;} for each field, at wasm32's
-                # offsets 0 4 8 16: the field's byte offset in wasm32's layout of the class, and its
-                # "is assigned" flag's (-1: always assigned)
+                # runtime.c's ReflField for each field, at wasm32's offsets (RTRECORDS): its name and
+                # descriptor, its byte offset in wasm32's layout of the class, and its "is assigned"
+                # flag's (-1: always assigned)
                 cls = c.text[3:]
                 for j in range(0, len(c.refs) - 1, 2):
-                    self.ref(c.refs[j])
-                    self.ref(c.refs[j + 1])
-                    self.word(self.field_offset(cls, int(c.items[j].v)))
-                    flag = c.items[j + 1].v
-                    self.word(-1 if flag == "-1" else self.field_offset(cls, int(flag)))
+                    start = len(self.data)
+                    for f in RTRECORDS["ReflField"].split():
+                        self.pad_to(start, rt_record_offset("ReflField", f, PTR))
+                        if f == "name*":
+                            self.ref(c.refs[j])
+                        elif f == "desc*":
+                            self.ref(c.refs[j + 1])
+                        elif f == "off":
+                            self.word(self.field_offset(cls, int(c.items[j].v)))
+                        elif f == "flag":
+                            flag = c.items[j + 1].v
+                            self.word(-1 if flag == "-1" else self.field_offset(cls, int(flag)))
+                        else:
+                            raise Refused(f"ReflField field {f}")
+                    self.pad_to(start, rt_record_offset("ReflField", "", PTR))
             else:
                 raise Refused(f"constants of kind {c.kind}")
         for g in self.m.order:
@@ -1416,6 +1433,11 @@ class Emitter:
 
     def align8(self) -> None:
         while len(self.data) % 8 != 0:
+            self.data.append(0)
+
+    def pad_to(self, start: int, at: int) -> None:
+        # zeros up to offset at of the record that begins at start
+        while len(self.data) < start + at:
             self.data.append(0)
 
     def word(self, v: int) -> None:
