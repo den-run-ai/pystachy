@@ -8906,7 +8906,7 @@ def pys_str_get(s: str, i: int) -> str:
         i += n
     if i < 0 or i >= n:
         raise IndexError("string index out of range")
-    return pys_rt_byte1(_rt.byte(s, i))
+    return pys_rt_byte1(_rt.byte_at(str_bytes(s), i))
 
 
 @_rt.unchecked
@@ -8917,13 +8917,13 @@ def pys_bytes_get(s: str, i: int) -> int:
         i += n
     if i < 0 or i >= n:
         raise IndexError("index out of range")
-    return _rt.byte(s, i)
+    return _rt.byte_at(str_bytes(s), i)
 
 
 @_rt.unchecked
 def short_slice(s: str, lo: int, n: int) -> str:
     # a slice of n bytes, 0 or 1, from lo (unread for 0, which may be past either end)
-    return pys_rt_byte1(_rt.byte(s, lo)) if n != 0 else pys_rt_str0()
+    return pys_rt_byte1(_rt.byte_at(str_bytes(s), lo)) if n != 0 else pys_rt_str0()
 
 
 @_rt.unchecked
@@ -8931,7 +8931,9 @@ def pys_str_slice(s: str, lo: int, hi: int) -> str:
     # all of s is s itself, as in CPython: s[:], a strip that strips nothing
     lo = span_lo(lo, len(s))
     hi = span_hi(hi, len(s))
-    n = hi - lo if hi > lo else 0
+    if hi < lo:
+        hi = lo
+    n = hi - lo
     if n == len(s):
         return s
     if n < 2:
@@ -8955,14 +8957,17 @@ def pys_str_slice_step(s: str, lo: int, hi: int, st: int) -> str:
     _rt.set(r, "Str.len", n)
     _rt.set(r, "Str.dict_hash", 0)
     d = str_bytes(_rt.as_str(r))
-    ascii = 1
+    p = str_bytes(s)
+    j = lo
+    bits = 0
     for i in range(n):
-        c = _rt.byte(s, lo + i * st)
+        # (j steps past the slice's last byte once, so it wraps rather than checks)
+        c = _rt.byte_at(p, j)
         _rt.put_byte(d, i, c)
-        if c >= 128:
-            ascii = 0
+        bits |= c
+        j = _rt.wrap_add(j, st)
     _rt.put_byte(d, n, 0)
-    _rt.set(r, "Str.chars1", n + 1 if ascii != 0 else 0)
+    _rt.set(r, "Str.chars1", n + 1 if bits < 128 else 0)
     return _rt.as_str(r)
 
 
@@ -8989,4 +8994,4 @@ def pys_str_cmp(a: str, b: str) -> int:
     c = _rt.cmp(str_bytes(a), str_bytes(b), len(a) if len(a) < len(b) else len(b))
     if c != 0:
         return c
-    return 1 if len(a) > len(b) else -1 if len(a) < len(b) else 0
+    return (1 if len(a) > len(b) else 0) - (1 if len(a) < len(b) else 0)
