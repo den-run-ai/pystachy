@@ -2631,12 +2631,7 @@ def utf8(c: int) -> str:
     # code point c in UTF-8 (chr(c) is the byte itself below 256)
     if c < 128:
         return chr(c)
-    n = 2 if c < 2048 else 3 if c < 65536 else 4
-    r = _rt.str_new(n)
-    _rt.str_put(r, 0, (c >> 6 * (n - 1)) | (65280 >> n & 255))
-    for i in range(1, n):
-        _rt.str_put(r, i, 128 | (c >> 6 * (n - 1 - i) & 63))
-    return _rt.str_done(r)
+    return utf8_wide(c)
 
 
 def among(c: int, cs: str) -> bool:
@@ -4154,7 +4149,6 @@ def pys_list_reverse(l: _rt.Ptr) -> None:
 def pys_rt_not_in_list(x: int, d: str) -> None: ...
 def pys_dyn_big(lo: int, hi: _rt.Ptr) -> _rt.Ptr: ...
 def pys_dyn_big_ptr(x: _rt.Ptr) -> _rt.Ptr: ...
-def pys_str_eq(a: str, b: str) -> int: ...
 
 
 @_rt.unchecked
@@ -6756,7 +6750,6 @@ def pys_rt_mpz_digits(m: _rt.Ptr) -> _rt.Ptr: ...
 def pys_rt_mpz_cmp_float(m: _rt.Ptr, x: float) -> int: ...
 def pys_big_cmp(alo: int, ahi: _rt.Ptr, blo: int, bhi: _rt.Ptr) -> int: ...
 def pys_str_float(x: float) -> str: ...
-def pys_str_cmp(a: str, b: str) -> int: ...
 def pys_rt_printable(c: int) -> int: ...
 def pys_rt_rec_deep(cmp: int) -> None: ...
 def pys_rt_digits_deep() -> None: ...
@@ -8819,3 +8812,181 @@ def pys_str_mul(a: str, n: int) -> str:
 
 def pys_bytes_mul(a: str, n: int) -> str:
     return pys_str_mul(a, n)
+
+
+# ---------- strs: chr(), ord(), %c, items, byte slices and comparison ----------
+# A str holds bytes; these work on them, as bytes objects' do. The code-point indexing of str
+# (pys_text_get, pys_text_slice) is runtime.c's, with its position hints. A 1-byte str is
+# runtime.c's cached one (pys_rt_byte1, the collector's root ch1) and the empty slice its one
+# empty str (pys_rt_str0), so that the parts of ",,,".split(",") are no new strs.
+
+
+def pys_rt_byte1(c: int) -> str: ...
+def pys_rt_str0() -> str: ...
+def pys_rt_ord_error(n: int) -> None: ...
+
+
+@_rt.unchecked
+def utf8_wide(c: int) -> str:
+    # code point c, 128 or more, in UTF-8: utf8() without its chr(), which is pys_chr
+    n = 2 if c < 2048 else 3 if c < 65536 else 4
+    r = _rt.str_new(n)
+    _rt.str_put(r, 0, (c >> 6 * (n - 1)) | (65280 >> n & 255))
+    for i in range(1, n):
+        _rt.str_put(r, i, 128 | (c >> 6 * (n - 1 - i) & 63))
+    return _rt.str_done(r)
+
+
+@_rt.unchecked
+def pys_chr(c: int) -> str:
+    # below 256 the byte itself (str holds bytes); above, UTF-8
+    if c < 0 or c > 1114111:
+        raise ValueError("chr() arg not in range(0x110000)")
+    if c > 255:
+        return utf8_wide(c)
+    return pys_rt_byte1(c)
+
+
+@_rt.unchecked
+def char_at(s: str, i: int, n: int) -> int:
+    # the character at byte i of s, i < n: its code point times 8 plus its byte count. A UTF-8
+    # sequence as chr() writes it, surrogates too, else the one byte (runtime.c's u8char)
+    c = _rt.byte(s, i)
+    k = 1 if c > 244 else 4 if c >= 240 else 3 if c >= 224 else 2 if c >= 194 else 1
+    if k == 1 or k > n - i:
+        return c * 8 + 1
+    v = c & (127 >> k)
+    for j in range(1, k):
+        d = _rt.byte(s, i + j)
+        if d & 192 != 128:
+            return c * 8 + 1
+        v = v << 6 | d & 63
+    if v < (128 if k == 2 else 2048 if k == 3 else 65536) or v > 1114111:
+        return c * 8 + 1
+    return v * 8 + k
+
+
+@_rt.unchecked
+def pys_ord(s: str) -> int:
+    # a byte, or one UTF-8 encoded character
+    n = len(s)
+    if n != 0:
+        r = char_at(s, 0, n)
+        if r & 7 == n:
+            return r >> 3
+    m = 0
+    i = 0
+    while i < n:
+        i += char_at(s, i, n) & 7
+        m += 1
+    pys_rt_ord_error(m)
+    return -1  # (not reached)
+
+
+@_rt.unchecked
+def pys_pct_char(s: str) -> str:
+    # "%c" % s: s must be one character, as for ord()
+    if len(s) == 0 or char_at(s, 0, len(s)) & 7 != len(s):
+        raise TypeError("%c requires int or char")
+    return s
+
+
+@_rt.unchecked
+def pys_pct_chr(c: int) -> str:
+    # "%c" % i: the character, UTF-8 encoded also below 256 (unlike chr())
+    if c < 0 or c > 1114111:
+        raise OverflowError("%c arg not in range(0x110000)")
+    return pys_rt_byte1(c) if c < 128 else utf8_wide(c)
+
+
+@_rt.unchecked
+def pys_str_get(s: str, i: int) -> str:
+    n = len(s)
+    if i < 0:
+        i += n
+    if i < 0 or i >= n:
+        raise IndexError("string index out of range")
+    return pys_rt_byte1(_rt.byte(s, i))
+
+
+@_rt.unchecked
+def pys_bytes_get(s: str, i: int) -> int:
+    # b[i] of a bytes object: an int
+    n = len(s)
+    if i < 0:
+        i += n
+    if i < 0 or i >= n:
+        raise IndexError("index out of range")
+    return _rt.byte(s, i)
+
+
+@_rt.unchecked
+def short_slice(s: str, lo: int, n: int) -> str:
+    # a slice of n bytes, 0 or 1, from lo (unread for 0, which may be past either end)
+    return pys_rt_byte1(_rt.byte(s, lo)) if n != 0 else pys_rt_str0()
+
+
+@_rt.unchecked
+def pys_str_slice(s: str, lo: int, hi: int) -> str:
+    # all of s is s itself, as in CPython: s[:], a strip that strips nothing
+    lo = span_lo(lo, len(s))
+    hi = span_hi(hi, len(s))
+    n = hi - lo if hi > lo else 0
+    if n == len(s):
+        return s
+    if n < 2:
+        return short_slice(s, lo, n)
+    return pys_str(_rt.offset(str_bytes(s), lo), n)
+
+
+@_rt.unchecked
+def pys_str_slice_step(s: str, lo: int, hi: int, st: int) -> str:
+    # s[lo:hi:st], over bytes as s[lo:hi] is
+    st = slice_step(st)
+    lo = slice_lo(lo, st, len(s))
+    n = slice_count(lo, hi, st, len(s))
+    if st == 1 and n == len(s):
+        return s
+    if n < 2:
+        return short_slice(s, lo, n)
+    if st == 1:
+        return pys_str(_rt.offset(str_bytes(s), lo), n)
+    r = pys_rt_raw(_rt.sizeof("Str") + n + 1)
+    _rt.set(r, "Str.len", n)
+    _rt.set(r, "Str.dict_hash", 0)
+    d = str_bytes(_rt.as_str(r))
+    ascii = 1
+    for i in range(n):
+        c = _rt.byte(s, lo + i * st)
+        _rt.put_byte(d, i, c)
+        if c >= 128:
+            ascii = 0
+    _rt.put_byte(d, n, 0)
+    _rt.set(r, "Str.chars1", n + 1 if ascii != 0 else 0)
+    return _rt.as_str(r)
+
+
+def pys_bytes_slice(s: str, lo: int, hi: int) -> str:
+    return pys_str_slice(s, lo, hi)
+
+
+def pys_bytes_slice_step(s: str, lo: int, hi: int, st: int) -> str:
+    return pys_str_slice_step(s, lo, hi, st)
+
+
+@_rt.unchecked
+def pys_str_eq(a: str, b: str) -> int:
+    if _rt.addr(a) == _rt.addr(b):
+        return 1
+    if len(a) != len(b):
+        return 0
+    return 1 if _rt.cmp(str_bytes(a), str_bytes(b), len(a)) == 0 else 0
+
+
+@_rt.unchecked
+def pys_str_cmp(a: str, b: str) -> int:
+    # memcmp's order of the bytes, then the shorter first
+    c = _rt.cmp(str_bytes(a), str_bytes(b), len(a) if len(a) < len(b) else len(b))
+    if c != 0:
+        return c
+    return 1 if len(a) > len(b) else -1 if len(a) < len(b) else 0

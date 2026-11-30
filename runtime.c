@@ -1094,11 +1094,10 @@ static Str *byte1(unsigned char c) {  /* the one str of byte c: chr(c), s[i], a 
   if (!ch1[c]) { char b = (char)c; ch1[c] = pys_str(&b, 1); }
   return ch1[c];
 }
-Str *pys_chr(I c) {                    /* below 256 the byte itself (str holds bytes); above, UTF-8 */
-  if (c < 0 || c > 0x10FFFF) pys_fail("ValueError: chr() arg not in range(0x110000)");
-  if (c > 255) { char b[4]; return pys_str(b, u8enc(b, c)); }
-  return byte1((unsigned char)c);
-}
+/* chr(), ord() and %c are runtime.py's; byte1's cache (ch1) and the empty str (str0) stay here,
+   for the collector scans the one and not the other, and runtime.py reads them through these */
+Str *pys_rt_byte1(I c) { return byte1((unsigned char)c); }
+Str *pys_chr(I c);
 static I u8char(const char *p, I n, I *cp) {   /* the character at p (n > 0 bytes left): its code point and byte
                                                   count; a UTF-8 sequence as chr() writes it, else one byte */
   unsigned char c = p[0]; I k = c > 0xF4 ? 1 : c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC2 ? 2 : 1, v = c & (0x7F >> k);
@@ -1108,22 +1107,13 @@ static I u8char(const char *p, I n, I *cp) {   /* the character at p (n > 0 byte
   if (v < (k == 2 ? 0x80 : k == 3 ? 0x800 : 0x10000) || v > 0x10FFFF) return 1;
   *cp = v; return k;
 }
-I pys_ord(Str *s) {                    /* a byte, or one UTF-8 encoded character */
-  I cp, n = 0;
-  if (s->len && u8char(s->s, s->len, &cp) == s->len) return cp;
-  for (I i = 0; i < s->len; n++) i += u8char(s->s + i, s->len - i, &cp);   /* the length in characters */
+I pys_ord(Str *s);
+_Noreturn NOMERGE void pys_rt_ord_error(I n) {   /* ord() of a str of n characters, n != 1: formatted
+                                                   here, without allocating, as ord's effects promise */
   char b[96]; snprintf(b, 96, "TypeError: ord() expected a character, but string of length %lld found", (long long)n); pys_fail(b);
 }
-Str *pys_pct_char(Str *s) {            /* "%c" % s: s must be one character, as for ord() */
-  I cp;
-  if (!s->len || u8char(s->s, s->len, &cp) != s->len) pys_fail("TypeError: %c requires int or char");
-  return s;
-}
-Str *pys_pct_chr(I c) {                /* "%c" % i: the character, UTF-8 encoded also below 256 (unlike chr()) */
-  if (c < 0 || c > 0x10FFFF) pys_fail("OverflowError: %c arg not in range(0x110000)");
-  char b[4];
-  return c < 128 ? pys_chr(c) : pys_str(b, u8enc(b, c));
-}
+Str *pys_pct_char(Str *s);
+Str *pys_pct_chr(I c);
 Str *pys_ascii(Str *r);                       /* ascii(): the repr-escaping pass is in runtime.py */
 static I idx(I i, I n, const char *m) { if (i < 0) i += n; if (i < 0 || i >= n) pys_fail(m); return i; }
 static void span(I *lo, I *hi, I n) {
@@ -1147,11 +1137,11 @@ static I sspan(I *lo, I hi, I *st, I n) {
   if (s < 0) return hi < *lo ? (*lo - hi - 1) / -s + 1 : 0;
   return *lo < hi ? (hi - *lo - 1) / s + 1 : 0;
 }
-Str *pys_str_get(Str *s, I i) { return pys_chr((unsigned char)s->s[idx(i, s->len, "IndexError: string index out of range")]); }
+Str *pys_str_get(Str *s, I i);   /* runtime.py's, as the byte slices below */
 /* bytes: a Str whose bytes are the bytes object's. Its operations are a str's, which work on bytes,
    but where a bytes item is an int (b[i], iteration), and in their messages and repr(); they have
    names of their own, so that a str's that comes to work on code points leaves them as they are */
-I pys_bytes_get(Str *s, I i) { return (unsigned char)s->s[idx(i, s->len, "IndexError: index out of range")]; }
+I pys_bytes_get(Str *s, I i);
 /* the one empty str that an empty slice is, as CPython has one; a 1-byte slice is pys_chr's str of
    its byte (byte1), as s[i] is, so that the parts of ",,,".split(",") are no new strs. Nothing writes a
    str in place but what made it (pys_str_iadd's owned str is one an append allocated, _rt.str_new's
@@ -1159,28 +1149,11 @@ I pys_bytes_get(Str *s, I i) { return (unsigned char)s->s[idx(i, s->len, "IndexE
    as a literal is, and the GC skips it as it does a literal (not in its heap) */
 /* GC_NO_ROOT(str0): static empty string; this union contains no heap pointers. */
 static union { Str s; char b[sizeof(Str) + 1]; } str0;
-static Str *short_slice(Str *s, I lo, I n) { return n ? byte1((unsigned char)s->s[lo]) : &str0.s; }
-Str *pys_str_slice(Str *s, I lo, I hi) {      /* all of s is s itself, as in CPython: s[:], a strip that strips nothing */
-  span(&lo, &hi, s->len);
-  I n = hi - lo;
-  return n == s->len ? s : n < 2 ? short_slice(s, lo, n) : pys_str(s->s + lo, n);
-}
-Str *pys_str_slice_step(Str *s, I lo, I hi, I st) {   /* s[lo:hi:st], over bytes as s[lo:hi] is */
-  I n = sspan(&lo, hi, &st, s->len);
-  if (st == 1 && n == s->len) return s;
-  if (n < 2) return short_slice(s, lo, n);   /* (n = 0: lo, unread, may be past either end) */
-  if (st == 1) return pys_str(s->s + lo, n);
-  Str *r = gc_raw(sizeof(Str) + n + 1); r->len = n; r->dict_hash = 0; r->s[n] = 0;
-  int ascii = 1;
-  for (I i = 0; i < n; i++) {
-    r->s[i] = s->s[lo + i * st];
-    ascii &= (unsigned char)r->s[i] < 128;
-  }
-  r->chars1 = ascii ? n + 1 : 0;
-  return r;
-}
-Str *pys_bytes_slice(Str *s, I lo, I hi) { return pys_str_slice(s, lo, hi); }
-Str *pys_bytes_slice_step(Str *s, I lo, I hi, I st) { return pys_str_slice_step(s, lo, hi, st); }
+Str *pys_rt_str0(void) { return &str0.s; }
+Str *pys_str_slice(Str *s, I lo, I hi);
+Str *pys_str_slice_step(Str *s, I lo, I hi, I st);
+Str *pys_bytes_slice(Str *s, I lo, I hi);
+Str *pys_bytes_slice_step(Str *s, I lo, I hi, I st);
 /* Public str operations use code points; runtime.py and bytes retain the byte operations
    above. Keeping len as the byte length preserves allocation, hashing, I/O and _rt's
    contracts. chars1 caches the logical length; equality with len + 1 gives the byte fast
@@ -1410,11 +1383,8 @@ Str *pys_str_cat(I n, Str *a, Str *b, Str *c, Str *d, Str *e, Str *f, Str *g, St
 Str *pys_str_mul(Str *a, I n);
 Str *pys_bytes_add(Str *a, Str *b);
 Str *pys_bytes_mul(Str *a, I n);
-I pys_str_eq(Str *a, Str *b) { return a == b || (a->len == b->len && !memcmp(a->s, b->s, a->len)); }
-I pys_str_cmp(Str *a, Str *b) {
-  int c = memcmp(a->s, b->s, a->len < b->len ? a->len : b->len);
-  return c ? c : (a->len > b->len) - (a->len < b->len);
-}
+I pys_str_eq(Str *a, Str *b);   /* runtime.py's */
+I pys_str_cmp(Str *a, Str *b);
 /* the str methods are in runtime.py */
 I pys_str_find(Str *h, Str *n, I st, I en);
 I pys_str_rfind(Str *h, Str *n, I st, I en);
