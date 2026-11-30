@@ -56,6 +56,14 @@ PYTHON_INT_SHARDS = 3
 # positions 0 modulo HOSTED_SAMPLE_OF of the corpus in C order); it compares every case's IR, messages
 # and exit status with stage 2's
 HOSTED_SAMPLE_OF = 64
+# tests-cpython compares the IR of shard 0 of HOSTED_IR_SHARDS (the cases at positions 0 modulo it of the
+# corpus in C order) and tests-cpython-1 that of shard 1, so that together they compare every case
+HOSTED_IR_SHARDS = 2
+
+
+def hosted_ir_cases(corpus_cases, index):
+    """How many of CORPUS_CASES cases shard INDEX of HOSTED_IR_SHARDS holds (tests/verify.sh's sample_cases)."""
+    return len(range(index, corpus_cases, HOSTED_IR_SHARDS))
 # The kinds of program whose run takes the CPython-hosted driver past the IR along a path of its own
 # (tests/verify.sh's hosted_strata, which names the same kinds and tests them alike), of which
 # tests-cpython also runs one each end to end: a test of a program's path in the checkout
@@ -382,9 +390,11 @@ def validate_report(report, group, expected, profile="full", selection=None):
             # Every case compiled alike by both compilers, every syntax case checked alike, and the
             # sample's end-to-end checks (counted below as a suite step's)
             sources = report.get("sources") if isinstance(report.get("sources"), dict) else {}
+            corpus_cases = integer(sources.get("corpus_cases"), f"{group}.sources.corpus_cases", 1)
             if (step.get("ir_identical") is not True or step.get("reference") != "stage2" or
-                    integer(step.get("ir_cases"), f"{label}.ir_cases", 1) !=
-                    integer(sources.get("corpus_cases"), f"{group}.sources.corpus_cases", 1) or
+                    integer(step.get("ir_shard_index"), f"{label}.ir_shard_index") != 0 or
+                    integer(step.get("ir_shard_count"), f"{label}.ir_shard_count", 1) != HOSTED_IR_SHARDS or
+                    integer(step.get("ir_cases"), f"{label}.ir_cases", 1) != hosted_ir_cases(corpus_cases, 0) or
                     integer(step.get("check_cases"), f"{label}.check_cases", 1) !=
                     integer(sources.get("syntax_cases"), f"{group}.sources.syntax_cases", 1) or
                     step.get("modes") != ["jit", "aot"] or
@@ -392,7 +402,8 @@ def validate_report(report, group, expected, profile="full", selection=None):
                     integer(step.get("sample_count"), f"{label}.sample_count", 1) != HOSTED_SAMPLE_OF or
                     step.get("check_identical") is not True):
                 raise ValueError(f"{label}: the CPython-hosted compiler must match stage 2 on every case "
-                                 f"and run shard 0 of {HOSTED_SAMPLE_OF} end to end, JIT and AOT")
+                                 f"of shard 0 of {HOSTED_IR_SHARDS} and run shard 0 of {HOSTED_SAMPLE_OF} end "
+                                 "to end, JIT and AOT")
             # (the sample, whose checks the step's count holds, includes a program of each kind)
             sample, strata = step.get("sample"), step.get("sample_strata")
             if (not isinstance(sample, list) or not all(isinstance(case, str) for case in sample) or
@@ -407,6 +418,17 @@ def validate_report(report, group, expected, profile="full", selection=None):
                 raise ValueError(f"{label}: the end-to-end sample must be this checkout's cases at positions 0 "
                                  f"modulo {HOSTED_SAMPLE_OF} of its corpus in C order and the program of each "
                                  "kind, once each, in the corpus's order")
+        if step["name"] == "tests-cpython-1":
+            # The rest of the corpus, compared alike: with tests-cpython's half, every case
+            sources = report.get("sources") if isinstance(report.get("sources"), dict) else {}
+            corpus_cases = integer(sources.get("corpus_cases"), f"{group}.sources.corpus_cases", 1)
+            if (step.get("ir_identical") is not True or step.get("reference") != "stage2" or
+                    step.get("compiler") != "CPython-hosted" or
+                    integer(step.get("ir_shard_index"), f"{label}.ir_shard_index") != 1 or
+                    integer(step.get("ir_shard_count"), f"{label}.ir_shard_count", 1) != HOSTED_IR_SHARDS or
+                    integer(step.get("ir_cases"), f"{label}.ir_cases") != hosted_ir_cases(corpus_cases, 1)):
+                raise ValueError(f"{label}: the CPython-hosted compiler must match stage 2 on every case "
+                                 f"of shard 1 of {HOSTED_IR_SHARDS}")
         if step["name"] in sharded_steps and (
                 integer(step.get("shard_index"), f"{label}.shard_index") != int(step["name"][-1]) or
                 integer(step.get("shard_count"), f"{label}.shard_count", 1) != sharded_steps[step["name"]]):

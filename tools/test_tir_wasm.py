@@ -2,6 +2,7 @@
 does not lower (wasm/README.md). Node validates the module where it is installed."""
 import importlib.util
 from pathlib import Path
+import json
 import shutil
 import struct
 import subprocess
@@ -14,6 +15,8 @@ sys.path.insert(0, str(ROOT))
 SPEC = importlib.util.spec_from_file_location("tir_wasm", ROOT / "wasm" / "tir_wasm.py")
 T = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(T)
+sys.path.insert(0, str(ROOT / "tools"))
+import typed_ir_text as TEXT  # noqa: E402
 
 HELLO = """module complete opts=[allocelide] {
   const @s.0 kind=string text=" "
@@ -66,6 +69,32 @@ def emit(text):
     return bytes(T.Emitter(T.parse(text)).module())
 
 
+def lines_section(module):
+    # (files, function names, rows) of a module's pystachy.lines section (Emitter.lines_section)
+    at = module.index(b"\x0epystachy.lines") + 15
+
+    def word():
+        nonlocal at
+        at += 4
+        return int.from_bytes(module[at - 4:at], "little")
+
+    def strings():
+        nonlocal at
+        out = []
+        for _ in range(word()):
+            n = word()
+            out.append(module[at:at + n].decode())
+            assert module[at + n] == 0
+            at += n + 1
+        return out
+
+    assert word() == 1
+    files = strings()
+    names = strings()
+    rows = [[word() for _ in range(4)] for _ in range(word())]
+    return files, names, rows
+
+
 class TirWasm(unittest.TestCase):
     def test_object_dispatch_metadata_uses_ids_and_quoted_names(self):
         module = T.parse('module complete objects=["odd: name":1 C:0] compared=[C] hashed=["odd: name"] {\n'
@@ -85,9 +114,49 @@ class TirWasm(unittest.TestCase):
             ("objects=[E:0]", "unknown object dispatch class"),
             ("compared=[C]", "no object dispatch ID"),
             ("objects=[C:0] hashed=[D]", "no object dispatch ID"),
+            ("objects=[union[C,list[int]]:0] hashed=[union[C,list[int]]]", "hash of object dispatch union"),
         ]:
             with self.subTest(attrs=attrs), self.assertRaisesRegex(T.Refused, reason):
                 T.parse(f"module complete {attrs} {{\n  class C\n  class D\n}}")
+
+    def test_a_module_text_of_another_version_is_refused(self):
+        # (the version tools/typed_ir_text.py writes, TEXT_VERSION, is the one this emitter reads)
+        self.assertEqual(T.TEXT_VERSION, str(TEXT.TEXT_VERSION))
+        self.assertEqual(emit(HELLO.replace("module complete", f"module version={TEXT.TEXT_VERSION} complete", 1))[:4], b"\x00asm")
+        for version in ("1", "3"):
+            with self.subTest(version=version), self.assertRaisesRegex(T.Refused, f"a module text of version {version}, where"):
+                emit(HELLO.replace("module complete", f"module version={version} complete", 1))
+        with self.assertRaisesRegex(T.Refused, "module attribute debuglines"):
+            emit(HELLO.replace("module complete", "module complete debuglines", 1))
+
+    def test_a_container_subclass_union_dispatches_to_its_id_s_helpers(self):
+        # Gen.ocls gives a union of a class deriving from list with other types its own ID, whose
+        # helpers lower_module.gen_dispatch names by it: @o.repr.union.<ID>
+        text = """module complete objects=[C:0 union[C,list[int]]:1] {
+  class C
+}
+function @main.init() -> None kind=block {
+entry:
+  ret
+}
+function @o.repr.C(a: C, b: C) -> str {
+entry:
+  ret (str null)
+}
+function @o.repr.union.1(a: union[C,list[int]], b: union[C,list[int]]) -> str {
+entry:
+  ret (str null)
+}
+"""
+        module = T.parse(text)
+        self.assertEqual(module.objects, ["C", "union[C,list[int]]"])
+        emitter = T.Emitter(module)
+        emitter.module()
+        # four wasm32 function pointers per ID (repr, eq, cmp, hash), set at start: the reprs
+        rows = emitter.object_rows
+        self.assertEqual(emitter.callbacks, {"@o.repr.C": [rows], "@o.repr.union.1": [rows + 16]})
+        with self.assertRaisesRegex(T.Refused, "object callback @o.repr.union.1"):
+            emit(text.replace("@o.repr.union.1", "@o.repr.union.0"))
 
     def test_module(self):
         out = emit(HELLO)
@@ -129,7 +198,7 @@ cold check -> cleanup
             with self.subTest(after=after), self.assertRaisesRegex(T.Refused, reason):
                 validate(valid.replace(before, after))
 
-    def test_plain_generator_saves_values_and_refuses_cleanup(self):
+    def test_plain_generator_saves_values(self):
         source = """module complete plain=[gen[int]] {
   const @name kind=string text=gen
 }
@@ -151,13 +220,13 @@ final:
         self.assertIn(b"__indirect_function_table", emit(source.replace("gen.ret (%slot 4)", "gen.ret (%slot %t0)")))
         for before, after, reason in (
             ("gen.ret (%slot 4)", "gen.ret (%slot %t1)", "untyped result of gen.yield"),
-            ("gen.yield (", "gen.yield cleanup=1 (", "yield with cleanup"),
+            ("gen.yield (", "gen.yield (%slot 1, %ptr null, ", "extended promise"),
             ("-> final", "-> missing", "unknown block missing"),
         ):
             with self.subTest(after=after), self.assertRaisesRegex(T.Refused, reason):
                 emit(source.replace(before, after))
 
-    def test_counted_generator_drop_requires_a_cleanup_free_constructor(self):
+    def test_generator_drops_call_a_closing_helper_where_cleanup_can_run(self):
         producer = """function @left() -> gen[int] coroutine {
 entry:
   gen.start (str @name) -> first
@@ -167,33 +236,218 @@ last:
   ~%t2 ~%t3 = gen.ret
 }
 """
-        consumer = """module complete {
+        consumer = """module complete exceptions {
   const @name kind=string text=g
 }
 function @main.init() -> None kind=block {
 entry:
   %t0 = call callee=@left : gen[int]
-  gen.drop (gen[int] %t0)
+  %t1 = cast (gen[int] %t0) : gen[int]
+  gen.drop (gen[int] %t1)
   ret
 }
 """
-        clean = consumer + producer
-        self.assertIn(b"__indirect_function_table", emit(clean))
-        forwarded = clean.replace("  gen.drop (gen[int] %t0)",
-                                  "  %t1 = cast (gen[int] %t0) : gen[int]\n  gen.drop (gen[int] %t1)")
-        with self.assertRaisesRegex(T.Refused, "counted generator drop"):
-            emit(forwarded)
 
-        # Even if a future emitter handles cleanup yields, a second producer of
-        # the same handle type must not inherit the first one's simple drop.
+        def drops(source):
+            emitter = T.Emitter(T.parse(source))
+            emitter.module()
+            main = [fn for fn in emitter.funcs if fn.name == "@main.init"][0]
+            return ([i.op + i.fields.get("callee", "") for b in main.blocks for i in b.code if i.op in ("gen.drop", "call")],
+                    sorted(fn.name for fn in emitter.funcs if fn.name.startswith("@wasm.gen.drop")))
+
+        # No generator suspends where closing runs its code: a drop only marks it finished.
+        clean = consumer + producer
+        self.assertEqual(drops(clean), (["call@left", "gen.drop"], []))
+        # A second producer of the same handle type that does: every drop reads the state it
+        # left, through the helper, counted where a generator's body can recur.
         mixed = clean + producer.replace("@left", "@right").replace("gen.yield (", "gen.yield cleanup=1 (")
-        T.check_generator_drops(T.parse(mixed))
-        dirty = mixed.replace("call callee=@left", "call callee=@right")
-        for source in (dirty, dirty.replace("module complete", "module complete plain=[gen[int]]")):
-            with self.subTest(source=source), self.assertRaisesRegex(T.Refused, "counted generator drop"):
-                T.check_generator_drops(T.parse(source))
-        with self.assertRaisesRegex(T.Refused, "yield with cleanup"):
-            emit(mixed)
+        self.assertEqual(drops(mixed), (["call@left", "call@wasm.gen.drop.counted"], ["@wasm.gen.drop.counted"]))
+        plain = mixed.replace("module complete exceptions", "module complete exceptions plain=[gen[int]]")
+        self.assertEqual(drops(plain), (["call@left", "call@wasm.gen.drop"], ["@wasm.gen.drop"]))
+        with self.assertRaisesRegex(T.Refused, "counted generator drop without exceptions"):
+            emit(mixed.replace("module complete exceptions", "module complete"))
+
+    @unittest.skipUnless(shutil.which("node"), "node runs the module")
+    def test_generator_drops_close_generators_suspended_where_cleanup_runs(self):
+        # pys.gen.drop's semantics (lower_module.gen_gen_module): resume with the close command
+        # (promise word 3) only where the state says closing runs code; report a yield after
+        # GeneratorExit; counted, run the cleanup one frame deeper and report what escapes it.
+        dropped = """module complete exceptions plain=[gen[int]] {
+  global @closed type=int
+  const @name kind=string text=gen
+}
+function @main.init() -> None kind=block {
+entry:
+  %t0 = call callee=@values : gen[int]
+  gen.resume (gen[int] %t0)
+  gen.drop (gen[int] %t0)
+  ret
+}
+function @values() -> gen[int] coroutine {
+entry:
+  gen.start (str @name) -> initial
+initial:
+  ~%t1 ~%t2 = gen.yield cleanup=1 (%slot 7) -> after
+after:
+  %t3 = gen.promise : %ptr
+  %t4 = mach.addr element=int (%ptr %t3, int 3) : %ptr
+  %t5 = mach.load (%ptr %t4) : int
+  %t6 = rt entry=recursion.depth : int
+  %t7 = scalar.bin mul (int %t6, int 10) : int
+  %t8 = scalar.bin add (int %t5, int %t7) : int
+  mem.store (&int @closed, int %t8)
+  ~%t9 ~%t10 = gen.ret
+}
+"""
+        script = r"""
+const mod = new WebAssembly.Module(require('node:fs').readFileSync(process.argv[1]));
+const memory = new WebAssembly.Memory({initial: 1});
+const tag = new WebAssembly.Tag({parameters: ['i32']});
+const view = new DataView(memory.buffer);
+const state = 3072;
+view.setBigInt64(state, 5n, true);
+view.setBigInt64(state + 8, BigInt(process.argv[3]), true);
+let heap = 4096;
+const calls = [];
+const rt = {
+  __stack_pointer: new WebAssembly.Global({value: 'i32', mutable: true}, 2048),
+  __indirect_function_table: new WebAssembly.Table({initial: 1, element: 'anyfunc'}),
+  pys_recursion_state: state,
+  pys_alloc(size) { const base = heap; heap += Number(size); return base; },
+  pys_exc_handled() { calls.push('handled'); return 11; },
+  pys_exc_restore(x) { calls.push(`restore ${x}`); },
+  pys_gen_ignored() { calls.push('ignored'); },
+  pys_try_mark() { return 3n; },
+  pys_exc_begin(e, mark) { calls.push(`begin ${e} ${mark}`); return e + 1; },
+  pys_gen_unraisable(e) { calls.push(`unraisable ${e}`); },
+  pys_recursion_error() { throw new WebAssembly.Exception(tag, [99]); },
+  pys_recursion_stack_error() { throw new WebAssembly.Exception(tag, [98]); },
+  pys_list_get() { throw new WebAssembly.Exception(tag, [73]); },
+};
+const instance = new WebAssembly.Instance(mod, {env: {memory, data: 0, pystachy_exception: tag}, rt});
+instance.exports.init();
+console.log(JSON.stringify([Number(view.getBigInt64(Number(process.argv[2]), true)), calls,
+                            Number(view.getBigInt64(state, true))]));
+"""
+        counted = dropped.replace(" plain=[gen[int]]", "")
+        raising = "  mem.store (&int @closed, int %t8)\n  rt entry=list.get (list[int] null, int 0) : *int"
+        closed = ["handled", "restore 11"]
+        for name, source, limit, expected in (
+            ("closed", dropped, 1000, [51, closed, 5]),
+            ("plain yield", dropped.replace("cleanup=1 ", ""), 1000, [0, [], 5]),
+            ("yields again", dropped.replace("  ~%t9 ~%t10 = gen.ret", "  ~%t11 ~%t12 = gen.yield (%slot 8) -> last\nlast:\n  ~%t9 ~%t10 = gen.ret"),
+             1000, [51, closed + ["ignored"], 5]),
+            ("counted", counted, 1000, [61, closed, 5]),
+            ("counted raises", counted.replace("  mem.store (&int @closed, int %t8)", raising), 1000,
+             [61, ["handled", "begin 73 3", "unraisable 74", "restore 11"], 5]),
+            ("counted at the limit", counted, 5, [0, ["handled", "begin 99 3", "unraisable 100", "restore 11"], 5]),
+        ):
+            emitter = T.Emitter(T.parse(source))
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as d:
+                path = Path(d) / "drop.wasm"
+                path.write_bytes(emitter.module())
+                out = subprocess.run(["node", "-e", script, str(path), str(emitter.addr["@closed"]), str(limit)],
+                                     check=True, capture_output=True, text=True, timeout=10)
+                self.assertEqual(json.loads(out.stdout), expected)
+
+    @unittest.skipUnless(shutil.which("node"), "node runs the module")
+    def test_generator_tuple_slots_stay_on_each_activation_s_stack(self):
+        # A generator's *args tuple is on its activation's linear-memory stack, where pys_on_stack
+        # finds it, so a callee that keeps it copies it (Gen.keep_stack), as in an ordinary
+        # function: a heap frame's tuple would be shared by every call the generator makes. Only a
+        # tuple that each block storing all its words before reading it, so that no contents
+        # outlive a suspension, may be so; another generator is refused.
+        source = """module complete {
+  global @result type=int
+  const @name kind=string text=gen
+}
+function @main.init() -> None kind=block {
+entry:
+  %t0 = call callee=@values (int 41) : gen[int]
+  gen.resume (gen[int] %t0)
+  gen.resume (gen[int] %t0)
+  ret
+}
+function @values(seed: int) -> gen[int] coroutine {
+  %stk.1 = slot kind=2 : tuple[int,int]
+entry:
+  %t0 = scalar.bin add (int %a0, int 0) : int
+  gen.start (str @name) -> initial
+initial:
+  ~%t1 ~%t2 = gen.yield (%slot 1) -> after
+after:
+  ~%t3 = tuple.store item=int (tuple[int,int] %stk.1, *int %t0)
+  ~%t4 = tuple.store item=int index=1 (tuple[int,int] %stk.1, *int 7)
+  %t5 = rt entry=on_stack (%ptr %stk.1) : int
+  ~%t6 %t7 = tuple.load item=int index=1 (tuple[int,int] %stk.1) : *int
+  %t8 = scalar.bin add (int %t5, int %t7) : int
+  mem.store (&int @result, int %t8)
+  ~%t9 ~%t10 = gen.ret
+}
+"""
+        script = """
+const mod = new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]));
+const memory = new WebAssembly.Memory({initial: 1});
+let heap = 4096;
+const stack = new WebAssembly.Global({value: "i32", mutable: true}, 2048);
+const seen = [];
+const rt = {__stack_pointer: stack, pys_recursion_state: 0,
+  __indirect_function_table: new WebAssembly.Table({initial: 1, element: "anyfunc"}),
+  pys_recursion_stack_error() { throw Error("stack floor"); },
+  pys_on_stack(p) { seen.push(p); return p < 2048 && p >= stack.value ? 1000n : 0n; },
+  pys_alloc(size) { const base = heap; heap += Number(size); return base; }};
+const instance = new WebAssembly.Instance(mod, {env: {memory, data: 0}, rt});
+instance.exports.init();
+console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2]), true)), seen.length, stack.value);
+"""
+        emitter = T.Emitter(T.parse(source))
+        out = emitter.module()
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "frame.wasm"
+            path.write_bytes(out)
+            run = subprocess.run(["node", "-e", script, str(path), str(emitter.addr["@result"])],
+                                 check=True, capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.stdout.split(), ["1007", "1", "2048"])  # (on the stack, then released)
+        # its contents would cross the suspension, or its address leaves the block
+        crossing = source.replace("""  gen.start (str @name)""", """  ~%t11 = tuple.store item=int (tuple[int,int] %stk.1, *int 1)
+  ~%t12 = tuple.store item=int index=1 (tuple[int,int] %stk.1, *int 2)
+  gen.start (str @name)""").replace("""  ~%t3 = tuple.store item=int (tuple[int,int] %stk.1, *int %t0)
+  ~%t4 = tuple.store item=int index=1 (tuple[int,int] %stk.1, *int 7)
+""", "")
+        for before, after in (
+            (source, crossing),
+            ("  ~%t4 = tuple.store item=int index=1 (tuple[int,int] %stk.1, *int 7)\n", ""),
+            ("  %t5 = rt entry=on_stack (%ptr %stk.1) : int", "  %t5 = cast (%ptr %stk.1) : %ptr"),
+        ):
+            with self.subTest(after=after[:40]), self.assertRaisesRegex(T.Refused, "generator frame or entry"):
+                emit(source.replace(before, after))
+
+    @unittest.skipUnless(shutil.which("node"), "node runs the module")
+    def test_long_chains_of_blocks_and_merges_take_no_recursion(self):
+        # 300 if statements in a row (each a merge node the next one's dominator) and 300 blocks
+        # that each branch to the next: structured emission keeps its pending work on a stack, so
+        # neither nests Python calls per block (the default recursion limit allows 1,000)
+        lines = ["module complete {", "  global @g type=int", "}", "function @main.init() -> None kind=block {",
+                 "entry:", "  br -> c0"]
+        for k in range(300):
+            lines += [f"c{k}:", f"  %t{k} = mem.load (&int @g) : int", f"  %b{k} = num.cmp == (int %t{k}, int {k}) : bool",
+                      f"  cbr (bool %b{k}) -> y{k}, n{k}", f"y{k}:", f"  mem.store (&int @g, int {k + 1})",
+                      f"  br -> c{k + 1}", f"n{k}:", f"  br -> c{k + 1}"]
+        lines += ["c300:", "  br -> d0"] + [f"d{k}:\n  br -> d{k + 1}" for k in range(300)] + ["d300:", "  ret", "}"]
+        emitter = T.Emitter(T.parse("\n".join(lines) + "\n"))
+        script = """
+const mod = new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]));
+const memory = new WebAssembly.Memory({initial: 1});
+const instance = new WebAssembly.Instance(mod, {env: {memory, data: 0}, rt: {pys_recursion_state: 0}});
+instance.exports.init();
+console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2]), true)));
+"""
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "chain.wasm"
+            path.write_bytes(emitter.module())
+            run = subprocess.run(["node", "-e", script, str(path), str(emitter.addr["@g"])],
+                                 check=True, capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.stdout.strip(), "300")
 
     @unittest.skipUnless(shutil.which("node"), "node runs the module")
     def test_generator_resumes_at_the_yielding_phi_predecessor(self):
@@ -254,6 +508,37 @@ for (const [seed, expected] of [[0n, 22.5], [1n, 14.25]]) {
             subprocess.run(["node", "-e", script, str(path), str(emitter.addr["@seed"]), str(emitter.addr["@result"])],
                            check=True, timeout=10)
 
+    def test_class_name_and_field_tables_use_wasm32_layouts(self):
+        # runtime.c's ReflName {Str *name; I kind;} and ReflField {Str *name, *desc; I off, flag;}:
+        # a field's byte offset in wasm32's layout of the class (an int at 8, a str at 16 and the
+        # flags after it at 20 and 21), not LP64's
+        text = """module complete {
+  class Point tag=1 fields=[" class":int x:int y:str] flags=[x:3 y:4]
+  const @s.0 kind=string text=x
+  const @s.1 kind=string text=y
+  const @names kind=classnames refs=[@s.0 @s.1] items=(int 1, int 3)
+  const @fields kind=classfields text=%C.Point refs=[@s.0 @s.1 @s.1 @s.0] items=(int 1, int 3, int 2, int -1)
+}
+function @main.init() -> None kind=block {
+entry:
+  ret
+}
+"""
+        emitter = T.Emitter(T.parse(text))
+        emitter.module()
+        x, y = emitter.addr["@s.0"], emitter.addr["@s.1"]
+        names = emitter.addr["@names"]
+        self.assertEqual(struct.unpack_from("<IIqIIq", emitter.data, names), (x, 0, 1, y, 0, 3))
+        fields = emitter.addr["@fields"]
+        self.assertEqual(struct.unpack_from("<IIqqIIqq", emitter.data, fields), (x, y, 8, 20, y, x, 16, -1))
+        self.assertEqual(emitter.addr["@fields"] - names, 32)
+        for before, after, reason in (
+            ("text=%C.Point", "text=%C.Missing", "layout of Missing"),
+            ("int 2, int -1", "int 9, int -1", "field 9 of Point"),
+        ):
+            with self.subTest(after=after), self.assertRaisesRegex(T.Refused, reason):
+                emit(text.replace(before, after))
+
     def test_legacy_container_header_allocation_is_refused(self):
         for kind, fields in (("list", 4), ("dict", 12)):
             prefix = " ".join(f'" {kind}.{k}":str' for k in range(fields))
@@ -276,6 +561,180 @@ entry:
             path.write_bytes(emit(HELLO))
             check = "new WebAssembly.Module(require('fs').readFileSync(process.argv[1]))"
             subprocess.run(["node", "-e", check, str(path)], check=True)
+
+    @unittest.skipUnless(shutil.which("node"), "node runs the module")
+    def test_a_packed_reference_saved_across_a_yield_stays_a_root(self):
+        # A generator reloads a value it saved across a yield at the type spill_type gives it: a
+        # packed slot (slot.pack's *T) must stay a reference that a collection's stack scan sees
+        source = """module complete {
+  const @name kind=string text=gen
+}
+function @main.init() -> None kind=block {
+entry:
+  %t0 = call callee=@values : gen[int]
+  gen.resume (gen[int] %t0)
+  gen.resume (gen[int] %t0)
+  ret
+}
+function @values() -> gen[int] coroutine {
+entry:
+  gen.start (str @name) -> initial
+initial:
+  %t0 = rt entry=list.new_atomic (int 3) : list[int]
+  %t1 = slot.pack (list[int] %t0) : *list[int]
+  ~%t2 ~%t3 = gen.yield (%slot 1) -> after
+after:
+  rt entry=gc_collect : None
+  %t4 = slot.unpack (*list[int] %t1) : list[int]
+  rt entry=list.clear (list[int] %t4) : None
+  ~%t5 ~%t6 = gen.ret
+}
+"""
+        script = """
+const mod = new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]));
+const memory = new WebAssembly.Memory({initial: 1});
+const stack = new WebAssembly.Global({value: "i32", mutable: true}, 2048);
+const view = new DataView(memory.buffer);
+let heap = 4096;
+const seen = [];
+const rt = {__stack_pointer: stack, pys_recursion_state: 0,
+  __indirect_function_table: new WebAssembly.Table({initial: 1, element: "anyfunc"}),
+  pys_recursion_stack_error() { throw Error("stack floor"); },
+  pys_wasi_set_guest_roots() {},
+  pys_alloc(size) { const base = heap; heap += Number(size); return base; },
+  pys_list_new_atomic() { return 0x5000; },
+  pys_list_clear(list) { seen.push(`clear ${list}`); },
+  pys_gc_collect() {
+    let found = false;
+    for (let at = stack.value; at < 2048; at += 4) found ||= view.getUint32(at, true) === 0x5000;
+    seen.push(`collect ${found}`);
+  }};
+const instance = new WebAssembly.Instance(mod, {env: {memory, data: 0}, rt});
+instance.exports.init();
+console.log(seen.join(", "));
+"""
+        emitter = T.Emitter(T.parse(source), False, True)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "packed.wasm"
+            path.write_bytes(emitter.module())
+            run = subprocess.run(["node", "-e", script, str(path)], check=True, capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.stdout.strip(), f"collect true, clear {0x5000}")
+
+    def test_guest_root_frames_keep_live_references_across_collecting_calls(self):
+        text = """module complete {
+}
+function @make() -> list[int] {
+entry:
+  %t0 = rt entry=list.new_atomic (int 3) : list[int]
+  ret (list[int] %t0)
+}
+function @main.init() -> None kind=block {
+entry:
+  %t0 = call callee=@make : list[int]
+  %t1 = call callee=@make : list[int]
+  %t2 = rt entry=list.get (list[int] %t0, int 0) : *int
+  %t3 = call callee=@make : list[int]
+  rt entry=list.clear (list[int] %t1) : None
+  ret
+}
+"""
+        for roots, kept in ((True, [[], ["%t0"], [], ["%t1"], [], []]), (False, [[]] * 6)):
+            with self.subTest(roots=roots):
+                emitter = T.Emitter(T.parse(text), False, roots)
+                out = emitter.module()
+                self.assertEqual(b"pys_wasi_set_guest_roots" in out, roots)
+                main = [fn for fn in emitter.funcs if fn.name == "@main.init"][0]
+                # (list.get and list.clear collect only as they raise; the allocation's frame is empty)
+                self.assertEqual([i.keep for i in main.blocks[0].code], kept)
+                self.assertEqual(emitter.rooted, {"@make", "@main.init"})   # (both may allocate and return)
+
+    def test_a_pointer_into_a_kept_object_needs_no_root_of_its_own(self):
+        # The collector moves nothing and finds an object from any pointer into it: a word's
+        # address, a generator's promise or a reference cast is kept by its base where that is
+        # live, or is a reference parameter. Not where the base is dead.
+        text = """module complete {
+}
+function @main.init() -> None kind=block {
+entry:
+  ret
+}
+function @use(a: list[int], n: int) -> None {
+entry:
+  %t0 = rt entry=list.new_atomic (int 2) : list[int]
+  %t1 = mach.addr element=int (%ptr %t0, int 1) : %ptr
+  %t2 = cast (list[int] %t0) : %ptr
+  %t3 = mach.addr element=int (%ptr %a0, int 1) : %ptr
+  %t4 = rt entry=list.new_atomic (int 3) : list[int]
+  %t5 = mach.addr element=int (%ptr %t4, int 1) : %ptr
+  %t9 = rt entry=list.new_atomic (int 4) : list[int]
+  mach.store (%ptr %t1, int 1)
+  mach.store (%ptr %t2, int 1)
+  mach.store (%ptr %t3, int 1)
+  mach.store (%ptr %t5, int 1)
+  rt entry=list.clear (list[int] %t0) : None
+  ret.none
+}
+"""
+        emitter = T.Emitter(T.parse(text), False, True)
+        emitter.module()
+        use = [fn for fn in emitter.funcs if fn.name == "@use"][0]
+        calls = [i for b in use.blocks for i in b.code if i.op == "rt" and i.fields["entry"] == "list.new_atomic"]
+        # %t0 keeps %t1 and %t2, %a0 keeps %t3; %t5's base %t4 is dead, so it keeps its own root
+        self.assertEqual(sorted(calls[2].keep), ["%a0", "%t0", "%t5"])
+        self.assertEqual(sorted(calls[1].keep), ["%a0", "%t0"])
+
+    def test_lines_section_names_each_call_at_its_module_offset(self):
+        # runtime.c's tracebacks find a frame's line by the module offset of its call (V8's
+        # positions), through compact locals' rewrite and guest roots' frames alike
+        # (make: a chain of 140 values, whose locals compaction renumbers below 128, shortening
+        # their indices; main: three blocks, whose block headers its prologue writes)
+        chain = "".join(f"  %t{k + 1} = scalar.bin add (int %t{k}, int 1) : int\n" for k in range(140))
+        text = """module complete {
+}
+function @make(n: int) -> list[int] {
+entry:
+  rt entry=recursion.enter : int
+  %t0 = scalar.bin add (int %a0, int 1) : int
+""" + chain + """  %t141 = rt entry=list.new_atomic (int %t140) : list[int]
+  ret (list[int] %t141)
+}
+function @main.init() -> None kind=block {
+entry:
+  %t0 = call callee=@make (int 1) : list[int]
+  br -> second
+second:
+  %t1 = call callee=@make (int 2) : list[int]
+  rt entry=list.clear (list[int] %t0) : None
+  br -> third
+third:
+  rt entry=list.clear (list[int] %t1) : None
+  ret
+}
+"""
+        for roots in (False, True):
+            with self.subTest(roots=roots):
+                m = T.parse(text)
+                m.files = ["/a/main.py", "/a/lib.py"]
+                for fn in m.funcs:
+                    fn.pyname = {"@make": "Maker.make", "@main.init": "<module>"}[fn.name]
+                    fn.line = 3
+                    code = [i for b in fn.blocks for i in b.code]
+                    for n, i in enumerate(code):
+                        i.line = (1 if fn.name == "@make" else 0) * T.LINES + 10 + n
+                out = bytes(T.Emitter(m, False, roots).module())
+                files, names, rows = lines_section(out)
+                self.assertEqual(files, m.files)
+                self.assertEqual(sorted(names), ["<module>", "Maker.make"])
+                self.assertEqual(rows, sorted(rows))
+                for offset, fn, file, line in rows:
+                    self.assertIn(out[offset], (0x10, 0x11), hex(offset))   # each a call's opcode
+                    self.assertEqual(file, 1 if names[fn] == "Maker.make" else 0)
+                    self.assertGreaterEqual(line, 10)
+                # main's two calls of make and two of list.clear; make's allocation and its
+                # recursion limit's error call (in the prologue's line, or its entry check's)
+                main_rows = [r for r in rows if names[r[1]] == "<module>"]
+                self.assertEqual([r[3] for r in main_rows], [10, 12, 13, 15])
+                self.assertIn(10 + 142, [r[3] for r in rows if names[r[1]] == "Maker.make"])
 
     def test_global_root_slots_are_pointer_typed_and_relocated(self):
         decls = "  global @n type=int\n  global @items type=list[int]\n  root @items"
@@ -329,6 +788,43 @@ next:
 done:
   mem.store (&int @result, int %t1)
   ret
+""", False),
+            # (nested loops: the inner one's exit continues the outer one, 6 * 7 times in all)
+            ("""  br -> outer
+outer:
+  %t0 = phi (int 0, int %t5) -> entry, step : int
+  %t1 = phi (int 0, int %t7) -> entry, step : int
+  br -> inner
+inner:
+  %t2 = phi (int 0, int %t4) -> outer, inner : int
+  %t3 = phi (int %t1, int %t7) -> outer, inner : int
+  %t7 = scalar.bin add (int %t3, int 1) : int
+  %t4 = scalar.bin add (int %t2, int 1) : int
+  %t8 = num.cmp < (int %t4, int 7) : bool
+  cbr (bool %t8) -> inner, step
+step:
+  %t5 = scalar.bin add (int %t0, int 1) : int
+  %t9 = num.cmp < (int %t5, int 6) : bool
+  cbr (bool %t9) -> outer, done
+done:
+  mem.store (&int @result, int %t7)
+  ret
+""", False),
+            # (two ways into one loop, which no structured loop can express: the dispatcher's)
+            ("""  mem.store (&int @result, int 0)
+  %t0 = slot.unpack (*bool 2) : bool
+  cbr (bool %t0) -> a, b
+a:
+  %t1 = mem.load (&int @result) : int
+  %t2 = scalar.bin add (int %t1, int 1) : int
+  mem.store (&int @result, int %t2)
+  br -> b
+b:
+  %t3 = mem.load (&int @result) : int
+  %t4 = num.cmp < (int %t3, int 42) : bool
+  cbr (bool %t4) -> a, done
+done:
+  ret
 """, True),
         ]
         script = """
@@ -341,11 +837,13 @@ console.log(new DataView(memory.buffer).getBigInt64(0, true).toString());
 """
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "case.wasm"
-            for body, has_backedge in cases:
-                with self.subTest(has_backedge=has_backedge):
+            for body, irreducible in cases:
+                with self.subTest(irreducible=irreducible, body=body.split("\n")[0]):
                     emitter = T.Emitter(T.parse(preamble + body + "}"))
                     path.write_bytes(emitter.module())
-                    self.assertEqual(emitter.dispatch_local >= 0, has_backedge)
+                    # a reducible loop is a Wasm loop; only an irreducible one needs the dispatcher
+                    self.assertEqual(emitter.dispatch_local >= 0, irreducible)
+                    self.assertEqual(emitter.structured, not irreducible)
                     result = subprocess.check_output(["node", "-e", script, str(path)], text=True, timeout=10)
                     self.assertEqual(result.strip(), "42")
 
@@ -400,6 +898,99 @@ require("node:assert/strict").equal(view.getBigInt64(64, true), 42n);
             emit(text.replace("int %t3) -> work, again", "int %t3, int %t0) -> work, again, missing"))
         with self.assertRaisesRegex(T.Refused, "unequal input and predecessor counts"):
             emit(text.replace("int %t3) -> work, again", "int %t3) -> work"))
+
+    @unittest.skipUnless(shutil.which("node"), "node runs the module")
+    def test_float_division_and_sqrt_call_the_runtime_only_to_raise(self):
+        # x / y and math.sqrt(x) are Wasm instructions; the runtime's raising entries are called
+        # only for a zero divisor or a number below zero (-0.0 is not), where Python raises
+        text = """module complete {
+  global @result type=float
+  runtime fdiv
+  runtime m.sqrt
+}
+function @main.init() -> None kind=block {
+entry:
+  %t0 = rt entry=fdiv (float 84.0, float 2.0) : float
+  %t1 = rt entry=m.sqrt (float 1764.0) : float
+  %t2 = rt entry=fdiv (float 1.0, float 0.0) : float
+  %t3 = rt entry=m.sqrt (float -4.0) : float
+  %t4 = rt entry=m.sqrt (float -0.0) : float
+  %t5 = rt entry=fdiv (float 1.0, float -0.0) : float
+  %t6 = scalar.bin fadd (float %t0, float %t1) : float
+  %t7 = scalar.bin fadd (float %t6, float %t2) : float
+  %t8 = scalar.bin fadd (float %t7, float %t3) : float
+  %t9 = scalar.bin fadd (float %t8, float %t4) : float
+  %t10 = scalar.bin fadd (float %t9, float %t5) : float
+  mem.store (&float @result, float %t10)
+  ret
+}
+"""
+        script = """
+const assert = require("node:assert/strict");
+const mod = new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]));
+const memory = new WebAssembly.Memory({ initial: 1 });
+const calls = [];
+const rt = {
+  pys_recursion_state: 0,
+  pys_fdiv: (a, b) => { calls.push(["fdiv", a, Object.is(b, -0) ? "-0" : b]); return -1; },
+  pys_m_sqrt: x => { calls.push(["sqrt", x]); return -2; },
+};
+new WebAssembly.Instance(mod, { env: { memory, data: 64 }, rt }).exports.init();
+assert.deepEqual(calls, [["fdiv", 1, 0], ["sqrt", -4], ["fdiv", 1, "-0"]]);
+assert.equal(new DataView(memory.buffer).getFloat64(Number(process.argv[2]), true), 42 + 42 - 1 - 2 - 1);
+"""
+        emitter = T.Emitter(T.parse(text))
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "float.wasm"
+            path.write_bytes(bytes(emitter.module()))
+            subprocess.run(["node", "-e", script, str(path), str(64 + emitter.addr["@result"])], check=True, timeout=10)
+
+    @unittest.skipUnless(shutil.which("node"), "node runs the module")
+    def test_memmove_is_a_bulk_copy_and_c_ints_compare(self):
+        # bytearray slices move bytes with llvm.memmove and compare them with memcmp's C int
+        text = """module complete {
+  global @a type=int
+  global @b type=int
+  global @result type=int
+  runtime memmove
+  runtime memcmp
+}
+function @main.init() -> None kind=block {
+entry:
+  mem.store (&int @a, int 4242)
+  rt entry=memmove (&int @b, &int @a, int 8, %i1 false) : None
+  %t0 = rt entry=memcmp (&int @a, &int @b, int 8) : %i32
+  %t1 = scalar.cmp eq (%i32 %t0, %i32 0) : bool
+  %t2 = scalar.cmp slt (%i32 %t0, %i32 1) : bool
+  %t3 = select (bool %t1, bool %t2, bool false) : bool
+  %t4 = num.cast (bool %t3) : int
+  %t5 = mem.load (&int @b) : int
+  %t6 = scalar.bin add (int %t4, int %t5) : int
+  mem.store (&int @result, int %t6)
+  ret
+}
+"""
+        script = """
+const assert = require("node:assert/strict");
+const mod = new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]));
+assert.deepEqual(WebAssembly.Module.imports(mod).filter(i => i.kind === "function").map(i => i.name), ["pys_wasi_memcmp"]);
+const memory = new WebAssembly.Memory({ initial: 1 });
+const view = new DataView(memory.buffer);
+const memcmp = (a, b, n) => {
+  for (let k = 0; k < Number(n); k++) {
+    const d = view.getUint8(a + k) - view.getUint8(b + k);
+    if (d !== 0) return d;
+  }
+  return 0;
+};
+new WebAssembly.Instance(mod, { env: { memory, data: 64 }, rt: { pys_recursion_state: 0, pys_wasi_memcmp: memcmp } }).exports.init();
+assert.equal(view.getBigInt64(Number(process.argv[2]), true), 4243n);
+"""
+        emitter = T.Emitter(T.parse(text))
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "memmove.wasm"
+            path.write_bytes(bytes(emitter.module()))
+            subprocess.run(["node", "-e", script, str(path), str(64 + emitter.addr["@result"])], check=True, timeout=10)
 
     @unittest.skipUnless(shutil.which("node"), "node runs the module")
     def test_tuple_frames_share_and_restore_the_runtime_stack(self):
