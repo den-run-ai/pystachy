@@ -189,7 +189,7 @@ def live_after_blocks(fn: Func, labels: dict[str, int], values: dict[str, int]) 
     count = len(fn.blocks)
     uses: list[set[int]] = [set() for _ in range(count)]
     defs: list[set[int]] = [set() for _ in range(count)]
-    successors: list[set[int]] = [set() for _ in range(count)]
+    successors: list[list[int]] = [[] for _ in range(count)]
     edge_uses: list[set[int]] = [set() for _ in range(count)]
     for b in range(count):
         for i in fn.blocks[b].code:
@@ -203,28 +203,47 @@ def live_after_blocks(fn: Func, labels: dict[str, int], values: dict[str, int]) 
                     if arg.v in values and values[arg.v] not in defs[b]:
                         uses[b].add(values[arg.v])
                 for label in i.targets:
-                    successors[b].add(labels[label])
+                    successors[b].append(labels[label])
                 if i.op == "check":
                     key = i.fields.get("key", "") or i.fields.get("message", "")
-                    successors[b].add(labels[fn.cold[key]])
+                    successors[b].append(labels[fn.cold[key]])
             for name in i.res:
                 if name in values:
                     defs[b].add(values[name])
 
-    live_in = [u.copy() for u in uses]
     live_out = [u.copy() for u in edge_uses]
+    solve_liveness(uses, defs, successors, live_out)
+    return live_out
+
+
+def solve_liveness(uses: list[set[int]], defs: list[set[int]], successors: list[list[int]], live_out: list[set[int]]) -> None:
+    # The least live_out with live_in[b] = uses[b] | (live_out[b] - defs[b]) and live_out[b] the
+    # union of its successors' live_in, from each block's starting live_out (its phis' inputs).
+    # The sets only grow: each round adds what is new in place, as a long function's thousands of
+    # values made a fresh set per block and round most of the emitter's allocation.
+    count = len(uses)
+    live_in = [u.copy() for u in uses]
+    for b in range(count):
+        for v in live_out[b]:
+            if v not in defs[b]:
+                live_in[b].add(v)
+    added: list[int] = []
     changed = True
     while changed:
         changed = False
         for b in range(count - 1, -1, -1):
+            out = live_out[b]
             for succ in successors[b]:
-                live_out[b].update(live_in[succ])
-            before = uses[b] | (live_out[b] - defs[b])
-            if before != live_in[b]:
-                live_in[b] = before
-                changed = True
-
-    return live_out
+                for v in live_in[succ]:
+                    if v not in out:
+                        out.add(v)
+                        if v not in defs[b]:
+                            added.append(v)
+            for v in added:
+                if v not in live_in[b]:
+                    live_in[b].add(v)
+                    changed = True
+            added.clear()
 
 
 def reference_type(t: str) -> bool:
@@ -241,19 +260,27 @@ def register_colors(fn: Func, labels: dict[str, int], locals_: dict[str, int], t
     edges: dict[int, set[int]] = {idx: set() for idx in values.values()}
     for b in range(count):
         live = live_out[b].copy()
-        phis: set[int] = set()
-        for j in range(len(fn.blocks[b].code) - 1, -1, -1):
-            inst = fn.blocks[b].code[j]
-            written = {values[name] for name in inst.res if name in values}
+        phis: list[int] = []
+        code = fn.blocks[b].code
+        for j in range(len(code) - 1, -1, -1):
+            inst = code[j]
+            written = [values[name] for name in inst.res if name in values]
             if inst.op == "phi":
-                phis.update(written)
+                phis += written
                 continue
-            read = {values[arg.v] for arg in inst.args if arg.v in values}
+            read = [values[arg.v] for arg in inst.args if arg.v in values]
             # An operation can write a result before its final operand read (e.g. vtuple.make).
-            interfere(edges, written, live | read | written, types)
-            live.difference_update(written)
-            live.update(read)
-        interfere(edges, phis, live | phis, types)
+            for dst in written:
+                interfere(edges, dst, live, types)
+                interfere_list(edges, dst, read, types)
+                interfere_list(edges, dst, written, types)
+            for v in written:
+                live.discard(v)
+            for v in read:
+                live.add(v)
+        for dst in phis:
+            interfere(edges, dst, live, types)
+            interfere_list(edges, dst, phis, types)
 
     slots = [-1] * len(types)
     packed: list[int] = []
@@ -264,27 +291,43 @@ def register_colors(fn: Func, labels: dict[str, int], locals_: dict[str, int], t
     # Color the most constrained values first. Keep the original allocation order on ties.
     order = sorted([(-len(edges[k]), k) for k in edges])
     colors: dict[int, list[int]] = {I32: [], I64: [], F64: []}
+    # taken[slot] == k: a neighbor of k already holds slot (one list for all k, no set per value)
+    taken = [-1] * len(packed)
     for pair in order:
         k = pair[1]
         wt = types[k]
-        taken = {slots[other] for other in edges[k]}
+        for other in edges[k]:
+            if slots[other] >= 0:
+                taken[slots[other]] = k
         for slot in colors[wt]:
-            if slot not in taken:
+            if taken[slot] != k:
                 slots[k] = slot
                 break
         if slots[k] < 0:
             slots[k] = len(packed)
             colors[wt].append(len(packed))
             packed.append(wt)
+            taken.append(-1)
     return (slots, packed)
 
 
-def interfere(edges: dict[int, set[int]], written: set[int], live: set[int], types: list[int]) -> None:
-    for dst in written:
-        for src in live:
-            if dst != src and types[dst] == types[src]:
-                edges[dst].add(src)
-                edges[src].add(dst)
+def interfere(edges: dict[int, set[int]], dst: int, live: set[int], types: list[int]) -> None:
+    # (dst's register cannot be any of live's of its Wasm type)
+    near = edges[dst]
+    wt = types[dst]
+    for src in live:
+        if src != dst and types[src] == wt and src not in near:
+            near.add(src)
+            edges[src].add(dst)
+
+
+def interfere_list(edges: dict[int, set[int]], dst: int, others: list[int], types: list[int]) -> None:
+    near = edges[dst]
+    wt = types[dst]
+    for src in others:
+        if src != dst and types[src] == wt and src not in near:
+            near.add(src)
+            edges[src].add(dst)
 
 
 class ClassDecl:
@@ -1833,7 +1876,8 @@ class Emitter:
         out = False
         for blk in fn.blocks:
             for i in blk.code:
-                i.keep = []
+                if i.keep:
+                    i.keep = []
         if not self.guest_roots or fn.name not in self.collecting:
             return out
         values: dict[str, int] = {}
@@ -1851,7 +1895,7 @@ class Emitter:
         uses: list[set[int]] = [set() for _ in range(count)]
         defs: list[set[int]] = [set() for _ in range(count)]
         live_out: list[set[int]] = [set() for _ in range(count)]
-        successors: list[set[int]] = [set() for _ in range(count)]
+        successors: list[list[int]] = [[] for _ in range(count)]
         for bi in range(count):
             for i in fn.blocks[bi].code:
                 if i.op == "phi":
@@ -1863,22 +1907,12 @@ class Emitter:
                         if v not in defs[bi]:
                             uses[bi].add(v)
                     for label in i.targets:
-                        successors[bi].add(self.bindex[label])
+                        successors[bi].append(self.bindex[label])
                     if i.op == "check":
-                        successors[bi].add(self.bindex[fn.cold[i.fields.get("key", "") or i.fields.get("message", "")]])
+                        successors[bi].append(self.bindex[fn.cold[i.fields.get("key", "") or i.fields.get("message", "")]])
                 for v in self.writes(i, values):
                     defs[bi].add(v)
-        live_in = [u.copy() for u in uses]
-        changed = True
-        while changed:
-            changed = False
-            for bi in range(count - 1, -1, -1):
-                for succ in successors[bi]:
-                    live_out[bi].update(live_in[succ])
-                before = uses[bi] | (live_out[bi] - defs[bi])
-                if before != live_in[bi]:
-                    live_in[bi] = before
-                    changed = True
+        solve_liveness(uses, defs, successors, live_out)
         # A pointer into an object that another kept value or a reference parameter (which no code
         # writes) also points into needs no root of its own: the collector moves nothing and finds an
         # object from any pointer into it (runtime.c's page map). A word's address, a generator's
