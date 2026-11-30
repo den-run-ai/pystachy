@@ -774,7 +774,11 @@ identity where no digits are dropped, a float rounds half to even, and an `ndigi
 its `__index__()`, once the rounded value's type is found to have `__round__`. `chr()`, `hex()`,
 `oct()` and `bin()` take an `Any` value by the index protocol, and `ord()` a `str`, each with
 CPython's `TypeError` for another value (`tests/programs/inference/dynany_divmod.py`,
-`dynany_round.py`, `dynany_chr_ord_hex.py`). The calling module's integer policy applies as
+`dynany_round.py`, `dynany_chr_ord_hex.py`). `int(x, base)` checks the base (by its
+`__index__()`, then its range) before `x` must be a `str`; `pow(a, b, m)` of ints is their modular
+power, and a `float` among them, or another type, raises CPython's `TypeError`; an object as `a`,
+whose `__pow__` CPython would call with the modulus, raises `NotImplementedError`
+(`dynany_int_pow.py`). The calling module's integer policy applies as
 for `abs()`: rounding a float past 64 bits raises `OverflowError` in a dynamic-only module and
 promotes with both opt-ins, where ints past 64 bits also round to a multiple of a power of ten
 and print in hexadecimal (`dynany_builtins_promote.py`).

@@ -2688,8 +2688,8 @@ class Gen:
     def dyn_bound(self, v: Val, bound: bool) -> str:
         return dynamic_dyn_bound(self, v, bound)
 
-    def dyn_index(self, v: Val, none: str) -> Val:
-        return dynamic_dyn_index(self, v, none)
+    def dyn_index(self, v: Val, none: str, wide: bool = False) -> Val:
+        return dynamic_dyn_index(self, v, none, wide)
 
     def dyn_slice(self, o: Val, bs: list[Node]) -> Val:
         return dynamic_dyn_slice(self, o, bs)

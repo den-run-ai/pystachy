@@ -1021,6 +1021,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         # numbers' own: dynamic.py; an object's typed divmod() and round(), and an int's round(), take
         # an Any value below)
         return self.dyn_builtin(name, vals)
+    if name == "pow" and len(vals) == 3 and len(kws) == 0 and "dyn" in [v.t for v in vals]:
+        return pow3_any(self, vals)
     if len(vals) == 1 and len(kws) == 0 and vals[0].t == "dyn" and name in ["chr", "hex", "oct", "bin", "ord"]:
         vals[0] = self.dyn_builtin_arg(name, vals[0], "TypeError: " + NONEARG[name])  # (the int or str the typed call takes)
     if name == "sum" and len(kws) == 0 and 1 <= len(vals) <= 2 and (vals[0].t == "dyn" or vals[0].t == "list[dyn]" or (len(vals) == 2 and vals[1].t == "dyn")):
@@ -1084,13 +1086,25 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             return self.dist_any(vals[0], vals[1])
     if name == "int" and len(vals) == 2:
         # CPython checks the base before x: its type (a bool is an int), then its range (as
-        # pys_int_str does first; checked here too where x may be None, tested before the call)
+        # pys_int_str does first; checked here too where x may be None, tested before the call,
+        # or an Any value, whose type is tested after it)
+        if vals[1].t == "dyn":
+            vals[1] = self.dyn_index(vals[1], "TypeError: " + NONEARG["chr"])  # (its __index__)
         vals[1] = self.as_int(self.unwrap(vals[1], "TypeError: " + NONEARG["chr"]))
         nb = vals[1].v
-        if is_opt(vals[0].t) and vals[1].t == "int" and not (nb.isdigit() and int(nb) <= 36 and nb != "1"):
+        if (is_opt(vals[0].t) or vals[0].t == "dyn") and vals[1].t == "int" and not (nb.isdigit() and int(nb) <= 36 and nb != "1"):
             out = self.int_ucmp('>', Val(self.scalar('sub', [Val(nb, 'int'), Val('2', 'int')]), "int"), Val('34', "int")).v
             nonzero = self.num_cmp("!=", Val(nb, "int"), Val("0", "int")).v
             self.guard(self.scalar('and', [Val(out, 'bool'), Val(nonzero, 'bool')]), "ValueError: int() base must be >= 2 and <= 36, or 0")
+        if vals[0].t == "dyn":
+            # (an Any x, once the base is checked: the str it holds, else CPython's TypeError)
+            isstr = self.label()
+            notstr = self.label()
+            self.cbr(self.dyn_test(vals[0], ["str"]), isstr, notstr)
+            self.place(notstr)
+            self.raise_("TypeError", self.sconst("int() can't convert non-string with explicit base"))
+            self.place(isstr)
+            vals[0] = self.dyn_payload(vals[0], "str")
     if name in UCALLS and len(vals) > 0 and len([a for a in args if a.kind == "kw" or a.kind == "starred" or a.kind == "dstar"]) == 0 and self.value_union(vals[0].t) and len([m for m in umembers(unopt(vals[0].t)) if m not in UCALLS[name]]) > 0 and COMPLEXC not in umembers(unopt(vals[0].t)):
         # (a closed value union's that may hold what this builtin takes no value of, a str or
         # a container: each member's call by its tag, and CPython's TypeError for those and
@@ -3634,6 +3648,57 @@ def gen_dist_any(self, p: Val, q: Val) -> Val:
     self.br(lc)
     self.place(le)
     return self.rres(self.rt("pys_m_dist", "double", [f"ptr {pf.v}", f"ptr {qf.v}"]), "float")
+def pow3_any(self, vals: list[Val]) -> Val:
+    # pow(a, b, m) where an argument is an Any value, as CPython's ternary_op takes them once all are
+    # evaluated: of ints (bools) their modular power, as pow() of typed ints gives it (promoting ints
+    # where the module does); a float among them float_pow's TypeError (its slot is reached before
+    # the call fails), else the unsupported-operand TypeError naming the three types. An object as
+    # a would have its __pow__ called with the modulus: not supported, NotImplementedError
+    conds: list[str] = []
+    for v in vals:
+        if v.t == "dyn":
+            conds.append(self.dyn_test(v, ["int", "bool"]))
+        elif v.t not in ["int", "bool", BIG]:
+            conds.append("false")
+    allint = "true"
+    for c in conds:
+        allint = "false" if c == "false" else self.scalar("and", [Val(allint, "bool"), Val(c, "bool")]) if allint != "false" else "false"
+    ints = self.label()
+    bad = self.label()
+    if allint == "false":
+        self.br(bad)  # (a typed argument that is no int: only the errors)
+    else:
+        self.cbr(allint, ints, bad)
+    self.place(bad)
+    if vals[0].t == "dyn":
+        obj = self.label()
+        notobj = self.label()
+        cid = Val(self.mload("int", self.maddr("dyntype", self.dyn_typeof(vals[0]), "3")), "int")
+        self.cbr(self.num_cmp(">=", cid, Val("0", "int")).v, obj, notobj)
+        self.place(obj)
+        msg = self.concat([Val(self.sconst("pow() of three arguments of a "), "str"), self.dyn_type_name(vals[0]), Val(self.sconst(" object through Any is not supported"), "str")])
+        self.raise_("NotImplementedError", msg.v)
+        self.place(notobj)
+    fl = "false"
+    for v in vals:
+        x = self.dyn_test(v, ["float"]) if v.t == "dyn" else "true" if v.t == "float" else "false"
+        fl = self.scalar("or", [Val(fl, "bool"), Val(x, "bool")])
+    third = self.label()
+    names = self.label()
+    self.cbr(fl, third, names)
+    self.place(third)
+    self.raise_("TypeError", self.sconst("pow() 3rd argument not allowed unless all arguments are integers"))
+    self.place(names)
+    parts: list[Val] = [Val(self.sconst("unsupported operand type(s) for ** or pow(): '"), "str")]
+    for j in range(3):
+        parts.append(self.dyn_type_name(vals[j]) if vals[j].t == "dyn" else Val(self.sconst(tname(vals[j].t)), "str"))
+        parts.append(Val(self.sconst("', '" if j < 2 else "'"), "str"))
+    self.raise_("TypeError", self.concat(parts).v)
+    if allint == "false":
+        return Val("0", "int")
+    self.place(ints)
+    ivals = [self.dyn_index(v, "", True) if v.t == "dyn" else v for v in vals]
+    return self.builtin("pow", [self.vnode(v) for v in ivals], "")
 
 def gen_prod_seq(self, xs: Val, s: Val) -> Val:
     # math.prod(xs, start=s) of a str, list, dict or set s, as math_prod_impl multiplies:
