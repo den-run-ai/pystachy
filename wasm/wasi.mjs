@@ -40,9 +40,17 @@ export class MemoryWasi {
   constructor({ args = [], env = {}, files = new Map(), stdin = new Uint8Array(0), stdout = () => {}, stderr = () => {} } = {}) {
     this.args = args.map((a) => encoder.encode(`${a}\0`));
     this.env = Object.entries(env).map(([k, v]) => encoder.encode(`${k}=${v}\0`));
+    // Each file is a node ({data, ino}) that its descriptors hold, so unlinking or replacing its
+    // name leaves them reading it; files, the host's view, maps each name to its node's bytes.
     this.files = files;
+    this.nodes = new Map();
+    this.inodes = 2;
     this.dirs = new Set(["/"]);
-    for (const path of files.keys()) this.addParents(path);
+    this.dirIno = new Map();
+    for (const [path, data] of files) {
+      this.nodes.set(path, { data, ino: this.inodes++ });
+      this.addParents(path);
+    }
     this.fds = new Map([
       [0, { kind: "stdin", data: stdin, pos: 0 }],
       [1, { kind: "out", write: stdout }],
@@ -78,6 +86,25 @@ export class MemoryWasi {
 
   addParents(path) {
     for (let at = path.lastIndexOf("/"); at > 0; at = path.lastIndexOf("/", at - 1)) this.dirs.add(path.slice(0, at));
+  }
+
+  // a new, empty file named path
+  create(path) {
+    const node = { data: new Uint8Array(0), ino: this.inodes++ };
+    this.nodes.set(path, node);
+    this.files.set(path, node.data);
+    return node;
+  }
+
+  // node's bytes are now data: the host sees them under each name still linked to node
+  store(node, data) {
+    node.data = data;
+    for (const [path, n] of this.nodes) if (n === node) this.files.set(path, data);
+  }
+
+  dirInode(path) {
+    if (!this.dirIno.has(path)) this.dirIno.set(path, this.inodes++);
+    return this.dirIno.get(path);
   }
 
   view() {
@@ -119,9 +146,11 @@ export class MemoryWasi {
     return SUCCESS;
   }
 
-  filestat(pointer, type, size) {
+  filestat(pointer, type, size, ino = 0) {
     const view = this.view();
     for (let at = 0; at < 64; at += 8) view.setBigUint64((pointer >>> 0) + at, 0n, true);
+    view.setBigUint64(pointer >>> 0, 1n, true); // (one device: inodes tell files apart, as samefile asks)
+    view.setBigUint64((pointer >>> 0) + 8, BigInt(ino), true);
     view.setUint8((pointer >>> 0) + 16, type);
     view.setBigUint64((pointer >>> 0) + 24, 1n, true);
     view.setBigUint64((pointer >>> 0) + 32, BigInt(size), true);
@@ -130,7 +159,7 @@ export class MemoryWasi {
 
   // the bytes a file descriptor of a file reads, as an array that writes may grow
   contents(entry) {
-    return this.files.get(entry.path) ?? new Uint8Array(0);
+    return entry.node.data;
   }
 
   imports() {
@@ -225,15 +254,16 @@ export class MemoryWasi {
       fd_filestat_get(fd, pointer) {
         const entry = w.fds.get(fd >>> 0);
         if (entry === undefined) return EBADF;
-        if (entry.kind === "dir") return w.filestat(pointer, DIRECTORY, 0);
-        if (entry.kind === "file") return w.filestat(pointer, REGULAR_FILE, w.contents(entry).length);
+        if (entry.kind === "dir") return w.filestat(pointer, DIRECTORY, 0, w.dirInode(entry.path));
+        if (entry.kind === "file") return w.filestat(pointer, REGULAR_FILE, entry.node.data.length, entry.node.ino);
         return w.filestat(pointer, CHARACTER_DEVICE, 0);
       },
       path_filestat_get(dirfd, flags, pointer, length, stat) {
         const path = w.path(dirfd, pointer, length);
         if (typeof path === "number") return path;
-        if (w.files.has(path)) return w.filestat(stat, REGULAR_FILE, w.files.get(path).length);
-        if (w.dirs.has(path)) return w.filestat(stat, DIRECTORY, 0);
+        const node = w.nodes.get(path);
+        if (node !== undefined) return w.filestat(stat, REGULAR_FILE, node.data.length, node.ino);
+        if (w.dirs.has(path)) return w.filestat(stat, DIRECTORY, 0, w.dirInode(path));
         return ENOENT;
       },
       path_open(dirfd, dirflags, pointer, length, oflags, base, inheriting, fdflags, opened) {
@@ -244,16 +274,17 @@ export class MemoryWasi {
           if (oflags & (O_CREAT | O_TRUNC)) return EISDIR;
           entry = { kind: "dir", path };
         } else {
-          if (oflags & O_DIRECTORY) return w.files.has(path) ? ENOTDIR : ENOENT;
-          if (w.files.has(path)) {
+          if (oflags & O_DIRECTORY) return w.nodes.has(path) ? ENOTDIR : ENOENT;
+          let node = w.nodes.get(path);
+          if (node !== undefined) {
             if ((oflags & O_CREAT) && (oflags & O_EXCL)) return EEXIST;
+            if (oflags & O_TRUNC) w.store(node, new Uint8Array(0));
           } else {
             if (!(oflags & O_CREAT)) return ENOENT;
             if (!w.dirs.has(path.slice(0, path.lastIndexOf("/")) || "/")) return ENOENT;
-            w.files.set(path, new Uint8Array(0));
+            node = w.create(path);
           }
-          if (oflags & O_TRUNC) w.files.set(path, new Uint8Array(0));
-          entry = { kind: "file", path, pos: 0, append: (fdflags & FD_APPEND) !== 0 };
+          entry = { kind: "file", path, node, pos: 0, append: (fdflags & FD_APPEND) !== 0 };
         }
         const fd = w.next++;
         w.fds.set(fd, entry);
@@ -263,7 +294,7 @@ export class MemoryWasi {
       path_create_directory(dirfd, pointer, length) {
         const path = w.path(dirfd, pointer, length);
         if (typeof path === "number") return path;
-        if (w.dirs.has(path) || w.files.has(path)) return EEXIST;
+        if (w.dirs.has(path) || w.nodes.has(path)) return EEXIST;
         if (!w.dirs.has(path.slice(0, path.lastIndexOf("/")) || "/")) return ENOENT;
         w.dirs.add(path);
         return SUCCESS;
@@ -272,14 +303,17 @@ export class MemoryWasi {
         const path = w.path(dirfd, pointer, length);
         if (typeof path === "number") return path;
         if (w.dirs.has(path)) return EISDIR;
-        return w.files.delete(path) ? SUCCESS : ENOENT;
+        // (the name goes; a descriptor that holds the file still reads and writes it)
+        if (!w.nodes.delete(path)) return ENOENT;
+        w.files.delete(path);
+        return SUCCESS;
       },
       path_remove_directory(dirfd, pointer, length) {
         const path = w.path(dirfd, pointer, length);
         if (typeof path === "number") return path;
-        if (!w.dirs.has(path)) return w.files.has(path) ? ENOTDIR : ENOENT;
+        if (!w.dirs.has(path)) return w.nodes.has(path) ? ENOTDIR : ENOENT;
         const prefix = `${path}/`;
-        if ([...w.files.keys(), ...w.dirs].some((p) => p.startsWith(prefix))) return ENOTEMPTY;
+        if ([...w.nodes.keys(), ...w.dirs].some((p) => p.startsWith(prefix))) return ENOTEMPTY;
         w.dirs.delete(path);
         return SUCCESS;
       },
@@ -340,7 +374,7 @@ export class MemoryWasi {
             const grown = new Uint8Array(entry.pos + total);
             grown.set(data);
             data = grown;
-            w.files.set(entry.path, data);
+            w.store(entry.node, data);
           }
           for (const chunk of chunks) {
             data.set(chunk, entry.pos);
@@ -375,7 +409,7 @@ export class MemoryWasi {
         if (entry.kind !== "dir") return ENOTDIR;
         const prefix = entry.path === "/" ? "/" : `${entry.path}/`;
         const names = new Map();
-        for (const p of w.files.keys()) if (p.startsWith(prefix) && !p.slice(prefix.length).includes("/")) names.set(p.slice(prefix.length), REGULAR_FILE);
+        for (const p of w.nodes.keys()) if (p.startsWith(prefix) && !p.slice(prefix.length).includes("/")) names.set(p.slice(prefix.length), REGULAR_FILE);
         for (const p of w.dirs) if (p !== entry.path && p.startsWith(prefix) && !p.slice(prefix.length).includes("/")) names.set(p.slice(prefix.length), DIRECTORY);
         const sorted = [...names].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
         const view = w.view();
@@ -405,7 +439,7 @@ export class MemoryWasi {
         if (entry?.kind !== "file") return entry === undefined ? EBADF : EINVAL;
         const data = new Uint8Array(Number(size));
         data.set(w.contents(entry).subarray(0, data.length));
-        w.files.set(entry.path, data);
+        w.store(entry.node, data);
         return SUCCESS;
       },
       fd_filestat_set_times: () => SUCCESS,

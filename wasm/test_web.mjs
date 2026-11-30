@@ -65,6 +65,19 @@ test("web code mode compiles and runs snippets with tools, files and stdio", asy
   assert.match(trapped.err, /wasm trap: tool failed/);
 });
 
+test("in-memory files are distinct inodes that outlive their names", async () => {
+  const mode = createWebCodeMode({ runtime, compiler, library });
+  const files = new Map([["/a.txt", new TextEncoder().encode("a")], ["/b.txt", new TextEncoder().encode("b")]]);
+  const source = 'import os, shutil\nprint(os.path.samefile("/a.txt", "/b.txt"), os.path.samefile("/a.txt", "/a.txt"))\n'
+    + 'shutil.copyfile("/a.txt", "/b.txt")\nprint(open("/b.txt").read())\n'
+    + 'f = open("/a.txt")\nos.remove("/a.txt")\nprint(os.path.exists("/a.txt"))\n'
+    + 'with open("/a.txt", "w") as g:\n    g.write("new")\nprint(f.read(), open("/a.txt").read())\nf.close()\n'
+    + 'w = open("/c.txt", "w")\nos.remove("/c.txt")\nw.write("gone")\nw.close()\nprint(os.path.exists("/c.txt"))\n';
+  assert.deepEqual(await captured(mode, source, { files }), { status: 0, out: "False True\na\nFalse\na new\nFalse\n", err: "" });
+  assert.deepEqual([...files.keys()].sort(), ["/a.txt", "/b.txt"]);
+  assert.equal(decoder.decode(files.get("/a.txt")), "new");
+});
+
 test("web compilation reports errors and refusals", async () => {
   const mode = createWebCodeMode({ runtime, compiler, library: unbundle(library) });
   await assert.rejects(mode.compile("print(unknown_name)\n"), { code: 1, message: /unknown_name/ });
