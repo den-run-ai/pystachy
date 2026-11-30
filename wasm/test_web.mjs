@@ -57,8 +57,11 @@ test("web code mode compiles and runs snippets with tools, files and stdio", asy
     + 'print(sorted(os.listdir("/data")), os.path.exists("/missing"))\n';
   assert.deepEqual(await captured(mode, io, { files }), { status: 0, out: "['in.txt', 'out.txt'] False\n", err: "" });
   assert.equal(decoder.decode(files.get("/data/out.txt")), "7");
-  // an uncaught exception, sys.exit and a tool that throws (a trap, as under Node)
-  assert.deepEqual(await captured(mode, 'raise ValueError("bad")\n'), { status: 1, out: "", err: "ValueError: bad\n" });
+  // an uncaught exception (with CPython's traceback: a snippet has no file to show lines of), sys.exit
+  // and a tool that throws (a trap, as under Node)
+  assert.deepEqual(await captured(mode, 'raise ValueError("bad")\n'), {
+    status: 1, out: "", err: 'Traceback (most recent call last):\n  File "<codemode>.py", line 1, in <module>\nValueError: bad\n',
+  });
   assert.equal((await captured(mode, "import sys\nsys.exit(5)\n")).status, 5);
   const trapped = await captured(mode, 'from codemode import call\ncall("t", "")\n', { tools: new Map([["t", () => { throw new Error("tool failed"); }]]) });
   assert.equal(trapped.status, 134);
@@ -76,6 +79,21 @@ test("in-memory files are distinct inodes that outlive their names", async () =>
   assert.deepEqual(await captured(mode, source, { files }), { status: 0, out: "False True\na\nFalse\na new\nFalse\n", err: "" });
   assert.deepEqual([...files.keys()].sort(), ["/a.txt", "/b.txt"]);
   assert.equal(decoder.decode(files.get("/a.txt")), "new");
+});
+
+test("an engine without V8's stack API reports an exception with no frames", async (t) => {
+  const mode = createWebCodeMode({ runtime, compiler, library });
+  const module = await mode.compile("def f(x: int) -> int:\n    return 10 // x\n\nprint(f(0))\n");
+  const capture = Error.captureStackTrace;
+  t.after(() => { Error.captureStackTrace = capture; });
+  const last = "ZeroDivisionError: integer division or modulo by zero\n";
+  let err = "";
+  assert.equal(await mode.run(module, { stderr: (b) => { err += decoder.decode(b); } }), 1);
+  assert.equal(err, `Traceback (most recent call last):\n  File "<codemode>.py", line 4, in <module>\n  File "<codemode>.py", line 2, in f\n${last}`);
+  delete Error.captureStackTrace; // (as in Firefox or Safari)
+  err = "";
+  assert.equal(await mode.run(module, { stderr: (b) => { err += decoder.decode(b); } }), 1);
+  assert.equal(err, last);
 });
 
 test("web compilation reports errors and refusals", async () => {
@@ -138,5 +156,8 @@ test("web code mode runs in Chromium", async (t) => {
     const raised = await mode.codeMode('raise KeyError("k")\n', { stderr: write });
     return { statuses: [first, second, raised], out: out.join(""), error, isolated: globalThis.crossOriginIsolated };
   }, { issues, lookup });
-  assert.deepEqual(results, { statuses: [0, 0, 1], out: "open 2\nfirst\nKeyError: 'k'\n", error: 1, isolated: false });
+  assert.deepEqual(results, {
+    statuses: [0, 0, 1], error: 1, isolated: false,
+    out: "open 2\nfirst\nTraceback (most recent call last):\n  File \"<codemode>.py\", line 1, in <module>\nKeyError: 'k'\n",
+  });
 });

@@ -3,7 +3,7 @@
 // page or Web Worker, Deno or Node can import it; it needs WebAssembly, fetch for URLs, and crypto.
 // Programs that the direct emitter refuses need the LLVM fallback, which has no Wasm build: compile
 // rejects them with code 3.
-import { runProgram } from "./link.mjs";
+import { runProgramAsync } from "./link.mjs";
 import { checkTools } from "./tools.mjs";
 import { MemoryWasi } from "./wasi.mjs";
 
@@ -92,7 +92,7 @@ export function createWebCodeMode({ runtime, compiler, library }) {
       args: ["wasm_from_source", "-", "-"], env: { PYSTACHY_HOME: HOME, PWD: "/" }, files,
       stdin: encoder.encode(source), stdout: (b) => output.push(b), stderr: (b) => diagnostics.push(b),
     });
-    const status = runProgram(compilerModule, undefined, {
+    const status = await runProgramAsync(compilerModule, undefined, {
       wasi, io: wasi.getImportObject().wasi_snapshot_preview1, writeError: (text) => diagnostics.push(encoder.encode(text)),
     });
     if (status !== 0) {
@@ -109,7 +109,7 @@ export function createWebCodeMode({ runtime, compiler, library }) {
     if (!(files instanceof Map)) throw new TypeError("files must be a Map of absolute paths to bytes");
     const [runtimeModule] = await prepare();
     const wasi = new MemoryWasi({ args, env, files, stdin: typeof stdin === "string" ? encoder.encode(stdin) : stdin, stdout, stderr });
-    return runProgram(await load(module), runtimeModule, {
+    return runProgramAsync(await load(module), runtimeModule, {
       wasi, io: wasi.getImportObject().wasi_snapshot_preview1, tools, writeError: (text) => stderr(encoder.encode(text)),
     });
   }

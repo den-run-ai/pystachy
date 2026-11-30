@@ -80,7 +80,25 @@ function missingDispatcher(name) {
 // and initialize(); io is its preview1 import object, whose proc_exit a reactor's run replaces.
 // writeError(text) reports what ends a run early: an engine trap (status 134) or no room for
 // the program's data (status 1).
-export function runProgram(module, runtimeModule, { wasi, io, tools, writeError }) {
+export function runProgram(module, runtimeModule, options) {
+  const steps = linked(module, runtimeModule, options);
+  let step = steps.next();
+  while (!step.done) step = steps.next(new WebAssembly.Instance(step.value[0], step.value[1]));
+  return step.value;
+}
+
+// runProgram, instantiating each module asynchronously: a browser's main thread instantiates
+// a module over 8 MB (the source compiler's) only so.
+export async function runProgramAsync(module, runtimeModule, options) {
+  const steps = linked(module, runtimeModule, options);
+  let step = steps.next();
+  while (!step.done) step = steps.next(await WebAssembly.instantiate(step.value[0], step.value[1]));
+  return step.value;
+}
+
+// runProgram's steps: each instantiation it needs it yields as [module, imports], and resumes
+// with the instance.
+function* linked(module, runtimeModule, { wasi, io, tools, writeError }) {
   const [section] = WebAssembly.Module.customSections(module, "pystachy.data");
   const imports = { wasi_snapshot_preview1: io };
   const trap = (error) => {
@@ -88,11 +106,11 @@ export function runProgram(module, runtimeModule, { wasi, io, tools, writeError 
     return 134;
   };
   if (section === undefined) {
-    const command = new WebAssembly.Instance(module, {
+    const command = yield [module, {
       ...imports,
       codemode: toolImports(tools, () => command.exports.memory),
       pystachy: traceImports(module, () => command.exports.memory),
-    });
+    }];
     try {
       return wasi.start(command);
     } catch (error) {
@@ -119,7 +137,7 @@ export function runProgram(module, runtimeModule, { wasi, io, tools, writeError 
   // Only that first unwind falls through to C. Python called by the report or
   // by pys_finish (including atexit) still uses the guest's catchable tag.
   let reportUnwind = false;
-  const runtime = new WebAssembly.Instance(runtimeModule, {
+  const runtime = yield [runtimeModule, {
     ...imports,
     codemode: toolImports(tools, () => runtime.exports.memory),
     pystachy: traceImports(module, () => runtime.exports.memory),
@@ -138,7 +156,7 @@ export function runProgram(module, runtimeModule, { wasi, io, tools, writeError 
       pys_obj_cmp: missingDispatcher("pys_obj_cmp"),
       pys_obj_repr: missingDispatcher("pys_obj_repr"),
     },
-  });
+  }];
   wasi.initialize(runtime);
   const size = reader(section)();
   const data = runtime.exports.malloc(Math.max(size, 8)) >>> 0;
@@ -146,12 +164,12 @@ export function runProgram(module, runtimeModule, { wasi, io, tools, writeError 
     writeError("MemoryError: no room for the program's data\n");
     return 1;
   }
-  program = new WebAssembly.Instance(module, {
+  program = yield [module, {
     env: {
       memory: runtime.exports.memory, data: new WebAssembly.Global({ value: "i32" }, data), pystachy_exception: tag,
     },
     rt: runtime.exports,
-  });
+  }];
   const [relocs] = WebAssembly.Module.customSections(module, "pystachy.reloc");
   if (relocs !== undefined) {
     const leb = reader(relocs);
