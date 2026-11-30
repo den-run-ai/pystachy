@@ -3219,6 +3219,11 @@ def gen_dyn_cmp2(self, op: str, a: Val, b: Val) -> Val:
         x = b if a.t == "None" else a
         return self.ptr_cmp("==" if op == "is" else "!=", self.dyn_box(x), Val(self.rtdata("pys_dyn_none_box"), DYN))
     if op == "is" or op == "is not":
+        ot = self.rec_type(b.t if a.t == DYN else a.t)
+        if (is_list(ot) or is_dict(ot) or is_set(ot)) and self.dyn_boxable(ot) != "":
+            # (a typed container whose layout no Any value takes: no Any value holds it, so it is
+            # never the object the other operand is)
+            return Val("false" if op == "is" else "true", "bool")
         return self.dyn_identity(op, a, b)
     if op == "in" or op == "not in":
         if b.t != DYN:

@@ -65,6 +65,7 @@ def lists() -> None:
     f: Any = points[:]
     f.append(None)
     print("same items", f[0] is points[0], len(f), len(points))
+    print("identity", f is points, f is not points, f is names, names is not f)
     print("source", names, floats, points)
 
 
