@@ -5170,13 +5170,35 @@ def dyn_merge_arm(self, f: FnInfo, x: Val, d: Val) -> None:
     # without __getitem__ raises CPython's TypeError for the first key
     line = self.line
     keys = self.expr(mk("call", "", line, [mk("attr", "keys", line, [self.vnode(x)])]), "")
-    if not is_list(keys.t):
-        keys = self.as_list(keys, "dict.update")
     if "__getitem__" not in self.classes[x.t].methods:
+        if not is_list(keys.t):
+            keys = self.as_list(keys, "dict.update")
         nonempty = self.num_cmp("!=", Val(self.list_len(keys), "int"), Val("0", "int")).v
         self.guard(nonempty, f"TypeError: '{self.refl_type_name(x.t, '__name__')}' object is not subscriptable")
         self.dyn_return(f, Val("null", "None"))
         return
+    if keys.t == DYN:
+        # (a list an Any value holds is iterated itself, as PyMapping_Keys returns an exact list,
+        # so that x[k] changing it changes the keys still to come; another value's items, a
+        # tuple's or a generator's, are taken first, boxed again for the loop)
+        listed = self.label()
+        other = self.label()
+        end = self.label()
+        self.cbr(self.dyn_test(keys, ["list[dyn]", "list[int]"]), listed, other)
+        self.place(listed)
+        held = self.cur
+        self.br(end)
+        self.place(other)
+        made = self.dyn_box(self.as_list(keys, "dict.update"))
+        built = self.cur
+        self.br(end)
+        self.place(end)
+        ph = Ins("phi", DYN, "")
+        self.incoming(ph, keys.v, held)
+        self.incoming(ph, made.v, built)
+        keys = Val(self.phi(ph), DYN)
+    elif not is_list(keys.t):
+        keys = self.as_list(keys, "dict.update")
     k = made_var("__key", line)
     body = [mk("assign", "", line, [mk("index", "", line, [self.vnode(d), k]), mk("index", "", line, [self.vnode(x), k])])]
     self.hidden_loop(mk("for", "", line, [k, self.vnode(keys), mk("block", "", line, body)]), ["__key"], ["__key"])
