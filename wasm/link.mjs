@@ -50,7 +50,9 @@ function traceImports(program, getMemory) {
       Error.prepareStackTrace = prepare;
     }
     if (!Array.isArray(sites)) return [];
-    const wasm = sites.filter((site) => site.getFileName()?.startsWith("wasm:"));
+    // (V8 names a module's frames wasm://wasm/HASH, or the URL compileStreaming read it from: both
+    // print as NAME:wasm-function[INDEX]:0xOFFSET)
+    const wasm = sites.filter((site) => /:wasm-function\[\d+\]:0x[0-9a-f]+\)?$/.test(String(site)));
     const caller = wasm[0]?.getFileName();
     return wasm.filter((site) => site.getFileName() !== caller).map((site) => site.getPosition());
   }

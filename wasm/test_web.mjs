@@ -174,10 +174,18 @@ test("web code mode runs in Chromium", async (t) => {
       error = e.code;
     }
     const raised = await mode.codeMode('raise KeyError("k")\n', { stderr: write });
-    return { statuses: [first, second, raised], out: out.join(""), error, isolated: globalThis.crossOriginIsolated };
+    // (worker code mode needs shared memory, which this page, not cross-origin isolated, lacks)
+    let workers;
+    try {
+      (await import("/web_worker.mjs")).createWorkerCodeMode({ runtime: "/runtime.wasm", compiler: "/compiler.wasm", library: "/lib.bundle" });
+    } catch (e) {
+      workers = e.message;
+    }
+    return { statuses: [first, second, raised], out: out.join(""), error, isolated: globalThis.crossOriginIsolated, workers };
   }, { issues, lookup });
   assert.deepEqual(results, {
     statuses: [0, 0, 1], error: 1, isolated: false,
+    workers: "worker code mode needs a cross-origin isolated page (COOP same-origin, COEP require-corp) for SharedArrayBuffer",
     out: "open 2\nfirst\nTraceback (most recent call last):\n  File \"<codemode>.py\", line 1, in <module>\nKeyError: 'k'\n",
   });
 });
@@ -242,7 +250,16 @@ test("worker code mode runs guests off the page in Chromium", async (t) => {
   });
 });
 
-test("worker code mode needs a cross-origin isolated page", async () => {
+test("worker code mode runs guests on Node's worker threads", async () => {
   const { createWorkerCodeMode } = await import("./web_worker.mjs");
-  assert.throws(() => createWorkerCodeMode({ runtime, compiler, library }), /cross-origin isolated/);
+  const mode = createWorkerCodeMode({ runtime, compiler, library });
+  try {
+    const later = (value) => new Promise((resolve) => setTimeout(() => resolve(value), 10));
+    assert.deepEqual(await captured(mode, issues, { tools: new Map([["issues", () => later("closed\nopen\nopen")]]) }),
+      { status: 0, out: "open 2\n", err: "" });
+    await assert.rejects(mode.codeMode("while True:\n    pass\n", { executionTimeoutMs: 100 }), { code: "ERR_SCRIPT_EXECUTION_TIMEOUT" });
+    assert.deepEqual(await captured(mode, lookup, { tools: new Map([["lookup", () => "again"]]) }), { status: 0, out: "again\n", err: "" });
+  } finally {
+    mode.close();
+  }
 });

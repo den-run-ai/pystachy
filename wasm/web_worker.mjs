@@ -1,9 +1,10 @@
-// Code mode on Web Workers: web.mjs's compiler and guests run on worker threads, so the thread
-// that creates the host (a page's main thread) keeps running. A guest's tool call blocks its
-// worker with Atomics.wait until this thread replies through shared memory: a tool may answer
-// with a promise, and a deadline ends a run by terminating its worker. SharedArrayBuffer needs
-// a cross-origin isolated page (Cross-Origin-Opener-Policy: same-origin and
-// Cross-Origin-Embedder-Policy: require-corp). The same file is the workers' script.
+// Code mode on worker threads: web.mjs's compiler and guests run on Web Workers (browsers, Deno)
+// or Node's worker threads, so the thread that creates the host (a page's main thread) keeps
+// running. A guest's tool call blocks its worker with Atomics.wait until this thread replies
+// through shared memory: a tool may answer with a promise, and a deadline ends a run by
+// terminating its worker. In a browser, SharedArrayBuffer needs a cross-origin isolated page
+// (Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp).
+// The same file is the workers' script.
 import { createWebCodeMode, loadArtifacts } from "./web.mjs";
 
 const encoder = new TextEncoder();
@@ -13,6 +14,30 @@ const MAX_REPLY = 64 * 1024 * 1024; // a tool's reply, in UTF-8 bytes
 
 function timedOut(ms) {
   return Object.assign(new Error(`Script execution timed out after ${ms}ms`), { code: "ERR_SCRIPT_EXECUTION_TIMEOUT" });
+}
+
+const NODE = typeof process !== "undefined" && typeof process.versions?.node === "string";
+// (Node's guest threads' stack, as run.mjs's: V8 gives a thread under 1 MiB by default)
+const STACK_MB = 256;
+
+// A worker running script, with a Web Worker's postMessage, terminate, onmessage and onerror: on
+// Node, a worker thread behind those names.
+async function startWorker(script) {
+  if (!NODE) return Object.assign(new Worker(script, { type: "module" }), { ref() {}, unref() {} });
+  const { Worker: NodeWorker } = await import("node:worker_threads");
+  const thread = new NodeWorker(script, { workerData: { pystachyCodeMode: true }, resourceLimits: { stackSizeMb: STACK_MB } });
+  const worker = {
+    onmessage: null, onerror: null,
+    postMessage: (message) => thread.postMessage(message),
+    terminate: () => thread.terminate(),
+    // (an idle thread does not keep Node running; a busy one does, until its reply)
+    ref: () => thread.ref(),
+    unref: () => thread.unref(),
+  };
+  thread.on("message", (data) => worker.onmessage?.({ data }));
+  thread.on("error", (error) => worker.onerror?.({ message: String(error?.message ?? error) }));
+  thread.on("exit", (code) => worker.onerror?.({ message: `exited with ${code}` }));
+  return worker;
 }
 
 // A shared buffer for replies: growable where the engine can grow one, else of the largest size.
@@ -27,8 +52,8 @@ function replyBuffer() {
 // stdout and stderr receive their chunks on this thread, in order and before run resolves; files
 // gets the program's changes when it ends (none, when a deadline ends it). Idle workers stay for
 // later calls; close() ends them.
-export function createWorkerCodeMode({ runtime, compiler, library, script = new URL(import.meta.url) }) {
-  if (!globalThis.crossOriginIsolated) {
+export function createWorkerCodeMode({ runtime, compiler, library, compilerEnv = {}, script = new URL(import.meta.url) }) {
+  if (typeof SharedArrayBuffer !== "function" || globalThis.crossOriginIsolated === false) {
     throw new Error("worker code mode needs a cross-origin isolated page (COOP same-origin, COEP require-corp) for SharedArrayBuffer");
   }
   let ready;
@@ -45,9 +70,9 @@ export function createWorkerCodeMode({ runtime, compiler, library, script = new 
     const found = idle.pop();
     if (found !== undefined) return found;
     const [runtimeModule, compilerModule, lib] = await prepare();
-    const worker = new Worker(script, { type: "module" });
+    const worker = await startWorker(script);
     const control = new Int32Array(new SharedArrayBuffer(8)), data = replyBuffer();
-    worker.postMessage({ runtime: runtimeModule, compiler: compilerModule, library: lib, control, data });
+    worker.postMessage({ runtime: runtimeModule, compiler: compilerModule, library: lib, compilerEnv, control, data });
     return { worker, control, data };
   }
 
@@ -55,14 +80,17 @@ export function createWorkerCodeMode({ runtime, compiler, library, script = new 
   async function request(message, { tools, stdout = () => {}, stderr = () => {}, executionTimeoutMs } = {}) {
     const guest = await take();
     const { worker, control, data } = guest;
+    worker.ref();
     return new Promise((resolve, reject) => {
       let done = false, timer;
       function finish(settle, value, reuse) {
         done = true;
         clearTimeout(timer);
         worker.onmessage = worker.onerror = null;
-        if (reuse) idle.push(guest);
-        else worker.terminate();
+        if (reuse) {
+          worker.unref();
+          idle.push(guest);
+        } else worker.terminate();
         settle(value);
       }
       function reply(state, text) {
@@ -141,8 +169,10 @@ export function createWorkerCodeMode({ runtime, compiler, library, script = new 
 }
 
 // A worker: the first message brings the artifacts and shared buffers; each later one compiles
-// or runs, and its tool calls wait for the creating thread's replies.
-function serve() {
+// or runs, and its tool calls wait for the creating thread's replies. port: the worker's side of
+// its channel, with postMessage and an onmessage to set.
+function serve(port) {
+  const postMessage = (message) => port.postMessage(message);
   let mode, control, data;
   function call(name, payload) {
     Atomics.store(control, 0, 0);
@@ -154,10 +184,10 @@ function serve() {
     if (Atomics.load(control, 0) === FAILED) throw new Error(text);
     return text;
   }
-  globalThis.onmessage = async ({ data: m }) => {
+  port.onmessage = async ({ data: m }) => {
     if (mode === undefined) {
       ({ control, data } = m);
-      mode = createWebCodeMode({ runtime: m.runtime, compiler: m.compiler, library: m.library });
+      mode = createWebCodeMode({ runtime: m.runtime, compiler: m.compiler, library: m.library, compilerEnv: m.compilerEnv });
       return;
     }
     try {
@@ -175,4 +205,12 @@ function serve() {
   };
 }
 
-if (typeof WorkerGlobalScope !== "undefined" && globalThis instanceof WorkerGlobalScope) serve();
+if (typeof WorkerGlobalScope !== "undefined" && globalThis instanceof WorkerGlobalScope) serve(globalThis);
+else if (NODE) {
+  const { isMainThread, parentPort, workerData } = await import("node:worker_threads");
+  if (!isMainThread && workerData?.pystachyCodeMode === true) {
+    const port = { postMessage: (message) => parentPort.postMessage(message), onmessage: null };
+    parentPort.on("message", (data) => port.onmessage({ data }));
+    serve(port);
+  }
+}

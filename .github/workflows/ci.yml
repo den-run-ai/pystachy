@@ -186,9 +186,11 @@ jobs:
           python3 -m unittest wasm.test_wasmtime wasm.test_wasmtime_codemode
           wasm/build.sh compiler-wasm
           node --no-warnings --test wasm/test_codemode.mjs
-          # Code mode without Node (web.mjs), under Node and in the runner's Chrome through Playwright.
+          # Code mode without Node (web.mjs) and its package, under Node and in the runner's Chrome
+          # through Playwright; then the package that the next step uploads.
           npm install --prefix "$RUNNER_TEMP/playwright" --no-audit --no-fund --ignore-scripts playwright-core@1.63.0
-          NODE_PATH="$RUNNER_TEMP/playwright/node_modules" node --no-warnings --test wasm/test_web.mjs
+          NODE_PATH="$RUNNER_TEMP/playwright/node_modules" node --no-warnings --test wasm/test_web.mjs wasm/test_package.mjs
+          node wasm/package.mjs build/wasm/package
           direct_cases=(tests/programs/apps/ouro2_*.py tests/programs/runtime/rt_float_hex.py
                         tests/programs/strings/str_dict_hash.py tests/programs/language/varargs_tuple_lifetime.py
                         tests/programs/numbers/int_masked_low32.py
@@ -247,6 +249,15 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/binaryen" --no-audit --no-fund --ignore-scripts binaryen@132.0.0
           PATH="$RUNNER_TEMP/binaryen/node_modules/.bin:$PATH" WASM_EH=standard tests/run.sh "$PYSTACHY" wasm \
             tests/programs/exceptions/exc_class_strfail.py tests/programs/classes/property_read.py
+
+      # The code mode package (wasm/package.mjs), which needs no native binary: one upload per run.
+      - name: Upload the code mode package
+        if: matrix.machine == 'x86_64' && matrix.group == 'native-0'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: pystachy-codemode
+          path: build/wasm/package
+          if-no-files-found: error
 
       # These hosted/native controls run sequentially after a short GC JIT group.
       # PRs use the second native JIT worker below; neither placement adds a job.

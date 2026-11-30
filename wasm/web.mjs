@@ -12,12 +12,35 @@ const MAGIC = "PYSTACHY-LIB 1\n";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
+const NODE = typeof process !== "undefined" && typeof process.versions?.node === "string";
+
+// The response at a URL, or in Node, whose fetch reads no file, the bytes of a file: URL or path.
+async function fetched(source) {
+  let url;
+  try {
+    url = new URL(source, globalThis.location?.href);
+  } catch {
+    if (!NODE) throw new TypeError(`not a URL: ${source}`);
+  }
+  if (NODE && (url === undefined || url.protocol === "file:")) {
+    const { readFile } = await import("node:fs/promises");
+    return readFile(url ?? source);
+  }
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`cannot fetch ${source}: ${response.status}`);
+  return response;
+}
+
 async function load(source) {
   if (source instanceof WebAssembly.Module) return source;
   if (typeof source === "string" || source instanceof URL) {
-    const response = await fetch(source);
-    if (!response.ok) throw new Error(`cannot fetch ${source}: ${response.status}`);
-    return WebAssembly.compile(await response.arrayBuffer());
+    const got = await fetched(source);
+    if (!(got instanceof Response)) return WebAssembly.compile(got);
+    // (a server's application/wasm response compiles as it downloads, and browsers cache the code)
+    if (typeof WebAssembly.compileStreaming === "function" && got.headers.get("content-type")?.startsWith("application/wasm")) {
+      return WebAssembly.compileStreaming(got);
+    }
+    return WebAssembly.compile(await got.arrayBuffer());
   }
   return WebAssembly.compile(source);
 }
@@ -63,10 +86,7 @@ export function loadArtifacts({ runtime, compiler, library }) {
     load(runtime), load(compiler),
     library instanceof Map ? library
       : typeof library === "string" || library instanceof URL
-        ? fetch(library).then((r) => {
-          if (!r.ok) throw new Error(`cannot fetch ${library}: ${r.status}`);
-          return r.arrayBuffer();
-        }).then(unbundle)
+        ? fetched(library).then((got) => (got instanceof Response ? got.arrayBuffer() : got)).then(unbundle)
         : unbundle(library),
   ]);
 }

@@ -231,20 +231,45 @@ recursive `JSONValue` with `isinstance`; it runs directly. The original `json` b
 uses the dynamic `Any` decoder; it now runs directly too. The typed decoder has the
 [same integer and nesting limits](../docs/json.md) as on the native backend.
 
+## Deploying code mode
+
+`wasm/build.sh package DIR` (or `node wasm/package.mjs DIR`) writes code mode as one
+self-contained npm package, which runs in Node 22 or later, Deno and browsers without a
+native binary, LLVM or a checkout: `index.mjs`, the five host modules below, `runtime.wasm`,
+the source compiler as `compiler.wasm` (both without their DWARF and name sections),
+`lib.bundle` (`lib/`'s Python files), the licenses, a `package.json` at `VERSION` and
+`SHA256SUMS`. `npm pack DIR` makes its tarball; CI uploads the directory as the
+`pystachy-codemode` artifact. Its `package.json` is private until the maintainers choose a
+published name. The [package's README](package/README.md) is its user guide.
+
+```js
+import { createCodeMode } from "pystachy-codemode";
+
+const codeMode = createCodeMode();
+const { status, stdout, stderr } = await codeMode.execute(source, {
+  tools, executionTimeoutMs: 5000, memoryLimit: 256 << 20,
+});
+```
+
+`createCodeMode` runs the compiler and programs on worker threads where shared memory allows:
+in Node and Deno, and on a cross-origin isolated page, with `web_worker.mjs`, whose Node
+threads have run.mjs's 256 MiB stack. Elsewhere it runs them on the calling thread with
+`web.mjs`. `execute` resolves to the program's status and output as text, and a compile error
+to its diagnostics, so an agent can retry. The hosts below remain for callers that want
+their own loading, callbacks or a single thread.
+
 ## Code mode without Node
 
 `web.mjs` compiles and runs snippets where Node's APIs are absent: in a browser page or Web
 Worker, Deno, or Node itself. It runs the compiler built as Wasm and the program in the
 calling thread, on `wasi.mjs`, a WASI that keeps files in memory and hands standard streams
-to callbacks. `wasm/build.sh web DIR` writes what a page serves: `runtime.wasm`,
-`wasm_from_source.wasm`, `lib.bundle` (`lib/`'s Python files) and the five modules. This
-page prints `open 2`.
+to callbacks. A page can serve the package's files. This page prints `open 2`.
 
 ```js
 import { createWebCodeMode } from "./web.mjs";
 
 const mode = createWebCodeMode({
-  runtime: "runtime.wasm", compiler: "wasm_from_source.wasm", library: "lib.bundle",
+  runtime: "runtime.wasm", compiler: "compiler.wasm", library: "lib.bundle",
 });
 const decoder = new TextDecoder();
 await mode.codeMode(`
@@ -272,9 +297,9 @@ x86-64, the first call took 139 ms with the modules' loading, then a short snipp
 in 6–13 ms and ran in 1–5 ms.
 
 On a cross-origin isolated page (`Cross-Origin-Opener-Policy: same-origin`,
-`Cross-Origin-Embedder-Policy: require-corp`), `createWorkerCodeMode` in `web_worker.mjs`
-takes the same arguments and runs the compiler and each program on a Web Worker, so the
-page keeps running. A tool runs on the page while the guest waits for its reply through a
+`Cross-Origin-Embedder-Policy: require-corp`), and in Node or Deno, `createWorkerCodeMode` in
+`web_worker.mjs` takes the same arguments and runs the compiler and each program on a Web
+Worker (in Node, a worker thread), so the page keeps running. A tool runs on the page while the guest waits for its reply through a
 `SharedArrayBuffer`, so it may answer with a promise of up to 64 MiB of UTF-8. `run` also
 takes `executionTimeoutMs`, which ends the run's worker at the deadline, as on Node, and
 `stdout` and `stderr` receive their chunks on the page before `run` resolves. `files`
@@ -413,7 +438,8 @@ python3 wasm/check_corpus.py --log report.txt      # a tests/run.sh report of th
 | `check_corpus.py`, `known_differences.txt` | The corpus in the Wasm modes against its known, explained differences |
 | `run.mjs`, `run_wasmtime.py` | Node and Python/Wasmtime runners for commands and direct modules |
 | `codemode.mjs`, `tools.mjs` | String-source host and synchronous tool imports |
-| `web.mjs`, `web_worker.mjs`, `wasi.mjs`, `link.mjs`, `bundle.mjs` | Code mode without Node: the host, on the calling thread or on Web Workers, WASI in memory, the linking `run.mjs` shares, and `lib/`'s bundle |
+| `web.mjs`, `web_worker.mjs`, `wasi.mjs`, `link.mjs`, `bundle.mjs` | Code mode without Node: the host, on the calling thread or on worker threads, WASI in memory, the linking `run.mjs` shares, and `lib/`'s bundle |
+| `package.mjs`, `package/` | The deployable code mode package: its builder, entry point (`createCodeMode`) and README |
 | `../tools/wasm_from_source.py` | Source to Wasm from finalized compiler records |
 | `tir_wasm.py` | Typed IR module text to a WebAssembly module, without LLVM |
 | `reactor.c` | `runtime.wasm`'s entry: arguments, `pys_init`, the program's code, `pys_finish` |
