@@ -222,6 +222,7 @@ RTRECORDS: dict[str, str] = {
     "Dyn": "t* v",
     "DynType": "kind desc* name* cls base* flags iter* next* len*",
     "ReflRec": "name* qual* mod* flags nnames names* nfields fields*",
+    "TextHint": "s* byte point",
 }
 STR_HEADER_SIZE = 24  # offsetof(Str, s), checked against runtime.c and both CPython glues by rt-abi
 TBAA_LEN = 3

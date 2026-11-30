@@ -4399,6 +4399,280 @@ def pys_list_remove(l: _rt.Ptr, v: int, d: str) -> None:
         pys_list_del(l, i)
 
 
+# ---- min() and max(), and the searches, pops and inserts of an identity companion. runtime.c
+# keeps pys_list_identity with the gets, sets and appends that check_lean_companion.py and
+# test_runtime_list_identity.py pin there
+
+
+def pys_list_narrow(l: _rt.Ptr) -> None: ...
+def pys_big_cmp_float(lo: int, hi: _rt.Ptr, x: float) -> int: ...
+def pys_big_str(lo: int, hi: _rt.Ptr) -> str: ...
+
+
+@_rt.unchecked
+def pys_list_minmax(l: _rt.Ptr, d: str, mx: int) -> int:
+    # min(l) or max(l): keeps the item it compared, whatever the comparison did to l
+    if _rt.get(l, "List.len") == 0:
+        if mx != 0:
+            raise ValueError("max() iterable argument is empty")
+        raise ValueError("min() iterable argument is empty")
+    pys_list_narrow(l)
+    op = 2 if mx != 0 else 0  # item > max, item < min
+    m = _rt.word(_rt.getp(l, "List.a"), 0)
+    i = 1
+    while i < _rt.get(l, "List.len"):
+        v = _rt.word(_rt.getp(l, "List.a"), i)
+        if opv(v, m, str_bytes(d), op):
+            m = v
+        i += 1
+    return m
+
+
+@_rt.unchecked
+def pys_list_big_minmax(l: _rt.Ptr, mx: int) -> tuple[int, _rt.Ptr]:
+    # min(l) or max(l) of a list of ints, as a promoting int: the first of equal ones
+    if _rt.get(l, "List.len") == 0:
+        if mx != 0:
+            raise ValueError("max() iterable argument is empty")
+        raise ValueError("min() iterable argument is empty")
+    hi = pys_rt_lbig(l, 0)
+    lo = _rt.word(_rt.getp(l, "List.a"), 0) if _rt.null(hi) else 0
+    i = 1
+    while i < _rt.get(l, "List.len"):
+        vh = pys_rt_lbig(l, i)
+        vl = _rt.word(_rt.getp(l, "List.a"), i) if _rt.null(vh) else 0
+        c = sign(vl, lo) if _rt.null(vh) and _rt.null(hi) else pys_big_cmp(vl, vh, lo, hi)
+        if (c > 0) if mx != 0 else (c < 0):
+            lo = vl
+            hi = vh
+        i += 1
+    return lo, hi
+
+
+@_rt.unchecked
+def pys_list_minmax_identity(l: _rt.Ptr, d: str, mx: int, kind: int) -> _rt.Ptr:
+    # min(l) or max(l) of a list of numbers with identities: the box of the item chosen
+    if _rt.get(l, "List.len") == 0:
+        if mx != 0:
+            raise ValueError("max() iterable argument is empty")
+        raise ValueError("min() iterable argument is empty")
+    pys_list_identity(l, kind)
+    at = 0
+    i = 1
+    while i < _rt.get(l, "List.len"):
+        m = pys_rt_lbig(l, i)
+        n = pys_rt_lbig(l, at)
+        if not _rt.null(m) or not _rt.null(n):
+            a = _rt.getp(l, "List.a")
+            c = pys_big_cmp(0 if not _rt.null(m) else _rt.word(a, i), m, 0 if not _rt.null(n) else _rt.word(a, at), n)
+            if (c > 0) if mx != 0 else (c < 0):
+                at = i
+        elif opv(_rt.word(_rt.getp(l, "List.a"), i), _rt.word(_rt.getp(l, "List.a"), at), str_bytes(d), 2 if mx != 0 else 0):
+            at = i
+        i += 1
+    return _rt.ptr(_rt.word(_rt.getp(l, "List.ids"), at + 1))
+
+
+@_rt.unchecked
+def pys_list_find_pair(l: _rt.Ptr, v: int, d: str, vd: str) -> int:
+    # x in l where x (descriptor vd) and the items (d) have different types
+    i = 0
+    while i < _rt.get(l, "List.len"):
+        m = pys_rt_lbig(l, i)
+        if big_eq(m, v, str_bytes(vd)) if not _rt.null(m) else eqpair_walk(_rt.word(_rt.getp(l, "List.a"), i), v, str_bytes(d), str_bytes(vd), 0):
+            return i
+        i += 1
+    return -1
+
+
+@_rt.unchecked
+def pys_list_big_pop(l: _rt.Ptr, i: int) -> tuple[int, _rt.Ptr]:
+    # l.pop(i) of a list of ints, as a promoting int
+    if _rt.get(l, "List.len") == 0:
+        raise IndexError("pop from empty list")
+    n = _rt.get(l, "List.len")
+    if i < 0:
+        i += n
+    if i < 0 or i >= n:
+        raise IndexError("pop index out of range")
+    m = pys_rt_lbig(l, i)
+    v = _rt.word(_rt.getp(l, "List.a"), i) if _rt.null(m) else 0
+    pys_list_pop(l, i)
+    return v, m
+
+
+@_rt.unchecked
+def big_item_is(l: _rt.Ptr, i: int, lo: int, hi: _rt.Ptr, isf: int) -> bool:
+    # item i of a list of ints == the promoting int {lo, hi}, or, where isf, the float of bits lo
+    m = pys_rt_lbig(l, i)
+    if isf != 0:
+        if not _rt.null(m):
+            return pys_big_cmp_float(0, m, _rt.bits_float(lo)) == 0
+        return pys_cmp_if(_rt.word(_rt.getp(l, "List.a"), i), _rt.bits_float(lo)) == 0
+    if not _rt.null(m) or not _rt.null(hi):
+        return not _rt.null(m) and not _rt.null(hi) and pys_mpz_cmp(m, hi) == 0
+    return _rt.word(_rt.getp(l, "List.a"), i) == lo
+
+
+@_rt.unchecked
+def pys_list_big_find(l: _rt.Ptr, lo: int, hi: _rt.Ptr, isf: int, op: int, st: int, en: int) -> int:
+    # x in l (op 0: x's first index, or -1), l.count(x) (1), l.index(x, st, en) (2) and
+    # l.remove(x) (3) of a list of ints l in a program that opts in to promoting ints, where x is
+    # a promoting int ({lo, hi}) or, where isf, a float (of bits lo), which an int past 64 bits
+    # may equal: exactly
+    if op != 2:
+        st = 0
+        en = 9223372036854775807
+    if st < 0:
+        st += _rt.get(l, "List.len")
+        if st < 0:
+            st = 0
+    if en < 0:
+        en += _rt.get(l, "List.len")
+        if en < 0:
+            en = 0
+    c = 0
+    i = st
+    while i < en and i < _rt.get(l, "List.len"):
+        if big_item_is(l, i, lo, hi, isf):
+            if op == 1:
+                c += 1
+            else:
+                if op == 3:
+                    pys_list_del(l, i)
+                return i
+        i += 1
+    if op == 1:
+        return c
+    if op == 3:
+        raise ValueError("list.remove(x): x not in list")
+    if op == 2:
+        s = pys_str_float(_rt.bits_float(lo)) if isf != 0 else pys_big_str(lo, hi)
+        raise ValueError(s + " is not in list")
+    return -1
+
+
+@_rt.unchecked
+def list_query_eq(l: _rt.Ptr, i: int, v: int, q: _rt.Ptr, d: _rt.Ptr, vd: _rt.Ptr) -> bool:
+    # item i == the query v, whose box is q. A numeric query keeps its identity as well as its
+    # raw value, which NaNs make observable in membership, count/index/remove and sequence
+    # comparison
+    if _rt.byte_at(vd, 0) == ord("A"):  # (__eq__ may have made a raw store at the next index)
+        pys_list_identity(l, _rt.word(_rt.getp(l, "List.ids"), 0))
+    item = _rt.ptr(_rt.word(_rt.getp(l, "List.ids"), i + 1))
+    if _rt.addr(item) == _rt.addr(q):
+        return True
+    if _rt.byte_at(vd, 0) == ord("A"):  # (the original query may be wide or run __eq__)
+        return pys_dyn_eq(item, q) != 0
+    m = pys_rt_lbig(l, i)
+    if not _rt.null(m):
+        return big_eq(m, v, vd)
+    return eqpair_walk(_rt.word(_rt.getp(l, "List.a"), i), v, d, vd, 0)
+
+
+@_rt.unchecked
+def pys_list_find_identity(l: _rt.Ptr, v: int, q: _rt.Ptr, d: str, vd: str, kind: int) -> int:
+    pys_list_identity(l, kind)
+    i = 0
+    while i < _rt.get(l, "List.len"):
+        if list_query_eq(l, i, v, q, str_bytes(d), str_bytes(vd)):
+            return i
+        i += 1
+    return -1
+
+
+@_rt.unchecked
+def pys_list_index_identity(l: _rt.Ptr, v: int, q: _rt.Ptr, d: str, vd: str, kind: int, st: int, en: int) -> int:
+    pys_list_identity(l, kind)
+    if st < 0:
+        st += _rt.get(l, "List.len")
+        if st < 0:
+            st = 0
+    if en < 0:
+        en += _rt.get(l, "List.len")
+        if en < 0:
+            en = 0
+    i = st
+    while i < en and i < _rt.get(l, "List.len"):
+        if list_query_eq(l, i, v, q, str_bytes(d), str_bytes(vd)):
+            return i
+        i += 1
+    pys_rt_not_in_list(v, vd)
+    return -1  # (not reached)
+
+
+@_rt.unchecked
+def pys_list_count_identity(l: _rt.Ptr, v: int, q: _rt.Ptr, d: str, vd: str, kind: int) -> int:
+    pys_list_identity(l, kind)
+    n = 0
+    i = 0
+    while i < _rt.get(l, "List.len"):
+        n += 1 if list_query_eq(l, i, v, q, str_bytes(d), str_bytes(vd)) else 0
+        i += 1
+    return n
+
+
+@_rt.unchecked
+def pys_list_remove_identity(l: _rt.Ptr, v: int, q: _rt.Ptr, d: str, vd: str, kind: int) -> None:
+    i = pys_list_find_identity(l, v, q, d, vd, kind)
+    if i < 0:
+        raise ValueError("list.remove(x): x not in list")
+    if i < _rt.get(l, "List.len"):
+        pys_list_del(l, i)
+
+
+@_rt.unchecked
+def pys_list_pop_identity(l: _rt.Ptr, i: int, kind: int) -> _rt.Ptr:
+    # l.pop(i) of a list of numbers with identities: the item's box
+    if _rt.get(l, "List.len") == 0:
+        raise IndexError("pop from empty list")
+    n = _rt.get(l, "List.len")
+    if i < 0:
+        i += n
+    if i < 0 or i >= n:
+        raise IndexError("pop index out of range")
+    pys_list_identity(l, kind)
+    q = _rt.ptr(_rt.word(_rt.getp(l, "List.ids"), i + 1))
+    pys_list_pop(l, i)
+    return q
+
+
+@_rt.unchecked
+def pys_list_insert_identity(l: _rt.Ptr, i: int, v: int, q: _rt.Ptr, kind: int) -> None:
+    # l.insert(i, v) of a list of numbers with identities, v's box q
+    if i < 0:
+        i += _rt.get(l, "List.len")
+        if i < 0:
+            i = 0
+    if i > _rt.get(l, "List.len"):
+        i = _rt.get(l, "List.len")
+    pys_list_identity(l, kind)
+    pys_list_reserve(l, _rt.get(l, "List.len") + 1)
+    n = _rt.get(l, "List.len")
+    ids = _rt.getp(l, "List.ids")
+    _rt.move(_rt.at(ids, i + 2), _rt.at(ids, i + 1), (n - i) * 8)
+    _rt.put(ids, i + 1, _rt.addr(q))
+    a = _rt.getp(l, "List.a")
+    _rt.move(_rt.at(a, i + 1), _rt.at(a, i), (n - i) * 8)
+    _rt.put(a, i, v)
+    _rt.set(l, "List.len", n + 1)
+
+
+@_rt.unchecked
+def pys_m_ufloats(l: _rt.Ptr, d: str) -> _rt.Ptr:
+    # math.fsum()'s floats of a list of a union's numbers (d the union's)
+    r = pys_list_new_atomic(_rt.get(l, "List.len"))
+    out = _rt.words(2)
+    i = 0
+    while i < _rt.get(l, "List.len"):
+        e = eq_resolve(_rt.word(_rt.getp(l, "List.a"), i), str_bytes(d), out)
+        x = _rt.word(out, 0)
+        _rt.put(_rt.getp(r, "List.a"), i, x if _rt.byte_at(e, 0) == ord("f") else _rt.float_bits(float(x)))
+        i += 1
+    _rt.set(r, "List.len", _rt.get(l, "List.len"))
+    return r
+
+
 # ---- lists made of a range and of a bytes
 
 
@@ -8848,36 +9122,17 @@ def pys_chr(c: int) -> str:
 
 
 @_rt.unchecked
-def char_at(s: str, i: int, n: int) -> int:
-    # the character at byte i of s, i < n: its code point times 8 plus its byte count. A UTF-8
-    # sequence as chr() writes it, surrogates too, else the one byte (runtime.c's u8char)
-    c = _rt.byte(s, i)
-    k = 1 if c > 244 else 4 if c >= 240 else 3 if c >= 224 else 2 if c >= 194 else 1
-    if k == 1 or k > n - i:
-        return c * 8 + 1
-    v = c & (127 >> k)
-    for j in range(1, k):
-        d = _rt.byte(s, i + j)
-        if d & 192 != 128:
-            return c * 8 + 1
-        v = v << 6 | d & 63
-    if v < (128 if k == 2 else 2048 if k == 3 else 65536) or v > 1114111:
-        return c * 8 + 1
-    return v * 8 + k
-
-
-@_rt.unchecked
 def pys_ord(s: str) -> int:
     # a byte, or one UTF-8 encoded character
     n = len(s)
     if n != 0:
-        r = char_at(s, 0, n)
+        r = uchar(s, 0, n)
         if r & 7 == n:
             return r >> 3
     m = 0
     i = 0
     while i < n:
-        i += char_at(s, i, n) & 7
+        i += uchar(s, i, n) & 7
         m += 1
     pys_rt_ord_error(m)
     return -1  # (not reached)
@@ -8886,7 +9141,7 @@ def pys_ord(s: str) -> int:
 @_rt.unchecked
 def pys_pct_char(s: str) -> str:
     # "%c" % s: s must be one character, as for ord()
-    if len(s) == 0 or char_at(s, 0, len(s)) & 7 != len(s):
+    if len(s) == 0 or uchar(s, 0, len(s)) & 7 != len(s):
         raise TypeError("%c requires int or char")
     return s
 
@@ -8995,3 +9250,373 @@ def pys_str_cmp(a: str, b: str) -> int:
     if c != 0:
         return c
     return (1 if len(a) > len(b) else 0) - (1 if len(a) < len(b) else 0)
+
+
+# ---------- strs by code point: items, slices, searches and cursors (runtime.c's text_*) ----------
+# Outside runtime mode a str's items, slices and searches count code points (TEXT_OPS). A str
+# caches its count (chars1, 0 until pys_text_len counts it, whose ASCII runs runtime.c reads a word
+# at a time). An ASCII str's byte offsets are its indices. Another's last position reached, a byte
+# offset and its code point's index, is a hint in a table of runtime.c's (pys_rt_text_hint gives
+# its slot, for a static's address), so that nearby items, slices and searches walk from there.
+# The table is weak: the collector clears it, and so does an append in place (pys_str_iadd).
+# pys_rt_text_probe counts the steps of a walk for tools/unicodeprobe.c, which calls
+# pys_rt_text_offset and pys_rt_text_tail too; else it is nothing.
+
+
+def pys_rt_text_hint(s: str) -> _rt.Ptr: ...
+def pys_rt_text_probe() -> None: ...
+
+
+@_rt.inline
+@_rt.unchecked
+def text_hint(s: str) -> _rt.Ptr:
+    # s's hint, which starts at its first character where the slot held another str's
+    h = pys_rt_text_hint(s)
+    if _rt.addr(_rt.getp(h, "TextHint.s")) != _rt.addr(s):
+        _rt.setp(h, "TextHint.s", _rt.ptr(_rt.addr(s)))
+        _rt.set(h, "TextHint.byte", 0)
+        _rt.set(h, "TextHint.point", 0)
+    return h
+
+
+@_rt.unchecked
+def text_before(s: str, at: int) -> int:
+    # the byte offset of the character before byte offset at, a character's boundary above 0
+    p = str_bytes(s)
+    if _rt.byte_at(p, at - 1) < 128:
+        return at - 1
+    start = at - 1
+    while start > 0 and at - start < 4 and _rt.byte_at(p, start) & 192 == 128:
+        start -= 1
+    return start if uchar(s, start, at) & 7 == at - start else at - 1
+
+
+@_rt.unchecked
+def pys_rt_text_offset(s: str, n: int) -> int:
+    # the byte offset of code point n of a counted s, 0 <= n <= its count
+    if _rt.get(s, "Str.chars1") == len(s) + 1 or n == 0:
+        return n
+    count = _rt.get(s, "Str.chars1") - 1
+    if n == count:
+        return len(s)  # (the default ends of searches and slices keep an interior hint)
+    h = text_hint(s)
+    at = _rt.get(h, "TextHint.byte")
+    point = _rt.get(h, "TextHint.point")
+    distance = point - n if point > n else n - point
+    if n < distance:
+        at = 0
+        point = 0
+        distance = n
+    if count - n < distance:
+        at = len(s)
+        point = count
+    while point < n:
+        pys_rt_text_probe()
+        at += uchar(s, at, len(s)) & 7
+        point += 1
+    while point > n:
+        pys_rt_text_probe()
+        at = text_before(s, at)
+        point -= 1
+    _rt.set(h, "TextHint.byte", at)
+    _rt.set(h, "TextHint.point", point)
+    return at
+
+
+@_rt.unchecked
+def text_index(s: str, at: int) -> int:
+    # the code-point index at byte offset at, a character's boundary of a counted s (rounded up
+    # for a needle of raw invalid bytes)
+    if _rt.get(s, "Str.chars1") == len(s) + 1 or at == 0:
+        return at
+    count = _rt.get(s, "Str.chars1") - 1
+    if at == len(s):
+        return count
+    h = text_hint(s)
+    byte = _rt.get(h, "TextHint.byte")
+    point = _rt.get(h, "TextHint.point")
+    distance = byte - at if byte > at else at - byte
+    if at < distance:
+        byte = 0
+        point = 0
+        distance = at
+    if len(s) - at < distance:
+        byte = len(s)
+        point = count
+    while byte < at:
+        pys_rt_text_probe()
+        byte += uchar(s, byte, len(s)) & 7
+        point += 1
+    while byte > at:
+        pys_rt_text_probe()
+        before = text_before(s, byte)
+        if before < at:
+            break
+        byte = before
+        point -= 1
+    _rt.set(h, "TextHint.byte", byte)
+    _rt.set(h, "TextHint.point", point)
+    return point
+
+
+@_rt.unchecked
+def text_char(s: str, at: int) -> str:
+    # the character at byte offset at, a str of its own: one byte's is runtime.c's one str of it
+    k = uchar(s, at, len(s)) & 7
+    r = pys_rt_byte1(_rt.byte_at(str_bytes(s), at)) if k == 1 else pys_str(_rt.offset(str_bytes(s), at), k)
+    _rt.set(r, "Str.chars1", 2)
+    return r
+
+
+@_rt.unchecked
+def pys_text_chr(c: int) -> str:
+    if c < 0 or c > 1114111:
+        raise ValueError("chr() arg not in range(0x110000)")
+    r = pys_rt_byte1(c) if c < 128 else utf8_wide(c)
+    _rt.set(r, "Str.chars1", 2)
+    return r
+
+
+@_rt.unchecked
+def pys_text_get(s: str, i: int) -> str:
+    n = pys_text_len(s)
+    if i < 0:
+        i += n
+    if i < 0 or i >= n:
+        raise IndexError("string index out of range")
+    if _rt.get(s, "Str.chars1") == len(s) + 1:
+        return pys_rt_byte1(_rt.byte_at(str_bytes(s), i))
+    return text_char(s, pys_rt_text_offset(s, i))
+
+
+@_rt.unchecked
+def pys_text_ord_at(s: str, i: int) -> int:
+    # ord(s[i])
+    n = pys_text_len(s)
+    if i < 0:
+        i += n
+    if i < 0 or i >= n:
+        raise IndexError("string index out of range")
+    if _rt.get(s, "Str.chars1") == len(s) + 1:
+        return _rt.byte_at(str_bytes(s), i)
+    return uchar(s, pys_rt_text_offset(s, i), len(s)) >> 3
+
+
+@_rt.unchecked
+def pys_text_at(s: str, at: int) -> str:
+    # the character at linear iteration's byte cursor, always a character's boundary
+    if at < 0 or at >= len(s):
+        raise IndexError("string index out of range")
+    c = _rt.byte_at(str_bytes(s), at)
+    if c < 128:
+        return pys_rt_byte1(c)
+    return text_char(s, at)
+
+
+@_rt.unchecked
+def pys_text_next(s: str, at: int) -> int:
+    if at < 0 or at >= len(s):
+        raise IndexError("string index out of range")
+    if _rt.byte_at(str_bytes(s), at) < 128:
+        return at + 1
+    return at + (uchar(s, at, len(s)) & 7)
+
+
+@_rt.unchecked
+def pys_text_prev(s: str, at: int) -> int:
+    if at == 0:
+        return -1  # (an exhausted reverse iterator)
+    if at < 0 or at > len(s):
+        raise IndexError("string index out of range")
+    return text_before(s, at)
+
+
+@_rt.unchecked
+def pys_text_slice(s: str, lo: int, hi: int) -> str:
+    n = pys_text_len(s)
+    lo = span_lo(lo, n)
+    hi = span_hi(hi, n)
+    if hi < lo:
+        hi = lo
+    r = pys_str_slice(s, pys_rt_text_offset(s, lo), pys_rt_text_offset(s, hi))
+    _rt.set(r, "Str.chars1", hi - lo + 1)
+    return r
+
+
+@_rt.unchecked
+def text_selected(i: int, lo: int, st: int, n: int) -> bool:
+    # is code point i among the n of [lo::st]
+    if st > 0:
+        return i >= lo and _rt.udiv(i - lo, st) < n and _rt.udiv(i - lo, st) * st == i - lo
+    return i <= lo and _rt.udiv(lo - i, -st) < n and _rt.udiv(lo - i, -st) * -st == lo - i
+
+
+@_rt.unchecked
+def pys_text_slice_step(s: str, lo: int, hi: int, st: int) -> str:
+    count = pys_text_len(s)
+    st = slice_step(st)
+    lo = slice_lo(lo, st, count)
+    n = slice_count(lo, hi, st, count)
+    if n == 0:
+        return pys_rt_str0()
+    if st == 1:
+        return pys_text_slice(s, lo, lo + n)
+    if count == len(s):
+        return pys_str_slice_step(s, lo, hi, st)
+    # Two linear passes: the exact number of bytes, then the selected characters. A negative step
+    # fills from the end, without reversing a UTF-8 sequence
+    p = str_bytes(s)
+    m = 0
+    chars1 = n + 1
+    at = 0
+    i = 0
+    while at < len(s):
+        k = uchar(s, at, len(s)) & 7
+        if text_selected(i, lo, st, n):
+            m += k
+            # (raw bytes of a malformed sequence may join into a valid one at a new seam: only
+            # whole characters keep the count)
+            if k == 1 and _rt.byte_at(p, at) >= 128:
+                chars1 = 0
+        at += k
+        i += 1
+    r = pys_rt_raw(_rt.sizeof("Str") + m + 1)
+    _rt.set(r, "Str.len", m)
+    _rt.set(r, "Str.dict_hash", 0)
+    _rt.set(r, "Str.chars1", chars1)
+    d = str_bytes(_rt.as_str(r))
+    out = 0 if st > 0 else m
+    at = 0
+    i = 0
+    while at < len(s):
+        k = uchar(s, at, len(s)) & 7
+        if text_selected(i, lo, st, n):
+            if st < 0:
+                out -= k
+            _rt.cpy(_rt.offset(d, out), _rt.offset(p, at), k)
+            if st > 0:
+                out += k
+        at += k
+        i += 1
+    _rt.put_byte(d, m, 0)
+    return _rt.as_str(r)
+
+
+@_rt.unchecked
+def text_lo(st: int, n: int) -> int:
+    # a search's start within 0.., and text_hi its end within 0..n: unlike a slice's, a start
+    # past the end does not match an empty needle
+    if st < 0:
+        st += n
+        if st < 0:
+            return 0
+    return st
+
+
+@_rt.unchecked
+def text_hi(en: int, n: int) -> int:
+    if en > n:
+        return n
+    return text_lo(en, n)
+
+
+@_rt.unchecked
+def pys_text_find(s: str, p: str, st: int, en: int) -> int:
+    n = pys_text_len(s)
+    st = text_lo(st, n)
+    en = text_hi(en, n)
+    if st > en:
+        return -1
+    at = pys_str_find(s, p, pys_rt_text_offset(s, st), pys_rt_text_offset(s, en))
+    return -1 if at < 0 else text_index(s, at)
+
+
+@_rt.unchecked
+def pys_text_rfind(s: str, p: str, st: int, en: int) -> int:
+    n = pys_text_len(s)
+    st = text_lo(st, n)
+    en = text_hi(en, n)
+    if st > en:
+        return -1
+    at = pys_str_rfind(s, p, pys_rt_text_offset(s, st), pys_rt_text_offset(s, en))
+    return -1 if at < 0 else text_index(s, at)
+
+
+@_rt.unchecked
+def pys_text_index(s: str, p: str, st: int, en: int) -> int:
+    at = pys_text_find(s, p, st, en)
+    if at < 0:
+        raise ValueError("substring not found")
+    return at
+
+
+@_rt.unchecked
+def pys_text_rindex(s: str, p: str, st: int, en: int) -> int:
+    at = pys_text_rfind(s, p, st, en)
+    if at < 0:
+        raise ValueError("substring not found")
+    return at
+
+
+@_rt.unchecked
+def pys_text_count(s: str, p: str, st: int, en: int) -> int:
+    n = pys_text_len(s)
+    st = text_lo(st, n)
+    en = text_hi(en, n)
+    if st > en:
+        return 0
+    if len(p) == 0:
+        return en - st + 1
+    return pys_str_count(s, p, pys_rt_text_offset(s, st), pys_rt_text_offset(s, en))
+
+
+@_rt.noinline
+@_rt.unchecked
+def pys_rt_text_tail(s: str, p: str, st: int, en: int, end: int) -> int:
+    # startswith (end 0) or endswith (1) within bounds other than all of s: out of line, so that
+    # LLVM inlines a call with the default bounds, whose test then folds away
+    n = pys_text_len(s)
+    st = text_lo(st, n)
+    en = text_hi(en, n)
+    if st > en:
+        return 0
+    a = pys_rt_text_offset(s, st)
+    b = pys_rt_text_offset(s, en)
+    return pys_str_endswith(s, p, a, b) if end != 0 else pys_str_startswith(s, p, a, b)
+
+
+@_rt.unchecked
+def pys_text_startswith(s: str, p: str, st: int, en: int) -> int:
+    # (start 0 and an end at or past the byte length are all of s, whose code points need no
+    # count: s.upper().startswith("L"), #1301)
+    if st == 0 and en >= len(s):
+        return pys_str_startswith(s, p, 0, len(s))
+    return pys_rt_text_tail(s, p, st, en, 0)
+
+
+@_rt.unchecked
+def pys_text_endswith(s: str, p: str, st: int, en: int) -> int:
+    if st == 0 and en >= len(s):
+        return pys_str_endswith(s, p, 0, len(s))
+    return pys_rt_text_tail(s, p, st, en, 1)
+
+
+@_rt.unchecked
+def pys_text_list(s: str) -> _rt.Ptr:
+    # list(s): its characters
+    l = pys_list_new(pys_text_len(s))
+    at = 0
+    while at < len(s):
+        k = uchar(s, at, len(s)) & 7
+        pys_list_append(l, _rt.addr(text_char(s, at)))
+        at += k
+    return l
+
+
+@_rt.unchecked
+def pys_str_list(s: str) -> _rt.Ptr:
+    # list(s) in runtime mode: its bytes, a str of each
+    l = pys_list_new(len(s))
+    for i in range(len(s)):
+        pys_list_append(l, _rt.addr(pys_rt_byte1(_rt.byte_at(str_bytes(s), i))))
+    return l

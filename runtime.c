@@ -1224,121 +1224,18 @@ static TextHint *text_hint_slot(Str *s) {
   uintptr_t p = (uintptr_t)s;
   return &text_hints[((p >> 4) ^ (p >> 12) ^ (p >> 20)) & 63];
 }
-static TextHint *text_hint(Str *s) {
-  TextHint *h = text_hint_slot(s);
-  if (h->s != s) *h = (TextHint){s, 0, 0};
-  return h;
-}
-static I text_before(Str *s, I at) {   /* preceding character, for a valid nonzero byte boundary */
-  if ((unsigned char)s->s[at - 1] < 128) return at - 1;
-  I start = at - 1, cp;
-  while (start > 0 && at - start < 4 && (s->s[start] & 0xC0) == 0x80) start--;
-  return u8char(s->s + start, at - start, &cp) == at - start ? start : at - 1;
-}
-static I text_offset(Str *s, I n) {   /* byte offset of code point n, with 0 <= n <= text_len(s) */
-  if (s->chars1 == s->len + 1 || !n) return n;
-  I len = s->chars1 - 1;
-  if (n == len) return s->len;   /* default search/slice endpoints must not evict an interior hint */
-  TextHint *h = text_hint(s);
-  I at = h->byte, point = h->point, cp, distance = point > n ? point - n : n - point;
-  if (n < distance) { at = point = 0; distance = n; }
-  if (len - n < distance) { at = s->len; point = len; }
-  while (point < n) { TEXT_PROBE(); at += u8char(s->s + at, s->len - at, &cp); point++; }
-  while (point > n) { TEXT_PROBE(); at = text_before(s, at); point--; }
-  h->byte = at; h->point = point; return at;
-}
-static I text_index(Str *s, I at) {   /* code-point index at a byte boundary (round up for raw invalid needles) */
-  if (s->chars1 == s->len + 1 || !at) return at;
-  I len = s->chars1 - 1;
-  if (at == s->len) return len;
-  TextHint *h = text_hint(s);
-  I byte = h->byte, point = h->point, cp, distance = byte > at ? byte - at : at - byte;
-  if (at < distance) { byte = point = 0; distance = at; }
-  if (s->len - at < distance) { byte = s->len; point = len; }
-  while (byte < at) { TEXT_PROBE(); byte += u8char(s->s + byte, s->len - byte, &cp); point++; }
-  while (byte > at) {
-    TEXT_PROBE(); I before = text_before(s, byte);
-    if (before < at) break;
-    byte = before; point--;
-  }
-  h->byte = byte; h->point = point; return point;
-}
-Str *pys_text_chr(I c) {
-  if (c < 0 || c > 0x10FFFF) pys_fail("ValueError: chr() arg not in range(0x110000)");
-  char b[4];
-  Str *s = c < 128 ? byte1((unsigned char)c) : pys_str(b, u8enc(b, c));
-  s->chars1 = 2; return s;
-}
-Str *pys_text_get(Str *s, I i) {
-  i = idx(i, pys_text_len(s), "IndexError: string index out of range");
-  if (s->chars1 == s->len + 1) return byte1((unsigned char)s->s[i]);
-  I at = text_offset(s, i), cp, k = u8char(s->s + at, s->len - at, &cp);
-  Str *r = k == 1 ? byte1((unsigned char)s->s[at]) : pys_str(s->s + at, k);
-  r->chars1 = 2; return r;
-}
-I pys_text_ord_at(Str *s, I i) {
-  i = idx(i, pys_text_len(s), "IndexError: string index out of range");
-  if (s->chars1 == s->len + 1) return (unsigned char)s->s[i];
-  I at = text_offset(s, i), cp;
-  u8char(s->s + at, s->len - at, &cp);
-  return cp;
-}
-Str *pys_text_at(Str *s, I at) {   /* linear iteration's byte cursor, always at a character boundary */
-  if (at < 0 || at >= s->len) pys_fail("IndexError: string index out of range");
-  if ((unsigned char)s->s[at] < 128) return byte1((unsigned char)s->s[at]);
-  I cp, k = u8char(s->s + at, s->len - at, &cp);
-  Str *r = k == 1 ? byte1((unsigned char)s->s[at]) : pys_str(s->s + at, k);
-  r->chars1 = 2; return r;
-}
-I pys_text_next(Str *s, I at) {
-  if (at < 0 || at >= s->len) pys_fail("IndexError: string index out of range");
-  if ((unsigned char)s->s[at] < 128) return at + 1;
-  I cp;
-  return at + u8char(s->s + at, s->len - at, &cp);
-}
-I pys_text_prev(Str *s, I at) {
-  if (!at) return -1;   /* exhausted reverse iterator */
-  if (at < 0 || at > s->len) pys_fail("IndexError: string index out of range");
-  return text_before(s, at);
-}
-Str *pys_text_slice(Str *s, I lo, I hi) {
-  span(&lo, &hi, pys_text_len(s));
-  Str *r = pys_str_slice(s, text_offset(s, lo), text_offset(s, hi));
-  r->chars1 = hi - lo + 1; return r;
-}
-static int text_selected(I i, I lo, I st, I n) {
-  if (st > 0) return i >= lo && (i - lo) / st < n && (i - lo) % st == 0;
-  return i <= lo && (lo - i) / -st < n && (lo - i) % -st == 0;
-}
-Str *pys_text_slice_step(Str *s, I lo, I hi, I st) {
-  I len = pys_text_len(s), n = sspan(&lo, hi, &st, len);
-  if (!n) return &str0.s;
-  if (st == 1) return pys_text_slice(s, lo, lo + n);
-  if (len == s->len) return pys_str_slice_step(s, lo, hi, st);
-  /* Two linear passes: size the exact byte buffer, then copy selected characters.
-     A negative step fills backwards, without reversing any UTF-8 sequence. */
-  I m = 0, cp, k, chars1 = n + 1;
-  for (I at = 0, i = 0; at < s->len; at += k, i++) {
-    k = u8char(s->s + at, s->len - at, &cp);
-    if (text_selected(i, lo, st, n)) {
-      m += k;
-      /* Raw one-byte fallbacks can join into a valid UTF-8 sequence after slicing.
-         Only complete characters preserve the selected count at the new seams. */
-      if (k == 1 && (unsigned char)s->s[at] >= 128) chars1 = 0;
-    }
-  }
-  Str *r = pys_alloc_atomic(sizeof(Str) + m + 1); r->len = m; r->chars1 = chars1;
-  I out = st > 0 ? 0 : m;
-  for (I at = 0, i = 0; at < s->len; at += k, i++) {
-    k = u8char(s->s + at, s->len - at, &cp);
-    if (text_selected(i, lo, st, n)) {
-      if (st < 0) out -= k;
-      memcpy(r->s + out, s->s + at, k);
-      if (st > 0) out += k;
-    }
-  }
-  return r;
-}
+TextHint *pys_rt_text_hint(Str *s) { return text_hint_slot(s); }   /* runtime.py's text_hint: the slot's address */
+void pys_rt_text_probe(void) { TEXT_PROBE(); }   /* a step of runtime.py's text_offset or text_index */
+/* the code-point items, slices, searches and cursors of strs (TEXT_OPS) are runtime.py's, with the
+   walks that use the hints above */
+Str *pys_text_chr(I c);
+Str *pys_text_get(Str *s, I i);
+I pys_text_ord_at(Str *s, I i);
+Str *pys_text_at(Str *s, I at);
+I pys_text_next(Str *s, I at);
+I pys_text_prev(Str *s, I at);
+Str *pys_text_slice(Str *s, I lo, I hi);
+Str *pys_text_slice_step(Str *s, I lo, I hi, I st);
 static I text_cat_count(I chars1, I len, Str *b) {
   if (!len) return b->len ? b->chars1 : 1;
   if (!b->len) return chars1;
@@ -1396,54 +1293,13 @@ I pys_bytes_has(Str *b, I x);
 I pys_bytes_contains(Str *h, Str *n);
 I pys_str_startswith(Str *s, Str *p, I st, I en);
 I pys_str_endswith(Str *s, Str *p, I st, I en);
-static int text_bounds(Str *s, I *st, I *en) {
-  I n = pys_text_len(s);
-  if (*st < 0 && (*st += n) < 0) *st = 0;
-  if (*en > n) *en = n;
-  else if (*en < 0 && (*en += n) < 0) *en = 0;
-  return *st <= *en;   /* unlike slices, a start past the end does not match an empty needle */
-}
-/* start 0 and an end at or past the byte length, which no code-point count exceeds: the whole
-   str, whose byte bounds text_bounds and text_offset would give too, without counting the code
-   points of a receiver that no operation has counted (s.upper().startswith("L"), #1301). The
-   other bounds take an out-of-line path, so that LLVM inlines a call with the default bounds
-   (0 and INT64_MAX), whose test then folds away */
-static int text_whole(Str *s, I st, I en) { return st == 0 && en >= s->len; }
-__attribute__((noinline)) static I text_tail(Str *s, Str *p, I st, I en, int end) {
-  if (!text_bounds(s, &st, &en)) return 0;
-  st = text_offset(s, st); en = text_offset(s, en);
-  return end ? pys_str_endswith(s, p, st, en) : pys_str_startswith(s, p, st, en);
-}
-I pys_text_find(Str *s, Str *p, I st, I en) {
-  if (!text_bounds(s, &st, &en)) return -1;
-  I at = pys_str_find(s, p, text_offset(s, st), text_offset(s, en));
-  return at < 0 ? -1 : text_index(s, at);
-}
-I pys_text_rfind(Str *s, Str *p, I st, I en) {
-  if (!text_bounds(s, &st, &en)) return -1;
-  I at = pys_str_rfind(s, p, text_offset(s, st), text_offset(s, en));
-  return at < 0 ? -1 : text_index(s, at);
-}
-I pys_text_index(Str *s, Str *p, I st, I en) {
-  I at = pys_text_find(s, p, st, en);
-  if (at < 0) pys_fail("ValueError: substring not found");
-  return at;
-}
-I pys_text_rindex(Str *s, Str *p, I st, I en) {
-  I at = pys_text_rfind(s, p, st, en);
-  if (at < 0) pys_fail("ValueError: substring not found");
-  return at;
-}
-I pys_text_count(Str *s, Str *p, I st, I en) {
-  if (!text_bounds(s, &st, &en)) return 0;
-  return !p->len ? en - st + 1 : pys_str_count(s, p, text_offset(s, st), text_offset(s, en));
-}
-I pys_text_startswith(Str *s, Str *p, I st, I en) {
-  return text_whole(s, st, en) ? pys_str_startswith(s, p, 0, s->len) : text_tail(s, p, st, en, 0);
-}
-I pys_text_endswith(Str *s, Str *p, I st, I en) {
-  return text_whole(s, st, en) ? pys_str_endswith(s, p, 0, s->len) : text_tail(s, p, st, en, 1);
-}
+I pys_text_find(Str *s, Str *p, I st, I en);
+I pys_text_rfind(Str *s, Str *p, I st, I en);
+I pys_text_index(Str *s, Str *p, I st, I en);
+I pys_text_rindex(Str *s, Str *p, I st, I en);
+I pys_text_count(Str *s, Str *p, I st, I en);
+I pys_text_startswith(Str *s, Str *p, I st, I en);
+I pys_text_endswith(Str *s, Str *p, I st, I en);
 Str *pys_str_replace(Str *s, Str *a, Str *b);
 Str *pys_str_replace_count(Str *s, Str *a, Str *b, I count);
 Str *pys_str_strip(Str *s, Str *cs);
@@ -2754,25 +2610,13 @@ static I dfind(Dict *d, I k, uint64_t h, I *free);
 static I dbfind(Dict *d, Mpz *m, uint64_t h, I *free);
 I pys_set_cmp(Set *a, Set *b, I op);
 /* runtime.py's walks, for this file's (d: a descriptor's bytes): a == b (eqv), the same as a
-   container's items, identity first (eqitem), of two descriptors (eqpair), an int past 64 bits
-   against a value (big_eq), and a OP b for op 0..3 = < <= > >= (opv); eqresolve gives the value and
-   the descriptor past a value's boxes, and whether a recursive alias's edge led there */
+   container's items, identity first (eqitem), and a OP b for op 0..3 = < <= > >= (opv) */
 I pys_rt_eqv(I a, I b, const char *d);
 I pys_rt_eqitem(I a, I b, const char *d);
-I pys_rt_eqpair(I a, I b, const char *x, const char *y);
-I pys_rt_big_eq(Mpz *m, I b, const char *y);
 I pys_rt_opv(I a, I b, const char *d, I op);
-const char *pys_rt_eqresolve(I v, const char *d, I *out);
 static inline int eqv(I a, I b, const char *d) { return pys_rt_eqv(a, b, d) != 0; }
 static inline int eqitem(I a, I b, const char *d) { return pys_rt_eqitem(a, b, d) != 0; }
-static inline int eqpair(I a, I b, const char *x, const char *y) { return pys_rt_eqpair(a, b, x, y) != 0; }
-static inline int big_eq(Mpz *m, I b, const char *y) { return pys_rt_big_eq(m, b, y) != 0; }
 static inline int opv(I a, I b, const char *d, I op) { return pys_rt_opv(a, b, d, op) != 0; }
-typedef struct { I value; const char *desc; int edge; } EqValue;
-static EqValue eqresolve(I v, const char *d) {
-  I w[2]; const char *r = pys_rt_eqresolve(v, d, w);
-  return (EqValue){w[0], r, (int)w[1]};
-}
 /* what the walks ask of this file: an item of dynamic values compared as a container's, an Mpz
    against a float without allocating, and EQ_PROBE (tools/eqprobe.c's count of comparisons) */
 I pys_rt_dyn_eqitem(Dyn *a, Dyn *b) { return dyn_eqitem(a, b); }
@@ -3027,16 +2871,7 @@ I pys_rt_big_list(List *l) { return big_list(l); }
 _Noreturn void pys_rt_oom(void) { oom(); }
 void pys_list_forget_identity(List *l);   /* runtime.py's: fresh identities after the CPython FFI twin's copy back */
 
-List *pys_m_ufloats(List *l, Str *d) {   /* math.fsum()'s floats of a list of a union's numbers (d the union's) */
-  List *r = pys_list_new_atomic(l->len);
-  for (I i = 0; i < l->len; i++) {
-    EqValue x = eqresolve(l->a[i], d->s);
-    double f = *x.desc == 'f' ? dbl(x.value) : (double)x.value;
-    memcpy(&r->a[i], &f, 8);
-  }
-  r->len = l->len;
-  return r;
-}
+List *pys_m_ufloats(List *l, Str *d);   /* runtime.py's: math.fsum()'s floats of a list of a union's numbers */
 List *pys_vtuple_list(VTuple *t) {
   if (!t) pys_fail("TypeError: 'NoneType' object is not iterable");
   List *l = pys_list_new(t->len);
@@ -3075,21 +2910,10 @@ void pys_list_set_identity(List *l, I i, I v, Dyn *id, I kind) {
 /* a slot a list no longer uses is zeroed: the collector scans the whole array, so a stale
    pointer there would keep the removed item alive (and a removed file open) */
 I pys_list_pop(List *l, I i);
-Dyn *pys_list_pop_identity(List *l, I i, I kind) {
-  if (!l->len) pys_fail("IndexError: pop from empty list");
-  i = idx(i, l->len, "IndexError: pop index out of range");
-  pys_list_identity(l, kind); Dyn *id = (Dyn *)l->ids[i + 1];
-  pys_list_pop(l, i); return id;
-}
+Dyn *pys_list_pop_identity(List *l, I i, I kind);   /* runtime.py's, as the insert, the searches and min/max */
 void pys_list_del(List *l, I i);
 void pys_list_insert(List *l, I i, I v);
-void pys_list_insert_identity(List *l, I i, I v, Dyn *id, I kind) {
-  if (i < 0 && (i += l->len) < 0) i = 0;
-  if (i > l->len) i = l->len;
-  pys_list_identity(l, kind); reserve(l, l->len + 1);
-  memmove(l->ids + i + 2, l->ids + i + 1, (l->len - i) * 8); l->ids[i + 1] = (I)id;
-  memmove(l->a + i + 1, l->a + i, (l->len - i) * 8); l->a[i] = v; l->len++;
-}
+void pys_list_insert_identity(List *l, I i, I v, Dyn *id, I kind);
 /* An item past 64 bits of a list of ints (BIGIDS, above): its slot holds -2**63, and its entry
    in the companion, which the first such item makes, its Mpz. Compiled code stores an int that
    fits as before (the stores above clear its entry), and reads the Mpz where it reads -2**63 */
@@ -3097,12 +2921,7 @@ void pys_list_set_big(List *l, I i, Mpz *m);      /* runtime.py's, with the comp
 void pys_list_append_big(List *l, Mpz *m);
 void pys_list_insert_big(List *l, I i, Mpz *m);
 Mpz *pys_list_big_at(List *l, I i);   /* the Mpz of the item at index i (as pys_list_get takes it) whose slot holds -2**63, or NULL */
-Big pys_list_big_pop(List *l, I i) {   /* l.pop(i) of a list of ints, as a promoting int */
-  if (!l->len) pys_fail("IndexError: pop from empty list");
-  i = idx(i, l->len, "IndexError: pop index out of range");
-  Big r = litem(l, i);
-  pys_list_pop(l, i); return r;
-}
+Big pys_list_big_pop(List *l, I i);   /* l.pop(i) of a list of ints, as a promoting int */
 void pys_list_extend(List *l, List *m);
 List *pys_list_slice(List *l, I lo, I hi);
 Str *pys_str_join_slice(Str *sep, List *l, I lo, I hi) {
@@ -3128,10 +2947,7 @@ List *pys_list_mul(List *a, I n);               /* xs * n */
    bools or strs and the list has no companion, else item by item through its eqitem (an __eq__
    may change the list) */
 I pys_list_find(List *l, I v, Str *d);
-I pys_list_find_pair(List *l, I v, Str *d, Str *vd) {
-  for (I i = 0; i < l->len; i++) { Mpz *m = lbig(l, i); if (m ? big_eq(m, v, vd->s) : eqpair(l->a[i], v, d->s, vd->s)) return i; }
-  return -1;
-}
+I pys_list_find_pair(List *l, I v, Str *d, Str *vd);
 static _Noreturn NOMERGE void not_in_list(I x, const char *xd) {
   Buf b = {0}; put(&b, "ValueError: ", 12); repr(&b, x, xd); put(&b, " is not in list", 16); pys_fail(b.p);
 }
@@ -3140,65 +2956,13 @@ I pys_list_index(List *l, I v, Str *d, I st, I en);   /* list.index(v, start, st
 I pys_list_index_as(List *l, I v, Str *d, I st, I en, I ok, I x, Str *xd);
 I pys_list_count(List *l, I v, Str *d);
 void pys_list_remove(List *l, I v, Str *d);
-/* x in l (op 0: x's first index, or -1), l.count(x) (1), l.index(x, st, en) (2) and l.remove(x) (3)
-   of a list of ints l in a program that opts in to promoting ints, where x is a promoting int
-   ({lo, hi}) or, where isf, a float (of bits lo), which an int past 64 bits may equal: exactly */
-static int big_item_is(List *l, I i, I lo, Mpz *hi, I isf) {
-  Mpz *m = lbig(l, i);
-  if (isf) return m ? pys_big_cmp_float(0, m, dbl(lo)) == 0 : pys_cmp_if(l->a[i], dbl(lo)) == 0;
-  return m || hi ? m && hi && pys_mpz_cmp(m, hi) == 0 : l->a[i] == lo;
-}
-I pys_list_big_find(List *l, I lo, Mpz *hi, I isf, I op, I st, I en) {
-  if (op != 2) { st = 0; en = INT64_MAX; }
-  if (st < 0 && (st += l->len) < 0) st = 0;
-  if (en < 0 && (en += l->len) < 0) en = 0;
-  I c = 0;
-  for (I i = st; i < en && i < l->len; i++) {
-    if (!big_item_is(l, i, lo, hi, isf)) continue;
-    if (op == 1) { c++; continue; }
-    if (op == 3) pys_list_del(l, i);
-    return i;
-  }
-  if (op == 1) return c;
-  if (op == 3) pys_fail("ValueError: list.remove(x): x not in list");
-  if (op == 2) {
-    Str *s = isf ? pys_str_float(dbl(lo)) : pys_big_str(lo, hi);
-    Buf b = {0}; put(&b, "ValueError: ", 12); put(&b, s->s, s->len); put(&b, " is not in list", 16); pys_fail(b.p);
-  }
-  return -1;
-}
-/* Numeric queries retain the query's identity as well as its raw value. This is
-   observable for NaNs in membership, count/index/remove and sequence comparison. */
-static int list_query_eq(List *l, I i, I v, Dyn *id, const char *d, const char *vd) {
-  if (*vd == 'A') pys_list_identity(l, l->ids[0]);   /* __eq__ may have made a raw store at the next index */
-  Dyn *item = (Dyn *)l->ids[i + 1];
-  if (item == id) return 1;
-  if (*vd == 'A') return pys_dyn_eq(item, id);   /* the original query may be wide or run __eq__ */
-  Mpz *m = lbig(l, i);
-  return m ? big_eq(m, v, vd) : eqpair(l->a[i], v, d, vd);
-}
-I pys_list_find_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind) {
-  pys_list_identity(l, kind);
-  for (I i = 0; i < l->len; i++) if (list_query_eq(l, i, v, id, d->s, vd->s)) return i;
-  return -1;
-}
-I pys_list_index_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind, I st, I en) {
-  pys_list_identity(l, kind);
-  if (st < 0 && (st += l->len) < 0) st = 0;
-  if (en < 0 && (en += l->len) < 0) en = 0;
-  for (I i = st; i < en && i < l->len; i++) if (list_query_eq(l, i, v, id, d->s, vd->s)) return i;
-  not_in_list(v, vd->s);
-}
-I pys_list_count_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind) {
-  pys_list_identity(l, kind); I n = 0;
-  for (I i = 0; i < l->len; i++) n += list_query_eq(l, i, v, id, d->s, vd->s);
-  return n;
-}
-void pys_list_remove_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind) {
-  I i = pys_list_find_identity(l, v, id, d, vd, kind);
-  if (i < 0) pys_fail("ValueError: list.remove(x): x not in list");
-  if (i < l->len) pys_list_del(l, i);
-}
+/* runtime.py's: x in l, l.count(x), l.index(x) and l.remove(x) of a list of ints and a promoting
+   int or a float (pys_list_big_find), and of a list of numbers with identities (*_identity) */
+I pys_list_big_find(List *l, I lo, Mpz *hi, I isf, I op, I st, I en);
+I pys_list_find_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind);
+I pys_list_index_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind, I st, I en);
+I pys_list_count_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind);
+void pys_list_remove_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind);
 static void rev(I *a, I n) { for (I i = 0, j = n - 1; i < j; i++, j--) { I t = a[i]; a[i] = a[j]; a[j] = t; } }
 void pys_list_reverse(List *l);                /* runtime.py's */
 /* Portions derived from CPython's Objects/listobject.c: Copyright (c) 2001-2024 Python Software
@@ -3587,35 +3351,9 @@ void pys_list_give(List *t) {
   untake(k);
   if (changed) pys_fail("ValueError: list modified during sort");
 }
-I pys_list_minmax(List *l, Str *d, I max) {   /* keeps the item it compared, whatever the comparison did to l */
-  if (!l->len) pys_fail(max ? "ValueError: max() iterable argument is empty" : "ValueError: min() iterable argument is empty");
-  list_narrow(l);
-  I m = l->a[0];
-  for (I i = 1; i < l->len; i++) { I v = l->a[i]; if (opv(v, m, d->s, max ? 2 : 0)) m = v; }   /* item > max / item < min */
-  return m;
-}
-Big pys_list_big_minmax(List *l, I max) {   /* min(l) or max(l) of a list of ints, as a promoting int: the first of equal ones */
-  if (!l->len) pys_fail(max ? "ValueError: max() iterable argument is empty" : "ValueError: min() iterable argument is empty");
-  Big m = litem(l, 0);
-  for (I i = 1; i < l->len; i++) {
-    Big v = litem(l, i);
-    I c = v.hi || m.hi ? pys_big_cmp(v.lo, v.hi, m.lo, m.hi) : (v.lo > m.lo) - (v.lo < m.lo);
-    if (max ? c > 0 : c < 0) m = v;
-  }
-  return m;
-}
-Dyn *pys_list_minmax_identity(List *l, Str *d, I max, I kind) {
-  if (!l->len) pys_fail(max ? "ValueError: max() iterable argument is empty" : "ValueError: min() iterable argument is empty");
-  pys_list_identity(l, kind); I at = 0;
-  for (I i = 1; i < l->len; i++) {
-    Mpz *m = lbig(l, i), *n = lbig(l, at);
-    if (m || n) {
-      I c = pys_big_cmp(m ? 0 : l->a[i], m, n ? 0 : l->a[at], n);
-      if (max ? c > 0 : c < 0) at = i;
-    } else if (opv(l->a[i], l->a[at], d->s, max ? 2 : 0)) at = i;
-  }
-  return (Dyn *)l->ids[at + 1];
-}
+I pys_list_minmax(List *l, Str *d, I max);   /* runtime.py's, as the two below */
+Big pys_list_big_minmax(List *l, I max);
+Dyn *pys_list_minmax_identity(List *l, Str *d, I max, I kind);
 /* any(), all() and the sums of a list are runtime.py's (the compiler narrows the list of an int sum
    first, in a program whose lists may hold an int past 64 bits: NARROWED) */
 I pys_any(List *l);
@@ -3627,16 +3365,8 @@ double pys_sum_int_float(List *l, double s);
 I pys_range_len(I a, I b, I s);
 I pys_range_has(I x, I a, I b, I s);
 List *pys_range_list(I a, I b, I s);   /* runtime.py's: list(range(a, b, s)), allocated once at its length */
-List *pys_str_list(Str *s) { List *l = pys_list_new(s->len); for (I i = 0; i < s->len; i++) pys_list_append(l, (I)pys_chr((unsigned char)s->s[i])); return l; }
-List *pys_text_list(Str *s) {
-  List *l = pys_list_new(pys_text_len(s));
-  for (I at = 0, cp, k; at < s->len; at += k) {
-    k = u8char(s->s + at, s->len - at, &cp);
-    Str *c = k == 1 ? byte1((unsigned char)s->s[at]) : pys_str(s->s + at, k);
-    c->chars1 = 2; pys_list_append(l, (I)c);
-  }
-  return l;
-}
+List *pys_str_list(Str *s);    /* runtime.py's, as pys_text_list: list(s) */
+List *pys_text_list(Str *s);
 List *pys_bytes_list(Str *s);   /* runtime.py's: list(b), a list[int] */
 
 /* ---------- dicts: CPython's compact ordered layout ---------- */
