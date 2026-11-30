@@ -349,7 +349,12 @@ a `list[str]` where `xs.append(s)` decides that, and the slot of `b = None` a `P
 that flow from them along their ops' types columns (`mem.load`'s `&$T` and `$T`, a runtime
 signature's variables), and once the program is built to the values of a module global, a
 field or a template's return that a later function decided (`gen_settle_program`). No use
-decides a placeholder: one that a use reads at another type is an error. A runtime call's word
+decides a placeholder: one that a use reads at another type is an error. Lowering makes an
+empty container by its hole's type (`Gen.holes`), not the op's: its allocator, atomic or
+scanned, and a dict's or set's key kind. So a decided hole is the type of the op that makes its
+container and of an `empty.kind` that reads a decided one, and an undecided hole leaves its
+container's type open; a `list[str]` made by a hole of `list[int]` would keep its strings
+where the collector does not look. A runtime call's word
 (`%ptr`, `%slot`) that an operand reads as a typed value is read through a `cast bits` right
 after the call, as a closure's `alloc` cell is read as `&int`; only a runtime signature's
 operand of a type variable reads the word itself.
@@ -1387,7 +1392,8 @@ at most. [`invalid.tir`](../tools/fixtures/typed_ir/invalid.tir) breaks one rule
 function: each kind of shape and type rule of an operation's row, some operations' own
 checks, block structure, and the values operands name. Its last function verifies. A
 module's functions are verified with its classes, which the class view of an operand's type
-relates by their bases, secondary bases and overlaps; a function list declares none.
+relates by their bases, secondary bases and overlaps, and with its holes; a function list
+declares no class, and each hole it names has the type that its own op gives the container.
 [`classes.tir`](../tools/fixtures/typed_ir/classes.tir) reads a class as its base, as a
 derived class, as a secondary base, as a class it overlaps and as `object`, which verify, and
 as unrelated classes, which do not. A `field.addr` addresses a member of its class's declared
