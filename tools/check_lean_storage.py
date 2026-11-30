@@ -44,7 +44,7 @@ CONTAINER_READS = {"list.load": "item", "list.get": "item", "dict.val": "value",
 PAIRS = {
     "big.op": (0, 2), "big.cmp": (0, 2), "big.truediv": (0, 2),
     "big.cmp_float": (0,), "big.str": (0,), "big.hash": (0,), "big.float": (0,),
-    "big.bit_length": (0,), "big.bit_count": (0,), "big.format": (0,),
+    "big.bit_length": (0,), "big.bit_count": (0,), "big.format": (0,), "big.round_int": (0,),
     "big.powmod": (0, 2, 4), "big.sum": (1,), "big.box": (0,),
     "dyn.big": (0,), "dyn.big_box": (0,), "list.big_find": (1,),
     "dict.set_big": (2,), "dict.entry_set_big": (2,), "dict.big_pop": (3,),
