@@ -116,7 +116,8 @@ async function main(argv) {
 
 // Embedded runs take an idle guest thread or start one. A thread returns to the pool after a
 // run that ended normally, and is ended by a deadline. The caller's thread runs each tool while
-// the guest waits for its reply. Idle threads do not keep the process alive.
+// the guest waits for its reply, or for the promise of a reply to settle. Idle threads do not
+// keep the process alive.
 const idleGuests = [];
 
 // The host's Node options for a thread that runs this file: without those that give the main
@@ -163,8 +164,9 @@ async function onGuestThread(module, runtimeModule, options, tools, timeoutMs, f
   worker.ref();
   return new Promise((resolve, reject) => {
     const deadline = timeoutMs === undefined ? undefined : performance.now() + timeoutMs;
-    let timer;
+    let timer, done = false;
     function finish(settle, value, reuse) {
+      done = true;
       clearTimeout(timer);
       worker.off("message", message);
       worker.off("error", failed);
@@ -188,17 +190,28 @@ async function onGuestThread(module, runtimeModule, options, tools, timeoutMs, f
       }
       // a deadline also interrupts a tool that is still running when it passes
       const call = () => tools.get(m.tool)(m.payload);
+      let value;
       try {
-        const value = deadline === undefined ? call()
+        value = deadline === undefined ? call()
           : runInNewContext("call()", { call }, { timeout: Math.max(1, Math.ceil(deadline - performance.now())) });
-        try {
-          replies.postMessage({ value });
-        } catch {
-          replies.postMessage({ value: undefined });
-        }
       } catch (error) {
         if (error?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT") return stop();
-        replies.postMessage({ error: String(error?.message ?? error) });
+        return reply({ error: String(error?.message ?? error) });
+      }
+      // Any other reply may be a promise of one. The guest waits while it settles, and the
+      // run's timer still ends the run at the deadline.
+      if (typeof value === "string") return reply({ value });
+      Promise.resolve(value).then(
+        (settled) => reply({ value: settled }),
+        (error) => reply({ error: String(error?.message ?? error) }),
+      );
+    }
+    function reply(m) {
+      if (done) return; // (a promise that settles after the run ended, whose thread is gone)
+      try {
+        replies.postMessage(m);
+      } catch {
+        replies.postMessage({ value: undefined });
       }
       Atomics.store(wake, 0, 1);
       Atomics.notify(wake, 0);
@@ -224,7 +237,7 @@ async function onGuestThread(module, runtimeModule, options, tools, timeoutMs, f
 }
 
 // A guest thread: each tool call posts the request, then blocks until the caller's thread
-// replies, so the guest's synchronous import returns the tool's result.
+// replies, so the guest's synchronous import returns the tool's result, a promise's too.
 function serveGuests({ signal, replies }) {
   const wake = new Int32Array(signal);
   parentPort.on("message", ({ module, runtimeModule, options, names, files }) => {

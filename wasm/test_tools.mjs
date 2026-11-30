@@ -29,8 +29,11 @@ test("the host must grant each tool and return a synchronous Unicode string", ()
   const grant = tools => toolImports(tools, () => memory).call(0, input.length, 0, 0);
   assert.throws(() => grant(undefined), /no host tool named constructor/);
   assert.throws(() => grant({ constructor: () => "" }), /must be a Map/);
-  for (const invalid of [1, Promise.resolve("answer"), "\uD800"]) {
-    assert.throws(() => grant(new Map([["constructor", () => invalid]])), /Unicode string synchronously/);
+  for (const invalid of [1, "\uD800"]) {
+    assert.throws(() => grant(new Map([["constructor", () => invalid]])), /must return a Unicode string$/);
+  }
+  for (const invalid of [Promise.resolve("answer"), { then() {} }]) {
+    assert.throws(() => grant(new Map([["constructor", () => invalid]])), /Unicode string synchronously in this host/);
   }
   assert.equal(grant(new Map([["constructor", () => ""]])), 0);
 });
