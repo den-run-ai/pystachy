@@ -1,0 +1,178 @@
+// Code mode on Web Workers: web.mjs's compiler and guests run on worker threads, so the thread
+// that creates the host (a page's main thread) keeps running. A guest's tool call blocks its
+// worker with Atomics.wait until this thread replies through shared memory: a tool may answer
+// with a promise, and a deadline ends a run by terminating its worker. SharedArrayBuffer needs
+// a cross-origin isolated page (Cross-Origin-Opener-Policy: same-origin and
+// Cross-Origin-Embedder-Policy: require-corp). The same file is the workers' script.
+import { createWebCodeMode, loadArtifacts } from "./web.mjs";
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder("utf-8", { fatal: true });
+const REPLY = 1, FAILED = 2; // control[0] after a reply: its bytes, or an error's message
+const MAX_REPLY = 64 * 1024 * 1024; // a tool's reply, in UTF-8 bytes
+
+function timedOut(ms) {
+  return Object.assign(new Error(`Script execution timed out after ${ms}ms`), { code: "ERR_SCRIPT_EXECUTION_TIMEOUT" });
+}
+
+// A shared buffer for replies: growable where the engine can grow one, else of the largest size.
+function replyBuffer() {
+  return "grow" in SharedArrayBuffer.prototype
+    ? new SharedArrayBuffer(65536, { maxByteLength: MAX_REPLY }) : new SharedArrayBuffer(MAX_REPLY);
+}
+
+// createWebCodeMode's compile, run and codeMode, each on a worker. run also takes
+// executionTimeoutMs, a positive integer: expiry during instantiation, execution or a tool call,
+// a pending promise's too, rejects with ERR_SCRIPT_EXECUTION_TIMEOUT and ends that worker.
+// stdout and stderr receive their chunks on this thread, in order and before run resolves; files
+// gets the program's changes when it ends (none, when a deadline ends it). Idle workers stay for
+// later calls; close() ends them.
+export function createWorkerCodeMode({ runtime, compiler, library, script = new URL(import.meta.url) }) {
+  if (!globalThis.crossOriginIsolated) {
+    throw new Error("worker code mode needs a cross-origin isolated page (COOP same-origin, COEP require-corp) for SharedArrayBuffer");
+  }
+  let ready;
+  const prepare = () => {
+    ready ??= loadArtifacts({ runtime, compiler, library }).catch((error) => {
+      ready = undefined;
+      throw error;
+    });
+    return ready;
+  };
+  const idle = [];
+
+  async function take() {
+    const found = idle.pop();
+    if (found !== undefined) return found;
+    const [runtimeModule, compilerModule, lib] = await prepare();
+    const worker = new Worker(script, { type: "module" });
+    const control = new Int32Array(new SharedArrayBuffer(8)), data = replyBuffer();
+    worker.postMessage({ runtime: runtimeModule, compiler: compilerModule, library: lib, control, data });
+    return { worker, control, data };
+  }
+
+  // Send one request to a worker; settle with what it answers, serving its tool calls meanwhile.
+  async function request(message, { tools, stdout = () => {}, stderr = () => {}, executionTimeoutMs } = {}) {
+    const guest = await take();
+    const { worker, control, data } = guest;
+    return new Promise((resolve, reject) => {
+      let done = false, timer;
+      function finish(settle, value, reuse) {
+        done = true;
+        clearTimeout(timer);
+        worker.onmessage = worker.onerror = null;
+        if (reuse) idle.push(guest);
+        else worker.terminate();
+        settle(value);
+      }
+      function reply(state, text) {
+        if (done) return; // (a promise that settles after the run ended, whose worker is gone)
+        let bytes = encoder.encode(text);
+        if (bytes.length > MAX_REPLY) state = FAILED, bytes = encoder.encode(`a tool's reply exceeds ${MAX_REPLY} bytes`);
+        if (bytes.length > data.byteLength) data.grow(bytes.length);
+        new Uint8Array(data, 0, bytes.length).set(bytes);
+        Atomics.store(control, 1, bytes.length);
+        Atomics.store(control, 0, state);
+        Atomics.notify(control, 0);
+      }
+      function answer(name, value) {
+        if (typeof value === "string" && value.isWellFormed()) reply(REPLY, value);
+        else reply(FAILED, `tool ${name} must return a Unicode string`);
+      }
+      worker.onmessage = ({ data: m }) => {
+        if (m.stdout !== undefined) return stdout(m.stdout);
+        if (m.stderr !== undefined) return stderr(m.stderr);
+        if (m.tool !== undefined) {
+          const tool = tools?.get(m.tool);
+          if (typeof tool !== "function") return reply(FAILED, `no host tool named ${m.tool}`);
+          let value;
+          try {
+            value = tool(m.payload);
+          } catch (error) {
+            return reply(FAILED, String(error?.message ?? error));
+          }
+          if (typeof value === "string") return answer(m.tool, value);
+          Promise.resolve(value).then((settled) => answer(m.tool, settled), (error) => reply(FAILED, String(error?.message ?? error)));
+          return;
+        }
+        if (m.error !== undefined) finish(reject, Object.assign(new Error(m.error.message), m.error.code === undefined ? {} : { code: m.error.code }), true);
+        else finish(resolve, m.result, true);
+      };
+      worker.onerror = (event) => {
+        event.preventDefault?.();
+        finish(reject, new Error(`the code mode worker failed: ${event.message ?? event}`), false);
+      };
+      try {
+        worker.postMessage(message);
+      } catch (error) {
+        finish(reject, error, true); // (nothing reached the worker, which stays idle)
+        return;
+      }
+      if (executionTimeoutMs !== undefined) timer = setTimeout(() => finish(reject, timedOut(executionTimeoutMs), false), executionTimeoutMs);
+    });
+  }
+
+  async function compile(source) {
+    if (typeof source !== "string") throw new TypeError("expected Python source text");
+    return request({ compile: source });
+  }
+
+  async function run(module, options = {}) {
+    const { tools, stdout, stderr, files = new Map(), executionTimeoutMs, ...rest } = options;
+    if (tools !== undefined && !(tools instanceof Map)) throw new TypeError("tools must be a Map of named functions");
+    if (!(files instanceof Map)) throw new TypeError("files must be a Map of absolute paths to bytes");
+    if (executionTimeoutMs !== undefined && !(Number.isSafeInteger(executionTimeoutMs) && executionTimeoutMs > 0)) {
+      throw Object.assign(new RangeError("executionTimeoutMs must be a positive integer"), { code: "ERR_OUT_OF_RANGE" });
+    }
+    const names = tools === undefined ? undefined : [...tools].filter(([, f]) => typeof f === "function").map(([n]) => n);
+    const result = await request({ run: module, names, files, options: rest }, { tools, stdout, stderr, executionTimeoutMs });
+    files.clear();
+    for (const [path, bytes] of result.files) files.set(path, bytes);
+    return result.status;
+  }
+
+  return {
+    compile, run,
+    codeMode: async (source, options) => run(await compile(source), options),
+    close() {
+      for (const { worker } of idle.splice(0)) worker.terminate();
+    },
+  };
+}
+
+// A worker: the first message brings the artifacts and shared buffers; each later one compiles
+// or runs, and its tool calls wait for the creating thread's replies.
+function serve() {
+  let mode, control, data;
+  function call(name, payload) {
+    Atomics.store(control, 0, 0);
+    postMessage({ tool: name, payload });
+    Atomics.wait(control, 0, 0);
+    const length = Atomics.load(control, 1);
+    // (TextDecoder reads no shared memory: copy the reply out first)
+    const text = decoder.decode(new Uint8Array(new Uint8Array(data, 0, length)));
+    if (Atomics.load(control, 0) === FAILED) throw new Error(text);
+    return text;
+  }
+  globalThis.onmessage = async ({ data: m }) => {
+    if (mode === undefined) {
+      ({ control, data } = m);
+      mode = createWebCodeMode({ runtime: m.runtime, compiler: m.compiler, library: m.library });
+      return;
+    }
+    try {
+      if (m.compile !== undefined) return postMessage({ result: await mode.compile(m.compile) });
+      const tools = m.names === undefined ? undefined : new Map(m.names.map((name) => [name, (payload) => call(name, payload)]));
+      const status = await mode.run(m.run, {
+        ...m.options, tools, files: m.files,
+        stdout: (bytes) => postMessage({ stdout: bytes }),
+        stderr: (bytes) => postMessage({ stderr: bytes }),
+      });
+      postMessage({ result: { status, files: m.files } });
+    } catch (error) {
+      postMessage({ error: { message: String(error?.message ?? error), code: error?.code } });
+    }
+  };
+}
+
+if (typeof WorkerGlobalScope !== "undefined" && globalThis instanceof WorkerGlobalScope) serve();

@@ -219,7 +219,7 @@ uses the dynamic `Any` decoder and takes the LLVM fallback. The typed decoder ha
 Worker, Deno, or Node itself. It runs the compiler built as Wasm and the program in the
 calling thread, on `wasi.mjs`, a WASI that keeps files in memory and hands standard streams
 to callbacks. `wasm/build.sh web DIR` writes what a page serves: `runtime.wasm`,
-`wasm_from_source.wasm`, `lib.bundle` (`lib/`'s Python files) and the four modules. This
+`wasm_from_source.wasm`, `lib.bundle` (`lib/`'s Python files) and the five modules. This
 page prints `open 2`.
 
 ```js
@@ -248,8 +248,20 @@ Chromium a page held 5,000 frames of a small recursive function but not 10,000, 
 program that raises `sys.setrecursionlimit()` traps (status 134) and loses its buffered
 output, as Node's main thread did before its guests moved to threads. In Chromium on Linux
 x86-64, the first call took 139 ms with the modules' loading, then a short snippet compiled
-in 6–13 ms and ran in 1–5 ms. `test_web.mjs` runs the examples above in Chromium through
-Playwright, which CI installs (`playwright-core`, with the runner's Chrome).
+in 6–13 ms and ran in 1–5 ms.
+
+On a cross-origin isolated page (`Cross-Origin-Opener-Policy: same-origin`,
+`Cross-Origin-Embedder-Policy: require-corp`), `createWorkerCodeMode` in `web_worker.mjs`
+takes the same arguments and runs the compiler and each program on a Web Worker, so the
+page keeps running. A tool runs on the page while the guest waits for its reply through a
+`SharedArrayBuffer`, so it may answer with a promise of up to 64 MiB of UTF-8. `run` also
+takes `executionTimeoutMs`, which ends the run's worker at the deadline, as on Node, and
+`stdout` and `stderr` receive their chunks on the page before `run` resolves. `files`
+receives the program's changes when it ends. Idle workers serve later calls until `close()`.
+In Chromium on Linux x86-64 the first call took about 130 ms, then a snippet compiled in
+3–12 ms and ran in 1–5 ms. A worker held 4,000 frames of a small recursive function, not
+4,500. `test_web.mjs` runs the examples above in Chromium through Playwright, which CI
+installs (`playwright-core`, with the runner's Chrome), in both hosts.
 
 ## Calling tools from a Wasmtime host
 
@@ -378,7 +390,7 @@ python3 wasm/check_corpus.py --log report.txt      # a tests/run.sh report of th
 | `check_corpus.py`, `known_differences.txt` | The corpus in the Wasm modes against its known, explained differences |
 | `run.mjs`, `run_wasmtime.py` | Node and Python/Wasmtime runners for commands and direct modules |
 | `codemode.mjs`, `tools.mjs` | String-source host and synchronous tool imports |
-| `web.mjs`, `wasi.mjs`, `link.mjs`, `bundle.mjs` | Code mode without Node: the host, WASI in memory, the linking `run.mjs` shares, and `lib/`'s bundle |
+| `web.mjs`, `web_worker.mjs`, `wasi.mjs`, `link.mjs`, `bundle.mjs` | Code mode without Node: the host, on the calling thread or on Web Workers, WASI in memory, the linking `run.mjs` shares, and `lib/`'s bundle |
 | `../tools/wasm_from_source.py` | Source to Wasm from finalized compiler records |
 | `tir_wasm.py` | Typed IR module text to a WebAssembly module, without LLVM |
 | `reactor.c` | `runtime.wasm`'s entry: arguments, `pys_init`, the program's code, `pys_finish` |

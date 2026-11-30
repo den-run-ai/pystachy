@@ -56,6 +56,21 @@ export function unbundle(bytes) {
   return files;
 }
 
+// The compiled runtime and compiler modules and lib/'s files that createWebCodeMode takes
+// (web_worker.mjs loads them once for its workers).
+export function loadArtifacts({ runtime, compiler, library }) {
+  return Promise.all([
+    load(runtime), load(compiler),
+    library instanceof Map ? library
+      : typeof library === "string" || library instanceof URL
+        ? fetch(library).then((r) => {
+          if (!r.ok) throw new Error(`cannot fetch ${library}: ${r.status}`);
+          return r.arrayBuffer();
+        }).then(unbundle)
+        : unbundle(library),
+  ]);
+}
+
 // runtime and compiler: runtime.wasm and wasm_from_source.wasm, as URLs, bytes or compiled
 // modules; library: lib/'s files, a Map of relative paths to bytes, a bundle's bytes or its URL.
 // compile(source) resolves to a WebAssembly.Module; run(module, options) to the exit status,
@@ -67,16 +82,7 @@ export function unbundle(bytes) {
 export function createWebCodeMode({ runtime, compiler, library }) {
   let ready;
   const prepare = () => {
-    ready ??= Promise.all([
-      load(runtime), load(compiler),
-      library instanceof Map ? library
-        : typeof library === "string" || library instanceof URL
-          ? fetch(library).then((r) => {
-            if (!r.ok) throw new Error(`cannot fetch ${library}: ${r.status}`);
-            return r.arrayBuffer();
-          }).then(unbundle)
-          : unbundle(library),
-    ]).catch((error) => {
+    ready ??= loadArtifacts({ runtime, compiler, library }).catch((error) => {
       ready = undefined;
       throw error;
     });
