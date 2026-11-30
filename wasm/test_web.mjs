@@ -1,12 +1,13 @@
 // The code mode hosts without Node (web.mjs, web_worker.mjs, wasi.mjs): under Node, then in
 // Chromium where Playwright is installed. Needs wasm/build.sh runtime-wasm and compiler-wasm.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { bundle } from "./bundle.mjs";
 import { createWebCodeMode, unbundle } from "./web.mjs";
 
@@ -274,6 +275,16 @@ test("worker code mode runs guests on Node's worker threads", async () => {
       { status: 0, out: "open 2\n", err: "" });
     await assert.rejects(mode.codeMode("while True:\n    pass\n", { executionTimeoutMs: 100 }), { code: "ERR_SCRIPT_EXECUTION_TIMEOUT" });
     assert.deepEqual(await captured(mode, lookup, { tools: new Map([["lookup", () => "again"]]) }), { status: 0, out: "again\n", err: "" });
+    // a reply that starts with U+FEFF keeps it; a program given as bytes or a file: URL
+    assert.deepEqual(await captured(mode, 'from codemode import call\nprint(len(call("bom", "")))\n', { tools: new Map([["bom", () => "\ufeffx"]]) }),
+      { status: 0, out: "2\n", err: "" });
+    const dir = mkdtempSync(join(tmpdir(), "pystachy-web-"));
+    try {
+      writeFileSync(join(dir, "exit7.wasm"), exit7);
+      assert.deepEqual([await mode.run(exit7), await mode.run(pathToFileURL(join(dir, "exit7.wasm")))], [7, 7]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   } finally {
     mode.close();
   }
