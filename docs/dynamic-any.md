@@ -497,6 +497,14 @@ Each such case is optional. If a use cannot be compiled (a parameter or result
 layout that no `Any` value holds, an object of a class nothing else boxes), the
 program still compiles and that use raises `NotImplementedError` when selected.
 
+A stored builtin class (`int`, `float`, `str`, `bool`, `list`, `dict`, `tuple` or `type`,
+as its name or `type(x)` gives it) is called as typed code calls that builtin with `Any`
+arguments, its errors included: `type(template)(value)` converts as CPython's does, and
+`list()` of no arguments is a list of `Any` values. A call shape typed code does not compile
+for that builtin raises `TypeError` saying so, as a builtin function's value does; other
+builtin classes (`set`, `bytes`) keep `NotImplementedError`
+(`tests/programs/inference/dynany_builtin_class_calls.py`).
+
 Stored class values can reconstruct ordinary user classes whose boxed instance
 adapters and matching initializers have already been compiled by the program:
 
