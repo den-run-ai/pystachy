@@ -648,8 +648,17 @@ value), or generator `StopIteration.value`.
 A generator held in `Any` takes `send()` and `close()` as typed code compiles them: a sent
 value reaches the yield where the generator is suspended, unboxed to its send type with the
 annotation `TypeError` of another boundary; `send(None)` is `next()`; a just-started generator
-takes only `None`; a generator that reads no sent value drops one, as CPython's does; and other
-arguments raise CPython's `TypeError` (`tests/programs/inference/dynany_generator_send.py`).
+takes only `None`; and other arguments raise CPython's `TypeError`
+(`tests/programs/inference/dynany_generator_send.py`). A generator whose send type is `None` (one
+with no `Generator[Y, S, R]` annotation) gives `None` for each yield's value: a value sent to it
+is dropped, as CPython's is, where no generator function of its type uses a yield's value or
+yields from another, and else raises the `TypeError` that typed code's `send()` of it reports at
+compile time, where CPython delivers it
+([deviation](../tests/deviations/dynany_generator_send_lost.py), and for `yield from`
+[this one](../tests/deviations/dynany_generator_send_lost_from.py)). `close()` gives what
+CPython 3.13's does, which typed code does not take: what the generator returns where `close()`
+resumed it in a `try` and it returned, else `None`
+(`tests/programs/inference/dynany_generator_close_value.py`).
 
 A generator cannot box an aliased mutable container whose native layout is
 unsupported, such as `list[float]` or a typed dict. Choose a boxable yield channel,
@@ -828,8 +837,10 @@ tuples and with other NamedTuple classes' objects, and `len()`, indexing and sli
 iteration (`for`, `list()`, unpacking, `reversed()`), truth, `count()`, `index()`, `+` and `*` run
 as the tuple's (`tests/programs/inference/dynany_namedtuple.py`,
 `dynany_namedtuple_sequence.py`); `isinstance(x, tuple)` is true for it
-(`dynany_isinstance_namedtuple.py`). A class whose fields no `Any` value holds raises
-`TypeError` where its object would run as that tuple.
+(`dynany_isinstance_namedtuple.py`). `+` and `*` run tuple's operation only after the operands'
+own and reflected methods decline, and those methods receive the NamedTuple's object itself
+(`dynany_namedtuple_reflected.py`, `dynany_namedtuple_forward.py`, `dynany_namedtuple_own_add.py`).
+A class whose fields no `Any` value holds raises `TypeError` where its object would run as that tuple.
 
 `==` and ordering between objects of
 one class (or of a class and its subclass) run the class's `__eq__`, `__lt__` and so on through
@@ -1126,6 +1137,11 @@ can still need an explicit `list[Any]` destination.
   its own binding error or, for `math.floor()` of an `Any` value, returns its result
   ([deviation](../tests/deviations/dynany_builtin_function_shapes.py)).
 
+- `send()` through `Any` of a value other than `None` to a generator whose send type is `None`
+  raises `TypeError` where a generator function of its type uses a yield's value or yields from
+  another, where CPython delivers the value
+  ([unsupported protocols](#unsupported-protocols-and-errors)).
+
 - Calls of `Any` values and their methods take positional and keyword arguments, and what a
   typed call unpacks (a tuple's items, a dict display with str keys, a function's `**kwargs`).
   [Runtime argument unpacking](#runtime-argument-unpacking) additionally supports fixed
@@ -1150,7 +1166,8 @@ can still need an explicit `list[Any]` destination.
   `replace()` takes its count and a dict's `setdefault()` a key alone, as CPython's do
   (`dynany_replace_setdefault.py`); typed code rejects the latter at compile time. A str's
   `split()`, `rsplit()` and `strip()` methods take `None`, and `startswith()` and `endswith()` a
-  tuple of affixes (`dynany_str_method_args.py`). Static
+  tuple of affixes (`dynany_str_method_args.py`), whose bounds they convert once, before reading
+  the tuple, as CPython does (`dynany_affix_bounds.py`). Static
   unpacking uses the direct-call error wording: a bool's unpacked `bit_count()`/`bit_length()`
   arity error names `int` where CPython names `bool`
   (`tests/deviations/dynany_builtin_star_error.py`).

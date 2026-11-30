@@ -321,18 +321,43 @@ type wherever its row names it, alone or inside a type (`&$T`, `list[$E]`), and 
 follows one of its names (`$T:native`); `select` is `bool, $T:scalar, $T -> $T`. The last
 operand's entry holds for any further operands the count admits, so `switch` is `int, int`.
 A runtime call's types are an instance of its `RUNTIME` signature (see
-[runtime calls](#runtime-calls)) and a compiled call's its callee's. The column constrains
-each instruction's own operand types.
+[runtime calls](#runtime-calls)) and a compiled call's its callee's, as an MLIR `func.call`
+has its callee's function type: it passes the parameters not typed `None` at their types (and,
+under the identity ABI, their numbers' identities), and its result has the callee's return
+type, but for a template's empty result, which each call types (`Gen.typed_empty`), and a call
+cycle's call built before its callee's return was decided (`Gen.adopt`), which keeps the
+placeholder. The column
+constrains each instruction's own operand types.
 
 An operand's type is how its instruction reads the value. In MLIR a value has one type, which
 every use shares, and an op converts it. With `PYSTACHY_IRCHECK=1`, after each operation's own
 checks, the verifier requires an operand that names a result, a parameter or a slot's register
 to read it at the type its definition gives, or by one of the views of the third table
-(`TYPE_VIEWS`): readings of the same bits that no op writes yet, such as a runtime call's
-`%slot` result read as `int` or an empty list's `list[?]` read as `list[int]`. Any other
-difference is an error: an `int` read as a `float`, a `list[int]` as a `list[str]`, a class
-as an unrelated class, another op's `%ptr` as a `str`. A [cast](#casts) makes the reading
-explicit instead.
+(`TYPE_VIEWS`): readings of the same bits that no op writes yet, such as an `int` read as a
+packed slot `*int` or a class read as its base. Any other difference is an error: an `int`
+read as a `float`, a `list[int]` as a `list[str]`, a class as an unrelated class, a `%ptr`
+as a `str`. A [cast](#casts) makes the reading explicit instead.
+The frontend may build a value before a later use decides its type: an empty container
+(`list[?]`), a `[None]` list's item (`opt[?]`), the slot of a local first assigned `None`
+(`opt[None]`). It gives each the type it decides where it decides it, as an elaboration ahead
+of building would ([#1718](https://github.com/den-run-ai/pystachy/issues/1718)): the op that
+makes an empty container takes its hole's type (`Gen.decide_hole`), and a slot, a module
+global or a value the type of the fill, the first other value, the conversion or the call
+that decided it (`FnBuild.decided`, `Gen.decide_global`). So the list that `xs = []` makes is
+a `list[str]` where `xs.append(s)` decides that, and the slot of `b = None` a `P` once
+`b = P()` gives it one. Once a function is built, `Gen.settle` gives those types to the values
+that flow from them along their ops' types columns (`mem.load`'s `&$T` and `$T`, a runtime
+signature's variables), and once the program is built to the values of a module global, a
+field or a template's return that a later function decided (`gen_settle_program`). No use
+decides a placeholder: one that a use reads at another type is an error. Lowering makes an
+empty container by its hole's type (`Gen.holes`), not the op's: its allocator, atomic or
+scanned, and a dict's or set's key kind. So a decided hole is the type of the op that makes its
+container and of an `empty.kind` that reads a decided one, and an undecided hole leaves its
+container's type open; a `list[str]` made by a hole of `list[int]` would keep its strings
+where the collector does not look. A runtime call's word
+(`%ptr`, `%slot`) that an operand reads as a typed value is read through a `cast bits` right
+after the call, as a closure's `alloc` cell is read as `&int`; only a runtime signature's
+operand of a type variable reads the word itself.
 An address has a type of its own, `&T`, and a packed slot (an eight-byte word that holds a
 `T`) the type `*T`, so no view reads one as the other: a slot's register, `field.addr` and the
 identity result's `%idret` define addresses, which memory ops, compiled calls and phis read.
@@ -347,9 +372,11 @@ with `PYSTACHY_IRCHECK=1`: `opt[U]` read as `U`, which the closed-union proof mu
 that its value's class need not derive from, which the class proof must show to be of that
 class, as must a member cast's value wherever it is read; and a closed union read as a union
 without some of its members (see [reads at narrower classes](#reads-at-narrower-classes)).
-`bits` of a runtime call's word still takes the runtime's declared signature at its word: it
-is the cast that MLIR would write as an op, and the fourth table's `cast bits` writes another
-op's word so.
+A word is read as a typed value by the fourth table's `cast bits`, the cast that MLIR writes
+as an op. Two placeholders remain, which only a runtime signature's variable reads at another
+type: a local that only ever holds `None` keeps `opt[None]`, the type of a location that only
+`None` reached, and a template's empty result stays `list[?]` in the template's own IR, as each
+call gives it its own type (`Gen.typed_empty`).
 
 Some result numbers only name an intermediate LLVM value of their operation's lowering:
 `ovf`'s `{i64, i1}` pair, the three addresses of `list.load`, the address of a `tuple.load`.
@@ -444,8 +471,8 @@ one, whatever block defines it.
 | Type view | An operand of type U reads a value of definition type D where |
 |---|---|
 | `machine` | U is D's machine type: %ptr for a reference, an address &T or None (null), %slot for a packed slot *T or an int, %addr for a slot's address |
-| `bits` | D is %ptr, read as a reference or an address &T, or %slot, read as an int, a packed slot *T or an rt op's bool, where an rt op defines it (its RUNTIME result type) or an rt op's operand of a runtime type variable (*T, S) reads it; another op's word is read through a bits cast |
-| `instance` | D or U holds an empty container's placeholder (list[?], or opt[None] for a local first assigned None) or a runtime type variable (T K V S U R) that no binding replaced (Gen.instantiate), in an rt op's result or operand or where no class has its name: each stands for one type |
+| `bits` | D is %ptr, read as a reference or an address &T, or %slot, read as an int, a packed slot *T or a bool, by an rt op's operand of a runtime type variable (*T, S), as the runtime reads it; any other op reads a word, an rt op's result too, through a bits cast (Gen.settle) |
+| `instance` | D or U holds a runtime type variable (T K V S U R) that nothing binds (Gen.instantiate, Gen.settle), in an rt op's result or operand or where no class has its name, or D a placeholder that nothing decided (a template's empty result, list[?], or a location that only None reached, opt[None]) read by an rt op's variable: each stands for one type |
 | `alias` | one object by two types: a str and a bytes, an exc and its exctype, a recursive alias rec[A] and A's definition (or a union of fewer members stored in it), a set, a frozenset and an AbstractSet, a fixed tuple and a keyword record (kw[...]), a generator with and without its return type; inside brackets an int and an int+, and inside a tuple's a bool read as an int |
 | `int slot` | an int read as a packed slot *int, which holds its value, and back |
 | `optional` | D read as opt[D] of a reference D, None as any reference or opt[...], or opt[U] as U where the closed-union proof shows the value not None (ircheck.optional_reads) |
@@ -492,10 +519,12 @@ receiver binds only what the other operands leave, so an item or a container tha
 into it is checked against its items only for lists (`list_write_error`). A comparison's
 operands are `*T` and `*U`, and another container than the receiver is `U`, as they need not
 share a type. A variable still stands for any type where nothing binds it and in the rt ops that
-a pass adds later (`unionslots`' boxes, `dictfuse`'s lookups), and an empty container keeps its
-placeholder (`list[?]`) until the use that types it. A runtime function that may return what its
-type excludes keeps `%ptr`: iteration's `dyn.next` returns null at the end, and `exc.id` a user
-exception's object.
+a pass adds later (`dictfuse`'s lookups, the operands of `unionslots`' boxes). An empty
+container's placeholder (`list[?]`) takes the type that the frontend decided for it
+(`Gen.decide_hole`, `Gen.settle`), which then binds the variables of the calls that read it:
+the `*V` of `d["a"] = 1` on a new dict is `*int`. A runtime function that may return what its
+type excludes keeps `%ptr`, which an operand reads through a `cast bits`: iteration's
+`dyn.next` returns null at the end, and `exc.id` a user exception's object.
 
 ### Casts
 
@@ -990,8 +1019,9 @@ before the next pass. Normal compilation does not add these verification scans.
 | `allocelide` | Allocate an object or fixed tuple that holds no reference (every field or item an `int`, a `float` or a `bool`) with `pys_new`, a call that LLVM may delete when nothing keeps its object (`allockind`); the others keep `pys_alloc`, as without it, so that one the program still reads keeps what it holds. AOT builds inline the allocator's fast path into the calls left ([#1017](https://github.com/den-run-ai/pystachy/issues/1017), [internals](internals.md#whole-program-optimization)) |
 
 `unionslots` also splits private `int | None`, `float | None` and `bool | None`
-locals into a presence slot (zero or one) and a payload slot. Inferred None-first
-locals whose slot still has the provisional `opt[None]` type use the same checks.
+locals into a presence slot (zero or one) and a payload slot. A None-first local's
+slot has its first other value's type, and one that only holds `None` keeps
+`opt[None]`; both use the same checks.
 Stores must come from `None`, scalar `box` operations, phis of those values,
 or the eligible dictionary lookup described below. Loads may only test against
 `None` or read the packed scalar payload; no nullable pointer is dereferenced to
@@ -1244,7 +1274,7 @@ layouts, which the verifier reads (the module's other attributes and lowering's 
 below, are left out here):
 
 ```text
-module version=1 complete opts=[...] {
+module version=2 complete opts=[...] {
   class Both base=Storage roles=[Reader] tag=1 fields=[" class":int value:int " Storage.0":bool " Storage.box.0":dyn] flags=[value:2] boxes=[value:3]
   class Reader overlaps=[Storage] tag=2 fields=[" class":int]
   class Storage overlaps=[Reader] tag=3 fields=[" class":int value:int] flags=[value:2] boxes=[value:3]
@@ -1280,7 +1310,7 @@ program with a class, a dict filled after it was made empty and a recursive func
 its declarations left out):
 
 ```text
-module version=1 complete opts=[charslots listget listguard dictfuse tupleiter listfast moduleints fieldtbaa tupleret unionslots nullcheck allocelide callbacks] {
+module version=2 complete opts=[charslots listget listguard dictfuse tupleiter listfast moduleints fieldtbaa tupleret unionslots nullcheck allocelide callbacks] {
   class Point fields=[x:int y:int]
   hole 1 type=dict[str,int]
   global @g.counts type=dict[?,?]
@@ -1304,6 +1334,9 @@ function @f.fact(n: int) -> int effects="R I" name=fact rdepth=%t1 closed {
 | The optimizations on (`Gen.opts`: allocelide, fieldtbaa, listguard), exceptions on (`Gen.eh`), generator `send`/`throw` (`gproto`), the dynamic Any and promoting int opt-ins (`dynamic_program()`, `int_program()`) | module attributes `opts`, `exceptions`, `protocol`, `dynamic`, `promoting` |
 | Each class's struct (`struct_types`, `field_tag`, `ref_free`) in `Gen.classes` order, its base, `exc` and `mod` (`fn_home`); the class templates (`Gen.tmpl`) | `class`, in the compiler's order, with `template`, `exception`, `module` |
 | The types of holes (`Gen.holes`) and the key kinds of their dicts and sets (`Gen.keykinds`, `builtkinds`) | `hole N type=T`, `keykind T kind=K built=K` |
+| LLVM line tables (`Gen.source_lines`, `PYSTACHY_DEBUG_LINES`): the program's files (`diagnostics.FILES`), the directory their nodes name, each definition's line (`f.node.line`) and each instruction's (`Ins.line`) | module attributes `debuglines`, `directory`; `file N path=PATH`; function attribute `line`; each instruction's location, which a module with line tables prints |
+| An extension module's name (`Gen.ext`, `pystachy ext`) and the functions CPython sees, in the order of its table (`extension_entries` of `Gen.funcs`: `gen_pyext`) | module attribute `extension`; `entry SYMBOL` |
+| Runtime.py's module (`Gen.rtmode`, `pystachy rt`) and the runtime functions it defines rather than declares (`Gen.rtdefs`, by C name) | module attribute `rtmode`; `rtdef NAME` |
 | Globals (`Gen.globs`) and the GC roots `@main` hands the runtime (`gcroots`) | `global SYMBOL type=T`, `root VALUE` |
 | Module data (`Gen.consts`, and its `@tc.` constant tuples, `tconstdata`) | `const NAME kind=K text=... refs=[...] items=(T V, ...)` |
 | Runtime functions and data declared, in order (`Gen.rtfns`, `rtdatas`) | `runtime KEY`, `rtdata SYMBOL` |
@@ -1331,16 +1364,24 @@ python3 tools/inspect_compiler.py prog.py --output /tmp/inspect --typed-after-on
 python3 tools/typed_ir_text.py print /tmp/inspect/typed-after.json > prog.tir
 python3 tools/typed_ir_text.py compile prog.tir -o prog.ll  # (prog.ll is /tmp/inspect/llvm.ll)
 python3 tools/typed_ir_text.py roundtrip tests/programs/*/*.py --jobs 2
+python3 tools/typed_ir_text.py roundtrip tests/ffi/ext/fastmath.py --extension  # (as pystachy ext compiles it)
+python3 tools/typed_ir_text.py roundtrip runtime.py --runtime  # (as pystachy rt compiles it)
 ```
 
 `roundtrip` does the first three steps for each program and compares the LLVM, which
 [`tools/test_typed_ir_compile.py`](../tools/test_typed_ir_compile.py) requires of a sample:
 classes, closures, generators, exceptions, unions, dynamic Any, promoting ints, tuples returned
-by value, closed recursion, key kinds, object dispatchers and C externs. `compile` fails closed:
-it refuses a module that is not `complete` or that names something `unsupported`, an extension
-module's entry points (`pystachy ext`: `Gen.funcs`, `gen_pyext`), runtime.py's module
-(`Gen.rtdefs`) and LLVM line tables (`PYSTACHY_DEBUG_LINES=1`: the program's files, working
-directory, definitions' lines and renamed classes), which the text does not hold yet.
+by value, closed recursion, key kinds, object dispatchers, C externs, an extension module and a
+runtime module. `compile` fails closed: it refuses a module that is not `complete` or that names
+something `unsupported`. A
+module with LLVM line tables (`PYSTACHY_DEBUG_LINES`, which an executable's build turns on)
+gives its files, their directory, each definition's line and each instruction's location, and
+compiles to the same tables. An extension module (`inspect_compiler.py --extension` inspects a
+program as `pystachy ext` compiles it) gives its name and its entries, each a public function of
+the main module that it compiles, which `compile` requires. Runtime.py's module
+(`inspect_compiler.py --runtime` inspects a file as `pystachy rt` compiles it) is `rtmode` and
+names the runtime functions it defines under their C names (`rtdef`, `Gen.rtdefs`), which
+lowering does not declare; each is the module's function `@NAME`.
 
 Printing and parsing are inverse: a module or a function printed with its locations parses to
 the record it was printed from, and a text that is not in the printed form is rejected. A function record holds
@@ -1362,7 +1403,8 @@ at most. [`invalid.tir`](../tools/fixtures/typed_ir/invalid.tir) breaks one rule
 function: each kind of shape and type rule of an operation's row, some operations' own
 checks, block structure, and the values operands name. Its last function verifies. A
 module's functions are verified with its classes, which the class view of an operand's type
-relates by their bases, secondary bases and overlaps; a function list declares none.
+relates by their bases, secondary bases and overlaps, and with its holes; a function list
+declares no class, and each hole it names has the type that its own op gives the container.
 [`classes.tir`](../tools/fixtures/typed_ir/classes.tir) reads a class as its base, as a
 derived class, as a secondary base, as a class it overlaps and as `object`, which verify, and
 as unrelated classes, which do not. A `field.addr` addresses a member of its class's declared
@@ -1373,11 +1415,11 @@ such as a field declared twice or a flag past the class's members, is an error o
 
 ### Versions and grammar
 
-A module's first attribute is its text's version, `version=1` (`TEXT_VERSION` in
-`tools/typed_ir_text.py`). What a module text means changes only with its version, so that the
-WebAssembly emitter's own parser (`wasm/tir_wasm.py`, written in the subset to compile
-natively) and any other reader can tell a text they were not written for. `parse` refuses
-another version, and the module that
+A module's first attribute is its text's version, `version=2` (`TEXT_VERSION` in
+`tools/typed_ir_text.py`); version 2 added LLVM line tables, extension modules and runtime.py's module. What a module text means changes
+only with its version, so that the WebAssembly emitter's own parser (`wasm/tir_wasm.py`,
+written in the subset to compile natively) and any other reader can tell a text they were not
+written for. `parse` and `tir_wasm.py` refuse another version, and the module that
 [`test_typed_ir_text.py`](../tools/test_typed_ir_text.py) writes holds the form.
 A text of functions alone has no version and reads as a module's functions do.
 Declarations, attributes and loop fields follow the compiler's tables, so a text is
@@ -1391,7 +1433,7 @@ text        = module | { function } ;
 module      = "module" fields " {" NL { "  " declaration NL } "}" NL { function } ;
 declaration = keyword " " atom fields ;
 keyword     = "class" | "dyntype" | "layout" | "hole" | "global" | "root" | "const"
-            | "runtime" | "rtdata" | "extern" | "keykind" ;    (* in this order *)
+            | "runtime" | "rtdata" | "extern" | "keykind" | "file" | "entry" | "rtdef" ;    (* in this order *)
 function    = "function " atom "(" [ param { ", " param } ] ") -> " atom
               [ " coroutine" ] [ " effects=" atom ] fields " {" NL
               { "  " instruction NL }                            (* its slots *)
@@ -1435,7 +1477,8 @@ numbers merged code. IR written as text may leave lines unknown (0), as MLIR's v
 accepts unknown locations.
 Only LLVM line tables (`PYSTACHY_DEBUG_LINES=1`) print them.
 
-Text holds locations only on request, as MLIR prints them only with `-mlir-print-debuginfo`:
+Text holds locations only on request, as MLIR prints them only with `-mlir-print-debuginfo`, or
+where its module has line tables, which read them:
 `print --locations` appends `loc(12)` for line 12 of the main program's file and `loc(3:12)`
 for line 12 of file 3, the snapshot's `files[3]`. The parser reads either back, and an
 instruction without one has line 0.
@@ -1457,17 +1500,15 @@ It proves no typing or lowering property.
 
 Typed instruction coverage is complete for the LLVM backend, and a module's [text](#text-form)
 holds what lowering reads of a program: printed at the lowering boundary, it compiles to the
-compiler's LLVM. It does not hold yet an extension module's entry points (`Gen.funcs`,
-`gen_pyext`), runtime.py's module (`Gen.rtdefs`) or the inputs of LLVM line tables
-(`PYSTACHY_DEBUG_LINES=1`), which `compile` refuses; its tables follow `Gen`'s, and its
+compiler's LLVM, as does runtime.py's module; its tables follow `Gen`'s, and its
 [version](#versions-and-grammar) changes with its form. Further backend neutrality needs shared compiler/runtime layout definitions and a
-clearer separation of frontend elaboration from machine contracts. Operands still read values
-through the views of
-`TYPE_VIEWS`: precise result types for empty containers and for runtime calls that return
-untyped memory (`alloc`), and a cast for the view that still narrows unproved (a runtime
-call's word read through `bits`) would leave each value one type, as MLIR's are; `opt[U]` read
-as `U`, a narrower class and a narrower union already need a proof (see
-[reads of optional values](#reads-of-optional-values)). WebAssembly GC, more general check elimination and a
+clearer separation of frontend elaboration from machine contracts. A value has one type, as
+MLIR's do, but where a view of `TYPE_VIEWS` reads it: an empty container or a first `None`
+takes the type the frontend decides for it and a runtime call's word is read by `cast bits`,
+and `opt[U]` read as `U`, a narrower class and a narrower union need a proof (see
+[reads of optional values](#reads-of-optional-values)). The frontend still decides those
+types while it builds, though: separating elaboration from building is
+[#1718](https://github.com/den-run-ai/pystachy/issues/1718). WebAssembly GC, more general check elimination and a
 Python-object representation backend are design possibilities, not supported modes.
 
 CPython extension modules **are supported** through `pystachy ext` and boundary wrappers.

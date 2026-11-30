@@ -361,6 +361,9 @@ def gen_gen_end(self, f: FnInfo) -> None:
         self.rt("pys_gen_unraisable", "void", [f"ptr {e.v}", f"ptr {name}", f"ptr {p}"])
         self.br(lf)
         self.place(lf)
+        # (the command is done once an exception ends the generator, as throw()'s is once raised:
+        # close() through Any tells so a generator that returns as it closes, dyn_generator_close)
+        self.mstore("int", "0", self.maddr("int", p, str(GENCMD)))
         self.gen_ret(Val("null", "None"))
         self.place(lp)
         ls = self.label()
@@ -543,6 +546,7 @@ def gen_yield_value(self, n: Node) -> Val:
         self.err("the value of yield from is supported assigned to a variable (r = yield from g()); a yield from elsewhere in an expression is not")
     self.yield_stmt(n)
     if f.gsend == "None":
+        self.genreads[f.ret] = True
         return Val("null", "None")
     t = self.optional(f.gsend)
     if self.term:
@@ -593,6 +597,8 @@ def gen_yield_from(self, x: Node) -> Val:
     f = self.curfn
     if not f.gen:
         self.err("'yield' outside function")
+    if f.gsend == "None":
+        self.genreads[f.ret] = True  # (CPython sends a sent value on: genreads)
     y = gelem(f.ret) if f.ret != "" else ""
     if self.is_mapcall(x):
         x = self.mapgen(x)  # (map(f, xs) or filter(f, xs): the generator expression it is)
