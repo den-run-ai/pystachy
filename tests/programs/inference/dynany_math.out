@@ -6,4 +6,5 @@
 TypeError:must be real number, not str TypeError:'str' object cannot be interpreted as an integer TypeError:must be real number, not str TypeError:must be real number, not str TypeError:'str' object cannot be interpreted as an integer TypeError:must be real number, not str TypeError:must be real number, not str 
 TypeError:must be real number, not NoneType TypeError:'NoneType' object cannot be interpreted as an integer TypeError:must be real number, not NoneType TypeError:must be real number, not NoneType TypeError:'NoneType' object cannot be interpreted as an integer TypeError:must be real number, not NoneType TypeError:must be real number, not NoneType 
 TypeError:must be real number, not list TypeError:'list' object cannot be interpreted as an integer TypeError:must be real number, not list TypeError:must be real number, not list TypeError:'list' object cannot be interpreted as an integer TypeError:must be real number, not list TypeError:must be real number, not list 
+4.0 3.0
 [exit 0]
