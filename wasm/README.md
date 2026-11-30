@@ -162,9 +162,11 @@ print("open", states.count("open"))
 `, { tools });
 ```
 
-`codemode.call(name, payload) -> str` invokes one synchronous JavaScript callback.
-Names, payloads and replies are Unicode strings. An unregistered name, callback exception
-or invalid reply traps the guest (status 134). Compilation errors reject the promise.
+`codemode.call(name, payload) -> str` invokes one JavaScript function, which returns the
+reply or a promise of it: the guest waits while it settles, so a tool can fetch or call
+another service. Names, payloads and replies are Unicode strings. An unregistered name, a
+callback exception or rejection, or an invalid reply traps the guest (status 134).
+Compilation errors reject the call's promise.
 An unsupported snippet takes the LLVM path using the same finalized IR and the checkout's
 prebuilt runtime objects. The streaming fallback uses clang at `-O0` to reduce compile
 latency on short scripts. Set `WASM_OPT=2` for longer-running computations. Hosts can set `fallback: false` to require direct compilation
@@ -204,10 +206,10 @@ await run(module, { tools: new Map([["lookup", id => "second"]]) });
 
 Embedded guests run on a pool of worker threads that idle without keeping the process
 alive. A thread takes about 25 ms to start, so `createRunner` starts the first one while the
-caller compiles. Tool callbacks run synchronously on the calling thread while the guest
-waits for each reply. Both runner
+caller compiles. Tools run on the calling thread while the guest waits for each reply, and
+other work on that thread goes on while a tool's promise is pending. Both runner
 APIs accept an optional positive integer `executionTimeoutMs` per call. Expiry
-during instantiation, execution or a tool call rejects the promise with
+during instantiation, execution or a tool call, a pending promise's too, rejects the promise with
 `ERR_SCRIPT_EXECUTION_TIMEOUT` and ends the guest's thread. Source compilation, linking and module
 compilation occur before the timer starts. A tool may already have performed external work.
 A hard deadline over the complete request requires a separately supervised

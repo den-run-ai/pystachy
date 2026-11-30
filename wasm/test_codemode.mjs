@@ -410,3 +410,27 @@ test("uncaught errors in direct programs print CPython's tracebacks", async t =>
   assert.equal(await createCodeMode({ fallback: false })(snippet, { stderr: err.fd }), 1);
   assert.equal(await readFile(join(dir, "err"), "utf8"), 'Traceback (most recent call last):\n  File "<codemode>.py", line 4, in <module>\n  File "<codemode>.py", line 2, in f\nZeroDivisionError: integer division or modulo by zero\n');
 });
+
+test("tools may answer with promises on both routes", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pystachy-async-tools-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const out = join(dir, "out"), err = join(dir, "err");
+  const stdout = await open(out, "w"), stderr = await open(err, "w");
+  t.after(() => Promise.all([stdout.close(), stderr.close()]));
+  const program = `from codemode import call
+print(call("lookup", "a") + call("lookup", "b"))
+`;
+  const lookup = key => new Promise(resolve => setTimeout(() => resolve(key.toUpperCase()), 5));
+  const run = createRunner();
+  for (const prefix of ["", refused]) {
+    const { module, backend } = await createCompiler()(prefix + program);
+    assert.equal(backend, prefix === "" ? "direct" : "llvm");
+    const options = tool => ({ tools: new Map([["lookup", tool]]), stdout: stdout.fd, stderr: stderr.fd });
+    assert.equal(await run(module, { ...options(lookup), executionTimeoutMs: 5000 }), 0);
+    assert.equal(await run(module, options(async () => { throw new Error("async tool failed"); })), 134);
+    await assert.rejects(run(module, { ...options(() => new Promise(() => {})), executionTimeoutMs: 50 }),
+      { code: "ERR_SCRIPT_EXECUTION_TIMEOUT" });
+  }
+  assert.equal(await readFile(out, "utf8"), "AB\nAB\n");
+  assert.equal(await readFile(err, "utf8"), "wasm trap: async tool failed\n".repeat(2));
+});
