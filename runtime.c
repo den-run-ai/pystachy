@@ -2793,7 +2793,7 @@ I pys_rt_eqpair(I a, I b, const char *x, const char *y);
 I pys_rt_big_eq(Mpz *m, I b, const char *y);
 I pys_rt_opv(I a, I b, const char *d, I op);
 const char *pys_rt_eqresolve(I v, const char *d, I *out);
-static inline int eqv(I a, I b, const char *d) { return pys_rt_eqv(a, b, d) != 0; }
+__attribute__((unused)) static inline int eqv(I a, I b, const char *d) { return pys_rt_eqv(a, b, d) != 0; }   /* (tools/listprobe.c's) */
 static inline int eqitem(I a, I b, const char *d) { return pys_rt_eqitem(a, b, d) != 0; }
 static inline int eqpair(I a, I b, const char *x, const char *y) { return pys_rt_eqpair(a, b, x, y) != 0; }
 static inline int big_eq(Mpz *m, I b, const char *y) { return pys_rt_big_eq(m, b, y) != 0; }
@@ -2811,7 +2811,6 @@ I pys_rt_mpz_cmp_float(Mpz *m, double d) { return mpz_cmp_float(m, d); }
 #define EQ_PROBE()
 #endif
 void pys_rt_eq_probe(void) { EQ_PROBE(); }
-static int cmpop(I c, I op) { return op == 0 ? c < 0 : op == 1 ? c <= 0 : op == 2 ? c > 0 : c >= 0; }
 static const char *tyname(char d);
 /* opv's TypeError where no ordering holds, with the text CPython gives it: the operands' descriptor
    letters (n: None), or the exceptions ea and eb; op 0..3 for < <= > >= */
@@ -3712,8 +3711,6 @@ List *pys_bytes_list(Str *s);   /* runtime.py's: list(b), a list[int] */
 #define NONE_HASH 0xFCA86420                         /* hash(None) since CPython 3.12 */
 I pys_hash_str(Str *s);                  /* the hash functions are in runtime.py */
 I pys_hash_int(I k);
-static I hint(I k);
-static I hstr(Str *s);
 /* The hashes of keys that a descriptor describes, their comparison and the probes of their tables
    are runtime.py's ("keys by descriptor"): this file's dynamic values and tools/dictprobe.c take
    them through these, and runtime.py counts what dictprobe.c counts through the probes below */
@@ -3855,14 +3852,9 @@ static _Noreturn NOMERGE void bkeyerr(Mpz *m) {   /* the KeyError of a dict's ke
    those of 64-bit elements (pys_set_add, ...) none. */
 #define LINEAR_PROBES 9
 I pys_rt_hash_long(I v);                             /* long_hash, which is runtime.py's */
-static inline I hint(I v) { return pys_rt_hash_long(v); }
-static inline I hstr(Str *s) { return pys_rt_str_hash(s); }   /* (which caches both sentinel normalizations) */
 I pys_hash_id(void *p);                               /* runtime.py's: _Py_HashPointer, object.__hash__ */
 I pys_rt_hash_float(double v);                       /* _Py_HashDouble */
 I pys_rt_htuple(I *t, I n, const char *e, I each);   /* tuplehash */
-static inline I hptr(I p) { return pys_hash_id((void *)p); }
-static inline I hdbl(double v) { return pys_rt_hash_float(v); }
-static inline I htuple(I *t, I n, const char *e, int each) { return pys_rt_htuple(t, n, e, each); }
 /* ---------- dynamic values ----------
    A module whose first lines, before any code, hold the comment "# pystachy: dynamic-any"
    compiles typing.Any as a dynamic type (docs/dynamic-any.md). A value of it is a pointer to
