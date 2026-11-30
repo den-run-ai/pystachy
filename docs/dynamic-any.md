@@ -1226,14 +1226,20 @@ can still need an explicit `list[Any]` destination.
   mutable-container layouts remain unsupported except for the native `list[int]`
   boundary described in [The typed/dynamic contract](#the-typeddynamic-contract).
 
-- Rejected at compile time where an argument is an `Any` value: `hasattr()` and `setattr()` of a
-  name only the run time knows, and `del` of an attribute. The name itself may be an `Any` value
-  where the object is typed: once every argument is evaluated it must be a `str`, else CPython's
-  `TypeError` (`tests/programs/inference/dynany_attr_name_any.py`). Literal-name `getattr()` uses
-  dynamic attribute lookup, including the default form described under
-  [Literal-name attribute reads](#literal-name-attribute-reads); this
-  does not establish general runtime-name reflection. The supported forms of
-  `iter()`, `next()` and `reversed()` are described in [Iteration](#iteration).
+- `hasattr()`, `getattr()` and `setattr()` of an `Any` object with a name only the run time knows
+  (a `str`, which may itself be an `Any` value, checked once every argument is evaluated, else
+  CPython's `TypeError`) find the attribute that literal name would through `Any`: its field,
+  method, property or class member, or a builtin type's method, and `getattr()`'s default where
+  the lookup raises `AttributeError`. A name that none of the program's boxed classes and builtin
+  types has is CPython's `AttributeError` (`hasattr()`'s `False`), and the literal name's limits
+  stay: `setattr()` of a name the object's class does not have raises `AttributeError`, and
+  `hasattr()` of a class or function held in `Any` raises `NotImplementedError`
+  (`tests/programs/inference/dynany_attr_runtime_names.py`,
+  `tests/deviations/dynany_attr_runtime_limits.py`). The name may be an `Any` value where the
+  object is typed too (`tests/programs/inference/dynany_attr_name_any.py`). `del` of an attribute
+  of an `Any` value is rejected at compile time. Literal-name `getattr()` is described under
+  [Literal-name attribute reads](#literal-name-attribute-reads), and the supported forms of
+  `iter()`, `next()` and `reversed()` under [Iteration](#iteration).
 
 ## Representation
 
