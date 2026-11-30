@@ -612,6 +612,14 @@ stored callbacks remain usable. See the
 [unsupported adapter](../tests/deviations/dyn_star_reducer_unsupported_body.py).
 These calls do not establish full `copyreg` or `pickle` support.
 
+A typed callable takes an `Any` pack the same way. `f(*args, **kwargs)` of the program's
+function, lambda, closure or an object's method, where a pack is an `Any` value, reads the
+callable first, then binds it to the unpacked arguments as a callable held in `Any` is,
+with CPython's binding errors, and gives an `Any` result
+(`tests/programs/inference/dynany_star_typed.py`). A class's constructor, a builtin and a
+function with `*args` or `**kwargs` keep the compile-time rejection of an `Any` pack
+(`tests/errors/inference/dynany_star_*.py`).
+
 ## Iteration
 
 ### Supported iterators and consumers
@@ -1828,10 +1836,9 @@ lines.
   closure's cell and a generator's frame, which would need their users compiled again too.
 - **Broader typed-container crossings**: the flow analysis that selects `list[Any]` storage at the
   allocation of every alias of a container that may flow into `Any` storage.
-- **Calls**: an `Any` value unpacked into the arguments of a typed function's call
-  (`f(*args)` with `args: Any`), through a generic binding entry; a callable held in `Any`
-  already takes [runtime-sized arguments](#runtime-argument-unpacking). Builtin functions as
-  values; `type(x)` as a class object.
+- **Calls**: an `Any` pack unpacked into a class constructor's, a builtin's or a variadic
+  function's arguments; typed functions and methods, and callables held in `Any`, already take
+  [runtime-sized arguments](#runtime-argument-unpacking).
 - **Protocols**: legacy sequence iteration through `__getitem__`, reverse iteration through
   `__len__`/`__getitem__`, `__length_hint__`, and the
   builtins listed under [deviations](#deviations) that do not take `Any` values yet.
