@@ -1,0 +1,4 @@
+radd N 2
+rmul N 2
+radd N 2
+[exit 0]
