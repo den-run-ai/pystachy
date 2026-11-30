@@ -127,6 +127,7 @@ class Func:
         self.coroutine = False
         self.generator_exceptions: set[str] = set()
         self.tuple_offsets: dict[str, int] = {}
+        self.tuple_words: dict[str, int] = {}
         self.frame_bytes = 0
         self.blocks: list[Block] = []
         self.cold: dict[str, str] = {}
@@ -163,6 +164,7 @@ class Func:
             if not is_tuple(t) or not t.endswith("]"):
                 raise Refused(f"frame slot {name} requires a fixed tuple, got {t}")
             self.tuple_offsets[name] = self.frame_bytes
+            self.tuple_words[name] = tslots(t)
             self.frame_bytes += 8 * max(1, tslots(t))
         else:
             self.slots[name] = t
@@ -803,9 +805,6 @@ def frame_addresses(block: Block, fn: Func, promise: int) -> None:
     for slot in fn.slots:
         frame_address(block, slot, at)
         at += 1
-    # (a tuple an ordinary function keeps in its stack frame: here it must outlive each suspension)
-    for name in fn.tuple_offsets:
-        frame_address(block, name, at + fn.tuple_offsets[name] // 8)
 
 
 def spill_type(i: Inst, index: int) -> str:
@@ -856,17 +855,41 @@ def save_generator_position(block: Block, saved: list[Operand], words: dict[str,
     frame_store(block, "%wasm.pc", Operand("int", str(position)))
 
 
+def block_local_tuples(fn: Func) -> bool:
+    # Whether each block that reads one of fn's stack tuples (a call's argument, tuple.load) stores
+    # every word of it first, and nothing else takes its address: then no tuple's contents outlive
+    # a suspension, and each activation keeps its tuples on its own linear-memory stack. There
+    # pys_on_stack sees them, so a callee that keeps one copies it (Gen.keep_stack), as it would
+    # not for a heap frame's tuple that the next resume overwrites.
+    for block in fn.blocks:
+        stored: dict[str, dict[int, bool]] = {}
+        for i in block.code:
+            for j in range(len(i.args)):
+                name = i.args[j].v
+                if name not in fn.tuple_offsets:
+                    continue
+                if i.op == "tuple.store" and j == 0:
+                    if name not in stored:
+                        stored[name] = {}
+                    stored[name][int(i.fields.get("index", "0"))] = True
+                elif i.op not in ("tuple.load", "call", "icall", "rt"):
+                    return False
+                elif name not in stored or len(stored[name]) < fn.tuple_words[name]:
+                    return False
+    return True
+
+
 def split_generator(fn: Func, resume: Func, target_slot: str, m: Module) -> Func:
     labels = fn.block_indices()
-    if not fn.blocks or not fn.blocks[0].code:
-        raise Refused(f"generator entry in {fn.name}")
+    if not fn.blocks or not fn.blocks[0].code or not block_local_tuples(fn):
+        raise Refused(f"generator frame or entry in {fn.name}")
     entry = fn.blocks[0]
     start = entry.code[-1]
     if start.op != "gen.start" or len(start.args) != 1 or len(start.targets) != 1:
         raise Refused(f"generator initial suspension in {fn.name}")
     spills = generator_spills(fn, labels)
     promise = promise_words(m)
-    first_spill = promise + 2 + len(fn.slots) + fn.frame_bytes // 8
+    first_spill = promise + 2 + len(fn.slots)
     words: dict[str, int] = {}
     for saved in spills.values():
         for value in saved:
@@ -877,6 +900,10 @@ def split_generator(fn: Func, resume: Func, target_slot: str, m: Module) -> Func
     constructor.ptypes = fn.ptypes
     constructor.ret = fn.ret
     constructor.attrs = fn.attrs
+    for part in (constructor, resume):
+        part.tuple_offsets = fn.tuple_offsets
+        part.tuple_words = fn.tuple_words
+        part.frame_bytes = fn.frame_bytes
     init = Block(entry.label)
     constructor.blocks = [init]
     size = 8 * (first_spill + len(words))
