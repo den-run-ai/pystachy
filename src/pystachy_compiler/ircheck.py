@@ -10,7 +10,7 @@ from src.pystachy_compiler.symbols import ClassInfo
 from src.pystachy_compiler.union_proof import UnionProof, private_optional_reads, simple_union_proof
 from src.pystachy_compiler.specs import BIG, CAST_KINDS, EMPTYFS, FX, FXALL, FXBIT, ICMP, IROPS, LIST_READS, LIST_WRITES, NONEVAR, RAWR, RAWW, RUNTIME, TYPE_CLASSES
 from src.pystachy_compiler.specs import OPS, OP_ENTRY, OP_FIELDS, OP_INVOKE, OP_K, OP_LABELS, OP_MAX, OP_MIN, OP_OPERAND_TYPES, OP_PER_OPERAND, OP_RESULT_TYPE, OP_S, OP_T, OP_TEMPS, OP_X, RESULT_NUMBERS
-from src.pystachy_compiler.utils import RT_VARS, gelem, generator_identity, identity_abi, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_union, list_read_error, list_receiver_error, list_write_error, lt, numeric_identity, packed_item, rt_generic, rt_instance_error, same_kind, targs, tslots, umembers, unopt
+from src.pystachy_compiler.utils import RT_VARS, atomic_dict, atomic_list, gelem, generator_identity, identity_abi, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_union, list_read_error, list_receiver_error, list_write_error, lt, numeric_identity, packed_item, rt_generic, rt_instance_error, same_kind, targs, tslots, umembers, unopt
 
 class EffectSummaries:
     # One compilation's completed function contexts. FnInfo retains each context's parameter
@@ -965,6 +965,11 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                 h = self.holes[i.k]
                 if (h == "" and not placeholder(i.t)) or (h != "" and h != i.t):
                     self.bad_ir(fn, b, f"{i.s} of hole {i.k} has type {i.t}, where its hole holds {h or 'no type'}")
+            if i.op == "rt" and (i.s == "list.new_atomic" or i.s == "list.from_const" or i.s == "dict.new_atomic"):
+                # (an array that the collector does not scan holds no pointer: a list's items, or a
+                # dict's values, are ints, floats or bools, as atomic_list and atomic_dict say)
+                if not (atomic_dict(i.t) if i.s == "dict.new_atomic" else atomic_list(i.t)):
+                    self.bad_ir(fn, b, f"{i.s} makes a {i.t}, whose array the collector does not scan, where it holds only ints, floats or bools")
             if i.op == "scalar.bin" or i.op == "scalar.cast" or i.op == "scalar.cmp":
                 self.verify_scalar(fn, b, i)
             if i.op == "switch":
