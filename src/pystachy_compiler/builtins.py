@@ -14,6 +14,7 @@ from src.pystachy_compiler.bigints import held, narrow_type, search_type
 from src.pystachy_compiler.specs import (
     ARITY,
     BIG,
+    BIGLL,
     BIGOPT,
     CALLS,
     DEFAULTS,
@@ -972,6 +973,7 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         vals = [self.as_list(v0, name)]
         fresh = fresh or is_set(v0.t) or self.iter_object(v0.t)  # (the list of a set's elements, or an iterator's items, is a new one)
         if v0.t == "tuple[]" and is_list(w):
+            self.decide_value(vals[0], w)
             vals[0] = Val(vals[0].v, w)  # (list(()) has no item to type: it is the list wanted)
         self.close_temp(args[0], v0)
     elif (name == "sum" or name == "math.prod") and npos == 2 and (self.iterator_call(args[0]) or (args[0].kind == "listcomp" and args[0].s == "gen")):
@@ -2029,7 +2031,7 @@ def gen_reduce(self, name: str, args: list[Node], stt: str) -> Val:
         lv = self.mload('%ptr', r.acc)
         if (r.t == "int" or r.t == BIG) and int_lists():
             # (its items may be past 64 bits: bigints.py; the result keeps the items' type)
-            big = Val(self.rt("pys_list_big_minmax", "{i64, ptr}", [f"ptr {lv}", f"i64 {1 if name == 'max' else 0}"]), BIG)
+            big = Val(self.rt("pys_list_big_minmax", BIGLL, [f"ptr {lv}", f"i64 {1 if name == 'max' else 0}"]), BIG)
             return big if r.t == BIG else self.big_narrow(big)
         return self.from_slot(self.rt("pys_list_minmax", "i64", [f"ptr {lv}", f"ptr {d}", f"i64 {1 if name == 'max' else 0}"]), r.t)
     if name != "sum":
@@ -2502,6 +2504,8 @@ def gen_as_list(self, v: Val, name: str) -> Val:
         # type it as the list they want, list(()) where a list[str] goes: an atomic array would hide
         # that list's strs from the collector)
         r = self.rt("pys_list_new_atomic" if len(ts) > 0 and atomic_list(self.ctype("list", [et])) else "pys_list_new", "ptr", [f"i64 {len(ts)}"], t=self.ctype("list", [et]) if len(ts) > 0 else "list[?]")
+        if len(ts) == 0:
+            self.decide_value(Val(r, "list[?]"), self.ctype("list", [et]))  # (unless a caller decides another)
         for i in range(len(ts)):
             item = self.tget(v, i)
             if self.ctype("list", [et]) == "list[dyn]":

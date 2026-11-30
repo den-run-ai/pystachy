@@ -1,0 +1,5 @@
+1
+TypeError cannot send a value other than None to a generator whose send type is None: annotate its generator function -> Generator[Y, S, R]
+got None
+2
+[exit 0]
