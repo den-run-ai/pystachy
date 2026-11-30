@@ -22,6 +22,7 @@ TABLES = Path(__file__).with_name("tables.py").resolve()
 DICTS = Path(__file__).with_name("dicts.py").resolve()
 WALKS = Path(__file__).with_name("walks.py").resolve()
 KEYS = Path(__file__).with_name("keys.py").resolve()
+DYNAMIC = Path(__file__).with_name("dynamic.py").resolve()
 # Keep the small arithmetic kernels long enough to measure without launch time.
 COUNTS = {"scalar": 120000000, "range": 60000000, "power": 60000000,
           "sum-float": 5000, "sum-int": 5000, "reduction": 5000, "ascii": 5000, "unicode": 5000,
@@ -50,7 +51,9 @@ COUNTS = {"scalar": 120000000, "range": 60000000, "power": 60000000,
           "walk-eq-tuples": 800000, "walk-eq-dicts": 600000, "walk-sort-tuples": 50000, "walk-in-tuples": 1000000,
           "walk-order-lists": 6000000,
           "key-hash-tuples": 100000000, "key-str-pairs": 45000000, "key-nested": 15000000, "key-objects": 45000000,
-          "key-hash-floats": 150000000}
+          "key-hash-floats": 150000000, "dyn-eq-mixed": 100000000, "dyn-order": 100000000, "dyn-dict-keys": 50000000,
+          "dyn-hash": 100000000, "dyn-in-list": 10000000, "dyn-truth": 150000000, "dyn-eq-objects": 40000000,
+          "dyn-sort": 100000}
 # The cases of a later migration have a source of their own, so that workload.py keeps the hash
 # that the first recorded report names.
 INT_TEXT_CASES = ("str-int", "str-int-short", "int-str", "int-str-short", "int-str-hex", "int-str-padded")
@@ -68,10 +71,13 @@ DICT_CASES = ("dict-set", "dict-get", "dict-get-large", "dict-str", "dict-tuple"
 WALK_CASES = ("walk-repr-ints", "walk-repr-strs", "walk-repr-floats", "walk-repr-nested", "walk-eq-tuples", "walk-eq-dicts",
               "walk-sort-tuples", "walk-in-tuples", "walk-order-lists")
 KEY_CASES = ("key-hash-tuples", "key-str-pairs", "key-nested", "key-objects", "key-hash-floats")
+DYNAMIC_CASES = ("dyn-eq-mixed", "dyn-order", "dyn-dict-keys", "dyn-hash", "dyn-in-list", "dyn-truth", "dyn-eq-objects",
+                 "dyn-sort")
 SOURCES = dict.fromkeys(COUNTS, SOURCE)
 for source, workload_cases in ((INT_TEXT, INT_TEXT_CASES), (REDUCTIONS, REDUCTION_CASES),
                                (NUMERIC, NUMERIC_CASES), (INTEGERS, INTEGER_CASES), (LISTS, LIST_CASES),
-                               (TABLES, SET_CASES), (DICTS, DICT_CASES), (WALKS, WALK_CASES), (KEYS, KEY_CASES)):
+                               (TABLES, SET_CASES), (DICTS, DICT_CASES), (WALKS, WALK_CASES), (KEYS, KEY_CASES),
+                               (DYNAMIC, DYNAMIC_CASES)):
     SOURCES.update(dict.fromkeys(workload_cases, source))
 
 
