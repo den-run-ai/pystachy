@@ -64,6 +64,8 @@ NOT_RESET = {
 # bsubn and bsub are each builtin subclass's base and its type (builtin_bases.py): a nested compile
 # or dry() that finds a bare base's type by a first fill leaves it for the function it interrupts,
 # which needs it; the next pass starts from the hint that the find leaves in newhints.
+# genreads is the generator types whose functions use a yield's value: what dry() adds is read from
+# a body's text, and an extra type only makes send() of a value through Any raise, never lose it.
 PROGRAM = """
     pipeline classes tmpl compiling utags specdone funcs aliases imports fglobals mvars gtypes globs gcroots
     consts fieldnames bconsts tconsts tconstdata lconsts strs bstrs strvals vnodes cmexit rtfns opfxs out source_lines fns fll callsites summaries xcls xvals
@@ -80,7 +82,7 @@ PROGRAM = """
     pep695 taliases recursive reflrecs reflstores refllate refltexts rtdatas dyntypes dynclasses
     dynfns dynkeys dynlines dynsig dynfuncs dynfnt dynboxes dynwide dynrets dynrline dynseen gidbox
     idoff idfull idevent idsplit idtry idhint gendrops_counted genplain rdpass entries resumes_counted
-    genargs earlycopies sentinelglobals globvalues globowners globalts pseq pcall pstamps plogk plogv pdry
+    genargs genreads earlycopies sentinelglobals globvalues globowners globalts pseq pcall pstamps plogk plogv pdry
     implicitgen iterabc clsany clsused clsbodies clsannfiles clsann bsubn bsub
 """.split()
 # Gen's fields that hold a module's state, one lowering's, or one operation's, which the operation
