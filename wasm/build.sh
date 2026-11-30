@@ -130,8 +130,14 @@ program() ( # source|ir INPUT OUTPUT (a dash streams IR input or Wasm output)
   "${LLVM}clang" --target=$TARGET --sysroot="$SYS" "$t/prog.o" "$@" -o "$t/linked.wasm" \
     -Wl,--fatal-warnings -Wl,-z,stack-size=8388608 $LIBS
   # the references in WebAssembly locals, where the collector's scan finds them; this turns it on
-  # (WASM_SPILL_CONTROL=1 turns it on without them: CI's control, which must then fail)
-  "$PY" wasm/spill_roots.py ${WASM_SPILL_CONTROL:+--no-spill} "$t/linked.wasm" "$output"
+  # (WASM_SPILL_CONTROL=1 turns it on without them: CI's control, which must then fail). With
+  # collect=no the module keeps no frames, and runtime.c, which collects only in rewritten
+  # modules, never collects there.
+  if [ "${collect:-yes}" = no ]; then
+    cp "$t/linked.wasm" "$output"
+  else
+    "$PY" wasm/spill_roots.py ${WASM_SPILL_CONTROL:+--no-spill} "$t/linked.wasm" "$output"
+  fi
   if [ "$standard_command" = true ]; then
     # (an exnref block type needs reference types, which LLVM 18's target features lack)
     wasm-opt --enable-exception-handling --enable-reference-types --emit-exnref "$output" -o "$t/standard.wasm"
@@ -221,7 +227,9 @@ case ${1:-} in
     "${LLVM}clang" --target=$TARGET --sysroot="$SYS" -isystem wasm/include -include pystachy_wasi.h $EMUL \
       -O2 wasm/test_gc_mark.c wasm/wasi_stubs.c -Wl,--fatal-warnings $LIBS -o "$2" ;;
   emitter) emitter ;;
-  compiler-wasm) PYSTACHY_PATH=. program source tools/wasm_from_source.py "$RT/wasm_from_source.wasm" ;;
+  # (without the collector's frames: each compile runs in fresh memory, and the frames would make the
+  # module four times larger and its compiles ten times slower)
+  compiler-wasm) PYSTACHY_PATH=. collect=no program source tools/wasm_from_source.py "$RT/wasm_from_source.wasm" ;;
   direct) [ $# = 3 ] || { echo "usage: wasm/build.sh direct FILE.py OUT.wasm" >&2; exit 2; }; direct "$2" "$3" ;;
   tir) [ $# = 3 ] || { echo "usage: wasm/build.sh tir FILE.py OUT.wasm" >&2; exit 2; }; tir "$2" "$3" ;;
   *) echo "usage: wasm/build.sh runtime | program FILE.py OUT.wasm | runtime-wasm | emitter | compiler-wasm | link | {direct|tir} FILE.py OUT.wasm | gc-mark-probe OUT.wasm | gc-globals-probe" >&2; exit 2 ;;
