@@ -9286,9 +9286,11 @@ def text_before(s: str, at: int) -> int:
     if _rt.byte_at(p, at - 1) < 128:
         return at - 1
     start = at - 1
-    while start > 0 and at - start < 4 and _rt.byte_at(p, start) & 192 == 128:
+    for _ in range(3):  # (back over at most 3 continuation bytes: a fixed count, which unrolls)
+        if start == 0 or _rt.byte_at(p, start) & 192 != 128:
+            break
         start -= 1
-    return start if uchar(s, start, at) & 7 == at - start else at - 1
+    return start if u8_point(_rt.offset(p, start), at - start) & 7 == at - start else at - 1
 
 
 @_rt.unchecked
@@ -9312,7 +9314,7 @@ def pys_rt_text_offset(s: str, n: int) -> int:
         point = count
     while point < n:
         pys_rt_text_probe()
-        at += uchar(s, at, len(s)) & 7
+        at += u8_point(_rt.offset(str_bytes(s), at), len(s) - at) & 7
         point += 1
     while point > n:
         pys_rt_text_probe()
@@ -9345,7 +9347,7 @@ def text_index(s: str, at: int) -> int:
         point = count
     while byte < at:
         pys_rt_text_probe()
-        byte += uchar(s, byte, len(s)) & 7
+        byte += u8_point(_rt.offset(str_bytes(s), byte), len(s) - byte) & 7
         point += 1
     while byte > at:
         pys_rt_text_probe()
@@ -9362,7 +9364,7 @@ def text_index(s: str, at: int) -> int:
 @_rt.unchecked
 def text_char(s: str, at: int) -> str:
     # the character at byte offset at, a str of its own: one byte's is runtime.c's one str of it
-    k = uchar(s, at, len(s)) & 7
+    k = u8_point(_rt.offset(str_bytes(s), at), len(s) - at) & 7
     r = pys_rt_byte1(_rt.byte_at(str_bytes(s), at)) if k == 1 else pys_str(_rt.offset(str_bytes(s), at), k)
     _rt.set(r, "Str.chars1", 2)
     return r
@@ -9399,7 +9401,8 @@ def pys_text_ord_at(s: str, i: int) -> int:
         raise IndexError("string index out of range")
     if _rt.get(s, "Str.chars1") == len(s) + 1:
         return _rt.byte_at(str_bytes(s), i)
-    return uchar(s, pys_rt_text_offset(s, i), len(s)) >> 3
+    at = pys_rt_text_offset(s, i)
+    return u8_point(_rt.offset(str_bytes(s), at), len(s) - at) >> 3
 
 
 @_rt.unchecked
@@ -9419,7 +9422,7 @@ def pys_text_next(s: str, at: int) -> int:
         raise IndexError("string index out of range")
     if _rt.byte_at(str_bytes(s), at) < 128:
         return at + 1
-    return at + (uchar(s, at, len(s)) & 7)
+    return at + (u8_point(_rt.offset(str_bytes(s), at), len(s) - at) & 7)
 
 
 @_rt.unchecked
@@ -9471,7 +9474,7 @@ def pys_text_slice_step(s: str, lo: int, hi: int, st: int) -> str:
     at = 0
     i = 0
     while at < len(s):
-        k = uchar(s, at, len(s)) & 7
+        k = u8_point(_rt.offset(str_bytes(s), at), len(s) - at) & 7
         if text_selected(i, lo, st, n):
             m += k
             # (raw bytes of a malformed sequence may join into a valid one at a new seam: only
@@ -9489,7 +9492,7 @@ def pys_text_slice_step(s: str, lo: int, hi: int, st: int) -> str:
     at = 0
     i = 0
     while at < len(s):
-        k = uchar(s, at, len(s)) & 7
+        k = u8_point(_rt.offset(str_bytes(s), at), len(s) - at) & 7
         if text_selected(i, lo, st, n):
             if st < 0:
                 out -= k
@@ -9607,7 +9610,7 @@ def pys_text_list(s: str) -> _rt.Ptr:
     l = pys_list_new(pys_text_len(s))
     at = 0
     while at < len(s):
-        k = uchar(s, at, len(s)) & 7
+        k = u8_point(_rt.offset(str_bytes(s), at), len(s) - at) & 7
         pys_list_append(l, _rt.addr(text_char(s, at)))
         at += k
     return l
