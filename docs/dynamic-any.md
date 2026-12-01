@@ -1690,7 +1690,10 @@ use the same checked boundaries.
 
 The first unsafe operation restarts compilation with hints disabled and the ordinary dependency
 policy above. If that policy also finds an unsafe crossing, its existing full-tracking restart
-still applies. No new runtime error or rejected program is introduced. The shipped `json`
+still applies. A first crossing between two modules that neither is hinted, such as a number of
+a main program that does not opt in reaching a module that does, restarts with full tracking
+directly: the ordinary policy splits those two modules the same way. No new runtime error or
+rejected program is introduced. The shipped `json`
 module uses this hint: the dynamic decoder calls scanner methods without borrowing its numeric
 cursor fields. Direct access to those fields remains accepted and restores tracking. The
 regressions in `tools/test_identity_scope.py` pin the parser layout, test independent synthetic
