@@ -124,6 +124,12 @@ NO_FACTS: dict[str, list[str]] = {}
 ABSENT: dict[str, list[str]] = {}
 # (a domain that union_join gives each key until it gives it its own)
 NO_TAGS: list[str] = []
+# (the index of a list that find_at still searches, which add_once replaces with one of its own
+# once the list outgrows SCAN)
+NO_INDEX: dict[str, int] = {}
+# (a join has a few first keys and booleans, which a list holds without a table's allocations,
+# #1644; a longer list is indexed, so that many keys or booleans cost no more than a table did)
+SCAN = 8
 OWN_D = 1
 OWN_EQ = 2
 OWN_LOADED = 4
@@ -738,23 +744,47 @@ def held_truth_or_yes(s: UnionState) -> bool:
     return s.b1 != "" and (s.m1 >= 0 or s.y1 is not ABSENT)
 
 
-def add_truths(found: list[str], table: dict[str, int], held: str) -> None:
+def find_at(found: list[str], index: dict[str, int], v: str) -> int:
+    # where v is in found, or -1: a list of up to SCAN names is searched, a longer one has index
+    if len(found) <= SCAN:
+        for y in range(len(found)):
+            if found[y] == v:
+                return y
+        return -1
+    return index.get(v, -1)
+
+
+def add_once(found: list[str], index: dict[str, int], v: str) -> dict[str, int]:
+    # v to found, unless found holds it, and found's index (NO_INDEX while found is searched)
+    if find_at(found, index, v) >= 0:
+        return index
+    found.append(v)
+    if len(found) == SCAN + 1:
+        index = {}
+        for y in range(len(found)):
+            index[found[y]] = y
+    elif len(found) > SCAN + 1:
+        index[v] = len(found) - 1
+    return index
+
+
+def add_truths(found: list[str], index: dict[str, int], table: dict[str, int], held: str) -> dict[str, int]:
     # the booleans of a truth table, then the one held inline (held, "" for none), to found, each
-    # once
+    # once (add_once)
     for v in table:
-        if v not in found:
-            found.append(v)
-    if held != "" and held not in found:
-        found.append(held)
+        index = add_once(found, index, v)
+    if held != "":
+        index = add_once(found, index, held)
+    return index
 
 
-def add_implying(found: list[str], table: dict[str, dict[str, list[str]]], held: str) -> None:
+def add_implying(found: list[str], index: dict[str, int], table: dict[str, dict[str, list[str]]], held: str) -> dict[str, int]:
     # and of a table of implications
     for v in table:
-        if v not in found:
-            found.append(v)
-    if held != "" and held not in found:
-        found.append(held)
+        index = add_once(found, index, v)
+    if held != "":
+        index = add_once(found, index, held)
+    return index
 
 
 def held_within(s: UnionState, d: dict[str, list[str]]) -> bool:
@@ -833,8 +863,9 @@ def union_join(a: UnionState, b: UnionState) -> UnionState:
     # (each key's representative is the first key whose pair of representatives (lr, rr) it
     # shares; most lr meet one rr alone, which others holds no table for, and the first key's
     # rr is found again rather than kept. The first keys are two lists rather than a table: a
-    # join has a few, #1644)
+    # join has a few, #1644, and lrat indexes lrs where it has more, find_at)
     lrs: list[str] = []
+    lrat = NO_INDEX
     firsts: list[str] = []
     others: dict[str, dict[str, str]] = {}
     # (the equalities are a's until a key's representative is not: then a table of their own)
@@ -850,14 +881,10 @@ def union_join(a: UnionState, b: UnionState) -> UnionState:
             d[k] = union_tags(left, right)
         lr = join_rep(left, a.eq.get(k, k))
         rr = join_rep(right, b.eq.get(k, k))
-        at = -1
-        for y in range(len(lrs)):
-            if lrs[y] == lr:
-                at = y
-                break
+        at = find_at(lrs, lrat, lr)
         rep = k
         if at < 0:
-            lrs.append(lr)
+            lrat = add_once(lrs, lrat, lr)
             firsts.append(k)
         elif join_rep(b.dom(firsts[at]), b.eq.get(firsts[at], firsts[at])) == rr:
             rep = firsts[at]
@@ -880,12 +907,12 @@ def union_join(a: UnionState, b: UnionState) -> UnionState:
     if len(a.truth) + len(b.truth) + len(a.bt) + len(b.bt) == 0 and not held_truth_or_yes(a) and not held_truth_or_yes(b):
         return state
     # (the booleans that truth or bt holds, a's and then b's, in a list rather than a table: a
-    # join has a few, #1644)
+    # join has a few, #1644, and seen indexes the list where it has more, add_once)
     booleans: list[str] = []
-    add_truths(booleans, a.truth, a.b1 if a.m1 >= 0 else "")
-    add_truths(booleans, b.truth, b.b1 if b.m1 >= 0 else "")
-    add_implying(booleans, a.bt, a.b1 if a.y1 is not ABSENT else "")
-    add_implying(booleans, b.bt, b.b1 if b.y1 is not ABSENT else "")
+    seen = add_truths(booleans, NO_INDEX, a.truth, a.b1 if a.m1 >= 0 else "")
+    seen = add_truths(booleans, seen, b.truth, b.b1 if b.m1 >= 0 else "")
+    seen = add_implying(booleans, seen, a.bt, a.b1 if a.y1 is not ABSENT else "")
+    add_implying(booleans, seen, b.bt, b.b1 if b.y1 is not ABSENT else "")
     for v in booleans:
         yes = union_join_domains(a.conditional_domains(v, True), b.conditional_domains(v, True), keys)
         no = union_join_domains(a.conditional_domains(v, False), b.conditional_domains(v, False), keys)

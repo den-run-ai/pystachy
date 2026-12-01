@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.pystachy_compiler.gen import Gen
-from src.pystachy_compiler import ircheck, union_proof
+from src.pystachy_compiler import ircheck, union_proof, union_state
 from src.pystachy_compiler.ir import Blk, IFn, Ins, NOLABELS, Val, slot_register
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.syntax import Node
@@ -426,6 +426,43 @@ class UnionProofTests(unittest.TestCase):
         before.adopt(union_join(before.conditional("U:%t1", True), before.conditional("U:%t1", False)))
         merged.narrow("U:%t1", [])
         self.assertTrue(state.same(before))
+
+    def test_a_join_of_many_keys_or_booleans_compares_each_name_a_few_times(self):
+        # (union_join keeps a join's first keys' representatives and its booleans in lists, which
+        # a join of a few needs no table for, #1644; past SCAN, an index finds them, or a join of
+        # n independent keys or booleans compared O(n^2) names: counted here through ==)
+        compared = [0]
+
+        class Name(str):
+            def __eq__(self, other):
+                compared[0] += 1
+                return str.__eq__(self, other)
+
+            __hash__ = str.__hash__
+
+        n = 400
+        keys = [f"U:%t{i}" for i in range(n)]
+
+        def state(booleans):
+            s = UnionState({}, ["?", "int", "str"])
+            for k in keys:
+                s.set(k, ["int", "str"])
+            for i in range(booleans):
+                s.cond(Name(f"%b{i}"), True)
+            return s
+
+        reps = {k: Name("v:" + k) for k in keys}
+        for booleans in (0, n):
+            with self.subTest(booleans=booleans), patch.dict(union_state.VALUE_REPS, reps):
+                left, right = state(booleans), state(booleans)
+                compared[0] = 0
+                merged = union_join(left, right)
+                self.assertEqual(len(merged.d), n)
+                self.assertEqual(len({merged.eq[k] for k in keys}), n)
+                self.assertEqual(merged.truth, {f"%b{i}": 2 for i in range(booleans)})
+                # (a boolean's own table reads and writes compare it about 20 times, n or 2n
+                # times as many without the index)
+                self.assertLess(compared[0], 40 * n)
 
     def test_retain_rebases_each_group_on_its_least_kept_key(self):
         # (retain rebases equalities in place rather than rebuilding them in sorted order, #1644:
