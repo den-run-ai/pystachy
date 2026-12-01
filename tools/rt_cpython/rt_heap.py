@@ -647,11 +647,17 @@ class CSide:
 
     def pys_rt_raise_args(self, kind, msg, args):
         # runtime.c's raise of kind(...) whose str() is msg and whose repr() shows args: CPython's
-        # exception of those args, which must make msg, holding their text for rtcheck's repr
+        # exception of those args, which must make msg, holding their text for rtcheck's repr. A
+        # codec's error keeps the arguments it was made with when its decoder raises it for a
+        # later error, whose position and reason (in msg) it then holds
         def text(s):
             return (s.text() if isinstance(s, Str) else s).encode("latin-1").decode("utf-8", "surrogatepass")
         import builtins
+        import re
         e = getattr(builtins, text(kind))(*ast.literal_eval("(" + text(args) + ",)"))
+        at = re.search(r" in position (\d+)(?:-(\d+))?: (.*)\Z", text(msg), re.S) if isinstance(e, UnicodeError) else None
+        if at:
+            e.start, e.end, e.reason = int(at[1]), int(at[2] or at[1]) + 1, at[3]
         if str(e) != text(msg):
             raise Fault(f"{text(kind)}({text(args)}) makes the message {str(e)!r}, not {text(msg)!r}")
         e.pys_args = text(args)

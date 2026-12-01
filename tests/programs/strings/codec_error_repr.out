@@ -30,4 +30,6 @@ UnicodeEncodeError('latin-1', 'café €', 5, 6, 'ordinal not in range(256)')
 'latin-1' codec can't encode character '\u20ac' in position 5: ordinal not in range(256)
 UnicodeDecodeError UnicodeDecodeError('ascii', b'a\xffb', 1, 2, 'ordinal not in range(128)')
 UnicodeEncodeError UnicodeEncodeError('latin-1', '€', 0, 1, 'ordinal not in range(256)')
+UnicodeDecodeError('utf-8', b'\xed\xa0\x80\xff', 0, 1, 'invalid continuation byte')
+'utf-8' codec can't decode byte 0xff in position 3: invalid start byte
 [exit 1]

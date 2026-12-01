@@ -42,4 +42,9 @@ try:
     "€".encode("latin-1")
 except UnicodeError as e:
     print(type(e).__name__, repr(e))
+try:
+    b"\xed\xa0\x80\xff".decode("utf-8", "surrogatepass")
+except UnicodeDecodeError as e:
+    print(repr(e))  # (CPython's exception, made for the surrogate the handler took, keeps its arguments)
+    print(str(e))
 b"ok \xc3\xa9".decode("utf-8").encode("ascii")  # (uncaught: the last line of its traceback)

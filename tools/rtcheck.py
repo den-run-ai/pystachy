@@ -1952,6 +1952,9 @@ def fuzz_unicode_case():
 
 def fuzz_bytes():
     # runtime.py's bytes operations against CPython's bytes methods and codecs
+    for s, enc, errs in [(b"\xed\xa0\x80\xff", "utf-8", "surrogatepass"), (b"a\xed\xb0\x80b\xed\xa0\x80\xc3 ", "utf-8", "surrogatepass")]:
+        # (a later error raises the exception CPython made for the first, which keeps its arguments)
+        same("bytes.decode error", erepr(rt.pys_bytes_decode, bt(s), enc, errs), erepr(lambda: s.decode(enc, errs)), (s, enc, errs))
     for _ in range(N):
         s = data()
         n = data(3)
