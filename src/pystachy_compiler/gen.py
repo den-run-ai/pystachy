@@ -1794,6 +1794,8 @@ class Gen:
         self.joinspans: list[str] = []
         self.joinreplays = 0  # (function bodies compiled again with the joins they found: joins_again)
         self.replaying: list[str] = []  # (the joins of the body being compiled again so, until it reads them)
+        self.materialized: list[FnInfo] = []  # inherited methods given their own bodies (materialize), in order
+        self.dynwlog: list[str] = []  # the locals dyn_widen made dynamic, "function\0name", in order (tried_back)
         self.final = True
         # comparison methods (Class.method) that @o.x.<class> does not call with an Any value, as
         # their call with one did not compile on an earlier pass (dyn_xbody); the ones this pass

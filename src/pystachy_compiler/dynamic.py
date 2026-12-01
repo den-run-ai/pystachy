@@ -2985,6 +2985,8 @@ def gen_dyn_widen(self, name: str, t: str) -> bool:
         return False
     if f.ll not in self.dynwide:
         self.dynwide[f.ll] = {}
+    if name not in self.dynwide[f.ll]:
+        self.dynwlog.append(f.ll + "\x00" + name)  # (for tried_back)
     self.dynwide[f.ll][name] = True
     return True
 
@@ -7043,9 +7045,11 @@ def gen_tried(self) -> Tried:
                len(self.strvals), len(self.consts), len(self.globs), len(self.gcroots), len(self.holes), len(self.holeops), len(self.holefns), len(self.openfns),
                len(self.instfns), len(self.undo_names), len(self.undo_holes), len(self.dynboxes), len(self.cvars), len(self.cvos), len(self.cshadowed), len(self.impg), len(self.compiled_fns), len(WRITES), len(LIBS), len(LINKDL),
                len(self.classes), len(self.specdone), len(self.nts), len(self.lazy), len(self.funcs), len(self.hintread), len(self.hintscan), len(self.joinspans), len(self.gidbox), len(self.ncand),
-               len(self.plogk), len(self.vnodes), len(self.reflrecs), len(self.dispatchers)]
+               len(self.plogk), len(self.vnodes), len(self.reflrecs), len(self.dispatchers),
+               len(self.materialized), len(self.aliases), len(self.bsub), len(self.adapters), len(self.wide), len(self.dynrets),
+               len(self.dynrline), len(self.dynseen), len(self.dynwlog)]
     t.counts = [self.template_instances, self.template_retained, self.pdry, self.ncasts, self.template_bytes, self.ngenexp, 1 if self.fieldnames else 0,
-                self.pseq, self.pcall]
+                self.pseq, self.pcall, self.ncv]
     t.soft = self.soft
     t.mcall = self.mcall
     t.anyopt = self.anyopt
@@ -7205,6 +7209,23 @@ def gen_tried_back(self, t: Tried) -> None:
         del self.reflrecs[k]  # (its constant is in consts, trimmed above: made again where code asks)
     for k in list(self.dispatchers)[z[55] :]:
         del self.dispatchers[k]  # (its function is in fns, trimmed above)
+    while len(self.materialized) > z[56]:
+        # (its body was written into its declaration, which undo_writes_to took back above)
+        self.materialized.pop().pending = True
+    for k in list(self.aliases)[z[57] :]:
+        del self.aliases[k]  # (the names a module's code imported from typing: declared again where it runs)
+    trim_dict_str(self.bsub, z[58])
+    trim_dict_str(self.adapters, z[59])  # (and ncv, below: its function is in fns, trimmed above)
+    trim_dict_bool(self.wide, z[60])
+    # (the dynamic storage it asked for, dyn_widen: asked for again where the compile again stores)
+    trim_dict_str(self.dynrets, z[61])
+    trim_dict_int(self.dynrline, z[62])
+    trim_dict_bool(self.dynseen, z[63])
+    while len(self.dynwlog) > z[64]:
+        at = self.dynwlog.pop().split("\x00")
+        del self.dynwide[at[0]][at[1]]
+        if len(self.dynwide[at[0]]) == 0:
+            del self.dynwide[at[0]]
     self.template_instances = t.counts[0]
     self.template_retained = t.counts[1]
     self.pdry = t.counts[2]
@@ -7214,6 +7235,7 @@ def gen_tried_back(self, t: Tried) -> None:
     self.fieldnames = t.counts[6] == 1  # (its table is a constant, which consts gives back)
     self.pseq = t.counts[7]
     self.pcall = t.counts[8]
+    self.ncv = t.counts[9]
     self.soft = t.soft
     self.mcall = t.mcall
     self.hintn = t.hintmark
@@ -7286,7 +7308,10 @@ def gen_joins_again(self, f: FnInfo, t: Tried, retry: Rejoin | None) -> list[str
     # assigned None of a function compiled in this span (whose join prefix it scanned: function_body):
     # joins are not independent (a location is typed by its first store), and one of another
     # location, found before or after, would see these installed earlier than the program's next
-    # pass would install them, as local_again also refuses
+    # pass would install them, as local_again also refuses. A parameter's, a callable's or a
+    # container's items are not replayed: widening them changes which specializations calls make;
+    # nor a module variable's, whose span, the module's code, changes records of functions and
+    # classes that nothing takes back yet (their parameter types, field globals: #1804)
     own = [p for p in self.hintscan if self.hintscan[p] >= t.hintmark and p.endswith("|") and not p.startswith("none:")]
     for k in self.newhints:
         local = k[len("none:"):] if k.startswith("none:") else k
