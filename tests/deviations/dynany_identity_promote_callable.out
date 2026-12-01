@@ -1,0 +1,4 @@
+indirect function False False True
+indirect method False False True
+Callable parameter False False True
+[exit 0]
