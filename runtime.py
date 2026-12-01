@@ -10812,9 +10812,10 @@ def dyn_binop(a: _rt.Ptr, b: _rt.Ptr, op: int, inplace: int, promote: int) -> _r
         if ka != kb:
             raise TypeError("can only concatenate " + dname(a) + ' (not "' + dname(b) + '") to ' + dname(a))
         return dyn_concat(a, b)
-    if dset(a) and dset(b) and (op == 1 or op >= 9):
+    if dset(a) and dset(b) and (op == 1 or 9 <= op <= 11):
         # s - t, s & t, s | t and s ^ t of sets and frozensets: a new one of the left operand's
-        # type, as set_sub, set_and, set_or and set_xor make it (the typed operators' functions)
+        # type, as set_sub, set_and, set_or and set_xor make it (the typed operators' functions;
+        # divmod() of them is unsupported)
         sa = dlist(a)
         sb = dlist(b)
         if op == 1:
@@ -10829,9 +10830,10 @@ def dyn_binop(a: _rt.Ptr, b: _rt.Ptr, op: int, inplace: int, promote: int) -> _r
         r = pys_dict_copy(dlist(a))
         pys_dict_update(r, dlist(b))
         return pys_dyn_ref(pys_rt_dyntype_dict(), r)
-    if inplace != 0 and op == 2 and (ka == 6 or ka == 8):
+    if inplace != 0 and op == 2 and (ka == 6 or ka == 8 or ka == 13 or ka == 14):
         # (CPython's *= repeats a sequence on the right only where the left operand's type has no
-        # sequence methods: a dict's and an object's have them, though no repeat)
+        # sequence methods: a dict's, a set's, a frozenset's and an object's have them, though no
+        # repeat)
         return dyn_unsupported(a, b, op, inplace)
     if op == 2 and (dseq(a) or dseq(b)):
         if dseq(a):
@@ -10862,7 +10864,7 @@ def dyn_inplace(a: _rt.Ptr, b: _rt.Ptr, op: int, promote: int) -> _rt.Ptr:
     if ka == 6 and op == 10:
         pys_dyn_update(dlist(a), b)
         return a
-    if ka == 13 and dset(b) and (op == 1 or op >= 9):
+    if ka == 13 and dset(b) and (op == 1 or 9 <= op <= 11):
         s = dlist(a)
         o = dlist(b)
         if op == 10:

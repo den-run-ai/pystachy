@@ -1098,9 +1098,6 @@ def fuzz_dyn_arith():
                     continue  # (an int ** or << that is past 64 bits all the same, which CPython would take too long to make)
                 if op == 5 and isinstance(x, str):
                     continue  # (the program formats a str's %, as str.__mod__ does, before it asks for Any's arithmetic)
-                sets = isinstance(x, (set, frozenset)) and isinstance(y, (set, frozenset))
-                if op == 12 and sets or op == 2 and isinstance(x, (set, frozenset)) and isinstance(y, (str, list, tuple)):
-                    continue  # (KNOWN: runtime.c's divmod() of sets and *= of a set and a sequence)
                 for promote in (False, True):
                     w = want(C.DYN_OPS[op], promote, x, y)
                     f = rt.pys_dyn_binop_promote if promote else rt.pys_dyn_binop
