@@ -1789,15 +1789,14 @@ program's classes crosses as itself: its class's layout, not the code that reads
 of its fields keep a companion box, so a number read through `Any` from a field of that code's
 class is a new object at each read ([deviation](../tests/deviations/dynany_identity_scope_fields.py)).
 Strings, bytes, bools, `None`, `Any` values, files and containers of these and of objects cross
-as they are. A store into a tracking module's variable or field, from either side, leaves its
+as they are, and so does a function value: every function keeps the program's calling
+convention, in which that code passes null companions and gives none back. A store into a tracking module's variable or field, from either side, leaves its
 companion null or the box of the stored object, so a later read never finds an older object
 ([test](../tests/programs/inference/dynany_identity_scope_stores.py)).
 
 Storage that keeps numbers' companions in tracking code still compiles the program again from
 the start with every module tracking identity, which gives the same IR as before this split: a
-list, dict, set or runtime-length tuple of numbers, a generator that yields numbers, or a
-function value that crosses or becomes an `Any` value (a `Callable` that takes and gives back
-none of these may cross from that code).
+list, dict, set or runtime-length tuple of numbers, or a generator that yields numbers.
 
 Without an identity-inert hint, a program whose main module opts in, or whose every
 module a module that opts in imports, is unaffected; one
@@ -1822,8 +1821,7 @@ Calls may also exchange strings, bytes, bools, `None`, boxed values and storage 
 numeric companion in any module, including recursive `JSONValue` storage. A hinted class may
 cross directly as a typed handle, and its object may become an `Any` value, whose fields' numbers
 are new objects at each read. Numeric lists, runtime-length tuples, dicts and sets of
-numbers, a hinted function made an `Any` value, and mixed tracked and hinted
-inheritance discard the hint. Numeric list operations inside the module also discard it,
+numbers and mixed tracked and hinted inheritance discard the hint. Numeric list operations inside the module also discard it,
 because searches and equality can observe a shared NaN even when nothing numeric crosses a
 module boundary.
 

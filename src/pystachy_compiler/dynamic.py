@@ -234,8 +234,8 @@ def gen_identity_inert(self, t: str, seen: list[str], handle: bool = False, valu
         return value
     if u in self.classes:
         return objects or (handle and self.classes[u].mod in self.idhint)
-    if objects and (u in ["file", "exc", "exctype"] or is_clsval(u)):
-        return True  # (other handles)
+    if objects and (u in ["file", "exc", "exctype", "env"] or is_clsval(u) or is_fn(u) or is_callable(u)):
+        return True  # (other handles: a function keeps the program's calling convention, identity_abi)
     if objects and is_gen(u):
         return self.identity_inert(gelem(u), seen + [u], False, False, objects)  # (a number's promise is its companion)
     if u.startswith("rec["):
@@ -323,8 +323,6 @@ def gen_identity_box(self, v: Val, t: str) -> None:
     # layout says which of its fields an Any value's reads find a companion in (ClassInfo.fbox),
     # whichever code made it or reads it; a number of a field without one is a new object there
     here = self.fn_home(self.curfn)
-    if len(self.idhint) > 0 and (is_fn(t) or is_callable(t)):
-        self.identity_event("function as an Any value with identity-inert modules")
     if here == "?" or here not in self.idoff:
         return
     hinted = here in self.idhint
@@ -332,8 +330,6 @@ def gen_identity_box(self, v: Val, t: str) -> None:
         # Dynamic iterator dispatch must not interpret an untracked numeric
         # promise as a box. Nested generators can expose that channel later.
         self.identity_event("generator as an Any value", hinted)
-    if is_fn(t) or (is_callable(t) and not self.identity_free(t)):
-        self.identity_event("function as an Any value", hinted)
 
 
 def gen_rtdata(self, sym: str) -> str:
