@@ -131,7 +131,7 @@ USER = {"pys_obj_eq", "pys_obj_cmp", "pys_obj_repr", "dyn_user_iter", "dyn_user_
 # an A every effect, as it does for an O (Gen.opfx). The walks of other entries do not look into
 # them, as they do not into user code; the dyn.* entries are checked from their own bodies.
 # pys_rt_dyn_set_key looks a set up in a set of Any values (a table of descriptor A) as a frozenset
-DYN_WALKS = {"pys_dyn_eq", "pys_dyn_cmp", "pys_dyn_hash", "dyn_eqitem", "pys_rt_dyn_eqitem", "pys_rt_dyn_set_key"}
+DYN_WALKS = {"pys_dyn_eq", "pys_dyn_cmp", "pys_dyn_hash", "pys_rt_dyn_eqitem", "pys_rt_dyn_set_key"}
 # the functions that walk a value by its descriptor (its static type), reading the lists and dicts in
 # it: runtime.py's walks, their entry points, and runtime.c's names for them
 BY_DESC = {"eqv", "opv", "repr", "eqitem", "eqpair", "big_eq", "pys_rt_eqv", "pys_rt_opv", "pys_rt_repr_to", "pys_rt_eqitem",
@@ -798,6 +798,8 @@ def main():
         for f, ops in rpy_ops.items():
             for op, x, d in ops:
                 g = pys.rtsym(x) if op == "rt" else x[1:] if op == "call" else ""
+                if op == "call" and g in DYN_WALKS:
+                    continue  # (a dynamic value's walk, runtime.py's own: its effects are the op's boundary's, as above)
                 # (an operation whose entry says U? runs user code where its descriptor holds a
                 # class, as one that lowers to a function of runtime.c: Gen.opfx. R? is each
                 # function's own, from the linked runtime)

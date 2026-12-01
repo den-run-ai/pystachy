@@ -918,6 +918,76 @@ def dict_table(d, mode):
     return out, ""
 
 
+def fuzz_dyn_sets():
+    # runtime.py's operations on Any values that are sets and frozensets (sets of Any values, whose
+    # elements are boxes of ints and strs) against CPython's: truth, len(), == and !=, the orderings
+    # (subsets and supersets, of either kind), hash() (a frozenset's, of CPython's hashes of its
+    # elements where they are ints; a set's TypeError) and `in`, where a set is looked up in a set
+    # of Any values as the frozenset of its elements
+    global fails, cases
+    for round in range(max(1, N // 10)):
+        HEAP.reset()
+        C.setup()
+        any_desc = HEAP.new_str(b"A", 0)
+        strs = round % 3 == 0  # (strs too: a str's hash is not CPython's, so then no hash is compared)
+        pool = [0, 1, 2, 3, -1, 7, 8, 16, (1 << 61) - 1] + (["", "a", "b", "ab"] if strs else [])
+
+        def box(x):
+            if isinstance(x, str):
+                return C.new_box("str", HEAP.new_str(x.encode(), 0))
+            if isinstance(x, frozenset):
+                return any_set(x, True)
+            return C.new_box("int", x)
+
+        def any_set(xs, frozen):
+            s = rt.pys_set_new(any_desc)
+            for x in xs:
+                rt.pys_set_add(s, HEAP.of(box(x)))
+            return C.new_box("frozenset" if frozen else "set", HEAP.of(s))
+
+        def pick():
+            return {R.choice(pool) for _ in range(R.randrange(5))}
+
+        def py(xs, frozen):
+            return frozenset(xs) if frozen else set(xs)
+
+        def show(xs, frozen):
+            return ("frozenset" if frozen else "set") + repr(sorted(xs, key=repr))
+
+        a, b = pick(), pick()
+        if R.randrange(3) == 0:
+            b = set(a)  # (equal sets, as often as not of the other kind)
+        fa, fb = R.randrange(2) == 1, R.randrange(2) == 1
+        x, y = any_set(a, fa), any_set(b, fb)
+        pa, pb = py(a, fa), py(b, fb)
+        args = (show(a, fa), show(b, fb))
+        same("Any truth", outcome(rt.pys_dyn_truth, x), ("ok", int(bool(pa))), args[:1])
+        same("Any len", outcome(rt.pys_dyn_len, x), ("ok", len(pa)), args[:1])
+        same("Any ==", outcome(rt.pys_dyn_eq, x, y), ("ok", int(pa == pb)), args)
+        same("Any !=", outcome(rt.pys_dyn_ne, x, y), ("ok", int(pa != pb)), args)
+        for op, f in enumerate((lambda: pa < pb, lambda: pa <= pb, lambda: pa > pb, lambda: pa >= pb)):
+            same("Any " + ("<", "<=", ">", ">=")[op], outcome(rt.pys_dyn_cmp, x, y, op), ("ok", int(f())), args)
+        want = ref(lambda: hash(pa))
+        got = outcome(rt.pys_dyn_hash, x)
+        if want[0] == "TypeError":
+            # (a set's: the model's message would join its strs as empty ones, so only the class)
+            same("Any hash of a set", got[0], "TypeError", args[:1])
+        elif strs:
+            same("Any hash of equal frozensets", got == outcome(rt.pys_dyn_hash, any_set(set(a), True)), True, args[:1])
+        else:
+            same("Any hash", got, want, args[:1])
+        k = R.choice(pool)
+        same("Any in", outcome(rt.pys_dyn_contains, x, box(k)), ("ok", int(k in pa)), args[:1] + (k,))
+        # a set of frozensets, looked up by a set of the same elements and by a frozenset
+        inner = frozenset(pick())
+        outer = {inner, frozenset(pick())}
+        o = any_set(outer, R.randrange(2) == 1)
+        q = pick() if R.randrange(2) else set(inner)
+        for frozen in (False, True):
+            same("Any set in a set of frozensets", outcome(rt.pys_dyn_contains, o, any_set(q, frozen)), ("ok", int(frozenset(q) in outer)),
+                 (show(inner, True), show(q, frozen)))
+
+
 def fuzz_dicts():
     # runtime.py's dicts against CPython's, an operation at a time: the result or the error, then
     # the table, whose entries are CPython's items in CPython's order. Int keys, str keys in
@@ -2615,6 +2685,7 @@ if ONLY in ("", "memory", "lists"):
     check_model()
 if ONLY in ("", "memory", "sets"):
     fuzz_sets()
+    fuzz_dyn_sets()
 if ONLY in ("", "memory", "dicts"):
     fuzz_dicts()
 if ONLY in ("", "memory", "walks"):
