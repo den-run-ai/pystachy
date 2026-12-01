@@ -1,6 +1,7 @@
 // The code mode hosts without Node (web.mjs, web_worker.mjs, wasi.mjs): under Node, then in
 // Chromium where Playwright is installed. Needs wasm/build.sh runtime-wasm and compiler-wasm.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -292,6 +293,26 @@ test("worker code mode runs guests on Node's worker threads", async () => {
     }
   } finally {
     mode.close();
+  }
+});
+
+test("worker code mode runs in a Node host given its script as a string", () => {
+  // (Node rejects --input-type, -e and -p in a worker that runs a file: the host leaves them out)
+  const href = (name) => JSON.stringify(new URL(name, import.meta.url).href);
+  const path = (name) => JSON.stringify(join(root, "build/wasm", name));
+  const script = `import { readFileSync } from "node:fs";
+const { createWorkerCodeMode } = await import(${href("./web_worker.mjs")});
+const { bundle } = await import(${href("./bundle.mjs")});
+const mode = createWorkerCodeMode({
+  runtime: readFileSync(${path("runtime.wasm")}), compiler: readFileSync(${path("wasm_from_source.wasm")}), library: bundle(),
+});
+const status = await mode.codeMode('print("from a string")\\n', { stdout: (bytes) => process.stdout.write(bytes) });
+mode.close();
+console.log("status", status);
+`;
+  for (const options of [["--input-type=module", "-e"], ["--input-type", "module", "--eval"]]) {
+    const result = spawnSync(process.execPath, [...options, script], { encoding: "utf8" });
+    assert.deepEqual([result.stdout, result.stderr], ["from a string\nstatus 0\n", ""], options.join(" "));
   }
 });
 
