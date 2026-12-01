@@ -270,8 +270,9 @@ The `rt-abi` contract compares clang's `offsetof`/`sizeof` probes with that cons
 checks literal header values against their bytes, so exchanging same-typed cache fields
 cannot pass merely because their LLVM types match.
 
-The records of `runtime.c` that compiled code reads, writes or emits as constants (`Str`,
-`List`, `DynType`, class reflection records and others) have one layout definition: `RTRECORDS`
+The records of `runtime.c` that compiled code reads, writes or emits as constants, and that
+`runtime.py` reads and writes by field (`Str`, `List`, `DynType`, class reflection records and
+others), have one layout definition: `RTRECORDS`
 in `specs.py` lists each record's fields in order, each a 64-bit word or a pointer. Lowering
 derives the records' LLVM types from it, so each target's ABI places their fields, and
 `STR_HEADER_SIZE` is the `Str` record's size. `wasm/tir_wasm.py` takes wasm32's byte offsets
