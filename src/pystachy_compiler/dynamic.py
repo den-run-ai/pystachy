@@ -189,11 +189,15 @@ def gen_global_identity(self, name: str) -> bool:
     return dynamic_program() and owner(name) not in self.idoff
 
 
-def gen_identity_event(self, why: str) -> None:
+def gen_identity_event(self, why: str, hinted: bool = True) -> None:
     # a crossing between code that tracks numeric identity and code that does not, which could
     # carry a number's identity (identity_modules): retry without hints first, then
-    # with every module tracking if the ordinary split also finds such a crossing
+    # with every module tracking if the ordinary split also finds such a crossing. hinted: whether
+    # an identity-inert module may be on either side; a crossing between two modules that neither
+    # is hinted crosses the same way in the closure without hints, so the driver goes straight to
+    # every module tracking (idhinted)
     self.idevent = why
+    self.idhinted = hinted
     raise Rejoin()
 
 
@@ -262,7 +266,7 @@ def gen_identity_call(self, f: FnInfo) -> None:
         return
     if here in self.idoff and all(self.identity_free(t) for t in f.ptypes) and (self.identity_free(f.ret) or numeric_identity(f.ret)):
         return
-    self.identity_event(f"call of {f.name}()")
+    self.identity_event(f"call of {f.name}()", False)  # (neither side is hinted: see above)
 
 
 def gen_identity_global(self, name: str, t: str, store: bool) -> None:
@@ -279,7 +283,7 @@ def gen_identity_global(self, name: str, t: str, store: bool) -> None:
         return
     if here in self.idoff and (self.identity_free(t) or (not store and numeric_identity(t))):
         return
-    self.identity_event(f"module variable {name}")
+    self.identity_event(f"module variable {name}", False)
 
 
 def gen_identity_field(self, ci: ClassInfo, t: str, store: bool) -> None:
@@ -295,7 +299,7 @@ def gen_identity_field(self, ci: ClassInfo, t: str, store: bool) -> None:
         return
     if here in self.idoff and (self.identity_free(t) or (not store and numeric_identity(t))):
         return
-    self.identity_event(f"attribute of {ci.name}")
+    self.identity_event(f"attribute of {ci.name}", False)
 
 
 def gen_identity_box(self, v: Val, t: str) -> None:
@@ -313,14 +317,15 @@ def gen_identity_box(self, v: Val, t: str) -> None:
             self.identity_event(f"{t} object as an Any value")
     if here == "?" or here not in self.idoff:
         return
+    hinted = here in self.idhint
     if (t == "int" or t == "float") and v.idfrom == "" and v.idslot == "" and not v.lit:
-        self.identity_event("number as an Any value")
+        self.identity_event("number as an Any value", hinted)
     if is_gen(t) and not self.identity_free(gelem(t)):
         # Dynamic iterator dispatch must not interpret an untracked numeric
         # promise as a box. Nested generators can expose that channel later.
-        self.identity_event("generator as an Any value")
+        self.identity_event("generator as an Any value", hinted)
     if is_fn(t) or (is_callable(t) and not self.identity_free(t)):
-        self.identity_event("function as an Any value")
+        self.identity_event("function as an Any value", hinted)
 
 
 def gen_rtdata(self, sym: str) -> str:

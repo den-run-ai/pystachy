@@ -73,6 +73,7 @@ class StateProbeTests(unittest.TestCase):
                 self.gtypes = {}
                 self.idevent = ""
                 self.idhint = {}
+                self.idhinted = True
                 generations.append(self)
 
             def program(self, source):
@@ -377,6 +378,7 @@ class StateProbeTests(unittest.TestCase):
                 self.newwant = {}
                 self.idevent = ""
                 self.idhint = {}
+                self.idhinted = True
                 generations.append(self)
 
             def program(self, source):
@@ -425,6 +427,7 @@ class StateProbeTests(unittest.TestCase):
                 self.newwant = {}
                 self.idevent = ""
                 self.idhint = {}
+                self.idhinted = True
                 generations.append(self)
 
             def program(self, source):
@@ -446,6 +449,48 @@ class StateProbeTests(unittest.TestCase):
         with patch.dict(driver.compile_program.__globals__, Gen=FakeGen, Loader=FakeLoader):
             self.assertEqual(driver.compile_program("probe.py", "", [], ""), "full tracking")
         self.assertEqual(len(generations), 3)
+
+    def test_unhinted_crossing_goes_straight_to_full_tracking(self):
+        # (a crossing between two modules that neither is hinted splits them the same way without
+        # hints, so the hint retry would only fail again: idhinted False skips it)
+        generations = []
+        test = self
+
+        class FakeLoader:
+            def __init__(self, dirs):
+                pass
+
+            def program(self, path, source):
+                return source
+
+        class FakeGen:
+            def __init__(self):
+                self.newhints = {}
+                self.newx = {}
+                self.newwant = {}
+                self.idevent = ""
+                self.idhint = {}
+                self.idhinted = True
+                generations.append(self)
+
+            def program(self, source):
+                test.assertEqual(self.hints, {})
+                test.assertEqual(self.xnot, {})
+                if len(generations) == 1:
+                    test.assertTrue(self.idtry)
+                    test.assertFalse(self.idfull)
+                    self.idhint = {"hinted": True}
+                    self.idhinted = False
+                    self.newhints["dirty"] = "int"
+                    self.idevent = "call of main$f()"
+                    raise Rejoin()
+                # (gen_identity_modules reads idtry only without idfull)
+                test.assertTrue(self.idfull)
+                return "full tracking"
+
+        with patch.dict(driver.compile_program.__globals__, Gen=FakeGen, Loader=FakeLoader):
+            self.assertEqual(driver.compile_program("probe.py", "", [], ""), "full tracking")
+        self.assertEqual(len(generations), 2)
 
     def test_each_missing_rewind_is_detected(self):
         source = inspect.getsource(driver.compile_program)
