@@ -224,6 +224,7 @@ RTRECORDS: dict[str, str] = {
     "Dyn": "t* v",
     "DynType": "kind desc* name* cls base* flags iter* next* len*",
     "ReflRec": "name* qual* mod* flags nnames names* nfields fields*",
+    "TextHint": "s* byte point",
     "ReflName": "name* kind",
     "ReflField": "name* desc* off flag",
     "ExcClass": "kind* disp* str* repr* exit*",
