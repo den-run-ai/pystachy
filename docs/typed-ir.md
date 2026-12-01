@@ -487,6 +487,7 @@ one, whatever block defines it.
 | `object` | a %ptr as a closed union of classes: the object that a box of the union holds (Gen.cmp_object's phi), which only a ptr.cmp, a mach.load of its class word (an int or a %ptr) and member casts read |
 | `member` | an object cast's value as one of its union's classes or a class derived from one: Gen.cmp_alts makes one for each class it tells apart, beside the object cast, and only code that a test of the object's class leads to reads it |
 | `opaque` | a reference as a str, and back, in lib/_pystachy_copy.py, whose deep-copy memo keeps any reference as a str |
+| `raw` | a reference as runtime mode's raw address (an rtptr, runtime.py's _rt.Ptr), and back: the runtime reads its own layouts through it |
 
 <!-- typed-ir-ops: end -->
 
@@ -774,6 +775,7 @@ operators/conversions and extra metadata. These operations are pure; frontend gu
 retain responsibility for bounds, overflow and division checks. `select` also checks
 its boolean condition and matching result/value types.
 
+A `sext` cast widens a 32-bit word that `_rt.i32_at` loads.
 Runtime mode's wide primitives (`_rt.mul_hi`, `_rt.udiv_wide`, `_rt.urem_wide`) compute in `%i128`.
 `scalar.bin` and `scalar.cmp` accept that type, and `scalar.cast` only extends an `int`
 to it (`zext`) and truncates it back (`trunc`); no value of it is stored, selected or
@@ -802,7 +804,18 @@ explicit operands and indices. For a DynType address the index selects the name,
 flags field of the runtime record. A classrec index selects the reflection record flags.
 A `list.header` or `dict.header` index selects a member of a fresh builtin container when initializing a subclass.
 Lowering uses the target ABI to place those fields. String alias/range metadata and in-bounds addressing are finite
-choices checked before lowering. These operations preserve the existing effects,
+choices checked before lowering.
+
+Runtime mode adds the storage that `runtime.py` reads and writes itself
+([machine memory](runtime-in-subset.md#machine-memory)). A `rec.<Record>` element of
+`mach.addr` addresses a field of one of `runtime.c`'s records (`RTRECORDS`) by its index;
+the index after the last field gives the address past the record, and so its size.
+Lowering addresses the field through the record's LLVM type, so the target's layout places
+it. A `%i32` element indexes 32-bit words. The metadata `rt.word`, `rt.int` and `rt.ptr`
+tag a load or a store of an item array's word, a record's word and a record's address:
+three alias classes of runtime mode's module, which the verifier admits only there. A
+value that `runtime.py` keeps as a raw address has the native reference type `rtptr`
+(`_rt.Ptr`); the `raw` cast reads any reference as one and back. These operations preserve the existing effects,
 layout and guard order; they do not introduce unchecked Python operations.
 
 The generator operations mark an LLVM switched-resume coroutine's structure (see
@@ -1220,7 +1233,8 @@ decides a fixed tuple's slots while its function is printed.
   to the classes its module declares, `fields.tir` its `field.addr` rule to their structs
   (see [text form](#text-form)), and `structure.tir` its [control-flow](#control-flow) rules.
 - `tools/test_typed_ir_compile.py` (in `make check-fast`) prints a sample of programs' modules,
-  compiles them from text and requires the compiler's LLVM byte for byte;
+  verifies and compiles them from text and requires the compiler's LLVM byte for byte, and a
+  module whose text breaks a verifier rule is not lowered;
   `tools/typed_ir_text.py roundtrip` measures it for any programs.
 - `make check-runtime` checks runtime signature/effect declarations.
 - `make irsame` and `make irsame-py` compare a refactor's IR, diagnostics and exit status with a
@@ -1274,7 +1288,7 @@ layouts, which the verifier reads (the module's other attributes and lowering's 
 below, are left out here):
 
 ```text
-module version=2 complete opts=[...] {
+module version=3 complete opts=[...] {
   class Both base=Storage roles=[Reader] tag=1 fields=[" class":int value:int " Storage.0":bool " Storage.box.0":dyn] flags=[value:2] boxes=[value:3]
   class Reader overlaps=[Storage] tag=2 fields=[" class":int]
   class Storage overlaps=[Reader] tag=3 fields=[" class":int value:int] flags=[value:2] boxes=[value:3]
@@ -1310,7 +1324,7 @@ program with a class, a dict filled after it was made empty and a recursive func
 its declarations left out):
 
 ```text
-module version=2 complete opts=[charslots listget listguard dictfuse tupleiter listfast moduleints fieldtbaa tupleret unionslots nullcheck allocelide callbacks] {
+module version=3 complete opts=[charslots listget listguard dictfuse tupleiter listfast moduleints fieldtbaa tupleret unionslots nullcheck allocelide callbacks] {
   class Point fields=[x:int y:int]
   hole 1 type=dict[str,int]
   global @g.counts type=dict[?,?]
@@ -1348,16 +1362,31 @@ function @f.fact(n: int) -> int effects="R I" name=fact rdepth=%t1 closed {
 | `IFn.ps`, `pads` and `n` | derived from the parameters not typed `None`, the landing ops and the largest number the function names (its casts' too); the printer names a function whose `ps` or `pads` differ `unsupported` |
 | Lowering's own state (`Gen.out`, `tbaa`, `ftags`, `coros`, `rangeused` and its other flags) | none: lowering starts it empty |
 
+The module also holds what the [verifier](#validation) reads beyond its functions, classes and
+holes:
+
+| What the verifier reads | In the text |
+|---|---|
+| The tag number of each type a union holds (`Gen.utags`), each module global's type (`gtypes`), each named recursive type (`recursive`), the exception classes whose objects are made (`xcls`, which `opfx` reads of an `E` call) | module attributes `unions`, `globaltypes`, `recursive`, `excclasses` |
+| A specialization's class template (`ClassInfo.origin`), a second builtin exception base (`excsecond`), a class with no objects or one that cannot be compiled (`excluded`, `bad`, which `ClassProof`'s domains leave out) | `class` fields `origin`, `excsecond`, `excluded`, `bad` |
+| The builtin container a class derives from (`Gen.bsubn`, `bkind`) and the type its objects begin as (`bsub`), which the class view reads | `class` field `builtin`: `list[int]`, or `list` where the type is not decided |
+| The DynType of each payload type boxes hold (`Gen.dyntypes`, `dynfnt`), which the dynamic proof reads alike | `dyntype ... payload=T` |
+| Each function by its symbol (`Gen.fll`) and its effects (`IFn.fx`), which calls and the union proof read | the functions, and each one's `effects` |
+
+`tools/inspect_compiler.py` takes these at the boundary with lowering's state (`lowering_state`).
+
 Lowering asks the frontend nothing. The key kind of a dict or set that a hole made (`key_kind`)
 may add a descriptor's string constant or number an object class, which lowering used to do;
 `Gen.key_kinds` now resolves them when finalization ends, in the order lowering reads them, and
 lowering reads the tables. `complete` says that a module holds this state; `unsupported` names
 what the printer found it cannot hold yet.
 
-`compile` builds a fresh `Gen` that holds a module's state (`gen_for_module`) and runs the
-compiler's own `Gen.lower_program`, with the module's opt-ins set as lowering reads them, so
-a module printed from a snapshot compiles to the LLVM module that the compiler emitted for the
-program, byte for byte, as MLIR's printed modules round-trip:
+`compile` builds a fresh `Gen` that holds a module's state (`gen_for_module`), runs the
+compiler's verifier on each of its functions (`Gen.verify`, as `PYSTACHY_IRCHECK=1` checks the
+program once finalization has run) and then the compiler's own `Gen.lower_program`, with the
+module's opt-ins set as both read them. A module printed from a snapshot compiles to the LLVM
+module that the compiler emitted for the program, byte for byte, as MLIR's printed modules
+round-trip, and a module whose functions do not verify is not lowered:
 
 ```sh
 python3 tools/inspect_compiler.py prog.py --output /tmp/inspect --typed-after-only
@@ -1372,8 +1401,9 @@ python3 tools/typed_ir_text.py roundtrip runtime.py --runtime  # (as pystachy rt
 [`tools/test_typed_ir_compile.py`](../tools/test_typed_ir_compile.py) requires of a sample:
 classes, closures, generators, exceptions, unions, dynamic Any, promoting ints, tuples returned
 by value, closed recursion, key kinds, object dispatchers, C externs, an extension module and a
-runtime module. `compile` fails closed: it refuses a module that is not `complete` or that names
-something `unsupported`. A
+runtime module. `compile` fails closed: it refuses a module that is not `complete`, one that names
+something `unsupported` and one with a function that does not verify, which it names with the
+verifier's first error. A
 module with LLVM line tables (`PYSTACHY_DEBUG_LINES`, which an executable's build turns on)
 gives its files, their directory, each definition's line and each instruction's location, and
 compiles to the same tables. An extension module (`inspect_compiler.py --extension` inspects a
@@ -1403,7 +1433,8 @@ at most. [`invalid.tir`](../tools/fixtures/typed_ir/invalid.tir) breaks one rule
 function: each kind of shape and type rule of an operation's row, some operations' own
 checks, block structure, and the values operands name. Its last function verifies. A
 module's functions are verified with its classes, which the class view of an operand's type
-relates by their bases, secondary bases and overlaps, and with its holes; a function list
+relates by their bases, secondary bases and overlaps, and with its holes and its other tables
+that the verifier reads; a function list
 declares no class, and each hole it names has the type that its own op gives the container.
 [`classes.tir`](../tools/fixtures/typed_ir/classes.tir) reads a class as its base, as a
 derived class, as a secondary base, as a class it overlaps and as `object`, which verify, and
@@ -1415,8 +1446,10 @@ such as a field declared twice or a flag past the class's members, is an error o
 
 ### Versions and grammar
 
-A module's first attribute is its text's version, `version=2` (`TEXT_VERSION` in
-`tools/typed_ir_text.py`); version 2 added LLVM line tables, extension modules and runtime.py's module. What a module text means changes
+A module's first attribute is its text's version, `version=3` (`TEXT_VERSION` in
+`tools/typed_ir_text.py`); version 2 added LLVM line tables, extension modules and runtime.py's
+module, and version 3 the verifier's tables (`unions`, `globaltypes`, `recursive`, `excclasses`)
+and class fields (`origin`, `excsecond`, `builtin`, `excluded`, `bad`). What a module text means changes
 only with its version, so that the WebAssembly emitter's own parser (`wasm/tir_wasm.py`,
 written in the subset to compile natively) and any other reader can tell a text they were not
 written for. `parse` and `tir_wasm.py` refuse another version, and the module that
@@ -1499,16 +1532,20 @@ It proves no typing or lowering property.
 ## Remaining work
 
 Typed instruction coverage is complete for the LLVM backend, and a module's [text](#text-form)
-holds what lowering reads of a program: printed at the lowering boundary, it compiles to the
-compiler's LLVM, as does runtime.py's module; its tables follow `Gen`'s, and its
-[version](#versions-and-grammar) changes with its form. Further backend neutrality needs shared compiler/runtime layout definitions and a
-clearer separation of frontend elaboration from machine contracts. A value has one type, as
+holds what lowering and the verifier read of a program: printed at the lowering boundary, it
+verifies and compiles to the compiler's LLVM, as does runtime.py's module; its tables follow `Gen`'s, and its
+[version](#versions-and-grammar) changes with its form. Both backends lay runtime.c's records out from one table,
+`specs.RTRECORDS`, which `make check-runtime` checks against runtime.c's structs; the
+`rt-abi` verification stage checks `Str`'s header in literals, runtime.c and both CPython glues
+as well. A value has one type, as
 MLIR's do, but where a view of `TYPE_VIEWS` reads it: an empty container or a first `None`
 takes the type the frontend decides for it and a runtime call's word is read by `cast bits`,
 and `opt[U]` read as `U`, a narrower class and a narrower union need a proof (see
 [reads of optional values](#reads-of-optional-values)). The frontend still decides those
-types while it builds, though: separating elaboration from building is
-[#1718](https://github.com/den-run-ai/pystachy/issues/1718). WebAssembly GC, more general check elimination and a
+types while it builds, though, and compiles the whole program again where one proves wrong.
+[#1718](https://github.com/den-run-ai/pystachy/issues/1718) makes those decisions explicit
+and checked; deciding them before building, without restarts, is
+[#1804](https://github.com/den-run-ai/pystachy/issues/1804). WebAssembly GC, more general check elimination and a
 Python-object representation backend are design possibilities, not supported modes.
 
 CPython extension modules **are supported** through `pystachy ext` and boundary wrappers.
