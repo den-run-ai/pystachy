@@ -6,7 +6,7 @@ import tempfile
 import time
 from typing import Callable, TypeVar, overload
 from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_cache
-from src.pystachy_compiler.diagnostics import MAXNEST, RAW, ClassBoxes, NeedHandlers, NeedHierarchy, NeedSliceEH, Rejoin, TupleBoxes, fail
+from src.pystachy_compiler.diagnostics import MAXNEST, RAW, ClassBoxes, NeedHandlers, NeedHierarchy, Rejoin, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text
 from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
@@ -137,11 +137,6 @@ class Facts:
         # start with every module tracking it (idfull), as if that split had never been tried.
         self.idfull = False
         self.idtry = True
-        self.slice_eh = False  # (Gen.eh from the start: NeedSliceEH)
-        # A NamedTuple's objects are boxed as Any values in a program whose isinstance(x, tuple) tests
-        # were compiled for a tuple's box alone (TupleBoxes): the tests then accept those objects too
-        # and leave x an Any value (Gen.ntboxes)
-        self.ntboxes = False
         self.hierarchies: dict[str, bool] = {}
         # (the specializations of subclasses whose own __init__ is a template that code made: Gen.tlate)
         self.tlate: dict[str, list[str]] = {}
@@ -177,12 +172,6 @@ class Facts:
             self.inferred()
             self.idfull = False
             self.idtry = True
-            self.slice_eh = False
-            self.ntboxes = False
-        elif isinstance(retry, NeedSliceEH):
-            self.slice_eh = True
-        elif isinstance(retry, TupleBoxes):
-            self.ntboxes = True
         elif g.idevent != "" and not self.idfull:
             if self.idtry and len(g.idhint) > 0 and g.idhinted:
                 # (retry today's dependency closure before full tracking; a crossing between
@@ -210,8 +199,6 @@ class Facts:
         self.inferred()
         self.idfull = False
         self.idtry = True
-        self.slice_eh = False
-        self.ntboxes = False
         self.hierarchies = {}
         self.tlate = {}
         self.clsany = {}
@@ -221,8 +208,6 @@ def attempt_gen(facts: Facts, dirs: list[str], ext: str) -> Gen:
     # the code generator of one attempt at a program's IR, compiling with facts
     g = Gen()
     g.ext = ext
-    g.eh = facts.slice_eh
-    g.ntboxes = facts.ntboxes
     g.libdir = dirs[-1] if len(dirs) > 0 else ""
     g.prefix = host_text(os.path.realpath(dirs[-1] + "/..")) if len(dirs) > 0 else ""
     g.moddirs = [host_text(os.path.realpath(d)) for d in dirs]

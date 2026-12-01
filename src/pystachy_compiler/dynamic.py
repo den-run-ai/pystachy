@@ -20,7 +20,7 @@ from src.pystachy_compiler.analysis import bind_count, comp_vars, deleted, globa
 from src.pystachy_compiler.bigints import held
 from src.pystachy_compiler.builtin_bases import bstorage_join
 from src.pystachy_compiler.class_values import boxed_class_record
-from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, INTFILES, LINES, NeedSliceEH, Rejoin, TupleBoxes, dynamic_file, dynamic_program, int_lists, int_program, static_file
+from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, INTFILES, LINES, Rejoin, dynamic_file, dynamic_program, int_lists, int_program, static_file
 from src.pystachy_compiler.frames import Reduce
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
@@ -441,8 +441,6 @@ def gen_dyn_class_type(self, c: str) -> str:
     # is unhashable: hcls). Each class that gets one is a case of the dispatchers (dyn_dispatchers)
     if c in self.dyntypes:
         return self.dyntypes[c]
-    if c in self.nts and self.nttests and not self.ntboxes:
-        raise TupleBoxes()  # (its objects pass isinstance(x, tuple), which this pass tested as a tuple's box)
     ci = self.classes[c]
     name = f"@dt.{c}"
     self.dyntypes[c] = name
@@ -2852,15 +2850,11 @@ def gen_dyn_isinst_types(self, c: Node) -> list[str]:
         self.dyn_class_type(RANGEC)  # (the class of range objects, lib/_pystachy_range.py: boxed as its objects)
         return [RANGEC]
     if c.s == "tuple" and len(self.nts) > 0:
-        # A NamedTuple's object is a tuple. While none is boxed the test is of the tuple's box
-        # alone, as in a program without such a class, and may narrow x to its payload; once a
-        # NamedTuple class has a DynType the program starts again (TupleBoxes) with the test
-        # that accepts those objects too, which leaves x an Any value (dyn_narrow_type)
-        if self.ntboxes:
-            return ["vtuple[dyn]", NTBOX]
-        if len([k for k in self.dynclasses if k in self.nts]) > 0:
-            raise TupleBoxes()
-        self.nttests = True
+        # A NamedTuple's object is a tuple: in a program with such a class (Gen.nts, found before
+        # any code is compiled) the test also accepts those objects, boxed with a class's layout,
+        # which leaves x an Any value (dyn_narrow_type); else it is of the tuple's box alone and
+        # may narrow x to its payload
+        return ["vtuple[dyn]", NTBOX]
     m = {"int": ["int", "bool"], "bool": ["bool"], "float": ["float"], "str": ["str"], "list": ["list[dyn]", "list[int]"], "dict": ["dict[dyn,dyn]"],
          "tuple": ["vtuple[dyn]"], "set": ["set[dyn]"], "frozenset": ["frozenset[dyn]"], "object": ["*"], "type": ["%class:type"]}
     if c.s in m:
@@ -2880,12 +2874,8 @@ def gen_dyn_seq_types(self) -> list[str]:
         if self.derives(c, CABCS + "$Sequence") and not c.startswith(CABCS + "$"):
             self.err(f"a sequence pattern of an Any subject is not supported in a program whose class {short(c)} derives from collections.abc.Sequence: its objects would match it")
     ts = ["list[dyn]", "list[int]", "vtuple[dyn]"]
-    if self.ntboxes:
-        ts.append(NTBOX)
-    elif len([k for k in self.dynclasses if k in self.nts]) > 0:
-        raise TupleBoxes()
-    else:
-        self.nttests = True  # (a NamedTuple class boxed later starts the program again: TupleBoxes)
+    if len(self.nts) > 0:
+        ts.append(NTBOX)  # (as dyn_isinst_types tests a tuple)
     if RANGEC in self.classes:
         self.dyn_class_type(RANGEC)
         ts.append(RANGEC)
@@ -5105,13 +5095,13 @@ def dyn_prepare_factory(self, c: str) -> None:
             self.err("factory-only class preparation needs additional inference or dynamic helpers")
         self.restore(fr)
         self.dyn_class_type(c)
-    except Rejoin as retry:
+    except Rejoin:
         # The driver normally retains newhints across retries. An optional
         # constructor must not widen unrelated storage before being declined,
         # including a first inference-only retry before a later body error.
         self.newhints = hints
         self.newx = declined
-        if not isinstance(retry, NeedSliceEH) and not isinstance(retry, TupleBoxes) and self.idevent == "":
+        if self.idevent == "":
             self.newx[attempt] = True
         raise
     self.xtry = previous
@@ -5326,13 +5316,13 @@ def dyn_class_arm(self, f: FnInfo, key: str, c: str, name: str, kind: str, args:
         self.restore(fr)
         if self.newhints != hints:
             self.err("a class member through Any requires additional inference")
-    except Rejoin as retry:
+    except Rejoin:
         # (a failed optional case exports no speculative hints: dyn_packed_invoke)
         nested = [k for k in self.newx if k not in declined and k != attempt]
         self.newhints = hints
         failed = attempt in self.newx
         self.newx = declined
-        if not isinstance(retry, NeedSliceEH) and not isinstance(retry, TupleBoxes) and self.idevent == "":
+        if self.idevent == "":
             if len(nested) > 0 and not failed:
                 for k in nested:
                     self.newx[k] = True
@@ -5482,7 +5472,7 @@ def gen_dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
             self.ret_(Val(self.rt("pys_dyn_slice_source", "ptr", [f"ptr {o.v}"]), DYN))
             return
         if not self.eh:
-            raise NeedSliceEH()
+            self.err("internal error: exception handling is off, which Gen.program decides from the program before it compiles any code")
         caught = self.stop_catch()
         outer = self.handler
         self.handler = caught.landing
@@ -6684,7 +6674,7 @@ def dyn_packed_invoke(self, f: FnInfo, fm: FnInfo, pre: list[Val], pos: Val, kws
         self.restore(fr)
         if self.newhints != hints:
             self.err("runtime callable adapter requires additional inference")
-    except Rejoin as retry:
+    except Rejoin:
         # A failed optional adapter must not export speculative layout hints
         # into the compiler's otherwise global inference restart, including
         # an inference-only retry that precedes a later unsupported body.
@@ -6692,7 +6682,7 @@ def dyn_packed_invoke(self, f: FnInfo, fm: FnInfo, pre: list[Val], pos: Val, kws
         self.newhints = hints
         failed = attempt in self.newx
         self.newx = declined
-        if not isinstance(retry, NeedSliceEH) and not isinstance(retry, TupleBoxes) and self.idevent == "":
+        if self.idevent == "":
             if len(nested) > 0 and not failed:
                 # A nested protocol may install its own unsupported arm and
                 # leave this otherwise usable adapter intact on the next pass.
