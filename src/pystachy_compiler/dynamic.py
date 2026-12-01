@@ -246,7 +246,9 @@ def gen_identity_inert(self, t: str, seen: list[str], handle: bool = False, valu
     if is_tuple(u):
         return all(self.identity_inert(x, seen + [u], False, value, objects) for x in targs(u))
     if is_list(u) or is_dict(u) or is_set(u) or is_vtuple(u):
-        return all(self.identity_inert(x, seen + [u], False, False, objects) for x in targs(u))
+        # (with objects, numbers too: plain container operations keep a companion array they find
+        # consistent, and tracking code boxes an item that has none: pys_list_identity)
+        return all(self.identity_inert(x, seen + [u], False, objects, objects) for x in targs(u))
     if is_kw(u):
         return all(self.identity_inert(x, seen + [u], False, value, objects) for x in kw_types(u))
     return False
