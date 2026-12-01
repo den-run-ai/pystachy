@@ -36,14 +36,16 @@ CLASS_FIELD = "3"
 BUILTIN_KINDS: dict[str, int] = {
     "@pys_dyntype_none": 0, "@pys_dyntype_bool": 1, "@pys_dyntype_int": 2, "@pys_dyntype_bigint": 2,
     "@pys_dyntype_float": 3, "@pys_dyntype_str": 4, "@pys_dyntype_list": 5, "@pys_dyntype_intlist": 5,
-    "@pys_dyntype_biglist": 5, "@pys_dyntype_dict": 6, "@pys_dyntype_tuple": 7, "@pys_dyntype_type": 12}
+    "@pys_dyntype_biglist": 5, "@pys_dyntype_dict": 6, "@pys_dyntype_tuple": 7, "@pys_dyntype_type": 12,
+    "@pys_dyntype_set": 13, "@pys_dyntype_frozenset": 14}
 # Builtin payload types and the DynTypes whose boxes have that payload layout, sorted: a
 # bool's payload is its int value, and checked and promoting int lists share one layout.
 BUILTIN_PAYLOADS: dict[str, list[str]] = {
     "bool": ["@pys_dyntype_bool"], "int": ["@pys_dyntype_bool", "@pys_dyntype_int"],
     "float": ["@pys_dyntype_float"], "str": ["@pys_dyntype_str"],
     "dict[dyn,dyn]": ["@pys_dyntype_dict"], "vtuple[dyn]": ["@pys_dyntype_tuple"],
-    "list[dyn]": ["@pys_dyntype_list"], "list[int]": ["@pys_dyntype_biglist", "@pys_dyntype_intlist"]}
+    "list[dyn]": ["@pys_dyntype_list"], "list[int]": ["@pys_dyntype_biglist", "@pys_dyntype_intlist"],
+    "set[dyn]": ["@pys_dyntype_set"], "frozenset[dyn]": ["@pys_dyntype_frozenset"]}
 # runtime.c's constant boxes and their DynTypes
 BOX_TAGS: dict[str, str] = {"@pys_dyn_true_box": "@pys_dyntype_bool", "@pys_dyn_false_box": "@pys_dyntype_bool",
                             "@pys_dyn_none_box": "@pys_dyntype_none"}
@@ -214,12 +216,7 @@ class DynamicProof:
         return "/".join(tags[:4]) + ("/..." if len(tags) > 4 else "") if len(tags) > 0 else "none (no DynType holds it)"
 
     def forget_bool(self, s: UnionState, v: str) -> None:
-        if v in s.truth:
-            del s.wtruth()[v]
-        if v in s.bt:
-            del s.wbt()[v]
-        if v in s.bf:
-            del s.wbf()[v]
+        s.drop_bool(v)
 
     def compare(self, s: UnionState, result: str, value: str, member: str, equal: bool) -> None:
         yes = s.clone()
@@ -259,7 +256,7 @@ class DynamicProof:
             # a test's integer result compared with zero
             for j in range(2):
                 v = i.a[j].v
-                if i.a[1 - j].v == "0" and v in s.truth:
+                if i.a[1 - j].v == "0" and s.tmask(v, -1) >= 0:
                     s.boolean(r, s.conditional(v, i.s == "!="), s.conditional(v, i.s == "=="))
                     break
         elif i.op == "mach.addr" and r in self.addresses:
@@ -375,7 +372,7 @@ class DynamicProof:
             # those names must not resurrect their old implications. Facts on
             # the captured source temporaries can instead describe the new
             # destinations (and preserve a paired value/condition phi).
-            for facts in [q.bt[bools[j]], q.bf[bools[j]]]:
+            for facts in [q.yes_of(bools[j]), q.no_of(bools[j])]:
                 for k in dests:
                     if k in facts:
                         del facts[k]
@@ -389,9 +386,7 @@ class DynamicProof:
             s.forget(pkey("phi:", k))
         for j in range(len(bools)):
             k = bools[j]
-            s.wtruth()[k] = bs[j].truth[k]
-            s.wbt()[k] = bs[j].bt[k]
-            s.wbf()[k] = bs[j].bf[k]
+            s.put_bool(k, bs[j].tmask(k, -1), bs[j].yes_of(k), bs[j].no_of(k))
         s.retain(self.livevalues[target])
         return s
 

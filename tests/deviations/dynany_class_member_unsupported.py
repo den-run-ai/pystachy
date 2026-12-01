@@ -1,10 +1,9 @@
 # pystachy: dynamic-any
 # Documented deviation: what a class object held as an Any value gives for a name is compiled
 # for class attributes, static methods and class methods. A method of the class's objects, a
-# property, a static method read without a call, and a member whose use needs a layout that no
-# Any value holds (a typed list, an object of a class nothing else boxes) raise
-# NotImplementedError where they are selected: CPython gives a function, a property object and
-# the values. They do not raise the AttributeError of a missing name, which getattr()'s default
+# property, and a member whose use needs a layout that no Any value holds (a typed list, an
+# object of a class nothing else boxes) raise NotImplementedError where they are selected:
+# CPython gives a function, a property object and the values. They do not raise the AttributeError of a missing name, which getattr()'s default
 # would take. The names every class object has of type keep the dynamic lookup's AttributeError.
 from typing import Any
 
@@ -50,8 +49,6 @@ def attempt(what: str, k: Any) -> None:
             print(k.show())
         elif what == "area":
             print(k.area)
-        elif what == "kind":
-            print(k.kind)
         elif what == "words":
             print(k.words)
         elif what == "build":
@@ -71,5 +68,5 @@ def attempt(what: str, k: Any) -> None:
 
 
 k: Any = Widget
-for what in ["show", "showcall", "area", "kind", "words", "build", "typed", "doc", "default", "size"]:
+for what in ["show", "showcall", "area", "words", "build", "typed", "doc", "default", "size"]:
     attempt(what, k)

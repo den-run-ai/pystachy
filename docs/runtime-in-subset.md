@@ -8,15 +8,15 @@ This guide covers the architecture, development workflow and private interface
 used by `runtime.py`. Ordinary programs cannot use that interface.
 
 - [Responsibilities](#responsibilities) and [writing runtime code](#writing-runtime-code).
-- [Runtime ABI](#runtime-mode-and-abi), [private primitives](#private-primitives) and [container storage](#list-and-dict-storage).
-- [Build and cache](#build-and-cache), then [verification](#verification).
+- [Runtime ABI](#runtime-mode-and-abi), [private primitives](#private-primitives), [machine memory](#machine-memory) and [container storage](#list-set-and-dict-storage).
+- [Build and cache](#build-and-cache), [verification](#verification) and [what remains in `runtime.c`](#what-remains-in-runtimec).
 
 ## Responsibilities
 
 | Part | Responsibilities |
 |---|---|
-| `runtime.py` | String methods and ASCII escaping, `os.path`'s string functions, `str(int)` and `int(str, base)`, scalar and integer `math`, `math.hypot`/`dist`/`fma`, `any`/`all`, `sum`/`fsum`/`prod`, fixed-width integer division, remainder, shifts and bit counts, checked integer power and `pow(a, b, m)`, `round(int, n)`, range arithmetic, dict hashing and format-spec parsing. |
-| `runtime.c` | Collector, object and container memory layouts, I/O, signals, native library calls and float conversion. |
+| `runtime.py` | String methods and ASCII escaping, `os.path`'s string functions, `str(int)` and `int(str, base)`, scalar and integer `math`, `math.hypot`/`dist`/`fma`, `any`/`all`, `sum`/`fsum`/`prod`, fixed-width integer division, remainder, shifts and bit counts, checked integer power and `pow(a, b, m)`, `round(int, n)`, range arithmetic, float-to-int conversion and rounding, the order of an int and a float, dict hashing, format-spec parsing, `str` concatenation and repetition, `chr()`, `ord()`, `%c`, the items, slices, searches and cursors of strs by byte and by code point and their order, and the list header and item array with the operations that move, search or sort items and `min`/`max`, and counted tuples. |
+| `runtime.c` | Collector, allocator, I/O, signals, exception unwinding, native library calls, float conversion and the container code not yet moved ([what remains](#what-remains-in-runtimec)). |
 | [The compiler](../src/README.md) | Runtime compilation, checked primitives, runtime signatures and linking. |
 
 Moving a function into the subset keeps its C symbol and signature. Programs
@@ -58,6 +58,11 @@ them, so a comparison decides that case. The int `sum` adds with the checked
 arithmetic; where a program's lists may hold ints past 64 bits, the compiler narrows
 the list before the call, as for `math.prod` (`NARROWED`).
 
+`int(x)`, `round(x)`, `math.floor`, `math.ceil` and `math.trunc` of a float convert with one
+instruction where the float is within 64 bits, and call libm's rounding only beyond that,
+out of line. `x / y` checks its divisor. The order of an int and a float compares floats
+where the int is at most `2**53` in magnitude, and whole parts otherwise.
+
 Fixed-width integer operators keep their existing ABI. Floor division and remainder
 adjust truncation toward zero to Python's floor convention. Left shift checks for
 lost bits by shifting the result back. Bit length and population count use the
@@ -95,7 +100,11 @@ programs, with these additional rules:
   types and layouts, rather than merely their LLVM types.
 - Module scope permits functions, imports and docstrings. Module initialization,
   global variables, classes and computed parameter defaults are rejected. A
-  parameter's default value must be a literal.
+  parameter's default value must be a literal. The only decorators are
+  `@_rt.unchecked`, `@_rt.cold`, `@_rt.noinline` and `@_rt.inline`
+  ([machine memory](#machine-memory)).
+- A function that `RUNTIME` does not name takes and returns `int`, `float`, `str`,
+  `_rt.Ptr` or `None`.
 - A function cannot use an operation that lowers directly to itself. For example,
   `math.gcd()` inside `pys_m_gcd` would be recursive through lowering and is rejected.
   `tools/check_runtime.py` also checks cycles through `runtime.c`.
@@ -205,6 +214,11 @@ in the runtime table.
 | `float_bits(x)`, `bits_float(i)` | A float's IEEE 754 bits as an int, and the float of such bits. |
 | `fma(x, y, z)`, `sqrt(x)`, `fdiv(x, y)` | `x * y + z` rounded once, the square root and the quotient as IEEE 754 defines them: an inf or a NaN, never an error. |
 
+The float primitives `ftrunc`, `ffloor`, `fceil` and `frint` round to a whole float as
+libm's `trunc`, `floor`, `ceil` and `nearbyint` do, `copysign(x, y)` gives `x` the sign of
+`y`, and `f2i(x)` truncates a float to an int where the result fits: the caller tests
+that first. `ult(a, b)` and `ule(a, b)` compare two 64-bit patterns as unsigned ints.
+
 Two lifetime rules are manual:
 
 1. Only `str_put` and `copy` may modify a buffer made by `str_new`, and only before
@@ -217,7 +231,118 @@ lengths and optimize construction loops. Runtime-mode unit-step range increments
 use LLVM's signed no-overflow form; runtime authors must keep the loop valid for
 that assumption.
 
-## List and dict storage
+## Machine memory
+
+The code that owns a layout reads and writes it directly, as `runtime.c` does. Runtime mode
+has a raw address type and unchecked accesses for that code. Nothing verifies an index, a
+field's record or a lifetime: the author keeps the invariants that C code keeps.
+
+`_rt.Ptr` annotates a raw address. A `pys_*` function takes one where its `RUNTIME` entry
+has a receiver, a list, a dict or another reference, and reads the layout it knows the
+value to have. An address is a native reference to the typed IR, so the collector's
+conservative scan sees it in a local as it sees a C pointer.
+
+| Primitive | Contract |
+|---|---|
+| `nil()`, `null(p)` | The null address, and the test for it. |
+| `ptr(i)`, `addr(p)` | An int as an address, and an address or any reference as an int. |
+| `ref(x)`, `as_str(p)` | Any reference as an `_rt.Ptr`, and an address as a `str`. No instruction. |
+| `word(p, i)`, `put(p, i, v)` | The 64-bit word `i` of an array at `p`: an item, a hash, a slot. |
+| `byte_at(p, i)`, `put_byte(p, i, v)` | Byte `i` at `p`, read unsigned. |
+| `i32_at(p, i)`, `put_i32(p, i, v)` | The 32-bit word `i` at `p`, read signed. |
+| `at(p, i)`, `offset(p, n)` | The address of word `i`, and the address `n` bytes on. |
+| `get(p, "R.f")`, `set(p, "R.f", v)` | The word field `f` of record `R` at `p`. |
+| `getp(p, "R.f")`, `setp(p, "R.f", q)` | The address field `f` of record `R` at `p`. |
+| `field(p, "R.f")`, `sizeof("R")` | A field's address, and a record's size in bytes. |
+| `local("R")`, `words(n)` | A record, or `n` array words (a literal from 1 to 256), in the function's frame: C's `Buf b`, `I w[2]` and the sort's state. Unset until written; the collector scans them as it scans C's locals. |
+| `cpy(d, s, n)`, `move(d, s, n)` | `memcpy` and `memmove` of `n` bytes. |
+| `fill(p, c, n)`, `cmp(p, q, n)` | `memset`, and `memcmp`'s sign as an int. |
+
+A word at any alignment is C's idiom: `cpy` of 8 bytes into `words(1)`, then `word`, which
+LLVM makes one load. The byte scans and the count of a str's code points read 8 or 32 bytes
+at a time so, as their C did.
+
+A record is one of `runtime.c`'s structs, listed with its fields in `RTRECORDS`
+(`specs.py`): `Str`, `List`, `VTuple`, `Dict`, `Set`, the text `Buf` that `repr` grows, a
+dynamic value's `Dyn` and `DynType`, a class's reflection records (`ReflRec`, `ReflName`,
+`ReflField`), an exception class's `ExcClass` and a promoting int's two words, `Big`. The
+compiler addresses a field
+through the record's LLVM type, so the target's layout places it; wasm32's four-byte
+pointers need no second spelling. `tools/check_runtime.py` compares each record with the
+struct that clang compiles. A field holds a word or an address, and reading one as the
+other is a compile-time error.
+
+Three rules keep LLVM's alias analysis sound. Loads and stores carry one of three tags: an
+array's word, a record's word field, and a record's address field. LLVM assumes that a
+store with one tag changes nothing read with another, which lets it keep a list's length
+and item pointer in registers while a loop stores items. So:
+
+1. Read and write a record's fields only with `get`, `set`, `getp` and `setp`, never as
+   words of the record.
+2. Read and write array words only with `word` and `put`. The inline items after a list's
+   header and a companion's kind word are array words.
+3. A `str`'s length has the tag of `len()`; its bytes are untagged through `byte_at`.
+
+`cpy`, `move`, `fill` and `cmp` carry no tag and may touch anything.
+
+Two decorators mark low-level functions. `@_rt.unchecked` gives `+`, `-` and `*` C's
+signed arithmetic on sizes and indexes: no overflow check, and a result past 64 bits is
+undefined, which lets LLVM reason about a size as it does in C. `<<` and `>>` shift by
+their count modulo 64. Without the decorator those operators raise `OverflowError`, which
+a function whose entry has no `R` may not do. Arithmetic that is meant to wrap says so
+with `wrap_add`, `wrap_sub` and `wrap_mul`. `@_rt.cold` keeps a slow path out of line.
+`@_rt.noinline` keeps a function that is not cold a call of its own, as the entry points
+that hash a key are: copied into every use in a program's AOT build, they made
+executables larger for no speed. `@_rt.inline` gives each caller its own copy, which
+takes the caller's constant arguments.
+
+`ord()` of a one-character ASCII literal is its code, a constant: the walks below compare
+a descriptor's bytes with `ord("L")` and its kin.
+
+A function with a result whose loops only a `return` leaves ends in a `return` that is
+never reached. Without it the compiler raises for the missing result, and that raise
+would give the function an `R` it does not have.
+
+A runtime function whose `RUNTIME` result is a promoting int (`int+`, an LLVM
+`{i64, ptr}`) is declared `-> tuple[int, _rt.Ptr]`. It returns its two words by value,
+as the C function it replaces returned its struct: each `return` makes the tuple, which
+the compiler returns as its slots (the same lowering that returns a fresh tuple to a
+caller that only unpacks it), and the exported symbol turns the second into a pointer.
+`runtime.py` may call such a function only to unpack its result; the compiler rejects
+any other use, and a `return` of a tuple that the function did not make there.
+
+`runtime.c` keeps what only it can provide: `pys_alloc` and `pys_alloc_atomic`, the page
+map's answer to whether an array is scanned, the addresses of its static sentinels and the
+opt-in test. `runtime.py` declares each as an external function. The runtime's `-O2`
+inlines them, since both parts are one module by then.
+
+CPython runs this code on a model of the heap that checks every access, the alias rules
+above and the unchecked arithmetic: see [verification](#checks-and-test-boundaries). The
+compiled tests cover it too, with the collector's stress modes, the sanitizer builds and
+the list and dict probes.
+
+## List, set and dict storage
+
+The list header and its item array are `runtime.py`'s: new lists, growth, `append`,
+indexed reads and writes, `pop`, `del`, `insert`, `extend`, slices and their assignment
+and deletion, `copy`, `clear`, `reverse`, `+` and `*`. The rules below are what that code
+implements. It follows `runtime.c`'s statements, including where a field is read again
+after a call: a value held in a local across a rarely made call costs the common path a
+saved register, which the JIT's runtime shows since nothing is inlined into a program
+there. So are the searches (`in`, `index`, `count`, `remove`), which compare the slots of
+ints, bools and strs themselves and ask `runtime.c` only where an item's `__eq__` may
+run; `list(range(...))` and `list(bytes)`; and the promoting ints' companion with its
+stores; `min` and `max`; the identity companion's searches, pops and inserts; and
+`list.sort()`, CPython's timsort, which makes CPython's sequence of comparisons. The sort's
+state is words in its frame, as C's was a struct on its stack, and the merge buffer's address
+stays there through each comparison, which may run the collector. The unwind action that
+gives the list its items back when a comparison raises into a `try` stays in `runtime.c`,
+which the sort asks for it only in a program with `try` or `with`. The companion's gets,
+sets, appends and materialization remain in `runtime.c` and call it.
+
+`str` concatenation, the joined parts of an f-string and repetition allocate their result
+with the collector's unzeroed allocation and write every byte, as they did in C. Owned
+appends (`s += t` into a buffer with room) stay with the collector's segment sizes.
 
 List headers remain scanned so their backing arrays stay reachable. The backing of a
 `list[int]`, `list[float]` or `list[bool]` is pointer-free (allocated atomic, never scanned):
@@ -239,12 +364,63 @@ and growth made of it, because one allocation may serve a `list[int]` context an
 `list[str]` one. `tests/programs/runtime/gc_list_kinds.py` covers these cases under
 `PYSTACHY_GC_STRESS_PROGRAM=1`, and `make listprobe` checks the allocation kinds directly.
 
+A set's table is `runtime.py`'s as well: the probes, insertion, removal, the rebuilds,
+merges and differences, comparison, iteration and `pop`, for 64-bit elements and for the
+ints past 64 bits whose `Mpz` a second array holds. It is CPython 3.13's table, so a set
+of ints iterates in CPython's order. `runtime.py` hashes its elements itself, with
+CPython's hashes but a str's: of ints, floats, None, tuples, frozensets and objects, whose
+`__hash__` and `__eq__` are the program's. Every loop that may run them reads the table
+again afterwards, and starts again where CPython's does. The 8 slots of a new or cleared
+set are scanned whatever its kind; a larger table of ints is atomic.
+
+So is a dict's: the entries in insertion order, the index over them, the probes of int
+and str keys, insertion, deletion and its holes, the rebuilds, `popitem`, the copies and
+merges as CPython 3.13 sizes them, the views and a loop's steps. A lookup returns the
+index slot of the key, or a value below zero that names the slot an insertion takes, so
+that one probe serves both without a result in memory. An entry point that hashes a key
+keeps `runtime.c`'s shape: the hash and the choice of probe are inlined into it, and the
+probe is a function of its own: one for int keys, one for str keys, one for keys that a
+descriptor describes and CPython's hash hashes (the dict of a class with `__hash__`, or of a
+dynamic program), and the generic one. A tuple key's items that are ints, bools and strs
+are compared in the probe's loop; another item, which may run the program's `__eq__`, in a
+function of its own, after which the lookup starts again where the table or the entry
+changed. Each probe calls `pys_rt_probe`, which is empty in the runtime and counts slots in
+`tools/dictprobe.c`; `pys_rt_keyeq_probe` and `pys_rt_hash_generic_probe` count the keys it
+compares and hashes by their class. `runtime.c` keeps a dynamic value's hash and equality
+and the `KeyError`s.
+
 Dict value arrays follow the same rule. The compiler makes a dict whose values are ints,
 floats or bools with `pys_dict_new_atomic`, which sets the dict's `vatomic` word. Every value
 array of that dict is then atomic, through growth and `clear()`, as are the value arrays of
 its copies (`dict.copy()`, `dict(d)`) and `list(d.values())`. `dict.fromkeys` and an open
 empty dict that a template returns are made scanned. Key arrays keep their own rule: those
 of int keys are atomic. `tests/programs/runtime/gc_dict_values.py` and `make dictprobe` cover dict values.
+
+## Repr, equality and ordering by descriptor
+
+The compiler describes a value's static type with a descriptor, a str of letters (`L` a
+list, `Ds` a dict of str keys, `T2if` a tuple, `?i` an optional int, `U2:1:i2:s` a tagged
+union, `R4:` an edge back to an enclosing descriptor). `repr()`, `==` and the orderings of
+a value whose code the compiler does not specialize walk it by its descriptor, and those
+walks are `runtime.py`'s: `pys_repr`, `pys_eq`, `pys_eq_pair` (two descriptors of one
+value, a union's member against an int) and `pys_cmpop`. They follow CPython's
+comparisons item by item: identity before `__eq__` in a container, the first unequal
+pair decides an ordering, a length is read again after each item's `__eq__`. A recursive
+alias's 513th edge raises `RecursionError`, as `runtime.c`'s walks did.
+
+`repr` grows its text in a `Buf` in its caller's frame (`_rt.local`), whose bytes double;
+`runtime.c`'s messages pass their own. A str's repr copies each run of printable
+characters at once, and escapes the others as CPython's `unicode_repr` does.
+
+`runtime.c` keeps what the walks call: the marks of the reprs under way, which an unwind
+clears; the program's own `__eq__`, ordering and `__repr__`; exceptions and dynamic
+values; an `Mpz`'s digits and comparison with a float; a float's text; the table of
+printable characters; and the errors whose text it formats without allocating. The report of
+an uncaught exception escapes a str with `runtime.c`'s own copy of the escapes: it writes to
+the stack, and the collector's own failures reach it, so it asks nothing of `runtime.py`. Its own
+walks, the hashes of keys, dynamic values and the sort, step through a descriptor with
+`runtime.py`'s `pys_rt_skip` and compare through `pys_rt_eqv`, `pys_rt_eqitem` and
+`pys_rt_opv`.
 
 <a id="building-and-caching"></a>
 ## Build and cache
@@ -308,6 +484,59 @@ hashing and formatting. CPython integers do not overflow at 64 bits, so compiled
 differential tests cover overflow behavior; CPython also does not enforce subset
 typing.
 
+[Machine memory](#machine-memory) runs on CPython too, on a model of the heap
+(`tools/rt_cpython/rt_heap.py`): addresses are integers, an allocation is a block
+with the allocator's byte of slack, and the parts of `runtime.c` that the memory
+code calls have Python counterparts beside it. Nothing checks a compiled access;
+the model checks each one, and `tools/rtcheck.py` reports as a failure:
+
+| Fault | Compiled, it would |
+|---|---|
+| A read or write outside its block | Corrupt a neighbour or read its bytes. |
+| A read of bytes that nothing wrote | Read what `pys_rt_raw` left there. |
+| A typed read of a slot that another type last wrote | Let LLVM reorder the two: the [alias rules](#machine-memory). |
+| A sum, difference or product past 64 bits in an `@_rt.unchecked` function | Be undefined, as in C. |
+| An overlapping `_rt.cpy`, or a size below zero | Be undefined. |
+| More reads in one operation than any real one makes | Never return: a loop without an end. |
+
+The list operations run against CPython's own `list`, one operation at a time:
+the result or the error, then the storage that `runtime.c` promises (capacity,
+the kind of the item array, zeroed slots past the length, the emptied list's
+sentinel). With an identity companion each item keeps the box that CPython's
+object identity says it has, and with a promoting-int companion its `Mpz`. The
+str operations are checked for their bytes, terminator and cached count.
+
+The set operations run against CPython's own `set` in the same way. Of ints, of
+ints past 64 bits and of objects with a `__hash__` of their own, the table must be
+CPython's slot for slot: the elements come out in CPython's order after every
+operation, which checks the probe sequence, the reuse of dummies and each resize
+rule. Sets of strs are compared as sets, since a str's hash is not CPython's. An
+`__eq__` that changes a set during a lookup must leave the tables sound; what such
+a program prints is compared with CPython by the compiled tests.
+
+The dict operations run against CPython's `dict`: int keys, str keys in both hash
+schemes, objects with a `__hash__` of their own, and ints past 64 bits as keys and
+values. After each operation the entries must be CPython's items in CPython's order,
+every live entry must be on the probes of its hash, and holes and the entries past
+the last must hold nothing that the collector would keep.
+
+The keys of a type descriptor run against CPython too: `hash()` of ints, bools, floats,
+None, promoting ints, frozensets and tuples of them, a set of tuples iterating in CPython's
+order wherever their hashes are CPython's, and the membership and items of sets and dicts
+of tuples, some of whose items are objects with a `__hash__` of their own.
+
+The walks run on values of random types laid out as `runtime.c` lays them out: lists,
+dicts, sets, both kinds of tuple with promoting ints among their items, optional boxes,
+unions and objects whose `__eq__`, ordering and `__repr__` are the program's. `repr` must
+give CPython's text, `==` and the orderings CPython's answer or error, and `==` of the same
+values under two descriptors (a union for an int, a counted tuple for a fixed one) the
+answer for one. A recursive alias's 512th edge must pass and its 513th raise, and every
+repr must end the marks it made.
+
+The model's own checks are tested by faults made on purpose, and by seeded bugs in
+the moved code, each of which the test's run finds
+(`tools/test_rtcheck_memory.py`).
+
 ASan covers both runtime parts during cached JIT/AOT builds; UBSan covers C only.
 `tools/test_runtime_asan.py` verifies cached subset instrumentation and uses an
 externally allocated string with a deliberately false length to demonstrate an
@@ -328,3 +557,36 @@ make verify
 
 See [testing](testing.md) for the full workflow and
 [sanitizer settings](internals.md#environment-variables) for configuration.
+
+## What remains in `runtime.c`
+
+The aim is a `runtime.c` that holds the collector, the allocator and the services only C
+can reach: system calls, libc's float text conversion, signals and the unwinder. Python
+semantics belong in `runtime.py`. [Machine memory](#machine-memory) is what lets the
+container code move; the table gives the state and the order.
+
+| Section of `runtime.c` | Lines | Plan |
+|---|---:|---|
+| Collector and page heap | 870 | Stays. |
+| Exception unwinding and tracebacks | 930 | Stays: the Itanium ABI's tables and personality, and the line tables that a traceback reads. |
+| I/O, processes, time, `select`, `errno`, temporary directories | 2,340 | Stays: system calls and libc streams. Buffering policy and text decoding can move later. |
+| Unicode and other constant tables | 1,390 | Stay as data; `runtime.py` reads them through pure helpers. |
+| Lists and tuples | 365 | `min`/`max`, counted tuples, the sort, the identity companion's searches, pops and inserts, and the pop and searches of promoting ints are `runtime.py`'s. What is left stays: the companion's gets, sets, appends and materialization with the checks that pin them, the sort's unwind actions, and the promoting ints' sorts until `mpz/` moves. |
+| Strings | 395 | `chr()`, `ord()` and `%c`, the items, slices, searches and cursors of strs by byte and by code point, with their position hints, the count of code points, the byte scans, and the equality and order of strs are `runtime.py`'s. What is left stays: allocation and owned appends, which the collector's segments size, and float formatting and parsing, which libc does. |
+| Descriptor walks' services | 230 | Stays: the marks of reprs under way, boxes, reflection records and the errors formatted without allocating. The walks are `runtime.py`'s. |
+| Dynamic values | 1,280 | Next: boxes, dispatch, the `Any` operators and their hashes; the keys that a descriptor describes, and their probes, are `runtime.py`'s. |
+| Promoting ints and `math` | 960 | Last: needs `mpz/` beside it. libm wrappers keep their LLVM-specific guards. |
+
+Each step adds the records it needs to `RTRECORDS` and removes the accessors that
+`runtime.c` then no longer has to export. What a section still needs from runtime mode
+decides its place in the order:
+
+| Needs | For |
+|---|---|
+| The checks moved with the code | The identity companion's gets, sets, appends and materialization: `check_lean_companion.py` pins their text, and `test_runtime_list_identity.py` their cost, in `runtime.c`. |
+| The address of a static | The one-byte strs, the table of text position hints, the sentinels, dynamic values (each builtin type's descriptor and the small ints' boxes). Accessor functions stand in today. |
+
+A result of two words, which promoting ints return (a 64-bit part and an `Mpz`), runtime
+mode has: the dict and set entry points that return one are `runtime.py`'s. So it has a
+record in a function's frame, which the sort's merge state needs next. Named integer
+constants at module level would also replace the repeated literals.

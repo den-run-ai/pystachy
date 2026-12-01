@@ -48,6 +48,16 @@ function expectOutput(kind, n) {
   return `${kind === "hello" ? "hello" : "open 2"} ${n}\n`;
 }
 
+// The route that compiles source: the direct emitter's module, else (status 3, a refusal) the
+// LLVM fallback's link of the IR the emitter wrote
+function emitted(compiler, source) {
+  const result = spawnSync(compiler, ["-", "-", "-"], { input: source, env: { ...process.env, PYSTACHY_HOME: process.cwd() } });
+  if (result.error) throw result.error;
+  if (result.status === 3) return { bytes: checkedProcess("wasm/build.sh", ["link"], result.stdout), backend: "llvm" };
+  assert.equal(result.status, 0, result.stderr?.toString() || String(result.signal));
+  return { bytes: result.stdout, backend: "direct" };
+}
+
 function checkedProcess(command, args, input, expectedStatus = 0) {
   const result = spawnSync(command, args, { input, env: { ...process.env, PYSTACHY_HOME: process.cwd() } });
   if (result.error) throw result.error;
@@ -82,15 +92,18 @@ if (process.argv[2] === "--once") {
   try {
     for (const kind of ["hello", "tools", "json-typed", "json"]) {
       const samples = { compile_ms: [], fresh_guest_ms: [], warm_source_to_exit_ms: [], cold_source_to_exit_ms: [] };
+      let backend = "";
       for (let n = 0; n <= rounds; n++) {
         const expected = expectOutput(kind, n);
         const source = script(kind, n);
         // Distinct source each time. Give each path its own source values so a previously compiled
         // program module cannot satisfy the next path on hosts that cache WebAssembly.compile().
         const start = performance.now();
-        const emitted = checkedProcess(compiler, ["-", "-", "-"], source, kind === "json" ? 3 : 0);
-        const bytes = kind === "json" ? checkedProcess("wasm/build.sh", ["link"], emitted) : emitted;
+        const result = emitted(compiler, source);
+        const bytes = result.bytes;
         const compiled = performance.now() - start;
+        assert.ok(backend === "" || backend === result.backend, `${kind} took both routes`);
+        backend = result.backend;
         const guest = await timedRun(stdout => host(bytes, { stdout, tools }), expected);
         const next = n + rounds + 1;
         const warm = await timedRun(stdout => runPython(script(kind, next), { stdout, tools }), expectOutput(kind, next));
@@ -110,7 +123,7 @@ if (process.argv[2] === "--once") {
         const middle = Math.floor(values.length / 2);
         return [label, Number(((values[middle] + values[Math.floor((values.length - 1) / 2)]) / 2).toFixed(2))];
       }));
-      console.log(JSON.stringify({ program: kind, backend: kind === "json" ? "llvm" : "direct", samples: rounds, node: process.version, ...medians }));
+      console.log(JSON.stringify({ program: kind, backend, samples: rounds, node: process.version, ...medians }));
     }
   } finally {
     rmSync(directory, { recursive: true, force: true });

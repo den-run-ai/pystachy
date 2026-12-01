@@ -250,7 +250,8 @@ def memory_types(snapshot):
 # pys_set_list), or atomic from scratch (numeric lists: pys_list_new_atomic and its users).
 COPIES = frozenset({"list.slice", "list.slice_step", "list.copy", "list.add", "list.mul", "list.take",
                     "dict.copy", "dict.from", "set.copy", "set.or", "set.and", "set.and_list", "set.sub",
-                    "set.sub_list", "set.sub_dict", "set.xor", "set.xor_list", "set.xor_dict"})
+                    "set.sub_list", "set.sub_dict", "set.xor", "set.xor_list", "set.xor_dict",
+                    "set.and_dyn", "set.sub_dyn", "set.xor_dyn"})
 NUMERIC_MAKERS = {"list.new_atomic": [ATOMIC], "list.from_const": [ATOMIC], "range.list": [ATOMIC],
                   "bytes.list": [ATOMIC], "m.floats": [ATOMIC, SCANNED], "m.ufloats": [ATOMIC]}
 COLUMNS = {"dict.keys": KEYS, "dict.values": "", "set.list": ""}
@@ -278,12 +279,21 @@ WRITES = {
     "set.union_more": [(0, "", ("array", 1, "")), (0, "", ("array", 2, ""))],
     "set.update_list": [(0, "", ("items", 1))], "set.ixor_list": [(0, "", ("items", 1))],
     "set.update_dict": [(0, "", ("array", 1, KEYS))], "set.ixor_dict": [(0, "", ("array", 1, KEYS))],
+    # (a set of Any values' methods of another Any value write that value's boxed elements: another
+    # set's, a dict's keys or its iteration's items; set.isub_dyn only removes. set.union_more_dyn's
+    # receiver is the union being made, operand 1 the set it started from)
+    "set.update_dyn": [(0, "", ("item", 1))], "set.ixor_dyn": [(0, "", ("item", 1))],
+    "set.union_more_dyn": [(0, "", ("item", 2))],
 }
 # Runtime functions whose new result also takes another operand's words (its arrays have the first
 # operand's kind, or dict.fromkeys's key kind's): checked once the result is made.
 FILLS = {"set.or": [("", ("array", 1, ""))], "set.xor": [("", ("array", 1, ""))],
          "set.and_list": [("", ("items", 1))], "set.xor_list": [("", ("items", 1))],
-         "set.xor_dict": [("", ("array", 1, KEYS))], "dict.fromkeys": [(KEYS, ("items", 1))]}
+         "set.xor_dict": [("", ("array", 1, KEYS))], "dict.fromkeys": [(KEYS, ("items", 1))],
+         # (of an Any value: & and ^ keep the other value's elements, frozenset(x) x's own; - keeps
+         # only the receiver's)
+         "set.and_dyn": [("", ("item", 1))], "set.xor_dyn": [("", ("item", 1))],
+         "set.frozen_dyn": [("", ("item", 0))]}
 
 
 # Runtime functions that read a word of their receiver's array (specs.py's RUNTIME): the receiver's
@@ -662,6 +672,11 @@ def normalize(snapshot, fn, memory=None, declared=None):
                 return made(result, [values], chain)
             if name == "list.new":
                 return made(result, [SCANNED], after)
+            if name == "set.frozen_dyn":
+                # (pys_set_frozen_dyn: a new frozenset of its kind operand's kind, as set.new makes
+                # it, else the frozenset an Any value holds, whose table every boxed set's kind has)
+                keys = key_kind(args[1], descriptors) if len(args) > 1 else None
+                return made(result, [keys] if keys else [ATOMIC, SCANNED], after)
             if name in ("dict.new", "dict.new_atomic", "dict.fromkeys", "set.new"):
                 keys = key_kind(args[0], descriptors) if args else None
                 keys = [keys] if keys else [ATOMIC, SCANNED]
