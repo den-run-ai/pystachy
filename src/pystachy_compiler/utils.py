@@ -307,6 +307,13 @@ def rt_instance_error(i: Ins, sig: list[str]) -> str:
     # against its items here (a list write's is: list_write_error).
     if len(i.a) != len(sig) - 1:
         return f"rt {i.s} has {len(i.a)} operands, but its signature {len(sig) - 1}"
+    # (where each type is its signature's own, as most rt ops' are, each place below finds it so
+    # and binds nothing: no table of variables is made, #1644)
+    same = sig[0] == i.t
+    for j in range(1, len(sig)):
+        same = same and sig[j] == i.a[j - 1].t
+    if same:
+        return ""
     bound: dict[str, str] = {}
     # (rt_operand_order's order, without making its list: the verifier checks each rt op after
     # each pass, PYSTACHY_IRCHECK, and its allocations cost most under GC stress, #1644)
