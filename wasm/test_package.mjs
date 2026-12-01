@@ -1,10 +1,11 @@
 // The code mode package (wasm/package.mjs): its files, checksums and manifest, and its entry point
 // (wasm/package/index.mjs) loaded from the package alone, under Node with and without worker
-// threads, then in Chromium where Playwright is installed. Needs wasm/build.sh runtime-wasm and
-// compiler-wasm.
+// threads, as npm installs it, then in Chromium where Playwright is installed. Needs
+// wasm/build.sh runtime-wasm and compiler-wasm.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -107,6 +108,37 @@ test("warm does the first call's work ahead of time, and reports its failures", 
   } finally {
     broken.close();
   }
+});
+
+// The package as npm delivers it: packed, installed into a project of its own (offline: it has no
+// dependencies) and imported by name, where the README's example runs as it is written.
+test("npm installs the packed package, and its README example runs by name", (t) => {
+  if (spawnSync("npm", ["--version"]).status !== 0) {
+    t.skip("npm is not installed");
+    return;
+  }
+  const run = (command, args, cwd) => {
+    const result = spawnSync(command, args, { cwd, encoding: "utf8", env: { ...process.env, npm_config_update_notifier: "false" } });
+    assert.equal(result.status, 0, `${command} ${args.join(" ")}: ${result.stderr}`);
+    return result.stdout;
+  };
+  const work = mkdtempSync(join(tmpdir(), "pystachy-npm-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const [packed] = JSON.parse(run("npm", ["pack", dir, "--pack-destination", work, "--json"], work));
+  assert.deepEqual(packed.files.map((file) => file.path).sort(), manifest.files);
+  const project = join(work, "project");
+  mkdirSync(project);
+  writeFileSync(join(project, "package.json"), JSON.stringify({ name: "consumer", private: true, type: "module" }));
+  run("npm", ["install", "--offline", "--no-audit", "--no-fund", "--ignore-scripts", join(work, packed.filename)], project);
+  const [, example] = readFileSync(join(dir, "README.md"), "utf8").match(/```js\n([\s\S]*?)```/);
+  writeFileSync(join(project, "example.mjs"), example);
+  assert.equal(run(process.execPath, ["example.mjs"], project), "{ status: 0, stdout: 'open 2\\n', stderr: '' }\n");
+  writeFileSync(join(project, "exports.mjs"), `import { createCodeMode } from "${manifest.name}";
+import { createWebCodeMode } from "${manifest.name}/web";
+import { createWorkerCodeMode } from "${manifest.name}/worker";
+console.log([createCodeMode, createWebCodeMode, createWorkerCodeMode].map((f) => typeof f).join(" "));
+`);
+  assert.equal(run(process.execPath, ["exports.mjs"], project), "function function function\n");
 });
 
 test("createCodeMode chooses worker threads where Node has them", () => {
