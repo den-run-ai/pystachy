@@ -2,7 +2,7 @@
 from __future__ import annotations
 from src.pystachy_compiler.analysis import ann_target
 from src.pystachy_compiler.builtin_bases import bfamily
-from src.pystachy_compiler.diagnostics import dynamic_program, int_lists, where
+from src.pystachy_compiler.diagnostics import where
 from src.pystachy_compiler.ir import Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.frames import Tried
@@ -1385,70 +1385,3 @@ def gen_joinable(self, t: str) -> bool:
         return is_opt(t)
     ms = umembers(u)
     return all([m in ["int", "float", "bool", "str"] or (m in self.classes and self.enum_builtin(m) in ms) for m in ms])
-
-
-def gen_replay_state(self) -> list[int]:
-    # what a function body that local_again discards must not leave behind: the functions,
-    # classes, closures, specializations, globals and roots compiled so far (an unused
-    # specialization still counts toward the compiler's bounded inference budgets), and in a
-    # program that uses dynamic Any the work its registries hand to later code: the dispatchers,
-    # the DynTypes and function boxes, the object, class and comparison helpers and the runtime
-    # data that dyn_dispatchers and the program's end compile from them
-    state = [len(self.fns), len(self.classes), len(self.closures), self.template_instances, self.template_retained,
-             len(self.globs), len(self.gcroots)]
-    if dynamic_program():
-        state += [len(self.dynfns), len(self.dynkeys), len(self.dyntypes), len(self.dynclasses), len(self.dynfuncs),
-                  len(self.dynfnt), len(self.dynboxes), len(self.genreads), len(self.rtdatas), len(self.ocls),
-                  len(self.ocmp), len(self.one), len(self.xobj), len(self.hcls), len(self.xcls), len(self.xctors),
-                  len(self.xvals), len(self.xmods), len(self.xsigs), len(self.xtypes)]
-    return state
-
-
-def gen_local_again(self, f: FnInfo, before: list[int]) -> bool:
-    # A bounded alternative to Rejoin: where every join that compiling f found (join_hint) widens
-    # one of f's own unannotated locals (a total that 0 starts and floats are added to; an int
-    # local that a promoting int reaches, bigints.py), f alone is compiled again with those joins,
-    # as the program's next pass would compile it, and so is one whose inferred return f's own
-    # returns widen (its key ...|return, which names no local: a first return of 1, a later one of
-    # a str), which its caller has not read yet. Joins of parameters, globals, fields and other
-    # functions' returns, a generator or closure, a function with captured cells, a recursive one
-    # whose result a call read (retseen) and a body that compiled a new dependency (replay_state) keep
-    # the whole-program pass, as does a body that dynamic Any's own retry compiled again
-    # (dyn_again). No new Gen/Frame state: the driver's hints survive a fallback, and dry() cannot
-    # request joins.
-    if self.modlevel or self.rtmode or f.gen or f.clo >= 0 or f.node.kind != "def":
-        return False
-    if len(self.cells) > 0 or f.ll in self.retseen or f.ll in self.dynseen or self.replay_state() != before:
-        return False
-    prefix = self.fnkey(f) + "|"
-    names: list[str] = []
-    nones: list[str] = []
-    for key in self.newhints:
-        if key.startswith("none:" + prefix) and key[len(prefix) + 5:] in self.ltype and key[len(prefix) + 5:] not in f.params:
-            # (a local first assigned None, which a later store types: its slot T | None, none_resolve)
-            nones.append(key)
-            continue
-        name = key[len(prefix):] if key.startswith(prefix) else ""
-        if name == "return" and f.infer:
-            names.append(name)  # (function_body gives the retry the joined return type)
-            continue
-        if name == "" or name in f.params or name in self.compvars or name not in self.ltype:
-            return False  # another pending join already needs the whole-program fallback
-        if self.newhints[key] == BIG and (not int_lists() or self.ltype[name] != "int"):
-            return False  # (a promoting int replaces only an int local, where a module opts in)
-        names.append(name)
-    if len(names) == 0 and len(nones) == 0:
-        return False
-    for name in names:
-        self.hints[prefix + name] = self.newhints[prefix + name]
-    for key in nones:
-        self.hints[key] = self.newhints[key]
-    # Keep newhints until the retry succeeds: gen_err then falls back through Rejoin if
-    # a changed type exposes a diagnostic or a specialization limit during this attempt.
-    # Its result is inferred afresh, just as in dyn_again; no recursive consumer took it.
-    self.guessed.pop(f.ll, "")
-    self.qused.pop(f.ll, "")
-    self.qret.pop(f.ll, "")
-    self.qholes.pop(f.ll, [])
-    self.qforward.pop(f.ll, False)
-    return True

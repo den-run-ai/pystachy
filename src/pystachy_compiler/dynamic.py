@@ -7516,19 +7516,19 @@ def gen_joins_again(self, f: FnInfo, t: Tried, retry: Rejoin | None) -> list[str
         return []  # (an attempt this compile declined, or that failed: declined_at's, or the program's)
     for k in found:
         first = self.hint_first(k)
-        if first < t.hintmark or self.hint_has(k):
+        if first < t.hintmark:
             return []
     # Every pending join, not only this body's, must be a local's, a return's or a local first
     # assigned None of a function compiled in this span (whose join prefix it scanned: function_body):
     # joins are not independent (a location is typed by its first store), and one of another
     # location, found before or after, would see these installed earlier than the program's next
-    # pass would install them, as local_again also refuses. A parameter's, a callable's or a
-    # container's items are not replayed: widening them changes which specializations calls make;
-    # nor a module variable's, whose span, the module's code, changes records of functions and
-    # classes that nothing takes back yet (their parameter types, field globals: #1804)
+    # pass would install them. A parameter's, a callable's or a container's items are not
+    # replayed: widening them changes which specializations calls make (#1804)
     own = [p for p in self.hintscan if self.hintscan[p] >= t.hintmark and p.endswith("|") and not p.startswith("none:")]
     for k in self.newhints:
         local = k[len("none:"):] if k.startswith("none:") else k
+        if k not in t.joins and (local.startswith("global:") or local.startswith("container-items:global:")):
+            continue  # (a module variable whose first read, its declaration, this span made)
         if not any(local.startswith(p) for p in own):
             return []
     z = t.sizes

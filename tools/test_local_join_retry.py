@@ -1,11 +1,10 @@
 """Compile a function again with the joins it found, without changing emitted programs.
 
-Each case compiles the same source twice: once with Gen.local_again and Gen.joins_again
-disabled (the whole-program Rejoin pass that every join took before) and once as the
-compiler does. The emitted LLVM must be identical; the counts show which work the retry
-skipped. joins_again compiles a body again, from where its compile started, when the body made
-the first read of every join it found (#1804); local_again remains for the joins of a
-function's own locals that joins_again leaves.
+Each case compiles the same source twice: once with Gen.joins_again disabled (the
+whole-program Rejoin pass that every join took before) and once as the compiler does. The
+emitted LLVM must be identical; the counts show which work the retry skipped. joins_again
+compiles a body again, from where its compile started, when the body made the first read of
+every join it found (#1804).
 """
 from collections import Counter
 from contextlib import ExitStack
@@ -50,7 +49,6 @@ class LocalJoinRetryTests(unittest.TestCase):
                 stack.enter_context(patch.object(Gen, "function_body", observed_body))
                 if not enabled:
                     # The negative control: the same compiler with the in-place retries removed.
-                    stack.enter_context(patch.object(Gen, "local_again", return_value=False))
                     stack.enter_context(patch.object(Gen, "joins_again", return_value=[]))
                 ir = driver.compile_program(str(path), source,
                                             [str(path.parent), str(ROOT / "lib")], "")
@@ -257,7 +255,7 @@ class LocalJoinRetryTests(unittest.TestCase):
 
     def test_dynamic_program_new_dispatcher_replays_in_place(self):
         # The discarded body asks for a dispatcher of an Any value's attribute, whose work later
-        # code compiles: the retry must not inherit it (replay_state counts the registries).
+        # code compiles: the retry must not inherit it (tried_back takes back the registries).
         self.assert_replayed("""
             # pystachy: dynamic-any
             from typing import Any
@@ -287,10 +285,10 @@ class LocalJoinRetryTests(unittest.TestCase):
             print(b.v)
         """)
 
-    def test_local_and_module_variable_joins_keep_program_retry(self):
-        # (count's join is pending when target's is found: joins are not independent, so neither
-        # body is compiled again in place, see joins_again)
-        self.assert_program_retry("""
+    def test_local_and_module_variable_joins_replay_in_place(self):
+        # (count's join is found and first read in the module's code, which is compiled again with
+        # it before target is compiled, whose own join is then compiled again in place: joins_again)
+        self.assert_replayed("""
             def target(xs: list[float]) -> float:
                 total = 0
                 for x in xs:
@@ -401,7 +399,7 @@ class HintReadsTests(unittest.TestCase):
     # compiled again with it would not be what the next pass compiles: joins_again)
     ALLOWED = {
         "driver.py": None,  # (the driver passes the facts' hints in and learns them)
-        "unions.py": {"gen_hint", "gen_hint_has", "gen_hint_scan", "gen_local_hint", "gen_local_again"},
+        "unions.py": {"gen_hint", "gen_hint_has", "gen_hint_scan", "gen_local_hint"},
         "dynamic.py": {"gen_joins_again", "gen_joins_settled"},
         "gen.py": {"__init__"},
     }

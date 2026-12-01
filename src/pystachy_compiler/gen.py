@@ -298,8 +298,6 @@ from src.pystachy_compiler.unions import (
     gen_hint_first as unions_hint_first,
     gen_hint_log as unions_hint_log,
     gen_join_span as unions_join_span,
-    gen_local_again as unions_local_again,
-    gen_replay_state as unions_replay_state,
     gen_stable as unions_stable,
     gen_ueq_type as unions_ueq_type,
     gen_object_union as unions_object_union,
@@ -2745,15 +2743,6 @@ class Gen:
     def declined_at(self, t: Tried, attempt: str, retry: Rejoin) -> bool:
         return dynamic_declined_at(self, t, attempt, retry)
 
-    def set_param(self, f: FnInfo, field: str, j: int, t: str) -> None:
-        dynamic_set_param(self, f, field, j, t)
-
-    def set_fglob(self, ci: ClassInfo, fl: str, g: str) -> None:
-        dynamic_set_fglob(self, ci, fl, g)
-
-    def set_pending(self, key: str, on: bool) -> None:
-        dynamic_set_pending(self, key, on)
-
     def set_ftype(self, ci: ClassInfo, name: str, t: str) -> None:
         dynamic_set_ftype(self, ci, name, t)
 
@@ -2770,6 +2759,15 @@ class Gen:
 
     def joins_settled(self, keys: list[str]) -> None:
         dynamic_joins_settled(self, keys)
+
+    def set_param(self, f: FnInfo, field: str, j: int, t: str) -> None:
+        dynamic_set_param(self, f, field, j, t)
+
+    def set_fglob(self, ci: ClassInfo, fl: str, g: str) -> None:
+        dynamic_set_fglob(self, ci, fl, g)
+
+    def set_pending(self, key: str, on: bool) -> None:
+        dynamic_set_pending(self, key, on)
 
     def refine_global(self, name: str, t: str) -> None:
         return dynamic_refine_global(self, name, t)
@@ -3914,12 +3912,6 @@ class Gen:
 
     def join_type(self, a: str, b: str) -> str:
         return unions_join_type(self, a, b)
-
-    def local_again(self, f: FnInfo, before: list[int]) -> bool:
-        return unions_local_again(self, f, before)
-
-    def replay_state(self) -> list[int]:
-        return unions_replay_state(self)
 
     def stable(self, s: str) -> str:
         return unions_stable(self, s)
