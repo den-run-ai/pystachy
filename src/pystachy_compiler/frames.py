@@ -180,3 +180,23 @@ class Frame:
         self.term = False
         self.line = 0
         self.curfn = curfn
+
+
+class Tried:
+    # what compiling a function body starts from (Gen.tried): where an optional attempt made in it
+    # (Gen.xtry) fails, the body is compiled again from this, with that attempt declined
+    # (Gen.redeclined), as the program's next pass would compile it
+    def __init__(self, previous: str, fr: Frame) -> None:
+        self.attempt = ""  # (the attempt that failed in it)
+        self.previous = previous  # (xtry as it started: the attempt it is compiled in, if any)
+        self.fr = fr
+        self.building: dict[str, bool] = {}
+        self.making = 0
+        self.specing: dict[str, str] = {}
+        self.declined: dict[str, bool] = {}  # (newx as it started)
+        # the sizes of the registries and logs that only grow, and the counters and flags it may
+        # change (Gen.tried_back)
+        self.sizes: list[int] = []
+        self.counts: list[int] = []
+        self.anyopt = False
+        self.convedge = ""

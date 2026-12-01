@@ -146,6 +146,12 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
         self.err(self.classes[f.cls].bad)
     if f.bad != "" and not f.generic:
         self.err(f.bad)
+    self.compiled_fns.append(f)
+    self.compiled_ret.append(f.ret)
+    self.compiled_noret.append(f.noret)
+    self.compiled_node.append(f.node)
+    self.compiled_scalar.append(f.scalar_args)
+    self.compiled_only.append(f.scalar_only)
     self.compiled[f.ll] = True
     self.building[f.ll] = True
     sel = self.selfcls
@@ -156,7 +162,23 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
     asked = self.dyn_asked(f)
     before = self.replay_state()
     declared = len(self.rtfns)
-    self.function_body(f, body)
+    start = self.tried()
+    while True:
+        try:
+            self.function_body(f, body)
+            break
+        except Rejoin as retry:
+            # (an optional attempt in its body failed: the body again, with that attempt declined
+            # from where its compile started, see redeclined)
+            if not self.redeclined(start, retry):
+                raise
+            self.building[f.ll] = True
+            self.compiled[f.ll] = True
+            self.selfcls = ""
+            f.ret = ret
+            f.noret = noret
+            start = self.tried()
+            before = self.replay_state()
     widened = False
     while self.dyn_again(f, asked):
         # (an Any value reached storage that its first value typed, in a module that compiles
