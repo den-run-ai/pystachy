@@ -1306,6 +1306,7 @@ from src.pystachy_compiler.program import (
     gen_hierarchy_chain as program_hierarchy_chain,
     gen_request_fixed_params as program_request_fixed_params,
     gen_request_hierarchy as program_request_hierarchy,
+    gen_admit_named_hierarchies as program_admit_named_hierarchies,
     gen_retry_hierarchy as program_retry_hierarchy,
     gen_template_fix as program_template_fix,
     gen_template_root as program_template_root,
@@ -4509,6 +4510,9 @@ class Gen:
 
     def request_hierarchy(self, name: str) -> None:
         return program_request_hierarchy(self, name)
+
+    def admit_named_hierarchies(self, mods: list[Mod]) -> None:
+        program_admit_named_hierarchies(self, mods)
 
     def retry_hierarchy(self, msg: str) -> None:
         return program_retry_hierarchy(self, msg)

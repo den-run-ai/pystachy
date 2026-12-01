@@ -128,7 +128,11 @@ dependencies need no inheritance tag; unused imported descendants do not discove
 Discovery starts at a compiled hierarchy use or a failed standalone template
 construction whose required annotation dependencies can be verified by the same rule.
 A failure requests a fresh whole-program pass; previously valid specializations do not
-trigger discovery on their own.
+trigger discovery on their own. Before any function is compiled, a deferred class that code
+reachable by name from the modules' own code names (outside imports and base lists, and
+in the bodies of the functions and classes that such code names) is discovered so too:
+the declarations are prepared again with its hierarchy, and no function body is compiled
+twice for it (`admit_named_hierarchies`, `tools/test_hierarchy_admission.py`).
 Unrelated imported descendants stay deferred. A speculative adapter can still decline
 without admitting any of its constructor dependencies.
 A self-reference names the prospective nominal layout, including a subclass not yet

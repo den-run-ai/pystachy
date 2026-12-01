@@ -1097,6 +1097,85 @@ def gen_request_hierarchy(self, name: str) -> None:
         raise NeedHierarchy()
 
 
+def named_in(n: Node, out: dict[str, bool], skip_bodies: bool) -> None:
+    # the names that code n reads (name nodes, which the loader qualifies), but in the bodies of
+    # the functions and classes it defines where skip_bodies (their code runs only where called);
+    # an import binds names without using them
+    if n.kind == "import":
+        return
+    if n.kind == "name":
+        out[n.s] = True
+    for k in n.kids:
+        if skip_bodies and (k.kind == "def" or k.kind == "class" or k.kind == "subclass"):
+            continue
+        named_in(k, out, skip_bodies)
+
+
+def gen_admit_named_hierarchies(self, mods: list[Mod]) -> None:
+    # Before any code is compiled, the hierarchies that a compiled use of a deferred class would
+    # request (request_hierarchy, at its first use: a name, isinstance(), a specialization, an
+    # error that names it): those of the deferred classes that code reachable by name from the
+    # program's module code names, where their chains are verified from syntax alone. Code is
+    # reachable where it runs at import (each module's code outside its functions' and methods'
+    # bodies) or where reachable code names its function. A class's methods are not: naming a
+    # class compiles none of them (an Any constructor adapter may decline, a method may never be
+    # called), so a use only there still requests its hierarchy when compiled, as before. The
+    # program is prepared again with them, before any function body is compiled, rather than
+    # compiled again from its first use (#1804)
+    if self.xtry != "" or len(self.deferred_hierarchies) == 0:
+        return
+    defs: dict[str, Node] = {}
+    for m in mods:
+        for st in m.body.kids:
+            if st.kind == "def":
+                defs[st.s] = st
+    seen: dict[str, bool] = {}
+    names: dict[str, bool] = {}
+    work: list[str] = []
+    for m in mods:
+        here: dict[str, bool] = {}
+        named_in(m.body, here, True)
+        for st in m.body.kids:
+            if st.kind == "class" or st.kind == "subclass":
+                # (its class body's own code; naming a class as a base uses no object of it)
+                named_in(st.kids[0] if st.kind == "subclass" else st, here, True)
+        for x in here:
+            if x not in names:
+                names[x] = True
+                work.append(x)
+    while len(work) > 0:
+        x = work.pop()
+        if x in seen or x not in defs:
+            continue
+        seen[x] = True
+        here: dict[str, bool] = {}
+        named_in(defs[x], here, False)
+        for y in here:
+            if y not in names:
+                names[y] = True
+                work.append(y)
+    # (as request_hierarchy admits them: a chain's verified names, and then the main module's
+    # subclasses whose chains are verified)
+    admitted = False
+    for name in list(self.deferred_hierarchies.keys()):
+        if name not in names or name in self.hierarchies:
+            continue
+        chain: list[str] = []
+        self.hierarchy_chain(name, chain, [])
+        for c in chain:
+            if c not in self.hierarchies:
+                self.hierarchies[c] = True
+                admitted = True
+    if admitted:
+        for n in self.cnodes.values():
+            if n.kind == "subclass" and owner(n.s) == "" and n.s not in self.hierarchies:
+                local_chain: list[str] = []
+                if self.hierarchy_chain(n.s, local_chain, []):
+                    for c in local_chain:
+                        self.hierarchies[c] = True
+        raise NeedHierarchy()
+
+
 def gen_request_fixed_params(self, name: str) -> None:
     # A hierarchy's class, name, is a class template: where only because its __init__ takes an
     # object of a class whose own hierarchy no use has requested yet (_PurePathParents(path:
@@ -2511,6 +2590,7 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
             if why != "":
                 self.line = ci.node.line
                 self.err(why)
+    self.admit_named_hierarchies(mods)
     for m in mods:
         # (made now: a specialization that a declaration's annotation names may compile a
         # method whose call needs a default's type, which its module's frame gives, see modtype)
