@@ -379,6 +379,9 @@ The prototype's [operation matrix](../dynamic-any.md#operations),
 [typed/dynamic boundary](../dynamic-any.md#the-typeddynamic-contract) and
 [deviations](../dynamic-any.md#deviations) define comparison adapters, field writes,
 iteration, reflection and identity limits.
+A number that crosses the boundary of an
+[`identity-inert`](../dynamic-any.md#the-identity-inert-hint) module, such as `json`'s, may be a
+new object there ([test](../../tests/deviations/dynany_identity_inert_value.py)).
 
 `send()` through `Any` of a value other than `None` to a generator whose send type is `None` (no
 `Generator[Y, S, R]` annotation) raises `TypeError` where a generator function of its type uses a
