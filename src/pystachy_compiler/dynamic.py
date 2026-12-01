@@ -3948,6 +3948,12 @@ def dyn_bound_call(self, f: FnInfo, key: str, ft: str, o: Val, args: list[Val]) 
     # of that object held as an Any value is, binding and errors included
     m = ft[5 : ft.find(":", 5)]
     bt = ft[ft.find(":", 5) + 1 : -1]
+    unboxed = builtin_result_unboxed(bt, m)
+    if unboxed != "":
+        # (str.encode: a call through Any would box its bytes, which no Any value holds; this case
+        # of every call through Any raises where it runs, as the call of o.m(...) itself is rejected)
+        self.raise_("NotImplementedError", self.sconst(f"calling {tname(bt)}.{m} through an Any value is not supported: its {unboxed} result cannot become an Any value"))
+        return
     if bt in ["int", "bool", "float"]:
         # (a number's box, which the payload slot holds: read as one, as a class box's record is)
         recv = Val(boxed_class_record(self, o, DYN), DYN)
@@ -4846,6 +4852,14 @@ def dynamic_list_method(self, o: Val, method: str, args: list[Val]) -> Val:
     while len(values) < 3:
         values.append("ptr null")
     return Val(self.rt("pys_dyn_list_method", "ptr", [f"ptr {o.v}", f"i64 {ops[method]}"] + values), DYN)
+
+
+def builtin_result_unboxed(bt: str, m: str) -> str:
+    # the type of the result of boxed builtin method m of bt that no Any value holds (bytes), else ""
+    base = "list" if is_list(bt) else "dict" if is_dict(bt) else "vtuple" if is_vtuple(bt) else "int" if bt == "bool" else bt
+    e = METHODS.get(base + "." + m, ":")
+    ret = e[: e.find(":")]
+    return ret if ret in ["bytes", "bytearray"] else ""
 
 
 def builtin_limits(bt: str, m: str) -> list[int]:
