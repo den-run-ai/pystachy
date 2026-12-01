@@ -29,7 +29,7 @@ dynamic.BINDUNDERS dynamic.BUILTIN dynamic_proof.BUILTIN_KINDS dynamic_proof.BUI
 dynamic_proof.BOX_TAGS expressions.ORDERS expressions.CMPDUNDERS
 ir.NONUMS ir.NOVALS ir.NOLABELS ir.OPERAND_KINDS
 dynamic_proof.NO_TYPES union_state.NO_DOMAINS union_state.NO_NAMES union_state.NO_IMPLICATIONS
-union_state.NO_TRUTHS union_state.NO_FACTS union_state.NO_TAGS
+union_state.NO_TRUTHS union_state.NO_FACTS union_state.NO_TAGS union_state.ABSENT union_state.NO_INDEX
 lexer.KEYWORDS lexer.OPS lexer.ESCAPES lexer.PREFIXES lexer.NONPRINT lexer.NOTID
 loader.ENUM_NAMES loader.ENUM_BASES loader.ENUM_HOOKS loader.FUNCTOOLS_NAMES loader.ORDERINGS loader.QUIET_CALLS loader.ONCE_DYNAMIC loader.LOCAL_CLASS_DECOS loader.LOCAL_METHOD_DECOS
 loader.ENUM_BOUNDARIES loader.ENUM_CHECKS loader.ENUM_ELSEWHERE loader.ENUM_UNCALLED
@@ -42,7 +42,7 @@ specs.PYBUILTINS specs.MODNAMES specs.ANNKINDS specs.GENERICS specs.CBUILTIN
 specs.ABSTRACT_DECOS specs.STANDINS specs.OPAQUE specs.TYPEMODS specs.BOPENS specs.NOCALL
 specs.IOPS specs.CHECKED specs.IRT specs.FOPS specs.FRT specs.ICMP specs.FCMP
 specs.SPECIAL specs.UNCALLED specs.REFL specs.ORDOP specs.DUNDER specs.UNARY
-specs.CALLS specs.RTL specs.TBAA_SIZES specs.TBAA_NAMES specs.ERRNO specs.MODFUNCS
+specs.CALLS specs.RTL specs.RTRECORDS specs.RT_TBAA specs.TBAA_SIZES specs.TBAA_NAMES specs.ERRNO specs.MODFUNCS
 specs.CTYPES specs.MODATTRS specs.OSCONST specs.FLOATINFO specs.VERSIONINFO
 specs.TYPING specs.TYPEARGS specs.ABCS specs.ABCSMORE specs.ABC_BASES specs.ABC_TYPING specs.ABC_METHODS specs.ABC_NOMINAL specs.RANGE_TAKERS specs.RANGE_METHODS
 specs.FUTURE specs.DEFAULTS specs.EXCEPTIONS specs.EXCBASES specs.PLAIN_EXC_BASES specs.EXCATTRS specs.EXCINIT
@@ -112,6 +112,7 @@ RETAINED = {
     "ir.PARAM_IDS": "process-lifetime memo of identity companions' names; entry j is always '%aid' + str(j)",
     "ir.ADDRESSES": "process-lifetime memo of address types; entry t is always '&' + t",
     "ircheck.INNERS": "process-lifetime memo of the types-column constraints' inner parts of types, a pure function of both",
+    "ircheck.FIXED_TUPLES": "process-lifetime memo of fixed tuple types; entry t is always whether t is one, a pure function of t",
 }
 # Retained means observed policy, not proof that retaining semantic state is safe.
 # Keep #767 open for those contracts and for indirect mutation/alias effects.
@@ -164,6 +165,7 @@ WRITERS = {
     "ir.PARAM_IDS": {"ir.param_name"},
     "ir.ADDRESSES": {"ir.address_type"},
     "ircheck.INNERS": {"ircheck.constraint_inner"},
+    "ircheck.FIXED_TUPLES": {"ircheck.fixed_tuple"},
 }
 # Reviewed locals that alias a shared sentinel the conservative alias scan cannot prove
 # unwritten: none now (gen_verify collects successors in a list of its own, #1644).

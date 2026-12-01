@@ -309,12 +309,7 @@ class ClassProof:
             self.badblocks.append(block)
 
     def forget_bool(self, s: UnionState, v: str) -> None:
-        if v in s.truth:
-            del s.wtruth()[v]
-        if v in s.bt:
-            del s.wbt()[v]
-        if v in s.bf:
-            del s.wbf()[v]
+        s.drop_bool(v)
 
     def tagged(self, literal: str) -> list[str]:
         # the classes whose objects' class word a tag or descriptor literal is
@@ -493,7 +488,7 @@ class ClassProof:
         for j in range(len(bools)):
             q = s.clone()
             q.boolcopy(bools[j], bsources[j])
-            for facts in [q.bt[bools[j]], q.bf[bools[j]]]:
+            for facts in [q.yes_of(bools[j]), q.no_of(bools[j])]:
                 for k in dests:
                     if k in facts:
                         del facts[k]
@@ -507,9 +502,7 @@ class ClassProof:
             s.forget(self.phikey(k))
         for j in range(len(bools)):
             k = bools[j]
-            s.wtruth()[k] = bs[j].truth[k]
-            s.wbt()[k] = bs[j].bt[k]
-            s.wbf()[k] = bs[j].bf[k]
+            s.put_bool(k, bs[j].tmask(k, -1), bs[j].yes_of(k), bs[j].no_of(k))
 
     def flow(self, b: Blk, s: UnionState, targets: list[str], edges: list[UnionState]) -> None:
         # one block for the worklist (dataflow.forward_fixpoint): s, the facts at the block's
