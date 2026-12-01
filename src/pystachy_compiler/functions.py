@@ -180,6 +180,9 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
             key = prefix + name
             if key in self.newhints and self.hints.get(key, "") == self.newhints[key] and self.ltype[name] == self.newhints[key]:
                 del self.newhints[key]
+        key = prefix + "return"
+        if key in self.newhints and self.hints.get(key, "") == self.newhints[key] and f.ret == self.newhints[key]:
+            del self.newhints[key]
     del self.building[f.ll]
     self.selfcls = sel
     self.xtry = tried

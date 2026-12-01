@@ -1337,9 +1337,11 @@ def gen_local_again(self, f: FnInfo, before: list[int]) -> bool:
     # A bounded alternative to Rejoin: where every join that compiling f found (join_hint) widens
     # one of f's own unannotated locals (a total that 0 starts and floats are added to; an int
     # local that a promoting int reaches, bigints.py), f alone is compiled again with those joins,
-    # as the program's next pass would compile it. Joins of parameters, globals, fields and
-    # returns (f's own is the key ...|return, which names no local), a generator or closure, a
-    # function with captured cells and a body that compiled a new dependency (replay_state) keep
+    # as the program's next pass would compile it, and so is one whose inferred return f's own
+    # returns widen (its key ...|return, which names no local: a first return of 1, a later one of
+    # a str), which its caller has not read yet. Joins of parameters, globals, fields and other
+    # functions' returns, a generator or closure, a function with captured cells, a recursive one
+    # whose result a call read (retseen) and a body that compiled a new dependency (replay_state) keep
     # the whole-program pass, as does a body that dynamic Any's own retry compiled again
     # (dyn_again). No new Gen/Frame state: the driver's hints survive a fallback, and dry() cannot
     # request joins.
@@ -1351,6 +1353,9 @@ def gen_local_again(self, f: FnInfo, before: list[int]) -> bool:
     names: list[str] = []
     for key in self.newhints:
         name = key[len(prefix):] if key.startswith(prefix) else ""
+        if name == "return" and f.infer:
+            names.append(name)  # (function_body gives the retry the joined return type)
+            continue
         if name == "" or name in f.params or name in self.compvars or name not in self.ltype:
             return False  # another pending join already needs the whole-program fallback
         if self.newhints[key] == BIG and (not int_lists() or self.ltype[name] != "int"):
