@@ -59,6 +59,25 @@ attestations. Native archives and Docker publication do not run in this mode.
 The workflow retains the source SHA and distribution checksums with its artifact.
 Changed package contents require a new version; existing PyPI files are not replaced.
 
+### Publish code mode to npm
+
+The `pystachy` npm package is [code mode](../wasm/package/README.md): the source compiler and
+runtime as WebAssembly. CI on a `main` push builds and tests it as the `pystachy-npm` artifact.
+Publishing needs an npm access token that can publish `pystachy`, stored as the `NPM_TOKEN`
+Actions secret, preferably on a GitHub environment named `npm` with deployment restrictions
+like `pypi`'s; only the publish job reads it.
+
+Run **Release** manually with a published tag and set `npm` to `verify` or `publish`. As on
+the PyPI path, the tag, `VERSION`, release commit and successful main CI must agree. The
+workflow downloads the package that CI built at that commit, checks its checksums and its
+version against the tag, packs it, installs the tarball offline into an empty project and runs
+the package README's example and each export by name. The publish job checks that tarball's
+hash, publishes it with provenance and confirms that the registry serves it. A prerelease
+publishes under its stage's dist-tag (`alpha`, `beta`, `rc`), so `npm install pystachy` takes
+only stable versions. A published version cannot be replaced. npm's trusted publishing
+(OIDC) could replace the token once the package exists; it needs npm 11.5.1 or later in the
+workflow.
+
 ## Release stages
 
 A minor version reaches its stable release through at most three alphas and two release

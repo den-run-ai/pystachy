@@ -6,8 +6,14 @@ or a browser. The package holds everything it needs: the
 and Pystachy's library as `lib.bundle`. Nothing is installed or downloaded at run time, and no
 native compiler or LLVM is used.
 
+```sh
+npm install pystachy
+```
+
+Prereleases publish under their stage's dist-tag, such as `npm install pystachy@alpha`.
+
 ```js
-import { createCodeMode } from "pystachy-codemode";
+import { createCodeMode } from "pystachy";
 
 const codeMode = createCodeMode();
 const tools = new Map([["issues", async (project) => "closed\nopen\nopen"]]);

@@ -238,12 +238,14 @@ self-contained npm package, which runs in Node 22 or later and browsers without 
 native binary, LLVM or a checkout: `index.mjs`, the five host modules below, `runtime.wasm`,
 the source compiler as `compiler.wasm` (both without their DWARF and name sections),
 `lib.bundle` (`lib/`'s Python files), the licenses, a `package.json` at `VERSION` and
-`SHA256SUMS`. `npm pack DIR` makes its tarball; CI uploads the directory as the
-`pystachy-codemode` artifact. Its `package.json` is private until the maintainers choose a
-published name. The [package's README](package/README.md) is its user guide.
+`SHA256SUMS`. `npm pack DIR` makes its tarball. `wasm/test_package.mjs` packs it, installs the
+tarball into an empty project and runs the package README's example by the package's name, and
+CI uploads the directory as the `pystachy-npm` artifact, which the Release workflow publishes to
+npm as `pystachy` ([releasing](../docs/releasing.md#publish-code-mode-to-npm)). The
+[package's README](package/README.md) is its user guide.
 
 ```js
-import { createCodeMode } from "pystachy-codemode";
+import { createCodeMode } from "pystachy";
 
 const codeMode = createCodeMode();
 const { status, stdout, stderr } = await codeMode.execute(source, {
