@@ -1,0 +1,10 @@
+set {b: 2, x: 5, x: 7} 3 [2, 5, 7] 5 True 5
+set {b: 2, x: 7} 2 7 True
+set {b: 2, x: 9} 2
+8
+setdefault {b: 2, x: 6, x: 8} 3 [2, 6, 8] 6 True 6
+setdefault {b: 2, x: 8} 2 8 True
+setdefault {b: 2, x: 9} 2
+['b', 'x'] 2 True
+['b'] 1 False
+[exit 0]

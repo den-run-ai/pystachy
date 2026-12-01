@@ -13,6 +13,7 @@ Run with python3 -m unittest discover -s tools -p test_typed_ir_compile.py.
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,7 @@ SAMPLE = {
     "tests/programs/generics/template_empty_forward.py": {"built", "descriptors"},
     "tests/programs/classes/dataclass_hash_keys.py": {"hashed", "objects"},
     "tests/ffi/c_ctypes_bytes.py": {"externs"},
+    "tests/programs/classes/builtin_list_as_param.py": {"builtins"},
 }
 
 
@@ -68,6 +70,7 @@ def features(module):
         "descriptors": any("ptrtoint" in k for k in kinds),
         "objects": len(a["objects"]) > 0, "hashed": len(a["hashed"]) > 0,
         "externs": any(x["c"] for x in module["externs"]),
+        "builtins": any(c["builtin"] != "" for c in module["classes"].values()),
     }
     return {name for name, present in found.items() if present}
 
@@ -109,7 +112,7 @@ class RoundTripTests(unittest.TestCase):
                 covered |= found
         self.assertEqual(covered, {"classes", "templates", "methods", "closures", "generators", "drops", "exceptions", "unions",
                                    "dynamic", "promoting", "protocol", "tupleret", "closed", "constants", "keykinds", "built",
-                                   "descriptors", "objects", "hashed", "externs"})
+                                   "descriptors", "objects", "hashed", "externs", "builtins"})
 
     def test_compile_mode_writes_the_compilers_llvm(self):
         program = "tests/programs/classes/inheritance_union_family.py"
@@ -257,6 +260,40 @@ class RoundTripTests(unittest.TestCase):
                     continue
                 self.assertNotEqual(lowered, llvm)
 
+    def test_a_module_that_does_not_verify_is_not_lowered(self):
+        # (compile runs the compiler's verifier on each function first: each change breaks one of
+        # its rules, which the module printed from the program keeps, and nothing is lowered)
+        unions, _ = self.module("tests/programs/classes/inheritance_union_family.py")
+        empty, _ = self.module("tests/programs/containers/empty_containers.py")
+        stack, _ = self.module("tests/programs/classes/builtin_list_as_param.py")
+
+        def swap_tags(m):
+            tags = m["attributes"]["unions"]
+            first, second = list(tags)[:2]
+            tags[first], tags[second] = tags[second], tags[first]
+
+        def retype_hole(m):
+            m["holes"][0]["type"] = "list[str]"
+
+        def retype_parameter(m):
+            next(r for r in m["functions"] if r["symbol"] == "@f.words.1")["parameters"][0]["type"] = "float"
+
+        self.assertEqual((empty["holes"][0]["type"], stack["classes"]["Stack"]["builtin"]), ("list[int]", "list[int]"))
+        for module, what, change, expected in (
+                (unions, "no union tags", lambda m: m["attributes"].update(unions={}), "ubox needs matching tag and payload provenance"),
+                (unions, "union tags swapped", swap_tags, "ubox needs matching tag and payload provenance"),
+                (empty, "a hole's type", retype_hole, "list.new of hole 1 has type list[int], where its hole holds list[str]"),
+                (empty, "a parameter's type", retype_parameter, "mem.store operand 1 reads %a0 as str, but it is float"),
+                # (a class deriving from list[int] is read as one: the class view, Gen.bkind and bsub)
+                (stack, "no builtin base", lambda m: m["classes"]["Stack"].update(builtin=""), "ptr.cmp operand 0 reads %t3 as opt[list[int]], but it is Stack"),
+                (stack, "another builtin base", lambda m: m["classes"]["Stack"].update(builtin="list[str]"),
+                 "ptr.cmp operand 0 reads %t3 as opt[list[int]], but it is Stack")):
+            with self.subTest(what=what):
+                changed = json.loads(json.dumps(module))
+                change(changed)
+                with self.assertRaisesRegex(text.TextError, r"^the module does not verify: @[^,]+, block [^:]+: " + re.escape(expected) + "$"):
+                    text.compile_module(text.parse_module(text.format_module(changed)))
+
     def test_a_module_without_lowerings_state_is_refused(self):
         module, _ = self.module("tests/programs/exceptions/exc_as_rebind.py")
         for change, expected in (
@@ -272,7 +309,7 @@ class RoundTripTests(unittest.TestCase):
         # (a module written by hand declares none of lowering's state: a module's functions alone
         # print, but do not compile)
         with self.assertRaisesRegex(text.TextError, "does not declare the state that lowering reads"):
-            text.compile_module(text.parse_module("module version=2 {\n}\n"))
+            text.compile_module(text.parse_module("module version=3 {\n}\n"))
         # (a snapshot of some functions, --function, compiles none of them)
         report, snapshot, _ = self.inspections["tests/programs/exceptions/exc_as_rebind.py"]
         some = dict(snapshot, functions=snapshot["functions"][:1])
@@ -293,10 +330,10 @@ class RoundTripTests(unittest.TestCase):
 class LoweringTextTests(unittest.TestCase):
     """The declarations and attributes that hold lowering's state print and read back."""
 
-    MODULE = """module version=2 complete opts=[fieldtbaa tupleret] exceptions protocol dynamic promoting extension=fast debuglines directory=/work plain=[gen[int]] untracked=[m] objects=[Point:0 "odd name":1] compared=[Point] hashed=[Point] unequal=[Point] crossed=["odd name"] {
-  class Point tag=1 fields=[" class":int x:int] module=m
-  class Box template exception=ValueError
-  class "odd name"
+    MODULE = """module version=3 complete opts=[fieldtbaa tupleret] exceptions protocol dynamic promoting extension=fast debuglines directory=/work plain=[gen[int]] untracked=[m] objects=[Point:0 "odd name":1] compared=[Point] hashed=[Point] unequal=[Point] crossed=["odd name"] unions=[int:1 str:2 Point:3] globaltypes=[p:Point n:int] recursive=[Tree:list[rec[Tree]]] excclasses=[Box] {
+  class Point tag=1 fields=[" class":int x:int] module=m origin=Box
+  class Box template exception=ValueError excsecond=OSError
+  class "odd name" builtin=list[int] excluded bad="cannot be compiled"
   hole 1 type=dict[str,int]
   hole 2
   global @g.p type=Point
@@ -341,6 +378,18 @@ entry:
                                                 "at": False, "direct": False, "declare": False, "dynamic": False, "narrow": False})
         self.assertEqual(module["classes"]["Box"]["template"], True)
         self.assertEqual(module["classes"]["Box"]["exception"], "ValueError")
+        # (what the verifier reads beyond the declarations, and of each class: verifier_state)
+        a = module["attributes"]
+        self.assertEqual((a["unions"], a["excclasses"]), ({"int": 1, "str": 2, "Point": 3}, ["Box"]))
+        self.assertEqual(a["globaltypes"], [{"name": "p", "type": "Point"}, {"name": "n", "type": "int"}])
+        self.assertEqual(a["recursive"], [{"name": "Tree", "type": "list[rec[Tree]]"}])
+        self.assertEqual([module["classes"][c][k] for c, k in (("Point", "origin"), ("Box", "excsecond"), ("odd name", "builtin"),
+                                                                ("odd name", "excluded"), ("odd name", "bad"))],
+                         ["Box", "OSError", "list[int]", True, "cannot be compiled"])
+        g = text.gen_for(text.to_ifn(module["functions"][0]), text.class_infos(module), module=module)
+        self.assertEqual((g.utags, g.gtypes, g.recursive, g.xcls), (a["unions"], {"p": "Point", "n": "int"}, {"Tree": "list[rec[Tree]]"}, {"Box": True}))
+        self.assertEqual((g.bkind("odd name"), g.bsub, g.classes["Point"].origin, g.classes["Box"].excsecond), ("list", {"odd name": "list[int]"}, "Box", "OSError"))
+        self.assertEqual((g.classes["odd name"].excluded, g.classes["odd name"].bad, g.dyntypes), (True, "cannot be compiled", {}))
         attributes = module["functions"][0]["attributes"]
         self.assertEqual(attributes, {"name": "go", "class": "Point", "decorator": "staticmethod", "nullable": True, "module": "m",
                                       "home": "n", "kind": "lambda", "export": True, "pyexport": True, "extern": True, "gret": "dyn",
@@ -369,10 +418,10 @@ entry:
                 (" c csym=@puts", " c=1 csym=@puts", "line 18: extern field c is a flag, written bare"),
                 ("  runtime write\n", "  runtime write\n  runtime write\n", "line 17: runtime write is declared twice"),
                 ("  global @g.p type=Point\n", "  global @g.p type=Point\n  hole 3\n", "line 8: a hole after the globals"),
-                ("version=2 complete opts", "version=2 complete complete opts", "line 1: module field complete is repeated"),
-                ("version=2 complete opts", "version=2 opts=[x] complete opts", "line 1: module field complete must come before opts"),
-                ("version=2 complete opts", "version=2 sort=1 opts", "line 1: unknown module field 'sort'"),
-                ("version=2 complete opts", "version=2 complete=1 opts", "line 1: module field complete is a flag, written bare"),
+                ("version=3 complete opts", "version=3 complete complete opts", "line 1: module field complete is repeated"),
+                ("version=3 complete opts", "version=3 opts=[x] complete opts", "line 1: module field complete must come before opts"),
+                ("version=3 complete opts", "version=3 sort=1 opts", "line 1: unknown module field 'sort'"),
+                ("version=3 complete opts", "version=3 complete=1 opts", "line 1: module field complete is a flag, written bare"),
                 ("objects=[Point:0", "objects=[Point:x", "line 1: objects=[ needs an integer after Point:")):
             with self.subTest(expected=expected):
                 changed = self.MODULE.replace(old, new, 1)

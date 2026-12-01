@@ -214,12 +214,7 @@ class DynamicProof:
         return "/".join(tags[:4]) + ("/..." if len(tags) > 4 else "") if len(tags) > 0 else "none (no DynType holds it)"
 
     def forget_bool(self, s: UnionState, v: str) -> None:
-        if v in s.truth:
-            del s.wtruth()[v]
-        if v in s.bt:
-            del s.wbt()[v]
-        if v in s.bf:
-            del s.wbf()[v]
+        s.drop_bool(v)
 
     def compare(self, s: UnionState, result: str, value: str, member: str, equal: bool) -> None:
         yes = s.clone()
@@ -259,7 +254,7 @@ class DynamicProof:
             # a test's integer result compared with zero
             for j in range(2):
                 v = i.a[j].v
-                if i.a[1 - j].v == "0" and v in s.truth:
+                if i.a[1 - j].v == "0" and s.tmask(v, -1) >= 0:
                     s.boolean(r, s.conditional(v, i.s == "!="), s.conditional(v, i.s == "=="))
                     break
         elif i.op == "mach.addr" and r in self.addresses:
@@ -375,7 +370,7 @@ class DynamicProof:
             # those names must not resurrect their old implications. Facts on
             # the captured source temporaries can instead describe the new
             # destinations (and preserve a paired value/condition phi).
-            for facts in [q.bt[bools[j]], q.bf[bools[j]]]:
+            for facts in [q.yes_of(bools[j]), q.no_of(bools[j])]:
                 for k in dests:
                     if k in facts:
                         del facts[k]
@@ -389,9 +384,7 @@ class DynamicProof:
             s.forget(pkey("phi:", k))
         for j in range(len(bools)):
             k = bools[j]
-            s.wtruth()[k] = bs[j].truth[k]
-            s.wbt()[k] = bs[j].bt[k]
-            s.wbf()[k] = bs[j].bf[k]
+            s.put_bool(k, bs[j].tmask(k, -1), bs[j].yes_of(k), bs[j].no_of(k))
         s.retain(self.livevalues[target])
         return s
 

@@ -93,7 +93,7 @@ def standard_eh() -> bool:
 
 
 # the version of tools/typed_ir_text.py's module text (its TEXT_VERSION) that this emitter reads
-TEXT_VERSION = "2"
+TEXT_VERSION = "3"
 
 
 class Refused(Exception):
