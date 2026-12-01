@@ -3324,10 +3324,11 @@ def pys_bytes_zeros(n: int) -> str:
 # and error handlers. A str holds UTF-8, where a surrogate is its three bytes (ED A0 80 to ED BF
 # BF, which decode with "surrogateescape" or "surrogatepass" makes)
 def codec_of(encoding: str) -> int:
-    # the codec an encoding names, as codecs.lookup() finds it among encodings.aliases: 0 UTF-8,
-    # 1 Latin-1, 2 ASCII, else CPython's LookupError. The name is normalized as
-    # encodings.normalize_encoding does: lower case, other characters than letters, digits and
-    # '.' one '_' between the parts
+    # the codec an encoding names, as codecs.lookup() finds it: 0 UTF-8, 1 Latin-1, 2 ASCII, else
+    # CPython's LookupError. The name is normalized as encodings.normalize_encoding does: lower
+    # case, other characters than letters, digits and '.' one '_' between the parts. Then it is
+    # an alias in encodings.aliases, as it is or with each '.' read as '_', or else the codec's
+    # module name, which no '.' may spell ("utf.8" names no codec)
     norm = ""
     punct = False
     for i in range(len(encoding)):
@@ -3341,14 +3342,20 @@ def codec_of(encoding: str) -> int:
             punct = True
     alias = norm.replace(".", "_")
     for nm in [norm, alias]:
-        if nm in ["utf_8", "cp65001", "u8", "utf", "utf8", "utf8_ucs2", "utf8_ucs4"]:
+        if nm in ["cp65001", "u8", "utf", "utf8", "utf8_ucs2", "utf8_ucs4"]:
             return 0
-        if nm in ["latin_1", "8859", "cp819", "csisolatin1", "ibm819", "iso8859", "iso8859_1", "iso_8859_1",
+        if nm in ["8859", "cp819", "csisolatin1", "ibm819", "iso8859", "iso8859_1", "iso_8859_1",
                   "iso_8859_1_1987", "iso_ir_100", "l1", "latin", "latin1"]:
             return 1
-        if nm in ["ascii", "646", "ansi_x3.4_1968", "ansi_x3.4_1986", "ansi_x3_4_1968", "cp367", "csascii",
+        if nm in ["646", "ansi_x3.4_1968", "ansi_x3.4_1986", "ansi_x3_4_1968", "cp367", "csascii",
                   "ibm367", "iso646_us", "iso_646.irv_1991", "iso_ir_6", "us", "us_ascii"]:
             return 2
+    if norm == "utf_8":
+        return 0
+    if norm == "latin_1":
+        return 1
+    if norm == "ascii":
+        return 2
     raise LookupError("unknown encoding: " + encoding)
 
 
