@@ -380,6 +380,14 @@ The prototype's [operation matrix](../dynamic-any.md#operations),
 [deviations](../dynamic-any.md#deviations) define comparison adapters, field writes,
 iteration, reflection and identity limits.
 
+Attribute names known only at run time take an `Any` object's names as the literal names do.
+`dir()` of a class or function held in `Any` raises `NotImplementedError`, where CPython lists its
+namespace ([case](../../tests/deviations/dynany_dir_class_any.py)), and so does a call through
+`Any` of a `str`'s `encode` method held in `Any`, where CPython returns its `bytes`, which no
+`Any` value holds ([case](../../tests/deviations/dynany_bound_encode_call.py)). The literal
+names' limits on class objects and on new attributes stay
+([cases](../../tests/deviations/dynany_attr_runtime_limits.py)).
+
 `send()` through `Any` of a value other than `None` to a generator whose send type is `None` (no
 `Generator[Y, S, R]` annotation) raises `TypeError` where a generator function of its type uses a
 yield's value or yields from another; CPython delivers the value. See the

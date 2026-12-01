@@ -1129,7 +1129,11 @@ can still need an explicit `list[Any]` destination.
   method, a `builtin_function_or_method`: it calls as `xs.append(...)` does, binding and
   errors included, and compares equal to the same method of the same object. The same holds
   for a method of a typed `str`, `list[Any]` or `dict[Any, Any]`. Methods of other typed values
-  (`list[int]`, sets, files) cannot become `Any` values yet.
+  (`list[int]`, sets, files) cannot become `Any` values yet. A `str`'s `encode` method held in
+  `Any` raises `NotImplementedError` where a call through `Any` reaches it, as its `bytes` result
+  cannot become an `Any` value (`s.encode()` of an `Any` `s` is rejected at compile time); other
+  calls through `Any` in the program are not affected
+  (`tests/deviations/dynany_bound_encode_call.py`).
 
 - `str`'s, `dict`'s and `list`'s methods called unbound on an `Any` value (`key=str.lower` over
   `Any` items, `dict.get(d, k)`) evaluate their arguments, then check that the receiver is of that
@@ -1238,7 +1242,8 @@ can still need an explicit `list[Any]` destination.
   `tests/deviations/dynany_attr_runtime_limits.py`). `dir()` of an `Any` value lists the names of
   its exact class, or of its builtin type, as typed code does, and a loop over them takes each
   name at run time (`tests/programs/inference/dynany_dir_any.py`); `dir()` of a class or
-  function held in `Any` raises `NotImplementedError`. A class the program names keeps typed
+  function held in `Any` raises `NotImplementedError`
+  (`tests/deviations/dynany_dir_class_any.py`). A class the program names keeps typed
   code's compile-time rejection of `dir()` and of a run-time name's `hasattr()` and `setattr()`,
   though a dynamic module holds it as an `Any` value. The name may be an `Any` value where the
   object is typed too (`tests/programs/inference/dynany_attr_name_any.py`). `del` of an attribute

@@ -1,0 +1,4 @@
+True
+NotImplementedError dir() of a type through Any is not supported
+NotImplementedError dir() of a function through Any is not supported
+[exit 0]
