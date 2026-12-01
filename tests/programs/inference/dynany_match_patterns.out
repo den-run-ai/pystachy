@@ -1,0 +1,23 @@
+empty
+one 5
+1 then 2
+pair 7 8
+first 1 rest [2, 3, 4, 5]
+ends with 3
+ends with 2
+first 0 rest [1, 2, 3, 4, 5, 6, 7, 8, 9]
+other 'ab'
+the str s
+other {'k': 1}
+on the y axis at 9
+point 2 3
+tagged t a
+untagged u
+true
+none
+three or four
+other 2.5
+['a', 'seen']
+1 2 [3, 4] 5 list
+1 [2, 3] list
+[exit 0]

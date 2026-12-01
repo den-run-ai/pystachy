@@ -191,6 +191,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_int as dynamic_dyn_int,
     gen_dyn_isa as dynamic_dyn_isa,
     gen_dyn_isinst as dynamic_dyn_isinst,
+    gen_dyn_seq_types as dynamic_dyn_seq_types,
     gen_dyn_isinst_types as dynamic_dyn_isinst_types,
     gen_dyn_items_ahead as dynamic_dyn_items_ahead,
     gen_dyn_len as dynamic_dyn_len,
@@ -2480,6 +2481,9 @@ class Gen:
 
     def dyn_isinst_types(self, c: Node) -> list[str]:
         return dynamic_dyn_isinst_types(self, c)
+
+    def dyn_seq_types(self) -> list[str]:
+        return dynamic_dyn_seq_types(self)
 
     def dyn_isinst(self, v: Val, c: Node) -> Val:
         return dynamic_dyn_isinst(self, v, c)

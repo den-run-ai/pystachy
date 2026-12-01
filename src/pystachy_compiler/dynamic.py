@@ -27,7 +27,7 @@ from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, owner, retoken, short
 from src.pystachy_compiler.reflection import hook_of
-from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, COMPLEXC, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, METHODS, NONEVAR, RANGEC, RANGES, RTDATA
+from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, METHODS, NONEVAR, RANGEC, RANGES, RTDATA
 from src.pystachy_compiler.syntax import Node, has_kind, made_var, mentions, mk
 from src.pystachy_compiler.utils import ListLayout, builtin_key, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_callable, is_clsval, is_const, is_dict, is_fn, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
 
@@ -2852,6 +2852,28 @@ def gen_dyn_isinst_types(self, c: Node) -> list[str]:
     if c.s in "set frozenset bytes bytearray complex range type memoryview slice".split():
         return []  # (no box holds one yet)
     return [""]
+
+
+def gen_dyn_seq_types(self) -> list[str]:
+    # the boxes of an Any subject that a sequence pattern takes, as isinstance() of list, tuple
+    # and range tests them (dyn_isinst_types): a list's, a tuple's, a NamedTuple's object (which
+    # is a tuple) and a range's; a str, a dict, a number or another object is no sequence to it.
+    # An object of a class deriving from collections.abc.Sequence would be: such a program's
+    # sequence patterns of Any subjects are rejected
+    for c in self.classes:
+        if self.derives(c, CABCS + "$Sequence") and not c.startswith(CABCS + "$"):
+            self.err(f"a sequence pattern of an Any subject is not supported in a program whose class {short(c)} derives from collections.abc.Sequence: its objects would match it")
+    ts = ["list[dyn]", "list[int]", "vtuple[dyn]"]
+    if self.ntboxes:
+        ts.append(NTBOX)
+    elif len([k for k in self.dynclasses if k in self.nts]) > 0:
+        raise TupleBoxes()
+    else:
+        self.nttests = True  # (a NamedTuple class boxed later starts the program again: TupleBoxes)
+    if RANGEC in self.classes:
+        self.dyn_class_type(RANGEC)
+        ts.append(RANGEC)
+    return ts
 
 
 def gen_dyn_isinst(self, v: Val, c: Node) -> Val:
