@@ -3452,7 +3452,7 @@ def pys_str_encode(s: str, encoding: str, errors: str) -> str:
             cps.append(cp)
             i += m
             pos += 1
-        out.append(encode_error(cps, first, k, errors))
+        out.append(encode_error(s, cps, first, k, errors))
         start = i
     out.append(s[start:])
     return "".join(out)
@@ -3481,8 +3481,29 @@ def pys_unicode_error_str(dec: int, encoding: str, obj: str, start: int, end: in
     return "'" + encoding + "' codec can't encode characters in position " + str(start) + "-" + str(end - 1) + ": " + reason
 
 
-def encode_error(cps: list[int], pos: int, k: int, errors: str) -> str:
-    # the bytes error handler errors makes of code points cps, from character pos of the str on,
+def pys_rt_raise_args(kind: str, msg: str, args: str) -> None: ...
+
+
+@_rt.unchecked
+def unicode_raise(dec: int, encoding: str, obj: str, start: int, end: int, reason: str, msg: str) -> None:
+    # raise UnicodeDecodeError(encoding, obj, start, end, reason) (dec 1: obj a bytes) or
+    # UnicodeEncodeError(...), whose str() is msg, with the arguments repr(e) shows (runtime.c's
+    # pys_rt_raise_args)
+    b = _rt.local("Buf")
+    buf_open(b)
+    pys_rt_repr_str(b, encoding)
+    put_text(b, ", ")
+    if dec == 1:
+        repr_bytes(b, obj)
+    else:
+        pys_rt_repr_str(b, obj)
+    put_text(b, ", " + str(start) + ", " + str(end) + ", ")
+    pys_rt_repr_str(b, reason)
+    pys_rt_raise_args("UnicodeDecodeError" if dec == 1 else "UnicodeEncodeError", msg, buf_done(b))
+
+
+def encode_error(s: str, cps: list[int], pos: int, k: int, errors: str) -> str:
+    # the bytes error handler errors makes of code points cps, from character pos of str s on,
     # which codec k cannot encode, as CPython's handlers make them
     if errors == "replace":
         return "?" * len(cps)
@@ -3515,8 +3536,10 @@ def encode_error(cps: list[int], pos: int, k: int, errors: str) -> str:
     end = pos + len(cps)
     reason = "surrogates not allowed" if k == 0 else "ordinal not in range(256)" if k == 1 else "ordinal not in range(128)"
     if end - start == 1:
-        _rt.fail("UnicodeEncodeError", "'" + codec_name(k) + "' codec can't encode character '" + escaped(cps[j]) + "' in position " + str(start) + ": " + reason)
-    _rt.fail("UnicodeEncodeError", "'" + codec_name(k) + "' codec can't encode characters in position " + str(start) + "-" + str(end - 1) + ": " + reason)
+        msg = "'" + codec_name(k) + "' codec can't encode character '" + escaped(cps[j]) + "' in position " + str(start) + ": " + reason
+    else:
+        msg = "'" + codec_name(k) + "' codec can't encode characters in position " + str(start) + "-" + str(end - 1) + ": " + reason
+    unicode_raise(0, codec_name(k), s, start, end, reason, msg)
     return ""
 
 
@@ -3631,8 +3654,10 @@ def decode_error(b: str, start: int, end: int, k: int, errors: str, why: str) ->
     if errors != "strict" and errors != "surrogatepass":
         raise LookupError("unknown error handler name '" + errors + "'")
     if end - start == 1:
-        _rt.fail("UnicodeDecodeError", "'" + codec_name(k) + "' codec can't decode byte 0x" + hexpart(_rt.byte(b, start), 2) + " in position " + str(start) + ": " + why)
-    _rt.fail("UnicodeDecodeError", "'" + codec_name(k) + "' codec can't decode bytes in position " + str(start) + "-" + str(end - 1) + ": " + why)
+        msg = "'" + codec_name(k) + "' codec can't decode byte 0x" + hexpart(_rt.byte(b, start), 2) + " in position " + str(start) + ": " + why
+    else:
+        msg = "'" + codec_name(k) + "' codec can't decode bytes in position " + str(start) + "-" + str(end - 1) + ": " + why
+    unicode_raise(1, codec_name(k), b, start, end, why, msg)
     return ("", end)
 
 

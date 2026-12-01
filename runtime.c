@@ -1034,6 +1034,11 @@ _Noreturn NOMERGE void pys_raise(Str *kind, Str *msg) {     /* raise kind(msg): 
   pys_finish();
   exit(1);
 }
+_Noreturn NOMERGE void pys_rt_raise_args(Str *kind, Str *msg, Str *args) {   /* runtime.py's raise of kind(...),
+                                                    whose str() is msg and whose repr() shows args */
+  if (xthrow) xthrow(exc_new(kind, msg, args));
+  pys_raise(kind, msg);
+}
 _Noreturn NOMERGE void pys_exit(I c) { if (xthrow) xthrow(exc_exit(c, 0)); pys_finish(); exit((int)c); }   /* sys.exit(c): status c */
 _Noreturn NOMERGE void pys_exit_msg(Str *msg) {          /* sys.exit(msg): msg to stderr, status 1 */
   if (xthrow) xthrow(exc_exit(0, msg));

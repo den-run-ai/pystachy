@@ -176,9 +176,9 @@ CALLS: dict[str, str] = {
 # (TBAA), so that a loop that builds one str keeps the lengths it reads in registers. udiv and
 # urem divide 64-bit patterns as unsigned ints, and mul_ovf tells whether a * b would overflow.
 # find_sub(h, n, st, en) is the first index of n in h[st:en], or -1 (memmem, linear in glibc).
-# fail(kind, msg) raises builtin exception kind (a str literal) with message msg, as pys_raise
-# does: for those a raise statement cannot give a message to (UnicodeDecodeError's constructor
-# takes the parts of its message). mul_hi(a, b) is the high 64 bits of the 128-bit product of two
+# fail(kind, msg) raises builtin exception kind (a str literal) with message msg as it is, as
+# pys_raise does, where a raise statement makes the message of its argument (KeyError's repr()).
+# mul_hi(a, b) is the high 64 bits of the 128-bit product of two
 # 64-bit patterns as unsigned ints (wrap_mul gives the low ones), and urem_wide(hi, lo, d) the
 # remainder of the 128-bit hi:lo by d: the two of (a * b) % d where the product passes 64 bits.
 # float_bits(x) and bits_float(i) give a float's IEEE 754 bits as an int and the float of such

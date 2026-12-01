@@ -645,6 +645,18 @@ class CSide:
     def pys_rt_bkeyerr(self, m):
         raise KeyError(self.mpz[self.heap.of(m)])
 
+    def pys_rt_raise_args(self, kind, msg, args):
+        # runtime.c's raise of kind(...) whose str() is msg and whose repr() shows args: CPython's
+        # exception of those args, which must make msg, holding their text for rtcheck's repr
+        def text(s):
+            return (s.text() if isinstance(s, Str) else s).encode("latin-1").decode("utf-8", "surrogatepass")
+        import builtins
+        e = getattr(builtins, text(kind))(*ast.literal_eval("(" + text(args) + ",)"))
+        if str(e) != text(msg):
+            raise Fault(f"{text(kind)}({text(args)}) makes the message {str(e)!r}, not {text(msg)!r}")
+        e.pys_args = text(args)
+        raise e
+
     def pys_rt_dict_lacks(self, d, k, h, m, c):
         d = self.heap.of(d)
         m = self.heap.of(m)
@@ -765,6 +777,7 @@ class CSide:
              "pys_list_identity pys_str_eq pys_rt_not_in_list pys_dyn_big pys_dyn_big_ptr "
              "pys_repr_enter pys_repr_leave pys_obj_eq pys_obj_cmp pys_obj_repr pys_str pys_str_float pys_str_cmp "
              "pys_rt_printable pys_rt_mpz_digits pys_rt_mpz_cmp_float pys_big_cmp pys_rt_rec_deep pys_rt_digits_deep "
+             "pys_rt_raise_args "
              "pys_rt_order_error pys_rt_eq_probe "
              "pys_mpz_hash pys_mpz_cmp pys_rt_set_keyerr pys_rt_bkeyerr pys_rt_dict_lacks pys_rt_probe pys_rt_hash_str "
              "pys_big_box pys_rt_dict_keyerr pys_rt_keyeq_probe pys_rt_hash_generic_probe pys_dyn_hash pys_rt_hdyn "

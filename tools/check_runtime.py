@@ -107,7 +107,9 @@ CheckBig check_big_abi(__INT64_TYPE__ lo, void *hi) {
     return value;
 }
 """
-RAISES = {"pys_fail", "pys_raise", "oserr", "kbint_exit", "throw_", "pys_reraise"}
+# (pys_rt_raise_args: runtime.py's raise of an exception whose repr() shows its arguments, as
+# pys_raise's, reading the same thrower)
+RAISES = {"pys_fail", "pys_raise", "oserr", "kbint_exit", "throw_", "pys_reraise", "pys_rt_raise_args"}
 # the depth guard of runtime.py's descriptor walks (repr_walk, eqpair_walk), which counts only the
 # edges of recursive aliases, so that an op whose descriptor holds none never raises through it: R?;
 # and repr_walk's raise for a list's int past CPython's 4300 digits, which an op whose descriptor

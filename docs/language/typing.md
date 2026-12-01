@@ -44,7 +44,7 @@ position or name), `join`, `split`, `rsplit`,
 aliases as `codecs.lookup()` finds them, with the `strict`, `replace`, `ignore`,
 `backslashreplace`, `surrogateescape`, `surrogatepass` and (encoding) `xmlcharrefreplace`
 handlers. Their errors are CPython's `UnicodeDecodeError` and `UnicodeEncodeError`, with its
-messages.
+messages and the arguments `repr(e)` shows.
 
 `tuple(xs)` copies a supported homogeneous list or a string into an immutable
 runtime-length tuple; later list mutation does not change it, and a field that `__init__`

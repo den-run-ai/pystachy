@@ -1,0 +1,33 @@
+UnicodeDecodeError('ascii', b'a\xffb', 1, 2, 'ordinal not in range(128)')
+'ascii' codec can't decode byte 0xff in position 1: ordinal not in range(128)
+UnicodeDecodeError('ascii', b'a\xff\xfeb', 1, 2, 'ordinal not in range(128)')
+'ascii' codec can't decode byte 0xff in position 1: ordinal not in range(128)
+UnicodeDecodeError('utf-8', b'\xe2\x82', 0, 2, 'unexpected end of data')
+'utf-8' codec can't decode bytes in position 0-1: unexpected end of data
+UnicodeDecodeError('utf-8', b"it's\xff", 4, 5, 'invalid start byte')
+'utf-8' codec can't decode byte 0xff in position 4: invalid start byte
+UnicodeDecodeError('utf-8', b'say "hi", it\'s\xff', 14, 15, 'invalid start byte')
+'utf-8' codec can't decode byte 0xff in position 14: invalid start byte
+UnicodeDecodeError('utf-8', b'\t\n\r\\\x00\x7f\x80', 6, 7, 'invalid start byte')
+'utf-8' codec can't decode byte 0x80 in position 6: invalid start byte
+UnicodeDecodeError('utf-8', b'caf\xe9', 3, 4, 'unexpected end of data')
+'utf-8' codec can't decode byte 0xe9 in position 3: unexpected end of data
+UnicodeEncodeError('utf-8', 'x\ud800y', 1, 2, 'surrogates not allowed')
+'utf-8' codec can't encode character '\ud800' in position 1: surrogates not allowed
+UnicodeEncodeError('latin-1', "it's €€", 5, 7, 'ordinal not in range(256)')
+'latin-1' codec can't encode characters in position 5-6: ordinal not in range(256)
+UnicodeEncodeError('ascii', 'é', 0, 1, 'ordinal not in range(128)')
+'ascii' codec can't encode character '\xe9' in position 0: ordinal not in range(128)
+UnicodeEncodeError('latin-1', '𝄞', 0, 1, 'ordinal not in range(256)')
+'latin-1' codec can't encode character '\U0001d11e' in position 0: ordinal not in range(256)
+UnicodeEncodeError('latin-1', 'a"b\'cĀ', 5, 6, 'ordinal not in range(256)')
+'latin-1' codec can't encode character '\u0100' in position 5: ordinal not in range(256)
+UnicodeEncodeError('ascii', 'tab\there\n€', 9, 10, 'ordinal not in range(128)')
+'ascii' codec can't encode character '\u20ac' in position 9: ordinal not in range(128)
+UnicodeEncodeError('ascii', 'x\ud800', 1, 2, 'ordinal not in range(128)')
+'ascii' codec can't encode character '\ud800' in position 1: ordinal not in range(128)
+UnicodeEncodeError('latin-1', 'café €', 5, 6, 'ordinal not in range(256)')
+'latin-1' codec can't encode character '\u20ac' in position 5: ordinal not in range(256)
+UnicodeDecodeError UnicodeDecodeError('ascii', b'a\xffb', 1, 2, 'ordinal not in range(128)')
+UnicodeEncodeError UnicodeEncodeError('latin-1', '€', 0, 1, 'ordinal not in range(256)')
+[exit 1]
