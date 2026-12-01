@@ -19,8 +19,10 @@ usage: python3 tools/rtcheck.py [N] [SEED] [--runtime FILE] [--only memory|lists
 (N rounds of cases, default 5000; FILE in place of runtime.py; the memory code's checks alone, or
 a part of them; --stop: end at the first failure)
 """
+import copy
 import itertools
 import math
+import operator
 import os
 import posixpath
 import random
@@ -28,6 +30,7 @@ import re
 import struct
 import sys
 import unicodedata
+import warnings
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, "tools", "rt_cpython"), ROOT]
@@ -986,6 +989,149 @@ def fuzz_dyn_sets():
         for frozen in (False, True):
             same("Any set in a set of frozensets", outcome(rt.pys_dyn_contains, o, any_set(q, frozen)), ("ok", int(frozenset(q) in outer)),
                  (show(inner, True), show(q, frozen)))
+
+
+def fuzz_dyn_arith():
+    # runtime.py's arithmetic of Any values (pys_dyn_binop, pys_dyn_inplace, pys_dyn_unary,
+    # pys_dyn_round and their promoting variants) against CPython's, over every pair of a pool of
+    # None, bools, ints at and past 64 bits, floats, strs, lists, tuples, sets and frozensets (random
+    # pairs, each with every operator, and each value with the unary operators and round()). A
+    # module that does not promote ints raises OverflowError for an int result past 64 bits, which
+    # CPython gives; the model computes what stays in runtime.c (a promoting int's operations, an
+    # int's float, float ** float, // and % and round(x, n)) with CPython's own
+    warnings.simplefilter("ignore", DeprecationWarning)  # (~True)
+    any_desc = 0
+    pool = [None, False, True, 0, 1, -1, 3, -7, 64, 255, (1 << 62) + 1, rt_heap.MIN, rt_heap.MAX, 1 << 64, -(1 << 70) - 3,
+            0.0, -0.0, 1.5, -2.25, 1e308, float("inf"), float("nan"), "", "ab", [], [1, "a"], (), (2, 3),
+            {1, 2}, frozenset({2, 5})]
+
+    def box(x):
+        if x is None:
+            return C.new_box("none", 0)
+        if isinstance(x, (bool, int, float)):
+            return C.dyn_box(x)
+        if isinstance(x, str):
+            return C.new_box("str", HEAP.new_str(x.encode(), 0))
+        if isinstance(x, (set, frozenset)):
+            s = rt.pys_set_new(any_desc)
+            for e in x:
+                rt.pys_set_add(s, HEAP.of(box(e)))
+            return C.new_box("frozenset" if isinstance(x, frozenset) else "set", HEAP.of(s))
+        l = rt.pys_list_new(0)
+        for e in x:
+            rt.pys_list_append(l, HEAP.of(box(e)))
+        if isinstance(x, list):
+            return C.new_box("list", HEAP.of(l))
+        return C.new_box("tuple", HEAP.of(rt.pys_vtuple_from(HEAP.P(C.w(HEAP.of(l) + 16)), len(x))))
+
+    def norm(x):
+        # a value with its type, a float's by its repr (nan, -0.0), a set's elements in order
+        if isinstance(x, float):
+            return ("float", repr(x))
+        if isinstance(x, (list, tuple)):
+            return (type(x).__name__, [norm(e) for e in x])
+        if isinstance(x, (set, frozenset)):
+            return (type(x).__name__, sorted((norm(e) for e in x), key=repr))
+        return (type(x).__name__, x)
+
+    def unbox(p):
+        a = HEAP.of(p)
+        t, v = C.w(a), C.w(a + 8)
+        k = C.w(t)
+        if k <= 3:
+            return None if k == 0 else C.dyn_value(p)
+        if k == 4:
+            return bytes(HEAP.read(v + 24, C.w(v))).decode("utf-8", "surrogateescape")
+        if k == 5 or k == 7:
+            items = C.w(v + 16) if k == 5 else v + 16
+            xs = [unbox(HEAP.P(C.w(items + 8 * i))) for i in range(C.w(v))]
+            return xs if k == 5 else tuple(xs)
+        if k == 13 or k == 14:
+            l = HEAP.of(rt.pys_set_list(HEAP.P(v)))
+            xs = {unbox(HEAP.P(C.w(C.w(l + 16) + 8 * i))) for i in range(C.w(l))}
+            return xs if k == 13 else frozenset(xs)
+        raise rt_heap.Fault(f"a box of kind {k}")
+
+    def got(f, *a):
+        r = outcome(f, *a)
+        return ("ok", norm(unbox(r[1]))) if r[0] == "ok" else r
+
+    def wide(x):
+        return type(x) is int and not rt_heap.MIN <= x <= rt_heap.MAX
+
+    def fits(r):
+        if isinstance(r, tuple):
+            return all(fits(e) for e in r)
+        return type(r) is not int or rt_heap.MIN <= r <= rt_heap.MAX
+
+    def want(f, promote, *a):
+        # CPython's outcome, or OverflowError for an int past 64 bits that a module which does not
+        # promote ints makes of ints within them
+        r = outcome(f, *a)
+        if r[0] == "ok" and not promote and not any(wide(x) for x in a) and not fits(r[1]):
+            return ("OverflowError", "integer result does not fit in 64 bits")
+        if r[0] == "ok" and isinstance(r[1], complex):
+            return ("ValueError", "math domain error")  # (a documented deviation: a negative float to a fractional power)
+        return ("ok", norm(r[1])) if r[0] == "ok" else r
+
+    def huge(op, x, y):
+        num = type(x) in (int, bool) and type(y) in (int, bool)
+        return num and (op == 6 and y > 64 and abs(x) > 1 or op == 7 and y > 64 and x != 0)
+
+    def repeat(op, x, y):
+        # (a sequence repeated past what memory holds: only the exception's class is CPython's)
+        seq = isinstance(x, (str, list, tuple)) or isinstance(y, (str, list, tuple))
+        return op == 2 and seq and any(type(n) in (int, bool) and abs(n) > 1000 for n in (x, y))
+
+    names = ("+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^", "divmod")
+    iops = (operator.iadd, operator.isub, operator.imul, operator.itruediv, operator.ifloordiv, operator.imod, operator.ipow,
+            operator.ilshift, operator.irshift, operator.iand, operator.ior, operator.ixor)
+    for turn in range(max(1, N // 5)):
+        HEAP.reset()
+        C.setup()
+        any_desc = HEAP.new_str(b"A", 0)
+        x = pool[turn % len(pool)]
+        for y in R.sample(pool, 4):
+            for op in range(13):
+                args = (x, names[op], y)
+                if huge(op, x, y):
+                    continue  # (an int ** or << that is past 64 bits all the same, which CPython would take too long to make)
+                if op == 5 and isinstance(x, str):
+                    continue  # (the program formats a str's %, as str.__mod__ does, before it asks for Any's arithmetic)
+                sets = isinstance(x, (set, frozenset)) and isinstance(y, (set, frozenset))
+                if op == 12 and sets or op == 2 and isinstance(x, (set, frozenset)) and isinstance(y, (str, list, tuple)):
+                    continue  # (KNOWN: runtime.c's divmod() of sets and *= of a set and a sequence)
+                for promote in (False, True):
+                    w = want(C.DYN_OPS[op], promote, x, y)
+                    f = rt.pys_dyn_binop_promote if promote else rt.pys_dyn_binop
+                    g = got(f, box(x), box(y), op)
+                    if repeat(op, x, y):
+                        g, w = g[0], w[0]
+                    same("Any " + names[op] + (" promoting" if promote else ""), g, w, args)
+                    if op == 12:
+                        continue
+                    f = rt.pys_dyn_inplace_promote if promote else rt.pys_dyn_inplace
+                    g = got(f, box(x), box(y), op)
+                    w = want(lambda x, y: iops[op](copy.copy(x), y), promote, x, y)
+                    if repeat(op, x, y):
+                        g, w = g[0], w[0]
+                    same("Any " + names[op] + "=" + (" promoting" if promote else ""), g, w, args)
+        for op, fn in enumerate((operator.neg, operator.pos, operator.invert, abs)):
+            for promote in (False, True):
+                f = rt.pys_dyn_unary_promote if promote else rt.pys_dyn_unary
+                same("Any unary " + ("-", "+", "~", "abs")[op] + (" promoting" if promote else ""), got(f, box(x), op),
+                     want(fn, promote, x), (x,))
+        for n in (None, 0, 2, -1, -2, -20, 1 << 64, -(1 << 64), True, "a", 1.5):
+            for promote in (False, True):
+                f = rt.pys_dyn_round_promote if promote else rt.pys_dyn_round
+                g = got(f, box(x), HEAP.P(0) if n is None else box(n))
+                if type(x) in (int, bool) and type(n) is int and n < rt_heap.MIN:
+                    w = ("ok", norm(0))  # (CPython's, which it would make 10 ** 2 ** 64 for)
+                else:
+                    w = want(round, promote, x) if n is None else want(round, promote, x, n)
+                if w[0] == "OverflowError" and not promote:
+                    g, w = g[0], w[0]  # (the text of a float's or a rounding's that is past 64 bits is the conversion's)
+                same("Any round" + (" promoting" if promote else ""), g, w, (x, n))
 
 
 def fuzz_dicts():
@@ -2686,6 +2832,7 @@ if ONLY in ("", "memory", "lists"):
 if ONLY in ("", "memory", "sets"):
     fuzz_sets()
     fuzz_dyn_sets()
+    fuzz_dyn_arith()
 if ONLY in ("", "memory", "dicts"):
     fuzz_dicts()
 if ONLY in ("", "memory", "walks"):
