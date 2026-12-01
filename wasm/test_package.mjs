@@ -5,17 +5,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { HOSTS, packageVersion, stripped, writePackage } from "./package.mjs";
+import { HOSTS, checkPackage, distTag, packageVersion, stripped, writePackage } from "./package.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const dir = mkdtempSync(join(tmpdir(), "pystachy-codemode-"));
+const dir = mkdtempSync(join(tmpdir(), "pystachy-package-"));
 process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
 const manifest = writePackage(dir);
 const { createCodeMode, artifacts, workersAvailable } = await import(pathToFileURL(join(dir, "index.mjs")).href);
@@ -35,7 +35,7 @@ test("the package holds its files, their checksums and a manifest", () => {
   const json = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
   assert.equal(json.version, packageVersion());
   assert.equal(`v${json.version}`, readFileSync(join(root, "VERSION"), "utf8").trim());
-  assert.equal(json.private, true); // (until the maintainers choose its published name)
+  assert.equal(json.private, undefined); // (published to npm by the Release workflow)
   assert.equal(json.exports["."], "./index.mjs");
   assert.equal(artifacts.compiler.href, pathToFileURL(join(dir, "compiler.wasm")).href);
 });
@@ -110,35 +110,25 @@ test("warm does the first call's work ahead of time, and reports its failures", 
   }
 });
 
-// The package as npm delivers it: packed, installed into a project of its own (offline: it has no
-// dependencies) and imported by name, where the README's example runs as it is written.
+// The package as npm delivers it (checkPackage, which the Release workflow also runs before it
+// publishes): packed, installed offline into a project of its own, and run there by name.
 test("npm installs the packed package, and its README example runs by name", (t) => {
   if (spawnSync("npm", ["--version"]).status !== 0) {
     t.skip("npm is not installed");
     return;
   }
-  const run = (command, args, cwd) => {
-    const result = spawnSync(command, args, { cwd, encoding: "utf8", env: { ...process.env, npm_config_update_notifier: "false" } });
-    assert.equal(result.status, 0, `${command} ${args.join(" ")}: ${result.stderr}`);
-    return result.stdout;
-  };
   const work = mkdtempSync(join(tmpdir(), "pystachy-npm-"));
   t.after(() => rmSync(work, { recursive: true, force: true }));
-  const [packed] = JSON.parse(run("npm", ["pack", dir, "--pack-destination", work, "--json"], work));
-  assert.deepEqual(packed.files.map((file) => file.path).sort(), manifest.files);
-  const project = join(work, "project");
-  mkdirSync(project);
-  writeFileSync(join(project, "package.json"), JSON.stringify({ name: "consumer", private: true, type: "module" }));
-  run("npm", ["install", "--offline", "--no-audit", "--no-fund", "--ignore-scripts", join(work, packed.filename)], project);
-  const [, example] = readFileSync(join(dir, "README.md"), "utf8").match(/```js\n([\s\S]*?)```/);
-  writeFileSync(join(project, "example.mjs"), example);
-  assert.equal(run(process.execPath, ["example.mjs"], project), "{ status: 0, stdout: 'open 2\\n', stderr: '' }\n");
-  writeFileSync(join(project, "exports.mjs"), `import { createCodeMode } from "${manifest.name}";
-import { createWebCodeMode } from "${manifest.name}/web";
-import { createWorkerCodeMode } from "${manifest.name}/worker";
-console.log([createCodeMode, createWebCodeMode, createWorkerCodeMode].map((f) => typeof f).join(" "));
-`);
-  assert.equal(run(process.execPath, ["exports.mjs"], project), "function function function\n");
+  assert.equal(checkPackage(dir, join(work, "ok")), join(work, "ok", `${manifest.name}-${manifest.version}.tgz`));
+  // a file changed after packaging fails the check before npm packs it
+  const changed = join(work, "changed");
+  cpSync(dir, changed, { recursive: true });
+  writeFileSync(join(changed, "README.md"), "changed\n");
+  assert.throws(() => checkPackage(changed, join(work, "out")), /README\.md does not match SHA256SUMS/);
+});
+
+test("a prerelease publishes under its own dist-tag", () => {
+  assert.deepEqual(["0.8.0-alpha.2", "1.0.0-rc.1", "1.0.0"].map(distTag), ["alpha", "rc", "latest"]);
 });
 
 test("createCodeMode chooses worker threads where Node has them", () => {
