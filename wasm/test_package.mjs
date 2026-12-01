@@ -88,6 +88,27 @@ for (const workers of [true, false]) {
   });
 }
 
+test("warm does the first call's work ahead of time, and reports its failures", async () => {
+  for (const workers of [true, false]) {
+    const codeMode = createCodeMode({ workers });
+    try {
+      assert.equal(await codeMode.warm(), undefined);
+      assert.deepEqual(await codeMode.execute(issues, { tools: new Map([["issues", () => "closed\nopen\nopen"]]) }),
+        { status: 0, stdout: "open 2\n", stderr: "" });
+      await assert.rejects(codeMode.warm(0), { code: "ERR_OUT_OF_RANGE" });
+    } finally {
+      codeMode.close();
+    }
+  }
+  // (a library without codemode.py, so the warmup does not compile)
+  const broken = createCodeMode({ library: new Map() });
+  try {
+    await assert.rejects(broken.warm(), { code: 1, message: /module 'codemode' is not supported/ });
+  } finally {
+    broken.close();
+  }
+});
+
 test("createCodeMode chooses worker threads where Node has them", () => {
   assert.equal(workersAvailable(), true);
   const codeMode = createCodeMode();
@@ -139,6 +160,7 @@ for (const isolated of [false, true]) {
       const { createCodeMode } = await import("/index.mjs");
       const codeMode = createCodeMode();
       const threaded = codeMode.threaded;
+      await codeMode.warm();
       const answer = () => "closed\nopen\nopen";
       const tools = new Map([["issues", threaded ? async () => answer() : answer]]);
       const ran = await codeMode.execute(issues, { tools });

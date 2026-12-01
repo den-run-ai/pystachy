@@ -162,8 +162,17 @@ export function createWorkerCodeMode({ runtime, compiler, library, compilerEnv =
     return result.status;
   }
 
+  // Warm count workers at once (web.mjs's warm), idle ones first, then new ones; they stay idle,
+  // so as many concurrent calls skip a worker's start and V8's first compiles.
+  async function warm(count = 1) {
+    if (!(Number.isSafeInteger(count) && count > 0)) {
+      throw Object.assign(new RangeError("count must be a positive integer"), { code: "ERR_OUT_OF_RANGE" });
+    }
+    await Promise.all(Array.from({ length: count }, () => request({ warm: true })));
+  }
+
   return {
-    compile, run,
+    compile, run, warm,
     codeMode: async (source, options) => run(await compile(source), options),
     close() {
       for (const { worker } of idle.splice(0)) worker.terminate();
@@ -195,6 +204,7 @@ function serve(port) {
     }
     try {
       if (m.compile !== undefined) return postMessage({ result: await mode.compile(m.compile) });
+      if (m.warm !== undefined) return postMessage({ result: await mode.warm() });
       const tools = m.names === undefined ? undefined : new Map(m.names.map((name) => [name, (payload) => call(name, payload)]));
       const status = await mode.run(m.run, {
         ...m.options, tools, files: m.files,

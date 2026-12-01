@@ -289,3 +289,30 @@ test("worker code mode runs guests on Node's worker threads", async () => {
     mode.close();
   }
 });
+
+test("warm(count) readies that many worker threads, idle ones first", async () => {
+  const { createWorkerCodeMode } = await import("./web_worker.mjs");
+  // (each worker's script records its start before it serves: a worker answers only after that)
+  const dir = mkdtempSync(join(tmpdir(), "pystachy-web-"));
+  const log = join(dir, "starts");
+  writeFileSync(log, "");
+  writeFileSync(join(dir, "start.mjs"), `import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(log)}, "x");
+await import(${JSON.stringify(new URL("./web_worker.mjs", import.meta.url).href)});
+`);
+  const started = () => readFileSync(log, "utf8").length;
+  const mode = createWorkerCodeMode({ runtime, compiler, library, script: pathToFileURL(join(dir, "start.mjs")) });
+  try {
+    await mode.warm(2);
+    assert.equal(started(), 2);
+    // two calls at once take the two warmed workers, and warming again reuses one
+    const calls = await Promise.all(["a", "b"].map((x) => captured(mode, `print("${x}")\n`)));
+    assert.deepEqual(calls, [{ status: 0, out: "a\n", err: "" }, { status: 0, out: "b\n", err: "" }]);
+    await mode.warm();
+    assert.equal(started(), 2);
+    await assert.rejects(mode.warm(0), { code: "ERR_OUT_OF_RANGE" });
+  } finally {
+    mode.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

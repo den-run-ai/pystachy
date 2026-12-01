@@ -100,7 +100,8 @@ export function loadArtifacts({ runtime, compiler, library }) {
 // string to a string), files (a Map of absolute paths to bytes, which the program reads and
 // may change) and memoryLimit (a cap on the program's memory in bytes). Each call has fresh
 // memory, and no files but those. compilerEnv: variables for the compiler (WASM_LINES=0 omits
-// the lines section that tracebacks read).
+// the lines section that tracebacks read). warm() compiles and runs a small program, so that the
+// next call skips the first call's costs.
 export function createWebCodeMode({ runtime, compiler, library, compilerEnv = {} }) {
   let ready;
   const prepare = () => {
@@ -144,5 +145,27 @@ export function createWebCodeMode({ runtime, compiler, library, compilerEnv = {}
     });
   }
 
-  return { compile, run, codeMode: async (source, options) => run(await compile(source), options) };
+  // Compile and run WARMUP, so later calls skip V8's first compile of the functions they share
+  // with it (V8 compiles a Wasm function when it first runs); rejects if WARMUP fails.
+  async function warm() {
+    const status = await run(await compile(WARMUP), { tools: new Map([["warm", () => "a\nb,c"]]) });
+    if (status !== 0) throw new Error(`the code mode warmup exited with ${status}`);
+  }
+
+  return { compile, run, warm, codeMode: async (source, options) => run(await compile(source), options) };
 }
+
+// A snippet with a tool call, a class, a typed function, a dict, a comprehension and str methods
+const WARMUP = `from codemode import call
+class Item:
+    def __init__(self, name: str, count: int) -> None:
+        self.name = name
+        self.count = count
+def tally(names: list[str]) -> dict[str, int]:
+    seen: dict[str, int] = {}
+    for name in names:
+        seen[name] = seen.get(name, 0) + len(name.strip().split(","))
+    return seen
+items = [Item(name, i) for i, name in enumerate(call("warm", "").split("\\n"))]
+print(tally([item.name for item in items]), sum(item.count for item in items), f"{len(items)}")
+`;

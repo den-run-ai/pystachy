@@ -35,7 +35,9 @@ export function workersAvailable() {
 // args, env, stdin, tools (a Map of names to functions from a string to a string), files,
 // memoryLimit and, on worker threads, executionTimeoutMs, whose expiry rejects with
 // ERR_SCRIPT_EXECUTION_TIMEOUT. compile, run and codeMode are the hosts' own (web.mjs).
-// close() ends idle worker threads.
+// warm(count) does the first call's work ahead of time (loading, a worker's start and V8's
+// first compile of the compiler's and runtime's functions) by compiling and running a small
+// program on count workers (default 1; one thread without them). close() ends idle workers.
 export function createCodeMode({
   workers = "auto", runtime = artifacts.runtime, compiler = artifacts.compiler, library = artifacts.library, compilerEnv = {},
 } = {}) {
@@ -71,12 +73,21 @@ export function createCodeMode({
     return { status, stdout: outText + out.decode(), stderr: errText + err.decode() };
   }
 
+  async function warm(count = 1) {
+    if (threaded) return host.warm(count);
+    if (!(Number.isSafeInteger(count) && count > 0)) {
+      throw Object.assign(new RangeError("count must be a positive integer"), { code: "ERR_OUT_OF_RANGE" });
+    }
+    return host.warm(); // (one thread, warmed once)
+  }
+
   return {
     threaded,
     compile: host.compile,
     run,
     execute,
     codeMode: async (source, options) => run(await host.compile(source), options),
+    warm,
     close: () => host.close?.(),
   };
 }
