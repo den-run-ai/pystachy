@@ -1,0 +1,6 @@
+str_ascii_iterator [] reversed
+str_ascii_iterator ['a', 'b', 'c'] reversed
+str_iterator ['h', 'é'] reversed
+str_iterator ['€', 'u', 'r', 'o'] reversed
+str_iterator ['𝄞'] reversed
+[exit 0]

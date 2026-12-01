@@ -733,7 +733,8 @@ class CSide:
               "tuple": (7, "VA", "tuple"), "set": (13, "SA", "set"), "frozenset": (14, "FA", "frozenset"),
               "iter0": (10, "Q", "list_iterator"), "iter1": (10, "Q", "tuple_iterator"), "iter2": (10, "Q", "dict_keyiterator"),
               "iter3": (10, "Q", "str_ascii_iterator"), "iter4": (10, "Q", "set_iterator"), "iter5": (10, "Q", "list_reverseiterator"),
-              "iter6": (10, "Q", "dict_reversekeyiterator"), "iter7": (10, "Q", "reversed"), "iter8": (10, "Q", "range_iterator")}
+              "iter6": (10, "Q", "dict_reversekeyiterator"), "iter7": (10, "Q", "reversed"), "iter8": (10, "Q", "range_iterator"),
+              "iter9": (10, "Q", "str_iterator")}
 
     def dyntype(self, name):
         if name not in self.dtypes:

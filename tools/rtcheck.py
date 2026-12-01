@@ -1083,8 +1083,7 @@ def fuzz_dyn_iter():
         items(it)
         same("Any exhausted iterator", HEAP.of(rt.pys_dyn_next(it)), 0, (x,))
         ib = rt.pys_dyn_iter_box(bx)
-        if not (isinstance(x, str) and not x.isascii()):  # (KNOWN: runtime.c names every str's iterator str_ascii_iterator)
-            same("Any iter() name", C.text(C.w(C.w(HEAP.of(ib)) + 16)), type(iter(x)).__name__, (x,))
+        same("Any iter() name", C.text(C.w(C.w(HEAP.of(ib)) + 16)), type(iter(x)).__name__, (x,))
         same("Any iter() of an iterator", HEAP.of(rt.pys_dyn_iter_box(ib)), HEAP.of(ib), (x,))
         got = []
         while True:

@@ -10586,8 +10586,8 @@ def pys_dyn_update(d: _rt.Ptr, x: _rt.Ptr) -> None:
 # StopIteration; its __next__ therefore receives every next() call, even after it returned null.
 # runtime.c keeps a new DynIter's allocation (pys_rt_dyniter_new, which keeps its struct in the
 # layout tools/check_runtime.py compares with RTRECORDS), the iterators' DynTypes (pys_rt_dyntype_iter:
-# 0 list, 1 tuple, 2 dict keys, 3 str, 4 set, 5 a list's reversed, 6 a dict's, 7 another reversed,
-# 8 range) and the calls of a class's __iter__ and __next__ through its DynType (pys_rt_dyn_user_*),
+# 0 list, 1 tuple, 2 dict keys, 3 an ASCII str, 4 set, 5 a list's reversed, 6 a dict's, 7 another
+# reversed, 8 range, 9 another str, as CPython's str_iterator) and the calls of a class's __iter__ and __next__ through its DynType (pys_rt_dyn_user_*),
 # user code's boundaries.
 
 
@@ -10641,7 +10641,7 @@ def pys_dyn_iter_box(o: _rt.Ptr) -> _rt.Ptr:
     if k == 10:
         return o
     if dyn_builtin_iterable(o):
-        which = 0 if k == 5 else 1 if k == 7 else 2 if k == 6 else 4 if k == 13 or k == 14 else 3
+        which = 0 if k == 5 else 1 if k == 7 else 2 if k == 6 else 4 if k == 13 or k == 14 else 9 if nonascii(_rt.as_str(dlist(o))) else 3
         return pys_dyn_ref(pys_rt_dyntype_iter(which), dyn_builtin_iter(o, 0))
     if not _rt.null(_rt.getp(dtype(o), "DynType.iter")):
         return pys_dyn_iter_check(pys_rt_dyn_user_iter(o))
