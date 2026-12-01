@@ -5721,7 +5721,7 @@ def dyn_dir_body(self, o: Val) -> None:
     # dir() of the value as its typed code gives it (refl_dir_list); another value's, a class's or
     # a function's, raises NotImplementedError
     typ = Val(self.dyn_typeof(o), "dyntype")
-    for t in ["None", "bool", "int", "float", "str", "list[dyn]", "list[int]", "dict[dyn,dyn]", "vtuple[dyn]"] + [c for c in self.dynclasses]:
+    for t in ["None", "bool", "int", "float", "str", "list[dyn]", "list[int]", "dict[dyn,dyn]", "vtuple[dyn]", "set[dyn]", "frozenset[dyn]"] + [c for c in self.dynclasses]:
         hit = self.label()
         rest = self.label()
         if t in self.classes:
@@ -5780,7 +5780,7 @@ def dyn_vars_body(self, o: Val, attr: bool) -> None:
         self.place(rest)
     hit = self.label()
     rest = self.label()
-    self.cbr(self.dyn_test(o, ["None", "bool", "int", "float", "str", "list[dyn]", "list[int]", "dict[dyn,dyn]", "vtuple[dyn]"]), hit, rest)
+    self.cbr(self.dyn_test(o, ["None", "bool", "int", "float", "str", "list[dyn]", "list[int]", "dict[dyn,dyn]", "vtuple[dyn]", "set[dyn]", "frozenset[dyn]"]), hit, rest)
     self.place(hit)
     if attr:
         self.raise_("AttributeError", self.concat([Val(self.sconst("'"), "str"), self.dyn_type_name(o), Val(self.sconst("' object has no attribute '__dict__'"), "str")]).v)
