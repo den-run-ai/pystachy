@@ -156,14 +156,16 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
     before = self.replay_state()
     declared = len(self.rtfns)
     self.function_body(f, body)
+    widened = False
     while self.dyn_again(f, asked):
         # (an Any value reached storage that its first value typed, in a module that compiles
         # Any so: again, with that storage dynamic from the start, see dyn_widen)
         f.ret = "dyn" if f.ll in self.dynrets else ret
         f.noret = noret
         asked = self.dyn_asked(f)
+        widened = True
         self.function_body(f, body)
-    if len(self.newhints) > 0 and self.local_again(f, before):
+    if len(self.newhints) > 0 and not widened and self.local_again(f, before):
         f.ret = ret
         f.noret = noret
         # (the discarded body's runtime functions are declared again where the retry uses them,
@@ -171,8 +173,8 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
         for k in list(self.rtfns)[declared:]:
             del self.rtfns[k]
         self.function_body(f, body)
-        if self.replay_state() != before or f.ll in self.retseen or f.ll in self.dynseen:
-            raise Rejoin()  # the retry itself discovered a dependent layout or signature
+        if self.replay_state() != before or f.ll in self.retseen or f.ll in self.dynseen or self.dyn_asked(f) != asked:
+            raise Rejoin()  # the retry itself discovered a dependent layout, signature or Any storage
         prefix = self.fnkey(f) + "|"
         for name in self.ltype:
             key = prefix + name

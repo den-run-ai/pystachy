@@ -1319,9 +1319,18 @@ def gen_joinable(self, t: str) -> bool:
 def gen_replay_state(self) -> list[int]:
     # what a function body that local_again discards must not leave behind: the functions,
     # classes, closures, specializations, globals and roots compiled so far (an unused
-    # specialization still counts toward the compiler's bounded inference budgets)
-    return [len(self.fns), len(self.classes), len(self.closures), self.template_instances, self.template_retained,
-            len(self.globs), len(self.gcroots)]
+    # specialization still counts toward the compiler's bounded inference budgets), and in a
+    # program that uses dynamic Any the work its registries hand to later code: the dispatchers,
+    # the DynTypes and function boxes, the object, class and comparison helpers and the runtime
+    # data that dyn_dispatchers and the program's end compile from them
+    state = [len(self.fns), len(self.classes), len(self.closures), self.template_instances, self.template_retained,
+             len(self.globs), len(self.gcroots)]
+    if dynamic_program():
+        state += [len(self.dynfns), len(self.dynkeys), len(self.dyntypes), len(self.dynclasses), len(self.dynfuncs),
+                  len(self.dynfnt), len(self.dynboxes), len(self.genreads), len(self.rtdatas), len(self.ocls),
+                  len(self.ocmp), len(self.one), len(self.xobj), len(self.hcls), len(self.xcls), len(self.xctors),
+                  len(self.xvals), len(self.xmods), len(self.xsigs), len(self.xtypes)]
+    return state
 
 
 def gen_local_again(self, f: FnInfo, before: list[int]) -> bool:
@@ -1331,9 +1340,10 @@ def gen_local_again(self, f: FnInfo, before: list[int]) -> bool:
     # as the program's next pass would compile it. Joins of parameters, globals, fields and
     # returns (f's own is the key ...|return, which names no local), a generator or closure, a
     # function with captured cells and a body that compiled a new dependency (replay_state) keep
-    # the whole-program pass, as does dynamic Any's own retry. No new Gen/Frame state: the
-    # driver's hints survive a fallback, and dry() cannot request joins.
-    if dynamic_program() or self.modlevel or self.rtmode or f.gen or f.clo >= 0 or f.node.kind != "def":
+    # the whole-program pass, as does a body that dynamic Any's own retry compiled again
+    # (dyn_again). No new Gen/Frame state: the driver's hints survive a fallback, and dry() cannot
+    # request joins.
+    if self.modlevel or self.rtmode or f.gen or f.clo >= 0 or f.node.kind != "def":
         return False
     if len(self.cells) > 0 or f.ll in self.retseen or f.ll in self.dynseen or self.replay_state() != before:
         return False
