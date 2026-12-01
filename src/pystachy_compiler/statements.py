@@ -1711,6 +1711,10 @@ def gen_inplace(self, op: str, cur: Val, rhs: Node) -> Val:
         # s |= t, s &= t, s -= t, s ^= t of a set t: s changes in place (a frozenset s is
         # rebound to s op t, as CPython's has no in-place operators)
         b = self.expr(rhs, unopt(cur.t))
+        if b.t == "dyn" and cur.t == "set[dyn]":
+            # (an Any value: the in-place operator of the set's box, which changes this set where b
+            # holds a set or a frozenset, and raises CPython's TypeError for any other value)
+            return self.coerce(self.dyn_arith(op, cur, b, True), cur.t)
         if b.t == EMPTYFS:
             b = self.coerce(b, self.ctype("frozenset", [selem(unopt(cur.t))]))  # (frozenset() that nothing typed)
         if is_opt(cur.t) or is_opt(b.t):

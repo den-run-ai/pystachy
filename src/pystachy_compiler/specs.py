@@ -1328,6 +1328,12 @@ RUNTIME: dict[str, str] = {
     "set.cmp": "int:S,U,int|R? rD U?|", "set.le_list": "bool:S,list[T]|R? A rL rD U?|", "set.ge_list": "bool:S,list[T]|R? rL rD U?|",
     "set.isdisjoint": "bool:S,U|R? rD U?|", "set.isdisjoint_list": "bool:S,list[T]|R? rL rD U?|", "set.next": "int:S,int,int|R rD|",
     "set.key": "*T:S,int|rD|", "set.list": "list[T]:S|A rD|",
+    # a set of Any values' methods of an Any value: another set's table, a dict's keys or list() of it
+    "set.update_dyn": "None:S,%ptr|R A I U rL rD wD|", "set.union_more_dyn": "None:S,S,%ptr|R A I U rL rD wD|",
+    "set.isub_dyn": "None:S,%ptr|R A I U rL rD wD|", "set.ixor_dyn": "None:S,%ptr|R A I U rL rD wD|",
+    "set.and_dyn": "S:S,%ptr|R A I U rL rD|", "set.sub_dyn": "S:S,%ptr|R A I U rL rD|", "set.xor_dyn": "S:S,%ptr|R A I U rL rD|",
+    "set.le_dyn": "bool:S,%ptr|R A I U rL rD|", "set.ge_dyn": "bool:S,%ptr|R A I U rL rD|",
+    "set.isdisjoint_dyn": "bool:S,%ptr|R A I U rL rD|", "set.frozen_dyn": "frozenset[dyn]:%ptr,int|R A I U rL rD|",
     # a set of ints whose elements may be past 64 bits (bigints.py, runtime.c's sbig)
     "set.big_add": "None:S,int,%ptr|R? A rD wD U?|", "set.big_has": "bool:S,int,%ptr|R? rD U?|",
     "set.big_discard": "None:S,int,%ptr|R? rD wD U?|", "set.big_remove": "None:S,int,%ptr|R A I rD wD U?|",
@@ -1515,7 +1521,7 @@ CONTAINER_HEADERS: dict[str, list[str]] = {
 CLASSREC_LL = rt_record_ll("ReflRec")
 DYNTYPE_LL = rt_record_ll("DynType")
 RTDATA: dict[str, str] = {"pys_dyn_none_box": rt_record_ll("Dyn"), "pys_dyn_true_box": rt_record_ll("Dyn"), "pys_dyn_false_box": rt_record_ll("Dyn")}
-for _k in "none bool int bigint float str list intlist biglist dict tuple type".split():
+for _k in "none bool int bigint float str list intlist biglist dict tuple type set frozenset".split():
     RTDATA["pys_dyntype_" + _k] = DYNTYPE_LL
 RTSYM: dict[str, str] = {}
 for _k in RUNTIME:

@@ -1179,10 +1179,10 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
         self.none_resolve(n.s, t0 if t0 != "" else want)
     if is_opt(want) and k != "ifexp" and k != "boolop":
         want = unopt(want)  # (what types an empty display is the type a value would hold)
-    if want == "dyn" and (k == "list" or (k == "listcomp" and n.s != "gen") or k == "dict" or k == "dictcomp"):
+    if want == "dyn" and (k == "list" or (k == "listcomp" and n.s != "gen") or k == "dict" or k == "dictcomp" or k == "set" or k == "setcomp"):
         # a display that flows into dynamic storage holds dynamic values from the start, so that
         # every alias of it may store any value into it (dynamic.py)
-        want = "list[dyn]" if k == "list" or k == "listcomp" else "dict[dyn,dyn]"
+        want = "list[dyn]" if k == "list" or k == "listcomp" else "set[dyn]" if k == "set" or k == "setcomp" else "dict[dyn,dyn]"
     if is_union(want) and (k == "list" or k == "listcomp" or k == "dict" or k == "dictcomp"):
         # A fresh display can use its one declared container member's element
         # storage. Existing mutable containers are never widened or copied.
@@ -1239,7 +1239,7 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
             if n.s == "&" and (wraps(n.kids[0]) or wraps(n.kids[1])) and not self.int_policy(n.line):
                 return self.masked(n, want, resultsoft)
             if not operand_held(self, n.s, want):
-                a = self.expr(n.kids[0], want, resultsoft=resultsoft)
+                a = self.expr(n.kids[0], want if want != "" else set_beside_any(self, n.kids[0], n.kids[1]), resultsoft=resultsoft)
                 # ({None} | {x}: a set of None alone does not type the display beside it)
                 bw = "" if is_set(a.t) and selem(a.t) == "None" and n.kids[1].kind == "set" else a.t
                 return fresh_arith(self, n.s, want, resultsoft, a, self.expr(n.kids[1], bw, resultsoft=resultsoft))
@@ -4161,6 +4161,20 @@ def gen_numeric_phi(self, result: Val, values: list[Val], edges: list[str]) -> V
     return result
 
 
+def set_beside_any(self, left: Node, right: Node) -> str:
+    # what the left operand of an operator or a comparison is wanted as: a set of Any values where it
+    # is a set display or comprehension and the right operand an Any value, in a module that opts in
+    # to dynamic Any ({1} | x, {1} < x, {1} in xs), as it is where it flows into Any storage: a set
+    # of typed elements could not become the Any value the operation takes (dynamic.py); else ""
+    if (left.kind != "set" and left.kind != "setcomp") or not self.dyn_policy(left.line):
+        return ""
+    rebound: dict[str, bool] = {}
+    walrus_names(left, rebound)
+    if len(rebound) > 0:
+        return ""  # (the right operand's dry run would read a name before the left one binds it)
+    return "set[dyn]" if self.dyn_dry(right) == "dyn" else ""
+
+
 def operand_held(self, op: str, want: str) -> bool:
     # may an operand of binary operator op, whose result is wanted as want, be compiled by
     # left_operand: want is a closed union that gen_unumeric compiles no op of (unarith), so the
@@ -6158,7 +6172,7 @@ def gen_compare(self, n: Node) -> Val:
         t = unopt(self.probe_type(n.kids[1]))
         if is_dict(t) or is_set(t):
             self.stkkey = n.kids[0]  # ((i, j) in memo)
-    a = self.expr(n.kids[0], "")
+    a = self.expr(n.kids[0], set_beside_any(self, n.kids[0], n.kids[1]))
     self.stkkey = self.nokey
     self.nonecmp = False
     self.cmpnode = self.nokey

@@ -1,6 +1,6 @@
 # pystachy: dynamic-any
-# a set cannot become an Any value yet (#775); a list comprehension of its items can, whatever
-# their type, as the diagnostic advises (#1591)
+# a list comprehension of a set's items can become an Any value, whatever their type: the copy
+# that the diagnostic for a set of typed elements advises (#775, #1591)
 from typing import Any
 
 s: set[Any] = {1, "a"}

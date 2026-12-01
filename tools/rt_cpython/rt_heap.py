@@ -642,6 +642,10 @@ class CSide:
     def pys_rt_set_keyerr(self, s, k):
         raise KeyError(self.element(k, self.w(self.heap.of(s) + 8)))
 
+    def pys_rt_dyn_set_key(self, s, k):
+        # (the model has no sets of Any values: an element is looked up as it is)
+        return k
+
     def pys_rt_bkeyerr(self, m):
         raise KeyError(self.mpz[self.heap.of(m)])
 
@@ -766,7 +770,7 @@ class CSide:
              "pys_repr_enter pys_repr_leave pys_obj_eq pys_obj_cmp pys_obj_repr pys_str pys_str_float pys_str_cmp "
              "pys_rt_printable pys_rt_mpz_digits pys_rt_mpz_cmp_float pys_big_cmp pys_rt_rec_deep pys_rt_digits_deep "
              "pys_rt_order_error pys_rt_eq_probe "
-             "pys_mpz_hash pys_mpz_cmp pys_rt_set_keyerr pys_rt_bkeyerr pys_rt_dict_lacks pys_rt_probe pys_rt_hash_str "
+             "pys_mpz_hash pys_mpz_cmp pys_rt_set_keyerr pys_rt_dyn_set_key pys_rt_bkeyerr pys_rt_dict_lacks pys_rt_probe pys_rt_hash_str "
              "pys_big_box pys_rt_dict_keyerr pys_rt_keyeq_probe pys_rt_hash_generic_probe pys_dyn_hash pys_rt_hdyn "
              "pys_rt_dyn_keyeq").split()
 

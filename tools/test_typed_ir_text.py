@@ -409,7 +409,7 @@ class ModuleTests(unittest.TestCase):
                                  (lambda m: m["dynamic_types"][0].__setitem__("kind", "8"), "dyntype @dt.Node: kind must be an int"),
                                  (lambda m: m["dynamic_types"][0].__setitem__("flags", True), "dyntype @dt.Node: flags must be an int"),
                                  (lambda m: m["dynamic_layouts"][0].__setitem__("members", "int"), "layout Node: members must be a list"),
-                                 (lambda m: m["dynamic_types"][0].__setitem__("kind", 13), "dyntype @dt.Node: kind 13 is no DynType kind"),
+                                 (lambda m: m["dynamic_types"][0].__setitem__("kind", 15), "dyntype @dt.Node: kind 15 is no DynType kind"),
                                  (lambda m: m["dynamic_types"][0].__setitem__("flags", 512), "dyntype @dt.Node: flags 512 holds no DynType flag"),
                                  (lambda m: m["dynamic_layouts"][0]["llvm"].append("i64"), "layout Node: llvm must hold its members' LLVM types"),
                                  (lambda m: m["attributes"].__setitem__("version", None), "module: version must be an int"),

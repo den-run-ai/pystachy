@@ -156,6 +156,7 @@ when numeric copies and global reads need to preserve object identity; see
 | Mixed list or dict display, such as `[1, "two", [3]]` | Uses `Any` items, including nested displays, instead of rejecting the mixed types. |
 | List of `Any` values or containers of `Any` | Uses `list[Any]` storage. This includes `list[dict[str, Any]]`. |
 | Dict with `Any` values or containers of `Any` | Uses `dict[Any, Any]` storage. Both keys and values are boxed, including in `dict[str, Any]` and `dict[str, list[Any]]` (#777). |
+| Set or frozenset display, comprehension, `set()` or `frozenset()` whose value flows into `Any` storage, such as `s: Any = {1, 2}` | Uses `set[Any]` or `frozenset[Any]` storage, whose elements are boxes that hash and compare as Python's (#775). |
 | Container of tuples, such as `list[tuple[str, Any]]`, or typed items, such as `dict[str, int]` | Retains its typed layout. |
 | Unannotated container first holding `None`, such as `ws = [None]` followed by `ws[0] = {...}` | Retains its inferred typed layout; use an explicit dynamic annotation when it will hold `Any` values. |
 
@@ -273,7 +274,7 @@ records current failures and their owning issues. These remain compatibility gap
 | --- | --- |
 | Scalars, `None` and `str` | Box the value; numeric identity follows [Representation](#representation). |
 | Objects of the program's classes | Retain the object and its concrete class's DynType, selected by the class tag in a hierarchy. |
-| Containers with `Any` storage | Retain the same object and layout. |
+| Containers with `Any` storage, sets and frozensets of `Any` values among them | Retain the same object and layout. |
 | Native `list[int]` | Retain the same list, backing storage and item identities, with the checked-store rules below. |
 | Tuples | Convert to a tuple of boxes; tuple identity can differ. |
 | Functions, bound methods, closures and `Callable` objects | Retain their function, receiver or environment. |
@@ -339,11 +340,20 @@ Coverage: `tests/programs/generics/dynany_template_isinstance.py`,
 Other mutable containers of typed items cannot become `Any` values. Reinterpreting
 their slots could corrupt values or GC roots, while copying would break aliases.
 Choose dynamic storage from allocation; the [layout rules](#selecting-dynamic-storage)
-also cover containers whose items are themselves dynamic containers.
+also cover containers whose items are themselves dynamic containers. A set or frozenset of
+typed elements, such as `set[int]`, is rejected the same way (`a set[int] cannot become an
+Any value: its elements are typed...`): its table holds the elements' own slots. So is an
+`AbstractSet` value, whose type does not tell whether it is a set or a frozenset
+(`tests/errors/inference/dynany_set_typed_box.py`, `dynany_frozenset_typed_box.py` and
+`dynany_abstract_set_box.py`).
 
 A display flowing into `Any` storage automatically gets dynamic items, including
 an empty display and displays stored through a dynamic item or attribute:
 `cont[k] = {}`, `o.kids = [1, 2]`, or `f()[k] = {}` when `f` is declared `-> Any`.
+So do a set display or comprehension, `set()` and `frozenset()` there, and a set display
+that is the left operand of an operator or a comparison whose right operand is an `Any`
+value (`{1} | x`, `{1} < x`, `{1} in xs`); a typed set there, such as `frozenset()` of typed
+items, stays a compile-time rejection.
 A concrete field or `__setitem__` parameter can still reject that dynamic layout
 at compile time. See `tests/programs/inference/dynany_store_display.py` and
 `tests/errors/inference/dynany_store_display_typed.py`.
@@ -431,7 +441,9 @@ Coverage in `tests/programs/inference/`: `dynany_generator_context.py`,
 ### Narrowing dynamic values
 
 `isinstance()` narrows an `Any` local or parameter to a builtin type or program
-class. A list test keeps the layout-aware dynamic reference described above.
+class. A list test keeps the layout-aware dynamic reference described above; `set` and
+`frozenset` tests narrow to `set[Any]` and `frozenset[Any]`, the box's own set
+(`tests/programs/inference/dynany_set_narrow.py`).
 A boxed range passes `isinstance(x, range)`, alone or in a tuple or union of types,
 and narrows to a range (`tests/programs/inference/dynany_isinstance_range.py`).
 A tuple test narrows to a tuple unless the program holds a NamedTuple's object
@@ -719,7 +731,7 @@ boundaries documented below and under [Deviations](#deviations).
 | Category | Operations |
 | --- | --- |
 | Operators | Arithmetic, comparisons, truth, `is`, `in` and augmented assignment |
-| Containers | Indexing; str/list/tuple slicing; item assignment and deletion; unpacking; `len()`; `list()`; `tuple()`; `dict()`; `dict.update()` |
+| Containers | Indexing; str/list/tuple slicing; item assignment and deletion; unpacking; `len()`; `list()`; `tuple()`; `dict()`; `dict.update()`; [set and frozenset](#sets-and-frozensets) operators and methods |
 | Conversion and formatting | `str()`, `repr()`, `int()`, `float()`, `bool()`, `abs()`, `round()`, `divmod()`, `chr()`, `ord()`, `hex()`, `oct()`, `bin()`, `hash()`, `id()`, f-strings and `format()` |
 | Reductions and ordering | `sum()`, `sorted()`, `min()` and `max()`, including streamed generators |
 | Math | `math` functions of numbers, converting a float parameter's argument as `PyFloat_AsDouble()` does (`__float__()`, then `__index__()`) and an int parameter's by `__index__()`; `math.floor()`, `math.ceil()` and `math.trunc()` run an object's `__floor__()`, `__ceil__()` or `__trunc__()` (`floor()` and `ceil()` else its float); `math.isclose()` and the functions of an iterable of `Any` values (`fsum()`, `prod()`, `sumprod()`, `dist()`) are not supported |
@@ -819,6 +831,30 @@ iteration gives (`dynany_tuple_of.py`). Dict union `d | e` makes a new dict, wit
 values taking precedence. `d |= e` updates the existing dict through `dict.update()`, accepting
 the same values and preserving aliases. Its key comparisons may run user code. A dict's `|=` updates or
 raises before considering a right operand's reflected operator, as CPython does (#810).
+
+### Sets and frozensets
+
+A set or frozenset held in an `Any` value supports `len()`, `in`, truth, iteration and its
+consumers, `==` and `!=` with any value (a set equals a frozenset of its elements), the
+orderings as subset and superset tests, `|`, `&`, `-` and `^`, which make a new set of the left
+operand's type, and the in-place forms, which change a set itself and rebind the name of a
+frozenset. Its methods are typed code's methods of a set of `Any` values, with CPython's arity,
+keyword and `KeyError` errors; a frozenset has only those that change nothing. An argument that
+is another `Any` value is taken as CPython takes it: another set's table is merged after one
+resize, a dict's keys are added with their hashes, and any other iterable's items in turn, so
+that the result has CPython's table and iteration order. A set of `Any` values that `in`,
+`discard()` or `remove()` looks up is looked up as the frozenset of its elements, and
+`remove()`'s `KeyError` names the set. `hash()` of a frozenset is CPython's; of a set it raises
+`TypeError`. `str()`, `repr()`, `format()`, `type(x)`, `isinstance()` and `iter()`, a
+`set_iterator` whose `RuntimeError` for a change of size stays raised, follow CPython, and
+[`copy`](../lib/compatibility.md#copy) copies them.
+
+Coverage in `tests/programs/inference/`: `dynany_set_box.py`, `dynany_set_operators.py`,
+`dynany_set_methods.py`, `dynany_set_protocols.py`, `dynany_set_iteration.py`,
+`dynany_set_order.py`, `dynany_set_dict_order.py`, `dynany_set_keys.py`, `dynany_set_copy.py`,
+`dynany_set_narrow.py`, `dynany_set_typed_any.py`, `dynany_set_gc.py`, `dynany_set_any_box.py`
+and `dynany_frozenset_arg_box.py`; Lean's collector check covers the writes of another `Any`
+value's elements (`dynany_set_gc_writes.py`, `tools/test_lean_gc.py`).
 
 ### Runtime dispatch
 
@@ -1081,7 +1117,8 @@ rejects: no method can return `NotImplemented`, so the first one that runs gives
   so that a typed variable never prints another value than CPython's. So does the storage that
   [keeps its first type](#selecting-dynamic-storage) when an `Any` value reaches it. A
   `type[C]` location takes the class value of `C` or of a class deriving from it
-  (`tests/deviations/dynany_class_object_check.py`).
+  (`tests/deviations/dynany_class_object_check.py`). A `set[Any]` annotation takes a set alone,
+  and a `frozenset[Any]` one a frozenset (`tests/deviations/dynany_set_annotation_check.py`).
 
 - The newly supported native `list[int]`/`Any` boundary checks dynamic writes against
   native storage. CPython accepts a str, float or bool in the annotated list; this
@@ -1265,9 +1302,10 @@ can still need an explicit `list[Any]` destination.
   (`tests/deviations/dynany_cmp_field_reflection.py`); general late-field insertion order
   remains unsupported (#489).
 
-- `set`, `bytes` and exception objects cannot become `Any` values yet. Concrete
+- `bytes` and exception objects cannot become `Any` values yet. Concrete
   mutable-container layouts remain unsupported except for the native `list[int]`
-  boundary described in [The typed/dynamic contract](#the-typeddynamic-contract).
+  boundary described in [The typed/dynamic contract](#the-typeddynamic-contract): a set or
+  frozenset of typed elements cannot become one either, where CPython's can.
 
 - `dataclasses.asdict()`, `astuple()`, `fields()` and `replace()` of an `Any` value are rejected
   at compile time: narrow it to its dataclass with `isinstance()` first. `is_dataclass()` answers
@@ -1315,10 +1353,10 @@ A dynamic value points to an immutable 16-byte box, `{DynType *t, payload}`, in
 | Component | Contents |
 | --- | --- |
 | `DynType` | Python type identity (`kind`), `type(x).__name__` and the payload's physical descriptor (`desc`). Object types also record their `O<id>`, base DynType and method-dispatch flags (`DF_X`). |
-| `payload` | Numeric bits for an in-range int, float or bool; the original pointer for a str, list, dict, tuple or object. |
+| `payload` | Numeric bits for an in-range int, float or bool; the original pointer for a str, list, dict, tuple, set, frozenset or object. |
 | Wide integer payload | A pointer to immutable `Mpz` digits, with a second integer DynType using descriptor `j` and the same Python kind. |
 
-Builtin DynTypes cover None, bool, int, float, str, list, dict and tuple. The program
+Builtin DynTypes cover None, bool, int, float, str, list, dict, tuple, set and frozenset. The program
 adds one per boxed class and function value type. Object helpers `pys_obj_eq`,
 `pys_obj_cmp` and `pys_obj_repr` dispatch on `O<id>`; `DF_X` records cross-type
 comparison, ordering and hashing through class methods. Integer operations inspect
@@ -1346,6 +1384,7 @@ copies the container or gives an alias a second layout.
 | `LA` | `list[Any]` |
 | `DAA` | `dict[Any, Any]` |
 | `VA` | A tuple of boxes |
+| `SA`, `FA` | `set[Any]` and `frozenset[Any]`: a table of boxes, whose kind is descriptor `A` |
 | `Z` | A boxed function |
 | `Y` | An immutable class reflection record |
 

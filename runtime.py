@@ -4454,6 +4454,7 @@ def pys_bytes_list(s: str) -> _rt.Ptr:
 
 
 def pys_rt_set_keyerr(s: _rt.Ptr, k: int) -> None: ...
+def pys_rt_dyn_set_key(s: _rt.Ptr, k: int) -> int: ...
 def pys_rt_bkeyerr(m: _rt.Ptr) -> None: ...
 def pys_rt_dict_lacks(d: _rt.Ptr, k: int, h: int, m: _rt.Ptr, c: int) -> int: ...
 def pys_mpz_hash(m: _rt.Ptr) -> int: ...
@@ -4922,23 +4923,34 @@ def pys_set_add(s: _rt.Ptr, k: int) -> None:
     set_add(s, k, set_hash(s, k))
 
 
+@_rt.inline
+@_rt.unchecked
+def set_key(s: _rt.Ptr, k: int) -> int:
+    # k as an element to look up in s. In a table of a type descriptor, runtime.c's
+    # pys_rt_dyn_set_key: a set looked up in a set of Any values is a frozenset of its elements
+    return k if _rt.get(s, "Set.kind") <= 1 else pys_rt_dyn_set_key(s, k)
+
+
 @_rt.noinline
 @_rt.unchecked
 def pys_set_has(s: _rt.Ptr, k: int) -> int:
+    k = set_key(s, k)
     return 1 if set_has(s, k, set_hash(s, k)) else 0
 
 
 @_rt.noinline
 @_rt.unchecked
 def pys_set_discard(s: _rt.Ptr, k: int) -> None:
+    k = set_key(s, k)
     set_discard(s, k, set_hash(s, k))
 
 
 @_rt.noinline
 @_rt.unchecked
 def pys_set_remove(s: _rt.Ptr, k: int) -> None:
-    if not set_discard(s, k, set_hash(s, k)):
-        pys_rt_set_keyerr(s, k)
+    q = set_key(s, k)
+    if not set_discard(s, q, set_hash(s, q)):
+        pys_rt_set_keyerr(s, k)  # (the KeyError names k itself)
 
 
 @_rt.unchecked
@@ -8066,9 +8078,10 @@ def pys_rt_htuple(t: _rt.Ptr, n: int, e: _rt.Ptr, each: int) -> int:
 
 
 @_rt.unchecked
-def hfset(s: _rt.Ptr) -> int:
+def pys_rt_hfset(s: _rt.Ptr) -> int:
     # frozenset_hash: of the hashes that its table keeps (hs, -1 where a slot holds none), in any
-    # order: CPython xors each shuffled one and then adds its size
+    # order: CPython xors each shuffled one and then adds its size (runtime.c's dynamic values hash
+    # a frozenset box with it)
     h = 0
     j = 0
     while j <= _rt.get(s, "Set.mask"):
@@ -8102,7 +8115,7 @@ def hitem(k: int, d: _rt.Ptr) -> int:
     if c == ord("T"):
         return pys_rt_htuple(_rt.ptr(k), _rt.byte_at(d, 1) - 48, _rt.offset(d, 2), 1)
     if c == ord("F"):
-        return hfset(_rt.ptr(k))
+        return pys_rt_hfset(_rt.ptr(k))
     if c == ord("V"):
         return pys_rt_htuple(vtuple_items(_rt.ptr(k)), _rt.get(_rt.ptr(k), "VTuple.len"), _rt.offset(d, 1), 0)
     if c == ord("P") or c == ord("C") or c == ord("Y"):
@@ -8304,7 +8317,7 @@ def hval(k: int, d: _rt.Ptr) -> int:
         # an H<id> or an A in its descriptor, so is its own: 0, as for a tuple's)
         if part_has(d, ord("H")) or part_has(d, ord("A")):
             return 0
-        h = hfset(_rt.ptr(k))
+        h = pys_rt_hfset(_rt.ptr(k))
         return h if h != 0 else 1
     if c != ord("T"):
         return str_key_hash(k) if c == ord("s") else hint1(k)  # (a P<id>'s: its address's)
