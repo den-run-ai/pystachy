@@ -1,0 +1,93 @@
+// Pystachy code mode: compile Python snippets to WebAssembly and run them with host tools, from
+// this package's files alone, in Node 22 or later or a browser. No native compiler, LLVM or
+// repository checkout is needed (wasm/README.md, "Deploying code mode").
+import { createWebCodeMode } from "./web.mjs";
+import { createWorkerCodeMode } from "./web_worker.mjs";
+
+export { createWebCodeMode, createWorkerCodeMode };
+
+const file = (name) => new URL(name, import.meta.url);
+
+// The package's runtime, compiler and library, which either host loads: fetched, or in Node read
+// from their files.
+export const artifacts = Object.freeze({
+  runtime: file("runtime.wasm"), compiler: file("compiler.wasm"), library: file("lib.bundle"),
+});
+
+const NODE = typeof process !== "undefined" && typeof process.versions?.node === "string";
+
+// whether guests can run on worker threads: shared memory (in a browser, a cross-origin isolated
+// page) and Web Workers or Node's worker threads
+export function workersAvailable() {
+  if (typeof SharedArrayBuffer !== "function" || globalThis.crossOriginIsolated === false) return false;
+  return NODE || typeof Worker === "function";
+}
+
+// A code mode host. workers: "auto" (worker threads where workersAvailable(), else this thread),
+// true or false. On worker threads tools may answer with promises, a run can have a deadline
+// (executionTimeoutMs) and a page keeps running; on this thread tools must answer synchronously.
+// runtime, compiler and library replace the package's artifacts; compilerEnv sets the compiler's
+// variables (WASM_LINES=0: no line table, so a traceback shows only the line that raised).
+//
+// execute(source, options) compiles and runs source and resolves to { status, stdout, stderr },
+// the program's output as text. A compile error resolves too, with its diagnostics as stderr and
+// a nonzero status (3: a construct the direct emitter does not support yet). Options are run's:
+// args, env, stdin, tools (a Map of names to functions from a string to a string), files,
+// memoryLimit and, on worker threads, executionTimeoutMs, whose expiry rejects with
+// ERR_SCRIPT_EXECUTION_TIMEOUT. compile, run and codeMode are the hosts' own (web.mjs).
+// warm(count) does the first call's work ahead of time (loading, a worker's start and V8's
+// first compile of the compiler's and runtime's functions) by compiling and running a small
+// program on count workers (default 1; one thread without them). close() ends idle workers.
+export function createCodeMode({
+  workers = "auto", runtime = artifacts.runtime, compiler = artifacts.compiler, library = artifacts.library, compilerEnv = {},
+} = {}) {
+  if (workers !== "auto" && typeof workers !== "boolean") throw new TypeError('workers must be "auto", true or false');
+  const threaded = workers === "auto" ? workersAvailable() : workers;
+  const host = threaded
+    ? createWorkerCodeMode({ runtime, compiler, library, compilerEnv, script: file("web_worker.mjs") })
+    : createWebCodeMode({ runtime, compiler, library, compilerEnv });
+
+  function run(module, options = {}) {
+    if (!threaded && options.executionTimeoutMs !== undefined) {
+      throw new TypeError("executionTimeoutMs needs worker threads (createCodeMode({ workers: true }))");
+    }
+    return host.run(module, options);
+  }
+
+  async function execute(source, { stdout, stderr, ...options } = {}) {
+    if (stdout !== undefined || stderr !== undefined) throw new TypeError("execute returns stdout and stderr: use run for callbacks");
+    let module;
+    try {
+      module = await host.compile(source);
+    } catch (error) {
+      if (!Number.isInteger(error?.code)) throw error;
+      return { status: error.code, stdout: "", stderr: `${error.message}\n` };
+    }
+    const out = new TextDecoder(), err = new TextDecoder();
+    let outText = "", errText = "";
+    const status = await run(module, {
+      ...options,
+      stdout: (bytes) => { outText += out.decode(bytes, { stream: true }); },
+      stderr: (bytes) => { errText += err.decode(bytes, { stream: true }); },
+    });
+    return { status, stdout: outText + out.decode(), stderr: errText + err.decode() };
+  }
+
+  async function warm(count = 1) {
+    if (threaded) return host.warm(count);
+    if (!(Number.isSafeInteger(count) && count > 0)) {
+      throw Object.assign(new RangeError("count must be a positive integer"), { code: "ERR_OUT_OF_RANGE" });
+    }
+    return host.warm(); // (one thread, warmed once)
+  }
+
+  return {
+    threaded,
+    compile: host.compile,
+    run,
+    execute,
+    codeMode: async (source, options) => run(await host.compile(source), options),
+    warm,
+    close: () => host.close?.(),
+  };
+}
