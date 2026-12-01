@@ -3133,14 +3133,13 @@ DSTR(dn_listiter, "list_iterator"); DSTR(dn_tupleiter, "tuple_iterator");
 DSTR(dn_dictiter, "dict_keyiterator"); DSTR(dn_striter, "str_ascii_iterator");
 DSTR(dn_listrev, "list_reverseiterator"); DSTR(dn_dictrev, "dict_reversekeyiterator");
 DSTR(dn_reverse, "reversed"); DSTR(dn_rangeiter, "range_iterator"); DSTR(dn_setiter, "set_iterator");
-DSTR(dn_ustriter, "str_iterator");
 /* GC_NO_ROOT(dt_listiter, dt_tupleiter, dt_dictiter, dt_striter, dt_listrev, dt_dictrev,
-   dt_reverse, dt_rangeiter, dt_setiter, dt_ustriter): immutable iterator descriptors reference only static strings. */
+   dt_reverse, dt_rangeiter, dt_setiter): immutable iterator descriptors reference only static strings. */
 DTYPE(dt_listiter, DK_ITER, dd_iter, dn_listiter); DTYPE(dt_tupleiter, DK_ITER, dd_iter, dn_tupleiter);
 DTYPE(dt_dictiter, DK_ITER, dd_iter, dn_dictiter); DTYPE(dt_striter, DK_ITER, dd_iter, dn_striter);
 DTYPE(dt_listrev, DK_ITER, dd_iter, dn_listrev); DTYPE(dt_dictrev, DK_ITER, dd_iter, dn_dictrev);
 DTYPE(dt_reverse, DK_ITER, dd_iter, dn_reverse); DTYPE(dt_rangeiter, DK_ITER, dd_iter, dn_rangeiter);
-DTYPE(dt_setiter, DK_ITER, dd_iter, dn_setiter); DTYPE(dt_ustriter, DK_ITER, dd_iter, dn_ustriter);
+DTYPE(dt_setiter, DK_ITER, dd_iter, dn_setiter);
 /* These wrappers are user-code boundaries, also tracked by check_runtime.py. */
 static Dyn *dyn_user_iter(Dyn *o) { return o->t->iter(o); }
 static Dyn *dyn_user_next(Dyn *o) { return o->t->next(o); }
@@ -3163,7 +3162,6 @@ const DynType *pys_rt_dyntype_iter(I which) {
   case 5: return &dt_listrev;
   case 6: return &dt_dictrev;
   case 7: return &dt_reverse;
-  case 9: return &dt_ustriter;
   }
   return &dt_rangeiter;
 }
