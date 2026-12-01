@@ -20,16 +20,16 @@ from src.pystachy_compiler.analysis import bind_count, comp_vars, deleted, globa
 from src.pystachy_compiler.bigints import held
 from src.pystachy_compiler.builtin_bases import bstorage_join
 from src.pystachy_compiler.class_values import boxed_class_record
-from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, INTFILES, LINES, Rejoin, dynamic_file, dynamic_program, int_lists, int_program, static_file
-from src.pystachy_compiler.frames import Reduce
+from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, INTFILES, LINES, ClassBoxes, NeedHierarchy, Rejoin, dynamic_file, dynamic_program, int_lists, int_program, static_file
+from src.pystachy_compiler.frames import Reduce, Tried
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, owner, retoken, short
 from src.pystachy_compiler.reflection import comparison_dict_guard, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
-from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
-from src.pystachy_compiler.syntax import Node, has_kind, made_var, mentions, mk, put_memo
-from src.pystachy_compiler.utils import ListLayout, builtin_key, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
+from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
+from src.pystachy_compiler.syntax import WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
+from src.pystachy_compiler.utils import ListLayout, builtin_key, hpush, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
 
 DYN = "dyn"
 # what isinstance(x, int) narrows a dyn local to: still the box (a bool passes the test too),
@@ -5068,6 +5068,7 @@ def dyn_prepare_factory(self, c: str) -> None:
     attempt = "protocol:constructor:" + c
     if attempt in self.xnot:
         return
+    start = self.tried()
     previous = self.xtry
     self.xtry = attempt
     fr = self.save()
@@ -5095,7 +5096,7 @@ def dyn_prepare_factory(self, c: str) -> None:
             self.err("factory-only class preparation needs additional inference or dynamic helpers")
         self.restore(fr)
         self.dyn_class_type(c)
-    except Rejoin:
+    except Rejoin as retry:
         # The driver normally retains newhints across retries. An optional
         # constructor must not widen unrelated storage before being declined,
         # including a first inference-only retry before a later body error.
@@ -5103,6 +5104,8 @@ def dyn_prepare_factory(self, c: str) -> None:
         self.newx = declined
         if self.idevent == "":
             self.newx[attempt] = True
+        if self.declined_at(start, attempt, retry):
+            return  # (declined where it was made: the class stays unprepared, as the attempt found it)
         raise
     self.xtry = previous
 
@@ -7015,3 +7018,229 @@ def gen_json_any(self, name: str, args: list[Node], want: str, resultsoft: bool,
         return self.call_fn(self.funcs[name], [], [self.vnode(v)] + args[1:], want, resultsoft=resultsoft)
     self.add(Ins("init", "", JSONANY))
     return self.call_fn(self.funcs[q], [], [self.vnode(v)] + args[1:], want, resultsoft=resultsoft)
+
+
+# ---- optional attempts declined where they were made: a function body in which one fails is
+# compiled again with it declined, from the state its compile started from, instead of the
+# whole program (#1804). What compiling the body added to the program's registries is taken
+# back (tried_back): the state is that of a pass that declined the attempt from its start
+def gen_tried(self) -> Tried:
+    # what a function body about to be compiled starts from
+    t = Tried(self.xtry, self.save())
+    t.building = dict(self.building)
+    t.making = len(self.making)
+    t.specing = dict(self.specing)
+    t.declined = dict(self.newx)
+    t.sizes = [len(self.called), len(self.compiled), len(self.dynfns), len(self.dynkeys), len(self.dynlines), len(self.clokeys), len(self.utags),
+               len(self.dyntypes), len(self.retseen), len(self.ocls), len(self.rtfns), len(self.rtdatas), len(self.strs), len(self.bstrs), len(self.bconsts),
+               len(self.tconsts), len(self.tconstdata), len(self.lconsts), len(self.closures), len(self.dynclasses), len(self.brks), len(self.fns),
+               len(self.strvals), len(self.consts), len(self.globs), len(self.gcroots), len(self.holes), len(self.holeops), len(self.holefns), len(self.openfns),
+               len(self.instfns), len(self.undo_names), len(self.undo_holes), len(self.dynboxes), len(self.cvars), len(self.cvos), len(self.cshadowed), len(self.impg), len(self.compiled_fns), len(WRITES), len(LIBS), len(LINKDL),
+               len(self.classes), len(self.specdone), len(self.nts), len(self.lazy), len(self.funcs)]
+    t.counts = [self.template_instances, self.template_retained, self.pdry, self.ncasts, self.template_bytes]
+    t.anyopt = self.anyopt
+    t.convedge = self.convedge
+    return t
+
+
+def trim_dict_bool(d: dict[str, bool], n: int) -> None:
+    for k in list(d)[n:]:
+        del d[k]
+
+
+def trim_dict_str(d: dict[str, str], n: int) -> None:
+    for k in list(d)[n:]:
+        del d[k]
+
+
+def trim_dict_int(d: dict[str, int], n: int) -> None:
+    for k in list(d)[n:]:
+        del d[k]
+
+
+def gen_tried_back(self, t: Tried) -> None:
+    # the program's registries as body t's compile found them (gen_tried): what it called,
+    # compiled, specialized, boxed, dispatched, declared or decided is made again where code
+    # asks for it
+    z = t.sizes
+    calls = list(self.called)[z[0] :]
+    trim_dict_bool(self.called, z[0])
+    gone: dict[int, bool] = {}
+    for k in calls:
+        if k in self.lazyat:
+            gone[self.lazyat[k]] = True
+    if len(gone) > 0:
+        kept = [i for i in self.wake if i not in gone]
+        self.wake = []
+        for i in kept:
+            hpush(self.wake, i)
+    trim_dict_bool(self.compiled, z[1])
+    for k in list(self.dynfns)[z[2] :]:
+        del self.dynfns[k]
+    trim_dict_str(self.dynkeys, z[3])
+    trim_dict_int(self.dynlines, z[4])
+    trim_dict_int(self.clokeys, z[5])
+    trim_dict_int(self.utags, z[6])
+    trim_dict_str(self.dyntypes, z[7])
+    trim_dict_bool(self.retseen, z[8])
+    trim_dict_int(self.ocls, z[9])
+    for k in list(self.rtfns)[z[10] :]:
+        del self.rtfns[k]
+    trim_dict_bool(self.rtdatas, z[11])
+    trim_dict_str(self.strs, z[12])
+    trim_dict_str(self.bstrs, z[13])
+    for k in list(self.bconsts)[z[14] :]:
+        del self.bconsts[k]
+    trim_dict_str(self.tconsts, z[15])
+    for k in list(self.tconstdata)[z[16] :]:
+        del self.tconstdata[k]
+    trim_dict_str(self.lconsts, z[17])
+    while len(self.closures) > z[18]:
+        self.closures.pop()
+    while len(self.dynclasses) > z[19]:
+        self.dynclasses.pop()
+    while len(self.brks) > z[20]:
+        self.brks.pop()
+    while len(self.fns) > z[21]:
+        self.fns.pop()
+    while len(self.strvals) > z[22]:
+        self.strvals.pop()
+    while len(self.consts) > z[23]:
+        self.consts.pop()
+    while len(self.globs) > z[24]:
+        self.globs.pop()
+    while len(self.gcroots) > z[25]:
+        self.gcroots.pop()
+    while len(self.holes) > z[26]:
+        self.holes.pop()
+    while len(self.holeops) > z[27]:
+        self.holeops.pop()
+    while len(self.holefns) > z[28]:
+        self.holefns.pop()
+    while len(self.openfns) > z[29]:
+        self.openfns.pop().build.reopened = False
+    while len(self.instfns) > z[30]:
+        f = self.instfns.pop()
+        key = self.instkeys.pop()
+        who = self.instwho.pop()
+        size = self.instsize.pop()
+        if key in f.insts:
+            del f.insts[key]
+        self.retainers[who] = self.retainers[who] - size
+        if self.retainers[who] == 0:
+            del self.retainers[who]
+    while len(self.undo_names) > z[31]:
+        name = self.undo_names.pop()
+        old = self.undo_types.pop()
+        kinds = self.undo_kinds.pop()
+        if old == "":
+            if name in self.gtypes:
+                del self.gtypes[name]  # (a global it made: made again, as is its declaration, above)
+            continue
+        now = self.gtypes[name]
+        self.gtypes[name] = old
+        for v in self.globs:
+            if v.v == "@g." + name and v.t == now:
+                v.t = old
+        if kinds != "\x00":
+            self.gkk[name] = kinds
+    while len(self.undo_holes) > z[32]:
+        hole = self.undo_holes.pop()
+        held = self.undo_holetypes.pop()
+        op = self.undo_holeops.pop()
+        optype = self.undo_optypes.pop()
+        closed = self.undo_closed.pop()
+        if hole < len(self.holes):
+            self.holes[hole] = held
+            owner = self.holefns[hole]
+            if op is not None:
+                op.t = optype
+                if closed != "" and owner is not None and closed in owner.build.closed:
+                    del owner.build.closed[closed]
+    trim_dict_bool(self.dynboxes, z[33])
+    trim_dict_bool(self.cvars, z[34])
+    trim_dict_bool(self.cvos, z[35])
+    trim_dict_bool(self.cshadowed, z[36])
+    trim_dict_bool(self.impg, z[37])
+    while len(self.compiled_fns) > z[38]:
+        f = self.compiled_fns.pop()
+        f.ret = self.compiled_ret.pop()
+        f.noret = self.compiled_noret.pop()
+        f.node = self.compiled_node.pop()
+        f.scalar_args = self.compiled_scalar.pop()
+        f.scalar_only = self.compiled_only.pop()
+    undo_writes_to(z[39])
+    while len(LIBS) > z[40]:
+        LIBS.pop()
+    while len(LINKDL) > z[41]:
+        LINKDL.pop()
+    self.template_instances = t.counts[0]
+    self.template_retained = t.counts[1]
+    self.pdry = t.counts[2]
+    self.ncasts = t.counts[3]
+    self.template_bytes = t.counts[4]
+    self.anyopt = t.anyopt
+    self.convedge = t.convedge
+
+
+def gen_refine_global(self, name: str, t: str) -> None:
+    # module global name holds a t from here on (gtypes), which compiling a function again
+    # gives back (tried_back): what it held before and its keys' kinds are logged
+    if self.gtypes.get(name, "") != t:
+        self.undo_names.append(name)
+        self.undo_types.append(self.gtypes.get(name, ""))
+        self.undo_kinds.append(self.gkk.get(name, "\x00"))
+    self.gtypes[name] = t
+
+
+def gen_undo_hole(self, k: int) -> None:
+    # hole k is about to be decided (decide_hole): what it held, its op's type and whether the
+    # op's result was read closed are logged, for tried_back
+    self.undo_holes.append(k)
+    self.undo_holetypes.append(self.holes[k])
+    i = self.holeops[k]
+    fn = self.holefns[k]
+    self.undo_holeops.append(i)
+    self.undo_optypes.append(i.t if i is not None else "")
+    closed = ""
+    if i is not None and fn is not None and len(i.r) > 0 and tmpname(i.r[0]) not in fn.build.closed:
+        closed = tmpname(i.r[0])
+    self.undo_closed.append(closed)
+
+
+def gen_redeclined(self, t: Tried, retry: Rejoin) -> bool:
+    # whether function body t, in which retry ended the one optional attempt it made that failed
+    # (gen_err recorded it in newx; not t.previous, the attempt the function is compiled in), is
+    # compiled again with that attempt declined (declined_at)
+    new = [k for k in self.newx if k not in t.declined]
+    if len(new) != 1 or new[0] == t.previous:
+        return False
+    return self.declined_at(t, new[0], retry)
+
+
+def gen_declined_at(self, t: Tried, attempt: str, retry: Rejoin) -> bool:
+    # whether optional attempt, which retry ended in what t started (a function body, or the
+    # attempt itself), is declined there: the program's state goes back to t, and the attempt
+    # joins xnot (Gen.declined_here), as a pass that declined it from its start would have it.
+    # Not while drying, in a pass that may widen no join, or where the pass ends for another
+    # reason (an identity crossing, a hierarchy, class boxes)
+    if attempt in self.xnot or self.drying > 0 or self.final or self.idevent != "" or self.newlate:
+        return False
+    if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes):
+        return False
+    z = t.sizes
+    if len(self.classes) != z[42] or len(self.specdone) != z[43] or len(self.nts) != z[44] or len(self.lazy) != z[45] or len(self.funcs) != z[46]:
+        return False  # (it made a class, or a function, that nothing here takes back: the program again)
+    self.restore(t.fr)
+    for k in [k for k in self.building if k not in t.building]:
+        del self.building[k]
+    while len(self.making) > t.making:
+        self.making.pop()
+    for k in [k for k in self.specing if k not in t.specing]:
+        del self.specing[k]
+    gen_tried_back(self, t)
+    t.attempt = attempt
+    self.xnot[t.attempt] = True
+    self.declined_here += 1
+    self.xtry = t.previous
+    return True

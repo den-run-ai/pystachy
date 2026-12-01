@@ -1200,6 +1200,10 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
     for x in nnp:
         g.nnp[x] = True
     f.insts[key] = g
+    self.instfns.append(f)
+    self.instkeys.append(key)
+    self.instwho.append(who)
+    self.instsize.append(size)
     self.template_instances += 1
     self.template_retained += size
     self.retainers[who] = self.retainers.get(who, 0) + size

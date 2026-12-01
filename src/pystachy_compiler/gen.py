@@ -1,6 +1,6 @@
 """Gen component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.diagnostics import STATICFILES
+from src.pystachy_compiler.diagnostics import STATICFILES, Rejoin
 from src.pystachy_compiler.source_lines import SourceLines, wanted
 from src.pystachy_compiler.lowering import gen_lower_scalar as scalar_ir_lower_scalar
 from src.pystachy_compiler.scalar_ir import (
@@ -166,6 +166,11 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_fn_type as dynamic_dyn_fn_type,
     gen_dyn_fresh as dynamic_dyn_fresh,
     gen_dyn_packed_fixed as dynamic_dyn_packed_fixed,
+    gen_declined_at as dynamic_declined_at,
+    gen_redeclined as dynamic_redeclined,
+    gen_refine_global as dynamic_refine_global,
+    gen_undo_hole as dynamic_undo_hole,
+    gen_tried as dynamic_tried,
     gen_dyn_packed_fixed_fn as dynamic_dyn_packed_fixed_fn,
     gen_dyn_attr_runtime as dynamic_dyn_attr_runtime,
     gen_dyn_fresh_items as dynamic_dyn_fresh_items,
@@ -1202,7 +1207,7 @@ from src.pystachy_compiler.functions import (
     gen_materialize as functions_materialize,
     gen_untold as functions_untold,
 )
-from src.pystachy_compiler.frames import Exit, FmtArgs, Frame, IterArg, Reduce, SeqStart, SetArg, StopCatch
+from src.pystachy_compiler.frames import Exit, FmtArgs, Frame, IterArg, Reduce, SeqStart, SetArg, StopCatch, Tried
 from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, Loop, Val, Values
 from src.pystachy_compiler.symbols import ClassInfo, Closure, FnInfo
 from src.pystachy_compiler.ircheck import (
@@ -1778,6 +1783,34 @@ class Gen:
         self.newwant: dict[str, bool] = {}  # and those this pass found it needs
         self.ncand: dict[str, bool] = {}  # the narrowings this pass did not make (narrows)
         self.xtry = ""
+        # the optional attempts this pass declined where they were made (redeclined), each one's
+        # function compiled again from where it started
+        self.declined_here = 0
+        # the global types this pass refined, what each held before and its keys' kinds (gkk;
+        # "\x00": none), and the holes it decided and what each held before, which compiling a
+        # function again gives back (tried_back)
+        self.undo_names: list[str] = []
+        self.undo_types: list[str] = []
+        self.undo_kinds: list[str] = []
+        self.undo_holes: list[int] = []
+        self.undo_holetypes: list[str] = []
+        self.undo_holeops: list[Ins | None] = []  # (and each one's op, its type and its read mark)
+        self.undo_optypes: list[str] = []
+        self.undo_closed: list[str] = []
+        # the specializations made so far (instance): each template, its key in the template's
+        # insts, the name messages give it and its signature's bytes
+        # the functions compiled so far and what each one's compile changes of it held before
+        # (gen_function), which tried_back gives back to those whose compile it takes back
+        self.compiled_fns: list[FnInfo] = []
+        self.compiled_ret: list[str] = []
+        self.compiled_noret: list[bool] = []
+        self.compiled_node: list[Node] = []
+        self.compiled_scalar: list[bool] = []
+        self.compiled_only: list[bool] = []
+        self.instfns: list[FnInfo] = []
+        self.instkeys: list[str] = []
+        self.instwho: list[str] = []
+        self.instsize: list[int] = []
         self.joinkind = ""  # the location being stored to, which a join may widen: "local", "global", "field"
         self.joinname = ""  # (its name: the variable's, or the field's key, see field_key)
         self.jointype = ""  # (and its type)
@@ -2645,6 +2678,21 @@ class Gen:
 
     def dyn_fresh(self, v: Val) -> Val:
         return dynamic_dyn_fresh(self, v)
+
+    def tried(self) -> Tried:
+        return dynamic_tried(self)
+
+    def redeclined(self, t: Tried, retry: Rejoin) -> bool:
+        return dynamic_redeclined(self, t, retry)
+
+    def declined_at(self, t: Tried, attempt: str, retry: Rejoin) -> bool:
+        return dynamic_declined_at(self, t, attempt, retry)
+
+    def refine_global(self, name: str, t: str) -> None:
+        return dynamic_refine_global(self, name, t)
+
+    def undo_hole(self, k: int) -> None:
+        return dynamic_undo_hole(self, k)
 
     def dyn_packed_fixed(self, t: str) -> bool:
         return dynamic_dyn_packed_fixed(self, t)

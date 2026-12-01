@@ -696,7 +696,7 @@ def gen_none_global_resolve(self, name: str, t: str) -> None:
         if self.final or self.rtmode:
             self.err(f"cannot infer the type of '{short(name)}' from None here; annotate it{self.where_def(name)} ({short(name)}: T | None = None)")
         self.newhints["none-global:" + name] = t
-    self.gtypes[name] = t
+    self.refine_global(name, t)
     if t != NONEVAR:
         self.decide_global(name, t)
 
@@ -1250,7 +1250,7 @@ def gen_refine(self, name: str, t: str, glob: bool = False) -> None:
             self.err(f"'{short(name)}' would take a union that a narrowing made")
         for nm in [name] + self.twins(name):
             if nm == name or "?" in self.gtypes[nm]:
-                self.gtypes[nm] = t
+                self.refine_global(nm, t)
                 self.decide_global(nm, t)
                 toks += " " + self.gkk.pop(nm, "")
     if is_dict(t) and self.key_problem(targs(t)[0]) != "":
