@@ -166,6 +166,28 @@ class CorpusRecord(unittest.TestCase):
         self.assertIn("3 programs, 1 restarted, 1 restarts", summary)
         self.assertIn("      1 join", summary)
 
+    def test_oracle_compiles_once_from_the_final_facts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            names = []
+            for name, text in (("reused.py", REUSED), ("renamed.py", RENAMED)):
+                (Path(directory) / name).write_text(text)
+                names.append(str(Path(directory) / name))
+            out = Path(directory) / "oracle.json"
+            result = subprocess.run([sys.executable, str(TOOL), "--oracle", str(out), "--jobs", "2"] + names,
+                                    cwd=ROOT, env=environment(), capture_output=True, text=True, timeout=300)
+            rec = json.loads(out.read_text())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        reused, renamed = rec[names[0]], rec[names[1]]
+        self.assertEqual((reused["attempts"], reused["seeded_attempts"], reused["same"]), (2, 1, True))
+        [(key, value)] = reused["facts"]["hints"].items()
+        self.assertRegex(key, r"run\|k$")
+        self.assertEqual(value, "union[int,str]")
+        self.assertEqual(renamed, {"status": 0, "attempts": 1})
+        self.assertEqual(result.stdout.splitlines()[:2], [
+            "2 programs, 1 restarted",
+            "1 of 1 compile once from their final facts to the same IR",
+        ])
+
     def test_compare_fails_only_where_a_program_needs_more_attempts(self):
         def run(attempts, joins):
             restarts = [{"cause": "join"}] * (attempts - 1)
