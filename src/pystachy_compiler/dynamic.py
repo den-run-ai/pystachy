@@ -26,7 +26,7 @@ from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, owner, retoken, short
-from src.pystachy_compiler.reflection import RF_DATACLASS, comparison_dict_guard, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
+from src.pystachy_compiler.reflection import RF_DATACLASS, comparison_dict_guard, refl_record_key, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
 from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
 from src.pystachy_compiler.syntax import Node, has_kind, made_var, mentions, mk
 from src.pystachy_compiler.utils import ListLayout, builtin_key, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
@@ -426,9 +426,11 @@ def gen_dyn_type(self, t: str) -> str:
             nxt = self.dyn_dispatcher("next", [DYN], DYN, "__next__")
             self.called[it.ll] = True
             self.called[nxt.ll] = True
-            dt.refs = [self.sconst("G"), self.sconst("generator"), "null", it.ll, nxt.ll]
+            dt.refs = [self.sconst("G"), self.sconst("generator"), "null", "null", "null", "null"]
             dt.items = [Val(str(DK_GEN), "int"), Val("-1", "int"), Val("0", "int")]
             self.consts.append(dt)
+            ops = dyn_ops(self, dt)
+            ops.refs = [it.ll, nxt.ll, "null"]
         return self.dyntypes[t]
     return self.dyn_class_type(t)
 
@@ -3522,6 +3524,28 @@ def sequence_index(self, o: Val, k: Val) -> Val:
     return Val(self.phi(ph), DYN)
 
 
+def dyn_type_text(self, o: Val, key: str) -> None:
+    # the body of module (qualname): type(o).__module__ (__qualname__), its class's from the
+    # DynRefl its DynType holds (dyn_type_words), else a builtin type's: builtins (the name its
+    # DynType holds)
+    typ = self.dyn_typeof(o)
+    rec = Val(self.mload("%ptr", self.maddr("dyntype", typ, "7")), "%ptr")
+    cls = self.label()
+    other = self.label()
+    self.cbr(self.num_cmp("!=", Val(self.scalar_cast("ptrtoint", rec, "int"), "int"), Val("0", "int")).v, cls, other)
+    self.place(cls)
+    self.ret_(Val(self.mload("str", self.maddr("%ptr", rec.v, "1" if key == "module" else "0")), "str"))
+    self.place(other)
+    self.ret_(Val(self.sconst("builtins"), "str") if key == "module" else self.dyn_type_name(o))
+
+
+def dyn_refl_word(self, typ: str) -> Val:
+    # the address of the DynRefl that DynType typ holds (dyn_type_words), as an int: 0 for
+    # runtime.c's DynTypes and others that hold none
+    rec = Val(self.mload("%ptr", self.maddr("dyntype", typ, "7")), "%ptr")
+    return Val(self.scalar_cast("ptrtoint", rec, "int"), "int")
+
+
 def gen_dyn_type_module(self, v: Val) -> Val:
     # type(v).__module__: its class's module (module), "builtins" for the builtin types'
     return self.dyn_call(self.dyn_dispatcher("module", [DYN], "str", "__module__"), [v])
@@ -3647,39 +3671,28 @@ def gen_dyn_body(self, key: str) -> None:
         self.place(hit)
         self.ret_(Val("true", "bool"))
         self.place(rest)
-        for origin in self.tmpl:
-            classes = [c for c in self.dynclasses if self.tmpl_of(c) == origin]
-            if len(classes) < 2:
-                continue
-            matches: list[Val] = []
-            for operand in ps:
-                match = "false"
-                for c in classes:
-                    eq = self.ptr_cmp("==", operand, Val(self.dyntypes[c], "dyntype"))
-                    match = self.scalar("or", [Val(match, "bool"), eq])
-                matches.append(Val(match, "bool"))
-            next_origin = self.label()
-            self.cbr(self.scalar("and", matches), hit, next_origin)
-            self.place(next_origin)
+        # A class's DynTypes (its template's specializations) share its DynRefl (dyn_type_words);
+        # runtime.c's hold none, and an operand may be null (no DynType)
+        known = self.label()
+        miss = self.label()
+        both = self.scalar("and", [self.ptr_cmp("!=", o, Val("null", "dyntype")), self.ptr_cmp("!=", ps[1], Val("null", "dyntype"))])
+        self.cbr(both, known, miss)
+        self.place(known)
+        ra = dyn_refl_word(self, o.v)
+        rb = dyn_refl_word(self, ps[1].v)
+        self.ret_(Val(self.scalar("and", [self.num_cmp("!=", ra, Val("0", "int")), self.num_cmp("==", ra, rb)]), "bool"))
+        self.place(miss)
         self.ret_(Val("false", "bool"))
         return
     if key.startswith("isinstance."):
-        # A template's specializations share its Python class but not its payload
-        # layout. Only inspect immutable descriptor metadata here. In particular,
-        # do not ask typevalue() about unrelated values with unsupported reflection.
-        classes = [c for c in self.dynclasses if self.tmpl_of(c) == dunder]
-        if len(classes) == 0:
-            self.ret_(Val("false", "bool"))
-            return
-        typ = self.dyn_typeof(o)
-        cid = Val(self.mload("int", self.maddr("dyntype", typ, "3")), "int")
-        hit = self.label()
-        miss = self.label()
-        self.switch(cid, [str(self.ocls[c]) for c in classes], [hit for _ in classes], miss)
-        self.place(hit)
-        self.ret_(Val("true", "bool"))
-        self.place(miss)
-        self.ret_(Val("false", "bool"))
+        # A template's specializations share its Python class but not its payload layout: the
+        # DynRefl their DynTypes hold (dyn_type_words). Only immutable descriptor
+        # metadata is read here; in particular not typevalue() of an unrelated value.
+        rec = dyn_refl_word(self, self.dyn_typeof(o))
+        self.ret_(self.num_cmp("==", rec, Val(self.scalar_cast("ptrtoint", Val(dyn_refl(self, dunder), "%ptr"), "int"), "int")))
+        return
+    if key == "module" or key == "qualname":
+        dyn_type_text(self, o, key)
         return
     if key.startswith("pairkey."):
         # Each raw key slot travels with its wide-int companion. The callback
@@ -4266,8 +4279,6 @@ def gen_dyn_supports(self, c: str, key: str, dunder: str, nargs: int) -> bool:
         return "__call__" in ci.methods and ci.methods["__call__"].bad == ""
     if key == "reversed" and c == RANGEC:
         return True
-    if key == "module" or key == "qualname":
-        return True
     if key == "callable":
         return "__call__" in ci.methods
     if key == "truth":
@@ -4497,8 +4508,6 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
             r = self.class_call(mk("name", x.t, line, []), key[5 : key.rfind(".")], an, "")
         else:
             r = self.expr(mk("call", "", line, [mk("attr", key[5 : key.rfind(".")], line, [xn])] + an), "")
-    elif key == "module" or key == "qualname":
-        r = Val(self.sconst(self.refl_type_name(x.t, "__module__" if key == "module" else "__qualname__")), "str")
     elif key == "callable":
         r = Val("true", "bool")
     elif key == "slice":
@@ -5532,10 +5541,6 @@ def gen_dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
         self.ret_(dyn_rounding(self, o, key, promote))
     elif key == "index":
         self.ret_(o)
-    elif key == "module":
-        self.ret_(Val(self.sconst("builtins"), "str"))
-    elif key == "qualname":
-        self.ret_(self.dyn_type_name(o))
     elif key == "callable":
         kind = Val(self.mload("int", self.dyn_typeof(o)), "int")
         self.ret_(Val(self.scalar("or", [self.num_cmp("==", kind, Val(str(DK_FUNC), "int")),
@@ -5899,9 +5904,52 @@ def dyn_iteration_hooks(self) -> None:
             if needed and (method in ms or (key == "lengthhint" and "__length_hint__" in ms) or (key == "iter" and c in self.nts)):
                 f = self.dyn_dispatcher(key, [DYN], "int" if key == "lengthhint" else DYN, method)
                 self.called[f.ll] = True
-                for d in self.consts:
-                    if d.name == self.dyntypes[c]:
-                        d.refs[3 if key == "iter" else 4 if key == "next" else 5] = f.ll
+                dt = [d for d in self.consts if d.name == self.dyntypes[c]][0]
+                dyn_ops(self, dt).refs[0 if key == "iter" else 1 if key == "next" else 2] = f.ll
+
+
+def dyn_ops(self, dt: Data) -> Data:
+    # the DynOps that DynType dt's ops word points to (lower_module's dynops), made when a first
+    # callback is attached, so that a class without any keeps a null ops word
+    name = dt.name + ".ops"
+    if dt.refs[3] == "null":
+        ops = Data("dynops", name)
+        ops.refs = ["null", "null", "null"]
+        self.consts.append(ops)
+        dt.refs[3] = name
+        return ops
+    return [d for d in self.consts if d.name == name][0]
+
+
+def dyn_type_words(self) -> None:
+    # Where a site reads type facts from a box's DynType (type(), __module__, __qualname__, type
+    # identity, a class template's isinstance()), each boxed class's DynType holds its Python
+    # class's names (refl: dyn_refl) and, for type(), its class object's constant box (type), which
+    # a class whose metadata no record can hold (refl_class_problem) lacks. Filled after the main
+    # walk from the program's registries, as dyn_iteration_hooks are. Only type() makes reflection
+    # records, as its dispatcher's arms did: a record makes its class a class value to dispatch on
+    typevalue = "typevalue" in self.dynfns
+    if not typevalue and not any(k == "module" or k == "qualname" or k == "sametype" or k.startswith("isinstance.") for k in self.dynfns):
+        return
+    for c in self.dynclasses:
+        dt = [d for d in self.consts if d.name == self.dyntypes[c]][0]
+        if dt.refs[4] == "null":
+            dt.refs[4] = dyn_refl(self, c)
+        if typevalue and dt.refs[5] == "null" and self.refl_class_problem(c) == "":
+            dt.refs[5] = self.refl_class_value(c).v
+
+
+def dyn_refl(self, c: str) -> str:
+    # the DynRefl of class c's boxes (lower_module's dynrefl): its Python class's __qualname__ and
+    # __module__, made once, whose address is that class's identity, as its reflection record's is
+    # (refl_record_key), without making the record. (Not in dynboxes, whose size numbers str boxes)
+    name = "@dtr." + refl_record_key(self, c)
+    if len([d for d in self.consts if d.name == name]) == 0:
+        o = self.classes[c].origin if c in self.classes and self.classes[c].origin != "" else c
+        d = Data("dynrefl", name)
+        d.refs = [self.sconst(self.refl_type_name(o, "__qualname__")), self.sconst(self.refl_type_name(o, "__module__"))]
+        self.consts.append(d)
+    return name
 
 
 def gen_dyn_dispatchers(self) -> bool:
@@ -5913,6 +5961,7 @@ def gen_dyn_dispatchers(self) -> bool:
         for c in [x for x in self.classes if "@pys.refl.c." + x in self.reflrecs]:
             dyn_prepare_factory(self, c)
     dyn_iteration_hooks(self)
+    dyn_type_words(self)
     # Class values need no boxed instance. A later typevalue arm can expose a
     # record, and a later ordinary call can compile an imported initializer.
     # Revisit construction arms for both changes without retaining new state.

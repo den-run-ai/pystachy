@@ -2647,7 +2647,14 @@ I pys_ceil(double d);
 I pys_obj_eq(I c, I a, I b);
 I pys_obj_cmp(I c, I op, I a, I b);   /* (and pys_obj_repr, which runtime.py's repr calls) */
 typedef struct DynType DynType;   /* (see dynamic values) */
-struct DynType { I kind; Str *desc; Str *name; I cls; const DynType *base; I flags; Dyn *(*iter)(Dyn *); Dyn *(*next)(Dyn *); I (*len)(Dyn *); };
+/* A class's protocol callbacks (null where its class lacks the operation), which a DynType's ops
+   points to; refl points to its Python class's names, one table that a template's specializations
+   share, and type to its class object's constant box. Compiled code reads refl and type, which are
+   null in runtime.c's own DynTypes and until a site needs them */
+typedef struct { Dyn *(*iter)(Dyn *); Dyn *(*next)(Dyn *); I (*len)(Dyn *); } DynOps;
+typedef struct { Str *qual, *mod; } DynRefl;
+struct DynType { I kind; Str *desc; Str *name; I cls; const DynType *base; I flags; const DynOps *ops; const DynRefl *refl; const Dyn *type; };
+#define DOP(o, f) ((o)->t->ops ? (o)->t->ops->f : 0)   /* o's class's callback f, or null */
 struct Dyn { const DynType *t; I v; };
 _Static_assert(sizeof(Dyn) == 16, "a dynamic value's box is gc_box's 16 bytes");
 typedef struct DynIter DynIter;
@@ -4052,7 +4059,7 @@ static void dyn_list_extend(Dyn *a, Dyn *b) {
     return;
   }
   DynIter *it = pys_dyn_iter(b);   /* consume and store each item before requesting the next */
-  if (b->t->len && dyn_user_len(b) > INT64_MAX / (I)sizeof(I)) pys_fail("MemoryError");
+  if (DOP(b, len) && dyn_user_len(b) > INT64_MAX / (I)sizeof(I)) pys_fail("MemoryError");
   for (Dyn *v; (v = pys_dyn_next(it));) dyn_list_store(a, 0, v, 0);
 }
 /* DF_ROLE descriptors extend the ordinary layout with one fieldless secondary base. */
@@ -4570,7 +4577,7 @@ I pys_dyn_contains(Dyn *o, Dyn *k) {   /* k in o */
     if (DKIND(k) != DK_STR) failf("TypeError: 'in <string>' requires string as left operand, not %s", DNAME(k));
     return pys_str_contains((Str *)o->v, (Str *)k->v);
   }
-  if (DKIND(o) != DK_ITER && !o->t->iter) failf("TypeError: argument of type '%s' is not iterable", DNAME(o));
+  if (DKIND(o) != DK_ITER && !DOP(o, iter)) failf("TypeError: argument of type '%s' is not iterable", DNAME(o));
   DynIter *it = pys_dyn_iter(o);
   for (Dyn *v; (v = pys_dyn_next(it));) if (dyn_eqitem(v, k)) return 1;
   return 0;
@@ -4592,16 +4599,16 @@ DTYPE(dt_listrev, DK_ITER, dd_iter, dn_listrev); DTYPE(dt_dictrev, DK_ITER, dd_i
 DTYPE(dt_reverse, DK_ITER, dd_iter, dn_reverse); DTYPE(dt_rangeiter, DK_ITER, dd_iter, dn_rangeiter);
 DTYPE(dt_setiter, DK_ITER, dd_iter, dn_setiter);
 /* These wrappers are user-code boundaries, also tracked by check_runtime.py. */
-static Dyn *dyn_user_iter(Dyn *o) { return o->t->iter(o); }
-static Dyn *dyn_user_next(Dyn *o) { return o->t->next(o); }
-static I dyn_user_len(Dyn *o) { return o->t->len(o); }
+static Dyn *dyn_user_iter(Dyn *o) { return o->t->ops->iter(o); }
+static Dyn *dyn_user_next(Dyn *o) { return o->t->ops->next(o); }
+static I dyn_user_len(Dyn *o) { return o->t->ops->len(o); }
 static int dyn_builtin_iterable(Dyn *o) {
   I k = DKIND(o);
   return k == DK_LIST || k == DK_TUPLE || k == DK_DICT || k == DK_STR || k == DK_SET || k == DK_FSET;
 }
-static int dyn_iterable(Dyn *o) { return dyn_builtin_iterable(o) || DKIND(o) == DK_ITER || o->t->iter; }
+static int dyn_iterable(Dyn *o) { return dyn_builtin_iterable(o) || DKIND(o) == DK_ITER || DOP(o, iter); }
 Dyn *pys_dyn_iter_check(Dyn *o) {
-  if (DKIND(o) != DK_ITER && !o->t->next) failf("TypeError: iter() returned non-iterator of type '%s'", DNAME(o));
+  if (DKIND(o) != DK_ITER && !DOP(o, next)) failf("TypeError: iter() returned non-iterator of type '%s'", DNAME(o));
   return o;
 }
 static DynIter *dyn_builtin_iter(Dyn *o, int reverse) {
@@ -4624,7 +4631,7 @@ Dyn *pys_dyn_iter_box(Dyn *o) {
     const DynType *t = DKIND(o) == DK_LIST ? &dt_listiter : DKIND(o) == DK_TUPLE ? &dt_tupleiter : DKIND(o) == DK_DICT ? &dt_dictiter : dsetk(o) ? &dt_setiter : &dt_striter;
     return pys_dyn_ref(t, dyn_builtin_iter(o, 0));
   }
-  if (o->t->iter) return pys_dyn_iter_check(dyn_user_iter(o));
+  if (DOP(o, iter)) return pys_dyn_iter_check(dyn_user_iter(o));
   failf("TypeError: '%s' object is not iterable", DNAME(o));
 }
 DynIter *pys_dyn_iter(Dyn *o) {
@@ -4637,7 +4644,7 @@ DynIter *pys_dyn_iter(Dyn *o) {
 }
 Dyn *pys_dyn_next_box(Dyn *o) {
   if (DKIND(o) == DK_ITER) return pys_dyn_next((DynIter *)o->v);
-  if (o->t->next) return dyn_user_next(o);
+  if (DOP(o, next)) return dyn_user_next(o);
   failf("TypeError: '%s' object is not an iterator", DNAME(o));
 }
 Dyn *pys_dyn_next(DynIter *it) {   /* the next item, or null at the end */
@@ -4649,7 +4656,7 @@ Dyn *pys_dyn_next(DynIter *it) {   /* the next item, or null at the end */
     return pys_dyn_int(v);
   }
   Dyn *o = it->o;
-  if (o->t->next) return dyn_user_next(o);
+  if (DOP(o, next)) return dyn_user_next(o);
   switch (DKIND(o)) {
   case DK_LIST: {
     List *l = (List *)o->v;
@@ -4924,7 +4931,7 @@ void pys_dyn_star_extend(List *dest, Dyn *source, Dyn *callee, Str *(*name)(Dyn 
     return;
   }
   DynIter *it = pys_dyn_iter(source);   /* __iter__ validation precedes the length hint */
-  if (source->t->len && dyn_user_len(source) > INT64_MAX / (I)sizeof(I)) pys_fail("MemoryError");
+  if (DOP(source, len) && dyn_user_len(source) > INT64_MAX / (I)sizeof(I)) pys_fail("MemoryError");
   for (Dyn *x; (x = pys_dyn_next(it));) pys_list_append(dest, (I)x);
 }
 static _Noreturn NOMERGE void dyn_kw_duplicate(Dyn *callee, Str *(*name)(Dyn *), Dyn *key, Str *(*stringify)(Dyn *)) {
@@ -5070,7 +5077,7 @@ List *pys_dyn_bind(List *pos, Dict *kw, Str *fname, Str *names, Str *required, I
 /* list(o): a new list of o's items; str.join's items, which must be strs (CPython's message) */
 List *pys_dyn_list(Dyn *o) {
   DynIter *it = pys_dyn_iter(o);   /* __iter__ and its validation precede __len__'s hint */
-  I cap = o->t->len ? dyn_user_len(o) : DKIND(o) == DK_LIST ? ((List *)o->v)->len : dsetk(o) ? ((Set *)o->v)->len : 0;
+  I cap = DOP(o, len) ? dyn_user_len(o) : DKIND(o) == DK_LIST ? ((List *)o->v)->len : dsetk(o) ? ((Set *)o->v)->len : 0;
   if (cap < 0) cap = 0;   /* TypeError in a length hint is declined, unlike a negative __len__ */
   if (cap > INT64_MAX / (I)sizeof(I)) pys_fail("MemoryError");
   List *l = pys_list_new(cap);

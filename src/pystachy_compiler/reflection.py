@@ -414,8 +414,7 @@ def gen_refl_record(self, c: str) -> str:
     # the field table (names in __dict__ order, descriptors, offsets: null until needed)
     if c in self.classes and self.classes[c].origin != "":
         c = self.classes[c].origin
-    builtin = c not in self.classes or (dynamic_program() and (c == OBJECTC or c == RANGEC or c == BYTEARRAYC or c == COMPLEXC or c.startswith(ITERS + "$")))
-    key = ("b." + self.refl_type_name(c, "__name__")) if builtin else ("c." + c)
+    key = refl_record_key(self, c)
     name = "@pys.refl." + key
     if name in self.reflrecs:
         return name
@@ -432,6 +431,15 @@ def gen_refl_record(self, c: str) -> str:
     self.consts.append(d)
     self.reflrecs[name] = d
     return name
+
+
+def refl_record_key(self, c: str) -> str:
+    # what names the record of exact type c (refl_record) and dynamic.py's DynRefl of its boxes:
+    # its Python class, a template's for its specializations, a builtin type's by its name
+    if c in self.classes and self.classes[c].origin != "":
+        c = self.classes[c].origin
+    builtin = c not in self.classes or (dynamic_program() and (c == OBJECTC or c == RANGEC or c == BYTEARRAYC or c == COMPLEXC or c.startswith(ITERS + "$")))
+    return ("b." + self.refl_type_name(c, "__name__")) if builtin else ("c." + c)
 
 
 def gen_refl_builtin_class(self, t: str) -> str:
@@ -508,9 +516,9 @@ def gen_refl_type_value(self, v: Val) -> Val:
 
 
 def gen_refl_dynamic_type(self, v: Val) -> None:
-    # Body of the typevalue dispatcher. This uses the existing dispatcher
-    # fixed point, so classes discovered while compiling another arm are
-    # included without another compiler-state registry or a DynType ABI change.
+    # Body of the typevalue dispatcher: a builtin type's class by its DynType's kind, a class's
+    # the box its DynType holds (dynamic.py's dyn_type_words, which the dispatcher fixed point
+    # runs again for classes boxed later), and function and iterator types' by name
     typ = Val(self.dyn_typeof(v), "dyntype")
     kind = Val(self.mload("int", typ.v), "int")
     builtin = ["None", "bool", "int", "float", "str", "list[int]", "dict[int,int]", "tuple[int]"]
@@ -529,7 +537,15 @@ def gen_refl_dynamic_type(self, v: Val) -> None:
     self.place(meta)
     self.ret_(self.refl_class_value("%class:type"))
     self.place(other)
-    classes = [c for c in self.dynclasses]
+    box = Val(self.mload("dyn", self.maddr("dyntype", typ.v, "8")), "dyn")
+    found = self.label()
+    unboxed = self.label()
+    self.cbr(self.ptr_cmp("!=", box, Val("null", "dyn")).v, found, unboxed)
+    self.place(found)
+    self.ret_(box)
+    self.place(unboxed)
+    # (a class whose metadata no record can hold has no box: CPython's type() would give it)
+    classes = [c for c in self.dynclasses if self.refl_class_problem(c) != ""]
     arms = [self.label() for _ in classes]
     rest = self.label()
     if len(classes) > 0:
@@ -537,11 +553,7 @@ def gen_refl_dynamic_type(self, v: Val) -> None:
         self.switch(cid, [str(self.ocls[c]) for c in classes], arms, rest)
     for j in range(len(classes)):
         self.place(arms[j])
-        problem = self.refl_class_problem(classes[j])
-        if problem != "":
-            self.raise_("NotImplementedError", self.sconst(problem))
-        else:
-            self.ret_(self.refl_class_value(classes[j]))
+        self.raise_("NotImplementedError", self.sconst(self.refl_class_problem(classes[j])))
     self.place(rest)
     for ft in [t for t in self.dynfuncs if is_callable(t)]:
         hit = self.label()
