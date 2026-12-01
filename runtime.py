@@ -10876,6 +10876,173 @@ def dyn_list_extend(a: _rt.Ptr, b: _rt.Ptr) -> None:
         x = pys_dyn_next(it)
 
 
+# ---------- dynamic values: int(), float(), floor/ceil/trunc, and a set's methods by an Any value ----------
+# int(x), float(x) and math.floor/ceil/trunc(x) of a builtin box; and the methods of a set of Any
+# values (descriptor A, every boxed set's table) whose argument is an Any value o, chosen by o's
+# box as the typed methods take a set, a dict or a list of items: a set's or a frozenset's table
+# is merged or walked as setobject.c takes another set, a dict's keys with their hashes where
+# CPython's method takes a dict so (update, difference, symmetric_difference), and any other
+# iterable's items as the list of them (pys_dyn_list).
+
+
+def pys_float_str(s: str) -> float: ...
+
+
+@_rt.unchecked
+def pys_dyn_int_of(x: _rt.Ptr) -> int:
+    k = dkind(x)
+    if k == 1 or k == 2:
+        if dwide(x):
+            raise OverflowError("Python int too large to convert to C long")
+        return dval(x)
+    if k == 3:
+        return pys_f2i(_rt.bits_float(dval(x)))
+    if k == 4:
+        return pys_int_str(_rt.as_str(dlist(x)), 10)
+    raise TypeError("int() argument must be a string, a bytes-like object or a real number, not '" + dname(x) + "'")
+
+
+@_rt.unchecked
+def pys_dyn_big_of(x: _rt.Ptr) -> tuple[int, _rt.Ptr]:
+    k = dkind(x)
+    if k == 1 or k == 2:
+        return dlo(x), dhi(x)
+    if k == 3:
+        lo, hi = pys_big_from_float(_rt.bits_float(dval(x)))
+        return lo, hi
+    if k == 4:
+        lo, hi = pys_big_from_str(_rt.as_str(dlist(x)), 10)
+        return lo, hi
+    raise TypeError("int() argument must be a string, a bytes-like object or a real number, not '" + dname(x) + "'")
+
+
+@_rt.unchecked
+def pys_dyn_int_box_of(x: _rt.Ptr) -> _rt.Ptr:
+    if dkind(x) == 2:
+        return x
+    lo, hi = pys_dyn_big_of(x)
+    return pys_dyn_big(lo, hi)
+
+
+@_rt.unchecked
+def pys_dyn_float_of(x: _rt.Ptr) -> float:
+    k = dkind(x)
+    if k == 1 or k == 2:
+        return pys_big_float(dlo(x), dhi(x))
+    if k == 3:
+        return _rt.bits_float(dval(x))
+    if k == 4:
+        return pys_float_str(_rt.as_str(dlist(x)))
+    raise TypeError("float() argument must be a string or a real number, not '" + dname(x) + "'")
+
+
+@_rt.unchecked
+def pys_dyn_real_of(x: _rt.Ptr) -> float:
+    # a builtin box as PyFloat_AsDouble() takes it: a number
+    k = dkind(x)
+    if k == 1 or k == 2:
+        return pys_big_float(dlo(x), dhi(x))
+    if k == 3:
+        return _rt.bits_float(dval(x))
+    raise TypeError("must be real number, not " + dname(x))
+
+
+@_rt.unchecked
+def pys_dyn_rounding(x: _rt.Ptr, mode: int, promote: int) -> _rt.Ptr:
+    # math.floor(x) (mode 0), math.ceil(x) (1) and math.trunc(x) (2) of a builtin box: an int
+    # itself, a bool's 0 or 1, a float's integer below, above or toward 0 (exact past 64 bits where
+    # promote, else as the typed functions give it), else CPython's TypeError
+    k = dkind(x)
+    if k == 2:
+        return x
+    if k == 1:
+        return pys_dyn_int(dval(x))
+    if k == 3:
+        d = _rt.bits_float(dval(x))
+        if promote != 0:
+            lo, hi = pys_big_from_float(_rt.ffloor(d) if mode == 0 else _rt.fceil(d) if mode == 1 else _rt.ftrunc(d))
+            return pys_dyn_big(lo, hi)
+        return pys_dyn_int(pys_floor(d) if mode == 0 else pys_ceil(d) if mode == 1 else pys_m_trunc(d))
+    if mode == 2:
+        raise TypeError("type " + dname(x) + " doesn't define __trunc__ method")
+    raise TypeError("must be real number, not " + dname(x))
+
+
+def pys_set_update_dyn(s: _rt.Ptr, o: _rt.Ptr) -> None:
+    if dset(o):
+        pys_set_update(s, dlist(o))
+    elif dkind(o) == 6:
+        pys_set_update_dict(s, dlist(o))
+    else:
+        pys_set_update_list(s, pys_dyn_list(o))
+
+
+def pys_set_union_more_dyn(r: _rt.Ptr, s: _rt.Ptr, o: _rt.Ptr) -> None:
+    # s.union(..., o, ...) into r, the union so far: not s itself, which set_union skips
+    if not dset(o) or _rt.addr(dlist(o)) != _rt.addr(s):
+        pys_set_update_dyn(r, o)
+
+
+def pys_set_isub_dyn(s: _rt.Ptr, o: _rt.Ptr) -> None:
+    if dset(o):
+        pys_set_isub(s, dlist(o))
+    else:
+        pys_set_isub_list(s, pys_dyn_list(o))
+
+
+def pys_set_ixor_dyn(s: _rt.Ptr, o: _rt.Ptr) -> None:
+    if dset(o):
+        pys_set_ixor(s, dlist(o))
+    elif dkind(o) == 6:
+        pys_set_ixor_dict(s, dlist(o))
+    else:
+        pys_set_ixor_list(s, pys_dyn_list(o))
+
+
+def pys_set_and_dyn(s: _rt.Ptr, o: _rt.Ptr) -> _rt.Ptr:
+    return pys_set_and(s, dlist(o)) if dset(o) else pys_set_and_list(s, pys_dyn_list(o))
+
+
+def pys_set_sub_dyn(s: _rt.Ptr, o: _rt.Ptr) -> _rt.Ptr:
+    if dset(o):
+        return pys_set_sub(s, dlist(o))
+    if dkind(o) == 6:
+        return pys_set_sub_dict(s, dlist(o))
+    r = pys_set_copy(s)  # (before o's items are taken, as set_copy_and_difference copies s first)
+    pys_set_isub_list(r, pys_dyn_list(o))
+    return r
+
+
+def pys_set_xor_dyn(s: _rt.Ptr, o: _rt.Ptr) -> _rt.Ptr:
+    if dset(o):
+        return pys_set_xor(s, dlist(o))
+    if dkind(o) == 6:
+        return pys_set_xor_dict(s, dlist(o))
+    return pys_set_xor_list(s, pys_dyn_list(o))
+
+
+def pys_set_le_dyn(s: _rt.Ptr, o: _rt.Ptr) -> int:
+    return pys_set_cmp(s, dlist(o), 1) if dset(o) else pys_set_le_list(s, pys_dyn_list(o))
+
+
+def pys_set_ge_dyn(s: _rt.Ptr, o: _rt.Ptr) -> int:
+    return pys_set_cmp(s, dlist(o), 3) if dset(o) else pys_set_ge_list(s, pys_dyn_list(o))
+
+
+def pys_set_isdisjoint_dyn(s: _rt.Ptr, o: _rt.Ptr) -> int:
+    return pys_set_isdisjoint(s, dlist(o)) if dset(o) else pys_set_isdisjoint_list(s, pys_dyn_list(o))
+
+
+def pys_set_frozen_dyn(o: _rt.Ptr, kind: int) -> _rt.Ptr:
+    # frozenset(o): o's own frozenset where it holds one, as CPython's frozenset() gives an exact
+    # frozenset itself, else a new one of o's elements (kind: descriptor A), as set(o)
+    if dkind(o) == 14:
+        return dlist(o)
+    r = pys_set_new(kind)
+    pys_set_update_dyn(r, o)
+    return r
+
+
 # ---------- promoting ints (# pystachy: python-int, docs/python-int.md) ----------
 # An int of a module that opts in is two words, (lo, hi): hi is null and lo the value where it fits
 # in 64 bits; otherwise hi is the value's immutable Mpz, which never fits, and lo is 0. Compiled
