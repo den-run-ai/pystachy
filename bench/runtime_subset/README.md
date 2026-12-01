@@ -880,3 +880,124 @@ the merge's choices regular; branch counters were not available to confirm it, a
 pointer form ran `sort-runs` 20% slower than C, and comparing ints and floats inline in that
 merge cut its instructions by 15% but let LLVM turn its selects into branches: `sort-runs` 39%
 slower, `sort-ints` 0.91 instead of 0.78.
+
+## Dynamic values
+
+`Any`'s `==`, `!=`, orderings, hashes and truth moved next: a box's comparison by its kind,
+an int against a float, lists of boxes, objects whose class defines `__eq__` or `__lt__`, and
+the probes of `Any` keys. Their workload is [`dynamic.py`](dynamic.py), which compiles with
+dynamic `Any`:
+
+| Case | Default iterations | Work measured |
+|---|---:|---|
+| `dyn-eq-mixed` | 250,000,000 | `==` of two of 256 `Any` ints, floats and strs |
+| `dyn-order` | 250,000,000 | `<` of two of 256 `Any` ints and floats |
+| `dyn-dict-keys` | 60,000,000 | `in`, then a read or a store, in a dict of `Any` ints and strs |
+| `dyn-hash` | 200,000,000 | `hash()` of one of 256 `Any` ints, bools, floats and tuples |
+| `dyn-in-list` | 7,000,000 | `in` of an `Any` int or str in a list of 32 |
+| `dyn-truth` | 900,000,000 | the truth of one of 256 `Any` values of every builtin kind |
+| `dyn-eq-objects` | 320,000,000 | `==` of two of 128 objects whose class defines `__eq__` |
+| `dyn-sort` | 70,000 | `sorted()` of 256 `Any` ints and floats |
+
+```sh
+taskset -c "$BENCH_CPU" python3.13 bench/runtime_subset/compare.py \
+  --before "$BENCH_BASELINE" --after . --pairs 7 \
+  --cases dyn-eq-mixed dyn-order dyn-dict-keys dyn-hash dyn-in-list dyn-truth \
+          dyn-eq-objects dyn-sort key-objects dict-get \
+  --json /tmp/dynamic.json
+```
+
+The [recorded report](dynamic.json) compares
+`e831053bd66e9829fe89b20903130b7c5d28e5cc`, whose dynamic values are `runtime.c`'s, with
+`9389dfc4ed442feead218595d478340f002db35c`, both with freshly built compilers, on the same
+host, CPython and LLVM as the keys' report. The run was pinned to CPU 2 and the load average
+was 0.52 when it began. Each workload produced the CPython checksum in both modes. The
+instructions are callgrind's counts of each commit's AOT executable, over the whole process,
+for the iterations given:
+
+| Case | AOT after / C | JIT after / C | AOT ns per iteration, C to after | Instructions, after / C |
+|---|---:|---:|---:|---:|
+| `dyn-eq-mixed` | 1.116 | 0.979 | 3.57 to 3.93 | 0.973 (2,000,000) |
+| `dyn-order` | 0.677 | 0.951 | 5.78 to 3.92 | 0.977 (2,000,000) |
+| `dyn-dict-keys` | 0.891 | 0.951 | 18.0 to 15.8 | 0.994 (1,000,000) |
+| `dyn-hash` | 0.921 | 1.011 | 4.95 to 4.57 | 1.003 (2,000,000) |
+| `dyn-in-list` | 1.016 | 0.926 | 146 to 150 | 0.980 (100,000) |
+| `dyn-truth` | 0.935 | 0.865 | 1.18 to 1.10 | 1.097 (4,000,000) |
+| `dyn-eq-objects` | 1.061 | 1.083 | 2.76 to 2.83 | 0.998 (1,000,000) |
+| `dyn-sort` | 0.976 | 0.970 | 15,300 to 14,800 | 0.981 (300) |
+| `key-objects` | 1.045 | 0.912 | 19.7 to 20.8 | |
+| `dict-get` | 1.119 | 1.189 | 4.25 to 4.75 | 1.000 (2,000,000) |
+
+Ratios are medians of 7 alternating pairs; single pairs range from 0.656 to 1.219. Every case
+but one runs within 3% of the C code's instructions. The exception is `dyn-truth`: `runtime.py`
+tests a box's kind against each kind in turn, where the C code had a `switch`, and takes 10%
+more instructions, yet runs faster in both modes. The times do not follow the instructions:
+`dict-get` reaches none of this code, runs the same instructions (151,409,381 against
+151,412,170) and reads 1.119 and 1.189, and `dyn-eq-mixed` is 12% slower under AOT at 3%
+fewer instructions. That is where the runtime's loops lie: with them aligned to 32 bytes on
+both sides, `dict-get` reads 0.982 and 1.022 and `dyn-eq-mixed` 1.016 and 1.037
+([the alignment's measurements](https://github.com/den-run-ai/pystachy/blob/bba2804a0d056d98ee79297bd49f1584c3ec3599/bench/runtime_alignment/README.md)).
+`dyn-eq-objects` stays 9 to 20% slower aligned, at the same instructions: its path, the
+program's `__eq__` called through the runtime, holds no loop that alignment reaches.
+
+## Dynamic containers
+
+The `len()`, items, membership, slices and list methods of containers held in `Any` moved next,
+with `dict.update`. Their workload is [`dyn_items.py`](dyn_items.py), which compiles with dynamic
+`Any`:
+
+| Case | Default iterations | Work measured |
+|---|---:|---|
+| `dyn-index` | 40,000,000 | `o[i]` of an `Any` list of 256 boxes |
+| `dyn-index-native` | 50,000,000 | `o[i]` of a `list[int]` held in `Any`: its item's box from the identity companion |
+| `dyn-store` | 60,000,000 | `o[i] = v` of an `Any` list |
+| `dyn-in-tuple` | 15,000,000 | `in` of an `Any` int or str in a tuple of 16 |
+| `dyn-in-dict` | 20,000,000 | `in`, then a read, of an `Any` dict of 64 ints and strs |
+| `dyn-len` | 300,000,000 | `len()` of `Any` lists, dicts, tuples and strs |
+| `dyn-slice` | 12,000,000 | `o[a:a + 8]` of an `Any` list and `s[a:a + 4]` of an `Any` str |
+| `dyn-append-pop` | 25,000,000 | `o.append(i)`, then `o.pop()`, of an `Any` list |
+
+```sh
+taskset -c "$BENCH_CPU" python3.13 bench/runtime_subset/compare.py \
+  --before "$BENCH_BASELINE" --after . --pairs 7 \
+  --cases dyn-index dyn-index-native dyn-store dyn-in-tuple dyn-in-dict dyn-len dyn-slice \
+          dyn-append-pop dict-get list-in \
+  --json /tmp/dyn_items.json
+```
+
+The [recorded report](dyn_items.json) compares `9389dfc4ed442feead218595d478340f002db35c`,
+whose containers in `Any` are `runtime.c`'s, with `dfe3e6efdaf5224f6611a3be5042d3e5fb344761`,
+on the same host, CPython and LLVM as the dynamic values' report. The run was pinned to CPU 2
+and the load average was 0.51 when it began. Each workload produced the CPython checksum in
+both modes. The instructions are callgrind's counts of each commit's AOT executable, over the
+whole process, for the iterations given:
+
+| Case | AOT after / C | JIT after / C | AOT ns per iteration, C to after | Instructions, after / C |
+|---|---:|---:|---:|---:|
+| `dyn-index` | 1.024 | 1.039 | 7.25 to 7.41 | 1.000 (1,000,000) |
+| `dyn-index-native` | 1.026 | 1.012 | 7.24 to 7.78 | 1.000 (1,000,000) |
+| `dyn-store` | 1.004 | 1.042 | 5.29 to 5.18 | 1.000 (1,000,000) |
+| `dyn-in-tuple` | 0.994 | 1.037 | 41.3 to 41.1 | 1.002 (500,000) |
+| `dyn-in-dict` | 0.972 | 0.965 | 27.8 to 26.7 | 1.000 (500,000) |
+| `dyn-len` | 1.325 | 1.108 | 1.00 to 1.34 | 1.002 (4,000,000) |
+| `dyn-slice` | 1.093 | 0.971 | 42.5 to 46.5 | 0.986 (500,000) |
+| `dyn-append-pop` | 1.057 | 1.015 | 14.6 to 15.4 | 1.000 (1,000,000) |
+| `dict-get` | 0.996 | 0.838 | 4.87 to 4.84 | 1.000 (2,000,000) |
+| `list-in` | 0.990 | 0.966 | 37.6 to 37.4 | |
+
+Ratios are medians of 7 alternating pairs; single pairs range from 0.806 to 1.358. Every case
+but `dyn-slice` runs within 0.2% of the C code's instructions, and `dyn-slice` runs 1.4% fewer.
+The first measurement, of `dbea8127b`, read 1.126 and 1.373 for `dyn-store` at 12.5% more
+instructions: `dyn_index`, which reads an `Any` index from its box, was called rather than
+inlined, as its error messages were part of it. They are a cold function of their own since
+`dfe3e6efd`.
+
+The times that stray do so at the same instructions. With the runtime's loops aligned to 32
+bytes on both sides ([#1791](https://github.com/den-run-ai/pystachy/pull/1791)'s change, applied
+to each commit in local builds), `dyn-slice` reads 0.953 and 1.039, `dyn-index` 0.997 and 0.927
+and `dyn-append-pop` 0.951 and 0.902. `dyn-len` stays at 1.326 under AOT: its loop is the
+program's own, which that alignment leaves at LLVM's default. Both commits compile it to the
+same 27 instructions, register names aside, but the program's `main` starts 0x130 bytes later,
+which moves the loop's start from a 64-byte boundary to 48 bytes past one. Built with
+`PYSTACHY_CFLAGS=-falign-loops=64` on both sides, which puts the loop on a 64-byte boundary in
+each, `dyn-len` reads 0.995 (1.011 to 1.010 ns per iteration, 7 alternating AOT pairs).

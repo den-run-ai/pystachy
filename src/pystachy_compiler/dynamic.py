@@ -3527,7 +3527,7 @@ def gen_dyn_type_module(self, v: Val) -> Val:
 def gen_dyn_bound(self, v: Val, bound: bool) -> str:
     # a typed sequence's slice's bound (or, not bound, its step) that is an Any value (slice_dyn):
     # an int's or a bool's value, None as an omitted one, else CPython's TypeError; a given bound of
-    # -2**63 is -2**63 + 1, as slice_bound clamps it (runtime.c's dbound for an Any value's slice)
+    # -2**63 is -2**63 + 1, as slice_bound clamps it (runtime.py's dyn_bound for an Any value's slice)
     return index_bound(self, index_value(self, v), bound)
 
 
@@ -3558,7 +3558,7 @@ def index_bound(self, v: Val, bound: bool) -> str:
 def gen_dyn_slice(self, o: Val, bs: list[Node]) -> Val:
     # o[lo:hi:st] for a dyn o, bs its bounds and step (omit nodes where omitted, no step where no
     # second colon): their values, evaluated in turn, as Any values (None where omitted), which
-    # runtime.c's pys_dyn_slice converts once it has tested o, as CPython's sequences do (an
+    # runtime.py's pys_dyn_slice converts once it has tested o, as CPython's sequences do (an
     # object's __getitem__ would take a slice object, which Pystachy does not have)
     vs = [o]
     for i in range(3):
@@ -5436,7 +5436,7 @@ def gen_dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
         self.raise_("NotImplementedError", msg.v)
         return
     if key == "update":
-        # (another dict's items, or pairs, by the box's type: runtime.c's pys_dyn_update)
+        # (another dict's items, or pairs, by the box's type: runtime.py's pys_dyn_update)
         self.rt("pys_dyn_update", "void", [f"ptr {ps[1].v}", f"ptr {o.v}"])
         self.ret_(Val("null", "None"))
         return
@@ -5984,7 +5984,7 @@ def gen_dyn_update(self, d: Val, x: Val) -> None:
     # d.update(x), d |= x and dict(x) of a dict of Any values d and an Any value x, as CPython's
     # dict_update_arg merges x: a dict's items; an object's whose class has keys, by its keys()
     # and its [] (dyn_merge_arm, PyDict_Merge's of a mapping); else the pairs its iteration gives
-    # (dyn_fallback: runtime.c's pys_dyn_update)
+    # (dyn_fallback: runtime.py's pys_dyn_update)
     self.dyn_call(self.dyn_dispatcher("update", [DYN, "dict[dyn,dyn]"], "None", "keys"), [x, d])
 
 
