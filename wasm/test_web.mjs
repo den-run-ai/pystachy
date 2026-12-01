@@ -275,6 +275,11 @@ test("worker code mode runs guests on Node's worker threads", async () => {
       { status: 0, out: "open 2\n", err: "" });
     await assert.rejects(mode.codeMode("while True:\n    pass\n", { executionTimeoutMs: 100 }), { code: "ERR_SCRIPT_EXECUTION_TIMEOUT" });
     assert.deepEqual(await captured(mode, lookup, { tools: new Map([["lookup", () => "again"]]) }), { status: 0, out: "again\n", err: "" });
+    // an output callback that throws rejects the run with its error, and the host goes on
+    const boom = () => { throw new Error("boom"); };
+    await assert.rejects(mode.codeMode('print("x")\n', { stdout: boom }), /^Error: boom$/);
+    await assert.rejects(mode.codeMode('import sys\nsys.stderr.write("x")\n', { stderr: boom }), /^Error: boom$/);
+    assert.deepEqual(await captured(mode, lookup, { tools: new Map([["lookup", () => "after"]]) }), { status: 0, out: "after\n", err: "" });
     // a reply that starts with U+FEFF keeps it; a program given as bytes or a file: URL
     assert.deepEqual(await captured(mode, 'from codemode import call\nprint(len(call("bom", "")))\n', { tools: new Map([["bom", () => "\ufeffx"]]) }),
       { status: 0, out: "2\n", err: "" });

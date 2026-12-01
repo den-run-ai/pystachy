@@ -50,7 +50,8 @@ function replyBuffer() {
 // createWebCodeMode's compile, run and codeMode, each on a worker. run also takes
 // executionTimeoutMs, a positive integer: expiry during instantiation, execution or a tool call,
 // a pending promise's too, rejects with ERR_SCRIPT_EXECUTION_TIMEOUT and ends that worker.
-// stdout and stderr receive their chunks on this thread, in order and before run resolves; files
+// stdout and stderr receive their chunks on this thread, in order and before run resolves, and
+// one that throws rejects run with its error and ends that worker; files
 // gets the program's changes when it ends (none, when a deadline ends it). Idle workers stay for
 // later calls; close() ends them.
 export function createWorkerCodeMode({ runtime, compiler, library, compilerEnv = {}, script = new URL(import.meta.url) }) {
@@ -109,8 +110,17 @@ export function createWorkerCodeMode({ runtime, compiler, library, compilerEnv =
         else reply(FAILED, `tool ${name} must return a Unicode string`);
       }
       worker.onmessage = ({ data: m }) => {
-        if (m.stdout !== undefined) return stdout(m.stdout);
-        if (m.stderr !== undefined) return stderr(m.stderr);
+        if (m.stdout !== undefined || m.stderr !== undefined) {
+          // (a callback that throws ends the run: the guest does not wait for its output's
+          // delivery, so its worker goes rather than settle later or serve another call)
+          try {
+            if (m.stdout !== undefined) stdout(m.stdout);
+            else stderr(m.stderr);
+          } catch (error) {
+            finish(reject, error, false);
+          }
+          return;
+        }
         if (m.tool !== undefined) {
           const tool = tools?.get(m.tool);
           if (typeof tool !== "function") return reply(FAILED, `no host tool named ${m.tool}`);
