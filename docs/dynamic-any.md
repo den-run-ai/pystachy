@@ -812,7 +812,9 @@ CPython's `TypeError` for another value (`tests/programs/inference/dynany_divmod
 `__index__()`, then its range) before `x` must be a `str`; `pow(a, b, m)` of ints is their modular
 power, and a `float` among them, or another type, raises CPython's `TypeError`; an object as `a`,
 whose `__pow__` CPython would call with the modulus, raises `NotImplementedError`
-(`dynany_int_pow.py`). The calling module's integer policy applies as
+(`dynany_int_pow.py`). A `None` modulus, written, held in an `Any` value or in a typed optional,
+makes it `pow(a, b)`, with an `Any` result where the modulus is an `Any` value or optional
+(`dynany_pow_none.py`). The calling module's integer policy applies as
 for `abs()`: rounding a float past 64 bits raises `OverflowError` in a dynamic-only module and
 promotes with both opt-ins, where ints past 64 bits also round to a multiple of a power of ten
 and print in hexadecimal (`dynany_builtins_promote.py`).

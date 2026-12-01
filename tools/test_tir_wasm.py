@@ -1261,13 +1261,198 @@ for (const data of [64, 128]) {
             with self.subTest(invalid=invalid), self.assertRaisesRegex(T.Refused, "dict/set key kind"):
                 emit(program.replace("built=-7", f"built={invalid}"))
 
+    DYNAMIC = """module complete dynamic {
+  rtdata pys_dyntype_int
+  rtdata pys_dyntype_float
+  rtdata pys_dyntype_str
+  rtdata pys_dyn_none_box
+  const @s.0 kind=string text=a
+  const @s.1 kind=string text=O000
+  const @dbi kind=dynint refs=[@pys_dyntype_int] items=(int 1000)
+  const @dbf kind=dynfloat refs=[@pys_dyntype_float] items=(float 2.5)
+  const @dbs kind=dynbox refs=[@pys_dyntype_str @s.0]
+  const @dt.P kind=dyntype refs=[@s.1 @s.0 null null null null] items=(int 8, int 0, int 37)
+  const @dt.G kind=dyntype refs=[@s.1 @s.0 null @it @it] items=(int 9, int -1, int 0)
+}
+function @main.init() -> None kind=block {
+entry:
+  ret
+}
+function @it(a: dyn) -> dyn kind=def {
+entry:
+  ret (dyn %a0)
+}
+"""
+
+    def test_dynamic_constants_use_wasm32_records_and_the_runtime_s_data(self):
+        # runtime.c's Dyn {DynType *t; I v;} and DynType at wasm32's offsets (RTRECORDS). A
+        # reference to the runtime's data (rtdata) is the start function's to store, since that
+        # data is the reactor's; a DynType's iter and next are table indices, as callbacks are
+        emitter = T.Emitter(T.parse(self.DYNAMIC))
+        module = bytes(emitter.module())
+        a = emitter.addr
+        self.assertEqual(struct.unpack_from("<IIq", emitter.data, a["@dbi"]), (0, 0, 1000))
+        self.assertEqual(struct.unpack_from("<IId", emitter.data, a["@dbf"]), (0, 0, 2.5))
+        self.assertEqual(struct.unpack_from("<IIII", emitter.data, a["@dbs"]), (0, 0, a["@s.0"], 0))
+        self.assertEqual(struct.unpack_from("<qIIqIIqIII", emitter.data, a["@dt.P"]), (8, a["@s.1"], a["@s.0"], 0, 0, 0, 37, 0, 0, 0))
+        self.assertEqual(a["@dt.G"] - a["@dt.P"], 56)  # (the record's wasm32 size)
+        self.assertEqual(emitter.rtdata_refs, [(a["@dbi"], "@pys_dyntype_int"), (a["@dbf"], "@pys_dyntype_float"),
+                                               (a["@dbs"], "@pys_dyntype_str")])
+        self.assertIn(a["@dbs"] + 8, emitter.relocs)
+        self.assertEqual(emitter.callbacks["@it"], [a["@dt.G"] + 40, a["@dt.G"] + 44])
+        if shutil.which("node"):
+            script = """
+const assert = require('node:assert/strict');
+const mod = new WebAssembly.Module(require('node:fs').readFileSync(process.argv[1]));
+const [dbi, dbs, dtg] = process.argv.slice(2).map(Number);
+const memory = new WebAssembly.Memory({initial: 1});
+const words = new DataView(memory.buffer);
+const table = new WebAssembly.Table({element: 'anyfunc', initial: 1});
+const g = (v) => new WebAssembly.Global({value: 'i32'}, v);
+const instance = new WebAssembly.Instance(mod, {env: {memory, data: 1024}, rt: {
+  pys_recursion_state: 0, __indirect_function_table: table, pys_dyntype_int: g(400),
+  pys_dyntype_float: g(500), pys_dyntype_str: g(600), pys_dyn_none_box: g(700)}});
+assert.equal(words.getUint32(1024 + dbi, true), 400);
+assert.equal(words.getUint32(1024 + dbs, true), 600);
+assert.equal(words.getBigInt64(1024 + dbi + 8, true), 1000n);
+assert.equal(words.getUint32(1024 + dtg + 40, true), 1);
+assert.equal(words.getUint32(1024 + dtg + 44, true), 1);
+assert.equal(table.get(1)(123), 123);
+"""
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "dynamic.wasm"
+                path.write_bytes(module)
+                subprocess.run(["node", "-e", script, str(path), str(a["@dbi"]), str(a["@dbs"]), str(a["@dt.G"])],
+                               check=True, timeout=10)
+        for before, after, reason in (
+            ("@it(a: dyn) -> dyn", "@it(a: dyn) -> int", "DynType callback @it must take"),
+            ("refs=[@pys_dyntype_int]", "refs=[@pys_dyntype_bool]", "reference to @pys_dyntype_bool"),
+        ):
+            with self.subTest(after=after), self.assertRaisesRegex(T.Refused, reason):
+                emit(self.DYNAMIC.replace(before, after))
+
+    def test_dynamic_comparisons_dispatch_through_their_own_rows(self):
+        # wasm/reactor.c's DynamicDispatch: by class ID, @o.ne.<class> (DF_NE) and @o.x.<class> (DF_X),
+        # which runtime.c reaches through pys_obj_cmp(-1 - id, ...)
+        text = """module complete dynamic objects=[P:0] unequal=[P] crossed=[P] {
+  class P fields=[x:int]
+}
+function @main.init() -> None kind=block {
+entry:
+  ret
+}
+function @o.repr.P(a: P, b: P) -> str kind=class {
+entry:
+  ret (str null)
+}
+function @o.ne.P(a: P, b: P) -> bool kind=class {
+entry:
+  ret (bool false)
+}
+function @o.x.P(op: int, a: P, b: dyn) -> int kind=class {
+entry:
+  ret (int 2)
+}
+"""
+        emitter = T.Emitter(T.parse(text))
+        emitter.module()
+        rows = emitter.dynamic_rows
+        self.assertEqual(emitter.callbacks["@o.ne.P"], [rows])
+        self.assertEqual(emitter.callbacks["@o.x.P"], [rows + 4])
+        self.assertIn("pys_wasi_set_dynamic_dispatch", emitter.import_order)
+        with self.assertRaisesRegex(T.Refused, "object callback @o.x.P must take"):
+            emit(text.replace("@o.x.P(op: int, a: P, b: dyn)", "@o.x.P(op: int, a: P, b: P)"))
+        with self.assertRaisesRegex(T.Refused, "no object dispatch ID for Q"):
+            emit(text.replace("crossed=[P]", "crossed=[Q]"))
+
+    def test_identity_parameters_follow_a_dynamic_module_s_own(self):
+        # utils.identity_abi: a def also takes each numeric parameter's identity box (%aid<j>), and
+        # %idret where it returns a number; a slot whose address a call takes lives in the frame
+        text = """module complete dynamic {
+  rtdata pys_dyn_none_box
+}
+function @main.init() -> None kind=block {
+entry:
+  ret
+}
+function @f(s: str, x: int) -> int kind=def {
+  %h = slot : dyn
+entry:
+  mem.store(&dyn %idret, dyn %aid1)
+  mem.store(&dyn %h, dyn null)
+  %t1 = call callee=@f (str %a0, int %a1, dyn %aid1, &dyn %h) : int
+  %t2 = mem.load(&dyn %h) : dyn
+  ret (int %t1)
+}
+function @g(d: dyn) -> dyn kind=def {
+entry:
+  ret.none
+}
+"""
+        m = T.parse(text)
+        emitter = T.Emitter(m)
+        module = bytes(emitter.module())
+        f = m.funcs[1]
+        self.assertEqual(f.ptypes, ["str", "int", "dyn", "dyn"])
+        self.assertEqual([a.v for a in f.blocks[0].code[0].args], ["%a3", "%a2"])
+        self.assertEqual(f.tuple_offsets, {"%h": 0})
+        self.assertEqual(m.funcs[2].ptypes, ["dyn"])  # (no numeric parameter or result)
+        if shutil.which("node"):
+            subprocess.run(["node", "-e", "process.exit(WebAssembly.validate(require('node:fs').readFileSync(0)) ? 0 : 1)"],
+                           input=module, check=True, timeout=10)
+        # (None's box is the runtime's data, which a dynamic module imports where its text names none)
+        bare = T.Emitter(T.parse(text.replace("  rtdata pys_dyn_none_box\n", "")))
+        bare.module()
+        self.assertIn("@pys_dyn_none_box", bare.rtdata_globals)
+
+    def test_promoting_ints_are_two_words_in_locals_calls_memory_and_roots(self):
+        # int+, {i64 lo, ptr hi}: two locals, two parameters and results, two words in memory; the
+        # runtime returns one through a 16-byte result in the frame (wasm32's C ABI), and a global's
+        # hi word, which lowering names by a GEP, is a root
+        text = """module complete promoting {
+  global @g.v type=int+
+  root "getelementptr inbounds ({i64, ptr}, ptr @g.v, i32 0, i32 1)"
+  runtime big.op
+}
+function @main.init() -> None kind=block {
+entry:
+  ~%t1 %t2 = big.make(int 3, %ptr null) : int+
+  %t3 = call callee=@f (int+ %t2) : int+
+  ret
+}
+function @f(x: int+) -> int+ kind=def {
+entry:
+  %t1 = big.lo(int+ %a0) : int
+  %t2 = big.hi(int+ %a0) : %ptr
+  %t3 = rt entry=big.op (int %t1, %ptr %t2, int %t1, %ptr %t2, int 10) : int+
+  mem.store(&int+ @g.v, int+ %t3)
+  %t4 = mem.load(&int+ @g.v) : int+
+  ret (int+ %t4)
+}
+"""
+        m = T.parse(text)
+        emitter = T.Emitter(m)
+        module = bytes(emitter.module())
+        self.assertIn("I64,I32>I64,I32".replace("I64", str(T.I64)).replace("I32", str(T.I32)), emitter.types.sigs)
+        self.assertEqual(emitter.imports["pys_big_op"].sret, True)
+        self.assertEqual(m.funcs[1].tuple_offsets, {T.SRET: 0})
+        root = emitter.root_table
+        self.assertEqual(struct.unpack_from("<I", emitter.data, root)[0], emitter.addr["@g.v"] + 8)
+        self.assertIn(root, emitter.relocs)
+        if shutil.which("node"):
+            subprocess.run(["node", "-e", "process.exit(WebAssembly.validate(require('node:fs').readFileSync(0)) ? 0 : 1)"],
+                           input=module, check=True, timeout=10)
+        with self.assertRaisesRegex(T.Refused, "global root requires a pointer slot"):
+            emit(text.replace("  global @g.v type=int+", "  global @g.v type=int"))
+
     def test_refusals_name_what(self):
         cases = {
             HELLO.replace("entry=write", "entry=unknown"): "runtime entry unknown",
             HELLO.replace("module complete", "module"): "complete",
-            HELLO.replace("opts=[allocelide]", "opts=[allocelide] dynamic"): "dynamic",
+            HELLO.replace("opts=[allocelide]", "opts=[allocelide] rtmode"): "rtmode",
             HELLO.replace("  ret\n", "  %t9 = gen.start : int\n  ret\n"): "operation gen.start",
-            HELLO.replace("  ret\n", "  %t9 = mach.addr element=dyntype (%ptr null, int 3) : %ptr\n  ret\n"): "mach.addr element dyntype",
+            HELLO.replace("  ret\n", "  %t9 = mach.addr element=dyntype (%ptr null, int 9) : %ptr\n  ret\n"): "field 9 of dyntype",
+            HELLO.replace("  ret\n", "  %t9 = mach.addr element=float (%ptr null, int 3) : %ptr\n  ret\n"): "mach.addr element float",
             HELLO.replace("L6:\n", "L6: handler=L5\n"): "handler",
         }
         for text, what in cases.items():

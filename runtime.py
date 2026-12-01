@@ -2008,9 +2008,6 @@ def pys_str_istitle(s: str) -> int:
     return utitled(s) if hi else seen
 
 
-def pys_text_len(s: str) -> int: ...
-
-
 def ulen(s: str) -> int:
     # the length in characters: runtime.c's count, which len() gives (u8char's characters, as
     # uchar reads them, counted once and kept in the str)
@@ -2631,12 +2628,7 @@ def utf8(c: int) -> str:
     # code point c in UTF-8 (chr(c) is the byte itself below 256)
     if c < 128:
         return chr(c)
-    n = 2 if c < 2048 else 3 if c < 65536 else 4
-    r = _rt.str_new(n)
-    _rt.str_put(r, 0, (c >> 6 * (n - 1)) | (65280 >> n & 255))
-    for i in range(1, n):
-        _rt.str_put(r, i, 128 | (c >> 6 * (n - 1 - i) & 63))
-    return _rt.str_done(r)
+    return utf8_wide(c)
 
 
 def among(c: int, cs: str) -> bool:
@@ -4154,7 +4146,6 @@ def pys_list_reverse(l: _rt.Ptr) -> None:
 def pys_rt_not_in_list(x: int, d: str) -> None: ...
 def pys_dyn_big(lo: int, hi: _rt.Ptr) -> _rt.Ptr: ...
 def pys_dyn_big_ptr(x: _rt.Ptr) -> _rt.Ptr: ...
-def pys_str_eq(a: str, b: str) -> int: ...
 
 
 @_rt.unchecked
@@ -4403,6 +4394,1124 @@ def pys_list_remove(l: _rt.Ptr, v: int, d: str) -> None:
         raise ValueError("list.remove(x): x not in list")
     if i < _rt.get(l, "List.len"):  # (an __eq__ that shrank the list past i: CPython deletes nothing)
         pys_list_del(l, i)
+
+
+# ---- min() and max(), and the searches, pops and inserts of an identity companion. runtime.c
+# keeps pys_list_identity with the gets, sets and appends that check_lean_companion.py and
+# test_runtime_list_identity.py pin there
+
+
+def pys_list_narrow(l: _rt.Ptr) -> None: ...
+def pys_big_cmp_float(lo: int, hi: _rt.Ptr, x: float) -> int: ...
+def pys_big_str(lo: int, hi: _rt.Ptr) -> str: ...
+
+
+@_rt.unchecked
+def pys_list_minmax(l: _rt.Ptr, d: str, mx: int) -> int:
+    # min(l) or max(l): keeps the item it compared, whatever the comparison did to l
+    if _rt.get(l, "List.len") == 0:
+        if mx != 0:
+            raise ValueError("max() iterable argument is empty")
+        raise ValueError("min() iterable argument is empty")
+    pys_list_narrow(l)
+    op = 2 if mx != 0 else 0  # item > max, item < min
+    m = _rt.word(_rt.getp(l, "List.a"), 0)
+    i = 1
+    while i < _rt.get(l, "List.len"):
+        v = _rt.word(_rt.getp(l, "List.a"), i)
+        if opv(v, m, str_bytes(d), op):
+            m = v
+        i += 1
+    return m
+
+
+@_rt.unchecked
+def pys_list_big_minmax(l: _rt.Ptr, mx: int) -> tuple[int, _rt.Ptr]:
+    # min(l) or max(l) of a list of ints, as a promoting int: the first of equal ones
+    if _rt.get(l, "List.len") == 0:
+        if mx != 0:
+            raise ValueError("max() iterable argument is empty")
+        raise ValueError("min() iterable argument is empty")
+    hi = pys_rt_lbig(l, 0)
+    lo = _rt.word(_rt.getp(l, "List.a"), 0) if _rt.null(hi) else 0
+    i = 1
+    while i < _rt.get(l, "List.len"):
+        vh = pys_rt_lbig(l, i)
+        vl = _rt.word(_rt.getp(l, "List.a"), i) if _rt.null(vh) else 0
+        c = sign(vl, lo) if _rt.null(vh) and _rt.null(hi) else pys_big_cmp(vl, vh, lo, hi)
+        if (c > 0) if mx != 0 else (c < 0):
+            lo = vl
+            hi = vh
+        i += 1
+    return lo, hi
+
+
+@_rt.unchecked
+def pys_list_minmax_identity(l: _rt.Ptr, d: str, mx: int, kind: int) -> _rt.Ptr:
+    # min(l) or max(l) of a list of numbers with identities: the box of the item chosen
+    if _rt.get(l, "List.len") == 0:
+        if mx != 0:
+            raise ValueError("max() iterable argument is empty")
+        raise ValueError("min() iterable argument is empty")
+    pys_list_identity(l, kind)
+    at = 0
+    i = 1
+    while i < _rt.get(l, "List.len"):
+        m = pys_rt_lbig(l, i)
+        n = pys_rt_lbig(l, at)
+        if not _rt.null(m) or not _rt.null(n):
+            a = _rt.getp(l, "List.a")
+            c = pys_big_cmp(0 if not _rt.null(m) else _rt.word(a, i), m, 0 if not _rt.null(n) else _rt.word(a, at), n)
+            if (c > 0) if mx != 0 else (c < 0):
+                at = i
+        elif opv(_rt.word(_rt.getp(l, "List.a"), i), _rt.word(_rt.getp(l, "List.a"), at), str_bytes(d), 2 if mx != 0 else 0):
+            at = i
+        i += 1
+    return _rt.ptr(_rt.word(_rt.getp(l, "List.ids"), at + 1))
+
+
+@_rt.unchecked
+def pys_list_find_pair(l: _rt.Ptr, v: int, d: str, vd: str) -> int:
+    # x in l where x (descriptor vd) and the items (d) have different types
+    i = 0
+    while i < _rt.get(l, "List.len"):
+        m = pys_rt_lbig(l, i)
+        if big_eq(m, v, str_bytes(vd)) if not _rt.null(m) else eqpair_walk(_rt.word(_rt.getp(l, "List.a"), i), v, str_bytes(d), str_bytes(vd), 0):
+            return i
+        i += 1
+    return -1
+
+
+@_rt.unchecked
+def pys_list_big_pop(l: _rt.Ptr, i: int) -> tuple[int, _rt.Ptr]:
+    # l.pop(i) of a list of ints, as a promoting int
+    if _rt.get(l, "List.len") == 0:
+        raise IndexError("pop from empty list")
+    n = _rt.get(l, "List.len")
+    if i < 0:
+        i += n
+    if i < 0 or i >= n:
+        raise IndexError("pop index out of range")
+    m = pys_rt_lbig(l, i)
+    v = _rt.word(_rt.getp(l, "List.a"), i) if _rt.null(m) else 0
+    pys_list_pop(l, i)
+    return v, m
+
+
+@_rt.unchecked
+def big_item_is(l: _rt.Ptr, i: int, lo: int, hi: _rt.Ptr, isf: int) -> bool:
+    # item i of a list of ints == the promoting int {lo, hi}, or, where isf, the float of bits lo
+    m = pys_rt_lbig(l, i)
+    if isf != 0:
+        if not _rt.null(m):
+            return pys_big_cmp_float(0, m, _rt.bits_float(lo)) == 0
+        return pys_cmp_if(_rt.word(_rt.getp(l, "List.a"), i), _rt.bits_float(lo)) == 0
+    if not _rt.null(m) or not _rt.null(hi):
+        return not _rt.null(m) and not _rt.null(hi) and pys_mpz_cmp(m, hi) == 0
+    return _rt.word(_rt.getp(l, "List.a"), i) == lo
+
+
+@_rt.unchecked
+def pys_list_big_find(l: _rt.Ptr, lo: int, hi: _rt.Ptr, isf: int, op: int, st: int, en: int) -> int:
+    # x in l (op 0: x's first index, or -1), l.count(x) (1), l.index(x, st, en) (2) and
+    # l.remove(x) (3) of a list of ints l in a program that opts in to promoting ints, where x is
+    # a promoting int ({lo, hi}) or, where isf, a float (of bits lo), which an int past 64 bits
+    # may equal: exactly
+    if op != 2:
+        st = 0
+        en = 9223372036854775807
+    if st < 0:
+        st += _rt.get(l, "List.len")
+        if st < 0:
+            st = 0
+    if en < 0:
+        en += _rt.get(l, "List.len")
+        if en < 0:
+            en = 0
+    c = 0
+    i = st
+    while i < en and i < _rt.get(l, "List.len"):
+        if big_item_is(l, i, lo, hi, isf):
+            if op == 1:
+                c += 1
+            else:
+                if op == 3:
+                    pys_list_del(l, i)
+                return i
+        i += 1
+    if op == 1:
+        return c
+    if op == 3:
+        raise ValueError("list.remove(x): x not in list")
+    if op == 2:
+        s = pys_str_float(_rt.bits_float(lo)) if isf != 0 else pys_big_str(lo, hi)
+        raise ValueError(s + " is not in list")
+    return -1
+
+
+@_rt.unchecked
+def list_query_eq(l: _rt.Ptr, i: int, v: int, q: _rt.Ptr, d: _rt.Ptr, vd: _rt.Ptr) -> bool:
+    # item i == the query v, whose box is q. A numeric query keeps its identity as well as its
+    # raw value, which NaNs make observable in membership, count/index/remove and sequence
+    # comparison
+    if _rt.byte_at(vd, 0) == ord("A"):  # (__eq__ may have made a raw store at the next index)
+        pys_list_identity(l, _rt.word(_rt.getp(l, "List.ids"), 0))
+    item = _rt.ptr(_rt.word(_rt.getp(l, "List.ids"), i + 1))
+    if _rt.addr(item) == _rt.addr(q):
+        return True
+    if _rt.byte_at(vd, 0) == ord("A"):  # (the original query may be wide or run __eq__)
+        return pys_dyn_eq(item, q) != 0
+    m = pys_rt_lbig(l, i)
+    if not _rt.null(m):
+        return big_eq(m, v, vd)
+    return eqpair_walk(_rt.word(_rt.getp(l, "List.a"), i), v, d, vd, 0)
+
+
+@_rt.unchecked
+def pys_list_find_identity(l: _rt.Ptr, v: int, q: _rt.Ptr, d: str, vd: str, kind: int) -> int:
+    pys_list_identity(l, kind)
+    i = 0
+    while i < _rt.get(l, "List.len"):
+        if list_query_eq(l, i, v, q, str_bytes(d), str_bytes(vd)):
+            return i
+        i += 1
+    return -1
+
+
+@_rt.unchecked
+def pys_list_index_identity(l: _rt.Ptr, v: int, q: _rt.Ptr, d: str, vd: str, kind: int, st: int, en: int) -> int:
+    pys_list_identity(l, kind)
+    if st < 0:
+        st += _rt.get(l, "List.len")
+        if st < 0:
+            st = 0
+    if en < 0:
+        en += _rt.get(l, "List.len")
+        if en < 0:
+            en = 0
+    i = st
+    while i < en and i < _rt.get(l, "List.len"):
+        if list_query_eq(l, i, v, q, str_bytes(d), str_bytes(vd)):
+            return i
+        i += 1
+    pys_rt_not_in_list(v, vd)
+    return -1  # (not reached)
+
+
+@_rt.unchecked
+def pys_list_count_identity(l: _rt.Ptr, v: int, q: _rt.Ptr, d: str, vd: str, kind: int) -> int:
+    pys_list_identity(l, kind)
+    n = 0
+    i = 0
+    while i < _rt.get(l, "List.len"):
+        n += 1 if list_query_eq(l, i, v, q, str_bytes(d), str_bytes(vd)) else 0
+        i += 1
+    return n
+
+
+@_rt.unchecked
+def pys_list_remove_identity(l: _rt.Ptr, v: int, q: _rt.Ptr, d: str, vd: str, kind: int) -> None:
+    i = pys_list_find_identity(l, v, q, d, vd, kind)
+    if i < 0:
+        raise ValueError("list.remove(x): x not in list")
+    if i < _rt.get(l, "List.len"):
+        pys_list_del(l, i)
+
+
+@_rt.unchecked
+def pys_list_pop_identity(l: _rt.Ptr, i: int, kind: int) -> _rt.Ptr:
+    # l.pop(i) of a list of numbers with identities: the item's box
+    if _rt.get(l, "List.len") == 0:
+        raise IndexError("pop from empty list")
+    n = _rt.get(l, "List.len")
+    if i < 0:
+        i += n
+    if i < 0 or i >= n:
+        raise IndexError("pop index out of range")
+    pys_list_identity(l, kind)
+    q = _rt.ptr(_rt.word(_rt.getp(l, "List.ids"), i + 1))
+    pys_list_pop(l, i)
+    return q
+
+
+@_rt.unchecked
+def pys_list_insert_identity(l: _rt.Ptr, i: int, v: int, q: _rt.Ptr, kind: int) -> None:
+    # l.insert(i, v) of a list of numbers with identities, v's box q
+    if i < 0:
+        i += _rt.get(l, "List.len")
+        if i < 0:
+            i = 0
+    if i > _rt.get(l, "List.len"):
+        i = _rt.get(l, "List.len")
+    pys_list_identity(l, kind)
+    pys_list_reserve(l, _rt.get(l, "List.len") + 1)
+    n = _rt.get(l, "List.len")
+    ids = _rt.getp(l, "List.ids")
+    _rt.move(_rt.at(ids, i + 2), _rt.at(ids, i + 1), (n - i) * 8)
+    _rt.put(ids, i + 1, _rt.addr(q))
+    a = _rt.getp(l, "List.a")
+    _rt.move(_rt.at(a, i + 1), _rt.at(a, i), (n - i) * 8)
+    _rt.put(a, i, v)
+    _rt.set(l, "List.len", n + 1)
+
+
+@_rt.unchecked
+def pys_m_ufloats(l: _rt.Ptr, d: str) -> _rt.Ptr:
+    # math.fsum()'s floats of a list of a union's numbers (d the union's)
+    r = pys_list_new_atomic(_rt.get(l, "List.len"))
+    out = _rt.words(2)
+    i = 0
+    while i < _rt.get(l, "List.len"):
+        e = eq_resolve(_rt.word(_rt.getp(l, "List.a"), i), str_bytes(d), out)
+        x = _rt.word(out, 0)
+        _rt.put(_rt.getp(r, "List.a"), i, x if _rt.byte_at(e, 0) == ord("f") else _rt.float_bits(float(x)))
+        i += 1
+    _rt.set(r, "List.len", _rt.get(l, "List.len"))
+    return r
+
+
+# ---- counted tuples (runtime.c's VTuple): a tuple[X, ...], its items after its header. Its
+# copies own their identity companions but share the items' boxes, which are immutable once
+# made: a pending numeric item's is made before it is shared
+
+
+def pys_box(v: int) -> _rt.Ptr: ...
+
+
+@_rt.unchecked
+def vtuple_ids(t: _rt.Ptr, kind: int) -> None:
+    # t's identity companion, made where it has none
+    pys_rt_opt_in()
+    if _rt.null(_rt.getp(t, "VTuple.ids")):
+        if _rt.get(t, "VTuple.len") > 1152921504606846974:
+            pys_rt_oom()
+        ids = pys_alloc((_rt.get(t, "VTuple.len") + 1) * 8)
+        _rt.put(ids, 0, kind)
+        _rt.setp(t, "VTuple.ids", ids)
+
+
+@_rt.unchecked
+def vtuple_identity(t: _rt.Ptr) -> None:
+    # the boxes of t's pending items
+    if not _rt.null(_rt.getp(t, "VTuple.ids")) and pys_rt_opt_in() != 0:
+        ids = _rt.getp(t, "VTuple.ids")
+        for i in range(_rt.get(t, "VTuple.len")):
+            if _rt.word(ids, i + 1) == 0:
+                _rt.put(ids, i + 1, pys_rt_list_box(_rt.word(vtuple_items(t), i), _rt.word(ids, 0)))
+
+
+@_rt.unchecked
+def pys_vtuple_set_identity(t: _rt.Ptr, index: int, box: _rt.Ptr, kind: int) -> None:
+    vtuple_ids(t, kind)
+    _rt.put(_rt.getp(t, "VTuple.ids"), index + 1, _rt.addr(box))
+
+
+@_rt.unchecked
+def pys_vtuple_get_identity(t: _rt.Ptr, index: int, kind: int) -> _rt.Ptr:
+    if _rt.null(t):
+        raise TypeError("'NoneType' object is not subscriptable")
+    n = _rt.get(t, "VTuple.len")
+    if index < 0:
+        index += n
+    if index < 0 or index >= n:
+        raise IndexError("tuple index out of range")
+    vtuple_ids(t, kind)
+    if _rt.word(_rt.getp(t, "VTuple.ids"), index + 1) == 0:
+        box = pys_rt_list_box(_rt.word(vtuple_items(t), index), kind)
+        _rt.put(_rt.getp(t, "VTuple.ids"), index + 1, box)
+    return _rt.ptr(_rt.word(_rt.getp(t, "VTuple.ids"), index + 1))
+
+
+@_rt.unchecked
+def pys_vtuple_from(src: _rt.Ptr, count: int) -> _rt.Ptr:
+    # a tuple of count items copied from src: they are its own, which a later change to the list
+    # that held them does not reach. A scanned allocation keeps pointer items and boxes alive
+    if count < 0 or count > _rt.udiv(9223372036854775807 - _rt.sizeof("VTuple"), 8):
+        raise MemoryError
+    if count != 0 and _rt.null(src):
+        raise TypeError("'NoneType' object is not iterable")
+    t = pys_alloc(_rt.sizeof("VTuple") + count * 8)
+    _rt.set(t, "VTuple.len", count)
+    if count != 0:
+        _rt.cpy(vtuple_items(t), src, count * 8)
+    return t
+
+
+@_rt.unchecked
+def pys_vtuple_new(src: _rt.Ptr) -> _rt.Ptr:
+    # tuple(l)
+    if _rt.null(src):
+        raise TypeError("'NoneType' object is not iterable")
+    pys_list_narrow(src)  # (a tuple[int, ...] holds 64-bit ints: BIGIDS)
+    t = pys_vtuple_from(_rt.getp(src, "List.a"), _rt.get(src, "List.len"))
+    if not _rt.null(_rt.getp(src, "List.ids")) and pys_rt_big_list(src) == 0 and pys_rt_opt_in() != 0:
+        pys_list_identity(src, _rt.word(_rt.getp(src, "List.ids"), 0))
+        vtuple_ids(t, _rt.word(_rt.getp(src, "List.ids"), 0))
+        _rt.cpy(_rt.at(_rt.getp(t, "VTuple.ids"), 1), _rt.at(_rt.getp(src, "List.ids"), 1), _rt.get(src, "List.len") * 8)
+    return t
+
+
+@_rt.unchecked
+def pys_vtuple_box(src: _rt.Ptr) -> _rt.Ptr:
+    # the immutable widening of a tuple of ints, floats or bools to one of X | None: a box of each
+    if _rt.null(src):
+        raise TypeError("'NoneType' object is not iterable")
+    t = pys_vtuple_from(vtuple_items(src), _rt.get(src, "VTuple.len"))
+    for i in range(_rt.get(src, "VTuple.len")):
+        _rt.put(vtuple_items(t), i, _rt.addr(pys_box(_rt.word(vtuple_items(src), i))))
+    if not _rt.null(_rt.getp(src, "VTuple.ids")) and pys_rt_opt_in() != 0:
+        vtuple_identity(src)
+        vtuple_ids(t, _rt.word(_rt.getp(src, "VTuple.ids"), 0) | 8)
+        _rt.cpy(_rt.at(_rt.getp(t, "VTuple.ids"), 1), _rt.at(_rt.getp(src, "VTuple.ids"), 1), _rt.get(src, "VTuple.len") * 8)
+    return t
+
+
+@_rt.unchecked
+def pys_vtuple_get(t: _rt.Ptr, index: int) -> int:
+    if _rt.null(t):
+        raise TypeError("'NoneType' object is not subscriptable")
+    n = _rt.get(t, "VTuple.len")
+    if index < 0:
+        index += n
+    if index < 0 or index >= n:
+        raise IndexError("tuple index out of range")
+    return _rt.word(vtuple_items(t), index)
+
+
+@_rt.unchecked
+def pys_vtuple_concat(a: _rt.Ptr, b: _rt.Ptr) -> _rt.Ptr:
+    # a + b: a new tuple of the items of both, or the other operand itself where one is empty, as
+    # CPython's tupleconcat gives it
+    na = _rt.get(a, "VTuple.len")
+    nb = _rt.get(b, "VTuple.len")
+    if na == 0:
+        return b
+    if nb == 0:
+        return a
+    if na > _rt.udiv(9223372036854775807 - _rt.sizeof("VTuple"), 8) - nb:
+        raise MemoryError
+    t = pys_alloc(_rt.sizeof("VTuple") + (na + nb) * 8)
+    _rt.set(t, "VTuple.len", na + nb)
+    _rt.cpy(vtuple_items(t), vtuple_items(a), na * 8)
+    _rt.cpy(_rt.at(vtuple_items(t), na), vtuple_items(b), nb * 8)
+    if (not _rt.null(_rt.getp(a, "VTuple.ids")) or not _rt.null(_rt.getp(b, "VTuple.ids"))) and pys_rt_opt_in() != 0:
+        kind = _rt.word(_rt.getp(a, "VTuple.ids"), 0) if not _rt.null(_rt.getp(a, "VTuple.ids")) else _rt.word(_rt.getp(b, "VTuple.ids"), 0)
+        vtuple_ids(a, kind)
+        vtuple_ids(b, kind)
+        vtuple_identity(a)
+        vtuple_identity(b)
+        vtuple_ids(t, kind)
+        _rt.cpy(_rt.at(_rt.getp(t, "VTuple.ids"), 1), _rt.at(_rt.getp(a, "VTuple.ids"), 1), na * 8)
+        _rt.cpy(_rt.at(_rt.getp(t, "VTuple.ids"), na + 1), _rt.at(_rt.getp(b, "VTuple.ids"), 1), nb * 8)
+    return t
+
+
+@_rt.unchecked
+def pys_vtuple_slice(t: _rt.Ptr, lo: int, hi: int, st: int) -> _rt.Ptr:
+    # t[lo:hi:st]; all of t is t itself, as in CPython
+    st = slice_step(st)
+    lo = slice_lo(lo, st, _rt.get(t, "VTuple.len"))
+    n = slice_count(lo, hi, st, _rt.get(t, "VTuple.len"))
+    if st == 1 and n == _rt.get(t, "VTuple.len"):
+        return t
+    r = pys_alloc(_rt.sizeof("VTuple") + n * 8)
+    _rt.set(r, "VTuple.len", n)
+    for i in range(n):
+        _rt.put(vtuple_items(r), i, _rt.word(vtuple_items(t), lo + i * st))
+    if not _rt.null(_rt.getp(t, "VTuple.ids")) and pys_rt_opt_in() != 0:
+        vtuple_identity(t)
+        vtuple_ids(r, _rt.word(_rt.getp(t, "VTuple.ids"), 0))
+        for i in range(n):
+            _rt.put(_rt.getp(r, "VTuple.ids"), i + 1, _rt.word(_rt.getp(t, "VTuple.ids"), lo + i * st + 1))
+    return r
+
+
+@_rt.unchecked
+def pys_vtuple_index(t: _rt.Ptr, v: int, d: str, st: int, en: int) -> int:
+    # tuple.index(v, start, stop), as tuple_index_impl
+    if st < 0:
+        st += _rt.get(t, "VTuple.len")
+        if st < 0:
+            st = 0
+    if en < 0:
+        en += _rt.get(t, "VTuple.len")
+    j = st
+    while j < en and j < _rt.get(t, "VTuple.len"):
+        if eqitem(_rt.word(vtuple_items(t), j), v, str_bytes(d)):
+            return j
+        j += 1
+    raise ValueError("tuple.index(x): x not in tuple")
+
+
+@_rt.unchecked
+def pys_vtuple_count(t: _rt.Ptr, v: int, d: str) -> int:
+    c = 0
+    for i in range(_rt.get(t, "VTuple.len")):
+        c += 1 if eqitem(_rt.word(vtuple_items(t), i), v, str_bytes(d)) else 0
+    return c
+
+
+@_rt.unchecked
+def pys_vtuple_list(t: _rt.Ptr) -> _rt.Ptr:
+    # list(t)
+    if _rt.null(t):
+        raise TypeError("'NoneType' object is not iterable")
+    n = _rt.get(t, "VTuple.len")
+    l = pys_list_new(n)
+    if n != 0:
+        _rt.cpy(_rt.getp(l, "List.a"), vtuple_items(t), n * 8)
+    _rt.set(l, "List.len", n)
+    if not _rt.null(_rt.getp(t, "VTuple.ids")) and pys_rt_opt_in() != 0:
+        vtuple_identity(t)
+        if _rt.get(l, "List.cap") > 1152921504606846974:
+            pys_rt_oom()
+        ids = pys_alloc((_rt.get(l, "List.cap") + 1) * 8)
+        _rt.cpy(ids, _rt.getp(t, "VTuple.ids"), (n + 1) * 8)
+        _rt.setp(l, "List.ids", ids)
+    return l
+
+
+# ---- list.sort(): CPython 3.13's timsort (Objects/listobject.c, designed in listsort.txt), ported
+# function by function so that it makes exactly CPython's sequence of `<` comparisons, which is
+# observable (where NaNs end up, what an __lt__ with side effects sees): each ISLT(x, y) there is
+# one islt(x, y) here, in the same order. Portions derived from CPython's Objects/listobject.c:
+# Copyright (c) 2001-2024 Python Software Foundation; All Rights Reserved; used under the PSF
+# License Agreement (see THIRD_PARTY_NOTICES).
+# Natural runs, extended to minrun items by binary insertion, are merged as the powersort policy
+# decides; a merge copies the shorter run to a buffer and gallops while one side keeps winning.
+# key= sorts records of the keys and the items (pys_list_keyed). As in CPython, the list looks
+# empty while it is sorted (its items are the sentinel's), and growing it from __lt__ makes the
+# sort fail afterwards. Items can exist only in the merge buffer while a comparison runs the
+# collector: the buffer's address is a word of the sort's state in its frame, which merge_at,
+# a call of its own, keeps in memory. A comparison that raises into a try leaves the list with
+# all its items, in the order reached, as in CPython: runtime.c's unwind action (sort_undo, whose
+# record pys_rt_sort_guard makes) copies back the items that are only in the buffer, from where
+# the merge noted them last (pys_rt_sort_note, before each comparison that may raise), undoes
+# reverse='s reversal and gives the list its array back. The merges that note are separate
+# copies (keep), which only a program with try or with calls: one without them keeps its sort.
+# The sort's state is words in its frame: 0 the merge buffer, 1 its size, 2 min_gallop, 3 the
+# pending runs, 4 the items; from 5, each run's start, length and powersort power. Item kinds
+# whose comparison is inline: 1 int or bool, 2 float, 3 str, 4 object; 0 any other (opv).
+
+
+def pys_rt_eh() -> int: ...
+def pys_rt_sorting() -> _rt.Ptr: ...
+def pys_rt_keep_u() -> _rt.Ptr: ...
+def pys_rt_set_keep_u(u: _rt.Ptr) -> None: ...
+def pys_rt_sort_guard(l: _rt.Ptr, a: _rt.Ptr, n: int, cap: int, rev: int) -> _rt.Ptr: ...
+def pys_rt_sort_note(dst: _rt.Ptr, src: _rt.Ptr, k: int) -> None: ...
+def pys_rt_sort_noted() -> None: ...
+def pys_unwind_pop() -> None: ...
+def pys_rt_big_sort(l: _rt.Ptr, d: str, reverse: int) -> None: ...
+def pys_rt_big_ranks(k: _rt.Ptr) -> _rt.Ptr: ...
+def pys_rt_taken_records(t: _rt.Ptr, p: _rt.Ptr) -> None: ...
+def pys_list_take(l: _rt.Ptr) -> _rt.Ptr: ...
+def pys_list_give(t: _rt.Ptr) -> None: ...
+
+
+@_rt.inline
+@_rt.unchecked
+def islt(kind: int, d: _rt.Ptr, cls: int, x: int, y: int) -> bool:
+    # ISLT: opv(x, y, d, 0), its common cases inline
+    if kind == 1:
+        return x < y
+    if kind == 2:
+        return _rt.bits_float(x) < _rt.bits_float(y)
+    if kind == 3:
+        return pys_str_cmp(_rt.as_str(_rt.ptr(x)), _rt.as_str(_rt.ptr(y))) < 0
+    if kind == 4:
+        return pys_obj_cmp(cls, 0, x, y) != 0
+    return opv(x, y, d, 0)
+
+
+@_rt.unchecked
+def binarysort(kind: int, d: _rt.Ptr, cls: int, a: _rt.Ptr, n: int, ok: int) -> None:
+    # a[:ok] is sorted: binary insertion of the rest. Random data makes the comparison's branch
+    # unpredictable: each step is a select
+    if ok == 0:
+        ok = 1
+    while ok < n:
+        lo = 0
+        hi = ok
+        x = _rt.word(a, ok)
+        while True:
+            m = (lo + hi) >> 1
+            c = islt(kind, d, cls, x, _rt.word(a, m))
+            hi = m if c else hi
+            lo = lo if c else m + 1
+            if lo >= hi:
+                break
+        _rt.move(_rt.at(a, lo + 1), _rt.at(a, lo), (ok - lo) * 8)
+        _rt.put(a, lo, x)
+        ok += 1
+
+
+@_rt.unchecked
+def count_run(kind: int, d: _rt.Ptr, cls: int, a: _rt.Ptr, n: int) -> int:
+    # the length of the run that starts a[:n], made ascending
+    k = 1
+    neq = 0
+    while k < n and not islt(kind, d, cls, _rt.word(a, k), _rt.word(a, k - 1)):
+        k += 1
+    if k == n:
+        return k
+    if k > 1:
+        if islt(kind, d, cls, _rt.word(a, 0), _rt.word(a, k - 1)):
+            return k
+        rev_words(a, k)  # (all equal so far: descending)
+    k += 1
+    while k < n:
+        # descending: stretches of equal items are reversed on the way, so that the final
+        # reversal keeps them in order
+        if islt(kind, d, cls, _rt.word(a, k), _rt.word(a, k - 1)):
+            rev_words(_rt.at(a, k - neq - 1), neq + 1)
+            neq = 0
+        elif islt(kind, d, cls, _rt.word(a, k - 1), _rt.word(a, k)):
+            break
+        else:
+            neq += 1
+        k += 1
+    rev_words(_rt.at(a, k - neq - 1), neq + 1)
+    rev_words(a, k)
+    while k < n and not islt(kind, d, cls, _rt.word(a, k), _rt.word(a, k - 1)):
+        k += 1  # (reversed, it may go on ascending)
+    return k
+
+
+@_rt.inline
+@_rt.unchecked
+def goes_before(kind: int, d: _rt.Ptr, cls: int, key: int, x: int, right: bool) -> bool:
+    # gallop's PRE(x): x < key for gallop_left, not key < x for gallop_right
+    if right:
+        return not islt(kind, d, cls, key, x)
+    return islt(kind, d, cls, x, key)
+
+
+@_rt.unchecked
+def gallop(kind: int, d: _rt.Ptr, cls: int, key: int, a: _rt.Ptr, n: int, hint: int, right: bool) -> int:
+    # gallop_left (right False) and gallop_right (True): where key goes in the sorted a[:n],
+    # searching outwards from a[hint]; the k with a[k-1] < key <= a[k], or a[k-1] <= key < a[k]
+    ofs = 1
+    last = 0
+    if goes_before(kind, d, cls, key, _rt.word(a, hint), right):
+        # right, until a[hint + ofs] does not go before key
+        mx = n - hint
+        while ofs < mx and goes_before(kind, d, cls, key, _rt.word(a, hint + ofs), right):
+            last = ofs
+            ofs = (ofs << 1) + 1
+        if ofs > mx:
+            ofs = mx
+        last += hint
+        ofs += hint
+    else:
+        # left, until a[hint - ofs] goes before key
+        mx = hint + 1
+        while ofs < mx and not goes_before(kind, d, cls, key, _rt.word(a, hint - ofs), right):
+            last = ofs
+            ofs = (ofs << 1) + 1
+        if ofs > mx:
+            ofs = mx
+        k = last
+        last = hint - ofs
+        ofs = hint - k
+    last += 1
+    while last < ofs:
+        m = last + ((ofs - last) >> 1)
+        if goes_before(kind, d, cls, key, _rt.word(a, m), right):
+            last = m + 1
+        else:
+            ofs = m
+    return ofs
+
+
+@_rt.unchecked
+def getmem(ms: _rt.Ptr, kind: int, need: int) -> _rt.Ptr:
+    # merge_getmem, growing geometrically (ints and floats: nothing in it to scan)
+    if need > _rt.word(ms, 1):
+        nt = need if need > 2 * _rt.word(ms, 1) else 2 * _rt.word(ms, 1)
+        _rt.put(ms, 1, nt)
+        t = pys_alloc_atomic(nt * 8) if kind == 1 or kind == 2 else pys_alloc(nt * 8)
+        _rt.put(ms, 0, _rt.addr(t))
+    return _rt.ptr(_rt.word(ms, 0))
+
+
+@_rt.inline
+@_rt.unchecked
+def merge_lo(ms: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, a: _rt.Ptr, na: int, nb: int, keep: bool) -> None:
+    # na <= nb: run a goes to the buffer, and the merge fills a[:na + nb] from the left. a's
+    # items are at t[pi:], b's at a[bi:], the next slot is a[di]
+    t = getmem(ms, kind, na)
+    _rt.cpy(t, a, na * 8)
+    di = 0
+    pi = 0
+    bi = na
+    mg = _rt.word(ms, 2)
+    _rt.put(a, di, _rt.word(a, bi))
+    di += 1
+    bi += 1
+    nb -= 1
+    end = 1 if nb == 0 else 2 if na == 1 else 0  # (1: done, 2: the last of a goes after b)
+    while end == 0:
+        ac = 0  # (the times a and b won in a row)
+        bc = 0
+        if kind == 1 or kind == 2:
+            while True:
+                # one item at a time: scalars by selects. A step moves one side, and the loop
+                # takes all of CPython's exits
+                x = _rt.word(a, bi)
+                y = _rt.word(t, pi)
+                w = 1 if islt(kind, d, cls, x, y) else 0
+                _rt.put(a, di, x if w != 0 else y)
+                di += 1
+                bi += w
+                nb -= w
+                pi += 1 - w
+                na -= 1 - w
+                bc = bc + 1 if w != 0 else 0
+                ac = 0 if w != 0 else ac + 1
+                if nb == 0 or na <= 1 or ac >= mg or bc >= mg:
+                    break
+        else:
+            while True:
+                # the others by branches, which let the CPU fetch their data early
+                if keep:
+                    pys_rt_sort_note(_rt.at(a, di), _rt.at(t, pi), na)
+                if islt(kind, d, cls, _rt.word(a, bi), _rt.word(t, pi)):
+                    _rt.put(a, di, _rt.word(a, bi))
+                    di += 1
+                    bi += 1
+                    bc += 1
+                    ac = 0
+                    nb -= 1
+                    if nb == 0 or bc >= mg:
+                        break
+                else:
+                    _rt.put(a, di, _rt.word(t, pi))
+                    di += 1
+                    pi += 1
+                    ac += 1
+                    bc = 0
+                    na -= 1
+                    if na == 1 or ac >= mg:
+                        break
+        if nb == 0:
+            end = 1
+            break
+        if na == 1:
+            end = 2
+            break
+        mg += 1
+        while True:
+            # galloping
+            mg -= 1 if mg > 1 else 0
+            _rt.put(ms, 2, mg)
+            if keep:
+                pys_rt_sort_note(_rt.at(a, di), _rt.at(t, pi), na)
+            k = gallop(kind, d, cls, _rt.word(a, bi), _rt.at(t, pi), na, 0, True)
+            ac = k
+            if k != 0:
+                _rt.cpy(_rt.at(a, di), _rt.at(t, pi), k * 8)
+                di += k
+                pi += k
+                na -= k
+                if na == 1:
+                    end = 2
+                    break
+                if na == 0:
+                    end = 1
+                    break
+            _rt.put(a, di, _rt.word(a, bi))
+            di += 1
+            bi += 1
+            nb -= 1
+            if nb == 0:
+                end = 1
+                break
+            if keep:
+                pys_rt_sort_note(_rt.at(a, di), _rt.at(t, pi), na)
+            k = gallop(kind, d, cls, _rt.word(t, pi), _rt.at(a, bi), nb, 0, False)
+            bc = k
+            if k != 0:
+                _rt.move(_rt.at(a, di), _rt.at(a, bi), k * 8)
+                di += k
+                bi += k
+                nb -= k
+                if nb == 0:
+                    end = 1
+                    break
+            _rt.put(a, di, _rt.word(t, pi))
+            di += 1
+            pi += 1
+            na -= 1
+            if na == 1:
+                end = 2
+                break
+            if ac < 7 and bc < 7:  # (MIN_GALLOP)
+                break
+        if end != 0:
+            break
+        mg += 1  # (leaving galloping mode is penalized)
+        _rt.put(ms, 2, mg)
+    if end == 1:
+        if na != 0:
+            _rt.cpy(_rt.at(a, di), _rt.at(t, pi), na * 8)
+    else:
+        _rt.move(_rt.at(a, di), _rt.at(a, bi), nb * 8)
+        _rt.put(a, di + nb, _rt.word(t, pi))
+
+
+@_rt.inline
+@_rt.unchecked
+def merge_hi(ms: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, a: _rt.Ptr, na: int, nb: int, keep: bool) -> None:
+    # na > nb: run b goes to the buffer, and the merge fills a[:na + nb] from the right. The next
+    # slot is a[di - 1], a's last item a[ai - 1], b's t[bi - 1]
+    t = getmem(ms, kind, nb)
+    _rt.cpy(t, _rt.at(a, na), nb * 8)
+    di = na + nb
+    ai = na
+    bi = nb
+    mg = _rt.word(ms, 2)
+    di -= 1
+    ai -= 1
+    _rt.put(a, di, _rt.word(a, ai))
+    na -= 1
+    end = 1 if na == 0 else 2 if nb == 1 else 0  # (1: done, 2: the first of b goes before a)
+    while end == 0:
+        ac = 0
+        bc = 0
+        if kind == 1 or kind == 2:
+            while True:
+                x = _rt.word(t, bi - 1)
+                y = _rt.word(a, ai - 1)
+                w = 1 if islt(kind, d, cls, x, y) else 0
+                di -= 1
+                _rt.put(a, di, y if w != 0 else x)
+                ai -= w
+                na -= w
+                bi -= 1 - w
+                nb -= 1 - w
+                ac = ac + 1 if w != 0 else 0
+                bc = 0 if w != 0 else bc + 1
+                if na == 0 or nb <= 1 or ac >= mg or bc >= mg:
+                    break
+        else:
+            while True:
+                if keep:
+                    pys_rt_sort_note(_rt.at(a, di - nb), t, nb)
+                if islt(kind, d, cls, _rt.word(t, bi - 1), _rt.word(a, ai - 1)):
+                    di -= 1
+                    ai -= 1
+                    _rt.put(a, di, _rt.word(a, ai))
+                    ac += 1
+                    bc = 0
+                    na -= 1
+                    if na == 0 or ac >= mg:
+                        break
+                else:
+                    di -= 1
+                    bi -= 1
+                    _rt.put(a, di, _rt.word(t, bi))
+                    bc += 1
+                    ac = 0
+                    nb -= 1
+                    if nb == 1 or bc >= mg:
+                        break
+        if na == 0:
+            end = 1
+            break
+        if nb == 1:
+            end = 2
+            break
+        mg += 1
+        while True:
+            mg -= 1 if mg > 1 else 0
+            _rt.put(ms, 2, mg)
+            if keep:
+                pys_rt_sort_note(_rt.at(a, di - nb), t, nb)
+            k = na - gallop(kind, d, cls, _rt.word(t, bi - 1), a, na, na - 1, True)
+            ac = k
+            if k != 0:
+                di -= k
+                ai -= k
+                _rt.move(_rt.at(a, di), _rt.at(a, ai), k * 8)
+                na -= k
+                if na == 0:
+                    end = 1
+                    break
+            di -= 1
+            bi -= 1
+            _rt.put(a, di, _rt.word(t, bi))
+            nb -= 1
+            if nb == 1:
+                end = 2
+                break
+            if keep:
+                pys_rt_sort_note(_rt.at(a, di - nb), t, nb)
+            k = nb - gallop(kind, d, cls, _rt.word(a, ai - 1), t, nb, nb - 1, False)
+            bc = k
+            if k != 0:
+                di -= k
+                bi -= k
+                _rt.cpy(_rt.at(a, di), _rt.at(t, bi), k * 8)
+                nb -= k
+                if nb == 1:
+                    end = 2
+                    break
+                if nb == 0:
+                    end = 1
+                    break
+            di -= 1
+            ai -= 1
+            _rt.put(a, di, _rt.word(a, ai))
+            na -= 1
+            if na == 0:
+                end = 1
+                break
+            if ac < 7 and bc < 7:
+                break
+        if end != 0:
+            break
+        mg += 1
+        _rt.put(ms, 2, mg)
+    if end == 1:
+        if nb != 0:
+            _rt.cpy(_rt.at(a, di - nb), t, nb * 8)
+    else:
+        di -= na
+        ai -= na
+        _rt.move(_rt.at(a, di), _rt.at(a, ai), na * 8)
+        _rt.put(a, di - 1, _rt.word(t, bi - 1))
+
+
+@_rt.noinline
+@_rt.unchecked
+def merge_keep(ms: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, a: _rt.Ptr, na: int, nb: int) -> None:
+    # the merges that note where the items only in the buffer go back (a program with try or with)
+    if na <= nb:
+        merge_lo(ms, kind, d, cls, a, na, nb, True)
+    else:
+        merge_hi(ms, kind, d, cls, a, na, nb, True)
+
+
+@_rt.noinline
+@_rt.unchecked
+def merge_at(ms: _rt.Ptr, items: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, i: int) -> None:
+    # merge pending runs i and i + 1
+    r = 5 + 3 * i
+    a = _rt.at(items, _rt.word(ms, r))
+    na = _rt.word(ms, r + 1)
+    nb = _rt.word(ms, r + 4)
+    _rt.put(ms, r + 1, na + nb)
+    if i == _rt.word(ms, 3) - 3:
+        _rt.put(ms, r + 3, _rt.word(ms, r + 6))
+        _rt.put(ms, r + 4, _rt.word(ms, r + 7))
+        _rt.put(ms, r + 5, _rt.word(ms, r + 8))
+    _rt.put(ms, 3, _rt.word(ms, 3) - 1)
+    # a[:k] and then b[nb:] are in place already
+    k = gallop(kind, d, cls, _rt.word(a, na), a, na, 0, True)
+    a = _rt.at(a, k)
+    na -= k
+    if na == 0:
+        return
+    nb = gallop(kind, d, cls, _rt.word(a, na - 1), _rt.at(a, na), nb, nb - 1, False)
+    if nb == 0:
+        return
+    if pys_rt_eh() != 0 and not _rt.null(pys_rt_keep_u()):
+        merge_keep(ms, kind, d, cls, a, na, nb)
+        pys_rt_sort_noted()  # (every item is in the array again)
+    elif na <= nb:
+        merge_lo(ms, kind, d, cls, a, na, nb, False)
+    else:
+        merge_hi(ms, kind, d, cls, a, na, nb, False)
+
+
+@_rt.unchecked
+def found_new_run(ms: _rt.Ptr, items: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, n2: int) -> None:
+    # powersort: merge the runs below of greater power than the boundary before a new run of n2
+    np = _rt.word(ms, 3)
+    if np == 0:
+        return
+    r = 5 + 3 * (np - 1)
+    n = _rt.word(ms, 4)
+    a = 2 * _rt.word(ms, r) + _rt.word(ms, r + 1)  # (powerloop: twice the two runs' midpoints)
+    b = a + _rt.word(ms, r + 1) + n2
+    power = 0
+    while True:
+        # the first bit where a/n and b/n differ
+        power += 1
+        if a >= n:
+            a -= n
+            b -= n
+        elif b >= n:
+            break
+        a <<= 1
+        b <<= 1
+    while _rt.word(ms, 3) > 1 and _rt.word(ms, 5 + 3 * (_rt.word(ms, 3) - 2) + 2) > power:
+        merge_at(ms, items, kind, d, cls, _rt.word(ms, 3) - 2)
+    _rt.put(ms, 5 + 3 * (_rt.word(ms, 3) - 1) + 2, power)
+
+
+@_rt.unchecked
+def list_has_big(l: _rt.Ptr) -> bool:
+    # does l hold an item past 64 bits
+    if not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0:
+        for i in range(_rt.get(l, "List.len")):
+            if not _rt.null(pys_rt_lbig(l, i)):
+                return True
+    return False
+
+
+@_rt.unchecked
+def pys_list_sort_r(l: _rt.Ptr, d: str, reverse: int) -> None:
+    if pys_rt_big_list(l) != 0 and not list_has_big(l):
+        # (promoting ints that fit: no companion entry to move)
+        ids = _rt.getp(l, "List.ids")
+        _rt.setp(l, "List.ids", _rt.nil())
+        pys_list_sort_r(l, d, reverse)
+        _rt.setp(l, "List.ids", ids)
+        return
+    if pys_rt_big_list(l) != 0:
+        pys_rt_big_sort(l, d, reverse)
+        return
+    if not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0:
+        # Numeric comparisons cannot call user code. Records of the number and its box move
+        # through the same stable timsort, which keeps NaNs' order. They sort by K and the items'
+        # whole descriptor (K?i for int | None: K? alone would compare the boxes), and the list
+        # gives its items up meanwhile, as for key=, so that a comparison with None that raises
+        # leaves them in the order the sort reached
+        dn = len(d)
+        kd = pys_rt_raw(_rt.sizeof("Str") + dn + 2)
+        _rt.set(kd, "Str.len", dn + 1)
+        _rt.set(kd, "Str.dict_hash", 0)
+        _rt.set(kd, "Str.chars1", dn + 2)
+        _rt.put_byte(str_bytes(_rt.as_str(kd)), 0, ord("K"))
+        _rt.cpy(_rt.offset(str_bytes(_rt.as_str(kd)), 1), str_bytes(d), dn + 1)
+        t = pys_list_take(l)
+        pys_list_sort_r(pys_list_keyed(t, t, 1), _rt.as_str(kd), reverse)
+        pys_list_give(t)
+        return
+    pys_rt_sort_items(l, d, reverse)
+
+
+@_rt.unchecked
+def pys_rt_sort_items(l: _rt.Ptr, d: str, reverse: int) -> None:
+    # the timsort of l's items, which have no companion to move with them (runtime.c's big_sort
+    # sorts the ints that fit with it)
+    n = _rt.get(l, "List.len")
+    cap = _rt.get(l, "List.cap")
+    a = _rt.getp(l, "List.a")
+    c = _rt.byte_at(str_bytes(d), 0)
+    kind = 1 if c == ord("i") or c == ord("b") else 2 if c == ord("f") else 3 if c == ord("s") else 4 if c == ord("O") else 0
+    cls = pys_rt_ocls(_rt.offset(str_bytes(d), 1)) if c == ord("O") else 0
+    ms = _rt.words(197)
+    _rt.put(ms, 0, 0)
+    _rt.put(ms, 1, 0)
+    _rt.put(ms, 2, 7)  # (MIN_GALLOP)
+    _rt.put(ms, 3, 0)
+    _rt.put(ms, 4, n)
+    eh = pys_rt_eh()
+    u = _rt.nil()
+    outer = pys_rt_keep_u()
+    if eh != 0 and n > 1 and (kind == 4 or kind == 0):
+        u = pys_rt_sort_guard(l, a, n, cap, 1 if reverse != 0 else 0)  # (a comparison may raise into a try)
+    if eh != 0:
+        pys_rt_set_keep_u(u)
+    _rt.set(l, "List.len", 0)
+    _rt.set(l, "List.cap", 0)
+    _rt.setp(l, "List.a", pys_rt_sorting())
+    if n > 1:
+        if reverse != 0:
+            rev_words(a, n)  # (reverse=True: reverse, sort stably, reverse back)
+        m = n
+        r = 0
+        while m >= 64:
+            # merge_compute_minrun
+            r |= m & 1
+            m >>= 1
+        m += r
+        lo = 0
+        while lo < n:
+            k = count_run(kind, str_bytes(d), cls, _rt.at(a, lo), n - lo)
+            if k < m:
+                f = n - lo if n - lo < m else m
+                binarysort(kind, str_bytes(d), cls, _rt.at(a, lo), f, k)  # (extended to minrun)
+                k = f
+            found_new_run(ms, a, kind, str_bytes(d), cls, k)
+            np = _rt.word(ms, 3)
+            _rt.put(ms, 5 + 3 * np, lo)
+            _rt.put(ms, 6 + 3 * np, k)
+            _rt.put(ms, 7 + 3 * np, 0)
+            _rt.put(ms, 3, np + 1)
+            lo += k
+        while _rt.word(ms, 3) > 1:
+            # merge_force_collapse
+            i = _rt.word(ms, 3) - 2
+            if i > 0 and _rt.word(ms, 5 + 3 * (i - 1) + 1) < _rt.word(ms, 5 + 3 * (i + 1) + 1):
+                i -= 1
+            merge_at(ms, a, kind, str_bytes(d), cls, i)
+        if reverse != 0:
+            rev_words(a, n)
+    if eh != 0:
+        pys_rt_set_keep_u(outer)
+        if not _rt.null(u):
+            pys_unwind_pop()
+    if _rt.addr(_rt.getp(l, "List.a")) != _rt.addr(pys_rt_sorting()):
+        # (items added meanwhile are dropped, as in CPython)
+        if eh != 0:
+            _rt.set(l, "List.len", n)
+            _rt.set(l, "List.cap", cap)
+            _rt.setp(l, "List.a", a)
+        raise ValueError("list modified during sort")
+    _rt.set(l, "List.len", n)
+    _rt.set(l, "List.cap", cap)
+    _rt.setp(l, "List.a", a)
+
+
+def pys_list_sort(l: _rt.Ptr, d: str) -> None:
+    pys_list_sort_r(l, d, 0)
+
+
+@_rt.unchecked
+def pys_list_keyed(l: _rt.Ptr, keys: _rt.Ptr, taken: int) -> _rt.Ptr:
+    # key= (sorted(xs, key=f), xs.sort(key=f)): CPython sorts the keys and moves the values with
+    # them. Here each key and its value make a record {key, value}, and a list of the records
+    # sorts by the descriptor K followed by the keys' (opv compares two records' first slots),
+    # so that the sort makes CPython's comparisons, in its order; the values go back in the
+    # records' order (pys_list_unkey). xs.sort(key=f) gives its items up while compiled code
+    # calls f on each (pys_list_take, runtime.c's, with the unwind action that gives them back).
+    # A list of numbers with identities sorts through the same records, its items their own keys,
+    # so each box moves with its number
+    if not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0:
+        pys_list_identity(l, _rt.word(_rt.getp(l, "List.ids"), 0))
+    if list_has_big(keys):
+        keys = pys_rt_big_ranks(keys)  # (ints past 64 bits: sorted by their ranks)
+    n = _rt.get(l, "List.len")
+    boxed = not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0
+    width = 3 if boxed else 2
+    if boxed and n > _rt.udiv(9223372036854775799, width * 8):
+        pys_rt_oom()
+    r = pys_alloc(n * width * 8 + 8)
+    p = pys_list_new(n)
+    for i in range(n):
+        _rt.put(r, width * i, _rt.word(_rt.getp(keys, "List.a"), i))
+        _rt.put(r, width * i + 1, _rt.word(_rt.getp(l, "List.a"), i))
+        if boxed:
+            _rt.put(r, width * i + 2, _rt.word(_rt.getp(l, "List.ids"), i + 1))
+        _rt.put(_rt.getp(p, "List.a"), i, _rt.addr(_rt.at(r, width * i)))
+    _rt.set(p, "List.len", n)
+    if taken != 0:
+        pys_rt_taken_records(l, p)  # (l is what pys_list_take returned)
+    return p
+
+
+@_rt.unchecked
+def pys_list_unkey(l: _rt.Ptr, p: _rt.Ptr) -> None:
+    # the values of the sorted records p back into l
+    for i in range(_rt.get(p, "List.len")):
+        rec = _rt.ptr(_rt.word(_rt.getp(p, "List.a"), i))
+        _rt.put(_rt.getp(l, "List.a"), i, _rt.word(rec, 1))
+        if not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0:
+            _rt.put(_rt.getp(l, "List.ids"), i + 1, _rt.word(rec, 2))
 
 
 # ---- lists made of a range and of a bytes
@@ -6768,7 +7877,6 @@ def pys_rt_mpz_digits(m: _rt.Ptr) -> _rt.Ptr: ...
 def pys_rt_mpz_cmp_float(m: _rt.Ptr, x: float) -> int: ...
 def pys_big_cmp(alo: int, ahi: _rt.Ptr, blo: int, bhi: _rt.Ptr) -> int: ...
 def pys_str_float(x: float) -> str: ...
-def pys_str_cmp(a: str, b: str) -> int: ...
 def pys_rt_printable(c: int) -> int: ...
 def pys_rt_rec_deep(cmp: int) -> None: ...
 def pys_rt_digits_deep() -> None: ...
@@ -8832,3 +9940,631 @@ def pys_str_mul(a: str, n: int) -> str:
 
 def pys_bytes_mul(a: str, n: int) -> str:
     return pys_str_mul(a, n)
+
+
+# ---------- strs: chr(), ord(), %c, items, byte slices and comparison ----------
+# A str holds bytes; these work on them, as bytes objects' do. The code-point indexing of str
+# (pys_text_get, pys_text_slice) is runtime.c's, with its position hints. A 1-byte str is
+# runtime.c's cached one (pys_rt_byte1, the collector's root ch1) and the empty slice its one
+# empty str (pys_rt_str0), so that the parts of ",,,".split(",") are no new strs.
+
+
+def pys_rt_byte1(c: int) -> str: ...
+def pys_rt_str0() -> str: ...
+def pys_rt_ord_error(n: int) -> None: ...
+
+
+@_rt.unchecked
+def utf8_wide(c: int) -> str:
+    # code point c, 128 or more, in UTF-8: utf8() without its chr(), which is pys_chr
+    n = 2 if c < 2048 else 3 if c < 65536 else 4
+    r = _rt.str_new(n)
+    _rt.str_put(r, 0, (c >> 6 * (n - 1)) | (65280 >> n & 255))
+    for i in range(1, n):
+        _rt.str_put(r, i, 128 | (c >> 6 * (n - 1 - i) & 63))
+    return _rt.str_done(r)
+
+
+@_rt.unchecked
+def pys_chr(c: int) -> str:
+    # below 256 the byte itself (str holds bytes); above, UTF-8
+    if c < 0 or c > 1114111:
+        raise ValueError("chr() arg not in range(0x110000)")
+    if c > 255:
+        return utf8_wide(c)
+    return pys_rt_byte1(c)
+
+
+@_rt.unchecked
+def pys_ord(s: str) -> int:
+    # a byte, or one UTF-8 encoded character
+    n = len(s)
+    if n != 0:
+        r = uchar(s, 0, n)
+        if r & 7 == n:
+            return r >> 3
+    m = 0
+    i = 0
+    while i < n:
+        i += uchar(s, i, n) & 7
+        m += 1
+    pys_rt_ord_error(m)
+    return -1  # (not reached)
+
+
+@_rt.unchecked
+def pys_pct_char(s: str) -> str:
+    # "%c" % s: s must be one character, as for ord()
+    if len(s) == 0 or uchar(s, 0, len(s)) & 7 != len(s):
+        raise TypeError("%c requires int or char")
+    return s
+
+
+@_rt.unchecked
+def pys_pct_chr(c: int) -> str:
+    # "%c" % i: the character, UTF-8 encoded also below 256 (unlike chr())
+    if c < 0 or c > 1114111:
+        raise OverflowError("%c arg not in range(0x110000)")
+    return pys_rt_byte1(c) if c < 128 else utf8_wide(c)
+
+
+@_rt.unchecked
+def pys_str_get(s: str, i: int) -> str:
+    n = len(s)
+    if i < 0:
+        i += n
+    if i < 0 or i >= n:
+        raise IndexError("string index out of range")
+    return pys_rt_byte1(_rt.byte_at(str_bytes(s), i))
+
+
+@_rt.unchecked
+def pys_bytes_get(s: str, i: int) -> int:
+    # b[i] of a bytes object: an int
+    n = len(s)
+    if i < 0:
+        i += n
+    if i < 0 or i >= n:
+        raise IndexError("index out of range")
+    return _rt.byte_at(str_bytes(s), i)
+
+
+@_rt.unchecked
+def short_slice(s: str, lo: int, n: int) -> str:
+    # a slice of n bytes, 0 or 1, from lo (unread for 0, which may be past either end)
+    return pys_rt_byte1(_rt.byte_at(str_bytes(s), lo)) if n != 0 else pys_rt_str0()
+
+
+@_rt.unchecked
+def pys_str_slice(s: str, lo: int, hi: int) -> str:
+    # all of s is s itself, as in CPython: s[:], a strip that strips nothing
+    lo = span_lo(lo, len(s))
+    hi = span_hi(hi, len(s))
+    if hi < lo:
+        hi = lo
+    n = hi - lo
+    if n == len(s):
+        return s
+    if n < 2:
+        return short_slice(s, lo, n)
+    return pys_str(_rt.offset(str_bytes(s), lo), n)
+
+
+@_rt.unchecked
+def pys_str_slice_step(s: str, lo: int, hi: int, st: int) -> str:
+    # s[lo:hi:st], over bytes as s[lo:hi] is
+    st = slice_step(st)
+    lo = slice_lo(lo, st, len(s))
+    n = slice_count(lo, hi, st, len(s))
+    if st == 1 and n == len(s):
+        return s
+    if n < 2:
+        return short_slice(s, lo, n)
+    if st == 1:
+        return pys_str(_rt.offset(str_bytes(s), lo), n)
+    r = pys_rt_raw(_rt.sizeof("Str") + n + 1)
+    _rt.set(r, "Str.len", n)
+    _rt.set(r, "Str.dict_hash", 0)
+    d = str_bytes(_rt.as_str(r))
+    p = str_bytes(s)
+    j = lo
+    bits = 0
+    for i in range(n):
+        # (j steps past the slice's last byte once, so it wraps rather than checks)
+        c = _rt.byte_at(p, j)
+        _rt.put_byte(d, i, c)
+        bits |= c
+        j = _rt.wrap_add(j, st)
+    _rt.put_byte(d, n, 0)
+    _rt.set(r, "Str.chars1", n + 1 if bits < 128 else 0)
+    return _rt.as_str(r)
+
+
+def pys_bytes_slice(s: str, lo: int, hi: int) -> str:
+    return pys_str_slice(s, lo, hi)
+
+
+def pys_bytes_slice_step(s: str, lo: int, hi: int, st: int) -> str:
+    return pys_str_slice_step(s, lo, hi, st)
+
+
+@_rt.unchecked
+def pys_str_eq(a: str, b: str) -> int:
+    if _rt.addr(a) == _rt.addr(b):
+        return 1
+    if len(a) != len(b):
+        return 0
+    return 1 if _rt.cmp(str_bytes(a), str_bytes(b), len(a)) == 0 else 0
+
+
+@_rt.unchecked
+def pys_str_cmp(a: str, b: str) -> int:
+    # memcmp's order of the bytes, then the shorter first
+    c = _rt.cmp(str_bytes(a), str_bytes(b), len(a) if len(a) < len(b) else len(b))
+    if c != 0:
+        return c
+    return (1 if len(a) > len(b) else 0) - (1 if len(a) < len(b) else 0)
+
+
+# ---------- strs by code point: items, slices, searches and cursors (runtime.c's text_*) ----------
+# Outside runtime mode a str's items, slices and searches count code points (TEXT_OPS). A str
+# caches its count (chars1, 0 until pys_text_len counts it, whose ASCII runs runtime.c reads a word
+# at a time). An ASCII str's byte offsets are its indices. Another's last position reached, a byte
+# offset and its code point's index, is a hint in a table of runtime.c's (pys_rt_text_hint gives
+# its slot, for a static's address), so that nearby items, slices and searches walk from there.
+# The table is weak: the collector clears it, and so does an append in place (pys_str_iadd).
+# pys_rt_text_probe counts the steps of a walk for tools/unicodeprobe.c, which calls
+# pys_rt_text_offset and pys_rt_text_tail too; else it is nothing.
+
+
+def pys_rt_text_hint(s: str) -> _rt.Ptr: ...
+def pys_rt_text_probe() -> None: ...
+
+
+@_rt.inline
+@_rt.unchecked
+def text_hint(s: str) -> _rt.Ptr:
+    # s's hint, which starts at its first character where the slot held another str's
+    h = pys_rt_text_hint(s)
+    if _rt.addr(_rt.getp(h, "TextHint.s")) != _rt.addr(s):
+        _rt.setp(h, "TextHint.s", _rt.ptr(_rt.addr(s)))
+        _rt.set(h, "TextHint.byte", 0)
+        _rt.set(h, "TextHint.point", 0)
+    return h
+
+
+@_rt.unchecked
+def text_before(s: str, at: int) -> int:
+    # the byte offset of the character before byte offset at, a character's boundary above 0
+    p = str_bytes(s)
+    if _rt.byte_at(p, at - 1) < 128:
+        return at - 1
+    start = at - 1
+    for _ in range(3):  # (back over at most 3 continuation bytes: a fixed count, which unrolls)
+        if start == 0 or _rt.byte_at(p, start) & 192 != 128:
+            break
+        start -= 1
+    return start if u8_point(_rt.offset(p, start), at - start) & 7 == at - start else at - 1
+
+
+@_rt.unchecked
+def pys_rt_text_offset(s: str, n: int) -> int:
+    # the byte offset of code point n of a counted s, 0 <= n <= its count
+    if _rt.get(s, "Str.chars1") == len(s) + 1 or n == 0:
+        return n
+    count = _rt.get(s, "Str.chars1") - 1
+    if n == count:
+        return len(s)  # (the default ends of searches and slices keep an interior hint)
+    h = text_hint(s)
+    at = _rt.get(h, "TextHint.byte")
+    point = _rt.get(h, "TextHint.point")
+    distance = point - n if point > n else n - point
+    if n < distance:
+        at = 0
+        point = 0
+        distance = n
+    if count - n < distance:
+        at = len(s)
+        point = count
+    while point < n:
+        pys_rt_text_probe()
+        at += u8_point(_rt.offset(str_bytes(s), at), len(s) - at) & 7
+        point += 1
+    while point > n:
+        pys_rt_text_probe()
+        at = text_before(s, at)
+        point -= 1
+    _rt.set(h, "TextHint.byte", at)
+    _rt.set(h, "TextHint.point", point)
+    return at
+
+
+@_rt.unchecked
+def text_index(s: str, at: int) -> int:
+    # the code-point index at byte offset at, a character's boundary of a counted s (rounded up
+    # for a needle of raw invalid bytes)
+    if _rt.get(s, "Str.chars1") == len(s) + 1 or at == 0:
+        return at
+    count = _rt.get(s, "Str.chars1") - 1
+    if at == len(s):
+        return count
+    h = text_hint(s)
+    byte = _rt.get(h, "TextHint.byte")
+    point = _rt.get(h, "TextHint.point")
+    distance = byte - at if byte > at else at - byte
+    if at < distance:
+        byte = 0
+        point = 0
+        distance = at
+    if len(s) - at < distance:
+        byte = len(s)
+        point = count
+    while byte < at:
+        pys_rt_text_probe()
+        byte += u8_point(_rt.offset(str_bytes(s), byte), len(s) - byte) & 7
+        point += 1
+    while byte > at:
+        pys_rt_text_probe()
+        before = text_before(s, byte)
+        if before < at:
+            break
+        byte = before
+        point -= 1
+    _rt.set(h, "TextHint.byte", byte)
+    _rt.set(h, "TextHint.point", point)
+    return point
+
+
+@_rt.unchecked
+def text_char(s: str, at: int) -> str:
+    # the character at byte offset at, a str of its own: one byte's is runtime.c's one str of it
+    k = u8_point(_rt.offset(str_bytes(s), at), len(s) - at) & 7
+    r = pys_rt_byte1(_rt.byte_at(str_bytes(s), at)) if k == 1 else pys_str(_rt.offset(str_bytes(s), at), k)
+    _rt.set(r, "Str.chars1", 2)
+    return r
+
+
+@_rt.unchecked
+def pys_text_chr(c: int) -> str:
+    if c < 0 or c > 1114111:
+        raise ValueError("chr() arg not in range(0x110000)")
+    r = pys_rt_byte1(c) if c < 128 else utf8_wide(c)
+    _rt.set(r, "Str.chars1", 2)
+    return r
+
+
+@_rt.unchecked
+def pys_text_get(s: str, i: int) -> str:
+    n = pys_text_len(s)
+    if i < 0:
+        i += n
+    if i < 0 or i >= n:
+        raise IndexError("string index out of range")
+    if _rt.get(s, "Str.chars1") == len(s) + 1:
+        return pys_rt_byte1(_rt.byte_at(str_bytes(s), i))
+    return text_char(s, pys_rt_text_offset(s, i))
+
+
+@_rt.unchecked
+def pys_text_ord_at(s: str, i: int) -> int:
+    # ord(s[i])
+    n = pys_text_len(s)
+    if i < 0:
+        i += n
+    if i < 0 or i >= n:
+        raise IndexError("string index out of range")
+    if _rt.get(s, "Str.chars1") == len(s) + 1:
+        return _rt.byte_at(str_bytes(s), i)
+    at = pys_rt_text_offset(s, i)
+    return u8_point(_rt.offset(str_bytes(s), at), len(s) - at) >> 3
+
+
+@_rt.unchecked
+def pys_text_at(s: str, at: int) -> str:
+    # the character at linear iteration's byte cursor, always a character's boundary
+    if at < 0 or at >= len(s):
+        raise IndexError("string index out of range")
+    c = _rt.byte_at(str_bytes(s), at)
+    if c < 128:
+        return pys_rt_byte1(c)
+    return text_char(s, at)
+
+
+@_rt.unchecked
+def pys_text_next(s: str, at: int) -> int:
+    if at < 0 or at >= len(s):
+        raise IndexError("string index out of range")
+    if _rt.byte_at(str_bytes(s), at) < 128:
+        return at + 1
+    return at + (u8_point(_rt.offset(str_bytes(s), at), len(s) - at) & 7)
+
+
+@_rt.unchecked
+def pys_text_prev(s: str, at: int) -> int:
+    if at == 0:
+        return -1  # (an exhausted reverse iterator)
+    if at < 0 or at > len(s):
+        raise IndexError("string index out of range")
+    return text_before(s, at)
+
+
+@_rt.unchecked
+def pys_text_slice(s: str, lo: int, hi: int) -> str:
+    n = pys_text_len(s)
+    lo = span_lo(lo, n)
+    hi = span_hi(hi, n)
+    if hi < lo:
+        hi = lo
+    r = pys_str_slice(s, pys_rt_text_offset(s, lo), pys_rt_text_offset(s, hi))
+    _rt.set(r, "Str.chars1", hi - lo + 1)
+    return r
+
+
+@_rt.unchecked
+def text_selected(i: int, lo: int, st: int, n: int) -> bool:
+    # is code point i among the n of [lo::st]
+    if st > 0:
+        return i >= lo and _rt.udiv(i - lo, st) < n and _rt.udiv(i - lo, st) * st == i - lo
+    return i <= lo and _rt.udiv(lo - i, -st) < n and _rt.udiv(lo - i, -st) * -st == lo - i
+
+
+@_rt.unchecked
+def pys_text_slice_step(s: str, lo: int, hi: int, st: int) -> str:
+    count = pys_text_len(s)
+    st = slice_step(st)
+    lo = slice_lo(lo, st, count)
+    n = slice_count(lo, hi, st, count)
+    if n == 0:
+        return pys_rt_str0()
+    if st == 1:
+        return pys_text_slice(s, lo, lo + n)
+    if count == len(s):
+        return pys_str_slice_step(s, lo, hi, st)
+    # Two linear passes: the exact number of bytes, then the selected characters. A negative step
+    # fills from the end, without reversing a UTF-8 sequence
+    p = str_bytes(s)
+    m = 0
+    chars1 = n + 1
+    at = 0
+    i = 0
+    while at < len(s):
+        k = u8_point(_rt.offset(str_bytes(s), at), len(s) - at) & 7
+        if text_selected(i, lo, st, n):
+            m += k
+            # (raw bytes of a malformed sequence may join into a valid one at a new seam: only
+            # whole characters keep the count)
+            if k == 1 and _rt.byte_at(p, at) >= 128:
+                chars1 = 0
+        at += k
+        i += 1
+    r = pys_rt_raw(_rt.sizeof("Str") + m + 1)
+    _rt.set(r, "Str.len", m)
+    _rt.set(r, "Str.dict_hash", 0)
+    _rt.set(r, "Str.chars1", chars1)
+    d = str_bytes(_rt.as_str(r))
+    out = 0 if st > 0 else m
+    at = 0
+    i = 0
+    while at < len(s):
+        k = u8_point(_rt.offset(str_bytes(s), at), len(s) - at) & 7
+        if text_selected(i, lo, st, n):
+            if st < 0:
+                out -= k
+            _rt.cpy(_rt.offset(d, out), _rt.offset(p, at), k)
+            if st > 0:
+                out += k
+        at += k
+        i += 1
+    _rt.put_byte(d, m, 0)
+    return _rt.as_str(r)
+
+
+@_rt.unchecked
+def text_lo(st: int, n: int) -> int:
+    # a search's start within 0.., and text_hi its end within 0..n: unlike a slice's, a start
+    # past the end does not match an empty needle
+    if st < 0:
+        st += n
+        if st < 0:
+            return 0
+    return st
+
+
+@_rt.unchecked
+def text_hi(en: int, n: int) -> int:
+    if en > n:
+        return n
+    return text_lo(en, n)
+
+
+@_rt.unchecked
+def pys_text_find(s: str, p: str, st: int, en: int) -> int:
+    n = pys_text_len(s)
+    st = text_lo(st, n)
+    en = text_hi(en, n)
+    if st > en:
+        return -1
+    at = pys_str_find(s, p, pys_rt_text_offset(s, st), pys_rt_text_offset(s, en))
+    return -1 if at < 0 else text_index(s, at)
+
+
+@_rt.unchecked
+def pys_text_rfind(s: str, p: str, st: int, en: int) -> int:
+    n = pys_text_len(s)
+    st = text_lo(st, n)
+    en = text_hi(en, n)
+    if st > en:
+        return -1
+    at = pys_str_rfind(s, p, pys_rt_text_offset(s, st), pys_rt_text_offset(s, en))
+    return -1 if at < 0 else text_index(s, at)
+
+
+@_rt.unchecked
+def pys_text_index(s: str, p: str, st: int, en: int) -> int:
+    at = pys_text_find(s, p, st, en)
+    if at < 0:
+        raise ValueError("substring not found")
+    return at
+
+
+@_rt.unchecked
+def pys_text_rindex(s: str, p: str, st: int, en: int) -> int:
+    at = pys_text_rfind(s, p, st, en)
+    if at < 0:
+        raise ValueError("substring not found")
+    return at
+
+
+@_rt.unchecked
+def pys_text_count(s: str, p: str, st: int, en: int) -> int:
+    n = pys_text_len(s)
+    st = text_lo(st, n)
+    en = text_hi(en, n)
+    if st > en:
+        return 0
+    if len(p) == 0:
+        return en - st + 1
+    return pys_str_count(s, p, pys_rt_text_offset(s, st), pys_rt_text_offset(s, en))
+
+
+@_rt.noinline
+@_rt.unchecked
+def pys_rt_text_tail(s: str, p: str, st: int, en: int, end: int) -> int:
+    # startswith (end 0) or endswith (1) within bounds other than all of s: out of line, so that
+    # LLVM inlines a call with the default bounds, whose test then folds away
+    n = pys_text_len(s)
+    st = text_lo(st, n)
+    en = text_hi(en, n)
+    if st > en:
+        return 0
+    a = pys_rt_text_offset(s, st)
+    b = pys_rt_text_offset(s, en)
+    return pys_str_endswith(s, p, a, b) if end != 0 else pys_str_startswith(s, p, a, b)
+
+
+@_rt.unchecked
+def pys_text_startswith(s: str, p: str, st: int, en: int) -> int:
+    # (start 0 and an end at or past the byte length are all of s, whose code points need no
+    # count: s.upper().startswith("L"), #1301)
+    if st == 0 and en >= len(s):
+        return pys_str_startswith(s, p, 0, len(s))
+    return pys_rt_text_tail(s, p, st, en, 0)
+
+
+@_rt.unchecked
+def pys_text_endswith(s: str, p: str, st: int, en: int) -> int:
+    if st == 0 and en >= len(s):
+        return pys_str_endswith(s, p, 0, len(s))
+    return pys_rt_text_tail(s, p, st, en, 1)
+
+
+@_rt.unchecked
+def pys_text_list(s: str) -> _rt.Ptr:
+    # list(s): its characters
+    l = pys_list_new(pys_text_len(s))
+    at = 0
+    while at < len(s):
+        k = u8_point(_rt.offset(str_bytes(s), at), len(s) - at) & 7
+        pys_list_append(l, _rt.addr(text_char(s, at)))
+        at += k
+    return l
+
+
+@_rt.unchecked
+def pys_str_list(s: str) -> _rt.Ptr:
+    # list(s) in runtime mode: its bytes, a str of each
+    l = pys_list_new(len(s))
+    for i in range(len(s)):
+        pys_list_append(l, _rt.addr(pys_rt_byte1(_rt.byte_at(str_bytes(s), i))))
+    return l
+
+
+# ---- the scans that read a word at a time: the count of code points and the byte scans. A
+# word at any alignment is 8 bytes copied to the frame (_rt.words), which LLVM makes one load,
+# as runtime.c's memcpy was
+
+
+def pys_rt_bytescan_word() -> None: ...
+def pys_rt_bytescan_byte() -> None: ...
+
+
+@_rt.unchecked
+def ascii_end(p: _rt.Ptr, i: int, n: int) -> int:
+    # the first index from i of a byte of 128 or more in p[:n], or n: 32 bytes at a time, which
+    # LLVM vectorizes
+    w = _rt.words(4)
+    while i + 32 <= n:
+        _rt.cpy(w, _rt.offset(p, i), 32)
+        if (_rt.word(w, 0) | _rt.word(w, 1) | _rt.word(w, 2) | _rt.word(w, 3)) & -9187201950435737472 != 0:
+            break
+        i += 32
+    while i < n and _rt.byte_at(p, i) < 128:
+        i += 1
+    return i
+
+
+@_rt.unchecked
+def pys_text_len(s: str) -> int:
+    # len(s) in code points, counted once: an ASCII run is a code point per byte, as u8_point
+    # reads it
+    if _rt.get(s, "Str.chars1") == 0:
+        p = str_bytes(s)
+        m = len(s)
+        n = 0
+        i = 0
+        while i < m:
+            j = ascii_end(p, i, m)
+            n += j - i
+            i = j
+            if i < m:
+                i += u8_point(_rt.offset(p, i), m - i) & 7
+                n += 1
+        _rt.set(s, "Str.chars1", n + 1)
+    return _rt.get(s, "Str.chars1") - 1
+
+
+@_rt.unchecked
+def pys_rt_byte_scan(p: _rt.Ptr, i: int, end: int, first: int, second: int, below: int) -> int:
+    # the first index from i of a byte in p[:end] that is first or second or below below, or end.
+    # Eight bytes are skipped only once all are shown ordinary: the copy reads only within
+    # [i, end), neither a NUL terminator nor allocation padding. A matching word is refined in
+    # byte order, as subtraction can mark neighboring lanes through borrowing, and the same code
+    # must hold on little- and big-endian targets (tools/bytescanprobe.c checks every alignment)
+    if below <= 128 and end - i >= 8:
+        ones = 72340172838076673  # (0x0101010101010101)
+        highs = -9187201950435737472  # (0x8080808080808080)
+        a = _rt.wrap_mul(ones, first)
+        b = _rt.wrap_mul(ones, second)
+        low = _rt.wrap_mul(ones, below)
+        w = _rt.words(1)
+        while True:
+            _rt.cpy(w, _rt.offset(p, i), 8)
+            v = _rt.word(w, 0)
+            pys_rt_bytescan_word()
+            x = v ^ a
+            y = v ^ b
+            if (_rt.wrap_sub(x, ones) & (x ^ -1) | _rt.wrap_sub(y, ones) & (y ^ -1) | _rt.wrap_sub(v, low) & (v ^ -1)) & highs != 0:
+                break
+            i += 8
+            if end - i < 8:
+                break
+    while i < end:
+        c = _rt.byte_at(p, i)
+        pys_rt_bytescan_byte()
+        if c == first or c == second or c < below:
+            break
+        i += 1
+    return i
+
+
+@_rt.unchecked
+def pys_bytes_scan(s: str, start: int, end: int, first: int, second: int, below: int) -> int:
+    if start < 0 or end < start:
+        raise IndexError("byte scan out of range")
+    if _rt.null(s):
+        raise TypeError("object of type 'NoneType' has no len()")
+    if end > len(s):
+        raise IndexError("byte scan out of range")
+    if _rt.ult(255, first) or _rt.ult(255, second) or _rt.ult(256, below):
+        raise ValueError("invalid byte scan predicate")
+    return pys_rt_byte_scan(str_bytes(s), start, end, first, second, below)
