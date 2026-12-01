@@ -133,8 +133,13 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_id_box as dynamic_dyn_id_box,
     gen_dyn_boxable as dynamic_dyn_boxable,
     gen_dyn_builtin as dynamic_dyn_builtin,
+    gen_dyn_update as dynamic_dyn_update,
+    gen_dyn_tuple as dynamic_dyn_tuple,
+    gen_dyn_hasattr as dynamic_dyn_hasattr,
+    gen_dyn_builtin_arg as dynamic_dyn_builtin_arg,
     gen_dyn_builtin_methods as dynamic_dyn_builtin_methods,
     gen_dyn_builtin_takes as dynamic_dyn_builtin_takes,
+    gen_dyn_percent as dynamic_dyn_percent,
     gen_dyn_call as dynamic_dyn_call,
     gen_dyn_call_args as dynamic_dyn_call_args,
     gen_dyn_call_value as dynamic_dyn_call_value,
@@ -153,12 +158,19 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_field_stores as dynamic_dyn_field_stores,
     gen_dyn_fields as dynamic_dyn_fields,
     gen_dyn_float as dynamic_dyn_float,
+    gen_dyn_real as dynamic_dyn_real,
     gen_dyn_format as dynamic_dyn_format,
     gen_dyn_fn_arms as dynamic_dyn_fn_arms,
     gen_dyn_fn_box as dynamic_dyn_fn_box,
     gen_dyn_fn_takes as dynamic_dyn_fn_takes,
     gen_dyn_fn_type as dynamic_dyn_fn_type,
     gen_dyn_fresh as dynamic_dyn_fresh,
+    gen_dyn_packed_fixed as dynamic_dyn_packed_fixed,
+    gen_dyn_packed_fixed_fn as dynamic_dyn_packed_fixed_fn,
+    gen_dyn_attr_runtime as dynamic_dyn_attr_runtime,
+    gen_dyn_fresh_items as dynamic_dyn_fresh_items,
+    gen_dyn_dir as dynamic_dyn_dir,
+    gen_dyn_vars as dynamic_dyn_vars,
     gen_dyn_getattr as dynamic_dyn_getattr,
     gen_dyn_getitem as dynamic_dyn_getitem,
     gen_dyn_global_ahead as dynamic_dyn_global_ahead,
@@ -187,6 +199,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_int as dynamic_dyn_int,
     gen_dyn_isa as dynamic_dyn_isa,
     gen_dyn_isinst as dynamic_dyn_isinst,
+    gen_dyn_seq_types as dynamic_dyn_seq_types,
     gen_dyn_isinst_types as dynamic_dyn_isinst_types,
     gen_dyn_items_ahead as dynamic_dyn_items_ahead,
     gen_dyn_len as dynamic_dyn_len,
@@ -238,6 +251,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_type_module as dynamic_dyn_type_module,
     gen_dyn_type_name as dynamic_dyn_type_name,
     gen_dyn_typeof as dynamic_dyn_typeof,
+    gen_dyn_is_dataclass as dynamic_dyn_is_dataclass,
     gen_dyn_types_of as dynamic_dyn_types_of,
     gen_dyn_unary as dynamic_dyn_unary,
     gen_dyn_unbox as dynamic_dyn_unbox,
@@ -427,6 +441,8 @@ from src.pystachy_compiler.builtins import (
     gen_tmethod as builtins_tmethod,
     gen_dict_pairs as builtins_dict_pairs,
     gen_isclose as builtins_isclose,
+    gen_dist_any as builtins_dist_any,
+    gen_dyn_stream as builtins_dyn_stream,
     gen_prod_seq as builtins_prod_seq,
     gen_prod_item as builtins_prod_item,
     gen_builtin as builtins_builtin,
@@ -560,6 +576,7 @@ from src.pystachy_compiler.class_values import (
     gen_class_value_sub as class_values_class_value_sub,
     gen_class_value_isinst as class_values_class_value_isinst,
     gen_class_value_issub as class_values_class_value_issub,
+    gen_dyn_class_object as class_values_dyn_class_object,
     gen_class_value_dynamic as class_values_class_value_dynamic,
     gen_class_value_call as class_values_class_value_call,
     gen_class_value_attr as class_values_class_value_attr,
@@ -792,6 +809,11 @@ from src.pystachy_compiler.emission import (
     gen_err as emission_err,
     gen_guard as emission_guard,
     gen_hole as emission_hole,
+    gen_decide_hole as emission_decide_hole,
+    gen_settle_program as emission_settle_program,
+    gen_reopen as emission_reopen,
+    gen_decide_global as emission_decide_global,
+    gen_decide_value as emission_decide_value,
     gen_incoming as emission_incoming,
     gen_iop as emission_iop,
     gen_jump as emission_jump,
@@ -809,6 +831,7 @@ from src.pystachy_compiler.emission import (
     gen_returned_none as emission_returned_none,
     gen_rt as emission_rt,
     gen_instantiate as emission_instantiate,
+    gen_settle as emission_settle,
     gen_list_get as emission_list_get,
     gen_list_len as emission_list_len,
     gen_list_write as emission_list_write,
@@ -1907,6 +1930,14 @@ class Gen:
         self.lkk: dict[str, str] = {}  # a local's holes, space-separated
         self.gkk: dict[str, str] = {}  # a global's
         self.holes: list[str] = [""]  # each hole's type, "" until a use shows it (0: no hole)
+        # the op that holds each hole (Gen.hole's rt op, typed_empty's empty.kind), which Gen.decide_hole
+        # gives the hole's type as it is decided; like holes, it only grows (dry() and a discarded
+        # body leave theirs unreachable), and the next pass of the program starts afresh
+        self.holeops: list[Ins | None] = [None]
+        self.holefns: list[IFn | None] = [None]  # (and the function each hole's op is in)
+        # the functions built so far that Gen.settle left a placeholder in, which the frontend may
+        # still decide (a module global's type, a template's return): gen_settle_program
+        self.openfns: list[IFn] = []
         # the key kinds that lowering stores for those of dicts and sets, by the container's type:
         # a new one's (rt dict.new, set.new) and a result's (empty.kind, built). Gen.key_kinds
         # fills them once the typed program is final, and only lowering reads them: no frontend
@@ -2014,6 +2045,10 @@ class Gen:
         self.dynkeys: dict[str, str] = {}
         self.dynlines: dict[str, int] = {}
         self.dynsig = ""
+        # the generator types (gen[Y], "" while a generator's type is undecided) of generator
+        # functions whose send type is None that use a yield's value or yield from another
+        # (gen_yield_value, gen_yield_from): send() of another value through Any would lose it
+        self.genreads: dict[str, bool] = {}
         # and the function value types boxed, with their DynTypes, and the constant boxes of defs
         self.dynfuncs: list[str] = []
         self.dynfnt: dict[str, str] = {}
@@ -2327,6 +2362,9 @@ class Gen:
     def rtdata(self, sym: str) -> str:
         return dynamic_rtdata(self, sym)
 
+    def dyn_percent(self, fmt: Val, args: Val) -> Val:
+        return dynamic_dyn_percent(self, fmt, args)
+
     def dyn_boxable(self, t: str) -> str:
         return dynamic_dyn_boxable(self, t)
 
@@ -2414,6 +2452,9 @@ class Gen:
     def dyn_tagged_type(self, v: Val) -> str:
         return dynamic_dyn_tagged_type(self, v)
 
+    def dyn_is_dataclass(self, o: Val) -> Val:
+        return dynamic_dyn_is_dataclass(self, o)
+
     def dyn_typeof(self, v: Val) -> str:
         return dynamic_dyn_typeof(self, v)
 
@@ -2458,6 +2499,9 @@ class Gen:
 
     def dyn_isinst_types(self, c: Node) -> list[str]:
         return dynamic_dyn_isinst_types(self, c)
+
+    def dyn_seq_types(self) -> list[str]:
+        return dynamic_dyn_seq_types(self)
 
     def dyn_isinst(self, v: Val, c: Node) -> Val:
         return dynamic_dyn_isinst(self, v, c)
@@ -2555,6 +2599,9 @@ class Gen:
     def dyn_float(self, v: Val) -> Val:
         return dynamic_dyn_float(self, v)
 
+    def dyn_real(self, v: Val) -> Val:
+        return dynamic_dyn_real(self, v)
+
     def dyn_type_name(self, v: Val) -> Val:
         return dynamic_dyn_type_name(self, v)
 
@@ -2606,14 +2653,43 @@ class Gen:
     def dyn_fresh(self, v: Val) -> Val:
         return dynamic_dyn_fresh(self, v)
 
+    def dyn_packed_fixed(self, t: str) -> bool:
+        return dynamic_dyn_packed_fixed(self, t)
+
+    def dyn_packed_fixed_fn(self, fm: FnInfo) -> bool:
+        return dynamic_dyn_packed_fixed_fn(self, fm)
+
+    def dyn_attr_runtime(self, op: str, o: Val, name: Val, v: Val) -> Val:
+        return dynamic_dyn_attr_runtime(self, op, o, name, v)
+    def dyn_fresh_items(self, v: Val) -> Val:
+        return dynamic_dyn_fresh_items(self, v)
+
+    def dyn_dir(self, o: Val) -> Val:
+        return dynamic_dyn_dir(self, o)
+
+    def dyn_vars(self, o: Val, attr: bool) -> Val:
+        return dynamic_dyn_vars(self, o, attr)
+
     def dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
         return dynamic_dyn_fallback(self, f, key, ps)
 
     def dyn_dispatchers(self) -> bool:
         return dynamic_dyn_dispatchers(self)
 
-    def dyn_builtin(self, name: str, v: Val) -> Val:
-        return dynamic_dyn_builtin(self, name, v)
+    def dyn_builtin(self, name: str, vals: list[Val]) -> Val:
+        return dynamic_dyn_builtin(self, name, vals)
+
+    def dyn_builtin_arg(self, name: str, v: Val, none: str) -> Val:
+        return dynamic_dyn_builtin_arg(self, name, v, none)
+
+    def dyn_update(self, d: Val, x: Val) -> None:
+        return dynamic_dyn_update(self, d, x)
+
+    def dyn_tuple(self, v: Val) -> Val:
+        return dynamic_dyn_tuple(self, v)
+
+    def dyn_hasattr(self, v: Val, a: str) -> Val:
+        return dynamic_dyn_hasattr(self, v, a)
 
     def dyn_getattr(self, o: Val, a: str) -> Val:
         return dynamic_dyn_getattr(self, o, a)
@@ -2636,8 +2712,8 @@ class Gen:
     def dyn_bound(self, v: Val, bound: bool) -> str:
         return dynamic_dyn_bound(self, v, bound)
 
-    def dyn_index(self, v: Val, none: str) -> Val:
-        return dynamic_dyn_index(self, v, none)
+    def dyn_index(self, v: Val, none: str, wide: bool = False) -> Val:
+        return dynamic_dyn_index(self, v, none, wide)
 
     def dyn_slice(self, o: Val, bs: list[Node]) -> Val:
         return dynamic_dyn_slice(self, o, bs)
@@ -2752,8 +2828,8 @@ class Gen:
     def refl_phi(self, vals: list[Val], blocks: list[str], end: str, what: str) -> Val:
         return reflection_refl_phi(self, vals, blocks, end, what)
 
-    def refl_catch_attr(self, x: Val, a: str, d: Val, vals: list[Val], blocks: list[str], end: str, truth: bool = False, body: Node | None = None) -> None:
-        return reflection_refl_catch_attr(self, x, a, d, vals, blocks, end, truth, body)
+    def refl_catch_attr(self, x: Val, a: str, d: Val, vals: list[Val], blocks: list[str], end: str, truth: bool = False, body: Node | None = None, runtime: Val | None = None) -> None:
+        return reflection_refl_catch_attr(self, x, a, d, vals, blocks, end, truth, body, runtime)
 
     def refl_getattr(self, args: list[Node], want: str, split: bool = False) -> Val:
         return reflection_refl_getattr(self, args, want, split)
@@ -3085,6 +3161,9 @@ class Gen:
     def instantiate(self, fn: IFn) -> None:
         emission_instantiate(self, fn)
 
+    def settle(self, fn: IFn, late: bool) -> None:
+        emission_settle(self, fn, late)
+
     def list_len(self, o: Val) -> str:
         return emission_list_len(self, o)
 
@@ -3102,6 +3181,21 @@ class Gen:
 
     def hole(self, kind: str) -> Ins:
         return emission_hole(self, kind)
+
+    def decide_hole(self, k: int, t: str, read: bool = True) -> None:
+        emission_decide_hole(self, k, t, read)
+
+    def settle_program(self) -> None:
+        emission_settle_program(self)
+
+    def reopen(self, fn: IFn) -> None:
+        emission_reopen(self, fn)
+
+    def decide_global(self, name: str, t: str) -> None:
+        emission_decide_global(self, name, t)
+
+    def decide_value(self, v: Val, t: str) -> None:
+        emission_decide_value(self, v, t)
 
     def checked(self, op: str, a: str, b: str) -> list[str]:
         return emission_checked(self, op, a, b)
@@ -4122,8 +4216,8 @@ class Gen:
     def tbaa_nodes(self) -> list[str]:
         return lower_module_tbaa_nodes(self)
 
-    def tuple_rets(self) -> None:
-        return lowering_tuple_rets(self)
+    def tuple_rets(self, all: bool = True) -> None:
+        return lowering_tuple_rets(self, all)
 
     def key_kinds(self) -> None:
         return lowering_key_kinds(self)
@@ -5636,6 +5730,9 @@ class Gen:
     def class_value_issub(self, k: Val, t: Node) -> Val:
         return class_values_class_value_issub(self, k, t)
 
+    def dyn_class_object(self, v: Val) -> Val:
+        return class_values_dyn_class_object(self, v)
+
     def class_value_dynamic(self, t: Node) -> bool:
         return class_values_class_value_dynamic(self, t)
 
@@ -6079,6 +6176,12 @@ class Gen:
 
     def isclose(self, args: list[Node]) -> Val:
         return builtins_isclose(self, args)
+
+    def dyn_stream(self, name: str, it: Node, start: Node | None) -> Val:
+        return builtins_dyn_stream(self, name, it, start)
+
+    def dist_any(self, p: Val, q: Val) -> Val:
+        return builtins_dist_any(self, p, q)
 
     def prod_item(self, s: Val, item: Val) -> Val:
         return builtins_prod_item(self, s, item)

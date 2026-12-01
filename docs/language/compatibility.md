@@ -206,9 +206,10 @@ applies. Bytes case methods remain ASCII-only.
 - **Earlier errors:** statically invalid operations (such as ordering dicts or a
   constant tuple index out of range) fail compilation, before any program output.
 - **Uncaught errors:** an executable (`build`, or `run` with the program cache)
-  prints CPython's traceback, without its `~^` markers, name suggestions or the
-  tracebacks of chained exceptions; JIT-run programs and `PYSTACHY_DEBUG_LINES=0`
-  print only its final line. stdout is flushed and exit status is 1. Compile-time
+  and a directly emitted WebAssembly program under Node print CPython's traceback,
+  without its `~^` markers, name suggestions or the tracebacks of chained exceptions;
+  JIT-run programs, LLVM-built WebAssembly and `PYSTACHY_DEBUG_LINES=0` print only
+  its final line. stdout is flushed and exit status is 1. Compile-time
   `SyntaxWarning`s are omitted.
 - **Process failures:** out-of-memory, Ctrl-C and unguarded stack exhaustion end
   execution without `except`/`finally` cleanup. Explicitly raised `MemoryError`
@@ -378,6 +379,24 @@ The prototype's [operation matrix](../dynamic-any.md#operations),
 [typed/dynamic boundary](../dynamic-any.md#the-typeddynamic-contract) and
 [deviations](../dynamic-any.md#deviations) define comparison adapters, field writes,
 iteration, reflection and identity limits.
+
+Attribute names known only at run time take an `Any` object's names as the literal names do.
+`dir()` of a class or function held in `Any` raises `NotImplementedError`, where CPython lists its
+namespace ([case](../../tests/deviations/dynany_dir_class_any.py)), and so does a call through
+`Any` of a `str`'s `encode` method held in `Any`, where CPython returns its `bytes`, which no
+`Any` value holds ([case](../../tests/deviations/dynany_bound_encode_call.py)). The literal
+names' limits on class objects and on new attributes stay
+([cases](../../tests/deviations/dynany_attr_runtime_limits.py)).
+`vars()` and `__dict__` of a class or function held in `Any`, of an object whose attribute order
+typed `vars()` does not know, or of one holding a typed container that cannot become an `Any`
+value raise `NotImplementedError`, where CPython gives its `__dict__`
+([cases](../../tests/deviations/dynany_vars_limits.py)).
+
+`send()` through `Any` of a value other than `None` to a generator whose send type is `None` (no
+`Generator[Y, S, R]` annotation) raises `TypeError` where a generator function of its type uses a
+yield's value or yields from another; CPython delivers the value. See the
+[direct](../../tests/deviations/dynany_generator_send_lost.py) and
+[`yield from`](../../tests/deviations/dynany_generator_send_lost_from.py) cases.
 
 ### Promoting ints (opt-in prototype)
 

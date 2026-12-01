@@ -261,6 +261,10 @@ def gen_usplit(self, name: str, vals: list[Val], i: int, want: str) -> Val:
         self.unreachable()
         return Val("null", "None")
     result_type = self.union_type([r.t for r in results])
+    if result_type.startswith("!") and name == "round" and BIG in [r.t for r in results]:
+        # round(u, n) of a union's 64-bit int in a module that opts in is a promoting int, which
+        # joins no float result: their union holds it as a 64-bit int (NARROW past 64 bits)
+        result_type = self.union_type(["int" if r.t == BIG else r.t for r in results])
     if result_type.startswith("!"):
         self.err(f"unsupported call {name}() of {typestr(u.t)}: its members' results ({', '.join([typestr(r.t) for r in results])}) have no union")
     if result_type == "None":

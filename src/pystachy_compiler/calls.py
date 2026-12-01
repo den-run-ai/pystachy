@@ -325,7 +325,9 @@ def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: 
     who = self.star_who(f)
     pos: list[Node] = []
     kws: list[Node] = []
-    for a in args:
+    ka = [a for a in args if a.kind == "kw" or a.kind == "dstar"]
+    for ap in range(len(args)):
+        a = args[ap]
         if a.kind == "kw" or a.kind == "dstar":
             continue
         if a.kind == "starred" and (a.kids[0].kind == "list" or a.kids[0].kind == "tuple") and len([x for x in a.kids[0].kids if x.kind == "starred"]) == 0:
@@ -347,10 +349,14 @@ def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: 
                 item = made_var("__pys_item", a.line)
                 pos.append(mk("starred", "", a.line, [mk("listcomp", "", a.line, [mk("call", "", a.line, [mk("name", "str", a.line, []), item]), item, self.vnode(xs)])]))
             else:
+                if v.t == "dyn":
+                    later = [x for x in args[ap + 1 :] if x.kind != "kw" and x.kind != "dstar"]
+                    late = typed_star_call(self, f, receiver, pos + [mk("starred", "", a.line, [self.vnode(v)])] + later + ka)
+                    if late.t != "":
+                        return late
                 self.err(f"unpacking a {typestr(v.t)} into the arguments of {who if who != '' else 'a function'} is not supported (a tuple's items are)")
         else:
             pos.append(a if pure_arg(a) else self.vnode(self.expr(a, aw)))
-    ka = [a for a in args if a.kind == "kw" or a.kind == "dstar"]
     for ai in range(len(ka)):
         a = ka[ai]
         if a.kind == "kw":
@@ -372,6 +378,10 @@ def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: 
             v = self.expr(a.kids[0], "")
             if not is_kw(v.t) and is_dict(v.t) and targs(v.t)[0] == "str" and n.kids[0].kind == "name" and self.aliases.get(n.kids[0].s, "") == "dataclasses.replace" and len(pos) == 1:
                 self.refl_replace_changes(pos[0], v)  # (#489's named rejection: reflection.py)
+            if v.t == "dyn":
+                late = typed_star_call(self, f, receiver, pos + kws + [mk("dstar", "", a.line, [self.vnode(v)])] + ka[ai + 1 :])
+                if late.t != "":
+                    return late
             if not is_kw(v.t):
                 self.err(f"** of a {typestr(v.t)} is not supported: of a function's **kwargs, or a dict display with str keys, it is")
             names = kw_names(v.t)
@@ -467,6 +477,36 @@ def gen_static_callee(self, f: Node) -> bool:
     if f.kind != "name":
         return False
     return ((f.s in self.funcs or f.s in self.classes) and f.s not in self.ltype) or not self.bound(f.s) or (f.s in self.aliases and f.s not in self.gtypes)
+
+def typed_star_call(self, f: Node, receiver: Val, out: list[Node]) -> Val:
+    # f(*xs) or f(**kw) of a typed callable f, where the pack just evaluated is an Any value
+    # whose length or keys only run time knows: f as an Any value, bound to the arguments out
+    # (those evaluated so far, then the pack, then the rest as written) as a callable held in Any
+    # is (dyn_star_call), where runtime unpacking binds it (dyn_packed_fixed): the program's
+    # function, a lambda's or closure's, or a method of an object of the program's class; else
+    # nothing, and the call is rejected as before (a builtin, a class, whose initializer only a
+    # static call prepares, or a function with *args or **kwargs)
+    if not self.dyn_policy(self.line):
+        return Val("", "")
+    if f.kind == "name" and f.s not in self.ltype and f.s in self.funcs and f.s not in self.classes:
+        ok = self.dyn_packed_fixed(f"fn[f:{f.s}]")
+    elif f.kind == "val":
+        t = self.vnodes[int(f.s)].t
+        ok = t[:5] in ["fn[f:", "fn[c:", "fn[m:"] and self.dyn_packed_fixed(t)
+    elif f.kind == "attr" and receiver.t in self.classes and receiver.t not in self.nts and f.s in self.classes[receiver.t].methods:
+        fm = self.classes[receiver.t].methods[f.s]
+        ok = not fm.prop and fm.deco == "" and self.dyn_packed_fixed_fn(fm)
+    else:
+        ok = False
+    if not ok:
+        return Val("", "")
+    # (a def's function or an object's method, read now: the arguments evaluated first change
+    # neither, as a static callee's)
+    v = self.vnodes[int(f.s)] if f.kind == "val" else self.expr(f, "")
+    if not is_fn(v.t):
+        return Val("", "")
+    return self.dyn_star_call(self.dyn_box(v), out)
+
 
 def gen_star_who(self, f: Node) -> str:
     # the function f(...) calls, as CPython's messages name it (module.qualname(), a builtin's
@@ -1083,7 +1123,10 @@ def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsof
             # before evaluating call arguments, as CPython does.
             self.raise_("AttributeError", self.sconst(f"'{tname(o.t)}' object has no attribute '{m}'"))
             return Val("undef", want if want not in ["", "?"] else "None")
-    return self.bmethod(o, m, args)
+    r = self.bmethod(o, m, args)
+    if want == "dyn" and not resultsoft and ((o.t == "str" and m in ["split", "rsplit", "splitlines"]) or ((is_list(o.t) or is_dict(o.t)) and m == "copy")):
+        return self.dyn_fresh_items(r)  # (a new list or dict, where it flows into Any storage)
+    return r
 
 def gen_unbound_call(self, tn: str, m: str, args: list[Node], want: str = "") -> Val:
     # T.m(o, args) of builtin type T (str.lower(s), list.append(xs, x)): o.m(args), where o must
@@ -1100,6 +1143,22 @@ def gen_unbound_call(self, tn: str, m: str, args: list[Node], want: str = "") ->
             v = self.vnode(self.dyn_box(self.expr(a.kids[0] if a.kind == "kw" else a, "dyn")))
             captured.append(mk("kw", a.s, a.line, [v]) if a.kind == "kw" else v)
         self.rt("pys_dyn_list_descriptor", "void", [f"ptr {o.v}", f"ptr {self.sconst(m)}"])
+        return self.method(o, m, captured)
+    if (tn == "str" or tn == "dict") and o.t == "dyn":
+        # (str's and dict's descriptors likewise, key=str.lower of Any items: the arguments
+        # evaluated and kept, then the receiver checked to be a str (a dict), CPython's TypeError
+        # otherwise, then its method through its box, whose case is the str's (the dict's) own)
+        captured = []
+        for a in args[1:]:
+            v = self.vnode(self.dyn_box(self.expr(a.kids[0] if a.kind == "kw" else a, "dyn")))
+            captured.append(mk("kw", a.s, a.line, [v]) if a.kind == "kw" else v)
+        hit = self.label()
+        bad = self.label()
+        self.cbr(self.dyn_test(o, ["str" if tn == "str" else "dict[dyn,dyn]"]), hit, bad)
+        self.place(bad)
+        msg = self.concat([Val(self.sconst(f"descriptor '{m}' for '{tn}' objects doesn't apply to a '"), "str"), self.dyn_type_name(o), Val(self.sconst("' object"), "str")])
+        self.raise_("TypeError", msg.v)
+        self.place(hit)
         return self.method(o, m, captured)
     t = unopt(o.t)
     if ("list" if is_list(t) else "dict" if is_dict(t) else t) != tn:
@@ -1284,6 +1343,8 @@ def gen_dc_replace(self, args: list[Node]) -> Val:
     if npos != 1 or args[0].kind == "kw":
         self.err("replace() missing 1 required positional argument: 'obj'" if npos == 0 else f"replace() takes 1 positional argument but {npos} were given")
     o = self.expr(args[0], "")
+    if o.t == "dyn":
+        self.err("replace() of an Any value is not supported: narrow it to its dataclass with isinstance() first (#486)")
     if not self.is_dc(o.t) or o.t in self.nts:
         self.err(f"replace() should be called on dataclass instances, not {tname(o.t)}")
     ci = self.classes[o.t]
@@ -1750,7 +1811,10 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         if j in f.pats:
             vals[j] = self.pat_arg(vals[j], f.pats[j])
     if f.vararg >= 0:
-        vals[f.vararg] = self.stack_tuple(extra) if len(extra) > 0 and self.stack_ok(f) else self.tuple_(extra)
+        # (in this function's frame only outside a coroutine: a generator's slots may be in its heap
+        # frame, where pys_on_stack finds none, so f would keep the slot itself and the next call
+        # would overwrite what it kept)
+        vals[f.vararg] = self.stack_tuple(extra) if len(extra) > 0 and self.stack_ok(f) and not self.fn.coro else self.tuple_(extra)
     if f.kwarg >= 0:
         vals[f.kwarg] = self.kw_record(kwn, kwv)
     if none != "":

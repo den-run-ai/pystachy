@@ -83,6 +83,7 @@ def gen_analyze_program(self) -> None:
     self.pipeline.begin("analyze")
     phase = "runtime" if self.rtmode else "program"
     started = timing_start()
+    self.settle_program()  # (before any copy of a function: what was decided after it was built)
     # The completed adapter set makes candidate discovery independent of which
     # caller first compiled a kernel. Versions add no frontend inference state.
     if not self.rtmode and "callbacks" in self.opts:
@@ -151,8 +152,9 @@ def gen_finalize_program(self) -> None:
     if dump:
         for fn in self.fns:
             print(f"{fn.f.ll}: {fxs(fn.fx)}".rstrip(), file=sys.stderr)
-    if "tupleret" in on:
-        self.tuple_rets()  # (which functions return their tuples' slots by value: lowering reads it)
+    # (which functions return their tuples' slots by value: lowering reads it. Without the
+    # optimization, runtime mode's results of two words still are, as the runtime's ABI has them)
+    self.tuple_rets("tupleret" in on)
     # Admission belongs to the retained program boundary. The backend may consume
     # bodies only after runtime/extension export contracts have been checked.
     self.validate_module()

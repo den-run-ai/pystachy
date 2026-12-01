@@ -218,11 +218,11 @@ are complete: the function that allocated each let it escape only once complete.
 
 A compiled list or dict subclass starts with four or twelve hidden header words.
 Its constructor copies the built-in header through typed `field.addr` and
-`mem.store` operations before initializing user fields. The field proof excludes
-these hidden words and **trusts their initialization**: a missing header store,
-a header read before its store, or a header store redirected to a declared field
-can still receive an accepted field report. Acceptance proves only the inventoried
-field obligations, not the container header's validity. Raw machine addresses into
+`mem.store` operations before initializing user fields. The header words are
+fields its code reads unflagged (`header_words`), so the proof rejects a missing
+header store, a header read before its store, and a header store redirected to a
+declared field once the object escapes. It proves that each word is stored, not
+that the stored words form a valid container header. Raw machine addresses into
 an object under construction count as escapes, including header addresses.
 
 In the historical alpha.1 census, all twelve first field failures across eleven

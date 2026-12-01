@@ -8,7 +8,7 @@
 ; reading below is an error. Check with
 ;   python3 tools/typed_ir_text.py verify tools/fixtures/typed_ir/fields.tir
 
-module version=1 {
+module version=3 {
   class Config fields=[hook:opt[str] level:int]
   class Failure base=ValueError fields=[" cls":str " str":str " args":str path:str] flags=[path:4]
   class Leaf base=Root tag=1 fields=[" class":int count:int items:list[int] " Root.0":bool " Root.1":bool " Root.box.0":dyn tail:str] flags=[count:3 items:4 tail:7] boxes=[count:5]
@@ -62,19 +62,20 @@ entry:
   ret(str %t2)
 }
 
-function @a_reference_field_while_only_none_reached_it(c: Config) -> None {
-entry:
-  %t1 = field.addr(Config %a0) : &opt[None]
-  mem.store(&opt[None] %t1, opt[None] null)
-  ret.none
-}
-
 ; ---- readings they reject
 
 function @a_field_at_another_type(p: Point) -> None {
 entry:
   ; expected-error {{field.addr result must address the declared member type}}
   %t1 = field.addr index=1 (Point %a0) : &int
+  ret.none
+}
+
+function @a_reference_field_at_its_first_none(c: Config) -> None {
+entry:
+  ; expected-error {{field.addr result must address the declared member type}}
+  %t1 = field.addr(Config %a0) : &opt[None]
+  mem.store(&opt[None] %t1, opt[None] null)
   ret.none
 }
 

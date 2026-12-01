@@ -10,6 +10,7 @@ from src.pystachy_compiler.llvm_abi import llvm_decl
 from src.pystachy_compiler.names import own_name, short
 from src.pystachy_compiler.specs import (
     BIG,
+    BIGLL,
     BIGOPT,
     CODECS,
     COMPLEXC,
@@ -34,6 +35,9 @@ from src.pystachy_compiler.specs import (
     SETMETHODS,
     SPECIAL,
     SPECSHOW,
+    RTPTR,
+    RTRECORDS,
+    RTSYM,
 )
 from src.pystachy_compiler.syntax import Node
 
@@ -124,7 +128,7 @@ def lt(t: str) -> str:
     if t == "%slot" or t.startswith("*"):
         return "i64"  # (a packed slot *T, the eight-byte word that holds a T, or %slot, opaque bits)
     if t == "int+":
-        return "{i64, ptr}"  # (a promoting int: its 64-bit value, and its Mpz or null, bigints.py)
+        return BIGLL  # (a promoting int: its 64-bit value, and its Mpz or null, bigints.py)
     return "ptr"
 
 
@@ -140,6 +144,8 @@ def rtll(t: str) -> str:
         return "ptr"
     if t == "%ovf":
         return "{i64, i1}"
+    if t == "%byte":
+        return "i8"  # (memset's fill value: the IR's byte)
     if t.startswith("%"):
         return t[1:]
     return rtt(t)
@@ -301,19 +307,68 @@ def rt_instance_error(i: Ins, sig: list[str]) -> str:
     # against its items here (a list write's is: list_write_error).
     if len(i.a) != len(sig) - 1:
         return f"rt {i.s} has {len(i.a)} operands, but its signature {len(sig) - 1}"
+    # (where each type is its signature's own, as most rt ops' are, each place below finds it so
+    # and binds nothing: no table of variables is made, #1644)
+    same = sig[0] == i.t
+    for j in range(1, len(sig)):
+        same = same and sig[j] == i.a[j - 1].t
+    if same:
+        return ""
     bound: dict[str, str] = {}
-    order = rt_operand_order(sig)
-    order.append(0)
-    for j in order:
-        s = sig[j]
-        t = i.t if j == 0 else i.a[j - 1].t
-        where = "result" if j == 0 else f"operand {j - 1}"
-        if s != t and not rt_bind(s, t, bound, True):
-            want = rt_subst(s, bound)
-            return f"rt {i.s} {where} needs {'an instance of ' + want if rt_open(want, bound) else want}, got {t or 'no type'}"
-        if s != t and t != "%slot" and t != "%ptr" and rtll(t) != rtll(s):
-            return f"rt {i.s} {where} needs the LLVM type {rtll(s)} of {s}, got {t}"
+    # (rt_operand_order's order, without making its list: the verifier checks each rt op after
+    # each pass, PYSTACHY_IRCHECK, and its allocations cost most under GC stress, #1644)
+    for j in range(1, len(sig)):
+        if sig[j] != "S":
+            error = rt_place_error(i, sig, j, bound)
+            if error != "":
+                return error
+    for j in range(1, len(sig)):
+        if sig[j] == "S":
+            error = rt_place_error(i, sig, j, bound)
+            if error != "":
+                return error
+    return rt_place_error(i, sig, 0, bound)
+
+
+def rt_place_error(i: Ins, sig: list[str], j: int, bound: dict[str, str]) -> str:
+    # rt_instance_error's check of rt op i's result (j 0) or operand j - 1, which binds the
+    # variables it can (bound); its place is named only in an error
+    s = sig[j]
+    t = i.t if j == 0 else i.a[j - 1].t
+    if s == t:
+        return ""
+    if not rt_bind(s, t, bound, True):
+        want = rt_subst(s, bound)
+        return f"rt {i.s} {rt_place(j)} needs {'an instance of ' + want if rt_open(want, bound) else want}, got {t or 'no type'}"
+    if t != "%slot" and t != "%ptr" and rtll(t) != rtll(s):
+        return f"rt {i.s} {rt_place(j)} needs the LLVM type {rtll(s)} of {s}, got {t}"
     return ""
+
+
+def rt_field(spec: str) -> list[str]:
+    # a record's field "Record.field" as [record, index, "ptr" or "int"], or [] if there is none
+    dot = spec.find(".")
+    if dot < 0 or spec[:dot] not in RTRECORDS:
+        return []
+    fields = RTRECORDS[spec[:dot]].split()
+    for j in range(len(fields)):
+        if fields[j] == spec[dot + 1:] or fields[j] == spec[dot + 1:] + "*":
+            return [spec[:dot], str(j), "ptr" if fields[j].endswith("*") else "int"]
+    return []
+
+
+def two_words(f: FnInfo, rtmode: bool) -> bool:
+    # runtime mode's result of two words: a function of runtime.py that the runtime exports and whose
+    # RUNTIME result is a promoting int (int+, an LLVM {i64, ptr}), declared as tuple[int, _rt.Ptr]. It
+    # returns the two by value, as the C function it replaces returned its struct of them: its body
+    # makes the tuple at each return (tupleret: lowering returns the slots), and runtime.py calls it
+    # only to unpack them
+    return rtmode and f.export and f.ret == "tuple[int," + RTPTR + "]" and f.ll[1:] in RTSYM and rtsig(RTSYM[f.ll[1:]])[0] == BIG
+
+
+def rt_place(j: int) -> str:
+    # where rt_instance_error found an rt op's type: its result (0) or an operand (1 on)
+    return "result" if j == 0 else f"operand {j - 1}"
 
 
 def rt_subset(k: str, ts: list[str]) -> str:
@@ -340,8 +395,8 @@ def rt_subset(k: str, ts: list[str]) -> str:
             else:
                 tok += c
         out.append(typestr(w) if w != "" else "_")
-        if w != "" and j < len(ts) and ts[j] != w:
-            ok = False
+        if w != "" and j < len(ts) and ts[j] != w and not (ts[j] == RTPTR and lt(w) == "ptr"):
+            ok = False  # (a raw address stands for any reference: runtime.py reads the layout itself)
     return "" if ok else f"{out[0]}({', '.join(out[1:])})"
 
 

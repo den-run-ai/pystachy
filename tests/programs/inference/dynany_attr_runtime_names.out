@@ -1,0 +1,38 @@
+port True 8080
+host True localhost
+url True callable
+secure True False
+broken False -
+kind True config
+make True callable
+x False -
+missing False -
+__class__ True callable
+port False -
+host False -
+url False -
+secure False -
+broken False -
+kind False -
+make False -
+x True 1
+missing False -
+__class__ True callable
+16160 localhostlocalhost http://localhostlocalhost:16160
+x 11 11
+y 12 12
+{'x': 11, 'y': 12}
+config True
+upper HELLO True
+lower hello True
+swapcase hELLO True
+[1, 2, 3, 0] False True 1
+AttributeError 'Config' object has no attribute 'missing'
+AttributeError 'Config' object has no attribute 'port2'
+AttributeError 'Point' object has no attribute 'missing'
+AttributeError 'Point' object has no attribute 'port2'
+AttributeError type object 'Config' has no attribute 'missing'
+AttributeError type object 'Config' has no attribute 'port2'
+TypeError attribute name must be string, not 'int'
+TypeError attribute name must be string, not 'NoneType'
+[exit 0]

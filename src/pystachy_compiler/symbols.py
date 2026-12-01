@@ -29,6 +29,18 @@ class FnBuild:
         self.idpass = False  # a copy or argument moves a local (Gen.id_move)
         self.movebit: dict[str, int] = {}  # locals a read may move: their bits in lazymasks
         self.idstmt: Node | None = None  # the statement being compiled, where movebit has any
+        # the type the frontend decided for each slot or value it first typed with a placeholder,
+        # by the slot's register or the value's name: an empty container's local and a [None]
+        # list's (Gen.refine), a first None's (Gen.none_resolve), a template's empty result where
+        # a call takes it (Gen.typed_empty). Gen.settle gives them, and the values that flow
+        # from them, those types
+        self.decided: dict[str, str] = {}
+        self.settle = False  # it decided one of those, or a hole's (Gen.decide_hole): Gen.settle runs
+        # the values and module globals whose type the frontend decided after ops of this function
+        # read them at a placeholder: a hole's op (Gen.decide_hole), a global that only an empty
+        # container or None had given a type (gen_mem_load, gen_mem_store)
+        self.closed: dict[str, bool] = {}
+        self.reopened = False  # and once the program is built, as another function decided one (Gen.reopen)
 
 
 class FnInfo:
@@ -71,6 +83,9 @@ class FnInfo:
         self.inst = False  # a template's function, compiled for one list of argument types
         self.cmprebind = ""  # native reference union for a comparison operand rebound across control flow
         self.cmpops = False  # isolated comparison helpers raise guaranteed builtin TypeErrors at runtime
+        self.unchecked = False  # runtime mode's @_rt.unchecked: + - * are C's signed ones (no overflow check) and << >> take their count modulo 64
+        self.cold = False  # runtime mode's @_rt.cold: a slow path, which LLVM keeps out of its callers (noinline cold)
+        self.inlining = ""  # runtime mode's @_rt.noinline (a call of its own, as runtime.c's LOOKUP entry points) or @_rt.inline (alwaysinline: each caller's copy takes its constant arguments)
         self.cmptypes: dict[str, str] = {}  # guarded comparison missing-read layouts, inherited by isolated helper specializations
         self.cmpfields = ""  # a structural comparison adapter's canonical field types; missing reads raise at their source position
         self.ikey = ""  # (an instance: its key in its template's insts, which joins' keys name it by: Gen.fnkey)

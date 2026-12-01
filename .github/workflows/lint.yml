@@ -114,6 +114,8 @@ jobs:
           PYSTACHY_TEST_LLVM="$PYSTACHY_LLVM" python3 -m unittest discover -s tools -p test_runtime_fastpaths.py
           PYSTACHY_TEST_LLVM="$PYSTACHY_LLVM" python3 -m unittest discover -s tools -p test_retained_ir.py
           PYSTACHY_TEST_LLVM="$PYSTACHY_LLVM" python3 -m unittest discover -s tools -p test_runtime_rounding.py
+          python3 -m unittest discover -s tools -p test_rtcheck_memory.py
+          python3 -m unittest discover -s tools -p test_runtime_decorators.py
           PYSTACHY_TEST_LLVM="$PYSTACHY_LLVM" python3 -m unittest discover -s tools -p test_bootstrap_tier.py
           PYSTACHY_TEST_LLVM="$PYSTACHY_LLVM" python3 -m unittest discover -s tools -p test_profile_build.py
           # Owned communication buffer and completion checks
@@ -141,6 +143,7 @@ jobs:
           python3 -m unittest discover -s tools -p test_wasm32_ir.py
           python3 -m unittest discover -s tools -p test_tir_wasm.py
           python3 -m unittest discover -s tools -p test_wasm_from_source.py
+          python3 -m unittest discover -s tools -p test_wasm_spill_roots.py
           python3 -m unittest discover -s tools -p test_wasm_check_corpus.py
           node --no-warnings --test wasm/test_runner.mjs wasm/test_tools.mjs
           # Example benchmark validation tests

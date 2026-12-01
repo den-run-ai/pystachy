@@ -42,7 +42,8 @@ DF_ROLE = 256
 BUILTIN_TYPES = {"@pys_dyntype_none": 0, "@pys_dyntype_bool": 1, "@pys_dyntype_int": 2,
                  "@pys_dyntype_bigint": 2, "@pys_dyntype_float": 3, "@pys_dyntype_str": 4,
                  "@pys_dyntype_list": 5, "@pys_dyntype_intlist": 5, "@pys_dyntype_biglist": 5,
-                 "@pys_dyntype_dict": 6, "@pys_dyntype_tuple": 7, "@pys_dyntype_type": 12}
+                 "@pys_dyntype_dict": 6, "@pys_dyntype_tuple": 7, "@pys_dyntype_type": 12,
+                 "@pys_dyntype_set": 13, "@pys_dyntype_frozenset": 14}
 # Builtin payload types and the tags of the boxes whose payload has that layout (dynamic.py's
 # BUILTIN and ListLayout): a bool's payload is its int value, 0 or 1, and checked and promoting
 # int lists share one layout. A class's payload is read from its own and its subclasses' boxes.
@@ -50,7 +51,8 @@ BUILTIN_PAYLOADS = {
     "bool": ("@pys_dyntype_bool",), "int": ("@pys_dyntype_int", "@pys_dyntype_bool"),
     "float": ("@pys_dyntype_float",), "str": ("@pys_dyntype_str",),
     "dict[dyn,dyn]": ("@pys_dyntype_dict",), "vtuple[dyn]": ("@pys_dyntype_tuple",),
-    "list[dyn]": ("@pys_dyntype_list",), "list[int]": ("@pys_dyntype_intlist", "@pys_dyntype_biglist")}
+    "list[dyn]": ("@pys_dyntype_list",), "list[int]": ("@pys_dyntype_intlist", "@pys_dyntype_biglist"),
+    "set[dyn]": ("@pys_dyntype_set",), "frozenset[dyn]": ("@pys_dyntype_frozenset",)}
 # struct DynType's cls word, in i64 words: class dispatchers switch on it
 CLASS_FIELD = "3"
 MAX_TAGS = 262144

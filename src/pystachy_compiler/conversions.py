@@ -218,6 +218,8 @@ def gen_coerce(self, v: Val, t: str, what: str = "") -> Val:
         return Val("undef", t)
     if v.t == t:
         return v
+    if "?" in v.t:
+        self.decide_value(v, t)  # (an empty container that a typed location takes)
     if t == "dyn":
         # Any has its own integer representation. Preserve the promoting value
         # before the checked conversions into fixed-width storage below.
@@ -389,7 +391,7 @@ def gen_plain_desc(self, t: str, use: str) -> str:
             self.ocmp[t] = True
         return f"O{self.ocls[t]:03d}"
     if is_union(unopt(t)):
-        # (a union of numbers also orders, as runtime.c's opv compares its members' values)
+        # (a union of numbers also orders, as runtime.py's opv compares its members' values)
         if not ((use == "repr" and (self.value_union(t) or self.tuple_union(t))) or (use == "==" and self.ueq_type(t)) or (self.num_union(unopt(t)) and all([op in ORDOP or op == "==" for op in use.split()]))):
             self.err("closed union operations require narrowing with isinstance() first")
         members = umembers(unopt(t))

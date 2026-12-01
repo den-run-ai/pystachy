@@ -22,6 +22,7 @@ def instruction(i: Ins) -> Inst:
     out.args = [Operand(v.t, v.v) for v in i.a]
     out.targets = i.b
     out.t = i.t
+    out.line = i.line
     # OPS is also the text printer's schema for Ins.s, .k and .x. Emitter
     # operands never refer to its private lowering temporaries by name.
     for field in OPS[i.op].split("|")[4].split():
@@ -40,11 +41,22 @@ def instruction(i: Ins) -> Inst:
     return out
 
 
+def source_path(path: str) -> str:
+    # as a traceback names a file: its directory joined to it (runtime.c's dw_path), unless it
+    # names no file (source from stdin)
+    if path.startswith("<"):
+        return path
+    path = os.path.normpath(path)
+    return path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
+
+
 def function(fn: IFn, closed: bool, exceptions: bool) -> Func:
     f = fn.f
     if fn.ps != [j for j in range(len(f.ptypes)) if f.ptypes[j] != "None"]:
         raise Refused(f"parameter ABI of {f.ll}")
     out = Func(f.ll)
+    out.line = f.node.line
+    out.pyname = diagnostics.shown(f.name)
     out.coroutine = fn.coro
     out.ptypes = f.ptypes
     out.ret = f.ret
@@ -55,6 +67,8 @@ def function(fn: IFn, closed: bool, exceptions: bool) -> Func:
         out.attrs["extern"] = ""
     if closed:
         out.attrs["closed"] = ""
+    if f.gret != "":
+        out.attrs["gret"] = f.gret  # (a generator's return value's type, as typed_ir_text prints it)
     out.cold = fn.cold
     for slot in fn.slots:
         out.add_slot(slot_register(slot), slot.t, slot.k)
@@ -71,21 +85,26 @@ def function(fn: IFn, closed: bool, exceptions: bool) -> Func:
 def wasm_module(gen: Gen) -> Module:
     if gen.pipeline.stage != "finalize" or gen.pipeline.active != "":
         raise Refused("typed IR is not finalized")
-    # Tables which require hooks that the shared runtime cannot supply.
-    if diagnostics.dynamic_program():
-        raise Refused("module attribute dynamic")
-    if diagnostics.int_program():
-        raise Refused("module attribute promoting")
+    # (for tests of the LLVM route, which no Python construct is sure to take: refuse every module)
+    if os.getenv("WASM_DIRECT") == "0":
+        raise Refused("WASM_DIRECT=0")
     if gen.ext != "" or gen.rtmode:
         raise Refused("module requires extension exports or runtime mode")
-    if gen.one or gen.xobj:
-        raise Refused("module requires dynamic object comparisons")
-    if len(gen.rtdatas) != 0:
-        raise Refused("module declaration rtdata")
     if len(gen.externs) != 0:
         raise Refused("module declaration extern")
     m = Module()
     m.attrs["complete"] = ""
+    # (as typed_ir_text prints them: dynamic gives defs the identity ABI, tir_wasm.identity_params)
+    if diagnostics.dynamic_program():
+        m.attrs["dynamic"] = ""
+    if diagnostics.int_program():
+        m.attrs["promoting"] = ""
+    # each line's file, as LLVM line tables name it (source_lines.SourceLines.file): an index past
+    # the files' is the main program's. WASM_LINES=0: none, so no pystachy.lines section, and an
+    # uncaught error's last line alone, without the cost of keeping each raise's stack
+    if os.getenv("WASM_LINES") != "0":
+        m.files = [source_path(f) for f in diagnostics.FILES] + [source_path(diagnostics.SRC)]
+    m.rtdatas = [sym for sym in gen.rtdatas]
     if gen.gproto:
         m.attrs["protocol"] = ""
     if gen.eh:
@@ -100,6 +119,7 @@ def wasm_module(gen: Gen) -> Module:
         cd.nbox = ci.nbox
         m.classes[name] = cd
     m.set_object_tables(gen.ocls, gen.ocmp, gen.hcls)
+    m.set_dynamic_tables(gen.one, gen.xobj)
     m.plain_generators = {t: 1 for t in gen.genplain}
     for k in range(1, len(gen.holes)):
         m.holes[k] = gen.holes[k]
@@ -130,7 +150,7 @@ class WasmBackend:
     def __init__(self, fallback: bool):
         self.fallback = fallback
         self.standard_exceptions = standard_eh()
-        self.guest_roots = os.getenv("WASM_GUEST_ROOTS") == "1"
+        self.guest_roots = os.getenv("WASM_GUEST_ROOTS") != "0"
 
     def lower(self, gen: Gen) -> bytearray | WasmRefusal:
         try:

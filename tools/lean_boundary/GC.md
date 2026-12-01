@@ -59,7 +59,9 @@ result that takes another operand's words (`set.or`, `set.xor`, `set.and_list`, 
 list and dict forms, `dict.fromkeys`), needs its array scanned where the source's static types may
 hold pointers, or the source's array atomic: an atomic array holds no pointer, since every write
 of one into it is rejected. Both are offered; the adapter keeps the one its inferred facts prove,
-and Lean checks it. A fresh container that no other operation uses is empty and writes nothing,
+and Lean checks it. A set of `Any` values' method of another `Any` value (`set.update_dyn`,
+`set.ixor_dyn`, `set.union_more_dyn`, and the results of `set.and_dyn`, `set.xor_dyn` and
+`set.frozen_dyn`) writes that value's elements, boxes, so it is an item write of that operand. A fresh container that no other operation uses is empty and writes nothing,
 and a column's, `dict.items` list's or vtuple's list's static type is its source's part.
 
 A memory word, a module global or class variable by its symbol or a field by its word (as union

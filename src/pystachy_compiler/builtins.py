@@ -14,6 +14,7 @@ from src.pystachy_compiler.bigints import held, narrow_type, search_type
 from src.pystachy_compiler.specs import (
     ARITY,
     BIG,
+    BIGLL,
     BIGOPT,
     CALLS,
     DEFAULTS,
@@ -563,6 +564,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         v = self.unwrap(self.consume(args[0], self.ctype("list", [targs(unopt(want))[0]]) if is_vtuple(unopt(want)) else "", resultsoft=resultsoft), "TypeError: 'NoneType' object is not iterable")
         if is_vtuple(v.t) or is_tuple(v.t):
             return self.coerce(v, want) if is_vtuple(unopt(want)) else v
+        if v.t == "dyn":
+            return self.dyn_tuple(v)  # (the tuple it holds itself, else its items: dynamic.py)
         if v.t == "str":
             v = Val(self.rt("pys_str_list", "ptr", [f"ptr {v.v}"]), "list[str]")
         if is_gen(v.t):
@@ -691,6 +694,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
     if name == "hasattr" and len(args) == 2 and args[1].kind == "str":
         # decided by the static type of the object (for an object: is it None)
         hv = self.expr(args[0], "")
+        if hv.t == "dyn":
+            return self.dyn_hasattr(hv, args[1].s)  # (by the value's type as the program runs: dynamic.py)
         if unopt(hv.t) in self.classes and self.classes[unopt(hv.t)].mod in GLUE:
             self.refl_supported(unopt(hv.t), "hasattr()")  # (pyobj.Object's names are not its twin's)
         if self.refl_prop_in(hv.t, args[1].s) or hook_of(self, hv.t) != 0 or (self.reference_union(hv.t) and "file" not in umembers(unopt(hv.t))):
@@ -783,10 +788,12 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             # class object type() gives of an exception that is None)
             return self.ptr_cmp('!=', v, self.exc_none_class())
         return self.exc_isinst(Val(v.v, "exc"), args[1])
-    if name == "issubclass" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw" and args[0].kind != "starred" and args[1].kind != "starred" and (self.class_value_holds(self.dry(args[0])) or (self.refl_builtin_class(self.dry(args[0])) != "" and not self.puretype(args[1], False))):
+    if name == "issubclass" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw" and args[0].kind != "starred" and args[1].kind != "starred" and (self.class_value_holds(self.dry(args[0])) or (self.refl_builtin_class(self.dry(args[0])) != "" and not self.puretype(args[1], False)) or (self.dyn_policy(self.line) and self.dry(args[0]) == "dyn")):
         # issubclass(t, c) of an ordinary class's class object t, c no exception class
-        # (class_values.py)
-        return self.class_value_issub(self.expr(args[0], ""), args[1])
+        # (class_values.py); of an Any t, the class object it holds, else None, which raises
+        # CPython's TypeError once c is evaluated
+        klass = self.expr(args[0], "")
+        return self.class_value_issub(self.dyn_class_object(klass) if klass.t == "dyn" else klass, args[1])
     if name == "isinstance" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw":
         # decided by the static types, or by whether it is None (an optional value, an object)
         v = self.expr(args[0], "")
@@ -862,12 +869,16 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         args = args + base
     if name == "math.isclose":
         return self.isclose(args)
+    if name == "math.fsum" and len(args) == 1 and args[0].kind not in ["kw", "starred", "dstar"] and dyn_iterable(self, args[0]):
+        return self.dyn_stream(name, args[0], None)
     if name == "math.prod":
         # prod(iterable, /, *, start=1): start is sum()'s second argument
         npos = len([a for a in args if a.kind != "kw"])
         if npos != 1:
             self.err(f"prod() takes exactly 1 positional argument ({npos} given)")
         args = [a.kids[0] if a.kind == "kw" and a.s == "start" else a for a in args]
+        if len(args) <= 2 and args[0].kind not in ["starred", "dstar"] and (dyn_iterable(self, args[0]) or (len(args) == 2 and self.dyn_policy(self.line) and not self.iterator_call(args[0]) and self.dry(args[1]) == "dyn")):
+            return self.dyn_stream(name, args[0], args[1] if len(args) == 2 else None)
         # A nonnumeric product must consume lazy inputs one item at a time: the
         # first multiplication may raise or invoke user code before the next item.
         if len(args) == 2 and (self.iterator_call(args[0]) or (args[0].kind == "listcomp" and args[0].s == "gen")):
@@ -901,6 +912,10 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         self.err(f"{name}() takes {'exactly one argument' if m == 1 else f'at most {m} arguments'} ({npos} given)")
     if len(args) == 0 and name in DEFAULTS:
         args = [self.parse_expr(DEFAULTS[name])]
+    if self.rtmode and name == "ord" and len(args) == 1 and args[0].kind == "str" and len(args[0].s) == 1 and ord(args[0].s) < 128:
+        # (runtime mode's ord() of a one-character ASCII literal is its code, a constant: runtime.py
+        # compares the bytes of descriptors with them)
+        return Val(str(ord(args[0].s)), "int")
     if name == "ord" and len(args) == 1 and args[0].kind == "index":
         point_at = self.indexed_ord(args[0])
         if point_at is not None:
@@ -968,6 +983,7 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         vals = [self.as_list(v0, name)]
         fresh = fresh or is_set(v0.t) or self.iter_object(v0.t)  # (the list of a set's elements, or an iterator's items, is a new one)
         if v0.t == "tuple[]" and is_list(w):
+            self.decide_value(vals[0], w)
             vals[0] = Val(vals[0].v, w)  # (list(()) has no item to type: it is the list wanted)
         self.close_temp(args[0], v0)
     elif (name == "sum" or name == "math.prod") and npos == 2 and (self.iterator_call(args[0]) or (args[0].kind == "listcomp" and args[0].s == "gen")):
@@ -987,6 +1003,9 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         self.appending = True  # (len() of a str that str_append owns keeps it owned: it loads the length alone)
         vals = [self.read(args[0])]
         self.appending = False
+    elif self.rtmode and name in ("_rt.get", "_rt.set", "_rt.getp", "_rt.setp", "_rt.field", "_rt.sizeof", "_rt.local"):
+        # (a record or its field, named by a literal that only the compiler reads: no constant is made)
+        vals = [Val("@rec." + a.s, "str") if a.kind == "str" else self.expr(a, "") for a in args if a.kind != "kw"]
     else:
         vals = [self.expr(a, w, resultsoft=resultsoft) for a in args if a.kind != "kw"]
         kvals = [self.expr(a.kids[0], "") for a in kws]
@@ -1004,12 +1023,21 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         vals[0] = self.dyn_box(vals[0])
     elif len(vals) == 1 and len(kws) == 0 and (name == "str" or name == "repr") and self.refl_builtin_class(vals[0].t) != "":
         vals[0] = self.class_value_builtin(vals[0])  # (a builtin class named: its class object)
-    if len(vals) == 1 and len(kws) == 0 and vals[0].t == "dyn" and name in ["len", "str", "repr", "int", "float", "bool", "id", "abs"]:
-        return self.dyn_builtin(name, vals[0])  # (by its box's type: dynamic.py)
+    if len(vals) == 1 and len(kws) == 0 and vals[0].t == "dyn" and name in ["len", "str", "repr", "int", "float", "bool", "id", "abs", "round"]:
+        return self.dyn_builtin(name, vals)  # (by its box's type: dynamic.py)
+    if len(vals) == 2 and len(kws) == 0 and (name == "divmod" or name == "round") and (vals[0].t == "dyn" or (vals[1].t == "dyn" and vals[0].t in (["int", "bool", "float", BIG] if name == "divmod" else ["float"]))):
+        # (a's class's __divmod__, else b's __rdivmod__, or x's __round__, as the program runs, else the
+        # numbers' own: dynamic.py; an object's typed divmod() and round(), and an int's round(), take
+        # an Any value below)
+        return self.dyn_builtin(name, vals)
+    if name == "pow" and len(vals) == 3 and len(kws) == 0 and "dyn" in [v.t for v in vals]:
+        return pow3_any(self, vals)
+    if len(vals) == 1 and len(kws) == 0 and vals[0].t == "dyn" and name in ["chr", "hex", "oct", "bin", "ord"]:
+        vals[0] = self.dyn_builtin_arg(name, vals[0], "TypeError: " + NONEARG[name])  # (the int or str the typed call takes)
     if name == "sum" and len(kws) == 0 and 1 <= len(vals) <= 2 and (vals[0].t == "dyn" or vals[0].t == "list[dyn]" or (len(vals) == 2 and vals[1].t == "dyn")):
         # A boxed accumulator accepts a wide start without narrowing it to int64.
         return self.dyn_sum(vals[0] if vals[0].t == "dyn" else self.as_list(vals[0], name), vals[1] if len(vals) == 2 else Val("0", "int"))
-    if len([v for v in vals if v.t == BIG]) > 0 or ((name == "int" or name == "abs" or name == "pow" or name == "sum") and self.int_policy(self.line)):
+    if len([v for v in vals if v.t == BIG]) > 0 or ((name == "int" or name == "abs" or name == "pow" or name == "sum" or name == "round") and self.int_policy(self.line)):
         if name == "sum" and len(vals) == 2 and (vals[1].t == "int" or vals[1].t == BIG) and (is_tuple(vals[0].t) or is_dict(vals[0].t) or (vals[0].t in self.classes and not self.iter_object(vals[0].t))):
             vals[0] = self.as_list(vals[0], name)  # (as below: sum(o, start) iterates o once start is evaluated)
         bv = self.big_builtin(name, vals) if len(kws) == 0 else Val("", "")  # (promoting ints: bigints.py)
@@ -1035,7 +1063,19 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         vals[0] = self.as_list(vals[0], name)  # (sum(o, start) iterates o once start is evaluated)
     if name == "round" and len(vals) == 2 and vals[1].t == "None":
         vals = vals[:1]  # round(x, None) is round(x)
-    elif name == "round" and len(vals) == 2 and is_sopt(vals[1].t) and (unopt(vals[0].t) == "int" or unopt(vals[0].t) == "bool"):
+    elif name == "round" and len(vals) == 2 and vals[1].t == "opt[float]" and unopt(vals[0].t) in ["int", "bool", BIG]:
+        # a float | None ndigits for an int: None is round(x); a float is CPython's TypeError, after
+        # x's own None check (CPython looks up x's __round__ first)
+        if is_opt(vals[0].t):
+            vals[0] = self.unwrap(vals[0], "TypeError: " + NONEARG["round"])
+        floated = self.label()
+        nodigits = self.label()
+        self.cbr(self.ptr_cmp("!=", vals[1], Val("null", "None")).v, floated, nodigits)
+        self.place(floated)
+        self.raise_("TypeError", self.sconst("'float' object cannot be interpreted as an integer"))
+        self.place(nodigits)
+        vals = vals[:1]
+    elif name == "round" and len(vals) == 2 and is_sopt(vals[1].t) and (unopt(vals[0].t) == "int" or unopt(vals[0].t) == "bool" or (vals[0].t == BIGOPT and vals[1].t != "opt[float]")):
         # an ndigits that may be None: for an int, round(x, None) is round(x, 0)
         vals[1] = self.coerce(Val(self.optint(vals[1], "0"), "int"), "int")
     elif name == "round" and len(vals) == 2 and is_opt(vals[1].t):
@@ -1051,15 +1091,29 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
                 # (p is a list, or the list its __iter__ steps through: not a copy)
                 v = Val(self.rt("pys_list_copy", "ptr", [f"ptr {v.v}"]), v.t) if v.t == "list[float]" else self.floats(v)
             vals[i] = v
+        if len(vals) == 2 and is_list(vals[0].t) and is_list(vals[1].t) and "dyn" in [elem(vals[0].t), elem(vals[1].t)]:
+            return self.dist_any(vals[0], vals[1])
     if name == "int" and len(vals) == 2:
         # CPython checks the base before x: its type (a bool is an int), then its range (as
-        # pys_int_str does first; checked here too where x may be None, tested before the call)
+        # pys_int_str does first; checked here too where x may be None, tested before the call,
+        # or an Any value, whose type is tested after it)
+        if vals[1].t == "dyn":
+            vals[1] = self.dyn_index(vals[1], "TypeError: " + NONEARG["chr"])  # (its __index__)
         vals[1] = self.as_int(self.unwrap(vals[1], "TypeError: " + NONEARG["chr"]))
         nb = vals[1].v
-        if is_opt(vals[0].t) and vals[1].t == "int" and not (nb.isdigit() and int(nb) <= 36 and nb != "1"):
+        if (is_opt(vals[0].t) or vals[0].t == "dyn") and vals[1].t == "int" and not (nb.isdigit() and int(nb) <= 36 and nb != "1"):
             out = self.int_ucmp('>', Val(self.scalar('sub', [Val(nb, 'int'), Val('2', 'int')]), "int"), Val('34', "int")).v
             nonzero = self.num_cmp("!=", Val(nb, "int"), Val("0", "int")).v
             self.guard(self.scalar('and', [Val(out, 'bool'), Val(nonzero, 'bool')]), "ValueError: int() base must be >= 2 and <= 36, or 0")
+        if vals[0].t == "dyn":
+            # (an Any x, once the base is checked: the str it holds, else CPython's TypeError)
+            isstr = self.label()
+            notstr = self.label()
+            self.cbr(self.dyn_test(vals[0], ["str"]), isstr, notstr)
+            self.place(notstr)
+            self.raise_("TypeError", self.sconst("int() can't convert non-string with explicit base"))
+            self.place(isstr)
+            vals[0] = self.dyn_payload(vals[0], "str")
     if name in UCALLS and len(vals) > 0 and len([a for a in args if a.kind == "kw" or a.kind == "starred" or a.kind == "dstar"]) == 0 and self.value_union(vals[0].t) and len([m for m in umembers(unopt(vals[0].t)) if m not in UCALLS[name]]) > 0 and COMPLEXC not in umembers(unopt(vals[0].t)):
         # (a closed value union's that may hold what this builtin takes no value of, a str or
         # a container: each member's call by its tag, and CPython's TypeError for those and
@@ -1086,8 +1140,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
                 # (not for the value it holds either)
                 self.err(f"unsupported call {name}({','.join([typestr(v.t) for v in vals])})")
             self.err(f"argument {i + 1} of {name}() may be None ({typestr(vals[i].t)}); test it with 'is not None' first")
-    if len([v for v in vals if v.t == BIG]) > 0:
-        bv = self.big_builtin(name, vals) if len(kws) == 0 else Val("", "")  # (an int | None's promoting int, unwrapped: bigints.py)
+    if len([v for v in vals if v.t == BIG]) > 0 or (name == "round" and self.int_policy(self.line)):
+        bv = self.big_builtin(name, vals) if len(kws) == 0 else Val("", "")  # (an int | None's promoting int, or a float, unwrapped: bigints.py)
         if bv.t != "":
             return bv
         if not ((name == "min" or name == "max") and (keyv.t != "" or BIGOPT in [v.t for v in vals])):
@@ -1174,6 +1228,23 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
     if key not in CALLS and name == "math.ldexp" and len(vals) == 2:
         vals = [self.as_float(self.as_int(vals[0])), self.as_int(vals[1])]
         key = f"{name}({','.join([v.t for v in vals])})"
+    if name in PROTOCOL_MATH and len(vals) == 1 and vals[0].t == "dyn":
+        # math.floor(x), math.ceil(x) or math.trunc(x) of an Any x, as CPython's: an int itself, a
+        # float's integer, an object's __floor__() (__ceil__(), __trunc__()), or for floor() and
+        # ceil() its PyFloat_AsDouble() (__float__(), else __index__()), else CPython's TypeError
+        protocol = name[5:] + (".promote" if self.int_policy(self.line) else "")
+        return self.dyn_call(self.dyn_dispatcher(protocol, ["dyn"], "dyn", PROTOCOL_MATH[name]), [vals[0]])
+    if key not in CALLS and name.startswith("math.") and name not in PROTOCOL_MATH and "dyn" in [v.t for v in vals]:
+        # an Any argument of a math function: what its parameter takes, once every argument is
+        # evaluated, as CPython's function converts them in order: a float as PyFloat_AsDouble()
+        # gives it (dyn_real), an int by the index protocol
+        mathsigs = [k[len(name) + 1 : -1].split(",") for k in CALLS if k.startswith(name + "(") and len(k[len(name) + 1 : -1].split(",")) == len(vals)]
+        for i in range(len(vals)):
+            if vals[i].t == "dyn" and len([s for s in mathsigs if s[i] == "float"]) > 0:
+                vals[i] = self.dyn_real(vals[i])
+            elif vals[i].t == "dyn" and len([s for s in mathsigs if s[i] == "int"]) > 0:
+                vals[i] = self.dyn_index(vals[i], "TypeError: 'NoneType' object cannot be interpreted as an integer")
+        key = f"{name}({','.join([v.t for v in vals])})"
     if key not in CALLS and name.startswith("math.") and f"{name}({','.join(['int' if v.t == 'bool' else v.t for v in vals])})" in CALLS:
         vals = [self.as_int(v) for v in vals]  # (a bool where an int is taken: comb(True, False))
         key = f"{name}({','.join([v.t for v in vals])})"
@@ -1210,7 +1281,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         r = spec[1] if spec[1] != "" else vals[0].t
         # (getenv's result, the variable's value or else the default, is a str where the default
         # is one: its RUNTIME result R, which the call gives)
-        return self.rres(self.rt(spec[0], rtt(r), [self.rarg(v) for v in vals], "", r if spec[0] == "pys_getenv" else ""), r)
+        res = self.rres(self.rt(spec[0], rtt(r), [self.rarg(v) for v in vals], "", r if spec[0] == "pys_getenv" else ""), r)
+        return self.dyn_fresh_items(res) if name == "list" and want == "dyn" and not resultsoft else res  # (list(s): a new list)
     if len(vals) == 0:
         self.err(f"unsupported call {name}()")
     v = vals[0]
@@ -1372,10 +1444,17 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         return Val(self.rt("pys_powmod", "i64", [f"i64 {pm[0]}", f"i64 {pm[1]}", f"i64 {pm[2]}"]), "int")
     elif name == "dict" and (is_list(t) or is_vtuple(t) or is_tuple(t)):
         return self.dict_pairs(self.as_list(v, name) if not is_list(t) else v, want)
+    elif name == "dict" and t == "dyn" and len(vals) == 1 and len(kws) == 0:
+        # an Any value's items, merged into a new dict as dict.update() merges them, since CPython's
+        # dict(x) is its dict_update_arg: a dict's, a mapping object's by its keys(), else pairs
+        made = self.expr(mk("dict", "", self.line, []), "dict[dyn,dyn]")
+        self.dyn_update(made, v)
+        return made
     elif name == "dict" and is_dict(t):
         # not d.copy(): dict(d) merges d into an empty dict, whose table can differ (runtime.c),
         # comparing keys hashed by their class (key_fx)
-        return Val(self.rt("pys_dict_from", "ptr", [f"ptr {v.v}"], self.key_fx(targs(t)[0])), t)
+        made = Val(self.rt("pys_dict_from", "ptr", [f"ptr {v.v}"], self.key_fx(targs(t)[0])), t)
+        return self.dyn_fresh_items(made) if want == "dyn" and not resultsoft else made
     elif name == "list" and is_dict(t):
         return self.typed_list(Val(self.rt("pys_dict_keys", "ptr", [f"ptr {v.v}"]), self.ctype("list", [targs(t)[0]])), "" if resultsoft else want)
     elif name == "reversed" and t == "dyn":
@@ -1957,6 +2036,8 @@ def gen_reduce(self, name: str, args: list[Node], stt: str) -> Val:
     if name == "math.prod":
         sv = self.expr(args[1], "")
         self.mstore(r.stt, self.coerce(sv, r.stt).v, r.acc)
+    elif name == "math.fsum":
+        self.mstore("%ptr", self.rt("pys_list_new_atomic", "ptr", ["i64 0"], t="list[float]"), r.acc)
     elif name == "sum" and r.start != "":
         sv = self.expr(args[1], "") if len(args) == 2 else Val("0", "int")
         self.mstore(r.stt if r.stt != "" else "int", self.coerce(sv, r.stt if r.stt != "" else "int").v, r.start)
@@ -1993,6 +2074,8 @@ def gen_reduce(self, name: str, args: list[Node], stt: str) -> Val:
     self.place(back)
     if name == "math.prod":
         return Val(self.mload(r.stt, r.acc), r.stt)
+    if name == "math.fsum":
+        return self.rres(self.rt("pys_m_fsum", "double", [f"ptr {self.mload('list[float]', r.acc)}"]), "float")
     if name == "sum" and r.start != "":
         return self.sum_object_end(r)
     if name != "sum" and r.collect:
@@ -2000,7 +2083,7 @@ def gen_reduce(self, name: str, args: list[Node], stt: str) -> Val:
         lv = self.mload('%ptr', r.acc)
         if (r.t == "int" or r.t == BIG) and int_lists():
             # (its items may be past 64 bits: bigints.py; the result keeps the items' type)
-            big = Val(self.rt("pys_list_big_minmax", "{i64, ptr}", [f"ptr {lv}", f"i64 {1 if name == 'max' else 0}"]), BIG)
+            big = Val(self.rt("pys_list_big_minmax", BIGLL, [f"ptr {lv}", f"i64 {1 if name == 'max' else 0}"]), BIG)
             return big if r.t == BIG else self.big_narrow(big)
         return self.from_slot(self.rt("pys_list_minmax", "i64", [f"ptr {lv}", f"ptr {d}", f"i64 {1 if name == 'max' else 0}"]), r.t)
     if name != "sum":
@@ -2114,6 +2197,14 @@ def gen_reduce_item(self, r: Reduce, e: Node) -> None:
     # an item of reduce()'s generator: added to the sum, or compared with the item kept. Its
     # accumulators are made at its first compilation, which gives the items' type
     v = self.expr(e, "")
+    if r.name == "math.fsum":
+        # (fsum's item as a float, as math_fsum makes each one as it comes: PyFloat_AsDouble())
+        if r.t == "":
+            r.t = "float"
+            r.acc = self.alloca("list[float]", "")
+        x = self.dyn_real(v) if v.t == "dyn" else self.as_float(v)
+        self.list_store(Val(self.mload("list[float]", r.acc), "list[float]"), self.list_hold(x, "float"), "append")
+        return
     if r.t == "" and r.name == "sum" and self.sum_objects(v.t, r.stt):
         r.t = v.t
         r.start = self.alloca(r.stt if r.stt != "" else "int", "")
@@ -2375,6 +2466,8 @@ def gen_typed_list(self, v: Val, want: str) -> Val:
     # annotation expects; and of tuples that hold Any items (a dict's items(), list() or sorted()
     # of them), a list of the tuples of their items unboxed, the list[tuple[str, Any]] expected
     # of d.items(). Nothing else holds v yet, and CPython's list() makes a new list either way
+    if want == "dyn":
+        return self.dyn_fresh_items(v)  # (where it flows into Any storage: the boxes of its items)
     w = unopt(want)
     if not is_list(v.t) or not is_list(w) or elem(v.t) == elem(w) or "?" in w:
         return v
@@ -2473,6 +2566,8 @@ def gen_as_list(self, v: Val, name: str) -> Val:
         # type it as the list they want, list(()) where a list[str] goes: an atomic array would hide
         # that list's strs from the collector)
         r = self.rt("pys_list_new_atomic" if len(ts) > 0 and atomic_list(self.ctype("list", [et])) else "pys_list_new", "ptr", [f"i64 {len(ts)}"], t=self.ctype("list", [et]) if len(ts) > 0 else "list[?]")
+        if len(ts) == 0:
+            self.decide_value(Val(r, "list[?]"), self.ctype("list", [et]))  # (unless a caller decides another)
         for i in range(len(ts)):
             item = self.tget(v, i)
             if self.ctype("list", [et]) == "list[dyn]":
@@ -3450,8 +3545,8 @@ def gen_update(self, o: Val, args: list[Node]) -> Val:
     if is_opt(x.t):
         x = self.unwrap(x, "TypeError: 'NoneType' object is not iterable")
     if x.t == "dyn" and o.t == "dict[dyn,dyn]":
-        # (another dict's items, or pairs, by the box's type: runtime.c's pys_dyn_update)
-        self.rt("pys_dyn_update", "void", [f"ptr {o.v}", f"ptr {x.v}"])
+        # (another dict's items, a mapping object's by its keys(), or pairs: dynamic.py)
+        self.dyn_update(o, x)
         x = Val("", "")
     if x.t == "int" or x.t == "float" or x.t == "bool" or x.t == "None":
         self.err(f"'{tname(x.t)}' object is not iterable")  # (CPython's TypeError)
@@ -3489,12 +3584,170 @@ def gen_isclose(self, args: list[Node]) -> Val:
     fs: list[str] = []
     for nm in names:
         v = given[nm] if nm in given else Val(fbits("1e-09") if nm == "rel_tol" else fbits("0.0"), "float")
+        if v.t == "dyn":
+            v = self.dyn_real(v)  # (an Any value as PyFloat_AsDouble() makes it: dyn_real)
         if is_opt(v.t) and self.isnum(unopt(v.t)):
             v = self.unwrap(v, "TypeError: must be real number, not NoneType")
         if not self.isnum(v.t) and v.t != BIG:
             self.err(f"must be real number, not {tname(v.t)} (argument '{nm}' of math.isclose())")
         fs.append(f"double {self.as_float(v).v}")  # (a promoting int's float, as CPython's PyFloat_AsDouble gives it: OverflowError past the float range)
     return self.rres(self.rt("pys_m_isclose", "i64", fs), "bool")
+
+def dyn_items(t: str) -> bool:
+    # are the items of a value of type t Any values: an Any iterable's, or a list's, a tuple's or a
+    # generator's of them (math.fsum() and math.prod() take them as they come: dyn_stream)
+    if t == "dyn":
+        return True
+    if is_list(t) or is_vtuple(t):
+        return elem(t) == "dyn" if is_list(t) else targs(t)[0] == "dyn"
+    return is_gen(t) and gelem(t) == "dyn"
+
+def dyn_iterable(self, a: Node) -> bool:
+    # are the items of iterable argument a Any values (dyn_items), as dry() types it: a generator
+    # expression by the list comprehension of its parts, which makes no generator (as consume
+    # types one); an iterator call, range() or zip(), keeps its typed path: dry() takes those
+    # only where they are consumed. Only a module that compiles Any as dynamic values asks (dry()
+    # leaves its probe's slots in the function): a typed module's fsum() and prod() are as before
+    if self.iterator_call(a) or not self.dyn_policy(a.line):
+        return False
+    if a.kind == "listcomp" and a.s == "gen":
+        return dyn_items(self.dry(mk("listcomp", "", a.line, a.kids)))
+    return dyn_items(self.dry(a))
+
+def gen_dyn_stream(self, name: str, it: Node, start: Node | None) -> Val:
+    # math.fsum(it) or math.prod(it, start=start) of Any items (or of an Any start): each item as
+    # it comes, as CPython's loop takes it (reduce), fsum's made a float as PyFloat_AsDouble()
+    # makes it, prod's multiplied into the product by PyNumber_Multiply (an Any value, from start,
+    # else 1). A generator expression is made before start is evaluated, as the call's arguments
+    # are; another iterable is evaluated, then start, then iterated (an iterator call, range() or
+    # zip(), keeps its typed path: dry() takes it only where it is consumed)
+    lazy = it.kind == "listcomp" and it.s == "gen"
+    g = it if lazy else self.vnode(self.expr(it, ""))
+    if g.kind != "listcomp":
+        g = mk("listcomp", "gen", self.line, [mk("name", "__item", self.line, []), made_var("__item", self.line), g])
+    if name == "math.fsum":
+        return self.reduce(name, [g], "")
+    sn = start if start is not None else mk("int", "1", self.line, [])
+    if not lazy:
+        sn = self.vnode(self.expr(sn, ""))
+    return self.reduce(name, [g, sn], "dyn")
+
+def gen_dist_any(self, p: Val, q: Val) -> Val:
+    # math.dist(p, q) where a point's coordinates are Any values, as math_dist_impl takes them once
+    # both are tuples (copies here: a coordinate's __float__ may change the list): the dimensions
+    # compared, then at each index p's coordinate and then q's made a float as PyFloat_AsDouble()
+    # makes it (ASSIGN_DOUBLE), then the distance of those (pys_m_dist)
+    p = Val(self.rt("pys_list_copy", "ptr", [f"ptr {p.v}"], t=p.t), p.t)
+    q = Val(self.rt("pys_list_copy", "ptr", [f"ptr {q.v}"], t=q.t), q.t)
+    n = self.mload("int", p.v)
+    self.guard(self.num_cmp("!=", Val(n, "int"), Val(self.mload("int", q.v), "int")).v, "ValueError: both points must have the same number of dimensions")
+    pf = Val(self.rt("pys_list_new_atomic", "ptr", [f"i64 {n}"], t="list[float]"), "list[float]")
+    qf = Val(self.rt("pys_list_new_atomic", "ptr", [f"i64 {n}"], t="list[float]"), "list[float]")
+    ctr = self.alloca("int", "")
+    self.mstore("int", "0", ctr)
+    lc = self.label()
+    lb = self.label()
+    le = self.label()
+    self.br(lc)
+    self.place(lc)
+    i = Val(self.mload("int", ctr), "int")
+    self.cbr(self.num_cmp("<", i, Val(n, "int")).v, lb, le)
+    self.place(lb)
+    for xs, fs in [(p, pf), (q, qf)]:
+        item = self.list_item(xs, i)
+        x = self.dyn_real(item) if item.t == "dyn" else self.as_float(item)
+        self.list_store(fs, self.list_hold(x, "float"), "append")
+    self.mstore("int", self.scalar("add", [i, Val("1", "int")]), ctr)
+    self.br(lc)
+    self.place(le)
+    return self.rres(self.rt("pys_m_dist", "double", [f"ptr {pf.v}", f"ptr {qf.v}"]), "float")
+def pow3_any(self, vals: list[Val]) -> Val:
+    # pow(a, b, m) where an argument is an Any value. builtin_pow_impl passes m to PyNumber_Power,
+    # whose int, float and class slots take a None modulus as no modulus (slot_nb_power calls
+    # __pow__ with two arguments): pow(a, b, None) is pow(a, b), whether the None is written, held
+    # in an Any value or in a typed optional. An optional or union argument becomes an Any value
+    # first, so that the checks and errors below see its value's type, not its declared one
+    vals = [self.dyn_box(v) if v.t != "dyn" and (is_opt(v.t) or is_union(unopt(v.t))) and self.dyn_boxable(v.t) == "" else v for v in vals]
+    if vals[2].t == "None":
+        return self.builtin("pow", [self.vnode(vals[0]), self.vnode(vals[1])], "")
+    if vals[2].t != "dyn":
+        return pow3_mod(self, vals)
+    # (an Any modulus: a ** b where it is None, else the modular power; either result as an Any
+    # value, since a ** b need not be an int)
+    none = self.label()
+    some = self.label()
+    end = self.label()
+    ph = Ins("phi", "dyn", "")
+    self.cbr(self.dyn_test(vals[2], ["None"]), none, some)
+    self.place(none)
+    plain = self.builtin("pow", [self.vnode(vals[0]), self.vnode(vals[1])], "")
+    if not self.term:
+        boxed = self.dyn_box(plain)
+        self.incoming(ph, boxed.v, self.cur)
+        self.br(end)
+    self.place(some)
+    modular = pow3_mod(self, vals)
+    if not self.term:
+        boxed = self.dyn_box(modular)
+        self.incoming(ph, boxed.v, self.cur)
+        self.br(end)
+    self.place(end)
+    if len(ph.b) == 0:
+        return Val(self.rtdata("pys_dyn_none_box"), "dyn")  # (both raise: this block is unreachable)
+    return Val(self.phi(ph), "dyn")
+
+def pow3_mod(self, vals: list[Val]) -> Val:
+    # pow(a, b, m) of a modulus that is not None, where an argument is an Any value, as CPython's
+    # ternary_op takes them once all are evaluated: of ints (bools) their modular power, as pow()
+    # of typed ints gives it (promoting ints where the module does); a float among them
+    # float_pow's TypeError (its slot is reached before
+    # the call fails), else the unsupported-operand TypeError naming the three types. An object as
+    # a would have its __pow__ called with the modulus: not supported, NotImplementedError
+    conds: list[str] = []
+    for v in vals:
+        if v.t == "dyn":
+            conds.append(self.dyn_test(v, ["int", "bool"]))
+        elif v.t not in ["int", "bool", BIG]:
+            conds.append("false")
+    allint = "true"
+    for c in conds:
+        allint = "false" if c == "false" else self.scalar("and", [Val(allint, "bool"), Val(c, "bool")]) if allint != "false" else "false"
+    ints = self.label()
+    bad = self.label()
+    if allint == "false":
+        self.br(bad)  # (a typed argument that is no int: only the errors)
+    else:
+        self.cbr(allint, ints, bad)
+    self.place(bad)
+    if vals[0].t == "dyn":
+        obj = self.label()
+        notobj = self.label()
+        cid = Val(self.mload("int", self.maddr("dyntype", self.dyn_typeof(vals[0]), "3")), "int")
+        self.cbr(self.num_cmp(">=", cid, Val("0", "int")).v, obj, notobj)
+        self.place(obj)
+        msg = self.concat([Val(self.sconst("pow() of three arguments of a "), "str"), self.dyn_type_name(vals[0]), Val(self.sconst(" object through Any is not supported"), "str")])
+        self.raise_("NotImplementedError", msg.v)
+        self.place(notobj)
+    fl = "false"
+    for v in vals:
+        x = self.dyn_test(v, ["float"]) if v.t == "dyn" else "true" if v.t == "float" else "false"
+        fl = self.scalar("or", [Val(fl, "bool"), Val(x, "bool")])
+    third = self.label()
+    names = self.label()
+    self.cbr(fl, third, names)
+    self.place(third)
+    self.raise_("TypeError", self.sconst("pow() 3rd argument not allowed unless all arguments are integers"))
+    self.place(names)
+    parts: list[Val] = [Val(self.sconst("unsupported operand type(s) for ** or pow(): '"), "str")]
+    for j in range(3):
+        parts.append(self.dyn_type_name(vals[j]) if vals[j].t == "dyn" else Val(self.sconst(tname(vals[j].t)), "str"))
+        parts.append(Val(self.sconst("', '" if j < 2 else "'"), "str"))
+    self.raise_("TypeError", self.concat(parts).v)
+    if allint == "false":
+        return Val("0", "int")
+    self.place(ints)
+    ivals = [self.dyn_index(v, "", True) if v.t == "dyn" else v for v in vals]
+    return self.builtin("pow", [self.vnode(v) for v in ivals], "")
 
 def gen_prod_seq(self, xs: Val, s: Val) -> Val:
     # math.prod(xs, start=s) of a str, list, dict or set s, as math_prod_impl multiplies:
@@ -3523,6 +3776,8 @@ def gen_prod_seq(self, xs: Val, s: Val) -> Val:
 def gen_prod_item(self, s: Val, item: Val) -> Val:
     # PyNumber_Multiply for a nonnumeric start. Keep the accumulator's static
     # type; unsupported type-changing reflected methods are diagnosed explicitly.
+    if s.t == "dyn":
+        return self.dyn_arith("*", s, item)  # (a product of Any values: dyn_stream)
     if is_opt(item.t) or is_union(unopt(item.t)):
         members = umembers(unopt(item.t)) if is_union(unopt(item.t)) else [unopt(item.t)]
         if is_opt(item.t) or ((self.object_union(item.t) or self.reference_union(item.t)) and item.v not in self.nn):
@@ -3620,8 +3875,10 @@ def gen_dict_pairs(self, v: Val, want: str, found: str = "") -> Val:
     kv = targs(et)
     if self.key_problem(kv[0]) != "":
         self.err(self.key_problem(kv[0]))
-    if self.ctype("dict", kv) == "dict[dyn,dyn]" and kv != ["dyn", "dyn"]:
-        # (a dict of Any containers holds boxes, keys too, ctype: pairs of boxes made first)
+    if (self.ctype("dict", kv) == "dict[dyn,dyn]" or (want == "dyn" and self.dyn_boxable(self.rec_type(et)) == "")) and kv != ["dyn", "dyn"]:
+        # (a dict of Any containers holds boxes, keys too, ctype: pairs of boxes made first; and so
+        # does a new dict that flows into Any storage, as a display there does, each key hashed
+        # once, as CPython's are)
         item = made_var("__item", self.line)
         v = self.listcomp(mk("listcomp", "", self.line, [mk("name", "__item", self.line, []), item, self.vnode(v)]), "list[tuple[dyn,dyn]]")
         kv = ["dyn", "dyn"]
