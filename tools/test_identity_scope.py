@@ -2,8 +2,8 @@
 
 A program that does not opt in to dynamic Any but imports a module that does (tomllib) keeps
 its own classes' layouts and its functions' code: no companion boxes, box slots or boxing calls.
-Numbers and objects cross into tracking code by value, in one pass; storage that keeps numbers'
-companions (a numeric list, a generator of numbers) makes the compiler start
+Numbers, objects, functions and containers cross into tracking code by value, in one pass; a
+generator of numbers, whose promise keeps a number's companion, makes the compiler start
 again with every module tracking identity, which must give the same IR as tracking from the start
 (docs/dynamic-any.md#identity-scope).
 """
@@ -48,7 +48,7 @@ print(c.pos, c.n, total([1000, 2000]))
 """
 
 SCOPELIB = """# pystachy: dynamic-any
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 kept: list[Any] = []
 LIMIT = 1000
@@ -86,6 +86,10 @@ def make() -> Pair:
 
 def total(xs: list[int]) -> int:
     return sum(xs)
+
+
+def first(it: Iterator[int]) -> int:
+    return next(it)
 """
 
 
@@ -369,6 +373,7 @@ print(literal, left, right)
             "scopelib.LIMIT = int('5')\n",
             "print(scopelib.call(lambda s: len(s), 'x'))\n",
             "def f(x: int) -> int:\n    return x\nscopelib.keep(f)\n",
+            "print(scopelib.total([int('1000')]))\n",
         ]
         for body in programs:
             with self.subTest(body=body):
@@ -378,10 +383,10 @@ print(literal, left, right)
                 self.assertNotIn("scopelib", generators[0].idoff)
 
     def test_storage_crossings_track_identity_everywhere(self):
-        # Each crossing alone: storage that keeps numbers' companions in tracking code, from
-        # code that does not track identity
+        # Each crossing alone: a generator of numbers, whose promise keeps a number's companion
+        # in tracking code, from code that does not track identity
         programs = [
-            ("print(scopelib.total([int('1000')]))\n", "call of scopelib$total()"),
+            ("def g():\n    yield int('1000')\nprint(scopelib.first(g()))\n", "call of scopelib$first()"),
             ("def g():\n    yield int('1000')\nscopelib.keep(g())\n", "generator as an Any value"),
         ]
         for body, why in programs:
@@ -393,7 +398,7 @@ print(literal, left, right)
                 self.assertEqual(generators[1].idoff, {})
 
     def test_fallback_compiles_as_full_tracking_does(self):
-        source = "import scopelib\n" + COUNTER + "print(scopelib.total([c.pos, c.n]))\n"
+        source = "import scopelib\n" + COUNTER + "def steps():\n    yield c.pos\n    yield c.n\nprint(scopelib.first(steps()))\n"
         ir, generators = self.compile(source)
         self.assertTrue(generators[-1].idfull)
         full, _ = self.compile(source, full=True)
@@ -406,8 +411,8 @@ print(literal, left, right)
         self.assertIn("%C.Counter = type {i64, i64, ptr, ptr}", ir)
 
     def test_dropping_the_crossing_checks_is_detected(self):
-        # Without identity_call's check, a list of numbers passed to tracking code would keep no
-        # companions.
+        # Without identity_call's check, a generator of numbers passed to tracking code would
+        # keep no companions.
         def no_check(self, f):
             return None
 
@@ -689,15 +694,15 @@ print(p.step('def'), inertlib.decode('1000'))
 
     def test_unhinted_crossings_skip_the_closure_without_hints(self):
         # A main program that does not opt in imports trackmod, which does and which imports the
-        # hinted inertlib. main's list of numbers reaching trackmod crosses between two unhinted modules,
+        # hinted inertlib. main's generator of numbers reaching trackmod crosses between two unhinted modules,
         # which the closure without hints splits alike: the driver tracks identity everywhere at
         # once (#1804). trackmod's call that inertlib's hint rejects still tries that closure.
-        trackmod = ("# pystachy: dynamic-any\nfrom typing import Any\nimport inertlib\nkept: list[Any] = []\n\n"
+        trackmod = ("# pystachy: dynamic-any\nfrom typing import Any, Iterator\nimport inertlib\nkept: list[Any] = []\n\n"
                     "def keep(x: Any) -> None:\n    kept.append(x)\n\n"
                     "def number(text: str) -> int:\n    return inertlib.sequence(text)[0]\n\n"
-                    "def total(xs: list[int]) -> int:\n    return len(xs)\n")
+                    "def first(it: Iterator[int]) -> int:\n    return next(it)\n")
         cases = [
-            ("print(trackmod.total([int('1000')]))\n", "call of trackmod$total()", [(True, False), (True, True)]),
+            ("def g():\n    yield int('1000')\nprint(trackmod.first(g()))\n", "call of trackmod$first()", [(True, False), (True, True)]),
             ("print(trackmod.number('1000'))\n", "hinted call of inertlib$sequence()", [(True, False), (False, False)]),
         ]
         for body, why, tiers in cases:
