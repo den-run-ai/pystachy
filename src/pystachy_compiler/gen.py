@@ -167,6 +167,9 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_fresh as dynamic_dyn_fresh,
     gen_dyn_packed_fixed as dynamic_dyn_packed_fixed,
     gen_declined_at as dynamic_declined_at,
+    gen_joins_again as dynamic_joins_again,
+    gen_join_reads as dynamic_join_reads,
+    gen_joins_settled as dynamic_joins_settled,
     gen_redeclined as dynamic_redeclined,
     gen_refine_global as dynamic_refine_global,
     gen_undo_hole as dynamic_undo_hole,
@@ -1789,6 +1792,8 @@ class Gen:
         self.hintn = 0
         self.hintwhere: dict[str, str] = {}
         self.joinspans: list[str] = []
+        self.joinreplays = 0  # (function bodies compiled again with the joins they found: joins_again)
+        self.replaying: list[str] = []  # (the joins of the body being compiled again so, until it reads them)
         self.final = True
         # comparison methods (Class.method) that @o.x.<class> does not call with an Any value, as
         # their call with one did not compile on an earlier pass (dyn_xbody); the ones this pass
@@ -2706,6 +2711,15 @@ class Gen:
 
     def declined_at(self, t: Tried, attempt: str, retry: Rejoin) -> bool:
         return dynamic_declined_at(self, t, attempt, retry)
+
+    def joins_again(self, f: FnInfo, t: Tried, retry: Rejoin | None) -> list[str]:
+        return dynamic_joins_again(self, f, t, retry)
+
+    def join_reads(self, keys: list[str]) -> None:
+        dynamic_join_reads(self, keys)
+
+    def joins_settled(self, keys: list[str]) -> None:
+        dynamic_joins_settled(self, keys)
 
     def refine_global(self, name: str, t: str) -> None:
         return dynamic_refine_global(self, name, t)

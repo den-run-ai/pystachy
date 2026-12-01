@@ -58,6 +58,8 @@ def gen_err(self, msg: str) -> None:
         raise Rejoin()  # (an error after a join may come of the narrower type it widens: see Rejoin)
     if self.declined_here > 0:
         raise Rejoin()  # (or of an attempt that a function declined where it was made: redeclined)
+    if len(self.replaying) > 0:
+        raise Rejoin()  # (or of joins a body is compiled again with, which the next pass compiles with too: joins_again)
     if self.newlate:
         # (or of a hierarchy that code made a specialization of a class in, late_sub: the next pass
         # makes it before code is compiled, and reports the error if it stays)

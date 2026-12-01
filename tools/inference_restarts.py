@@ -130,6 +130,9 @@ def describe(found):
     return lines
 
 
+REPLAYED: list[int] = []  # (each attempt's Gen.joinreplays, in order: observe)
+
+
 def observe(compile_it):
     """Run COMPILE_IT (one compilation through driver.compile_program); return each restart, the
     state of its last attempt, the seconds each attempt took and the exit status."""
@@ -164,6 +167,7 @@ def observe(compile_it):
             result = program(gen, mods)
         except diagnostics.Rejoin as retry:
             found.append(restart(gen, retry, error[1:] if error and error[0] is retry else [], admitted))
+            REPLAYED.append(gen.joinreplays)
             raise
         except BaseException as failure:
             if diagnostics.TRIAL and not isinstance(failure, SystemExit):
@@ -174,6 +178,7 @@ def observe(compile_it):
                 last.update(final_state(gen, loaders[-1] if loaders else None))
             raise
         last.update(final_state(gen, loaders[-1] if loaders else None))
+        REPLAYED.append(gen.joinreplays)
         return result
 
     def observed_load(loader, filename, code):
@@ -221,7 +226,10 @@ def record_one(name):
             driver.main()
 
         found, last, seconds, status = observe(compile_it)
-    return {"status": status, "attempts": len(seconds), "seconds": seconds, "restarts": found, "final": last}
+    # (and the function bodies its attempts compiled again in place with the joins they found:
+    # Gen.joins_again, which a restart would otherwise have taken)
+    return {"status": status, "attempts": len(seconds), "seconds": seconds, "restarts": found, "final": last,
+            "replays": sum(REPLAYED)}
 
 
 def corpus():
