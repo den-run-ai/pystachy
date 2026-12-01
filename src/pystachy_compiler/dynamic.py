@@ -28,7 +28,7 @@ from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, owner, retoken, short
 from src.pystachy_compiler.reflection import comparison_dict_guard, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
 from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
-from src.pystachy_compiler.syntax import Node, has_kind, made_var, mentions, mk
+from src.pystachy_compiler.syntax import Node, has_kind, made_var, mentions, mk, put_memo
 from src.pystachy_compiler.utils import ListLayout, builtin_key, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
 
 DYN = "dyn"
@@ -6310,7 +6310,7 @@ def gen_dyn_dry(self, e: Node) -> str:
     if j >= 0 and j < len(self.dmemo) and self.dmemo[j] is e:
         return self.dmemot[j]
     t = self.dry(e, "")
-    e.memo = len(self.dmemo) + 1
+    put_memo(e, len(self.dmemo) + 1)
     self.dmemo.append(e)
     self.dmemot.append(t)
     return t

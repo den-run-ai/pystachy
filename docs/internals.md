@@ -86,8 +86,12 @@ Each specialization request owns its in-progress keys and borrows `selfcls`, sou
 location, library mode and diagnostic context. These unwind on success, error and
 `Rejoin`. Completed semantic tables remain owned by the current `Gen`; an interrupted
 pass is discarded, not rolled back for reuse. Retries still create a fresh `Gen`, and
-inspection still uses fresh workers. Captured diagnostics belong to the observer and
-retain a copy of their context across internal retries.
+inspection still uses fresh workers. Retries reuse the loaded program, though: an attempt
+writes into its syntax tree only through `syntax`'s logged writers (`put_kids` and the others,
+enforced by `tools/check_node_writes.py`), and the driver undoes those writes and restores the
+load's file-index tables (`loader.restore_tables`) before the next attempt. A restart that changes
+what the loader reads (optional-import handlers) loads the program again. Captured
+diagnostics belong to the observer and retain a copy of their context across internal retries.
 
 Ordinary single-inheritance hierarchies carry a class tag. Base-typed instance-method calls
 select a concrete implementation, then reuse method specialization for that receiver.
@@ -925,7 +929,8 @@ pystachy-timing<TAB>stage<TAB>elapsed-seconds
 
 Frontend phases are `load`, `prepare`, `discover`, `analysis`, `optimize`,
 `finalize` and `lower`, prefixed with `program.` or `runtime.`. `program.attempt`
-includes one inference attempt; retries repeat phase names. `program.frontend`
+includes one inference attempt; retries repeat phase names, all but `load` when they
+reuse the loaded program. `program.frontend`
 contains all attempts. Runtime lookup, frontend, LLVM build, code generation and
 shared linking are separate records, as are the precompiled AOT runtime's
 specialization, split, code generation and interface (`runtime.aot_*`). AOT also
@@ -958,11 +963,12 @@ This fixed point catches disagreements that affect self-compilation; differentia
 provide the broader behavior check. See [testing](testing.md) for the commands.
 
 Stage 2's own `ir` of the compiler must also infer its types in one attempt
-(`tools/self_compile_once.sh` counts its `program.attempt` records). A restart compiles the whole
-program again, so a variable, field or return that holds two types in the compiler's source can
+(`tools/self_compile_once.sh` counts its `program.attempt` records). A restart runs every frontend
+phase on the whole program again, so a variable, field or return that holds two types in the compiler's source can
 double every self-compilation. `python3 tools/inference_restarts.py [PROGRAM.py]` runs the hosted
 compiler and names each restart's kind, the error that raised it and the joins it found; rename or
-annotate what it names.
+annotate what it names. Its `--record` and `--compare` modes do the same for the corpus
+([inference restarts](testing.md#inference-restarts)).
 
 `pystachy build FILE.py -o EXE --emit-ir RAW.ll` retains the same raw module that
 `PYSTACHY_DEBUG_LINES=1 pystachy ir FILE.py` emits, with the build's line tables (none with
