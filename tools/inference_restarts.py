@@ -72,6 +72,7 @@ def restart(gen, retry, error, admitted):
     return {
         "cause": cause(gen, retry),
         "kind": type(retry).__name__,
+        "stage": gen.pipeline.active,
         "error": f"{error[0]}: {error[1]}" if error else "",
         "joins": {key: gen.newhints[key] for key in sorted(gen.newhints)},
         "declines": sorted(gen.newx),

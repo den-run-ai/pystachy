@@ -1,0 +1,135 @@
+"""A class hierarchy that code reachable by name uses is admitted before any function compiles (#1804).
+
+An imported subclass of a class template is deferred until the program uses it
+(program.py, request_hierarchy). Where the program's reachable code names it, the
+declarations are prepared again with its hierarchy before any function body is compiled
+(admit_named_hierarchies), instead of compiling the program again from that first use. A
+subclass that is only imported, named as a base or named in code nothing reaches stays
+deferred, so its members never become dispatch targets.
+"""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from src.pystachy_compiler import driver, diagnostics  # noqa: E402
+
+HIERLIB = """from typing import Iterable
+
+
+class Total:
+    def __init__(self, values: Iterable[int]) -> None:
+        self.total: int = sum(values)
+
+    def score(self) -> int:
+        return self.total
+
+
+class Bonus(Total):
+    def __init__(self, values: Iterable[int], bonus: int) -> None:
+        super().__init__(values)
+        self.bonus: int = bonus
+
+    def score(self) -> int:
+        return self.total + self.bonus
+
+
+class Invalid(Total):
+    def score(self) -> int:
+        return self.missing
+
+
+class InvalidChild(Invalid):
+    pass
+
+
+def make_invalid() -> int:
+    return Invalid([1]).score()
+"""
+
+# (a module that imports Invalid and names it in a function nothing calls)
+HIERUSER = """from hierlib import Invalid
+
+
+def unused_helper(value: int) -> int:
+    return Invalid([value]).score()
+
+
+class Dormant:
+    def __init__(self, value: int) -> None:
+        self.value: int = unused_helper(value)
+"""
+
+
+class HierarchyAdmissionTests(unittest.TestCase):
+    def compile(self, source):
+        # every attempt's Gen, and the stage each one ended in
+        generators = []
+        original = driver.Gen
+
+        def make_generator():
+            generator = original()
+            generators.append(generator)
+            return generator
+
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "hierlib.py").write_text(HIERLIB)
+            Path(tmp, "hieruser.py").write_text(HIERUSER)
+            with patch.object(driver, "Gen", make_generator):
+                ir = driver.compile_program("hierarchy_probe.py", source, [tmp, str(ROOT / "lib")], "")
+        return ir, generators
+
+    def test_a_named_subclass_is_admitted_before_any_body_compiles(self):
+        source = ("from hierlib import Total, Bonus\n\n\ndef show(x: Total) -> int:\n    return x.score()\n\n\n"
+                  "print(show(Total([1])), show(Bonus((2,), 3)))\n")
+        _, generators = self.compile(source)
+        self.assertEqual(len(generators), 2)
+        # (the first attempt ended while preparing declarations: no function was compiled)
+        self.assertEqual(generators[0].pipeline.active, "prepare")
+        self.assertNotIn("discover", generators[0].pipeline.history)
+        self.assertIn("hierlib$Bonus", generators[-1].hierarchies)
+        self.assertNotIn("hierlib$Invalid", generators[-1].hierarchies)
+
+    def test_imported_base_listed_and_unreached_subclasses_stay_deferred(self):
+        # Invalid is imported by hieruser, named as InvalidChild's base and named in functions
+        # of imported modules that nothing calls: none of these uses an object of it, and its
+        # score() would not compile
+        source = ("import hieruser\nfrom hierlib import Total, Bonus\n\n"
+                  "print(Bonus((2,), 3).score(), Total([4]).score())\n")
+        ir, generators = self.compile(source)
+        self.assertTrue(ir)
+        self.assertIn("hierlib$Bonus", generators[-1].hierarchies)
+        self.assertNotIn("hierlib$Invalid", generators[-1].hierarchies)
+        self.assertNotIn("hierlib$InvalidChild", generators[-1].hierarchies)
+
+    def test_naming_a_class_compiles_none_of_its_methods(self):
+        # Dormant becomes an Any value: its constructor adapter may decline, and nothing
+        # constructs it, so the Invalid that its __init__ would make is not admitted
+        source = ("# pystachy: dynamic-any\nfrom typing import Any\nimport hieruser\nfrom hierlib import Total, Bonus\n\n"
+                  "dormant: Any = hieruser.Dormant\nprint(Bonus((2,), 3).score(), Total([4]).score())\n")
+        ir, generators = self.compile(source)
+        self.assertTrue(ir)
+        self.assertNotIn("hierlib$Invalid", generators[-1].hierarchies)
+
+    def test_a_use_the_scan_misses_still_requests_its_hierarchy(self):
+        # Without the scan, the first use requests the hierarchy while compiling, as before
+        def no_scan(self, mods):
+            return None
+
+        source = "from hierlib import Bonus\nprint(Bonus((2,), 3).score())\n"
+        with patch.object(driver.Gen, "admit_named_hierarchies", no_scan):
+            _, generators = self.compile(source)
+        self.assertEqual(len(generators), 2)
+        self.assertNotEqual(generators[0].pipeline.active, "prepare")
+        self.assertIn("hierlib$Bonus", generators[-1].hierarchies)
+
+    def test_the_scan_raises_only_need_hierarchy(self):
+        self.assertTrue(issubclass(diagnostics.NeedHierarchy, diagnostics.Rejoin))
+
+
+if __name__ == "__main__":
+    unittest.main()
