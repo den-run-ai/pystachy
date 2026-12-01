@@ -973,8 +973,7 @@ def fuzz_dyn_sets():
         want = ref(lambda: hash(pa))
         got = outcome(rt.pys_dyn_hash, x)
         if want[0] == "TypeError":
-            # (a set's: the model's message would join its strs as empty ones, so only the class)
-            same("Any hash of a set", got[0], "TypeError", args[:1])
+            same("Any hash of a set", got, ("TypeError", "unhashable type: 'set'"), args[:1])
         elif strs:
             same("Any hash of equal frozensets", got == outcome(rt.pys_dyn_hash, any_set(set(a), True)), True, args[:1])
         else:
