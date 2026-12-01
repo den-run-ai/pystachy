@@ -2,7 +2,7 @@
 from __future__ import annotations
 from src.pystachy_compiler.reflection import refl_needs_eh, refl_props
 from src.pystachy_compiler.builtin_bases import builtin_base
-from src.pystachy_compiler.analysis import all_imports, chk_names, collect, constant_writes, defines, module_anns, module_ints, module_reads, module_strs, module_values, name_nodes, needs_eh, none_assigns, reads_builtin
+from src.pystachy_compiler.analysis import all_imports, chk_names, collect, defines, module_anns, module_ints, module_reads, module_strs, module_values, program_writes, name_nodes, needs_eh, none_assigns, reads_builtin
 from src.pystachy_compiler.diagnostics import NeedHierarchy, Rejoin, dynamic_program, fail, shown
 from src.pystachy_compiler.dynamic import comparison_properties, comparison_storage
 from src.pystachy_compiler.generators import reads_cause, reads_handled, uses_protocol
@@ -2418,9 +2418,7 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
     # the sentinels, NAME = object() (also NAME: Final[Any] = object()), that nothing else binds,
     # in any module: constant_writes also counts global declarations and other modules' stores
     # of mod.NAME. A parameter annotated T whose default is one is a sentinel parameter (declare_fn)
-    writes: dict[str, int] = {}
-    for m in own:
-        constant_writes(m.body, writes)
+    writes = program_writes(own)
     for m in mods:
         for st in m.body.kids:
             v = st.kids[-1] if (st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3) else None
