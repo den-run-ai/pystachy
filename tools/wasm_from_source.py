@@ -13,6 +13,7 @@ from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.ir import IFn, Ins, slot_register
 from src.pystachy_compiler.lexer import host_text
 from src.pystachy_compiler.specs import OPS
+from src.pystachy_compiler.utils import safepoint
 from wasm.tir_wasm import Block, ClassDecl, Const, Emitter, Func, Inst, Module, Operand, Refused, standard_eh
 
 
@@ -137,6 +138,7 @@ def wasm_module(gen: Gen) -> Module:
     m.builtkinds = gen.builtkinds
     for fn in gen.fns:
         m.funcs.append(function(fn, fn.f.ll in gen.rdpass, gen.eh))
+        safepoint()
     return m
 
 

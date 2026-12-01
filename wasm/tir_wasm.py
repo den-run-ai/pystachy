@@ -33,7 +33,7 @@ from src.pystachy_compiler.diagnostics import LINES
 from src.pystachy_compiler.machine_ir import WORD_READS
 from src.pystachy_compiler.specs import (CONTAINER_HEADERS, GENCLEAN, GENCMD, GENDONE, GENNAME, GENNEW, GENRET, GENRETP, GENRUN, GENSTATE,
                                          GENVAL, GENVALP, OP_TEMPS, RTRECORDS, RTSYM, RUNTIME, rt_record_offset)
-from src.pystachy_compiler.utils import atomic_dict, atomic_list, generator_slots, is_tuple, lt, numeric_identity, rtll, rtsig, rtsym, tslots
+from src.pystachy_compiler.utils import atomic_dict, atomic_list, generator_slots, is_tuple, lt, numeric_identity, rtll, rtsig, rtsym, safepoint, tslots
 from wasm.wasi_abi import LIBC_WRAPPERS
 
 # runtime.c's records (RTRECORDS) as wasm32 lays them out: a pointer is four bytes
@@ -3427,6 +3427,7 @@ class Emitter:
         bodies: list[bytearray] = []
         for fn in self.funcs:
             bodies.append(self.function(fn))
+            safepoint()
         if self.callbacks or self.m.roots or self.guest_roots or self.rtdata_refs:
             own.append(self.types.of([], []))
             bodies.append(self.initializer())

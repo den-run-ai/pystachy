@@ -1,5 +1,6 @@
 """Utils component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
+import gc
 import os
 import sys
 import time
@@ -53,6 +54,17 @@ def generator_slots(protocol: bool, promoting: bool, identity: bool) -> int:
     # their old extent. The whole frame comes from scanned coroutine storage.
     base = GENSLOTSB if promoting else GENSLOTSX if protocol else GENSLOTS
     return base + (1 if identity else 0)
+
+
+def safepoint() -> None:
+    # A point where the compiler built as Wasm may collect: its runtime collects nowhere else
+    # (wasm/build.sh compiler-wasm), so wasm/spill_roots.py keeps frames only on the calls that
+    # can reach one. Between statements, after each module's parse and for each function the
+    # Wasm backend converts or emits: speculative compiling (dry) keeps what it restores
+    # reachable. Natively a collection if one is due, which allocation has already started;
+    # CPython runs none
+    if sys.implementation.name == "pystachy":
+        gc._safepoint()
 
 
 def timing_start() -> float:

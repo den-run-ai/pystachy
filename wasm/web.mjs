@@ -102,7 +102,11 @@ export function loadArtifacts({ runtime, compiler, library }) {
 // memory, and no files but those. compilerEnv: variables for the compiler (WASM_LINES=0 omits
 // the lines section that tracebacks read). warm() compiles and runs a small program, so that the
 // next call skips the first call's costs.
-export function createWebCodeMode({ runtime, compiler, library, compilerEnv = {} }) {
+// compileMemoryLimit caps the compiler's memory in each compile (default 1 GiB): past it the
+// compile fails with MemoryError rather than grow toward the engine's 4 GiB.
+export const COMPILE_MEMORY_LIMIT = 2 ** 30;
+export function createWebCodeMode({ runtime, compiler, library, compilerEnv = {}, compileMemoryLimit = COMPILE_MEMORY_LIMIT }) {
+  checkMemoryLimit(compileMemoryLimit);
   let ready;
   const prepare = () => {
     ready ??= loadArtifacts({ runtime, compiler, library }).catch((error) => {
@@ -124,6 +128,7 @@ export function createWebCodeMode({ runtime, compiler, library, compilerEnv = {}
     });
     const status = await runProgramAsync(compilerModule, undefined, {
       wasi, io: wasi.getImportObject().wasi_snapshot_preview1, writeError: (text) => diagnostics.push(encoder.encode(text)),
+      memoryLimit: compileMemoryLimit,
     });
     if (status !== 0) {
       const message = decoder.decode(joined(diagnostics)).trimEnd();

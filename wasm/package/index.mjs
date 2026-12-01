@@ -27,7 +27,8 @@ export function workersAvailable() {
 // true or false. On worker threads tools may answer with promises, a run can have a deadline
 // (executionTimeoutMs) and a page keeps running; on this thread tools must answer synchronously.
 // runtime, compiler and library replace the package's artifacts; compilerEnv sets the compiler's
-// variables (WASM_LINES=0: no line table, so a traceback shows only the line that raised).
+// variables (WASM_LINES=0: no line table, so a traceback shows only the line that raised);
+// compileMemoryLimit caps each compile's memory in bytes (default 1 GiB: past it, MemoryError).
 //
 // execute(source, options) compiles and runs source and resolves to { status, stdout, stderr },
 // the program's output as text. A compile error resolves too, with its diagnostics as stderr and
@@ -40,12 +41,13 @@ export function workersAvailable() {
 // program on count workers (default 1; one thread without them). close() ends idle workers.
 export function createCodeMode({
   workers = "auto", runtime = artifacts.runtime, compiler = artifacts.compiler, library = artifacts.library, compilerEnv = {},
+  compileMemoryLimit,
 } = {}) {
   if (workers !== "auto" && typeof workers !== "boolean") throw new TypeError('workers must be "auto", true or false');
   const threaded = workers === "auto" ? workersAvailable() : workers;
   const host = threaded
-    ? createWorkerCodeMode({ runtime, compiler, library, compilerEnv, script: file("web_worker.mjs") })
-    : createWebCodeMode({ runtime, compiler, library, compilerEnv });
+    ? createWorkerCodeMode({ runtime, compiler, library, compilerEnv, compileMemoryLimit, script: file("web_worker.mjs") })
+    : createWebCodeMode({ runtime, compiler, library, compilerEnv, compileMemoryLimit });
 
   function run(module, options = {}) {
     if (!threaded && options.executionTimeoutMs !== undefined) {

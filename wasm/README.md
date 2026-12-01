@@ -173,8 +173,15 @@ latency on short scripts. Set `WASM_OPT=2` for longer-running computations. Host
 and receive the named refusal as error code 3. That configuration needs no LLVM at run time.
 
 The source compiler also runs as WebAssembly, so that configuration needs no native binary
-either. `wasm/build.sh compiler-wasm` builds `build/wasm/wasm_from_source.wasm` (about 6 MB)
-through LLVM, without the collector's frames, since each compile runs in fresh memory, and a `compiler` path ending in `.wasm` runs it in the host's process, on a guest
+either. `wasm/build.sh compiler-wasm` builds `build/wasm/wasm_from_source.wasm` (about 9 MB)
+through LLVM. It collects garbage only at the compiler's safe points (`safepoint` in
+`src/pystachy_compiler/utils.py`): before each statement, after each module's parse and for each
+function the Wasm backend converts or emits. Its runtime starts no other collection (`runtime.c`'s
+`WASI_GC_SAFEPOINTS`), so `spill_roots.py` keeps frames only around the calls that can reach a safe
+point, about 7,100 of 161,000; frames around every call that can collect made the module four times
+larger and its compiles up to six times slower. Without collecting, a compile that imports
+`logging` grew a 1.06 GiB heap; with the safe points its heap peaked at 225 MiB, 88 MiB of it live.
+A `compiler` path ending in `.wasm` runs it in the host's process, on a guest
 thread that reads `lib/` and the source's imports from the host's files, as the CLI's programs
 do. Where only that file is built, it is the default. It writes the same modules as the native
 compiler. In a warm host on Linux x86-64, a short snippet took 9–24 ms to compile, against

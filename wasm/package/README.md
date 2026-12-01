@@ -38,6 +38,9 @@ compile their code: 90–145 ms in Node, against about 10 ms for later calls.
 compiling and running a small program. `warm(n)` readies `n` workers for `n` calls at once.
 Imports still cost compile time on every call: `import json` adds about 60 ms.
 
+Each compile's memory is capped at 1 GiB, or `createCodeMode({ compileMemoryLimit })` bytes: past
+it the compile resolves with status 1 and `MemoryError`, and later calls are unaffected.
+
 Each run starts with fresh memory, an empty environment and no files except the `files` map it
 is given. Serve `.wasm` files as `application/wasm` so browsers compile them while they download.
 `SHA256SUMS` lists each file's checksum.
