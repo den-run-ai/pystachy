@@ -1495,6 +1495,16 @@ def only(t, letters):
     return all(only(x, letters) for x in parts if isinstance(x, tuple))
 
 
+def erepr(f, *a):
+    # repr() of the exception f(*a) raises (None if none), with the text of the args runtime.py
+    # gave runtime.c's pys_rt_raise_args (the CPython model's)
+    try:
+        f(*a)
+    except Exception as e:
+        return f"{type(e).__name__}({e.pys_args})" if hasattr(e, "pys_args") else repr(e)
+    return None
+
+
 def wout(f, *a):
     # outcome's, with a str in the heap as its text
     r = outcome(f, *a)
@@ -1942,6 +1952,9 @@ def fuzz_unicode_case():
 
 def fuzz_bytes():
     # runtime.py's bytes operations against CPython's bytes methods and codecs
+    for s, enc, errs in [(b"\xed\xa0\x80\xff", "utf-8", "surrogatepass"), (b"a\xed\xb0\x80b\xed\xa0\x80\xc3 ", "utf-8", "surrogatepass")]:
+        # (a later error raises the exception CPython made for the first, which keeps its arguments)
+        same("bytes.decode error", erepr(rt.pys_bytes_decode, bt(s), enc, errs), erepr(lambda: s.decode(enc, errs)), (s, enc, errs))
     for _ in range(N):
         s = data()
         n = data(3)
@@ -1999,8 +2012,11 @@ def fuzz_bytes():
         enc = R.choice(["utf-8", "UTF8", "latin-1", "iso-8859-1", "ascii", "us-ascii", "nope"])
         errs = R.choice(["strict", "replace", "ignore", "backslashreplace", "surrogateescape", "surrogatepass", "xmlcharrefreplace", "nope"])
         same("bytes.decode", outcome(rt.pys_bytes_decode, bt(s), enc, errs), bref(lambda: s.decode(enc, errs)), (s, enc, errs))
-        t = "".join(R.choice("aé€\U0001d11e \udc80\udcff\ud800") for _ in range(R.randrange(6)))
-        same("str.encode", outcome(rt.pys_str_encode, t.encode("utf-8", "surrogatepass").decode("latin-1"), enc, errs), bref(lambda: t.encode(enc, errs)), (t, enc, errs))
+        same("bytes.decode error", erepr(rt.pys_bytes_decode, bt(s), enc, errs), erepr(lambda: s.decode(enc, errs)), (s, enc, errs))
+        t = "".join(R.choice("aé€\U0001d11e \udc80\udcff\ud800'\"\\") for _ in range(R.randrange(6)))
+        p = t.encode("utf-8", "surrogatepass").decode("latin-1")
+        same("str.encode", outcome(rt.pys_str_encode, p, enc, errs), bref(lambda: t.encode(enc, errs)), (t, enc, errs))
+        same("str.encode error", erepr(rt.pys_str_encode, p, enc, errs), erepr(lambda: t.encode(enc, errs)), (t, enc, errs))
 
 
 def num():
