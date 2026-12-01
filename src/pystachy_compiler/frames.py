@@ -200,3 +200,6 @@ class Tried:
         self.counts: list[int] = []
         self.anyopt = False
         self.convedge = ""
+        # (Gen.soft and Gen.mcall as it started: the nodes code compares with by identity)
+        self.soft = Node("", "", 0)
+        self.mcall: Node | None = None

@@ -111,6 +111,7 @@ def gen_materialize(self, f: FnInfo) -> None:
     if not f.pending:
         return
     f.pending = False
+    self.materialized.append(f)  # (a back-out makes it pending again, as its body's writes are undone: tried_back)
     put_kid(f.node, 2, clone(f.orig.kids[2]))
     c = f.cls
     if c in self.classes and self.classes[c].origin in self.classes:

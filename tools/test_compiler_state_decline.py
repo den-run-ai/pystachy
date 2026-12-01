@@ -42,7 +42,7 @@ GLOBAL = """\
 # pystachy: dynamic-any
 from typing import Any
 
-xs = []
+xs: list[int] = []
 
 
 class A:
@@ -84,7 +84,6 @@ for f in fs:
 print(int("7"))
 """
 
-
 class DeclinedHere(unittest.TestCase):
     def compile(self, path, how, directory):
         out = Path(directory) / f"{how}.ll"
@@ -112,6 +111,43 @@ class DeclinedHere(unittest.TestCase):
 
     def test_many_declines_take_one_pass(self):
         self.same(BUILTINS)
+
+    def test_back_out_takes_back_what_the_body_made(self):
+        # (registries that a body adds to and counters it moves, which the compile again makes
+        # anew: an entry left behind would stop it making a reflection record, a dispatcher or an
+        # inherited method's own body again, or void a narrowed attribute by a discarded store)
+        sys.path.insert(0, str(ROOT))
+        from src.pystachy_compiler.dynamic import gen_tried_back
+        from src.pystachy_compiler.gen import Gen
+        from src.pystachy_compiler.syntax import Node
+
+        class Method:
+            pending = False
+
+        g = Gen()
+        g.reflrecs["@pys.refl.c.Kept"] = None
+        g.path_stamp("akept")
+        t = g.tried()
+        before = (dict(g.reflrecs), dict(g.pstamps), g.pseq, g.pcall, g.soft, g.mcall, g.ngenexp, g.fieldnames)
+        g.reflrecs["@pys.refl.c.Made"] = None
+        g.dispatchers["Made.m()"] = None
+        g.gidbox["made"] = "int"
+        g.ncand["made"] = True
+        g.aliases["Made"] = "typing.Made"
+        g.vnodes.append(None)
+        g.path_stamp("akept")
+        g.path_stamp("amade")
+        g.path_void()
+        g.soft = Node("list", "", 1)
+        g.mcall = Node("call", "", 1)
+        g.ngenexp += 1
+        g.fieldnames = True
+        method = Method()
+        g.materialized.append(method)
+        gen_tried_back(g, t)
+        self.assertEqual((dict(g.reflrecs), dict(g.pstamps), g.pseq, g.pcall, g.soft, g.mcall, g.ngenexp, g.fieldnames), before)
+        self.assertEqual((g.dispatchers, g.gidbox, g.ncand, g.aliases, g.vnodes, g.materialized), ({}, {}, {}, {}, [], []))
+        self.assertTrue(method.pending)
 
     def test_corpus_declines_match_restarts(self):
         for name in ["tests/programs/inference/dynany_cmp_alias_fields.py",

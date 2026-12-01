@@ -1773,6 +1773,7 @@ class Gen:
         # pass, as for every compilation but driver.compile_program's earlier ones)
         self.hints: dict[str, str] = {}
         self.newhints: dict[str, str] = {}
+        self.materialized: list[FnInfo] = []  # inherited methods given their own bodies (materialize), in order
         self.final = True
         # comparison methods (Class.method) that @o.x.<class> does not call with an Any value, as
         # their call with one did not compile on an earlier pass (dyn_xbody); the ones this pass

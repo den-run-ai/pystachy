@@ -7036,8 +7036,12 @@ def gen_tried(self) -> Tried:
                len(self.tconsts), len(self.tconstdata), len(self.lconsts), len(self.closures), len(self.dynclasses), len(self.brks), len(self.fns),
                len(self.strvals), len(self.consts), len(self.globs), len(self.gcroots), len(self.holes), len(self.holeops), len(self.holefns), len(self.openfns),
                len(self.instfns), len(self.undo_names), len(self.undo_holes), len(self.dynboxes), len(self.cvars), len(self.cvos), len(self.cshadowed), len(self.impg), len(self.compiled_fns), len(WRITES), len(LIBS), len(LINKDL),
-               len(self.classes), len(self.specdone), len(self.nts), len(self.lazy), len(self.funcs)]
-    t.counts = [self.template_instances, self.template_retained, self.pdry, self.ncasts, self.template_bytes]
+               len(self.classes), len(self.specdone), len(self.nts), len(self.lazy), len(self.funcs), len(self.gidbox), len(self.ncand),
+               len(self.plogk), len(self.vnodes), len(self.reflrecs), len(self.dispatchers), len(self.materialized), len(self.aliases)]
+    t.counts = [self.template_instances, self.template_retained, self.pdry, self.ncasts, self.template_bytes, self.ngenexp, 1 if self.fieldnames else 0,
+                self.pseq, self.pcall]
+    t.soft = self.soft
+    t.mcall = self.mcall
     t.anyopt = self.anyopt
     t.convedge = self.convedge
     return t
@@ -7174,11 +7178,37 @@ def gen_tried_back(self, t: Tried) -> None:
         LIBS.pop()
     while len(LINKDL) > z[41]:
         LINKDL.pop()
+    trim_dict_str(self.gidbox, z[47])
+    trim_dict_bool(self.ncand, z[48])
+    while len(self.plogk) > z[49]:
+        # (the attribute paths' stamps, path_stamp, and their counters, below: what a fact read
+        # after is compared with)
+        k = self.plogk.pop()
+        self.pstamps[k] = self.plogv.pop()
+        if self.pstamps[k] == 0:
+            del self.pstamps[k]
+    while len(self.vnodes) > z[50]:
+        self.vnodes.pop()
+    for k in list(self.reflrecs)[z[51] :]:
+        del self.reflrecs[k]  # (its constant is in consts, trimmed above: made again where code asks)
+    for k in list(self.dispatchers)[z[52] :]:
+        del self.dispatchers[k]  # (its function is in fns, trimmed above)
+    while len(self.materialized) > z[53]:
+        # (its body was written into its declaration, which undo_writes_to took back above)
+        self.materialized.pop().pending = True
+    for k in list(self.aliases)[z[54] :]:
+        del self.aliases[k]  # (the names a module's code imported from typing: declared again where it runs)
     self.template_instances = t.counts[0]
     self.template_retained = t.counts[1]
     self.pdry = t.counts[2]
     self.ncasts = t.counts[3]
     self.template_bytes = t.counts[4]
+    self.ngenexp = t.counts[5]  # (generator expressions' names: made again in the same order)
+    self.fieldnames = t.counts[6] == 1  # (its table is a constant, which consts gives back)
+    self.pseq = t.counts[7]
+    self.pcall = t.counts[8]
+    self.soft = t.soft
+    self.mcall = t.mcall
     self.anyopt = t.anyopt
     self.convedge = t.convedge
 

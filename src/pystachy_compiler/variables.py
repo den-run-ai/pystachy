@@ -2013,7 +2013,7 @@ def gen_new_global(self, name: str, t: str) -> None:
         t = self.hints["global:" + name]  # (a join's type: as if annotated, see join_hint)
     elif t == NONEVAR:
         t = self.hints.get("none-global:" + name, t)
-    self.gtypes[name] = t
+    self.refine_global(name, t)  # (logged: compiling a function again takes it back, tried_back)
     self.global_var(f"@g.{name}", t)
     if name in self.gflag:
         self.global_var(f"@g.{name}.def", "bool")
