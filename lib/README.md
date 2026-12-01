@@ -20,7 +20,7 @@ and [iteration](../docs/dynamic-any.md#iteration) contracts, including
 [class values, type-keyed registries, generic calls and annotated factories](../docs/dynamic-any.md#class-values-and-type-keyed-registries).
 That protocol support alone does not establish whole-module compatibility.
 
-The Pystachy-specific [`codemode.call`](../wasm/README.md#calling-tools-from-a-node-host) invokes synchronous tools supplied by a Wasm host.
+The Pystachy-specific [`codemode.call`](../wasm/README.md#calling-tools-from-a-node-host) invokes tools supplied by a Wasm host, which the Node host lets answer with a promise.
 
 ## Module guide
 

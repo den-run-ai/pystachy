@@ -1,0 +1,11 @@
+None hidden: []
+bool hidden: []
+int hidden: []
+float hidden: []
+str hidden: []
+list hidden: []
+dict hidden: []
+tuple hidden: []
+list[int] hidden: []
+True True
+[exit 0]

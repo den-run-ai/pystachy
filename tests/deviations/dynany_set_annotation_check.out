@@ -1,0 +1,4 @@
+2
+TypeError: expected frozenset, got set
+TypeError: expected set, got frozenset
+[exit 1]

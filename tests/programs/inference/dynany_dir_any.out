@@ -1,0 +1,20 @@
+['extra', 'kind', 'm', 'x']
+   extra e
+   kind a
+   x 1
+['kind', 'm', 'x']
+   kind a
+   x 1
+['extra', 'kind', 'm', 'n', 'x']
+   extra e
+   kind a
+   x 1
+int 74 ['as_integer_ratio', 'bit_count', 'bit_length', 'conjugate']
+str 81 ['capitalize', 'casefold', 'center', 'count']
+list 48 ['append', 'clear', 'copy', 'count']
+dict 46 ['clear', 'copy', 'fromkeys', 'get']
+tuple 35 ['count', 'index']
+NoneType 25 []
+bool 74 ['as_integer_ratio', 'bit_count', 'bit_length', 'conjugate']
+float 59 ['as_integer_ratio', 'conjugate', 'fromhex', 'hex']
+[exit 0]

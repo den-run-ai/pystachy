@@ -50,7 +50,9 @@ function traceImports(program, getMemory) {
       Error.prepareStackTrace = prepare;
     }
     if (!Array.isArray(sites)) return [];
-    const wasm = sites.filter((site) => site.getFileName()?.startsWith("wasm:"));
+    // (V8 names a module's frames wasm://wasm/HASH, or the URL compileStreaming read it from: both
+    // print as NAME:wasm-function[INDEX]:0xOFFSET)
+    const wasm = sites.filter((site) => /:wasm-function\[\d+\]:0x[0-9a-f]+\)?$/.test(String(site)));
     const caller = wasm[0]?.getFileName();
     return wasm.filter((site) => site.getFileName() !== caller).map((site) => site.getPosition());
   }
@@ -71,6 +73,30 @@ function traceImports(program, getMemory) {
   };
 }
 
+// (Node's code for an option out of its range: run.mjs's guest threads pass on a code, not a class)
+const outOfRange = (message) => Object.assign(new RangeError(message), { code: "ERR_OUT_OF_RANGE" });
+
+// A host's cap on a guest's linear memory, in bytes: undefined (none) or a positive integer up
+// to wasm32's 4 GiB.
+export function checkMemoryLimit(memoryLimit) {
+  if (memoryLimit === undefined) return;
+  if (!Number.isSafeInteger(memoryLimit) || memoryLimit <= 0 || memoryLimit > 2 ** 32) {
+    throw outOfRange("memoryLimit must be a positive integer number of bytes, at most 2 ** 32");
+  }
+}
+
+// Give the cap to the module that owns the memory (a command or the reactor), before its
+// constructors run: past it the C library's malloc fails (wasi_stubs.c's sbrk). A module built
+// before caps, or one whose memory starts larger, is refused.
+function capMemory(instance, memoryLimit) {
+  if (memoryLimit === undefined) return;
+  const cap = instance.exports.pys_wasi_memory_cap;
+  if (typeof cap !== "function") throw new Error("this module cannot cap its memory: rebuild it with wasm/build.sh");
+  const size = instance.exports.memory.buffer.byteLength;
+  if (size > memoryLimit) throw outOfRange(`memoryLimit is below the guest's initial memory of ${size} bytes`);
+  cap(Math.floor(memoryLimit / 65536));
+}
+
 function missingDispatcher(name) {
   return () => { throw new Error(`${name}: the program has no such dispatcher`); };
 }
@@ -79,7 +105,7 @@ function missingDispatcher(name) {
 // "pystachy.data" section asks for), and return its exit status. wasi has node:wasi's start()
 // and initialize(); io is its preview1 import object, whose proc_exit a reactor's run replaces.
 // writeError(text) reports what ends a run early: an engine trap (status 134) or no room for
-// the program's data (status 1).
+// the program's data (status 1). memoryLimit optionally caps the guest's memory in bytes.
 export function runProgram(module, runtimeModule, options) {
   const steps = linked(module, runtimeModule, options);
   let step = steps.next();
@@ -98,7 +124,8 @@ export async function runProgramAsync(module, runtimeModule, options) {
 
 // runProgram's steps: each instantiation it needs it yields as [module, imports], and resumes
 // with the instance.
-function* linked(module, runtimeModule, { wasi, io, tools, writeError }) {
+function* linked(module, runtimeModule, { wasi, io, tools, writeError, memoryLimit }) {
+  checkMemoryLimit(memoryLimit);
   const [section] = WebAssembly.Module.customSections(module, "pystachy.data");
   const imports = { wasi_snapshot_preview1: io };
   const trap = (error) => {
@@ -111,6 +138,7 @@ function* linked(module, runtimeModule, { wasi, io, tools, writeError }) {
       codemode: toolImports(tools, () => command.exports.memory),
       pystachy: traceImports(module, () => command.exports.memory),
     }];
+    capMemory(command, memoryLimit);
     try {
       return wasi.start(command);
     } catch (error) {
@@ -157,6 +185,7 @@ function* linked(module, runtimeModule, { wasi, io, tools, writeError }) {
       pys_obj_repr: missingDispatcher("pys_obj_repr"),
     },
   }];
+  capMemory(runtime, memoryLimit);
   wasi.initialize(runtime);
   const size = reader(section)();
   const data = runtime.exports.malloc(Math.max(size, 8)) >>> 0;

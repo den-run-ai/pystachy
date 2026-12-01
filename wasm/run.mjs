@@ -8,7 +8,7 @@ import { WASI } from "node:wasi";
 import {
   isMainThread, MessageChannel, parentPort, receiveMessageOnPort, Worker, workerData,
 } from "node:worker_threads";
-import { runProgram } from "./link.mjs";
+import { checkMemoryLimit, runProgram } from "./link.mjs";
 import { checkTools } from "./tools.mjs";
 
 const defaultRuntime = new URL("../build/wasm/runtime.wasm", import.meta.url);
@@ -44,10 +44,11 @@ export function createFileRunner(runtimeSource = defaultRuntime) {
 function runner(runtimeSource, cli, here = cli, files = cli) {
   let compiledRuntime;
   async function run(source, {
-    args = ["program"], env = {}, stdin = 0, stdout = 1, stderr = 2, tools, preopens, executionTimeoutMs,
+    args = ["program"], env = {}, stdin = 0, stdout = 1, stderr = 2, tools, preopens, executionTimeoutMs, memoryLimit,
   } = {}) {
     if (preopens !== undefined) throw new TypeError("directory mounts are unavailable in embedded runs");
     checkTools(tools);
+    checkMemoryLimit(memoryLimit);
     const { runInNewContext } = await import("node:vm");
     // vm validates a deadline as it does for the run's own timer
     if (executionTimeoutMs !== undefined) runInNewContext("0", {}, { timeout: executionTimeoutMs });
@@ -65,9 +66,9 @@ function runner(runtimeSource, cli, here = cli, files = cli) {
     if (!here) {
       // (node:wasi takes each variable as a string, as a guest thread's run then does)
       const vars = Object.fromEntries(Object.entries(env).map(([k, v]) => [k, String(v)]));
-      return onGuestThread(module, runtimeModule, { args, env: vars, stdin, stdout, stderr }, tools, executionTimeoutMs, files);
+      return onGuestThread(module, runtimeModule, { args, env: vars, stdin, stdout, stderr, memoryLimit }, tools, executionTimeoutMs, files);
     }
-    const options = { args, env, stdin, stdout, stderr, tools };
+    const options = { args, env, stdin, stdout, stderr, tools, memoryLimit };
     if (executionTimeoutMs === undefined) return instantiateAndRun(module, runtimeModule, options);
     // V8 can interrupt synchronous Wasm and JS across this call. Loading and
     // compilation have already finished. A blocking native host call can delay return.
@@ -75,7 +76,7 @@ function runner(runtimeSource, cli, here = cli, files = cli) {
     return runInNewContext("execute()", { execute }, { timeout: executionTimeoutMs });
   }
 
-  function instantiateAndRun(module, runtimeModule, { args, env, stdin, stdout, stderr, tools }) {
+  function instantiateAndRun(module, runtimeModule, { args, env, stdin, stdout, stderr, tools, memoryLimit }) {
     const wasi = new WASI({
       version: "preview1", args, env, preopens: files ? { "/": "/" } : {}, stdin, stdout, stderr, returnOnExit: true,
     });
@@ -93,7 +94,7 @@ function runner(runtimeSource, cli, here = cli, files = cli) {
       io.fd_close = (fd) => (fd >>> 0) < 3 ? notSupported : close(fd);
       io.fd_renumber = (from, to) => (from >>> 0) < 3 || (to >>> 0) < 3 ? notSupported : renumber(from, to);
     }
-    return runProgram(module, runtimeModule, { wasi, io, tools, writeError: (text) => writeSync(stderr, text) });
+    return runProgram(module, runtimeModule, { wasi, io, tools, memoryLimit, writeError: (text) => writeSync(stderr, text) });
   }
   return run;
 }
@@ -116,7 +117,8 @@ async function main(argv) {
 
 // Embedded runs take an idle guest thread or start one. A thread returns to the pool after a
 // run that ended normally, and is ended by a deadline. The caller's thread runs each tool while
-// the guest waits for its reply. Idle threads do not keep the process alive.
+// the guest waits for its reply, or for the promise of a reply to settle. Idle threads do not
+// keep the process alive.
 const idleGuests = [];
 
 // The host's Node options for a thread that runs this file: without those that give the main
@@ -163,8 +165,9 @@ async function onGuestThread(module, runtimeModule, options, tools, timeoutMs, f
   worker.ref();
   return new Promise((resolve, reject) => {
     const deadline = timeoutMs === undefined ? undefined : performance.now() + timeoutMs;
-    let timer;
+    let timer, done = false;
     function finish(settle, value, reuse) {
+      done = true;
       clearTimeout(timer);
       worker.off("message", message);
       worker.off("error", failed);
@@ -188,17 +191,28 @@ async function onGuestThread(module, runtimeModule, options, tools, timeoutMs, f
       }
       // a deadline also interrupts a tool that is still running when it passes
       const call = () => tools.get(m.tool)(m.payload);
+      let value;
       try {
-        const value = deadline === undefined ? call()
+        value = deadline === undefined ? call()
           : runInNewContext("call()", { call }, { timeout: Math.max(1, Math.ceil(deadline - performance.now())) });
-        try {
-          replies.postMessage({ value });
-        } catch {
-          replies.postMessage({ value: undefined });
-        }
       } catch (error) {
         if (error?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT") return stop();
-        replies.postMessage({ error: String(error?.message ?? error) });
+        return reply({ error: String(error?.message ?? error) });
+      }
+      // Any other reply may be a promise of one. The guest waits while it settles, and the
+      // run's timer still ends the run at the deadline.
+      if (typeof value === "string") return reply({ value });
+      Promise.resolve(value).then(
+        (settled) => reply({ value: settled }),
+        (error) => reply({ error: String(error?.message ?? error) }),
+      );
+    }
+    function reply(m) {
+      if (done) return; // (a promise that settles after the run ended, whose thread is gone)
+      try {
+        replies.postMessage(m);
+      } catch {
+        replies.postMessage({ value: undefined });
       }
       Atomics.store(wake, 0, 1);
       Atomics.notify(wake, 0);
@@ -224,7 +238,7 @@ async function onGuestThread(module, runtimeModule, options, tools, timeoutMs, f
 }
 
 // A guest thread: each tool call posts the request, then blocks until the caller's thread
-// replies, so the guest's synchronous import returns the tool's result.
+// replies, so the guest's synchronous import returns the tool's result, a promise's too.
 function serveGuests({ signal, replies }) {
   const wake = new Int32Array(signal);
   parentPort.on("message", ({ module, runtimeModule, options, names, files }) => {

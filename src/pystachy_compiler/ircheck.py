@@ -12,7 +12,7 @@ from src.pystachy_compiler.union_proof import UnionProof, private_optional_reads
 from src.pystachy_compiler.union_state import LiveAt
 from src.pystachy_compiler.specs import BIG, CAST_KINDS, EMPTYFS, FX, FXALL, FXBIT, ICMP, IROPS, LIST_READS, LIST_WRITES, NONEVAR, RAWR, RAWW, RTPTR, RUNTIME, TYPE_CLASSES
 from src.pystachy_compiler.specs import OPS, OP_ENTRY, OP_FIELDS, OP_INVOKE, OP_K, OP_LABELS, OP_MAX, OP_MIN, OP_OPERAND_TYPES, OP_PER_OPERAND, OP_RESULT_TYPE, OP_S, OP_T, OP_TEMPS, OP_X, RESULT_NUMBERS
-from src.pystachy_compiler.utils import RT_VARS, gelem, generator_identity, identity_abi, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_union, list_read_error, list_receiver_error, list_write_error, lt, numeric_identity, packed_item, rt_generic, rt_instance_error, same_kind, targs, tslots, umembers, unopt
+from src.pystachy_compiler.utils import RT_VARS, atomic_dict, atomic_list, gelem, generator_identity, identity_abi, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_union, list_read_error, list_receiver_error, list_write_error, lt, numeric_identity, packed_item, rt_generic, rt_instance_error, same_kind, targs, tslots, umembers, unopt
 
 class EffectSummaries:
     # One compilation's completed function contexts. FnInfo retains each context's parameter
@@ -156,12 +156,25 @@ def native_type(t: str, classes: dict[str, ClassInfo]) -> bool:
     return t != "" and not t.startswith("%") and not t.startswith("&") and not t.startswith("*") and t != "#" and (t not in RT_VARS or t in classes)
 
 
+FIXED_TUPLES: dict[str, bool] = {}
+
+
 def fixed_tuple(t: str) -> bool:
-    # a fixed tuple's type: every item's type given, none a runtime length (...)
-    if not is_tuple(t) or not t.endswith("]") or t.count("[") != t.count("]"):
-        return False
-    ts = targs(t)
-    return "" not in ts and "..." not in ts
+    # a fixed tuple's type: every item's type given, none a runtime length (...); found once for
+    # each type, as the verifier asks of the same types in every function and pass (#1644)
+    if t in FIXED_TUPLES:
+        return FIXED_TUPLES[t]
+    ok = False
+    if is_tuple(t) and t.endswith("]") and t.count("[") == t.count("]"):
+        ts = targs(t)
+        ok = "" not in ts and "..." not in ts
+    FIXED_TUPLES[t] = ok
+    return ok
+
+
+def packed_of(p: str, t: str) -> bool:
+    # is type p the packed slot *t, without making the string "*" + t (#1644)
+    return len(p) == len(t) + 1 and p.startswith("*") and p.endswith(t)
 
 
 def union_members(u: str, classes: dict[str, ClassInfo]) -> list[str]:
@@ -1060,6 +1073,11 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                 h = self.holes[i.k]
                 if (h == "" and not placeholder(i.t)) or (h != "" and h != i.t):
                     self.bad_ir(fn, b, f"{i.s} of hole {i.k} has type {i.t}, where its hole holds {h or 'no type'}")
+            if i.op == "rt" and (i.s == "list.new_atomic" or i.s == "list.from_const" or i.s == "dict.new_atomic"):
+                # (an array that the collector does not scan holds no pointer: a list's items, or a
+                # dict's values, are ints, floats or bools, as atomic_list and atomic_dict say)
+                if not (atomic_dict(i.t) if i.s == "dict.new_atomic" else atomic_list(i.t)):
+                    self.bad_ir(fn, b, f"{i.s} makes a {i.t}, whose array the collector does not scan, where it holds only ints, floats or bools")
             if i.op == "scalar.bin" or i.op == "scalar.cast" or i.op == "scalar.cmp":
                 self.verify_scalar(fn, b, i)
             if i.op == "switch":
@@ -1107,9 +1125,9 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                     self.bad_ir(fn, b, f"{i.op} of item {i.k} needs *{packed_item(ts[i.k])}, got {got}")
                 if i.k >= len(ts) and got != "%slot":
                     self.bad_ir(fn, b, f"{i.op} of an Mpz word needs %slot, got {got}")
-            if i.op == "slot.unpack" and len(i.a) == 1 and i.a[0].t != "%slot" and i.a[0].t != "*" + i.t:
+            if i.op == "slot.unpack" and len(i.a) == 1 and i.a[0].t != "%slot" and not packed_of(i.a[0].t, i.t):
                 self.bad_ir(fn, b, f"slot.unpack of a {i.t} needs *{i.t} or %slot, got {i.a[0].t}")
-            if i.op == "slot.pack" and i.t != "%slot" and len(i.a) == 1 and i.t != "*" + i.a[0].t:
+            if i.op == "slot.pack" and i.t != "%slot" and len(i.a) == 1 and not packed_of(i.t, i.a[0].t):
                 self.bad_ir(fn, b, f"slot.pack of a {i.a[0].t} needs *{i.a[0].t} or %slot, got {i.t}")
             if i.op == "cast" and len(i.a) == 1:
                 error = cast_error(self, fn, i, objects, defined)
@@ -1128,13 +1146,13 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                 union_proofs = True
                 if i.op == "union.payload" and i.s not in union_types[i.a[0].t]:
                     self.bad_ir(fn, b, f"union.payload of {i.s or 'no member'}, which {i.a[0].t} does not hold")
-                if i.op == "union.payload" and i.t != "%slot" and i.t != "*" + i.s:
+                if i.op == "union.payload" and i.t != "%slot" and not packed_of(i.t, i.s):
                     self.bad_ir(fn, b, f"union.payload of {i.s} needs the packed slot *{i.s}, got {i.t}")
             if i.op == "dyn.payload":
                 dynamic_proofs = True
                 if i.s == "" or i.s == "dyn" or i.s.startswith("%"):
                     self.bad_ir(fn, b, "dyn.payload needs the type of the payload it reads")
-                if i.t != "%slot" and i.t != "*" + i.s:
+                if i.t != "%slot" and not packed_of(i.t, i.s):
                     self.bad_ir(fn, b, f"dyn.payload of {i.s} needs the packed slot *{i.s}, got {i.t}")
             if i.op == "dyn.raw":
                 dynamic_raw = True

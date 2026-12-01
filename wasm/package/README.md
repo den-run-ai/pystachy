@@ -1,0 +1,48 @@
+# Pystachy code mode
+
+Compile short Python programs to WebAssembly and run them with host tools, in Node 22 or later
+or a browser. The package holds everything it needs: the
+[Pystachy](https://github.com/den-run-ai/pystachy) source compiler and runtime as WebAssembly,
+and Pystachy's library as `lib.bundle`. Nothing is installed or downloaded at run time, and no
+native compiler or LLVM is used.
+
+```js
+import { createCodeMode } from "pystachy-codemode";
+
+const codeMode = createCodeMode();
+const tools = new Map([["issues", async (project) => "closed\nopen\nopen"]]);
+const result = await codeMode.execute(`
+from codemode import call
+states = call("issues", "pystachy").split("\\n")
+print("open", states.count("open"))
+`, { tools, executionTimeoutMs: 5000, memoryLimit: 256 << 20 });
+console.log(result); // { status: 0, stdout: "open 2\n", stderr: "" }
+codeMode.close();
+```
+
+`codemode.call(name, payload) -> str` calls one of `tools`, which takes and returns a string.
+`execute` resolves to the exit status and the program's output. A program that does not
+compile resolves too, with the compiler's diagnostics in `stderr` and a nonzero status, so an
+agent can correct its code and try again.
+
+Programs run on worker threads where shared memory allows: always in Node, and in a
+browser on a cross-origin isolated page (`Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp`). There a tool may return a promise, a run can have
+a deadline (`executionTimeoutMs`), and the page keeps running. Elsewhere programs run on the
+calling thread, and tools must return strings synchronously. `createCodeMode({ workers })` takes
+`"auto"` (the default), `true` or `false`.
+
+The first call loads the compiler and runtime, starts a worker and has the JavaScript engine
+compile their code: 90–145 ms in Node, against about 10 ms for later calls.
+`await codeMode.warm()` does that work ahead of time, for instance while a server starts, by
+compiling and running a small program. `warm(n)` readies `n` workers for `n` calls at once.
+Imports still cost compile time on every call: `import json` adds about 60 ms.
+
+Each run starts with fresh memory, an empty environment and no files except the `files` map it
+is given. Serve `.wasm` files as `application/wasm` so browsers compile them while they download.
+`SHA256SUMS` lists each file's checksum.
+
+Pystachy compiles a typed subset of Python: see its
+[language guide](https://github.com/den-run-ai/pystachy/blob/main/docs/language.md). Opt-in
+comments such as `# pystachy: python-int` (integers past 64 bits) and
+`# pystachy: dynamic-any` (values typed `Any`) go at the top of a snippet.

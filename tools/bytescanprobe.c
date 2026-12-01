@@ -6,6 +6,7 @@ static long long scan_words, scan_bytes;
 #define BYTESCAN_WORD() (scan_words++)
 #define BYTESCAN_BYTE() (scan_bytes++)
 #include "../runtime.c"
+I pys_rt_byte_scan(const char *p, I i, I end, I first, I second, I below);   /* runtime.py's byte_scan */
 #include <sys/wait.h>
 
 I pys_obj_eq(I c, I a, I b) { (void)c; return a == b; }
@@ -25,7 +26,7 @@ static I scalar(const char *p, I start, I end, unsigned first, unsigned second, 
 }
 static void check(const char *p, I start, I end, unsigned first, unsigned second, unsigned below) {
   I expected = scalar(p, start, end, first, second, below);
-  I actual = byte_scan(p, start, end, first, second, below);
+  I actual = pys_rt_byte_scan(p, start, end, first, second, below);
   checks++;
   if (actual != expected) {
     fprintf(stderr, "bytescanprobe: [%lld,%lld), delimiters %u/%u, below %u: got %lld, expected %lld\n",
