@@ -10118,8 +10118,7 @@ def pys_dict_find_int_nobox(d: _rt.Ptr, value: int) -> int:
 # pys_dyntype_biglist's, in a program that opts in to one) holds int slots, with each item's box
 # in the list's identity companion: dnative tells them apart, and every read and store of an
 # item below goes through pys_rt_dyn_list_at and pys_rt_dyn_list_store, which keep the two in
-# step. A Python list tag is not a proof that its slots hold boxes. A list's extend by an
-# iterator stays in runtime.c, which drives runtime.py's iterators.
+# step. A Python list tag is not a proof that its slots hold boxes.
 
 
 def pys_dyn_int(v: int) -> _rt.Ptr: ...
@@ -10130,11 +10129,9 @@ def pys_rt_dyntype_tuple() -> _rt.Ptr: ...
 def pys_rt_dyntype_intlist() -> _rt.Ptr: ...
 def pys_rt_dyn_none() -> _rt.Ptr: ...
 def pys_rt_dyn_native(o: _rt.Ptr) -> int: ...
-def pys_rt_dyn_list_extend(a: _rt.Ptr, b: _rt.Ptr) -> None: ...
 def pys_list_get_identity(l: _rt.Ptr, i: int, kind: int) -> _rt.Ptr: ...
 def pys_list_set_identity(l: _rt.Ptr, i: int, v: int, box: _rt.Ptr, kind: int) -> None: ...
 def pys_list_append_identity(l: _rt.Ptr, v: int, box: _rt.Ptr, kind: int) -> None: ...
-def pys_dyn_list(o: _rt.Ptr) -> _rt.Ptr: ...
 def pys_fail(m: _rt.Ptr) -> None: ...
 def pys_rt_dyn_type_error(m: int, s: str, x: _rt.Ptr) -> None: ...
 
@@ -10404,7 +10401,7 @@ def pys_dyn_list_method(o: _rt.Ptr, op: int, a: _rt.Ptr, b: _rt.Ptr, c: _rt.Ptr)
         return _rt.ptr(pys_list_pop(l, i))
     if op == 3:
         # (each item checked and stored before the next is taken)
-        pys_rt_dyn_list_extend(o, a)
+        dyn_list_extend(o, a)
         return pys_rt_dyn_none()
     if op >= 4 and op <= 6:
         # count, index and remove, whose queries need not be ints
@@ -10773,6 +10770,110 @@ def pys_dyn_range_iter(start: int, stop: int, step: int, reverse: int) -> _rt.Pt
     _rt.set(it, "DynIter.i", _rt.wrap_add(start, _rt.wrap_mul(n - 1, step)) if reverse != 0 and n != 0 else start)
     _rt.set(it, "DynIter.step", _rt.wrap_sub(0, step) if reverse != 0 else step)
     return pys_dyn_ref(pys_rt_dyntype_iter(8), it)
+
+
+# ---------- dynamic values: what drives an iterator ----------
+# list(x), the strs that str.join() takes, unpacking and a list's extend by any iterable. A class's
+# __len__ gives the length hint (runtime.c's pys_rt_dyn_user_len, below zero where it declined with
+# a TypeError), which runs after __iter__ and its check, as CPython's list() runs them.
+
+
+def pys_rt_dyn_user_len(o: _rt.Ptr) -> int: ...
+
+
+@_rt.unchecked
+def pys_dyn_list(o: _rt.Ptr) -> _rt.Ptr:
+    # a new list of o's items
+    it = pys_dyn_iter(o)  # (__iter__ and its validation precede __len__'s hint)
+    k = dkind(o)
+    if not _rt.null(_rt.getp(dtype(o), "DynType.len")):
+        cap = pys_rt_dyn_user_len(o)
+    elif k == 5:
+        cap = _rt.get(dlist(o), "List.len")
+    elif k == 13 or k == 14:
+        cap = _rt.get(dlist(o), "Set.len")
+    else:
+        cap = 0
+    if cap < 0:
+        cap = 0  # (a TypeError in a length hint is declined, unlike a negative __len__)
+    if cap > 1152921504606846975:  # (INT64_MAX / 8)
+        raise MemoryError
+    l = pys_list_new(cap)
+    x = pys_dyn_next(it)
+    while not _rt.null(x):
+        pys_list_append(l, _rt.addr(x))
+        x = pys_dyn_next(it)
+    return l
+
+
+@_rt.unchecked
+def pys_dyn_strs(o: _rt.Ptr) -> _rt.Ptr:
+    # the strs of o, which str.join() takes. PySequence_Fast first obtains an iterator, then
+    # materializes that iterator: the second __iter__ and length hint belong to the iterator, not
+    # the original iterable, and builtin lists and tuples need no protocol calls. The items are
+    # checked only after all are taken; the private fresh list's slots can then hold the strs
+    if not dyn_iterable(o):
+        raise TypeError("can only join an iterable")
+    k = dkind(o)
+    l = pys_dyn_list(o if k == 5 or k == 7 else pys_dyn_iter_box(o))
+    i = 0
+    while i < _rt.get(l, "List.len"):
+        x = _rt.ptr(_rt.word(_rt.getp(l, "List.a"), i))
+        if dkind(x) != 4:
+            raise TypeError("sequence item " + str(i) + ": expected str instance, " + dname(x) + " found")
+        _rt.put(_rt.getp(l, "List.a"), i, dval(x))
+        i += 1
+    return l
+
+
+@_rt.unchecked
+def pys_dyn_unpack(o: _rt.Ptr, n: int) -> _rt.Ptr:
+    # a, b = o: o's items, which must be n, all taken before the first is stored (CPython's
+    # unpack_iterable)
+    if not dyn_iterable(o):
+        raise TypeError("cannot unpack non-iterable " + dname(o) + " object")
+    t = pys_alloc(_rt.sizeof("VTuple") + n * 8)
+    _rt.set(t, "VTuple.len", n)
+    it = pys_dyn_iter(o)
+    k = 0
+    x = pys_dyn_next(it)
+    while not _rt.null(x):
+        if k == n:
+            raise ValueError("too many values to unpack (expected " + str(n) + ")")
+        _rt.put(vtuple_items(t), k, _rt.addr(x))
+        k += 1
+        x = pys_dyn_next(it)
+    if k < n:
+        raise ValueError("not enough values to unpack (expected " + str(n) + ", got " + str(k) + ")")
+    return t
+
+
+@_rt.unchecked
+def dyn_list_extend(a: _rt.Ptr, b: _rt.Ptr) -> None:
+    # list box a's extend() by b: a list's items (as many as it had: even two wrappers of one list
+    # extend only its original items), a tuple's, or any iterable's, each stored before the next is
+    # asked for
+    kb = dkind(b)
+    if kb == 5:
+        if _rt.addr(dtype(a)) == _rt.addr(dtype(b)):
+            pys_list_extend(dlist(a), dlist(b))
+            return
+        n = _rt.get(dlist(b), "List.len")
+        for i in range(n):
+            pys_rt_dyn_list_store(a, 0, pys_rt_dyn_list_at(b, i), 0)
+        return
+    if kb == 7:
+        t = dlist(b)
+        for i in range(_rt.get(t, "VTuple.len")):
+            pys_rt_dyn_list_store(a, 0, _rt.ptr(_rt.word(vtuple_items(t), i)), 0)
+        return
+    it = pys_dyn_iter(b)
+    if not _rt.null(_rt.getp(dtype(b), "DynType.len")) and pys_rt_dyn_user_len(b) > 1152921504606846975:
+        raise MemoryError
+    x = pys_dyn_next(it)
+    while not _rt.null(x):
+        pys_rt_dyn_list_store(a, 0, x, 0)
+        x = pys_dyn_next(it)
 
 
 # ---------- promoting ints (# pystachy: python-int, docs/python-int.md) ----------
@@ -11700,7 +11801,7 @@ def dyn_inplace(a: _rt.Ptr, b: _rt.Ptr, op: int, promote: int) -> _rt.Ptr:
             pys_set_ixor(s, o)
         return a
     if ka == 5 and op == 0:
-        pys_rt_dyn_list_extend(a, b)
+        dyn_list_extend(a, b)
         return a
     if ka == 5 and op == 2:
         if not dnum(b):
