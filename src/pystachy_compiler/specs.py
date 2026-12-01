@@ -230,6 +230,7 @@ RTRECORDS: dict[str, str] = {
     "ExcClass": "kind* disp* str* repr* exit*",
     "Big": "lo hi*",
     "Mpz": "size",
+    "DynIter": "o* i used count step left reverse range done",
 }
 
 

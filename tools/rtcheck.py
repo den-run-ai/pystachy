@@ -990,6 +990,156 @@ def fuzz_dyn_sets():
                  (show(inner, True), show(q, frozen)))
 
 
+def any_box(x, desc):
+    # a box of Python value x as Any's (desc: the descriptor A of a set's or a dict's Any items)
+    if x is None:
+        return C.new_box("none", 0)
+    if isinstance(x, (bool, int, float)):
+        return C.dyn_box(x)
+    if isinstance(x, str):
+        return C.new_box("str", HEAP.new_str(x.encode(), 0))
+    if isinstance(x, (set, frozenset)):
+        s = rt.pys_set_new(desc)
+        for e in x:
+            rt.pys_set_add(s, HEAP.of(any_box(e, desc)))
+        return C.new_box("frozenset" if isinstance(x, frozenset) else "set", HEAP.of(s))
+    if isinstance(x, dict):
+        d = rt.pys_dict_new(desc, 0)
+        for k, v in x.items():
+            rt.pys_dict_set(d, HEAP.of(any_box(k, desc)), HEAP.of(any_box(v, desc)))
+        return C.new_box("dict", HEAP.of(d))
+    l = rt.pys_list_new(0)
+    for e in x:
+        rt.pys_list_append(l, HEAP.of(any_box(e, desc)))
+    if isinstance(x, list):
+        return C.new_box("list", HEAP.of(l))
+    return C.new_box("tuple", HEAP.of(rt.pys_vtuple_from(HEAP.P(C.w(HEAP.of(l) + 16)), len(x))))
+
+
+def any_norm(x):
+    # a value with its type, a float's by its repr (nan, -0.0), a set's elements in order
+    if isinstance(x, float):
+        return ("float", repr(x))
+    if isinstance(x, (list, tuple)):
+        return (type(x).__name__, [any_norm(e) for e in x])
+    if isinstance(x, (set, frozenset)):
+        return (type(x).__name__, sorted((any_norm(e) for e in x), key=repr))
+    return (type(x).__name__, x)
+
+
+def any_value(p):
+    # the Python value of an Any box (None, a number, a str, a list, a tuple, a set or a frozenset)
+    a = HEAP.of(p)
+    t, v = C.w(a), C.w(a + 8)
+    k = C.w(t)
+    if k <= 3:
+        return None if k == 0 else C.dyn_value(p)
+    if k == 4:
+        return bytes(HEAP.read(v + 24, C.w(v))).decode("utf-8", "surrogateescape")
+    if k == 5 or k == 7:
+        items = C.w(v + 16) if k == 5 else v + 16
+        xs = [any_value(HEAP.P(C.w(items + 8 * i))) for i in range(C.w(v))]
+        return xs if k == 5 else tuple(xs)
+    if k == 13 or k == 14:
+        l = HEAP.of(rt.pys_set_list(HEAP.P(v)))
+        xs = {any_value(HEAP.P(C.w(C.w(l + 16) + 8 * i))) for i in range(C.w(l))}
+        return xs if k == 13 else frozenset(xs)
+    raise rt_heap.Fault(f"a box of kind {k}")
+
+
+def fuzz_dyn_iter():
+    # runtime.py's iteration of Any values (pys_dyn_iter and pys_dyn_next as a for loop reads them,
+    # pys_dyn_iter_box and pys_dyn_next_box as iter() and next(), pys_dyn_reversed and
+    # pys_dyn_range_iter) against CPython's: the items of lists, tuples, strs, dicts, sets and
+    # frozensets, forward and reversed; exhaustion that stays; ranges; a dict's or a set's change
+    # during the iteration; and the TypeErrors of what is no iterable, iterator or reversible
+    lim = 1 << 63
+    for _ in range(max(1, N // 20)):
+        HEAP.reset()
+        C.setup()
+        desc = HEAP.new_str(b"A", 0)
+        pool = [[], [1, "a", None], (), (2, 3, 5), "", "abc", "h\u00e9\u20ac\U0001d11e", {}, {1: "x", "k": 2, 3: 4},
+                set(), {1, 2, 9}, frozenset({4, 7}), [R.randrange(-9, 9) for _ in range(R.randrange(12))]]
+        x = R.choice(pool)
+        bx = any_box(x, desc)
+        nameof = {list: "list", tuple: "tuple", str: "str", dict: "dict", set: "set", frozenset: "frozenset"}
+
+        def items(it, limit=64):
+            out = []
+            while len(out) < limit:
+                v = rt.pys_dyn_next(it)
+                if HEAP.of(v) == 0:
+                    return out
+                out.append(any_value(v))
+            raise rt_heap.Fault("an iteration that does not end")
+
+        def same_items(name, got, want):
+            if isinstance(x, (set, frozenset)):  # (a set's order of strs is its hashes', which are not CPython's)
+                got, want = (sorted(map(repr, got)), sorted(map(repr, want))) if got[0] == "ok" and want[0] == "ok" else (got, want)
+            same(name, got, want, (x,))
+
+        same_items("Any for loop", outcome(lambda: items(rt.pys_dyn_iter(bx))), ("ok", list(x)))
+        it = rt.pys_dyn_iter(bx)
+        items(it)
+        same("Any exhausted iterator", HEAP.of(rt.pys_dyn_next(it)), 0, (x,))
+        ib = rt.pys_dyn_iter_box(bx)
+        if not (isinstance(x, str) and not x.isascii()):  # (KNOWN: runtime.c names every str's iterator str_ascii_iterator)
+            same("Any iter() name", C.text(C.w(C.w(HEAP.of(ib)) + 16)), type(iter(x)).__name__, (x,))
+        same("Any iter() of an iterator", HEAP.of(rt.pys_dyn_iter_box(ib)), HEAP.of(ib), (x,))
+        got = []
+        while True:
+            v = rt.pys_dyn_next_box(ib)
+            if HEAP.of(v) == 0:
+                break
+            got.append(any_value(v))
+        same_items("Any next()", ("ok", got), ("ok", list(x)))
+        same("Any next() of no iterator", outcome(rt.pys_dyn_next_box, bx), ("TypeError", f"'{nameof[type(x)]}' object is not an iterator"), (x,))
+        want = outcome(lambda: list(reversed(x)))
+        r = outcome(rt.pys_dyn_reversed, bx)
+        if r[0] == "ok":
+            same("Any reversed() name", C.text(C.w(C.w(HEAP.of(r[1])) + 16)), type(reversed(x)).__name__, (x,))
+            r = outcome(lambda: items(rt.pys_dyn_iter(r[1])))
+        same("Any reversed()", r, want, (x,))
+        # a change during the iteration (CPython's outcome of the same steps): a dict's size, or its
+        # keys at one size, forward and reversed; a set's size
+        if isinstance(x, (dict, set)) and len(x) > 1:
+            for how in ("grow", "swap", "swap reversed"):
+                if isinstance(x, set) and how != "grow":
+                    continue
+                py = type(x)(x)
+                pit = reversed(py) if how.endswith("reversed") else iter(py)
+                next(pit)
+                bx = any_box(x, desc)
+                it = rt.pys_dyn_iter(rt.pys_dyn_reversed(bx) if how.endswith("reversed") else bx)
+                rt.pys_dyn_next(it)
+                if isinstance(x, set):
+                    py.add(100)
+                    rt.pys_set_add(HEAP.P(C.w(HEAP.of(bx) + 8)), HEAP.of(any_box(100, desc)))
+                else:
+                    d = HEAP.P(C.w(HEAP.of(bx) + 8))
+                    if how != "grow":
+                        gone = list(x)[-1] if how == "swap" else list(x)[0]
+                        del py[gone]
+                        rt.pys_dict_del(d, HEAP.of(any_box(gone, desc)))
+                    py[100] = 0
+                    rt.pys_dict_set(d, HEAP.of(any_box(100, desc)), HEAP.of(any_box(0, desc)))
+                same("Any iteration of a changed " + nameof[type(x)] + " (" + how + ")", outcome(lambda: items(it)), outcome(lambda: list(pit)), (x,))
+        # ranges, forward and reversed, past 64 bits' wrap
+        start, stop = R.choice([0, 5, -7, -lim, lim - 3]), R.choice([0, 9, -20, lim - 1, -lim])
+        step = R.choice([1, 2, -1, -3, 1 << 62, -(1 << 61)])
+        for rev in (0, 1):
+            r = range(start, stop, step)[:64]
+            if not -lim <= r.stop < lim:
+                continue
+            ri = outcome(rt.pys_dyn_range_iter, r.start, r.stop, r.step, rev)
+            got = outcome(lambda: items(rt.pys_dyn_iter(ri[1]), 100)) if ri[0] == "ok" else ri
+            same("Any range iterator" + (" reversed" if rev else ""), got, ("ok", list(reversed(r)) if rev else list(r)), (r, rev))
+        # what is no iterable, or not reversible
+        for v, kind in ((None, "NoneType"), (7, "int"), (1.5, "float")):
+            same("Any iter() of no iterable", outcome(rt.pys_dyn_iter_box, any_box(v, desc)), ("TypeError", f"'{kind}' object is not iterable"), (v,))
+            same("Any reversed() of no sequence", outcome(rt.pys_dyn_reversed, any_box(v, desc)), ("TypeError", f"'{kind}' object is not reversible"), (v,))
+
+
 def fuzz_dyn_arith():
     # runtime.py's arithmetic of Any values (pys_dyn_binop, pys_dyn_inplace, pys_dyn_unary,
     # pys_dyn_round and their promoting variants) against CPython's, over every pair of a pool of
@@ -1005,51 +1155,13 @@ def fuzz_dyn_arith():
             {1, 2}, frozenset({2, 5})]
 
     def box(x):
-        if x is None:
-            return C.new_box("none", 0)
-        if isinstance(x, (bool, int, float)):
-            return C.dyn_box(x)
-        if isinstance(x, str):
-            return C.new_box("str", HEAP.new_str(x.encode(), 0))
-        if isinstance(x, (set, frozenset)):
-            s = rt.pys_set_new(any_desc)
-            for e in x:
-                rt.pys_set_add(s, HEAP.of(box(e)))
-            return C.new_box("frozenset" if isinstance(x, frozenset) else "set", HEAP.of(s))
-        l = rt.pys_list_new(0)
-        for e in x:
-            rt.pys_list_append(l, HEAP.of(box(e)))
-        if isinstance(x, list):
-            return C.new_box("list", HEAP.of(l))
-        return C.new_box("tuple", HEAP.of(rt.pys_vtuple_from(HEAP.P(C.w(HEAP.of(l) + 16)), len(x))))
+        return any_box(x, any_desc)
 
     def norm(x):
-        # a value with its type, a float's by its repr (nan, -0.0), a set's elements in order
-        if isinstance(x, float):
-            return ("float", repr(x))
-        if isinstance(x, (list, tuple)):
-            return (type(x).__name__, [norm(e) for e in x])
-        if isinstance(x, (set, frozenset)):
-            return (type(x).__name__, sorted((norm(e) for e in x), key=repr))
-        return (type(x).__name__, x)
+        return any_norm(x)
 
     def unbox(p):
-        a = HEAP.of(p)
-        t, v = C.w(a), C.w(a + 8)
-        k = C.w(t)
-        if k <= 3:
-            return None if k == 0 else C.dyn_value(p)
-        if k == 4:
-            return bytes(HEAP.read(v + 24, C.w(v))).decode("utf-8", "surrogateescape")
-        if k == 5 or k == 7:
-            items = C.w(v + 16) if k == 5 else v + 16
-            xs = [unbox(HEAP.P(C.w(items + 8 * i))) for i in range(C.w(v))]
-            return xs if k == 5 else tuple(xs)
-        if k == 13 or k == 14:
-            l = HEAP.of(rt.pys_set_list(HEAP.P(v)))
-            xs = {unbox(HEAP.P(C.w(C.w(l + 16) + 8 * i))) for i in range(C.w(l))}
-            return xs if k == 13 else frozenset(xs)
-        raise rt_heap.Fault(f"a box of kind {k}")
+        return any_value(p)
 
     def got(f, *a):
         r = outcome(f, *a)
@@ -2947,6 +3059,7 @@ if ONLY in ("", "memory", "sets"):
     fuzz_sets()
     fuzz_dyn_sets()
     fuzz_dyn_arith()
+    fuzz_dyn_iter()
 if ONLY in ("", "memory", "dicts"):
     fuzz_dicts()
 if ONLY in ("", "memory", "walks"):

@@ -10118,8 +10118,8 @@ def pys_dict_find_int_nobox(d: _rt.Ptr, value: int) -> int:
 # pys_dyntype_biglist's, in a program that opts in to one) holds int slots, with each item's box
 # in the list's identity companion: dnative tells them apart, and every read and store of an
 # item below goes through pys_rt_dyn_list_at and pys_rt_dyn_list_store, which keep the two in
-# step. A Python list tag is not a proof that its slots hold boxes. Iteration (runtime.c's
-# DynIter) and a list's extend by an iterator, which runtime.c's iterators drive, stay in C.
+# step. A Python list tag is not a proof that its slots hold boxes. A list's extend by an
+# iterator stays in runtime.c, which drives runtime.py's iterators.
 
 
 def pys_dyn_int(v: int) -> _rt.Ptr: ...
@@ -10134,9 +10134,6 @@ def pys_rt_dyn_list_extend(a: _rt.Ptr, b: _rt.Ptr) -> None: ...
 def pys_list_get_identity(l: _rt.Ptr, i: int, kind: int) -> _rt.Ptr: ...
 def pys_list_set_identity(l: _rt.Ptr, i: int, v: int, box: _rt.Ptr, kind: int) -> None: ...
 def pys_list_append_identity(l: _rt.Ptr, v: int, box: _rt.Ptr, kind: int) -> None: ...
-def pys_dyn_iter(o: _rt.Ptr) -> _rt.Ptr: ...
-def pys_dyn_next(it: _rt.Ptr) -> _rt.Ptr: ...
-def pys_dyn_iter_box(o: _rt.Ptr) -> _rt.Ptr: ...
 def pys_dyn_list(o: _rt.Ptr) -> _rt.Ptr: ...
 def pys_fail(m: _rt.Ptr) -> None: ...
 def pys_rt_dyn_type_error(m: int, s: str, x: _rt.Ptr) -> None: ...
@@ -10581,6 +10578,201 @@ def pys_dyn_update(d: _rt.Ptr, x: _rt.Ptr) -> None:
         pys_dict_set(d, _rt.word(_rt.getp(kv, "List.a"), 0), _rt.word(_rt.getp(kv, "List.a"), 1))
         n += 1
         e = pys_dyn_next(it)
+
+
+# ---------- dynamic values: iteration ----------
+# Builtin iterators (DynIter, a box of kind 10) retain the original container and read its live
+# items. Exhaustion is sticky, and releases that container. A custom iterator can recover after
+# StopIteration; its __next__ therefore receives every next() call, even after it returned null.
+# runtime.c keeps a new DynIter's allocation (pys_rt_dyniter_new, which keeps its struct in the
+# layout tools/check_runtime.py compares with RTRECORDS), the iterators' DynTypes (pys_rt_dyntype_iter:
+# 0 list, 1 tuple, 2 dict keys, 3 str, 4 set, 5 a list's reversed, 6 a dict's, 7 another reversed,
+# 8 range) and the calls of a class's __iter__ and __next__ through its DynType (pys_rt_dyn_user_*),
+# user code's boundaries.
+
+
+def pys_rt_dyniter_new(o: _rt.Ptr, reverse: int) -> _rt.Ptr: ...
+def pys_rt_dyntype_iter(which: int) -> _rt.Ptr: ...
+def pys_rt_dyn_user_iter(o: _rt.Ptr) -> _rt.Ptr: ...
+def pys_rt_dyn_user_next(o: _rt.Ptr) -> _rt.Ptr: ...
+
+
+@_rt.inline
+@_rt.unchecked
+def dyn_builtin_iterable(o: _rt.Ptr) -> bool:
+    # a list, tuple, dict, str, set or frozenset
+    k = dkind(o)
+    return (k >= 4 and k <= 7) or k == 13 or k == 14
+
+
+@_rt.unchecked
+def pys_dyn_iter_check(o: _rt.Ptr) -> _rt.Ptr:
+    # what iter() returned, which must be an iterator
+    if dkind(o) != 10 and _rt.null(_rt.getp(dtype(o), "DynType.next")):
+        pys_rt_dyn_type_error(5, "", o)  # (formatted without allocating: RUNTIME gives it no A)
+    return o
+
+
+@_rt.unchecked
+def dyn_builtin_iter(o: _rt.Ptr, reverse: int) -> _rt.Ptr:
+    it = pys_rt_dyniter_new(o, reverse)
+    k = dkind(o)
+    if k == 6:
+        _rt.set(it, "DynIter.used", _rt.get(dlist(o), "Dict.len"))
+        if reverse != 0:
+            _rt.set(it, "DynIter.i", _rt.get(dlist(o), "Dict.n") - 1)
+    elif k == 13 or k == 14:
+        # (its slots from the first: CPython's set iterator, which no reversed() makes)
+        _rt.set(it, "DynIter.used", _rt.get(dlist(o), "Set.len"))
+    elif reverse != 0:
+        if k == 5:
+            _rt.set(it, "DynIter.i", _rt.get(dlist(o), "List.len") - 1)
+        elif k == 7:
+            _rt.set(it, "DynIter.i", _rt.get(dlist(o), "VTuple.len") - 1)
+        else:
+            _rt.set(it, "DynIter.i", len(_rt.as_str(dlist(o))))
+    return it
+
+
+@_rt.unchecked
+def pys_dyn_iter_box(o: _rt.Ptr) -> _rt.Ptr:
+    # iter(o)
+    k = dkind(o)
+    if k == 10:
+        return o
+    if dyn_builtin_iterable(o):
+        which = 0 if k == 5 else 1 if k == 7 else 2 if k == 6 else 4 if k == 13 or k == 14 else 3
+        return pys_dyn_ref(pys_rt_dyntype_iter(which), dyn_builtin_iter(o, 0))
+    if not _rt.null(_rt.getp(dtype(o), "DynType.iter")):
+        return pys_dyn_iter_check(pys_rt_dyn_user_iter(o))
+    pys_rt_dyn_type_error(6, "", o)
+    return o
+
+
+@_rt.unchecked
+def pys_dyn_iter(o: _rt.Ptr) -> _rt.Ptr:
+    # the DynIter that a for loop over o reads
+    if dkind(o) == 10:
+        return _rt.ptr(dval(o))
+    if dyn_builtin_iterable(o):
+        return dyn_builtin_iter(o, 0)
+    o = pys_dyn_iter_box(o)
+    if dkind(o) == 10:
+        return _rt.ptr(dval(o))
+    return pys_rt_dyniter_new(o, 0)
+
+
+@_rt.unchecked
+def pys_dyn_next_box(o: _rt.Ptr) -> _rt.Ptr:
+    # next(o)'s item, or null at the end
+    if dkind(o) == 10:
+        return pys_dyn_next(_rt.ptr(dval(o)))
+    if not _rt.null(_rt.getp(dtype(o), "DynType.next")):
+        return pys_rt_dyn_user_next(o)
+    pys_rt_dyn_type_error(7, "", o)
+    return o
+
+
+@_rt.unchecked
+def dyn_iter_done(it: _rt.Ptr) -> _rt.Ptr:
+    # exhausted, which releases the container
+    _rt.set(it, "DynIter.done", 1)
+    _rt.setp(it, "DynIter.o", _rt.nil())
+    return _rt.nil()
+
+
+@_rt.unchecked
+def pys_dyn_next(it: _rt.Ptr) -> _rt.Ptr:
+    # the next item, or null at the end
+    if _rt.get(it, "DynIter.done") != 0:
+        return _rt.nil()
+    if _rt.get(it, "DynIter.range") != 0:
+        if _rt.get(it, "DynIter.left") == 0:
+            _rt.set(it, "DynIter.done", 1)
+            return _rt.nil()
+        cur = _rt.get(it, "DynIter.i")
+        _rt.set(it, "DynIter.left", _rt.wrap_sub(_rt.get(it, "DynIter.left"), 1))
+        _rt.set(it, "DynIter.i", _rt.wrap_add(cur, _rt.get(it, "DynIter.step")))
+        return pys_dyn_int(cur)
+    o = _rt.getp(it, "DynIter.o")
+    if not _rt.null(_rt.getp(dtype(o), "DynType.next")):
+        return pys_rt_dyn_user_next(o)
+    k = dkind(o)
+    i = _rt.get(it, "DynIter.i")
+    step = -1 if _rt.get(it, "DynIter.reverse") != 0 else 1
+    if k == 5:
+        if i >= 0 and i < _rt.get(dlist(o), "List.len"):
+            v = pys_rt_dyn_list_at(o, i)
+            _rt.set(it, "DynIter.i", i + step)
+            return v
+    elif k == 7:
+        t = dlist(o)
+        if i >= 0 and i < _rt.get(t, "VTuple.len"):
+            _rt.set(it, "DynIter.i", i + step)
+            return _rt.ptr(_rt.word(vtuple_items(t), i))
+    elif k == 6:
+        d = dlist(o)
+        if _rt.get(it, "DynIter.used") != _rt.get(d, "Dict.len"):
+            _rt.set(it, "DynIter.used", -1)  # a size error stays an error even if the size is restored
+        # A size error stays live, but a keys-changed error exhausts the iterator. The count is
+        # checked here, after an entry is found, so both directions release their source before
+        # raising, as CPython does
+        used = _rt.get(it, "DynIter.used")
+        e = pys_dict_prev(d, i, used, -1) if step < 0 else pys_dict_next(d, i, used, -1)
+        if e >= 0:
+            if _rt.get(it, "DynIter.count") >= used:
+                dyn_iter_done(it)
+                raise RuntimeError("dictionary keys changed during iteration")
+            _rt.set(it, "DynIter.i", e + step)
+            _rt.set(it, "DynIter.count", _rt.get(it, "DynIter.count") + 1)
+            return _rt.ptr(_rt.word(_rt.getp(d, "Dict.keys"), e))
+    elif k == 4:
+        s = _rt.as_str(dlist(o))
+        if step < 0:
+            if i > 0:
+                i = pys_text_prev(s, i)
+                _rt.set(it, "DynIter.i", i)
+                return pys_dyn_ref(pys_rt_dyntype_str(), _rt.ref(pys_text_at(s, i)))
+        elif i < len(s):
+            c = pys_text_at(s, i)
+            _rt.set(it, "DynIter.i", pys_text_next(s, i))
+            return pys_dyn_ref(pys_rt_dyntype_str(), _rt.ref(c))
+    elif k == 13 or k == 14:
+        # CPython's setiter_iternext: a change of size is an error, which stays one even if the size
+        # is restored; else the element of the next slot that holds one, from where the last was
+        st = dlist(o)
+        if _rt.get(it, "DynIter.used") != _rt.get(st, "Set.len"):
+            _rt.set(it, "DynIter.used", -1)
+            raise RuntimeError("Set changed size during iteration")
+        mask = _rt.get(st, "Set.mask")
+        while i <= mask and _rt.word(_rt.getp(st, "Set.hs"), i) == -1:
+            i += 1
+        _rt.set(it, "DynIter.i", i)
+        if i <= mask:
+            _rt.set(it, "DynIter.i", i + 1)
+            return _rt.ptr(_rt.word(_rt.getp(st, "Set.keys"), i))
+    else:
+        return pys_dyn_next_box(o)
+    return dyn_iter_done(it)
+
+
+@_rt.unchecked
+def pys_dyn_reversed(o: _rt.Ptr) -> _rt.Ptr:
+    if not dyn_builtin_iterable(o) or dset(o):
+        pys_rt_dyn_type_error(8, "", o)
+    k = dkind(o)
+    return pys_dyn_ref(pys_rt_dyntype_iter(5 if k == 5 else 6 if k == 6 else 7), dyn_builtin_iter(o, 1))
+
+
+@_rt.unchecked
+def pys_dyn_range_iter(start: int, stop: int, step: int, reverse: int) -> _rt.Ptr:
+    n = pys_range_len(start, stop, step)
+    it = pys_rt_dyniter_new(_rt.nil(), 0)
+    _rt.set(it, "DynIter.range", 1)
+    _rt.set(it, "DynIter.left", n)
+    _rt.set(it, "DynIter.i", _rt.wrap_add(start, _rt.wrap_mul(n - 1, step)) if reverse != 0 and n != 0 else start)
+    _rt.set(it, "DynIter.step", _rt.wrap_sub(0, step) if reverse != 0 else step)
+    return pys_dyn_ref(pys_rt_dyntype_iter(8), it)
 
 
 # ---------- promoting ints (# pystachy: python-int, docs/python-int.md) ----------
