@@ -9,13 +9,13 @@
 # them to build or run):
 #   python3 -m pip install -r tools/requirements-dev.txt
 ast-serialize==0.13.1
-coverage==7.17.1
-librt==0.16.0
-PyYAML==6.0.3
+coverage==7.17.5
+librt==0.17.0
+PyYAML==6.0.4
 mypy==2.4.1
 mypy_extensions==1.2.0
-packaging==26.3
+packaging==26.4
 pytest==9.2.0
-ruff==0.17.3
+ruff==0.17.6
 shellcheck-py==0.11.0.1
 typing_extensions==4.16.0
