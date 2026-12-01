@@ -26,11 +26,11 @@ PR_ACTIONS = ("opened", "edited", "synchronize", "reopened", "ready_for_review")
 # tool generated is the disclosure CONTRIBUTING.md asks for.
 TOOL_FOOTER = (r"^[\s>*_~\U0001F916]*Generated (?:by|with) "
                r"\[[^\]\n]*(?:Claude|Codex|ChatGPT|Copilot)[^\]\n]*\]\([^)\n]*\)[\s*_.!]*$")
-FOOTER = re.compile(TOOL_FOOTER + r"|^Co-Authored-By:|claude\.ai/code/session_|chatgpt\.com/codex/tasks/",
-                    re.I | re.M)
+SESSION_LINK = re.compile(r"claude\.ai/code/session_|chatgpt\.com/codex/tasks/", re.I)
+FOOTER = re.compile(TOOL_FOOTER + r"|^Co-Authored-By:|" + SESSION_LINK.pattern, re.I | re.M)
 # Hosted agent sessions' GitHub tools append such a footer, after a rule, to every body they
 # write, and the session cannot remove it; that one footer at the very end is neither counted
-# nor reported. Anywhere else, or written twice, a footer still fails.
+# nor reported, unless it links to a session. Anywhere else, or written twice, a footer fails.
 APPENDED = re.compile(r"\n(?:[ \t]*\n)*(?:[ \t]*---[ \t]*\n(?:[ \t]*\n)*)?(?:" + TOOL_FOOTER + r")\s*\Z",
                       re.I | re.M)
 ACK_MARKER = "<!-- pystachy-ack-v1 -->"
@@ -60,7 +60,8 @@ def validate(title, body, is_pr=False):
     errors = []
     if not title.strip() or len(title) > TITLE_LIMIT or "\n" in title or "\r" in title:
         errors.append("Use a nonempty, single-line title of at most 64 characters.")
-    text = APPENDED.sub("\n", re.sub(r"<!--.*?-->", "", body or "", flags=re.S), count=1)
+    shown = re.sub(r"<!--.*?-->", "", body or "", flags=re.S)
+    text = APPENDED.sub("\n", shown, count=1)
     if len(text.split()) > WORD_LIMIT or len(body or "") > CHAR_LIMIT:
         errors.append("Keep the whole body to 200 words and 6000 characters; link larger evidence.")
     expected = ["problem", "change", "validation"] if is_pr else ["problem", "scope", "done when"]
@@ -89,7 +90,7 @@ def validate(title, body, is_pr=False):
     if wrapped(text):
         errors.append("Write each paragraph and list item on one line; GitHub shows every newline "
                       "in a body as a line break.")
-    if FOOTER.search(text):
+    if FOOTER.search(text) or SESSION_LINK.search(shown):
         errors.append("Remove generated-by footers, Co-Authored-By lines and session links; "
                       "disclose AI assistance in a sentence instead.")
     return errors
