@@ -1245,11 +1245,14 @@ can still need an explicit `list[Any]` destination.
   them or a format of them is rejected at compile time (use a copy, `dict(vars(x))`), and
   `vars()` of a class or function, of an object whose attribute order typed `vars()` does not
   know, or of one holding a typed container that cannot become an `Any` value raises
-  `NotImplementedError` (`tests/deviations/dynany_vars_limits.py`). The name may be an `Any`
-  value where the object is typed too (`tests/programs/inference/dynany_attr_name_any.py`). `del`
-  of an attribute of an `Any` value is rejected at compile time. Literal-name `getattr()` is
-  described under [Literal-name attribute reads](#literal-name-attribute-reads), and the
-  supported forms of `iter()`, `next()` and `reversed()` under [Iteration](#iteration).
+  `NotImplementedError` (`tests/deviations/dynany_vars_limits.py`). A class the program names
+  keeps typed code's compile-time rejection of `dir()`, `vars()` and a run-time name's
+  `hasattr()` and `setattr()`, though a dynamic module holds it as an `Any` value. The name may
+  be an `Any` value where the object is typed too
+  (`tests/programs/inference/dynany_attr_name_any.py`). `del` of an attribute of an `Any` value
+  is rejected at compile time. Literal-name `getattr()` is described under
+  [Literal-name attribute reads](#literal-name-attribute-reads), and the supported forms of
+  `iter()`, `next()` and `reversed()` under [Iteration](#iteration).
 
 ## Representation
 
