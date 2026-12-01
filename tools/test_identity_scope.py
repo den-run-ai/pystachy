@@ -3,7 +3,7 @@
 A program that does not opt in to dynamic Any but imports a module that does (tomllib) keeps
 its own classes' layouts and its functions' code: no companion boxes, box slots or boxing calls.
 Numbers and objects cross into tracking code by value, in one pass; storage that keeps numbers'
-companions (a numeric list, a generator of numbers, a function value) makes the compiler start
+companions (a numeric list, a generator of numbers) makes the compiler start
 again with every module tracking identity, which must give the same IR as tracking from the start
 (docs/dynamic-any.md#identity-scope).
 """
@@ -356,8 +356,8 @@ print(literal, left, right)
         self.assertNotIn("@g.right.box", ir)
 
     def test_numbers_and_objects_cross_by_value(self):
-        # Each crossing alone: a number, an object or a field of the code that does not track
-        # identity reaching code that does, or the reverse, in one pass that keeps the split
+        # Each crossing alone: a number, an object, a function or a field of the code that does
+        # not track identity reaching code that does, or the reverse, in one pass that keeps the split
         programs = [
             "n = int('1000')\nscopelib.keep(n)\n",
             "def f(x: int) -> None:\n    scopelib.keep(x)\nf(1000)\n",
@@ -368,6 +368,7 @@ print(literal, left, right)
             "t = scopelib.table('5')\nn: int = t['a']\nscopelib.keep(n)\n",
             "scopelib.LIMIT = int('5')\n",
             "print(scopelib.call(lambda s: len(s), 'x'))\n",
+            "def f(x: int) -> int:\n    return x\nscopelib.keep(f)\n",
         ]
         for body in programs:
             with self.subTest(body=body):
@@ -382,7 +383,6 @@ print(literal, left, right)
         programs = [
             ("print(scopelib.total([int('1000')]))\n", "call of scopelib$total()"),
             ("def g():\n    yield int('1000')\nscopelib.keep(g())\n", "generator as an Any value"),
-            ("def f(x: int) -> int:\n    return x\nscopelib.keep(f)\n", "function as an Any value"),
         ]
         for body, why in programs:
             with self.subTest(body=body):
@@ -607,6 +607,7 @@ print(p.step('def'), inertlib.decode('1000'))
             "p = inertlib.make('abc')\nprint(getattr(p, 'pos'))\n",
             "p = inertlib.make('abc')\nprint(dict(vars(p)))\n",
             "p: Any = inertlib.make('abc')\nprint(p.pos)\n",
+            "f: Any = inertlib.same\nprint(f('x'))\n",
             "p = inertlib.make('abc')\nn = int('5')\nprint(p.step('x'), p.pos + n, inertlib.numeric(str(p.pos)))\n",
         ]
         for body in programs:
@@ -626,7 +627,6 @@ print(p.step('def'), inertlib.decode('1000'))
             "print(inertlib.total([1, 2]))\n",
             "print(inertlib.spread('1000'))\n",
             "print(inertlib.table('1000'))\n",
-            "f: Any = inertlib.same\nprint(f('x'))\n",
             "class Child(inertlib.Cursor):\n    pass\np = Child('abc')\nprint(p.step('d'))\n",
         ]
         for body in programs:
