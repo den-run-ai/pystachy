@@ -9775,6 +9775,20 @@ def dhi(x: _rt.Ptr) -> _rt.Ptr:
     return _rt.ptr(dval(x)) if dwide(x) else _rt.nil()
 
 
+@_rt.inline
+@_rt.unchecked
+def dyn_iter_hook(o: _rt.Ptr) -> _rt.Ptr:
+    # the compiled __iter__ of box o's class (its DynType's), or null: one place that reads it
+    return _rt.getp(dtype(o), "DynType.iter")
+
+
+@_rt.inline
+@_rt.unchecked
+def dyn_next_hook(o: _rt.Ptr) -> _rt.Ptr:
+    # the compiled __next__ of box o's class, or null
+    return _rt.getp(dtype(o), "DynType.next")
+
+
 @_rt.unchecked
 def dname(x: _rt.Ptr) -> str:
     # the name of box x's type, for an error's text
@@ -10157,7 +10171,7 @@ def dyn_iterable(o: _rt.Ptr) -> bool:
     # a builtin container (a set and a frozenset too), a str, a builtin iterator or an object whose
     # class defines __iter__
     k = dkind(o)
-    return (k >= 4 and k <= 7) or k == 10 or k == 13 or k == 14 or not _rt.null(_rt.getp(dtype(o), "DynType.iter"))
+    return (k >= 4 and k <= 7) or k == 10 or k == 13 or k == 14 or not _rt.null(dyn_iter_hook(o))
 
 
 @_rt.unchecked
@@ -10331,7 +10345,7 @@ def pys_dyn_contains(o: _rt.Ptr, k: _rt.Ptr) -> int:
         if dkind(k) != 4:
             raise TypeError("'in <string>' requires string as left operand, not " + dname(k))
         return pys_str_contains(_rt.as_str(dlist(o)), _rt.as_str(dlist(k)))
-    if kind != 10 and _rt.null(_rt.getp(dtype(o), "DynType.iter")):
+    if kind != 10 and _rt.null(dyn_iter_hook(o)):
         raise TypeError("argument of type '" + dname(o) + "' is not iterable")
     it = pys_dyn_iter(o)
     v = pys_dyn_next(it)
@@ -10608,7 +10622,7 @@ def dyn_builtin_iterable(o: _rt.Ptr) -> bool:
 @_rt.unchecked
 def pys_dyn_iter_check(o: _rt.Ptr) -> _rt.Ptr:
     # what iter() returned, which must be an iterator
-    if dkind(o) != 10 and _rt.null(_rt.getp(dtype(o), "DynType.next")):
+    if dkind(o) != 10 and _rt.null(dyn_next_hook(o)):
         pys_rt_dyn_type_error(5, "", o)  # (formatted without allocating: RUNTIME gives it no A)
     return o
 
@@ -10643,7 +10657,7 @@ def pys_dyn_iter_box(o: _rt.Ptr) -> _rt.Ptr:
     if dyn_builtin_iterable(o):
         which = 0 if k == 5 else 1 if k == 7 else 2 if k == 6 else 4 if k == 13 or k == 14 else 3
         return pys_dyn_ref(pys_rt_dyntype_iter(which), dyn_builtin_iter(o, 0))
-    if not _rt.null(_rt.getp(dtype(o), "DynType.iter")):
+    if not _rt.null(dyn_iter_hook(o)):
         return pys_dyn_iter_check(pys_rt_dyn_user_iter(o))
     pys_rt_dyn_type_error(6, "", o)
     return o
@@ -10667,7 +10681,7 @@ def pys_dyn_next_box(o: _rt.Ptr) -> _rt.Ptr:
     # next(o)'s item, or null at the end
     if dkind(o) == 10:
         return pys_dyn_next(_rt.ptr(dval(o)))
-    if not _rt.null(_rt.getp(dtype(o), "DynType.next")):
+    if not _rt.null(dyn_next_hook(o)):
         return pys_rt_dyn_user_next(o)
     pys_rt_dyn_type_error(7, "", o)
     return o
@@ -10695,7 +10709,7 @@ def pys_dyn_next(it: _rt.Ptr) -> _rt.Ptr:
         _rt.set(it, "DynIter.i", _rt.wrap_add(cur, _rt.get(it, "DynIter.step")))
         return pys_dyn_int(cur)
     o = _rt.getp(it, "DynIter.o")
-    if not _rt.null(_rt.getp(dtype(o), "DynType.next")):
+    if not _rt.null(dyn_next_hook(o)):
         return pys_rt_dyn_user_next(o)
     k = dkind(o)
     i = _rt.get(it, "DynIter.i")
