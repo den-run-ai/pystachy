@@ -264,8 +264,10 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             elif isinstance(retry, TupleBoxes):
                 ntboxes = True
             elif g.idevent != "" and not idfull:
-                if idtry and len(g.idhint) > 0:
-                    idtry = False  # retry today's dependency closure before full tracking
+                if idtry and len(g.idhint) > 0 and g.idhinted:
+                    # (retry today's dependency closure before full tracking; a crossing between
+                    # two modules that neither is hinted crosses the same way there: idhinted)
+                    idtry = False
                 else:
                     idfull = True
                 hints = {}
