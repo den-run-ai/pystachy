@@ -2261,13 +2261,6 @@ static I resc(char *t, const char *s, I len, char q, I *n) {
 /* 1|KTAG is the immediate str/bytes kind: the same layout and hash scheme as !s. */
 static const char *kraw(I kind) { return kind == (1 | KTAG) ? "!s" : ((Str *)(kind & ~(I)KTAG))->s; }
 static const char *kdesc(I kind) { const char *d = kraw(kind); return d + (*d == '!'); }
-/* Is entry e live? Legacy tables use hash 0/key 0 as a hole; Python-hash
-   tables reserve hash -1 so native integer zero remains a live key. */
-static int dlive(Dict *d, I e) {
-  /* Python hash -1 is reserved (normalized to -2), whereas a live native 0
-     key has both hash and slot 0. Legacy tables retain their zero holes. */
-  return d->kind & KTAG ? d->hs[e] != (uint64_t)-1 : d->hs[e] || d->keys[e];
-}
 /* A value past 64 bits of a dict of ints holds -2**63 in its slot, as a list's item does, and its
    Mpz in the entry's word of vb, an array as long as the entries' that the collector scans, which
    the first such value makes (runtime.py's pys_rt_dbig_make); every other entry's word is null, and every store of a
@@ -2724,8 +2717,6 @@ __attribute__((unused)) static inline uint64_t hobj(I kind, I k) { return (uint6
 static uint64_t dmask(Dict *d) { return (uint64_t)(d->kind & KTAG ? d->size : d->size * 2) - 1; }   /* idx's slots, less one */
 I pys_rt_hbig(Dict *d, Mpz *m);   /* runtime.py's */
 static uint64_t hbig(Dict *d, Mpz *m) { return (uint64_t)pys_rt_hbig(d, m); }
-I pys_rt_keysize(I n);                               /* calculate_log2_keysize, which is runtime.py's */
-static inline I keysize(I n) { return pys_rt_keysize(n); }
 /* The dict's table is runtime.py's (dicts): the probes of int and str keys, insertion, deletion,
    the rebuilds, the copies and the entry points the compiler calls. A lookup's result there is an
    idx slot, or below zero where the key is not there: -1 in a dict with no table, else -2 less the
@@ -2741,9 +2732,6 @@ I pys_rt_dslot(Dict *d, I e);                       /* the idx slot of live entr
 I pys_rt_dpfind(Dict *d, I k);                      /* d.pop(k)'s lookup */
 I pys_rt_dset(Dict *d, I k, I h, I v);              /* d[k] = v, k's hash h: the entry */
 I pys_rt_dtake(Dict *d, I i);                       /* the value of the entry in idx slot i, which is deleted */
-void pys_rt_dbuild(Dict *d, Dict *src, I size);     /* d := src's items in a table of this size, holes dropped */
-void pys_rt_dretable(Dict *r, Dict *d);             /* r := d's table, holes included */
-I pys_rt_dclean(Dict *d);                           /* a table without holes that is not sparse */
 Dict *pys_dict_new(I kind, I n);
 Dict *pys_dict_new_atomic(I kind, I n);
 Dict *pys_dict_from(Dict *d);
@@ -2783,10 +2771,7 @@ static I dbfind(Dict *d, Mpz *m, uint64_t h, I *free) {
   return -1;
 }
 static inline I entry(Dict *d, I k) { return pys_dict_find(d, k); }
-static inline I dset(Dict *d, I k, uint64_t h, I v) { return pys_rt_dset(d, k, (I)h, v); }
-static inline void build(Dict *d, Dict *src, I size) { pys_rt_dbuild(d, src, size); }
-static inline void retable(Dict *r, Dict *d) { pys_rt_dretable(r, d); }
-static inline int clean(Dict *d) { return (int)pys_rt_dclean(d); }
+__attribute__((unused)) static inline I dset(Dict *d, I k, uint64_t h, I v) { return pys_rt_dset(d, k, (I)h, v); }   /* (tools/dictprobe.c's) */
 static _Noreturn NOMERGE void keyerr(Dict *d, I k) {
   Buf b = {0}; put(&b, "KeyError: ", 10); repr(&b, k, d->kind > 1 ? kdesc(d->kind) : d->kind ? "s" : "i"); put(&b, "", 1); pys_fail(b.p);
 }
@@ -2961,8 +2946,6 @@ static Dyn *dstr(Str *s) { return pys_dyn_ref(&pys_dyntype_str, s); }
 static Dyn *dtuple(VTuple *t) { return pys_dyn_ref(&pys_dyntype_tuple, t); }
 /* runtime.py's: an item of list box o, which keeps a native list[int]'s slots and identity
    companion in step */
-Dyn *pys_rt_dyn_list_at(Dyn *o, I i);
-static Dyn *dyn_list_at(Dyn *o, I i) { return pys_rt_dyn_list_at(o, i); }
 /* DF_ROLE descriptors extend the ordinary layout with one fieldless secondary base. */
 typedef struct { DynType type; const DynType *role; } DynRoleType;
 static int derives(const DynType *a, const DynType *b) { for (; a; a = a->base) if (a == b) return 1; return 0; }
@@ -3063,11 +3046,6 @@ DTYPE(dt_setiter, DK_ITER, dd_iter, dn_setiter);
 static Dyn *dyn_user_iter(Dyn *o) { return o->t->iter(o); }
 static Dyn *dyn_user_next(Dyn *o) { return o->t->next(o); }
 static I dyn_user_len(Dyn *o) { return o->t->len(o); }
-static int dyn_builtin_iterable(Dyn *o) {
-  I k = DKIND(o);
-  return k == DK_LIST || k == DK_TUPLE || k == DK_DICT || k == DK_STR || k == DK_SET || k == DK_FSET;
-}
-static int dyn_iterable(Dyn *o) { return dyn_builtin_iterable(o) || DKIND(o) == DK_ITER || o->t->iter; }
 /* runtime.py's: a new iterator of o (zeroed: from the first item, or the last where reverse), the
    iterators' DynTypes by number, and the calls of a class's __iter__ and __next__ */
 DynIter *pys_rt_dyniter_new(Dyn *o, I reverse) { DynIter *it = pys_alloc(sizeof(DynIter)); it->o = o; it->reverse = reverse; return it; }
