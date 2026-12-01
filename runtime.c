@@ -5266,7 +5266,7 @@ Str *pys_fmt_float(double m, I type, I prec, I alt) {   /* |x| = m for type (0: 
    CPython's finalizer reports it and the program goes on. sys.stdin, sys.stdout and
    sys.stderr are files too. A UTF-8 file's text is its bytes, unchecked; a Latin-1 file's
    bytes are characters U+0000..U+00FF, which a str holds as UTF-8, as it holds every other
-   (decode() makes the str of what a read got, latin1() the bytes of what a write gives). */
+   (runtime.py's Latin-1 codec makes the str of what a read got, and the bytes of what a write gives). */
 typedef struct {
   FILE *f; Str *name, *mode, *enc;   /* enc: encoding= as given, NULL when not given */
   I rd, wr, closed, nl, last, std;   /* nl: newline None 0, "" 1, "\n" 2, "\r" 3, "\r\n" 4; last: 1 wrote, 2 read */
@@ -5801,16 +5801,10 @@ static inline __attribute__((always_inline)) int getnl(File *f, int c) { /* newl
   if (c == '\r' && !f->nl) { int d = get(f); if (d != '\n' && d != EOF) unget(f, d); c = '\n'; }
   return c;
 }
-static Str *decode(File *f, Buf *b) {  /* the str of the bytes a read got: in a Latin-1 file each is a character,
-                                          which from 0x80 on is two bytes of UTF-8 in the str */
-  I h = 0;
-  if (f->lat) for (I i = 0; i < b->n; i++) h += (unsigned char)b->p[i] >> 7;
-  if (!h) return done(b);
-  Str *s = pys_alloc_atomic(sizeof(Str) + b->n + h + 1);
-  char *w = s->s;
-  s->len = b->n + h;
-  for (I i = 0; i < b->n; i++) w += u8enc(w, (unsigned char)b->p[i]);
-  return s;
+Str *pys_rt_latin1_decode_at(const char *p, I n);   /* runtime.py's: n bytes as Latin-1 decodes them, each a character */
+Str *pys_rt_latin1_encode(Str *s);    /* runtime.py's: the Latin-1 bytes of text, or CPython's UnicodeEncodeError */
+static Str *decode(File *f, Buf *b) {  /* the str of the bytes a read got: in a Latin-1 file each is a character */
+  return f->lat ? pys_rt_latin1_decode_at(b->p, b->n) : done(b);
 }
 static Str *read1(File *f, I n) {      /* n < 0: to the end; else n characters (in a Latin-1 file, n bytes) */
   use(f, 1); Buf b = {0};
@@ -5883,45 +5877,11 @@ List *pys_file_readlines(File *f) {
   for (Str *s; (s = pys_file_readline(f))->len;) pys_list_append(l, (I)s);
   return l;
 }
-static _Noreturn NOMERGE void unencodable(const char *p, I n, I c, I start, I end) {   /* CPython's UnicodeEncodeError of
-                                                    characters [start, end) of the text p[0, n), the first one c */
-  char m[160]; int h = snprintf(m, sizeof m, "UnicodeEncodeError: ");
-  if (end > start + 1)
-    snprintf(m + h, sizeof m - h, "'latin-1' codec can't encode characters in position %lld-%lld: ordinal not in range(256)",
-             (long long)start, (long long)end - 1);
-  else
-    snprintf(m + h, sizeof m - h, "'latin-1' codec can't encode character '\\%c%0*llx' in position %lld: ordinal not in range(256)",
-             c > 0xFFFF ? 'U' : 'u', c > 0xFFFF ? 8 : 4, (unsigned long long)c, (long long)start);
-  if (io_intr) kbint_exit();
-  if (xthrow) {                        /* (pys_fail's, with the args that repr(e) shows: encoding, text, start, end, reason) */
-    Buf b = {0}; char t[64];
-    put(&b, "'latin-1', ", 11); repr_str(&b, pys_str(p, n));
-    put(&b, t, snprintf(t, sizeof t, ", %lld, %lld, 'ordinal not in range(256)'", (long long)start, (long long)end));
-    xthrow(exc_new(pys_str(m, h - 2), cstr(m + h), done(&b)));
-  }
-  pys_fail(m);
-}
-static I latin1(char *o, const char *p, I n) {   /* the n bytes of a write's text to a Latin-1 file as the file's
-                                                    bytes, into o: one for each character u8char finds (a byte
-                                                    that is not UTF-8, as chr() makes, is one), whose count it
-                                                    returns. As CPython's codec, the first run of characters above
-                                                    U+00FF raises UnicodeEncodeError, before any of them is written */
-  I m = 0, k, c;
-  for (I i = 0; i < n; i += k, m++) {
-    k = u8char(p + i, n - i, &c);
-    if (c > 0xFF) {
-      I c0 = c, end = m + 1;
-      for (I j = i + k; j < n && (k = u8char(p + j, n - j, &c), c > 0xFF); j += k) end++;
-      unencodable(p, n, c0, m, end);
-    }
-    o[m] = (char)c;
-  }
-  return m;
-}
 void pys_file_put(File *f, Str *s) {   /* f.write(s) whose result is not used. newline="\r" or "\r\n" writes
                                           "\n" as that. A Latin-1 file's text is encoded first, as CPython's (an
-                                          error leaves the file as it was) */
-  io_in(); usable(f, 0);
+                                          error leaves the file as it was), before the I/O layer's call begins:
+                                          the encoding is no I/O, and a Ctrl-C during it interrupts at once */
+  usable(f, 0);
   const char *p = s->s, *q; I n = s->len;
   if (f->nl >= 3 && memchr(p, '\n', n)) {
     Buf b = {0};
@@ -5930,13 +5890,11 @@ void pys_file_put(File *f, Str *s) {   /* f.write(s) whose result is not used. n
       put(&b, p + i, q - p - i);
       if (q < p + n) put(&b, "\r\n", f->nl == 3 ? 1 : 2);
     }
+    if (f->lat) s = done(&b);          /* (CPython's position of an error counts the "\r"s added) */
     p = b.p; n = b.n;
   }
-  if (f->lat) {                        /* (CPython's position of an error counts the "\r"s added) */
-    char *o = pys_alloc_atomic(n + 1);
-    n = latin1(o, p, n); p = o;
-  }
-  use(f, 0); put1(f, p, n);
+  if (f->lat) { s = pys_rt_latin1_encode(s); p = s->s; n = s->len; }
+  io_in(); use(f, 0); put1(f, p, n);
   io_out();
 }
 I pys_file_write(File *f, Str *s) {   /* the number of s's characters, as len() counts them, as CPython's */
