@@ -10,10 +10,28 @@ list each restart's kind, the error that raised it and the joins it found.
 
 usage: python3 tools/inference_restarts.py [PROGRAM.py]   (default: pystachy.py)
 Exits 0 when the program compiled in one attempt, 1 when it needed more.
+
+A corpus record (#1804) keeps, for each program, every restart's cause and what
+it added, and the state its last attempt compiled with: the joins it was given as
+hints, the specializations it declined, the narrowings it wanted, the class
+hierarchies it admitted and its identity, class-box, exception-handling and
+optional-import choices. That final state is what one inference pass must find.
+
+  --record OUT.json [FILE.py ...]   record FILEs (default: pystachy.py and
+                                    tests/programs/*/*.py), --jobs at a time
+  --compare BASE.json HEAD.json     list programs whose attempts or final state
+                                    changed; exits 1 if one needs more attempts
+  --summary REC.json                count restarts by cause and their share of time
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -21,23 +39,90 @@ sys.path.insert(0, str(ROOT))
 from src.pystachy_compiler import diagnostics, driver  # noqa: E402
 from src.pystachy_compiler.gen import Gen  # noqa: E402
 
+# Each restart's cause, tested in the driver's order (driver.compile_program)
+CAUSES = [
+    (diagnostics.NeedHandlers, "handlers"),
+    (diagnostics.NeedHierarchy, "hierarchy"),
+    (diagnostics.ClassBoxes, "class-boxes"),
+    (diagnostics.NeedSliceEH, "slice-eh"),
+    (diagnostics.TupleBoxes, "tuple-boxes"),
+]
 
-def describe(gen, retry, error):
-    lines = [type(retry).__name__ + (f" after {error[0]}: {error[1]}" if error else "")]
-    lines += [f"  join {key}: {gen.newhints[key]}" for key in sorted(gen.newhints)]
-    lines += [f"  without {key}" for key in sorted(gen.newx)]
-    lines += [f"  narrowing {key}" for key in sorted(gen.newwant)]
-    if gen.idevent != "":
-        lines.append(f"  identity crossing {gen.idevent}")
-    lines += [f"  class boxes of file {key}" for key in sorted(gen.clsused)]
+
+def cause(gen, retry):
+    """The driver's reason to compile again after RETRY ended GEN's attempt."""
+    for kind, name in CAUSES:
+        if isinstance(retry, kind):
+            return name
+    if gen.idevent != "" and not gen.idfull:
+        return "identity"
+    if any(key not in gen.xnot for key in gen.newx):
+        return "decline"
+    if any(key not in gen.xwant for key in gen.newwant):
+        return "narrowing"
+    if len(gen.newhints) > 0:
+        return "join"
+    return "other"
+
+
+def restart(gen, retry, error, admitted):
+    """What GEN's attempt found before RETRY ended it (ERROR: the diagnostic's place and text;
+    ADMITTED: the class hierarchies admitted before the attempt)."""
+    return {
+        "cause": cause(gen, retry),
+        "kind": type(retry).__name__,
+        "error": f"{error[0]}: {error[1]}" if error else "",
+        "joins": {key: gen.newhints[key] for key in sorted(gen.newhints)},
+        "declines": sorted(gen.newx),
+        "narrowings": sorted(gen.newwant),
+        "identity": gen.idevent,
+        "class_boxes": sorted(gen.clsused),
+        "hierarchies": sorted(key for key in gen.hierarchies if key not in admitted),
+    }
+
+
+def final_state(gen, loader):
+    """The choices GEN's attempt compiled with: what the restarts before it left it."""
+    return {
+        "joins": {key: gen.hints[key] for key in sorted(gen.hints)},
+        "declines": sorted(gen.xnot),
+        "narrowings": sorted(gen.xwant),
+        "hierarchies": sorted(gen.hierarchies),
+        "templates": sorted(gen.tlate),
+        "identity": "full" if gen.idfull else "split" if gen.idtry else "closure",
+        "class_boxes": sorted(gen.clsany),
+        "slice_eh": gen.eh,
+        "tuple_boxes": gen.ntboxes,
+        "handlers": sorted(loader.keeps) if loader is not None else [],
+    }
+
+
+def describe(found):
+    """The lines that name one restart, as the single-program report prints them."""
+    if "trial" in found:
+        return [found["trial"]]
+    if found["cause"] == "handlers":
+        return [found["kind"]] + [f"  keeps the handlers of {key}" for key in found["handlers"]]
+    lines = [found["kind"] + (f" after {found['error']}" if found["error"] else "")]
+    lines += [f"  join {key}: {value}" for key, value in found["joins"].items()]
+    lines += [f"  without {key}" for key in found["declines"]]
+    lines += [f"  narrowing {key}" for key in found["narrowings"]]
+    if found["identity"] != "":
+        lines.append(f"  identity crossing {found['identity']}")
+    lines += [f"  class boxes of file {key}" for key in found["class_boxes"]]
     return lines
 
 
-def restarts(path):
-    """Compile PATH as `pystachy ir` does; return each restart's description and the attempts."""
+def observe(compile_it):
+    """Run COMPILE_IT (one compilation through driver.compile_program); return each restart, the
+    state of its last attempt, the seconds each attempt took and the exit status."""
     found = []
-    attempts = [0]
+    starts = []
+    loading = []
     error = []
+    last = {}
+    loaders = []
+    admitted = {}
     program = Gen.program
     err = Gen.err
     load = driver.Loader.program
@@ -51,45 +136,192 @@ def restarts(path):
             raise
 
     def observed_program(gen, mods):
-        attempts[0] += 1
+        # (an attempt starts at its load, where it loads the program, else at this call)
+        starts.append(loading[0] if loading else time.perf_counter())
+        loading.clear()
         error.clear()
+        # (the hierarchies admitted before this attempt: the driver's dict, which Gen adds to)
+        admitted.clear()
+        admitted.update(gen.hierarchies)
         try:
-            return program(gen, mods)
+            result = program(gen, mods)
         except diagnostics.Rejoin as retry:
-            found.append(describe(gen, retry, error[1:] if error and error[0] is retry else []))
+            found.append(restart(gen, retry, error[1:] if error and error[0] is retry else [], admitted))
             raise
-        except Exception as failure:
-            if diagnostics.TRIAL:
+        except BaseException as failure:
+            if diagnostics.TRIAL and not isinstance(failure, SystemExit):
                 # (a pass that kept optional imports' handlers failed: the driver starts again without)
-                found.append([f"{type(failure).__name__} while keeping optional-import handlers"])
+                found.append({"cause": "handlers-failed",
+                              "trial": f"{type(failure).__name__} while keeping optional-import handlers"})
+            else:
+                last.update(final_state(gen, loaders[-1] if loaders else None))
             raise
+        last.update(final_state(gen, loaders[-1] if loaders else None))
+        return result
 
     def observed_load(loader, filename, code):
-        # (an attempt starts each Gen.program call, or ends in the loader: loads are reused)
+        loading[:] = [time.perf_counter()]
+        loaders.append(loader)
         try:
             return load(loader, filename, code)
         except diagnostics.Rejoin as retry:
-            attempts[0] += 1
-            found.append([type(retry).__name__] + [f"  keeps the handlers of {key}" for key in loader.newkeeps])
+            starts.append(loading[0])  # (an attempt that ends in the loader)
+            loading.clear()
+            found.append({"cause": "handlers", "kind": type(retry).__name__, "handlers": sorted(loader.newkeeps)})
             raise
 
     Gen.program, Gen.err, driver.Loader.program = observed_program, observed_err, observed_load
+    status = 0
     try:
+        compile_it()
+    except SystemExit as stop:
+        status = stop.code if isinstance(stop.code, int) else 1
+    finally:
+        Gen.program, Gen.err, driver.Loader.program = program, err, load
+    ended = time.perf_counter()
+    seconds = [round((starts[i + 1] if i + 1 < len(starts) else ended) - starts[i], 4) for i in range(len(starts))]
+    return found, last, seconds, status
+
+
+def restarts(path):
+    """Compile PATH as `pystachy ir` does; return each restart's description and the attempts."""
+    def compile_it():
         diagnostics.SRC = str(path)
         driver.compile_program(str(path), path.read_text(encoding="utf-8"),
                                driver.program_dirs(str(path), str(ROOT)), "")
-    finally:
-        Gen.program, Gen.err, driver.Loader.program = program, err, load
-    return found, attempts[0]
+
+    found, _, seconds, status = observe(compile_it)
+    if status != 0:
+        sys.exit(status)
+    return [describe(f) for f in found], len(seconds)
+
+
+def record_one(name):
+    """NAME's record: `pystachy ir NAME` under the observer, its IR discarded."""
+    with tempfile.TemporaryDirectory() as directory:
+        def compile_it():
+            sys.argv = [str(ROOT / "pystachy.py"), "ir", name, "-o", os.path.join(directory, "ir.ll")]
+            driver.main()
+
+        found, last, seconds, status = observe(compile_it)
+    return {"status": status, "attempts": len(seconds), "seconds": seconds, "restarts": found, "final": last}
+
+
+def corpus():
+    return ["pystachy.py"] + sorted(str(p.relative_to(ROOT)) for p in ROOT.glob("tests/programs/*/*.py"))
+
+
+def record_file(name, timeout):
+    """NAME's record, compiled by a fresh interpreter with the import path the corpus gives it."""
+    with tempfile.TemporaryDirectory() as directory:
+        env = {key: value for key, value in os.environ.items() if not key.startswith("PYSTACHY_")}
+        env["PYSTACHY_IRCHECK"] = "0"
+        if (ROOT / name).with_suffix(".path").exists():
+            prepared = subprocess.run(["sh", "tests/prepare_path.sh", name, directory], cwd=ROOT,
+                                      capture_output=True, text=True)
+            if prepared.returncode != 0:
+                return {"status": "unprepared", "attempts": 0, "error": prepared.stderr.strip()}
+            env["PYSTACHY_PATH"] = prepared.stdout.strip()
+        try:
+            done = subprocess.run([sys.executable, "-I", str(Path(__file__).resolve()), "--one", name], cwd=ROOT,
+                                  env=env, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return {"status": "timeout", "attempts": 0}
+    if done.returncode != 0 or not done.stdout.startswith("{"):
+        lines = done.stderr.strip().splitlines()
+        return {"status": "crashed", "attempts": 0, "error": lines[-1] if lines else f"exit {done.returncode}"}
+    result = json.loads(done.stdout)
+    if result["status"] != 0:
+        lines = [line for line in done.stderr.splitlines() if ": error: " in line]
+        result["error"] = lines[-1] if lines else ""
+    return result
+
+
+def record(out, names, jobs, timeout):
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        results = list(pool.map(lambda name: record_file(name, timeout), names))
+    rec = dict(zip(names, results, strict=True))
+    Path(out).write_text(json.dumps(rec, indent=1, sort_keys=True) + "\n")
+    return rec
+
+
+def summary(rec):
+    """Lines that count REC's restarts by cause, and the share of compile time they discarded."""
+    causes = {}
+    restarted = 0
+    total = 0.0
+    discarded = 0.0
+    missing = []
+    for name, result in rec.items():
+        if not isinstance(result["status"], int):
+            missing.append(f"{name}: {result['status']} {result.get('error', '')}".rstrip())
+            continue
+        restarted += result["attempts"] > 1
+        for found in result["restarts"]:
+            causes[found["cause"]] = causes.get(found["cause"], 0) + 1
+        total += sum(result["seconds"])
+        discarded += sum(result["seconds"][:-1])
+    lines = [f"{len(rec)} programs, {restarted} restarted, {sum(causes.values())} restarts"]
+    lines += [f"  {count:5} {name}" for name, count in sorted(causes.items(), key=lambda item: (-item[1], item[0]))]
+    if total > 0:
+        lines.append(f"discarded attempts: {discarded:.1f} s of {total:.1f} s ({100 * discarded / total:.1f}%)")
+    lines += [f"not recorded: {line}" for line in missing]
+    return lines
+
+
+def compare(base, head):
+    """Lines naming programs whose attempts or final state differ, and whether one needs more."""
+    lines = []
+    worse = False
+    for name in sorted(set(base) | set(head)):
+        if name not in base or name not in head:
+            lines.append(f"{name}: only in {'head' if name in head else 'base'}")
+            continue
+        old, new = base[name], head[name]
+        if old["status"] != new["status"]:
+            lines.append(f"{name}: status {old['status']} -> {new['status']}")
+        if new["attempts"] > old["attempts"] and isinstance(new["status"], int):
+            worse = True
+            causes = ", ".join(found["cause"] for found in new["restarts"])
+            lines.append(f"{name}: more attempts {old['attempts']} -> {new['attempts']} ({causes})")
+        elif new["attempts"] < old["attempts"]:
+            lines.append(f"{name}: fewer attempts {old['attempts']} -> {new['attempts']}")
+        old_final, new_final = old.get("final", {}), new.get("final", {})
+        changed = [key for key in sorted(set(old_final) | set(new_final)) if old_final.get(key) != new_final.get(key)]
+        if changed:
+            lines.append(f"{name}: final {', '.join(changed)} changed")
+    return lines, worse
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("program", nargs="?", default=str(ROOT / "pystachy.py"))
+    parser.add_argument("program", nargs="*")
+    parser.add_argument("--one", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--record", metavar="OUT.json")
+    parser.add_argument("--compare", nargs=2, metavar=("BASE.json", "HEAD.json"))
+    parser.add_argument("--summary", metavar="REC.json")
+    parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1))
+    parser.add_argument("--timeout", type=int, default=900, help="seconds for each program")
     args = parser.parse_args(argv)
     # (the compiler recurses for each level of nesting, as driver.main allows)
     sys.setrecursionlimit(driver.MAXNEST * 40)
-    found, attempts = restarts(Path(args.program))
+    if args.one:
+        print(json.dumps(record_one(args.program[0])))
+        return 0
+    if args.record:
+        print("\n".join(summary(record(args.record, args.program or corpus(), args.jobs, args.timeout))))
+        return 0
+    if args.summary:
+        print("\n".join(summary(json.loads(Path(args.summary).read_text()))))
+        return 0
+    if args.compare:
+        base, head = (json.loads(Path(path).read_text()) for path in args.compare)
+        lines, worse = compare(base, head)
+        print("\n".join(lines) if lines else "no program's attempts or final state changed")
+        return 1 if worse else 0
+    if len(args.program) > 1:
+        parser.error("name one program, or use --record")
+    found, attempts = restarts(Path(args.program[0]) if args.program else ROOT / "pystachy.py")
     for index, lines in enumerate(found):
         print(f"restart {index + 1}: {lines[0]}")
         for line in lines[1:]:

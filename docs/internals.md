@@ -967,7 +967,8 @@ Stage 2's own `ir` of the compiler must also infer its types in one attempt
 phase on the whole program again, so a variable, field or return that holds two types in the compiler's source can
 double every self-compilation. `python3 tools/inference_restarts.py [PROGRAM.py]` runs the hosted
 compiler and names each restart's kind, the error that raised it and the joins it found; rename or
-annotate what it names.
+annotate what it names. Its `--record` and `--compare` modes do the same for the corpus
+([inference restarts](testing.md#inference-restarts)).
 
 `pystachy build FILE.py -o EXE --emit-ir RAW.ll` retains the same raw module that
 `PYSTACHY_DEBUG_LINES=1 pystachy ir FILE.py` emits, with the build's line tables (none with
