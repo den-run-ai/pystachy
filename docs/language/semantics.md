@@ -69,9 +69,9 @@ unbound-local check.
 Mapping patterns, complex literals, arbitrary class patterns, dataclass hierarchies, custom
 `__match_args__` and classes with attribute hooks (also `__getattr__`) remain unsupported; the
 error names the statement's first such pattern.
-A class body rejects a `match` statement as it rejects an `if` statement there. Dataclass
-patterns require a concrete subject type; dynamic `Any` and union subjects are rejected
-rather than treated as mismatches.
+A class body rejects a `match` statement as it rejects an `if` statement there. A dataclass
+pattern of a dynamic `Any` subject tests `isinstance()` and reads the fields of the object it
+finds, which keep their types; a union subject is rejected rather than treated as a mismatch.
 A sequence pattern decides a fixed tuple's length during compilation and tests a list's, a
 runtime-length tuple's or a `range`'s where the match runs. `*rest` captures a new list of the items between
 those before and after it, and `*_` captures nothing. A dict, set, string, bytes or scalar subject,
@@ -79,8 +79,12 @@ including a promoting integer, matches no sequence pattern. As in CPython, a lis
 taken before any subpattern runs, or each just before its subpattern after a `*_`; a nested
 sequence or class pattern of a list subject therefore needs `*_`. A starred capture of no items
 of a fixed tuple is an empty list of the type its items have in common, or is rejected if they
-have none. Optional, union and dynamic sequence subjects
+have none. Optional and union sequence subjects
 need explicit narrowing before matching ([#1305](https://github.com/den-run-ai/pystachy/issues/1305)).
+A dynamic `Any` subject matches a sequence pattern where it holds a list, a tuple (a NamedTuple's
+object too) or a `range`; its items are read through `Any`, and since it may be a list, a nested
+sequence or class pattern needs `*_` there too
+([test](../../tests/programs/inference/dynany_match_patterns.py)).
 Literal and capture patterns can still consume dynamic `Any`. Boolean singleton patterns require concrete
 `bool` or dynamic `Any` when the subject could hold more than one scalar type. Existing
 equality and inference restrictions apply to value patterns and capture joins.

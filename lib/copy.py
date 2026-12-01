@@ -83,12 +83,12 @@ def copy(x):
         return x.copy()
     if isinstance(x, dict):
         return x.copy()
-    if __pys_copy_is_object(x):
-        # (an object of a class: its __copy__(), or a new object of its class with its slots; an
-        # Any value of another kind than those above raises here, before the set below)
-        return __pys_copy_object(x)
     if isinstance(x, set):
         return x.copy()
+    if __pys_copy_is_object(x):
+        # (an object of a class: its __copy__(), or a new object of its class with its slots; an
+        # Any value of another kind than those above raises here)
+        return __pys_copy_object(x)
     return x
 
 
@@ -120,16 +120,15 @@ def _deepcopy(x, memo: _Memo):
         return _deepcopy_dict(x, memo)
     if isinstance(x, tuple):
         return _deepcopy_tuple(x, memo)
-    if __pys_copy_is_object(x):
-        # (an object of a class: the memo's copy of it; else its __deepcopy__(memo), or a new
-        # object of its class, which the memo holds before its fields become their deep copies.
-        # An Any value of another kind than those above raises here, before the sets below,
-        # which no Any value holds)
-        return __pys_deepcopy_object(x, memo)
     if isinstance(x, set):
         return _deepcopy_set(x, memo)
     if isinstance(x, frozenset):
         return _deepcopy_frozenset(x, memo)
+    if __pys_copy_is_object(x):
+        # (an object of a class: the memo's copy of it; else its __deepcopy__(memo), or a new
+        # object of its class, which the memo holds before its fields become their deep copies.
+        # An Any value of another kind than those above raises here)
+        return __pys_deepcopy_object(x, memo)
     return x
 
 

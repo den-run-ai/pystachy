@@ -1,5 +1,5 @@
-# error: class patterns require a concrete subject type; dynamic Any and union subjects are not supported
 # pystachy: dynamic-any
+# A class pattern nested in another matches the Any value of the outer object's field
 from dataclasses import dataclass
 from typing import Any
 
