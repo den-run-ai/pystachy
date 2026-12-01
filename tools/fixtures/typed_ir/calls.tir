@@ -6,7 +6,7 @@
 ; module's functions are verified with one another, so that each call names its callee. Check with
 ;   python3 tools/typed_ir_text.py verify tools/fixtures/typed_ir/calls.tir
 
-module version=2 {
+module version=3 {
   hole 1
 }
 

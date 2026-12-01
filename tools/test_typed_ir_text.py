@@ -51,7 +51,7 @@ LOCATED = (WRITTEN.replace("  %left.1 = slot name=left : int\n", "  %left.1 = sl
            .replace("(tuple[int,str] %stk.2) : %slot\n", "(tuple[int,str] %stk.2) : %slot loc(8)\n")
            .replace("  ret.none\n", "  ret.none loc(12)\n")
            .replace("-> L8, L5, L8\n", "-> L8, L5, L8 loc(9999999)\n"))
-MODULE = """module version=2 {
+MODULE = """module version=3 {
   class Base tag=1
   class Error base=Exception fields=[" cls":str " str":str " args":str]
   class Node base=Base roles=[Reader] tag=2 fields=[" class":int value:int "a:b":"odd type" next:opt[Node]] flags=[value:4 "a:b":5] boxes=[value:6]
@@ -294,7 +294,7 @@ class ModuleTests(unittest.TestCase):
         self.assertEqual(text.format_module(module), MODULE)
         self.assertEqual(text.module_roundtrip_errors(module), [])
         self.assertEqual(list(module), text.MODULE_KEYS)
-        self.assertEqual(module["attributes"], dict({key: default for key, _, default in text.MODULE_ATTRIBUTES}, version=2))
+        self.assertEqual(module["attributes"], dict({key: default for key, _, default in text.MODULE_ATTRIBUTES}, version=3))
         self.assertEqual(module["dynamic_types"][0], {"symbol": "@dt.Node", "kind": 8, "cls": 1, "flags": 256, "base": "@dt.Base",
                                                       "role": "@dt.Reader", "payload": "Node"})
         self.assertEqual(module["dynamic_layouts"][0]["llvm"], ["i64", "{i64, ptr}", "ptr"])
@@ -303,11 +303,13 @@ class ModuleTests(unittest.TestCase):
             "base": "Base", "roles": ["Reader"], "overlaps": [], "tag": 2,
             "fields": [{"name": " class", "type": "int"}, {"name": "value", "type": "int"}, {"name": "a:b", "type": "odd type"},
                        {"name": "next", "type": "opt[Node]"}],
-            "flags": {"value": 4, "a:b": 5}, "boxes": {"value": 6}, "template": False, "exception": "", "module": ""})
+            "flags": {"value": 4, "a:b": 5}, "boxes": {"value": 6}, "template": False, "exception": "", "module": "",
+            "origin": "", "excsecond": "", "builtin": "", "excluded": False, "bad": ""})
         self.assertEqual(module["classes"]["Reader"]["overlaps"], ["Base", "odd name"])
         self.assertEqual(module["classes"]["odd name"], {"base": "", "roles": [], "overlaps": [], "tag": 0,
                                                          "fields": [], "flags": {}, "boxes": {}, "template": False,
-                                                         "exception": "", "module": ""})
+                                                         "exception": "", "module": "", "origin": "", "excsecond": "",
+                                                     "builtin": "", "excluded": False, "bad": ""})
         self.assertEqual(module["dynamic_types"][1], {"symbol": "@dtf.0", "kind": 9, "cls": -1, "flags": 8, "base": "",
                                                       "role": "", "payload": "fn[m:Node.f]"})
         self.assertEqual(module["dynamic_types"][2], {"symbol": "@dt.Base", "kind": 8, "cls": 0, "flags": 0, "base": "",
@@ -328,7 +330,7 @@ class ModuleTests(unittest.TestCase):
         with self.assertRaisesRegex(text.TextError, "expected a module, found functions alone"):
             text.parse_module(WRITTEN)
         # (a module without declarations or functions)
-        self.assertEqual(text.format_module(text.parse_module("; empty\nmodule version=2 {\n}\n")), "module version=2 {\n}\n")
+        self.assertEqual(text.format_module(text.parse_module("; empty\nmodule version=3 {\n}\n")), "module version=3 {\n}\n")
 
     def test_malformed_module_is_rejected_with_its_line(self):
         for old, new, expected in (
@@ -367,9 +369,9 @@ class ModuleTests(unittest.TestCase):
                 ("flags=[boxid]", "flags=[boxid eq]", "line 8: flags=[ names each flag once, in the order eq cmp hash"),
                 ("flags=[boxid]", "flags=[boxid boxid]", "line 8: flags=[ names each flag once"),
                 ("dyn]\n", "dyn] llvm=[i64 \"{i64, ptr}\" ptr]\n", "line 10: layout field llvm is derived from the others, not written"),
-                ("module version=2 {", "module {", "line 1: module needs version="),
-                ("module version=2 {", "module version=3 {", "line 1: a module text of version 3, where this one reads version 2"),
-                ("module version=2 {", "module complete version=2 {", "line 1: module field version must come before complete"),
+                ("module version=3 {", "module {", "line 1: module needs version="),
+                ("module version=3 {", "module version=2 {", "line 1: a module text of version 2, where this one reads version 3"),
+                ("module version=3 {", "module complete version=3 {", "line 1: module field version must come before complete"),
                 ("cls=-1", "cls=-01", "line 8: cls= needs an integer"),
                 ("number=0\n", "number=x\n", "line 11: number= needs an integer"),
                 ("dyn]\n", "dyn\n", "line 10: members=[ has no closing ']'"),
@@ -379,15 +381,15 @@ class ModuleTests(unittest.TestCase):
                 ("  dyntype @dt.Base kind=obj cls=0\n", "  dyntype @dt.Base kind=obj cls=0\n  dyntype @dt.Node kind=obj cls=1\n",
                  "line 10: dyntype @dt.Node is declared twice"),
                 ("}\n\nfunction", "\nfunction", "line 13: expected a declaration, indented by two spaces"),
-                ("function @written", "module version=2 {\n}\nfunction @written", "line 14: a module's declarations come once, before its functions")):
+                ("function @written", "module version=3 {\n}\nfunction @written", "line 14: a module's declarations come once, before its functions")):
             with self.subTest(expected=expected):
                 changed = MODULE.replace(old, new, 1)
                 self.assertNotEqual(changed, MODULE)
                 with self.assertRaises(text.TextError) as raised:
                     text.parse(changed)
                 self.assertIn(expected, str(raised.exception))
-        for source, expected in (("module version=2 {\n  class A\n", "the module's declarations have no closing brace"),
-                                 (WRITTEN + "module version=2 {\n}\n", "line 21: a module's declarations come once, before its functions")):
+        for source, expected in (("module version=3 {\n  class A\n", "the module's declarations have no closing brace"),
+                                 (WRITTEN + "module version=3 {\n}\n", "line 21: a module's declarations come once, before its functions")):
             with self.subTest(expected=expected), self.assertRaisesRegex(text.TextError, expected):
                 text.parse(source)
 
@@ -783,6 +785,46 @@ entry:
             self.assertIn(op, alone)
             self.assertEqual(text.verify_errors(alone), errors)
 
+    # An array the collector does not scan (pys_list_new_atomic, a constant list, a dict's values
+    # from pys_dict_new_atomic) holds ints, floats or bools alone.
+    ATOMIC = """function @ints() -> list[int] {
+entry:
+  %t1 = rt entry=list.new_atomic (int 4) : list[int]
+  ret(list[int] %t1)
+}
+
+function @strs() -> list[str] {
+entry:
+  ; expected-error {{list.new_atomic makes a list[str], whose array the collector does not scan}}
+  %t1 = rt entry=list.new_atomic (int 4) : list[str]
+  ret(list[str] %t1)
+}
+
+function @constant_strs() -> list[str] {
+entry:
+  ; expected-error {{list.from_const makes a list[str], whose array the collector does not scan}}
+  %t1 = rt entry=list.from_const (%ptr null, int 2) : list[str]
+  ret(list[str] %t1)
+}
+
+function @str_keys() -> dict[str,float] {
+entry:
+  %t1 = rt entry=dict.new_atomic (int 1, int 0) : dict[str,float]
+  ret(dict[str,float] %t1)
+}
+
+function @str_values() -> dict[int,str] {
+entry:
+  ; expected-error {{dict.new_atomic makes a dict[int,str], whose array the collector does not scan}}
+  %t1 = rt entry=dict.new_atomic (int 1, int 0) : dict[int,str]
+  ret(dict[int,str] %t1)
+}
+"""
+
+    def test_an_unscanned_array_holds_no_pointer(self):
+        self.assertEqual(text.verify_errors(self.ATOMIC), [])
+        self.assertEqual(sum(1 for e in text.expectations(self.ATOMIC) if e), 3)
+
     def test_a_class_read_needs_a_test_of_the_objects_class_word(self):
         source = self.CLASS_READS.read_text()
         self.assertEqual(text.verify_errors(source), [])
@@ -927,7 +969,7 @@ L4:
         admitted = [r["symbol"] for r, e in zip(text.parse_functions(source), expected, strict=True) if not e]
         self.assertEqual((len(admitted), len(expected) - len(admitted)), (6, 2))
         # (as functions alone the verifier knows no class: each reading the view admits is an error)
-        alone = re.sub(r"(?ms)^module version=2 \{$.*?^\}$\n", "", source)
+        alone = re.sub(r"(?ms)^module version=3 \{$.*?^\}$\n", "", source)
         self.assertIsInstance(text.parse(alone), list)
         problems = text.verify_errors(alone)
         self.assertEqual([p.split(":")[0] for p in problems], admitted)
@@ -989,11 +1031,11 @@ L4:
                                         "class A: the box of 'x' is at 1, field ' B.0' of type bool, where a base's box is a dyn field")):
             with self.subTest(expected=expected):
                 with self.assertRaises(text.TextError) as raised:
-                    text.verify_errors("module version=2 {\n" + declarations + "}\n\n" + self.CASE)
+                    text.verify_errors("module version=3 {\n" + declarations + "}\n\n" + self.CASE)
                 self.assertEqual(str(raised.exception), expected)
-        self.assertEqual(text.verify_errors("module version=2 {\n  class A base=KeyError\n  class B base=A\n}\n\n" + self.CASE), [])
+        self.assertEqual(text.verify_errors("module version=3 {\n  class A base=KeyError\n  class B base=A\n}\n\n" + self.CASE), [])
         # (a base's flag and box, at its hidden fields, and the derived class's own after its fields)
-        self.assertEqual(text.verify_errors('module version=2 {\n  class A fields=[x:int " B.0":bool " B.box.0":dyn y:int] '
+        self.assertEqual(text.verify_errors('module version=3 {\n  class A fields=[x:int " B.0":bool " B.box.0":dyn y:int] '
                                             'flags=[x:1 y:4] boxes=[x:2 y:5]\n}\n\n' + self.CASE), [])
 
 
