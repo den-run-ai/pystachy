@@ -7047,7 +7047,8 @@ def gen_tried(self) -> Tried:
                len(self.classes), len(self.specdone), len(self.nts), len(self.lazy), len(self.funcs), len(self.hintread), len(self.hintscan), len(self.joinspans), len(self.gidbox), len(self.ncand),
                len(self.plogk), len(self.vnodes), len(self.reflrecs), len(self.dispatchers),
                len(self.materialized), len(self.aliases), len(self.bsub), len(self.adapters), len(self.wide), len(self.dynrets),
-               len(self.dynrline), len(self.dynseen), len(self.dynwlog)]
+               len(self.dynrline), len(self.dynseen), len(self.dynwlog), len(self.reclog_f), len(self.clslog_ci), len(self.pendlog_key),
+               len(self.scalog_f)]
     t.counts = [self.template_instances, self.template_retained, self.pdry, self.ncasts, self.template_bytes, self.ngenexp, 1 if self.fieldnames else 0,
                 self.pseq, self.pcall, self.ncv]
     t.soft = self.soft
@@ -7226,6 +7227,38 @@ def gen_tried_back(self, t: Tried) -> None:
         del self.dynwide[at[0]][at[1]]
         if len(self.dynwide[at[0]]) == 0:
             del self.dynwide[at[0]]
+    # (the function and class records that module code's def and class statements write: set_param)
+    while len(self.reclog_f) > z[65]:
+        f = self.reclog_f.pop()
+        field = self.reclog_field.pop()
+        j = self.reclog_j.pop()
+        old = self.reclog_old.pop()
+        if field == "ptypes":
+            f.ptypes[j] = old
+        elif field == "dtypes":
+            f.dtypes[j] = old
+        else:
+            f.dglob[j] = old
+    while len(self.clslog_ci) > z[66]:
+        ci = self.clslog_ci.pop()
+        fl = self.clslog_key.pop()
+        was = self.clslog_old.pop()
+        if was != "\x00":
+            ci.fglob[fl] = was
+        elif fl in ci.fglob:
+            del ci.fglob[fl]
+    while len(self.scalog_f) > z[68]:
+        f = self.scalog_f.pop()
+        flags = self.scalog_old.pop()
+        f.scalar_only = flags % 2 == 1
+        f.scalar_args = flags >= 2
+    while len(self.pendlog_key) > z[67]:
+        key = self.pendlog_key.pop()
+        was = self.pendlog_old.pop()
+        if was != "":
+            self.pending[key] = was == "1"
+        elif key in self.pending:
+            del self.pending[key]
     self.template_instances = t.counts[0]
     self.template_retained = t.counts[1]
     self.pdry = t.counts[2]
@@ -7251,6 +7284,42 @@ def gen_refine_global(self, name: str, t: str) -> None:
         self.undo_types.append(self.gtypes.get(name, ""))
         self.undo_kinds.append(self.gkk.get(name, "\x00"))
     self.gtypes[name] = t
+
+
+def gen_set_param(self, f: FnInfo, field: str, j: int, t: str) -> None:
+    # parameter j of function f has t as its type ("ptypes"), its default value's type ("dtypes")
+    # or its default value's global ("dglob") from here on, which compiling a function again
+    # gives back (tried_back): what it held is logged. Records that declarations build fresh are
+    # written directly (tools/test_compiler_state_decline.py lists where)
+    old = f.ptypes[j] if field == "ptypes" else (f.dtypes[j] if field == "dtypes" else f.dglob[j])
+    self.reclog_f.append(f)
+    self.reclog_field.append(field)
+    self.reclog_j.append(j)
+    self.reclog_old.append(old)
+    if field == "ptypes":
+        f.ptypes[j] = t
+    elif field == "dtypes":
+        f.dtypes[j] = t
+    else:
+        f.dglob[j] = t
+
+
+def gen_set_fglob(self, ci: ClassInfo, fl: str, g: str) -> None:
+    # class ci's attribute fl is read from global g from here on (logged, as set_param)
+    self.clslog_ci.append(ci)
+    self.clslog_key.append(fl)
+    self.clslog_old.append(ci.fglob[fl] if fl in ci.fglob else "\x00")
+    ci.fglob[fl] = g
+
+
+def gen_set_pending(self, key: str, on: bool) -> None:
+    # default value's global key is declared and not yet stored (on), or no longer (logged, as set_param)
+    self.pendlog_key.append(key)
+    self.pendlog_old.append(("1" if self.pending[key] else "0") if key in self.pending else "")
+    if on:
+        self.pending[key] = True
+    elif key in self.pending:
+        del self.pending[key]
 
 
 def gen_undo_hole(self, k: int) -> None:
@@ -7302,19 +7371,21 @@ def gen_joins_again(self, f: FnInfo, t: Tried, retry: Rejoin | None) -> list[str
         return []  # (an attempt this compile declined, or that failed: declined_at's, or the program's)
     for k in found:
         first = self.hint_first(k)
-        if first < t.hintmark or self.hint_has(k):
+        if first < t.hintmark:
             return []
     # Every pending join, not only this body's, must be a local's, a return's or a local first
     # assigned None of a function compiled in this span (whose join prefix it scanned: function_body):
     # joins are not independent (a location is typed by its first store), and one of another
     # location, found before or after, would see these installed earlier than the program's next
-    # pass would install them, as local_again also refuses. A parameter's, a callable's or a
+    # pass would install them. A parameter's, a callable's or a
     # container's items are not replayed: widening them changes which specializations calls make;
     # nor a module variable's, whose span, the module's code, changes records of functions and
     # classes that nothing takes back yet (their parameter types, field globals: #1804)
     own = [p for p in self.hintscan if self.hintscan[p] >= t.hintmark and p.endswith("|") and not p.startswith("none:")]
     for k in self.newhints:
         local = k[len("none:"):] if k.startswith("none:") else k
+        if k not in t.joins and (local.startswith("global:") or local.startswith("container-items:global:")):
+            continue  # (a module variable whose first read, its declaration, this span made)
         if not any(local.startswith(p) for p in own):
             return []
     z = t.sizes

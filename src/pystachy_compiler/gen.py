@@ -172,6 +172,9 @@ from src.pystachy_compiler.dynamic import (
     gen_joins_settled as dynamic_joins_settled,
     gen_redeclined as dynamic_redeclined,
     gen_refine_global as dynamic_refine_global,
+    gen_set_param as dynamic_set_param,
+    gen_set_fglob as dynamic_set_fglob,
+    gen_set_pending as dynamic_set_pending,
     gen_undo_hole as dynamic_undo_hole,
     gen_tried as dynamic_tried,
     gen_dyn_packed_fixed_fn as dynamic_dyn_packed_fixed_fn,
@@ -293,8 +296,6 @@ from src.pystachy_compiler.unions import (
     gen_hint_first as unions_hint_first,
     gen_hint_log as unions_hint_log,
     gen_join_span as unions_join_span,
-    gen_local_again as unions_local_again,
-    gen_replay_state as unions_replay_state,
     gen_stable as unions_stable,
     gen_ueq_type as unions_ueq_type,
     gen_object_union as unions_object_union,
@@ -1796,6 +1797,18 @@ class Gen:
         self.replaying: list[str] = []  # (the joins of the body being compiled again so, until it reads them)
         self.materialized: list[FnInfo] = []  # inherited methods given their own bodies (materialize), in order
         self.dynwlog: list[str] = []  # the locals dyn_widen made dynamic, "function\0name", in order (tried_back)
+        # what set_param, set_fglob and set_pending wrote over, in order (tried_back)
+        self.reclog_f: list[FnInfo] = []
+        self.reclog_field: list[str] = []
+        self.reclog_j: list[int] = []
+        self.reclog_old: list[str] = []
+        self.clslog_ci: list[ClassInfo] = []
+        self.clslog_key: list[str] = []
+        self.clslog_old: list[str] = []
+        self.pendlog_key: list[str] = []
+        self.pendlog_old: list[str] = []
+        self.scalog_f: list[FnInfo] = []  # functions whose numeric proof changed, and what it was (numeric_proof)
+        self.scalog_old: list[int] = []
         self.final = True
         # comparison methods (Class.method) that @o.x.<class> does not call with an Any value, as
         # their call with one did not compile on an earlier pass (dyn_xbody); the ones this pass
@@ -2722,6 +2735,15 @@ class Gen:
 
     def joins_settled(self, keys: list[str]) -> None:
         dynamic_joins_settled(self, keys)
+
+    def set_param(self, f: FnInfo, field: str, j: int, t: str) -> None:
+        dynamic_set_param(self, f, field, j, t)
+
+    def set_fglob(self, ci: ClassInfo, fl: str, g: str) -> None:
+        dynamic_set_fglob(self, ci, fl, g)
+
+    def set_pending(self, key: str, on: bool) -> None:
+        dynamic_set_pending(self, key, on)
 
     def refine_global(self, name: str, t: str) -> None:
         return dynamic_refine_global(self, name, t)
@@ -3866,12 +3888,6 @@ class Gen:
 
     def join_type(self, a: str, b: str) -> str:
         return unions_join_type(self, a, b)
-
-    def local_again(self, f: FnInfo, before: list[int]) -> bool:
-        return unions_local_again(self, f, before)
-
-    def replay_state(self) -> list[int]:
-        return unions_replay_state(self)
 
     def stable(self, s: str) -> str:
         return unions_stable(self, s)

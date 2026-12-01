@@ -95,12 +95,17 @@ that both compile the same IR. A body is compiled again the same way with the jo
 (`Gen.joins_again`), where it made the first read of each: every read of `Gen.hints` goes
 through `hint`, `hint_has` and `hint_scan`, which log the first read of each key and prefix,
 and the program's next pass would compile as this one did up to that read. The joins stay
-pending until the body's new compile reads them again; otherwise, or where a first read came
-before the body (a field's or a return's, while declaring classes and functions, or a module
-variable's that another function widens), the program restarts as before
+pending until the body's new compile reads them again. A module's code is compiled again the
+same way for its own variables' joins. Otherwise, or where a first read came before the body (a
+field's or a return's, while declaring classes and functions, or a module variable's that
+another function widens), and for a parameter's, a callable's or a container's items, whose
+widening changes which specializations calls make, the program restarts as before
 (`tools/test_local_join_retry.py`, #1804). The back-out also takes back the attribute paths'
-stamps, the reflection records and dispatchers it made and the nodes compared by identity, so
-the body's new compile gives the IR of a pass compiled with those joins from the start. Retries still create a fresh `Gen`, and
+stamps, the records, adapters and dispatchers it made, the dynamic storage it asked for and
+the nodes compared by identity, and what def and class statements wrote into existing function
+and class records: their parameter, default and field globals go through `Gen.set_param`,
+`set_fglob` and `set_pending`, which log the old value (a test rejects other writes). The body's
+new compile then gives the IR of a pass compiled with those joins from the start. Retries still create a fresh `Gen`, and
 inspection still uses fresh workers. Retries reuse the loaded program, though: an attempt
 writes into its syntax tree only through `syntax`'s logged writers (`put_kids` and the others,
 enforced by `tools/check_node_writes.py`), and the driver undoes those writes and restores the

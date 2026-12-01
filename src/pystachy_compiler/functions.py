@@ -161,8 +161,6 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
     ret = f.ret
     noret = f.noret
     asked = self.dyn_asked(f)
-    before = self.replay_state()
-    declared = len(self.rtfns)
     start = self.tried()
     replayed: list[str] = []
     while True:
@@ -170,11 +168,12 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
         try:
             self.function_body(f, body)
             self.join_reads(replayed)
+            self.joins_settled(replayed)  # (read again: the joins it found since may be compiled again with)
+            replayed = []
             # (not where the body asked to be compiled again with dynamic storage: dyn_again
             # comes first, as the program's next pass compiles it so, and joins wait for it)
             again = self.joins_again(f, start, None) if self.dyn_asked(f) == asked else []
             if len(again) == 0:
-                self.joins_settled(replayed)
                 break
         except Rejoin as retry:
             # (an optional attempt in its body failed: the body again, with that attempt declined
@@ -194,39 +193,14 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
         f.ret = ret
         f.noret = noret
         start = self.tried()
-        before = self.replay_state()
-    widened = False
     while self.dyn_again(f, asked):
         # (an Any value reached storage that its first value typed, in a module that compiles
         # Any so: again, with that storage dynamic from the start, see dyn_widen)
         f.ret = "dyn" if f.ll in self.dynrets else ret
         f.noret = noret
         asked = self.dyn_asked(f)
-        widened = True
         self.function_body(f, body)
     self.join_span(f, start)
-    if len(self.newhints) > 0 and not widened and self.local_again(f, before):
-        f.ret = ret
-        f.noret = noret
-        # (the discarded body's runtime functions are declared again where the retry uses them,
-        # in the order the program's next pass would declare them)
-        for k in list(self.rtfns)[declared:]:
-            del self.rtfns[k]
-        self.function_body(f, body)
-        if self.replay_state() != before or f.ll in self.retseen or f.ll in self.dynseen or self.dyn_asked(f) != asked:
-            raise Rejoin()  # the retry itself discovered a dependent layout, signature or Any storage
-        prefix = self.fnkey(f) + "|"
-        for name in self.ltype:
-            key = prefix + name
-            if key in self.newhints and self.hint(key) == self.newhints[key] and self.ltype[name] == self.newhints[key]:
-                del self.newhints[key]
-        key = prefix + "return"
-        if key in self.newhints and self.hint(key) == self.newhints[key] and f.ret == self.newhints[key]:
-            del self.newhints[key]
-        for name in self.ltype:
-            key = "none:" + prefix + name
-            if key in self.newhints and self.hint(key) == self.newhints[key]:
-                del self.newhints[key]
     del self.building[f.ll]
     self.selfcls = sel
     self.xtry = tried
@@ -239,6 +213,15 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
     self.fns.append(self.fn)
 
 def gen_numeric_proof(self, f: FnInfo, body: list[Node]) -> None:
+    was = (1 if f.scalar_only else 0) + (2 if f.scalar_args else 0)
+    gen_numeric_flags(self, f, body)
+    if (1 if f.scalar_only else 0) + (2 if f.scalar_args else 0) != was:
+        # (a call's proof of another function, which a back-out gives back: tried_back)
+        self.scalog_f.append(f)
+        self.scalog_old.append(was)
+
+
+def gen_numeric_flags(self, f: FnInfo, body: list[Node]) -> None:
     f.scalar_only = False
     f.scalar_args = False
     f.idnames = {}

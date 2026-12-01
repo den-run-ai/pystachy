@@ -166,6 +166,36 @@ class DeclinedHere(unittest.TestCase):
                           g.dynseen, g.dynwlog, g.vnodes, g.materialized), ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, [], [], []))
         self.assertTrue(method.pending)
 
+    def test_records_are_written_through_logged_setters(self):
+        # (an element of a function's ptypes, dtypes or dglob, a class's fglob or Gen.pending that
+        # code changes in place, outside the declarations that build the record fresh, must be
+        # logged for tried_back: Gen.set_param, set_fglob, set_pending)
+        import ast
+        fields = {"ptypes", "dtypes", "dglob", "fglob"}
+        setters = {"gen_set_param", "gen_set_fglob", "gen_set_pending", "gen_tried_back"}
+        builders = {"gen_declare_fn", "gen_class_fields", "gen_synth", "gen_adapter", "gen_adapter_ret",
+                    "gen_dispatch_call", "gen_new_closure", "gen_specialize"}
+        reads = {"get", "items", "keys", "values", "index", "copy", "count"}
+        found = []
+        for path in sorted((ROOT / "src/pystachy_compiler").glob("*.py")):
+            for fn in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if not isinstance(fn, ast.FunctionDef) or fn.name in setters or fn.name in builders:
+                    continue
+                for node in ast.walk(fn):
+                    targets = node.targets if isinstance(node, (ast.Assign, ast.Delete)) else []
+                    if isinstance(node, (ast.AugAssign, ast.AnnAssign)):
+                        targets = [node.target]
+                    for target in targets:
+                        if isinstance(target, ast.Subscript) and isinstance(target.value, ast.Attribute):
+                            owner = target.value
+                            if owner.attr in fields or (owner.attr == "pending" and isinstance(owner.value, ast.Name) and owner.value.id == "self"):
+                                found.append(f"{path.name}:{node.lineno} in {fn.name}")
+                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr not in reads:
+                        owner = node.func.value
+                        if isinstance(owner, ast.Attribute) and (owner.attr in fields or owner.attr == "pending"):
+                            found.append(f"{path.name}:{node.lineno} in {fn.name}")
+        self.assertEqual(found, [])
+
     def test_corpus_declines_match_restarts(self):
         for name in ["tests/programs/inference/dynany_cmp_alias_fields.py",
                      "tests/programs/inference/dynany_bytearray_eq_other.py",

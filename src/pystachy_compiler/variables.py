@@ -430,13 +430,13 @@ def gen_closure(self, n: Node) -> Val:
         if v.t == "None" and t == "":
             self.err(f"a default value None of a parameter of {what} is not supported here: annotate the parameter ({f.params[j]}: T | None = None)")
         if f.dtypes[j] == "":
-            f.dtypes[j] = v.t
+            self.set_param(f, "dtypes", j, v.t)
         value = self.coerce(v, f.dtypes[j])
         if self.idhere() and numeric_identity(value.t):
             captured = Val(value.v, value.t).identity(value)
             captured.idfrom = self.dyn_id_box(value).v
             value = captured
-        f.dglob[j] = f"&{offset}"
+        self.set_param(f, "dglob", j, f"&{offset}")
         offset += 2 if value.t == "int+" else 1
         dvals.append(value)
     # The environment mixes defaults and pointers. Each slot is an eight-byte word on every target.
@@ -1506,7 +1506,7 @@ def inferred_container_signature(self, f: FnInfo) -> None:
     for j in range(len(f.params)):
         needed = self.hint(prefix + f.params[j], "")
         if needed != "" and bstorage_join(self, f.ptypes[j], needed) == needed and (f.defaults[j].kind == "noann" or (f.clo < 0 and self.dflt_fn(f) is f)):
-            f.ptypes[j] = needed
+            self.set_param(f, "ptypes", j, needed)
 
 
 def inferred_container_assignment(self, target: Node, source: Node, wanted: str, actual: str) -> bool:

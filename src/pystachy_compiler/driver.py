@@ -119,7 +119,7 @@ class Facts:
     # (compile_program): an attempt is a function of the program and these alone
     # (tools/inference_restarts.py --oracle compiles once from a program's last ones, #1804).
     # An attempt reads them and extends some in place (Gen.hierarchies, Gen.tlate, and Gen.hints
-    # where it compiles one function again: local_again).
+    # where it compiles a function again with the joins it found: Gen.joins_again).
     def __init__(self) -> None:
         # the optional imports whose except clauses an attempt keeps at run time (Loader.keeps),
         # and that it keeps none, as after an attempt that kept some failed (Loader.nokeep)
