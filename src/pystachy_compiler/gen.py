@@ -236,6 +236,7 @@ from src.pystachy_compiler.dynamic import (
     gen_identity_field as dynamic_identity_field,
     gen_identity_free as dynamic_identity_free,
     gen_identity_inert as dynamic_identity_inert,
+    gen_identity_crosses as dynamic_identity_crosses,
     gen_identity_global as dynamic_identity_global,
     gen_identity_modules as dynamic_identity_modules,
     gen_dyn_proven_int as dynamic_dyn_proven_int,
@@ -1684,8 +1685,7 @@ class Gen:
         self.gidbox: dict[str, str] = {}
         # the modules whose code does not track numeric identity (identity_modules): fixed for a
         # pass, as the program's modules are; idfull: the driver's, every module tracks it (a
-        # crossing found on an earlier pass, idevent: identity_event); idsplit: the classes that
-        # an object of a class whose code does not track it may be of (identity_box)
+        # crossing found on an earlier pass, idevent: identity_event)
         self.idoff: dict[str, bool] = {}
         self.idfull = False
         # (class_values.py) the files of modules that opt in to dynamic Any whose classes are
@@ -1704,7 +1704,6 @@ class Gen:
         self.idhint: dict[str, bool] = {}  # hinted modules excluded from tracking
         self.idevent = ""
         self.idhinted = True  # (whether idevent's crossing may involve a hinted module)
-        self.idsplit: dict[str, bool] = {}
         # the number of stores into each such slot (a new binding) that the compiler has emitted in
         # the function being compiled: a value read before one crosses with the box its slot held
         # at the read (dyn_id_held). It only grows there, and speculative compilation (dry) does not
@@ -2400,8 +2399,11 @@ class Gen:
     def identity_free(self, t: str) -> bool:
         return dynamic_identity_free(self, t)
 
-    def identity_inert(self, t: str, seen: list[str], handle: bool = False, value: bool = True) -> bool:
-        return dynamic_identity_inert(self, t, seen, handle, value)
+    def identity_inert(self, t: str, seen: list[str], handle: bool = False, value: bool = True, objects: bool = False) -> bool:
+        return dynamic_identity_inert(self, t, seen, handle, value, objects)
+
+    def identity_crosses(self, t: str, here: str) -> bool:
+        return dynamic_identity_crosses(self, t, here)
 
     def identity_call(self, f: FnInfo) -> None:
         dynamic_identity_call(self, f)

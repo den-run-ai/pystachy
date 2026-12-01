@@ -379,9 +379,11 @@ The prototype's [operation matrix](../dynamic-any.md#operations),
 [typed/dynamic boundary](../dynamic-any.md#the-typeddynamic-contract) and
 [deviations](../dynamic-any.md#deviations) define comparison adapters, field writes,
 iteration, reflection and identity limits.
-A number that crosses the boundary of an
-[`identity-inert`](../dynamic-any.md#the-identity-inert-hint) module, such as `json`'s, may be a
-new object there ([test](../../tests/deviations/dynany_identity_inert_value.py)).
+A number that crosses between a module that tracks numeric identity and one that does not
+([identity scope](../dynamic-any.md#identity-scope)), or the boundary of an
+[`identity-inert`](../dynamic-any.md#the-identity-inert-hint) module such as `json`'s, is a new
+object there ([test](../../tests/deviations/dynany_identity_inert_value.py),
+[test](../../tests/deviations/dynany_identity_scope_numbers.py)).
 
 Attribute names known only at run time take an `Any` object's names as the literal names do.
 `dir()` of a class or function held in `Any` raises `NotImplementedError`, where CPython lists its

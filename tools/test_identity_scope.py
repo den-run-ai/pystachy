@@ -2,8 +2,9 @@
 
 A program that does not opt in to dynamic Any but imports a module that does (tomllib) keeps
 its own classes' layouts and its functions' code: no companion boxes, box slots or boxing calls.
-A value that crosses into tracking code and could carry a number's identity makes the compiler
-start again with every module tracking it, which must give the same IR as tracking from the start
+Numbers and objects cross into tracking code by value, in one pass; storage that keeps numbers'
+companions (a numeric list, a generator of numbers, a function value) makes the compiler start
+again with every module tracking identity, which must give the same IR as tracking from the start
 (docs/dynamic-any.md#identity-scope).
 """
 import re
@@ -81,6 +82,10 @@ def call(f: Callable[[str], Any], text: str) -> Any:
 
 def make() -> Pair:
     return Pair(LIMIT)
+
+
+def total(xs: list[int]) -> int:
+    return sum(xs)
 """
 
 
@@ -244,7 +249,7 @@ scopelib.keep(outer())
                 calls.extend(dynamic)
         self.assertLessEqual(len(calls), 1)
 
-    def test_tomllib_numeric_callback_preserves_tracking_and_dynamic_result(self):
+    def test_tomllib_numeric_callback_crosses_by_value(self):
         source = '''import tomllib
 number = float("123.5")
 def reuse_float(text: str) -> float:
@@ -252,18 +257,15 @@ def reuse_float(text: str) -> float:
 result = tomllib.loads("value = 123.5", parse_float=reuse_float)
 print(result["value"] is number)
 '''
-        ir, generations = self.compile(source, helper=False)
-        # Returning a caller-owned number through parse_float requires tracking in
-        # that caller too. Generic specialization must not erase its original box.
-        self.assertEqual(generations[0].idevent, "number as an Any value")
-        self.assertTrue(generations[-1].idfull)
-        self.assertEqual(generations[-1].idoff, {})
+        _, generations = self.compile(source, helper=False)
+        # The caller's number crosses into tomllib by value, in one pass (a new object there,
+        # tests/deviations/lib_tomllib_typed_callback.py); the result stays dynamic.
+        self.assertEqual([g.idevent for g in generations], [""])
+        self.assertIn("", generations[-1].idoff)
         number_functions = [fn.f for fn in generations[-1].fns
                             if fn.f.ll == "@f.tomllib$_re$match_to_number"]
         self.assertEqual(len(number_functions), 1)
         self.assertEqual(number_functions[0].ret, "dyn")
-        full, _ = self.compile(source, helper=False, full=True)
-        self.assertEqual(ir, full)
 
     def test_typed_json_container_delimiters_do_not_repeat_byte_reads(self):
         ir, _ = self.compile(
@@ -345,28 +347,42 @@ print(literal, left, right)
         for body in self.main_functions(final, ir).values():
             self.assertIsNone(BOXING.search(body))
             self.assertNotIn(".box.", body)
+        # (made Any values, they cross by value: the main program's variables keep no boxes)
         crossed = source + "scopelib.keep(left)\nscopelib.keep(right)\nscopelib.keep(literal)\n"
         ir, generators = self.compile(crossed)
-        self.assertTrue(generators[-1].idfull)
-        full, _ = self.compile(crossed, full=True)
-        self.assertEqual(ir, full)
-        self.assertIn("@dbi.$3000", ir)
-        self.assertIn("@g.left.box", ir)
-        self.assertIn("@g.right.box", ir)
+        self.assertEqual([g.idevent for g in generators], [""])
+        self.assertIn("", generators[-1].idoff)
+        self.assertNotIn("@g.left.box", ir)
+        self.assertNotIn("@g.right.box", ir)
 
-    def test_crossings_track_identity_everywhere(self):
-        # Each crossing alone: a number, an object, a function or a field of the code that does
-        # not track identity reaching code that does, or the reverse
+    def test_numbers_and_objects_cross_by_value(self):
+        # Each crossing alone: a number, an object or a field of the code that does not track
+        # identity reaching code that does, or the reverse, in one pass that keeps the split
         programs = [
-            ("n = int('1000')\nscopelib.keep(n)\n", "number as an Any value"),
-            ("def f(x: int) -> None:\n    scopelib.keep(x)\nf(1000)\n", "number as an Any value"),
-            ("n = int('7')\nprint(scopelib.half(n))\n", "call of scopelib$half()"),
-            ("class B:\n    def __init__(self) -> None:\n        self.n = 1\nscopelib.keep(B())\n", "B object as an Any value"),
-            ("p = scopelib.Pair(5)\nprint(p.a)\n", "attribute of scopelib$Pair"),
-            ("p = scopelib.make()\nprint(p.a)\n", "call of scopelib$make()"),
-            ("t = scopelib.table('5')\nn: int = t['a']\nscopelib.keep(n)\n", "number as an Any value"),
-            ("scopelib.LIMIT = int('5')\n", "module variable scopelib$LIMIT"),
-            ("print(scopelib.call(lambda s: len(s), 'x'))\n", "number as an Any value"),
+            "n = int('1000')\nscopelib.keep(n)\n",
+            "def f(x: int) -> None:\n    scopelib.keep(x)\nf(1000)\n",
+            "n = int('7')\nprint(scopelib.half(n))\n",
+            "class B:\n    def __init__(self) -> None:\n        self.n = 1\nscopelib.keep(B())\n",
+            "p = scopelib.Pair(5)\nprint(p.a)\n",
+            "p = scopelib.make()\nprint(p.a)\n",
+            "t = scopelib.table('5')\nn: int = t['a']\nscopelib.keep(n)\n",
+            "scopelib.LIMIT = int('5')\n",
+            "print(scopelib.call(lambda s: len(s), 'x'))\n",
+        ]
+        for body in programs:
+            with self.subTest(body=body):
+                _, generators = self.compile("import scopelib\n" + body)
+                self.assertEqual([g.idevent for g in generators], [""])
+                self.assertIn("", generators[0].idoff)
+                self.assertNotIn("scopelib", generators[0].idoff)
+
+    def test_storage_crossings_track_identity_everywhere(self):
+        # Each crossing alone: storage that keeps numbers' companions in tracking code, from
+        # code that does not track identity
+        programs = [
+            ("print(scopelib.total([int('1000')]))\n", "call of scopelib$total()"),
+            ("def g():\n    yield int('1000')\nscopelib.keep(g())\n", "generator as an Any value"),
+            ("def f(x: int) -> int:\n    return x\nscopelib.keep(f)\n", "function as an Any value"),
         ]
         for body, why in programs:
             with self.subTest(body=body):
@@ -377,8 +393,7 @@ print(literal, left, right)
                 self.assertEqual(generators[1].idoff, {})
 
     def test_fallback_compiles_as_full_tracking_does(self):
-        source = ("import scopelib\n" + COUNTER +
-                  "n = int('1000')\nscopelib.keep(n)\nscopelib.keep(c.pos)\nprint(scopelib.same(scopelib.kept[0], scopelib.kept[1]))\n")
+        source = "import scopelib\n" + COUNTER + "print(scopelib.total([c.pos, c.n]))\n"
         ir, generators = self.compile(source)
         self.assertTrue(generators[-1].idfull)
         full, _ = self.compile(source, full=True)
@@ -391,13 +406,14 @@ print(literal, left, right)
         self.assertIn("%C.Counter = type {i64, i64, ptr, ptr}", ir)
 
     def test_dropping_the_crossing_checks_is_detected(self):
-        # Without identity_call's check, a number passed to tracking code would lose its object.
+        # Without identity_call's check, a list of numbers passed to tracking code would keep no
+        # companions.
         def no_check(self, f):
             return None
 
         with patch.object(gen, "dynamic_identity_call", no_check):
             with self.assertRaises(AssertionError):
-                IdentityScopeTests().test_crossings_track_identity_everywhere()
+                IdentityScopeTests().test_storage_crossings_track_identity_everywhere()
 
 
 
@@ -590,6 +606,7 @@ print(p.step('def'), inertlib.decode('1000'))
             "p = inertlib.make('abc')\np.pos = int('2000')\nprint(p.step('x'))\n",
             "p = inertlib.make('abc')\nprint(getattr(p, 'pos'))\n",
             "p = inertlib.make('abc')\nprint(dict(vars(p)))\n",
+            "p: Any = inertlib.make('abc')\nprint(p.pos)\n",
             "p = inertlib.make('abc')\nn = int('5')\nprint(p.step('x'), p.pos + n, inertlib.numeric(str(p.pos)))\n",
         ]
         for body in programs:
@@ -609,7 +626,6 @@ print(p.step('def'), inertlib.decode('1000'))
             "print(inertlib.total([1, 2]))\n",
             "print(inertlib.spread('1000'))\n",
             "print(inertlib.table('1000'))\n",
-            "p: Any = inertlib.make('abc')\nprint(p.pos)\n",
             "f: Any = inertlib.same\nprint(f('x'))\n",
             "class Child(inertlib.Cursor):\n    pass\np = Child('abc')\nprint(p.step('d'))\n",
         ]
@@ -673,14 +689,15 @@ print(p.step('def'), inertlib.decode('1000'))
 
     def test_unhinted_crossings_skip_the_closure_without_hints(self):
         # A main program that does not opt in imports trackmod, which does and which imports the
-        # hinted inertlib. main's number reaching trackmod crosses between two unhinted modules,
+        # hinted inertlib. main's list of numbers reaching trackmod crosses between two unhinted modules,
         # which the closure without hints splits alike: the driver tracks identity everywhere at
         # once (#1804). trackmod's call that inertlib's hint rejects still tries that closure.
         trackmod = ("# pystachy: dynamic-any\nfrom typing import Any\nimport inertlib\nkept: list[Any] = []\n\n"
                     "def keep(x: Any) -> None:\n    kept.append(x)\n\n"
-                    "def number(text: str) -> int:\n    return inertlib.sequence(text)[0]\n")
+                    "def number(text: str) -> int:\n    return inertlib.sequence(text)[0]\n\n"
+                    "def total(xs: list[int]) -> int:\n    return len(xs)\n")
         cases = [
-            ("trackmod.keep(int('1000'))\n", "number as an Any value", [(True, False), (True, True)]),
+            ("print(trackmod.total([int('1000')]))\n", "call of trackmod$total()", [(True, False), (True, True)]),
             ("print(trackmod.number('1000'))\n", "hinted call of inertlib$sequence()", [(True, False), (False, False)]),
         ]
         for body, why, tiers in cases:

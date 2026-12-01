@@ -29,7 +29,7 @@ from src.pystachy_compiler.names import ENUMCLASSES, owner, retoken, short
 from src.pystachy_compiler.reflection import comparison_dict_guard, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
 from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
 from src.pystachy_compiler.syntax import WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
-from src.pystachy_compiler.utils import ListLayout, builtin_key, hpush, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
+from src.pystachy_compiler.utils import ListLayout, builtin_key, hpush, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, kw_types, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
 
 DYN = "dyn"
 # what isinstance(x, int) narrows a dyn local to: still the box (a bool passes the test too),
@@ -214,7 +214,7 @@ def gen_identity_free(self, t: str) -> bool:
     return False
 
 
-def gen_identity_inert(self, t: str, seen: list[str], handle: bool = False, value: bool = True) -> bool:
+def gen_identity_inert(self, t: str, seen: list[str], handle: bool = False, value: bool = True, objects: bool = False) -> bool:
     # May a value of type t cross a hinted boundary: what holds no number's identity crosses as
     # it is, and a number where it is a value (value: a call's argument or result, a field's or a
     # module variable's, an item of those that are fixed tuples, which hold no item's object in
@@ -223,7 +223,8 @@ def gen_identity_inert(self, t: str, seen: list[str], handle: bool = False, valu
     # companions (a numeric list's, a runtime-length tuple's) does not cross. A recursive
     # tagged union such as JSONValue already erases its numeric member's companion; its
     # containers share that same representation. Class handles are allowed
-    # only directly in calls: their fields and dynamic boxing are checked separately.
+    # only directly in calls (anywhere with objects): their fields and dynamic boxing are checked
+    # separately.
     u = unopt(t)
     if u in seen:
         return True
@@ -232,17 +233,34 @@ def gen_identity_inert(self, t: str, seen: list[str], handle: bool = False, valu
     if numeric_identity(u):
         return value
     if u in self.classes:
-        return handle and self.classes[u].mod in self.idhint
+        return objects or (handle and self.classes[u].mod in self.idhint)
+    if objects and (u in ["file", "exc", "exctype"] or is_clsval(u)):
+        return True  # (other handles)
+    if objects and is_gen(u):
+        return self.identity_inert(gelem(u), seen + [u], False, False, objects)  # (a number's promise is its companion)
     if u.startswith("rec["):
         expanded = self.rec_type(u)
-        return expanded != u and self.identity_inert(expanded, seen + [u], False, False)
+        return expanded != u and self.identity_inert(expanded, seen + [u], False, False, objects)
     if is_union(u):
-        return all(m in ["int", "float"] or self.identity_inert(m, seen + [u], False, False) for m in umembers(u))
+        return all(m in ["int", "float"] or self.identity_inert(m, seen + [u], False, False, objects) for m in umembers(u))
     if is_tuple(u):
-        return all(self.identity_inert(x, seen + [u], False, value) for x in targs(u))
+        return all(self.identity_inert(x, seen + [u], False, value, objects) for x in targs(u))
     if is_list(u) or is_dict(u) or is_set(u) or is_vtuple(u):
-        return all(self.identity_inert(x, seen + [u], False, False) for x in targs(u))
+        return all(self.identity_inert(x, seen + [u], False, False, objects) for x in targs(u))
+    if is_kw(u):
+        return all(self.identity_inert(x, seen + [u], False, value, objects) for x in kw_types(u))
     return False
+
+
+def gen_identity_crosses(self, t: str, here: str) -> bool:
+    # may a value of type t cross between code that tracks identity and code that does not, at a
+    # call, module variable or field of the other side: what identity_inert lets cross a hinted
+    # boundary crosses here too, a number by value, as a new object, and an object of the
+    # program's classes as its handle, wherever it is: its class's layout, not the code that
+    # reads it, says which of its fields keep a companion (ClassInfo.fbox), and each read of one
+    # is a crossing of its own (identity_field) (docs/dynamic-any.md#identity-scope); and from
+    # code that does not track identity, what holds no number at all (identity_free)
+    return self.identity_inert(t, [], False, True, True) or (here in self.idoff and self.identity_free(t))
 
 
 def gen_identity_call(self, f: FnInfo) -> None:
@@ -260,7 +278,7 @@ def gen_identity_call(self, f: FnInfo) -> None:
         self.identity_event(f"hinted call of {f.name}()")
     if home == "?" or here == "?" or (home in self.idoff) == (here in self.idoff):
         return
-    if here in self.idoff and all(self.identity_free(t) for t in f.ptypes) and (self.identity_free(f.ret) or numeric_identity(f.ret)):
+    if all(self.identity_crosses(t, here) for t in f.ptypes) and self.identity_crosses(f.ret, here):
         return
     self.identity_event(f"call of {f.name}()", False)  # (neither side is hinted: see above)
 
@@ -277,7 +295,7 @@ def gen_identity_global(self, name: str, t: str, store: bool) -> None:
         self.identity_event(f"hinted module variable {name}")
     if here == "?" or (owner(name) in self.idoff) == (here in self.idoff):
         return
-    if here in self.idoff and (self.identity_free(t) or (not store and numeric_identity(t))):
+    if self.identity_crosses(t, here):
         return
     self.identity_event(f"module variable {name}", False)
 
@@ -293,29 +311,23 @@ def gen_identity_field(self, ci: ClassInfo, t: str, store: bool) -> None:
         self.identity_event(f"hinted attribute of {ci.name}")
     if here == "?" or (ci.mod in self.idoff) == (here in self.idoff):
         return
-    if here in self.idoff and (self.identity_free(t) or (not store and numeric_identity(t))):
+    if self.identity_crosses(t, here):
         return
     self.identity_event(f"attribute of {ci.name}", False)
 
 
 def gen_identity_box(self, v: Val, t: str) -> None:
     # v, of type t, made a dyn value (dyn_box), where a module does not track identity: a number
-    # of such code is a new object only where it is (an arithmetic result is not known here),
-    # and an object of a class whose code does not track identity, or of any class there, would
-    # carry its fields' numbers
+    # of such code is a new object, as one that crosses into tracking code by value is
+    # (identity_inert), and an object of the program's classes keeps its own: its class's
+    # layout says which of its fields an Any value's reads find a companion in (ClassInfo.fbox),
+    # whichever code made it or reads it; a number of a field without one is a new object there
     here = self.fn_home(self.curfn)
     if len(self.idhint) > 0 and (is_fn(t) or is_callable(t)):
         self.identity_event("function as an Any value with identity-inert modules")
-    if t in self.classes:
-        if t not in self.idsplit:
-            self.idsplit[t] = any(c.mod in self.idoff for c in self.classes.values() if c.name == t or self.derives(c.name, t))
-        if self.idsplit[t] or (here != "?" and here in self.idoff):
-            self.identity_event(f"{t} object as an Any value")
     if here == "?" or here not in self.idoff:
         return
     hinted = here in self.idhint
-    if (t == "int" or t == "float") and v.idfrom == "" and v.idslot == "" and not v.lit:
-        self.identity_event("number as an Any value", hinted)
     if is_gen(t) and not self.identity_free(gelem(t)):
         # Dynamic iterator dispatch must not interpret an untracked numeric
         # promise as a box. Nested generators can expose that channel later.

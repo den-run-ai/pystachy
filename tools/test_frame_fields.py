@@ -84,7 +84,7 @@ PROGRAM = """
     tparams
     pep695 taliases recursive reflrecs reflstores refllate refltexts rtdatas dyntypes dynclasses
     dynfns dynkeys dynlines dynsig dynfuncs dynfnt dynboxes dynwide dynrets dynrline dynseen gidbox
-    idoff idfull idevent idsplit idtry idhint idhinted gendrops_counted genplain rdpass entries resumes_counted
+    idoff idfull idevent idtry idhint idhinted gendrops_counted genplain rdpass entries resumes_counted
     genargs genreads earlycopies sentinelglobals globvalues globowners globalts pseq pcall pstamps plogk plogv pdry
     implicitgen iterabc clsany clsused clsbodies clsannfiles clsann bsubn bsub
 """.split()
