@@ -1534,14 +1534,18 @@ It proves no typing or lowering property.
 Typed instruction coverage is complete for the LLVM backend, and a module's [text](#text-form)
 holds what lowering and the verifier read of a program: printed at the lowering boundary, it
 verifies and compiles to the compiler's LLVM, as does runtime.py's module; its tables follow `Gen`'s, and its
-[version](#versions-and-grammar) changes with its form. Further backend neutrality needs shared compiler/runtime layout definitions and a
-clearer separation of frontend elaboration from machine contracts. A value has one type, as
+[version](#versions-and-grammar) changes with its form. Both backends lay runtime.c's records out from one table,
+`specs.RTRECORDS`, which `make check-runtime` checks against runtime.c's structs; the
+`rt-abi` verification stage checks `Str`'s header in literals, runtime.c and both CPython glues
+as well. A value has one type, as
 MLIR's do, but where a view of `TYPE_VIEWS` reads it: an empty container or a first `None`
 takes the type the frontend decides for it and a runtime call's word is read by `cast bits`,
 and `opt[U]` read as `U`, a narrower class and a narrower union need a proof (see
 [reads of optional values](#reads-of-optional-values)). The frontend still decides those
-types while it builds, though: separating elaboration from building is
-[#1718](https://github.com/den-run-ai/pystachy/issues/1718). WebAssembly GC, more general check elimination and a
+types while it builds, though, and compiles the whole program again where one proves wrong.
+[#1718](https://github.com/den-run-ai/pystachy/issues/1718) makes those decisions explicit
+and checked; deciding them before building, without restarts, is
+[#1804](https://github.com/den-run-ai/pystachy/issues/1804). WebAssembly GC, more general check elimination and a
 Python-object representation backend are design possibilities, not supported modes.
 
 CPython extension modules **are supported** through `pystachy ext` and boundary wrappers.
