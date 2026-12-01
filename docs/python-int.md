@@ -391,8 +391,9 @@ result in a fixed-width module. This follows the
 unrelated code.
 
 Other pending joins, captured locals, generators, recursive return inference and
-new dependencies retain whole-program retries. Dynamic `Any` programs also retain
-that retry and its dispatcher/identity state. Retrying changes neither the
+new dependencies retain whole-program retries. In dynamic `Any` programs, so does
+a body that made a dispatcher or another dynamic helper or stored an `Any` value
+in inferred storage. Retrying changes neither the
 module's integer policy nor an annotated boundary. The
 [integer retry](../tools/test_python_int_retry.py) and
 [local-join retry](../tools/test_local_join_retry.py) tests check pass counts.
