@@ -1238,11 +1238,18 @@ can still need an explicit `list[Any]` destination.
   `tests/deviations/dynany_attr_runtime_limits.py`). `dir()` of an `Any` value lists the names of
   its exact class, or of its builtin type, as typed code does, and a loop over them takes each
   name at run time (`tests/programs/inference/dynany_dir_any.py`); `dir()` of a class or
-  function held in `Any` raises `NotImplementedError`. The name may be an `Any` value where the
-  object is typed too (`tests/programs/inference/dynany_attr_name_any.py`). `del` of an attribute
-  of an `Any` value is rejected at compile time. Literal-name `getattr()` is described under
-  [Literal-name attribute reads](#literal-name-attribute-reads), and the supported forms of
-  `iter()`, `next()` and `reversed()` under [Iteration](#iteration).
+  function held in `Any` raises `NotImplementedError`. `vars(x)` and `x.__dict__` of an `Any`
+  object work where typed code prints or copies them: a dict of `Any` values holding its
+  attributes as the text is made or the copy taken, while a value without a `__dict__` raises
+  CPython's error as it is evaluated (`tests/programs/inference/dynany_vars_any.py`). A loop over
+  them or a format of them is rejected at compile time (use a copy, `dict(vars(x))`), and
+  `vars()` of a class or function, of an object whose attribute order typed `vars()` does not
+  know, or of one holding a typed container that cannot become an `Any` value raises
+  `NotImplementedError` (`tests/deviations/dynany_vars_limits.py`). The name may be an `Any`
+  value where the object is typed too (`tests/programs/inference/dynany_attr_name_any.py`). `del`
+  of an attribute of an `Any` value is rejected at compile time. Literal-name `getattr()` is
+  described under [Literal-name attribute reads](#literal-name-attribute-reads), and the
+  supported forms of `iter()`, `next()` and `reversed()` under [Iteration](#iteration).
 
 ## Representation
 

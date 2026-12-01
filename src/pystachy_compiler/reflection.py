@@ -1767,6 +1767,7 @@ class RText:
         self.o = o
         self.known = known  # (o is a template's parameter whose argument is no None)
         self.sel = ""  # getattr: the slot of the arm taken (refl_lookup)
+        self.attr = False  # vars: written x.__dict__ (an Any x's error is AttributeError: dyn_vars)
         self.arms: list[RArm] = []
 
 
@@ -1798,6 +1799,11 @@ def gen_refl_defer(self, n: Node) -> Val:
     if x is not None:
         o = self.refl_dict_operand(n, x)
         r = RText("vars", o, True)
+        r.attr = n.kind == "attr"
+        if o.t == "dyn":
+            # (an Any value without a __dict__ raises as it is evaluated, before the arguments after
+            # it are; its text is made from its attributes as its consumer converts it)
+            self.dyn_vars(o, r.attr)
     else:
         r = self.refl_lookup(n)
     self.refltexts.append(r)
@@ -1808,6 +1814,8 @@ def gen_refl_finish(self, v: Val, conv: str) -> Val:
     # the text of deferred value v (refl_defer): str() of it (conv "str"), or repr() ("repr")
     r = self.refltexts[int(v.v)]
     if r.kind == "vars":
+        if r.o.t == "dyn":
+            return self.repr(self.dyn_vars(r.o, r.attr))  # (an Any value's: a copy of its attributes now)
         return self.refl_vars_text(r.o, r.known)
     return self.refl_lookup_text(r, conv)
 
@@ -1816,6 +1824,8 @@ def gen_refl_dict_operand(self, n: Node, x: Node) -> Val:
     # the object of vars(x) or x.__dict__ (n), evaluated: None raises CPython's error there, and
     # each class it may have must have a __dict__ whose order is known (refl_dict_order)
     o = self.expr(x, "")
+    if o.t == "dyn":
+        return o  # (an Any value's object: its dispatcher checks it, dyn_vars)
     known = self.knownobj(x)
     if o.t == "exc" or (o.t in self.classes and self.classes[o.t].exc != ""):
         self.err("vars() and __dict__ of an exception object are not supported (#486)")
@@ -1840,6 +1850,8 @@ def gen_refl_unroll_dict(self, n: Node, d: Node, x: Node, m: str) -> None:
     tgt = n.kids[0]
     body = n.kids[2].kids
     o = self.refl_dict_operand(d, x)
+    if o.t == "dyn":
+        self.err("a loop over vars() or __dict__ of an Any value is not supported: loop over a copy, dict(vars(x)) (#489)")
     if refl_scoped(n.kids[2]):
         self.err("a loop over vars() or __dict__ whose body defines a function, lambda or class is not supported (#486)")
     leaves = self.refl_split(o, True)
@@ -2036,10 +2048,11 @@ def gen_refl_dict_copy(self, d: Node) -> Val:
         self.err("internal error: refl_dict_copy of no __dict__")
         return Val("", "")
     o = self.refl_dict_operand(d, x)
+    if o.t == "dyn":
+        return self.dyn_vars(o, d.kind == "attr")  # (an Any value's: a dict of Any values)
     leaves = self.refl_split(o, True)
     types: list[Val] = []
     for lf in leaves:
-        ci = self.classes[lf.c]
         for fl in self.refl_dict_order(lf.c):
             types.append(Val("", self.field_type(lf.c, fl)))
     vt = self.refl_join(types, f"the values of vars() of {typestr(o.t)}") if len(types) > 0 else "int"
@@ -2049,27 +2062,33 @@ def gen_refl_dict_copy(self, d: Node) -> Val:
     end = self.label()
     for lf in leaves:
         self.place(lf.label)
-        ci = self.classes[lf.c]
-        ov = Val(lf.v.v, lf.c)
-        r = self.expr(mk("dict", "", self.line, []), dt)
-        for fl in self.refl_dict_order(lf.c):
-            nxt = ""
-            if fl in ci.fflag and lf.c + "." + fl not in self.cvars:
-                # (a field __init__ may leave unassigned: where its flag is set)
-                go = self.label()
-                nxt = self.label()
-                self.cbr(self.mem_load(Val(self.fgep(ov, ci.fflag[fl]), "&bool")).v, go, nxt)
-                self.place(go)
-            kv = targs(dt)  # (["dyn", "dyn"] where the values are Any values or containers: ctype)
-            v = self.list_hold(self.getfield(ov, self.field(ov, fl), fl, True), kv[1])  # (a tuple of ints as the dict holds it, a promoting int as a dict of ints does: bigints.py)
-            self.dict_store(r.v, self.to_slot(self.store_key(Val(self.sconst(refl_field_name(ci, fl, self.libdir)), "str"), kv[0])), v, kv)
-            if nxt != "":
-                self.br(nxt)
-                self.place(nxt)
+        r = refl_vars_into(self, Val(lf.v.v, lf.c), dt)
         vals.append(r)
         blocks.append(self.cur)
         self.br(end)
     return self.refl_phi(vals, blocks, end, "vars()")
+
+
+def refl_vars_into(self, ov: Val, dt: str) -> Val:
+    # a new dict of type dt of the attributes object ov (of its exact class) has now, in the order
+    # of its __dict__ (refl_dict_order): for a copy of vars(), and an Any value's (dyn_vars)
+    ci = self.classes[ov.t]
+    r = self.expr(mk("dict", "", self.line, []), dt)
+    for fl in self.refl_dict_order(ov.t):
+        nxt = ""
+        if fl in ci.fflag and ov.t + "." + fl not in self.cvars:
+            # (a field __init__ may leave unassigned: where its flag is set)
+            go = self.label()
+            nxt = self.label()
+            self.cbr(self.mem_load(Val(self.fgep(ov, ci.fflag[fl]), "&bool")).v, go, nxt)
+            self.place(go)
+        kv = targs(dt)  # (["dyn", "dyn"] where the values are Any values or containers: ctype)
+        v = self.list_hold(self.getfield(ov, self.field(ov, fl), fl, True), kv[1])  # (a tuple of ints as the dict holds it, a promoting int as a dict of ints does: bigints.py)
+        self.dict_store(r.v, self.to_slot(self.store_key(Val(self.sconst(refl_field_name(ci, fl, self.libdir)), "str"), kv[0])), v, kv)
+        if nxt != "":
+            self.br(nxt)
+            self.place(nxt)
+    return r
 
 
 def gen_refl_dict_format(self, d: Node, keys: list[str], fmt: str, what: str) -> Val:
@@ -2080,6 +2099,9 @@ def gen_refl_dict_format(self, d: Node, keys: list[str], fmt: str, what: str) ->
     if x is None:
         return Val("", "")
     o = self.refl_dict_operand(d, x)
+    if o.t == "dyn":
+        self.err(f"{what} formatting of vars() or __dict__ of an Any value is not supported: format a copy, dict(vars(x)) (#489)")
+        return Val("", "")
     vals: list[Val] = []
     blocks: list[str] = []
     end = self.label()
