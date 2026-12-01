@@ -608,7 +608,7 @@ class Observer:
 
     def program_wrapper(self, original):
         def wrapped(gen, *args, **kwargs):
-            from src.pystachy_compiler.diagnostics import NeedSliceEH, Rejoin
+            from src.pystachy_compiler.diagnostics import Rejoin
             self.before, self.after = [], []
             self.gen = gen
             self.captured_before = False
@@ -630,9 +630,8 @@ class Observer:
                     result = ""
                 else:
                     result = original(gen, *args, **kwargs)
-            except Rejoin as retry:
-                reason = ("dynamic slice iterator acquisition requires exception handling" if isinstance(retry, NeedSliceEH)
-                          else "compiler requested a fresh semantic attempt")
+            except Rejoin:
+                reason = "compiler requested a fresh semantic attempt"
                 self.attempt.update(status="retry", reason=reason,
                                     new_type_hints=len(gen.newhints), declined_methods=len(gen.newx),
                                     identity_retry=bool(gen.idevent))

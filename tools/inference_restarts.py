@@ -47,8 +47,6 @@ CAUSES = [
     (diagnostics.NeedHandlers, "handlers"),
     (diagnostics.NeedHierarchy, "hierarchy"),
     (diagnostics.ClassBoxes, "class-boxes"),
-    (diagnostics.NeedSliceEH, "slice-eh"),
-    (diagnostics.TupleBoxes, "tuple-boxes"),
 ]
 
 
@@ -94,8 +92,7 @@ def final_state(gen, loader):
         "templates": sorted(gen.tlate),
         "identity": "full" if gen.idfull else "split" if gen.idtry else "closure",
         "class_boxes": sorted(gen.clsany),
-        "slice_eh": gen.eh,
-        "tuple_boxes": gen.ntboxes,
+        "eh": gen.eh,
         "handlers": sorted(loader.keeps) if loader is not None else [],
     }
 
