@@ -9708,6 +9708,14 @@ def dval(x: _rt.Ptr) -> int:
 
 @_rt.inline
 @_rt.unchecked
+def dset(x: _rt.Ptr) -> bool:
+    # a set or a frozenset, whose payload is its Set
+    k = dkind(x)
+    return k == 13 or k == 14
+
+
+@_rt.inline
+@_rt.unchecked
 def dnum(x: _rt.Ptr) -> bool:
     # an int or a bool
     k = dkind(x)
@@ -9785,6 +9793,8 @@ def pys_dyn_truth(x: _rt.Ptr) -> int:
         return 1 if _rt.get(_rt.ptr(dval(x)), "Dict.len") != 0 else 0
     if k == 7:
         return 1 if _rt.get(_rt.ptr(dval(x)), "VTuple.len") != 0 else 0
+    if k == 13 or k == 14:
+        return 1 if _rt.get(_rt.ptr(dval(x)), "Set.len") != 0 else 0
     return 1
 
 
@@ -9887,6 +9897,8 @@ def pys_dyn_eq(a: _rt.Ptr, b: _rt.Ptr) -> int:
         if kb == 3 and dnum(a):
             return 1 if pys_big_cmp_float(dlo(a), dhi(a), _rt.bits_float(dval(b))) == 0 else 0
         return 0
+    if dset(a) and dset(b):
+        return 1 if pys_set_cmp(_rt.ptr(dval(a)), _rt.ptr(dval(b)), 4) != 0 else 0  # (a set equals a frozenset of its elements)
     if ka != kb:
         return 0
     if ka == 0:
@@ -9986,6 +9998,8 @@ def pys_dyn_cmp(a: _rt.Ptr, b: _rt.Ptr, op: int) -> int:
         else:
             c = pys_big_cmp_float(dlo(a), dhi(a), _rt.bits_float(dval(b)))
         return 0 if c == 2 or c == -2 else 1 if cmpop(c, op) else 0  # (a NaN: unordered, every comparison false)
+    if dset(a) and dset(b):
+        return 1 if pys_set_cmp(_rt.ptr(dval(a)), _rt.ptr(dval(b)), op) != 0 else 0  # (subsets and supersets, of either kind)
     if ka != kb or (ka != 4 and ka != 5 and ka != 7):
         dyn_noorder(a, b, op)
     if ka == 5 and _rt.addr(dtype(a)) != _rt.addr(dtype(b)):
@@ -10028,6 +10042,8 @@ def pys_dyn_hash(x: _rt.Ptr) -> int:
         return pys_hash_id(_rt.ptr(dval(x)))
     if k == 9 or k == 10 or k == 11 or k == 12:
         return pys_hash_id(_rt.ptr(dval(x)))
+    if k == 14:
+        return pys_rt_hfset(_rt.ptr(dval(x)))  # (of its elements' hashes, which its table keeps; a set is unhashable)
     dyn_unhashable(x)
     return 0  # (not reached)
 
@@ -10102,15 +10118,16 @@ def dnative(o: _rt.Ptr) -> bool:
 @_rt.inline
 @_rt.unchecked
 def dlist(o: _rt.Ptr) -> _rt.Ptr:
-    # the list, dict, tuple or str of a box of one
+    # the list, dict, tuple, str or Set of a box of one
     return _rt.ptr(dval(o))
 
 
 @_rt.unchecked
 def dyn_iterable(o: _rt.Ptr) -> bool:
-    # a builtin container, a str, a builtin iterator or an object whose class defines __iter__
+    # a builtin container (a set and a frozenset too), a str, a builtin iterator or an object whose
+    # class defines __iter__
     k = dkind(o)
-    return (k >= 4 and k <= 7) or k == 10 or not _rt.null(_rt.getp(dtype(o), "DynType.iter"))
+    return (k >= 4 and k <= 7) or k == 10 or k == 13 or k == 14 or not _rt.null(_rt.getp(dtype(o), "DynType.iter"))
 
 
 @_rt.unchecked
@@ -10187,6 +10204,8 @@ def pys_dyn_len(x: _rt.Ptr) -> int:
         return _rt.get(dlist(x), "Dict.len")
     if k == 7:
         return _rt.get(dlist(x), "VTuple.len")
+    if k == 13 or k == 14:
+        return _rt.get(dlist(x), "Set.len")
     pys_rt_dyn_type_error(0, "", x)  # (formatted without allocating: RUNTIME gives len() no A)
     return -1  # (not reached)
 
@@ -10276,6 +10295,8 @@ def pys_dyn_contains(o: _rt.Ptr, k: _rt.Ptr) -> int:
         return 0
     if kind == 6:
         return pys_dict_has(dlist(o), _rt.addr(k))
+    if kind == 13 or kind == 14:
+        return pys_set_has(dlist(o), _rt.addr(k))  # (a set k as a frozenset of its elements: set_key)
     if kind == 4:
         if dkind(k) != 4:
             raise TypeError("'in <string>' requires string as left operand, not " + dname(k))

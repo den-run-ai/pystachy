@@ -2584,6 +2584,7 @@ I pys_rt_eqv(I a, I b, const char *d);
 I pys_rt_opv(I a, I b, const char *d, I op);
 const char *pys_rt_eqresolve(I v, const char *d, I *out);
 __attribute__((unused)) static inline int eqv(I a, I b, const char *d) { return pys_rt_eqv(a, b, d) != 0; }   /* (tools/listprobe.c's) */
+__attribute__((unused)) static inline int opv(I a, I b, const char *d, I op) { return pys_rt_opv(a, b, d, op) != 0; }   /* (tools/listprobe.c's) */
 /* what the walks ask of this file: an item of dynamic values compared as a container's, an Mpz
    against a float without allocating, and EQ_PROBE (tools/eqprobe.c's count of comparisons) */
 static I mpz_cmp_float(Mpz *m, double d);

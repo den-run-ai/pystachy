@@ -492,6 +492,7 @@ class CSide:
         self.eqs = 0     # the comparisons the walks made (runtime.c's EQ_PROBE)
         self.keyeqs = 0  # the keys that the dict probes compared by the walks (DICT_KEYEQ)
         self.generic_hashes = 0  # and the keys hashed by their class (DICT_HASH_GENERIC)
+        self.dtypes = {}  # the DynTypes of the boxes that rtcheck makes, made at their first use
 
     # ---- raw words
     def w(self, addr):
@@ -640,8 +641,31 @@ class CSide:
         raise KeyError(self.element(k, self.w(self.heap.of(s) + 8)))
 
     def pys_rt_dyn_set_key(self, s, k):
-        # (the model has no sets of Any values: an element is looked up as it is)
-        return k
+        # runtime.c's: in a set of Any values (descriptor A), a set is looked up as the frozenset of
+        # its elements; any other key, and a key of any other set, as it is
+        d = self.w(self.heap.of(s) + 8)
+        if d <= 1 or self.text(d) != "A" or self.w(self.w(k)) != 13:
+            return k
+        return self.heap.of(self.new_box("frozenset", self.heap.of(self.rt.pys_set_copy(self.heap.P(self.w(k + 8))))))
+
+    # ---- Any values: runtime.c's DynTypes (kind, desc, name, cls, base, flags, iter, next, len) and
+    # boxes (t, v), of the types that rtcheck's dynamic tests make
+    DTYPES = {"bool": (1, "b", "bool"), "int": (2, "i", "int"), "bigint": (2, "j", "int"), "str": (4, "s", "str"),
+              "set": (13, "SA", "set"), "frozenset": (14, "FA", "frozenset")}
+
+    def dyntype(self, name):
+        if name not in self.dtypes:
+            kind, desc, shown = self.DTYPES[name]
+            h = self.heap
+            self.dtypes[name] = h.static([kind, h.new_str(desc.encode(), 0), h.new_str(shown.encode(), 0), -1, 0, 0, 0, 0, 0],
+                                         "dyntype " + name)
+        return self.dtypes[name]
+
+    def new_box(self, name, v):
+        a = self.heap.new(16, "scan", "dyn")
+        self.put(a, self.dyntype(name))
+        self.put(a + 8, v)
+        return self.heap.P(a)
 
     def pys_rt_bkeyerr(self, m):
         raise KeyError(self.mpz[self.heap.of(m)])
@@ -766,22 +790,25 @@ class CSide:
         raise Fault("the model has no dynamic values")
 
     def pys_rt_dyntype_bigint(self):
-        raise Fault("the model has no dynamic values")
+        return self.heap.P(self.dyntype("bigint"))
 
     def pys_rt_dyntype_int(self):
-        raise Fault("the model has no dynamic values")
+        return self.heap.P(self.dyntype("int"))
 
     def pys_rt_dyntype_bool(self):
-        raise Fault("the model has no dynamic values")
+        return self.heap.P(self.dyntype("bool"))
 
     def pys_dyn_int(self, v):
         raise Fault("the model has no dynamic values")
 
     def pys_dyn_ref(self, t, p):
-        raise Fault("the model has no dynamic values")
+        a = self.heap.new(16, "scan", "dyn")
+        self.put(a, self.heap.of(t))
+        self.put(a + 8, self.heap.of(p))
+        return self.heap.P(a)
 
     def pys_rt_dyntype_str(self):
-        raise Fault("the model has no dynamic values")
+        return self.heap.P(self.dyntype("str"))
 
     def pys_rt_dyntype_list(self):
         raise Fault("the model has no dynamic values")
