@@ -200,3 +200,6 @@ class Tried:
         self.counts: list[int] = []
         self.anyopt = False
         self.convedge = ""
+        # (Gen.hintn as it started, and the joins found before it: newhints)
+        self.hintmark = 0
+        self.joins: dict[str, str] = {}

@@ -98,7 +98,7 @@ def gen_bbase(self, t: str) -> str:
     if c not in self.bsub:
         n = self.bsubn[c]
         kind = builtin_base(n)
-        b = self.hints.get("base:" + c, bopen(kind, False))
+        b = self.hint("base:" + c, bopen(kind, False))
         if n.kind == "index":
             line = self.line
             self.line = n.line
@@ -237,15 +237,15 @@ def bstorage_join(self, a: str, b: str) -> str:
 def bstorage_callable(self, t: str) -> str:
     # Replay shared item requirements without public annotation normalization.
     # Private adapters may deliberately carry exact packed promoting-int types.
-    if len(self.hints) == 0:
+    if len(self.hint_scan("callable-items:")) == 0:
         return t
     seen: list[str] = []
     while t not in seen:
         seen.append(t)
         key = "callable-items:" + self.stable(t)
-        if key not in self.hints:
+        if not self.hint_has(key):
             break
-        t = self.hints[key]
+        t = self.hint(key)
     return t
 
 

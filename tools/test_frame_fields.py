@@ -73,7 +73,7 @@ PROGRAM = """
     pipeline classes tmpl compiling utags specdone funcs aliases imports fglobals mvars gtypes globs gcroots
     consts fieldnames bconsts tconsts tconstdata lconsts strs bstrs strvals vnodes cmexit rtfns opfxs out source_lines fns fll callsites summaries xcls xvals
     xmods xsigs xctors xtypes exctree eh opts reds lazy lazyat wake called gflag ocls ocmp hcls one
-    xobj impg wide nokey nonereads noneglobalpending attrvals attrown hints newhints final xnot newx declined_here undo_names undo_types undo_kinds undo_holes undo_holetypes undo_holeops undo_optypes undo_closed compiled_fns compiled_ret compiled_noret compiled_node compiled_scalar compiled_only instfns instkeys instwho instsize xwant newwant ncand retseen
+    xobj impg wide nokey nonereads noneglobalpending attrvals attrown hints newhints hintread hintscan hintn hintwhere joinspans final xnot newx declined_here undo_names undo_types undo_kinds undo_holes undo_holetypes undo_holeops undo_optypes undo_closed compiled_fns compiled_ret compiled_noret compiled_node compiled_scalar compiled_only instfns instkeys instwho instsize xwant newwant ncand retseen
     template_instances template_retained retainers unsupported hierarchies deferred_hierarchies tlate newlate ntag cnodes hooks chooks flagged unraised
     noneglobals intglobals rangeused objectused abcsets declflag complexused intat strglobals globanns strtuples abstracts abcmeta
     constflags late ext libdir prefix moddirs csyms csymline cdirect extvars rtmode rtdefs

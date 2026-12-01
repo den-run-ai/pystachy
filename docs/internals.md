@@ -91,7 +91,11 @@ from the state its compile started from (`Gen.tried`): `Gen.tried_back` takes ba
 body called, compiled, specialized, declared and decided, the global and placeholder types it
 gave and its syntax writes, and the pass goes on. A body that made a class or a function this
 cannot take back restarts the program as before. `tools/test_compiler_state_decline.py` checks
-that both compile the same IR. Retries still create a fresh `Gen`, and
+that both compile the same IR. Every read of `Gen.hints`, the joins earlier passes found, goes
+through `hint`, `hint_has` and `hint_scan`, which log the first read of each key and prefix
+(`tools/test_local_join_retry.py` checks that nothing reads them otherwise): a pass that a join
+ends compiles as the next one would up to that read, and `tools/inference_restarts.py` records
+where it was and which compiled bodies held it (#1804). Retries still create a fresh `Gen`, and
 inspection still uses fresh workers. Retries reuse the loaded program, though: an attempt
 writes into its syntax tree only through `syntax`'s logged writers (`put_kids` and the others,
 enforced by `tools/check_node_writes.py`), and the driver undoes those writes and restores the

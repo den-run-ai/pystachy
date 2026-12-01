@@ -895,21 +895,21 @@ def comparison_storage_key(self, ci: ClassInfo) -> str:
 
 def comparison_reserve_fields(self, ci: ClassInfo) -> None:
     prefix = "cmpfield:" + comparison_storage_key(self, ci) + "."
-    for key in self.hints:
+    for key in self.hint_scan(prefix):
         if key.startswith(prefix):
             name = key[len(prefix):]
-            if name not in ci.ftypes and name not in ci.methods and not self.hints[key].startswith("!"):
+            if name not in ci.ftypes and name not in ci.methods and not self.hint(key).startswith("!"):
                 # None alone has no native value slot. Keep its precise hint
                 # for later optional discovery, while an unwidened slot boxes it.
-                self.add_field(ci, name, DYN if self.hints[key] == "None" else self.hints[key])
+                self.add_field(ci, name, DYN if self.hint(key) == "None" else self.hint(key))
                 ci.fextra[name] = True
 
 
 def comparison_record_write(self, name: str, t: str) -> None:
     key = "cmpwrite:" + name
-    old = self.newhints.get(key, self.hints.get(key, ""))
+    old = self.newhints.get(key, self.hint(key))
     joined = t if old == "" else self.union_type([old, t]) if not old.startswith("!") else old
-    if joined != self.hints.get(key, ""):
+    if joined != self.hint(key):
         self.newhints[key] = joined
 
 
@@ -926,9 +926,9 @@ def comparison_storage(self, candidate: str = "") -> None:
             comparison_reserve_fields(self, ci)
         return
     fields: dict[str, str] = {}
-    for key in self.hints:
+    for key in self.hint_scan("cmpwrite:"):
         if key.startswith("cmpwrite:"):
-            fields[key[len("cmpwrite:"):]] = "" if self.hints[key].startswith("!") else self.hints[key]
+            fields[key[len("cmpwrite:"):]] = "" if self.hint(key).startswith("!") else self.hint(key)
     for own in self.classes.values():
         if not self.dyn_policy(own.node.line) or own.name in self.tmpl:
             continue
@@ -965,12 +965,12 @@ def comparison_storage(self, candidate: str = "") -> None:
             if t == "" or (a in ci.ftypes and a not in ci.fextra) or a in ci.methods:
                 continue
             key = "cmpfield:" + comparison_storage_key(self, ci) + "." + a
-            previous = self.hints.get(key, "")
+            previous = self.hint(key)
             if previous.startswith("!"):
                 continue  # an incompatible layout is terminal, never narrowed on a retry
             if previous != "" and previous != t:
                 t = self.union_type([previous, t])  # reserved layouts only grow across retries
-            if self.hints.get(key, "") != t:
+            if self.hint(key) != t:
                 self.newhints[key] = t
 
 
@@ -7042,10 +7042,12 @@ def gen_tried(self) -> Tried:
                len(self.tconsts), len(self.tconstdata), len(self.lconsts), len(self.closures), len(self.dynclasses), len(self.brks), len(self.fns),
                len(self.strvals), len(self.consts), len(self.globs), len(self.gcroots), len(self.holes), len(self.holeops), len(self.holefns), len(self.openfns),
                len(self.instfns), len(self.undo_names), len(self.undo_holes), len(self.dynboxes), len(self.cvars), len(self.cvos), len(self.cshadowed), len(self.impg), len(self.compiled_fns), len(WRITES), len(LIBS), len(LINKDL),
-               len(self.classes), len(self.specdone), len(self.nts), len(self.lazy), len(self.funcs)]
-    t.counts = [self.template_instances, self.template_retained, self.pdry, self.ncasts, self.template_bytes]
+               len(self.classes), len(self.specdone), len(self.nts), len(self.lazy), len(self.funcs), len(self.hintread), len(self.hintscan), len(self.joinspans), len(self.gidbox), len(self.ncand)]
+    t.counts = [self.template_instances, self.template_retained, self.pdry, self.ncasts, self.template_bytes, self.ngenexp, 1 if self.fieldnames else 0]
     t.anyopt = self.anyopt
     t.convedge = self.convedge
+    t.hintmark = self.hintn
+    t.joins = dict(self.newhints)
     return t
 
 
@@ -7180,11 +7182,19 @@ def gen_tried_back(self, t: Tried) -> None:
         LIBS.pop()
     while len(LINKDL) > z[41]:
         LINKDL.pop()
+    trim_dict_int(self.hintread, z[47])
+    trim_dict_int(self.hintscan, z[48])
+    while len(self.joinspans) > z[49]:
+        self.joinspans.pop()
+    trim_dict_str(self.gidbox, z[50])
+    trim_dict_bool(self.ncand, z[51])
     self.template_instances = t.counts[0]
     self.template_retained = t.counts[1]
     self.pdry = t.counts[2]
     self.ncasts = t.counts[3]
     self.template_bytes = t.counts[4]
+    self.ngenexp = t.counts[5]  # (generator expressions' names: made again in the same order)
+    self.fieldnames = t.counts[6] == 1  # (its table is a constant, which consts gives back)
     self.anyopt = t.anyopt
     self.convedge = t.convedge
 

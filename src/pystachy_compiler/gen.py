@@ -283,6 +283,13 @@ from src.pystachy_compiler.unions import (
     gen_join_type as unions_join_type,
     gen_joinable as unions_joinable,
     gen_local_hint as unions_local_hint,
+    gen_hint as unions_hint,
+    gen_hint_has as unions_hint_has,
+    gen_hint_scan as unions_hint_scan,
+    gen_hint_mark as unions_hint_mark,
+    gen_hint_first as unions_hint_first,
+    gen_hint_log as unions_hint_log,
+    gen_join_span as unions_join_span,
     gen_local_again as unions_local_again,
     gen_replay_state as unions_replay_state,
     gen_stable as unions_stable,
@@ -1773,6 +1780,15 @@ class Gen:
         # pass, as for every compilation but driver.compile_program's earlier ones)
         self.hints: dict[str, str] = {}
         self.newhints: dict[str, str] = {}
+        # when this pass first read each key of hints, and each prefix it scanned, in reads made
+        # (hint, hint_has, hint_scan; trimmed with the registries, tried_back); the joins each
+        # compiled function found, and whether that function held the first read of every one
+        # (function: for tools/inference_restarts.py, #1804)
+        self.hintread: dict[str, int] = {}
+        self.hintscan: dict[str, int] = {}
+        self.hintn = 0
+        self.hintwhere: dict[str, str] = {}
+        self.joinspans: list[str] = []
         self.final = True
         # comparison methods (Class.method) that @o.x.<class> does not call with an Any value, as
         # their call with one did not compile on an earlier pass (dyn_xbody); the ones this pass
@@ -3852,6 +3868,27 @@ class Gen:
 
     def local_hint(self, name: str) -> str:
         return unions_local_hint(self, name)
+
+    def hint(self, key: str, default: str = "") -> str:
+        return unions_hint(self, key, default)
+
+    def hint_has(self, key: str) -> bool:
+        return unions_hint_has(self, key)
+
+    def hint_scan(self, prefix: str) -> list[str]:
+        return unions_hint_scan(self, prefix)
+
+    def hint_mark(self, prefix: str) -> None:
+        unions_hint_mark(self, prefix)
+
+    def hint_first(self, key: str) -> int:
+        return unions_hint_first(self, key)
+
+    def hint_log(self, key: str) -> None:
+        unions_hint_log(self, key)
+
+    def join_span(self, f: FnInfo, start: Tried) -> None:
+        unions_join_span(self, f, start)
 
     def join_at(self, kind: str, name: str, t: str) -> list[str]:
         return unions_join_at(self, kind, name, t)
