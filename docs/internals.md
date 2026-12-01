@@ -90,8 +90,8 @@ inspection still uses fresh workers. Retries reuse the loaded program, though: a
 writes into its syntax tree only through `syntax`'s logged writers (`put_kids` and the others,
 enforced by `tools/check_node_writes.py`), and the driver undoes those writes and restores the
 load's file-index tables (`loader.restore_tables`) before the next attempt. A restart that changes
-what the loader reads (optional-import handlers) loads the program again. Captured diagnostics belong to the observer and retain a copy of their context
-across internal retries.
+what the loader reads (optional-import handlers) loads the program again. Captured
+diagnostics belong to the observer and retain a copy of their context across internal retries.
 
 Ordinary single-inheritance hierarchies carry a class tag. Base-typed instance-method calls
 select a concrete implementation, then reuse method specialization for that receiver.
