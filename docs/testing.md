@@ -224,6 +224,21 @@ prose, not quotes.
 Use it when a refactor should preserve code generation. An intentional optimization can
 change IR and needs behavioral tests instead.
 
+## Inference restarts
+
+A restart compiles the whole program again ([bootstrap](internals.md#bootstrap)). The
+hosted `python3 tools/inference_restarts.py --record OUT.json [FILE.py ...]` compiles each
+file as `pystachy ir` does, `--jobs` at a time (default: `pystachy.py` and
+`tests/programs/*/*.py`), and records each restart's cause, what the attempt found and how
+long each attempt took. It also records the choices the last attempt compiled with: the join
+hints, declined specializations, wanted narrowings, admitted hierarchies and the identity,
+class-box, exception-handling and optional-import settings. A single inference pass must
+reproduce that state ([#1804](https://github.com/den-run-ai/pystachy/issues/1804)).
+`--summary REC.json` counts restarts by cause and the share of hosted compile time that
+discarded attempts took. `--compare BASE.json HEAD.json` names the programs whose attempts
+or final state differ and exits 1 if any needs more attempts. Record the base in a checkout
+of its own commit, as `irsame` builds its own reference compiler.
+
 `make check-ir` verifies typed-IR structure, LLVM acceptance, and the effect summaries,
 runtime calls, function attributes, field TBAA tags or calls of compiled functions recorded for
 `tests/ir/*.py` (`NAME.fx`, `NAME.calls`, `NAME.attrs`, `NAME.tbaa`, `NAME.inline`). These probes
