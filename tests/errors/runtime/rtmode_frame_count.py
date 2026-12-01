@@ -1,4 +1,4 @@
-# error: _rt.words() takes the count of words, from 1 to 16, as an int literal
+# error: _rt.words() takes the count of words, from 1 to 256, as an int literal
 import _rt
 
 

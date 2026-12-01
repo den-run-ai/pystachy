@@ -1,5 +1,5 @@
-# error: class patterns require a concrete subject type; dynamic Any and union subjects are not supported
 # pystachy: dynamic-any
+# A class pattern of an Any subject tests isinstance() and binds the object's fields
 from dataclasses import dataclass
 from typing import Any
 

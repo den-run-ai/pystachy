@@ -1,0 +1,11 @@
+57 True True True
+TypeError vars() argument must have __dict__ attribute
+AttributeError 'set' object has no attribute '__dict__'
+False
+no sequence
+44 False True True
+TypeError vars() argument must have __dict__ attribute
+AttributeError 'frozenset' object has no attribute '__dict__'
+False
+no sequence
+[exit 0]

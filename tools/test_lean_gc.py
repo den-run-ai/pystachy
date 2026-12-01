@@ -255,5 +255,61 @@ class ArrayKindTests(unittest.TestCase):
             gc.check_all(snapshot, CHECKER)
 
 
+class SetOfAnyWriteTests(unittest.TestCase):
+    """A set of Any values' methods of another Any value write that value's elements, boxes, into
+    the set's table or a new set's (WRITES and FILLS: set.update_dyn, set.ixor_dyn,
+    set.union_more_dyn, set.and_dyn, set.xor_dyn, set.frozen_dyn), in the functions of
+    tests/programs/inference/dynany_set_gc_writes.py. Each write is an obligation of its own: the
+    same call of a function that writes none of those words (set.isub_dyn, set.sub_dyn) has fewer.
+    A frozenset made with the atomic key kind, as a compiler bug could, is rejected, while the
+    original stays proved."""
+
+    # (each writer's function, and the runtime function of its signature that writes none)
+    WRITERS = {"@f.merged": ("set.update_dyn", "set.isub_dyn"), "@f.toggled": ("set.ixor_dyn", "set.isub_dyn"),
+               "@f.common": ("set.and_dyn", "set.sub_dyn"), "@f.flipped": ("set.xor_dyn", "set.sub_dyn")}
+
+    @classmethod
+    def setUpClass(cls):
+        if not CHECKER.is_file():
+            if os.environ.get("LEAN_BOUNDARY_REQUIRED") == "1":
+                raise RuntimeError("Lean checker required for set write controls")
+            raise unittest.SkipTest("build the Lean boundary checker")
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.temp.cleanup)
+        cls.snapshot = inspect(ROOT / "tests/programs/inference/dynany_set_gc_writes.py", Path(cls.temp.name) / "sets")
+
+    def record(self, snapshot, symbol):
+        report, _ = gc.check_all(snapshot, CHECKER)
+        return next(r for r in report["records"] if r["function"] == symbol)
+
+    def test_original_proves_every_write(self):
+        report, code = gc.check_all(copy.deepcopy(self.snapshot), CHECKER)
+        self.assertEqual(code, 0, [r for r in report["records"] if r["status"] != "accepted"])
+        self.assertEqual(report["proved_obligations"], report["obligations"])
+
+    def test_each_write_of_boxes_is_an_obligation(self):
+        for symbol, (writer, other) in self.WRITERS.items():
+            with self.subTest(symbol=symbol):
+                original = self.record(copy.deepcopy(self.snapshot), symbol)
+                snapshot = copy.deepcopy(self.snapshot)
+                ArrayKindTests.maker(ArrayKindTests.function(snapshot, symbol), writer)["text"] = other
+                self.assertLess(self.record(snapshot, symbol)["obligations"], original["obligations"])
+
+    def test_union_of_boxes_into_a_copy_is_an_obligation(self):
+        # (s.union(x, y): set.union_more_dyn writes x's and y's boxes into s's copy)
+        original = self.record(copy.deepcopy(self.snapshot), "@f.joined")
+        snapshot = copy.deepcopy(self.snapshot)
+        fn = ArrayKindTests.function(snapshot, "@f.joined")
+        for block in fn["blocks"]:
+            block["operations"] = [op for op in block["operations"] if not (op["op"] == "rt" and op["text"] == "set.union_more_dyn")]
+        self.assertEqual(self.record(snapshot, "@f.joined")["obligations"], original["obligations"] - 2)
+
+    def test_atomic_frozenset_of_boxes_is_rejected(self):
+        snapshot = copy.deepcopy(self.snapshot)
+        made = ArrayKindTests.maker(ArrayKindTests.function(snapshot, "@f.frozen"), "set.frozen_dyn")
+        self.assertTrue(made["operands"][1]["value"].startswith("ptrtoint (ptr @s."))
+        made["operands"][1]["value"] = "0"
+        self.assertEqual(self.record(snapshot, "@f.frozen")["status"], "rejected")
+
 if __name__ == "__main__":
     unittest.main()

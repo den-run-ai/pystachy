@@ -224,6 +224,7 @@ RTRECORDS: dict[str, str] = {
     "Dyn": "t* v",
     "DynType": "kind desc* name* cls base* flags iter* next* len*",
     "ReflRec": "name* qual* mod* flags nnames names* nfields fields*",
+    "TextHint": "s* byte point",
     "ReflName": "name* kind",
     "ReflField": "name* desc* off flag",
     "ExcClass": "kind* disp* str* repr* exit*",
@@ -507,6 +508,7 @@ COMPLEXC = "_pystachy_complex$complex"  # (that class)
 # lib's module of json.loads() and json.dumps() of Any values, for the modules that compile Any as
 # dynamic values (Loader.program, Gen.json_any: #779)
 JSONANY = "_pystachy_json_any"
+PERCENT = "_pystachy_percent"  # lib's printf-style formatting of Any values and of formats known at run time (Loader.program)
 # the calls whose positional argument range(...) is no range object (analysis.range_values): the
 # consumers that take the numbers at once (1: the first, 2: the first that is the only one, 3:
 # each), of the builtins (fsum and prod also of math, as imported) and of methods (str.join(),
@@ -1225,7 +1227,7 @@ RUNTIME: dict[str, str] = {
     "dyn.iter": "%ptr:%ptr|R A I U rL rD|", "dyn.next": "%ptr:%ptr|R A I U rL rD|",
     "dyn.iter_box": "dyn:%ptr|R A I U rL rD|", "dyn.next_box": "%ptr:%ptr|R A I U rL rD|", "dyn.iter_check": "dyn:%ptr|R|",
     "dyn.reversed": "dyn:%ptr|R A rL rD|", "dyn.range_iter": "dyn:int,int,int,int|R A|",
-    "dyn.int_of": "int:%ptr|R A|", "dyn.float_of": "float:%ptr|R A|", "dyn.unpack": "%ptr:%ptr,int|R A I U rL rD|",
+    "dyn.int_of": "int:%ptr|R A|", "dyn.float_of": "float:%ptr|R A|", "dyn.real_of": "float:%ptr|R A|", "dyn.rounding": "dyn:%ptr,int,int|R A|", "dyn.unpack": "%ptr:%ptr,int|R A I U rL rD|",
     "dyn.slice": "dyn:%ptr,%ptr,%ptr,%ptr|R A I U|", "dyn.update": "None:%ptr,%ptr|R A I U|",
     "dyn.list_of": "list[dyn]:%ptr,%ptr|R A rL wL|", "dyn.list": "list[T]:%ptr|R A I U rL rD|", "dyn.strs": "list[str]:%ptr|R A I U rL rD|", "dyn.id": "int:%ptr||",
     "dyn.star_extend": "None:list[dyn],%ptr,%ptr,%ptr|R A I U rL wL rD|",
@@ -1327,6 +1329,12 @@ RUNTIME: dict[str, str] = {
     "set.cmp": "int:S,U,int|R? rD U?|", "set.le_list": "bool:S,list[T]|R? A rL rD U?|", "set.ge_list": "bool:S,list[T]|R? rL rD U?|",
     "set.isdisjoint": "bool:S,U|R? rD U?|", "set.isdisjoint_list": "bool:S,list[T]|R? rL rD U?|", "set.next": "int:S,int,int|R rD|",
     "set.key": "*T:S,int|rD|", "set.list": "list[T]:S|A rD|",
+    # a set of Any values' methods of an Any value: another set's table, a dict's keys or list() of it
+    "set.update_dyn": "None:S,%ptr|R A I U rL rD wD|", "set.union_more_dyn": "None:S,S,%ptr|R A I U rL rD wD|",
+    "set.isub_dyn": "None:S,%ptr|R A I U rL rD wD|", "set.ixor_dyn": "None:S,%ptr|R A I U rL rD wD|",
+    "set.and_dyn": "S:S,%ptr|R A I U rL rD|", "set.sub_dyn": "S:S,%ptr|R A I U rL rD|", "set.xor_dyn": "S:S,%ptr|R A I U rL rD|",
+    "set.le_dyn": "bool:S,%ptr|R A I U rL rD|", "set.ge_dyn": "bool:S,%ptr|R A I U rL rD|",
+    "set.isdisjoint_dyn": "bool:S,%ptr|R A I U rL rD|", "set.frozen_dyn": "frozenset[dyn]:%ptr,int|R A I U rL rD|",
     # a set of ints whose elements may be past 64 bits (bigints.py, runtime.c's sbig)
     "set.big_add": "None:S,int,%ptr|R? A rD wD U?|", "set.big_has": "bool:S,int,%ptr|R? rD U?|",
     "set.big_discard": "None:S,int,%ptr|R? rD wD U?|", "set.big_remove": "None:S,int,%ptr|R A I rD wD U?|",
@@ -1514,7 +1522,7 @@ CONTAINER_HEADERS: dict[str, list[str]] = {
 CLASSREC_LL = rt_record_ll("ReflRec")
 DYNTYPE_LL = rt_record_ll("DynType")
 RTDATA: dict[str, str] = {"pys_dyn_none_box": rt_record_ll("Dyn"), "pys_dyn_true_box": rt_record_ll("Dyn"), "pys_dyn_false_box": rt_record_ll("Dyn")}
-for _k in "none bool int bigint float str list intlist biglist dict tuple type".split():
+for _k in "none bool int bigint float str list intlist biglist dict tuple type set frozenset".split():
     RTDATA["pys_dyntype_" + _k] = DYNTYPE_LL
 RTSYM: dict[str, str] = {}
 for _k in RUNTIME:

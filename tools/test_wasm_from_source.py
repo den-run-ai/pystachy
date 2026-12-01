@@ -12,9 +12,12 @@ from wasm.tir_wasm import Emitter, parse
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def source_command(*args, stdin=None, cwd=ROOT, eh="legacy"):
+def source_command(*args, stdin=None, cwd=ROOT, eh="legacy", direct=True):
     env = dict(os.environ, PYTHONPATH=str(ROOT), PYSTACHY_HOME=str(ROOT), PYTHONIOENCODING="utf-8", WASM_EH=eh)
     env.pop("WASM_GUEST_ROOTS", None)   # (the default: guest roots, which the expected modules below name)
+    env.pop("WASM_DIRECT", None)
+    if not direct:
+        env["WASM_DIRECT"] = "0"   # (the emitter refuses every module: the LLVM route's tests)
     return subprocess.run([sys.executable, str(ROOT / "tools/wasm_from_source.py"), *args],
                           cwd=cwd, env=env, input=stdin, capture_output=True, timeout=30)
 
@@ -93,19 +96,19 @@ class WasmSourceTests(unittest.TestCase):
             program = work / "test.py"
             wasm = work / "out.wasm"
             fallback = work / "fallback.ll"
-            # (the emitter refuses a module that opts in to dynamic Any, #1746)
+            # (WASM_DIRECT=0: the emitter refuses it, here a module that opts in to dynamic Any)
             program.write_text('# pystachy: dynamic-any\ndef numbers():\n    try:\n        yield "é雪🌲"\n'
                                '    finally:\n        print("", end="")\nfor n in numbers():\n    print(n)\n', encoding="utf-8")
-            result = source_command(program, wasm, fallback)
+            result = source_command(program, wasm, fallback, direct=False)
             self.assertEqual(result.returncode, 3, result.stderr)
-            self.assertIn(b"refused:", result.stderr)
+            self.assertIn(b"refused: WASM_DIRECT=0", result.stderr)
             self.assertFalse(wasm.exists())
             reference = work / "reference.ll"
             subprocess.run([sys.executable, "pystachy.py", "ir", str(program), "-o", str(reference)],
                            cwd=ROOT, capture_output=True, check=True)
             self.assertEqual(fallback.read_bytes(), reference.read_bytes())
             self.assertEqual(result.stdout, b"")
-            streamed = source_command(program, "-", "-")
+            streamed = source_command(program, "-", "-", direct=False)
             self.assertEqual(streamed.returncode, 3, streamed.stderr)
             self.assertEqual(streamed.stderr, result.stderr)
             self.assertEqual(streamed.stdout, reference.read_bytes())

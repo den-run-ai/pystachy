@@ -1,0 +1,24 @@
+42 items   2.5|42    |2a|52|2.500000e+00|+42
+txt=2.5 1% Az 0X2A|002.5
+1, two and 3.0 v=007 42
+7
+TypeError %x format: an integer is required, not I
+TypeError must be real number, not I
+255
+ff
+255.00
+TypeError %d format: a real number is required, not F
+TypeError %x format: an integer is required, not F
+1.25
+TypeError %d format: a real number is required, not NoneType
+TypeError %x format: an integer is required, not NoneType
+TypeError must be real number, not NoneType
+TypeError %d format: a real number is required, not list
+TypeError %x format: an integer is required, not list
+TypeError must be real number, not list
+TypeError %d format: a real number is required, not str
+TypeError %x format: an integer is required, not float
+TypeError %d format: a real number is required, not str
+TypeError not all arguments converted during string formatting
+KeyError 'miss'
+[exit 0]

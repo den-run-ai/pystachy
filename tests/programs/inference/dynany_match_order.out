@@ -1,0 +1,5 @@
+lazy last 99 4
+eager 1 2 4
+pair 1 2
+items [1, 2]
+[exit 0]

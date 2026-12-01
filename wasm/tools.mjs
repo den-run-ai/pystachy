@@ -23,7 +23,9 @@ export function toolImports(tools, getMemory) {
       if (typeof tool !== "function") throw new Error(`no host tool named ${name}`);
       const value = tool(decoder.decode(bytes(payloadPtr, payloadLen)));
       if (typeof value !== "string" || !value.isWellFormed()) {
-        throw new TypeError(`tool ${name} must return a Unicode string synchronously`);
+        // (run.mjs's guest threads wait for a promise; a guest on the caller's thread cannot)
+        const promise = typeof value?.then === "function";
+        throw new TypeError(`tool ${name} must return a Unicode string${promise ? " synchronously in this host" : ""}`);
       }
       result = encoder.encode(value);
       return result.length;

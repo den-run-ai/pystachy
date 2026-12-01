@@ -359,8 +359,8 @@ def primitives(heap):
         return heap.P(heap.new(8 * len(heap.records[rec]), "frame", rec))
 
     def words(n):
-        if not 1 <= n <= 16:
-            raise Fault(f"_rt.words({n}): from 1 to 16 words")
+        if not 1 <= n <= 256:
+            raise Fault(f"_rt.words({n}): from 1 to 256 words")
         return heap.P(heap.new(8 * n, "frame", "words"))
 
     def move(d, s, n):
@@ -598,9 +598,6 @@ class CSide:
     def text(self, addr):
         return self.heap.read(addr + 24, self.w(addr)).decode("latin-1")
 
-    def pys_str_eq(self, a, b):
-        return int(self.text(self.heap.of(a)) == self.text(self.heap.of(b)))
-
     def pys_rt_not_in_list(self, x, d):
         d = self.text(self.heap.of(d))
         raise ValueError(("None" if d == "s" and x == 0 else repr(self.text(x)) if d == "s" else str(x)) + " is not in list")
@@ -641,6 +638,10 @@ class CSide:
 
     def pys_rt_set_keyerr(self, s, k):
         raise KeyError(self.element(k, self.w(self.heap.of(s) + 8)))
+
+    def pys_rt_dyn_set_key(self, s, k):
+        # (the model has no sets of Any values: an element is looked up as it is)
+        return k
 
     def pys_rt_bkeyerr(self, m):
         raise KeyError(self.mpz[self.heap.of(m)])
@@ -703,9 +704,14 @@ class CSide:
     def pys_str_float(self, x):
         return self.heap_str(repr(x))
 
-    def pys_str_cmp(self, a, b):
-        x, y = self.text(self.heap.of(a)), self.text(self.heap.of(b))
-        return (x > y) - (x < y)
+    def pys_rt_byte1(self, c):
+        return self.heap.as_str(self.heap.new_str(bytes([c]), 2))
+
+    def pys_rt_str0(self):
+        return self.heap.as_str(self.heap.new_str(b"", 1))
+
+    def pys_rt_ord_error(self, n):
+        raise TypeError(f"ord() expected a character, but string of length {n} found")
 
     def pys_rt_printable(self, c):
         return int(chr(c).isprintable())
@@ -762,11 +768,11 @@ class CSide:
 
     NAMES = ("pys_alloc pys_alloc_atomic pys_rt_raw pys_rt_oom pys_rt_opt_in pys_rt_empty_list pys_rt_empty_atomic "
              "pys_rt_empty_inline pys_rt_empty_identity pys_rt_atomic_items pys_rt_list_box pys_rt_big_list "
-             "pys_list_identity pys_str_eq pys_rt_not_in_list pys_dyn_big pys_dyn_big_ptr "
-             "pys_repr_enter pys_repr_leave pys_obj_eq pys_obj_cmp pys_obj_repr pys_str pys_str_float pys_str_cmp "
+             "pys_list_identity pys_rt_not_in_list pys_dyn_big pys_dyn_big_ptr "
+             "pys_repr_enter pys_repr_leave pys_obj_eq pys_obj_cmp pys_obj_repr pys_str pys_str_float pys_rt_byte1 pys_rt_str0 pys_rt_ord_error "
              "pys_rt_printable pys_rt_mpz_digits pys_rt_mpz_cmp_float pys_big_cmp pys_rt_rec_deep pys_rt_digits_deep "
              "pys_rt_order_error pys_rt_eq_probe "
-             "pys_mpz_hash pys_mpz_cmp pys_rt_set_keyerr pys_rt_bkeyerr pys_rt_dict_lacks pys_rt_probe pys_rt_hash_str "
+             "pys_mpz_hash pys_mpz_cmp pys_rt_set_keyerr pys_rt_dyn_set_key pys_rt_bkeyerr pys_rt_dict_lacks pys_rt_probe pys_rt_hash_str "
              "pys_big_box pys_rt_dict_keyerr pys_rt_keyeq_probe pys_rt_hash_generic_probe pys_dyn_hash pys_rt_hdyn "
              "pys_rt_dyn_keyeq").split()
 

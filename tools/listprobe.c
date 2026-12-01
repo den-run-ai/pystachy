@@ -11,6 +11,7 @@
    thresholds. Like dictprobe, this includes the real runtime and links runtime.py's IR.
    usage: make listprobe */
 #include "../runtime.c"
+I pys_rt_eqpair(I a, I b, const char *x, const char *y);   /* runtime.py's eqpair */
 #include <sys/wait.h>
 
 I pys_obj_eq(I c, I a, I b) { (void)c; return a == b; }
@@ -409,7 +410,7 @@ static void identities(void) {
   if (!l->ids[2] || l->ids[2] != q->ids[2] || l->ids[2] == (I)a) bad("copy did not materialize a fresh raw-store identity");
   pys_list_set_identity(l, 1, b->v, b, 2);
   pys_list_set_identity(q, 1, b->v, b, 2);
-  if (!eqv((I)l, (I)q, "Lf") || !eqpair((I)l, (I)q, "Lf", "Lf") || !opv((I)l, (I)q, "Lf", 1)) bad("NaN identity sequence comparison");
+  if (!eqv((I)l, (I)q, "Lf") || !pys_rt_eqpair((I)l, (I)q, "Lf", "Lf") || !opv((I)l, (I)q, "Lf", 1)) bad("NaN identity sequence comparison");
   pys_list_reverse(q); identity_slots(q);
   if (q->ids[1] != (I)z || q->ids[4] != (I)a) bad("reverse loses identity");
   List *r = pys_list_slice_step(l, NONE, NONE, -1);
