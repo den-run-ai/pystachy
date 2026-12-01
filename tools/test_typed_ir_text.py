@@ -785,6 +785,46 @@ entry:
             self.assertIn(op, alone)
             self.assertEqual(text.verify_errors(alone), errors)
 
+    # An array the collector does not scan (pys_list_new_atomic, a constant list, a dict's values
+    # from pys_dict_new_atomic) holds ints, floats or bools alone.
+    ATOMIC = """function @ints() -> list[int] {
+entry:
+  %t1 = rt entry=list.new_atomic (int 4) : list[int]
+  ret(list[int] %t1)
+}
+
+function @strs() -> list[str] {
+entry:
+  ; expected-error {{list.new_atomic makes a list[str], whose array the collector does not scan}}
+  %t1 = rt entry=list.new_atomic (int 4) : list[str]
+  ret(list[str] %t1)
+}
+
+function @constant_strs() -> list[str] {
+entry:
+  ; expected-error {{list.from_const makes a list[str], whose array the collector does not scan}}
+  %t1 = rt entry=list.from_const (%ptr null, int 2) : list[str]
+  ret(list[str] %t1)
+}
+
+function @str_keys() -> dict[str,float] {
+entry:
+  %t1 = rt entry=dict.new_atomic (int 1, int 0) : dict[str,float]
+  ret(dict[str,float] %t1)
+}
+
+function @str_values() -> dict[int,str] {
+entry:
+  ; expected-error {{dict.new_atomic makes a dict[int,str], whose array the collector does not scan}}
+  %t1 = rt entry=dict.new_atomic (int 1, int 0) : dict[int,str]
+  ret(dict[int,str] %t1)
+}
+"""
+
+    def test_an_unscanned_array_holds_no_pointer(self):
+        self.assertEqual(text.verify_errors(self.ATOMIC), [])
+        self.assertEqual(sum(1 for e in text.expectations(self.ATOMIC) if e), 3)
+
     def test_a_class_read_needs_a_test_of_the_objects_class_word(self):
         source = self.CLASS_READS.read_text()
         self.assertEqual(text.verify_errors(source), [])
