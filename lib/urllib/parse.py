@@ -851,10 +851,10 @@ def _codec(encoding):
         codec = 'latin-1'
     elif norm in _ASCII_NAMES or alias in _ASCII_NAMES or norm == 'ascii':
         codec = 'ascii'
-    elif alias == 'utf_8' or alias == 'latin_1':
-        # ("utf.8": a module's name spelled with a '.' is no alias, and CPython finds no codec)
-        raise LookupError(f"unknown encoding: {encoding}")
     else:
+        if alias == 'utf_8' or alias == 'latin_1':
+            # ("utf.8": a module's name spelled with a '.' is no alias, and CPython finds no codec)
+            raise LookupError(f"unknown encoding: {encoding}")
         raise NotImplementedError(f"encoding {encoding!r}: this urllib.parse has the codecs "
                                   "utf-8, latin-1 and ascii")
     _codec_names[encoding] = codec
