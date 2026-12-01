@@ -1975,6 +1975,8 @@ def gen_refl_dir(self, x: Node) -> Val:
     # class it may have; a field __init__ may leave unassigned is listed where its flag is set
     o = self.expr(x, "")
     known = self.knownobj(x)
+    if o.t == "dyn" and refl_named_class(self, x):
+        self.err(f"dir() of a {typestr('type[' + x.s + ']')} is not supported (#486)")
     if o.t == "dyn":
         return self.dyn_dir(o)  # (by its box's exact class: dynamic.py)
     if o.t == "exc" or (o.t in self.classes and self.classes[o.t].exc != "") or o.t == "file" or o.t.startswith("fn[") or o.t.startswith("callable["):
@@ -2540,6 +2542,13 @@ def gen_refl_find(self, c: str, name: Val) -> str:
     return self.rt("pys_refl_find", "i64", [f"ptr {rec}", f"ptr {name.v}"])
 
 
+def refl_named_class(self, x: Node) -> bool:
+    # is x the name of a class of the program: its class object, which a dynamic module holds as
+    # an Any value, where typed code's dir(), vars() and run-time hasattr()/setattr() reject it;
+    # their Any paths, made for objects, keep that rejection
+    return x.kind == "name" and x.s in self.classes and x.s not in self.ltype
+
+
 def gen_refl_hasattr(self, args: list[Node]) -> Val:
     # hasattr(o, name) with a run-time name: per exact class of o, whether its name table holds
     # name, but where name is a field __init__ may leave unassigned (its flag) or a property (its
@@ -2548,6 +2557,8 @@ def gen_refl_hasattr(self, args: list[Node]) -> Val:
     o = self.expr(args[0], "")
     known = self.knownobj(args[0])
     nv = refl_name_str(self, self.refl_runtime_name(args[1], "hasattr"))
+    if o.t == "dyn" and refl_named_class(self, args[0]):
+        self.err(f"hasattr() of a {typestr('type[' + args[0].s + ']')} with a name only the run time knows is not supported (#489)")
     if o.t == "dyn":
         return self.dyn_attr_runtime("has", o, nv, Val("", ""))  # (the name's dispatcher: dynamic.py)
     if o.t == "exc" or (o.t in self.classes and self.classes[o.t].exc != ""):
@@ -2891,6 +2902,8 @@ def gen_refl_setattr_runtime(self, args: list[Node]) -> Val:
     nv = self.refl_runtime_name(args[1], "setattr")
     v = self.expr(args[2], "")
     nv = refl_name_str(self, nv)
+    if o.t == "dyn" and refl_named_class(self, args[0]):
+        self.err(f"setattr() of a {typestr('type[' + args[0].s + ']')} with a name only the run time knows is not supported (#489)")
     if o.t == "dyn":
         return self.dyn_attr_runtime("set", o, nv, v)  # (the name's dispatcher: dynamic.py)
     if o.t == "exc" or (o.t in self.classes and self.classes[o.t].exc != ""):
