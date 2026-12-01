@@ -4936,8 +4936,6 @@ def pys_rt_sort_guard(l: _rt.Ptr, a: _rt.Ptr, n: int, cap: int, rev: int) -> _rt
 def pys_rt_sort_note(dst: _rt.Ptr, src: _rt.Ptr, k: int) -> None: ...
 def pys_rt_sort_noted() -> None: ...
 def pys_unwind_pop() -> None: ...
-def pys_rt_big_sort(l: _rt.Ptr, d: str, reverse: int) -> None: ...
-def pys_rt_big_ranks(k: _rt.Ptr) -> _rt.Ptr: ...
 def pys_rt_taken_records(t: _rt.Ptr, p: _rt.Ptr) -> None: ...
 def pys_list_take(l: _rt.Ptr) -> _rt.Ptr: ...
 def pys_list_give(t: _rt.Ptr) -> None: ...
@@ -5396,6 +5394,157 @@ def list_has_big(l: _rt.Ptr) -> bool:
 
 
 @_rt.unchecked
+def big_at_cmp(v: _rt.Ptr, x: int, y: int) -> int:
+    # promoting ints v[x] and v[y] of an array of two words each, the value where it fits and
+    # else 0, then its Mpz or null
+    return pys_big_cmp(_rt.word(v, 2 * x), _rt.ptr(_rt.word(v, 2 * x + 1)), _rt.word(v, 2 * y), _rt.ptr(_rt.word(v, 2 * y + 1)))
+
+
+@_rt.unchecked
+def big_at_swap(v: _rt.Ptr, x: int, y: int) -> None:
+    lo = _rt.word(v, 2 * x)
+    hi = _rt.word(v, 2 * x + 1)
+    _rt.put(v, 2 * x, _rt.word(v, 2 * y))
+    _rt.put(v, 2 * x + 1, _rt.word(v, 2 * y + 1))
+    _rt.put(v, 2 * y, lo)
+    _rt.put(v, 2 * y + 1, hi)
+
+
+@_rt.unchecked
+def big_sift(v: _rt.Ptr, i: int, n: int) -> None:
+    # heapsort's sift of v[i] down the max-heap v[0, n)
+    c = 2 * i + 1
+    while c < n:
+        if c + 1 < n and big_at_cmp(v, c, c + 1) < 0:
+            c += 1
+        if big_at_cmp(v, i, c) >= 0:
+            return
+        big_at_swap(v, i, c)
+        i = c
+        c = 2 * i + 1
+
+
+@_rt.unchecked
+def big_ranks(k: _rt.Ptr) -> _rt.Ptr:
+    # k's ints, some past 64 bits (BIGIDS), as their ranks: 64-bit ints in their order. (An int's
+    # comparisons run no code of the program's.)
+    n = _rt.get(k, "List.len")
+    if n > 576460752303423487:
+        pys_rt_oom()
+    v = pys_alloc(n * 16)  # (scanned: Mpz pointers)
+    for i in range(n):
+        x = pys_rt_lbig(k, i)
+        _rt.put(v, 2 * i, _rt.word(_rt.getp(k, "List.a"), i) if _rt.null(x) else 0)
+        _rt.put(v, 2 * i + 1, _rt.addr(x))
+    i = n // 2
+    while i > 0:
+        i -= 1
+        big_sift(v, i, n)
+    i = n - 1
+    while i > 0:
+        big_at_swap(v, 0, i)
+        big_sift(v, 0, i)
+        i -= 1
+    m = 0
+    for i in range(n):
+        if m == 0 or big_at_cmp(v, i, m - 1) != 0:
+            _rt.put(v, 2 * m, _rt.word(v, 2 * i))
+            _rt.put(v, 2 * m + 1, _rt.word(v, 2 * i + 1))
+            m += 1
+    r = pys_list_new_atomic(n)
+    for i in range(n):
+        x = pys_rt_lbig(k, i)
+        xlo = _rt.word(_rt.getp(k, "List.a"), i) if _rt.null(x) else 0
+        lo = 0
+        hi = m - 1
+        while lo < hi:
+            mid = lo + (hi - lo) // 2
+            if pys_big_cmp(_rt.word(v, 2 * mid), _rt.ptr(_rt.word(v, 2 * mid + 1)), xlo, x) < 0:
+                lo = mid + 1
+            else:
+                hi = mid
+        _rt.put(_rt.getp(r, "List.a"), i, lo)
+    _rt.set(r, "List.len", n)
+    return r
+
+
+@_rt.unchecked
+def big_merge_sort(v: _rt.Ptr, t: _rt.Ptr, n: int) -> None:
+    # the Mpzs v[0, n) by value, through t (n words)
+    w = 1
+    while w < n:
+        lo = 0
+        while lo < n:
+            mid = lo + w if lo + w < n else n
+            hi = lo + 2 * w if lo + 2 * w < n else n
+            i = lo
+            j = mid
+            k = lo
+            while i < mid and j < hi:
+                if pys_mpz_cmp(_rt.ptr(_rt.word(v, j)), _rt.ptr(_rt.word(v, i))) < 0:
+                    _rt.put(t, k, _rt.word(v, j))
+                    j += 1
+                else:
+                    _rt.put(t, k, _rt.word(v, i))
+                    i += 1
+                k += 1
+            while i < mid:
+                _rt.put(t, k, _rt.word(v, i))
+                i += 1
+                k += 1
+            while j < hi:
+                _rt.put(t, k, _rt.word(v, j))
+                j += 1
+                k += 1
+            lo += 2 * w
+        _rt.cpy(v, t, n * 8)
+        w *= 2
+
+
+@_rt.unchecked
+def big_sort(l: _rt.Ptr, d: str, reverse: int) -> None:
+    # sort() of a list of ints that holds some past 64 bits (BIGIDS): those that are negative go
+    # before every 64-bit int and the others after them, so the 64-bit ints sort as before and
+    # only the others are compared as Mpzs. (An int's comparisons run no code of the program's,
+    # and equal ints cannot be told apart, so this order is the sort's.)
+    n = _rt.get(l, "List.len")
+    ids = _rt.getp(l, "List.ids")
+    if n > 576460752303423487:
+        pys_rt_oom()
+    b = pys_alloc(n * 16)  # (scanned: the Mpzs, then the merge's room)
+    a = _rt.getp(l, "List.a")
+    k = 0
+    nb = 0
+    neg = 0
+    for i in range(n):
+        m = pys_rt_lbig(l, i)
+        if not _rt.null(m):
+            _rt.put(b, nb, _rt.addr(m))
+            nb += 1
+            if _rt.get(m, "Mpz.size") < 0:
+                neg += 1
+        else:
+            _rt.put(a, k, _rt.word(a, i))
+            k += 1
+    _rt.set(l, "List.len", k)
+    _rt.setp(l, "List.ids", _rt.nil())
+    pys_rt_sort_items(l, d, 0)
+    _rt.set(l, "List.len", n)
+    _rt.setp(l, "List.ids", ids)
+    big_merge_sort(b, _rt.at(b, nb), nb)
+    a = _rt.getp(l, "List.a")
+    _rt.move(_rt.at(a, neg), a, k * 8)
+    for i in range(n):
+        w = _rt.word(b, i) if i < neg else _rt.word(b, i - k) if i >= neg + k else 0
+        if w != 0:
+            _rt.put(a, i, -9223372036854775807 - 1)
+        _rt.put(ids, i + 1, w)
+    if reverse != 0:
+        rev_words(a, n)
+        rev_words(_rt.at(ids, 1), n)
+
+
+@_rt.unchecked
 def pys_list_sort_r(l: _rt.Ptr, d: str, reverse: int) -> None:
     if pys_rt_big_list(l) != 0 and not list_has_big(l):
         # (promoting ints that fit: no companion entry to move)
@@ -5405,7 +5554,7 @@ def pys_list_sort_r(l: _rt.Ptr, d: str, reverse: int) -> None:
         _rt.setp(l, "List.ids", ids)
         return
     if pys_rt_big_list(l) != 0:
-        pys_rt_big_sort(l, d, reverse)
+        big_sort(l, d, reverse)
         return
     if not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0:
         # Numeric comparisons cannot call user code. Records of the number and its box move
@@ -5429,8 +5578,8 @@ def pys_list_sort_r(l: _rt.Ptr, d: str, reverse: int) -> None:
 
 @_rt.unchecked
 def pys_rt_sort_items(l: _rt.Ptr, d: str, reverse: int) -> None:
-    # the timsort of l's items, which have no companion to move with them (runtime.c's big_sort
-    # sorts the ints that fit with it)
+    # the timsort of l's items, which have no companion to move with them (big_sort sorts the
+    # ints that fit with it)
     n = _rt.get(l, "List.len")
     cap = _rt.get(l, "List.cap")
     a = _rt.getp(l, "List.a")
@@ -5518,7 +5667,7 @@ def pys_list_keyed(l: _rt.Ptr, keys: _rt.Ptr, taken: int) -> _rt.Ptr:
     if not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0:
         pys_list_identity(l, _rt.word(_rt.getp(l, "List.ids"), 0))
     if list_has_big(keys):
-        keys = pys_rt_big_ranks(keys)  # (ints past 64 bits: sorted by their ranks)
+        keys = big_ranks(keys)  # (ints past 64 bits: sorted by their ranks)
     n = _rt.get(l, "List.len")
     boxed = not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0
     width = 3 if boxed else 2
