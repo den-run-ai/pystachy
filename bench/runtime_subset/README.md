@@ -680,3 +680,51 @@ A first version of this code hashed tuples 8 to 11% slower than the C code
 the tuple's loop, where the C code had inlined that loop. `hdesc` tests for a tuple before
 that dispatch: `set-tuple` and `key-hash-tuples` take 7% and 12% fewer instructions than the
 C code.
+
+## Latin-1 codec
+
+A Latin-1 file's encoding and decoding moved next, to the codec that `bytes.decode()` and
+`str.encode()` use, which now counts first, allocates once and writes through the new str's
+bytes. Its workload is [`text_codecs.py`](text_codecs.py); one byte in eight of its text is past
+0x7F:
+
+| Case | Default iterations | Work measured |
+|---|---:|---|
+| `latin1-read` | 16,000 | `read()` of a 16 KiB Latin-1 file |
+| `latin1-lines` | 12,000 | iteration over that file's 256 lines |
+| `latin1-write` | 90,000 | `write()` of 4 KiB of text to a Latin-1 file on `/dev/null` |
+| `latin1-decode` | 60,000 | `decode("latin-1")` of 4 KiB of bytes |
+| `latin1-encode` | 60,000 | `encode("latin-1")` of 4 KiB of text |
+
+```sh
+taskset -c "$BENCH_CPU" python3.13 bench/runtime_subset/compare.py \
+  --before "$BENCH_BASELINE" --after . --pairs 15 \
+  --cases latin1-read latin1-lines latin1-write latin1-decode latin1-encode \
+  --json /tmp/text-codecs.json
+```
+
+The [recorded report](text-codecs.json) compares
+`cb01704beaf8cd55609ce2584f2262c9d9a2bc67`, whose file codec is `runtime.c`'s, with
+`6a475b730`, both with freshly built compilers, on an x86-64 host (an Intel Xeon of family
+6, model 207, shared) with CPython 3.13.18 and LLVM 18.1.3. The run was pinned to CPU 2 and
+the load average was 2.66 when it began, after a test run. Each workload produced the CPython
+checksum in both modes.
+
+| Case | AOT after / C | JIT after / C | AOT µs per iteration, C to after |
+|---|---:|---:|---:|
+| `latin1-read` | 0.948 | 0.986 | 41.5 to 38.7 |
+| `latin1-lines` | 1.007 | 1.175 | 56.3 to 57.0 |
+| `latin1-write` | 0.858 | 0.898 | 5.72 to 4.91 |
+| `latin1-decode` | 0.329 | 0.332 | 26.3 to 8.57 |
+| `latin1-encode` | 0.277 | 0.255 | 19.6 to 5.37 |
+
+Ratios are medians of 15 alternating pairs; single pairs range from 0.230 to 1.574.
+`decode` and `encode` replace a list of slices joined at the end. A read decodes straight
+from its buffer, as `runtime.c` did. The count of bytes past 0x7F takes a word at a time:
+summed a byte at a time into a 64-bit int, it vectorized four bytes wide, where
+`runtime.c`'s had taken sixteen, and made `latin1-lines` 8% slower under AOT. Under JIT,
+`latin1-lines` stays 17% slower in this report and 12% in a second run of 15 pairs, where
+`latin1-read` was 7% slower under JIT (1% faster here); the JIT tier loads the same optimized
+runtime as a shared library, and the cause is not yet known.
+GC collections fall from 106 to 18 for `decode` and from 80 to 18 for `encode`; managed-heap
+peaks stay within 0.7 MiB of the C code's.
