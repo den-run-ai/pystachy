@@ -2255,6 +2255,8 @@ def gen_refl_dc_class(self, x: Node, what: str) -> str:
 
 def gen_refl_dc_check(self, t: str, what: str) -> str:
     # the dataclass of an object of static type t, for what(): one class
+    if t == "dyn":
+        self.err(f"{what}() of an Any value is not supported: narrow it to its dataclass with isinstance() first (#486)")
     cs = self.refl_concrete(t)
     if len(cs) > 1 and what != "fields" and unopt(t) in self.classes and len([c for c in cs if not self.is_dc(c)]) == 0:
         return unopt(t)  # (a dataclass hierarchy's base: its copies dispatch, see refl_dc_copy)
@@ -2463,6 +2465,8 @@ def gen_refl_dataclasses(self, name: str, args: list[Node]) -> Val:
             self.class_ready(args[0])
             return Val("true" if self.is_dc(args[0].s) and args[0].s not in self.nts else "false", "bool")
         v = self.expr(args[0], "")
+        if v.t == "dyn":
+            return self.dyn_is_dataclass(v)  # (an Any value's class is known at run time: dynamic.py)
         cs = self.refl_concrete(v.t)
         yes = [c for c in cs if c in self.classes and self.is_dc(c) and c not in self.nts]
         if len(yes) == 0:
