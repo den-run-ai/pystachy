@@ -38,7 +38,8 @@ Validation. Use `Refs #N` for partial work; closing keywords are for completed s
 Write as the [writing guide](docs/writing.md) describes: lead with the problem, keep
 numbers with their units and state each limit once. GitHub shows every newline in a body
 as a line break, so write each paragraph and list item on one line. Disclose AI
-assistance in a sentence; generated-by footers and session links are not accepted.
+assistance in a sentence; generated-by footers and session links are not accepted. The check
+ignores the one generated-by footer that a hosted agent's GitHub tool appends to the end of a body.
 
 The metadata workflow flags incomplete issues with `needs-description` and removes
 it after correction; it also flags hard-wrapped paragraphs and tool footers. PRs
