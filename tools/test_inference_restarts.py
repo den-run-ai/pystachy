@@ -92,6 +92,15 @@ class InferenceRestarts(unittest.TestCase):
             return subprocess.run([sys.executable, str(TOOL), str(program)], cwd=ROOT, env=environment(),
                                   capture_output=True, text=True, timeout=120)
 
+    def test_library_imports_need_one_attempt(self):
+        # (a restart in lib/ compiles every program that imports it twice: threading's _RLock.acquire
+        # returned 1 and then a bool, a join each program found again, #1804)
+        for module in ("threading", "logging"):
+            with self.subTest(module=module):
+                result = self.restarts(f"import {module}\n")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, "1 inference attempt\n")
+
     def test_names_the_join_and_the_error_that_restarted(self):
         result = self.restarts(REUSED)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
