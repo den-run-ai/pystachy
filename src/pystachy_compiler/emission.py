@@ -84,13 +84,13 @@ def gen_err(self, msg: str) -> None:
         for i in range(len(self.making) - 1, -1, -1):
             msg += ("; " if i < len(self.making) - 1 else " (") + self.making[i]
         msg += ")"
-    if FLOATAT in self.hints:
+    if self.hint_has(FLOATAT):
         # (an error of a pass after a join of a location annotated float, which may come of the
         # union it holds now: float_takes)
-        msg += f" (note: what is annotated float and was given an int at {self.hints[FLOATAT]} holds an int | float; a float there, as in 1.0 or float(x), keeps it a float)"
-    if MEMBERAT in self.hints:
+        msg += f" (note: what is annotated float and was given an int at {self.hint(FLOATAT)} holds an int | float; a float there, as in 1.0 or float(x), keeps it a float)"
+    if self.hint_has(MEMBERAT):
         # (and of one annotated int or str, given an enum member: ann_takes)
-        at = self.hints[MEMBERAT].split("|")
+        at = self.hint(MEMBERAT).split("|")
         kept = "an int" if at[1] == "int" else "a str"
         msg += f" (note: what is annotated {at[1]} and was given a member of {short(at[2])} at {at[0]} holds {at[1]} | {short(at[2])}, as CPython's does; its .value there keeps it {kept})"
     if "opt[" in msg or "union[" in msg:

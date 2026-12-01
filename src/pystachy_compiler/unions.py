@@ -5,6 +5,7 @@ from src.pystachy_compiler.builtin_bases import bfamily
 from src.pystachy_compiler.diagnostics import dynamic_program, int_lists, where
 from src.pystachy_compiler.ir import Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
+from src.pystachy_compiler.frames import Tried
 from src.pystachy_compiler.names import owner
 from src.pystachy_compiler.syntax import Node, mk
 from src.pystachy_compiler.specs import BIG, BIGOPT, COMPLEXC, FXBIT, NONEVAR, OPTTYPES, PYMETHODS
@@ -1174,9 +1175,79 @@ def ann_returns(f: FnInfo) -> bool:
     return f.cls == "" or not (f.name.startswith("__") and f.name.endswith("__"))
 
 
+def gen_hint(self, key: str, default: str = "") -> str:
+    # the type a join of an earlier pass found for key (join_hint), or default. Every read of
+    # Gen.hints goes through hint, hint_has and hint_scan, which log the first read of each key
+    # and prefix (hintread, hintscan): a pass that a join ends would compile as this one did up
+    # to the first read of the key it adds, so a span of code that holds that read can be
+    # compiled again with the join where the span starts (#1804)
+    if key not in self.hintread:
+        self.hint_log(key)
+        self.hintread[key] = self.hintn
+        self.hintn += 1
+    return self.hints.get(key, default)
+
+
+def gen_hint_has(self, key: str) -> bool:
+    # whether a join of an earlier pass found a type for key (see hint)
+    if key not in self.hintread:
+        self.hint_log(key)
+        self.hintread[key] = self.hintn
+        self.hintn += 1
+    return key in self.hints
+
+
+def gen_hint_scan(self, prefix: str) -> list[str]:
+    # the keys of the joins of earlier passes that start with prefix (see hint)
+    self.hint_mark(prefix)
+    return [k for k in self.hints if k.startswith(prefix)] if len(self.hints) > 0 else []
+
+
+def gen_hint_mark(self, prefix: str) -> None:
+    # (a scan of prefix: every key that starts with it is read from here on, see hint)
+    if prefix not in self.hintscan:
+        self.hint_log(prefix + "*")
+        self.hintscan[prefix] = self.hintn
+        self.hintn += 1
+
+
+def gen_hint_log(self, key: str) -> None:
+    # where a first read of key (or a prefix's scan, key*) is made: the compiler's stage and the
+    # function being compiled, for tools/inference_restarts.py
+    if key not in self.hintwhere:
+        self.hintwhere[key] = self.pipeline.active + " " + (self.curfn.ll if self.curfn is not None else "")
+
+
+def gen_join_span(self, f: FnInfo, start: Tried) -> None:
+    # the joins found while f was compiled from start (newhints), and whether f's compile made
+    # the first read of each (hint_first): then compiling f again with them, from start, would
+    # give what the program's next pass gives (#1804; recorded for tools/inference_restarts.py)
+    found = [k for k in self.newhints if k not in start.joins]
+    if len(found) == 0:
+        return
+    inside = True
+    for k in found:
+        first = self.hint_first(k)
+        if first >= 0 and first < start.hintmark:
+            inside = False
+    self.joinspans.append(("in " if inside else "out ") + f.ll + " " + " ".join(found))
+
+
+def gen_hint_first(self, key: str) -> int:
+    # when this pass first read key, alone or by a scan of a prefix of it (hint); -1: never
+    first = self.hintread.get(key, -1)
+    for prefix in self.hintscan:
+        if key.startswith(prefix) and (first < 0 or self.hintscan[prefix] < first):
+            first = self.hintscan[prefix]
+    return first
+
+
 def gen_local_hint(self, name: str) -> str:
     # the type a join of an earlier pass gave local name of the function being compiled, or ""
-    return self.hints.get(f"{self.fnkey(self.curfn)}|{name}", "") if len(self.hints) > 0 else ""
+    # (logged as its function's keys, see hint: dry() and guess() read them outside its compile)
+    prefix = self.fnkey(self.curfn) + "|"
+    self.hint_mark(prefix)
+    return self.hints.get(prefix + name, "") if len(self.hints) > 0 else ""
 
 
 def gen_join_at(self, kind: str, name: str, t: str) -> list[str]:
@@ -1215,10 +1286,10 @@ def gen_join_hint(self, t: str, vt: str) -> bool:
         key = f"global:{self.joinname}"
     elif self.joinkind == "field" or self.joinkind == "return" or ann:
         key = self.joinname
-    if ann and not (ann_takes(self, t, vt) and (t in ANNTYPES or (ann_site(t) and self.hints.get(key, "") == t)) and ann_open(self)):
+    if ann and not (ann_takes(self, t, vt) and (t in ANNTYPES or (ann_site(t) and self.hint(key) == t)) and ann_open(self)):
         return False
     j = self.join_type(self.newhints.get(key, t), vt)
-    if key != "" and (j == "" or j == t or j == self.hints.get(key, "")) and (is_list(t) or is_dict(t)) and self.join_type(t, vt) == t:
+    if key != "" and (j == "" or j == t or j == self.hint(key)) and (is_list(t) or is_dict(t)) and self.join_type(t, vt) == t:
         # a list or dict of another item type, which the location's cannot be as it is: where a
         # call of a function or method without a return annotation made it, the function returns
         # the location's type, as if annotated, and makes a fresh result of it (see retval)
@@ -1235,14 +1306,14 @@ def gen_join_hint(self, t: str, vt: str) -> bool:
         if len(fs) == 1 and fs[0].node.kind == "def" and fs[0].node.kids[1].kind == "noann":
             tf = fs[0]
             rk = f"{self.fnkey(tf.insts[tf.lastikey] if tf.lastikey in tf.insts else tf)}|return"  # (the call's instance)
-            if self.hints.get(rk, "") != t and self.newhints.get(rk, "") != t:
+            if self.hint(rk) != t and self.newhints.get(rk, "") != t:
                 self.newhints[rk] = t
                 return True
-    if key == "" or j == "" or j == t or j == self.hints.get(key, ""):
+    if key == "" or j == "" or j == t or j == self.hint(key):
         return False
     self.newhints[key] = j
     at = FLOATAT if float_takes(vt) else MEMBERAT
-    if ann and self.joinkind != "local" and at not in self.hints and at not in self.newhints:
+    if ann and self.joinkind != "local" and not self.hint_has(at) and at not in self.newhints:
         # (the first such store, which an error names: err; a member's with the annotation and its
         # class)
         base = [m for m in umembers(t) if m in ANNTYPES and ann_takes(self, m, vt)][0] if is_union(t) else t

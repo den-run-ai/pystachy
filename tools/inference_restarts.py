@@ -66,6 +66,18 @@ def cause(gen, retry):
     return "other"
 
 
+def first_read(gen, key):
+    """Where GEN's pass first read join KEY, alone or by a prefix scan (Gen.hint): its stage and
+    the function being compiled, or "" where it never did."""
+    best, where = -1, ""
+    if key in gen.hintread:
+        best, where = gen.hintread[key], gen.hintwhere.get(key, "")
+    for prefix, at in gen.hintscan.items():
+        if key.startswith(prefix) and (best < 0 or at < best):
+            best, where = at, gen.hintwhere.get(prefix + "*", "")
+    return where
+
+
 def restart(gen, retry, error, admitted):
     """What GEN's attempt found before RETRY ended it (ERROR: the diagnostic's place and text;
     ADMITTED: the class hierarchies admitted before the attempt)."""
@@ -75,6 +87,10 @@ def restart(gen, retry, error, admitted):
         "stage": gen.pipeline.active,
         "error": f"{error[0]}: {error[1]}" if error else "",
         "joins": {key: gen.newhints[key] for key in sorted(gen.newhints)},
+        # (each join's first read, and each compiled function that found joins: "in" where it
+        # made the first read of every one, so that compiling it again with them would do)
+        "first_reads": {key: first_read(gen, key) for key in sorted(gen.newhints)},
+        "spans": list(gen.joinspans),
         "declines": sorted(gen.newx),
         "narrowings": sorted(gen.newwant),
         "identity": gen.idevent,

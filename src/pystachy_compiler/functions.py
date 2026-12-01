@@ -173,14 +173,15 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
             # from where its compile started, see redeclined; not a module's code, whose
             # declarations and global stores nothing takes back: the program's next pass instead)
             if f.name == "<module>" or not self.redeclined(start, retry):
+                self.join_span(f, start)
                 raise
-            self.building[f.ll] = True
-            self.compiled[f.ll] = True
-            self.selfcls = ""
-            f.ret = ret
-            f.noret = noret
-            start = self.tried()
-            before = self.replay_state()
+        self.building[f.ll] = True
+        self.compiled[f.ll] = True
+        self.selfcls = ""
+        f.ret = ret
+        f.noret = noret
+        start = self.tried()
+        before = self.replay_state()
     widened = False
     while self.dyn_again(f, asked):
         # (an Any value reached storage that its first value typed, in a module that compiles
@@ -190,6 +191,7 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
         asked = self.dyn_asked(f)
         widened = True
         self.function_body(f, body)
+    self.join_span(f, start)
     if len(self.newhints) > 0 and not widened and self.local_again(f, before):
         f.ret = ret
         f.noret = noret
@@ -203,14 +205,14 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
         prefix = self.fnkey(f) + "|"
         for name in self.ltype:
             key = prefix + name
-            if key in self.newhints and self.hints.get(key, "") == self.newhints[key] and self.ltype[name] == self.newhints[key]:
+            if key in self.newhints and self.hint(key) == self.newhints[key] and self.ltype[name] == self.newhints[key]:
                 del self.newhints[key]
         key = prefix + "return"
-        if key in self.newhints and self.hints.get(key, "") == self.newhints[key] and f.ret == self.newhints[key]:
+        if key in self.newhints and self.hint(key) == self.newhints[key] and f.ret == self.newhints[key]:
             del self.newhints[key]
         for name in self.ltype:
             key = "none:" + prefix + name
-            if key in self.newhints and self.hints.get(key, "") == self.newhints[key]:
+            if key in self.newhints and self.hint(key) == self.newhints[key]:
                 del self.newhints[key]
     del self.building[f.ll]
     self.selfcls = sel
@@ -313,8 +315,12 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
         plain_range = "range" not in self.assigned and "range" not in f.params and "range" not in self.aliases and "range" not in self.gtypes and "range" not in self.fglobals and not self.bound("range")
         if not all(inert_input_sites(n, inputs, sites, plain_range) for n in body):
             self.identity_event(f"hinted call of {f.name}()")
-    if f.infer and f.ret == "" and len(self.hints) > 0 and self.fnkey(f) + "|return" in self.hints:
-        f.ret = self.hints[self.fnkey(f) + "|return"]  # (a join's type: as if annotated, see join_hint)
+    # (the joins of f's own locals, its return and its locals first assigned None: read from
+    # here, as local_hint and none_resolve read them without logging each one, see hint)
+    self.hint_mark(self.fnkey(f) + "|")
+    self.hint_mark("none:" + self.fnkey(f) + "|")
+    if f.infer and f.ret == "" and self.hint_has(self.fnkey(f) + "|return"):
+        f.ret = self.hint(self.fnkey(f) + "|return")  # (a join's type: as if annotated, see join_hint)
         self.ret = f.ret
     self.numeric_proof(f, body)
     self.fn.build.numeric_only = f.scalar_only
@@ -382,7 +388,7 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
         elif t == NONEVAR:
             # A provisional argument is null-only until its producer's inference restarts.
             # The parameter's later stores can independently reveal its own payload type.
-            pt = self.hints.get(f"none:{self.fnkey(f)}|{f.params[i]}", t)
+            pt = self.hint(f"none:{self.fnkey(f)}|{f.params[i]}", t)
             self.mem_store(Val(self.alloca(pt, f.params[i]), "&" + pt), self.coerce(Val("null", "None"), pt))
         else:
             # (as its slot's type: the cell of an int a closure takes holds a promoting int in a

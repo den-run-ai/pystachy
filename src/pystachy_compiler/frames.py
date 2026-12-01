@@ -225,3 +225,6 @@ class Tried:
         # (Gen.soft and Gen.mcall as it started: the nodes code compares with by identity)
         self.soft = Node("", "", 0)
         self.mcall: Node | None = None
+        # (Gen.hintn as it started, and the joins found before it: newhints)
+        self.hintmark = 0
+        self.joins: dict[str, str] = {}

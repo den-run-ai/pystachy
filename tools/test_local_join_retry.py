@@ -359,5 +359,31 @@ class LocalJoinRetryTests(unittest.TestCase):
         self.assertEqual(without, with_retry)
 
 
+class HintReadsTests(unittest.TestCase):
+    # (a read of Gen.hints that bypasses the log could hide the first read of a join, which the
+    # restart tool reports, and which compiling a body again in place would rely on: #1804)
+    ALLOWED = {
+        "driver.py": None,  # (the driver passes the facts' hints in and learns them)
+        "unions.py": {"gen_hint", "gen_hint_has", "gen_hint_scan", "gen_local_hint", "gen_local_again"},
+        "gen.py": {"__init__"},
+    }
+
+    def test_every_hint_read_goes_through_the_log(self):
+        import ast
+        found = []
+        for path in sorted((ROOT / "src/pystachy_compiler").glob("*.py")):
+            allowed = self.ALLOWED.get(path.name, set())
+            if allowed is None:
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for fn in ast.walk(tree):
+                if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                for node in ast.walk(fn):
+                    if isinstance(node, ast.Attribute) and node.attr == "hints" and fn.name not in allowed:
+                        found.append(f"{path.name}:{node.lineno} in {fn.name}")
+        self.assertEqual(sorted(set(found)), [])
+
+
 if __name__ == "__main__":
     unittest.main()

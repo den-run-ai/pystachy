@@ -754,7 +754,7 @@ def gen_adapter_ret(self, ft: str, ps: list[str]) -> str:
         closure = self.closures[int(ft[5:ft.find(":", 5)])]
         target = "closure:" + self.fnkey(closure.f) + "(" + ",".join(closure.ctypes) + ")"
     storage_key = "callable-infer:" + self.stable(target + " " + ",".join(ps))
-    parameters = targs(self.hints[storage_key])[1:] if storage_key in self.hints else ps
+    parameters = targs(self.hint(storage_key))[1:] if self.hint_has(storage_key) else ps
     line = self.line
     ll = f"@cv.{self.ncv}"  # (its key needs what it returns: it is registered once compiled)
     self.ncv += 1
@@ -1551,7 +1551,7 @@ def gen_virtual_call(self, f: FnInfo, pre: list[Val], args: list[Node], want: st
                 # returns, see ann_returns)
                 for c in cs:
                     m = c.methods[f.name]
-                    if m.ret in ANNTYPES and ann_takes(self, m.ret, both) and ann_returns(m) and self.hints.get(f"return:{m.node.line}", "") != both:
+                    if m.ret in ANNTYPES and ann_takes(self, m.ret, both) and ann_returns(m) and self.hint(f"return:{m.node.line}") != both:
                         self.newhints[f"return:{m.node.line}"] = both
             self.err(f"overrides of {short(o.t)}.{f.name}() return incompatible types; use a common return type")
     ph = Ins("phi", t, "")
@@ -1925,7 +1925,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         # A direct return-call keeps the open-result marker for an empty callee,
         # while forwarding the caller's separate fresh-display context.
         f = self.instance(f, [v.t for v in vals], nnp, self.curfn.rctx if want == "?" else want, self.curfn.rsoft if want == "?" else resultsoft, nullable_self=nullable_self)
-    if (len(self.hints) > 0 or len(self.newhints) > 0) and inferred_container_arguments(self, f, sources, vals, df):
+    if (len(self.newhints) > 0 or len(self.hint_scan("parameter-items:" + self.fnkey(f) + "|")) > 0) and inferred_container_arguments(self, f, sources, vals, df):
         return Val("undef", f.ret if f.ret != "" else "None")
     if got is not None or self.curfn.ll.startswith("@o.x."):
         if got is not None:
