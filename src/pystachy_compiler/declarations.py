@@ -56,7 +56,7 @@ from src.pystachy_compiler.specs import (
     exc_derives,
     is_excname,
 )
-from src.pystachy_compiler.syntax import Node, has_kind, has_value_return, mentions, mk, other_return
+from src.pystachy_compiler.syntax import Node, has_kind, has_value_return, mentions, mk, other_return, put_kid, put_kids, put_kind, put_s
 from src.pystachy_compiler.unions import ANNTYPES, ann_site, field_home
 from src.pystachy_compiler.utils import (
     holds_no_object,
@@ -629,11 +629,11 @@ def gen_any_variables(self, n: Node, classbody: bool, local: bool = False) -> No
     # specialization is its constructor call's, #782)
     generic = n.kind == "annassign" and len(n.kids) == 3 and n.kids[1].kind == "index" and n.kids[1].kids[0].kind == "name" and n.kids[1].kids[0].s in self.classes
     if not classbody and n.kind == "annassign" and len(n.kids) == 3 and n.kids[0].kind == "name" and self.any_in([n.kids[1]]) and (not self.dyn_policy(n.line) or generic):
-        n.kind = "assign"
-        n.kids = [n.kids[0], n.kids[2]]
+        put_kind(n, "assign")
+        put_kids(n, [n.kids[0], n.kids[2]])
     elif not classbody and not local and n.kind == "annassign" and len(n.kids) == 2 and n.kids[0].kind == "name" and self.any_in([n.kids[1]]) and not self.dyn_policy(n.line):
-        n.kind = "pass"
-        n.kids = []
+        put_kind(n, "pass")
+        put_kids(n, [])
     for k in n.kids:
         self.any_variables(k, classbody, local)
 
@@ -1007,14 +1007,14 @@ def gen_unalias(self, a: Node, seen: list[str]) -> Node:
             return a  # (left for alias_ann's error)
         if self.rec_generic(name):
             # (a recursive alias's graph for these type arguments, which alias_ann names: rec_instance)
-            a.kids[1] = self.unalias(a.kids[1], seen)
+            put_kid(a, 1, self.unalias(a.kids[1], seen))
             return a
         # (the type arguments replace the type parameters first: in type Pair[Row] = ..., Row is
         # the parameter, not the module's alias Row)
         v = self.subst_ann(clone(self.alias_value(name)), tps, [self.unalias(x, seen) for x in xs])
         return self.unalias(flexible_value(v), seen + [name])
     for i in range(len(a.kids)):
-        a.kids[i] = self.unalias(a.kids[i], seen)
+        put_kid(a, i, self.unalias(a.kids[i], seen))
     return a
 
 def flexible_value(v: Node) -> Node:
@@ -1030,7 +1030,7 @@ def gen_subst_ann(self, n: Node, tps: list[str], args: list[Node]) -> Node:
     if n.kind == "name" and n.s in tps:
         return clone(args[tps.index(n.s)])
     for i in range(len(n.kids)):
-        n.kids[i] = self.subst_ann(n.kids[i], tps, args)
+        put_kid(n, i, self.subst_ann(n.kids[i], tps, args))
     return n
 
 def gen_alias_ann(self, n: Node) -> str:
@@ -1068,12 +1068,12 @@ def gen_unalias_all(self, n: Node) -> None:
     if n.kind == "def":
         for p in n.kids[0].kids:
             self.unaliased = 0
-            p.kids[0] = self.unalias(p.kids[0], [])
+            put_kid(p, 0, self.unalias(p.kids[0], []))
         self.unaliased = 0
-        n.kids[1] = self.unalias(n.kids[1], [])
+        put_kid(n, 1, self.unalias(n.kids[1], []))
     elif n.kind == "annassign":
         self.unaliased = 0
-        n.kids[1] = self.unalias(n.kids[1], [])
+        put_kid(n, 1, self.unalias(n.kids[1], []))
     for k in n.kids:
         self.unalias_all(k)
 
@@ -1151,10 +1151,10 @@ def class_consts(e: Node, consts: dict[str, Node]) -> Node:
     if e.kind == "lambda":
         return e
     if e.kind == "listcomp" or e.kind == "asynccomp":
-        e.kids[2] = class_consts(e.kids[2], consts)
+        put_kid(e, 2, class_consts(e.kids[2], consts))
         return e
     for i in range(len(e.kids)):
-        e.kids[i] = class_consts(e.kids[i], consts)
+        put_kid(e, i, class_consts(e.kids[i], consts))
     return e
 
 
@@ -1177,11 +1177,11 @@ def gen_typing_forms(self, m: Mod, body: list[Node], cls: bool, attrs: bool = Fa
     for i in range(len(body)):
         st = body[i]
         if len(consts) > 0 and (st.kind == "assign" or st.kind == "annassign"):
-            st.kids[-1] = class_consts(st.kids[-1], consts) if st.kind == "assign" or len(st.kids) == 3 else st.kids[-1]
+            put_kid(st, -1, class_consts(st.kids[-1], consts) if st.kind == "assign" or len(st.kids) == 3 else st.kids[-1])
         elif len(consts) > 0 and st.kind == "def":
             for p in st.kids[0].kids:
                 if p.kind == "param":
-                    p.kids[1] = class_consts(p.kids[1], consts)  # (a default: evaluated where the def runs)
+                    put_kid(p, 1, class_consts(p.kids[1], consts))  # (a default: evaluated where the def runs)
         stub = self.stub(m, st)
         self.line = st.line
         if stub and st.s in defs:
@@ -1208,42 +1208,42 @@ def gen_typing_forms(self, m: Mod, body: list[Node], cls: bool, attrs: bool = Fa
             defs[st.s] = True
         a = st.kids[1] if st.kind == "annassign" else st
         if a.kind == "index" and self.typing_ref(a.kids[0]) == "Final":
-            st.kids[1] = a.kids[1]
+            put_kid(st, 1, a.kids[1])
         elif a.kind == "index" and attrs and len(st.kids) == 3 and st.kids[0].kind == "name" and a.kids[1].kind != "tuple" and self.typing_ref(a.kids[0]) == "ClassVar":
-            st.kids[1] = a.kids[1]  # (x: ClassVar[T] = v: the class attribute x: T = v, as a class-body default is)
+            put_kid(st, 1, a.kids[1])  # (x: ClassVar[T] = v: the class attribute x: T = v, as a class-body default is)
         elif a is not st and len(st.kids) == 3 and not cls and self.typing_ref(a) == "Final":
-            st.kind = "assign"
-            st.kids = [st.kids[0], st.kids[2]]
+            put_kind(st, "assign")
+            put_kids(st, [st.kids[0], st.kids[2]])
         elif a is not st and len(st.kids) == 3 and self.typing_ref(a) == "Final":
             # (a field, typed by its constant)
             v = st.kids[2]
             if v.kind == "int" or v.kind == "float" or v.kind == "str" or v.kind == "bytes":
-                st.kids[1] = mk("name", v.kind, v.line, [])
+                put_kid(st, 1, mk("name", v.kind, v.line, []))
             elif v.kind == "True" or v.kind == "False":
-                st.kids[1] = mk("name", "bool", v.line, [])
+                put_kid(st, 1, mk("name", "bool", v.line, []))
             elif attrs and st.kids[0].kind == "name":
                 # (a class attribute typed by its value, as x = v is: see class_fields; where its
                 # class is not compiled, the program's class loop rejects it as before)
-                st.kind = "assign"
-                st.s = "Final"
-                st.kids = [st.kids[0], v]
+                put_kind(st, "assign")
+                put_s(st, "Final")
+                put_kids(st, [st.kids[0], v])
             else:
                 self.err(FINAL_FIELD)
         elif a is not st and self.typing_ref(a) == "Final":
-            st.kind = "pass"  # (x: Final alone binds nothing)
-            st.kids = []
+            put_kind(st, "pass")  # (x: Final alone binds nothing)
+            put_kids(st, [])
         v = st.kids[-1] if (st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3) else None
         if v is not None and st.kids[0].kind == "name" and binds.get(st.kids[0].s, 0) == 1 and is_const(v) and v.kind != "noann":
             consts[st.kids[0].s] = v
         for k in st.kids:
             if k.kind == "block":
-                k.kids = self.typing_forms(m, k.kids, st.kind == "class", top and st.kind == "class" and len(st.kids) == 1)
+                put_kids(k, self.typing_forms(m, k.kids, st.kind == "class", top and st.kind == "class" and len(st.kids) == 1))
             elif k.kind == "class":
                 # (a subclass's: decorators follow its block, and its bases it)
                 plain = top and len(k.kids) == 1 and len([b for b in st.kids[1:] if self.nt_base(b)]) == 0
-                k.kids[0].kids = self.typing_forms(m, k.kids[0].kids, True, plain)
+                put_kids(k.kids[0], self.typing_forms(m, k.kids[0].kids, True, plain))
             elif k.kind == "except":
-                k.kids[1].kids = self.typing_forms(m, k.kids[1].kids, False)
+                put_kids(k.kids[1], self.typing_forms(m, k.kids[1].kids, False))
         out.append(st)
     return out if len(out) < len(body) else body
 
@@ -1535,9 +1535,9 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
             held.append(x)
             anns.append(a)
             if x.kind == "def":
-                x.kids[1] = mk("noann", "", d.line, [])
+                put_kid(x, 1, mk("noann", "", d.line, []))
             else:
-                x.kids[0] = mk("noann", "", d.line, [])
+                put_kid(x, 0, mk("noann", "", d.line, []))
     f = FnInfo(d.s, f"@f.{d.s}" if cls == "" else f"@m.{cls}.{d.s}", d, cls)
     body = d.kids[2].kids
     if self.rtmode and cls == "" and len(body) == 1 and body[0].kind == "expr" and body[0].kids[0].kind == "ellipsis":
@@ -1617,15 +1617,15 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
         self.tv_plan(f, ps, d.kids[1], tvs)
         for p in ps:
             if self.typevar_in([p.kids[0]], tvs) != "":
-                p.kids[0] = mk("noann", "", d.line, [])
+                put_kid(p, 0, mk("noann", "", d.line, []))
         if self.typevar_in([d.kids[1]], tvs) != "":
-            d.kids[1] = mk("noann", "", d.line, [])
+            put_kid(d, 1, mk("noann", "", d.line, []))
     init = d.s == "__init__" and (self.tmpl_of(cls) != "" or (cls in self.classes and self.classes[cls].init_only))
     for i in range(len(ps)):
         # x: object, as in __eq__(self, other: object): a template's parameter, which each call
         # types (any argument: isinstance() narrows it), where a template may be
         if ps[i].kind == "param" and ps[i].kids[0].kind == "name" and ps[i].kids[0].s == "object" and not (cls != "" and i == 0 and f.deco != "staticmethod") and (cls == "" or tok or init):
-            ps[i].kids[0] = mk("noann", "", d.line, [])
+            put_kid(ps[i], 0, mk("noann", "", d.line, []))
     if (cls == "" or tok or init) and not f.prop and f.acc == "" and not f.extern and not f.export and not f.pyexport and not self.dyn_policy(d.line):
         # typing.Any, also in list[Any] or Mapping[str, Any]: what it annotates is left to each
         # call, as a TypeVar's is. A parameter takes its argument's type (*args and **kwargs
@@ -1633,7 +1633,7 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
         # fields that would hold arbitrary types still need a dynamic representation
         for i in range(len(ps)):
             if not (cls != "" and i == 0 and f.deco != "staticmethod") and self.any_in([ps[i].kids[0]]):
-                ps[i].kids[0] = mk("noann", "", d.line, [])
+                put_kid(ps[i], 0, mk("noann", "", d.line, []))
                 f.anys.append(ps[i].s)
         if not init and self.any_in([d.kids[1]]):
             a = self.parse_expr(d.kids[1].s) if d.kids[1].kind == "str" else d.kids[1]
@@ -1641,7 +1641,7 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
             # annotated Any, retaining the concrete send and return types of the others.
             genann = has_kind(d.kids[2], "yield") and a.kind == "index" and self.typing_ref(a.kids[0]) in ["Generator", "Iterator", "Iterable"]
             if not genann:
-                d.kids[1] = mk("noann", "", d.line, [])
+                put_kid(d, 1, mk("noann", "", d.line, []))
                 f.anys.append("")
     elif (cls == "" or tok or init) and not f.prop and f.acc == "" and not f.extern and not f.export and not f.pyexport:
         # in a module that compiles Any as dyn: an annotation that mentions Any where no Any value
@@ -1652,7 +1652,7 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
         for i in range(len(ps)):
             pa = ps[i].kids[0]
             if not (cls != "" and i == 0 and f.deco != "staticmethod") and self.any_in([pa]) and (d.s == "__exit__" or self.ann(pa).startswith("!")):
-                ps[i].kids[0] = mk("noann", "", d.line, [])
+                put_kid(ps[i], 0, mk("noann", "", d.line, []))
                 f.anys.append(ps[i].s)
         if not init and self.any_in([d.kids[1]]):
             # (a generator's -> Any too, but Generator[...] and Iterator[...], whose Any items are
@@ -1661,14 +1661,14 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
             gen = has_kind(d.kids[2], "yield")
             genann = gen and ra.kind == "index" and self.typing_ref(ra.kids[0]) in ["Generator", "Iterator", "Iterable"]
             if (gen and not genann) or (not gen and self.ann(d.kids[1]).startswith("!")):
-                d.kids[1] = mk("noann", "", d.line, [])
+                put_kid(d, 1, mk("noann", "", d.line, []))
                 f.anys.append("")
     if cls != "" and (d.s == "__iter__" or d.s == "__next__") and not has_kind(d.kids[2], "yield") and self.any_in([d.kids[1]]) and (not self.dyn_policy(d.line) or d.s == "__iter__"):
         # These protocols already infer an omitted return from their body. An Any return
         # (also Iterator[Any]) uses that path, without making their parameters templates.
         # Generator annotations retain their separate yield, send and return channels. (So does
         # __iter__'s in a module that compiles Any as dyn: iter() takes no Any value yet, #773)
-        d.kids[1] = mk("noann", "", d.line, [])
+        put_kid(d, 1, mk("noann", "", d.line, []))
         f.anys.append("")
     tvbad = f"method '{d.s}' of class '{short(cls)}' mentions TypeVar '{short(tv)}', which is not supported: {d.s}() is not a template (another method whose parameters mention a TypeVar is, compiled for each call's argument types)"
     if tv != "" and cls != "" and not tok and not self.lib:
@@ -1743,7 +1743,7 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
             continue
         f.params.append(p.s)
         if self.seq_default(p, d):
-            p.kids[1] = mk("list", "", p.kids[1].line, [])  # (see seq_default)
+            put_kid(p, 1, mk("list", "", p.kids[1].line, []))  # (see seq_default)
         f.defaults.append(p.kids[1])
         f.dglob.append("")
         f.dtypes.append("")
@@ -1859,9 +1859,9 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
         f.ret = ""
     for i in range(len(held)):
         if held[i].kind == "def":
-            held[i].kids[1] = anns[i]
+            put_kid(held[i], 1, anns[i])
         else:
-            held[i].kids[0] = anns[i]
+            put_kid(held[i], 0, anns[i])
     return f
 
 def gen_tv_plan(self, f: FnInfo, ps: list[Node], ret: Node, tvs: list[str]) -> None:
@@ -2107,8 +2107,8 @@ def gen_class_fields(self, ci: ClassInfo) -> None:
         ci.ftypes["__slots__"] = t
         ci.fdefault["__slots__"] = slot_node
         if st.kind == "assign":
-            st.kind = "annassign"
-            st.kids = [st.kids[0], noann, slot_node]
+            put_kind(st, "annassign")
+            put_kids(st, [st.kids[0], noann, slot_node])
         ci.slotlimit = ci.exc == "" and (ci.base not in self.classes or self.classes[ci.base].slotlimit)
         # A slot's descriptor cannot coexist with a class variable or method of
         # that name. Reject shadowing inherited descriptors too.
@@ -2247,8 +2247,8 @@ def gen_class_fields(self, ci: ClassInfo) -> None:
                 t = "int"
             self.add_field(ci, st.kids[0].s, t)
             ci.fdefault[st.kids[0].s] = st.kids[1]
-            st.kind = "annassign"  # (its s stays "Final" where typing_forms made it of x: Final = v)
-            st.kids = [st.kids[0], mk("noann", "", st.line, []), st.kids[1]]
+            put_kind(st, "annassign")  # (its s stays "Final" where typing_forms made it of x: Final = v)
+            put_kids(st, [st.kids[0], mk("noann", "", st.line, []), st.kids[1]])
         elif st.kind == "class" or st.kind == "subclass":
             # (Loader's nested_classes made the others classes of the module)
             self.err(f"class {short(ci.name)}.{st.s} is not supported: a class nests classes in the body of a class statement of a module's body (not of an if or try statement), but not of an enum class or a generic class of PEP 695")
@@ -2518,7 +2518,7 @@ def gen_dc_field(self, ci: ClassInfo, st: Node) -> None:
     if len(dflt) > 0 and name in ci.factory:
         self.err("cannot specify both default and default_factory")  # (CPython's ValueError)
     ci.fopts[name] = o
-    st.kids = st.kids[:2] + dflt
+    put_kids(st, st.kids[:2] + dflt)
 
 def gen_dc_factory(self, ci: ClassInfo, fl: str) -> None:
     # field fl's default_factory: a static method of the class, fl.factory, compiled if called,

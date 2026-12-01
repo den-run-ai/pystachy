@@ -81,9 +81,11 @@ bytes or a named refusal carrying optional fallback LLVM text.
 
 `PipelineState` enforces the stage order. It rejects premature or repeated
 lowering, repeated stages, and attempts to continue a stage that failed or
-requested an inference retry. `PreparedProgram` borrows mutable ASTs and is owned
-by the generator that prepared it; another generator cannot discover it. The
-driver retains a fresh loader and generator for every retry. These guards do not
+requested an inference retry. `PreparedProgram` borrows the loaded ASTs and is owned
+by the generator that prepared it; another generator cannot discover it. Every retry
+gets a fresh generator. It reuses the loaded program once the driver has undone the
+earlier attempt's logged writes to it ([frontend](internals.md#frontend-and-specialization)).
+These guards do not
 make a generator reusable, concurrent or independent of process-global state.
 Consumers must not mutate retained IR or configuration between stages.
 

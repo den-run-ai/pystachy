@@ -1692,6 +1692,7 @@ class Gen:
         self.idtry = True  # try checked identity-inert module hints on this pass
         self.idhint: dict[str, bool] = {}  # hinted modules excluded from tracking
         self.idevent = ""
+        self.idhinted = True  # (whether idevent's crossing may involve a hinted module)
         self.idsplit: dict[str, bool] = {}
         # the number of stores into each such slot (a new binding) that the compiler has emitted in
         # the function being compiled: a value read before one crosses with the box its slot held
@@ -2338,8 +2339,8 @@ class Gen:
     def global_identity(self, name: str) -> bool:
         return dynamic_global_identity(self, name)
 
-    def identity_event(self, why: str) -> None:
-        dynamic_identity_event(self, why)
+    def identity_event(self, why: str, hinted: bool = True) -> None:
+        dynamic_identity_event(self, why, hinted)
 
     def identity_free(self, t: str) -> bool:
         return dynamic_identity_free(self, t)

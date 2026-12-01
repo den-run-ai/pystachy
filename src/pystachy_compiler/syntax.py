@@ -34,6 +34,112 @@ class Node:
 NOKIDS: list[Node] = []
 
 
+# What a compilation writes into the syntax tree its loader built. Past the loader and the parser,
+# code writes a node it did not make only through put_kids, put_kid, add_kid, put_kind, put_s,
+# put_chk, put_mchk and put_memo (tools/check_node_writes.py). While WRITING[0], each logs the value
+# it replaces, and undo_writes restores them, last first: the driver gives an inference attempt
+# after the first the tree as its loader built it, without parsing the program again.
+W_KIDS = 0  # n.kids replaced: old is the list it held
+W_KID = 1  # list old[i] replaced: was is the node it held
+W_ADDED = 2  # nodes added to list old, which held i
+W_KIND = 3
+W_S = 4
+W_CHK = 5  # i: 1 where it was set
+W_MCHK = 6
+W_MEMO = 7
+
+
+class Write:
+    def __init__(self, what: int, n: Node, old: list[Node], was: Node, s: str, i: int) -> None:
+        self.what = what
+        self.n = n
+        self.old = old
+        self.was = was
+        self.s = s
+        self.i = i
+
+
+WRITING: list[bool] = [False]
+WRITES: list[Write] = []
+NOWRITE = Node("", "", 0, [])  # (a Write's node where it records none)
+
+
+def put_kids(n: Node, kids: list[Node]) -> None:
+    if WRITING[0]:
+        WRITES.append(Write(W_KIDS, n, n.kids, NOWRITE, "", 0))
+    n.kids = kids
+
+
+def put_kid(n: Node, i: int, k: Node) -> None:
+    # n.kids[i] = k, i from the end where it is negative
+    at = i + len(n.kids) if i < 0 else i
+    if WRITING[0]:
+        WRITES.append(Write(W_KID, NOWRITE, n.kids, n.kids[at], "", at))
+    n.kids[at] = k
+
+
+def add_kid(n: Node, k: Node) -> None:
+    if WRITING[0]:
+        WRITES.append(Write(W_ADDED, NOWRITE, n.kids, NOWRITE, "", len(n.kids)))
+    n.kids.append(k)
+
+
+def put_kind(n: Node, kind: str) -> None:
+    if WRITING[0]:
+        WRITES.append(Write(W_KIND, n, NOKIDS, NOWRITE, n.kind, 0))
+    n.kind = kind
+
+
+def put_s(n: Node, s: str) -> None:
+    if WRITING[0]:
+        WRITES.append(Write(W_S, n, NOKIDS, NOWRITE, n.s, 0))
+    n.s = s
+
+
+def put_chk(n: Node, chk: bool) -> None:
+    if WRITING[0]:
+        WRITES.append(Write(W_CHK, n, NOKIDS, NOWRITE, "", 1 if n.chk else 0))
+    n.chk = chk
+
+
+def put_mchk(n: Node, mchk: str) -> None:
+    if WRITING[0]:
+        WRITES.append(Write(W_MCHK, n, NOKIDS, NOWRITE, n.mchk, 0))
+    n.mchk = mchk
+
+
+def put_memo(n: Node, memo: int) -> None:
+    if WRITING[0]:
+        WRITES.append(Write(W_MEMO, n, NOKIDS, NOWRITE, "", n.memo))
+    n.memo = memo
+
+
+def undo_writes() -> None:
+    # the tree as its loader built it, before the writes WRITES logged
+    j = len(WRITES) - 1
+    while j >= 0:
+        w = WRITES[j]
+        if w.what == W_KIDS:
+            w.n.kids = w.old
+        elif w.what == W_KID:
+            w.old[w.i] = w.was
+        elif w.what == W_ADDED:
+            while len(w.old) > w.i:
+                w.old.pop()
+        elif w.what == W_KIND:
+            w.n.kind = w.s
+        elif w.what == W_S:
+            w.n.s = w.s
+        elif w.what == W_CHK:
+            w.n.chk = w.i == 1
+        elif w.what == W_MCHK:
+            w.n.mchk = w.s
+        else:
+            w.n.memo = w.i
+        j -= 1
+    WRITES.clear()
+
+
 def private_name(name: str, cls: str, only: list[str]) -> str:
     # CPython's lexical mangling. A generic class's header mangles only its type parameters;
     # other scopes pass no restriction. Dotted import paths and dunders keep their spelling.

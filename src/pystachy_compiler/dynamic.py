@@ -28,7 +28,7 @@ from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, owner, retoken, short
 from src.pystachy_compiler.reflection import comparison_dict_guard, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
 from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
-from src.pystachy_compiler.syntax import Node, has_kind, made_var, mentions, mk
+from src.pystachy_compiler.syntax import Node, has_kind, made_var, mentions, mk, put_memo
 from src.pystachy_compiler.utils import ListLayout, builtin_key, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
 
 DYN = "dyn"
@@ -189,11 +189,15 @@ def gen_global_identity(self, name: str) -> bool:
     return dynamic_program() and owner(name) not in self.idoff
 
 
-def gen_identity_event(self, why: str) -> None:
+def gen_identity_event(self, why: str, hinted: bool = True) -> None:
     # a crossing between code that tracks numeric identity and code that does not, which could
     # carry a number's identity (identity_modules): retry without hints first, then
-    # with every module tracking if the ordinary split also finds such a crossing
+    # with every module tracking if the ordinary split also finds such a crossing. hinted: whether
+    # an identity-inert module may be on either side; a crossing between two modules that neither
+    # is hinted crosses the same way in the closure without hints, so the driver goes straight to
+    # every module tracking (idhinted)
     self.idevent = why
+    self.idhinted = hinted
     raise Rejoin()
 
 
@@ -262,7 +266,7 @@ def gen_identity_call(self, f: FnInfo) -> None:
         return
     if here in self.idoff and all(self.identity_free(t) for t in f.ptypes) and (self.identity_free(f.ret) or numeric_identity(f.ret)):
         return
-    self.identity_event(f"call of {f.name}()")
+    self.identity_event(f"call of {f.name}()", False)  # (neither side is hinted: see above)
 
 
 def gen_identity_global(self, name: str, t: str, store: bool) -> None:
@@ -279,7 +283,7 @@ def gen_identity_global(self, name: str, t: str, store: bool) -> None:
         return
     if here in self.idoff and (self.identity_free(t) or (not store and numeric_identity(t))):
         return
-    self.identity_event(f"module variable {name}")
+    self.identity_event(f"module variable {name}", False)
 
 
 def gen_identity_field(self, ci: ClassInfo, t: str, store: bool) -> None:
@@ -295,7 +299,7 @@ def gen_identity_field(self, ci: ClassInfo, t: str, store: bool) -> None:
         return
     if here in self.idoff and (self.identity_free(t) or (not store and numeric_identity(t))):
         return
-    self.identity_event(f"attribute of {ci.name}")
+    self.identity_event(f"attribute of {ci.name}", False)
 
 
 def gen_identity_box(self, v: Val, t: str) -> None:
@@ -313,14 +317,15 @@ def gen_identity_box(self, v: Val, t: str) -> None:
             self.identity_event(f"{t} object as an Any value")
     if here == "?" or here not in self.idoff:
         return
+    hinted = here in self.idhint
     if (t == "int" or t == "float") and v.idfrom == "" and v.idslot == "" and not v.lit:
-        self.identity_event("number as an Any value")
+        self.identity_event("number as an Any value", hinted)
     if is_gen(t) and not self.identity_free(gelem(t)):
         # Dynamic iterator dispatch must not interpret an untracked numeric
         # promise as a box. Nested generators can expose that channel later.
-        self.identity_event("generator as an Any value")
+        self.identity_event("generator as an Any value", hinted)
     if is_fn(t) or (is_callable(t) and not self.identity_free(t)):
-        self.identity_event("function as an Any value")
+        self.identity_event("function as an Any value", hinted)
 
 
 def gen_rtdata(self, sym: str) -> str:
@@ -3522,7 +3527,7 @@ def gen_dyn_type_module(self, v: Val) -> Val:
 def gen_dyn_bound(self, v: Val, bound: bool) -> str:
     # a typed sequence's slice's bound (or, not bound, its step) that is an Any value (slice_dyn):
     # an int's or a bool's value, None as an omitted one, else CPython's TypeError; a given bound of
-    # -2**63 is -2**63 + 1, as slice_bound clamps it (runtime.c's dbound for an Any value's slice)
+    # -2**63 is -2**63 + 1, as slice_bound clamps it (runtime.py's dyn_bound for an Any value's slice)
     return index_bound(self, index_value(self, v), bound)
 
 
@@ -3553,7 +3558,7 @@ def index_bound(self, v: Val, bound: bool) -> str:
 def gen_dyn_slice(self, o: Val, bs: list[Node]) -> Val:
     # o[lo:hi:st] for a dyn o, bs its bounds and step (omit nodes where omitted, no step where no
     # second colon): their values, evaluated in turn, as Any values (None where omitted), which
-    # runtime.c's pys_dyn_slice converts once it has tested o, as CPython's sequences do (an
+    # runtime.py's pys_dyn_slice converts once it has tested o, as CPython's sequences do (an
     # object's __getitem__ would take a slice object, which Pystachy does not have)
     vs = [o]
     for i in range(3):
@@ -5431,7 +5436,7 @@ def gen_dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
         self.raise_("NotImplementedError", msg.v)
         return
     if key == "update":
-        # (another dict's items, or pairs, by the box's type: runtime.c's pys_dyn_update)
+        # (another dict's items, or pairs, by the box's type: runtime.py's pys_dyn_update)
         self.rt("pys_dyn_update", "void", [f"ptr {ps[1].v}", f"ptr {o.v}"])
         self.ret_(Val("null", "None"))
         return
@@ -5979,7 +5984,7 @@ def gen_dyn_update(self, d: Val, x: Val) -> None:
     # d.update(x), d |= x and dict(x) of a dict of Any values d and an Any value x, as CPython's
     # dict_update_arg merges x: a dict's items; an object's whose class has keys, by its keys()
     # and its [] (dyn_merge_arm, PyDict_Merge's of a mapping); else the pairs its iteration gives
-    # (dyn_fallback: runtime.c's pys_dyn_update)
+    # (dyn_fallback: runtime.py's pys_dyn_update)
     self.dyn_call(self.dyn_dispatcher("update", [DYN, "dict[dyn,dyn]"], "None", "keys"), [x, d])
 
 
@@ -6310,7 +6315,7 @@ def gen_dyn_dry(self, e: Node) -> str:
     if j >= 0 and j < len(self.dmemo) and self.dmemo[j] is e:
         return self.dmemot[j]
     t = self.dry(e, "")
-    e.memo = len(self.dmemo) + 1
+    put_memo(e, len(self.dmemo) + 1)
     self.dmemo.append(e)
     self.dmemot.append(t)
     return t
