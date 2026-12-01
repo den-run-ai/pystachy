@@ -28,7 +28,7 @@ export function workersAvailable() {
 // (executionTimeoutMs) and a page keeps running; on this thread tools must answer synchronously.
 // runtime, compiler and library replace the package's artifacts; compilerEnv sets the compiler's
 // variables (WASM_LINES=0: no line table, so a traceback shows only the line that raised);
-// compileMemoryLimit caps each compile's memory in bytes (default 1 GiB: past it, MemoryError).
+// compileMemoryLimit caps each compile's memory in bytes (default 256 MiB: past it, MemoryError).
 //
 // execute(source, options) compiles and runs source and resolves to { status, stdout, stderr },
 // the program's output as text. A compile error resolves too, with its diagnostics as stderr and

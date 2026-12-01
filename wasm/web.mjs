@@ -102,9 +102,10 @@ export function loadArtifacts({ runtime, compiler, library }) {
 // memory, and no files but those. compilerEnv: variables for the compiler (WASM_LINES=0 omits
 // the lines section that tracebacks read). warm() compiles and runs a small program, so that the
 // next call skips the first call's costs.
-// compileMemoryLimit caps the compiler's memory in each compile (default 1 GiB): past it the
-// compile fails with MemoryError rather than grow toward the engine's 4 GiB.
-export const COMPILE_MEMORY_LIMIT = 2 ** 30;
+// compileMemoryLimit caps the compiler's memory in each compile (default 256 MiB: every compile of
+// the test corpus but two nesting stress tests fits): past it the compile fails with MemoryError
+// rather than grow toward the engine's 4 GiB.
+export const COMPILE_MEMORY_LIMIT = 256 * 2 ** 20;
 export function createWebCodeMode({ runtime, compiler, library, compilerEnv = {}, compileMemoryLimit = COMPILE_MEMORY_LIMIT }) {
   checkMemoryLimit(compileMemoryLimit);
   let ready;
@@ -151,7 +152,8 @@ export function createWebCodeMode({ runtime, compiler, library, compilerEnv = {}
   }
 
   // Compile and run WARMUP, so later calls skip V8's first compile of the functions they share
-  // with it (V8 compiles a Wasm function when it first runs); rejects if WARMUP fails.
+  // with it (V8 compiles a Wasm function when it first runs) and, on this thread, its optimization
+  // of the compiler's longest functions, which an import makes it start; rejects if WARMUP fails.
   async function warm() {
     const status = await run(await compile(WARMUP), { tools: new Map([["warm", () => "a\nb,c"]]) });
     if (status !== 0) throw new Error(`the code mode warmup exited with ${status}`);
@@ -162,6 +164,7 @@ export function createWebCodeMode({ runtime, compiler, library, compilerEnv = {}
 
 // A snippet with a tool call, a class, a typed function, a dict, a comprehension and str methods
 const WARMUP = `from codemode import call
+import json
 class Item:
     def __init__(self, name: str, count: int) -> None:
         self.name = name
@@ -172,5 +175,5 @@ def tally(names: list[str]) -> dict[str, int]:
         seen[name] = seen.get(name, 0) + len(name.strip().split(","))
     return seen
 items = [Item(name, i) for i, name in enumerate(call("warm", "").split("\\n"))]
-print(tally([item.name for item in items]), sum(item.count for item in items), f"{len(items)}")
+print(tally([item.name for item in items]), sum(item.count for item in items), f"{len(items)}", json.loads("[1, 2.5]"))
 `;

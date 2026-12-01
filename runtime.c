@@ -241,7 +241,15 @@ static inline int opt_in(void) { if (pys_plain) opt_in_trap(); return 1; }
 #define SMALL 8200                     /* largest size class */
 #define MQ 16                          /* ranges marking prefetches before it scans them (a power of two) */
 #define NK 80                          /* free lists: 40 classes x {scanned, atomic} */
+#ifdef WASI_GC_SAFEPOINTS
+/* The compiler built as Wasm (below): its heap is linear memory, which never gives a page back, so the
+   heap's peak is what a compile costs its host, and most compiles allocate less than 32 MiB in all: one
+   that imports json took 30.6 MiB without ever collecting, and takes 19.9 MiB with one collection of
+   4 ms; one that imports re goes from 73 MiB to 52 MiB for seven collections more (0.07 s in 0.8 s) */
+#define GC_MIN ((I)16 << 20)
+#else
 #define GC_MIN ((I)32 << 20)           /* least allocation between collections */
+#endif
 #define BIG_MIN ((I)4 << 20)           /* least pointer-free large-object allocation between them */
 typedef uintptr_t __attribute__((may_alias)) W;   /* a heap or stack word: aliases every type */
 typedef struct Seg Seg;
@@ -477,9 +485,12 @@ static I os_page(void) {               /* the system's page size; 0 if unusable 
 static void heap_add(I bytes) { if ((gc_heap += bytes) > gc_peak) gc_peak = gc_heap; }
 static char *map_pages(I bytes) {      /* bytes (whole system pages) of zero pages, aligned to REGION */
 #ifdef __wasi__
-  /* (WASI, wasm/README.md: linear memory has no mappings; the C library's allocator gives the aligned
-     pages, and munmap, of a whole mapping only, frees them: wasm/wasi_stubs.c) */
-  char *z = aligned_alloc(REGION, (size_t)bytes);
+  /* (WASI, wasm/README.md: linear memory has no mappings; the C library's allocator gives the
+     pages, and munmap, of a whole mapping only, frees them: wasm/wasi_stubs.c. Aligned to a page of
+     the collector's map, as the static first region is: nothing there needs a region's own alignment,
+     and aligned_alloc(REGION) left the 2 MiB before each region unused, so that linear memory grew
+     to twice the heap) */
+  char *z = aligned_alloc(PAGE, (size_t)bytes);
   if (!z) oom();
   return memset(z, 0, (size_t)bytes);
 #endif

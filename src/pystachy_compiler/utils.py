@@ -59,8 +59,9 @@ def generator_slots(protocol: bool, promoting: bool, identity: bool) -> int:
 def safepoint() -> None:
     # A point where the compiler built as Wasm may collect: its runtime collects nowhere else
     # (wasm/build.sh compiler-wasm), so wasm/spill_roots.py keeps frames only on the calls that
-    # can reach one. Between statements, after each module's parse and for each function the
-    # Wasm backend converts or emits: speculative compiling (dry) keeps what it restores
+    # can reach one. Between statements, after each module's parse, for each function the
+    # optimizing and exception passes finish, and for each function and each phase of one that
+    # the Wasm backend converts or emits: speculative compiling (dry) keeps what it restores
     # reachable. Natively a collection if one is due, which allocation has already started;
     # CPython runs none
     if sys.implementation.name == "pystachy":
