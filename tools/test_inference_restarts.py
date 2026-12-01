@@ -93,6 +93,15 @@ class InferenceRestarts(unittest.TestCase):
             return subprocess.run([sys.executable, str(TOOL), str(program)], cwd=ROOT, env=environment(),
                                   capture_output=True, text=True, timeout=120)
 
+    def test_library_imports_need_one_attempt(self):
+        # (a restart in lib/ compiles every program that imports it twice: threading's _RLock.acquire
+        # returned 1 and then a bool, a join each program found again, #1804)
+        for module in ("threading", "logging"):
+            with self.subTest(module=module):
+                result = self.restarts(f"import {module}\n")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, "1 inference attempt\n")
+
     def test_names_the_join_and_the_error_that_restarted(self):
         result = self.restarts(REUSED)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -101,6 +110,19 @@ class InferenceRestarts(unittest.TestCase):
         self.assertRegex(lines[0], r"^restart 1: Rejoin after .*/program\.py:7: ")
         self.assertRegex(lines[1], r"^  join \S*run\|k: union\[int,str\]$")
         self.assertEqual(lines[-1], "2 inference attempts")
+
+    def test_library_cursors_need_no_join(self):
+        # (lib's decimal format spec and the json_repair port's number scan annotate the locals and
+        # field that their promoting modules widen to a promoting int: inference found each only by
+        # compiling every program that reaches them a second time, #1804)
+        result = self.restarts('from decimal import Decimal\nprint(format(Decimal("1.25"), ">8.1f"))\n')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, "1 inference attempt\n")
+        repair = subprocess.run([sys.executable, str(TOOL), "tests/programs/apps/port_json_repair_depth.py"], cwd=ROOT,
+                                env=environment(PYSTACHY_PATH=str(ROOT / "ports")), capture_output=True, text=True,
+                                timeout=300)
+        self.assertRegex(repair.stdout, r"\d+ inference attempts?\n$", repair.stdout + repair.stderr)
+        self.assertNotIn(" join ", repair.stdout)
 
     def test_distinct_names_need_one_attempt(self):
         # (the negative control: the same program with the second loop's variable renamed)
