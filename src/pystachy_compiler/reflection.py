@@ -1189,8 +1189,12 @@ def gen_refl_const_names(self, it: Node) -> list[str] | None:
         return lits
     if it.kind == "name" and not it.chk:
         return self.refl_bound_once(it.s)
-    if self.refl_dir_of(it) is not None:
-        return []  # (dir(x)'s, once x is evaluated: refl_unroll_for)
+    dx = self.refl_dir_of(it)
+    if dx is not None:
+        # (dir(x)'s, once x is evaluated: refl_unroll_for; but those of an Any x are the run-time
+        # names its getattr() takes, in a loop over the list dir() makes of them)
+        anyx = self.static_type(dx) == "dyn" if dx.kind == "name" else self.dyn_policy(self.line) and self.dry(dx) == "dyn"
+        return None if anyx else []
     return None
 
 
@@ -1763,6 +1767,7 @@ class RText:
         self.o = o
         self.known = known  # (o is a template's parameter whose argument is no None)
         self.sel = ""  # getattr: the slot of the arm taken (refl_lookup)
+        self.attr = False  # vars: written x.__dict__ (an Any x's error is AttributeError: dyn_vars)
         self.arms: list[RArm] = []
 
 
@@ -1794,6 +1799,11 @@ def gen_refl_defer(self, n: Node) -> Val:
     if x is not None:
         o = self.refl_dict_operand(n, x)
         r = RText("vars", o, True)
+        r.attr = n.kind == "attr"
+        if o.t == "dyn":
+            # (an Any value without a __dict__ raises as it is evaluated, before the arguments after
+            # it are; its text is made from its attributes as its consumer converts it)
+            self.dyn_vars(o, r.attr)
     else:
         r = self.refl_lookup(n)
     self.refltexts.append(r)
@@ -1804,6 +1814,8 @@ def gen_refl_finish(self, v: Val, conv: str) -> Val:
     # the text of deferred value v (refl_defer): str() of it (conv "str"), or repr() ("repr")
     r = self.refltexts[int(v.v)]
     if r.kind == "vars":
+        if r.o.t == "dyn":
+            return self.repr(self.dyn_vars(r.o, r.attr))  # (an Any value's: a copy of its attributes now)
         return self.refl_vars_text(r.o, r.known)
     return self.refl_lookup_text(r, conv)
 
@@ -1812,6 +1824,10 @@ def gen_refl_dict_operand(self, n: Node, x: Node) -> Val:
     # the object of vars(x) or x.__dict__ (n), evaluated: None raises CPython's error there, and
     # each class it may have must have a __dict__ whose order is known (refl_dict_order)
     o = self.expr(x, "")
+    if o.t == "dyn" and refl_named_class(self, x):
+        self.err(f"vars() argument must have __dict__ attribute: of a {typestr('type[' + x.s + ']')}, it is not supported (#486)")
+    if o.t == "dyn":
+        return o  # (an Any value's object: its dispatcher checks it, dyn_vars)
     known = self.knownobj(x)
     if o.t == "exc" or (o.t in self.classes and self.classes[o.t].exc != ""):
         self.err("vars() and __dict__ of an exception object are not supported (#486)")
@@ -1836,6 +1852,8 @@ def gen_refl_unroll_dict(self, n: Node, d: Node, x: Node, m: str) -> None:
     tgt = n.kids[0]
     body = n.kids[2].kids
     o = self.refl_dict_operand(d, x)
+    if o.t == "dyn":
+        self.err("a loop over vars() or __dict__ of an Any value is not supported: loop over a copy, dict(vars(x)) (#489)")
     if refl_scoped(n.kids[2]):
         self.err("a loop over vars() or __dict__ whose body defines a function, lambda or class is not supported (#486)")
     leaves = self.refl_split(o, True)
@@ -1971,6 +1989,10 @@ def gen_refl_dir(self, x: Node) -> Val:
     # class it may have; a field __init__ may leave unassigned is listed where its flag is set
     o = self.expr(x, "")
     known = self.knownobj(x)
+    if o.t == "dyn" and refl_named_class(self, x):
+        self.err(f"dir() of a {typestr('type[' + x.s + ']')} is not supported (#486)")
+    if o.t == "dyn":
+        return self.dyn_dir(o)  # (by its box's exact class: dynamic.py)
     if o.t == "exc" or (o.t in self.classes and self.classes[o.t].exc != "") or o.t == "file" or o.t.startswith("fn[") or o.t.startswith("callable["):
         self.err(f"dir() of a {typestr(o.t)} is not supported (#486)")
     vals: list[Val] = []
@@ -1978,23 +2000,39 @@ def gen_refl_dir(self, x: Node) -> Val:
     end = self.label()
     for lf in self.refl_split(o, known):
         self.place(lf.label)
-        names = self.refl_dir_names(lf.c)
-        r = self.rt("pys_list_new", "ptr", [f"i64 {len(names)}"], t="list[str]")
-        for nk in names:
-            if lf.c in self.classes and not self.refl_listed(lf.c, nk):
-                yes = self.label()
-                no = self.label()
-                self.cbr(self.mem_load(Val(self.fgep(lf.v, self.classes[lf.c].fflag[nk[0]]), "&bool")).v, yes, no)
-                self.place(yes)
-                self.list_write("list.append", [Val(r, "list[str]"), Val(self.to_slot(Val(self.sconst(nk[0]), "str")), "*str")])
-                self.br(no)
-                self.place(no)
-            else:
-                self.list_write("list.append", [Val(r, "list[str]"), Val(self.to_slot(Val(self.sconst(nk[0]), "str")), "*str")])
-        vals.append(Val(r, "list[str]"))
+        vals.append(refl_dir_list(self, lf.c, lf.v))
         blocks.append(self.cur)
         self.br(end)
     return self.refl_phi(vals, blocks, end, "dir()")
+
+
+def refl_dir_list(self, c: str, v: Val) -> Val:
+    # dir() of value v of exact type c: a new list of its names (refl_dir_names), a field __init__
+    # may leave unassigned where its flag is set
+    names = self.refl_dir_names(c)
+    r = self.rt("pys_list_new", "ptr", [f"i64 {len(names)}"], t="list[str]")
+    for nk in names:
+        if c in self.classes and not self.refl_listed(c, nk):
+            yes = self.label()
+            no = self.label()
+            self.cbr(self.mem_load(Val(self.fgep(v, self.classes[c].fflag[nk[0]]), "&bool")).v, yes, no)
+            self.place(yes)
+            self.list_write("list.append", [Val(r, "list[str]"), Val(self.to_slot(Val(self.sconst(nk[0]), "str")), "*str")])
+            self.br(no)
+            self.place(no)
+        else:
+            self.list_write("list.append", [Val(r, "list[str]"), Val(self.to_slot(Val(self.sconst(nk[0]), "str")), "*str")])
+    return Val(r, "list[str]")
+
+
+def refl_dir_ok(self, c: str) -> bool:
+    # can dir() list the names of an object of exact type c without an error: those of the classes
+    # refl_supported takes (an Any value's dir(), which has no compile-time error to give, raises
+    # NotImplementedError for another)
+    if c not in self.classes:
+        return True
+    ci = self.classes[c]
+    return not (ci.exc != "" or c in self.nts or c.startswith(ITERS + "$") or c == RANGEC or c == COMPLEXC or self.iterabc_derived(c) or ci.mod in GLUE or opaque_class(ci, self.libdir) or ci.bad != "")
 
 
 def gen_refl_dir_of(self, it: Node) -> Node | None:
@@ -2014,10 +2052,11 @@ def gen_refl_dict_copy(self, d: Node) -> Val:
         self.err("internal error: refl_dict_copy of no __dict__")
         return Val("", "")
     o = self.refl_dict_operand(d, x)
+    if o.t == "dyn":
+        return self.dyn_vars(o, d.kind == "attr")  # (an Any value's: a dict of Any values)
     leaves = self.refl_split(o, True)
     types: list[Val] = []
     for lf in leaves:
-        ci = self.classes[lf.c]
         for fl in self.refl_dict_order(lf.c):
             types.append(Val("", self.field_type(lf.c, fl)))
     vt = self.refl_join(types, f"the values of vars() of {typestr(o.t)}") if len(types) > 0 else "int"
@@ -2027,27 +2066,33 @@ def gen_refl_dict_copy(self, d: Node) -> Val:
     end = self.label()
     for lf in leaves:
         self.place(lf.label)
-        ci = self.classes[lf.c]
-        ov = Val(lf.v.v, lf.c)
-        r = self.expr(mk("dict", "", self.line, []), dt)
-        for fl in self.refl_dict_order(lf.c):
-            nxt = ""
-            if fl in ci.fflag and lf.c + "." + fl not in self.cvars:
-                # (a field __init__ may leave unassigned: where its flag is set)
-                go = self.label()
-                nxt = self.label()
-                self.cbr(self.mem_load(Val(self.fgep(ov, ci.fflag[fl]), "&bool")).v, go, nxt)
-                self.place(go)
-            kv = targs(dt)  # (["dyn", "dyn"] where the values are Any values or containers: ctype)
-            v = self.list_hold(self.getfield(ov, self.field(ov, fl), fl, True), kv[1])  # (a tuple of ints as the dict holds it, a promoting int as a dict of ints does: bigints.py)
-            self.dict_store(r.v, self.to_slot(self.store_key(Val(self.sconst(refl_field_name(ci, fl, self.libdir)), "str"), kv[0])), v, kv)
-            if nxt != "":
-                self.br(nxt)
-                self.place(nxt)
+        r = refl_vars_into(self, Val(lf.v.v, lf.c), dt)
         vals.append(r)
         blocks.append(self.cur)
         self.br(end)
     return self.refl_phi(vals, blocks, end, "vars()")
+
+
+def refl_vars_into(self, ov: Val, dt: str) -> Val:
+    # a new dict of type dt of the attributes object ov (of its exact class) has now, in the order
+    # of its __dict__ (refl_dict_order): for a copy of vars(), and an Any value's (dyn_vars)
+    ci = self.classes[ov.t]
+    r = self.expr(mk("dict", "", self.line, []), dt)
+    for fl in self.refl_dict_order(ov.t):
+        nxt = ""
+        if fl in ci.fflag and ov.t + "." + fl not in self.cvars:
+            # (a field __init__ may leave unassigned: where its flag is set)
+            go = self.label()
+            nxt = self.label()
+            self.cbr(self.mem_load(Val(self.fgep(ov, ci.fflag[fl]), "&bool")).v, go, nxt)
+            self.place(go)
+        kv = targs(dt)  # (["dyn", "dyn"] where the values are Any values or containers: ctype)
+        v = self.list_hold(self.getfield(ov, self.field(ov, fl), fl, True), kv[1])  # (a tuple of ints as the dict holds it, a promoting int as a dict of ints does: bigints.py)
+        self.dict_store(r.v, self.to_slot(self.store_key(Val(self.sconst(refl_field_name(ci, fl, self.libdir)), "str"), kv[0])), v, kv)
+        if nxt != "":
+            self.br(nxt)
+            self.place(nxt)
+    return r
 
 
 def gen_refl_dict_format(self, d: Node, keys: list[str], fmt: str, what: str) -> Val:
@@ -2058,6 +2103,9 @@ def gen_refl_dict_format(self, d: Node, keys: list[str], fmt: str, what: str) ->
     if x is None:
         return Val("", "")
     o = self.refl_dict_operand(d, x)
+    if o.t == "dyn":
+        self.err(f"{what} formatting of vars() or __dict__ of an Any value is not supported: format a copy, dict(vars(x)) (#489)")
+        return Val("", "")
     vals: list[Val] = []
     blocks: list[str] = []
     end = self.label()
@@ -2518,6 +2566,13 @@ def gen_refl_find(self, c: str, name: Val) -> str:
     return self.rt("pys_refl_find", "i64", [f"ptr {rec}", f"ptr {name.v}"])
 
 
+def refl_named_class(self, x: Node) -> bool:
+    # is x the name of a class of the program: its class object, which a dynamic module holds as
+    # an Any value, where typed code's dir(), vars() and run-time hasattr()/setattr() reject it;
+    # their Any paths, made for objects, keep that rejection
+    return x.kind == "name" and x.s in self.classes and x.s not in self.ltype
+
+
 def gen_refl_hasattr(self, args: list[Node]) -> Val:
     # hasattr(o, name) with a run-time name: per exact class of o, whether its name table holds
     # name, but where name is a field __init__ may leave unassigned (its flag) or a property (its
@@ -2526,6 +2581,8 @@ def gen_refl_hasattr(self, args: list[Node]) -> Val:
     o = self.expr(args[0], "")
     known = self.knownobj(args[0])
     nv = refl_name_str(self, self.refl_runtime_name(args[1], "hasattr"))
+    if o.t == "dyn" and refl_named_class(self, args[0]):
+        self.err(f"hasattr() of a {typestr('type[' + args[0].s + ']')} with a name only the run time knows is not supported (#489)")
     if o.t == "dyn":
         return self.dyn_attr_runtime("has", o, nv, Val("", ""))  # (the name's dispatcher: dynamic.py)
     if o.t == "exc" or (o.t in self.classes and self.classes[o.t].exc != ""):
@@ -2869,6 +2926,8 @@ def gen_refl_setattr_runtime(self, args: list[Node]) -> Val:
     nv = self.refl_runtime_name(args[1], "setattr")
     v = self.expr(args[2], "")
     nv = refl_name_str(self, nv)
+    if o.t == "dyn" and refl_named_class(self, args[0]):
+        self.err(f"setattr() of a {typestr('type[' + args[0].s + ']')} with a name only the run time knows is not supported (#489)")
     if o.t == "dyn":
         return self.dyn_attr_runtime("set", o, nv, v)  # (the name's dispatcher: dynamic.py)
     if o.t == "exc" or (o.t in self.classes and self.classes[o.t].exc != ""):

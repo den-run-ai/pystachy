@@ -1277,9 +1277,22 @@ can still need an explicit `list[Any]` destination.
   stay: `setattr()` of a name the object's class does not have raises `AttributeError`, and
   `hasattr()` of a class or function held in `Any` raises `NotImplementedError`
   (`tests/programs/inference/dynany_attr_runtime_names.py`,
-  `tests/deviations/dynany_attr_runtime_limits.py`). The name may be an `Any` value where the
-  object is typed too (`tests/programs/inference/dynany_attr_name_any.py`). `del` of an attribute
-  of an `Any` value is rejected at compile time. Literal-name `getattr()` is described under
+  `tests/deviations/dynany_attr_runtime_limits.py`). `dir()` of an `Any` value lists the names of
+  its exact class, or of its builtin type, as typed code does, and a loop over them takes each
+  name at run time (`tests/programs/inference/dynany_dir_any.py`); `dir()` of a class or
+  function held in `Any` raises `NotImplementedError`. `vars(x)` and `x.__dict__` of an `Any`
+  object work where typed code prints or copies them: a dict of `Any` values holding its
+  attributes as the text is made or the copy taken, while a value without a `__dict__` raises
+  CPython's error as it is evaluated (`tests/programs/inference/dynany_vars_any.py`). A loop over
+  them or a format of them is rejected at compile time (use a copy, `dict(vars(x))`), and
+  `vars()` of a class or function, of an object whose attribute order typed `vars()` does not
+  know, or of one holding a typed container that cannot become an `Any` value raises
+  `NotImplementedError` (`tests/deviations/dynany_vars_limits.py`). A class the program names
+  keeps typed code's compile-time rejection of `dir()`, `vars()` and a run-time name's
+  `hasattr()` and `setattr()`, though a dynamic module holds it as an `Any` value. The name may
+  be an `Any` value where the object is typed too
+  (`tests/programs/inference/dynany_attr_name_any.py`). `del` of an attribute of an `Any` value
+  is rejected at compile time. Literal-name `getattr()` is described under
   [Literal-name attribute reads](#literal-name-attribute-reads), and the supported forms of
   `iter()`, `next()` and `reversed()` under [Iteration](#iteration).
 
