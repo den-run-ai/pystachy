@@ -9789,6 +9789,13 @@ def dyn_next_hook(o: _rt.Ptr) -> _rt.Ptr:
     return _rt.getp(dtype(o), "DynType.next")
 
 
+@_rt.inline
+@_rt.unchecked
+def dyn_len_hook(o: _rt.Ptr) -> _rt.Ptr:
+    # the compiled __len__ of box o's class, or null
+    return _rt.getp(dtype(o), "DynType.len")
+
+
 @_rt.unchecked
 def dname(x: _rt.Ptr) -> str:
     # the name of box x's type, for an error's text
@@ -10800,7 +10807,7 @@ def pys_dyn_list(o: _rt.Ptr) -> _rt.Ptr:
     # a new list of o's items
     it = pys_dyn_iter(o)  # (__iter__ and its validation precede __len__'s hint)
     k = dkind(o)
-    if not _rt.null(_rt.getp(dtype(o), "DynType.len")):
+    if not _rt.null(dyn_len_hook(o)):
         cap = pys_rt_dyn_user_len(o)
     elif k == 5:
         cap = _rt.get(dlist(o), "List.len")
@@ -10882,7 +10889,7 @@ def dyn_list_extend(a: _rt.Ptr, b: _rt.Ptr) -> None:
             pys_rt_dyn_list_store(a, 0, _rt.ptr(_rt.word(vtuple_items(t), i)), 0)
         return
     it = pys_dyn_iter(b)
-    if not _rt.null(_rt.getp(dtype(b), "DynType.len")) and pys_rt_dyn_user_len(b) > 1152921504606846975:
+    if not _rt.null(dyn_len_hook(b)) and pys_rt_dyn_user_len(b) > 1152921504606846975:
         raise MemoryError
     x = pys_dyn_next(it)
     while not _rt.null(x):
