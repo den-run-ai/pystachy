@@ -9,13 +9,14 @@ from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_
 from src.pystachy_compiler.diagnostics import MAXNEST, RAW, ClassBoxes, NeedHandlers, NeedHierarchy, NeedSliceEH, Rejoin, TupleBoxes, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text
-from src.pystachy_compiler.loader import Loader
+from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
 from src.pystachy_compiler.lower_module import OBJHOOKS, OBJHOOKS_MAIN, address_runtime_ir, jit_alloc, unprofiled_generators
+from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import RENAMED
 from src.pystachy_compiler.parser import Parser
 from src.pystachy_compiler.source_lines import PROGRAM, SourceLines, wanted
 from src.pystachy_compiler.specs import JIT_INLINE, LIBS, LINKDL, MODULES, OPTS, PLATFORM
-from src.pystachy_compiler.syntax import LAMBDAS
+from src.pystachy_compiler.syntax import LAMBDAS, WRITES, WRITING, undo_writes
 from src.pystachy_compiler.utils import optimizations, timing_end, timing_start
 try:
     # A native-only primitive; the CPython-hosted compiler asks its signal module.
@@ -170,6 +171,16 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # compile with (ClassBoxes), after which the program is compiled from the start, as if those
     # reads had never been typed.
     clsany: dict[int, bool] = {}
+    # The program as its loader built it, which an attempt after the first reuses rather than
+    # parsing it again: syntax.WRITES logs what an attempt writes into its tree, and undo_writes
+    # restores the tree (see syntax.put_kids). A restart that changes what the loader reads (keeps,
+    # nokeep) loads the program again.
+    ld = Loader(dirs)
+    mods: list[Mod] = []
+    reload = True
+    fresh = True  # (ld has loaded nothing)
+    parsed = lambdas  # (LAMBDAS[0] after the load)
+    tables = LoadedTables()  # (and its file-index tables)
     while True:
         attempt = timing_start()
         g = Gen()
@@ -188,14 +199,24 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
         g.idfull = idfull
         g.idtry = idtry
         g.clsany = clsany
-        ld = Loader(dirs)
-        ld.ext = ext
-        ld.keeps = keeps
-        ld.nokeep = nokeep
+        if reload and not fresh:
+            ld = Loader(dirs)
+        if reload:
+            ld.ext = ext
+            ld.keeps = keeps
+            ld.nokeep = nokeep
+        fresh = False
         try:
-            loaded = timing_start()
-            mods = ld.program(path, src)
-            timing_end("program.load", loaded)
+            if reload:
+                WRITES.clear()
+                loaded = timing_start()
+                mods = ld.program(path, src)
+                timing_end("program.load", loaded)
+                parsed = LAMBDAS[0]
+                tables = loaded_tables()
+            else:
+                restore_tables(tables)
+            WRITING[0] = True
             # Alternate backends take the finalized IR before LLVM consumes its
             # bodies. Keep their optional LLVM fallback inside the same retry scope.
             if backend is None:
@@ -209,12 +230,15 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                     # Other backends may return or decline without consuming anything.
                     RENAMED.clear()
             diagnostics.TRIAL = False
+            WRITES.clear()
             return result
         except Rejoin as retry:
+            reload = False
             if isinstance(retry, NeedHandlers):
                 for k in ld.newkeeps:
                     keeps[k] = True
                 diagnostics.TRIAL = True
+                reload = True
             elif isinstance(retry, NeedHierarchy):
                 # Class-template instances may now be nominal classes. Recompute joins
                 # and declined dynamic adapters against those layouts; only the monotone
@@ -258,10 +282,12 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                 for k in g.newwant:
                     xwant[k] = True
         except Exception:
+            WRITES.clear()
             if not diagnostics.TRIAL:
                 raise
             # A failed optional-import handler pass retries without those handlers;
             # the object's class and inherited methods are unchanged on every pass.
+            reload = True
             nokeep = True
             diagnostics.TRIAL = False
             keeps = {}
@@ -277,15 +303,19 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             tlate = {}
             clsany = {}
         finally:
+            WRITING[0] = False  # (also where an error ends the compilation: no other one logs)
             timing_end("program.attempt", attempt)
         # (as parsing and lowering found them: the next pass numbers lambdas and
-        # lists C libraries as the first did; Loader.program rebuilds its file-index space)
-        LAMBDAS[0] = lambdas
+        # lists C libraries as the first did, or reuses the load and its count of lambdas;
+        # Loader.program rebuilds its file-index space)
+        LAMBDAS[0] = lambdas if reload else parsed
         RENAMED.clear()
         while len(LIBS) > libs:
             LIBS.pop()
         while len(LINKDL) > linkdl:
             LINKDL.pop()
+        if not reload:
+            undo_writes()
 
 
 def runtime_ir(path: str, src: str, cache: bool) -> str:
