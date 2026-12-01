@@ -618,12 +618,15 @@ operations of an annotated one, so narrow it before other operations; a global o
 is not narrowed by a test, as described above.
 
 Where the only joins a function's body finds are its own unannotated locals, as with
-`total` above, the compiler compiles just that function again instead of the program.
-Joins of globals, fields and returns, of locals in nested functions and generators or that
-a closure captures, and of functions whose first attempt compiled another function, class,
-closure or specialization still compile the program again; so do all joins in a program
-that opts in to [dynamic `Any`](../dynamic-any.md). Either way, the result is that of the
-annotated program.
+`total` above or a local first assigned `None`, or its own inferred return, the compiler
+compiles just that function again instead of the program. Joins of globals, fields and other
+functions' returns, of locals in nested functions and generators or that a closure captures,
+of a recursive function whose result a call already read, and of functions whose first attempt
+compiled another function, class, closure or specialization still compile the program again.
+In a program that opts in to [dynamic `Any`](../dynamic-any.md), so does a function whose
+first attempt made a dispatcher, a boxed class or function, or another dynamic helper, or
+stored an `Any` value in inferred storage. Either way, the result is that of the annotated
+program.
 
 ### `int` values in `float` locations
 
