@@ -3541,6 +3541,9 @@ def gen_dyn_body(self, key: str) -> None:
     if key == "typevalue":
         self.refl_dynamic_type(o)
         return
+    if key == "isdataclass":
+        dyn_is_dataclass_body(self, o)
+        return
     if key == "sametype":
         # Physical descriptors of one generic Python class remain different:
         # only type identity, never payload access, uses their shared origin.
@@ -5358,6 +5361,40 @@ def gen_dyn_hasattr(self, v: Val, a: str) -> Val:
     if not attr_name(a):
         self.err(f"hasattr() of '{a}' on a {tname(v.t)} is not supported")
     return self.dyn_call(self.dyn_dispatcher("hasattr." + a, [DYN], "bool", a), [v])
+
+
+def gen_dyn_is_dataclass(self, o: Val) -> Val:
+    # dataclasses.is_dataclass(o) of an Any o (dyn_is_dataclass_body)
+    return self.dyn_call(self.dyn_dispatcher("isdataclass", [DYN], "bool", ""), [o])
+
+
+def dyn_is_dataclass_body(self, o: Val) -> None:
+    # the body of @dyn.isdataclass: True for an object of a dataclass (its exact class's, as typed
+    # is_dataclass() answers for one) and for the class object of one; False for another value,
+    # as CPython's
+    typ = Val(self.dyn_typeof(o), "dyntype")
+    for c in [x for x in self.dynclasses if self.is_dc(x) and x not in self.nts]:
+        hit = self.label()
+        rest = self.label()
+        self.cbr(self.ptr_cmp("==", typ, Val(self.dyn_type(c), "dyntype")).v, hit, rest)
+        self.place(hit)
+        self.ret_(Val("true", "bool"))
+        self.place(rest)
+    meta = self.label()
+    other = self.label()
+    self.cbr(self.ptr_cmp("==", typ, Val(self.rtdata("pys_dyntype_type"), "dyntype")).v, meta, other)
+    self.place(meta)
+    rec = Val(boxed_class_record(self, o), "%ptr")
+    for c in [x for x in self.classes if "@pys.refl.c." + x in self.reflrecs and self.is_dc(x) and x not in self.nts]:
+        hit = self.label()
+        rest = self.label()
+        self.cbr(self.scalar_cmp("eq", rec, Val(self.refl_record(c), "%ptr")), hit, rest)
+        self.place(hit)
+        self.ret_(Val("true", "bool"))
+        self.place(rest)
+    self.ret_(Val("false", "bool"))
+    self.place(other)
+    self.ret_(Val("false", "bool"))
 
 
 def attr_name(a: str) -> bool:

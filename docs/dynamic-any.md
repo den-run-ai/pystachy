@@ -1210,6 +1210,10 @@ can still need an explicit `list[Any]` destination.
   mutable-container layouts remain unsupported except for the native `list[int]`
   boundary described in [The typed/dynamic contract](#the-typeddynamic-contract).
 
+- `dataclasses.asdict()`, `astuple()`, `fields()` and `replace()` of an `Any` value are rejected
+  at compile time: narrow it to its dataclass with `isinstance()` first. `is_dataclass()` answers
+  for the value at run time (`tests/programs/inference/dynany_is_dataclass.py`).
+
 - Rejected at compile time where an argument is an `Any` value: `hasattr()` and `setattr()` of a
   name only the run time knows, and `del` of an attribute. Literal-name `getattr()` uses
   dynamic attribute lookup, including the default form described under

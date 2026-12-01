@@ -1284,6 +1284,8 @@ def gen_dc_replace(self, args: list[Node]) -> Val:
     if npos != 1 or args[0].kind == "kw":
         self.err("replace() missing 1 required positional argument: 'obj'" if npos == 0 else f"replace() takes 1 positional argument but {npos} were given")
     o = self.expr(args[0], "")
+    if o.t == "dyn":
+        self.err("replace() of an Any value is not supported: narrow it to its dataclass with isinstance() first (#486)")
     if not self.is_dc(o.t) or o.t in self.nts:
         self.err(f"replace() should be called on dataclass instances, not {tname(o.t)}")
     ci = self.classes[o.t]

@@ -242,6 +242,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_type_module as dynamic_dyn_type_module,
     gen_dyn_type_name as dynamic_dyn_type_name,
     gen_dyn_typeof as dynamic_dyn_typeof,
+    gen_dyn_is_dataclass as dynamic_dyn_is_dataclass,
     gen_dyn_types_of as dynamic_dyn_types_of,
     gen_dyn_unary as dynamic_dyn_unary,
     gen_dyn_unbox as dynamic_dyn_unbox,
@@ -2435,6 +2436,9 @@ class Gen:
 
     def dyn_tagged_type(self, v: Val) -> str:
         return dynamic_dyn_tagged_type(self, v)
+
+    def dyn_is_dataclass(self, o: Val) -> Val:
+        return dynamic_dyn_is_dataclass(self, o)
 
     def dyn_typeof(self, v: Val) -> str:
         return dynamic_dyn_typeof(self, v)
