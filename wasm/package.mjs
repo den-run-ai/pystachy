@@ -8,7 +8,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundle } from "./bundle.mjs";
 
@@ -115,6 +115,9 @@ const EXAMPLE_OUTPUT = "{ status: 0, stdout: 'open 2\\n', stderr: '' }\n";
 // offline (the package has no dependencies), the README's example and each export run by the
 // package's name. Returns the tarball's path; throws on the first failure.
 export function checkPackage(dir, out) {
+  // (absolute: npm runs in out, and reads a bare relative folder such as npm/package as a GitHub repository)
+  dir = resolve(dir);
+  out = resolve(out);
   const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
   const sums = readFileSync(join(dir, "SHA256SUMS"), "utf8").trimEnd().split("\n").map((line) => line.split("  "));
   for (const [sum, name] of sums) {

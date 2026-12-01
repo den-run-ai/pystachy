@@ -5,11 +5,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { extname, join } from "node:path";
+import { extname, join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { HOSTS, checkPackage, distTag, packageVersion, stripped, writePackage } from "./package.mjs";
@@ -125,6 +125,23 @@ test("npm installs the packed package, and its README example runs by name", (t)
   cpSync(dir, changed, { recursive: true });
   writeFileSync(join(changed, "README.md"), "changed\n");
   assert.throws(() => checkPackage(changed, join(work, "out")), /README\.md does not match SHA256SUMS/);
+});
+
+// The Release workflow's call, with folders relative to the checkout (npm/package, npm/dist)
+test("--check packs and checks a package given relative folders", (t) => {
+  if (spawnSync("npm", ["--version"]).status !== 0) {
+    t.skip("npm is not installed");
+    return;
+  }
+  mkdirSync(join(root, "build"), { recursive: true });
+  const work = mkdtempSync(join(root, "build", "pystachy-npm-relative-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  cpSync(dir, join(work, "package"), { recursive: true });
+  const at = relative(root, work);
+  const result = spawnSync(process.execPath, ["wasm/package.mjs", "--check", join(at, "package"), `v${manifest.version}`, join(at, "dist")],
+    { cwd: root, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, `version=${manifest.version}\ndist_tag=${distTag(manifest.version)}\ntarball=${join(work, "dist", `${manifest.name}-${manifest.version}.tgz`)}\n`);
 });
 
 test("a prerelease publishes under its own dist-tag", () => {
