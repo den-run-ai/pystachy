@@ -3662,9 +3662,45 @@ def gen_dist_any(self, p: Val, q: Val) -> Val:
     self.place(le)
     return self.rres(self.rt("pys_m_dist", "double", [f"ptr {pf.v}", f"ptr {qf.v}"]), "float")
 def pow3_any(self, vals: list[Val]) -> Val:
-    # pow(a, b, m) where an argument is an Any value, as CPython's ternary_op takes them once all are
-    # evaluated: of ints (bools) their modular power, as pow() of typed ints gives it (promoting ints
-    # where the module does); a float among them float_pow's TypeError (its slot is reached before
+    # pow(a, b, m) where an argument is an Any value. builtin_pow_impl passes m to PyNumber_Power,
+    # whose int, float and class slots take a None modulus as no modulus (slot_nb_power calls
+    # __pow__ with two arguments): pow(a, b, None) is pow(a, b), whether the None is written, held
+    # in an Any value or in a typed optional. An optional or union argument becomes an Any value
+    # first, so that the checks and errors below see its value's type, not its declared one
+    vals = [self.dyn_box(v) if v.t != "dyn" and (is_opt(v.t) or is_union(unopt(v.t))) and self.dyn_boxable(v.t) == "" else v for v in vals]
+    if vals[2].t == "None":
+        return self.builtin("pow", [self.vnode(vals[0]), self.vnode(vals[1])], "")
+    if vals[2].t != "dyn":
+        return pow3_mod(self, vals)
+    # (an Any modulus: a ** b where it is None, else the modular power; either result as an Any
+    # value, since a ** b need not be an int)
+    none = self.label()
+    some = self.label()
+    end = self.label()
+    ph = Ins("phi", "dyn", "")
+    self.cbr(self.dyn_test(vals[2], ["None"]), none, some)
+    self.place(none)
+    plain = self.builtin("pow", [self.vnode(vals[0]), self.vnode(vals[1])], "")
+    if not self.term:
+        boxed = self.dyn_box(plain)
+        self.incoming(ph, boxed.v, self.cur)
+        self.br(end)
+    self.place(some)
+    modular = pow3_mod(self, vals)
+    if not self.term:
+        boxed = self.dyn_box(modular)
+        self.incoming(ph, boxed.v, self.cur)
+        self.br(end)
+    self.place(end)
+    if len(ph.b) == 0:
+        return Val(self.rtdata("pys_dyn_none_box"), "dyn")  # (both raise: this block is unreachable)
+    return Val(self.phi(ph), "dyn")
+
+def pow3_mod(self, vals: list[Val]) -> Val:
+    # pow(a, b, m) of a modulus that is not None, where an argument is an Any value, as CPython's
+    # ternary_op takes them once all are evaluated: of ints (bools) their modular power, as pow()
+    # of typed ints gives it (promoting ints where the module does); a float among them
+    # float_pow's TypeError (its slot is reached before
     # the call fails), else the unsupported-operand TypeError naming the three types. An object as
     # a would have its __pow__ called with the modulus: not supported, NotImplementedError
     conds: list[str] = []

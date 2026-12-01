@@ -1,0 +1,12 @@
+8 6.25 27 8.0 0.5 1
+8 6.25 27 8 25 0.5 2
+1 4 6
+1 8 2 6.25
+9 9
+int float float int
+str base TypeError: unsupported operand type(s) for ** or pow(): 'str' and 'int'
+str base, Any None TypeError: unsupported operand type(s) for ** or pow(): 'str' and 'int'
+str mod TypeError: unsupported operand type(s) for ** or pow(): 'int', 'int', 'str'
+float with mod TypeError: pow() 3rd argument not allowed unless all arguments are integers
+optional float TypeError: pow() 3rd argument not allowed unless all arguments are integers
+[exit 0]
