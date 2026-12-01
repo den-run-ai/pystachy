@@ -26,7 +26,7 @@ from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, owner, retoken, short
-from src.pystachy_compiler.reflection import comparison_dict_guard, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
+from src.pystachy_compiler.reflection import RF_DATACLASS, comparison_dict_guard, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
 from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
 from src.pystachy_compiler.syntax import Node, has_kind, made_var, mentions, mk
 from src.pystachy_compiler.utils import ListLayout, builtin_key, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
@@ -54,6 +54,11 @@ DF_NE = 16
 DF_X = 32
 DF_ITER = 64
 DF_ROLE = 256
+# facts of a class that compiled code reads from its objects' DynType, as data written once when the
+# DynType is made (gen_dyn_class_type), where a dispatcher would test every class boxed and be
+# compiled again whenever another one is (docs/dynamic-any.md#runtime-dispatch)
+DF_DATACLASS = 512
+DF_NAMEDTUPLE = 1024
 # the comparisons the program's @o.x.<class> runs with any value, by their op codes (+ 1: dyn_xhelper)
 XCMP: list[str] = ["__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__"]
 XOPS: list[str] = ["==", "!=", "<", "<=", ">", ">="]
@@ -457,8 +462,11 @@ def gen_dyn_class_type(self, c: str) -> str:
         self.ocmp[c] = True  # (@o.eq and @o.cmp, compiled leniently: what the class cannot compare raises when it runs)
     if c in self.nts:
         flags |= DF_EQ | DF_CMP | DF_NE  # (a NamedTuple's objects compare as tuples of their fields: ntop)
+        flags |= DF_NAMEDTUPLE  # (dyn_test's NTBOX)
         self.ocmp[c] = True
         self.one[c] = True  # (its != is tuple's, also where its class defines __eq__ but no __ne__)
+    if self.is_dc(c) and c not in self.nts:
+        flags |= DF_DATACLASS  # (is_dataclass() of its objects, as its record's RF_DATACLASS: gen_dyn_is_dataclass)
     if len([m for m in XCMP if self.dyn_xmethod(c, m)]) > 0 or c in self.nts:
         flags |= DF_X  # (its comparisons with values of other types run its methods: @o.x.<class>, pys_dyn_eq)
         self.xobj[c] = True
@@ -2764,9 +2772,9 @@ def gen_dyn_test(self, v: Val, ts: list[str]) -> str:
     r = ""
     for m in ts:
         if m == NTBOX:
-            # an object of a NamedTuple class: one predicate, whose cases are the classes boxed
-            # when the dispatchers reach their fixed point, also those boxed after this test
-            x = self.dyn_call(self.dyn_dispatcher("isnamedtuple", [DYN], "bool", ""), [v]).v
+            # an object of a NamedTuple class: its DynType's DF_NAMEDTUPLE, written when the class
+            # is boxed, also where that is after this test
+            x = dyn_type_flag(self, t, DF_NAMEDTUPLE)
             r = x if r == "" else self.scalar("or", [Val(r, "bool"), Val(x, "bool")])
             continue
         if m in self.tmpl:
@@ -3627,9 +3635,6 @@ def gen_dyn_body(self, key: str) -> None:
     if key == "vars" or key == "vars.attr":
         dyn_vars_body(self, o, key == "vars.attr")
         return
-    if key == "isdataclass":
-        dyn_is_dataclass_body(self, o)
-        return
     if key == "sametype":
         # Physical descriptors of one generic Python class remain different:
         # only type identity, never payload access, uses their shared origin.
@@ -3658,12 +3663,11 @@ def gen_dyn_body(self, key: str) -> None:
             self.place(next_origin)
         self.ret_(Val("false", "bool"))
         return
-    if key.startswith("isinstance.") or key == "isnamedtuple":
+    if key.startswith("isinstance."):
         # A template's specializations share its Python class but not its payload
         # layout. Only inspect immutable descriptor metadata here. In particular,
         # do not ask typevalue() about unrelated values with unsupported reflection.
-        # isnamedtuple: the NamedTuple classes boxed, namedtuple()'s specializations too
-        classes = [c for c in self.dynclasses if (c in self.nts if key == "isnamedtuple" else self.tmpl_of(c) == dunder)]
+        classes = [c for c in self.dynclasses if self.tmpl_of(c) == dunder]
         if len(classes) == 0:
             self.ret_(Val("false", "bool"))
             return
@@ -5791,37 +5795,29 @@ def dyn_vars_body(self, o: Val, attr: bool) -> None:
 
 
 def gen_dyn_is_dataclass(self, o: Val) -> Val:
-    # dataclasses.is_dataclass(o) of an Any o (dyn_is_dataclass_body)
-    return self.dyn_call(self.dyn_dispatcher("isdataclass", [DYN], "bool", ""), [o])
-
-
-def dyn_is_dataclass_body(self, o: Val) -> None:
-    # the body of @dyn.isdataclass: True for an object of a dataclass (its exact class's, as typed
-    # is_dataclass() answers for one) and for the class object of one; False for another value,
-    # as CPython's
+    # dataclasses.is_dataclass(o) of an Any o, as CPython's: True for an object of a dataclass (its
+    # DynType's DF_DATACLASS) and for the class object of one (its record's RF_DATACLASS), False for
+    # another value. Both are written once for the class (gen_dyn_class_type, refl_record), so a
+    # class boxed after this call is answered alike; a builtin type's flags carry neither bit
     typ = Val(self.dyn_typeof(o), "dyntype")
-    for c in [x for x in self.dynclasses if self.is_dc(x) and x not in self.nts]:
-        hit = self.label()
-        rest = self.label()
-        self.cbr(self.ptr_cmp("==", typ, Val(self.dyn_type(c), "dyntype")).v, hit, rest)
-        self.place(hit)
-        self.ret_(Val("true", "bool"))
-        self.place(rest)
     meta = self.label()
-    other = self.label()
-    self.cbr(self.ptr_cmp("==", typ, Val(self.rtdata("pys_dyntype_type"), "dyntype")).v, meta, other)
+    end = self.label()
+    ph = Ins("phi", "bool", "")
+    self.incoming(ph, dyn_type_flag(self, typ, DF_DATACLASS), self.cur)
+    self.cbr(self.ptr_cmp("==", typ, Val(self.rtdata("pys_dyntype_type"), "dyntype")).v, meta, end)
     self.place(meta)
     rec = Val(boxed_class_record(self, o), "%ptr")
-    for c in [x for x in self.classes if "@pys.refl.c." + x in self.reflrecs and self.is_dc(x) and x not in self.nts]:
-        hit = self.label()
-        rest = self.label()
-        self.cbr(self.scalar_cmp("eq", rec, Val(self.refl_record(c), "%ptr")), hit, rest)
-        self.place(hit)
-        self.ret_(Val("true", "bool"))
-        self.place(rest)
-    self.ret_(Val("false", "bool"))
-    self.place(other)
-    self.ret_(Val("false", "bool"))
+    flags = Val(self.mload("int", self.maddr("classrec", rec.v, "3")), "int")
+    self.incoming(ph, self.num_cmp("!=", Val(self.scalar("and", [flags, Val(str(RF_DATACLASS), "int")]), "int"), Val("0", "int")).v, self.cur)
+    self.br(end)
+    self.place(end)
+    return Val(self.phi(ph), "bool")
+
+
+def dyn_type_flag(self, typ: Val, flag: int) -> str:
+    # i1: does DynType typ carry flag (DF_*), a fact of its class written when it was made
+    flags = Val(self.mload("int", self.maddr("dyntype", typ.v, "5")), "int")
+    return self.num_cmp("!=", Val(self.scalar("and", [flags, Val(str(flag), "int")]), "int"), Val("0", "int")).v
 
 
 def attr_name(a: str) -> bool:

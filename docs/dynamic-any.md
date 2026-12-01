@@ -1357,7 +1357,7 @@ A dynamic value points to an immutable 16-byte box, `{DynType *t, payload}`, in
 
 | Component | Contents |
 | --- | --- |
-| `DynType` | Python type identity (`kind`), `type(x).__name__` and the payload's physical descriptor (`desc`). Object types also record their `O<id>`, base DynType and method-dispatch flags (`DF_X`). |
+| `DynType` | Python type identity (`kind`), `type(x).__name__` and the payload's physical descriptor (`desc`). Object types also record their `O<id>`, base DynType, method-dispatch flags (`DF_X`) and facts of their class that compiled code reads as data instead of a dispatcher (`DF_DATACLASS`, `DF_NAMEDTUPLE`). |
 | `payload` | Numeric bits for an in-range int, float or bool; the original pointer for a str, list, dict, tuple, set, frozenset or object. |
 | Wide integer payload | A pointer to immutable `Mpz` digits, with a second integer DynType using descriptor `j` and the same Python kind. |
 
