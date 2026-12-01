@@ -1351,7 +1351,12 @@ def gen_local_again(self, f: FnInfo, before: list[int]) -> bool:
         return False
     prefix = self.fnkey(f) + "|"
     names: list[str] = []
+    nones: list[str] = []
     for key in self.newhints:
+        if key.startswith("none:" + prefix) and key[len(prefix) + 5:] in self.ltype and key[len(prefix) + 5:] not in f.params:
+            # (a local first assigned None, which a later store types: its slot T | None, none_resolve)
+            nones.append(key)
+            continue
         name = key[len(prefix):] if key.startswith(prefix) else ""
         if name == "return" and f.infer:
             names.append(name)  # (function_body gives the retry the joined return type)
@@ -1361,10 +1366,12 @@ def gen_local_again(self, f: FnInfo, before: list[int]) -> bool:
         if self.newhints[key] == BIG and (not int_lists() or self.ltype[name] != "int"):
             return False  # (a promoting int replaces only an int local, where a module opts in)
         names.append(name)
-    if len(names) == 0:
+    if len(names) == 0 and len(nones) == 0:
         return False
     for name in names:
         self.hints[prefix + name] = self.newhints[prefix + name]
+    for key in nones:
+        self.hints[key] = self.newhints[key]
     # Keep newhints until the retry succeeds: gen_err then falls back through Rejoin if
     # a changed type exposes a diagnostic or a specialization limit during this attempt.
     # Its result is inferred afresh, just as in dyn_again; no recursive consumer took it.

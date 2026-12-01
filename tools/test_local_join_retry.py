@@ -204,6 +204,19 @@ class LocalJoinRetryTests(unittest.TestCase):
             print(target(3), target(4))
         """)
 
+    def test_none_local_retries_only_its_function(self):
+        # (a local first assigned None, read before a later loop store types it: T | None)
+        self.assert_function_retry("""
+            def target(n: int) -> None:
+                y = None
+                for i in range(n):
+                    print("truthy" if y else "falsy")
+                    w = i * 10 + 5
+                    y = w
+                print(y is None)
+            target(3)
+        """)
+
     def test_return_that_a_recursive_call_read_keeps_program_retry(self):
         self.assert_program_retry("""
             def target(n: int):
