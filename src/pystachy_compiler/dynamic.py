@@ -7380,6 +7380,7 @@ def gen_tried_back(self, t: Tried) -> None:
     self.ncv = t.counts[9]
     self.soft = t.soft
     self.mcall = t.mcall
+    self.hintn = t.hintmark
     self.anyopt = t.anyopt
     self.convedge = t.convedge
     # (a constant or global made once: strs, consts and globs, above, took it back)
@@ -7488,6 +7489,85 @@ def gen_redeclined(self, t: Tried, retry: Rejoin) -> bool:
     if len(new) != 1 or new[0] == t.previous:
         return False
     return self.declined_at(t, new[0], retry)
+
+
+REPLAYS = 8  # the function bodies a pass compiles again with the joins they found (joins_again)
+
+
+def gen_joins_again(self, f: FnInfo, t: Tried, retry: Rejoin | None) -> list[str]:
+    # the joins that compiling f from t found (newhints), where its compile made the first read
+    # of each (Gen.hint, hint_first): then the program's next pass, which compiles with them,
+    # compiles as this one did up to that read, inside f, so f is compiled again from t with them
+    # instead (#1804). The state goes back to t and they join hints, as declined_at does for a
+    # failed attempt; the keys installed are given back, which f's new compile must read again
+    # (join_reads). [] where f is not compiled again: no join, one first read before f's compile
+    # (in another function, or while declaring), a join that t's joins held already, a pass that
+    # widens none or ends for another reason, a class or function that nothing takes back, a
+    # module's code (as declined_at refuses it), or the pass's budget of these spent (the
+    # program's next pass then compiles with them, as before)
+    found = [k for k in self.newhints if k not in t.joins]
+    if len(found) == 0 or len(self.replaying) > 0 or any(k not in self.newhints or self.newhints[k] != t.joins[k] for k in t.joins):
+        return []
+    if f.name == "<module>" or self.drying > 0 or self.final or self.idevent != "" or self.newlate or self.joinreplays >= REPLAYS:
+        return []
+    if retry is not None and (isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes)):
+        return []
+    if len([k for k in self.newx if k not in t.declined]) > 0:
+        return []  # (an attempt this compile declined, or that failed: declined_at's, or the program's)
+    for k in found:
+        first = self.hint_first(k)
+        if first < t.hintmark or self.hint_has(k):
+            return []
+    # Every pending join, not only this body's, must be a local's, a return's or a local first
+    # assigned None of a function compiled in this span (whose join prefix it scanned: function_body):
+    # joins are not independent (a location is typed by its first store), and one of another
+    # location, found before or after, would see these installed earlier than the program's next
+    # pass would install them, as local_again also refuses. A parameter's, a callable's or a
+    # container's items are not replayed: widening them changes which specializations calls make;
+    # nor a module variable's, whose span, the module's code, changes records of functions and
+    # classes that nothing takes back yet (their parameter types, field globals: #1804)
+    own = [p for p in self.hintscan if self.hintscan[p] >= t.hintmark and p.endswith("|") and not p.startswith("none:")]
+    for k in self.newhints:
+        local = k[len("none:"):] if k.startswith("none:") else k
+        if not any(local.startswith(p) for p in own):
+            return []
+    z = t.sizes
+    if len(self.classes) != z[42] or len(self.specdone) != z[43] or len(self.nts) != z[44] or len(self.lazy) != z[45] or len(self.funcs) != z[46]:
+        return []
+    joined: dict[str, str] = {}
+    for k in found:
+        joined[k] = self.newhints[k]
+    self.restore(t.fr)
+    for k in [k for k in self.building if k not in t.building]:
+        del self.building[k]
+    while len(self.making) > t.making:
+        self.making.pop()
+    for k in [k for k in self.specing if k not in t.specing]:
+        del self.specing[k]
+    gen_tried_back(self, t)
+    self.newhints = dict(t.joins)
+    for k in found:
+        self.hints[k] = joined[k]
+        # (and pending, until the body compiled again reads it: an error there is then the
+        # program's Rejoin, as before, and not a diagnostic, gen_err; not in newhints, which
+        # code reads as joins this pass found, and the program's next pass would not)
+        self.replaying.append(k)
+    self.joinreplays += 1
+    self.xtry = t.previous
+    return found
+
+
+def gen_join_reads(self, keys: list[str]) -> None:
+    # after a body compiled again with joins keys (joins_again): each must have been read again,
+    # or the pass did not compile as the next one would, and the program is compiled again
+    for k in keys:
+        if self.hint_first(k) < 0:
+            raise Rejoin()
+
+
+def gen_joins_settled(self, keys: list[str]) -> None:
+    # joins keys, which a body compiled again with (joins_again), are no longer pending
+    self.replaying = [k for k in self.replaying if k not in keys]
 
 
 def gen_declined_at(self, t: Tried, attempt: str, retry: Rejoin) -> bool:

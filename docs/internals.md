@@ -91,11 +91,16 @@ from the state its compile started from (`Gen.tried`): `Gen.tried_back` takes ba
 body called, compiled, specialized, declared and decided, the global and placeholder types it
 gave and its syntax writes, and the pass goes on. A body that made a class or a function this
 cannot take back restarts the program as before. `tools/test_compiler_state_decline.py` checks
-that both compile the same IR. Every read of `Gen.hints`, the joins earlier passes found, goes
-through `hint`, `hint_has` and `hint_scan`, which log the first read of each key and prefix
-(`tools/test_local_join_retry.py` checks that nothing reads them otherwise): a pass that a join
-ends compiles as the next one would up to that read, and `tools/inference_restarts.py` records
-where it was and which compiled bodies held it (#1804). Retries still create a fresh `Gen`, and
+that both compile the same IR. A body is compiled again the same way with the joins it found
+(`Gen.joins_again`), where it made the first read of each: every read of `Gen.hints` goes
+through `hint`, `hint_has` and `hint_scan`, which log the first read of each key and prefix,
+and the program's next pass would compile as this one did up to that read. The joins stay
+pending until the body's new compile reads them again; otherwise, or where a first read came
+before the body (a field's or a return's, while declaring classes and functions, or a module
+variable's that another function widens), the program restarts as before
+(`tools/test_local_join_retry.py`, #1804). The back-out also takes back the attribute paths'
+stamps, the reflection records and dispatchers it made and the nodes compared by identity, so
+the body's new compile gives the IR of a pass compiled with those joins from the start. Retries still create a fresh `Gen`, and
 inspection still uses fresh workers. Retries reuse the loaded program, though: an attempt
 writes into its syntax tree only through `syntax`'s logged writers (`put_kids` and the others,
 enforced by `tools/check_node_writes.py`), and the driver undoes those writes and restores the

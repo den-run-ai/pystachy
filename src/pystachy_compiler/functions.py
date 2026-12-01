@@ -164,17 +164,31 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
     before = self.replay_state()
     declared = len(self.rtfns)
     start = self.tried()
+    replayed: list[str] = []
     while True:
+        again: list[str] = []
         try:
             self.function_body(f, body)
-            break
+            self.join_reads(replayed)
+            # (not where the body asked to be compiled again with dynamic storage: dyn_again
+            # comes first, as the program's next pass compiles it so, and joins wait for it)
+            again = self.joins_again(f, start, None) if self.dyn_asked(f) == asked else []
+            if len(again) == 0:
+                self.joins_settled(replayed)
+                break
         except Rejoin as retry:
             # (an optional attempt in its body failed: the body again, with that attempt declined
             # from where its compile started, see redeclined; not a module's code, whose
-            # declarations and global stores nothing takes back: the program's next pass instead)
+            # declarations and global stores nothing takes back: the program's next pass instead;
+            # or the body found joins whose first reads it made, which an error after them may
+            # have ended: the body again with them, see joins_again)
             if f.name == "<module>" or not self.redeclined(start, retry):
-                self.join_span(f, start)
-                raise
+                again = self.joins_again(f, start, retry) if self.dyn_asked(f) == asked else []
+                if len(again) == 0:
+                    self.join_span(f, start)
+                    raise
+        if len(again) > 0:
+            replayed = again
         self.building[f.ll] = True
         self.compiled[f.ll] = True
         self.selfcls = ""

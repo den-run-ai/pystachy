@@ -1,8 +1,11 @@
-"""Retry only a function whose own unannotated locals widen, without changing emitted programs.
+"""Compile a function again with the joins it found, without changing emitted programs.
 
-Each case compiles the same source twice: once with Gen.local_again disabled (the
-whole-program Rejoin pass that every join took before) and once as the compiler does.
-The emitted LLVM must be identical; the counts show which work the retry skipped.
+Each case compiles the same source twice: once with Gen.local_again and Gen.joins_again
+disabled (the whole-program Rejoin pass that every join took before) and once as the
+compiler does. The emitted LLVM must be identical; the counts show which work the retry
+skipped. joins_again compiles a body again, from where its compile started, when the body made
+the first read of every join it found (#1804); local_again remains for the joins of a
+function's own locals that joins_again leaves.
 """
 from collections import Counter
 from contextlib import ExitStack
@@ -46,8 +49,9 @@ class LocalJoinRetryTests(unittest.TestCase):
                 stack.enter_context(patch.object(Gen, "program", observed_program))
                 stack.enter_context(patch.object(Gen, "function_body", observed_body))
                 if not enabled:
-                    # The negative control: the same compiler with only the local retry removed.
+                    # The negative control: the same compiler with the in-place retries removed.
                     stack.enter_context(patch.object(Gen, "local_again", return_value=False))
+                    stack.enter_context(patch.object(Gen, "joins_again", return_value=[]))
                 ir = driver.compile_program(str(path), source,
                                             [str(path.parent), str(ROOT / "lib")], "")
         finally:
@@ -77,10 +81,18 @@ class LocalJoinRetryTests(unittest.TestCase):
         self.assertEqual(without[0], with_retry[0])
         return without, with_retry
 
+    def assert_replayed(self, source):
+        # One whole-program pass instead of two: a body that made the first read of each join it
+        # found is compiled again in place (joins_again); identical IR
+        without, with_retry = self.pair(source)
+        self.assertEqual(without[0], with_retry[0])
+        self.assertEqual((without[1], with_retry[1]), (2, 1))
+        return without, with_retry
+
     def assert_program_retry(self, source):
         without, with_retry = self.pair(source)
-        self.assertEqual((without[1], with_retry[1]), (2, 2))
         self.assertEqual(without[0], with_retry[0])
+        self.assertEqual((without[1], with_retry[1]), (2, 2))
 
     def test_float_accumulator_retries_only_its_function(self):
         without, with_retry = self.assert_function_retry("""
@@ -217,8 +229,8 @@ class LocalJoinRetryTests(unittest.TestCase):
             target(3)
         """)
 
-    def test_return_that_a_recursive_call_read_keeps_program_retry(self):
-        self.assert_program_retry("""
+    def test_return_that_a_recursive_call_read_replays_in_place(self):
+        self.assert_replayed("""
             def target(n: int):
                 if n <= 0:
                     return 0
@@ -243,10 +255,10 @@ class LocalJoinRetryTests(unittest.TestCase):
             print(box)
         """)
 
-    def test_dynamic_program_new_dispatcher_keeps_program_retry(self):
+    def test_dynamic_program_new_dispatcher_replays_in_place(self):
         # The discarded body asks for a dispatcher of an Any value's attribute, whose work later
         # code compiles: the retry must not inherit it (replay_state counts the registries).
-        self.assert_program_retry("""
+        self.assert_replayed("""
             # pystachy: dynamic-any
             from typing import Any
 
@@ -264,15 +276,21 @@ class LocalJoinRetryTests(unittest.TestCase):
             print(target(P(), [1.5]))
         """)
 
-    def test_field_and_other_pending_joins_keep_program_retry(self):
-        programs = ["""
+    def test_field_join_keeps_program_retry(self):
+        # (a field's type is read where its class is declared, before any body: no body holds it)
+        self.assert_program_retry("""
             class Box:
                 def __init__(self) -> None:
                     self.v = 0
             b = Box()
             b.v = 2.5
             print(b.v)
-        """, """
+        """)
+
+    def test_local_and_module_variable_joins_keep_program_retry(self):
+        # (count's join is pending when target's is found: joins are not independent, so neither
+        # body is compiled again in place, see joins_again)
+        self.assert_program_retry("""
             def target(xs: list[float]) -> float:
                 total = 0
                 for x in xs:
@@ -281,13 +299,10 @@ class LocalJoinRetryTests(unittest.TestCase):
             count = 0
             count = count + 0.5
             print(target([1.5]), count)
-        """]
-        for source in programs:
-            with self.subTest(source=source):
-                self.assert_program_retry(source)
+        """)
 
-    def test_captured_local_keeps_program_retry(self):
-        self.assert_program_retry("""
+    def test_captured_local_replays_in_place(self):
+        self.assert_replayed("""
             def outer(xs: list[float]) -> None:
                 total = 0
                 def get():
@@ -298,7 +313,7 @@ class LocalJoinRetryTests(unittest.TestCase):
             outer([1.5, 2.5])
         """)
 
-    def test_nested_function_and_lambda_keep_program_retry(self):
+    def test_nested_function_and_lambda_replay_in_place(self):
         programs = ["""
             def outer(xs: list[float]) -> float:
                 def target(ys: list[float]) -> float:
@@ -319,10 +334,10 @@ class LocalJoinRetryTests(unittest.TestCase):
         """]
         for source in programs:
             with self.subTest(source=source):
-                self.assert_program_retry(source)
+                self.assert_replayed(source)
 
-    def test_generator_keeps_program_retry(self):
-        self.assert_program_retry("""
+    def test_generator_replays_in_place(self):
+        self.assert_replayed("""
             def running(xs: list[float]):
                 total = 0
                 for x in xs:
@@ -331,9 +346,9 @@ class LocalJoinRetryTests(unittest.TestCase):
             print(list(running([1.5, 2.5])))
         """)
 
-    def test_new_dependency_keeps_program_retry(self):
+    def test_new_dependency_replays_in_place(self):
         # The discarded body specializes show() for an int, which the retry must not inherit.
-        self.assert_program_retry("""
+        self.assert_replayed("""
             def show(v):
                 return str(v)
 
@@ -344,6 +359,28 @@ class LocalJoinRetryTests(unittest.TestCase):
                     total += x
                 return out + show(total)
             print(target([1.5]))
+        """)
+
+    def test_records_the_discarded_body_made_are_made_again(self):
+        # The discarded body makes the reflection record of P's class name, and stores to o.v after
+        # a test narrowed it: the retry makes the record again where it asks for it, and reads the
+        # narrowed o.v before its own store, with no stamp of the discarded store (path_live).
+        self.assert_replayed("""
+            class P:
+                def __init__(self) -> None:
+                    self.v: int | None = 1
+
+            def target(o: P, xs: list[float]) -> str:
+                total = 0
+                name = type(o).__name__
+                got = 0
+                if o.v is not None:
+                    got = o.v + 1
+                o.v = 2
+                for x in xs:
+                    total += x
+                return name + str(total) + str(got)
+            print(target(P(), [1.5]))
         """)
 
     def test_program_without_joins_is_unchanged(self):
@@ -360,11 +397,12 @@ class LocalJoinRetryTests(unittest.TestCase):
 
 
 class HintReadsTests(unittest.TestCase):
-    # (a read of Gen.hints that bypasses the log could hide the first read of a join, which the
-    # restart tool reports, and which compiling a body again in place would rely on: #1804)
+    # (a read of Gen.hints that bypasses the log could hide the first read of a join, and a body
+    # compiled again with it would not be what the next pass compiles: joins_again)
     ALLOWED = {
         "driver.py": None,  # (the driver passes the facts' hints in and learns them)
         "unions.py": {"gen_hint", "gen_hint_has", "gen_hint_scan", "gen_local_hint", "gen_local_again"},
+        "dynamic.py": {"gen_joins_again", "gen_joins_settled"},
         "gen.py": {"__init__"},
     }
 
@@ -372,16 +410,17 @@ class HintReadsTests(unittest.TestCase):
         import ast
         found = []
         for path in sorted((ROOT / "src/pystachy_compiler").glob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
             allowed = self.ALLOWED.get(path.name, set())
             if allowed is None:
                 continue
-            tree = ast.parse(path.read_text(encoding="utf-8"))
             for fn in ast.walk(tree):
                 if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     continue
                 for node in ast.walk(fn):
                     if isinstance(node, ast.Attribute) and node.attr == "hints" and fn.name not in allowed:
                         found.append(f"{path.name}:{node.lineno} in {fn.name}")
+        # (nested functions are walked with their enclosing one too: report each place once)
         self.assertEqual(sorted(set(found)), [])
 
 
