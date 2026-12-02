@@ -7380,6 +7380,9 @@ def gen_tried_back(self, t: Tried) -> None:
     self.exctree = t.exctree
     self.declflag = t.declflag
     trim_dict_str(self.ntdflts, t.ntdflts)
+    # (what dyn_memo remembered of nodes for the statement: their Node.memo writes were taken
+    # back with the tree's, and a record made in the body would hold types of a pass that is gone)
+    self.dmemo = []
 
 
 def gen_refine_global(self, name: str, t: str) -> None:
