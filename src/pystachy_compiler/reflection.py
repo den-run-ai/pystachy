@@ -9,7 +9,7 @@ internal constant global (Data "classrec", lowered in lower_module.py) emitted o
 that reach such a site, which LLVM's globaldce and llvm-link --only-needed drop otherwise.
 """
 from __future__ import annotations
-from src.pystachy_compiler.diagnostics import LINES, NeedSliceEH, dynamic_program, int_program, shown
+from src.pystachy_compiler.diagnostics import LINES, dynamic_program, int_program, shown
 from src.pystachy_compiler.analysis import clean_doc, local_names
 from src.pystachy_compiler.bigints import converts
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname
@@ -227,7 +227,7 @@ def hook_prop(self, f: FnInfo, o: Val, name: str) -> Val:
     if k == 2:
         hook_derived(self, o.t, hook_class(self, o.t, ""), f"reading property '{name}', whose getter may raise AttributeError,")
     if not self.eh:
-        raise NeedSliceEH()
+        self.err("internal error: exception handling is off, which Gen.program decides from the program before it compiles any code")
     c = self.stop_catch()
     outer = self.handler
     self.handler = c.landing
@@ -897,7 +897,7 @@ def gen_refl_catch_attr(self, x: Val, a: str, d: Val, vals: list[Val], blocks: l
     # with truth, True where the getter returns (hasattr). body: the lookup, where it is not the
     # read x.a (the __getattr__ of x's class, called for a name it lacks: hook_node)
     if not self.eh:
-        raise NeedSliceEH()  # (a __getattr__ may raise it in a program without a try or a property)
+        self.err("internal error: exception handling is off, which Gen.program decides from the program before it compiles any code")
     c = self.stop_catch()
     outer = self.handler
     self.handler = c.landing
@@ -2724,7 +2724,7 @@ def refl_arm_read(self, r: RText, arm: RArm, lookup: Node, catch: bool, end: str
     # and the arm selected; where catch, in a try block of its own, whose AttributeError selects
     # the default (arm 0)
     if catch and not self.eh:
-        raise NeedSliceEH()
+        self.err("internal error: exception handling is off, which Gen.program decides from the program before it compiles any code")
     cc = self.stop_catch() if catch else None
     outer = self.handler
     if cc is not None:
