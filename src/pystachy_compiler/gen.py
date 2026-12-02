@@ -176,6 +176,7 @@ from src.pystachy_compiler.dynamic import (
     gen_joins_again as dynamic_joins_again,
     gen_round_mark as dynamic_round_mark,
     gen_discover_again as dynamic_discover_again,
+    gen_round_back as dynamic_round_back,
     gen_join_reads as dynamic_join_reads,
     gen_joins_settled as dynamic_joins_settled,
     gen_redeclined as dynamic_redeclined,
@@ -2767,6 +2768,9 @@ class Gen:
 
     def discover_again(self, r: Round, retry: Rejoin) -> bool:
         return dynamic_discover_again(self, r, retry)
+
+    def round_back(self, r: Round) -> None:
+        dynamic_round_back(self, r)
 
     def join_reads(self, keys: list[str]) -> None:
         dynamic_join_reads(self, keys)

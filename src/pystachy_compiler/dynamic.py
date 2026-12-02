@@ -7592,10 +7592,30 @@ def gen_round_mark(self) -> Round:
     r.nonepending = dict(self.noneglobalpending)
     r.elsebrks = [dict(b) for b in self.elsebrks]
     r.gencallf = self.gencallf
+    r.gencall = self.gencall
+    r.declflag = self.declflag
+    r.exctree = self.exctree
+    r.ntdflts = dict(self.ntdflts)
+    r.clsann = self.clsann
+    r.clsused = dict(self.clsused)
+    r.qret = dict(self.qret)
+    for k in self.qholes:
+        r.qholes[k] = list(self.qholes[k])
+    r.qforward = dict(self.qforward)
+    r.qused = dict(self.qused)
+    r.qroot = dict(self.qroot)
+    r.guessed = dict(self.guessed)
+    r.gkk = dict(self.gkk)
+    r.origin = dict(self.origin)
+    r.twin_of = dict(self.twin_of)
+    for k in self.twin_set:
+        r.twin_set[k] = list(self.twin_set[k])
     for f in round_fns(self):
         r.fns.append(f)
         r.lastikey.append(f.lastikey)
         r.mayd.append(f.mayd)
+        r.keyread.append(f.keyread)
+        r.idnames.append(dict(f.idnames))
         r.stk.append(f.stk)
         r.stknames.append(dict(f.stknames))
     for ci in self.classes.values():
@@ -7628,6 +7648,22 @@ def gen_discover_again(self, r: Round, retry: Rejoin) -> bool:
     if LAMBDAS[0] != r.lambdas:
         return False  # (code parsed a lambda, which the driver numbers again for the next pass)
     joined = dict(self.newhints)
+    self.round_back(r)
+    self.newhints = {}
+    self.joinspans = []
+    self.joinreplays = 0
+    for k in joined:
+        self.hints[k] = joined[k]
+    self.passleft -= 1
+    self.final = self.passleft <= 0
+    self.rounds += 1
+    return True
+
+
+def gen_round_back(self, r: Round) -> None:
+    # the state back to where discover started, r (discover_again; tools/compiler_state_backout.py
+    # --round checks over the corpus that it is all of it: #1804)
+    t = r.t
     self.restore(t.fr)
     for k in [k for k in self.building if k not in t.building]:
         del self.building[k]
@@ -7658,24 +7694,37 @@ def gen_discover_again(self, r: Round, retry: Rejoin) -> bool:
     self.noneglobalpending = dict(r.nonepending)
     self.elsebrks = [dict(b) for b in r.elsebrks]
     self.gencallf = r.gencallf
+    self.gencall = r.gencall
+    self.declflag = r.declflag
+    self.exctree = r.exctree
+    self.ntdflts = dict(r.ntdflts)
+    self.clsann = r.clsann
+    self.clsused = dict(r.clsused)
+    self.qret = dict(r.qret)
+    self.qholes = {}
+    for k in r.qholes:
+        self.qholes[k] = list(r.qholes[k])
+    self.qforward = dict(r.qforward)
+    self.qused = dict(r.qused)
+    self.qroot = dict(r.qroot)
+    self.guessed = dict(r.guessed)
+    self.gkk = dict(r.gkk)
+    self.origin = dict(r.origin)
+    self.twin_of = dict(r.twin_of)
+    self.twin_set = {}
+    for k in r.twin_set:
+        self.twin_set[k] = list(r.twin_set[k])
     for i in range(len(r.fns)):
         f = r.fns[i]
         f.lastikey = r.lastikey[i]
         f.mayd = r.mayd[i]
+        f.keyread = r.keyread[i]
+        f.idnames = dict(r.idnames[i])
         f.stk = r.stk[i]
         f.stknames = dict(r.stknames[i])
     for i in range(len(r.cls)):
         r.cls[i].specs = dict(r.specs[i])
         r.cls[i].nspec = r.nspec[i]
-    self.newhints = {}
-    self.joinspans = []
-    self.joinreplays = 0
-    for k in joined:
-        self.hints[k] = joined[k]
-    self.passleft -= 1
-    self.final = self.passleft <= 0
-    self.rounds += 1
-    return True
 
 
 def gen_join_reads(self, keys: list[str]) -> None:

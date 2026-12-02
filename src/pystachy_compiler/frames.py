@@ -215,9 +215,29 @@ class Round:
         self.nonepending: dict[str, bool] = {}
         self.elsebrks: list[dict[str, str]] = []
         self.gencallf: FnInfo | None = None
+        self.gencall = ""
+        # (made once and then reused: what made them, a global or a constant, the rewind takes back)
+        self.declflag = False
+        self.exctree = ""
+        self.ntdflts: dict[str, str] = {}
+        self.clsann = -1
+        self.clsused: dict[int, bool] = {}
+        # (by function or global: empty returns' holes and their adopted types, guesses, key kinds)
+        self.qret: dict[str, str] = {}
+        self.qholes: dict[str, list[int]] = {}
+        self.qforward: dict[str, bool] = {}
+        self.qused: dict[str, str] = {}
+        self.qroot: dict[str, FnInfo] = {}
+        self.guessed: dict[str, str] = {}
+        self.gkk: dict[str, str] = {}
+        self.origin: dict[str, str] = {}
+        self.twin_of: dict[str, str] = {}
+        self.twin_set: dict[str, list[str]] = {}
         self.fns: list[FnInfo] = []
         self.lastikey: list[str] = []
         self.mayd: list[int] = []
+        self.keyread: list[int] = []
+        self.idnames: list[dict[str, bool]] = []
         self.stk: list[int] = []
         self.stknames: list[dict[str, bool]] = []
         self.cls: list[ClassInfo] = []
