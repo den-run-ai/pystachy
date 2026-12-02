@@ -711,9 +711,8 @@ def gen_stmt_main(self, n: Node) -> None:
         self.preads = []
         self.preadb = []
     if len(self.dmemo) > 0:
-        # (the dry-run types of the display items of the statement before, see dyn_dry)
+        # (what dyn_memo remembered of the nodes of the statement before)
         self.dmemo = []
-        self.dmemot = []
     if self.curfn.vararg >= 0 and self.stack_ok(self.curfn):
         self.keep_stack(n)
     if k == "expr":

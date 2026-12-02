@@ -1213,7 +1213,7 @@ from src.pystachy_compiler.functions import (
     gen_materialize as functions_materialize,
     gen_untold as functions_untold,
 )
-from src.pystachy_compiler.frames import Exit, FmtArgs, Frame, IterArg, Reduce, SeqStart, SetArg, StopCatch, Tried
+from src.pystachy_compiler.frames import DMemo, Exit, FmtArgs, Frame, IterArg, Reduce, SeqStart, SetArg, StopCatch, Tried
 from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, Loop, Val, Values
 from src.pystachy_compiler.symbols import ClassInfo, Closure, FnInfo
 from src.pystachy_compiler.ircheck import (
@@ -2121,8 +2121,7 @@ class Gen:
         self.dynseen: dict[str, bool] = {}
         # and the items of displays whose dry-run types dyn_dry remembers for the statement being
         # compiled, with those types (each item's memo is its position)
-        self.dmemo: list[Node] = []
-        self.dmemot: list[str] = []
+        self.dmemo: list[DMemo] = []
 
     # ---- promoting ints (bigints.py)
     def int_policy(self, line: int) -> bool:

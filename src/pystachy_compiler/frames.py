@@ -5,6 +5,24 @@ from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.syntax import Node
 
 
+class DMemo:
+    # what Gen.dmemo remembers of a node for the statement being compiled (Node.memo is its index
+    # + 1): its dry-run type (Gen.dyn_dry, once dried), whether it holds an empty display that
+    # nothing in it types (Gen.dyn_untyped_empty: -1 until asked) and the names that its :=
+    # expressions bind (Gen.dyn_walrus, once walked). A display nested n deep asks each of these
+    # of its items again at each level that compiles it, which without them took time cubic in n.
+    # The dry run's narrowing is kept with its type (Gen.dyn_narrowing): only where that holds
+    # again does a dry run take the type for the item's compilation (Gen.dyn_dried)
+    def __init__(self, n: Node) -> None:
+        self.n = n
+        self.dry = ""
+        self.dried = False
+        self.narrowing = "\t"
+        self.empty = -1
+        self.walrus: list[str] = []
+        self.walked = False
+
+
 class IterArg:
     # A consumer's next argument: evaluate it after its iterator is constructed, before traversal.
     # Capture keeps the node's children as original values instead of storing them in a tuple,
@@ -173,8 +191,7 @@ class Frame:
         self.stkkey = Node("", "", 0)
         self.reflcopies = 1
         self.stmtexpr: Node | None = None
-        self.dmemo: list[Node] = []
-        self.dmemot: list[str] = []
+        self.dmemo: list[DMemo] = []
         self.n = 0
         self.cur = ""
         self.term = False

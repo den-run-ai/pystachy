@@ -163,6 +163,8 @@ jobs:
           python3 -m unittest discover -s tools -p test_dynany_fuzz.py
           # Dynamic Any builtin call binding tests
           python3 -m unittest discover -s tools -p test_dynany_calls.py
+          # Dynamic Any nested display compile work grows linearly with depth
+          python3 -m unittest discover -s tools -p test_dynany_displays.py
           # Dynamic Any corpus sweep controls
           python3 -m unittest discover -s tools -p test_dynany_optin.py
           # Promoting int tooling and retry controls
