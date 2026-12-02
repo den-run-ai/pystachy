@@ -183,10 +183,19 @@ class WasmBackend:
         self.guest_roots = os.getenv("WASM_GUEST_ROOTS") != "0"
 
     def lower(self, gen: Gen) -> bytearray | WasmRefusal:
+        # (compile_program calls this inside its attempt loop, and a Rejoin restarts the compile on the
+        # trees as loaded: without a fallback, wasm_module releases them, past any write log, so a
+        # restart after that point would compile damaged trees. Nothing past typed_program raises one
+        # without a fallback, which alone may lower; were that to change, this fails the compile)
+        consume = not self.fallback
         try:
-            return Emitter(wasm_module(gen, not self.fallback), self.standard_exceptions, self.guest_roots).module()
+            return Emitter(wasm_module(gen, consume), self.standard_exceptions, self.guest_roots).module()
         except Refused as exc:
             return WasmRefusal(exc.what, gen.lower_program() if self.fallback else "")
+        except diagnostics.Rejoin as exc:
+            if consume:
+                raise RuntimeError("internal error: a compile restarted after the Wasm backend released its syntax trees") from exc
+            raise
 
 
 def write_stdout(data: bytes) -> None:
