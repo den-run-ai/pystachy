@@ -3254,7 +3254,6 @@ static const Dyn smallint[262] = {DI4(-5), DI(-1), DI64(0), DI64(64), DI64(128),
 #define DNONE ((Dyn *)&pys_dyn_none_box)
 #define DKIND(x) ((x)->t->kind)
 #define DNAME(x) ((x)->t->name->s)
-static int dnum(const Dyn *x) { return DKIND(x) == DK_INT || DKIND(x) == DK_BOOL; }
 static int dwide(const Dyn *x) { return x->t == &pys_dyntype_bigint; }
 /* a set's or a frozenset's box: its payload is a Set whose elements are boxes (kind: descriptor A) */
 static int dsetk(const Dyn *x) { return DKIND(x) == DK_SET || DKIND(x) == DK_FSET; }
@@ -3293,18 +3292,14 @@ Dyn *pys_dyn_ref(const DynType *t, void *p) {
   if (dyn_native_list_type(t)) pys_list_identity((List *)p, 1);
   Dyn *d = gc_box(0); d->t = t; d->v = (I)p; return d;
 }
-static Dyn *dlist(List *l) { return pys_dyn_ref(&pys_dyntype_list, l); }
 static Dyn *dstr(Str *s) { return pys_dyn_ref(&pys_dyntype_str, s); }
 static Dyn *dtuple(VTuple *t) { return pys_dyn_ref(&pys_dyntype_tuple, t); }
-static Dyn *ddict(Dict *d) { return pys_dyn_ref(&pys_dyntype_dict, d); }
-/* runtime.py's: an item of list box o, its store (0 append, 1 insert, 2 item assignment) and a
-   slice of boxes, which keep a native list[int]'s slots and identity companion in step */
+/* runtime.py's: an item of list box o and its store (0 append, 1 insert, 2 item assignment), which
+   keep a native list[int]'s slots and identity companion in step */
 Dyn *pys_rt_dyn_list_at(Dyn *o, I i);
 void pys_rt_dyn_list_store(Dyn *o, I i, Dyn *v, I method);
-List *pys_rt_dyn_list_boxed_slice(Dyn *o, I lo, I hi, I st);
 static Dyn *dyn_list_at(Dyn *o, I i) { return pys_rt_dyn_list_at(o, i); }
 static void dyn_list_store(Dyn *o, I i, Dyn *v, I method) { pys_rt_dyn_list_store(o, i, v, method); }
-static List *dyn_list_boxed_slice(Dyn *o, I lo, I hi, I st) { return pys_rt_dyn_list_boxed_slice(o, lo, hi, st); }
 static void dyn_list_extend(Dyn *a, Dyn *b) {
   if (DKIND(b) == DK_LIST) {
     if (a->t == b->t) { pys_list_extend((List *)a->v, (List *)b->v); return; }
@@ -3375,195 +3370,44 @@ Str *pys_dyn_repr(Dyn *x) { return pys_repr(x->v, x->t->desc); }
 Str *pys_dyn_str(Dyn *x) { return DKIND(x) == DK_STR ? (Str *)x->v : pys_repr(x->v, x->t->desc); }
 
 
-/* arithmetic: op 0..11 = + - * / // % ** << >> & | ^, and 12 = divmod() (the program runs a class's
-   dunders first) */
-/* GC_NO_ROOT(dops): operator names are C string literals. */
-static const char *const dops[] = {"+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^", "divmod()"};
+/* runtime.py's: Any's arithmetic (pys_dyn_binop, pys_dyn_inplace, pys_dyn_unary, pys_dyn_round and
+   their promoting variants). Where an operand is a promoting int (past 64 bits, or any int in a
+   module that promotes them), it calls the functions below, which return the result's box:
+   runtime.py cannot yet unpack a C call's promoting int, and these move with the promoting ints */
 static Dyn *dyn_pair(Dyn *x, Dyn *y) {   /* the tuple (x, y), as divmod() returns its quotient and remainder */
   VTuple *t = pys_alloc(sizeof(VTuple) + 2 * sizeof(I)); t->len = 2;
   t->a[0] = (I)x; t->a[1] = (I)y;
-  return dtuple(t);
+  return pys_dyn_ref(&pys_dyntype_tuple, t);
 }
-/* (CPython's text names an in-place operator by its own symbol, **= too, and ** as "** or pow()") */
-static _Noreturn NOMERGE void dyn_unsupported(Dyn *a, Dyn *b, I op, int inplace) {
-  failf("TypeError: unsupported operand type(s) for %s%s: '%s' and '%s'", dops[op], inplace ? "=" : op == 6 ? " or pow()" : "", DNAME(a), DNAME(b));
+/* a OP b of two ints or bools, op 0..12 as pys_dyn_binop's */
+Dyn *pys_rt_dyn_big_binop(Dyn *a, Dyn *b, I op) {
+  Big x = dbigint(a), y = dbigint(b);
+  if (op == 12) {   /* (x // y first: its ZeroDivisionError is divmod()'s) */
+    Dyn *q = dboxbig(pys_big_op(x.lo, x.hi, y.lo, y.hi, 3));
+    return dyn_pair(q, dboxbig(pys_big_op(x.lo, x.hi, y.lo, y.hi, 4)));
+  }
+  if (op == 3) return pys_dyn_float(pys_big_truediv(x.lo, x.hi, y.lo, y.hi));
+  if (op == 6 && (y.hi ? ((Mpz *)y.hi)->size < 0 : y.lo < 0))
+    return pys_dyn_float(pys_fpow(pys_big_float(x.lo, x.hi), pys_big_float(y.lo, y.hi)));
+  /* Bool's bitwise operators return bool, including in a promoting module. */
+  if (op >= 9 && DKIND(a) == DK_BOOL && DKIND(b) == DK_BOOL)
+    return dbool(op == 9 ? a->v & b->v : op == 10 ? a->v | b->v : a->v ^ b->v);
+  I k = op <= 2 ? op : op == 4 ? 3 : op == 5 ? 4 : op == 6 ? 10 : op == 7 ? 8 : op == 8 ? 9 : op - 4;
+  return dboxbig(pys_big_op(x.lo, x.hi, y.lo, y.hi, k));
 }
-static Dyn *dyn_repeat(Dyn *seq, Dyn *n) {   /* seq * n, for a str, list or tuple and an int (or bool) */
-  if (dwide(n)) pys_fail("OverflowError: cannot fit 'int' into an index-sized integer");
-  I k = n->v < 0 ? 0 : n->v;
-  if (DKIND(seq) == DK_STR) return dstr(pys_str_mul((Str *)seq->v, k));
-  if (DKIND(seq) == DK_LIST) {
-    if (!dyn_native_list(seq)) return dlist(pys_list_mul((List *)seq->v, k));
-    I nitems = ((List *)seq->v)->len;
-    if (!k || !nitems) return dlist(pys_list_new(0));
-    if (nitems > (INT64_MAX >> 4) / k) pys_fail("MemoryError");
-    List *r = dyn_list_boxed_slice(seq, NONE, NONE, 1);
-    pys_list_imul(r, k); return dlist(r);
-  }
-  VTuple *t = (VTuple *)seq->v;
-  if (k == 1 || !t->len) return seq;   /* (CPython's tuple * 1 is the tuple itself) */
-  if (!k) return dtuple(pys_alloc(sizeof(VTuple)));   /* (the empty tuple) */
-  if (t->len > (INT64_MAX - (I)sizeof(VTuple)) / (I)sizeof(I) / k) pys_fail("MemoryError");   /* (its size in bytes fits) */
-  VTuple *r = pys_alloc(sizeof(VTuple) + t->len * k * sizeof(I)); r->len = t->len * k;
-  for (I i = 0; i < k; i++) memcpy(r->a + i * t->len, t->a, t->len * sizeof(I));
-  return dtuple(r);
+/* op 0..3 (- + ~ abs) of an int or a bool */
+Dyn *pys_rt_dyn_big_unary(Dyn *a, I op) {
+  Big x = dbigint(a);
+  if (op == 1 && DKIND(a) == DK_INT) return a;
+  if (op == 3 && (x.hi ? ((Mpz *)x.hi)->size >= 0 : x.lo >= 0)) return DKIND(a) == DK_INT ? a : pys_dyn_int(x.lo);
+  if (op == 0 || op == 3) return dboxbig(pys_big_op(0, NULL, x.lo, x.hi, 1));
+  if (op == 2) return dboxbig(pys_big_op(x.lo, x.hi, -1, NULL, 7));
+  return pys_dyn_int(x.lo);   /* +bool is int */
 }
-static int dseq(const Dyn *x) { return DKIND(x) == DK_STR || DKIND(x) == DK_LIST || DKIND(x) == DK_TUPLE; }
-static Dyn *dyn_binop(Dyn *a, Dyn *b, I op, int inplace, int promote) {   /* a OP b, or a's in-place fallback (inplace) */
-  int ka = DKIND(a), kb = DKIND(b);
-  if (dnum(a) && dnum(b)) {
-    if (promote || dwide(a) || dwide(b)) {
-      Big x = dbigint(a), y = dbigint(b);
-      if (op == 12) {   /* (x // y first: its ZeroDivisionError is divmod()'s) */
-        Dyn *q = dboxbig(pys_big_op(x.lo, x.hi, y.lo, y.hi, 3));
-        return dyn_pair(q, dboxbig(pys_big_op(x.lo, x.hi, y.lo, y.hi, 4)));
-      }
-      if (op == 3) return pys_dyn_float(pys_big_truediv(x.lo, x.hi, y.lo, y.hi));
-      if (op == 6 && (y.hi ? ((Mpz *)y.hi)->size < 0 : y.lo < 0))
-        return pys_dyn_float(pys_fpow(pys_big_float(x.lo, x.hi), pys_big_float(y.lo, y.hi)));
-      /* Bool's bitwise operators return bool, including in a promoting module. */
-      if (op >= 9 && ka == DK_BOOL && kb == DK_BOOL)
-        return dbool(op == 9 ? a->v & b->v : op == 10 ? a->v | b->v : a->v ^ b->v);
-      I k = op <= 2 ? op : op == 4 ? 3 : op == 5 ? 4 : op == 6 ? 10 : op == 7 ? 8 : op == 8 ? 9 : op - 4;
-      return dboxbig(pys_big_op(x.lo, x.hi, y.lo, y.hi, k));
-    }
-    I x = a->v, y = b->v, r;
-    switch (op) {
-    case 0: if (__builtin_add_overflow(x, y, &r)) pys_fail(OVF); return pys_dyn_int(r);
-    case 1: if (__builtin_sub_overflow(x, y, &r)) pys_fail(OVF); return pys_dyn_int(r);
-    case 2: if (__builtin_mul_overflow(x, y, &r)) pys_fail(OVF); return pys_dyn_int(r);
-    case 3: return pys_dyn_float(pys_idiv(x, y));
-    case 4: return pys_dyn_int(pys_floordiv(x, y));
-    case 5: return pys_dyn_int(pys_mod(x, y));
-    case 6: return y < 0 ? pys_dyn_float(pys_fpow((double)x, (double)y)) : pys_dyn_int(pys_pow(x, y));   /* (2 ** -1 is 0.5) */
-    case 7: return pys_dyn_int(pys_shl(x, y));
-    case 8: return pys_dyn_int(pys_shr(x, y));
-    case 9: case 10: case 11: {
-      r = op == 9 ? x & y : op == 10 ? x | y : x ^ y;
-      return ka == DK_BOOL && kb == DK_BOOL ? dbool(r) : pys_dyn_int(r);   /* (True & False is a bool) */
-    }
-    case 12: { Dyn *q = pys_dyn_int(pys_floordiv(x, y)); return dyn_pair(q, pys_dyn_int(pys_mod(x, y))); }
-    }
-  }
-  if ((ka == DK_FLOAT || dnum(a)) && (kb == DK_FLOAT || dnum(b)) && (op <= 6 || op == 12)) {
-    Big ax = dbigint(a), bx = dbigint(b);
-    double x = ka == DK_FLOAT ? dbl(a->v) : pys_big_float(ax.lo, ax.hi), y = kb == DK_FLOAT ? dbl(b->v) : pys_big_float(bx.lo, bx.hi);
-    switch (op) {
-    case 0: return pys_dyn_float(x + y);
-    case 1: return pys_dyn_float(x - y);
-    case 2: return pys_dyn_float(x * y);
-    case 3: return pys_dyn_float(pys_fdiv(x, y));
-    case 4: return pys_dyn_float(pys_ffloordiv(x, y));
-    case 5: return pys_dyn_float(pys_fmod(x, y));
-    case 6: return pys_dyn_float(pys_fpow(x, y));
-    case 12: {   /* (CPython's float_divmod, whose quotient and remainder // and % give) */
-      if (y == 0) pys_fail("ZeroDivisionError: float divmod()");
-      Dyn *q = pys_dyn_float(pys_ffloordiv(x, y));
-      return dyn_pair(q, pys_dyn_float(pys_fmod(x, y)));
-    }
-    }
-  }
-  if (op == 0 && dseq(a)) {
-    if (ka != kb) failf("TypeError: can only concatenate %s (not \"%s\") to %s", DNAME(a), DNAME(b), DNAME(a));
-    if (ka == DK_STR) return dstr(pys_str_add((Str *)a->v, (Str *)b->v));
-    if (ka == DK_LIST) {
-      if (!dyn_native_list(a) && !dyn_native_list(b)) return dlist(pys_list_add((List *)a->v, (List *)b->v));
-      I na = ((List *)a->v)->len, nb = ((List *)b->v)->len;
-      if (na > INT64_MAX / (I)sizeof(I) - nb) pys_fail("MemoryError");
-      List *r = pys_list_new(na + nb);
-      for (I i = 0; i < na; i++) pys_list_append(r, (I)dyn_list_at(a, i));
-      for (I i = 0; i < nb; i++) pys_list_append(r, (I)dyn_list_at(b, i));
-      return dlist(r);
-    }
-    VTuple *x = (VTuple *)a->v, *y = (VTuple *)b->v;
-    if (!y->len) return a;
-    if (!x->len) return b;
-    VTuple *r = pys_alloc(sizeof(VTuple) + (x->len + y->len) * sizeof(I)); r->len = x->len + y->len;
-    memcpy(r->a, x->a, x->len * sizeof(I)); memcpy(r->a + x->len, y->a, y->len * sizeof(I));
-    return dtuple(r);
-  }
-  if (dsetk(a) && dsetk(b) && (op == 1 || op >= 9)) {
-    /* s - t, s & t, s | t and s ^ t of sets and frozensets: a new one of the left operand's type, as
-       set_sub, set_and, set_or and set_xor make it (the typed operators' runtime functions) */
-    Set *x = (Set *)a->v, *y = (Set *)b->v;
-    return pys_dyn_ref(a->t, op == 1 ? pys_set_sub(x, y) : op == 9 ? pys_set_and(x, y) : op == 10 ? pys_set_or(x, y) : pys_set_xor(x, y));
-  }
-  if (op == 10 && ka == DK_DICT && kb == DK_DICT) {   /* d | e: a new dict of d's items updated with e's, as dict.__or__ */
-    Dict *r = pys_dict_copy((Dict *)a->v);
-    pys_dict_update(r, (Dict *)b->v);
-    return ddict(r);
-  }
-  if (inplace && op == 2 && (ka == DK_DICT || ka == DK_OBJ))
-    dyn_unsupported(a, b, op, inplace);   /* (CPython's *= repeats a sequence on the right only where the left operand's type has no
-                                             sequence methods: a dict's and an object's have them, though no repeat) */
-  if (op == 2 && (dseq(a) || dseq(b))) {
-    Dyn *s = dseq(a) ? a : b, *n = s == a ? b : a;
-    if (!dnum(n)) failf("TypeError: can't multiply sequence by non-int of type '%s'", DNAME(n));
-    return dyn_repeat(s, n);
-  }
-  dyn_unsupported(a, b, op, inplace);
-}
-Dyn *pys_dyn_binop(Dyn *a, Dyn *b, I op) { return dyn_binop(a, b, op, 0, 0); }
-Dyn *pys_dyn_binop_promote(Dyn *a, Dyn *b, I op) { return dyn_binop(a, b, op, 0, 1); }
-void pys_dyn_update(Dict *d, Dyn *x);
-/* a OP= b: a list extends or repeats itself in place, as list's __iadd__ and __imul__ do, a
-   dict updates itself, as dict's __ior__ does (dict.update(b): a mapping, or pairs), and a set
-   by another set or frozenset, as set's __ior__, __iand__, __isub__ and __ixor__ do (a frozenset
-   has none of these); other values have no in-place operation and make a new value */
-static Dyn *dyn_inplace(Dyn *a, Dyn *b, I op, int promote) {
-  if (DKIND(a) == DK_DICT && op == 10) { pys_dyn_update((Dict *)a->v, b); return a; }
-  if (DKIND(a) == DK_SET && dsetk(b) && (op == 1 || op >= 9)) {
-    Set *s = (Set *)a->v, *o = (Set *)b->v;
-    if (op == 10) pys_set_update(s, o);
-    else if (op == 9) pys_set_assign(s, pys_set_and(s, o));   /* (s takes the intersection's table, set_swap_bodies) */
-    else if (op == 1) pys_set_isub(s, o);
-    else pys_set_ixor(s, o);
-    return a;
-  }
-  if (DKIND(a) == DK_LIST && op == 0) {
-    dyn_list_extend(a, b); return a;
-  }
-  if (DKIND(a) == DK_LIST && op == 2) {
-    if (!dnum(b)) failf("TypeError: can't multiply sequence by non-int of type '%s'", DNAME(b));
-    if (dwide(b)) pys_fail("OverflowError: cannot fit 'int' into an index-sized integer");
-    pys_list_imul((List *)a->v, b->v < 0 ? 0 : b->v);
-    return a;
-  }
-  return dyn_binop(a, b, op, 1, promote);
-}
-Dyn *pys_dyn_inplace(Dyn *a, Dyn *b, I op) { return dyn_inplace(a, b, op, 0); }
-Dyn *pys_dyn_inplace_promote(Dyn *a, Dyn *b, I op) { return dyn_inplace(a, b, op, 1); }
-static Dyn *dyn_unary(Dyn *a, I op, int promote) {   /* op 0..3: - + ~ abs */
-  if (dnum(a) && (promote || dwide(a))) {
-    Big x = dbigint(a);
-    if (op == 1 && DKIND(a) == DK_INT) return a;
-    if (op == 3 && (x.hi ? ((Mpz *)x.hi)->size >= 0 : x.lo >= 0)) return DKIND(a) == DK_INT ? a : pys_dyn_int(x.lo);
-    if (op == 0 || op == 3) return dboxbig(pys_big_op(0, NULL, x.lo, x.hi, 1));
-    if (op == 2) return dboxbig(pys_big_op(x.lo, x.hi, -1, NULL, 7));
-    return pys_dyn_int(x.lo);   /* +bool is int */
-  }
-  if (op == 3) {
-    if (dnum(a)) {
-      if (a->v == INT64_MIN) pys_fail(OVF);
-      /* CPython keeps a nonnegative exact int's identity; bool's result is an int. */
-      return DKIND(a) == DK_INT && a->v >= 0 ? a : pys_dyn_int(a->v < 0 ? -a->v : a->v);
-    }
-    if (DKIND(a) == DK_FLOAT) return pys_dyn_float(fabs(dbl(a->v)));
-    failf("TypeError: bad operand type for abs(): '%s'", DNAME(a));
-  }
-  if (dnum(a)) {
-    if (op == 0) { if (a->v == INT64_MIN) pys_fail(OVF); return pys_dyn_int(-a->v); }
-    return pys_dyn_int(op == 1 ? a->v : ~a->v);   /* (+True is 1) */
-  }
-  if (DKIND(a) == DK_FLOAT && op < 2) return op == 1 ? a : pys_dyn_float(-dbl(a->v));
-  failf("TypeError: bad operand type for unary %s: '%s'", op == 0 ? "-" : op == 1 ? "+" : "~", DNAME(a));
-}
-Dyn *pys_dyn_unary(Dyn *a, I op) { return dyn_unary(a, op, 0); }
-Dyn *pys_dyn_unary_promote(Dyn *a, I op) { return dyn_unary(a, op, 1); }
-/* round(x, nd) of an int x past 64 bits, or in a module that promotes ints, for nd < 0: the
-   nearest multiple of m = 10**-nd, a tie to the even multiple, as CPython's _PyLong_DivmodNear
-   gives it; 0 where |x| < m / 2, without making m */
-static Dyn *dyn_round_big(Big x, I nd) {
+/* round(x, nd) of an int x, for nd < 0: the nearest multiple of m = 10**-nd, a tie to the even
+   multiple, as CPython's _PyLong_DivmodNear gives it; 0 where |x| < m / 2, without making m */
+Dyn *pys_rt_dyn_big_round(Dyn *a, I nd) {
+  Big x = dbigint(a);
   if (nd < -pys_big_bit_length(x.lo, x.hi)) return pys_dyn_int(0);
   Big m = pys_big_op(10, NULL, -nd, NULL, 10);
   Big q = pys_big_op(x.lo, x.hi, m.lo, m.hi, 3), r = pys_big_op(x.lo, x.hi, m.lo, m.hi, 4);   /* (0 <= r < m) */
@@ -3572,27 +3416,9 @@ static Dyn *dyn_round_big(Big x, I nd) {
   if (c > 0 || (c == 0 && pys_big_op(q.lo, q.hi, 1, NULL, 5).lo)) q = pys_big_op(q.lo, q.hi, 1, NULL, 0);
   return dboxbig(pys_big_op(q.lo, q.hi, m.lo, m.hi, 2));
 }
-/* round(x) (n NULL) and round(x, n) of an int, a bool or a float, as int.__round__ and
-   float.__round__ give them; the program runs a class's own __round__ first, and passes the
-   __index__() of an object n. An exact int stays itself where no digits are dropped, as
-   CPython's does; a float rounds half to even, to an int, or with n to a float */
-static Dyn *dyn_round(Dyn *x, Dyn *n, int promote) {
-  int k = DKIND(x);
-  if (!dnum(x) && k != DK_FLOAT) failf("TypeError: type %s doesn't define __round__ method", DNAME(x));
-  if (n && !dnum(n)) failf("TypeError: '%s' object cannot be interpreted as an integer", DNAME(n));
-  /* (an n past 64 bits is clipped, as PyNumber_AsSsize_t clips it for float.__round__) */
-  I nd = !n ? 0 : !dwide(n) ? n->v : ((Mpz *)n->v)->size < 0 ? INT64_MIN : INT64_MAX;
-  if (k == DK_FLOAT) {
-    double d = dbl(x->v);
-    if (n) return pys_dyn_float(pys_round_n(d, nd));
-    return promote ? dboxbig(pys_big_from_float(nearbyint(d))) : pys_dyn_int(pys_round(d));
-  }
-  if (!n || nd >= 0) return k == DK_INT ? x : pys_dyn_int(x->v);   /* (round(True) is 1) */
-  if (promote || dwide(x)) return dyn_round_big(dbigint(x), nd);
-  return pys_dyn_int(pys_round_int(x->v, nd));
-}
-Dyn *pys_dyn_round(Dyn *x, Dyn *n) { return dyn_round(x, n, 0); }
-Dyn *pys_dyn_round_promote(Dyn *x, Dyn *n) { return dyn_round(x, n, 1); }
+Dyn *pys_rt_dyn_float_int(double d) { return dboxbig(pys_big_from_float(nearbyint(d))); }   /* round(d) to a promoting int */
+const Dyn *pys_rt_dyn_bool(I b) { return dbool(b); }   /* (runtime.py's True and False boxes) */
+const DynType *pys_rt_dyntype_dict(void) { return &pys_dyntype_dict; }
 
 /* iteration of the builtin containers and str (len(), items and membership are runtime.py's) */
 /* runtime.py's: len(), items, membership, slices and list methods of Any values (the probes call
