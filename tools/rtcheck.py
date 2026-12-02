@@ -15,7 +15,7 @@ The memory code (lists, strs, sets and dicts in runtime.c's layouts, and the wal
 by its descriptor: repr, == and ordering) runs on a model of the heap that checks each access,
 tools/rt_cpython/rt_heap.py, against CPython's own list, str, set, dict, repr and comparisons.
 
-usage: python3 tools/rtcheck.py [N] [SEED] [--runtime FILE] [--only memory|lists|sets|dicts|walks|keys] [--stop]
+usage: python3 tools/rtcheck.py [N] [SEED] [--runtime FILE] [--only memory|lists|sets|dicts|walks|keys|ints] [--stop]
 (N rounds of cases, default 5000; FILE in place of runtime.py; the memory code's checks alone, or
 a part of them; --stop: end at the first failure)
 """
@@ -56,8 +56,8 @@ for flag in ("--runtime", "--only"):
         else:
             ONLY = ARGS[at + 1]
         del ARGS[at : at + 2]
-if ONLY not in ("", "memory", "lists", "sets", "dicts", "walks", "keys"):
-    sys.exit("rtcheck: --only takes memory, or lists, sets, dicts, walks or keys for a part of it")
+if ONLY not in ("", "memory", "lists", "sets", "dicts", "walks", "keys", "ints"):
+    sys.exit("rtcheck: --only takes memory, or lists, sets, dicts, walks, keys or ints for a part of it")
 HEAP = rt_heap.Heap(RTRECORDS)
 _rt.use(rt_heap.primitives(HEAP))
 rt = rt_heap.load(RUNTIME)
@@ -454,7 +454,7 @@ def fuzz_list_search():
             if generic:
                 have = [C.objs[w] for w in have]
             if how == "big":
-                have = [C.mpz[rt.pys_list_big_at(l, i).addr] if rt.pys_list_big_at(l, i).addr else w for i, w in enumerate(have)]
+                have = [C.mpz_value(rt.pys_list_big_at(l, i).addr) if rt.pys_list_big_at(l, i).addr else w for i, w in enumerate(have)]
             if how == "s":
                 have = [None if w == 0 else C.text(w) for w in have]
             if have != left:
@@ -535,7 +535,7 @@ def set_table(s, mode):
             dummies += k
             continue
         if m:
-            v = C.mpz[m]
+            v = C.mpz_value(m)
             if k != (none + 1 if h == -4 else none):
                 return [], f"slot {j} has an Mpz and not its sentinel"
         else:
@@ -666,7 +666,7 @@ def fuzz_sets():
                 out = []
                 for i, w in enumerate(HEAP.words(C.w(a + 16), C.w(a))):
                     m = rt.pys_rt_lbig(l, i).addr
-                    out.append(C.mpz[m] if m else C.element(w, kind))
+                    out.append(C.mpz_value(m) if m else C.element(w, kind))
                 return out
 
             def sound(s, after):
@@ -744,7 +744,7 @@ def fuzz_sets():
                         if mode != "big":
                             return C.element(rt.pys_set_pop(a.ptr), kind)
                         k, m = rt.pys_set_big_pop(a.ptr)
-                        return C.mpz[m.addr] if m.addr else k
+                        return C.mpz_value(m.addr) if m.addr else k
                     got = outcome(pop)
                     if a.exact or got[0] != "ok":
                         want = outcome(a.ref.pop)
@@ -817,7 +817,7 @@ def fuzz_sets():
                         j = rt.pys_set_next(a.ptr, 0, used)
                         while j >= 0:
                             m = rt.pys_set_big_key(a.ptr, j).addr
-                            out.append(C.mpz[m] if m else C.element(rt.pys_set_key(a.ptr, j), kind))
+                            out.append(C.mpz_value(m) if m else C.element(rt.pys_set_key(a.ptr, j), kind))
                             j = rt.pys_set_next(a.ptr, j + 1, used)
                         return out
                     got, want = outcome(loop), ("ok", set_table(a, mode)[0])
@@ -830,7 +830,7 @@ def fuzz_sets():
                         continue
                     j = R.choice(live)
                     m = rt.pys_rt_sbig(a.ptr, j).addr
-                    gone = C.mpz[m] if m else C.element(C.w(C.w(HEAP.of(a.ptr) + 40) + 8 * j), kind)
+                    gone = C.mpz_value(m) if m else C.element(C.w(C.w(HEAP.of(a.ptr) + 40) + 8 * j), kind)
                     got, want = outcome(rt.pys_set_slot_del, a.ptr, j), outcome(a.ref.remove, gone)
                 Key.hook = None
                 if made is not None:
@@ -904,7 +904,7 @@ def dict_table(d, mode):
             return [], f"entry {e} is in no idx slot"
         if km and k != none or vm and v != none:
             return [], f"entry {e} has an Mpz and not its sentinel"
-        key = C.mpz[km] if km else C.element(k, kind)
+        key = C.mpz_value(km) if km else C.element(k, kind)
         want = rt.str_key_hash(k) if mode in ("str", "str!") else hash(key) if kind & 2 else rt.int_key_hash(hash(key) if km else k)
         if h != want:
             return [], f"entry {e} keeps hash {h} of a key whose hash is {want}"
@@ -915,7 +915,7 @@ def dict_table(d, mode):
             p >>= 5
             i = (i * 5 + p + 1) & (slots - 1)
             steps += 1
-        out.append((key, C.mpz[vm] if vm else v))
+        out.append((key, C.mpz_value(vm) if vm else v))
     if len(out) != count:
         return out, f"len {count} of {len(out)} live entries"
     return out, ""
@@ -990,6 +990,164 @@ def fuzz_dyn_sets():
                  (show(inner, True), show(q, frozen)))
 
 
+def any_box(x, desc):
+    # a box of Python value x as Any's (desc: the descriptor A of a set's or a dict's Any items)
+    if x is None:
+        return C.new_box("none", 0)
+    if isinstance(x, (bool, int, float)):
+        return C.dyn_box(x)
+    if isinstance(x, str):
+        return C.new_box("str", HEAP.new_str(x.encode(), 0))
+    if isinstance(x, (set, frozenset)):
+        s = rt.pys_set_new(desc)
+        for e in x:
+            rt.pys_set_add(s, HEAP.of(any_box(e, desc)))
+        return C.new_box("frozenset" if isinstance(x, frozenset) else "set", HEAP.of(s))
+    if isinstance(x, dict):
+        d = rt.pys_dict_new(desc, 0)
+        for k, v in x.items():
+            rt.pys_dict_set(d, HEAP.of(any_box(k, desc)), HEAP.of(any_box(v, desc)))
+        return C.new_box("dict", HEAP.of(d))
+    l = rt.pys_list_new(0)
+    for e in x:
+        rt.pys_list_append(l, HEAP.of(any_box(e, desc)))
+    if isinstance(x, list):
+        return C.new_box("list", HEAP.of(l))
+    return C.new_box("tuple", HEAP.of(rt.pys_vtuple_from(HEAP.P(C.w(HEAP.of(l) + 16)), len(x))))
+
+
+def any_norm(x):
+    # a value with its type, a float's by its repr (nan, -0.0), a set's elements in order
+    if isinstance(x, float):
+        return ("float", repr(x))
+    if isinstance(x, (list, tuple)):
+        return (type(x).__name__, [any_norm(e) for e in x])
+    if isinstance(x, (set, frozenset)):
+        return (type(x).__name__, sorted((any_norm(e) for e in x), key=repr))
+    return (type(x).__name__, x)
+
+
+def any_value(p):
+    # the Python value of an Any box (None, a number, a str, a list, a tuple, a set or a frozenset)
+    a = HEAP.of(p)
+    t, v = C.w(a), C.w(a + 8)
+    k = C.w(t)
+    if k <= 3:
+        return None if k == 0 else C.dyn_value(p)
+    if k == 4:
+        return bytes(HEAP.read(v + 24, C.w(v))).decode("utf-8", "surrogateescape")
+    if k == 5 or k == 7:
+        items = C.w(v + 16) if k == 5 else v + 16
+        xs = [any_value(HEAP.P(C.w(items + 8 * i))) for i in range(C.w(v))]
+        return xs if k == 5 else tuple(xs)
+    if k == 13 or k == 14:
+        l = HEAP.of(rt.pys_set_list(HEAP.P(v)))
+        xs = {any_value(HEAP.P(C.w(C.w(l + 16) + 8 * i))) for i in range(C.w(l))}
+        return xs if k == 13 else frozenset(xs)
+    raise rt_heap.Fault(f"a box of kind {k}")
+
+
+def fuzz_dyn_iter():
+    # runtime.py's iteration of Any values (pys_dyn_iter and pys_dyn_next as a for loop reads them,
+    # pys_dyn_iter_box and pys_dyn_next_box as iter() and next(), pys_dyn_reversed and
+    # pys_dyn_range_iter) against CPython's: the items of lists, tuples, strs, dicts, sets and
+    # frozensets, forward and reversed; exhaustion that stays; ranges; a dict's or a set's change
+    # during the iteration; and the TypeErrors of what is no iterable, iterator or reversible
+    lim = 1 << 63
+    for _ in range(max(1, N // 20)):
+        HEAP.reset()
+        C.setup()
+        desc = HEAP.new_str(b"A", 0)
+        pool = [[], [1, "a", None], (), (2, 3, 5), "", "abc", "h\u00e9\u20ac\U0001d11e", {}, {1: "x", "k": 2, 3: 4},
+                set(), {1, 2, 9}, frozenset({4, 7}), [R.randrange(-9, 9) for _ in range(R.randrange(12))]]
+        x = R.choice(pool)
+        bx = any_box(x, desc)
+        nameof = {list: "list", tuple: "tuple", str: "str", dict: "dict", set: "set", frozenset: "frozenset"}
+
+        def items(it, limit=64):
+            out = []
+            while len(out) < limit:
+                v = rt.pys_dyn_next(it)
+                if HEAP.of(v) == 0:
+                    return out
+                out.append(any_value(v))
+            raise rt_heap.Fault("an iteration that does not end")
+
+        def same_items(name, got, want):
+            if isinstance(x, (set, frozenset)):  # (a set's order of strs is its hashes', which are not CPython's)
+                got, want = (sorted(map(repr, got)), sorted(map(repr, want))) if got[0] == "ok" and want[0] == "ok" else (got, want)
+            same(name, got, want, (x,))
+
+        same_items("Any for loop", outcome(lambda: items(rt.pys_dyn_iter(bx))), ("ok", list(x)))
+        it = rt.pys_dyn_iter(bx)
+        items(it)
+        same("Any exhausted iterator", HEAP.of(rt.pys_dyn_next(it)), 0, (x,))
+        ib = rt.pys_dyn_iter_box(bx)
+        if not (isinstance(x, str) and not x.isascii()):  # (KNOWN: runtime.c names every str's iterator str_ascii_iterator)
+            same("Any iter() name", C.text(C.w(C.w(HEAP.of(ib)) + 16)), type(iter(x)).__name__, (x,))
+        same("Any iter() of an iterator", HEAP.of(rt.pys_dyn_iter_box(ib)), HEAP.of(ib), (x,))
+        got = []
+        while True:
+            v = rt.pys_dyn_next_box(ib)
+            if HEAP.of(v) == 0:
+                break
+            got.append(any_value(v))
+        same_items("Any next()", ("ok", got), ("ok", list(x)))
+        same("Any next() of no iterator", outcome(rt.pys_dyn_next_box, bx), ("TypeError", f"'{nameof[type(x)]}' object is not an iterator"), (x,))
+        want = outcome(lambda: list(reversed(x)))
+        r = outcome(rt.pys_dyn_reversed, bx)
+        if r[0] == "ok":
+            same("Any reversed() name", C.text(C.w(C.w(HEAP.of(r[1])) + 16)), type(reversed(x)).__name__, (x,))
+            r = outcome(lambda: items(rt.pys_dyn_iter(r[1])))
+        same("Any reversed()", r, want, (x,))
+        # a change during the iteration (CPython's outcome of the same steps): a dict's size, or its
+        # keys at one size, forward and reversed; a set's size
+        if isinstance(x, (dict, set)) and len(x) > 1:
+            for how in ("grow", "swap", "swap reversed"):
+                if isinstance(x, set) and how != "grow":
+                    continue
+                py = type(x)(x)
+                pit = reversed(py) if how.endswith("reversed") else iter(py)
+                next(pit)
+                bx = any_box(x, desc)
+                it = rt.pys_dyn_iter(rt.pys_dyn_reversed(bx) if how.endswith("reversed") else bx)
+                rt.pys_dyn_next(it)
+                if isinstance(x, set):
+                    py.add(100)
+                    rt.pys_set_add(HEAP.P(C.w(HEAP.of(bx) + 8)), HEAP.of(any_box(100, desc)))
+                else:
+                    d = HEAP.P(C.w(HEAP.of(bx) + 8))
+                    if how != "grow":
+                        gone = list(x)[-1] if how == "swap" else list(x)[0]
+                        del py[gone]
+                        rt.pys_dict_del(d, HEAP.of(any_box(gone, desc)))
+                    py[100] = 0
+                    rt.pys_dict_set(d, HEAP.of(any_box(100, desc)), HEAP.of(any_box(0, desc)))
+                same("Any iteration of a changed " + nameof[type(x)] + " (" + how + ")", outcome(lambda: items(it)), outcome(lambda: list(pit)), (x,))
+        # ranges, forward and reversed, past 64 bits' wrap
+        start, stop = R.choice([0, 5, -7, -lim, lim - 3]), R.choice([0, 9, -20, lim - 1, -lim])
+        step = R.choice([1, 2, -1, -3, 1 << 62, -(1 << 61)])
+        for rev in (0, 1):
+            r = range(start, stop, step)[:64]
+            if not -lim <= r.stop < lim:
+                continue
+            ri = outcome(rt.pys_dyn_range_iter, r.start, r.stop, r.step, rev)
+            got = outcome(lambda: items(rt.pys_dyn_iter(ri[1]), 100)) if ri[0] == "ok" else ri
+            same("Any range iterator" + (" reversed" if rev else ""), got, ("ok", list(reversed(r)) if rev else list(r)), (r, rev))
+        # whole ranges whose count is 2**63 or more, an unsigned pattern: their first items
+        for r in (range(-lim, 0), range(-lim, 1), range(0, -lim - 1, -1), range(-lim, lim - 1), range(lim - 1, -lim, -3)):
+            for rev in (0, 1):
+                ri = outcome(rt.pys_dyn_range_iter, r.start, r.stop, r.step, rev)
+                it = rt.pys_dyn_iter(ri[1]) if ri[0] == "ok" else None
+                got = outcome(lambda: [any_value(rt.pys_dyn_next(it)) for _ in range(3)]) if it else ri
+                want = [x for _, x in zip(range(3), reversed(r) if rev else iter(r))]
+                same("Any range iterator of 2**63 items or more" + (" reversed" if rev else ""), got, ("ok", want), (r, rev))
+        # what is no iterable, or not reversible
+        for v, kind in ((None, "NoneType"), (7, "int"), (1.5, "float")):
+            same("Any iter() of no iterable", outcome(rt.pys_dyn_iter_box, any_box(v, desc)), ("TypeError", f"'{kind}' object is not iterable"), (v,))
+            same("Any reversed() of no sequence", outcome(rt.pys_dyn_reversed, any_box(v, desc)), ("TypeError", f"'{kind}' object is not reversible"), (v,))
+
+
 def fuzz_dyn_arith():
     # runtime.py's arithmetic of Any values (pys_dyn_binop, pys_dyn_inplace, pys_dyn_unary,
     # pys_dyn_round and their promoting variants) against CPython's, over every pair of a pool of
@@ -1005,51 +1163,13 @@ def fuzz_dyn_arith():
             {1, 2}, frozenset({2, 5})]
 
     def box(x):
-        if x is None:
-            return C.new_box("none", 0)
-        if isinstance(x, (bool, int, float)):
-            return C.dyn_box(x)
-        if isinstance(x, str):
-            return C.new_box("str", HEAP.new_str(x.encode(), 0))
-        if isinstance(x, (set, frozenset)):
-            s = rt.pys_set_new(any_desc)
-            for e in x:
-                rt.pys_set_add(s, HEAP.of(box(e)))
-            return C.new_box("frozenset" if isinstance(x, frozenset) else "set", HEAP.of(s))
-        l = rt.pys_list_new(0)
-        for e in x:
-            rt.pys_list_append(l, HEAP.of(box(e)))
-        if isinstance(x, list):
-            return C.new_box("list", HEAP.of(l))
-        return C.new_box("tuple", HEAP.of(rt.pys_vtuple_from(HEAP.P(C.w(HEAP.of(l) + 16)), len(x))))
+        return any_box(x, any_desc)
 
     def norm(x):
-        # a value with its type, a float's by its repr (nan, -0.0), a set's elements in order
-        if isinstance(x, float):
-            return ("float", repr(x))
-        if isinstance(x, (list, tuple)):
-            return (type(x).__name__, [norm(e) for e in x])
-        if isinstance(x, (set, frozenset)):
-            return (type(x).__name__, sorted((norm(e) for e in x), key=repr))
-        return (type(x).__name__, x)
+        return any_norm(x)
 
     def unbox(p):
-        a = HEAP.of(p)
-        t, v = C.w(a), C.w(a + 8)
-        k = C.w(t)
-        if k <= 3:
-            return None if k == 0 else C.dyn_value(p)
-        if k == 4:
-            return bytes(HEAP.read(v + 24, C.w(v))).decode("utf-8", "surrogateescape")
-        if k == 5 or k == 7:
-            items = C.w(v + 16) if k == 5 else v + 16
-            xs = [unbox(HEAP.P(C.w(items + 8 * i))) for i in range(C.w(v))]
-            return xs if k == 5 else tuple(xs)
-        if k == 13 or k == 14:
-            l = HEAP.of(rt.pys_set_list(HEAP.P(v)))
-            xs = {unbox(HEAP.P(C.w(C.w(l + 16) + 8 * i))) for i in range(C.w(l))}
-            return xs if k == 13 else frozenset(xs)
-        raise rt_heap.Fault(f"a box of kind {k}")
+        return any_value(p)
 
     def got(f, *a):
         r = outcome(f, *a)
@@ -1130,6 +1250,122 @@ def fuzz_dyn_arith():
                 same("Any round" + (" promoting" if promote else ""), g, w, (x, n))
 
 
+def fuzz_bigints():
+    # runtime.py's promoting ints (pys_big_*) against CPython's ints: each operation of two words,
+    # (lo, hi), at and past the edges of 64 bits, its result demoted where it fits; comparisons
+    # with floats, conversions from and to floats, rounding, hashes, bit counts, format(), pow()
+    # with a modulus and sum(). The Mpz arithmetic itself (mpz.c) is the model's, CPython's
+    HEAP.reset()
+    C.setup()
+    lim = 1 << 63
+    edges = [0, 1, -1, 2, 3, 7, -7, 10, (1 << 30) - 1, 1 << 30, 1 << 31, 1 << 62, lim - 1, -lim, -lim + 1, lim, -lim - 1,
+             1 << 64, -(1 << 64), (1 << 90) + 3, -(1 << 100), 3 ** 50, 10 ** 30, -(10 ** 19)]
+
+    def pick():
+        r = R.randrange(4)
+        if r == 0:
+            return R.choice(edges)
+        if r == 1:
+            return R.randrange(-(1 << 70), 1 << 70)
+        if r == 2:
+            return R.randrange(-(1 << 200), 1 << 200)
+        return R.choice(edges) + R.randrange(-3, 4)
+
+    def two(v):
+        return (v, HEAP.P(0)) if -lim <= v < lim else (0, HEAP.P(C.new_mpz(v)))
+
+    def value(r):
+        lo, hi = r
+        h = HEAP.of(hi)
+        if h and (lo != 0 or -lim <= C.mpz_value(h) < lim):
+            raise rt_heap.Fault(f"a result not demoted: ({lo}, an Mpz of {C.mpz_value(h)})")
+        return C.mpz_value(h) if h else lo
+
+    def shown(r):
+        # (an int past 1000 bits in hex, which has no limit of digits)
+        return (r[0], hex(r[1])) if r[0] == "ok" and type(r[1]) is int and abs(r[1]) >> 1000 else r
+
+    def got(f, *a):
+        return shown(outcome(lambda: value(f(*a))))
+
+    def ref(f, *a):
+        return shown(outcome(f, *a))
+
+    def args(*a):
+        return tuple(hex(v) if type(v) is int and abs(v) >> 1000 else v for v in a)
+
+    names = ("+", "-", "*", "//", "%", "&", "|", "^", "<<", ">>", "**")
+    pyops = (operator.add, operator.sub, operator.mul, operator.floordiv, operator.mod, operator.and_, operator.or_,
+             operator.xor, operator.lshift, operator.rshift, operator.pow)
+    for _ in range(max(1, N)):
+        HEAP.reset()
+        C.setup()
+        x, y = pick(), pick()
+        for op in range(11):
+            k = y
+            if op == 8 and (R.randrange(3) or 10000 < y < 1 << 62):
+                k = R.choice([0, 1, 30, 63, 64, 100, -1, 1 << 62, 1 << 64])
+            if op == 10:
+                k = R.choice([0, 1, 2, 3, 13, 64, 100, -1, -5, 1 << 64])
+                if abs(k) >= 1 << 64:
+                    x = R.choice([0, 1, -1, 2, x])
+            if op == 9 and R.randrange(2):
+                k = R.choice([0, 1, 29, 30, 63, 64, 1000, 1 << 64, -2])
+            if op == 10 and k < 0:
+                want = ("ValueError", "negative exponent for int ** int") if x != 0 else ("ZeroDivisionError", "0.0 cannot be raised to a negative power")
+            elif op == 8 and k >= 1 << 62 and x != 0:
+                want = ("MemoryError", "")
+            elif op == 10 and k >= 1 << 64 and abs(x) > 1:
+                want = ("MemoryError", "")
+            else:
+                want = ref(pyops[op], x, k)
+            same("big " + names[op], got(rt.pys_big_op, *two(x), *two(k), op), want, args(x, k))
+        same("big cmp", outcome(rt.pys_big_cmp, *two(x), *two(y)), ("ok", (x > y) - (x < y)), (x, y))
+        same("big hash", outcome(rt.pys_big_hash, *two(x)), ("ok", hash(x)), (x,))
+        same("big bit_length", outcome(rt.pys_big_bit_length, *two(x)), ("ok", x.bit_length()), (x,))
+        same("big bit_count", outcome(rt.pys_big_bit_count, *two(x)), ("ok", x.bit_count()), (x,))
+        same("big float", outcome(rt.pys_big_float, *two(x)), outcome(float, x), (x,))
+        if y != 0:
+            same("big /", outcome(rt.pys_big_truediv, *two(x), *two(y)), outcome(operator.truediv, x, y), (x, y))
+        # a quotient halfway between two floats: an odd 54-bit significand, which rounds to the even one
+        t = ((1 << 53) + 2 * R.randrange(1 << 52) + 1) << R.randrange(10, 900)
+        u = R.choice([1, 2, 1 << 70, -(1 << 64)])
+        same("big / of a tie", outcome(rt.pys_big_truediv, *two(t), *two(u)), outcome(operator.truediv, t, u), args(t, u))
+        d = R.choice([0.0, -0.0, 1.5, -2.5, 2.0 ** 63, -(2.0 ** 63), 2.0 ** 64 + 4096.0, 1e19, -1e300, float(x), float("inf"), float("nan"),
+                      float(x) * (1 + 2.0 ** -52)])
+        cmpf = 2 if d != d else (x > d) - (x < d)
+        same("big cmp float", outcome(rt.pys_big_cmp_float, *two(x), d), ("ok", cmpf), (x, d))
+        same("big from float", got(rt.pys_big_from_float, d), outcome(int, d), (d,))
+        same("big round", got(rt.pys_big_round, d), outcome(round, d), (d,))
+        n = R.choice([0, 3, -1, -2, -5, -18, -19, -20, -40, -400, -(1 << 62)])
+        want = ("ok", 0) if n < -x.bit_length() - 1 else ref(round, x, n)
+        same("big round(x, n)", got(rt.pys_big_round_int, *two(x), n), want, (x, n))
+        spec = R.choice(["", "d", "x", "X", "o", "b", "#x", "+,", "_b", ">60", "e", ".3g", "%", "c", "n"])
+        if spec != "n":
+            same("big format", wout(rt.pys_big_format, *two(x), b(spec)), outcome(format, x, spec), (x, spec))
+        m = R.choice([y, 7, -7, 1, -1, 0, 1 << 64, (1 << 61) - 1])
+        e = R.choice([y % 1000, 0, 1, 5, -1, -3, 1 << 64])
+        if m != 0 and e < 0 and math.gcd(x, m) != 1:
+            pw = ("ValueError", "base is not invertible for the given modulus")
+        else:
+            pw = ref(pow, x, e, m)
+        same("big pow(x, e, m)", got(rt.pys_big_powmod, *two(x), *two(e), *two(m)), pw, (x, e, m))
+    # sum() of a list of ints, some past 64 bits (a companion holds their Mpz)
+    for _ in range(max(1, N // 10)):
+        HEAP.reset()
+        C.setup()
+        C.opt = 1
+        xs = [pick() if R.randrange(4) == 0 else R.choice([lim - 1, -lim, 5, -3, 1 << 62]) for _ in range(R.randrange(8))]
+        l = rt.pys_list_new(0)
+        for v in xs:
+            if -lim <= v < lim:
+                rt.pys_list_append(l, v)
+            else:
+                rt.pys_list_append_big(l, HEAP.P(C.new_mpz(v)))
+        start = R.choice([0, lim - 1, 1 << 70])
+        same("big sum", got(rt.pys_big_sum, l, *two(start)), ref(sum, xs, start), (xs, start))
+
+
 def fuzz_dicts():
     # runtime.py's dicts against CPython's, an operation at a time: the result or the error, then
     # the table, whose entries are CPython's items in CPython's order. Int keys, str keys in
@@ -1186,11 +1422,11 @@ def fuzz_dicts():
 
             def value(d, e):
                 m = rt.pys_dict_big_val(d.ptr, e).addr
-                return C.mpz[m] if m else rt.pys_dict_val(d.ptr, e)
+                return C.mpz_value(m) if m else rt.pys_dict_val(d.ptr, e)
 
             def key_at(d, e):
                 m = rt.pys_dict_big_key(d.ptr, e).addr
-                return C.mpz[m] if m else C.element(rt.pys_dict_key(d.ptr, e), kind)
+                return C.mpz_value(m) if m else C.element(rt.pys_dict_key(d.ptr, e), kind)
 
             def store(d, x, v):
                 w, m = word(x)
@@ -1239,7 +1475,7 @@ def fuzz_dicts():
                 out = []
                 for i, w in enumerate(HEAP.words(C.w(a + 16), C.w(a))):
                     m = rt.pys_rt_lbig(l, i).addr
-                    out.append(C.mpz[m] if m else C.element(w, k))
+                    out.append(C.mpz_value(m) if m else C.element(w, k))
                 return out
 
             atomic = R.randrange(2) == 1
@@ -1295,7 +1531,7 @@ def fuzz_dicts():
                     def big_pop():
                         # pys_dict_bkey_big_pop: by a promoting int key, a promoting int's two words (the default's)
                         lo, b = rt.pys_dict_bkey_big_pop(d.ptr, w, m, int(op == "pop_default"), -7, _rt.nil())
-                        return C.mpz[b.addr] if b.addr else lo
+                        return C.mpz_value(b.addr) if b.addr else lo
                     if mode == "big":
                         got = outcome(big_pop)
                     elif op == "pop":
@@ -1315,7 +1551,7 @@ def fuzz_dicts():
                         # pys_dict_bkey_big_setdefault: the value there, or the default stored, as a promoting int
                         vw, vm = vword(v)
                         lo, b = rt.pys_dict_bkey_big_setdefault(d.ptr, w, m, vw, vm)
-                        return C.mpz[b.addr] if b.addr else lo
+                        return C.mpz_value(b.addr) if b.addr else lo
                     got = outcome(big_setdefault) if mode == "big" else outcome(rt.pys_dict_setdefault, d.ptr, w, v)
                     want = outcome(d.ref.setdefault, x, v)
                 elif op == "popitem":
@@ -1325,7 +1561,7 @@ def fuzz_dicts():
                         big = mode == "big" and none in (k0, v0)
                         km = _rt.word(t, 2) if big else 0
                         vm = _rt.word(t, 3) if big else 0
-                        return (C.mpz[km] if km else C.element(k0, kind), C.mpz[vm] if vm else v0)
+                        return (C.mpz_value(km) if km else C.element(k0, kind), C.mpz_value(vm) if vm else v0)
                     got, want = outcome(popitem), outcome(d.ref.popitem)
                     if got[0] == want[0] == "KeyError":
                         got = want  # (the message is CPython's: 'popitem(): dictionary is empty')
@@ -1371,7 +1607,7 @@ def fuzz_dicts():
                             big = mode == "big" and none in (k0, v0)
                             km = C.w(t + 16) if big else 0
                             vm = C.w(t + 24) if big else 0
-                            out.append((C.mpz[km] if km else C.element(k0, kind), C.mpz[vm] if vm else v0))
+                            out.append((C.mpz_value(km) if km else C.element(k0, kind), C.mpz_value(vm) if vm else v0))
                         return out
                     got, want = outcome(items), ("ok", list(d.ref.items()))
                 elif op in ("iterate", "reversed"):
@@ -2825,10 +3061,13 @@ if ONLY in ("", "memory", "lists"):
     fuzz_list_search()
     fuzz_str_memory()
     check_model()
+if ONLY in ("", "ints"):
+    fuzz_bigints()
 if ONLY in ("", "memory", "sets"):
     fuzz_sets()
     fuzz_dyn_sets()
     fuzz_dyn_arith()
+    fuzz_dyn_iter()
 if ONLY in ("", "memory", "dicts"):
     fuzz_dicts()
 if ONLY in ("", "memory", "walks"):

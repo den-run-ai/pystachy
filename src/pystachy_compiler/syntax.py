@@ -116,8 +116,14 @@ def put_memo(n: Node, memo: int) -> None:
 
 def undo_writes() -> None:
     # the tree as its loader built it, before the writes WRITES logged
+    undo_writes_to(0)
+
+
+def undo_writes_to(mark: int) -> None:
+    # the tree as it was before the writes WRITES logged from mark on (Gen.tried_back: those of
+    # a function body compiled again)
     j = len(WRITES) - 1
-    while j >= 0:
+    while j >= mark:
         w = WRITES[j]
         if w.what == W_KIDS:
             w.n.kids = w.old
@@ -137,7 +143,8 @@ def undo_writes() -> None:
         else:
             w.n.memo = w.i
         j -= 1
-    WRITES.clear()
+    while len(WRITES) > mark:
+        WRITES.pop()
 
 
 def private_name(name: str, cls: str, only: list[str]) -> str:

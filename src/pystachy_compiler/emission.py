@@ -56,6 +56,8 @@ def gen_err(self, msg: str) -> None:
         raise Rejoin()
     if len(self.newhints) > 0 and not self.final:
         raise Rejoin()  # (an error after a join may come of the narrower type it widens: see Rejoin)
+    if self.declined_here > 0:
+        raise Rejoin()  # (or of an attempt that a function declined where it was made: redeclined)
     if self.newlate:
         # (or of a hierarchy that code made a specialization of a class in, late_sub: the next pass
         # makes it before code is compiled, and reports the error if it stays)
@@ -1116,6 +1118,7 @@ def gen_decide_hole(self, k: int, t: str, read: bool = True) -> None:
     # decided but at the placeholder (its local's slot and the reads of it, a template's return:
     # Gen.settle gives those the type decided). read: a use may have read it so; a
     # comprehension's list has none before its items decide it
+    self.undo_hole(k)
     self.holes[k] = t
     i = self.holeops[k]
     fn = self.holefns[k]

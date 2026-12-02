@@ -110,6 +110,7 @@ def gen_materialize(self, f: FnInfo) -> None:
     if not f.pending:
         return
     f.pending = False
+    self.materialized.append(f)  # (a back-out makes it pending again, as its body's writes are undone: tried_back)
     put_kid(f.node, 2, clone(f.orig.kids[2]))
     c = f.cls
     if c in self.classes and self.classes[c].origin in self.classes:
@@ -127,6 +128,7 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
     if f.pending:
         self.materialize(f)
         body = f.node.kids[2].kids
+    declnode = f.node  # (its declaration's, which a back-out gives back: tried_back)
     if not self.modlevel and not self.rtmode and len(f.node.kids) >= 3:
         versioned = local_versions(f, body)
         # Template instances share their declaration. Mark this instance's
@@ -145,6 +147,12 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
         self.err(self.classes[f.cls].bad)
     if f.bad != "" and not f.generic:
         self.err(f.bad)
+    self.compiled_fns.append(f)
+    self.compiled_ret.append(f.ret)
+    self.compiled_noret.append(f.noret)
+    self.compiled_node.append(declnode)
+    self.compiled_scalar.append(f.scalar_args)
+    self.compiled_only.append(f.scalar_only)
     self.compiled[f.ll] = True
     self.building[f.ll] = True
     sel = self.selfcls
@@ -155,7 +163,24 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
     asked = self.dyn_asked(f)
     before = self.replay_state()
     declared = len(self.rtfns)
-    self.function_body(f, body)
+    start = self.tried()
+    while True:
+        try:
+            self.function_body(f, body)
+            break
+        except Rejoin as retry:
+            # (an optional attempt in its body failed: the body again, with that attempt declined
+            # from where its compile started, see redeclined; not a module's code, whose
+            # declarations and global stores nothing takes back: the program's next pass instead)
+            if f.name == "<module>" or not self.redeclined(start, retry):
+                raise
+            self.building[f.ll] = True
+            self.compiled[f.ll] = True
+            self.selfcls = ""
+            f.ret = ret
+            f.noret = noret
+            start = self.tried()
+            before = self.replay_state()
     widened = False
     while self.dyn_again(f, asked):
         # (an Any value reached storage that its first value typed, in a module that compiles
@@ -202,6 +227,15 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
     self.fns.append(self.fn)
 
 def gen_numeric_proof(self, f: FnInfo, body: list[Node]) -> None:
+    was = (1 if f.scalar_only else 0) + (2 if f.scalar_args else 0)
+    gen_numeric_flags(self, f, body)
+    if (1 if f.scalar_only else 0) + (2 if f.scalar_args else 0) != was:
+        # (a call's proof of another function, which a back-out gives back: tried_back)
+        self.scalog_f.append(f)
+        self.scalog_old.append(was)
+
+
+def gen_numeric_flags(self, f: FnInfo, body: list[Node]) -> None:
     f.scalar_only = False
     f.scalar_args = False
     f.idnames = {}
