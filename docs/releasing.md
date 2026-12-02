@@ -63,20 +63,34 @@ Changed package contents require a new version; existing PyPI files are not repl
 
 The `pystachy` npm package is [code mode](../wasm/package/README.md): the source compiler and
 runtime as WebAssembly. CI on a `main` push builds and tests it as the `pystachy-npm` artifact.
-Publishing needs an npm access token that can publish `pystachy`, stored as the `NPM_TOKEN`
-Actions secret, preferably on a GitHub environment named `npm` with deployment restrictions
-like `pypi`'s; only the publish job reads it.
+The publish job runs in a GitHub environment named `npm`, with deployment restrictions like
+`pypi`'s, and publishes by npm's trusted publishing once the package names it.
 
-Run **Release** manually with a published tag and set `npm` to `verify` or `publish`. As on
-the PyPI path, the tag, `VERSION`, release commit and successful main CI must agree. The
+Run **Release** manually with a published tag and set `npm` to `verify`, `stage` or `publish`.
+As on the PyPI path, the tag, `VERSION`, release commit and successful main CI must agree. The
 workflow downloads the package that CI built at that commit, checks its checksums and its
 version against the tag, packs it, installs the tarball offline into an empty project and runs
 the package README's example and each export by name. The publish job checks that tarball's
-hash, publishes it with provenance and confirms that the registry serves it. A prerelease
-publishes under its stage's dist-tag (`alpha`, `beta`, `rc`), so `npm install pystachy` takes
-only stable versions. A published version cannot be replaced. npm's trusted publishing
-(OIDC) could replace the token once the package exists; it needs npm 11.5.1 or later in the
-workflow.
+hash, stages or publishes it with provenance and, once published, confirms that the registry
+serves it. A prerelease publishes under its stage's dist-tag (`alpha`, `beta`, `rc`), so `npm
+install pystachy` takes only stable versions. A published version cannot be replaced.
+
+`stage` submits the same tarball without a one-time password, so any token that can write
+the package can stage it, and a maintainer then approves it with two-factor authentication
+under **Staged Packages** on npmjs.com (or `npm stage approve ID`); it does not publish until
+then. Staging also creates a package that does not exist yet, with a public placeholder
+version `0.0.0-stage`. `publish` publishes at once, which a token can do only with
+**Bypass two-factor authentication**.
+
+The job installs npm 11.21.0 or later (staging needs 11.15.0; trusted publishing under a
+dist-tag 11.21.0) on Node 22.14.0 or later. With a trusted publisher it exchanges the job's
+GitHub identity token for a short-lived one and needs no `NPM_TOKEN`; until the package
+exists, it uses the `npm` environment's `NPM_TOKEN` secret. Once it exists, open the
+package's **Settings** on npmjs.com, add a **Trusted Publisher** for GitHub Actions with
+repository `den-run-ai/pystachy`, workflow `release.yml` and environment `npm`, allow
+**npm publish**, **npm stage publish** or both (new trusted publishers allow only staging by
+default), set publishing access to require two-factor authentication and disallow tokens,
+and delete the `NPM_TOKEN` secret.
 
 ## Release stages
 
