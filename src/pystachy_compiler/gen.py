@@ -2345,8 +2345,8 @@ class Gen:
     def identity_free(self, t: str) -> bool:
         return dynamic_identity_free(self, t)
 
-    def identity_inert(self, t: str, seen: list[str], handle: bool = False) -> bool:
-        return dynamic_identity_inert(self, t, seen, handle)
+    def identity_inert(self, t: str, seen: list[str], handle: bool = False, value: bool = True) -> bool:
+        return dynamic_identity_inert(self, t, seen, handle, value)
 
     def identity_call(self, f: FnInfo) -> None:
         dynamic_identity_call(self, f)
