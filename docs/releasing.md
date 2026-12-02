@@ -75,14 +75,17 @@ hash, publishes it with provenance and confirms that the registry serves it. A p
 publishes under its stage's dist-tag (`alpha`, `beta`, `rc`), so `npm install pystachy` takes
 only stable versions. A published version cannot be replaced.
 
-The job installs npm 11.5.1 or later, which exchanges the job's GitHub identity token for a
-short-lived publish token. A trusted publisher can only be set on a package that exists, so
-the first version needs an npm token that can publish `pystachy` without a one-time
-password, stored as the `npm` environment's `NPM_TOKEN` secret (or a manual `npm publish`
-with one). Then, on npmjs.com, open the package's **Settings**, add a **Trusted Publisher**
-for GitHub Actions with repository `den-run-ai/pystachy`, workflow `release.yml` and
-environment `npm`, set publishing access to require two-factor authentication and disallow
-tokens, and delete the `NPM_TOKEN` secret.
+The job installs npm 11.21.0 or later, which exchanges the job's GitHub identity token for a
+short-lived publish token (trusted publishing needs 11.5.1, and publishing under a dist-tag
+with it 11.21.0). A trusted publisher can only be set on a package that exists, so the
+first version needs an npm token that can publish `pystachy` without a one-time password
+(a granular token with **Bypass two-factor authentication**), stored as the `npm`
+environment's `NPM_TOKEN` secret, or a manual `npm publish` with a one-time password. Then,
+on npmjs.com, open the package's **Settings**, add a **Trusted Publisher** for GitHub
+Actions with repository `den-run-ai/pystachy`, workflow `release.yml` and environment `npm`,
+allow **npm publish** (new trusted publishers allow only staged publishing by default), set
+publishing access to require two-factor authentication and disallow tokens, and delete the
+`NPM_TOKEN` secret.
 
 ## Release stages
 

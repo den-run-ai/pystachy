@@ -168,9 +168,9 @@ test("release.yml names the tarball it publishes as npm reads a file", (t) => {
   const workflow = readFileSync(join(root, ".github/workflows/release.yml"), "utf8");
   const [, spec] = /\bnpm publish (\S+)/.exec(workflow);
   assert.match(spec, /^(\.\/|\/|"\$)/);
-  // (and the npm it installs publishes by trusted publishing, which needs 11.5.1 or later)
+  // (and the npm it installs publishes under a dist-tag by trusted publishing: 11.21.0 or later)
   const [, major, minor] = /npm install --global [^\n]*npm@(\d+)\.(\d+)\.\d+/.exec(workflow).map(Number);
-  assert.ok(major > 11 || (major === 11 && minor >= 5), `npm ${major}.${minor}`);
+  assert.ok(major > 11 || (major === 11 && minor >= 21), `npm ${major}.${minor}`);
   const npmRoot = spawnSync("npm", ["root", "-g"], { encoding: "utf8" });
   if (npmRoot.status !== 0) {
     t.skip("npm is not installed");

@@ -238,11 +238,15 @@ jobs:
       - name: Verify the exact tarball tested by this run
         working-directory: npm
         run: sha256sum --check SHA256SUMS
-      # npm 11.5.1 or later publishes by trusted publishing: it trades this job's OIDC identity token
-      # (id-token: write) for a short-lived npm token, before any NPM_TOKEN, once the package names
-      # release.yml as its trusted publisher (docs/releasing.md). Node 22 bundles npm 10.
+      # npm 11.21.0 or later publishes under a dist-tag by trusted publishing: it trades this job's
+      # OIDC identity token (id-token: write) for a short-lived npm token, before any NPM_TOKEN,
+      # once the package names release.yml as its trusted publisher (docs/releasing.md).
+      # It needs Node 22.14.0 or later; Node 22 bundles npm 10.
       - name: Install npm with trusted publishing
-        run: npm install --global --no-audit --no-fund npm@11.21.2
+        run: |
+          node -e 'const [major, minor] = process.versions.node.split(".").map(Number);
+            if (major < 22 || (major === 22 && minor < 14)) throw new Error("Node " + process.version + " is older than 22.14.0");'
+          npm install --global --no-audit --no-fund npm@11.21.2
       - name: Publish it with provenance under its dist-tag
         working-directory: npm
         env:
