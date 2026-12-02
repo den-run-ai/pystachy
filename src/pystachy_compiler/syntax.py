@@ -23,7 +23,7 @@ class Node:
         self.outer = ""
         self.depth = 1  # levels of nodes from this one down, as mk counted them
         self.made = False  # a name the compiler makes (a comprehension's variable or f-string helper)
-        self.memo = 0  # an item of a display: where Gen.dmemo remembers its dry-run type, + 1 (Gen.dyn_dry)
+        self.memo = 0  # where Gen.dmemo remembers facts of this node for its statement, + 1 (Gen.dyn_memo)
         # a tuple display that the source writes (the parser's, not one the compiler makes):
         # CPython's compiler makes one of literals a constant of its module (Gen.tuple_const)
         self.src = False

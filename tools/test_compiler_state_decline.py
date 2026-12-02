@@ -146,10 +146,11 @@ class DeclinedHere(unittest.TestCase):
         # (registries that a body adds to and counters it moves, which the compile again makes
         # anew: an entry left behind would stop it making a reflection record, a dispatcher, an
         # adapter, a dynamic local or an inherited method's own body again, or void a narrowed
-        # attribute by a discarded store)
+        # attribute by a discarded store, or keep a dry run's types: dynamic.py's dyn_memo)
         sys.path.insert(0, str(ROOT))
         from src.pystachy_compiler.dynamic import gen_tried_back
         from src.pystachy_compiler.gen import Gen
+        from src.pystachy_compiler.frames import DMemo
         from src.pystachy_compiler.syntax import Node
 
         class Method:
@@ -199,7 +200,9 @@ class DeclinedHere(unittest.TestCase):
         g.fieldnames = True
         method = Method()
         g.materialized.append(method)
+        g.dmemo.append(DMemo(Node("list", "", 1)))
         gen_tried_back(g, t)
+        self.assertEqual(g.dmemo, [])
         self.assertEqual((dict(g.reflrecs), dict(g.pstamps), g.dynwide, g.pseq, g.pcall, g.soft, g.mcall, g.ngenexp,
                           g.fieldnames, g.ncv, g.exctree, g.declflag, g.ntdflts), kept)
         self.assertEqual((g.dispatchers, g.gidbox, g.ncand, g.aliases, g.bsub, g.adapters, g.wide, g.dynrets, g.dynrline,
