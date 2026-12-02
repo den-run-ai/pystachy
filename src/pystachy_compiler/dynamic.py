@@ -7037,7 +7037,9 @@ def gen_tried(self) -> Tried:
                len(self.strvals), len(self.consts), len(self.globs), len(self.gcroots), len(self.holes), len(self.holeops), len(self.holefns), len(self.openfns),
                len(self.instfns), len(self.undo_names), len(self.undo_holes), len(self.dynboxes), len(self.cvars), len(self.cvos), len(self.cshadowed), len(self.impg), len(self.compiled_fns), len(WRITES), len(LIBS), len(LINKDL),
                len(self.classes), len(self.specdone), len(self.nts), len(self.lazy), len(self.funcs), len(self.gidbox), len(self.ncand),
-               len(self.plogk), len(self.vnodes), len(self.reflrecs), len(self.dispatchers), len(self.materialized), len(self.aliases)]
+               len(self.plogk), len(self.vnodes), len(self.reflrecs), len(self.dispatchers), len(self.materialized), len(self.aliases),
+               len(self.dynfuncs), len(self.dynfnt), len(self.genreads), len(self.ocmp), len(self.one), len(self.xobj), len(self.hcls),
+               len(self.xcls), len(self.xctors), len(self.xvals), len(self.xmods), len(self.xsigs), len(self.xtypes)]
     t.counts = [self.template_instances, self.template_retained, self.pdry, self.ncasts, self.template_bytes, self.ngenexp, 1 if self.fieldnames else 0,
                 self.pseq, self.pcall]
     t.soft = self.soft
@@ -7198,6 +7200,23 @@ def gen_tried_back(self, t: Tried) -> None:
         self.materialized.pop().pending = True
     for k in list(self.aliases)[z[54] :]:
         del self.aliases[k]  # (the names a module's code imported from typing: declared again where it runs)
+    # (the boxed function types, whose DynType constants consts trimmed above, and the work it
+    # handed to code compiled at the program's end: generators' sends, object and exception
+    # helpers, exception classes made, used as values or typed, and constructor signatures)
+    while len(self.dynfuncs) > z[55]:
+        self.dynfuncs.pop()
+    trim_dict_str(self.dynfnt, z[56])
+    trim_dict_bool(self.genreads, z[57])
+    trim_dict_bool(self.ocmp, z[58])
+    trim_dict_bool(self.one, z[59])
+    trim_dict_bool(self.xobj, z[60])
+    trim_dict_bool(self.hcls, z[61])
+    trim_dict_bool(self.xcls, z[62])
+    trim_dict_bool(self.xctors, z[63])
+    trim_dict_bool(self.xvals, z[64])
+    trim_dict_bool(self.xmods, z[65])
+    trim_dict_int(self.xsigs, z[66])
+    trim_dict_bool(self.xtypes, z[67])
     self.template_instances = t.counts[0]
     self.template_retained = t.counts[1]
     self.pdry = t.counts[2]

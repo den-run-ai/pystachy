@@ -83,6 +83,33 @@ for f in fs:
         print("TypeError")
 print(int("7"))
 """
+# a comparison whose declined attempt boxes a function (cb), and an independent dynamic call that
+# dispatches over the boxed function types: the decline takes back the function's DynType with
+# its registry entries, or the call's dispatcher reads a constant that no longer exists
+FUNCTIONS = """\
+# pystachy: dynamic-any
+from typing import Any
+
+
+def helper(x: int) -> int:
+    return x
+
+
+class A:
+    def __init__(self):
+        self.items = [1]
+
+    def __eq__(self, other):
+        if isinstance(other, int):
+            cb: Any = helper
+        return self.items == other.items
+
+
+a: Any = A()
+f: Any = int
+print(a == 1, f("3"))
+"""
+
 
 class DeclinedHere(unittest.TestCase):
     def compile(self, path, how, directory):
@@ -112,6 +139,9 @@ class DeclinedHere(unittest.TestCase):
     def test_many_declines_take_one_pass(self):
         self.same(BUILTINS)
 
+    def test_a_declined_attempt_leaves_no_boxed_function_type(self):
+        self.same(FUNCTIONS)
+
     def test_back_out_takes_back_what_the_body_made(self):
         # (registries that a body adds to and counters it moves, which the compile again makes
         # anew: an entry left behind would stop it making a reflection record, a dispatcher or an
@@ -134,6 +164,11 @@ class DeclinedHere(unittest.TestCase):
         g.gidbox["made"] = "int"
         g.ncand["made"] = True
         g.aliases["Made"] = "typing.Made"
+        g.dynfuncs.append("fn[f:made]")
+        g.dynfnt["fn[f:made]"] = "@dtf.0"
+        for registry in (g.genreads, g.ocmp, g.one, g.xobj, g.hcls, g.xcls, g.xctors, g.xvals, g.xmods, g.xtypes):
+            registry["Made"] = True
+        g.xsigs["made"] = 0
         g.vnodes.append(None)
         g.path_stamp("akept")
         g.path_stamp("amade")
@@ -147,6 +182,8 @@ class DeclinedHere(unittest.TestCase):
         gen_tried_back(g, t)
         self.assertEqual((dict(g.reflrecs), dict(g.pstamps), g.pseq, g.pcall, g.soft, g.mcall, g.ngenexp, g.fieldnames), before)
         self.assertEqual((g.dispatchers, g.gidbox, g.ncand, g.aliases, g.vnodes, g.materialized), ({}, {}, {}, {}, [], []))
+        self.assertEqual((g.dynfuncs, g.dynfnt, g.genreads, g.ocmp, g.one, g.xobj, g.hcls, g.xcls, g.xctors, g.xvals, g.xmods,
+                          g.xsigs, g.xtypes), ([], {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}))
         self.assertTrue(method.pending)
 
     def test_corpus_declines_match_restarts(self):
