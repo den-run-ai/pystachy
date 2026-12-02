@@ -1684,8 +1684,7 @@ def gen_refl_fields_table(self, c: str) -> str:
             flag = ci.fflag[fl] if fl in ci.fflag and c + "." + fl not in self.cvars else -1
             t.items.append(Val(str(flag), "int"))
         self.consts.append(t)
-        d.refs[4] = t.name
-        d.items[2] = Val(str(len(order)), "int")
+        self.set_refl(d, 4, t.name, 2, Val(str(len(order)), "int"))
     return rec
 
 
@@ -2541,8 +2540,7 @@ def gen_refl_names_table(self, c: str) -> str:
             t.refs.append(self.sconst(nk[0]))
             t.items.append(Val(str(KINDS.find(nk[1]) + 1), "int"))
         self.consts.append(t)
-        d.refs[3] = t.name
-        d.items[1] = Val(str(len(names)), "int")
+        self.set_refl(d, 3, t.name, 1, Val(str(len(names)), "int"))
     return rec
 
 

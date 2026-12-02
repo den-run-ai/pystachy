@@ -3456,7 +3456,7 @@ def gen_refine_field(self, ci: ClassInfo, name: str, t: str) -> None:
     root = self.field_root(ci, name)
     for c in self.classes.values():
         if c.ftypes.get(name, "") == NONEVAR and (c is root or self.derives(c.name, root.name)):
-            c.ftypes[name] = t
+            self.set_ftype(c, name, t)
 
 def gen_none_field(self, cls: str, name: str, cmp: bool) -> str:
     # the type of field name of class cls, which only None has been given so far, read here:

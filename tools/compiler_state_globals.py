@@ -132,8 +132,8 @@ WRITERS = {
     "diagnostics.INTSPANS": {"loader.Loader.program", "loader.Loader.int_spans", "loader.restore_tables"},
     "syntax.LAMBDAS": {"parser.Parser.test1", "driver.compile_program"},
     "syntax.WRITES": {"syntax.put_kids", "syntax.put_kid", "syntax.add_kid", "syntax.put_kind", "syntax.put_s",
-                      "syntax.put_chk", "syntax.put_mchk", "syntax.put_memo", "syntax.undo_writes",
-                      "driver.compile_program"},
+                      "syntax.put_chk", "syntax.put_mchk", "syntax.put_memo",
+                      "syntax.undo_writes_to", "driver.compile_program"},
     "syntax.WRITING": {"driver.compile_program"},
     "names.RENAMED": {"program.gen_prepare_program", "pipeline.gen_lower_program", "driver.compile_program"},
     "names.ENUMCLASSES": {"loader.Loader.program", "loader.enum_classes", "loader.restore_tables"},
@@ -152,10 +152,10 @@ WRITERS = {
     "program_cache.LAYOUTS": {"program_cache.start"},
     "program_cache.STATIC_MEMO": {"program_cache.track_static", "program_cache._load_memo"},
     "program_cache.MEMO_ROOT": {"program_cache._load_memo"},
-    "specs.LIBS": {"lower_module.gen_cextern", "driver.compile_program", "driver.main"},
+    "specs.LIBS": {"lower_module.gen_cextern", "driver.compile_program", "driver.main", "dynamic.gen_tried_back"},
     # CDLL emits ffi.load_library even without foreign symbols. Its builtin
     # appends the same per-pass requirement as @extern; compile_program rewinds it.
-    "specs.LINKDL": {"lower_module.gen_cextern", "builtins.gen_builtin", "driver.compile_program"},
+    "specs.LINKDL": {"lower_module.gen_cextern", "builtins.gen_builtin", "driver.compile_program", "dynamic.gen_tried_back"},
     "specs.GLUE": {"loader.Loader.load"},
     "specs.SPECSHOW": {"templates.gen_specialize", "templates.gen_member_spec"},
     "specs.MODULES": {"driver.runtime_ir", "driver.prefer_program_ffi"},
