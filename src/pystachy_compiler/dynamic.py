@@ -7048,7 +7048,8 @@ def gen_tried(self) -> Tried:
                len(self.plogk), len(self.vnodes), len(self.reflrecs), len(self.dispatchers),
                len(self.materialized), len(self.aliases), len(self.bsub), len(self.adapters), len(self.wide), len(self.dynrets),
                len(self.dynrline), len(self.dynseen), len(self.dynwlog), len(self.reclog_f), len(self.clslog_ci), len(self.pendlog_key),
-               len(self.scalog_f)]
+               len(self.scalog_f), len(self.dynfuncs), len(self.dynfnt), len(self.genreads), len(self.ocmp), len(self.one), len(self.xobj),
+               len(self.hcls), len(self.xcls), len(self.xctors), len(self.xvals), len(self.xmods), len(self.xsigs), len(self.xtypes)]
     t.counts = [self.template_instances, self.template_retained, self.pdry, self.ncasts, self.template_bytes, self.ngenexp, 1 if self.fieldnames else 0,
                 self.pseq, self.pcall, self.ncv]
     t.soft = self.soft
@@ -7247,6 +7248,23 @@ def gen_tried_back(self, t: Tried) -> None:
             ci.fglob[fl] = was
         elif fl in ci.fglob:
             del ci.fglob[fl]
+    # (the boxed function types, whose DynType constants consts trimmed above, and the work it
+    # handed to code compiled at the program's end: generators' sends, object and exception
+    # helpers, exception classes made, used as values or typed, and constructor signatures)
+    while len(self.dynfuncs) > z[69]:
+        self.dynfuncs.pop()
+    trim_dict_str(self.dynfnt, z[70])
+    trim_dict_bool(self.genreads, z[71])
+    trim_dict_bool(self.ocmp, z[72])
+    trim_dict_bool(self.one, z[73])
+    trim_dict_bool(self.xobj, z[74])
+    trim_dict_bool(self.hcls, z[75])
+    trim_dict_bool(self.xcls, z[76])
+    trim_dict_bool(self.xctors, z[77])
+    trim_dict_bool(self.xvals, z[78])
+    trim_dict_bool(self.xmods, z[79])
+    trim_dict_int(self.xsigs, z[80])
+    trim_dict_bool(self.xtypes, z[81])
     while len(self.scalog_f) > z[68]:
         f = self.scalog_f.pop()
         flags = self.scalog_old.pop()
