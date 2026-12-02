@@ -21,7 +21,7 @@ from src.pystachy_compiler.bigints import held
 from src.pystachy_compiler.builtin_bases import bstorage_join
 from src.pystachy_compiler.class_values import boxed_class_record
 from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, INTFILES, LINES, NeedSliceEH, Rejoin, TupleBoxes, dynamic_file, dynamic_program, int_lists, int_program, static_file
-from src.pystachy_compiler.frames import Reduce
+from src.pystachy_compiler.frames import DMemo, Reduce
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
@@ -6228,7 +6228,8 @@ def gen_dyn_mixed(self, es: list[Node], display: list[Node]) -> bool:
     # (star_display leaves such expansions out too)
     rebound: dict[str, bool] = {}
     for e in display:
-        walrus_names(e, rebound)
+        for nm in dyn_walrus(self, e):
+            rebound[nm] = True
     # (a name that already has a type where the display starts keeps it for the items that
     # read it before a := rebinds it: only names with no type yet are left out)
     rebound = {n: True for n in rebound if n not in self.ltype and not (self.is_global(n) and n in self.gtypes)}
@@ -6264,7 +6265,22 @@ def gen_dyn_untyped_empty(self, e: Node) -> bool:
     # whose items each have their own type, or one in a display that no item before it types
     # (dyn_untyped_items); list(), dict() and set() are such displays too. An item that holds one
     # that its own items type, ([1], []), decides with the others whether a display's items have
-    # one type (#782)
+    # one type (#782). Remembered for the statement (dyn_memo), as each level of a nested display
+    # asks it of the levels inside again
+    if e.kind != "tuple" and e.kind != "call" and e.kind != "list" and e.kind != "dict" and e.kind != "set":
+        return False
+    m = dyn_memo_of(self, e)
+    if m is not None and m.empty >= 0:
+        return m.empty == 1
+    empty = dyn_untyped_empty_of(self, e)
+    # (recorded after the answer: its dry runs may compile a statement, as a comprehension's
+    # loop, which starts dmemo anew)
+    dyn_memo(self, e).empty = 1 if empty else 0
+    return empty
+
+
+def dyn_untyped_empty_of(self, e: Node) -> bool:
+    # dyn_untyped_empty's answer, worked out
     if e.kind == "tuple":
         return len([k for k in e.kids if self.dyn_untyped_empty(k)]) > 0
     if e.kind == "call":
@@ -6311,14 +6327,79 @@ def gen_dyn_dry(self, e: Node) -> str:
     # with each level of nesting (#781). A literal or a name costs no more to compile again
     if e.kind in ["int", "float", "str", "bytes", "True", "False", "None", "name"]:
         return self.dry(e, "")
-    j = e.memo - 1
-    if j >= 0 and j < len(self.dmemo) and self.dmemo[j] is e:
-        return self.dmemot[j]
+    m = dyn_memo_of(self, e)
+    if m is not None and m.dried:
+        return m.dry
+    narrowing = dyn_narrowing(self)
     t = self.dry(e, "")
-    put_memo(e, len(self.dmemo) + 1)
-    self.dmemo.append(e)
-    self.dmemot.append(t)
+    m = dyn_memo(self, e)  # (after the run, which may compile a statement that starts dmemo anew)
+    m.dry = t
+    m.dried = True
+    m.narrowing = narrowing
     return t
+
+
+def dyn_narrowing(self) -> str:
+    # the narrowing in effect here, as text; a tab where it has a fact of an attribute path
+    # (path_fact), which a call or a store that compiles before a read voids: dyn_mixed's dry run
+    # of an item does not follow the items before it, as their compilation does
+    out: list[str] = []
+    for k in self.narrowed:
+        v = self.narrowed[k]
+        if "\t" in v:
+            return "\t"
+        out.append(k + " " + v)
+    return "\n".join(out)
+
+
+def dyn_dried(self, e: Node, want: str) -> str:
+    # the type that dyn_dry gave expression e, where a dry run compiles it again (gen_expr) and
+    # nothing else (or that type) is expected, with the narrowing of its dry run (dyn_narrowing)
+    # and no attribute path's; else ""
+    m = dyn_memo_of(self, e)
+    if m is None or not m.dried or m.dry == "" or (want != "" and want != m.dry) or m.narrowing == "\t":
+        return ""
+    return m.dry if m.narrowing == dyn_narrowing(self) else ""
+
+
+def dyn_memo_of(self, e: Node) -> DMemo | None:
+    # what dmemo remembers of node e for the statement being compiled (dyn_memo), or None
+    j = e.memo - 1
+    if j >= 0 and j < len(self.dmemo) and self.dmemo[j].n is e:
+        return self.dmemo[j]
+    return None
+
+
+def dyn_memo(self, e: Node) -> DMemo:
+    # what dmemo remembers of node e for the statement being compiled (gen_stmt forgets it, and a
+    # function's compilation starts its own), made the first time it is asked: Node.memo is its
+    # index + 1, where the record still holds e (an earlier statement's index holds another or none)
+    found = dyn_memo_of(self, e)
+    if found is not None:
+        return found
+    m = DMemo(e)
+    put_memo(e, len(self.dmemo) + 1)
+    self.dmemo.append(m)
+    return m
+
+
+def dyn_walrus(self, e: Node) -> list[str]:
+    # the names that the := expressions in e bind, as walrus_names finds them, remembered for the
+    # statement (dyn_memo) at each node, so that each level of a nested display asks its items
+    # once: a lambda's are those of its defaults
+    if e.kind != "walrus" and len(e.kids) == 0:
+        return []
+    m = dyn_memo(self, e)
+    if not m.walked:
+        out: dict[str, bool] = {}
+        if e.kind == "walrus":
+            out[e.s] = True
+        for k in [p.kids[1] for p in e.kids[0].kids] if e.kind == "lambda" else e.kids:
+            for nm in dyn_walrus(self, k):
+                out[nm] = True
+        m.walrus = [nm for nm in out]
+        m.walked = True
+    return m.walrus
 
 
 

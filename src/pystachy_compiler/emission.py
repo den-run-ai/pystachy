@@ -154,7 +154,6 @@ def gen_save(self) -> Frame:
     fr.reflcopies = self.reflcopies
     fr.stmtexpr = self.stmtexpr
     fr.dmemo = self.dmemo
-    fr.dmemot = self.dmemot
     fr.n = self.n
     fr.cur = self.cur
     fr.term = self.term
@@ -218,7 +217,6 @@ def gen_restore(self, fr: Frame) -> None:
     self.reflcopies = fr.reflcopies
     self.stmtexpr = fr.stmtexpr
     self.dmemo = fr.dmemo
-    self.dmemot = fr.dmemot
     self.n = fr.n
     self.cur = fr.cur
     self.term = fr.term
