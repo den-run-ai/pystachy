@@ -194,24 +194,9 @@ class NeedHierarchy(Rejoin):
     pass
 
 
-class NeedSliceEH(Rejoin):
-    # A dynamic slice needs to catch an iterator callback's TypeError, or a lookup the
-    # AttributeError that a class's __getattr__ answers or raises (reflection.py). Start
-    # a fresh compile with exception handling before lowering any function.
-    pass
-
-
 class NeedHandlers(Rejoin):
     # The statements after an optional import's imports may raise a subclass of ImportError
     # (Loader.keep_site, #1504): a fresh load keeps their except clauses at run time.
-    pass
-
-
-class TupleBoxes(Rejoin):
-    # An isinstance(x, tuple) test of an Any value was compiled for a tuple's box alone, and the
-    # program boxes objects of a NamedTuple class, which pass that test and have another layout
-    # (#1581): the program is compiled again with the test that accepts them, which leaves x an
-    # Any value (Gen.ntboxes)
     pass
 
 

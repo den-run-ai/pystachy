@@ -173,8 +173,20 @@ latency on short scripts. Set `WASM_OPT=2` for longer-running computations. Host
 and receive the named refusal as error code 3. That configuration needs no LLVM at run time.
 
 The source compiler also runs as WebAssembly, so that configuration needs no native binary
-either. `wasm/build.sh compiler-wasm` builds `build/wasm/wasm_from_source.wasm` (about 6 MB)
-through LLVM, without the collector's frames, since each compile runs in fresh memory, and a `compiler` path ending in `.wasm` runs it in the host's process, on a guest
+either. `wasm/build.sh compiler-wasm` builds `build/wasm/wasm_from_source.wasm` (about 9 MB)
+through LLVM. It collects garbage only at the compiler's safe points (`safepoint` in
+`src/pystachy_compiler/utils.py`): before each statement, after each module's parse and for each
+function the Wasm backend converts or emits, and within the long ones' phases. Its runtime starts no
+other collection (`runtime.c`'s `WASI_GC_SAFEPOINTS`, which also collects after 16 MiB of allocation
+rather than 32 MiB), so `spill_roots.py` keeps frames only around the calls that can reach a safe
+point, about 7,100 of 161,000; frames around every call that can collect made the module four times
+larger and its compiles up to six times slower. Without a fallback, as code mode compiles, the
+backend releases the syntax trees and each function's typed IR as it converts them, and each
+function's instructions once emitted. Measured locally with Node 22.23, a compile's linear memory at
+its end was 16 MiB for a tool call, 30 MiB for `import json`, 64 MiB for `import re`, 136 MiB for
+`tests/programs/library/lib_tomllib.py` and 160 MiB for `import logging`, against 18, 70, 534, 1,294
+and 2,126 MiB without collecting.
+A `compiler` path ending in `.wasm` runs it in the host's process, on a guest
 thread that reads `lib/` and the source's imports from the host's files, as the CLI's programs
 do. Where only that file is built, it is the default. It writes the same modules as the native
 compiler. In a warm host on Linux x86-64, a short snippet took 9–24 ms to compile, against
@@ -260,17 +272,21 @@ threads have run.mjs's 256 MiB stack. Elsewhere it runs them on the calling thre
 to its diagnostics, so an agent can retry. The hosts below remain for callers that want
 their own loading, callbacks or a single thread.
 
-Measured locally on Linux x86-64 with Node 22.23: the package is 10.4 MB, 2.6 MB as npm's
-tarball and about 2.0 MB over HTTP with brotli. Once warm, a snippet that calls a tool compiled
-and ran in 6–10 ms; the first call took 105–150 ms on worker threads, which start then, and
-90–135 ms on the calling thread, mostly V8 compiling the compiler's Wasm functions as they first
+Measured locally on Linux x86-64 with Node 22.23: the package is 12.7 MB, 2.8 MB as npm's
+tarball and about 2.1 MB over HTTP with brotli. Once warm, a snippet that calls a tool compiled
+and ran in 7–20 ms; the first call took 120–130 ms on worker threads, which start then, and
+180–260 ms on the calling thread, mostly V8 compiling the compiler's Wasm functions as they first
 run. `warm(count)` does that work ahead of time on `count` workers by compiling and running a
-small program: warming took 100–140 ms on the calling thread and 130–190 ms on a worker, after
-which the first call took 6–15 ms on either host. After `warm(2)`, two calls at once took 6–7 ms
-rather than 29–37 ms, the cost of starting a second worker. Imports cost compile time on every
-call: a snippet importing `json` compiled in about 60 ms and one importing `re` in about
-460 ms, which grew the compiler's memory to 538 MiB, since the compiler built as Wasm never
-collects (each compile starts with fresh memory).
+small program that imports `json`: warming took 290–320 ms on a worker and 1.1–1.2 s on the
+calling thread, where V8's optimization of the compiler's longest functions otherwise delays a
+later call by about a second; after it the first call took 15–20 ms. After `warm(2)`, two calls
+at once took 6–11 ms rather than 35–50 ms, the cost of starting a second worker. Imports cost
+compile time on every call: once warm, a snippet importing `json` compiled in about 50 ms and
+one importing `re` in about 560 ms. Each compile's memory is capped at `compileMemoryLimit`
+(256 MiB by default). In a process that compiles once, V8's optimizing compiler takes more
+memory than the compile itself: `node --liftoff-only` lowered such a process's peak for
+`import json` from about 290 to 135 MiB, but made large compiles in a warm host slower (one that
+imports `logging` took 4.6 s rather than 2.9 s).
 
 ## Code mode without Node
 

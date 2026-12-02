@@ -351,9 +351,10 @@ the method (`hook_prop`). Where the method's value is not of the field's type, t
 rejected if an object of the class or of a derived one may lack the field: `fl_fields` records
 those fields per class (`ClassInfo.funset`), with `super().__init__()` assigning what the
 base's `__init__` surely does. `getattr()` with a default and `hasattr()` wrap these lookups in
-the handler they already use for a getter. A program that reaches such a handler without
-exception handling is compiled again with it on, as a dynamic slice is (`NeedSliceEH`). A class
-without the method compiles to the IR it compiled to before.
+the handler they already use for a getter. A program that defines such a method, or reads
+`getattr()` or `hasattr()` and defines a property, has exception handling on from the start, as
+one whose dynamic slices may take a user object's `__iter__` does. A class without the method
+compiles to the IR it compiled to before.
 
 **Dynamic values.** Opt-in `Any` values use immutable `{DynType *, payload}` boxes.
 The `DynType` identifies the Python type and payload layout; compiler-generated helpers

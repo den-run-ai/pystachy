@@ -237,7 +237,10 @@ reproduce that state ([#1804](https://github.com/den-run-ai/pystachy/issues/1804
 `--summary REC.json` counts restarts by cause and the share of hosted compile time that
 discarded attempts took. `--compare BASE.json HEAD.json` names the programs whose attempts
 or final state differ and exits 1 if any needs more attempts. Record the base in a checkout
-of its own commit, as `irsame` builds its own reference compiler.
+of its own commit, as `irsame` builds its own reference compiler. `--oracle OUT.json [FILE.py
+...]` compiles each file that restarts once more, in a fresh process and one attempt, from the
+facts its last attempt compiled with (`driver.Facts`), and exits 1 unless the IR is the same:
+those facts must be all that an attempt depends on.
 
 `make check-ir` verifies typed-IR structure, LLVM acceptance, and the effect summaries,
 runtime calls, function attributes, field TBAA tags or calls of compiled functions recorded for
