@@ -229,6 +229,7 @@ RTRECORDS: dict[str, str] = {
     "ReflField": "name* desc* off flag",
     "ExcClass": "kind* disp* str* repr* exit*",
     "Big": "lo hi*",
+    "Mpz": "size",
 }
 
 

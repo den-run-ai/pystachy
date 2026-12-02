@@ -29,9 +29,17 @@ CLANG = os.path.join(LLVM, "clang") if LLVM else "clang"
 SIG = re.compile(r"^(define|declare)\s+(.*?)\s*@([\w.]+)\((.*?)\)")
 
 
+def ret_type(pre):
+    # the return type at the end of what precedes a function's name: its last word, after linkage
+    # and return attributes (zeroext, noalias, ...), or a literal struct whole ({i64, ptr}, a
+    # promoting int's two words, which clang writes { i64, ptr }), its spaces dropped
+    if pre.endswith("}"):
+        return re.sub(r"\s+", "", pre[pre.rfind("{"):])
+    return pre.split()[-1]
+
+
 def sigs(ir):
-    # name -> "ret(params)" for each function defined or declared in an IR text. The return type
-    # is the last word before the name: linkage and return attributes (zeroext, noalias, ...) come first
+    # name -> "ret(params)" for each function defined or declared in an IR text
     out = {}
     for line in ir.splitlines():
         m = SIG.match(line)
@@ -41,7 +49,7 @@ def sigs(ir):
                 p = p.strip()
                 if p and p != "...":
                     params.append(p.split()[0])  # the type; attributes and %names follow it
-            out[m.group(3)] = f"{m.group(2).split()[-1]}({', '.join(params)})"
+            out[m.group(3)] = f"{ret_type(m.group(2))}({', '.join(params)})"
     return out
 
 
