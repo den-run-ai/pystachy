@@ -8,7 +8,7 @@ from src.pystachy_compiler.local_versions import local_versions
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.optimizations import recursion_unsnapshot
 from src.pystachy_compiler.specs import BIG, CTYPES, NONEVAR, RTPTR, RTSYM
-from src.pystachy_compiler.syntax import Node, mk
+from src.pystachy_compiler.syntax import Node, mk, put_kid, put_kids
 from src.pystachy_compiler.variables import inferred_container_signature
 from src.pystachy_compiler.utils import (
     two_words,
@@ -111,7 +111,7 @@ def gen_materialize(self, f: FnInfo) -> None:
     if not f.pending:
         return
     f.pending = False
-    f.node.kids[2] = clone(f.orig.kids[2])
+    put_kid(f.node, 2, clone(f.orig.kids[2]))
     c = f.cls
     if c in self.classes and self.classes[c].origin in self.classes:
         # (a specialization's: its template's name, as in the methods declared from the
@@ -138,10 +138,10 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
             # another copy of the statements it replaces)
             block = f.node.kids[2]
             kept = block.kids
-            block.kids = []
+            put_kids(block, [])
             f.node = clone(f.node)
-            block.kids = kept
-            f.node.kids[2].kids = body
+            put_kids(block, kept)
+            put_kids(f.node.kids[2], body)
     if f.cls != "" and self.classes[f.cls].bad != "":
         self.err(self.classes[f.cls].bad)
     if f.bad != "" and not f.generic:
@@ -157,14 +157,16 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
     before = self.replay_state()
     declared = len(self.rtfns)
     self.function_body(f, body)
+    widened = False
     while self.dyn_again(f, asked):
         # (an Any value reached storage that its first value typed, in a module that compiles
         # Any so: again, with that storage dynamic from the start, see dyn_widen)
         f.ret = "dyn" if f.ll in self.dynrets else ret
         f.noret = noret
         asked = self.dyn_asked(f)
+        widened = True
         self.function_body(f, body)
-    if len(self.newhints) > 0 and self.local_again(f, before):
+    if len(self.newhints) > 0 and not widened and self.local_again(f, before):
         f.ret = ret
         f.noret = noret
         # (the discarded body's runtime functions are declared again where the retry uses them,
@@ -172,12 +174,19 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
         for k in list(self.rtfns)[declared:]:
             del self.rtfns[k]
         self.function_body(f, body)
-        if self.replay_state() != before or f.ll in self.retseen or f.ll in self.dynseen:
-            raise Rejoin()  # the retry itself discovered a dependent layout or signature
+        if self.replay_state() != before or f.ll in self.retseen or f.ll in self.dynseen or self.dyn_asked(f) != asked:
+            raise Rejoin()  # the retry itself discovered a dependent layout, signature or Any storage
         prefix = self.fnkey(f) + "|"
         for name in self.ltype:
             key = prefix + name
             if key in self.newhints and self.hints.get(key, "") == self.newhints[key] and self.ltype[name] == self.newhints[key]:
+                del self.newhints[key]
+        key = prefix + "return"
+        if key in self.newhints and self.hints.get(key, "") == self.newhints[key] and f.ret == self.newhints[key]:
+            del self.newhints[key]
+        for name in self.ltype:
+            key = "none:" + prefix + name
+            if key in self.newhints and self.hints.get(key, "") == self.newhints[key]:
                 del self.newhints[key]
     del self.building[f.ll]
     self.selfcls = sel

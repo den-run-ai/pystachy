@@ -1,0 +1,12 @@
+True True True False
+read NotImplementedError: int.conjugate through Any is not supported
+call NotImplementedError: int.conjugate through Any is not supported
+call-arg NotImplementedError: int.to_bytes through Any is not supported
+default NotImplementedError: int.__abs__ through Any is not supported
+dunder-call NotImplementedError: int.__abs__ through Any is not supported
+default 7 3
+missing ran
+str NotImplementedError: str.translate through Any is not supported
+read NotImplementedError: float.conjugate through Any is not supported
+read NotImplementedError: bool.conjugate through Any is not supported
+[exit 0]

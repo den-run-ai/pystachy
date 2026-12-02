@@ -139,6 +139,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_builtin_arg as dynamic_dyn_builtin_arg,
     gen_dyn_builtin_methods as dynamic_dyn_builtin_methods,
     gen_dyn_builtin_takes as dynamic_dyn_builtin_takes,
+    gen_dyn_percent as dynamic_dyn_percent,
     gen_dyn_call as dynamic_dyn_call,
     gen_dyn_call_args as dynamic_dyn_call_args,
     gen_dyn_call_value as dynamic_dyn_call_value,
@@ -157,12 +158,19 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_field_stores as dynamic_dyn_field_stores,
     gen_dyn_fields as dynamic_dyn_fields,
     gen_dyn_float as dynamic_dyn_float,
+    gen_dyn_real as dynamic_dyn_real,
     gen_dyn_format as dynamic_dyn_format,
     gen_dyn_fn_arms as dynamic_dyn_fn_arms,
     gen_dyn_fn_box as dynamic_dyn_fn_box,
     gen_dyn_fn_takes as dynamic_dyn_fn_takes,
     gen_dyn_fn_type as dynamic_dyn_fn_type,
     gen_dyn_fresh as dynamic_dyn_fresh,
+    gen_dyn_packed_fixed as dynamic_dyn_packed_fixed,
+    gen_dyn_packed_fixed_fn as dynamic_dyn_packed_fixed_fn,
+    gen_dyn_attr_runtime as dynamic_dyn_attr_runtime,
+    gen_dyn_fresh_items as dynamic_dyn_fresh_items,
+    gen_dyn_dir as dynamic_dyn_dir,
+    gen_dyn_vars as dynamic_dyn_vars,
     gen_dyn_getattr as dynamic_dyn_getattr,
     gen_dyn_getitem as dynamic_dyn_getitem,
     gen_dyn_global_ahead as dynamic_dyn_global_ahead,
@@ -191,6 +199,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_int as dynamic_dyn_int,
     gen_dyn_isa as dynamic_dyn_isa,
     gen_dyn_isinst as dynamic_dyn_isinst,
+    gen_dyn_seq_types as dynamic_dyn_seq_types,
     gen_dyn_isinst_types as dynamic_dyn_isinst_types,
     gen_dyn_items_ahead as dynamic_dyn_items_ahead,
     gen_dyn_len as dynamic_dyn_len,
@@ -242,6 +251,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_type_module as dynamic_dyn_type_module,
     gen_dyn_type_name as dynamic_dyn_type_name,
     gen_dyn_typeof as dynamic_dyn_typeof,
+    gen_dyn_is_dataclass as dynamic_dyn_is_dataclass,
     gen_dyn_types_of as dynamic_dyn_types_of,
     gen_dyn_unary as dynamic_dyn_unary,
     gen_dyn_unbox as dynamic_dyn_unbox,
@@ -431,6 +441,8 @@ from src.pystachy_compiler.builtins import (
     gen_tmethod as builtins_tmethod,
     gen_dict_pairs as builtins_dict_pairs,
     gen_isclose as builtins_isclose,
+    gen_dist_any as builtins_dist_any,
+    gen_dyn_stream as builtins_dyn_stream,
     gen_prod_seq as builtins_prod_seq,
     gen_prod_item as builtins_prod_item,
     gen_builtin as builtins_builtin,
@@ -564,6 +576,7 @@ from src.pystachy_compiler.class_values import (
     gen_class_value_sub as class_values_class_value_sub,
     gen_class_value_isinst as class_values_class_value_isinst,
     gen_class_value_issub as class_values_class_value_issub,
+    gen_dyn_class_object as class_values_dyn_class_object,
     gen_class_value_dynamic as class_values_class_value_dynamic,
     gen_class_value_call as class_values_class_value_call,
     gen_class_value_attr as class_values_class_value_attr,
@@ -2350,6 +2363,9 @@ class Gen:
     def rtdata(self, sym: str) -> str:
         return dynamic_rtdata(self, sym)
 
+    def dyn_percent(self, fmt: Val, args: Val) -> Val:
+        return dynamic_dyn_percent(self, fmt, args)
+
     def dyn_boxable(self, t: str) -> str:
         return dynamic_dyn_boxable(self, t)
 
@@ -2437,6 +2453,9 @@ class Gen:
     def dyn_tagged_type(self, v: Val) -> str:
         return dynamic_dyn_tagged_type(self, v)
 
+    def dyn_is_dataclass(self, o: Val) -> Val:
+        return dynamic_dyn_is_dataclass(self, o)
+
     def dyn_typeof(self, v: Val) -> str:
         return dynamic_dyn_typeof(self, v)
 
@@ -2481,6 +2500,9 @@ class Gen:
 
     def dyn_isinst_types(self, c: Node) -> list[str]:
         return dynamic_dyn_isinst_types(self, c)
+
+    def dyn_seq_types(self) -> list[str]:
+        return dynamic_dyn_seq_types(self)
 
     def dyn_isinst(self, v: Val, c: Node) -> Val:
         return dynamic_dyn_isinst(self, v, c)
@@ -2578,6 +2600,9 @@ class Gen:
     def dyn_float(self, v: Val) -> Val:
         return dynamic_dyn_float(self, v)
 
+    def dyn_real(self, v: Val) -> Val:
+        return dynamic_dyn_real(self, v)
+
     def dyn_type_name(self, v: Val) -> Val:
         return dynamic_dyn_type_name(self, v)
 
@@ -2629,6 +2654,23 @@ class Gen:
     def dyn_fresh(self, v: Val) -> Val:
         return dynamic_dyn_fresh(self, v)
 
+    def dyn_packed_fixed(self, t: str) -> bool:
+        return dynamic_dyn_packed_fixed(self, t)
+
+    def dyn_packed_fixed_fn(self, fm: FnInfo) -> bool:
+        return dynamic_dyn_packed_fixed_fn(self, fm)
+
+    def dyn_attr_runtime(self, op: str, o: Val, name: Val, v: Val) -> Val:
+        return dynamic_dyn_attr_runtime(self, op, o, name, v)
+    def dyn_fresh_items(self, v: Val) -> Val:
+        return dynamic_dyn_fresh_items(self, v)
+
+    def dyn_dir(self, o: Val) -> Val:
+        return dynamic_dyn_dir(self, o)
+
+    def dyn_vars(self, o: Val, attr: bool) -> Val:
+        return dynamic_dyn_vars(self, o, attr)
+
     def dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
         return dynamic_dyn_fallback(self, f, key, ps)
 
@@ -2671,8 +2713,8 @@ class Gen:
     def dyn_bound(self, v: Val, bound: bool) -> str:
         return dynamic_dyn_bound(self, v, bound)
 
-    def dyn_index(self, v: Val, none: str) -> Val:
-        return dynamic_dyn_index(self, v, none)
+    def dyn_index(self, v: Val, none: str, wide: bool = False) -> Val:
+        return dynamic_dyn_index(self, v, none, wide)
 
     def dyn_slice(self, o: Val, bs: list[Node]) -> Val:
         return dynamic_dyn_slice(self, o, bs)
@@ -2787,8 +2829,8 @@ class Gen:
     def refl_phi(self, vals: list[Val], blocks: list[str], end: str, what: str) -> Val:
         return reflection_refl_phi(self, vals, blocks, end, what)
 
-    def refl_catch_attr(self, x: Val, a: str, d: Val, vals: list[Val], blocks: list[str], end: str, truth: bool = False, body: Node | None = None) -> None:
-        return reflection_refl_catch_attr(self, x, a, d, vals, blocks, end, truth, body)
+    def refl_catch_attr(self, x: Val, a: str, d: Val, vals: list[Val], blocks: list[str], end: str, truth: bool = False, body: Node | None = None, runtime: Val | None = None) -> None:
+        return reflection_refl_catch_attr(self, x, a, d, vals, blocks, end, truth, body, runtime)
 
     def refl_getattr(self, args: list[Node], want: str, split: bool = False) -> Val:
         return reflection_refl_getattr(self, args, want, split)
@@ -5689,6 +5731,9 @@ class Gen:
     def class_value_issub(self, k: Val, t: Node) -> Val:
         return class_values_class_value_issub(self, k, t)
 
+    def dyn_class_object(self, v: Val) -> Val:
+        return class_values_dyn_class_object(self, v)
+
     def class_value_dynamic(self, t: Node) -> bool:
         return class_values_class_value_dynamic(self, t)
 
@@ -6132,6 +6177,12 @@ class Gen:
 
     def isclose(self, args: list[Node]) -> Val:
         return builtins_isclose(self, args)
+
+    def dyn_stream(self, name: str, it: Node, start: Node | None) -> Val:
+        return builtins_dyn_stream(self, name, it, start)
+
+    def dist_any(self, p: Val, q: Val) -> Val:
+        return builtins_dist_any(self, p, q)
 
     def prod_item(self, s: Val, item: Val) -> Val:
         return builtins_prod_item(self, s, item)

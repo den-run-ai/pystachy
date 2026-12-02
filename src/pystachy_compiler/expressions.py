@@ -19,6 +19,7 @@ from src.pystachy_compiler.specs import (
     ABC_TYPING,
     BIG,
     BIGOPT,
+    PERCENT,
     STR_HEADER_SIZE,
     CHECKED,
     DUNDER,
@@ -1172,10 +1173,10 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
         self.none_resolve(n.s, t0 if t0 != "" else want)
     if is_opt(want) and k != "ifexp" and k != "boolop":
         want = unopt(want)  # (what types an empty display is the type a value would hold)
-    if want == "dyn" and (k == "list" or (k == "listcomp" and n.s != "gen") or k == "dict" or k == "dictcomp"):
+    if want == "dyn" and (k == "list" or (k == "listcomp" and n.s != "gen") or k == "dict" or k == "dictcomp" or k == "set" or k == "setcomp"):
         # a display that flows into dynamic storage holds dynamic values from the start, so that
         # every alias of it may store any value into it (dynamic.py)
-        want = "list[dyn]" if k == "list" or k == "listcomp" else "dict[dyn,dyn]"
+        want = "list[dyn]" if k == "list" or k == "listcomp" else "set[dyn]" if k == "set" or k == "setcomp" else "dict[dyn,dyn]"
     if is_union(want) and (k == "list" or k == "listcomp" or k == "dict" or k == "dictcomp"):
         # A fresh display can use its one declared container member's element
         # storage. Existing mutable containers are never widened or copied.
@@ -1222,7 +1223,7 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
     if k == "binop" and n.s == "|" and n.kids[0].kind == "dict" and len(n.kids[0].kids) == 0 and not is_dict(unopt(want)):
         # {} | d: the empty display takes d's type (it has nothing to evaluate first)
         b = self.expr(n.kids[1], "", resultsoft=resultsoft)
-        return self.arith(n.s, self.expr(n.kids[0], unopt(b.t) if is_dict(unopt(b.t)) else ""), b)
+        return fresh_arith(self, n.s, want, resultsoft, self.expr(n.kids[0], unopt(b.t) if is_dict(unopt(b.t)) else ""), b)
     if k == "binop":
         scalar_fn = self.fn
         scalar_held = scalar_fn.build.scalar_reads
@@ -1232,18 +1233,18 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
             if n.s == "&" and (wraps(n.kids[0]) or wraps(n.kids[1])) and not self.int_policy(n.line):
                 return self.masked(n, want, resultsoft)
             if not operand_held(self, n.s, want):
-                a = self.expr(n.kids[0], want, resultsoft=resultsoft)
+                a = self.expr(n.kids[0], want if want != "" else set_beside_any(self, n.kids[0], n.kids[1]), resultsoft=resultsoft)
                 # ({None} | {x}: a set of None alone does not type the display beside it)
                 bw = "" if is_set(a.t) and selem(a.t) == "None" and n.kids[1].kind == "set" else a.t
-                return self.arith(n.s, a, self.expr(n.kids[1], bw, resultsoft=resultsoft))
+                return fresh_arith(self, n.s, want, resultsoft, a, self.expr(n.kids[1], bw, resultsoft=resultsoft))
             ka: list[str] = []
             a = left_operand(self, n.kids[0], want, resultsoft, ka)  # (an operand is not the result)
             if len(ka) == 0:
-                return self.arith(n.s, a, self.expr(n.kids[1], a.t, resultsoft=resultsoft))
+                return fresh_arith(self, n.s, want, resultsoft, a, self.expr(n.kids[1], a.t, resultsoft=resultsoft))
             kb: list[str] = []
             b = left_operand(self, n.kids[1], ka[0], resultsoft, kb)
             ab = operand_pair(self, n.s, a, ka[0], b, kb[0] if len(kb) > 0 else "")
-            return self.arith(n.s, ab[0], ab[1])
+            return fresh_arith(self, n.s, want, resultsoft, ab[0], ab[1])
         finally:
             scalar_fn.build.scalar_reads = scalar_held
     if k == "unary":
@@ -1508,9 +1509,12 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
             self.err(f"'{o.t}' cannot be sliced")
         if step == "1":
             fn = "pys_str_slice" if o.t == "str" else "pys_bytes_slice" if o.t == "bytes" else "pys_list_slice"
-            return Val(self.rt(fn, "ptr", [f"ptr {o.v}", f"i64 {bnd[0]}", f"i64 {bnd[1]}"]), o.t)
-        fn = "pys_str_slice_step" if o.t == "str" else "pys_bytes_slice_step" if o.t == "bytes" else "pys_list_slice_step"
-        return Val(self.rt(fn, "ptr", [f"ptr {o.v}", f"i64 {bnd[0]}", f"i64 {bnd[1]}", f"i64 {step}"]), o.t)
+            sliced = Val(self.rt(fn, "ptr", [f"ptr {o.v}", f"i64 {bnd[0]}", f"i64 {bnd[1]}"]), o.t)
+        else:
+            fn = "pys_str_slice_step" if o.t == "str" else "pys_bytes_slice_step" if o.t == "bytes" else "pys_list_slice_step"
+            sliced = Val(self.rt(fn, "ptr", [f"ptr {o.v}", f"i64 {bnd[0]}", f"i64 {bnd[1]}", f"i64 {step}"]), o.t)
+        # (a list's slice is a new list: where it flows into Any storage, of its items' boxes)
+        return self.dyn_fresh_items(sliced) if want == "dyn" and not resultsoft and is_list(o.t) else sliced
     if (k == "list" or k == "tuple") and len([x for x in n.kids if x.kind == "starred"]) > 0:
         return self.star_display(n, want)  # ([a, *xs], (a, *xs))
     if k == "list":
@@ -2103,6 +2107,10 @@ def gen_percent(self, fmt: str, rhs: Node, lit: bool) -> Val:
             items.append(self.expr(x, ""))
     else:
         v = self.expr(rhs, "")
+        if v.t == "dyn" and PERCENT + "$percent_format" in self.funcs:
+            # (an Any value: a tuple's items, a mapping's keys or one argument, as the run time
+            # finds it, so lib's formatting of the whole format: dyn_percent)
+            return self.dyn_percent(Val(self.sconst(fmt), "str"), v)
         if self.nt_wide(v):
             return self.percent_opt(fmt, v)  # (None, or its fields as they are: nt_wide)
         v = self.ntup(v)  # (a NamedTuple is a tuple: its fields are the arguments)
@@ -2240,6 +2248,11 @@ def gen_pformat(self, fmt: str, items: list[Val], rtnone: bool, lazy: list[Node]
             return self.fmt_error(self.nonefmt(t))
         if is_sopt(v.t) and t not in "sra":
             v = self.unwrap(v, "TypeError: " + self.nonefmt(t))
+        if v.t == "dyn" and t not in "sra" and PERCENT + "$percent_format" in self.funcs:
+            # (a number conversion of an Any value: lib's, of this conversion alone, as its value's
+            # type is known only at run time; str(), repr() and ascii() take any value here)
+            parts.append(self.dyn_percent(Val(self.sconst("%" + flags + width + prec + t), "str"), self.tuple_([v])))
+            continue
         parts.append(self.conversion(v, flags, width, prec, t))
     if used < count:
         return self.fmt_error("not all arguments converted during string formatting")
@@ -3132,6 +3145,11 @@ def gen_dict_merge(self, n: Node, want: str) -> Val:
             continue
         v = self.bdecay(self.expr(x.kids[0], want if is_dict(want) and r.t == "" else r.t), BITER)  # ({**o}: a dict subclass's items, builtin_bases.py)
         self.line = x.line
+        if not kw and (want == "dyn" or want == "dict[dyn,dyn]") and is_dict(unopt(v.t)) and unopt(v.t) != "dict[dyn,dyn]" and (r.t == "" or r.t == "dict[dyn,dyn]"):
+            # (a display that flows into Any storage holds Any items: a typed dict's entries are
+            # merged as their boxes, from a new dict of them, where its keys hash without the
+            # program's code; the dict itself is unchanged)
+            v = self.dyn_fresh_items(self.unwrap(v, "TypeError: 'NoneType' object is not a mapping"))
         if is_kw(v.t) and r.t == "" and len([k for k in keys if k.kind != "str"]) == 0:
             if not kw:
                 kw = True
@@ -4135,6 +4153,20 @@ def gen_numeric_phi(self, result: Val, values: list[Val], edges: list[str]) -> V
     result.idversion = self.phi(version)
     result.idgen = -1  # a selected slot requires the runtime generation check
     return result
+
+
+def set_beside_any(self, left: Node, right: Node) -> str:
+    # what the left operand of an operator or a comparison is wanted as: a set of Any values where it
+    # is a set display or comprehension and the right operand an Any value, in a module that opts in
+    # to dynamic Any ({1} | x, {1} < x, {1} in xs), as it is where it flows into Any storage: a set
+    # of typed elements could not become the Any value the operation takes (dynamic.py); else ""
+    if (left.kind != "set" and left.kind != "setcomp") or not self.dyn_policy(left.line):
+        return ""
+    rebound: dict[str, bool] = {}
+    walrus_names(left, rebound)
+    if len(rebound) > 0:
+        return ""  # (the right operand's dry run would read a name before the left one binds it)
+    return "set[dyn]" if self.dyn_dry(right) == "dyn" else ""
 
 
 def operand_held(self, op: str, want: str) -> bool:
@@ -5786,6 +5818,14 @@ def gen_wexpr(self, e: Node, want: str, resultsoft: bool, op: str = "", kept: li
     return [Val(self.scalar(IOPS[e.s], [x, y]), "int"), flag]
 
 
+def fresh_arith(self, op: str, want: str, resultsoft: bool, a: Val, b: Val) -> Val:
+    # a op b, where a new list (two lists' concatenation, a list's repetition) or dict (two dicts'
+    # union) that flows into Any storage holds the boxes of its items, as a display there does
+    r = self.arith(op, a, b)
+    if want == "dyn" and not resultsoft and ((op == "+" and is_list(a.t) and is_list(b.t)) or (op == "*" and (is_list(a.t) or is_list(b.t))) or (op == "|" and is_dict(a.t) and is_dict(b.t))):
+        return self.dyn_fresh_items(r)
+    return r
+
 def gen_arith(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
     if a.t == EMPTYFS or b.t == EMPTYFS:
         ab = self.emptyfs_pair(a, b)
@@ -6126,7 +6166,7 @@ def gen_compare(self, n: Node) -> Val:
         t = unopt(self.probe_type(n.kids[1]))
         if is_dict(t) or is_set(t):
             self.stkkey = n.kids[0]  # ((i, j) in memo)
-    a = self.expr(n.kids[0], "")
+    a = self.expr(n.kids[0], set_beside_any(self, n.kids[0], n.kids[1]))
     self.stkkey = self.nokey
     self.nonecmp = False
     self.cmpnode = self.nokey

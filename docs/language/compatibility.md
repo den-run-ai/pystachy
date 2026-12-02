@@ -383,6 +383,18 @@ A number that crosses the boundary of an
 [`identity-inert`](../dynamic-any.md#the-identity-inert-hint) module, such as `json`'s, may be a
 new object there ([test](../../tests/deviations/dynany_identity_inert_value.py)).
 
+Attribute names known only at run time take an `Any` object's names as the literal names do.
+`dir()` of a class or function held in `Any` raises `NotImplementedError`, where CPython lists its
+namespace ([case](../../tests/deviations/dynany_dir_class_any.py)), and so does a call through
+`Any` of a `str`'s `encode` method held in `Any`, where CPython returns its `bytes`, which no
+`Any` value holds ([case](../../tests/deviations/dynany_bound_encode_call.py)). The literal
+names' limits on class objects and on new attributes stay
+([cases](../../tests/deviations/dynany_attr_runtime_limits.py)).
+`vars()` and `__dict__` of a class or function held in `Any`, of an object whose attribute order
+typed `vars()` does not know, or of one holding a typed container that cannot become an `Any`
+value raise `NotImplementedError`, where CPython gives its `__dict__`
+([cases](../../tests/deviations/dynany_vars_limits.py)).
+
 `send()` through `Any` of a value other than `None` to a generator whose send type is `None` (no
 `Generator[Y, S, R]` annotation) raises `TypeError` where a generator function of its type uses a
 yield's value or yields from another; CPython delivers the value. See the

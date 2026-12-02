@@ -359,8 +359,8 @@ def primitives(heap):
         return heap.P(heap.new(8 * len(heap.records[rec]), "frame", rec))
 
     def words(n):
-        if not 1 <= n <= 16:
-            raise Fault(f"_rt.words({n}): from 1 to 16 words")
+        if not 1 <= n <= 256:
+            raise Fault(f"_rt.words({n}): from 1 to 256 words")
         return heap.P(heap.new(8 * n, "frame", "words"))
 
     def move(d, s, n):
@@ -492,6 +492,7 @@ class CSide:
         self.eqs = 0     # the comparisons the walks made (runtime.c's EQ_PROBE)
         self.keyeqs = 0  # the keys that the dict probes compared by the walks (DICT_KEYEQ)
         self.generic_hashes = 0  # and the keys hashed by their class (DICT_HASH_GENERIC)
+        self.dtypes = {}  # the DynTypes of the boxes that rtcheck makes, made at their first use
 
     # ---- raw words
     def w(self, addr):
@@ -598,9 +599,6 @@ class CSide:
     def text(self, addr):
         return self.heap.read(addr + 24, self.w(addr)).decode("latin-1")
 
-    def pys_str_eq(self, a, b):
-        return int(self.text(self.heap.of(a)) == self.text(self.heap.of(b)))
-
     def pys_rt_not_in_list(self, x, d):
         d = self.text(self.heap.of(d))
         raise ValueError(("None" if d == "s" and x == 0 else repr(self.text(x)) if d == "s" else str(x)) + " is not in list")
@@ -642,8 +640,53 @@ class CSide:
     def pys_rt_set_keyerr(self, s, k):
         raise KeyError(self.element(k, self.w(self.heap.of(s) + 8)))
 
+    def pys_rt_dyn_set_key(self, s, k):
+        # runtime.c's: in a set of Any values (descriptor A), a set is looked up as the frozenset of
+        # its elements; any other key, and a key of any other set, as it is
+        d = self.w(self.heap.of(s) + 8)
+        if d <= 1 or self.text(d) != "A" or self.w(self.w(k)) != 13:
+            return k
+        return self.heap.of(self.new_box("frozenset", self.heap.of(self.rt.pys_set_copy(self.heap.P(self.w(k + 8))))))
+
+    # ---- Any values: runtime.c's DynTypes (kind, desc, name, cls, base, flags, iter, next, len) and
+    # boxes (t, v), of the types that rtcheck's dynamic tests make
+    DTYPES = {"bool": (1, "b", "bool"), "int": (2, "i", "int"), "bigint": (2, "j", "int"), "str": (4, "s", "str"),
+              "set": (13, "SA", "set"), "frozenset": (14, "FA", "frozenset")}
+
+    def dyntype(self, name):
+        if name not in self.dtypes:
+            kind, desc, shown = self.DTYPES[name]
+            h = self.heap
+            self.dtypes[name] = h.static([kind, h.new_str(desc.encode(), 0), h.new_str(shown.encode(), 0), -1, 0, 0, 0, 0, 0],
+                                         "dyntype " + name)
+        return self.dtypes[name]
+
+    def new_box(self, name, v):
+        a = self.heap.new(16, "scan", "dyn")
+        self.put(a, self.dyntype(name))
+        self.put(a + 8, v)
+        return self.heap.P(a)
+
     def pys_rt_bkeyerr(self, m):
         raise KeyError(self.mpz[self.heap.of(m)])
+
+    def pys_rt_raise_args(self, kind, msg, args):
+        # runtime.c's raise of kind(...) whose str() is msg and whose repr() shows args: CPython's
+        # exception of those args, which must make msg, holding their text for rtcheck's repr. A
+        # codec's error keeps the arguments it was made with when its decoder raises it for a
+        # later error, whose position and reason (in msg) it then holds
+        def text(s):
+            return (s.text() if isinstance(s, Str) else s).encode("latin-1").decode("utf-8", "surrogatepass")
+        import builtins
+        import re
+        e = getattr(builtins, text(kind))(*ast.literal_eval("(" + text(args) + ",)"))
+        at = re.search(r" in position (\d+)(?:-(\d+))?: (.*)\Z", text(msg), re.S) if isinstance(e, UnicodeError) else None
+        if at:
+            e.start, e.end, e.reason = int(at[1]), int(at[2] or at[1]) + 1, at[3]
+        if str(e) != text(msg):
+            raise Fault(f"{text(kind)}({text(args)}) makes the message {str(e)!r}, not {text(msg)!r}")
+        e.pys_args = text(args)
+        raise e
 
     def pys_rt_dict_lacks(self, d, k, h, m, c):
         d = self.heap.of(d)
@@ -703,9 +746,14 @@ class CSide:
     def pys_str_float(self, x):
         return self.heap_str(repr(x))
 
-    def pys_str_cmp(self, a, b):
-        x, y = self.text(self.heap.of(a)), self.text(self.heap.of(b))
-        return (x > y) - (x < y)
+    def pys_rt_byte1(self, c):
+        return self.heap.as_str(self.heap.new_str(bytes([c]), 2))
+
+    def pys_rt_str0(self):
+        return self.heap.as_str(self.heap.new_str(b"", 1))
+
+    def pys_rt_ord_error(self, n):
+        raise TypeError(f"ord() expected a character, but string of length {n} found")
 
     def pys_rt_printable(self, c):
         return int(chr(c).isprintable())
@@ -744,31 +792,98 @@ class CSide:
         self.eqs += 1
 
     # ---- and what runtime.py's hashes and probes of keys by descriptor ask of runtime.c: the counts
-    # that tools/dictprobe.c takes, and a dynamic value's hash and equality, which the model has none of
+    # that tools/dictprobe.c takes, and for a dynamic value, which the model has none of, the
+    # addresses of builtin DynTypes and None's box, a box's type test, a native list's identity
+    # companion and the iterators
     def pys_rt_keyeq_probe(self):
         self.keyeqs += 1
 
     def pys_rt_hash_generic_probe(self):
         self.generic_hashes += 1
 
-    def pys_dyn_hash(self, x):
+    def pys_dyn_role_isa(self, x, t):
         raise Fault("the model has no dynamic values")
 
-    def pys_rt_hdyn(self, x):
+    def pys_big_cmp_float(self, lo, hi, d):
         raise Fault("the model has no dynamic values")
 
-    def pys_rt_dyn_keyeq(self, a, b):
+    def pys_rt_dyntype_bigint(self):
+        return self.heap.P(self.dyntype("bigint"))
+
+    def pys_rt_dyntype_int(self):
+        return self.heap.P(self.dyntype("int"))
+
+    def pys_rt_dyntype_bool(self):
+        return self.heap.P(self.dyntype("bool"))
+
+    def pys_dyn_int(self, v):
+        raise Fault("the model has no dynamic values")
+
+    def pys_dyn_ref(self, t, p):
+        a = self.heap.new(16, "scan", "dyn")
+        self.put(a, self.heap.of(t))
+        self.put(a + 8, self.heap.of(p))
+        return self.heap.P(a)
+
+    def pys_rt_dyntype_str(self):
+        return self.heap.P(self.dyntype("str"))
+
+    def pys_rt_dyntype_list(self):
+        raise Fault("the model has no dynamic values")
+
+    def pys_rt_dyntype_tuple(self):
+        raise Fault("the model has no dynamic values")
+
+    def pys_rt_dyntype_intlist(self):
+        raise Fault("the model has no dynamic values")
+
+    def pys_rt_dyn_none(self):
+        raise Fault("the model has no dynamic values")
+
+    def pys_rt_dyn_native(self, o):
+        raise Fault("the model has no dynamic values")
+
+    def pys_rt_dyn_list_extend(self, a, b):
+        raise Fault("the model has no dynamic values")
+
+    def pys_list_get_identity(self, l, i, kind):
+        raise Fault("the model has no dynamic values")
+
+    def pys_list_set_identity(self, l, i, v, box, kind):
+        raise Fault("the model has no dynamic values")
+
+    def pys_list_append_identity(self, l, v, box, kind):
+        raise Fault("the model has no dynamic values")
+
+    def pys_dyn_iter(self, o):
+        raise Fault("the model has no dynamic values")
+
+    def pys_dyn_next(self, it):
+        raise Fault("the model has no dynamic values")
+
+    def pys_dyn_iter_box(self, o):
+        raise Fault("the model has no dynamic values")
+
+    def pys_dyn_list(self, o):
+        raise Fault("the model has no dynamic values")
+
+    def pys_rt_dyn_type_error(self, m, s, x):
         raise Fault("the model has no dynamic values")
 
     NAMES = ("pys_alloc pys_alloc_atomic pys_rt_raw pys_rt_oom pys_rt_opt_in pys_rt_empty_list pys_rt_empty_atomic "
              "pys_rt_empty_inline pys_rt_empty_identity pys_rt_atomic_items pys_rt_list_box pys_rt_big_list "
-             "pys_list_identity pys_str_eq pys_rt_not_in_list pys_dyn_big pys_dyn_big_ptr "
-             "pys_repr_enter pys_repr_leave pys_obj_eq pys_obj_cmp pys_obj_repr pys_str pys_str_float pys_str_cmp "
+             "pys_list_identity pys_rt_not_in_list pys_dyn_big pys_dyn_big_ptr "
+             "pys_repr_enter pys_repr_leave pys_obj_eq pys_obj_cmp pys_obj_repr pys_str pys_str_float pys_rt_byte1 pys_rt_str0 pys_rt_ord_error "
              "pys_rt_printable pys_rt_mpz_digits pys_rt_mpz_cmp_float pys_big_cmp pys_rt_rec_deep pys_rt_digits_deep "
+             "pys_rt_raise_args "
              "pys_rt_order_error pys_rt_eq_probe "
-             "pys_mpz_hash pys_mpz_cmp pys_rt_set_keyerr pys_rt_bkeyerr pys_rt_dict_lacks pys_rt_probe pys_rt_hash_str "
-             "pys_big_box pys_rt_dict_keyerr pys_rt_keyeq_probe pys_rt_hash_generic_probe pys_dyn_hash pys_rt_hdyn "
-             "pys_rt_dyn_keyeq").split()
+             "pys_mpz_hash pys_mpz_cmp pys_rt_set_keyerr pys_rt_dyn_set_key pys_rt_bkeyerr pys_rt_dict_lacks pys_rt_probe pys_rt_hash_str "
+             "pys_big_box pys_rt_dict_keyerr pys_rt_keyeq_probe pys_rt_hash_generic_probe pys_dyn_role_isa "
+             "pys_big_cmp_float pys_rt_dyntype_bigint pys_rt_dyntype_int pys_rt_dyntype_bool "
+             "pys_dyn_int pys_dyn_ref pys_rt_dyntype_str pys_rt_dyntype_list pys_rt_dyntype_tuple "
+             "pys_rt_dyntype_intlist pys_rt_dyn_none pys_rt_dyn_native pys_rt_dyn_list_extend pys_list_get_identity "
+             "pys_list_set_identity pys_list_append_identity "
+             "pys_dyn_iter pys_dyn_next pys_dyn_iter_box pys_dyn_list pys_rt_dyn_type_error").split()
 
     def install(self, module):
         # give module (runtime.py, loaded) these in place of its declarations

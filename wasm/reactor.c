@@ -59,7 +59,31 @@ I pys_obj_eq(I c, I a, I b) {
   return row->eq((void *)(uintptr_t)a, (void *)(uintptr_t)b);
 }
 
+/* Dynamic Any's comparisons by a class's own methods, as lower_module.gen_dispatch's
+   pys_obj_cmp makes them: pys_obj_cmp(-1 - id, 0, a, b) is a != b where the class defines
+   __ne__ (DF_NE: @o.ne.<class>), and pys_obj_cmp(-1 - id, op, a, b) with op 1 to 6 a's
+   comparison with b, an Any value of another type (DF_X: @o.x.<class>). */
+typedef struct {
+  _Bool (*ne)(void *, void *);
+  I (*x)(I, void *, void *);
+} DynamicDispatch;
+_Static_assert(sizeof(DynamicDispatch) == 8, "wasm32 dynamic dispatch row");
+
+static const DynamicDispatch *dynamic_dispatch;
+
+void pys_wasi_set_dynamic_dispatch(const DynamicDispatch *rows, uint32_t count) {
+  if (count != object_classes) __builtin_trap();   /* (one row a class ID, as object_dispatch's) */
+  dynamic_dispatch = rows;
+}
+
 I pys_obj_cmp(I c, I op, I a, I b) {
+  if (c < 0) {
+    if (!dynamic_dispatch) __builtin_trap();
+    const DynamicDispatch *dyn = &dynamic_dispatch[object_row(-1 - c) - object_dispatch];
+    if (op == 0 && dyn->ne) return dyn->ne((void *)(uintptr_t)a, (void *)(uintptr_t)b);
+    if (!dyn->x) __builtin_trap();
+    return dyn->x(op, (void *)(uintptr_t)a, (void *)(uintptr_t)b);
+  }
   const ObjectDispatch *row = object_row(c);
   if (!row->cmp) __builtin_trap();
   return row->cmp(op, (void *)(uintptr_t)a, (void *)(uintptr_t)b);

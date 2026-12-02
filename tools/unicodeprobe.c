@@ -7,6 +7,8 @@
 static long long text_steps;
 #define TEXT_PROBE() (text_steps++)
 #include "../runtime.c"
+I pys_rt_text_offset(Str *s, I n);   /* runtime.py's: the byte offset of code point n */
+I pys_rt_text_tail(Str *s, Str *p, I st, I en, I end);   /* and startswith/endswith by counted bounds */
 
 I pys_obj_eq(I c, I a, I b) { (void)c; return a == b; }
 I pys_obj_cmp(I c, I op, I a, I b) { (void)c; (void)op; return a < b ? -1 : a > b; }
@@ -142,9 +144,9 @@ static void locality(void) {
      an invalid raw sequence, changing the mapping before the previous end. */
   current = pys_alloc_atomic(sizeof(Str) + 32);
   current->len = 5; memcpy(current->s, "\xC3\xA9x\xF0\x9F", 5);
-  if (pys_text_len(current) != 4 || text_offset(current, 3) != 4) bad("raw append hint setup");
+  if (pys_text_len(current) != 4 || pys_rt_text_offset(current, 3) != 4) bad("raw append hint setup");
   Str *tail = hold(pys_str("\xA6\x8A", 2));
-  text_offset(current, 3);   /* hold() may have collected under stress */
+  pys_rt_text_offset(current, 3);   /* hold() may have collected under stress */
   Str *before = current;
   current = pys_str_iadd(current, tail, 1);
   if (current != before || text_hint_slot(current)->s == current) bad("owned append retained a position hint");
@@ -175,7 +177,7 @@ static void affixes(void) {
         current = pys_str(text, sizeof text - 1);   /* uncounted, as a fresh result is */
         I pre = pys_text_startswith(current, needles[k], st, en), suf = pys_text_endswith(current, needles[k], st, en);
         if (st == 0 && en >= 11 && current->chars1) bad("whole-str bounds counted code points");
-        if (pre != text_tail(current, needles[k], st, en, 0) || suf != text_tail(current, needles[k], st, en, 1))
+        if (pre != pys_rt_text_tail(current, needles[k], st, en, 0) || suf != pys_rt_text_tail(current, needles[k], st, en, 1))
           bad("startswith/endswith bounds disagree with the counted bounds");
       }
 }

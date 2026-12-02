@@ -158,7 +158,9 @@ jobs:
         run: tests/verify.sh "$VERIFY_GROUP"
 
       - name: Run Python tool calls through both Wasm backends
-        if: matrix.machine == 'x86_64' && (matrix.group == 'native-aot-0' || matrix.group == 'native-0')
+        # (PR: native-aot-0; main: opt-off-0, among the shortest full-profile groups. In native-0 this step
+        # had taken the job past its 15 minutes)
+        if: matrix.machine == 'x86_64' && (matrix.group == 'native-aot-0' || matrix.group == 'opt-off-0')
         env:
           PYSTACHY: build/verify/pystachy2
         run: |
@@ -166,11 +168,17 @@ jobs:
           sudo apt-get install -y wasi-libc libclang-rt-18-dev-wasm32 lld-18
           export PYSTACHY_HOME="$PWD"
           wasm/build.sh runtime-wasm
+          # The native emitter, the longest build, while the probes and the compiler built as Wasm
+          # build beside it; nothing before the wait reads it. -O1 builds it in about 135 s rather
+          # than 185 s and writes the same modules; the tests below compile only small programs.
+          PYSTACHY_AOT_OPT=1 wasm/build.sh emitter > "$RUNNER_TEMP/emitter.log" 2>&1 &
+          emitter=$!
           wasm/build.sh gc-mark-probe build/wasm/gc-mark-probe.wasm
           node --no-warnings wasm/run.mjs build/wasm/gc-mark-probe.wasm
-          wasm/build.sh emitter
           python3 -m pip install --only-binary=:all: wasmtime==51.0.0
           python3 wasm/run_wasmtime.py build/wasm/gc-mark-probe.wasm
+          wasm/build.sh compiler-wasm
+          wait "$emitter" || { cat "$RUNNER_TEMP/emitter.log"; exit 1; }
           wasm/build.sh gc-globals-probe
           probe=build/wasm/gc-globals
           WASM_GUEST_ROOTS=0 wasm/build.sh direct wasm/test_gc_globals_guest.py "$probe/globals.wasm"
@@ -184,20 +192,22 @@ jobs:
           if node --no-warnings wasm/run.mjs --runtime "$probe/runtime.wasm" "$probe/no-roots.wasm" 2>"$probe/control.err"; then exit 1; fi
           grep -Fxq "missing guest roots: required 8, found 0" "$probe/control.err"
           python3 -m unittest wasm.test_wasmtime wasm.test_wasmtime_codemode
-          wasm/build.sh compiler-wasm
           node --no-warnings --test wasm/test_codemode.mjs
-          # Code mode without Node (web.mjs), under Node and in the runner's Chrome through Playwright.
+          # Code mode without Node (web.mjs) and its package, under Node and in the runner's Chrome
+          # through Playwright; then the package that the next step uploads.
           npm install --prefix "$RUNNER_TEMP/playwright" --no-audit --no-fund --ignore-scripts playwright-core@1.63.0
-          NODE_PATH="$RUNNER_TEMP/playwright/node_modules" node --no-warnings --test wasm/test_web.mjs
+          NODE_PATH="$RUNNER_TEMP/playwright/node_modules" node --no-warnings --test wasm/test_web.mjs wasm/test_package.mjs
+          node wasm/package.mjs build/wasm/package
           direct_cases=(tests/programs/apps/ouro2_*.py tests/programs/runtime/rt_float_hex.py
                         tests/programs/strings/str_dict_hash.py tests/programs/language/varargs_tuple_lifetime.py
                         tests/programs/numbers/int_masked_low32.py
-                        tests/programs/classes/builtin_list_gc.py tests/programs/classes/builtin_dict_gc.py)
+                        tests/programs/classes/builtin_list_gc.py tests/programs/classes/builtin_dict_gc.py
+                        tests/programs/inference/dynany_bound_methods.py
+                        tests/programs/inference/dynany_identity_promote_generic.py
+                        tests/programs/inference/dynany_cmp_union_fields.py
+                        tests/programs/library/lib_argparse_python_int.py)
           routes=$(mktemp)
           WASM_TIR_LOG="$routes" tests/run.sh "$PYSTACHY" "wasm wasm-tir" "${direct_cases[@]}" \
-            tests/programs/inference/dynany_bound_methods.py \
-            tests/programs/inference/dynany_identity_promote_generic.py \
-            tests/programs/library/lib_argparse_python_int.py \
             tests/programs/language/varargs_stack.py tests/programs/reflection/reflect_vars_widths.py \
             tests/programs/reflection/getattr_hook_lookup.py \
             tests/programs/io/bfile_basic.py tests/programs/io/bfile_truncate_read.py \
@@ -246,6 +256,15 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/binaryen" --no-audit --no-fund --ignore-scripts binaryen@132.0.0
           PATH="$RUNNER_TEMP/binaryen/node_modules/.bin:$PATH" WASM_EH=standard tests/run.sh "$PYSTACHY" wasm \
             tests/programs/exceptions/exc_class_strfail.py tests/programs/classes/property_read.py
+
+      # The code mode package (wasm/package.mjs), which needs no native binary: one upload per run.
+      - name: Upload the code mode package
+        if: matrix.machine == 'x86_64' && matrix.group == 'opt-off-0'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: pystachy-npm
+          path: build/wasm/package
+          if-no-files-found: error
 
       # These hosted/native controls run sequentially after a short GC JIT group.
       # PRs use the second native JIT worker below; neither placement adds a job.

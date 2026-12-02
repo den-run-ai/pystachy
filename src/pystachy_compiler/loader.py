@@ -41,6 +41,7 @@ from src.pystachy_compiler.analysis import (
     own_specials,
     complex_values,
     object_values,
+    percent_values,
     range_values,
     read_names,
     rebound,
@@ -78,6 +79,7 @@ from src.pystachy_compiler.specs import (
     ITERS,
     JSONANY,
     MODNAMES,
+    PERCENT,
     MODULES,
     NOCALL,
     IMPLEMENTATION,
@@ -2614,6 +2616,60 @@ def ascii_ident(s: str) -> bool:
     return s != ""
 
 
+class LoadedTables:
+    # the file-index tables Loader.program builds with a program: an inference attempt that reuses
+    # the load starts from them again (driver.compile_program), as one that loads again would
+    def __init__(self) -> None:
+        self.files: list[str] = []
+        self.enums: dict[int, str] = {}
+        self.nested: dict[int, list[str]] = {}
+        self.localwhy: dict[int, str] = {}
+        self.ordered: dict[int, str] = {}
+        self.dynfiles: dict[int, bool] = {}
+        self.idinert: dict[int, bool] = {}
+        self.staticfiles: dict[int, bool] = {}
+        self.intfiles: dict[int, bool] = {}
+        self.intspans: list[list[int]] = []
+
+
+def loaded_tables() -> LoadedTables:
+    t = LoadedTables()
+    t.files = FILES.copy()
+    t.enums = ENUMCLASSES.copy()
+    t.nested = NESTED.copy()
+    t.localwhy = LOCALWHY.copy()
+    t.ordered = ORDERED.copy()
+    t.dynfiles = DYNFILES.copy()
+    t.idinert = IDINERT.copy()
+    t.staticfiles = STATICFILES.copy()
+    t.intfiles = INTFILES.copy()
+    t.intspans = INTSPANS.copy()
+    return t
+
+
+def restore_tables(t: LoadedTables) -> None:
+    FILES.clear()
+    FILES.extend(t.files)
+    ENUMCLASSES.clear()
+    ENUMCLASSES.update(t.enums)
+    NESTED.clear()
+    NESTED.update(t.nested)
+    LOCALWHY.clear()
+    LOCALWHY.update(t.localwhy)
+    ORDERED.clear()
+    ORDERED.update(t.ordered)
+    DYNFILES.clear()
+    DYNFILES.update(t.dynfiles)
+    IDINERT.clear()
+    IDINERT.update(t.idinert)
+    STATICFILES.clear()
+    STATICFILES.update(t.staticfiles)
+    INTFILES.clear()
+    INTFILES.update(t.intfiles)
+    INTSPANS.clear()
+    INTSPANS.extend(t.intspans)
+
+
 class Loader:
     def __init__(self, dirs: list[str]):
         self.dirs = dirs  # the module search path
@@ -2845,6 +2901,16 @@ class Loader:
             self.order = [self.order[-1]] + self.order[:-1]
             for x in users:
                 x.deps[ITERS] = True
+        dyn = [FILES[k][2:] if FILES[k].startswith("./") else FILES[k] for k in DYNFILES if k < len(FILES)]
+        users = [x for x in self.order if (x.path[2:] if x.path.startswith("./") else x.path) in dyn and percent_values(x.body)] if not self.rtmode and len(self.dirs) > 0 and PERCENT not in self.mods else []
+        if len(users) > 0:
+            # % of an Any value, or of a format only the run time knows, in a module that compiles
+            # Any as dynamic values: lib's printf-style formatting (dyn_percent), whose module
+            # nothing imports where logging does not (as range's)
+            self.load(PERCENT, self.dirs[-1] + "/" + PERCENT + ".py", "")
+            self.order = [self.order[-1]] + self.order[:-1]
+            for x in users:
+                x.deps[PERCENT] = True
         if not self.rtmode and len(self.dirs) > 0 and JSONANY not in self.mods and "json" in self.mods and self.mods["json"].path == self.dirs[-1] + "/json.py" and len(DYNFILES) > 0:
             # json.loads() and json.dumps() of Any values (#779), which the compiler calls in the
             # modules that compile Any as dynamic values (Gen.json_any): lib's, whose module nothing

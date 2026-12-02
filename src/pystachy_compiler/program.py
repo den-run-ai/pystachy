@@ -2,7 +2,7 @@
 from __future__ import annotations
 from src.pystachy_compiler.reflection import refl_needs_eh, refl_props
 from src.pystachy_compiler.builtin_bases import builtin_base
-from src.pystachy_compiler.analysis import all_imports, chk_names, collect, constant_writes, defines, module_anns, module_ints, module_reads, module_strs, module_values, name_nodes, needs_eh, none_assigns, reads_builtin
+from src.pystachy_compiler.analysis import all_imports, chk_names, collect, defines, module_anns, module_ints, module_reads, module_strs, module_values, program_writes, name_nodes, needs_eh, none_assigns, reads_builtin
 from src.pystachy_compiler.diagnostics import NeedHierarchy, Rejoin, dynamic_program, fail, shown
 from src.pystachy_compiler.dynamic import comparison_properties, comparison_storage
 from src.pystachy_compiler.generators import reads_cause, reads_handled, uses_protocol
@@ -36,7 +36,7 @@ from src.pystachy_compiler.specs import (
     TYPING,
     UNSUPPORTED,
 )
-from src.pystachy_compiler.syntax import NOKIDS, Node, dc_args, has_kind, mentions, mk, names_in
+from src.pystachy_compiler.syntax import NOKIDS, Node, dc_args, has_kind, mentions, mk, names_in, put_kid, put_kids
 from src.pystachy_compiler.utils import (
     RtFn,
     clone,
@@ -344,7 +344,7 @@ def gen_generic_subclass(self, st: Node) -> str:
         if st.s not in self.genargs:
             self.genargs[st.s] = {}
         self.genargs[st.s][g] = args
-        st.kids[j] = b.kids[0]
+        put_kid(st, j, b.kids[0])
     return ""
 
 def gen_iter_abc(self, st: Node) -> str:
@@ -701,7 +701,7 @@ def gen_ordered_class(self, ci: ClassInfo) -> None:
         self.err(f"@total_ordering of class {short(ci.name)} is not supported where it inherits {roots[0]}" + (f" from {short(held[0])}" if len(held) > 0 else "") +
                  f": CPython's decorator computes {listed} from that method" + (f", not from {own[0]} of its body" if len(own) > 0 else ""))
     drop = [op for op in roots if op not in own]
-    ci.node.kids[0].kids = [d for d in ci.node.kids[0].kids if d.kind != "def" or d.s not in drop]
+    put_kids(ci.node.kids[0], [d for d in ci.node.kids[0].kids if d.kind != "def" or d.s not in drop])
 
 def gen_on_chain(self, c: str, a: str) -> bool:
     # is class a class c or one of the classes c derives from by its primary bases
@@ -1961,7 +1961,7 @@ def gen_generic_aliases(self, body: list[Node]) -> None:
                     self.galias[c.s] = True
                 else:
                     keep.append(x)
-            c.kids[0].kids = keep if len(keep) > 0 else [mk("pass", "", c.line, [])]
+            put_kids(c.kids[0], keep if len(keep) > 0 else [mk("pass", "", c.line, [])])
         for k in c.kids:
             if k.kind == "block":
                 self.generic_aliases(k.kids)
@@ -1984,7 +1984,7 @@ def gen_abstract_defs(self, body: list[Node]) -> list[Node]:
                     self.abcmeta[st.s] = True
                 else:
                     keep.append(b)
-            st.kids = keep
+            put_kids(st, keep)
             if len(keep) == 1:
                 st = keep[0]
         c = st.kids[0] if st.kind == "subclass" else st
@@ -1997,7 +1997,7 @@ def gen_abstract_defs(self, body: list[Node]) -> list[Node]:
                             keep.append(x)
                         elif ABSTRACT_DECOS[x.s] != "":
                             keep.append(mk("deco", ABSTRACT_DECOS[x.s], x.line, []))  # (@abstractproperty: @property)
-                    d.kids = keep
+                    put_kids(d, keep)
                     if st.s not in self.abstracts:
                         self.abstracts[st.s] = []
                     if d.s not in self.abstracts[st.s]:
@@ -2200,7 +2200,7 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
     self.strglobals = module_strs(own, self.strtuples)
     module_anns(own, self.globanns)
     for m in mods:
-        m.body.kids = self.abstract_defs(m.body.kids)
+        put_kids(m.body, self.abstract_defs(m.body.kids))
     # the modules in the order their code may first run, the main program last
     tops: list[list[Node]] = []
     props: dict[str, bool] = {}
@@ -2232,7 +2232,7 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
         self.generic_aliases(m.body.kids)
     tvdefs: list[Node] = []  # (the TypeVar statements, whose arguments are checked below)
     for m in mods:
-        m.body.kids = self.typing_forms(m, m.body.kids, False, False, True)
+        put_kids(m.body, self.typing_forms(m, m.body.kids, False, False, True))
         for i in range(len(m.body.kids)):
             st = m.body.kids[i]
             if (st.kind == "class" or st.kind == "subclass") and local_class(st.s):
@@ -2240,30 +2240,30 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
                 # Loader's local_classes)
                 RENAMED[st.s] = st.s.replace(LOCALS, ".<locals>.")
             if st.kind == "subclass" and len(st.kids) == 2 and self.nt_base(st.kids[1]):
-                m.body.kids[i] = st.kids[0]  # class P(NamedTuple): a class (see nt_class)
+                put_kid(m.body, i, st.kids[0])  # class P(NamedTuple): a class (see nt_class)
                 self.nts[st.s] = True
             elif st.kind == "subclass" and st.kids[1].kind == "namedtuple":
                 # NAME = namedtuple(...): a NamedTuple that is a class template, its fields typed by
                 # each call (Loader.nt_class); the class's name is the call's typename
-                m.body.kids[i] = st.kids[0]
+                put_kid(m.body, i, st.kids[0])
                 self.nts[st.s] = True
                 self.cnts[st.s] = st.kids[1]
                 if st.kids[1].s != short(st.s):
                     RENAMED[st.s] = st.kids[1].s
             elif st.kind == "subclass" and len(st.kids) == 2 and len(self.generic_base(st.kids[1])) > 0:
-                m.body.kids[i] = st.kids[0]  # class C(Generic[T]): a class whose objects bind T (see bind)
+                put_kid(m.body, i, st.kids[0])  # class C(Generic[T]): a class whose objects bind T (see bind)
                 self.tparams[st.s] = self.generic_base(st.kids[1])
             elif st.kind == "subclass" and len(st.kids) > 2 and self.generic_traits(st) > 0:
                 # class N(Generic[T], A[T], B[T]): generic class N's other bases (generic_subclass)
                 gk = self.generic_traits(st)
                 self.tparams[st.s] = self.generic_base(st.kids[gk])
-                st.kids = [st.kids[j] for j in range(len(st.kids)) if j != gk]
+                put_kids(st, [st.kids[j] for j in range(len(st.kids)) if j != gk])
             elif st.kind == "subclass" and len(st.kids) == 2 and self.iter_abc(st) != "":
                 # class C(Iterator[T]) of typing or collections.abc, which defines the methods
                 # that abstract base requires (iter_abc): a class of its own, generic in the type
                 # variables its subscript names, as with Generic[T] (the base gives it nothing it
                 # uses; ABCMeta's attributes are rejected where reflection would show them)
-                m.body.kids[i] = st.kids[0]
+                put_kid(m.body, i, st.kids[0])
                 self.iterabc[st.s] = True
                 tvs: list[str] = []
                 subscript_tvars(st.kids[1], self.typevars, tvs)
@@ -2275,22 +2275,22 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
                 self.tparams[st.s] = self.implicit_tparams(st)
                 self.implicitgen[st.s] = True
             elif st.kind == "subclass" and st.kids[1].kind == "typeparams" and self.class_params(st) == "":
-                m.body.kids[i] = st.kids[0]  # class C[T]: as class C(Generic[T]) (see class_params)
+                put_kid(m.body, i, st.kids[0])  # class C[T]: as class C(Generic[T]) (see class_params)
                 self.tparams[st.s] = st.kids[1].s.split()
                 self.pep695[st.s] = True
             elif self.typevar_def(st):
                 self.typevars.append(st.kids[0].s)
                 tvdefs.append(st)
-                m.body.kids[i] = mk("pass", "", st.line, [])
+                put_kid(m.body, i, mk("pass", "", st.line, []))
             elif st.kind == "typealias" and st.s in self.taliases:
-                m.body.kids[i] = mk("pass", "", st.line, [])  # (a type alias, which only annotations name)
+                put_kid(m.body, i, mk("pass", "", st.line, []))  # (a type alias, which only annotations name)
             elif st.kind == "assign" and st.kids[0].kind == "name" and st.kids[0].s in self.taliases and self.taliases[st.kids[0].s] is st and not self.alias_kept(st.kids[0].s):
                 # (N = NewType("N", T) binds N where it runs, as a def does: a call N(x) that may come
                 # first checks it, see call. CPython evaluates an alias's value there, which may read
                 # a class through its module before that module binds it: see ann_reads)
                 vreads: dict[str, bool] = {}
                 chk_names(st.kids[1], vreads)
-                m.body.kids[i] = mk("newtype", st.kids[0].s, st.line, []) if self.newtype_name(st.kids[0].s) else mk("aliasvalue", st.kids[0].s, st.line, []) if len(vreads) > 0 else mk("pass", "", st.line, [])
+                put_kid(m.body, i, mk("newtype", st.kids[0].s, st.line, []) if self.newtype_name(st.kids[0].s) else mk("aliasvalue", st.kids[0].s, st.line, []) if len(vreads) > 0 else mk("pass", "", st.line, []))
     module_values(own, self.globvalues, self.globowners, self.globalts)  # (after typing_forms: x: Final = v is x = v)
     for q in self.taliases:
         # (CPython evaluates an assigned alias's value where it assigns it, a type statement's
@@ -2418,9 +2418,7 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
     # the sentinels, NAME = object() (also NAME: Final[Any] = object()), that nothing else binds,
     # in any module: constant_writes also counts global declarations and other modules' stores
     # of mod.NAME. A parameter annotated T whose default is one is a sentinel parameter (declare_fn)
-    writes: dict[str, int] = {}
-    for m in own:
-        constant_writes(m.body, writes)
+    writes = program_writes(own)
     for m in mods:
         for st in m.body.kids:
             v = st.kids[-1] if (st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3) else None

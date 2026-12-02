@@ -680,3 +680,324 @@ A first version of this code hashed tuples 8 to 11% slower than the C code
 the tuple's loop, where the C code had inlined that loop. `hdesc` tests for a tuple before
 that dispatch: `set-tuple` and `key-hash-tuples` take 7% and 12% fewer instructions than the
 C code.
+
+## Str items, slices and order
+
+`chr()`, `ord()` and `%c`, the items and byte slices of strs and bytes, and the equality and
+order of strs moved next. A program's str reaches the byte slices through runtime.c's
+code-point slices, which still hold the position hints, and the order through `sorted()`.
+Their workload is [`strs.py`](strs.py):
+
+| Case | Default iterations | Work measured |
+|---|---:|---|
+| `str-slice` | 60,000,000 | `s[a:a + 6]` of an ASCII str of 64 |
+| `str-slice-step` | 50,000,000 | `s[a::3]` of the same str |
+| `str-ord` | 150,000,000 | `ord()` of one of 32 characters, a third of them not ASCII |
+| `bytes-items` | 120,000,000 | `b[a]` and `b[a:a + 4]` of a bytes object of 128 |
+| `str-sort` | 300,000 | `sorted()` of 64 strs |
+| `str-in-list` | 18,000,000 | `in` of a str in a list of 64 |
+
+```sh
+taskset -c "$BENCH_CPU" python3.13 bench/runtime_subset/compare.py \
+  --before "$BENCH_BASELINE" --after . --pairs 7 \
+  --cases str-slice str-slice-step str-ord bytes-items str-sort str-in-list dict-get list-in \
+  --json /tmp/strs.json
+```
+
+The [recorded report](strs.json) compares `e831053bd66e9829fe89b20903130b7c5d28e5cc`, whose str
+items, slices and order are `runtime.c`'s, with `df5abd55403ccc341297513e5a333a24bb51a249`, on
+the same host, CPython and LLVM as the keys' report. The run was pinned to CPU 2 and the load
+average was 0.58 when it began. Each workload produced the CPython checksum in both modes. The
+instructions are callgrind's counts of each commit's AOT executable, over the whole process, for
+the iterations given:
+
+| Case | AOT after / C | JIT after / C | AOT ns per iteration, C to after | Instructions, after / C |
+|---|---:|---:|---:|---:|
+| `str-slice` | 1.076 | 1.052 | 11.3 to 12.4 | 1.016 (1,000,000) |
+| `str-slice-step` | 0.955 | 0.902 | 21.0 to 19.7 | 0.996 (1,000,000) |
+| `str-ord` | 1.015 | 0.962 | 6.85 to 6.97 | 1.000 (2,000,000) |
+| `bytes-items` | 1.001 | 1.086 | 7.05 to 7.17 | 1.025 (2,000,000) |
+| `str-sort` | 0.978 | 0.956 | 3,130 to 3,080 | 1.006 (5,000) |
+| `str-in-list` | 0.939 | 1.001 | 59.7 to 56.0 | 1.000 (300,000) |
+| `dict-get` | 0.965 | 1.028 | 4.44 to 4.49 | |
+| `list-in` | 0.947 | 1.002 | 40.0 to 38.1 | |
+
+Ratios are medians of 7 alternating pairs; single pairs range from 0.737 to 1.312. The byte
+slice takes 3 instructions more per call than the C code, in `span_lo` and `span_hi`, which
+list slices share; it is all of `str-slice`'s and `bytes-items`' difference. The same code
+measured 1.045 and 0.924 for `str-slice` in an earlier run at the same instructions, within
+the swing of the controls here (0.947 to 1.028). The first version of the step slice read
+each byte through `_rt.byte`, which checks its index, and took 15.8% more instructions; it
+reads through `_rt.byte_at` now, as the C code read its bytes.
+
+## Code-point strs and `max()`
+
+The items, slices, searches and cursors of strs by code point, with their position hints,
+moved next, with `min()` and `max()` of a list and the identity companion's searches. A
+program's `s[i]`, `s[a:b]`, `s.find()` and `for c in s` of a str reach them. Their workload
+is [`text.py`](text.py):
+
+| Case | Default iterations | Work measured |
+|---|---:|---|
+| `text-item` | 150,000,000 | `s[i]` of an ASCII str of 64 |
+| `text-wide-item` | 60,000,000 | `ord(s[i])` of a str of 64 characters, a third of them of 2 or 3 bytes, near the last index reached |
+| `text-wide-slice` | 30,000,000 | `s[a:a + 6]` of that str |
+| `text-wide-find` | 40,000,000 | `s.find("é", a)` of that str |
+| `text-wide-iter` | 1,500,000 | `for c in s` over that str |
+| `list-max-str` | 1,500,000 | `max()` of 64 strs |
+
+```sh
+taskset -c "$BENCH_CPU" python3.13 bench/runtime_subset/compare.py \
+  --before "$BENCH_BASELINE" --after . --pairs 7 \
+  --cases text-item text-wide-item text-wide-slice text-wide-find text-wide-iter list-max-str dict-get list-in \
+  --json /tmp/text.json
+```
+
+The [recorded report](text.json) compares `a5f48cb06f00b967c96d36d36bb51e43dbed0db0`, whose
+code-point walks and `min()`/`max()` are `runtime.c`'s, with
+`4987d24d025ff38bc428ed690fe629956de85f49`, on the same host, CPython and LLVM as the str
+items' report. The run was pinned to CPU 2 and the load average was 0.56 when it began. Each
+workload produced the CPython checksum in both modes. The instructions are callgrind's counts
+of each commit's AOT executable, over the whole process, for the iterations given:
+
+| Case | AOT after / C | JIT after / C | AOT ns per iteration, C to after | Instructions, after / C |
+|---|---:|---:|---:|---:|
+| `text-item` | 1.082 | 1.041 | 1.97 to 2.16 | 1.000 (200,000) |
+| `text-wide-item` | 1.060 | 1.065 | 6.75 to 7.17 | 1.035 (200,000) |
+| `text-wide-slice` | 1.018 | 1.039 | 34.5 to 35.0 | 1.003 (200,000) |
+| `text-wide-find` | 1.014 | 1.005 | 64.6 to 65.4 | 1.001 (200,000) |
+| `text-wide-iter` | 0.915 | 0.845 | 394 to 360 | 0.990 (200,000) |
+| `list-max-str` | 1.024 | 0.998 | 289 to 296 | 1.000 (200,000) |
+| `dict-get` | 1.010 | 0.995 | 4.30 to 4.28 | |
+| `list-in` | 0.999 | 1.007 | 36.9 to 36.8 | |
+
+Ratios are medians of 7 alternating pairs; single pairs range from 0.833 to 1.239. `text-item`
+runs the same instructions in both (10,358,011 and 10,360,931): its difference is placement.
+Built with `PYSTACHY_CFLAGS=-falign-loops=64`, the best of five runs of each is 0.2948 s
+before and 0.2952 s after, against 0.2947 s and 0.3057 s with LLVM's default alignment.
+`ord(s[i])` of the wide str takes 6 instructions more per item than the C code, in the walk
+from the hint (`pys_rt_text_offset`) and in `pys_text_ord_at`. The first version read each
+character through `uchar`, whose `_rt.byte` checks every index, and stepped back over
+continuation bytes in a loop that LLVM did not unroll: 9.8% more instructions for
+`text-wide-item` and 15.1% for `text-wide-slice`. It reads through `u8_point` now, the
+unchecked reader that the C code's `u8char` was, and steps back a fixed three times at most.
+
+## Counted tuples, byte scans and `len()` of strs
+
+Counted tuples (`tuple[X, ...]`), the byte scan of json's parser and the count of a str's code
+points moved next. The scan and the count read 8 or 32 bytes at a time, as C's `memcpy` into
+a local did: `runtime.py` copies them into `_rt.words`, which LLVM makes unaligned (vector)
+loads. Their workload is [`tuples.py`](tuples.py):
+
+| Case | Default iterations | Work measured |
+|---|---:|---|
+| `tuple-item` | 200,000,000 | `t[i]` of a tuple of 64 ints |
+| `tuple-slice` | 40,000,000 | `t[a:a + 8]` of that tuple |
+| `tuple-concat` | 40,000,000 | `a + b` of two tuples of 4 |
+| `tuple-of-list` | 20,000,000 | `tuple(xs)` of a list of 16 ints, and `index()` of its last |
+| `json-string` | 400,000 | `json.loads()` of a str of 4 KiB, which the parser scans a word at a time |
+| `text-len` | 500,000 | `len()` of a joined str of 4 KiB, ASCII but its last character |
+
+```sh
+taskset -c "$BENCH_CPU" python3.13 bench/runtime_subset/compare.py \
+  --before "$BENCH_BASELINE" --after . --pairs 7 \
+  --cases tuple-item tuple-slice tuple-concat tuple-of-list json-string text-len dict-get list-in \
+  --json /tmp/tuples.json
+```
+
+The [recorded report](tuples.json) compares `73a3e5489381cb1b87bab9cfe765c4a6993c8ceb`, whose
+counted tuples, scans and count are `runtime.c`'s, with
+`29105a7871dd3a9ef38f7ae0d26dc3c35f8f0e3c`, on the same host, CPython and LLVM as the
+code-point report. The run was pinned to CPU 2 and the load average was 0.51 when it began.
+Each workload produced the CPython checksum in both modes. The instructions are callgrind's
+counts of each commit's AOT executable, over the whole process, for the iterations given:
+
+| Case | AOT after / C | JIT after / C | AOT ns per iteration, C to after | Instructions, after / C |
+|---|---:|---:|---:|---:|
+| `tuple-item` | 0.993 | 0.996 | 0.411 to 0.412 | 0.946 (200,000) |
+| `tuple-slice` | 0.967 | 0.948 | 11.0 to 10.6 | 0.976 (200,000) |
+| `tuple-concat` | 1.015 | 0.986 | 11.7 to 11.8 | 1.007 (200,000) |
+| `tuple-of-list` | 1.013 | 0.762 | 22.6 to 22.9 | 1.010 (200,000) |
+| `json-string` | 0.978 | 0.994 | 3,417 to 3,342 | 0.982 (20,000) |
+| `text-len` | 1.007 | 0.997 | 813 to 818 | 1.001 (20,000) |
+| `dict-get` | 1.005 | 0.960 | 4.28 to 4.30 | |
+| `list-in` | 1.001 | 0.990 | 36.8 to 36.9 | |
+
+Ratios are medians of 7 alternating pairs; single pairs range from 0.644 to 1.342. The
+generated scan is C's: the 32-byte ASCII test is two unaligned 16-byte loads and their `or`,
+and no `memcpy` call is left. `tuple-concat`'s `+` runs the same instructions as the C code;
+its 0.7% is the collector's work at a different heap layout.
+
+## `list.sort()`
+
+The timsort moved last of the list code, with `key=`'s records. Its state is words in its
+frame, as C's was a struct on its stack. Its workload is [`sorts.py`](sorts.py); each
+iteration sorts a fresh copy:
+
+| Case | Default iterations | Work measured |
+|---|---:|---|
+| `sort-ints` | 60,000 | 1,000 random ints |
+| `sort-floats` | 60,000 | 1,000 random floats |
+| `sort-strs` | 20,000 | `sorted()` of 1,000 strs |
+| `sort-objects` | 20,000 | `sorted()` of 300 objects with `__lt__` |
+| `sort-key` | 20,000 | `sorted(xs, key=len)` of 1,000 strs |
+| `sort-runs` | 40,000 | 4,000 ints in 8 ascending runs, which overlap |
+
+```sh
+taskset -c "$BENCH_CPU" python3.13 bench/runtime_subset/compare.py \
+  --before "$BENCH_BASELINE" --after . --pairs 7 \
+  --cases sort-ints sort-floats sort-strs sort-objects sort-key sort-runs str-sort walk-sort-tuples dict-get list-in \
+  --json /tmp/sorts.json
+```
+
+The [recorded report](sorts.json) compares `a37b427b219c128754866316a8759553c27560fe`, whose sort
+is `runtime.c`'s, with `a0248dfe6a54e6bdc1800795266be2f4c68930d1`, on the same host, CPython and LLVM as the tuples' report.
+The run was pinned to CPU 2 and the load average was 0.51 when it began. Each workload produced
+the CPython checksum in both modes. The instructions are callgrind's counts of each commit's AOT
+executable, over the whole process, for the iterations given:
+
+| Case | AOT after / C | JIT after / C | AOT µs per iteration, C to after | Instructions, after / C |
+|---|---:|---:|---:|---:|
+| `sort-ints` | 0.779 | 0.768 | 31.6 to 24.7 | 0.940 (300) |
+| `sort-floats` | 0.721 | 0.709 | 40.5 to 29.2 | 0.958 (300) |
+| `sort-strs` | 0.705 | 0.893 | 81.5 to 57.3 | 1.043 (300) |
+| `sort-objects` | 0.731 | 0.679 | 10.4 to 7.71 | 0.981 (300) |
+| `sort-key` | 0.902 | 0.881 | 42.9 to 38.8 | 0.969 (300) |
+| `sort-runs` | 1.083 | 1.097 | 35.9 to 38.9 | 0.977 (300) |
+| `str-sort` | 0.489 | 0.446 | 3.04 to 1.49 | 1.045 (5,000) |
+| `walk-sort-tuples` | 0.997 | 1.036 | 13.8 to 13.8 | 0.992 (2,000) |
+| `dict-get` | 0.999 | 1.105 | | |
+| `list-in` | 1.000 | 1.001 | | |
+
+Ratios are medians of 7 alternating pairs; single pairs range from 0.440 to 1.218. The sort
+runs as many instructions as the C code, within 5% either way, so its times differ by how the
+comparisons' outcomes are used. The C code forced selects (`__builtin_unpredictable`) in binary
+insertion and in the one-item-at-a-time merge of ints and floats, which runtime mode cannot
+ask for; LLVM chooses selects or branches for each here. That is the likely cause of both the
+faster cases and `sort-runs`, 8% slower at 2% fewer instructions, whose overlapping runs make
+the merge's choices regular; branch counters were not available to confirm it, and
+`-falign-loops=64` does not change it. Two variants were tried and dropped: the merges in C's
+pointer form ran `sort-runs` 20% slower than C, and comparing ints and floats inline in that
+merge cut its instructions by 15% but let LLVM turn its selects into branches: `sort-runs` 39%
+slower, `sort-ints` 0.91 instead of 0.78.
+
+## Dynamic values
+
+`Any`'s `==`, `!=`, orderings, hashes and truth moved next: a box's comparison by its kind,
+an int against a float, lists of boxes, objects whose class defines `__eq__` or `__lt__`, and
+the probes of `Any` keys. Their workload is [`dynamic.py`](dynamic.py), which compiles with
+dynamic `Any`:
+
+| Case | Default iterations | Work measured |
+|---|---:|---|
+| `dyn-eq-mixed` | 250,000,000 | `==` of two of 256 `Any` ints, floats and strs |
+| `dyn-order` | 250,000,000 | `<` of two of 256 `Any` ints and floats |
+| `dyn-dict-keys` | 60,000,000 | `in`, then a read or a store, in a dict of `Any` ints and strs |
+| `dyn-hash` | 200,000,000 | `hash()` of one of 256 `Any` ints, bools, floats and tuples |
+| `dyn-in-list` | 7,000,000 | `in` of an `Any` int or str in a list of 32 |
+| `dyn-truth` | 900,000,000 | the truth of one of 256 `Any` values of every builtin kind |
+| `dyn-eq-objects` | 320,000,000 | `==` of two of 128 objects whose class defines `__eq__` |
+| `dyn-sort` | 70,000 | `sorted()` of 256 `Any` ints and floats |
+
+```sh
+taskset -c "$BENCH_CPU" python3.13 bench/runtime_subset/compare.py \
+  --before "$BENCH_BASELINE" --after . --pairs 7 \
+  --cases dyn-eq-mixed dyn-order dyn-dict-keys dyn-hash dyn-in-list dyn-truth \
+          dyn-eq-objects dyn-sort key-objects dict-get \
+  --json /tmp/dynamic.json
+```
+
+The [recorded report](dynamic.json) compares
+`e831053bd66e9829fe89b20903130b7c5d28e5cc`, whose dynamic values are `runtime.c`'s, with
+`9389dfc4ed442feead218595d478340f002db35c`, both with freshly built compilers, on the same
+host, CPython and LLVM as the keys' report. The run was pinned to CPU 2 and the load average
+was 0.52 when it began. Each workload produced the CPython checksum in both modes. The
+instructions are callgrind's counts of each commit's AOT executable, over the whole process,
+for the iterations given:
+
+| Case | AOT after / C | JIT after / C | AOT ns per iteration, C to after | Instructions, after / C |
+|---|---:|---:|---:|---:|
+| `dyn-eq-mixed` | 1.116 | 0.979 | 3.57 to 3.93 | 0.973 (2,000,000) |
+| `dyn-order` | 0.677 | 0.951 | 5.78 to 3.92 | 0.977 (2,000,000) |
+| `dyn-dict-keys` | 0.891 | 0.951 | 18.0 to 15.8 | 0.994 (1,000,000) |
+| `dyn-hash` | 0.921 | 1.011 | 4.95 to 4.57 | 1.003 (2,000,000) |
+| `dyn-in-list` | 1.016 | 0.926 | 146 to 150 | 0.980 (100,000) |
+| `dyn-truth` | 0.935 | 0.865 | 1.18 to 1.10 | 1.097 (4,000,000) |
+| `dyn-eq-objects` | 1.061 | 1.083 | 2.76 to 2.83 | 0.998 (1,000,000) |
+| `dyn-sort` | 0.976 | 0.970 | 15,300 to 14,800 | 0.981 (300) |
+| `key-objects` | 1.045 | 0.912 | 19.7 to 20.8 | |
+| `dict-get` | 1.119 | 1.189 | 4.25 to 4.75 | 1.000 (2,000,000) |
+
+Ratios are medians of 7 alternating pairs; single pairs range from 0.656 to 1.219. Every case
+but one runs within 3% of the C code's instructions. The exception is `dyn-truth`: `runtime.py`
+tests a box's kind against each kind in turn, where the C code had a `switch`, and takes 10%
+more instructions, yet runs faster in both modes. The times do not follow the instructions:
+`dict-get` reaches none of this code, runs the same instructions (151,409,381 against
+151,412,170) and reads 1.119 and 1.189, and `dyn-eq-mixed` is 12% slower under AOT at 3%
+fewer instructions. That is where the runtime's loops lie: with them aligned to 32 bytes on
+both sides, `dict-get` reads 0.982 and 1.022 and `dyn-eq-mixed` 1.016 and 1.037
+([the alignment's measurements](https://github.com/den-run-ai/pystachy/blob/bba2804a0d056d98ee79297bd49f1584c3ec3599/bench/runtime_alignment/README.md)).
+`dyn-eq-objects` stays 9 to 20% slower aligned, at the same instructions: its path, the
+program's `__eq__` called through the runtime, holds no loop that alignment reaches.
+
+## Dynamic containers
+
+The `len()`, items, membership, slices and list methods of containers held in `Any` moved next,
+with `dict.update`. Their workload is [`dyn_items.py`](dyn_items.py), which compiles with dynamic
+`Any`:
+
+| Case | Default iterations | Work measured |
+|---|---:|---|
+| `dyn-index` | 40,000,000 | `o[i]` of an `Any` list of 256 boxes |
+| `dyn-index-native` | 50,000,000 | `o[i]` of a `list[int]` held in `Any`: its item's box from the identity companion |
+| `dyn-store` | 60,000,000 | `o[i] = v` of an `Any` list |
+| `dyn-in-tuple` | 15,000,000 | `in` of an `Any` int or str in a tuple of 16 |
+| `dyn-in-dict` | 20,000,000 | `in`, then a read, of an `Any` dict of 64 ints and strs |
+| `dyn-len` | 300,000,000 | `len()` of `Any` lists, dicts, tuples and strs |
+| `dyn-slice` | 12,000,000 | `o[a:a + 8]` of an `Any` list and `s[a:a + 4]` of an `Any` str |
+| `dyn-append-pop` | 25,000,000 | `o.append(i)`, then `o.pop()`, of an `Any` list |
+
+```sh
+taskset -c "$BENCH_CPU" python3.13 bench/runtime_subset/compare.py \
+  --before "$BENCH_BASELINE" --after . --pairs 7 \
+  --cases dyn-index dyn-index-native dyn-store dyn-in-tuple dyn-in-dict dyn-len dyn-slice \
+          dyn-append-pop dict-get list-in \
+  --json /tmp/dyn_items.json
+```
+
+The [recorded report](dyn_items.json) compares `9389dfc4ed442feead218595d478340f002db35c`,
+whose containers in `Any` are `runtime.c`'s, with `dfe3e6efdaf5224f6611a3be5042d3e5fb344761`,
+on the same host, CPython and LLVM as the dynamic values' report. The run was pinned to CPU 2
+and the load average was 0.51 when it began. Each workload produced the CPython checksum in
+both modes. The instructions are callgrind's counts of each commit's AOT executable, over the
+whole process, for the iterations given:
+
+| Case | AOT after / C | JIT after / C | AOT ns per iteration, C to after | Instructions, after / C |
+|---|---:|---:|---:|---:|
+| `dyn-index` | 1.024 | 1.039 | 7.25 to 7.41 | 1.000 (1,000,000) |
+| `dyn-index-native` | 1.026 | 1.012 | 7.24 to 7.78 | 1.000 (1,000,000) |
+| `dyn-store` | 1.004 | 1.042 | 5.29 to 5.18 | 1.000 (1,000,000) |
+| `dyn-in-tuple` | 0.994 | 1.037 | 41.3 to 41.1 | 1.002 (500,000) |
+| `dyn-in-dict` | 0.972 | 0.965 | 27.8 to 26.7 | 1.000 (500,000) |
+| `dyn-len` | 1.325 | 1.108 | 1.00 to 1.34 | 1.002 (4,000,000) |
+| `dyn-slice` | 1.093 | 0.971 | 42.5 to 46.5 | 0.986 (500,000) |
+| `dyn-append-pop` | 1.057 | 1.015 | 14.6 to 15.4 | 1.000 (1,000,000) |
+| `dict-get` | 0.996 | 0.838 | 4.87 to 4.84 | 1.000 (2,000,000) |
+| `list-in` | 0.990 | 0.966 | 37.6 to 37.4 | |
+
+Ratios are medians of 7 alternating pairs; single pairs range from 0.806 to 1.358. Every case
+but `dyn-slice` runs within 0.2% of the C code's instructions, and `dyn-slice` runs 1.4% fewer.
+The first measurement, of `dbea8127b`, read 1.126 and 1.373 for `dyn-store` at 12.5% more
+instructions: `dyn_index`, which reads an `Any` index from its box, was called rather than
+inlined, as its error messages were part of it. They are a cold function of their own since
+`dfe3e6efd`.
+
+The times that stray do so at the same instructions. With the runtime's loops aligned to 32
+bytes on both sides ([#1791](https://github.com/den-run-ai/pystachy/pull/1791)'s change, applied
+to each commit in local builds), `dyn-slice` reads 0.953 and 1.039, `dyn-index` 0.997 and 0.927
+and `dyn-append-pop` 0.951 and 0.902. `dyn-len` stays at 1.326 under AOT: its loop is the
+program's own, which that alignment leaves at LLVM's default. Both commits compile it to the
+same 27 instructions, register names aside, but the program's `main` starts 0x130 bytes later,
+which moves the loop's start from a 64-byte boundary to 48 bytes past one. Built with
+`PYSTACHY_CFLAGS=-falign-loops=64` on both sides, which puts the loop on a 64-byte boundary in
+each, `dyn-len` reads 0.995 (1.011 to 1.010 ns per iteration, 7 alternating AOT pairs).

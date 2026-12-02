@@ -1,0 +1,14 @@
+upper AB
+count 1
+append missing
+nope missing
+upper missing
+count 1
+append [1, 2, 9]
+nope missing
+upper missing
+count missing
+append missing
+nope missing
+3
+[exit 0]

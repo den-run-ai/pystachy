@@ -116,9 +116,25 @@ resumes with the close command, so `GeneratorExit` runs its `finally` blocks. Wh
 generator's body can recur, `@wasm.gen.drop.counted` runs that cleanup one recursion
 frame deeper and reports what escapes it as unraisable. For programs using `send()` or
 `throw()`, the frame also has space for the sent value and thrown exception. A new
-generator rejects a non-None first send, as Python does. Programs using explicit dynamic
-values or promoting integers receive a named refusal. `wasm/build.sh tir` then builds the
-program through LLVM, and `WASM_TIR_LOG` records the route taken.
+generator rejects a non-None first send, as Python does.
+
+Modules that opt in to [dynamic `Any`](../docs/dynamic-any.md) are emitted too. Their constant
+boxes and `DynType`s take wasm32's offsets of runtime.c's records (`RTRECORDS`), and a
+reference to the runtime's own data, such as int's `DynType`, imports its address, which the
+module's start function stores. A def also takes each numeric parameter's identity box, and a
+slot whose address a call takes lives in the function's frame on the reactor's stack. A class's
+`!=` and its comparisons with another type's value run its `@o.ne` and `@o.x` helpers through a
+second row of callbacks (`pys_wasi_set_dynamic_dispatch`).
+
+[Promoting ints](../docs/python-int.md) are emitted as well. Such a value, `{i64, ptr}`, is two
+locals: the 64-bit value, and the pointer to a wide one, which guest root frames keep. Calls
+pass and return both; memory, a generator's frame included, holds them in two words, and the
+runtime returns one through a 16-byte result in the caller's frame, as wasm32's C ABI returns a
+struct. A generator's promise has the native layout's words for a wide yielded or returned int
+and a yielded number's identity box. What the emitter cannot emit yet gets a named refusal.
+`wasm/build.sh tir` then builds the program through LLVM, and `WASM_TIR_LOG` records the route
+taken.
+`WASM_DIRECT=0` refuses every module, for tests of that route.
 
 The source compiler passes the finalized functions and declarations directly to the emitter.
 `build/wasm/wasm_from_source SOURCE.py OUT.wasm` compiles a file in one process. Use `- -`
@@ -146,9 +162,11 @@ print("open", states.count("open"))
 `, { tools });
 ```
 
-`codemode.call(name, payload) -> str` invokes one synchronous JavaScript callback.
-Names, payloads and replies are Unicode strings. An unregistered name, callback exception
-or invalid reply traps the guest (status 134). Compilation errors reject the promise.
+`codemode.call(name, payload) -> str` invokes one JavaScript function, which returns the
+reply or a promise of it: the guest waits while it settles, so a tool can fetch or call
+another service. Names, payloads and replies are Unicode strings. An unregistered name, a
+callback exception or rejection, or an invalid reply traps the guest (status 134).
+Compilation errors reject the call's promise.
 An unsupported snippet takes the LLVM path using the same finalized IR and the checkout's
 prebuilt runtime objects. The streaming fallback uses clang at `-O0` to reduce compile
 latency on short scripts. Set `WASM_OPT=2` for longer-running computations. Hosts can set `fallback: false` to require direct compilation
@@ -188,14 +206,21 @@ await run(module, { tools: new Map([["lookup", id => "second"]]) });
 
 Embedded guests run on a pool of worker threads that idle without keeping the process
 alive. A thread takes about 25 ms to start, so `createRunner` starts the first one while the
-caller compiles. Tool callbacks run synchronously on the calling thread while the guest
-waits for each reply. Both runner
+caller compiles. Tools run on the calling thread while the guest waits for each reply, and
+other work on that thread goes on while a tool's promise is pending. Both runner
 APIs accept an optional positive integer `executionTimeoutMs` per call. Expiry
-during instantiation, execution or a tool call rejects the promise with
+during instantiation, execution or a tool call, a pending promise's too, rejects the promise with
 `ERR_SCRIPT_EXECUTION_TIMEOUT` and ends the guest's thread. Source compilation, linking and module
 compilation occur before the timer starts. A tool may already have performed external work.
 A hard deadline over the complete request requires a separately supervised
 process. The Node host has no fuel accounting or suspend/resume API.
+
+Both runner APIs also accept `memoryLimit`, a cap in bytes on the guest's linear memory (whole
+64 KiB pages of it, up to 4 GiB). The C library's `malloc` then cannot grow memory past it,
+so a program that needs more ends with `MemoryError` and status 1, as a native build does when
+the system has no more. A cap below the memory a guest starts with (about 12 MB for the
+reactor) rejects the call with `ERR_OUT_OF_RANGE`, and so does one that is not a positive
+integer. A module built before caps cannot take one, so the call is rejected: rebuild it with `wasm/build.sh`.
 
 Run `node --no-warnings bench/startup/wasm.mjs 11` from the checkout to measure
 source compilation, a fresh guest in a warm host, and source-to-exit latency in warm
@@ -203,23 +228,62 @@ and fresh Node processes. It checks a distinct snippet for every sample, coverin
 a directly emitted tool-result filter, and two filters for the same JSON records.
 The [typed filter](../bench/startup/wasm_json_filter.py) uses `json.loads` and narrows its
 recursive `JSONValue` with `isinstance`; it runs directly. The original `json` benchmark
-uses the dynamic `Any` decoder and takes the LLVM fallback. The typed decoder has the
+uses the dynamic `Any` decoder; it now runs directly too. The typed decoder has the
 [same integer and nesting limits](../docs/json.md) as on the native backend.
+
+## Deploying code mode
+
+`wasm/build.sh package DIR` (or `node wasm/package.mjs DIR`) writes code mode as one
+self-contained npm package, which runs in Node 22 or later and browsers without a
+native binary, LLVM or a checkout: `index.mjs`, the five host modules below, `runtime.wasm`,
+the source compiler as `compiler.wasm` (both without their DWARF and name sections),
+`lib.bundle` (`lib/`'s Python files), the licenses, a `package.json` at `VERSION` and
+`SHA256SUMS`. `npm pack DIR` makes its tarball. `wasm/test_package.mjs` packs it, installs the
+tarball into an empty project and runs the package README's example by the package's name, and
+CI uploads the directory as the `pystachy-npm` artifact, which the Release workflow publishes to
+npm as `pystachy` ([releasing](../docs/releasing.md#publish-code-mode-to-npm)). The
+[package's README](package/README.md) is its user guide.
+
+```js
+import { createCodeMode } from "pystachy";
+
+const codeMode = createCodeMode();
+const { status, stdout, stderr } = await codeMode.execute(source, {
+  tools, executionTimeoutMs: 5000, memoryLimit: 256 << 20,
+});
+```
+
+`createCodeMode` runs the compiler and programs on worker threads where shared memory allows:
+in Node, and on a cross-origin isolated page, with `web_worker.mjs`, whose Node
+threads have run.mjs's 256 MiB stack. Elsewhere it runs them on the calling thread with
+`web.mjs`. `execute` resolves to the program's status and output as text, and a compile error
+to its diagnostics, so an agent can retry. The hosts below remain for callers that want
+their own loading, callbacks or a single thread.
+
+Measured locally on Linux x86-64 with Node 22.23: the package is 10.4 MB, 2.6 MB as npm's
+tarball and about 2.0 MB over HTTP with brotli. Once warm, a snippet that calls a tool compiled
+and ran in 6–10 ms; the first call took 105–150 ms on worker threads, which start then, and
+90–135 ms on the calling thread, mostly V8 compiling the compiler's Wasm functions as they first
+run. `warm(count)` does that work ahead of time on `count` workers by compiling and running a
+small program: warming took 100–140 ms on the calling thread and 130–190 ms on a worker, after
+which the first call took 6–15 ms on either host. After `warm(2)`, two calls at once took 6–7 ms
+rather than 29–37 ms, the cost of starting a second worker. Imports cost compile time on every
+call: a snippet importing `json` compiled in about 60 ms and one importing `re` in about
+460 ms, which grew the compiler's memory to 538 MiB, since the compiler built as Wasm never
+collects (each compile starts with fresh memory).
 
 ## Code mode without Node
 
 `web.mjs` compiles and runs snippets where Node's APIs are absent: in a browser page or Web
 Worker, Deno, or Node itself. It runs the compiler built as Wasm and the program in the
 calling thread, on `wasi.mjs`, a WASI that keeps files in memory and hands standard streams
-to callbacks. `wasm/build.sh web DIR` writes what a page serves: `runtime.wasm`,
-`wasm_from_source.wasm`, `lib.bundle` (`lib/`'s Python files) and the four modules. This
-page prints `open 2`.
+to callbacks. A page can serve the package's files. This page prints `open 2`.
 
 ```js
 import { createWebCodeMode } from "./web.mjs";
 
 const mode = createWebCodeMode({
-  runtime: "runtime.wasm", compiler: "wasm_from_source.wasm", library: "lib.bundle",
+  runtime: "runtime.wasm", compiler: "compiler.wasm", library: "lib.bundle",
 });
 const decoder = new TextDecoder();
 await mode.codeMode(`
@@ -234,15 +298,30 @@ print("open", states.count("open"))
 
 `compile(source)` resolves to a `WebAssembly.Module` and `run(module, options)` to the exit
 status. Options are `args`, `env`, `stdin` (text or bytes), `stdout` and `stderr` callbacks,
-`tools` and `files`, a `Map` of absolute paths to bytes that the program reads and may
-change. A snippet that the direct emitter refuses rejects with code 3: there is no LLVM
-fallback. Tools must answer synchronously. The program shares the page's stack: in
+`tools`, `files`, a `Map` of absolute paths to bytes that the program reads and may
+change, and `memoryLimit`, as on Node. `createWebCodeMode`'s `compilerEnv` sets the compiler's
+variables, such as `WASM_LINES=0`. A snippet that the direct emitter refuses rejects with
+code 3: there is no LLVM fallback. Tools must answer synchronously: a promise traps the guest,
+which runs on the calling thread (the worker host below can wait for one). The program shares
+the page's stack: in
 Chromium a page held 5,000 frames of a small recursive function but not 10,000, where a
 program that raises `sys.setrecursionlimit()` traps (status 134) and loses its buffered
 output, as Node's main thread did before its guests moved to threads. In Chromium on Linux
 x86-64, the first call took 139 ms with the modules' loading, then a short snippet compiled
-in 6–13 ms and ran in 1–5 ms. `test_web.mjs` runs the examples above in Chromium through
-Playwright, which CI installs (`playwright-core`, with the runner's Chrome).
+in 6–13 ms and ran in 1–5 ms.
+
+On a cross-origin isolated page (`Cross-Origin-Opener-Policy: same-origin`,
+`Cross-Origin-Embedder-Policy: require-corp`), and in Node, `createWorkerCodeMode` in
+`web_worker.mjs` takes the same arguments and runs the compiler and each program on a Web
+Worker (in Node, a worker thread), so the page keeps running. A tool runs on the page while the guest waits for its reply through a
+`SharedArrayBuffer`, so it may answer with a promise of up to 64 MiB of UTF-8. `run` also
+takes `executionTimeoutMs`, which ends the run's worker at the deadline, as on Node, and
+`stdout` and `stderr` receive their chunks on the page before `run` resolves. `files`
+receives the program's changes when it ends. Idle workers serve later calls until `close()`.
+In Chromium on Linux x86-64 the first call took about 130 ms, then a snippet compiled in
+3–12 ms and ran in 1–5 ms. A worker held 4,000 frames of a small recursive function, not
+4,500. `test_web.mjs` runs the examples above in Chromium through Playwright, which CI
+installs (`playwright-core`, with the runner's Chrome), in both hosts.
 
 ## Calling tools from a Wasmtime host
 
@@ -307,7 +386,8 @@ covers a 2,000-container round trip and catching `RecursionError` on deeper inpu
   the pass rewrote and, under the reactor, only when the program's start function reports
   its roots: `WASM_GUEST_ROOTS=0` emits a program without them, which runs without collection.
   The shared heap tracer scans complete four-byte pointer words on wasm32. Freed memory is
-  reused, never returned: linear memory cannot shrink. The engine caps it (4 GiB for wasm32).
+  reused, never returned: linear memory cannot shrink. The engine caps it (4 GiB for wasm32),
+  and a host's `memoryLimit` can cap it lower.
 - **LLVM/WASI commands use WebAssembly exception handling.** The adapter lowers native
   landing pads to Wasm catches for Pystachy's exception payload. A catch unwinds to the
   handler of the enclosing `try`, as clang's nested catches do: LLVM counts the handler's
@@ -372,12 +452,13 @@ python3 wasm/check_corpus.py --log report.txt      # a tests/run.sh report of th
 | `check_corpus.py`, `known_differences.txt` | The corpus in the Wasm modes against its known, explained differences |
 | `run.mjs`, `run_wasmtime.py` | Node and Python/Wasmtime runners for commands and direct modules |
 | `codemode.mjs`, `tools.mjs` | String-source host and synchronous tool imports |
-| `web.mjs`, `wasi.mjs`, `link.mjs`, `bundle.mjs` | Code mode without Node: the host, WASI in memory, the linking `run.mjs` shares, and `lib/`'s bundle |
+| `web.mjs`, `web_worker.mjs`, `wasi.mjs`, `link.mjs`, `bundle.mjs` | Code mode without Node: the host, on the calling thread or on worker threads, WASI in memory, the linking `run.mjs` shares, and `lib/`'s bundle |
+| `package.mjs`, `package/` | The deployable code mode package: its builder, entry point (`createCodeMode`) and README |
 | `../tools/wasm_from_source.py` | Source to Wasm from finalized compiler records |
 | `tir_wasm.py` | Typed IR module text to a WebAssembly module, without LLVM |
 | `reactor.c` | `runtime.wasm`'s entry: arguments, `pys_init`, the program's code, `pys_finish` |
 | `wasm32_ir.py` | Adapts constants, command entry, exception landing pads and libc calls to wasm32 |
 | `spill_roots.py`, `check_no_collect.py` | Store references held in the locals of a linked command or `runtime.wasm` where the collector's stack scan finds them; check the runtime calls the direct emitter's frames skip |
 | `command_eh.c` | Transfers exception payloads to LLVM/WASI command handlers and resumes uncaught reporting |
-| `wasi_stubs.c` | Missing POSIX functions, unwinder stubs, working directory |
+| `wasi_stubs.c` | Missing POSIX functions, unwinder stubs, working directory, the memory cap's `sbrk` |
 | `include/` | Headers that `wasi-libc` lacks (`dlfcn.h`, `pthread.h`, `pwd.h`, `sys/wait.h`) and declarations `runtime.c` needs (`pystachy_wasi.h`) |

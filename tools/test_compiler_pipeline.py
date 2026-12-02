@@ -368,7 +368,8 @@ with patch.object(Gen, 'lower_program', forbidden):
         self.succeeded(actual)
 
     def test_fallback_consumes_the_attempt_that_declined(self):
-        # (the Wasm emitter refuses a module that opts in to dynamic Any, #1746)
+        # (WASM_DIRECT=0 makes the emitter refuse every module: it now emits each construct this
+        # module uses, dynamic Any since #1746 and generator cleanup before it)
         path = self.source('# pystachy: dynamic-any\ndef values():\n    try:\n        yield 42\n    finally:\n'
                            '        print("closed")\nprint(next(values()))\n')
         actual = self.run_stage(path, """
@@ -387,7 +388,7 @@ with patch.object(Gen, 'finalize_program', record_finalize), patch.object(Gen, '
 assert isinstance(result, WasmRefusal) and result.reason
 assert len(finalized) == 1 and finalized == consumed
 print(result.llvm, end='')
-""")
+""", env=dict(self.env, WASM_DIRECT="0"))
         self.succeeded(actual)
         expected = self.ordinary(path)
         self.succeeded(expected)
