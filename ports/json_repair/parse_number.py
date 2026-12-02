@@ -23,7 +23,8 @@ def parse_number(self) -> Any:
             self.log("Found consecutive commas after an object number")
             if self.strict:
                 raise ValueError("Consecutive commas after an object number in strict mode.")
-            offset = 2
+            # Pystachy port: a promoting int, as offset += 1 makes it (#1804)
+            offset: int = 2
             while (next_char := self.get_char_at(offset)) and next_char.isspace():
                 offset += 1
             digit_start = offset

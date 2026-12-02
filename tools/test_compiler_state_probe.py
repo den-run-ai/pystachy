@@ -11,7 +11,7 @@ from src.pystachy_compiler import driver
 from src.pystachy_compiler.diagnostics import NeedHierarchy, Rejoin
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.gen import Gen
-from src.pystachy_compiler.syntax import Node
+from src.pystachy_compiler.syntax import Node, put_s
 
 
 class StateProbeTests(unittest.TestCase):
@@ -46,16 +46,21 @@ class StateProbeTests(unittest.TestCase):
 
     def restart_contract(self, compile_fn):
         # Exercise the real driver's catch/rewind path. Synthetic loader/program
-        # effects make each expected rewind necessary, including link-prefix retention.
-        names = ("LAMBDAS", "RENAMED", "LIBS", "LINKDL")
+        # effects make each expected rewind necessary, including link-prefix retention
+        # and the undo of a pass's writes into the load the next pass reuses.
+        names = ("LAMBDAS", "RENAMED", "LIBS", "LINKDL", "WRITES", "WRITING")
         saved = {name: getattr(driver, name).copy() for name in names}
         generations = []
+        loads = []
+        loaded = Node("pass", "loaded", 1)
 
         class FakeLoader:
             def __init__(self, dirs):
                 pass
 
             def program(self, path, source):
+                test.assertEqual(driver.WRITING, [False])
+                loads.append(path)
                 return source
 
         test = self
@@ -68,6 +73,7 @@ class StateProbeTests(unittest.TestCase):
                 self.gtypes = {}
                 self.idevent = ""
                 self.idhint = {}
+                self.idhinted = True
                 generations.append(self)
 
             def program(self, source):
@@ -75,9 +81,12 @@ class StateProbeTests(unittest.TestCase):
                 test.assertEqual(driver.RENAMED, {})
                 test.assertEqual(driver.LIBS, ["prefix-lib"])
                 test.assertEqual(driver.LINKDL, ["prefix-dl"])
+                test.assertEqual((driver.WRITES, driver.WRITING), ([], [True]))
+                test.assertEqual(loaded.s, "loaded")
                 test.assertEqual(self.gtypes, {})
                 if len(generations) == 1:
                     driver.LAMBDAS[0] += 5
+                    put_s(loaded, "aborted")
                     driver.RENAMED["tmp"] = "aborted"
                     driver.LIBS.append("aborted-lib")
                     driver.LINKDL.append("aborted-dl")
@@ -100,6 +109,8 @@ class StateProbeTests(unittest.TestCase):
                 self.assertEqual(compile_fn("probe.py", "", [], ""), "clean pass")
             self.assertEqual(len(generations), 2)
             self.assertIsNot(generations[0], generations[1])
+            self.assertEqual(loads, ["probe.py"])
+            self.assertEqual((driver.WRITES, driver.WRITING), ([], [False]))
         finally:
             for name, value in saved.items():
                 target = getattr(driver, name)
@@ -367,6 +378,7 @@ class StateProbeTests(unittest.TestCase):
                 self.newwant = {}
                 self.idevent = ""
                 self.idhint = {}
+                self.idhinted = True
                 generations.append(self)
 
             def program(self, source):
@@ -415,6 +427,7 @@ class StateProbeTests(unittest.TestCase):
                 self.newwant = {}
                 self.idevent = ""
                 self.idhint = {}
+                self.idhinted = True
                 generations.append(self)
 
             def program(self, source):
@@ -437,10 +450,52 @@ class StateProbeTests(unittest.TestCase):
             self.assertEqual(driver.compile_program("probe.py", "", [], ""), "full tracking")
         self.assertEqual(len(generations), 3)
 
+    def test_unhinted_crossing_goes_straight_to_full_tracking(self):
+        # (a crossing between two modules that neither is hinted splits them the same way without
+        # hints, so the hint retry would only fail again: idhinted False skips it)
+        generations = []
+        test = self
+
+        class FakeLoader:
+            def __init__(self, dirs):
+                pass
+
+            def program(self, path, source):
+                return source
+
+        class FakeGen:
+            def __init__(self):
+                self.newhints = {}
+                self.newx = {}
+                self.newwant = {}
+                self.idevent = ""
+                self.idhint = {}
+                self.idhinted = True
+                generations.append(self)
+
+            def program(self, source):
+                test.assertEqual(self.hints, {})
+                test.assertEqual(self.xnot, {})
+                if len(generations) == 1:
+                    test.assertTrue(self.idtry)
+                    test.assertFalse(self.idfull)
+                    self.idhint = {"hinted": True}
+                    self.idhinted = False
+                    self.newhints["dirty"] = "int"
+                    self.idevent = "call of main$f()"
+                    raise Rejoin()
+                # (gen_identity_modules reads idtry only without idfull)
+                test.assertTrue(self.idfull)
+                return "full tracking"
+
+        with patch.dict(driver.compile_program.__globals__, Gen=FakeGen, Loader=FakeLoader):
+            self.assertEqual(driver.compile_program("probe.py", "", [], ""), "full tracking")
+        self.assertEqual(len(generations), 2)
+
     def test_each_missing_rewind_is_detected(self):
         source = inspect.getsource(driver.compile_program)
-        for reset in ("LAMBDAS[0] = lambdas", "RENAMED.clear()",
-                      "LIBS.pop()", "LINKDL.pop()"):
+        for reset in ("LAMBDAS[0] = lambdas if reload else parsed", "RENAMED.clear()",
+                      "LIBS.pop()", "LINKDL.pop()", "undo_writes()", "WRITING[0] = False"):
             with self.subTest(reset=reset):
                 # break exits a truncation loop without rewinding; removing pop
                 # alone would make the negative control loop forever.

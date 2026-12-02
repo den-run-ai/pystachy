@@ -197,10 +197,15 @@ runtime_wasm() {
 
 emitter() {
   mkdir -p "$RT"
+  # (the two programs at once: neither reads the other, and the compiler's caches take concurrent builds)
   # shellcheck disable=SC2086 # PYSTACHY can be a hosted compiler command
-  PYSTACHY_PATH=. $PYSTACHY build wasm/tir_wasm.py -o "$RT/tir_wasm"
+  PYSTACHY_PATH=. $PYSTACHY build wasm/tir_wasm.py -o "$RT/tir_wasm" &
+  tir=$!
+  status=0
   # shellcheck disable=SC2086
-  PYSTACHY_PATH=. $PYSTACHY build tools/wasm_from_source.py -o "$RT/wasm_from_source"
+  PYSTACHY_PATH=. $PYSTACHY build tools/wasm_from_source.py -o "$RT/wasm_from_source" || status=$?
+  wait "$tir" || status=$?
+  return "$status"
 }
 
 direct() {

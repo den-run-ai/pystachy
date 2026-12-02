@@ -39,6 +39,12 @@ type at a call, the function's declared return type at a return and the memory w
 store, so a view that disagrees with what it is passed to cannot hide an atomic array. A value's
 type may be `S` (a runtime copy's receiver type), an optional or a bound builtin method
 (`fn[d:append:list[str]]` is its list): the adapter takes its family from its definition and uses.
+A container that a runtime function takes as a pointer (`%ptr`) is used at its own type: the
+payload of an `Any` box that `dyn.ref` makes, `dyn.update`'s receiver, `list.keyed`'s keys and
+`dyn.list_of`'s source. A box of a builtin container DynType (`pys_dyntype_list`, `_dict`, `_set`,
+`_frozenset`) is also a use at its payload type (`list[dyn]`, `dict[dyn,dyn]`, `set[dyn]`), whose
+arrays the runtime writes boxes into through `Any`: an int list given such a box is rejected, and
+a function whose containers only become boxes is checked.
 
 Writes are checked whatever any view of their receiver says, so a dict or set that only runtime
 functions hold is checked too. An item write (`list.append`, `list.set`, `list.insert`, the
@@ -83,7 +89,8 @@ function's obligations are proved: a program's proof needs every function accept
 The runtime's array kinds (allocators, copies, columns and writes keeping their arrays' kinds;
 `empty.kind` setting the kind of a dict's or set's next tables), lowering's zero-initialized
 slots, the exported type holes and key descriptors, the IR's declared, operand and item types, Callable typing at indirect calls, a
-dynamic box's descriptor matching its list's static type (which the payload checker's reads test),
+dynamic box's descriptor matching its payload's static type (which the payload checker's reads test;
+the arrays of a container box's payload are checked here),
 the views of a memory word whose address escapes (none of the corpus's container globals) and the
 Python adapter (its static types, item types, inferred global invariants and choice of obligation)
 are trusted. The check does not cover pointers stored in other atomic memory (strings,

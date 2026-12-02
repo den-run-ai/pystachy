@@ -28,7 +28,7 @@ from src.pystachy_compiler.specs import (
     exc_derives,
     is_excname,
 )
-from src.pystachy_compiler.syntax import NOKIDS, Node, has_kind, mk
+from src.pystachy_compiler.syntax import NOKIDS, Node, has_kind, mk, put_kid, put_kids
 from src.pystachy_compiler.unions import field_value
 from src.pystachy_compiler.utils import (
     is_const,
@@ -64,7 +64,7 @@ def gen_try_(self, n: Node) -> None:
     hasfin = False
     for k in n.kids[1:]:
         if k.kind == "except":
-            k.kids[0] = self.clause_or(k.kids[0])
+            put_kid(k, 0, self.clause_or(k.kids[0]))
             hs.append(k)
         elif k.s == "else":
             orelse = k.kids
@@ -1817,7 +1817,7 @@ def gen_exc_call(self, c: Val, args: list[Node], how: int = 0) -> Val:
     i.a = [Val(fp, "%ptr")] + [v for v in vals if v.t != "None"]  # (its code; an argument that is None is not passed)
     if dynamic_program():
         if not self.idhere() and any(numeric_identity(v.t) for v in vals):
-            self.identity_event("call of an exception class value")  # (it may be one of tracking code: dynamic.py)
+            self.identity_event("call of an exception class value", self.fn_home(self.curfn) in self.idhint)  # (it may be one of tracking code: dynamic.py)
         i.a.extend([self.dyn_id_box(v) for v in vals if numeric_identity(v.t)])
     self.put(i, 1)
     e1 = self.cur
@@ -1907,7 +1907,7 @@ def gen_exc_ctors(self) -> int:
                 body = [mk("raise", "", line, [mk("call", "", line, [mk("name", "TypeError", line, []), mk("str", bad, line, [])])])]
             else:
                 body = [mk("return", "", line, [mk("excobj", c, line, [mk("name", "a", line, [])] if sig != "" else [])])]
-            f.node.kids[2].kids = body
+            put_kids(f.node.kids[2], body)
             self.function(f, body)
     return len(self.xctors)
 

@@ -3524,7 +3524,7 @@ def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> 
     return self.rres(res, rtype)
 
 def gen_update(self, o: Val, args: list[Node]) -> Val:
-    # d.update(x, k=v, ...): x a dict of d's type, merged as CPython merges one (runtime.c), or
+    # d.update(x, k=v, ...): x a dict of d's type, merged as CPython merges one (runtime.py), or
     # a list of (key, value) tuples, set one by one; then the keywords (str keys), merged as
     # the dict CPython makes of them, which is a display's. The arguments are evaluated first
     kv = targs(o.t)
