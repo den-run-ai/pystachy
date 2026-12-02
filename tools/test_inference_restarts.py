@@ -188,6 +188,28 @@ class CorpusRecord(unittest.TestCase):
             "1 of 1 compile once from their final facts to the same IR",
         ])
 
+    def test_oracle_reports_a_failed_restart_and_fails_an_unfinished_comparison(self):
+        import importlib.util
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("inference_restarts_tool", TOOL)
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        same = {"status": 0, "attempts": 2, "seeded_attempts": 1, "same": True}
+        cases = {
+            # (a program rejected after a restart has nothing to compare: reported, not a crash)
+            "failed": ({"a.py": same, "b.py": {"status": 1, "attempts": 2}}, False),
+            # (a comparison that timed out or crashed is no evidence: the oracle fails)
+            "timeout": ({"a.py": same, "b.py": {"status": "timeout"}}, True),
+            "crashed": ({"a.py": same, "b.py": {"status": "crashed", "error": "boom"}}, True),
+        }
+        for label, (results, wrong) in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as directory:
+                with patch.object(tool, "oracle_file", lambda name, timeout, results=results: results[name]):
+                    lines, failed = tool.oracle(str(Path(directory) / "oracle.json"), list(results), 1, 60)
+                self.assertEqual(failed, wrong, lines)
+                self.assertIn("1 of 1 compile once from their final facts to the same IR", lines)
+                self.assertTrue(any("b.py" in line for line in lines), lines)
+
     def test_compare_fails_only_where_a_program_needs_more_attempts(self):
         def run(attempts, joins):
             restarts = [{"cause": "join"}] * (attempts - 1)

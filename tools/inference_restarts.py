@@ -381,17 +381,23 @@ def oracle(out, names, jobs, timeout):
         results = list(pool.map(lambda name: oracle_file(name, timeout), names))
     rec = dict(zip(names, results, strict=True))
     Path(out).write_text(json.dumps(rec, indent=1, sort_keys=True) + "\n")
+    # (a program that restarted and then failed has no seeded compilation to compare; one whose
+    # compilation crashed or timed out was not compared, which fails the oracle)
     restarted = {name: result for name, result in rec.items() if result.get("attempts", 0) > 1}
+    compared = {name: result for name, result in restarted.items() if result["status"] == 0}
+    unfinished = {name: result for name, result in rec.items() if not isinstance(result["status"], int)}
     lines = [f"{len(rec)} programs, {len(restarted)} restarted"]
-    good = [name for name, result in restarted.items() if result["seeded_attempts"] == 1 and result["same"]]
-    lines.append(f"{len(good)} of {len(restarted)} compile once from their final facts to the same IR")
-    for name, result in sorted(restarted.items()):
+    good = [name for name, result in compared.items() if result["seeded_attempts"] == 1 and result["same"]]
+    lines.append(f"{len(good)} of {len(compared)} compile once from their final facts to the same IR")
+    for name, result in sorted(compared.items()):
         if name not in good:
             lines.append(f"  {name}: {result['seeded_attempts']} attempts from its facts, "
                          f"{'same' if result['same'] else 'different'} IR")
+    lines += [f"  {name}: status {result['status']} after {result['attempts']} attempts, nothing to compare"
+              for name, result in sorted(restarted.items()) if name not in compared]
     lines += [f"not compared: {name}: {result['status']} {result.get('error', '')}".rstrip()
-              for name, result in rec.items() if not isinstance(result["status"], int)]
-    return lines, len(good) < len(restarted)
+              for name, result in sorted(unfinished.items())]
+    return lines, len(good) < len(compared) or len(unfinished) > 0
 
 
 def main(argv=None):

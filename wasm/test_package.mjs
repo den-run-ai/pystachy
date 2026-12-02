@@ -110,6 +110,24 @@ test("warm does the first call's work ahead of time, and reports its failures", 
   }
 });
 
+test("a compile past compileMemoryLimit fails with MemoryError, and the host carries on", async () => {
+  for (const workers of [true, false]) {
+    const codeMode = createCodeMode({ workers, compileMemoryLimit: 64 << 20 });
+    try {
+      // (logging's compile keeps more than 64 MiB live)
+      const failed = await codeMode.execute('import logging\nlogging.getLogger("x").warning("w")\n');
+      assert.equal(failed.status, 1);
+      assert.match(failed.stderr, /MemoryError/);
+      assert.deepEqual(await codeMode.execute('print("ok")\n'), { status: 0, stdout: "ok\n", stderr: "" });
+    } finally {
+      codeMode.close();
+    }
+  }
+  for (const compileMemoryLimit of [0, 1.5, 2 ** 33]) {
+    assert.throws(() => createCodeMode({ compileMemoryLimit }), { code: "ERR_OUT_OF_RANGE" });
+  }
+});
+
 // The package as npm delivers it (checkPackage, which the Release workflow also runs before it
 // publishes): packed, installed offline into a project of its own, and run there by name.
 test("npm installs the packed package, and its README example runs by name", (t) => {
@@ -142,6 +160,22 @@ test("--check packs and checks a package given relative folders", (t) => {
     { cwd: root, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, `version=${manifest.version}\ndist_tag=${distTag(manifest.version)}\ntarball=${join(work, "dist", `${manifest.name}-${manifest.version}.tgz`)}\n`);
+});
+
+// The Release workflow publishes the tarball by a path that npm reads as a file: npm reads a bare
+// relative one (dist/NAME.tgz) as a GitHub repository, which failed v0.8.0-alpha.2's first publish
+test("release.yml names the tarball it publishes as npm reads a file", (t) => {
+  const [, spec] = /\bnpm publish (\S+)/.exec(readFileSync(join(root, ".github/workflows/release.yml"), "utf8"));
+  assert.match(spec, /^(\.\/|\/|"\$)/);
+  const npmRoot = spawnSync("npm", ["root", "-g"], { encoding: "utf8" });
+  if (npmRoot.status !== 0) {
+    t.skip("npm is not installed");
+    return;
+  }
+  // (npm's own parser of package specs, as npm publish reads its argument)
+  const npa = createRequire(import.meta.url)(join(npmRoot.stdout.trim(), "npm/node_modules/npm-package-arg"));
+  assert.equal(npa(spec.replaceAll("*", `${manifest.name}-${manifest.version}`)).type, "file");
+  assert.equal(npa(`dist/${manifest.name}-${manifest.version}.tgz`).type, "git");
 });
 
 test("a prerelease publishes under its own dist-tag", () => {
