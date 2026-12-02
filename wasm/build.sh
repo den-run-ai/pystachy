@@ -62,6 +62,39 @@ sysroot() { # the sysroot clang is given: WASI_SYSROOT, or one of links to Ubunt
   echo "$s"
 }
 
+# C_SOURCE OUT.o [CFLAGS...]: the C source and runtime.py's IR, linked and optimized, in $t with $W
+runtime_object() {
+  # runtime.py's IR declares the C library's memcmp, memchr and memmem with LP64's i64 lengths:
+  # wasi_stubs.c's pys_wasi_* take those and convert them (a mismatched call would trap)
+  # shellcheck disable=SC2086 # (PYSTACHY and W are word lists)
+  $PYSTACHY rt runtime.py -o "$t/rt-py.ll"
+  "$PY" wasm/wasm32_ir.py "$t/rt-py.ll" "$t/rt-py-wasi.ll"
+  c_source=$1
+  out=$2
+  shift 2
+  # shellcheck disable=SC2086
+  "${LLVM}clang" $W "$@" -O2 -c -emit-llvm "$c_source" -o "$t/rt-c.bc"
+  # (runtime.py's module has no data layout: runtime.c's gives the linked one)
+  "${LLVM}llvm-link" "$t/rt-c.bc" "$t/rt-py-wasi.ll" -o "$t/rt.bc" 2> "$t/link.err" || { cat "$t/link.err" >&2; exit 1; }
+  "${LLVM}opt" -O2 "$t/rt.bc" -o "$t/rt-opt.bc"
+  "${LLVM}clang" --target=$TARGET -O2 -c "$t/rt-opt.bc" -o "$out"
+}
+
+# $RT/runtime-safepoints.o: the runtime of the compiler built as Wasm, which collects only at the
+# compiler's safe points (runtime.c's WASI_GC_SAFEPOINTS), after wasm/build.sh runtime
+safepoint_runtime() {
+  runtime
+  if [ -f "$RT/runtime-safepoints.o" ] && [ -z "$(find "$RT/runtime.stamp" -newer "$RT/runtime-safepoints.o")" ]; then
+    return 0
+  fi
+  t=$(mktemp -d "$RT/rt.XXXXXX")
+  trap 'rm -rf "$t"' EXIT
+  W="--target=$TARGET --sysroot=$SYS -isystem wasm/include -include pystachy_wasi.h $EMUL"
+  runtime_object runtime.c "$t/runtime-safepoints.o" -DWASI_GC_SAFEPOINTS
+  mv "$t/runtime-safepoints.o" "$RT/runtime-safepoints.o"
+  rm -rf "$t"; trap - EXIT
+}
+
 runtime() {
   mkdir -p "$RT"
   SYS=$(sysroot)
@@ -73,17 +106,7 @@ runtime() {
   t=$(mktemp -d "$RT/rt.XXXXXX")
   trap 'rm -rf "$t"' EXIT
   W="--target=$TARGET --sysroot=$SYS -isystem wasm/include -include pystachy_wasi.h $EMUL"
-  # runtime.py's IR declares the C library's memcmp, memchr and memmem with LP64's i64 lengths:
-  # wasi_stubs.c's pys_wasi_* take those and convert them (a mismatched call would trap)
-  # shellcheck disable=SC2086 # (PYSTACHY and W are word lists)
-  $PYSTACHY rt runtime.py -o "$t/rt-py.ll"
-  "$PY" wasm/wasm32_ir.py "$t/rt-py.ll" "$t/rt-py-wasi.ll"
-  # shellcheck disable=SC2086
-  "${LLVM}clang" $W -O2 -c -emit-llvm "${1:-runtime.c}" -o "$t/rt-c.bc"
-  # (runtime.py's module has no data layout: runtime.c's gives the linked one)
-  "${LLVM}llvm-link" "$t/rt-c.bc" "$t/rt-py-wasi.ll" -o "$t/rt.bc" 2> "$t/link.err" || { cat "$t/link.err" >&2; exit 1; }
-  "${LLVM}opt" -O2 "$t/rt.bc" -o "$t/rt-opt.bc"
-  "${LLVM}clang" --target=$TARGET -O2 -c "$t/rt-opt.bc" -o "$t/runtime.o"
+  runtime_object "${1:-runtime.c}" "$t/runtime.o"
   # shellcheck disable=SC2086
   "${LLVM}clang" $W -O2 -Wall -Wextra -Werror -c wasm/wasi_stubs.c -o "$t/stubs.o"
   # shellcheck disable=SC2086
@@ -113,7 +136,7 @@ program() ( # source|ir INPUT OUTPUT (a dash streams IR input or Wasm output)
   if [ "$output" = - ]; then output=$t/program.wasm; fi
   # (wasm32's constants and main: wasm/wasm32_ir.py)
   "$PY" wasm/wasm32_ir.py "$ir" "$t/prog-wasi.ll"
-  set -- "$RT/runtime.o" "$RT/stubs.o"
+  set -- "${runtime_object:-$RT/runtime.o}" "$RT/stubs.o"
   ehflag=
   standard_command=false
   if grep -q '^declare void @pys_wasi_uncaught(ptr)$' "$t/prog-wasi.ll"; then
@@ -234,9 +257,11 @@ case ${1:-} in
     "${LLVM}clang" --target=$TARGET --sysroot="$SYS" -isystem wasm/include -include pystachy_wasi.h $EMUL \
       -O2 wasm/test_gc_mark.c wasm/wasi_stubs.c -Wl,--fatal-warnings $LIBS -o "$2" ;;
   emitter) emitter ;;
-  # (without the collector's frames: each compile runs in fresh memory, and the frames would make the
-  # module four times larger and its compiles ten times slower)
-  compiler-wasm) PYSTACHY_PATH=. collect=no program source tools/wasm_from_source.py "$RT/wasm_from_source.wasm" ;;
+  # (collecting only at the compiler's safe points, src/pystachy_compiler/utils.py's safepoint: the
+  # collector's frames on every call that can collect would make the module four times larger and its
+  # compiles several times slower, and without a collector a compile that imports logging needs 1.2 GiB)
+  compiler-wasm) safepoint_runtime
+    PYSTACHY_PATH=. runtime_object=$RT/runtime-safepoints.o program source tools/wasm_from_source.py "$RT/wasm_from_source.wasm" ;;
   # the code mode package (wasm/package.mjs), which a page can also serve as it is
   package|web) [ $# = 2 ] || { echo "usage: wasm/build.sh package DIR" >&2; exit 2; }; node wasm/package.mjs "$2" ;;
   direct) [ $# = 3 ] || { echo "usage: wasm/build.sh direct FILE.py OUT.wasm" >&2; exit 2; }; direct "$2" "$3" ;;

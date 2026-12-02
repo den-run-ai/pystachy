@@ -5,7 +5,8 @@
 // terminating its worker. In a browser, SharedArrayBuffer needs a cross-origin isolated page
 // (Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp).
 // The same file is the workers' script.
-import { createWebCodeMode, load, loadArtifacts } from "./web.mjs";
+import { checkMemoryLimit } from "./link.mjs";
+import { COMPILE_MEMORY_LIMIT, createWebCodeMode, load, loadArtifacts } from "./web.mjs";
 
 const encoder = new TextEncoder();
 // (ignoreBOM: a reply that starts with U+FEFF keeps it, as tools.mjs does)
@@ -69,7 +70,10 @@ function replyBuffer() {
 // one that throws rejects run with its error and ends that worker; files
 // gets the program's changes when it ends (none, when a deadline ends it). Idle workers stay for
 // later calls; close() ends them.
-export function createWorkerCodeMode({ runtime, compiler, library, compilerEnv = {}, script = new URL(import.meta.url) }) {
+export function createWorkerCodeMode({
+  runtime, compiler, library, compilerEnv = {}, compileMemoryLimit = COMPILE_MEMORY_LIMIT, script = new URL(import.meta.url),
+}) {
+  checkMemoryLimit(compileMemoryLimit);
   if (typeof SharedArrayBuffer !== "function" || globalThis.crossOriginIsolated === false) {
     throw new Error("worker code mode needs a cross-origin isolated page (COOP same-origin, COEP require-corp) for SharedArrayBuffer");
   }
@@ -89,7 +93,7 @@ export function createWorkerCodeMode({ runtime, compiler, library, compilerEnv =
     const [runtimeModule, compilerModule, lib] = await prepare();
     const worker = await startWorker(script);
     const control = new Int32Array(new SharedArrayBuffer(8)), data = replyBuffer();
-    worker.postMessage({ runtime: runtimeModule, compiler: compilerModule, library: lib, compilerEnv, control, data });
+    worker.postMessage({ runtime: runtimeModule, compiler: compilerModule, library: lib, compilerEnv, compileMemoryLimit, control, data });
     return { worker, control, data };
   }
 
@@ -224,7 +228,9 @@ function serve(port) {
   port.onmessage = async ({ data: m }) => {
     if (mode === undefined) {
       ({ control, data } = m);
-      mode = createWebCodeMode({ runtime: m.runtime, compiler: m.compiler, library: m.library, compilerEnv: m.compilerEnv });
+      mode = createWebCodeMode({
+        runtime: m.runtime, compiler: m.compiler, library: m.library, compilerEnv: m.compilerEnv, compileMemoryLimit: m.compileMemoryLimit,
+      });
       return;
     }
     try {

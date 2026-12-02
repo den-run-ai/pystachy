@@ -1,7 +1,7 @@
 """Statements component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
 from src.pystachy_compiler.builtin_bases import BDEL, BITEM, BITER, BREV, BSTORE, bborrow, bparameter_type, bstorage_join
-from src.pystachy_compiler.utils import identity_abi, identity_default, is_union, umembers
+from src.pystachy_compiler.utils import identity_abi, identity_default, is_union, safepoint, umembers
 from src.pystachy_compiler.analysis import appends_to, builtin_has, local_names, none_display
 from src.pystachy_compiler.diagnostics import Rejoin, shown
 from src.pystachy_compiler.frames import Exit, IterArg, SeqStart, StopCatch
@@ -695,6 +695,7 @@ def gen_with_cm(self, m: Val, it: Node, body: list[Node]) -> None:
     self.exits = self.exits[:n0]
 
 def gen_stmt(self, n: Node) -> None:
+    safepoint()
     if len(self.fn.build.lazyobj) > 0 or len(self.fn.build.movebit) > 0:
         self.id_stmt(n)  # (lazy field locals and moves: dynamic.py)
     else:

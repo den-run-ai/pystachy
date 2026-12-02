@@ -10586,6 +10586,395 @@ def pys_dyn_update(d: _rt.Ptr, x: _rt.Ptr) -> None:
         e = pys_dyn_next(it)
 
 
+# ---------- dynamic values: arithmetic ----------
+# a OP b of Any's boxes, op 0..11 = + - * / // % ** << >> & | ^ and 12 divmod() (the program runs a
+# class's dunders first), a OP= b, the unary operators - + ~ abs() (op 0..3) and round(). Where an
+# operand is a promoting int (an int past 64 bits, or any int in a module that promotes them),
+# runtime.c's pys_rt_dyn_big_* compute the result and return its box: runtime.py cannot yet unpack
+# a C call's promoting int, and those move with the promoting ints.
+
+
+def pys_dyn_float(x: float) -> _rt.Ptr: ...
+def pys_rt_dyntype_dict() -> _rt.Ptr: ...
+def pys_rt_dyn_bool(b: int) -> _rt.Ptr: ...
+def pys_rt_dyn_big_binop(a: _rt.Ptr, b: _rt.Ptr, op: int) -> _rt.Ptr: ...
+def pys_rt_dyn_big_unary(a: _rt.Ptr, op: int) -> _rt.Ptr: ...
+def pys_rt_dyn_big_round(x: _rt.Ptr, nd: int) -> _rt.Ptr: ...
+def pys_rt_dyn_float_int(d: float) -> _rt.Ptr: ...
+def pys_big_float(lo: int, hi: _rt.Ptr) -> float: ...
+def pys_fpow(a: float, b: float) -> float: ...
+def pys_ffloordiv(a: float, b: float) -> float: ...
+def pys_fmod(a: float, b: float) -> float: ...
+def pys_round_n(x: float, n: int) -> float: ...
+
+
+@_rt.inline
+@_rt.unchecked
+def dseq(x: _rt.Ptr) -> bool:
+    # a str, list or tuple
+    k = dkind(x)
+    return k == 4 or k == 5 or k == 7
+
+
+@_rt.inline
+@_rt.unchecked
+def dfloat(x: _rt.Ptr) -> float:
+    # a number's value as a float: a float's own, an int's or a bool's converted
+    return _rt.bits_float(dval(x)) if dkind(x) == 3 else pys_big_float(dlo(x), dhi(x))
+
+
+@_rt.unchecked
+def dyn_pair(x: _rt.Ptr, y: _rt.Ptr) -> _rt.Ptr:
+    # the tuple (x, y), as divmod() returns its quotient and remainder
+    t = pys_alloc(_rt.sizeof("VTuple") + 16)
+    _rt.set(t, "VTuple.len", 2)
+    _rt.put(vtuple_items(t), 0, _rt.addr(x))
+    _rt.put(vtuple_items(t), 1, _rt.addr(y))
+    return pys_dyn_ref(pys_rt_dyntype_tuple(), t)
+
+
+@_rt.unchecked
+def dop_name(op: int) -> str:
+    if op == 0:
+        return "+"
+    if op == 1:
+        return "-"
+    if op == 2:
+        return "*"
+    if op == 3:
+        return "/"
+    if op == 4:
+        return "//"
+    if op == 5:
+        return "%"
+    if op == 6:
+        return "**"
+    if op == 7:
+        return "<<"
+    if op == 8:
+        return ">>"
+    if op == 9:
+        return "&"
+    if op == 10:
+        return "|"
+    if op == 11:
+        return "^"
+    return "divmod()"
+
+
+@_rt.cold
+@_rt.unchecked
+def dyn_unsupported(a: _rt.Ptr, b: _rt.Ptr, op: int, inplace: int) -> _rt.Ptr:
+    # (CPython's text names an in-place operator by its own symbol, **= too, and ** as "** or pow()")
+    raise TypeError("unsupported operand type(s) for " + dop_name(op) + ("=" if inplace != 0 else " or pow()" if op == 6 else "") + ": '" + dname(a) + "' and '" + dname(b) + "'")
+
+
+@_rt.cold
+@_rt.unchecked
+def dyn_not_int(n: _rt.Ptr) -> _rt.Ptr:
+    raise TypeError("can't multiply sequence by non-int of type '" + dname(n) + "'")
+
+
+@_rt.unchecked
+def dyn_repeat(seq: _rt.Ptr, n: _rt.Ptr) -> _rt.Ptr:
+    # seq * n, for a str, list or tuple and an int (or bool)
+    if dwide(n):
+        raise OverflowError("cannot fit 'int' into an index-sized integer")
+    k = 0 if dval(n) < 0 else dval(n)
+    ks = dkind(seq)
+    if ks == 4:
+        return pys_dyn_ref(pys_rt_dyntype_str(), _rt.ref(pys_str_mul(_rt.as_str(dlist(seq)), k)))
+    if ks == 5:
+        if not dnative(seq):
+            return pys_dyn_ref(pys_rt_dyntype_list(), pys_list_mul(dlist(seq), k))
+        nitems = _rt.get(dlist(seq), "List.len")
+        if k == 0 or nitems == 0:
+            return pys_dyn_ref(pys_rt_dyntype_list(), pys_list_new(0))
+        if nitems > _rt.udiv(576460752303423487, k):  # (INT64_MAX >> 4)
+            raise MemoryError
+        r = pys_rt_dyn_list_boxed_slice(seq, -9223372036854775807 - 1, -9223372036854775807 - 1, 1)
+        pys_list_imul(r, k)
+        return pys_dyn_ref(pys_rt_dyntype_list(), r)
+    t = dlist(seq)
+    nt = _rt.get(t, "VTuple.len")
+    if k == 1 or nt == 0:
+        return seq  # (CPython's tuple * 1 is the tuple itself)
+    if k == 0:
+        return pys_dyn_ref(pys_rt_dyntype_tuple(), pys_alloc(_rt.sizeof("VTuple")))  # (the empty tuple)
+    if nt > _rt.udiv(_rt.udiv(9223372036854775807 - _rt.sizeof("VTuple"), 8), k):  # (its size in bytes fits)
+        raise MemoryError
+    r = pys_alloc(_rt.sizeof("VTuple") + nt * k * 8)
+    _rt.set(r, "VTuple.len", nt * k)
+    for i in range(k):
+        _rt.cpy(_rt.at(vtuple_items(r), i * nt), vtuple_items(t), nt * 8)
+    return pys_dyn_ref(pys_rt_dyntype_tuple(), r)
+
+
+def dyn_intop(x: int, y: int, op: int, bools: bool) -> _rt.Ptr:
+    # x OP y of two ints or bools within 64 bits (checked: a result past them raises OverflowError)
+    if op == 0:
+        return pys_dyn_int(x + y)
+    if op == 1:
+        return pys_dyn_int(x - y)
+    if op == 2:
+        return pys_dyn_int(x * y)
+    if op == 3:
+        return pys_dyn_float(pys_idiv(x, y))
+    if op == 4:
+        return pys_dyn_int(pys_floordiv(x, y))
+    if op == 5:
+        return pys_dyn_int(pys_mod(x, y))
+    if op == 6:
+        if y < 0:
+            return pys_dyn_float(pys_fpow(float(x), float(y)))  # (2 ** -1 is 0.5)
+        return pys_dyn_int(pys_pow(x, y))
+    if op == 7:
+        return pys_dyn_int(pys_shl(x, y))
+    if op == 8:
+        return pys_dyn_int(pys_shr(x, y))
+    if op <= 11:
+        r = x & y if op == 9 else x | y if op == 10 else x ^ y
+        return pys_rt_dyn_bool(r) if bools else pys_dyn_int(r)  # (True & False is a bool)
+    q = pys_dyn_int(pys_floordiv(x, y))
+    return dyn_pair(q, pys_dyn_int(pys_mod(x, y)))
+
+
+@_rt.unchecked
+def dyn_floatop(x: float, y: float, op: int) -> _rt.Ptr:
+    # x OP y where an operand is a float, for op 0..6 and 12
+    if op == 0:
+        return pys_dyn_float(x + y)
+    if op == 1:
+        return pys_dyn_float(x - y)
+    if op == 2:
+        return pys_dyn_float(x * y)
+    if op == 3:
+        return pys_dyn_float(pys_fdiv(x, y))
+    if op == 4:
+        return pys_dyn_float(pys_ffloordiv(x, y))
+    if op == 5:
+        return pys_dyn_float(pys_fmod(x, y))
+    if op == 6:
+        return pys_dyn_float(pys_fpow(x, y))
+    if y == 0.0:  # (CPython's float_divmod, whose quotient and remainder // and % give)
+        raise ZeroDivisionError("float divmod()")
+    q = pys_dyn_float(pys_ffloordiv(x, y))
+    return dyn_pair(q, pys_dyn_float(pys_fmod(x, y)))
+
+
+@_rt.unchecked
+def dyn_concat(a: _rt.Ptr, b: _rt.Ptr) -> _rt.Ptr:
+    # a + b of two strs, lists or tuples of one kind
+    ka = dkind(a)
+    if ka == 4:
+        return pys_dyn_ref(pys_rt_dyntype_str(), _rt.ref(pys_str_add(_rt.as_str(dlist(a)), _rt.as_str(dlist(b)))))
+    if ka == 5:
+        if not dnative(a) and not dnative(b):
+            return pys_dyn_ref(pys_rt_dyntype_list(), pys_list_add(dlist(a), dlist(b)))
+        na = _rt.get(dlist(a), "List.len")
+        nb = _rt.get(dlist(b), "List.len")
+        if na > 1152921504606846975 - nb:  # (INT64_MAX / 8)
+            raise MemoryError
+        r = pys_list_new(na + nb)
+        for i in range(na):
+            pys_list_append(r, _rt.addr(pys_rt_dyn_list_at(a, i)))
+        for i in range(nb):
+            pys_list_append(r, _rt.addr(pys_rt_dyn_list_at(b, i)))
+        return pys_dyn_ref(pys_rt_dyntype_list(), r)
+    x = dlist(a)
+    y = dlist(b)
+    nx = _rt.get(x, "VTuple.len")
+    ny = _rt.get(y, "VTuple.len")
+    if ny == 0:
+        return a
+    if nx == 0:
+        return b
+    t = pys_alloc(_rt.sizeof("VTuple") + (nx + ny) * 8)
+    _rt.set(t, "VTuple.len", nx + ny)
+    _rt.cpy(vtuple_items(t), vtuple_items(x), nx * 8)
+    _rt.cpy(_rt.at(vtuple_items(t), nx), vtuple_items(y), ny * 8)
+    return pys_dyn_ref(pys_rt_dyntype_tuple(), t)
+
+
+@_rt.unchecked
+def dyn_binop(a: _rt.Ptr, b: _rt.Ptr, op: int, inplace: int, promote: int) -> _rt.Ptr:
+    # a OP b, or a's in-place fallback (inplace)
+    ka = dkind(a)
+    kb = dkind(b)
+    if dnum(a) and dnum(b):
+        if promote != 0 or dwide(a) or dwide(b):
+            return pys_rt_dyn_big_binop(a, b, op)
+        return dyn_intop(dval(a), dval(b), op, ka == 1 and kb == 1)
+    if (ka == 3 or dnum(a)) and (kb == 3 or dnum(b)) and (op <= 6 or op == 12):
+        x = dfloat(a)
+        return dyn_floatop(x, dfloat(b), op)
+    if op == 0 and dseq(a):
+        if ka != kb:
+            raise TypeError("can only concatenate " + dname(a) + ' (not "' + dname(b) + '") to ' + dname(a))
+        return dyn_concat(a, b)
+    if dset(a) and dset(b) and (op == 1 or 9 <= op <= 11):
+        # s - t, s & t, s | t and s ^ t of sets and frozensets: a new one of the left operand's
+        # type, as set_sub, set_and, set_or and set_xor make it (the typed operators' functions;
+        # divmod() of them is unsupported)
+        sa = dlist(a)
+        sb = dlist(b)
+        if op == 1:
+            return pys_dyn_ref(dtype(a), pys_set_sub(sa, sb))
+        if op == 9:
+            return pys_dyn_ref(dtype(a), pys_set_and(sa, sb))
+        if op == 10:
+            return pys_dyn_ref(dtype(a), pys_set_or(sa, sb))
+        return pys_dyn_ref(dtype(a), pys_set_xor(sa, sb))
+    if op == 10 and ka == 6 and kb == 6:
+        # d | e: a new dict of d's items updated with e's, as dict.__or__
+        r = pys_dict_copy(dlist(a))
+        pys_dict_update(r, dlist(b))
+        return pys_dyn_ref(pys_rt_dyntype_dict(), r)
+    if inplace != 0 and op == 2 and (ka == 6 or ka == 8 or ka == 13 or ka == 14):
+        # (CPython's *= repeats a sequence on the right only where the left operand's type has no
+        # sequence methods: a dict's, a set's, a frozenset's and an object's have them, though no
+        # repeat)
+        return dyn_unsupported(a, b, op, inplace)
+    if op == 2 and (dseq(a) or dseq(b)):
+        if dseq(a):
+            if not dnum(b):
+                return dyn_not_int(b)
+            return dyn_repeat(a, b)
+        if not dnum(a):
+            return dyn_not_int(a)
+        return dyn_repeat(b, a)
+    return dyn_unsupported(a, b, op, inplace)
+
+
+def pys_dyn_binop(a: _rt.Ptr, b: _rt.Ptr, op: int) -> _rt.Ptr:
+    return dyn_binop(a, b, op, 0, 0)
+
+
+def pys_dyn_binop_promote(a: _rt.Ptr, b: _rt.Ptr, op: int) -> _rt.Ptr:
+    return dyn_binop(a, b, op, 0, 1)
+
+
+@_rt.unchecked
+def dyn_inplace(a: _rt.Ptr, b: _rt.Ptr, op: int, promote: int) -> _rt.Ptr:
+    # a OP= b: a list extends or repeats itself in place, as list's __iadd__ and __imul__ do, a
+    # dict updates itself, as dict's __ior__ does (dict.update(b): a mapping, or pairs), and a set
+    # by another set or frozenset, as set's __ior__, __iand__, __isub__ and __ixor__ do (a
+    # frozenset has none of these); other values have no in-place operation and make a new value
+    ka = dkind(a)
+    if ka == 6 and op == 10:
+        pys_dyn_update(dlist(a), b)
+        return a
+    if ka == 13 and dset(b) and (op == 1 or 9 <= op <= 11):
+        s = dlist(a)
+        o = dlist(b)
+        if op == 10:
+            pys_set_update(s, o)
+        elif op == 9:
+            pys_set_assign(s, pys_set_and(s, o))  # (s takes the intersection's table, set_swap_bodies)
+        elif op == 1:
+            pys_set_isub(s, o)
+        else:
+            pys_set_ixor(s, o)
+        return a
+    if ka == 5 and op == 0:
+        pys_rt_dyn_list_extend(a, b)
+        return a
+    if ka == 5 and op == 2:
+        if not dnum(b):
+            return dyn_not_int(b)
+        if dwide(b):
+            raise OverflowError("cannot fit 'int' into an index-sized integer")
+        pys_list_imul(dlist(a), 0 if dval(b) < 0 else dval(b))
+        return a
+    return dyn_binop(a, b, op, 1, promote)
+
+
+def pys_dyn_inplace(a: _rt.Ptr, b: _rt.Ptr, op: int) -> _rt.Ptr:
+    return dyn_inplace(a, b, op, 0)
+
+
+def pys_dyn_inplace_promote(a: _rt.Ptr, b: _rt.Ptr, op: int) -> _rt.Ptr:
+    return dyn_inplace(a, b, op, 1)
+
+
+@_rt.unchecked
+def dyn_unary(a: _rt.Ptr, op: int, promote: int) -> _rt.Ptr:
+    # op 0..3: - + ~ abs
+    k = dkind(a)
+    if dnum(a) and (promote != 0 or dwide(a)):
+        return pys_rt_dyn_big_unary(a, op)
+    if op == 3:
+        if dnum(a):
+            v = dval(a)
+            if v == -9223372036854775807 - 1:
+                raise OverflowError("integer result does not fit in 64 bits")
+            # CPython keeps a nonnegative exact int's identity; bool's result is an int
+            return a if k == 2 and v >= 0 else pys_dyn_int(-v if v < 0 else v)
+        if k == 3:
+            return pys_dyn_float(abs(_rt.bits_float(dval(a))))
+        raise TypeError("bad operand type for abs(): '" + dname(a) + "'")
+    if dnum(a):
+        v = dval(a)
+        if op == 0:
+            if v == -9223372036854775807 - 1:
+                raise OverflowError("integer result does not fit in 64 bits")
+            return pys_dyn_int(-v)
+        return pys_dyn_int(v if op == 1 else ~v)  # (+True is 1)
+    if k == 3 and op < 2:
+        return a if op == 1 else pys_dyn_float(-_rt.bits_float(dval(a)))
+    raise TypeError("bad operand type for unary " + ("-" if op == 0 else "+" if op == 1 else "~") + ": '" + dname(a) + "'")
+
+
+def pys_dyn_unary(a: _rt.Ptr, op: int) -> _rt.Ptr:
+    return dyn_unary(a, op, 0)
+
+
+def pys_dyn_unary_promote(a: _rt.Ptr, op: int) -> _rt.Ptr:
+    return dyn_unary(a, op, 1)
+
+
+@_rt.unchecked
+def dyn_round(x: _rt.Ptr, n: _rt.Ptr, promote: int) -> _rt.Ptr:
+    # round(x) (n null) and round(x, n) of an int, a bool or a float, as int.__round__ and
+    # float.__round__ give them; the program runs a class's own __round__ first, and passes the
+    # __index__() of an object n. An exact int stays itself where no digits are dropped, as
+    # CPython's does; a float rounds half to even, to an int, or with n to a float
+    k = dkind(x)
+    if not dnum(x) and k != 3:
+        raise TypeError("type " + dname(x) + " doesn't define __round__ method")
+    if not _rt.null(n) and not dnum(n):
+        raise TypeError("'" + dname(n) + "' object cannot be interpreted as an integer")
+    # (an n past 64 bits is clipped, as PyNumber_AsSsize_t clips it for float.__round__)
+    nd = 0
+    if not _rt.null(n):
+        if not dwide(n):
+            nd = dval(n)
+        elif pys_big_cmp(0, dhi(n), 0, _rt.nil()) < 0:
+            nd = -9223372036854775807 - 1
+        else:
+            nd = 9223372036854775807
+    if k == 3:
+        d = _rt.bits_float(dval(x))
+        if not _rt.null(n):
+            return pys_dyn_float(pys_round_n(d, nd))
+        if promote != 0:
+            return pys_rt_dyn_float_int(d)
+        return pys_dyn_int(pys_round(d))
+    if _rt.null(n) or nd >= 0:
+        return x if k == 2 else pys_dyn_int(dval(x))  # (round(True) is 1)
+    if promote != 0 or dwide(x):
+        return pys_rt_dyn_big_round(x, nd)
+    return pys_dyn_int(pys_round_int(dval(x), nd))
+
+
+def pys_dyn_round(x: _rt.Ptr, n: _rt.Ptr) -> _rt.Ptr:
+    return dyn_round(x, n, 0)
+
+
+def pys_dyn_round_promote(x: _rt.Ptr, n: _rt.Ptr) -> _rt.Ptr:
+    return dyn_round(x, n, 1)
+
+
 # ---------- floats and ints: division, conversion, rounding, comparison ----------
 # What Python defines where C does not: a zero divisor, a NaN or an infinity that has no int,
 # and a float past 64 bits. The conversions themselves are one instruction where the float is

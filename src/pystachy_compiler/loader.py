@@ -98,7 +98,7 @@ from src.pystachy_compiler.specs import (
     is_excname,
 )
 from src.pystachy_compiler.syntax import NOKIDS, Node, comp_names, has_kind, mentions, mk, names_in
-from src.pystachy_compiler.utils import clone, int_fits, is_const
+from src.pystachy_compiler.utils import clone, int_fits, is_const, safepoint
 
 
 
@@ -3227,6 +3227,7 @@ class Loader:
                 if st.kind == "subclass" and st.s == "_GeneratorContextManager":
                     cm_private_fields(st)
         tb_import(self.parsed[key])
+        safepoint()
         binary_opens(self.parsed[key])
         if not self.rtmode and len(self.dirs) > 0:
             bytearray_import(self.parsed[key])
