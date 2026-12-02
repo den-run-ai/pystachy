@@ -156,7 +156,7 @@ test("release.yml names the tarball it publishes as npm reads a file", (t) => {
   }
   // (npm's own parser of package specs, as npm publish reads its argument)
   const npa = createRequire(import.meta.url)(join(npmRoot.stdout.trim(), "npm/node_modules/npm-package-arg"));
-  assert.equal(npa(spec.replace("*", `${manifest.name}-${manifest.version}`)).type, "file");
+  assert.equal(npa(spec.replaceAll("*", `${manifest.name}-${manifest.version}`)).type, "file");
   assert.equal(npa(`dist/${manifest.name}-${manifest.version}.tgz`).type, "git");
 });
 
