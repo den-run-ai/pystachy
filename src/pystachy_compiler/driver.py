@@ -238,8 +238,9 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # program stores to it (Gen.join_hint), the program is compiled again with the union of both
     # types, as if annotated, until no join widens one (at most JOINS passes after the first).
     # Where a comparison method's call with an Any value does not compile, it is compiled again
-    # without that call (Gen.xnot: each such pass adds a method, so these passes count toward no
-    # limit). Unsupported iteration protocol bodies use the same per-method retry
+    # without that call (Gen.xnot): the function whose body made it, in the same pass, from the
+    # state its compile started from (Gen.redeclined), or else the program (such passes count
+    # toward no limit). Unsupported iteration protocol bodies use the same per-method retry
     # registry, but their replacement arms raise an explicit compatibility error. Where a
     # function with isinstance() tests of class tuples does not compile, it is compiled again
     # with those tests narrowing to the classes' union (Gen.xwant; these passes count toward no

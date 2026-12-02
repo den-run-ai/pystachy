@@ -57,7 +57,7 @@ def cause(gen, retry):
             return name
     if gen.idevent != "" and not gen.idfull:
         return "identity"
-    if any(key not in gen.xnot for key in gen.newx):
+    if any(key not in gen.xnot for key in gen.newx) or gen.declined_here > 0:
         return "decline"
     if any(key not in gen.xwant for key in gen.newwant):
         return "narrowing"
