@@ -204,14 +204,14 @@ class DeclinedHere(unittest.TestCase):
         self.assertTrue(method.pending)
 
     def test_facts_are_read_through_accessors(self):
-        # (what earlier passes decided, Gen.hints, xnot, xwant and final, is read only through
-        # hint, hint_has, hint_scan, local_hint, is_declined, is_wanted and last_pass, so that the
-        # code that reads a fact can be found: #1804. Their writers are named here too)
+        # (what earlier passes decided, Gen.xnot, xwant and final, is read only through
+        # is_declined, is_wanted and last_pass, as Gen.hints is through hint and the others
+        # (test_local_join_retry.HintReadsTests), so that the code that reads a fact can be
+        # found: #1804. Their writers are named here too)
         import ast
-        allowed = {"hints": {"gen_hint", "gen_hint_has", "gen_hint_scan", "gen_local_hint", "gen_joins_again"},
-                   "xnot": {"gen_is_declined", "gen_declined_at"},
+        allowed = {"xnot": {"gen_is_declined", "gen_declined_at"},
                    "xwant": {"gen_is_wanted"},
-                   "final": {"gen_last_pass"}}
+                   "final": {"gen_last_pass", "gen_discover_again"}}
         found = []
         for path in sorted((ROOT / "src/pystachy_compiler").glob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"))

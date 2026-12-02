@@ -2798,6 +2798,24 @@ def gen_discover_program(self, prepared: PreparedProgram) -> None:
     self.pipeline.begin("discover")
     started = timing_start()
     phase = "runtime" if self.rtmode else "program"
+    # Where the code ends with joins that only it read, it is compiled again here with them, from
+    # the state its compile started from, as the program's next pass would compile it (#1804)
+    r = self.round_mark()
+    try:
+        while True:
+            try:
+                self.discover_code(prepared)
+                break
+            except Rejoin as retry:
+                if not self.discover_again(r, retry):
+                    raise
+    finally:
+        timing_end(phase + ".discover", started)  # (also where the program's next pass follows)
+    self.pipeline.complete("discover")
+
+
+def gen_discover_code(self, prepared: PreparedProgram) -> None:
+    # the program's code: its modules', then the functions and methods it calls (discover_program)
     mods = prepared.modules
     tops = prepared.tops
     self.compiling = True
@@ -2922,14 +2940,12 @@ def gen_discover_program(self, prepared: PreparedProgram) -> None:
     for nm in self.flagged:
         if nm not in self.gtypes and nm not in self.funcs and nm not in self.classes:
             self.global_var(f"@g.{nm}.def", "bool")  # (a variable no compiled code assigns)
-    timing_end(phase + ".discover", started)
     # Finite comparison field discoveries only grow (incompatible joins are
     # terminal). Finish these even if earlier fields used the ordinary join budget.
     if self.newlate:
         raise NeedHierarchy()  # (code made a specialization that the next pass makes first: late_sub)
     if len(self.newhints) > 0 and (not self.last_pass() or any(k.startswith("cmpfield:") or k.startswith("cmpwrite:") for k in self.newhints)):
         raise Rejoin()  # (joins found wider types: the next pass compiles them, see join_hint)
-    self.pipeline.complete("discover")
 
 # ---- definite assignment, before code generation: CPython raises UnboundLocalError or
 # NameError when a read finds its variable unassigned. Reads that cannot are plain loads;

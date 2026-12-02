@@ -20,15 +20,15 @@ from src.pystachy_compiler.analysis import bind_count, comp_vars, deleted, globa
 from src.pystachy_compiler.bigints import held
 from src.pystachy_compiler.builtin_bases import bstorage_join
 from src.pystachy_compiler.class_values import boxed_class_record
-from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, INTFILES, LINES, ClassBoxes, NeedHierarchy, Rejoin, dynamic_file, dynamic_program, int_lists, int_program, static_file
-from src.pystachy_compiler.frames import Reduce, Tried
+from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, INTFILES, LINES, ClassBoxes, NeedHandlers, NeedHierarchy, Rejoin, dynamic_file, dynamic_program, int_lists, int_program, static_file
+from src.pystachy_compiler.frames import Reduce, Round, Tried
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, owner, retoken, short
 from src.pystachy_compiler.reflection import comparison_dict_guard, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
 from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
-from src.pystachy_compiler.syntax import WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
+from src.pystachy_compiler.syntax import LAMBDAS, WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
 from src.pystachy_compiler.utils import ListLayout, builtin_key, hpush, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, kw_types, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
 
 DYN = "dyn"
@@ -7430,6 +7430,127 @@ def gen_joins_again(self, f: FnInfo, t: Tried, retry: Rejoin | None) -> list[str
     self.joinreplays += 1
     self.xtry = t.previous
     return found
+
+
+def round_fns(self) -> list[FnInfo]:
+    # the function records the program's declarations made (Gen.round_mark): its functions and
+    # methods, its modules' code, closures and the instances made of templates
+    fns: list[FnInfo] = []
+    for f in self.funcs.values():
+        fns.append(f)
+    for f in self.lazy.values():
+        fns.append(f)
+    for f in self.inits.values():
+        fns.append(f)
+    for ci in self.classes.values():
+        for f in ci.methods.values():
+            fns.append(f)
+    for c in self.closures:
+        fns.append(c.f)
+    i = 0
+    while i < len(fns):
+        for g in fns[i].insts.values():
+            fns.append(g)
+        i += 1
+    return fns
+
+
+def gen_round_mark(self) -> Round:
+    # what discover starts from (Round): where its code ends with joins that only it read, it is
+    # compiled again from here with them (discover_again)
+    r = Round(self.tried())
+    r.sizes = [len(self.inited), len(self.adrets), len(self.reds), len(self.refltexts), len(self.classes), len(self.specdone),
+               len(self.nts), len(self.lazy), len(self.funcs), len(self.lazyat)]
+    r.dynsig = self.dynsig
+    r.ntag = self.ntag
+    r.lambdas = LAMBDAS[0]
+    r.nonepending = dict(self.noneglobalpending)
+    r.elsebrks = [dict(b) for b in self.elsebrks]
+    r.gencallf = self.gencallf
+    for f in round_fns(self):
+        r.fns.append(f)
+        r.lastikey.append(f.lastikey)
+        r.mayd.append(f.mayd)
+        r.stk.append(f.stk)
+        r.stknames.append(dict(f.stknames))
+    for ci in self.classes.values():
+        r.cls.append(ci)
+        r.specs.append(dict(ci.specs))
+        r.nspec.append(ci.nspec)
+    return r
+
+
+def gen_discover_again(self, r: Round, retry: Rejoin) -> bool:
+    # whether discover, which retry ended, is compiled again from r with the joins it found
+    # (#1804): where every one was first read by discover's own code, the program's next pass would
+    # compile as this one did up to that read, after the same declarations, so the state goes back
+    # to r and they join hints, as Facts.learn installs them for a next pass, counting as one
+    # (Gen.passleft). Not where the pass ends for another reason (a hierarchy, class boxes, an
+    # identity crossing, an attempt declined or a narrowing wanted: their next pass changes what
+    # declarations make), where a join was first read while declaring, or in runtime mode
+    t = r.t
+    if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes) or isinstance(retry, NeedHandlers):
+        return False
+    if self.rtmode or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate or len(self.clsused) > 0:
+        return False
+    if len(self.newhints) == 0 or len(t.joins) > 0 or len(self.replaying) > 0 or self.declined_here > 0:
+        return False
+    if len([k for k in self.newx if not self.is_declined(k)]) > 0 or len([k for k in self.newwant if not self.is_wanted(k)]) > 0:
+        return False
+    for k in self.newhints:
+        if self.hint_first(k) < t.hintmark:
+            return False
+    if LAMBDAS[0] != r.lambdas:
+        return False  # (code parsed a lambda, which the driver numbers again for the next pass)
+    joined = dict(self.newhints)
+    self.restore(t.fr)
+    for k in [k for k in self.building if k not in t.building]:
+        del self.building[k]
+    while len(self.making) > t.making:
+        self.making.pop()
+    for k in [k for k in self.specing if k not in t.specing]:
+        del self.specing[k]
+    gen_tried_back(self, t)
+    self.xtry = t.previous
+    z = r.sizes
+    trim_dict_bool(self.inited, z[0])
+    trim_dict_str(self.adrets, z[1])
+    for k in list(self.reds)[z[2] :]:
+        del self.reds[k]
+    while len(self.refltexts) > z[3]:
+        self.refltexts.pop()
+    for k in list(self.classes)[z[4] :]:
+        del self.classes[k]
+    trim_dict_str(self.specdone, z[5])
+    trim_dict_bool(self.nts, z[6])
+    for k in list(self.lazy)[z[7] :]:
+        del self.lazy[k]
+    for k in list(self.funcs)[z[8] :]:
+        del self.funcs[k]
+    trim_dict_int(self.lazyat, z[9])
+    self.dynsig = r.dynsig
+    self.ntag = r.ntag
+    self.noneglobalpending = dict(r.nonepending)
+    self.elsebrks = [dict(b) for b in r.elsebrks]
+    self.gencallf = r.gencallf
+    for i in range(len(r.fns)):
+        f = r.fns[i]
+        f.lastikey = r.lastikey[i]
+        f.mayd = r.mayd[i]
+        f.stk = r.stk[i]
+        f.stknames = dict(r.stknames[i])
+    for i in range(len(r.cls)):
+        r.cls[i].specs = dict(r.specs[i])
+        r.cls[i].nspec = r.nspec[i]
+    self.newhints = {}
+    self.joinspans = []
+    self.joinreplays = 0
+    for k in joined:
+        self.hints[k] = joined[k]
+    self.passleft -= 1
+    self.final = self.passleft <= 0
+    self.rounds += 1
+    return True
 
 
 def gen_join_reads(self, keys: list[str]) -> None:

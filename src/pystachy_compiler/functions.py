@@ -129,6 +129,7 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
     if f.pending:
         self.materialize(f)
         body = f.node.kids[2].kids
+    declared = f.node  # (its declaration's, which a back-out gives back: tried_back)
     if not self.modlevel and not self.rtmode and len(f.node.kids) >= 3:
         versioned = local_versions(f, body)
         # Template instances share their declaration. Mark this instance's
@@ -150,7 +151,7 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
     self.compiled_fns.append(f)
     self.compiled_ret.append(f.ret)
     self.compiled_noret.append(f.noret)
-    self.compiled_node.append(f.node)
+    self.compiled_node.append(declared)
     self.compiled_scalar.append(f.scalar_args)
     self.compiled_only.append(f.scalar_only)
     self.compiled[f.ll] = True

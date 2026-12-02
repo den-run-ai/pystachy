@@ -131,6 +131,7 @@ def describe(found):
 
 
 REPLAYED: list[int] = []  # (each attempt's Gen.joinreplays, in order: observe)
+ROUNDED: list[int] = []  # (and its Gen.rounds: discover's code compiled again in place)
 
 
 def observe(compile_it):
@@ -168,6 +169,7 @@ def observe(compile_it):
         except diagnostics.Rejoin as retry:
             found.append(restart(gen, retry, error[1:] if error and error[0] is retry else [], admitted))
             REPLAYED.append(gen.joinreplays)
+            ROUNDED.append(gen.rounds)
             raise
         except BaseException as failure:
             if diagnostics.TRIAL and not isinstance(failure, SystemExit):
@@ -179,6 +181,7 @@ def observe(compile_it):
             raise
         last.update(final_state(gen, loaders[-1] if loaders else None))
         REPLAYED.append(gen.joinreplays)
+        ROUNDED.append(gen.rounds)
         return result
 
     def observed_load(loader, filename, code):
@@ -229,7 +232,7 @@ def record_one(name):
     # (and the function bodies its attempts compiled again in place with the joins they found:
     # Gen.joins_again, which a restart would otherwise have taken)
     return {"status": status, "attempts": len(seconds), "seconds": seconds, "restarts": found, "final": last,
-            "replays": sum(REPLAYED)}
+            "replays": sum(REPLAYED), "rounds": sum(ROUNDED)}
 
 
 def corpus():

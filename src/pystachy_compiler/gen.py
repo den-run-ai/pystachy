@@ -168,6 +168,8 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_packed_fixed as dynamic_dyn_packed_fixed,
     gen_declined_at as dynamic_declined_at,
     gen_joins_again as dynamic_joins_again,
+    gen_round_mark as dynamic_round_mark,
+    gen_discover_again as dynamic_discover_again,
     gen_join_reads as dynamic_join_reads,
     gen_joins_settled as dynamic_joins_settled,
     gen_redeclined as dynamic_redeclined,
@@ -1222,7 +1224,7 @@ from src.pystachy_compiler.functions import (
     gen_materialize as functions_materialize,
     gen_untold as functions_untold,
 )
-from src.pystachy_compiler.frames import Exit, FmtArgs, Frame, IterArg, Reduce, SeqStart, SetArg, StopCatch, Tried
+from src.pystachy_compiler.frames import Exit, FmtArgs, Frame, IterArg, Reduce, SeqStart, SetArg, Round, StopCatch, Tried
 from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, Loop, Val, Values
 from src.pystachy_compiler.symbols import ClassInfo, Closure, FnInfo
 from src.pystachy_compiler.ircheck import (
@@ -1341,6 +1343,7 @@ from src.pystachy_compiler.program import (
     gen_plain as program_plain,
     gen_prepare_program as program_prepare_program,
     gen_discover_program as program_discover_program,
+    gen_discover_code as program_discover_code,
     gen_pure as program_pure,
     gen_raisers as program_raisers,
     gen_subclass_problem as program_subclass_problem,
@@ -1797,6 +1800,8 @@ class Gen:
         self.hintwhere: dict[str, str] = {}
         self.joinspans: list[str] = []
         self.joinreplays = 0  # (function bodies compiled again with the joins they found: joins_again)
+        self.rounds = 0  # (discover's code compiled again with the joins it found: discover_again)
+        self.passleft = 0  # the passes after this one that may widen joins (the driver's JOINS less Facts.passes): final at 0
         self.replaying: list[str] = []  # (the joins of the body being compiled again so, until it reads them)
         self.materialized: list[FnInfo] = []  # inherited methods given their own bodies (materialize), in order
         self.dynwlog: list[str] = []  # the locals dyn_widen made dynamic, "function\0name", in order (tried_back)
@@ -2732,6 +2737,12 @@ class Gen:
 
     def joins_again(self, f: FnInfo, t: Tried, retry: Rejoin | None) -> list[str]:
         return dynamic_joins_again(self, f, t, retry)
+
+    def round_mark(self) -> Round:
+        return dynamic_round_mark(self)
+
+    def discover_again(self, r: Round, retry: Rejoin) -> bool:
+        return dynamic_discover_again(self, r, retry)
 
     def join_reads(self, keys: list[str]) -> None:
         dynamic_join_reads(self, keys)
@@ -4670,6 +4681,9 @@ class Gen:
 
     def discover_program(self, prepared: PreparedProgram) -> None:
         return program_discover_program(self, prepared)
+
+    def discover_code(self, prepared: PreparedProgram) -> None:
+        program_discover_code(self, prepared)
 
     def analyze_program(self) -> None:
         return pipeline_analyze_program(self)

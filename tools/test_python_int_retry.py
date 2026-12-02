@@ -41,8 +41,9 @@ class PythonIntRetryTests(unittest.TestCase):
                 stack.enter_context(patch.object(Gen, "program", observed_program))
                 stack.enter_context(patch.object(Gen, "function_body", observed_body))
                 if not enabled:
-                    # A negative control: run the same compiler with only the in-place retry removed.
+                    # A negative control: run the same compiler with the in-place retries removed (joins_again, discover_again).
                     stack.enter_context(patch.object(Gen, "joins_again", return_value=[]))
+                    stack.enter_context(patch.object(Gen, "discover_again", return_value=False))
                 ir = driver.compile_program(str(path), source,
                                             [str(path.parent), str(ROOT / "lib")], "")
         finally:

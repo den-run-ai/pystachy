@@ -1,7 +1,7 @@
 """Code-generator state records of the self-hosting Pystachy compiler."""
 from __future__ import annotations
 from src.pystachy_compiler.ir import Blk, IFn, Loop, Try, Val
-from src.pystachy_compiler.symbols import FnInfo
+from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.syntax import Node
 
 
@@ -180,6 +180,32 @@ class Frame:
         self.term = False
         self.line = 0
         self.curfn = curfn
+
+
+class Round:
+    # What discover starts from (Gen.round_mark): where it ends with joins that only its own code
+    # read, it is compiled again from this in the same generator with them (Gen.discover_again),
+    # as the program's next pass would compile it, instead of the program from its start (#1804).
+    # t is a function body's start (tried_back takes its registries back); the rest is what no
+    # body's back-out takes back: the state discover's own code sets, and fields of the records
+    # declarations made, which code writes as it compiles
+    def __init__(self, t: Tried) -> None:
+        self.t = t
+        self.sizes: list[int] = []  # (inited, adrets, reds, refltexts, classes, specdone, nts, lazy, funcs, lazyat)
+        self.dynsig = ""
+        self.ntag = 0
+        self.lambdas = 0  # (syntax.LAMBDAS[0], which discover_again requires unchanged)
+        self.nonepending: dict[str, bool] = {}
+        self.elsebrks: list[dict[str, str]] = []
+        self.gencallf: FnInfo | None = None
+        self.fns: list[FnInfo] = []
+        self.lastikey: list[str] = []
+        self.mayd: list[int] = []
+        self.stk: list[int] = []
+        self.stknames: list[dict[str, bool]] = []
+        self.cls: list[ClassInfo] = []
+        self.specs: list[dict[str, str]] = []
+        self.nspec: list[int] = []
 
 
 class Tried:

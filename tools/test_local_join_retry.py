@@ -48,8 +48,10 @@ class LocalJoinRetryTests(unittest.TestCase):
                 stack.enter_context(patch.object(Gen, "program", observed_program))
                 stack.enter_context(patch.object(Gen, "function_body", observed_body))
                 if not enabled:
-                    # The negative control: the same compiler with the in-place retries removed.
+                    # The negative control: the same compiler with the in-place retries removed
+                    # (a body's, joins_again, and discover's code's, discover_again).
                     stack.enter_context(patch.object(Gen, "joins_again", return_value=[]))
+                    stack.enter_context(patch.object(Gen, "discover_again", return_value=False))
                 ir = driver.compile_program(str(path), source,
                                             [str(path.parent), str(ROOT / "lib")], "")
         finally:
@@ -60,7 +62,7 @@ class LocalJoinRetryTests(unittest.TestCase):
                 else:
                     current.clear()
                     current.update(value)
-        return ir, len(passes), bodies
+        return ir, len(passes), bodies, sum(generator.rounds for generator in passes)
 
     def pair(self, source, retry_error=False):
         source = textwrap.dedent(source).lstrip()
@@ -194,8 +196,10 @@ class LocalJoinRetryTests(unittest.TestCase):
         self.assertEqual((without[2]["target"], with_retry[2]["target"]), (2, 3))
         self.assertEqual(without[0], with_retry[0])
 
-    def test_global_join_keeps_program_retry(self):
-        self.assert_program_retry("""
+    def test_global_join_compiles_the_code_again(self):
+        # (the module's code made the global's first read, before add widened it: discover's code
+        # is compiled again with the join, in the same pass: discover_again)
+        without, with_retry = self.assert_replayed("""
             total = 0
             def add(x: float) -> None:
                 global total
@@ -203,6 +207,36 @@ class LocalJoinRetryTests(unittest.TestCase):
             add(1.5)
             print(total)
         """)
+        self.assertEqual((without[3], with_retry[3]), (0, 1))
+
+    def test_specialized_field_join_compiles_the_code_again(self):
+        # (Holder(int)'s fields are declared where the module's code makes that specialization, and
+        # read there, before a store widens value: discover's code is compiled again with the join)
+        without, with_retry = self.assert_replayed("""
+            from typing import Any
+            class Holder:
+                def __init__(self, value: Any) -> None:
+                    self.value = value
+            h = Holder(1)
+            print(h.value)
+            h.value = "changed"
+            print(repr(h.value))
+        """)
+        self.assertEqual((without[3], with_retry[3]), (0, 1))
+
+    def test_field_join_read_while_declaring_keeps_program_retry(self):
+        # (a field's type is read where its class's fields are declared, before any code: that is
+        # not compiled again in place, and the program's next pass compiles with the join)
+        without, with_retry = self.pair("""
+            class Box:
+                def __init__(self) -> None:
+                    self.v = 0
+            b = Box()
+            b.v = 1.5
+            print(b.v)
+        """)
+        self.assertEqual(without[0], with_retry[0])
+        self.assertEqual((without[1], with_retry[1], with_retry[3]), (2, 2, 0))
 
     def test_own_return_join_retries_only_its_function(self):
         # (its caller has not read the result: it is compiled again with the joined return)
@@ -400,7 +434,7 @@ class HintReadsTests(unittest.TestCase):
     ALLOWED = {
         "driver.py": None,  # (the driver passes the facts' hints in and learns them)
         "unions.py": {"gen_hint", "gen_hint_has", "gen_hint_scan", "gen_local_hint"},
-        "dynamic.py": {"gen_joins_again", "gen_joins_settled"},
+        "dynamic.py": {"gen_joins_again", "gen_joins_settled", "gen_discover_again"},
         "gen.py": {"__init__"},
     }
 
