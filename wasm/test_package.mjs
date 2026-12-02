@@ -110,6 +110,24 @@ test("warm does the first call's work ahead of time, and reports its failures", 
   }
 });
 
+test("a compile past compileMemoryLimit fails with MemoryError, and the host carries on", async () => {
+  for (const workers of [true, false]) {
+    const codeMode = createCodeMode({ workers, compileMemoryLimit: 64 << 20 });
+    try {
+      // (logging's compile keeps more than 64 MiB live)
+      const failed = await codeMode.execute('import logging\nlogging.getLogger("x").warning("w")\n');
+      assert.equal(failed.status, 1);
+      assert.match(failed.stderr, /MemoryError/);
+      assert.deepEqual(await codeMode.execute('print("ok")\n'), { status: 0, stdout: "ok\n", stderr: "" });
+    } finally {
+      codeMode.close();
+    }
+  }
+  for (const compileMemoryLimit of [0, 1.5, 2 ** 33]) {
+    assert.throws(() => createCodeMode({ compileMemoryLimit }), { code: "ERR_OUT_OF_RANGE" });
+  }
+});
+
 // The package as npm delivers it (checkPackage, which the Release workflow also runs before it
 // publishes): packed, installed offline into a project of its own, and run there by name.
 test("npm installs the packed package, and its README example runs by name", (t) => {
