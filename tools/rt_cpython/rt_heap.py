@@ -27,7 +27,9 @@ code is given is copied into the heap once, with no cached count.
 """
 import ast
 import bisect
+import operator
 import os
+import struct
 import sys
 
 M64 = (1 << 64) - 1
@@ -79,6 +81,13 @@ class Str(str):
 
     def __repr__(self):
         return f"<Str {self.addr:#x}>"
+
+    # (a message that runtime.py makes of a str in the heap, such as a type's name, holds its text)
+    def __add__(self, other):
+        return self.text() + (other.text() if isinstance(other, Str) else other)
+
+    def __radd__(self, other):
+        return other + self.text()
 
 
 def signed(x):
@@ -393,11 +402,12 @@ def primitives(heap):
 
 
 def nsw(op, a, b):
-    # + - * of a function that is @_rt.unchecked: runtime.c's signed arithmetic, undefined past
-    # 64 bits (floats are not its business)
-    r = a + b if op == "+" else a - b if op == "-" else a * b
+    # + - * and unary - (neg, of b) of a function that is @_rt.unchecked: runtime.c's signed
+    # arithmetic, undefined past 64 bits (floats are not its business: -x of a float is its fneg,
+    # which -0.0 is of 0.0)
+    r = a + b if op == "+" else a - b if op == "-" else -b if op == "neg" else a * b
     if type(r) is int and not MIN <= r <= MAX:
-        raise Fault(f"{a} {op} {b} overflows 64 bits in an @_rt.unchecked function")
+        raise Fault(f"{'' if op == 'neg' else a} {'-' if op == 'neg' else op} {b} overflows 64 bits in an @_rt.unchecked function")
     return r
 
 
@@ -437,7 +447,7 @@ class Unchecked(ast.NodeTransformer):
     def visit_UnaryOp(self, node):
         self.generic_visit(node)
         if self.on and isinstance(node.op, ast.USub) and not isinstance(node.operand, ast.Constant):
-            return self.call("nsw", "-", ast.Constant(0), node.operand, node)
+            return self.call("nsw", "neg", ast.Constant(0), node.operand, node)
         return node
 
     def visit_AugAssign(self, node):
@@ -650,8 +660,9 @@ class CSide:
 
     # ---- Any values: runtime.c's DynTypes (kind, desc, name, cls, base, flags, iter, next, len) and
     # boxes (t, v), of the types that rtcheck's dynamic tests make
-    DTYPES = {"bool": (1, "b", "bool"), "int": (2, "i", "int"), "bigint": (2, "j", "int"), "str": (4, "s", "str"),
-              "set": (13, "SA", "set"), "frozenset": (14, "FA", "frozenset")}
+    DTYPES = {"none": (0, "?s", "NoneType"), "bool": (1, "b", "bool"), "int": (2, "i", "int"), "bigint": (2, "j", "int"),
+              "float": (3, "f", "float"), "str": (4, "s", "str"), "list": (5, "LA", "list"), "dict": (6, "DAA", "dict"),
+              "tuple": (7, "VA", "tuple"), "set": (13, "SA", "set"), "frozenset": (14, "FA", "frozenset")}
 
     def dyntype(self, name):
         if name not in self.dtypes:
@@ -817,7 +828,11 @@ class CSide:
         return self.heap.P(self.dyntype("bool"))
 
     def pys_dyn_int(self, v):
-        raise Fault("the model has no dynamic values")
+        if not MIN <= v <= MAX:
+            # (the model's ints are CPython's: an int past 64 bits that runtime.py's checked
+            # arithmetic made would have raised this where it was made)
+            raise OverflowError("integer result does not fit in 64 bits")
+        return self.new_box("int", v)
 
     def pys_dyn_ref(self, t, p):
         a = self.heap.new(16, "scan", "dyn")
@@ -829,10 +844,13 @@ class CSide:
         return self.heap.P(self.dyntype("str"))
 
     def pys_rt_dyntype_list(self):
-        raise Fault("the model has no dynamic values")
+        return self.heap.P(self.dyntype("list"))
 
     def pys_rt_dyntype_tuple(self):
-        raise Fault("the model has no dynamic values")
+        return self.heap.P(self.dyntype("tuple"))
+
+    def pys_rt_dyntype_dict(self):
+        return self.heap.P(self.dyntype("dict"))
 
     def pys_rt_dyntype_intlist(self):
         raise Fault("the model has no dynamic values")
@@ -841,10 +859,26 @@ class CSide:
         raise Fault("the model has no dynamic values")
 
     def pys_rt_dyn_native(self, o):
-        raise Fault("the model has no dynamic values")
+        return 0  # (the model's lists of Any values hold boxes: it has no native list[int] boxes)
 
     def pys_rt_dyn_list_extend(self, a, b):
-        raise Fault("the model has no dynamic values")
+        # runtime.c's list.extend() of list box a: by the items of a list or a tuple (as many as it
+        # had), a str's characters or a set's elements
+        h = self.heap
+        t, v = self.w(h.of(b)), self.w(h.of(b) + 8)
+        k = self.w(t)
+        if k == 5 or k == 7:
+            items = self.w(v + 16) if k == 5 else v + 16
+            words = [self.w(items + 8 * i) for i in range(self.w(v))]
+        elif k == 4:
+            words = [h.of(self.new_box("str", h.new_str(c.encode(), 0))) for c in h.read(v + 24, self.w(v)).decode()]
+        elif k == 13 or k == 14:
+            l = h.of(self.rt.pys_set_list(h.P(v)))
+            words = [self.w(self.w(l + 16) + 8 * i) for i in range(self.w(l))]
+        else:
+            raise TypeError(f"'{self.text(self.w(t + 16))}' object is not iterable")
+        for w in words:
+            self.rt.pys_list_append(h.P(self.w(h.of(a) + 8)), w)
 
     def pys_list_get_identity(self, l, i, kind):
         raise Fault("the model has no dynamic values")
@@ -870,6 +904,73 @@ class CSide:
     def pys_rt_dyn_type_error(self, m, s, x):
         raise Fault("the model has no dynamic values")
 
+    # ---- Any's arithmetic: its boxes of floats and bools, and what stays in runtime.c, which the
+    # model computes with CPython's own: a promoting int's operations (whose two words runtime.py
+    # cannot unpack from a C call), float ** float, // and %, round(x, n) and an int's float
+    def dyn_value(self, x):
+        # the CPython value of an int's, a bool's or a float's box
+        a = self.heap.of(x)
+        t, v = self.w(a), self.w(a + 8)
+        if t == self.dyntype("bigint"):
+            return self.mpz[v]
+        if t == self.dyntype("float"):
+            return struct.unpack("<d", struct.pack("<q", v))[0]
+        return bool(v) if t == self.dyntype("bool") else v
+
+    def dyn_box(self, v):
+        if isinstance(v, bool):
+            return self.pys_rt_dyn_bool(int(v))
+        if isinstance(v, float):
+            return self.pys_dyn_float(v)
+        if isinstance(v, tuple):
+            return self.rt.dyn_pair(self.dyn_box(v[0]), self.dyn_box(v[1]))
+        if -(1 << 63) <= v < (1 << 63):
+            return self.pys_dyn_int(v)
+        return self.new_box("bigint", self.new_mpz(v))
+
+    def pys_dyn_float(self, x):
+        return self.new_box("float", struct.unpack("<q", struct.pack("<d", x))[0])
+
+    def pys_rt_dyn_bool(self, b):
+        return self.new_box("bool", 1 if b else 0)
+
+    DYN_OPS = (operator.add, operator.sub, operator.mul, operator.truediv, operator.floordiv, operator.mod, operator.pow,
+               operator.lshift, operator.rshift, operator.and_, operator.or_, operator.xor, divmod)
+
+    def pys_rt_dyn_big_binop(self, a, b, op):
+        return self.dyn_box(self.DYN_OPS[op](self.dyn_value(a), self.dyn_value(b)))
+
+    def pys_rt_dyn_big_unary(self, a, op):
+        x = self.dyn_value(a)
+        if op == 1 and type(x) is int or op == 3 and x >= 0 and type(x) is int:
+            return a  # (an exact int is itself)
+        return self.dyn_box((operator.neg, operator.pos, operator.invert, abs)[op](x))
+
+    def pys_rt_dyn_big_round(self, x, nd):
+        v = self.dyn_value(x)
+        return self.dyn_box(0 if nd < -v.bit_length() else round(v, nd))  # (as runtime.c's, without 10 ** -nd)
+
+    def pys_rt_dyn_float_int(self, d):
+        return self.dyn_box(round(d))
+
+    def pys_big_float(self, lo, hi):
+        return float(self.mpz[self.heap.of(hi)] if self.heap.of(hi) else lo)
+
+    def pys_fpow(self, a, b):
+        r = a ** b
+        if isinstance(r, complex):
+            raise ValueError("math domain error")
+        return r
+
+    def pys_ffloordiv(self, a, b):
+        return a // b
+
+    def pys_fmod(self, a, b):
+        return a % b
+
+    def pys_round_n(self, x, n):
+        return round(x, n)
+
     NAMES = ("pys_alloc pys_alloc_atomic pys_rt_raw pys_rt_oom pys_rt_opt_in pys_rt_empty_list pys_rt_empty_atomic "
              "pys_rt_empty_inline pys_rt_empty_identity pys_rt_atomic_items pys_rt_list_box pys_rt_big_list "
              "pys_list_identity pys_rt_not_in_list pys_dyn_big pys_dyn_big_ptr "
@@ -883,7 +984,9 @@ class CSide:
              "pys_dyn_int pys_dyn_ref pys_rt_dyntype_str pys_rt_dyntype_list pys_rt_dyntype_tuple "
              "pys_rt_dyntype_intlist pys_rt_dyn_none pys_rt_dyn_native pys_rt_dyn_list_extend pys_list_get_identity "
              "pys_list_set_identity pys_list_append_identity "
-             "pys_dyn_iter pys_dyn_next pys_dyn_iter_box pys_dyn_list pys_rt_dyn_type_error").split()
+             "pys_dyn_iter pys_dyn_next pys_dyn_iter_box pys_dyn_list pys_rt_dyn_type_error "
+             "pys_dyn_float pys_rt_dyntype_dict pys_rt_dyn_bool pys_rt_dyn_big_binop pys_rt_dyn_big_unary "
+             "pys_rt_dyn_big_round pys_rt_dyn_float_int pys_big_float pys_fpow pys_ffloordiv pys_fmod pys_round_n").split()
 
     def install(self, module):
         # give module (runtime.py, loaded) these in place of its declarations
