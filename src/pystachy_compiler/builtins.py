@@ -321,11 +321,12 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         tool = self.coerce(self.expr(args[0], "str"), "str")
         payload = self.coerce(self.expr(args[1], "str"), "str")
         return Val(self.rt("pys_tool_call", "ptr", [f"ptr {tool.v}", f"ptr {payload.v}"]), "str")
-    if name == "__pys_gc_collect":
-        # gc.collect()'s collection (lib/_pystachy_gc.py): the runtime's, started now
+    if name == "__pys_gc_collect" or name == "__pys_gc_safepoint":
+        # gc.collect()'s collection (lib/_pystachy_gc.py): the runtime's, started now; and
+        # gc._safepoint()'s, if one is due (runtime.c's pys_gc_safepoint)
         if self.curfn.mod != "gc" or len(args) != 0:
             self.err(f"name '{name}' is not defined")
-        self.rt("pys_gc_collect", "void", [])
+        self.rt("pys_gc_collect" if name == "__pys_gc_collect" else "pys_gc_safepoint", "void", [])
         return Val("null", "None")
     if name == "__pys_repr_enter" or name == "__pys_repr_leave":
         o = self.expr(args[0], "")
