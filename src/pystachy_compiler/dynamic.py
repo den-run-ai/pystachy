@@ -2979,6 +2979,8 @@ def gen_dyn_widen(self, name: str, t: str) -> bool:
         return False
     if f.ll not in self.dynwide:
         self.dynwide[f.ll] = {}
+    if name not in self.dynwide[f.ll]:
+        self.dynwlog.append(f.ll + "\x00" + name)  # (for tried_back)
     self.dynwide[f.ll][name] = True
     return True
 
@@ -7039,13 +7041,19 @@ def gen_tried(self) -> Tried:
                len(self.classes), len(self.specdone), len(self.nts), len(self.lazy), len(self.funcs), len(self.gidbox), len(self.ncand),
                len(self.plogk), len(self.vnodes), len(self.reflrecs), len(self.dispatchers), len(self.materialized), len(self.aliases),
                len(self.dynfuncs), len(self.dynfnt), len(self.genreads), len(self.ocmp), len(self.one), len(self.xobj), len(self.hcls),
-               len(self.xcls), len(self.xctors), len(self.xvals), len(self.xmods), len(self.xsigs), len(self.xtypes)]
+               len(self.xcls), len(self.xctors), len(self.xvals), len(self.xmods), len(self.xsigs), len(self.xtypes),
+               len(self.bsub), len(self.adapters), len(self.wide), len(self.dynrets), len(self.dynrline), len(self.dynseen), len(self.dynwlog),
+               len(self.reclog_f), len(self.clslog_ci), len(self.pendlog_key), len(self.scalog_f), len(self.ftlog_ci),
+               len(self.lklog_f), len(self.rflog_d)]
     t.counts = [self.template_instances, self.template_retained, self.pdry, self.ncasts, self.template_bytes, self.ngenexp, 1 if self.fieldnames else 0,
-                self.pseq, self.pcall]
+                self.pseq, self.pcall, self.ncv]
     t.soft = self.soft
     t.mcall = self.mcall
     t.anyopt = self.anyopt
     t.convedge = self.convedge
+    t.exctree = self.exctree
+    t.declflag = self.declflag
+    t.ntdflts = len(self.ntdflts)
     return t
 
 
@@ -7191,6 +7199,8 @@ def gen_tried_back(self, t: Tried) -> None:
             del self.pstamps[k]
     while len(self.vnodes) > z[50]:
         self.vnodes.pop()
+    for k in [k for k in self.vowned if int(k) >= z[50]]:
+        del self.vowned[k]  # (a val node's, by its number: one made again may take the number)
     for k in list(self.reflrecs)[z[51] :]:
         del self.reflrecs[k]  # (its constant is in consts, trimmed above: made again where code asks)
     for k in list(self.dispatchers)[z[52] :]:
@@ -7217,6 +7227,60 @@ def gen_tried_back(self, t: Tried) -> None:
     trim_dict_bool(self.xmods, z[65])
     trim_dict_int(self.xsigs, z[66])
     trim_dict_bool(self.xtypes, z[67])
+    trim_dict_str(self.bsub, z[68])  # (the builtin subclasses' bases it typed)
+    trim_dict_str(self.adapters, z[69])  # (and ncv, below: its function is in fns, trimmed above)
+    trim_dict_bool(self.wide, z[70])
+    # (the dynamic storage it asked for, dyn_widen: asked for again where the compile again stores)
+    trim_dict_str(self.dynrets, z[71])
+    trim_dict_int(self.dynrline, z[72])
+    trim_dict_bool(self.dynseen, z[73])
+    while len(self.dynwlog) > z[74]:
+        at = self.dynwlog.pop().split("\x00")
+        del self.dynwide[at[0]][at[1]]
+        if len(self.dynwide[at[0]]) == 0:
+            del self.dynwide[at[0]]
+    # (the function and class records that def and class statements write: set_param)
+    while len(self.reclog_f) > z[75]:
+        f = self.reclog_f.pop()
+        field = self.reclog_field.pop()
+        j = self.reclog_j.pop()
+        old = self.reclog_old.pop()
+        if field == "ptypes":
+            f.ptypes[j] = old
+        elif field == "dtypes":
+            f.dtypes[j] = old
+        else:
+            f.dglob[j] = old
+    while len(self.clslog_ci) > z[76]:
+        ci = self.clslog_ci.pop()
+        fl = self.clslog_key.pop()
+        was = self.clslog_old.pop()
+        if was != "\x00":
+            ci.fglob[fl] = was
+        elif fl in ci.fglob:
+            del ci.fglob[fl]
+    while len(self.scalog_f) > z[78]:
+        f = self.scalog_f.pop()
+        flags = self.scalog_old.pop()
+        f.scalar_only = flags % 2 == 1
+        f.scalar_args = flags >= 2
+    while len(self.ftlog_ci) > z[79]:
+        ci = self.ftlog_ci.pop()
+        ci.ftypes[self.ftlog_key.pop()] = self.ftlog_old.pop()
+    while len(self.lklog_f) > z[80]:
+        self.lklog_f.pop().lastikey = self.lklog_old.pop()
+    while len(self.rflog_d) > z[81]:
+        # (a record made before, whose table, in consts, was trimmed above)
+        d = self.rflog_d.pop()
+        d.refs[self.rflog_ref.pop()] = self.rflog_was.pop()
+        d.items[self.rflog_item.pop()] = self.rflog_count.pop()
+    while len(self.pendlog_key) > z[77]:
+        key = self.pendlog_key.pop()
+        was = self.pendlog_old.pop()
+        if was != "":
+            self.pending[key] = was == "1"
+        elif key in self.pending:
+            del self.pending[key]
     self.template_instances = t.counts[0]
     self.template_retained = t.counts[1]
     self.pdry = t.counts[2]
@@ -7226,10 +7290,15 @@ def gen_tried_back(self, t: Tried) -> None:
     self.fieldnames = t.counts[6] == 1  # (its table is a constant, which consts gives back)
     self.pseq = t.counts[7]
     self.pcall = t.counts[8]
+    self.ncv = t.counts[9]
     self.soft = t.soft
     self.mcall = t.mcall
     self.anyopt = t.anyopt
     self.convedge = t.convedge
+    # (a constant or global made once: strs, consts and globs, above, took it back)
+    self.exctree = t.exctree
+    self.declflag = t.declflag
+    trim_dict_str(self.ntdflts, t.ntdflts)
 
 
 def gen_refine_global(self, name: str, t: str) -> None:
@@ -7255,6 +7324,70 @@ def gen_undo_hole(self, k: int) -> None:
     if i is not None and fn is not None and len(i.r) > 0 and tmpname(i.r[0]) not in fn.build.closed:
         closed = tmpname(i.r[0])
     self.undo_closed.append(closed)
+
+
+def gen_set_param(self, f: FnInfo, field: str, j: int, t: str) -> None:
+    # parameter j of function f has t as its type ("ptypes"), its default value's type ("dtypes")
+    # or its default value's global ("dglob") from here on, which compiling a function again
+    # gives back (tried_back): what it held is logged. Records that declarations build fresh are
+    # written directly (tools/test_compiler_state_decline.py lists where)
+    old = f.ptypes[j] if field == "ptypes" else (f.dtypes[j] if field == "dtypes" else f.dglob[j])
+    self.reclog_f.append(f)
+    self.reclog_field.append(field)
+    self.reclog_j.append(j)
+    self.reclog_old.append(old)
+    if field == "ptypes":
+        f.ptypes[j] = t
+    elif field == "dtypes":
+        f.dtypes[j] = t
+    else:
+        f.dglob[j] = t
+
+
+def gen_set_fglob(self, ci: ClassInfo, fl: str, g: str) -> None:
+    # class ci's attribute fl is read from global g from here on (logged, as set_param)
+    self.clslog_ci.append(ci)
+    self.clslog_key.append(fl)
+    self.clslog_old.append(ci.fglob[fl] if fl in ci.fglob else "\x00")
+    ci.fglob[fl] = g
+
+
+def gen_set_pending(self, key: str, on: bool) -> None:
+    # default value's global key is declared and not yet stored (on), or no longer (logged, as set_param)
+    self.pendlog_key.append(key)
+    self.pendlog_old.append(("1" if self.pending[key] else "0") if key in self.pending else "")
+    if on:
+        self.pending[key] = True
+    elif key in self.pending:
+        del self.pending[key]
+
+
+def gen_set_lastikey(self, f: FnInfo, key: str) -> None:
+    # template f's last call compiled to its instance key (logged, as set_param)
+    self.lklog_f.append(f)
+    self.lklog_old.append(f.lastikey)
+    f.lastikey = key
+
+
+def gen_set_refl(self, d: Data, ref: int, name: str, item: int, count: Val) -> None:
+    # reflection record d holds table name in refs[ref] and its length in items[item] from here
+    # on (logged, as set_param: the record may be older than the table)
+    self.rflog_d.append(d)
+    self.rflog_ref.append(ref)
+    self.rflog_was.append(d.refs[ref])
+    self.rflog_item.append(item)
+    self.rflog_count.append(d.items[item])
+    d.refs[ref] = name
+    d.items[item] = count
+
+
+def gen_set_ftype(self, ci: ClassInfo, name: str, t: str) -> None:
+    # field name of class ci, typed by the first store to it (refine_field), holds a t from here
+    # on (logged, as set_param)
+    self.ftlog_ci.append(ci)
+    self.ftlog_key.append(name)
+    self.ftlog_old.append(ci.ftypes[name])
+    ci.ftypes[name] = t
 
 
 def gen_redeclined(self, t: Tried, retry: Rejoin) -> bool:

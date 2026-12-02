@@ -1108,7 +1108,7 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
             self.retseen[g.ll] = True  # (a return of None can no longer make it T | None)
             if g.ll != self.curfn.ll:
                 self.dynseen[g.ll] = True  # (nor compiling it again change what it returns: dyn_again)
-        f.lastikey = key
+        self.set_lastikey(f, key)
         return g
     if f.bad != "":
         self.err(f.bad)
@@ -1229,7 +1229,7 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
         self.err(f"{f.name} must return {ret}, and {shown(f.cls)}.{f.name}() returns {typestr(g.ret)}")
     self.making.pop()
     self.template_bytes -= size
-    f.lastikey = key
+    self.set_lastikey(f, key)
     return g
 
 # ---- classes that specialize on literal arguments

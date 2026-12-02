@@ -167,6 +167,12 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_fresh as dynamic_dyn_fresh,
     gen_dyn_packed_fixed as dynamic_dyn_packed_fixed,
     gen_declined_at as dynamic_declined_at,
+    gen_set_param as dynamic_set_param,
+    gen_set_fglob as dynamic_set_fglob,
+    gen_set_pending as dynamic_set_pending,
+    gen_set_ftype as dynamic_set_ftype,
+    gen_set_lastikey as dynamic_set_lastikey,
+    gen_set_refl as dynamic_set_refl,
     gen_redeclined as dynamic_redeclined,
     gen_refine_global as dynamic_refine_global,
     gen_undo_hole as dynamic_undo_hole,
@@ -1774,6 +1780,30 @@ class Gen:
         self.hints: dict[str, str] = {}
         self.newhints: dict[str, str] = {}
         self.materialized: list[FnInfo] = []  # inherited methods given their own bodies (materialize), in order
+        self.dynwlog: list[str] = []  # the locals dyn_widen made dynamic, "function\0name", in order (tried_back)
+        # what set_param, set_fglob and set_pending wrote over, in order (tried_back)
+        self.reclog_f: list[FnInfo] = []
+        self.reclog_field: list[str] = []
+        self.reclog_j: list[int] = []
+        self.reclog_old: list[str] = []
+        self.clslog_ci: list[ClassInfo] = []
+        self.clslog_key: list[str] = []
+        self.clslog_old: list[str] = []
+        self.pendlog_key: list[str] = []
+        self.pendlog_old: list[str] = []
+        self.scalog_f: list[FnInfo] = []  # functions whose numeric proof changed, and what it was (numeric_proof)
+        self.scalog_old: list[int] = []
+        self.ftlog_ci: list[ClassInfo] = []  # fields typed where code first stores to them, and what they held (set_ftype)
+        self.ftlog_key: list[str] = []
+        self.ftlog_old: list[str] = []
+        self.lklog_f: list[FnInfo] = []  # templates whose last instance key changed, and what it was (set_lastikey)
+        self.lklog_old: list[str] = []
+        # reflection records whose name or field table was attached, with the slots it held (set_refl)
+        self.rflog_d: list[Data] = []
+        self.rflog_ref: list[int] = []
+        self.rflog_was: list[str] = []
+        self.rflog_item: list[int] = []
+        self.rflog_count: list[Val] = []
         self.final = True
         # comparison methods (Class.method) that @o.x.<class> does not call with an Any value, as
         # their call with one did not compile on an earlier pass (dyn_xbody); the ones this pass
@@ -2688,6 +2718,24 @@ class Gen:
 
     def declined_at(self, t: Tried, attempt: str, retry: Rejoin) -> bool:
         return dynamic_declined_at(self, t, attempt, retry)
+
+    def set_param(self, f: FnInfo, field: str, j: int, t: str) -> None:
+        dynamic_set_param(self, f, field, j, t)
+
+    def set_fglob(self, ci: ClassInfo, fl: str, g: str) -> None:
+        dynamic_set_fglob(self, ci, fl, g)
+
+    def set_pending(self, key: str, on: bool) -> None:
+        dynamic_set_pending(self, key, on)
+
+    def set_ftype(self, ci: ClassInfo, name: str, t: str) -> None:
+        dynamic_set_ftype(self, ci, name, t)
+
+    def set_lastikey(self, f: FnInfo, key: str) -> None:
+        dynamic_set_lastikey(self, f, key)
+
+    def set_refl(self, d: Data, ref: int, name: str, item: int, count: Val) -> None:
+        dynamic_set_refl(self, d, ref, name, item, count)
 
     def refine_global(self, name: str, t: str) -> None:
         return dynamic_refine_global(self, name, t)

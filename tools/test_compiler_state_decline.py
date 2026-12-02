@@ -144,8 +144,9 @@ class DeclinedHere(unittest.TestCase):
 
     def test_back_out_takes_back_what_the_body_made(self):
         # (registries that a body adds to and counters it moves, which the compile again makes
-        # anew: an entry left behind would stop it making a reflection record, a dispatcher or an
-        # inherited method's own body again, or void a narrowed attribute by a discarded store)
+        # anew: an entry left behind would stop it making a reflection record, a dispatcher, an
+        # adapter, a dynamic local or an inherited method's own body again, or void a narrowed
+        # attribute by a discarded store)
         sys.path.insert(0, str(ROOT))
         from src.pystachy_compiler.dynamic import gen_tried_back
         from src.pystachy_compiler.gen import Gen
@@ -156,20 +157,39 @@ class DeclinedHere(unittest.TestCase):
 
         g = Gen()
         g.reflrecs["@pys.refl.c.Kept"] = None
+        g.dynwide["@f.kept"] = {"a": True}
         g.path_stamp("akept")
         t = g.tried()
-        before = (dict(g.reflrecs), dict(g.pstamps), g.pseq, g.pcall, g.soft, g.mcall, g.ngenexp, g.fieldnames)
+        kept = (dict(g.reflrecs), dict(g.pstamps), {k: dict(v) for k, v in g.dynwide.items()}, g.pseq, g.pcall,
+                g.soft, g.mcall, g.ngenexp, g.fieldnames, g.ncv, g.exctree, g.declflag, dict(g.ntdflts))
         g.reflrecs["@pys.refl.c.Made"] = None
         g.dispatchers["Made.m()"] = None
         g.gidbox["made"] = "int"
         g.ncand["made"] = True
         g.aliases["Made"] = "typing.Made"
+        g.bsub["Made"] = "list[int]"
         g.dynfuncs.append("fn[f:made]")
         g.dynfnt["fn[f:made]"] = "@dtf.0"
         for registry in (g.genreads, g.ocmp, g.one, g.xobj, g.hcls, g.xcls, g.xctors, g.xvals, g.xmods, g.xtypes):
             registry["Made"] = True
         g.xsigs["made"] = 0
+        g.adapters["fn[f:made] callable[None]"] = "@cv.0"
+        g.ncv += 1
+        g.wide["@f.made%t1"] = True
+        g.dynrets["@f.made"] = "made() returns both int and Any"
+        g.dynrline["@f.made"] = 1
+        g.dynseen["@f.made"] = True
+        g.dynwide["@f.kept"]["b"] = True
+        g.dynwlog.append("@f.kept\x00b")
+        g.dynwide["@f.made"] = {"c": True}
+        g.dynwlog.append("@f.made\x00c")
+        # (made once and then reused: the exception classes' table, decline's flag and a
+        # namedtuple's defaults, whose constant or global the back-out takes back)
+        g.exctree = "@s.0"
+        g.declflag = True
+        g.ntdflts["Made"] = "dict[str,int]"
         g.vnodes.append(None)
+        g.vowned["0"] = None
         g.path_stamp("akept")
         g.path_stamp("amade")
         g.path_void()
@@ -180,11 +200,85 @@ class DeclinedHere(unittest.TestCase):
         method = Method()
         g.materialized.append(method)
         gen_tried_back(g, t)
-        self.assertEqual((dict(g.reflrecs), dict(g.pstamps), g.pseq, g.pcall, g.soft, g.mcall, g.ngenexp, g.fieldnames), before)
-        self.assertEqual((g.dispatchers, g.gidbox, g.ncand, g.aliases, g.vnodes, g.materialized), ({}, {}, {}, {}, [], []))
+        self.assertEqual((dict(g.reflrecs), dict(g.pstamps), g.dynwide, g.pseq, g.pcall, g.soft, g.mcall, g.ngenexp,
+                          g.fieldnames, g.ncv, g.exctree, g.declflag, g.ntdflts), kept)
+        self.assertEqual((g.dispatchers, g.gidbox, g.ncand, g.aliases, g.bsub, g.adapters, g.wide, g.dynrets, g.dynrline,
+                          g.dynseen, g.dynwlog, g.vnodes, g.vowned, g.materialized), ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, [], [], {}, []))
         self.assertEqual((g.dynfuncs, g.dynfnt, g.genreads, g.ocmp, g.one, g.xobj, g.hcls, g.xcls, g.xctors, g.xvals, g.xmods,
                           g.xsigs, g.xtypes), ([], {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}))
         self.assertTrue(method.pending)
+
+    def test_back_out_takes_back_record_writes(self):
+        # (a def or class statement's writes into function and class records, and a call's
+        # numeric proof of another function, through the logged setters: tried_back gives them back)
+        sys.path.insert(0, str(ROOT))
+        from src.pystachy_compiler.dynamic import gen_tried_back
+        from src.pystachy_compiler.gen import Gen
+        from src.pystachy_compiler.ir import Data, Val
+        from src.pystachy_compiler.symbols import ClassInfo, FnInfo
+        from src.pystachy_compiler.syntax import Node
+
+        g = Gen()
+        f = FnInfo("f", "@f", Node("def", "f", 1), "")
+        f.ptypes = ["int"]
+        f.dtypes = [""]
+        f.dglob = [""]
+        ci = ClassInfo("C", Node("class", "C", 1))
+        ci.fglob["kept"] = "@d.c.C.kept"
+        ci.ftypes["x"] = "?None"
+        g.pending["@f.0"] = True
+        t = g.tried()
+        g.set_param(f, "ptypes", 0, "float")
+        g.set_param(f, "dtypes", 0, "list[int]")
+        g.set_param(f, "dglob", 0, "@d.f.x")
+        g.set_fglob(ci, "kept", "@d.c.B.kept")
+        g.set_fglob(ci, "made", "@d.c.C.made")
+        g.set_pending("@f.0", False)
+        g.set_pending("@d.c.C.made", True)
+        g.set_ftype(ci, "x", "int")
+        f.lastikey = "kept"
+        g.set_lastikey(f, "made")
+        d = Data("record", "@pys.refl.c.C")
+        d.refs = ["a", "b", "c", "null", "null"]
+        d.items = [Val("0", "int"), Val("0", "int"), Val("0", "int")]
+        g.set_refl(d, 3, "@pys.refl.c.C.names", 1, Val("2", "int"))
+        f.scalar_only = True
+        g.scalog_f.append(f)
+        g.scalog_old.append(0)
+        gen_tried_back(g, t)
+        self.assertEqual((f.ptypes, f.dtypes, f.dglob, ci.fglob, ci.ftypes, g.pending, f.scalar_only, f.lastikey),
+                         (["int"], [""], [""], {"kept": "@d.c.C.kept"}, {"x": "?None"}, {"@f.0": True}, False, "kept"))
+        self.assertEqual((d.refs[3], d.items[1].v), ("null", "0"))
+
+    def test_records_are_written_through_logged_setters(self):
+        # (an element of a function's ptypes, dtypes or dglob, a class's fglob or Gen.pending that
+        # code changes in place, outside the declarations that build the record fresh, must be
+        # logged for tried_back: Gen.set_param, set_fglob, set_pending)
+        import ast
+        fields = {"ptypes", "dtypes", "dglob", "fglob"}
+        setters = {"gen_set_param", "gen_set_fglob", "gen_set_pending", "gen_tried_back"}
+        builders = {"gen_declare_fn", "gen_class_fields", "gen_synth", "gen_adapter", "gen_adapter_ret",
+                    "gen_dispatch_call", "gen_new_closure", "gen_specialize"}
+        reads = {"get", "items", "keys", "values", "index", "copy", "count"}
+        found = []
+        for path in sorted((ROOT / "src/pystachy_compiler").glob("*.py")):
+            for fn in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if not isinstance(fn, ast.FunctionDef) or fn.name in setters or fn.name in builders:
+                    continue
+                for node in ast.walk(fn):
+                    targets = node.targets if isinstance(node, (ast.Assign, ast.Delete)) else []
+                    if isinstance(node, (ast.AugAssign, ast.AnnAssign)):
+                        targets = [node.target]
+                    for target in targets:
+                        if isinstance(target, ast.Subscript) and isinstance(target.value, ast.Attribute):
+                            owner = target.value
+                            if owner.attr in fields or (owner.attr == "pending" and isinstance(owner.value, ast.Name) and owner.value.id == "self"):
+                                found.append(f"{path.name}:{node.lineno} in {fn.name}")
+                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr not in reads:
+                        owner = node.func.value
+                        if isinstance(owner, ast.Attribute) and (owner.attr in fields or owner.attr == "pending"):
+                            found.append(f"{path.name}:{node.lineno} in {fn.name}")
+        self.assertEqual(found, [])
 
     def test_corpus_declines_match_restarts(self):
         for name in ["tests/programs/inference/dynany_cmp_alias_fields.py",

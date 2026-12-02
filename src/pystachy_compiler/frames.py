@@ -200,6 +200,11 @@ class Tried:
         self.counts: list[int] = []
         self.anyopt = False
         self.convedge = ""
+        # (what is made once and then reused, whose global or constant the back-out takes back:
+        # Gen.exctree, declflag and the size of ntdflts)
+        self.exctree = ""
+        self.declflag = False
+        self.ntdflts = 0
         # (Gen.soft and Gen.mcall as it started: the nodes code compares with by identity)
         self.soft = Node("", "", 0)
         self.mcall: Node | None = None
