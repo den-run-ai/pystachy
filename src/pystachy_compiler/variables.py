@@ -595,7 +595,7 @@ def gen_none_resolve(self, name: str, t: str) -> None:
     # slot, not the final type of the source name: a later straight-line rebind may reuse that
     # name for another slot. Separate hints preserve local_versions' later rebindings.
     if t != NONEVAR and self.lreg[name] in self.nonepending:
-        if self.final or self.rtmode or name in self.compvars:
+        if self.last_pass() or self.rtmode or name in self.compvars:
             self.err(f"cannot infer the type of '{name}' from None here; annotate it ({name}: T | None)")
         self.newhints[f"none:{self.fnkey(self.curfn)}|{name}"] = t
     if t != NONEVAR:
@@ -693,7 +693,7 @@ def gen_none_global_resolve(self, name: str, t: str) -> None:
         # read's lookahead finds it (if items is None: items = [x]): declined, see narrows)
         self.err(f"'{short(name)}' would take a union that a narrowing made")
     if self.gtypes[name] == NONEVAR and t != NONEVAR and name in self.noneglobalpending:
-        if self.final or self.rtmode:
+        if self.last_pass() or self.rtmode:
             self.err(f"cannot infer the type of '{short(name)}' from None here; annotate it{self.where_def(name)} ({short(name)}: T | None = None)")
         self.newhints["none-global:" + name] = t
     self.refine_global(name, t)
@@ -1400,7 +1400,7 @@ def inferred_container_item(self, source: Node, container: str, item: str) -> bo
     # another member of its builtin family. Ask for boxes at the original allocation.
     # Specialized parameters propagate the requirement to their callers; aliases
     # without a single fresh origin keep their fixed layout.
-    if self.final or self.drying > 0 or self.rtmode or not (is_list(container) or is_dict(container)):
+    if self.last_pass() or self.drying > 0 or self.rtmode or not (is_list(container) or is_dict(container)):
         return False
     old = elem(container) if is_list(container) else targs(container)[1]
     members = (umembers(old) if is_union(old) else [old]) + (umembers(item) if is_union(item) else [item])

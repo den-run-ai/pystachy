@@ -1188,6 +1188,23 @@ def gen_hint(self, key: str, default: str = "") -> str:
     return self.hints.get(key, default)
 
 
+def gen_is_declined(self, attempt: str) -> bool:
+    # whether an earlier pass declined optional attempt (Gen.xnot, a fact like a join's hint).
+    # Facts are read only through hint, hint_has, hint_scan, local_hint and these three, so that
+    # what reads a fact can be found (tools/test_compiler_state_decline.py holds it; #1804)
+    return attempt in self.xnot
+
+
+def gen_is_wanted(self, attempt: str) -> bool:
+    # whether an earlier pass found that a function needs the narrowing attempt (Gen.xwant)
+    return attempt in self.xwant
+
+
+def gen_last_pass(self) -> bool:
+    # whether this pass may widen no join (Gen.final): what does not fit is reported
+    return self.final
+
+
 def gen_hint_has(self, key: str) -> bool:
     # whether a join of an earlier pass found a type for key (see hint)
     if key not in self.hintread:
@@ -1269,7 +1286,7 @@ def gen_join_hint(self, t: str, vt: str) -> bool:
     # str (a variable, a field: "ann:field", or a function's return: "ann:return") joins too, but
     # only with the values it also holds (ann_takes: the numbers a float does, the enum members an
     # int or a str does), from its annotation's type or from the join an earlier pass gave it
-    if self.final or self.joinkind == "" or t != self.jointype or self.drying > 0 or self.rtmode:
+    if self.last_pass() or self.joinkind == "" or t != self.jointype or self.drying > 0 or self.rtmode:
         return False
     key = ""
     ann = self.joinkind == "ann:field" or self.joinkind == "ann:return"

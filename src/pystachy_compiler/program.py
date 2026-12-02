@@ -1073,7 +1073,7 @@ def gen_hierarchy_chain(self, name: str, chain: list[str], seen: list[str]) -> b
 def gen_request_hierarchy(self, name: str) -> None:
     if self.xtry != "":
         return  # a speculative adapter may decline without ever using this class
-    if len(self.newhints) > 0 and not self.final:
+    if len(self.newhints) > 0 and not self.last_pass():
         raise Rejoin()
     chain: list[str] = []
     if name in self.hierarchies:
@@ -2927,7 +2927,7 @@ def gen_discover_program(self, prepared: PreparedProgram) -> None:
     # terminal). Finish these even if earlier fields used the ordinary join budget.
     if self.newlate:
         raise NeedHierarchy()  # (code made a specialization that the next pass makes first: late_sub)
-    if len(self.newhints) > 0 and (not self.final or any(k.startswith("cmpfield:") or k.startswith("cmpwrite:") for k in self.newhints)):
+    if len(self.newhints) > 0 and (not self.last_pass() or any(k.startswith("cmpfield:") or k.startswith("cmpwrite:") for k in self.newhints)):
         raise Rejoin()  # (joins found wider types: the next pass compiles them, see join_hint)
     self.pipeline.complete("discover")
 

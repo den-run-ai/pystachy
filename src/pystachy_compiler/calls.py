@@ -799,7 +799,7 @@ def gen_adapter_ret(self, ft: str, ps: list[str]) -> str:
                     self.err("incompatible shared container storage for this Callable signature")
         combined = self.ctype("callable", required)
         if combined != canonical:
-            if self.final or self.rtmode:
+            if self.last_pass() or self.rtmode:
                 self.err("cannot infer shared container storage for this Callable signature")
             self.newhints[hint] = combined
     if targs(t) == [f.ret] + parameters:
@@ -1545,7 +1545,7 @@ def gen_virtual_call(self, f: FnInfo, pre: list[Val], args: list[Node], want: st
         t = self.join(t, v.t)
         if t == "":
             both = self.union_type([u.t for u in vals]) if all([ann_site(u.t) for u in vals]) else ""
-            if both != "" and not both.startswith("!") and not self.final and ann_open(self):
+            if both != "" and not both.startswith("!") and not self.last_pass() and ann_open(self):
                 # (-> float overrides, one of which returns an int, or -> int or -> str ones, one
                 # of which returns an enum member: all return what it does, the join of their
                 # returns, see ann_returns)
