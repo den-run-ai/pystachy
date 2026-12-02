@@ -247,7 +247,8 @@ jobs:
           [ -n "$NPM_TOKEN" ] || { echo "the NPM_TOKEN secret is not set" >&2; exit 1; }
           npmrc="$RUNNER_TEMP/publish.npmrc"
           printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$npmrc"
-          npm publish dist/*.tgz --userconfig "$npmrc" --provenance --access public --tag "$DIST_TAG"
+          # (./: npm reads a bare dist/NAME.tgz as a GitHub repository, wasm/test_package.mjs)
+          npm publish ./dist/*.tgz --userconfig "$npmrc" --provenance --access public --tag "$DIST_TAG"
           rm -f "$npmrc"
       - name: Check that the registry serves that tarball
         working-directory: npm
