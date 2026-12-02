@@ -54,7 +54,7 @@ def gen_err(self, msg: str) -> None:
             # joins are found again where they are not its, see narrows)
             self.newhints = {}
         raise Rejoin()
-    if len(self.newhints) > 0 and not self.final:
+    if len(self.newhints) > 0 and not self.last_pass():
         raise Rejoin()  # (an error after a join may come of the narrower type it widens: see Rejoin)
     if self.declined_here > 0:
         raise Rejoin()  # (or of an attempt that a function declined where it was made: redeclined)
@@ -76,7 +76,7 @@ def gen_err(self, msg: str) -> None:
         # may come of x's base type there; an error in that pass declines them, above, and this
         # pass's error is reported then)
         key = f"narrow:{self.fnkey(self.curfn)}:"
-        want = [c for c in self.ncand if c.startswith(key) and c not in self.xwant and c not in self.xnot]
+        want = [c for c in self.ncand if c.startswith(key) and not self.is_wanted(c) and not self.is_declined(c)]
         if len(want) > 0:
             for c in want:
                 self.newwant[c] = True

@@ -1539,7 +1539,7 @@ def dyn_xdict(self, a: Val, b: Val) -> None:
     self.place(hit)
     attempt = f"{a.t}.__eq__:concrete:dict[dyn,dyn]"
     items = dyn_xtype(self, a.t, "")
-    if attempt in self.xnot or items == "" or not dyn_xpair(self, items, "dict[dyn,dyn]"):
+    if self.is_declined(attempt) or items == "" or not dyn_xpair(self, items, "dict[dyn,dyn]"):
         self.ret_(Val("3", "int"))
     else:
         self.xtry = attempt
@@ -1612,7 +1612,7 @@ def gen_dyn_xbody(self, c: str) -> None:
                 dynamic = self.label()
                 self.cbr(takes, run, dynamic)
                 self.place(run)
-                if f"{c}.{m}" in self.xnot:
+                if self.is_declined(f"{c}.{m}"):
                     self.ret_(Val("3", "int"))
                 else:
                     self.xtry = f"{c}.{m}"
@@ -1634,9 +1634,9 @@ def gen_dyn_xbody(self, c: str) -> None:
                 dyn_xpeers(self, c, "__eq__", a, b, k == 1)
                 self.place(nxt)
                 continue
-            if key in self.xnot:
+            if self.is_declined(key):
                 rebound = f"{c}.{m}:discarded-operand"
-                if len(ps) == 2 and method.deco == "" and rebound not in self.xnot and comparison_discards_operand(method.node.kids[2], method.params[0], method.params[1]):
+                if len(ps) == 2 and method.deco == "" and not self.is_declined(rebound) and comparison_discards_operand(method.node.kids[2], method.params[0], method.params[1]):
                     self.xtry = rebound
                     concrete = self.instance(method, [c, c], [])
                     condition = self.truth(self.call_fn(concrete, [a, a], [], direct=True))
@@ -1649,7 +1649,7 @@ def gen_dyn_xbody(self, c: str) -> None:
                 fields: list[str] = []
                 canonical = ps[1] if len(ps) == 2 and ps[1] in self.classes else c
                 shape = f"{c}.{m}:concrete-shape"
-                supported = len(ps) == 2 and method.deco == "" and shape not in self.xnot
+                supported = len(ps) == 2 and method.deco == "" and not self.is_declined(shape)
                 if supported:
                     proof = comparison_project(method.node.kids[2], method.params[0], method.params[1], self.funcs, self.gtypes)
                     supported = comparison_fields(proof, method.params[1], fields) and len(fields) > 0
@@ -3878,7 +3878,7 @@ def dyn_nt_fields_arm(self, f: FnInfo, c: str, x: Val) -> None:
     # Optional, as an iteration protocol's case is: a class whose fields no Any value holds raises
     # where its object runs as a tuple, instead of failing the program
     attempt = f"protocol:{c}.fields"
-    if attempt in self.xnot:
+    if self.is_declined(attempt):
         self.raise_("TypeError", self.sconst(f"a {short(c)} held as an Any value is not supported as a tuple: its fields have no layout as Any values"))
         return
     self.xtry = attempt
@@ -3926,7 +3926,7 @@ def dyn_builtin_fn_call(self, f: FnInfo, key: str, ft: str, args: list[Val], wan
     # where it is made, instead of failing the program (the function as a value is no error)
     name = ft[5:-1]
     attempt = f"protocol:builtin:{name}:{key[len('callv.') :]}"
-    if attempt in self.xnot:
+    if self.is_declined(attempt):
         self.raise_("TypeError", self.sconst(f"{name}() of these arguments through an Any value is not supported"))
         return
     previous = self.xtry
@@ -4361,7 +4361,7 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         # (as hasattr() of a typed object of the class answers, which may run a property's getter or
         # its __getattr__; optional, as update's case is)
         attempt = f"protocol:{x.t}.hasattr.{dunder}"
-        if attempt in self.xnot:
+        if self.is_declined(attempt):
             self.raise_("NotImplementedError", self.sconst(f"hasattr() of '{dunder}' on a {short(x.t)} through Any is not supported: it cannot be compiled for its class"))
             return
         self.xtry = attempt
@@ -4372,7 +4372,7 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         # (optional, as an iteration protocol's case is: a class whose keys() and [] do not compile
         # for this makes no program fail to compile, and raises where it is merged)
         attempt = f"protocol:{x.t}.keys"
-        if attempt in self.xnot:
+        if self.is_declined(attempt):
             self.raise_("TypeError", self.sconst(f"dict.update() of a {short(x.t)} through Any is not supported: its keys() and [] cannot be compiled for it"))
             return
         self.xtry = attempt
@@ -4382,7 +4382,7 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
     if key in ["iter", "next", "nextvalue", "reversed"]:
         protocol_method = "__iter__" if key == "iter" else "__reversed__" if key == "reversed" else "__next__"
         attempt = f"protocol:{x.t}.{protocol_method}"
-        if attempt in self.xnot:
+        if self.is_declined(attempt):
             self.raise_("TypeError", self.sconst(f"{short(x.t)}.{protocol_method} through Any is not supported: its body cannot be compiled"))
             return
         self.xtry = attempt
@@ -4406,7 +4406,7 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
     if key.startswith("cmp."):
         receiver = args[0]
         attempt = f"{receiver.t}.{dunder}:concrete:{x.t}"
-        if attempt in self.xnot:
+        if self.is_declined(attempt):
             self.ret_(Val("3", "int"))
             return
         self.xtry = attempt
@@ -4515,7 +4515,7 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         return
     elif key == "len":
         attempt = f"protocol:{x.t}.__len__"
-        if attempt in self.xnot:
+        if self.is_declined(attempt):
             self.raise_("TypeError", self.sconst(f"{short(x.t)}.__len__ through Any is not supported: its body cannot be compiled"))
             return
         self.xtry = attempt
@@ -4589,7 +4589,7 @@ def dyn_length_hint(self, x: Val) -> None:
         if method not in self.classes[x.t].methods:
             continue
         attempt = f"protocol-hint:{x.t}.{method}"
-        if attempt in self.xnot:
+        if self.is_declined(attempt):
             self.raise_("TypeError", self.sconst(f"{short(x.t)}.{method} through Any is not supported: its body cannot be compiled"))
             return
         self.xtry = attempt
@@ -5068,7 +5068,7 @@ def dyn_prepare_factory(self, c: str) -> None:
     if (c in self.dynclasses and dyn_class_initializer(self, c) is not None) or not dyn_factory_candidate(self, c):
         return
     attempt = "protocol:constructor:" + c
-    if attempt in self.xnot:
+    if self.is_declined(attempt):
         return
     start = self.tried()
     previous = self.xtry
@@ -5260,7 +5260,7 @@ def dyn_class_arm(self, f: FnInfo, key: str, c: str, name: str, kind: str, args:
     # compiled raises NotImplementedError where it runs
     cn = mk("name", c, self.line, [])
     attempt = f"protocol:classbox:{c}.{name}:{key}"
-    if attempt in self.xnot:
+    if self.is_declined(attempt):
         self.raise_("NotImplementedError", self.sconst(f"{short(c)}.{name} of a class held as an Any value is not supported: this use of it cannot be compiled"))
         return
     previous = self.xtry
@@ -6714,7 +6714,7 @@ def dyn_packed_invoke(self, f: FnInfo, fm: FnInfo, pre: list[Val], pos: Val, kws
         self.guard(self.scalar("or", [self.num_cmp("!=", npos, Val("0", "int")), self.num_cmp("!=", nkw, Val("0", "int"))]), f"TypeError: {short(constructed.t)}() takes no arguments")
     slots = dyn_packed_slots(self, fm, len(pre), pos, kws)
     attempt = "protocol:callpack:" + fm.ll + ":" + ",".join(v.t for v in pre)
-    if attempt in self.xnot:
+    if self.is_declined(attempt):
         self.raise_("NotImplementedError", self.sconst(f"{self.fname(fm)}() through runtime unpacking cannot compile this callable adapter"))
         return
     previous = self.xtry
@@ -7508,7 +7508,7 @@ def gen_joins_again(self, f: FnInfo, t: Tried, retry: Rejoin | None) -> list[str
     found = [k for k in self.newhints if k not in t.joins]
     if len(found) == 0 or len(self.replaying) > 0 or any(k not in self.newhints or self.newhints[k] != t.joins[k] for k in t.joins):
         return []
-    if f.name == "<module>" or self.drying > 0 or self.final or self.idevent != "" or self.newlate or self.joinreplays >= REPLAYS:
+    if f.name == "<module>" or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate or self.joinreplays >= REPLAYS:
         return []
     if retry is not None and (isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes)):
         return []
@@ -7576,7 +7576,7 @@ def gen_declined_at(self, t: Tried, attempt: str, retry: Rejoin) -> bool:
     # joins xnot (Gen.declined_here), as a pass that declined it from its start would have it.
     # Not while drying, in a pass that may widen no join, or where the pass ends for another
     # reason (an identity crossing, a hierarchy, class boxes)
-    if attempt in self.xnot or self.drying > 0 or self.final or self.idevent != "" or self.newlate:
+    if self.is_declined(attempt) or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate:
         return False
     if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes):
         return False

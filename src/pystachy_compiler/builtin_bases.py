@@ -394,7 +394,7 @@ def gen_bfound(self, t: str, b: str) -> None:
     kind = self.bkind(t)
     if "?" in b or "None" in targs(b):
         self.err(f"cannot infer what '{short(c)}' objects hold from {typestr(b)}: name it in the base (class {short(c)}({bnamed(kind)}))")
-    if self.final or self.rtmode:
+    if self.last_pass() or self.rtmode:
         self.err(f"cannot infer what '{short(c)}' objects hold: name it in the base (class {short(c)}({bnamed(kind)}))")
     self.bsub[c] = b
     self.newhints["base:" + c] = b

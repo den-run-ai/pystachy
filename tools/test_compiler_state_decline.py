@@ -253,6 +253,30 @@ class DeclinedHere(unittest.TestCase):
                          (["int"], [""], [""], {"kept": "@d.c.C.kept"}, {"x": "?None"}, {"@f.0": True}, False, "kept"))
         self.assertEqual((d.refs[3], d.items[1].v), ("null", "0"))
 
+    def test_facts_are_read_through_accessors(self):
+        # (what earlier passes decided, Gen.hints, xnot, xwant and final, is read only through
+        # hint, hint_has, hint_scan, local_hint, is_declined, is_wanted and last_pass, so that the
+        # code that reads a fact can be found: #1804. Their writers are named here too)
+        import ast
+        allowed = {"hints": {"gen_hint", "gen_hint_has", "gen_hint_scan", "gen_local_hint", "gen_joins_again"},
+                   "xnot": {"gen_is_declined", "gen_declined_at"},
+                   "xwant": {"gen_is_wanted"},
+                   "final": {"gen_last_pass"}}
+        found = []
+        for path in sorted((ROOT / "src/pystachy_compiler").glob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            # (the module functions that take the generator as self, and Gen's methods)
+            fns = [fn for fn in tree.body if isinstance(fn, ast.FunctionDef) and len(fn.args.args) > 0 and fn.args.args[0].arg == "self"]
+            for cls in tree.body:
+                if isinstance(cls, ast.ClassDef) and cls.name == "Gen":
+                    fns += [fn for fn in cls.body if isinstance(fn, ast.FunctionDef) and fn.name != "__init__"]
+            for fn in fns:
+                for node in ast.walk(fn):
+                    if (isinstance(node, ast.Attribute) and node.attr in allowed and isinstance(node.value, ast.Name)
+                            and node.value.id == "self" and fn.name not in allowed[node.attr]):
+                        found.append(f"{path.name}:{node.lineno} {node.attr} in {fn.name}")
+        self.assertEqual(found, [])
+
     def test_records_are_written_through_logged_setters(self):
         # (an element of a function's ptypes, dtypes or dglob, a class's fglob or Gen.pending that
         # code changes in place, outside the declarations that build the record fresh, must be

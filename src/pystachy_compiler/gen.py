@@ -297,6 +297,9 @@ from src.pystachy_compiler.unions import (
     gen_hint_mark as unions_hint_mark,
     gen_hint_first as unions_hint_first,
     gen_hint_log as unions_hint_log,
+    gen_is_declined as unions_is_declined,
+    gen_is_wanted as unions_is_wanted,
+    gen_last_pass as unions_last_pass,
     gen_join_span as unions_join_span,
     gen_stable as unions_stable,
     gen_ueq_type as unions_ueq_type,
@@ -3927,6 +3930,15 @@ class Gen:
 
     def hint(self, key: str, default: str = "") -> str:
         return unions_hint(self, key, default)
+
+    def is_declined(self, attempt: str) -> bool:
+        return unions_is_declined(self, attempt)
+
+    def is_wanted(self, attempt: str) -> bool:
+        return unions_is_wanted(self, attempt)
+
+    def last_pass(self) -> bool:
+        return unions_last_pass(self)
 
     def hint_has(self, key: str) -> bool:
         return unions_hint_has(self, key)
