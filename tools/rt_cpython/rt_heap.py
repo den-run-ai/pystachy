@@ -730,7 +730,10 @@ class CSide:
     # boxes (t, v), of the types that rtcheck's dynamic tests make
     DTYPES = {"none": (0, "?s", "NoneType"), "bool": (1, "b", "bool"), "int": (2, "i", "int"), "bigint": (2, "j", "int"),
               "float": (3, "f", "float"), "str": (4, "s", "str"), "list": (5, "LA", "list"), "dict": (6, "DAA", "dict"),
-              "tuple": (7, "VA", "tuple"), "set": (13, "SA", "set"), "frozenset": (14, "FA", "frozenset")}
+              "tuple": (7, "VA", "tuple"), "set": (13, "SA", "set"), "frozenset": (14, "FA", "frozenset"),
+              "iter0": (10, "Q", "list_iterator"), "iter1": (10, "Q", "tuple_iterator"), "iter2": (10, "Q", "dict_keyiterator"),
+              "iter3": (10, "Q", "str_ascii_iterator"), "iter4": (10, "Q", "set_iterator"), "iter5": (10, "Q", "list_reverseiterator"),
+              "iter6": (10, "Q", "dict_reversekeyiterator"), "iter7": (10, "Q", "reversed"), "iter8": (10, "Q", "range_iterator")}
 
     def dyntype(self, name):
         if name not in self.dtypes:
@@ -949,20 +952,32 @@ class CSide:
     def pys_list_append_identity(self, l, v, box, kind):
         raise Fault("the model has no dynamic values")
 
-    def pys_dyn_iter(self, o):
-        raise Fault("the model has no dynamic values")
-
-    def pys_dyn_next(self, it):
-        raise Fault("the model has no dynamic values")
-
-    def pys_dyn_iter_box(self, o):
-        raise Fault("the model has no dynamic values")
-
     def pys_dyn_list(self, o):
         raise Fault("the model has no dynamic values")
 
     def pys_rt_dyn_type_error(self, m, s, x):
-        raise Fault("the model has no dynamic values")
+        # runtime.c's TypeErrors that name box x's type, formatted without allocating
+        name = self.text(self.w(self.w(self.heap.of(x)) + 16))
+        if m == 4:
+            raise TypeError(f"descriptor '{s.text()}' for 'list' objects doesn't apply to a '{name}' object")
+        raise TypeError(("object of type '{}' has no len()", "'{}' object is not subscriptable", "'{}' object does not support item assignment",
+                         "'{}' object doesn't support item deletion", "", "iter() returned non-iterator of type '{}'",
+                         "'{}' object is not iterable", "'{}' object is not an iterator", "'{}' object is not reversible")[m].format(name))
+
+    def pys_rt_dyniter_new(self, o, reverse):
+        it = self.heap.new(72, "scan", "dyniter")
+        self.put(it, self.heap.of(o))
+        self.put(it + 48, reverse)
+        return self.heap.P(it)
+
+    def pys_rt_dyntype_iter(self, which):
+        return self.heap.P(self.dyntype(f"iter{which}"))
+
+    def pys_rt_dyn_user_iter(self, o):
+        raise Fault("the model has no classes")
+
+    def pys_rt_dyn_user_next(self, o):
+        raise Fault("the model has no classes")
 
     # ---- Any's arithmetic: its boxes of floats and bools, and what stays in runtime.c, which the
     # model computes with CPython's own: float ** float, // and %, and round(x, n)
@@ -1024,7 +1039,7 @@ class CSide:
              "pys_dyn_int pys_dyn_ref pys_rt_dyntype_str pys_rt_dyntype_list pys_rt_dyntype_tuple "
              "pys_rt_dyntype_intlist pys_rt_dyn_none pys_rt_dyn_native pys_rt_dyn_list_extend pys_list_get_identity "
              "pys_list_set_identity pys_list_append_identity "
-             "pys_dyn_iter pys_dyn_next pys_dyn_iter_box pys_dyn_list pys_rt_dyn_type_error "
+             "pys_dyn_list pys_rt_dyn_type_error pys_rt_dyniter_new pys_rt_dyntype_iter pys_rt_dyn_user_iter pys_rt_dyn_user_next "
              "pys_dyn_float pys_rt_dyntype_dict pys_rt_dyn_bool pys_fpow pys_ffloordiv pys_fmod pys_round_n "
              "pys_mpz_binop pys_mpz_unary pys_mpz_shift pys_mpz_pow pys_mpz_bit_length pys_mpz_from_int "
              "pys_mpz_from_str pys_mpz_str").split()

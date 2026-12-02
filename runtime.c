@@ -2191,8 +2191,9 @@ extern const Dyn pys_dyn_none_box;
 I pys_rt_dyn_eqitem(Dyn *a, Dyn *b);   /* (runtime.py's: a container item's ==, identity first) */
 I pys_rt_hdyn(Dyn *x);
 I pys_dict_find_int_nobox(Dict *d, I value);   /* (runtime.py's probe of a typed int in an Any-keyed dict, which tools/dictprobe.c counts) */
-DynIter *pys_dyn_iter(Dyn *o);
+DynIter *pys_dyn_iter(Dyn *o);   /* runtime.py's, as pys_dyn_iter_box */
 Dyn *pys_dyn_next(DynIter *it);
+Dyn *pys_dyn_iter_box(Dyn *o);
 static I dyn_user_len(Dyn *o);
 I pys_rt_ocls(const char *d);   /* runtime.py's: an object's class number, from its id's digits */
 Str *pys_default_repr(Str *cls, void *p) {
@@ -3135,13 +3136,17 @@ _Noreturn NOMERGE void pys_rt_dyn_type_error(I m, Str *s, Dyn *x) {
   case 1: failf("TypeError: '%s' object is not subscriptable", DNAME(x));
   case 2: failf("TypeError: '%s' object does not support item assignment", DNAME(x));
   case 3: failf("TypeError: '%s' object doesn't support item deletion", DNAME(x));
+  case 5: failf("TypeError: iter() returned non-iterator of type '%s'", DNAME(x));
+  case 6: failf("TypeError: '%s' object is not iterable", DNAME(x));
+  case 7: failf("TypeError: '%s' object is not an iterator", DNAME(x));
+  case 8: failf("TypeError: '%s' object is not reversible", DNAME(x));
   }
   failf("TypeError: descriptor '%s' for 'list' objects doesn't apply to a '%s' object", s->s, DNAME(x));
 }
 /* Builtin iterators retain the original container and read its live items. Exhaustion is
    sticky, and releases that container. A custom iterator can recover after StopIteration;
    its callback therefore receives every next() call, even after it returned null. */
-struct DynIter { Dyn *o; I i, used, count, step; uint64_t left; int reverse, range, done; };
+struct DynIter { Dyn *o; I i, used, count, step, left, reverse, range, done; };   /* runtime.py's (RTRECORDS) */
 DSTR(dd_iter, "Q");
 DSTR(dn_listiter, "list_iterator"); DSTR(dn_tupleiter, "tuple_iterator");
 DSTR(dn_dictiter, "dict_keyiterator"); DSTR(dn_striter, "str_ascii_iterator");
@@ -3163,123 +3168,24 @@ static int dyn_builtin_iterable(Dyn *o) {
   return k == DK_LIST || k == DK_TUPLE || k == DK_DICT || k == DK_STR || k == DK_SET || k == DK_FSET;
 }
 static int dyn_iterable(Dyn *o) { return dyn_builtin_iterable(o) || DKIND(o) == DK_ITER || o->t->iter; }
-Dyn *pys_dyn_iter_check(Dyn *o) {
-  if (DKIND(o) != DK_ITER && !o->t->next) failf("TypeError: iter() returned non-iterator of type '%s'", DNAME(o));
-  return o;
+/* runtime.py's: a new iterator of o (zeroed: from the first item, or the last where reverse), the
+   iterators' DynTypes by number, and the calls of a class's __iter__ and __next__ */
+DynIter *pys_rt_dyniter_new(Dyn *o, I reverse) { DynIter *it = pys_alloc(sizeof(DynIter)); it->o = o; it->reverse = reverse; return it; }
+const DynType *pys_rt_dyntype_iter(I which) {
+  switch (which) {
+  case 0: return &dt_listiter;
+  case 1: return &dt_tupleiter;
+  case 2: return &dt_dictiter;
+  case 3: return &dt_striter;
+  case 4: return &dt_setiter;
+  case 5: return &dt_listrev;
+  case 6: return &dt_dictrev;
+  case 7: return &dt_reverse;
+  }
+  return &dt_rangeiter;
 }
-static DynIter *dyn_builtin_iter(Dyn *o, int reverse) {
-  DynIter *it = pys_alloc(sizeof(DynIter)); it->o = o; it->reverse = reverse;
-  I k = DKIND(o);
-  if (k == DK_DICT) {
-    Dict *d = (Dict *)o->v;
-    it->used = d->len;
-    if (reverse) it->i = d->n - 1;
-  } else if (k == DK_SET || k == DK_FSET) {
-    it->used = ((Set *)o->v)->len;   /* (its slots from the first: CPython's set iterator, which no reversed() makes) */
-  } else if (reverse) {
-    it->i = k == DK_LIST ? ((List *)o->v)->len - 1 : k == DK_TUPLE ? ((VTuple *)o->v)->len - 1 : ((Str *)o->v)->len;
-  }
-  return it;
-}
-Dyn *pys_dyn_iter_box(Dyn *o) {
-  if (DKIND(o) == DK_ITER) return o;
-  if (dyn_builtin_iterable(o)) {
-    const DynType *t = DKIND(o) == DK_LIST ? &dt_listiter : DKIND(o) == DK_TUPLE ? &dt_tupleiter : DKIND(o) == DK_DICT ? &dt_dictiter : dsetk(o) ? &dt_setiter : &dt_striter;
-    return pys_dyn_ref(t, dyn_builtin_iter(o, 0));
-  }
-  if (o->t->iter) return pys_dyn_iter_check(dyn_user_iter(o));
-  failf("TypeError: '%s' object is not iterable", DNAME(o));
-}
-DynIter *pys_dyn_iter(Dyn *o) {
-  if (DKIND(o) == DK_ITER) return (DynIter *)o->v;
-  if (dyn_builtin_iterable(o)) return dyn_builtin_iter(o, 0);
-  o = pys_dyn_iter_box(o);
-  if (DKIND(o) == DK_ITER) return (DynIter *)o->v;
-  DynIter *it = pys_alloc(sizeof(DynIter)); it->o = o;
-  return it;
-}
-Dyn *pys_dyn_next_box(Dyn *o) {
-  if (DKIND(o) == DK_ITER) return pys_dyn_next((DynIter *)o->v);
-  if (o->t->next) return dyn_user_next(o);
-  failf("TypeError: '%s' object is not an iterator", DNAME(o));
-}
-Dyn *pys_dyn_next(DynIter *it) {   /* the next item, or null at the end */
-  if (it->done) return 0;
-  if (it->range) {
-    if (!it->left) { it->done = 1; return 0; }
-    I v = it->i; it->left--;
-    it->i = (I)((uint64_t)it->i + (uint64_t)it->step);
-    return pys_dyn_int(v);
-  }
-  Dyn *o = it->o;
-  if (o->t->next) return dyn_user_next(o);
-  switch (DKIND(o)) {
-  case DK_LIST: {
-    List *l = (List *)o->v;
-    if (it->i >= 0 && it->i < l->len) {
-      Dyn *v = dyn_list_at(o, it->i); it->i += it->reverse ? -1 : 1; return v;
-    }
-    break;
-  }
-  case DK_TUPLE: {
-    VTuple *t = (VTuple *)o->v;
-    if (it->i >= 0 && it->i < t->len) {
-      Dyn *v = (Dyn *)t->a[it->i]; it->i += it->reverse ? -1 : 1; return v;
-    }
-    break;
-  }
-  case DK_DICT: {
-    Dict *d = (Dict *)o->v;
-    if (it->used != d->len) it->used = -1;   /* a size error stays an error even if the size is restored */
-    /* A size error stays live, but a keys-changed error exhausts the iterator.
-       Check the count here, after locating an entry, so both directions can
-       release their source before raising, as CPython does. */
-    I e = it->reverse ? pys_dict_prev(d, it->i, it->used, -1) : pys_dict_next(d, it->i, it->used, -1);
-    if (e < 0) break;
-    if (it->count >= it->used) {
-      it->done = 1; it->o = 0;
-      pys_fail("RuntimeError: dictionary keys changed during iteration");
-    }
-    it->i = e + (it->reverse ? -1 : 1); it->count++;
-    return (Dyn *)d->keys[e];
-  }
-  case DK_STR: {
-    Str *s = (Str *)o->v;
-    if (it->reverse) {
-      if (it->i <= 0) break;
-      it->i = pys_text_prev(s, it->i);
-      return dstr(pys_text_at(s, it->i));
-    }
-    if (it->i >= s->len) break;
-    Str *c = pys_text_at(s, it->i); it->i = pys_text_next(s, it->i);
-    return dstr(c);
-  }
-  case DK_SET: case DK_FSET: {
-    /* CPython's setiter_iternext: a change of size is an error, which stays one even if the size
-       is restored; else the element of the next slot that holds one, from where the last was */
-    Set *s = (Set *)o->v;
-    if (it->used != s->len) { it->used = -1; pys_fail("RuntimeError: Set changed size during iteration"); }
-    while (it->i <= s->mask && s->hs[it->i] == -1) it->i++;
-    if (it->i > s->mask) break;
-    return (Dyn *)s->keys[it->i++];
-  }
-  default: return pys_dyn_next_box(o);
-  }
-  it->done = 1; it->o = 0;
-  return 0;
-}
-Dyn *pys_dyn_reversed(Dyn *o) {
-  if (!dyn_builtin_iterable(o) || dsetk(o)) failf("TypeError: '%s' object is not reversible", DNAME(o));
-  const DynType *t = DKIND(o) == DK_LIST ? &dt_listrev : DKIND(o) == DK_DICT ? &dt_dictrev : &dt_reverse;
-  return pys_dyn_ref(t, dyn_builtin_iter(o, 1));
-}
-Dyn *pys_dyn_range_iter(I start, I stop, I step, I reverse) {
-  uint64_t n = (uint64_t)pys_range_len(start, stop, step);
-  DynIter *it = pys_alloc(sizeof(DynIter)); it->range = 1; it->left = n;
-  it->i = reverse && n ? (I)((uint64_t)start + (n - 1) * (uint64_t)step) : start;
-  it->step = reverse ? (I)(-(uint64_t)step) : step;
-  return pys_dyn_ref(&dt_rangeiter, it);
-}
+Dyn *pys_rt_dyn_user_iter(Dyn *o) { return dyn_user_iter(o); }
+Dyn *pys_rt_dyn_user_next(Dyn *o) { return dyn_user_next(o); }
 /* the box of slot v of descriptor d, of a fresh result that a builtin method gave (a str's split, a
    dict's items): a number, a str, a box, None or a value, a tuple of these (made one of boxes) */
 static Dyn *dyn_of(I v, const char *d) {
