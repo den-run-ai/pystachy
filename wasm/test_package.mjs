@@ -162,12 +162,13 @@ test("--check packs and checks a package given relative folders", (t) => {
   assert.equal(result.stdout, `version=${manifest.version}\ndist_tag=${distTag(manifest.version)}\ntarball=${join(work, "dist", `${manifest.name}-${manifest.version}.tgz`)}\n`);
 });
 
-// The Release workflow publishes the tarball by a path that npm reads as a file: npm reads a bare
-// relative one (dist/NAME.tgz) as a GitHub repository, which failed v0.8.0-alpha.2's first publish
+// The Release workflow publishes or stages the tarball by a path that npm reads as a file: npm reads
+// a bare relative one (dist/NAME.tgz) as a GitHub repository, which failed v0.8.0-alpha.2's first publish
 test("release.yml names the tarball it publishes as npm reads a file", (t) => {
   const workflow = readFileSync(join(root, ".github/workflows/release.yml"), "utf8");
-  const [, spec] = /\bnpm publish (\S+)/.exec(workflow);
-  assert.match(spec, /^(\.\/|\/|"\$)/);
+  const specs = [...workflow.matchAll(/\bnpm (?:stage )?publish (\S+)/g)].map(([, spec]) => spec);
+  assert.equal(specs.length, 2);
+  for (const spec of specs) assert.match(spec, /^(\.\/|\/|"\$)/);
   // (and the npm it installs publishes under a dist-tag by trusted publishing: 11.21.0 or later)
   const [, major, minor] = /npm install --global [^\n]*npm@(\d+)\.(\d+)\.\d+/.exec(workflow).map(Number);
   assert.ok(major > 11 || (major === 11 && minor >= 21), `npm ${major}.${minor}`);
@@ -178,7 +179,7 @@ test("release.yml names the tarball it publishes as npm reads a file", (t) => {
   }
   // (npm's own parser of package specs, as npm publish reads its argument)
   const npa = createRequire(import.meta.url)(join(npmRoot.stdout.trim(), "npm/node_modules/npm-package-arg"));
-  assert.equal(npa(spec.replaceAll("*", `${manifest.name}-${manifest.version}`)).type, "file");
+  for (const spec of specs) assert.equal(npa(spec.replaceAll("*", `${manifest.name}-${manifest.version}`)).type, "file");
   assert.equal(npa(`dist/${manifest.name}-${manifest.version}.tgz`).type, "git");
 });
 

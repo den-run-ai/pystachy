@@ -50,8 +50,8 @@ for its outward actions: merging, dispatching workflows and publishing.
    prerelease never moves `latest`.
 9. Dispatch **Release** again from a ref the `pypi` environment allows (so far
    `release/pypi-v0.2.0`), with the same `version` and `pypi` set to `publish`.
-   Dispatch it once more from `main` with `npm` set to `verify`, then `publish`, for code
-   mode's `pystachy` npm package.
+   Dispatch it once more from `main` with `npm` set to `verify`, then `stage` or `publish`,
+   for code mode's `pystachy` npm package; a maintainer approves a staged version on npmjs.com.
 
 ## Audit what was published
 

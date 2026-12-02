@@ -16,11 +16,11 @@ on:
         default: 'off'
         options: ['off', verify, publish]
       npm:
-        description: 'Verify or publish the code mode npm package from an existing GitHub release'
+        description: 'Verify, stage or publish the code mode npm package from an existing GitHub release'
         required: true
         type: choice
         default: 'off'
-        options: ['off', verify, publish]
+        options: ['off', verify, stage, publish]
 
 concurrency:
   group: release-${{ inputs.version || github.ref_name }}
@@ -139,7 +139,9 @@ jobs:
   # The code mode package that main's CI built and tested at the release commit, checked again
   # as npm installs it; only the separate publish job can reach the npm token.
   npm-build:
-    if: github.event_name == 'workflow_dispatch' && (inputs.npm == 'verify' || inputs.npm == 'publish')
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.npm == 'verify' || inputs.npm == 'stage' || inputs.npm == 'publish')
     name: Verify the code mode npm package
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -217,9 +219,9 @@ jobs:
           retention-days: 14
 
   npm-publish:
-    if: inputs.npm == 'publish'
+    if: inputs.npm == 'stage' || inputs.npm == 'publish'
     needs: npm-build
-    name: Publish the verified package to npm
+    name: ${{ inputs.npm == 'stage' && 'Stage' || 'Publish' }} the verified package on npm
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
@@ -247,20 +249,29 @@ jobs:
           node -e 'const [major, minor] = process.versions.node.split(".").map(Number);
             if (major < 22 || (major === 22 && minor < 14)) throw new Error("Node " + process.version + " is older than 22.14.0");'
           npm install --global --no-audit --no-fund npm@11.21.2
-      - name: Publish it with provenance under its dist-tag
+      # Staging needs no one-time password, so any token that can write the package can stage it,
+      # the first version included; a maintainer approves it on npmjs.com (docs/releasing.md).
+      - name: ${{ inputs.npm == 'stage' && 'Stage' || 'Publish' }} it with provenance under its dist-tag
         working-directory: npm
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           DIST_TAG: ${{ needs.npm-build.outputs.dist_tag }}
+          NPM_MODE: ${{ inputs.npm }}
         run: |
           npmrc="$RUNNER_TEMP/publish.npmrc"
           : > "$npmrc"
           # (the token, for a package without a trusted publisher yet: the first publish)
           if [ -n "$NPM_TOKEN" ]; then printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$npmrc"; fi
           # (./: npm reads a bare dist/NAME.tgz as a GitHub repository, wasm/test_package.mjs)
-          npm publish ./dist/*.tgz --userconfig "$npmrc" --provenance --access public --tag "$DIST_TAG"
+          if [ "$NPM_MODE" = stage ]; then
+            npm stage publish ./dist/*.tgz --userconfig "$npmrc" --provenance --access public --tag "$DIST_TAG"
+            echo "Staged pystachy@$PACKAGE_VERSION: approve it under Staged Packages on npmjs.com." >> "$GITHUB_STEP_SUMMARY"
+          else
+            npm publish ./dist/*.tgz --userconfig "$npmrc" --provenance --access public --tag "$DIST_TAG"
+          fi
           rm -f "$npmrc"
       - name: Check that the registry serves that tarball
+        if: inputs.npm == 'publish'
         working-directory: npm
         run: |
           tarball=(dist/*.tgz)
@@ -276,7 +287,7 @@ jobs:
   prepare:
     if: >-
       inputs.pypi != 'verify' && inputs.pypi != 'publish' &&
-      inputs.npm != 'verify' && inputs.npm != 'publish'
+      inputs.npm != 'verify' && inputs.npm != 'stage' && inputs.npm != 'publish'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
