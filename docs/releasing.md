@@ -63,9 +63,8 @@ Changed package contents require a new version; existing PyPI files are not repl
 
 The `pystachy` npm package is [code mode](../wasm/package/README.md): the source compiler and
 runtime as WebAssembly. CI on a `main` push builds and tests it as the `pystachy-npm` artifact.
-Publishing needs an npm access token that can publish `pystachy`, stored as the `NPM_TOKEN`
-Actions secret, preferably on a GitHub environment named `npm` with deployment restrictions
-like `pypi`'s; only the publish job reads it.
+The publish job runs in a GitHub environment named `npm`, with deployment restrictions like
+`pypi`'s, and publishes by npm's trusted publishing once the package names it.
 
 Run **Release** manually with a published tag and set `npm` to `verify` or `publish`. As on
 the PyPI path, the tag, `VERSION`, release commit and successful main CI must agree. The
@@ -74,9 +73,16 @@ version against the tag, packs it, installs the tarball offline into an empty pr
 the package README's example and each export by name. The publish job checks that tarball's
 hash, publishes it with provenance and confirms that the registry serves it. A prerelease
 publishes under its stage's dist-tag (`alpha`, `beta`, `rc`), so `npm install pystachy` takes
-only stable versions. A published version cannot be replaced. npm's trusted publishing
-(OIDC) could replace the token once the package exists; it needs npm 11.5.1 or later in the
-workflow.
+only stable versions. A published version cannot be replaced.
+
+The job installs npm 11.5.1 or later, which exchanges the job's GitHub identity token for a
+short-lived publish token. A trusted publisher can only be set on a package that exists, so
+the first version needs an npm token that can publish `pystachy` without a one-time
+password, stored as the `npm` environment's `NPM_TOKEN` secret (or a manual `npm publish`
+with one). Then, on npmjs.com, open the package's **Settings**, add a **Trusted Publisher**
+for GitHub Actions with repository `den-run-ai/pystachy`, workflow `release.yml` and
+environment `npm`, set publishing access to require two-factor authentication and disallow
+tokens, and delete the `NPM_TOKEN` secret.
 
 ## Release stages
 

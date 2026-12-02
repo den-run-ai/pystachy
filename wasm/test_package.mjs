@@ -165,8 +165,12 @@ test("--check packs and checks a package given relative folders", (t) => {
 // The Release workflow publishes the tarball by a path that npm reads as a file: npm reads a bare
 // relative one (dist/NAME.tgz) as a GitHub repository, which failed v0.8.0-alpha.2's first publish
 test("release.yml names the tarball it publishes as npm reads a file", (t) => {
-  const [, spec] = /\bnpm publish (\S+)/.exec(readFileSync(join(root, ".github/workflows/release.yml"), "utf8"));
+  const workflow = readFileSync(join(root, ".github/workflows/release.yml"), "utf8");
+  const [, spec] = /\bnpm publish (\S+)/.exec(workflow);
   assert.match(spec, /^(\.\/|\/|"\$)/);
+  // (and the npm it installs publishes by trusted publishing, which needs 11.5.1 or later)
+  const [, major, minor] = /npm install --global [^\n]*npm@(\d+)\.(\d+)\.\d+/.exec(workflow).map(Number);
+  assert.ok(major > 11 || (major === 11 && minor >= 5), `npm ${major}.${minor}`);
   const npmRoot = spawnSync("npm", ["root", "-g"], { encoding: "utf8" });
   if (npmRoot.status !== 0) {
     t.skip("npm is not installed");
