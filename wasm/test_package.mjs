@@ -144,6 +144,22 @@ test("--check packs and checks a package given relative folders", (t) => {
   assert.equal(result.stdout, `version=${manifest.version}\ndist_tag=${distTag(manifest.version)}\ntarball=${join(work, "dist", `${manifest.name}-${manifest.version}.tgz`)}\n`);
 });
 
+// The Release workflow publishes the tarball by a path that npm reads as a file: npm reads a bare
+// relative one (dist/NAME.tgz) as a GitHub repository, which failed v0.8.0-alpha.2's first publish
+test("release.yml names the tarball it publishes as npm reads a file", (t) => {
+  const [, spec] = /\bnpm publish (\S+)/.exec(readFileSync(join(root, ".github/workflows/release.yml"), "utf8"));
+  assert.match(spec, /^(\.\/|\/|"\$)/);
+  const npmRoot = spawnSync("npm", ["root", "-g"], { encoding: "utf8" });
+  if (npmRoot.status !== 0) {
+    t.skip("npm is not installed");
+    return;
+  }
+  // (npm's own parser of package specs, as npm publish reads its argument)
+  const npa = createRequire(import.meta.url)(join(npmRoot.stdout.trim(), "npm/node_modules/npm-package-arg"));
+  assert.equal(npa(spec.replace("*", `${manifest.name}-${manifest.version}`)).type, "file");
+  assert.equal(npa(`dist/${manifest.name}-${manifest.version}.tgz`).type, "git");
+});
+
 test("a prerelease publishes under its own dist-tag", () => {
   assert.deepEqual(["0.8.0-alpha.2", "1.0.0-rc.1", "1.0.0"].map(distTag), ["alpha", "rc", "latest"]);
 });
