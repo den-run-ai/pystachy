@@ -189,7 +189,7 @@ class WasmBackend:
         # without a fallback, which alone may lower; were that to change, this fails the compile)
         consume = not self.fallback
         try:
-            return Emitter(wasm_module(gen, consume), self.standard_exceptions, self.guest_roots).module()
+            return Emitter(wasm_module(gen, consume), self.standard_exceptions, self.guest_roots, consume).module()
         except Refused as exc:
             return WasmRefusal(exc.what, gen.lower_program() if self.fallback else "")
         except diagnostics.Rejoin as exc:

@@ -65,7 +65,7 @@ def safepoint() -> None:
     # reachable. Natively a collection if one is due, which allocation has already started;
     # CPython runs none
     if sys.implementation.name == "pystachy":
-        gc._safepoint()
+        gc._safepoint()  # type: ignore[attr-defined]  # (lib/_pystachy_gc.py's: CPython's gc has none)
 
 
 def timing_start() -> float:

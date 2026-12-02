@@ -1306,8 +1306,11 @@ def drop_function(name: str, handle: str, counted: bool, m: Module) -> Func:
 # ---------- emission ----------
 
 class Emitter:
-    def __init__(self, m: Module, standard_exceptions: bool = False, guest_roots: bool = False):
+    def __init__(self, m: Module, standard_exceptions: bool = False, guest_roots: bool = False, release_blocks: bool = False):
         self.m = m
+        # release_blocks: empty each function's blocks once emitted (tools/wasm_from_source.py without a
+        # fallback, whose module nothing reads afterwards; tests read them)
+        self.release_blocks = release_blocks
         self.funcs: list[Func] = []
         self.generator_targets: dict[str, str] = {}
         self.generator_handles: set[str] = set()
@@ -3457,7 +3460,8 @@ class Emitter:
             bodies.append(self.function(fn))
             # (nothing reads an emitted function's instructions again, nor the values its calls keep,
             # Inst.keep: its name, signature and attributes stay for the functions after it)
-            fn.blocks = []
+            if self.release_blocks:
+                fn.blocks = []
             safepoint()
         if self.callbacks or self.m.roots or self.guest_roots or self.rtdata_refs:
             own.append(self.types.of([], []))
