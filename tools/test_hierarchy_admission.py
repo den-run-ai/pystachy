@@ -115,6 +115,26 @@ class HierarchyAdmissionTests(unittest.TestCase):
         self.assertTrue(ir)
         self.assertNotIn("hierlib$Invalid", generators[-1].hierarchies)
 
+    def test_unused_nested_functions_and_lambdas_admit_nothing(self):
+        # (a called function's nested function and lambda run only where called: what their
+        # bodies name is not reached, so Invalid, whose score() would not compile, stays deferred)
+        for inner in ("    def inner() -> int:\n        return Invalid([1]).score()\n",
+                      "    f = lambda: Invalid([1]).score()\n"):
+            with self.subTest(inner=inner):
+                source = ("from hierlib import Total, Invalid\n\n\ndef run() -> int:\n" + inner + "    return 2\n\n\n"
+                          "print(run(), Total([2]).score())\n")
+                ir, generators = self.compile(source)
+                self.assertTrue(ir)
+                self.assertNotIn("hierlib$Invalid", generators[-1].hierarchies)
+
+    def test_a_called_nested_function_still_admits_at_its_use(self):
+        # (the scan skips nested bodies; the first use requests the hierarchy as before)
+        source = ("from hierlib import Total, Bonus\n\n\ndef run() -> int:\n    def inner() -> int:\n"
+                  "        return Bonus([1], 2).score()\n    return inner()\n\n\nprint(run(), Total([2]).score())\n")
+        ir, generators = self.compile(source)
+        self.assertTrue(ir)
+        self.assertIn("hierlib$Bonus", generators[-1].hierarchies)
+
     def test_a_use_the_scan_misses_still_requests_its_hierarchy(self):
         # Without the scan, the first use requests the hierarchy while compiling, as before
         def no_scan(self, mods):

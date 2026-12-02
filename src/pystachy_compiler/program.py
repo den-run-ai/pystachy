@@ -1099,14 +1099,14 @@ def gen_request_hierarchy(self, name: str) -> None:
 
 def named_in(n: Node, out: dict[str, bool], skip_bodies: bool) -> None:
     # the names that code n reads (name nodes, which the loader qualifies), but in the bodies of
-    # the functions and classes it defines where skip_bodies (their code runs only where called);
-    # an import binds names without using them
+    # the functions, lambdas and classes it defines where skip_bodies (their code runs only where
+    # called); an import binds names without using them
     if n.kind == "import":
         return
     if n.kind == "name":
         out[n.s] = True
     for k in n.kids:
-        if skip_bodies and (k.kind == "def" or k.kind == "class" or k.kind == "subclass"):
+        if skip_bodies and (k.kind == "def" or k.kind == "class" or k.kind == "subclass" or k.kind == "lambda"):
             continue
         named_in(k, out, skip_bodies)
 
@@ -1148,9 +1148,11 @@ def gen_admit_named_hierarchies(self, mods: list[Mod]) -> None:
         if x in seen or x not in defs:
             continue
         seen[x] = True
-        here: dict[str, bool] = {}
-        named_in(defs[x], here, False)
-        for y in here:
+        called: dict[str, bool] = {}
+        # (its body, but not the bodies of the functions and classes it defines, which run only
+        # where called: a nested function nothing calls must not admit what it names)
+        named_in(defs[x], called, True)
+        for y in called:
             if y not in names:
                 names[y] = True
                 work.append(y)
