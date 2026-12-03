@@ -2222,6 +2222,14 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
         self.eh = True
     if any(defines(m.body, "__len__") for m in mods) and any(defines(m.body, "__iter__") for m in mods):
         self.eh = True  # typed consumers also ignore TypeError from optional length hints
+    if any(defines(m.body, "__getattr__") for m in mods) or (len(props) > 0 and any(module_reads(m.body, "getattr") or module_reads(m.body, "hasattr") for m in mods)):
+        # A class's __getattr__ answers a read of a name its object lacks, and a read that may
+        # reach it, or a property's getter, catches the AttributeError that the getter or the
+        # hook raises, as getattr() with a default and hasattr() do (reflection.py)
+        self.eh = True
+    if dynamic_program() and any(m.name not in [ITERS, RANGES] and defines(m.body, "__iter__") for m in mods):
+        # (a dynamic slice of a user object whose first __iter__ may raise TypeError: slice_source)
+        self.eh = True
     if not self.eh and len([m for m in mods if defines(m.body, "__next__")]) > 0:
         # a __next__ method's StopIteration is caught where a loop (or unpacking, in, a consumer)
         # takes the items of an object through its __iter__ (obj_iterator, the only way to an

@@ -241,7 +241,15 @@ static inline int opt_in(void) { if (pys_plain) opt_in_trap(); return 1; }
 #define SMALL 8200                     /* largest size class */
 #define MQ 16                          /* ranges marking prefetches before it scans them (a power of two) */
 #define NK 80                          /* free lists: 40 classes x {scanned, atomic} */
+#ifdef WASI_GC_SAFEPOINTS
+/* The compiler built as Wasm (below): its heap is linear memory, which never gives a page back, so the
+   heap's peak is what a compile costs its host, and most compiles allocate less than 32 MiB in all: one
+   that imports json took 30.6 MiB without ever collecting, and takes 19.9 MiB with one collection of
+   4 ms; one that imports re goes from 73 MiB to 52 MiB for seven collections more (0.07 s in 0.8 s) */
+#define GC_MIN ((I)16 << 20)
+#else
 #define GC_MIN ((I)32 << 20)           /* least allocation between collections */
+#endif
 #define BIG_MIN ((I)4 << 20)           /* least pointer-free large-object allocation between them */
 typedef uintptr_t __attribute__((may_alias)) W;   /* a heap or stack word: aliases every type */
 typedef struct Seg Seg;
@@ -303,6 +311,14 @@ static I gc_allocd, gc_limit = GC_MIN, gc_live, gc_heap, gc_peak, gc_n, gc_ns, g
 static I gc_big, gc_big_limit = BIG_MIN;   /* pointer-free large-object bytes handed out since the last collection */
 static I gc_ext;                       /* malloc'd bytes that heap objects hold: open files' buffers (see I/O) */
 static int gc_off, gc_stats, gc_busy;   /* gc_busy: a collection is running */
+/* WASI_GC_SAFEPOINTS (wasm/build.sh compiler-wasm): only pys_gc_safepoint and pys_gc_collect start a
+   collection, never an allocation or an open, so that wasm/spill_roots.py keeps frames only on the calls
+   that can reach them: the compiler built as Wasm collects at its safe points alone */
+#ifdef WASI_GC_SAFEPOINTS
+#define GC_AUTO 0
+#else
+#define GC_AUTO 1
+#endif
 /* GC_NO_ROOT(gc_bottom): stack boundary; mark_roots scans the stack range explicitly. */
 static char *gc_bottom;                /* the stack is scanned from the collector up to here */
 /* How far past sb, the frame address of @main or of an extension's outermost entry (pys_enter),
@@ -469,9 +485,12 @@ static I os_page(void) {               /* the system's page size; 0 if unusable 
 static void heap_add(I bytes) { if ((gc_heap += bytes) > gc_peak) gc_peak = gc_heap; }
 static char *map_pages(I bytes) {      /* bytes (whole system pages) of zero pages, aligned to REGION */
 #ifdef __wasi__
-  /* (WASI, wasm/README.md: linear memory has no mappings; the C library's allocator gives the aligned
-     pages, and munmap, of a whole mapping only, frees them: wasm/wasi_stubs.c) */
-  char *z = aligned_alloc(REGION, (size_t)bytes);
+  /* (WASI, wasm/README.md: linear memory has no mappings; the C library's allocator gives the
+     pages, and munmap, of a whole mapping only, frees them: wasm/wasi_stubs.c. Aligned to a page of
+     the collector's map, as the static first region is: nothing there needs a region's own alignment,
+     and aligned_alloc(REGION) left the 2 MiB before each region unused, so that linear memory grew
+     to twice the heap) */
+  char *z = aligned_alloc(PAGE, (size_t)bytes);
   if (!z) oom();
   return memset(z, 0, (size_t)bytes);
 #endif
@@ -776,7 +795,7 @@ __attribute__((noinline)) static void *big_new(I n, int how) {
 }
 static void refill(int k) {            /* give free list k more free slots */
   Seg *s = avail[k];
-  if (!s && !gc_off && gc_allocd >= gc_limit) { collect(); s = avail[k]; }
+  if (GC_AUTO && !s && !gc_off && gc_allocd >= gc_limit) { collect(); s = avail[k]; }
   if (!s) s = chunk_new(k);
   I sz = s->size;
   if (~s->free) {                      /* the slots the last sweep freed */
@@ -797,9 +816,9 @@ static void refill(int k) {            /* give free list k more free slots */
 __attribute__((noinline)) static void *gc_slow(I n, int how) {
   int atomic = how & 1;
   if ((uint64_t)n > (uint64_t)1 << 40) oom();
-  if (gc_stress && ++gc_tick >= gc_stress) { gc_tick = 0; collect(); }
+  if (GC_AUTO && gc_stress && ++gc_tick >= gc_stress) { gc_tick = 0; collect(); }
   if (n >= SMALL) {                    /* large object */
-    if (!gc_off && (gc_allocd + n >= gc_limit ||
+    if (GC_AUTO && !gc_off && (gc_allocd + n >= gc_limit ||
         (gc_big + (atomic ? n : 0) >= gc_big_limit && 2 * gc_big >= gc_allocd))) collect();
     return big_new(n, how);
   }
@@ -4013,12 +4032,12 @@ File *pys_open(Str *path, Str *mode, Str *enc, Str *nl, I buffering) {   /* CPyt
   if (!(x + r + w + a)) pys_fail("ValueError: Must have exactly one of create/read/write/append mode and at most one plus");
   io_in();
   struct stat st;
-  if (nfiles && !gc_off && !stat(path->s, &st) && writing(st.st_dev, st.st_ino))   /* a writer to this file that */
+  if (GC_AUTO && nfiles && !gc_off && !stat(path->s, &st) && writing(st.st_dev, st.st_ino))   /* a writer to this file that */
     collect();                         /* nothing refers to any more has been closed by CPython: a collection closes it first */
   char m[4] = {x || w ? 'w' : r ? 'r' : 'a', plus ? '+' : 0, 0, 0};
   if (x) m[plus ? 2 : 1] = 'x';        /* glibc: O_EXCL */
   FILE *f = fopen(path->s, m);
-  if (!f && (errno == EMFILE || errno == ENFILE) && !gc_off) { collect(); f = fopen(path->s, m); }   /* unreachable files closed */
+  if (GC_AUTO && !f && (errno == EMFILE || errno == ENFILE) && !gc_off) { collect(); f = fopen(path->s, m); }   /* unreachable files closed */
   if (!f) oserr(path->s);
   file_cloexec(f, path);
   if (fstat(fileno(f), &st)) memset(&st, 0, sizeof st);
@@ -4035,7 +4054,7 @@ File *pys_open(Str *path, Str *mode, Str *enc, Str *nl, I buffering) {   /* CPyt
   if (o->wr) {                         /* buffering=1, or -1 on a terminal: line buffered */
     I bs = buffering > 1 ? buffering : st.st_blksize > 1 ? st.st_blksize : 8192;
     o->lb = buffering == 1 || (buffering < 0 && isatty(fileno(f)));
-    if (!gc_off && gc_allocd + 8192 + bs >= gc_limit) collect();   /* its buffers are heap bytes: as gc_slow */
+    if (GC_AUTO && !gc_off && gc_allocd + 8192 + bs >= gc_limit) collect();   /* its buffers are heap bytes: as gc_slow */
     setbuf1(o, bs);
   }
   if (a) fseek(f, 0, SEEK_END);        /* CPython starts an append file at its end */
@@ -4283,12 +4302,12 @@ File *pys_bopen(Str *path, Str *mode, Str *enc, Str *errs, Str *nl, I buffering)
   if (!(x + r + w + a)) pys_fail("ValueError: Must have exactly one of create/read/write/append mode and at most one plus");
   io_in();
   struct stat st;
-  if (nfiles && !gc_off && !stat(path->s, &st) && writing(st.st_dev, st.st_ino))   /* as pys_open: a writer to this */
+  if (GC_AUTO && nfiles && !gc_off && !stat(path->s, &st) && writing(st.st_dev, st.st_ino))   /* as pys_open: a writer to this */
     collect();                         /* file that nothing refers to any more has been closed by CPython */
   char m[4] = {x || w ? 'w' : r ? 'r' : 'a', plus ? '+' : 0, 0, 0};
   if (x) m[plus ? 2 : 1] = 'x';        /* glibc: O_EXCL */
   FILE *f = fopen(path->s, m);
-  if (!f && (errno == EMFILE || errno == ENFILE) && !gc_off) { collect(); f = fopen(path->s, m); }
+  if (GC_AUTO && !f && (errno == EMFILE || errno == ENFILE) && !gc_off) { collect(); f = fopen(path->s, m); }
   if (!f) oserr(path->s);
   file_cloexec(f, path);
   if (fstat(fileno(f), &st)) memset(&st, 0, sizeof st);
@@ -4300,7 +4319,7 @@ File *pys_bopen(Str *path, Str *mode, Str *enc, Str *errs, Str *nl, I buffering)
   if (!buffering) setvbuf(f, 0, _IONBF, 0);
   else {                               /* buffering=, when above 1, else st_blksize bytes (1 is the program's error) */
     I bs = buffering > 1 ? buffering : st.st_blksize > 1 ? st.st_blksize : 8192;
-    if (!gc_off && gc_allocd + bs >= gc_limit) collect();   /* its buffer is heap bytes: as gc_slow */
+    if (GC_AUTO && !gc_off && gc_allocd + bs >= gc_limit) collect();   /* its buffer is heap bytes: as gc_slow */
     setbuf1(o, bs);
   }
   if (a) fseeko(f, 0, SEEK_END);       /* FileIO starts an append file at its end */
@@ -8126,7 +8145,7 @@ I pys_track(void *o, I v, I n) {
      near INT64_MAX, which a __sizeof__ that lies gives, overflowed it, and no collection started again, #1584) */
   I add = n > 0 ? n : 0;
   gc_allocd = add < INT64_MAX / 2 - TRK_BYTES - gc_allocd ? gc_allocd + TRK_BYTES + add : INT64_MAX / 2;
-  if (!gc_off && gc_allocd >= gc_limit) collect();   /* (as an allocation of that size would: o is live in the caller) */
+  if (GC_AUTO && !gc_off && gc_allocd >= gc_limit) collect();   /* (as an allocation of that size would: o is live in the caller) */
   I i = trk_free;
   if (i >= 0) trk_free = trk[i].v;
   else {
@@ -8146,6 +8165,14 @@ static void trk_sweep(void) {          /* after marking */
 }
 I pys_collected(void) { return ndq ? dq[--ndq] : 0; }   /* a value whose owner a collection found dropped, once; 0: none */
 void pys_gc_collect(void) { if (!gc_off) collect(); }   /* gc.collect() (lib/_pystachy_gc.py): a collection now, but for PYSTACHY_GC=off */
+/* gc._safepoint() (lib/_pystachy_gc.py), which the compiler calls between statements, modules and functions
+   (utils.safepoint): a collection if as much has been allocated since the last as an allocation would start one
+   for, which elsewhere it already has; with WASI_GC_SAFEPOINTS, where nothing else collects, at each one under
+   PYSTACHY_GC_STRESS */
+void pys_gc_safepoint(void) {
+  if (!gc_off && (gc_allocd >= gc_limit || (gc_big >= gc_big_limit && 2 * gc_big >= gc_allocd) || (!GC_AUTO && gc_stress)))
+    collect();
+}
 static I trk_report(I *ex) { *ex = trk_exit; return trk ? trk_gc : -1; }
 I pys_trk_pop(void) {                  /* at exit (pyembed.c): every value not released yet, then 0 */
   static I i = -1;

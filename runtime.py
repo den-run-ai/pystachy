@@ -10788,7 +10788,7 @@ def pys_dyn_range_iter(start: int, stop: int, step: int, reverse: int) -> _rt.Pt
     it = pys_rt_dyniter_new(_rt.nil(), 0)
     _rt.set(it, "DynIter.range", 1)
     _rt.set(it, "DynIter.left", n)
-    _rt.set(it, "DynIter.i", _rt.wrap_add(start, _rt.wrap_mul(n - 1, step)) if reverse != 0 and n != 0 else start)
+    _rt.set(it, "DynIter.i", _rt.wrap_add(start, _rt.wrap_mul(_rt.wrap_sub(n, 1), step)) if reverse != 0 and n != 0 else start)
     _rt.set(it, "DynIter.step", _rt.wrap_sub(0, step) if reverse != 0 else step)
     return pys_dyn_ref(pys_rt_dyntype_iter(8), it)
 

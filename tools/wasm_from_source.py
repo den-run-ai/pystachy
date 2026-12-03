@@ -13,13 +13,17 @@ from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.ir import IFn, Ins, slot_register
 from src.pystachy_compiler.lexer import host_text
 from src.pystachy_compiler.specs import OPS
+from src.pystachy_compiler.syntax import NOKIDS, Node
+from src.pystachy_compiler.utils import safepoint
 from wasm.tir_wasm import Block, ClassDecl, Const, Emitter, Func, Inst, Module, Operand, Refused, standard_eh
 
 
 def instruction(i: Ins) -> Inst:
     out = Inst(i.op)
-    out.res = [f"%t{n}" for n in i.r]
-    out.args = [Operand(v.t, v.v) for v in i.a]
+    if len(i.r) > 0:
+        out.res = [f"%t{n}" for n in i.r]
+    if len(i.a) > 0:
+        out.args = [Operand(v.t, v.v) for v in i.a]
     out.targets = i.b
     out.t = i.t
     out.line = i.line
@@ -33,11 +37,11 @@ def instruction(i: Ins) -> Inst:
             if key == "operator":
                 out.operator = i.s
             else:
-                out.fields[key] = i.s
+                out.own_fields()[key] = i.s
         elif field[0] == "k" and i.k != 0:
-            out.fields[key] = str(i.k)
+            out.own_fields()[key] = str(i.k)
         elif field[0] == "x" and i.x != "":
-            out.fields[key] = i.x
+            out.own_fields()[key] = i.x
     return out
 
 
@@ -82,7 +86,19 @@ def function(fn: IFn, closed: bool, exceptions: bool) -> Func:
     return out
 
 
-def wasm_module(gen: Gen) -> Module:
+def release_tree(n: Node) -> None:
+    # unlink a syntax tree's nodes from one another: whatever still holds one of them (a FnInfo
+    # its def, whose line and kind function() reads) then holds that node alone
+    for k in n.kids:
+        release_tree(k)
+    n.kids = NOKIDS
+
+
+def wasm_module(gen: Gen, consume: bool) -> Module:
+    # consume: nothing lowers this program after the emitter (no LLVM fallback), so the frontend's
+    # syntax trees go before the conversion, and each function's typed IR once it is converted, as
+    # Gen.lower_program leaves a function it has lowered. A compile that imports logging holds 32 MiB
+    # of them, of 50 MiB in all, when the backend starts, and the emitter's module takes 36 MiB more
     if gen.pipeline.stage != "finalize" or gen.pipeline.active != "":
         raise Refused("typed IR is not finalized")
     # (for tests of the LLVM route, which no Python construct is sure to take: refuse every module)
@@ -92,6 +108,13 @@ def wasm_module(gen: Gen) -> Module:
         raise Refused("module requires extension exports or runtime mode")
     if len(gen.externs) != 0:
         raise Refused("module declaration extern")
+    if consume:
+        for body in gen.clsbodies:
+            release_tree(body)
+        for name in gen.funcs:
+            release_tree(gen.funcs[name].node)  # (a template's instance has a tree of its own)
+        for fn in gen.fns:
+            release_tree(fn.f.node)
     m = Module()
     m.attrs["complete"] = ""
     # (as typed_ir_text prints them: dynamic gives defs the identity ABI, tir_wasm.identity_params)
@@ -137,6 +160,13 @@ def wasm_module(gen: Gen) -> Module:
     m.builtkinds = gen.builtkinds
     for fn in gen.fns:
         m.funcs.append(function(fn, fn.f.ll in gen.rdpass, gen.eh))
+        if consume:
+            fn.blocks = []
+            fn.slots = []
+            fn.loops = []
+            fn.cold = {}
+            fn.fa = {}
+        safepoint()
     return m
 
 
@@ -153,10 +183,19 @@ class WasmBackend:
         self.guest_roots = os.getenv("WASM_GUEST_ROOTS") != "0"
 
     def lower(self, gen: Gen) -> bytearray | WasmRefusal:
+        # (compile_program calls this inside its attempt loop, and a Rejoin restarts the compile on the
+        # trees as loaded: without a fallback, wasm_module releases them, past any write log, so a
+        # restart after that point would compile damaged trees. Nothing past typed_program raises one
+        # without a fallback, which alone may lower; were that to change, this fails the compile)
+        consume = not self.fallback
         try:
-            return Emitter(wasm_module(gen), self.standard_exceptions, self.guest_roots).module()
+            return Emitter(wasm_module(gen, consume), self.standard_exceptions, self.guest_roots, consume).module()
         except Refused as exc:
             return WasmRefusal(exc.what, gen.lower_program() if self.fallback else "")
+        except diagnostics.Rejoin as exc:
+            if consume:
+                raise RuntimeError("internal error: a compile restarted after the Wasm backend released its syntax trees") from exc
+            raise
 
 
 def write_stdout(data: bytes) -> None:

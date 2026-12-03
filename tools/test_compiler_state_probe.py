@@ -545,12 +545,14 @@ probe("tools/fixtures/compiler_state_dry_template.py")
         case = "tests/programs/inference/dynany_eq_restart_global.py"
         observed = self.run_probe(case)
         self.assertEqual(observed["ir_sha256"], self.run_probe(case, True)["ir_sha256"])
-        self.assertGreater(len(observed["passes"]), 1)
-        last = observed["passes"][-1]
-        self.assertEqual(last["outcome"], "returned")
-        self.assertEqual(last["declined_in"], ["A.__eq__"])
-        self.assertEqual(observed["passes"][0]["global_types"]["xs"], "list[int]")
-        self.assertEqual(last["global_types"]["xs"], "list[str]")
+        # A.__eq__'s attempt types xs as list[int] before it is declined. Its function is compiled
+        # again in the same pass (Gen.redeclined), with that type taken back (Gen.tried_back), so
+        # B.__eq__ still types xs as list[str]
+        [only] = observed["passes"]
+        self.assertEqual(only["outcome"], "returned")
+        self.assertEqual(only["declined_in"], [])
+        self.assertEqual(only["new_declines"], ["A.__eq__"])
+        self.assertEqual(only["global_types"]["xs"], "list[str]")
         result = subprocess.run([sys.executable, str(ROOT / case)], text=True,
                                 capture_output=True, timeout=10, check=True)
         self.assertEqual(result.stdout, "True\n")

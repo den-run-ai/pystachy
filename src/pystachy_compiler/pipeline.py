@@ -14,7 +14,7 @@ from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import RENAMED
 from src.pystachy_compiler.optimizations import call_counts
 from src.pystachy_compiler.syntax import Node
-from src.pystachy_compiler.utils import fxs, timing_end, timing_start
+from src.pystachy_compiler.utils import fxs, safepoint, timing_end, timing_start
 
 
 STAGE_PREDECESSORS: dict[str, str] = {
@@ -131,6 +131,7 @@ def gen_optimize_program(self) -> None:
         for fn in self.fns:
             if self.optimize(fn, on) > 0:
                 changed = True  # optimize verifies each changed pass when checks are enabled
+            safepoint()  # (the passes' tables for one function go before the next one's are made)
         if changed and dump:
             self.effects()  # (what the passes left: tests/ir/*.fx pin them)
     timing_end(phase + ".optimize", started)
@@ -149,6 +150,7 @@ def gen_finalize_program(self) -> None:
             self.eh_ir(fn)
             if chk:
                 self.verify(fn, True)
+            safepoint()
     if dump:
         for fn in self.fns:
             print(f"{fn.f.ll}: {fxs(fn.fx)}".rstrip(), file=sys.stderr)
