@@ -3,7 +3,7 @@
 # Delete this workflow after removing that required status check.
 name: DCO (legacy)
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 permissions:
   contents: read
@@ -11,7 +11,7 @@ jobs:
   dco:
     name: DCO certified (fork pull requests)
     # False for this workflow's only event; avoid actionlint's literal-condition error.
-    if: github.event_name != 'pull_request_target'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:

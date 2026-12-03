@@ -383,11 +383,11 @@ FLOATINFO: dict[str, str] = {"sys.float_info.max": "1.7976931348623157e+308", "s
                              "sys.float_info.mant_dig": "53", "sys.float_info.epsilon": "2.220446049250313e-16",
                              "sys.float_info.radix": "2", "sys.float_info.rounds": "1"}
 # sys.platform as the runtime reports it (pys_platform() in runtime.c) on the system the compiler
-# runs on, which is the one it compiles for, and sys.implementation.name: tests of them, and of
-# os.name (OSCONST), in if statements and conditional expressions are decided at compile time
+# runs on, the default target (a Wasm frontend sets Loader.platform), and sys.implementation.name:
+# tests of them and of os.name (OSCONST), in if statements and conditional expressions, are decided at compile time
 # (Loader.platform_test())
 PLATFORM = "unknown"
-for _k in ("linux", "darwin", "freebsd"):
+for _k in ("linux", "darwin", "freebsd", "wasi"):
     if sys.platform.startswith(_k):
         PLATFORM = _k
 IMPLEMENTATION = "pystachy"

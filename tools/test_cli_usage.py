@@ -188,6 +188,26 @@ class CommandLine(unittest.TestCase):
                                extra={"PYSTACHY_AOT_OPT": "9"})
         self.assertEqual(result.stderr, "g.py:0: error: PYSTACHY_AOT_OPT must be 0, 1 or 2\n")
 
+    def test_ir_can_select_wasi_without_changing_the_native_default(self):
+        self.source.write_text('import sys\nif sys.platform == "wasi":\n    print("wasi-selected")\n'
+                               'else:\n    print("native-selected")\n')
+        native = self.pystachy("ir", "g.py")
+        wasm = self.pystachy("ir", "g.py", "--target-platform", "wasi")
+        self.assertEqual((wasm.returncode, wasm.stderr), (0, ""))
+        self.assertIn("wasi-selected", wasm.stdout)
+        self.assertNotIn("native-selected", wasm.stdout)
+        self.assertEqual(self.pystachy("ir", "g.py").stdout, native.stdout)
+        # An output file named after the option is still an output file.
+        output = self.pystachy("ir", "g.py", "-o", "--target-platform")
+        self.assertEqual((output.returncode, output.stdout, output.stderr), (0, "", ""))
+        self.assertEqual((self.root / "--target-platform").read_text(), native.stdout)
+        for args in (("--target-platform",), ("--target-platform", "linux"),
+                     ("--target-platform", "wasi", "--target-platform", "wasi")):
+            with self.subTest(args=args):
+                invalid = self.pystachy("ir", "g.py", *args)
+                self.assertEqual(invalid.returncode, 1)
+                self.assertIn("--target-platform requires wasi, once", invalid.stderr)
+
     @unittest.skipUnless(LLVM, "set PYSTACHY_TEST_LLVM to build programs")
     def test_build_options_match_their_settings(self):
         def build(output, *args, extra=None):
