@@ -664,5 +664,3 @@ def pys_m_fma(x: float, y: float, z: float) -> float:
     if math.isinf(r) and math.isfinite(x) and math.isfinite(y) and math.isfinite(z):
         raise OverflowError("overflow in fma")
     return r
-
-
