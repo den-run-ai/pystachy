@@ -2194,6 +2194,7 @@ I pys_dict_find_int_nobox(Dict *d, I value);   /* (runtime.py's probe of a typed
 DynIter *pys_dyn_iter(Dyn *o);   /* runtime.py's, as pys_dyn_iter_box */
 Dyn *pys_dyn_next(DynIter *it);
 Dyn *pys_dyn_iter_box(Dyn *o);
+List *pys_dyn_list(Dyn *o);   /* runtime.py's: list(o) */
 static I dyn_user_len(Dyn *o);
 I pys_rt_ocls(const char *d);   /* runtime.py's: an object's class number, from its id's digits */
 Str *pys_default_repr(Str *cls, void *p) {
@@ -3001,8 +3002,6 @@ static const Dyn smallint[262] = {DI4(-5), DI(-1), DI64(0), DI64(64), DI64(128),
 #define DKIND(x) ((x)->t->kind)
 #define DNAME(x) ((x)->t->name->s)
 static int dwide(const Dyn *x) { return x->t == &pys_dyntype_bigint; }
-/* a set's or a frozenset's box: its payload is a Set whose elements are boxes (kind: descriptor A) */
-static int dsetk(const Dyn *x) { return DKIND(x) == DK_SET || DKIND(x) == DK_FSET; }
 Set *pys_set_new(I kind); Set *pys_set_copy(Set *s); LOOKUP I pys_set_has(Set *s, I k);
 Set *pys_set_or(Set *a, Set *b); Set *pys_set_and(Set *a, Set *b); Set *pys_set_sub(Set *a, Set *b); Set *pys_set_xor(Set *a, Set *b);
 void pys_set_update(Set *s, Set *o); void pys_set_assign(Set *s, Set *t); void pys_set_isub(Set *s, Set *o); void pys_set_ixor(Set *s, Set *o);
@@ -3040,29 +3039,10 @@ Dyn *pys_dyn_ref(const DynType *t, void *p) {
 }
 static Dyn *dstr(Str *s) { return pys_dyn_ref(&pys_dyntype_str, s); }
 static Dyn *dtuple(VTuple *t) { return pys_dyn_ref(&pys_dyntype_tuple, t); }
-/* runtime.py's: an item of list box o and its store (0 append, 1 insert, 2 item assignment), which
-   keep a native list[int]'s slots and identity companion in step */
+/* runtime.py's: an item of list box o, which keeps a native list[int]'s slots and identity
+   companion in step */
 Dyn *pys_rt_dyn_list_at(Dyn *o, I i);
-void pys_rt_dyn_list_store(Dyn *o, I i, Dyn *v, I method);
 static Dyn *dyn_list_at(Dyn *o, I i) { return pys_rt_dyn_list_at(o, i); }
-static void dyn_list_store(Dyn *o, I i, Dyn *v, I method) { pys_rt_dyn_list_store(o, i, v, method); }
-static void dyn_list_extend(Dyn *a, Dyn *b) {
-  if (DKIND(b) == DK_LIST) {
-    if (a->t == b->t) { pys_list_extend((List *)a->v, (List *)b->v); return; }
-    I n = ((List *)b->v)->len;   /* snapshot: even two wrappers of one list extend only its original items */
-    for (I i = 0; i < n; i++) dyn_list_store(a, 0, dyn_list_at(b, i), 0);
-    return;
-  }
-  if (DKIND(b) == DK_TUPLE) {
-    VTuple *t = (VTuple *)b->v;
-    for (I i = 0; i < t->len; i++) dyn_list_store(a, 0, (Dyn *)t->a[i], 0);
-    return;
-  }
-  DynIter *it = pys_dyn_iter(b);   /* consume and store each item before requesting the next */
-  if (b->t->len && dyn_user_len(b) > INT64_MAX / (I)sizeof(I)) pys_fail("MemoryError");
-  for (Dyn *v; (v = pys_dyn_next(it));) dyn_list_store(a, 0, v, 0);
-}
-void pys_rt_dyn_list_extend(Dyn *a, Dyn *b) { dyn_list_extend(a, b); }   /* (runtime.py's list.extend) */
 /* DF_ROLE descriptors extend the ordinary layout with one fieldless secondary base. */
 typedef struct { DynType type; const DynType *role; } DynRoleType;
 static int derives(const DynType *a, const DynType *b) { for (; a; a = a->base) if (a == b) return 1; return 0; }
@@ -3186,6 +3166,7 @@ const DynType *pys_rt_dyntype_iter(I which) {
 }
 Dyn *pys_rt_dyn_user_iter(Dyn *o) { return dyn_user_iter(o); }
 Dyn *pys_rt_dyn_user_next(Dyn *o) { return dyn_user_next(o); }
+I pys_rt_dyn_user_len(Dyn *o) { return dyn_user_len(o); }   /* (the length hint of list(x) and extend()) */
 /* the box of slot v of descriptor d, of a fresh result that a builtin method gave (a str's split, a
    dict's items): a number, a str, a box, None or a value, a tuple of these (made one of boxes) */
 static Dyn *dyn_of(I v, const char *d) {
@@ -3391,94 +3372,9 @@ List *pys_dyn_bind(List *pos, Dict *kw, Str *fname, Str *names, Str *required, I
   return bound;
 }
 /* list(o): a new list of o's items; str.join's items, which must be strs (CPython's message) */
-List *pys_dyn_list(Dyn *o) {
-  DynIter *it = pys_dyn_iter(o);   /* __iter__ and its validation precede __len__'s hint */
-  I cap = o->t->len ? dyn_user_len(o) : DKIND(o) == DK_LIST ? ((List *)o->v)->len : dsetk(o) ? ((Set *)o->v)->len : 0;
-  if (cap < 0) cap = 0;   /* TypeError in a length hint is declined, unlike a negative __len__ */
-  if (cap > INT64_MAX / (I)sizeof(I)) pys_fail("MemoryError");
-  List *l = pys_list_new(cap);
-  for (Dyn *x; (x = pys_dyn_next(it));) pys_list_append(l, (I)x);
-  return l;
-}
-List *pys_dyn_strs(Dyn *o) {
-  if (!dyn_iterable(o)) pys_fail("TypeError: can only join an iterable");
-  /* PySequence_Fast first obtains an iterator, then materializes that iterator. The
-     second __iter__ and length hint belong to the iterator, not the original iterable.
-     Builtin lists/tuples need no protocol calls. Validate items only after consumption;
-     the private fresh list's scanned slots can then hold the strings themselves. */
-  List *l = pys_dyn_list(DKIND(o) == DK_LIST || DKIND(o) == DK_TUPLE ? o : pys_dyn_iter_box(o));
-  for (I i = 0; i < l->len; i++) {
-    Dyn *x = (Dyn *)l->a[i];
-    if (DKIND(x) != DK_STR) failf("TypeError: sequence item %lld: expected str instance, %s found", (long long)i, DNAME(x));
-    l->a[i] = x->v;
-  }
-  return l;
-}
-/* a, b = o: o's items, which must be n, all taken before the first is stored (CPython's unpack_iterable) */
-VTuple *pys_dyn_unpack(Dyn *o, I n) {
-  if (!dyn_iterable(o)) failf("TypeError: cannot unpack non-iterable %s object", DNAME(o));
-  VTuple *t = pys_alloc(sizeof(VTuple) + n * sizeof(I)); t->len = n;
-  DynIter *it = pys_dyn_iter(o); I k = 0;
-  for (Dyn *x; (x = pys_dyn_next(it));) {
-    if (k == n) failf("ValueError: too many values to unpack (expected %lld)", (long long)n);
-    t->a[k++] = (I)x;
-  }
-  if (k < n) failf("ValueError: not enough values to unpack (expected %lld, got %lld)", (long long)n, (long long)k);
-  return t;
-}
 /* id(x): a reference's own address, as the identity of the object it is; a number's box's (the
    collector moves nothing, so neither changes while the value lives) */
 I pys_dyn_id(Dyn *x) { return DKIND(x) >= DK_STR && !(x->t->flags & DF_BOXID) ? x->v : (I)x; }
-/* int(x) and float(x) */
-I pys_dyn_int_of(Dyn *x) {
-  switch (DKIND(x)) {
-  case DK_BOOL: case DK_INT: return dsmall(x);
-  case DK_FLOAT: return pys_f2i(dbl(x->v));
-  case DK_STR: return pys_int_str((Str *)x->v, 10);
-  }
-  failf("TypeError: int() argument must be a string, a bytes-like object or a real number, not '%s'", DNAME(x));
-}
-Big pys_dyn_big_of(Dyn *x) {
-  switch (DKIND(x)) {
-  case DK_BOOL: case DK_INT: return dbigint(x);
-  case DK_FLOAT: return pys_big_from_float(dbl(x->v));
-  case DK_STR: return pys_big_from_str((Str *)x->v, 10);
-  }
-  failf("TypeError: int() argument must be a string, a bytes-like object or a real number, not '%s'", DNAME(x));
-}
-Dyn *pys_dyn_int_box_of(Dyn *x) {
-  return DKIND(x) == DK_INT ? x : dboxbig(pys_dyn_big_of(x));
-}
-double pys_dyn_float_of(Dyn *x) {
-  switch (DKIND(x)) {
-  case DK_BOOL: case DK_INT: { Big a = dbigint(x); return pys_big_float(a.lo, a.hi); }
-  case DK_FLOAT: return dbl(x->v);
-  case DK_STR: return pys_float_str((Str *)x->v);
-  }
-  failf("TypeError: float() argument must be a string or a real number, not '%s'", DNAME(x));
-}
-double pys_dyn_real_of(Dyn *x) {               /* a builtin box as PyFloat_AsDouble() takes it: a number */
-  switch (DKIND(x)) {
-  case DK_BOOL: case DK_INT: { Big a = dbigint(x); return pys_big_float(a.lo, a.hi); }
-  case DK_FLOAT: return dbl(x->v);
-  }
-  failf("TypeError: must be real number, not %s", DNAME(x));
-}
-/* math.floor(x) (mode 0), math.ceil(x) (1) and math.trunc(x) (2) of a builtin box: an int itself, a
-   bool's 0 or 1, a float's integer below, above or toward 0 (exact past 64 bits where promote, else
-   as the typed functions give it), else CPython's TypeError */
-Dyn *pys_dyn_rounding(Dyn *x, I mode, I promote) {
-  int k = DKIND(x);
-  if (k == DK_INT) return x;
-  if (k == DK_BOOL) return pys_dyn_int(x->v);
-  if (k == DK_FLOAT) {
-    double d = dbl(x->v);
-    if (promote) return dboxbig(pys_big_from_float(mode == 0 ? floor(d) : mode == 1 ? ceil(d) : trunc(d)));
-    return pys_dyn_int(mode == 0 ? pys_floor(d) : mode == 1 ? pys_ceil(d) : pys_m_trunc(d));
-  }
-  if (mode == 2) failf("TypeError: type %s doesn't define __trunc__ method", DNAME(x));
-  failf("TypeError: must be real number, not %s", DNAME(x));
-}
 /* An Any query does not have to have the integer table's storage type. Numeric
    comparisons need no allocation; a user's comparison may retain its argument,
    so that path receives a heap box, never the address of this temporary. */
@@ -3581,43 +3477,6 @@ void pys_set_ixor_dict(Set *s, Dict *d); void pys_set_ixor_list(Set *s, List *l)
 Set *pys_set_sub_dict(Set *s, Dict *d); Set *pys_set_xor_dict(Set *s, Dict *d); Set *pys_set_xor_list(Set *s, List *l);
 I pys_set_le_list(Set *s, List *l); I pys_set_ge_list(Set *s, List *l); I pys_set_isdisjoint(Set *a, Set *b);
 I pys_set_isdisjoint_list(Set *s, List *l);
-void pys_set_update_dyn(Set *s, Dyn *o) {
-  if (dsetk(o)) pys_set_update(s, (Set *)o->v);
-  else if (DKIND(o) == DK_DICT) pys_set_update_dict(s, (Dict *)o->v);
-  else pys_set_update_list(s, pys_dyn_list(o));
-}
-/* s.union(..., o, ...) into r, the union so far: not s itself, which set_union skips */
-void pys_set_union_more_dyn(Set *r, Set *s, Dyn *o) { if (!dsetk(o) || (Set *)o->v != s) pys_set_update_dyn(r, o); }
-void pys_set_isub_dyn(Set *s, Dyn *o) {
-  if (dsetk(o)) pys_set_isub(s, (Set *)o->v); else pys_set_isub_list(s, pys_dyn_list(o));
-}
-void pys_set_ixor_dyn(Set *s, Dyn *o) {
-  if (dsetk(o)) pys_set_ixor(s, (Set *)o->v);
-  else if (DKIND(o) == DK_DICT) pys_set_ixor_dict(s, (Dict *)o->v);
-  else pys_set_ixor_list(s, pys_dyn_list(o));
-}
-Set *pys_set_and_dyn(Set *s, Dyn *o) { return dsetk(o) ? pys_set_and(s, (Set *)o->v) : pys_set_and_list(s, pys_dyn_list(o)); }
-Set *pys_set_sub_dyn(Set *s, Dyn *o) {
-  if (dsetk(o)) return pys_set_sub(s, (Set *)o->v);
-  if (DKIND(o) == DK_DICT) return pys_set_sub_dict(s, (Dict *)o->v);
-  Set *r = pys_set_copy(s);   /* (before o's items are taken, as set_copy_and_difference copies s first) */
-  pys_set_isub_list(r, pys_dyn_list(o));
-  return r;
-}
-Set *pys_set_xor_dyn(Set *s, Dyn *o) {
-  if (dsetk(o)) return pys_set_xor(s, (Set *)o->v);
-  if (DKIND(o) == DK_DICT) return pys_set_xor_dict(s, (Dict *)o->v);
-  return pys_set_xor_list(s, pys_dyn_list(o));
-}
-I pys_set_le_dyn(Set *s, Dyn *o) { return dsetk(o) ? pys_set_cmp(s, (Set *)o->v, 1) : pys_set_le_list(s, pys_dyn_list(o)); }
-I pys_set_ge_dyn(Set *s, Dyn *o) { return dsetk(o) ? pys_set_cmp(s, (Set *)o->v, 3) : pys_set_ge_list(s, pys_dyn_list(o)); }
-I pys_set_isdisjoint_dyn(Set *s, Dyn *o) { return dsetk(o) ? pys_set_isdisjoint(s, (Set *)o->v) : pys_set_isdisjoint_list(s, pys_dyn_list(o)); }
-/* frozenset(o) of an Any value o: o's own frozenset where it holds one, as CPython's frozenset()
-   gives an exact frozenset itself, else a new one of o's elements (kind: descriptor A), as set(o) */
-Set *pys_set_frozen_dyn(Dyn *o, I kind) {
-  if (DKIND(o) == DK_FSET) return (Set *)o->v;
-  Set *r = pys_set_new(kind); pys_set_update_dyn(r, o); return r;
-}
 
 /* ---------- formatting: f"{x:spec}" ---------- */
 /* CPython's format-spec mini-language for int (and bool), float and str:
@@ -5170,7 +5029,9 @@ void pys_setrecursionlimit(I n) {
 }
 I pys_getrecursionlimit(void) { return pys_recursion_state[1]; }
 Str *pys_platform(void) {              /* sys.platform */
-#if defined(__linux__)
+#if defined(__wasi__)
+  return cstr("wasi");
+#elif defined(__linux__)
   return cstr("linux");
 #elif defined(__APPLE__)
   return cstr("darwin");

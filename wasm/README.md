@@ -29,10 +29,17 @@ program that raised `sys.setrecursionlimit()` trapped where native code raises
 `RecursionError`. The runtime's stack floor bounds only the 8 MiB linear-memory stack:
 recursion past the engine's own stack still traps (status 134).
 
-`wasm/build.sh program` runs `pystachy ir`, adapts the IR to wasm32 (`wasm32_ir.py`),
+`wasm/build.sh program` runs `pystachy ir FILE.py --target-platform wasi`, adapts the IR to wasm32 (`wasm32_ir.py`),
 compiles it with `clang --target=wasm32-wasi -O2` and links it with `wasm-ld` against the
 runtime. The link treats a signature mismatch as an error, because a mismatched call traps.
 `spill_roots.py` then rewrites the linked command so the collector can find its references.
+
+Both Wasm routes report `sys.platform == "wasi"` and fold platform branches for that target,
+including when the compiler runs natively. Native commands keep the host platform. The LLVM
+IR command's `--target-platform wasi` selects only those frontend decisions; the Wasm build
+still adapts the data layout and links the WASI runtime. The native `platform_tests` fixture
+deliberately imports a nonexistent module on other platforms, so its WASI rejection is listed
+in `known_differences.txt`; `platform_target` checks target/runtime agreement on every route.
 
 ## Without LLVM: the typed IR emitter
 

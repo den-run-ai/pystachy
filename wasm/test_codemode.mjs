@@ -306,7 +306,9 @@ test("the frontend built as Wasm compiles in this process as the native one does
   t.after(() => output.close());
   const compilers = ["build/wasm/wasm_from_source", "build/wasm/wasm_from_source.wasm"].map(compiler => createCompiler({ compiler }));
   const tools = new Map([["lookup", key => `item ${key}`]]);
-  for (const program of [source, generator, "import json\nprint(json.dumps({'a': [1, 2.5, None]}))\n", null]) {
+  const platform = await readFile("tests/programs/library/platform_target.py", "utf8");
+  const platformOutput = (await readFile("tests/programs/library/platform_target.out", "utf8")).replace(/\[exit 0\]\n$/, "");
+  for (const program of [source, generator, "import json\nprint(json.dumps({'a': [1, 2.5, None]}))\n", platform, null]) {
     // (null: the generator through LLVM, where both frontends give the same refusal)
     const compileAll = () => Promise.all(compilers.map(compile => compile(program ?? generator)));
     const [native, wasm] = await (program === null ? viaLLVM(compileAll) : compileAll());
@@ -320,7 +322,7 @@ test("the frontend built as Wasm compiles in this process as the native one does
     assert.equal(errors[1].message, errors[0].message);
   }
   assert.equal(await readFile(join(dir, "out"), "utf8"),
-    "item α\nitem α\nitem α\n42\nitem α\n42\n" + '{"a": [1, 2.5, null]}\n'.repeat(2) + "item α\n42\n".repeat(2));
+    "item α\nitem α\nitem α\n42\nitem α\n42\n" + '{"a": [1, 2.5, null]}\n'.repeat(2) + platformOutput.repeat(2) + "item α\n42\n".repeat(2));
 });
 
 // The frontend built as Wasm collects only at the compiler's safe points (wasm/build.sh compiler-wasm):

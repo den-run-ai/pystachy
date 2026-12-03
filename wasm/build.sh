@@ -126,7 +126,7 @@ program() ( # source|ir INPUT OUTPUT (a dash streams IR input or Wasm output)
   if [ "$1" = source ]; then
     ir=$t/prog.ll
     # shellcheck disable=SC2086
-    $PYSTACHY ir "$2" -o "$ir"
+    $PYSTACHY ir "$2" --target-platform wasi -o "$ir"
   elif [ "$ir" = - ]; then
     ir=$t/prog.ll
     cat > "$ir"
