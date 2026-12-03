@@ -55,6 +55,7 @@ NOT_RESET = {
 
 # Gen's fields that hold the program's state (#767): each nested compile reads and extends them,
 # and the function it interrupts sees what it added. Only Gen.__init__ assigns them of the lists.
+# llvm owns lowering output and scratch, outside all frontend function/dry lifetimes.
 # source_lines accumulates metadata across module lowering, outside AST/dry traversal.
 # pipeline belongs to the compilation attempt; nested functions never advance or restore it.
 # tlate keeps the specializations that compiled code made of subclasses whose own __init__ is a
@@ -70,21 +71,21 @@ NOT_RESET = {
 # genreads is the generator types whose functions use a yield's value: what dry() adds is read from
 # a body's text, and an extra type only makes send() of a value through Any raise, never lose it.
 PROGRAM = """
-    pipeline classes tmpl compiling utags specdone funcs aliases imports fglobals mvars gtypes globs gcroots
-    consts fieldnames bconsts tconsts tconstdata lconsts strs bstrs strvals vnodes cmexit rtfns opfxs out source_lines fns fll callsites summaries xcls xvals
+    pipeline llvm classes tmpl compiling utags specdone funcs aliases imports fglobals mvars gtypes globs gcroots
+    consts fieldnames bconsts tconsts tconstdata lconsts strs bstrs strvals vnodes cmexit rtfns opfxs source_lines fns fll callsites summaries xcls xvals
     xmods xsigs xctors xtypes exctree eh opts reds lazy lazyat wake called gflag ocls ocmp hcls one
     xobj impg wide nokey nonereads noneglobalpending attrvals attrown hints newhints materialized dynwlog reclog_f reclog_field reclog_j reclog_old clslog_ci clslog_key clslog_old pendlog_key pendlog_old scalog_f scalog_old ftlog_ci ftlog_key ftlog_old lklog_f lklog_old rflog_d rflog_ref rflog_was rflog_item rflog_count final xnot newx declined_here undo_names undo_types undo_kinds undo_holes undo_holetypes undo_holeops undo_optypes undo_closed compiled_fns compiled_ret compiled_noret compiled_node compiled_scalar compiled_only instfns instkeys instwho instsize xwant newwant ncand retseen
     template_instances template_retained retainers unsupported hierarchies deferred_hierarchies tlate newlate ntag cnodes hooks chooks flagged unraised
-    noneglobals intglobals rangeused objectused abcsets declflag complexused intat strglobals globanns strtuples abstracts abcmeta
+    noneglobals intglobals abcsets declflag intat strglobals globanns strtuples abstracts abcmeta
     constflags late ext libdir prefix moddirs csyms csymline cdirect extvars rtmode rtdefs
     rtcache externs deps comp flowctx closures clokeys adapters adrets ncv dispatchers cacheforms decorated
-    decoexprs cvos ngenexp vowned gendrops gproto excread causeread coros tbaa tbaacls vrets vconst vcalls ncasts keykinds builtkinds
+    decoexprs cvos ngenexp vowned gproto excread causeread vrets vconst vcalls ncasts keykinds builtkinds
     gkk holes holeops holefns openfns twin_of twin_set origin inits mfile compiled pending qret qholes qused qforward qroot
     inited guessed galias nts cnts ntdflts hasfrozen cvars cstores cshadowed typevars tvtuples tvdefaults
     tparams
     pep695 taliases recursive reflrecs reflstores refllate refltexts rtdatas dyntypes dynclasses
     dynfns dynkeys dynlines dynsig dynfuncs dynfnt dynboxes dynwide dynrets dynrline dynseen gidbox
-    idoff idfull idevent idsplit idtry idhint idhinted gendrops_counted genplain rdpass entries resumes_counted
+    idoff idfull idevent idsplit idtry idhint idhinted genplain rdpass
     genargs genreads earlycopies sentinelglobals globvalues globowners globalts pseq pcall pstamps plogk plogv pdry
     implicitgen iterabc clsany clsused clsbodies clsannfiles clsann bsubn bsub
 """.split()
@@ -96,11 +97,6 @@ SCOPED = {
     "fvars": "the module's variables its code has made functions so far: flow_program empties it per module",
     "flowlater": "module code's lambdas whose flow waits for the module: emptied at each module's end",
     "anyopt": "an optional, union or class local exists: alloca sets it, never reset, its conservative value",
-    "lowblk": "lowering: the block being lowered (gen_lower, which never nests)",
-    "ftags": "lowering: the function's field TBAA tags, which gen_lower sets per function",
-    "vtuples": "lowering: tuples the function returns by value, which gen_lower sets per function",
-    "vslots": "lowering: the slots of those tuples' stores, per function",
-    "vaggs": "lowering: results of calls that take slots, per function",
     "specing": "specializations in progress: a recursion guard, which a nested compile must see",
     "selfcls": "the class whose methods and fields are declared: gen_function saves, clears and restores it",
     "compshare": "names a comprehension's for clauses share: listcomp, hidden_loop and compfor save and restore it",

@@ -217,15 +217,15 @@ def gen_tbaa_nodes(self) -> list[str]:
     # its own, a scalar type of each LLVM type of the members of the structs tagged, and the struct
     # type of each class that lays out a field tagged, with all of its struct's members at their
     # offsets (each aligned to its size, as the targets' data layouts do), after the tags
-    if len(self.tbaa) == 0:
+    if len(self.llvm.tbaa) == 0:
         return []
-    root = TBAA_FIELDS + len(self.tbaa)
+    root = TBAA_FIELDS + len(self.llvm.tbaa)
     md = [f'!{root} = !{{!"pystachy fields"}}']
     scalar: dict[str, int] = {}  # LLVM type -> its node
     node: dict[str, int] = {}  # class -> its struct's node, numbered after the scalar types
     tys: dict[str, list[str]] = {}  # and its members' types
     offs: dict[str, list[int]] = {}  # and offsets
-    for key in self.tbaa:
+    for key in self.llvm.tbaa:
         c = key[: key.rfind(" ")]
         if c not in node:
             node[c] = len(node)
@@ -243,10 +243,10 @@ def gen_tbaa_nodes(self) -> list[str]:
     for c in node:
         ms = ", ".join([f"!{scalar[tys[c][j]]}, i64 {offs[c][j]}" for j in range(len(tys[c]))])
         md.append(f'!{first + node[c]} = !{{!"{c}", {ms}}}')
-    for key in self.tbaa:
+    for key in self.llvm.tbaa:
         c = key[: key.rfind(" ")]
         k = int(key[key.rfind(" ") + 1 :])
-        md.append(f"!{self.tbaa[key]} = !{{!{first + node[c]}, !{scalar[tys[c][k]]}, i64 {offs[c][k]}}}")
+        md.append(f"!{self.llvm.tbaa[key]} = !{{!{first + node[c]}, !{scalar[tys[c][k]]}, i64 {offs[c][k]}}}")
     return md
 
 
@@ -646,48 +646,48 @@ def gen_dispatch(self, op: str) -> None:
     hs = [c for c in self.hcls] if op == "eq" else []
     ns = [c for c in self.one] + [c for c in self.xobj if c not in self.one] if op == "cmp" else []
     cs = [c for c in self.ocls if op == "repr" or c in self.ocmp]
-    self.out.append(f"define {r} @pys_obj_{op}(i64 %c, {'i64 %op, ' if op == 'cmp' else ''}i64 %a, i64 %b) {{")
-    self.out.append("entry:")
-    self.out.append("  %pa = inttoptr i64 %a to ptr")
-    self.out.append("  %pb = inttoptr i64 %b to ptr")
+    self.llvm.out.append(f"define {r} @pys_obj_{op}(i64 %c, {'i64 %op, ' if op == 'cmp' else ''}i64 %a, i64 %b) {{")
+    self.llvm.out.append("entry:")
+    self.llvm.out.append("  %pa = inttoptr i64 %a to ptr")
+    self.llvm.out.append("  %pb = inttoptr i64 %b to ptr")
     cases = [f"i64 {self.ocls[c]}, label %k{self.ocls[c]}" for c in cs] + [f"i64 {-1 - self.ocls[c]}, label %h{self.ocls[c]}" for c in hs]
     cases += [f"i64 {-1 - self.ocls[c]}, label %n{self.ocls[c]}" for c in ns]
-    self.out.append(f"  switch i64 %c, label %none [{' '.join(cases)}]")
+    self.llvm.out.append(f"  switch i64 %c, label %none [{' '.join(cases)}]")
     for c in cs:
         i = self.ocls[c]
         symbol = c if c in self.classes else "union." + str(i)
-        self.out.append(f"k{i}:")
+        self.llvm.out.append(f"k{i}:")
         if op == "repr":
-            self.out.append(f"  %r{i} = call ptr @o.repr.{symbol}(ptr %pa, ptr %pb)")
-            self.out.append(f"  ret ptr %r{i}")
+            self.llvm.out.append(f"  %r{i} = call ptr @o.repr.{symbol}(ptr %pa, ptr %pb)")
+            self.llvm.out.append(f"  ret ptr %r{i}")
         else:
-            self.out.append(f"  %r{i} = call i1 @o.{op}.{symbol}({'i64 %op, ' if op == 'cmp' else ''}ptr %pa, ptr %pb)")
-            self.out.append(f"  %z{i} = zext i1 %r{i} to i64")
-            self.out.append(f"  ret i64 %z{i}")
+            self.llvm.out.append(f"  %r{i} = call i1 @o.{op}.{symbol}({'i64 %op, ' if op == 'cmp' else ''}ptr %pa, ptr %pb)")
+            self.llvm.out.append(f"  %z{i} = zext i1 %r{i} to i64")
+            self.llvm.out.append(f"  ret i64 %z{i}")
     for c in hs:
         i = self.ocls[c]
-        self.out.append(f"h{i}:")
-        self.out.append(f"  %x{i} = call i64 @o.hash.{c}(ptr %pa)")
-        self.out.append(f"  ret i64 %x{i}")
+        self.llvm.out.append(f"h{i}:")
+        self.llvm.out.append(f"  %x{i} = call i64 @o.hash.{c}(ptr %pa)")
+        self.llvm.out.append(f"  ret i64 %x{i}")
     for c in ns:
         i = self.ocls[c]
-        self.out.append(f"n{i}:")
+        self.llvm.out.append(f"n{i}:")
         if c in self.one and c in self.xobj:
-            self.out.append(f"  %q{i} = icmp eq i64 %op, 0")
-            self.out.append(f"  br i1 %q{i}, label %ne{i}, label %xc{i}")
-            self.out.append(f"ne{i}:")
+            self.llvm.out.append(f"  %q{i} = icmp eq i64 %op, 0")
+            self.llvm.out.append(f"  br i1 %q{i}, label %ne{i}, label %xc{i}")
+            self.llvm.out.append(f"ne{i}:")
         if c in self.one:
-            self.out.append(f"  %y{i} = call i1 @o.ne.{c}(ptr %pa, ptr %pb)")
-            self.out.append(f"  %w{i} = zext i1 %y{i} to i64")
-            self.out.append(f"  ret i64 %w{i}")
+            self.llvm.out.append(f"  %y{i} = call i1 @o.ne.{c}(ptr %pa, ptr %pb)")
+            self.llvm.out.append(f"  %w{i} = zext i1 %y{i} to i64")
+            self.llvm.out.append(f"  ret i64 %w{i}")
         if c in self.one and c in self.xobj:
-            self.out.append(f"xc{i}:")
+            self.llvm.out.append(f"xc{i}:")
         if c in self.xobj:
-            self.out.append(f"  %u{i} = call i64 @o.x.{c}(i64 %op, ptr %pa, ptr %pb)")
-            self.out.append(f"  ret i64 %u{i}")
-    self.out.append("none:")
-    self.out.append("  unreachable")
-    self.out.append("}")
+            self.llvm.out.append(f"  %u{i} = call i64 @o.x.{c}(i64 %op, ptr %pa, ptr %pb)")
+            self.llvm.out.append(f"  ret i64 %u{i}")
+    self.llvm.out.append("none:")
+    self.llvm.out.append("  unreachable")
+    self.llvm.out.append("}")
 
 def gen_gen_module(self) -> list[str]:
     # what generators need of the module (docs/internals.md#generators): LLVM's coroutine
@@ -701,7 +701,7 @@ def gen_gen_module(self) -> list[str]:
         "declare i8 @llvm.coro.suspend(token, i1)", "declare ptr @llvm.coro.free(token, ptr)",
         "declare i1 @llvm.coro.end(ptr, i1)", "declare void @llvm.coro.resume(ptr)",  # (lowering's coro.ret)
         "declare void @llvm.coro.destroy(ptr)", "declare ptr @llvm.coro.promise(ptr, i32, i1)"]
-    if self.gendrops:
+    if self.llvm.gendrops:
         o.extend([
             "define internal void @pys.gen.drop(ptr %h) {",
             "entry:",
@@ -730,7 +730,7 @@ def gen_gen_module(self) -> list[str]:
             "  call void @llvm.coro.destroy(ptr %h)",
             "  ret void",
             "}"])
-    if self.gendrops_counted:
+    if self.llvm.gendrops_counted:
         # The same for a generator whose body can recur (Gen.recursionscope): its cleanup runs as
         # an active frame. An entry that fails, like an exception the cleanup lets out, is
         # reported as one raised by closing it, and the depth restored
@@ -788,11 +788,11 @@ def gen_lower_module(self) -> str:
     for ci in self.classes.values():
         if ci.name in self.tmpl:
             continue  # (a class template's objects are its specializations')
-        if ci.name == RANGEC and not self.rangeused:
+        if ci.name == RANGEC and not self.llvm.rangeused:
             continue  # (lib's class of range objects, which a program that may make one loads: of no code here)
-        if ci.name == OBJECTC and not self.objectused:
+        if ci.name == OBJECTC and not self.llvm.objectused:
             continue  # (and of object()'s objects)
-        if ci.name == COMPLEXC and not self.complexused:
+        if ci.name == COMPLEXC and not self.llvm.complexused:
             continue  # (and of complex numbers)
         hdr.append(f"%C.{ci.name} = type {{{', '.join(struct_types(ci))}}}")
     for g in self.globs:
@@ -802,7 +802,7 @@ def gen_lower_module(self) -> str:
         hdr.append(f"@pys.roots = private constant [{len(self.gcroots)} x ptr] [{roots}]")
     for d in self.consts:
         hdr.append(lower_data(d))
-    hdr.extend(self.out)
+    hdr.extend(self.llvm.out)
     hdr.extend(self.tbaa_nodes())  # (what the functions' loads and stores of fields name)
     for k in self.rtfns:
         if not (self.rtmode and self.rtfns[k].sym in self.rtdefs):
@@ -813,7 +813,7 @@ def gen_lower_module(self) -> str:
         text = lower_extern(plan)
         if text != "":
             hdr.append(text)
-    if self.coros or self.gendrops or self.gendrops_counted:
+    if self.llvm.coros or self.llvm.gendrops or self.llvm.gendrops_counted:
         hdr.extend(self.gen_module())
     if self.rtmode:
         # TBAA: a str's length and its bytes never alias (see RTL); other accesses carry no tag
@@ -837,11 +837,11 @@ def gen_lower_module(self) -> str:
     # call those helpers by name)
     # (the entry helper, where an op or pys.gen.drop.counted calls it: closed recursion's checks do not;
     # a generator resume's, where a resume counts)
-    named = (["recursion.enter"] if self.entries or self.gendrops_counted else []) + (["recursion.resume"] if self.resumes_counted else []) + ["recursion.leave"] + (["recursion.depth", "recursion.restore"] if self.ext != "" or self.gendrops_counted else [])
+    named = (["recursion.enter"] if self.llvm.entries or self.llvm.gendrops_counted else []) + (["recursion.resume"] if self.llvm.resumes_counted else []) + ["recursion.leave"] + (["recursion.depth", "recursion.restore"] if self.ext != "" or self.llvm.gendrops_counted else [])
     for key in ["recursion.depth", "recursion.restore"] if self.ext != "" else []:
         if key not in recursion:
             recursion.append(key)
-    hdr.extend(recursion_ir([key for key in recursion if key in named], len(recursion) > 0, TBAA_FIELDS + len(self.tbaa), len(self.tbaa) > 0, len(self.rdpass) > 0))
+    hdr.extend(recursion_ir([key for key in recursion if key in named], len(recursion) > 0, TBAA_FIELDS + len(self.llvm.tbaa), len(self.llvm.tbaa) > 0, len(self.rdpass) > 0))
     if self.ext != "":
         return self.source_lines.finish(hdr + self.pyext())
     # pys_init gets the GC roots: main's frame address bounds the stack scan (it also
