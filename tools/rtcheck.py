@@ -980,6 +980,30 @@ def fuzz_dyn_sets():
             same("Any hash", got, want, args[:1])
         k = R.choice(pool)
         same("Any in", outcome(rt.pys_dyn_contains, x, box(k)), ("ok", int(k in pa)), args[:1] + (k,))
+        # a set's methods by an Any value of another kind: a list, a tuple, a dict or a str, or a set
+        other = R.choice([list(b), tuple(b), dict.fromkeys(b, 0), "ab" if strs else [], set(b), frozenset(b)])
+        o = any_box(other, any_desc)
+        def py_set(xs):
+            return set(xs)
+        for name, f, fn in (("update", rt.pys_set_update_dyn, lambda p: p.update(other) or p),
+                            ("-=", rt.pys_set_isub_dyn, lambda p: p.difference_update(other) or p),
+                            ("^=", rt.pys_set_ixor_dyn, lambda p: p.symmetric_difference_update(other) or p)):
+            sx = any_set(a, False)
+            r = outcome(lambda: (f(HEAP.P(C.w(HEAP.of(sx) + 8)), o), sorted(map(repr, any_value(sx))))[1])
+            same("Any set " + name + " by " + type(other).__name__, r, ("ok", sorted(map(repr, fn(py_set(a))))), (show(a, False), other))
+        for name, f, fn in (("&", rt.pys_set_and_dyn, lambda p: p.intersection(other)), ("-", rt.pys_set_sub_dyn, lambda p: p.difference(other)),
+                            ("^", rt.pys_set_xor_dyn, lambda p: p.symmetric_difference(other))):
+            if name == "-" and isinstance(other, dict):
+                continue  # (s - d asks runtime.c whether d lacks each element, which the model answers only for its own dicts)
+            sx = any_set(a, False)
+            r = outcome(lambda: sorted(map(repr, any_value(C.new_box("set", HEAP.of(f(HEAP.P(C.w(HEAP.of(sx) + 8)), o)))))))
+            same("Any set " + name + " by " + type(other).__name__, r, ("ok", sorted(map(repr, fn(py_set(a))))), (show(a, False), other))
+        for name, f, fn in (("<=", rt.pys_set_le_dyn, lambda p: p.issubset(other)), (">=", rt.pys_set_ge_dyn, lambda p: p.issuperset(other)),
+                            ("isdisjoint", rt.pys_set_isdisjoint_dyn, lambda p: p.isdisjoint(other))):
+            sx = any_set(a, False)
+            same("Any set " + name + " by " + type(other).__name__, outcome(f, HEAP.P(C.w(HEAP.of(sx) + 8)), o), ("ok", int(fn(py_set(a)))), (show(a, False), other))
+        fz = outcome(lambda: sorted(map(repr, any_value(C.new_box("frozenset", HEAP.of(rt.pys_set_frozen_dyn(o, any_desc)))))))
+        same("Any frozenset()", fz, ("ok", sorted(map(repr, frozenset(other)))), (other,))
         # a set of frozensets, looked up by a set of the same elements and by a frozenset
         inner = frozenset(pick())
         outer = {inner, frozenset(pick())}
@@ -1193,7 +1217,8 @@ def fuzz_dyn_arith():
     warnings.simplefilter("ignore", DeprecationWarning)  # (~True)
     any_desc = 0
     pool = [None, False, True, 0, 1, -1, 3, -7, 64, 255, (1 << 62) + 1, rt_heap.MIN, rt_heap.MAX, 1 << 64, -(1 << 70) - 3,
-            0.0, -0.0, 1.5, -2.25, 1e308, float("inf"), float("nan"), "", "ab", [], [1, "a"], (), (2, 3),
+            0.0, -0.0, 1.5, -2.25, 1e308, float("inf"), float("nan"), "", "ab", " -42 ", "1_000", "2.5e3", "99999999999999999999",
+            [], [1, "a"], (), (2, 3),
             {1, 2}, frozenset({2, 5})]
 
     def box(x):
@@ -1271,6 +1296,28 @@ def fuzz_dyn_arith():
                 f = rt.pys_dyn_unary_promote if promote else rt.pys_dyn_unary
                 same("Any unary " + ("-", "+", "~", "abs")[op] + (" promoting" if promote else ""), got(f, box(x), op),
                      want(fn, promote, x), (x,))
+        # int(), float(), the number a float() argument takes, math.floor/ceil/trunc
+        def wide_class(g, w):
+            # (an int past 64 bits that a module which does not promote ints converts to: its
+            # OverflowError's text is the conversion's, so only the class is CPython's)
+            return (g[0], w[0]) if w[0] == "OverflowError" else (g, w)
+
+        r = outcome(rt.pys_dyn_int_of, box(x))
+        w = ("OverflowError", "") if wide(x) else want(int, False, x)
+        same("Any int()", *wide_class(("ok", norm(r[1])) if r[0] == "ok" else r, w), (x,))
+        same("Any int() promoting", got(rt.pys_dyn_int_box_of, box(x)), want(int, True, x), (x,))
+        def fl(r):
+            return ("ok", repr(r[1])) if r[0] == "ok" else r  # (a NaN by its repr)
+
+        same("Any float()", fl(outcome(rt.pys_dyn_float_of, box(x))), fl(outcome(float, x)) if not isinstance(x, (list, tuple, set, frozenset)) else
+             ("TypeError", "float() argument must be a string or a real number, not '" + type(x).__name__ + "'"), (x,))
+        same("Any real number", fl(outcome(rt.pys_dyn_real_of, box(x))),
+             fl(outcome(float, x)) if isinstance(x, (bool, int, float)) else ("TypeError", "must be real number, not " + type(x).__name__), (x,))
+        for mode, fn in enumerate((math.floor, math.ceil, math.trunc)):
+            for promote in (False, True):
+                w = (want(fn, promote, x) if isinstance(x, (bool, int, float))
+                     else ("TypeError", ("type " + type(x).__name__ + " doesn't define __trunc__ method") if mode == 2 else "must be real number, not " + type(x).__name__))
+                same("Any " + fn.__name__ + (" promoting" if promote else ""), *wide_class(got(rt.pys_dyn_rounding, box(x), mode, int(promote)), w), (x,))
         for n in (None, 0, 2, -1, -2, -20, 1 << 64, -(1 << 64), True, "a", 1.5):
             for promote in (False, True):
                 f = rt.pys_dyn_round_promote if promote else rt.pys_dyn_round
