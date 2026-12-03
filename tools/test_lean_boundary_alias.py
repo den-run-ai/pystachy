@@ -100,7 +100,7 @@ class RuntimeAliasTests(unittest.TestCase):
 
         def wrong_word(target, context, instruction):
             original(target, context, instruction)
-            target.out[0] = target.out[0].replace("i64 1", "i64 0")
+            target.llvm.out[0] = target.llvm.out[0].replace("i64 1", "i64 0")
 
         with mock.patch.object(alias, "gen_lower_ins", wrong_word):
             self.assertFalse(alias.checked(alias.normalize_runtime(self.runtime)))

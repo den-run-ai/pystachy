@@ -124,7 +124,7 @@ def payload_word():
     payload.r, payload.a = [1, 2], [Val("%box", "dyn")]
     for machine in machine_ops(payload):
         gen_lower_ins(generated, None, machine)
-    lines = [line.strip() for line in generated.out]
+    lines = [line.strip() for line in generated.llvm.out]
     require(len(lines) == 2 and lines[1] == "%t2 = load i64, ptr %t1", "unsupported payload load lowering")
     match = re.fullmatch(r"%t1 = getelementptr i64, ptr %box, i64 (\d+)", lines[0])
     require(match, "unsupported payload address lowering")

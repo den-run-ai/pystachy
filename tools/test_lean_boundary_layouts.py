@@ -295,10 +295,10 @@ class DynamicABI(unittest.TestCase):
         payload.r, payload.a = [1, 2], [Val("%box", "dyn")]
         for machine in machine_ops(payload):  # (as Gen.lower prints it: machine_ir.py, then the printer)
             gen_lower_ins(generated, None, machine)
-        word = re.search(r"getelementptr i64, ptr %box, i64 (\d+)", "\n".join(generated.out))
+        word = re.search(r"getelementptr i64, ptr %box, i64 (\d+)", "\n".join(generated.llvm.out))
         self.assertIsNotNone(word)
         self.assertEqual(int(word[1]) * 8, offsets["box_payload"])
-        self.assertIn("%t2 = load i64, ptr %t1", "\n".join(generated.out))
+        self.assertIn("%t2 = load i64, ptr %t1", "\n".join(generated.llvm.out))
 
     def test_dispatch_field_addresses_follow_target_abi(self):
         fields = (("name", "dyntype", 2), ("cls", "dyntype", 3), ("flags", "dyntype", 5), ("recflags", "classrec", 3))
@@ -308,7 +308,7 @@ class DynamicABI(unittest.TestCase):
             address = Ins("mach.addr", "%ptr", record)
             address.r, address.a = [1], [Val("null", "%ptr"), Val(str(index), "int")]
             gen_lower_ins(generated, None, address)
-            module.extend([f"define i64 @{name}() {{", *generated.out, "%offset = ptrtoint ptr %t1 to i64",
+            module.extend([f"define i64 @{name}() {{", *generated.llvm.out, "%offset = ptrtoint ptr %t1 to i64",
                            "ret i64 %offset", "}"])
         for target in ((), ("--target=wasm32-wasi",)):
             with self.subTest(target=target):

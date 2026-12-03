@@ -13,7 +13,8 @@ def gen_lower(self, fn: IFn) -> None:
     # machine_ir.py: lower_ins prints none of them)
     self.erase_casts(fn)
     self.machine_ir(fn)
-    o = self.out
+    self.llvm.begin_function()
+    o = self.llvm.out
     chunk_start = len(o)
     f = fn.f
     # Attribute calls check receivers; explicit class calls may pass None as self.
@@ -26,9 +27,7 @@ def gen_lower(self, fn: IFn) -> None:
     # @v.<its symbol>, returning them as an LLVM aggregate, and its own symbol is a wrapper below
     n = self.vrets.get(f.ll, 0)
     agg = vagg(n, f.ll in self.vconst)
-    self.vtuples = fresh_rets(fn, two_words(f, self.rtmode)) if n > 0 else {}
-    self.vslots = {}
-    self.vaggs = {}
+    self.llvm.function.vtuples = fresh_rets(fn, two_words(f, self.rtmode)) if n > 0 else {}
     # closed recursion (Gen.recursionscope): the body is @r.<its symbol>, whose last argument is
     # the depth its caller was at (%rd), and its own symbol is a wrapper below
     rd = f.ll in self.rdpass
@@ -47,10 +46,9 @@ def gen_lower(self, fn: IFn) -> None:
     o.append(f"define {'' if f.export and not rd and n == 0 else 'internal '}{agg if n > 0 else lt(f.ret)} {name}({', '.join(ps + ['i64 %rd'] if rd else ps)}){' presplitcoroutine' if fn.coro else ''}{cold}{' personality ptr @pys_personality' if fn.pads else ''}{debug} {{")
     o.append("entry:")
     prologue = len(o)
-    self.ftags = {}  # (its own numbers: another function's %tN is no field address of this one)
     if fn.coro:
         o.append(f"  %coro.promise = alloca [{promise_slots(self.gproto, generator_identity(gelem(fn.f.ret), self.fn_identity(fn.f)))} x i64], align 8")
-        self.coros = True
+        self.llvm.coros = True
     for i in fn.slots:
         r = slot_register(i)
         if i.k == 1:
@@ -65,7 +63,7 @@ def gen_lower(self, fn: IFn) -> None:
     for b in fn.blocks:
         if b.label != "entry":
             o.append(b.label + ":")
-        self.lowblk = b.label
+        self.llvm.function.lowblk = b.label
         for i in b.code:
             instruction_start = len(o)
             self.lower_ins(fn, i)
@@ -320,31 +318,31 @@ def gen_field_tag(self, c: str, k: int) -> str:
     if k < len(ci.fields) and ci.fields[k].startswith((" list.", " dict.")):
         return ""
     key = f"{ci.name} {k}"
-    if key not in self.tbaa:
-        if ci.name not in self.tbaacls:  # (once a class: its struct has as many members as fields)
-            self.tbaacls[ci.name] = len([t for t in struct_types(ci) if t not in TBAA_SIZES]) == 0
-        if not self.tbaacls[ci.name]:
+    if key not in self.llvm.tbaa:
+        if ci.name not in self.llvm.tbaacls:  # (once a class: its struct has as many members as fields)
+            self.llvm.tbaacls[ci.name] = len([t for t in struct_types(ci) if t not in TBAA_SIZES]) == 0
+        if not self.llvm.tbaacls[ci.name]:
             return ""
-        self.tbaa[key] = TBAA_FIELDS + len(self.tbaa)
-    return f", !tbaa !{self.tbaa[key]}"
+        self.llvm.tbaa[key] = TBAA_FIELDS + len(self.llvm.tbaa)
+    return f", !tbaa !{self.llvm.tbaa[key]}"
 
 def gen_list_tag(self, what: str) -> str:
     # the TBAA of an inline access to a list's items pointer ("items": the header's third word) or
     # to one of its items ("slot"), with listguard: ", !tbaa !N", numbered as fieldtbaa numbers a
-    # field's (Gen.tbaa). They share fieldtbaa's root, as members of structs of their own ("@list",
+    # field's (LLVMState.tbaa). They share fieldtbaa's root, as members of structs of their own ("@list",
     # runtime.c's List, and "@slot", one item), which no class lays out: LLVM tells an item from an
     # items pointer and both from any object's field, so that a loop that stores items keeps its
     # lists' items pointers in registers. runtime.py has no such tags (lower_module's runtime mode)
     if "listguard" not in self.opts or self.rtmode:
         return ""
     key = "@list 2" if what == "items" else "@slot 0"
-    if key not in self.tbaa:
-        self.tbaa[key] = TBAA_FIELDS + len(self.tbaa)
-    return f", !tbaa !{self.tbaa[key]}"
+    if key not in self.llvm.tbaa:
+        self.llvm.tbaa[key] = TBAA_FIELDS + len(self.llvm.tbaa)
+    return f", !tbaa !{self.llvm.tbaa[key]}"
 
 def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
     op = i.op
-    o = self.out
+    o = self.llvm.out
     if op == "scalar.bin" or op == "scalar.cast" or op == "scalar.cmp":
         self.lower_scalar(i)
 
@@ -374,23 +372,23 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
             index = f"i64 {i.a[1].v}"
         o.append(f"  {tmpname(i.r[0])} = getelementptr{' inbounds' if i.k == 1 else ''} {element}, ptr {i.a[0].v}, {index}")
     elif op == "mem.load":
-        o.append(f"  {tmpname(i.r[0])} = load {'ptr' if i.t == 'None' else lt(i.t)}, ptr {i.a[0].v}{self.ftags.get(i.a[0].v, '')}")
+        o.append(f"  {tmpname(i.r[0])} = load {'ptr' if i.t == 'None' else lt(i.t)}, ptr {i.a[0].v}{self.llvm.function.ftags.get(i.a[0].v, '')}")
     elif op == "mem.store":
         v = i.a[1]
-        o.append(f"  store {'ptr' if v.t == 'None' else lt(v.t)} {v.v}, ptr {i.a[0].v}{self.ftags.get(i.a[0].v, '')}")
+        o.append(f"  store {'ptr' if v.t == 'None' else lt(v.t)} {v.v}, ptr {i.a[0].v}{self.llvm.function.ftags.get(i.a[0].v, '')}")
     elif op == "field.addr":
-        self.rangeused = self.rangeused or i.a[0].t == RANGEC
-        self.objectused = self.objectused or i.a[0].t == OBJECTC
-        self.complexused = self.complexused or i.a[0].t == COMPLEXC
+        self.llvm.rangeused = self.llvm.rangeused or i.a[0].t == RANGEC
+        self.llvm.objectused = self.llvm.objectused or i.a[0].t == OBJECTC
+        self.llvm.complexused = self.llvm.complexused or i.a[0].t == COMPLEXC
         o.append(f"  {tmpname(i.r[0])} = getelementptr %C.{i.a[0].t}, ptr {i.a[0].v}, i32 0, i32 {i.k}")
         if "fieldtbaa" in self.opts:
-            self.ftags[tmpname(i.r[0])] = self.field_tag(i.a[0].t, i.k)
+            self.llvm.function.ftags[tmpname(i.r[0])] = self.field_tag(i.a[0].t, i.k)
     elif op == "alloc.fixed":
-        self.rangeused = self.rangeused or i.t == RANGEC
-        self.objectused = self.objectused or i.t == OBJECTC
-        self.complexused = self.complexused or i.t == COMPLEXC
+        self.llvm.rangeused = self.llvm.rangeused or i.t == RANGEC
+        self.llvm.objectused = self.llvm.objectused or i.t == OBJECTC
+        self.llvm.complexused = self.llvm.complexused or i.t == COMPLEXC
         size = str(8 * tslots(i.t)) if is_tuple(i.t) else f"ptrtoint (ptr getelementptr (%C.{i.t}, ptr null, i32 1) to i64)"
-        if tmpname(i.r[0]) not in self.vtuples:  # (a tuple returned by value is never made: tupleret)
+        if tmpname(i.r[0]) not in self.llvm.function.vtuples:  # (a tuple returned by value is never made: tupleret)
             o.append(f"  {tmpname(i.r[0])} = {self.alloc_call(size, i.t)}")
     elif op == "vtuple.make":
         # The runtime VTuple layout is a length, a nullable identity pointer,
@@ -410,10 +408,10 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
                 o.append(f"  store i64 {a}.value, ptr {a}")
             else:
                 o.append(f"  store {'ptr' if v.t == 'None' else lt(v.t)} {v.v}, ptr {a}")
-    elif op == "tuple.store" and i.a[0].v in self.vtuples:
-        self.vslots[f"{i.a[0].v} {i.k}"] = i.a[1].v  # (the slot its ret returns)
-    elif op == "tuple.load" and i.a[0].v in self.vaggs:
-        o.append(f"  {tmpname(i.r[1])} = extractvalue {self.vaggs[i.a[0].v]} {i.a[0].v}, {i.k}")
+    elif op == "tuple.store" and i.a[0].v in self.llvm.function.vtuples:
+        self.llvm.function.vslots[f"{i.a[0].v} {i.k}"] = i.a[1].v  # (the slot its ret returns)
+    elif op == "tuple.load" and i.a[0].v in self.llvm.function.vaggs:
+        o.append(f"  {tmpname(i.r[1])} = extractvalue {self.llvm.function.vaggs[i.a[0].v]} {i.a[0].v}, {i.k}")
     elif op == "tuple.load" or op == "tuple.store":
         o.append(f"  {tmpname(i.r[0])} = getelementptr i64, ptr {i.a[0].v}, i64 {i.k}")
         if op == "tuple.load":
@@ -464,21 +462,21 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
         x = i.a[1]
         y = i.a[2]
         o.append(f"  {tmpname(i.r[0])} = select i1 {i.a[0].v}, {lt(x.t)} {x.v}, {lt(y.t)} {y.v}")
-    elif op == "ret" and len(i.a) > 0 and i.a[0].v.startswith("@tc.") and i.a[0].v in self.vtuples:
+    elif op == "ret" and len(i.a) > 0 and i.a[0].v.startswith("@tc.") and i.a[0].v in self.llvm.function.vtuples:
         # a constant tuple's slots and its address, by value (tupleret: vagg). Its promoting int
         # items are 64-bit literals (Gen.tuple_const): their Mpz words, past the items, are 0
         n = tslots(fn.f.ret)
         slots = ["i64 " + const_slot(x) for x in self.tconstdata[i.a[0].v].items]
         slots = slots + ["i64 0" for _ in range(n - len(slots))]
         o.append(f"  ret {vagg(n, True)} {{{', '.join(slots + ['ptr ' + i.a[0].v])}}}")
-    elif op == "ret" and len(i.a) > 0 and i.a[0].v in self.vtuples:
+    elif op == "ret" and len(i.a) > 0 and i.a[0].v in self.llvm.function.vtuples:
         # the tuple's slots, by value (tupleret): what its tuple.stores gave each, else the zero
         # of the tuple that alloc.fixed would have made (and a null constant's address: vagg)
         n = tslots(fn.f.ret)
         agg = vagg(n, fn.f.ll in self.vconst)
         cur = "zeroinitializer"
         for k in range(n):
-            s = self.vslots.get(i.a[0].v + " " + str(k), "0")
+            s = self.llvm.function.vslots.get(i.a[0].v + " " + str(k), "0")
             o.append(f"  {i.a[0].v}.v{k} = insertvalue {agg} {cur}, i64 {s}, {k}")
             cur = f"{i.a[0].v}.v{k}"
         o.append(f"  ret {agg} {cur}")
@@ -513,9 +511,9 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
             c = self.invoke(f"call {ll[0]} @pys.{i.s}({', '.join([ll[j + 1] + ' ' + i.a[j].v for j in range(len(i.a))])})", i)
             o.append("  " + c if ll[0] == "void" else f"  {tmpname(i.r[0])} = {c}")
             if i.s == "recursion.enter":
-                self.entries = True
+                self.llvm.entries = True
             elif i.s == "recursion.resume":
-                self.resumes_counted = True
+                self.llvm.resumes_counted = True
     elif op == "rt":
         f = self.rtfns[i.s]
         if i.k > 0 and ((i.s == "list.new" and atomic_list(self.holes[i.k])) or (i.s == "dict.new" and atomic_dict(self.holes[i.k]))):
@@ -542,7 +540,7 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
         args = ", ".join([lt(v.t) + " " + v.v for v in i.a])
         inline = " alwaysinline" if i.x == "inline" else ""
         o.append(f"  {tmpname(i.r[0])} = {self.invoke(f'call {agg} @v.{i.s[1:]}({args}){inline}', i)}")
-        self.vaggs[tmpname(i.r[0])] = agg
+        self.llvm.function.vaggs[tmpname(i.r[0])] = agg
     elif op == "call":
         # (alwaysinline: listguard's copy of its callee's only call, which LLVM would inline)
         inline = " alwaysinline" if i.x == "inline" else ""
@@ -601,7 +599,7 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
         o.append(f"  %coro.mem = call ptr @{self.rtfns['alloc'].sym}(i64 %coro.size)")
         o.append("  br label %coro.begin")
         o.append("coro.begin:")
-        o.append(f"  %coro.frame = phi ptr [null, %{self.lowblk}], [%coro.mem, %coro.alloc]")
+        o.append(f"  %coro.frame = phi ptr [null, %{self.llvm.function.lowblk}], [%coro.mem, %coro.alloc]")
         o.append("  %coro.hdl = call ptr @llvm.coro.begin(token %coro.id, ptr %coro.frame)")
         o.append(f"  store [{promise_slots(self.gproto, generator_identity(gelem(fn.f.ret), self.fn_identity(fn.f)))} x i64] zeroinitializer, ptr %coro.promise")
         o.append(f"  %coro.name = getelementptr i64, ptr %coro.promise, i64 {GENNAME}")
@@ -651,13 +649,13 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
     elif op == "gen.drop" and not self.rtmode and i.a[0].t not in self.genplain:
         # (a generator whose body can recur, Gen.recursionscope: its cleanup counts as a frame)
         o.append(f"  call void @pys.gen.drop.counted(ptr {i.a[0].v})")
-        self.gendrops_counted = True
+        self.llvm.gendrops_counted = True
         for name in ["pys_recursion_enter", "pys_recursion_leave", "pys_recursion_depth", "pys_recursion_restore",
                      "pys_try_mark", "pys_exc_begin", "pys_gen_unraisable", "pys_personality"]:
             self.runtime(name)
     elif op == "gen.drop":
         o.append(f"  call void @pys.gen.drop(ptr {i.a[0].v})")
-        self.gendrops = True
+        self.llvm.gendrops = True
     else:
         fail(f"internal error: no lowering for IR op {op}", 0)
 
@@ -759,5 +757,5 @@ def gen_lower_scalar(self, i: Ins) -> None:
         s = i.s + " " + lt(a.t) + " " + a.v + " to " + lt(i.t)
     else:
         s = ("fcmp" if a.t == "float" else "icmp") + " " + i.s + " " + lt(a.t) + " " + a.v + ", " + i.a[1].v
-    self.out.append(f"  {tmpname(i.r[0])} = {s}")
+    self.llvm.out.append(f"  {tmpname(i.r[0])} = {s}")
 
