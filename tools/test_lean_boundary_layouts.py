@@ -13,6 +13,7 @@ from unittest import mock
 import check_lean_boundary as bridge
 import test_lean_boundary as fixtures
 from src.pystachy_compiler.ir import Ins, Val
+from src.pystachy_compiler.llvm_state import LLVMState
 from src.pystachy_compiler.lowering import gen_lower_ins
 from src.pystachy_compiler.machine_ir import machine_ops
 
@@ -290,7 +291,7 @@ class DynamicABI(unittest.TestCase):
         offsets = self.offsets(self.declarations)
         self.assertEqual(offsets, {"box_tag": 0, "box_payload": 8, "kind": 0, "name": 16, "cls": 24, "base": 32, "flags": 40, "recflags": 24})
         self.assertEqual(int(bridge.CLASS_FIELD) * 8, offsets["cls"])
-        generated = SimpleNamespace(out=[])
+        generated = SimpleNamespace(llvm=LLVMState())
         payload = Ins("dyn.payload", "%slot", "float")
         payload.r, payload.a = [1, 2], [Val("%box", "dyn")]
         for machine in machine_ops(payload):  # (as Gen.lower prints it: machine_ir.py, then the printer)
@@ -304,7 +305,7 @@ class DynamicABI(unittest.TestCase):
         fields = (("name", "dyntype", 2), ("cls", "dyntype", 3), ("flags", "dyntype", 5), ("recflags", "classrec", 3))
         module = []
         for name, record, index in fields:
-            generated = SimpleNamespace(out=[])
+            generated = SimpleNamespace(llvm=LLVMState())
             address = Ins("mach.addr", "%ptr", record)
             address.r, address.a = [1], [Val("null", "%ptr"), Val(str(index), "int")]
             gen_lower_ins(generated, None, address)
