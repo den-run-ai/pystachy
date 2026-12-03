@@ -1166,6 +1166,14 @@ def fuzz_dyn_iter():
         same_items("Any list.extend()", outcome(lambda: (rt.pys_dyn_inplace(la, any_box(x, desc), 0), any_value(la))[1]), ("ok", base + list(x)))
         la = any_box(base, desc)
         same("Any list.extend() by itself", outcome(lambda: (rt.pys_dyn_inplace(la, la, 0), any_value(la))[1]), ("ok", base + base), (base,))
+        # whole ranges whose count is 2**63 or more, an unsigned pattern: their first items
+        for r in (range(-lim, 0), range(-lim, 1), range(0, -lim - 1, -1), range(-lim, lim - 1), range(lim - 1, -lim, -3)):
+            for rev in (0, 1):
+                ri = outcome(rt.pys_dyn_range_iter, r.start, r.stop, r.step, rev)
+                it = rt.pys_dyn_iter(ri[1]) if ri[0] == "ok" else None
+                got = outcome(lambda: [any_value(rt.pys_dyn_next(it)) for _ in range(3)]) if it else ri
+                want = [x for _, x in zip(range(3), reversed(r) if rev else iter(r))]
+                same("Any range iterator of 2**63 items or more" + (" reversed" if rev else ""), got, ("ok", want), (r, rev))
         # what is no iterable, or not reversible
         for v, kind in ((None, "NoneType"), (7, "int"), (1.5, "float")):
             same("Any iter() of no iterable", outcome(rt.pys_dyn_iter_box, any_box(v, desc)), ("TypeError", f"'{kind}' object is not iterable"), (v,))

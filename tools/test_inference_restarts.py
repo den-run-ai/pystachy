@@ -166,6 +166,50 @@ class CorpusRecord(unittest.TestCase):
         self.assertIn("3 programs, 1 restarted, 1 restarts", summary)
         self.assertIn("      1 join", summary)
 
+    def test_oracle_compiles_once_from_the_final_facts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            names = []
+            for name, text in (("reused.py", REUSED), ("renamed.py", RENAMED)):
+                (Path(directory) / name).write_text(text)
+                names.append(str(Path(directory) / name))
+            out = Path(directory) / "oracle.json"
+            result = subprocess.run([sys.executable, str(TOOL), "--oracle", str(out), "--jobs", "2"] + names,
+                                    cwd=ROOT, env=environment(), capture_output=True, text=True, timeout=300)
+            rec = json.loads(out.read_text())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        reused, renamed = rec[names[0]], rec[names[1]]
+        self.assertEqual((reused["attempts"], reused["seeded_attempts"], reused["same"]), (2, 1, True))
+        [(key, value)] = reused["facts"]["hints"].items()
+        self.assertRegex(key, r"run\|k$")
+        self.assertEqual(value, "union[int,str]")
+        self.assertEqual(renamed, {"status": 0, "attempts": 1})
+        self.assertEqual(result.stdout.splitlines()[:2], [
+            "2 programs, 1 restarted",
+            "1 of 1 compile once from their final facts to the same IR",
+        ])
+
+    def test_oracle_reports_a_failed_restart_and_fails_an_unfinished_comparison(self):
+        import importlib.util
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("inference_restarts_tool", TOOL)
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        same = {"status": 0, "attempts": 2, "seeded_attempts": 1, "same": True}
+        cases = {
+            # (a program rejected after a restart has nothing to compare: reported, not a crash)
+            "failed": ({"a.py": same, "b.py": {"status": 1, "attempts": 2}}, False),
+            # (a comparison that timed out or crashed is no evidence: the oracle fails)
+            "timeout": ({"a.py": same, "b.py": {"status": "timeout"}}, True),
+            "crashed": ({"a.py": same, "b.py": {"status": "crashed", "error": "boom"}}, True),
+        }
+        for label, (results, wrong) in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as directory:
+                with patch.object(tool, "oracle_file", lambda name, timeout, results=results: results[name]):
+                    lines, failed = tool.oracle(str(Path(directory) / "oracle.json"), list(results), 1, 60)
+                self.assertEqual(failed, wrong, lines)
+                self.assertIn("1 of 1 compile once from their final facts to the same IR", lines)
+                self.assertTrue(any("b.py" in line for line in lines), lines)
+
     def test_compare_fails_only_where_a_program_needs_more_attempts(self):
         def run(attempts, joins):
             restarts = [{"cause": "join"}] * (attempts - 1)
