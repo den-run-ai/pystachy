@@ -20,6 +20,7 @@ from strabi import STR_PROBE, str_literal_errors, str_offset_errors, str_offsets
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src.pystachy_compiler.specs import STR_HEADER_SIZE
+from src.pystachy_compiler.driver import RTPYPARTS
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)
@@ -94,7 +95,10 @@ def compile_c(src, flags=()):
 code, rt_ir, err = run(COMP + ["rt", "runtime.py"])
 if code != 0:
     sys.exit(f"cannot compile runtime.py: {err.strip()}")
-externs = re.findall(r"^def (\w+)\(.*\) -> .*: \.\.\.$", open("runtime.py").read(), re.M)
+externs = []
+for path in ["runtime.py"] + RTPYPARTS:
+    with open(path, encoding="utf-8") as source:
+        externs.extend(re.findall(r"^def (\w+)\(.*\) -> .*: \.\.\.$", source.read(), re.M))
 mine = {k: v for k, v in sigs(rt_ir).items() if k.startswith("pys_") or k in externs}
 code, c_ir, err = compile_c("runtime.c")
 if code != 0:

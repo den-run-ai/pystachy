@@ -733,15 +733,53 @@ def check_runtime_identity(p: Probe) -> None:
     for name in ("runtime.c", "runtime.py", "VERSION", "REVISION", "pyembed.c", "pyext.c"):
         if (p.home / name).exists():
             shutil.copy2(p.home / name, home / name)
-    for name in ("ryu", "mpz"):
+    for name in ("lib", "ryu", "mpz"):
         shutil.copytree(p.home / name, home / name)
-    (home / "lib").symlink_to(p.home / "lib", target_is_directory=True)
     runtime = home / "runtime.c"
     runtime.write_bytes(runtime.read_bytes() + b"\n/* program-cache-runtime-A */\n")
     changes = {"PYSTACHY_HOME": str(home)}
     p.pair(source, "runtime identity prime", changes=changes)
     p.same_size_edit(runtime, b"program-cache-runtime-A", b"program-cache-runtime-B")
     p.pair(source, "runtime same-size edit", changes=changes)
+    source = p.source("runtime-module", "import math\nprint(math.degrees(float(input())))\n")
+    data = b"3.141592653589793\n"
+    p.pair(source, "runtime module identity prime", changes=changes, stdin=data)
+    module = home / "lib/_pystachy_runtime/numeric.py"
+    p.same_size_edit(module, b"(180.0 / 3.141592653589793)", b"(181.0 / 3.141592653589793)")
+    expected = Run([], 0, b"181.0\n", b"", 0.0, [])
+    p.pair(source, "runtime module same-size edit", changes=changes, stdin=data, reference=expected)
+    missing = module.with_suffix(".missing")
+    module.rename(missing)
+    try:
+        result = p.run("runtime module removed", source, changes=changes, stdin=data)
+        p.check(result.status != 0 and "hit" not in result.events,
+                "a missing runtime module reused a cached executable")
+        p.check(b"cannot find runtime module" in result.stderr,
+                f"missing runtime module diagnostic: {result.stderr!r}")
+    finally:
+        missing.rename(module)
+    result = p.run("runtime module restored", source, changes=changes, stdin=data)
+    p.matches(result, expected, "restored runtime module")
+    direct = {**changes, "PYSTACHY_PROGRAM_CACHE": "0"}
+    result = p.run("runtime cache without program cache", source, changes=direct, stdin=data)
+    p.matches(result, expected, "runtime cache without program cache")
+    p.same_size_edit(module, b"(181.0 / 3.141592653589793)", b"(182.0 / 3.141592653589793)")
+    expected = Run([], 0, b"182.0\n", b"", 0.0, [])
+    result = p.run("runtime cache module edit", source, changes=direct, stdin=data)
+    p.matches(result, expected, "runtime cache module edit")
+    p.check("llvm-as" in result.tools, "editing a module did not rebuild the runtime")
+    result = p.run("runtime cache trailing slash", source, stdin=data,
+                   changes={**direct, "PYSTACHY_HOME": str(home) + "/"})
+    p.matches(result, expected, "runtime cache trailing slash")
+    p.check("llvm-as" not in result.tools, "trailing-slash home rebuilt a warm runtime")
+    module.rename(missing)
+    try:
+        result = p.run("runtime cache module removed", source, changes=direct, stdin=data)
+        p.check(result.status != 0 and b"cannot find runtime module" in result.stderr,
+                "a missing module reused the warm runtime cache")
+        p.check("llvm-as" not in result.tools, "a missing module compiled a runtime")
+    finally:
+        missing.rename(module)
 
 
 def check_failures(p: Probe) -> None:

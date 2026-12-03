@@ -60,7 +60,7 @@ if ONLY not in ("", "memory", "lists", "sets", "dicts", "walks", "keys", "ints")
     sys.exit("rtcheck: --only takes memory, or lists, sets, dicts, walks, keys or ints for a part of it")
 HEAP = rt_heap.Heap(RTRECORDS)
 _rt.use(rt_heap.primitives(HEAP))
-rt = rt_heap.load(RUNTIME)
+rt = rt_heap.load(RUNTIME, library=os.path.join(ROOT, "lib"))
 C = rt_heap.CSide(HEAP)
 C.install(rt)
 from unicode_classification_tables import case_flags, case_ignorable, case_map, check as check_unicode_table, flags as unicode_flags  # noqa: E402

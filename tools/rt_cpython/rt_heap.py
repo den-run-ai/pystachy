@@ -27,6 +27,9 @@ code is given is copied into the heap once, with no cached count.
 """
 import ast
 import bisect
+import importlib.abc
+import importlib.machinery
+import importlib.util
 import operator
 import os
 import struct
@@ -462,16 +465,50 @@ class Unchecked(ast.NodeTransformer):
         return node
 
 
-def load(path, name="runtime"):
-    """runtime.py as a CPython module whose @_rt.unchecked functions check their arithmetic."""
+class RuntimeSourceLoader(importlib.machinery.SourceFileLoader):
+    """Apply the same arithmetic checks to imported private runtime modules."""
+
+    def get_code(self, fullname):
+        # Read source, never a timestamp-based .pyc left by another test.
+        with open(self.path, encoding="utf-8") as source:
+            tree = ast.parse(source.read(), self.path)
+        tree = ast.fix_missing_locations(Unchecked().visit(tree))
+        return compile(tree, self.path, "exec")
+
+
+class RuntimeModules(importlib.abc.MetaPathFinder):
+    def __init__(self, library):
+        self.library = library
+
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname != "_pystachy_runtime" and not fullname.startswith("_pystachy_runtime."):
+            return None
+        base = os.path.join(self.library, *fullname.split("."))
+        source = os.path.join(base, "__init__.py") if os.path.isfile(os.path.join(base, "__init__.py")) else base + ".py"
+        if not os.path.isfile(source):
+            raise ModuleNotFoundError(f"runtime module source is missing: {source}")
+        return importlib.util.spec_from_loader(fullname, RuntimeSourceLoader(fullname, source))
+
+
+def load(path, name="runtime", library=None):
+    """Run runtime sources on CPython, checking unchecked arithmetic in each module."""
     import types
-    with open(path, encoding="utf-8") as f:
-        tree = ast.parse(f.read(), path)
-    tree = ast.fix_missing_locations(Unchecked().visit(tree))
     mod = types.ModuleType(name)
     mod.__file__ = os.path.abspath(path)
     sys.modules[name] = mod
-    exec(compile(tree, path, "exec"), mod.__dict__)
+    finder = RuntimeModules(library if library is not None else os.path.join(os.path.dirname(mod.__file__), "lib"))
+    previous = {k: v for k, v in sys.modules.items() if k == "_pystachy_runtime" or k.startswith("_pystachy_runtime.")}
+    for k in previous:
+        del sys.modules[k]
+    sys.meta_path.insert(0, finder)
+    try:
+        exec(RuntimeSourceLoader(name, path).get_code(name), mod.__dict__)
+    finally:
+        sys.meta_path.remove(finder)
+        for k in list(sys.modules):
+            if k == "_pystachy_runtime" or k.startswith("_pystachy_runtime."):
+                del sys.modules[k]
+        sys.modules.update(previous)
     return mod
 
 

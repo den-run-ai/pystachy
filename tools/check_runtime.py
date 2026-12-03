@@ -199,16 +199,23 @@ def llvm_ir(src, name, opt="-O0", all_decls=False):
     return out.stdout
 
 
+def symbol_names(ll):
+    # opt quotes module-qualified names containing '$'; the compiler prints the
+    # same LLVM identifiers without quotes. Analyze both spellings identically.
+    return re.sub(r'([@%])"([\w.$]+)"', r'\1\2', ll)
+
+
 def functions(ll):
     # name -> (result, params, noreturn, callees, "define" or "declare") of every function ll
     # defines or declares
     groups = {}
     for m in re.finditer(r"^attributes #(\d+) = \{(.*)\}$", ll, re.M):
         groups[m.group(1)] = m.group(2)
+    ll = symbol_names(ll)
     fns = {}
     cur = None
     for line in ll.split("\n"):
-        m = re.match(r"(define|declare) (.*?)@([\w.]+)\((.*)\)(.*?)(\{)?$", line)
+        m = re.match(r"(define|declare) (.*?)@([\w.$]+)\((.*)\)(.*?)(\{)?$", line)
         if m:
             head = m.group(2).rstrip()
             if head.endswith("}"):
@@ -240,7 +247,7 @@ def functions(ll):
         if line == "}":
             cur = None
         elif cur is not None:
-            fns[cur][3].update(re.findall(r"@([\w.]+)", line))
+            fns[cur][3].update(re.findall(r"@([\w.$]+)", line))
     return fns
 
 
@@ -281,7 +288,7 @@ def split_top(s):
 
 def ssa(operand):
     # the SSA value an operand ("ptr noundef %3") names, or None (a constant, a global)
-    m = re.search(r"(%[\w.]+)\s*$", operand)
+    m = re.search(r"(%[\w.$]+)\s*$", operand)
     return m.group(1) if m else None
 
 
@@ -289,7 +296,7 @@ def instruction(ins):
     # (kind, result, operands) of an instruction, for the kinds params() follows, or None: call
     # (callee, arguments), store (value, address), ret (value), load (address), gep (base),
     # alloca, rmw (address), and phi (its values; also select's, and a cast's operand)
-    m = re.match(r"(%[\w.]+) = (?:(?:tail|musttail|notail) )?(\w+)", ins)
+    m = re.match(r"(%[\w.$]+) = (?:(?:tail|musttail|notail) )?(\w+)", ins)
     dest, op = (m.group(1), m.group(2)) if m else (None, re.sub(r"^(?:(?:tail|musttail|notail) )", "", ins).split()[0])
     if op == "call" and re.match(r"[^(]* asm ", ins[ins.find("call ") + 5 :]):
         # inline asm: the optimization barrier pys_eh_on hides an address behind, whose result
@@ -298,7 +305,7 @@ def instruction(ins):
         return ("phi", dest, tuple(ssa(a) for a in split_top(rest[: rest.rfind(")")])))
     if op == "call":
         rest = ins[ins.find("call ") + 5 :]
-        c = re.search(r"([@%][\w.]+)\(", rest)
+        c = re.search(r"([@%][\w.$]+)\(", rest)
         i = j = c.end()
         depth = 1
         while depth:
@@ -335,13 +342,14 @@ def params(ll):
     # name -> for each parameter of each function ll defines, whether the function reads (r)
     # and writes (w) memory reachable from it, as [r, w, ret] (ret: it may return an address
     # derived from it), or None for a parameter that is no ptr or i64
+    ll = symbol_names(ll)
     fns = {}
     cur = None
     hook = {}  # (a register loaded from a HOOKS static: the call through it is that hook's)
     cache_layout = "%struct.Str = type { i64, i64, i64, [0 x i8] }" in ll.split("\n")
     cache_fields = set()
     for line in ll.split("\n"):
-        m = re.match(r"define [^@]*@([\w.]+)\((.*)\)[^(]*\{$", line)
+        m = re.match(r"define [^@]*@([\w.$]+)\((.*)\)[^(]*\{$", line)
         if m:
             cur = ([ssa(p) if p.startswith(("ptr", "i64")) else None for p in split_top(m.group(2))], [])
             fns[m.group(1)] = cur
@@ -350,13 +358,13 @@ def params(ll):
         elif line == "}":
             cur = None
         elif cur is not None and line.startswith("  "):
-            h = re.match(r"\s*(%[\w.]+) = load ptr, ptr @(\w+)\b", line)
+            h = re.match(r"\s*(%[\w.$]+) = load ptr, ptr @(\w+)\b", line)
             if h and h.group(2) in HOOKS:
                 hook[h.group(1)] = h.group(2)
             # Only a direct i64 store to Str's hash or character count is an invisible cache write.
             # Keep its loads, calls, and every other reachable store in the effect analysis.
             # (runtime.c's Str, or the record that runtime.py's fields address: RTRECORDS)
-            m = re.fullmatch(r"  (%[\w.]+) = getelementptr (?:inbounds )?(?:%struct\.Str|\{ i64, i64, i64 \}), ptr %[\w.]+, i64 0, i32 [12]", line)
+            m = re.fullmatch(r"  (%[\w.$]+) = getelementptr (?:inbounds )?(?:%struct\.Str|\{ i64, i64, i64 \}), ptr %[\w.$]+, i64 0, i32 [12]", line)
             if cache_layout and m:
                 cache_fields.add(m.group(1))
             x = instruction(line.strip())
@@ -471,23 +479,24 @@ def state(ll):
     # function ll defines reads or writes: the address of a load or a store, the base of a
     # getelementptr, or an argument of a call, but not a stored value nor an operand of icmp,
     # select, phi or ret (which only compare or pass the address: pys_std, the sort's sentinel)
-    mutable = set(re.findall(r"^@([\w.]+) = (?:[a-z_]+ )*global ", ll, re.M))
+    ll = symbol_names(ll)
+    mutable = set(re.findall(r"^@([\w.$]+) = (?:[a-z_]+ )*global ", ll, re.M))
     used = {}
     cur = None
     for line in ll.split("\n"):
-        m = re.match(r"define .*?@([\w.]+)\(", line)
+        m = re.match(r"define .*?@([\w.$]+)\(", line)
         if m:
             cur = used.setdefault(m.group(1), set())
         elif line == "}":
             cur = None
         elif cur is not None:
-            gs = set(re.findall(r"\bload [^,]+, ptr @([\w.]+)", line))
-            gs.update(re.findall(r"getelementptr (?:inbounds )?(?:\(\s*)?[^,]+, ptr @([\w.]+)", line))
+            gs = set(re.findall(r"\bload [^,]+, ptr @([\w.$]+)", line))
+            gs.update(re.findall(r"getelementptr (?:inbounds )?(?:\(\s*)?[^,]+, ptr @([\w.$]+)", line))
             if line.lstrip().startswith("store "):
                 a = split_top(line.lstrip()[6:])[1]
-                gs.update(re.findall(r"^ptr @([\w.]+)$", a))
+                gs.update(re.findall(r"^ptr @([\w.$]+)$", a))
             if re.search(r"\bcall\b", line):
-                gs.update(re.findall(r"ptr (?:noundef |nonnull |align \d+ )*@([\w.]+)", line[line.find("(", line.find("@")) :]))
+                gs.update(re.findall(r"ptr (?:noundef |nonnull |align \d+ )*@([\w.$]+)", line[line.find("(", line.find("@")) :]))
             cur.update(gs & mutable)
     return used
 
@@ -547,8 +556,12 @@ def runtime_py(pys):
     g = Capture()
     g.rtmode = True
     pys.MODULES["_rt"] = True
-    loader = pys.Loader([])
+    loader = pys.Loader([ROOT, os.path.join(ROOT, "lib")])
     loader.rtmode = True
+    loader.rtsources = {path: src}
+    for part in pys.runtime_ir.__globals__["RTPYPARTS"]:
+        with open(os.path.join(ROOT, part), encoding="latin-1") as f:
+            loader.rtsources[os.path.join(ROOT, part)] = f.read()
     ir = g.program(loader.program(path, src))
     del pys.MODULES["_rt"]
     return ir, ops
@@ -604,28 +617,28 @@ def linked(rpy_ir, tmp):
         if out.returncode != 0:
             sys.exit(f"check_runtime: {' '.join(cmd)}:\n{out.stderr}")
     with open(opt, encoding="latin-1") as f:
-        ll = f.read()
+        ll = symbol_names(f.read())
     text = {}
-    for m in re.finditer(r'^(@[\w.]+) = .*?c"((?:[^"\\]|\\[0-9A-Fa-f]{2})*)\\00"', ll, re.M):
+    for m in re.finditer(r'^(@[\w.$]+) = .*?c"((?:[^"\\]|\\[0-9A-Fa-f]{2})*)\\00"', ll, re.M):
         text[m.group(1)] = re.sub(r"\\([0-9A-Fa-f]{2})", lambda h: chr(int(h.group(1), 16)), m.group(2))
     msgs = {}
     cur = None
     for line in ll.split("\n"):
-        m = re.match(r"define .*?@([\w.]+)\(", line)
+        m = re.match(r"define .*?@([\w.$]+)\(", line)
         if m:
             cur = m.group(1)
             msgs[cur] = set()
         elif line == "}":
             cur = None
         elif cur is not None:
-            r = re.search(r"call void @pys_raise\(ptr (?:nonnull )?(@[\w.]+), ptr (?:nonnull )?(@[\w.]+)\)", line)
+            r = re.search(r"call void @pys_raise\(ptr (?:nonnull )?(@[\w.$]+), ptr (?:nonnull )?(@[\w.$]+)\)", line)
             if r:
                 msgs[cur].add(f"{text.get(r.group(1), '?')}: {text.get(r.group(2), '?')}")
             elif re.search(r"@(pys_raise|pys_fail|failf|oserr|kbint_exit)\b", line) and " call " in f" {line} ":
-                r = re.search(r"@(?:pys_fail|failf)\(ptr (?:noundef )?(?:nonnull )?(@[\w.]+)", line)
+                r = re.search(r"@(?:pys_fail|failf)\(ptr (?:noundef )?(?:nonnull )?(@[\w.$]+)", line)
                 msgs[cur].add(text.get(r.group(1), "?") if r else "?")
     groups = dict(re.findall(r"^attributes #(\d+) = \{ (.*) \}$", ll, re.M))
-    nounwind = {m.group(1) for m in re.finditer(r"^define [^\n]*?@([\w.]+)\(.*\)([^{\n]*)\{$", ll, re.M)
+    nounwind = {m.group(1) for m in re.finditer(r"^define [^\n]*?@([\w.$]+)\(.*\)([^{\n]*)\{$", ll, re.M)
                 if "nounwind" in m.group(2) or any("nounwind" in groups.get(g, "").split() for g in re.findall(r"#(\d+)", m.group(2)))}
     return functions(ll), msgs, nounwind, sorted(set(re.findall(r"@(__isoc23_\w+)", ll)))
 
@@ -731,6 +744,10 @@ def main():
         bad.append("runtime cache names missing compiler source: " + ", ".join(sorted(obsolete)))
     if len(cached_sources) != len(set(cached_sources)):
         bad.append("runtime cache repeats a compiler source path")
+    runtime_sources = {str(p.relative_to(ROOT)) for p in (Path(ROOT) / "lib/_pystachy_runtime").rglob("*.py")}
+    cached_runtime = pys.runtime_ir.__globals__["RTPYPARTS"]
+    if runtime_sources != set(cached_runtime) or len(cached_runtime) != len(set(cached_runtime)):
+        bad.append("runtime module source manifest does not match lib/_pystachy_runtime")
     ll = llvm_ir(os.path.join(ROOT, "runtime.c"), "runtime.c", all_decls=True)
     bad.extend(check_roots(Path(ROOT, "runtime.c").read_text(), ll))
     bad.extend(big_layout_errors(ll))
@@ -903,12 +920,12 @@ def main():
     named.update(f"pys_file_{a}" for a in ("closed", "name", "mode"))
     named.add("llvm.frameaddress.p0")
     # (and what the compiler calls by its symbol, such as runtime mode's memchr)
-    named.update(re.findall(r"""self\.rt\(\s*["']([\w.]+)["']""", src))
+    named.update(re.findall(r"""self\.rt\(\s*["']([\w.$]+)["']""", src))
     # Runtime data: a global of runtime.c with the LLVM type the program declares.
     # The recursion state must remain mutable; declaring it constant lets LLVM
     # discard the changes made by entries, exits and setrecursionlimit().
     for s, t in sorted((pys.RTDATA | MUTABLE_DATA).items()):
-        m = re.search(r"^@" + re.escape(s) + r" = (?:[a-z_]+ )*(global|constant) (%[\w.]+|\{[^}]*\}|\[[^\]]*\])", ll, re.M)
+        m = re.search(r"^@" + re.escape(s) + r" = (?:[a-z_]+ )*(global|constant) (%[\w.$]+|\{[^}]*\}|\[[^\]]*\])", ll, re.M)
         if m is None:
             bad.append(f"RTDATA: runtime.c defines no global {s}")
             continue

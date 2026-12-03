@@ -331,11 +331,11 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             undo_writes()
 
 
-def runtime_ir(path: str, src: str, cache: bool) -> str:
+def runtime_ir(path: str, src: str, cache: bool, sources: dict[str, str] | None = None) -> str:
     # runtime.py (path, whose text, read as RAW, is src): the part of the runtime written in the
     # subset. Its pys_* functions are defined under their C names, with runtime.c's types, and
     # llvm-link joins them to runtime.c's code (runtime.c keeps a prototype of each). It imports only
-    # builtin modules, and nothing runs its module code, so it holds only functions.
+    # builtin modules and private runtime modules. Nothing runs their module code.
     g = Gen()
     g.source_lines = SourceLines(wanted(False))  # (PYSTACHY_DEBUG_LINES=1 alone gives runtime.py line tables)
     g.rtmode = True
@@ -344,8 +344,12 @@ def runtime_ir(path: str, src: str, cache: bool) -> str:
     old_rt = MODULES.get("_rt", False)
     MODULES["_rt"] = True
     try:
-        ld = Loader([])
+        base = os.path.dirname(path) or "."
+        ld = Loader([base, base + "/lib"])
         ld.rtmode = True
+        if sources is not None:
+            ld.rtsources = {os.path.normpath(p): sources[p] for p in sources}
+            ld.rtsources[os.path.normpath(path)] = src
         loaded = timing_start()
         mods = ld.program(path, src)
         timing_end("runtime.load", loaded)
@@ -401,6 +405,9 @@ JITLATE = (" -force-remove-attribute=pys_new:noinline -force-attribute=pys_new:a
 # digits, ryu/README.md; mpz/: packed integer arithmetic): the runtime is built from their bytes too
 RTPARTS: list[str] = ["ryu/d2s.c", "ryu/ryu.h", "ryu/common.h", "ryu/digit_table.h", "ryu/d2s_intrinsics.h",
                       "ryu/d2s_small_table.h", "mpz/mpz.c"]
+# Private runtime modules: each source is hashed and captured before compilation.
+# Cached builds never resolve a Python module outside this manifest.
+RTPYPARTS: list[str] = ["lib/_pystachy_runtime/__init__.py", "lib/_pystachy_runtime/numeric.py"]
 # On Linux, pystachy run's lli loads the runtime as a shared library (-dlopen) rather than linking the
 # runtime's machine code into each run (-extra-object), which cost about 35 ms a run (#704). The
 # library is the cached runtime's .o, linked with RTSO: the runtime calls back into the program
@@ -1138,7 +1145,7 @@ def main() -> None:
     home = compiler_home()
     dirs = program_dirs(diagnostics.SRC, home)
     cache_start = timing_start()
-    pcroot, pccontext, pcexe = cached_run.prepare(cmd, diagnostics.SRC, me, home, dirs, llvm_dir(), RTPARTS)
+    pcroot, pccontext, pcexe = cached_run.prepare(cmd, diagnostics.SRC, me, home, dirs, llvm_dir(), RTPARTS + RTPYPARTS)
     timing_end("program.cache_lookup", cache_start)
     if pcexe != "":
         timing_end("driver.prepare_run", total)
@@ -1211,6 +1218,9 @@ def main() -> None:
     rtpy = home + "/runtime.py"
     if not os.path.exists(rtc) or not os.path.exists(rtpy):
         fail("cannot find runtime.c and runtime.py next to the compiler; set PYSTACHY_HOME to the directory that holds them", 0)
+    for p in RTPYPARTS:
+        if not os.path.isfile(home + "/" + p):
+            fail(f"cannot find runtime module {p}; restore the runtime sources under PYSTACHY_HOME", 0)
     # PYSTACHY_CFLAGS: extra clang flags (e.g. -fsanitize=undefined) for the runtime and the AOT link.
     # AddressSanitizer also instruments an AOT/extension program's generated definitions,
     # separately from the cached runtime so its already-instrumented code is not processed twice.
@@ -1326,6 +1336,7 @@ def main() -> None:
     known = "".join([f"{k} {memo[k]}\n" for k in memo])
     rc = hashed(rtc, memo, now, False)
     rs = [hashed(home + "/" + p, memo, now, False) for p in RTPARTS]
+    rps = [hashed(home + "/" + p, memo, now, False) for p in RTPYPARTS]
     rp = hashed(rtpy, memo, now, False)
     # (the JIT runner's source, hashed here so that runtime-py.hashes keeps its hash too)
     rj = hashed(home + "/lljit.c", memo, now, False) if runner == "auto" and PLATFORM == "linux" else ("", "")
@@ -1342,7 +1353,7 @@ def main() -> None:
         trusted = trusted and settled(born, t0) and "" not in component_hashes
         trusted = trusted and [stat3(p) for p in sources] == sourceborn
         trusted = trusted and len([st for st in sourceborn if not settled(st, t0)]) == 0
-    key = fnv("\n".join(lines + times + [rc[1], rp[1], rm[1]] + component_hashes + [x[1] for x in rs] + runtime_inputs))
+    key = fnv("\n".join(lines + times + [rc[1], rp[1], rm[1]] + component_hashes + [x[1] for x in rs + rps] + runtime_inputs))
     rtb = f"{cache}/runtime-py-{lin}-{key}.bc"
     rtir = ""
     timing_end("runtime.cache_lookup", cache_start)
@@ -1352,16 +1363,20 @@ def main() -> None:
         # runtime, which a later run builds
         rc = hashed(rtc, memo, now, True)
         rs = [hashed(home + "/" + p, memo, now, True) for p in RTPARTS]
+        rps = [hashed(home + "/" + p, memo, now, True) for p in RTPYPARTS]
         rp = hashed(rtpy, memo, now, True)
-        key = fnv("\n".join(lines + times + [rc[1], rp[1], rm[1]] + component_hashes + [x[1] for x in rs] + runtime_inputs))
+        key = fnv("\n".join(lines + times + [rc[1], rp[1], rm[1]] + component_hashes + [x[1] for x in rs + rps] + runtime_inputs))
         rtb = f"{cache}/runtime-py-{lin}-{key}.bc"
-        if (not trusted or not os.path.exists(rtb)) and rc[1] != "" and rp[1] != "" and "" not in [x[1] for x in rs]:
+        if (not trusted or not os.path.exists(rtb)) and rc[1] != "" and rp[1] != "" and "" not in [x[1] for x in rs + rps]:
             # (an error in runtime.py exits: the private directory is made again after it)
             os.rmdir(tmp)
             src = diagnostics.SRC
             diagnostics.SRC = rtpy
             frontend = timing_start()
-            rtir = runtime_ir(rtpy, rp[0].replace("\r\n", "\n").replace("\r", "\n"), True)
+            runtime_sources = {rtpy: rp[0]}
+            for i in range(len(RTPYPARTS)):
+                runtime_sources[home + "/" + RTPYPARTS[i]] = rps[i][0].replace("\r\n", "\n").replace("\r", "\n")
+            rtir = runtime_ir(rtpy, rp[0].replace("\r\n", "\n").replace("\r", "\n"), True, runtime_sources)
             timing_end("runtime.frontend", frontend)
             diagnostics.SRC = src
             tmp = tempfile.mkdtemp()

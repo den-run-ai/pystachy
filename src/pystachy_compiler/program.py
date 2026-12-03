@@ -2520,7 +2520,7 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
         top: list[Node] = []
         for st in m.body.kids:
             self.line = st.line
-            if self.rtmode and m.name == "" and (st.kind != "def" or self.applies(st, True, {})) and st.kind != "import" and st.kind != "pass" and not (st.kind == "expr" and st.kids[0].kind == "str"):
+            if self.rtmode and (st.kind != "def" or self.applies(st, True, {})) and st.kind not in ["import", "uimport", "pass"] and not (st.kind == "expr" and st.kids[0].kind == "str"):
                 # nothing runs runtime.py's module code: pys_init comes before any program code
                 self.err("runtime.py may hold only functions, imports and docstrings at module level")
             if st.kind == "def" and self.applies(st, True, {}):
@@ -2567,7 +2567,7 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
                 cd = mk("cdefaults", st.s, st.line, [])
                 cd.mchk = (st.kids[0] if st.kind == "subclass" else st).mchk  # (its identity decorators' reads: Loader.identity_decos)
                 top.append(cd)
-            else:
+            elif not (self.rtmode and st.kind == "uimport"):
                 top.append(st)
         tops.append(top)
     self.template_bases()  # (the specializations that a template hierarchy's classes derive from)
@@ -2743,7 +2743,7 @@ def gen_discover_program(self, prepared: PreparedProgram) -> None:
     for f in self.funcs.values():
         if f.extern and not self.rtmode:
             self.cextern(f)
-        elif f.mod != "" and not f.generic:
+        elif f.mod != "" and not f.generic and not self.rtmode:
             self.lazy[f.ll] = f
         elif f.extern:
             self.line = f.node.line

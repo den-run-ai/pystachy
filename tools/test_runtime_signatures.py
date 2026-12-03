@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import unittest
 
-from check_runtime import BIG_ABI_PROBE, DYN_WALKS, USER, big_layout_errors, c_declaration, functions, params, reaches
+from check_runtime import BIG_ABI_PROBE, DYN_WALKS, USER, big_layout_errors, c_declaration, functions, params, reaches, state, uses_state
 
 
 CLANG = shutil.which(str(Path(os.environ["PYSTACHY_LLVM"]) / "clang") if os.environ.get("PYSTACHY_LLVM") else "clang")
@@ -77,6 +77,32 @@ class RuntimeSignatures(unittest.TestCase):
 
 
 class RuntimeDescriptorEffects(unittest.TestCase):
+    def test_qualified_runtime_helpers_keep_call_graph_and_memory_effects(self):
+        helper = "f._pystachy_runtime$numeric$probe"
+        ir = f"""@shared = internal global i64 0
+define ptr @{helper}(ptr %p) {{
+  %old = load i64, ptr %p
+  %value = load i64, ptr @shared
+  store i64 %value, ptr %p
+  ret ptr %p
+}}
+define ptr @pys_probe(ptr %p) {{
+  %result = call ptr @{helper}(ptr %p)
+  ret ptr %result
+}}
+"""
+        for text in (ir, ir.replace("@" + helper, '@"' + helper + '"')):
+            with self.subTest(quoted='@"' in text):
+                fns = functions(text)
+                self.assertEqual(fns["pys_probe"][3], {helper})
+                self.assertIn(helper, fns)
+                effects = params(text)
+                self.assertEqual(effects[helper], [[True, True, True]])
+                self.assertEqual(effects["pys_probe"], [[True, True, True]])
+                used = state(text)
+                self.assertEqual(used[helper], {"shared"})
+                self.assertTrue(uses_state(fns, used, "pys_probe"))
+
     def test_dynamic_bridge_keeps_direct_body_and_ordinary_write_checks(self):
         for bridge in sorted(DYN_WALKS):
             with self.subTest(bridge=bridge):

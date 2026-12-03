@@ -1540,16 +1540,23 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
                 put_kid(x, 0, mk("noann", "", d.line, []))
     f = FnInfo(d.s, f"@f.{d.s}" if cls == "" else f"@m.{cls}.{d.s}", d, cls)
     body = d.kids[2].kids
+    if self.rtmode and cls == "" and short(d.s).startswith("pys_"):
+        # One module owns a C name, whether it defines it or declares runtime.c's.
+        # Other modules import that owner instead of emitting a second ABI plan.
+        for other in self.funcs.values():
+            if other.ll == "@" + short(d.s):
+                self.err(f"runtime symbol '{short(d.s)}' is declared or defined by more than one module")
     if self.rtmode and cls == "" and len(body) == 1 and body[0].kind == "expr" and body[0].kids[0].kind == "ellipsis":
         # def name(...) -> T: ... is runtime.c's function of that name
-        if not d.s.startswith("pys_"):
+        if not short(d.s).startswith("pys_"):
             self.err(f"'{d.s}' declares a C function: in runtime.py that is one of runtime.c's, named pys_*")
-        f.ll = "@" + d.s
+        f.ll = "@" + short(d.s)
         f.extern = True
-    elif self.rtmode and cls == "" and d.s.startswith("pys_"):
-        f.ll = "@" + d.s
+    elif self.rtmode and cls == "" and short(d.s).startswith("pys_"):
+        symbol = short(d.s)
+        f.ll = "@" + symbol
         f.export = True
-        self.rtdefs[d.s] = f
+        self.rtdefs[symbol] = f
     for x in d.kids[3:] if cls == "" and not self.rtmode else []:
         if self.imported(x.s) == "ffi.extern":
             ls = self.extern_args(x, len(d.kids) != 4)
