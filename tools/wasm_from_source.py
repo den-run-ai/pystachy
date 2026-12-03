@@ -222,7 +222,7 @@ def main() -> None:
         with open(sys.argv[1], encoding=diagnostics.RAW) as f:
             source = f.read()
     backend = WasmBackend(len(sys.argv) == 4)
-    result = compile_program(diagnostics.SRC, source, dirs, "", backend.lower)
+    result = compile_program(diagnostics.SRC, source, dirs, "", backend.lower, "wasi")
     if isinstance(result, WasmRefusal):
         sys.stderr.write(f"tir_wasm: refused: {result.reason}\n")
         if backend.fallback:

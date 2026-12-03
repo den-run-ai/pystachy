@@ -225,16 +225,16 @@ def attempt_gen(facts: Facts, dirs: list[str], ext: str) -> Gen:
 
 
 @overload
-def compile_program(path: str, src: str, dirs: list[str], ext: str, backend: None = None) -> str: ...
+def compile_program(path: str, src: str, dirs: list[str], ext: str, backend: None = None, target: str = "") -> str: ...
 
 
 @overload
 def compile_program(path: str, src: str, dirs: list[str], ext: str,
-                    backend: Callable[[Gen], BackendResult]) -> BackendResult: ...
+                    backend: Callable[[Gen], BackendResult], target: str = "") -> BackendResult: ...
 
 
 def compile_program(path: str, src: str, dirs: list[str], ext: str,
-                    backend: Callable[[Gen], BackendResult] | None = None) -> str | BackendResult:
+                    backend: Callable[[Gen], BackendResult] | None = None, target: str = "") -> str | BackendResult:
     # the program's IR: where a join finds a location's inferred type too narrow for a value the
     # program stores to it (Gen.join_hint), the program is compiled again with the union of both
     # types, as if annotated, until no join widens one (at most JOINS passes after the first).
@@ -274,6 +274,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
         if reload and not fresh:
             ld = Loader(dirs)
         if reload:
+            ld.platform = target if target != "" else PLATFORM
             ld.ext = ext
             ld.keeps = facts.keeps
             ld.nokeep = facts.nokeep
@@ -916,6 +917,7 @@ def print_usage(err: bool) -> None:
         "       pystachy ext NAME.py [-o NAME.abi3.so]  compile to a CPython extension module (abi3, CPython 3.12+)",
         "                    [--abi abi3t]      for CPython 3.15+, GIL and free-threaded",
         "       pystachy ir FILE.py [-o OUT.ll]  emit LLVM IR",
+        "                    [--target-platform wasi] fold platform tests for a Wasm program",
         "       pystachy check FILE.py           only parse it, with the checks CPython makes before running it",
         "                    [--semantic]       also compile it as ir does, without LLVM, and report its first error",
         "       pystachy rt runtime.py [-o OUT.ll] emit the LLVM IR of the runtime's part written in the subset",
@@ -954,6 +956,27 @@ def build_options(argv: list[str]) -> list[str]:
             kept.append(a)
         i += 1
     return kept
+
+
+def ir_options(argv: list[str]) -> tuple[list[str], str]:
+    # The Wasm LLVM route still uses the selected compiler, with the target made explicit before
+    # imports and platform branches are decided. This changes no native command or global setting.
+    kept = argv[:3]
+    target = ""
+    i = 3
+    while i < len(argv):
+        if argv[i] == "-o" and i + 1 < len(argv):
+            kept.extend(argv[i:i + 2])
+            i += 2
+        elif argv[i] == "--target-platform":
+            if target != "" or i + 1 >= len(argv) or argv[i + 1] != "wasi":
+                fail("--target-platform requires wasi, once", 0)
+            target = argv[i + 1]
+            i += 2
+        else:
+            kept.append(argv[i])
+            i += 1
+    return kept, target
 
 
 def ignored_arguments(cmd: str, args: list[str]) -> None:
@@ -1032,6 +1055,9 @@ def main() -> None:
     diagnostics.SRC = argv[2]
     if not os.path.exists(diagnostics.SRC):
         fail("file not found", 0)
+    target = ""
+    if cmd == "ir":
+        argv, target = ir_options(argv)
     retained = retained_ir_path(cmd, diagnostics.SRC, argv[3:])
     aotopt = aot_optimization() if cmd == "build" else "2"
     aotprofile = aot_profile() if cmd == "build" else ["", ""]
@@ -1127,7 +1153,7 @@ def main() -> None:
     # (runtime.c); code that the JIT runs has them only where PYSTACHY_DEBUG_LINES=1 asks
     PROGRAM[0] = cmd == "build" or pcroot != ""
     frontend = timing_start()
-    ir = compile_program(diagnostics.SRC, f.read(), dirs, ext)
+    ir = compile_program(diagnostics.SRC, f.read(), dirs, ext, None, target)
     timing_end("program.frontend", frontend)
     f.close()
     if cmd == "check":  # (--semantic: what ir would emit is valid; no LLVM, no output)
