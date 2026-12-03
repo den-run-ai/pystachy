@@ -2673,6 +2673,7 @@ def restore_tables(t: LoadedTables) -> None:
 class Loader:
     def __init__(self, dirs: list[str]):
         self.dirs = dirs  # the module search path
+        self.platform: str = PLATFORM  # the program's target; a Wasm frontend sets wasi before loading
         self.ext = ""  # pystachy ext: the main program is the extension module of this name (its __name__)
         self.rtmode = False  # runtime.py's module imports are declarations; no module code runs
         self.mods: dict[str, Mod] = {}
@@ -5216,7 +5217,7 @@ class Loader:
 
     def platform_test(self, m: Mod, e: Node, scope: dict[str, bool]) -> int:
         # a test of the system Pystachy compiles for, which CPython makes as the code runs, with what
-        # the runtime reports: sys.platform == or != a literal str (PLATFORM), in or not in a tuple
+        # the runtime reports: sys.platform == or != a literal str (self.platform), in or not in a tuple
         # or list of those, sys.platform.startswith() of one or a tuple of those, os.name == or != a
         # literal str ("posix") and sys.implementation.name == or != one ("pystachy"): 1 or 0; -1
         # for anything else
@@ -5225,14 +5226,14 @@ class Loader:
             for x in e.kids[1].kids:
                 if x.kind != "str":
                     return -1
-                if x.s == PLATFORM:
+                if x.s == self.platform:
                     r = 1
             return r if e.s == "in" else 1 - r
         if e.kind == "cmp" and (e.s == "==" or e.s == "!=") and e.kids[1].kind == "str" and e.kids[0].kind == "attr":
             a = e.kids[0]
             r = -1
             if self.is_platform(m, a, scope):
-                r = 1 if e.kids[1].s == PLATFORM else 0
+                r = 1 if e.kids[1].s == self.platform else 0
             elif a.s == "name" and a.kids[0].kind == "name" and self.special(m, a.kids[0].s, scope) == "os":
                 r = 1 if e.kids[1].s == OSCONST["os.name"] else 0
             elif a.s == "name" and a.kids[0].kind == "attr" and a.kids[0].s == "implementation" and a.kids[0].kids[0].kind == "name" and self.special(m, a.kids[0].kids[0].s, scope) == "sys":
@@ -5243,7 +5244,7 @@ class Loader:
             for x in e.kids[1].kids if e.kids[1].kind == "tuple" else [e.kids[1]]:
                 if x.kind != "str":
                     return -1
-                if PLATFORM.startswith(x.s):
+                if self.platform.startswith(x.s):
                     r = 1
             return r
         return -1
