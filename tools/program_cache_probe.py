@@ -760,6 +760,26 @@ def check_runtime_identity(p: Probe) -> None:
         missing.rename(module)
     result = p.run("runtime module restored", source, changes=changes, stdin=data)
     p.matches(result, expected, "restored runtime module")
+    direct = {**changes, "PYSTACHY_PROGRAM_CACHE": "0"}
+    result = p.run("runtime cache without program cache", source, changes=direct, stdin=data)
+    p.matches(result, expected, "runtime cache without program cache")
+    p.same_size_edit(module, b"(181.0 / 3.141592653589793)", b"(182.0 / 3.141592653589793)")
+    expected = Run([], 0, b"182.0\n", b"", 0.0, [])
+    result = p.run("runtime cache module edit", source, changes=direct, stdin=data)
+    p.matches(result, expected, "runtime cache module edit")
+    p.check("llvm-as" in result.tools, "editing a module did not rebuild the runtime")
+    result = p.run("runtime cache trailing slash", source, stdin=data,
+                   changes={**direct, "PYSTACHY_HOME": str(home) + "/"})
+    p.matches(result, expected, "runtime cache trailing slash")
+    p.check("llvm-as" not in result.tools, "trailing-slash home rebuilt a warm runtime")
+    module.rename(missing)
+    try:
+        result = p.run("runtime cache module removed", source, changes=direct, stdin=data)
+        p.check(result.status != 0 and b"cannot find runtime module" in result.stderr,
+                "a missing module reused the warm runtime cache")
+        p.check("llvm-as" not in result.tools, "a missing module compiled a runtime")
+    finally:
+        missing.rename(module)
 
 
 def check_failures(p: Probe) -> None:
