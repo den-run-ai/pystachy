@@ -10,7 +10,8 @@
 #   python3 -m pip install -r tools/requirements-dev.txt
 ast-serialize==0.13.1
 coverage==7.17.5
-librt==0.17.0
+# Match lib/librt's ported API and recordings; update the port before this oracle.
+librt==0.16.0
 PyYAML==6.0.4
 mypy==2.4.1
 mypy_extensions==1.2.0
