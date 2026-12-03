@@ -1052,7 +1052,8 @@ def fuzz_dyn_iter():
     # pys_dyn_iter_box and pys_dyn_next_box as iter() and next(), pys_dyn_reversed and
     # pys_dyn_range_iter) against CPython's: the items of lists, tuples, strs, dicts, sets and
     # frozensets, forward and reversed; exhaustion that stays; ranges; a dict's or a set's change
-    # during the iteration; and the TypeErrors of what is no iterable, iterator or reversible
+    # during the iteration; list(), str.join()'s items, unpacking and list.extend() of each; and
+    # the TypeErrors of what is no iterable, iterator or reversible
     lim = 1 << 63
     for _ in range(max(1, N // 20)):
         HEAP.reset()
@@ -1134,6 +1135,37 @@ def fuzz_dyn_iter():
             ri = outcome(rt.pys_dyn_range_iter, r.start, r.stop, r.step, rev)
             got = outcome(lambda: items(rt.pys_dyn_iter(ri[1]), 100)) if ri[0] == "ok" else ri
             same("Any range iterator" + (" reversed" if rev else ""), got, ("ok", list(reversed(r)) if rev else list(r)), (r, rev))
+        # list(x), str.join()'s strs, unpacking and a list's extend by x
+        same_items("Any list()", outcome(lambda: any_value(C.new_box("list", HEAP.of(rt.pys_dyn_list(any_box(x, desc)))))), ("ok", list(x)))
+        strs = isinstance(x, str) or all(isinstance(e, str) for e in x)
+        got = outcome(rt.pys_dyn_strs, any_box(x, desc))
+        if got[0] == "ok":
+            l = HEAP.of(got[1])
+            got = ("ok", [bytes(HEAP.read(C.w(C.w(l + 16) + 8 * i) + 24, C.w(C.w(C.w(l + 16) + 8 * i)))).decode() for i in range(C.w(l))])
+        want = ("ok", list(x)) if strs else outcome(lambda: "".join(x))
+        same_items("Any str.join() items", got, want)
+        for n in (len(x) - 1, len(x), len(x) + 1):
+            if n < 0:
+                continue
+            def unpack(n=n):
+                t = HEAP.of(rt.pys_dyn_unpack(any_box(x, desc), n))
+                return [any_value(HEAP.P(C.w(t + 16 + 8 * i))) for i in range(C.w(t))]
+            def ref_unpack(n=n):
+                it = iter(x)
+                out = []
+                for e in it:
+                    if len(out) == n:
+                        raise ValueError(f"too many values to unpack (expected {n})")
+                    out.append(e)
+                if len(out) < n:
+                    raise ValueError(f"not enough values to unpack (expected {n}, got {len(out)})")
+                return out
+            same_items("Any unpacking of " + str(n), outcome(unpack), outcome(ref_unpack))
+        base = [7, "z"]
+        la = any_box(base, desc)
+        same_items("Any list.extend()", outcome(lambda: (rt.pys_dyn_inplace(la, any_box(x, desc), 0), any_value(la))[1]), ("ok", base + list(x)))
+        la = any_box(base, desc)
+        same("Any list.extend() by itself", outcome(lambda: (rt.pys_dyn_inplace(la, la, 0), any_value(la))[1]), ("ok", base + base), (base,))
         # whole ranges whose count is 2**63 or more, an unsigned pattern: their first items
         for r in (range(-lim, 0), range(-lim, 1), range(0, -lim - 1, -1), range(-lim, lim - 1), range(lim - 1, -lim, -3)):
             for rev in (0, 1):
@@ -1146,6 +1178,8 @@ def fuzz_dyn_iter():
         for v, kind in ((None, "NoneType"), (7, "int"), (1.5, "float")):
             same("Any iter() of no iterable", outcome(rt.pys_dyn_iter_box, any_box(v, desc)), ("TypeError", f"'{kind}' object is not iterable"), (v,))
             same("Any reversed() of no sequence", outcome(rt.pys_dyn_reversed, any_box(v, desc)), ("TypeError", f"'{kind}' object is not reversible"), (v,))
+            same("Any str.join() of no iterable", outcome(rt.pys_dyn_strs, any_box(v, desc)), ("TypeError", "can only join an iterable"), (v,))
+            same("Any unpacking of no iterable", outcome(rt.pys_dyn_unpack, any_box(v, desc), 2), ("TypeError", f"cannot unpack non-iterable {kind} object"), (v,))
 
 
 def fuzz_dyn_arith():

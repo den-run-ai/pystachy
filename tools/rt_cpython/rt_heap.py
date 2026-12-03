@@ -924,25 +924,6 @@ class CSide:
     def pys_rt_dyn_native(self, o):
         return 0  # (the model's lists of Any values hold boxes: it has no native list[int] boxes)
 
-    def pys_rt_dyn_list_extend(self, a, b):
-        # runtime.c's list.extend() of list box a: by the items of a list or a tuple (as many as it
-        # had), a str's characters or a set's elements
-        h = self.heap
-        t, v = self.w(h.of(b)), self.w(h.of(b) + 8)
-        k = self.w(t)
-        if k == 5 or k == 7:
-            items = self.w(v + 16) if k == 5 else v + 16
-            words = [self.w(items + 8 * i) for i in range(self.w(v))]
-        elif k == 4:
-            words = [h.of(self.new_box("str", h.new_str(c.encode(), 0))) for c in h.read(v + 24, self.w(v)).decode()]
-        elif k == 13 or k == 14:
-            l = h.of(self.rt.pys_set_list(h.P(v)))
-            words = [self.w(self.w(l + 16) + 8 * i) for i in range(self.w(l))]
-        else:
-            raise TypeError(f"'{self.text(self.w(t + 16))}' object is not iterable")
-        for w in words:
-            self.rt.pys_list_append(h.P(self.w(h.of(a) + 8)), w)
-
     def pys_list_get_identity(self, l, i, kind):
         raise Fault("the model has no dynamic values")
 
@@ -950,9 +931,6 @@ class CSide:
         raise Fault("the model has no dynamic values")
 
     def pys_list_append_identity(self, l, v, box, kind):
-        raise Fault("the model has no dynamic values")
-
-    def pys_dyn_list(self, o):
         raise Fault("the model has no dynamic values")
 
     def pys_rt_dyn_type_error(self, m, s, x):
@@ -977,6 +955,9 @@ class CSide:
         raise Fault("the model has no classes")
 
     def pys_rt_dyn_user_next(self, o):
+        raise Fault("the model has no classes")
+
+    def pys_rt_dyn_user_len(self, o):
         raise Fault("the model has no classes")
 
     # ---- Any's arithmetic: its boxes of floats and bools, and what stays in runtime.c, which the
@@ -1037,9 +1018,9 @@ class CSide:
              "pys_big_box pys_rt_dict_keyerr pys_rt_keyeq_probe pys_rt_hash_generic_probe pys_dyn_role_isa "
              "pys_rt_dyntype_bigint pys_rt_dyntype_int pys_rt_dyntype_bool "
              "pys_dyn_int pys_dyn_ref pys_rt_dyntype_str pys_rt_dyntype_list pys_rt_dyntype_tuple "
-             "pys_rt_dyntype_intlist pys_rt_dyn_none pys_rt_dyn_native pys_rt_dyn_list_extend pys_list_get_identity "
+             "pys_rt_dyntype_intlist pys_rt_dyn_none pys_rt_dyn_native pys_list_get_identity "
              "pys_list_set_identity pys_list_append_identity "
-             "pys_dyn_list pys_rt_dyn_type_error pys_rt_dyniter_new pys_rt_dyntype_iter pys_rt_dyn_user_iter pys_rt_dyn_user_next "
+             "pys_rt_dyn_type_error pys_rt_dyniter_new pys_rt_dyntype_iter pys_rt_dyn_user_iter pys_rt_dyn_user_next pys_rt_dyn_user_len "
              "pys_dyn_float pys_rt_dyntype_dict pys_rt_dyn_bool pys_fpow pys_ffloordiv pys_fmod pys_round_n "
              "pys_mpz_binop pys_mpz_unary pys_mpz_shift pys_mpz_pow pys_mpz_bit_length pys_mpz_from_int "
              "pys_mpz_from_str pys_mpz_str").split()

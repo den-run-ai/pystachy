@@ -2194,6 +2194,7 @@ I pys_dict_find_int_nobox(Dict *d, I value);   /* (runtime.py's probe of a typed
 DynIter *pys_dyn_iter(Dyn *o);   /* runtime.py's, as pys_dyn_iter_box */
 Dyn *pys_dyn_next(DynIter *it);
 Dyn *pys_dyn_iter_box(Dyn *o);
+List *pys_dyn_list(Dyn *o);   /* runtime.py's: list(o) */
 static I dyn_user_len(Dyn *o);
 I pys_rt_ocls(const char *d);   /* runtime.py's: an object's class number, from its id's digits */
 Str *pys_default_repr(Str *cls, void *p) {
@@ -3040,29 +3041,10 @@ Dyn *pys_dyn_ref(const DynType *t, void *p) {
 }
 static Dyn *dstr(Str *s) { return pys_dyn_ref(&pys_dyntype_str, s); }
 static Dyn *dtuple(VTuple *t) { return pys_dyn_ref(&pys_dyntype_tuple, t); }
-/* runtime.py's: an item of list box o and its store (0 append, 1 insert, 2 item assignment), which
-   keep a native list[int]'s slots and identity companion in step */
+/* runtime.py's: an item of list box o, which keeps a native list[int]'s slots and identity
+   companion in step */
 Dyn *pys_rt_dyn_list_at(Dyn *o, I i);
-void pys_rt_dyn_list_store(Dyn *o, I i, Dyn *v, I method);
 static Dyn *dyn_list_at(Dyn *o, I i) { return pys_rt_dyn_list_at(o, i); }
-static void dyn_list_store(Dyn *o, I i, Dyn *v, I method) { pys_rt_dyn_list_store(o, i, v, method); }
-static void dyn_list_extend(Dyn *a, Dyn *b) {
-  if (DKIND(b) == DK_LIST) {
-    if (a->t == b->t) { pys_list_extend((List *)a->v, (List *)b->v); return; }
-    I n = ((List *)b->v)->len;   /* snapshot: even two wrappers of one list extend only its original items */
-    for (I i = 0; i < n; i++) dyn_list_store(a, 0, dyn_list_at(b, i), 0);
-    return;
-  }
-  if (DKIND(b) == DK_TUPLE) {
-    VTuple *t = (VTuple *)b->v;
-    for (I i = 0; i < t->len; i++) dyn_list_store(a, 0, (Dyn *)t->a[i], 0);
-    return;
-  }
-  DynIter *it = pys_dyn_iter(b);   /* consume and store each item before requesting the next */
-  if (b->t->len && dyn_user_len(b) > INT64_MAX / (I)sizeof(I)) pys_fail("MemoryError");
-  for (Dyn *v; (v = pys_dyn_next(it));) dyn_list_store(a, 0, v, 0);
-}
-void pys_rt_dyn_list_extend(Dyn *a, Dyn *b) { dyn_list_extend(a, b); }   /* (runtime.py's list.extend) */
 /* DF_ROLE descriptors extend the ordinary layout with one fieldless secondary base. */
 typedef struct { DynType type; const DynType *role; } DynRoleType;
 static int derives(const DynType *a, const DynType *b) { for (; a; a = a->base) if (a == b) return 1; return 0; }
@@ -3186,6 +3168,7 @@ const DynType *pys_rt_dyntype_iter(I which) {
 }
 Dyn *pys_rt_dyn_user_iter(Dyn *o) { return dyn_user_iter(o); }
 Dyn *pys_rt_dyn_user_next(Dyn *o) { return dyn_user_next(o); }
+I pys_rt_dyn_user_len(Dyn *o) { return dyn_user_len(o); }   /* (the length hint of list(x) and extend()) */
 /* the box of slot v of descriptor d, of a fresh result that a builtin method gave (a str's split, a
    dict's items): a number, a str, a box, None or a value, a tuple of these (made one of boxes) */
 static Dyn *dyn_of(I v, const char *d) {
@@ -3391,41 +3374,6 @@ List *pys_dyn_bind(List *pos, Dict *kw, Str *fname, Str *names, Str *required, I
   return bound;
 }
 /* list(o): a new list of o's items; str.join's items, which must be strs (CPython's message) */
-List *pys_dyn_list(Dyn *o) {
-  DynIter *it = pys_dyn_iter(o);   /* __iter__ and its validation precede __len__'s hint */
-  I cap = o->t->len ? dyn_user_len(o) : DKIND(o) == DK_LIST ? ((List *)o->v)->len : dsetk(o) ? ((Set *)o->v)->len : 0;
-  if (cap < 0) cap = 0;   /* TypeError in a length hint is declined, unlike a negative __len__ */
-  if (cap > INT64_MAX / (I)sizeof(I)) pys_fail("MemoryError");
-  List *l = pys_list_new(cap);
-  for (Dyn *x; (x = pys_dyn_next(it));) pys_list_append(l, (I)x);
-  return l;
-}
-List *pys_dyn_strs(Dyn *o) {
-  if (!dyn_iterable(o)) pys_fail("TypeError: can only join an iterable");
-  /* PySequence_Fast first obtains an iterator, then materializes that iterator. The
-     second __iter__ and length hint belong to the iterator, not the original iterable.
-     Builtin lists/tuples need no protocol calls. Validate items only after consumption;
-     the private fresh list's scanned slots can then hold the strings themselves. */
-  List *l = pys_dyn_list(DKIND(o) == DK_LIST || DKIND(o) == DK_TUPLE ? o : pys_dyn_iter_box(o));
-  for (I i = 0; i < l->len; i++) {
-    Dyn *x = (Dyn *)l->a[i];
-    if (DKIND(x) != DK_STR) failf("TypeError: sequence item %lld: expected str instance, %s found", (long long)i, DNAME(x));
-    l->a[i] = x->v;
-  }
-  return l;
-}
-/* a, b = o: o's items, which must be n, all taken before the first is stored (CPython's unpack_iterable) */
-VTuple *pys_dyn_unpack(Dyn *o, I n) {
-  if (!dyn_iterable(o)) failf("TypeError: cannot unpack non-iterable %s object", DNAME(o));
-  VTuple *t = pys_alloc(sizeof(VTuple) + n * sizeof(I)); t->len = n;
-  DynIter *it = pys_dyn_iter(o); I k = 0;
-  for (Dyn *x; (x = pys_dyn_next(it));) {
-    if (k == n) failf("ValueError: too many values to unpack (expected %lld)", (long long)n);
-    t->a[k++] = (I)x;
-  }
-  if (k < n) failf("ValueError: not enough values to unpack (expected %lld, got %lld)", (long long)n, (long long)k);
-  return t;
-}
 /* id(x): a reference's own address, as the identity of the object it is; a number's box's (the
    collector moves nothing, so neither changes while the value lives) */
 I pys_dyn_id(Dyn *x) { return DKIND(x) >= DK_STR && !(x->t->flags & DF_BOXID) ? x->v : (I)x; }
