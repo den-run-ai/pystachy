@@ -1325,6 +1325,8 @@ def gen_stmt_main(self, n: Node) -> None:
         for a in n.kids:
             self.aliases[a.s] = a.kids[0].s
     elif k == "uimport":
+        if self.rtmode:
+            self.err("runtime modules must be imported at module level")
         for x in n.kids:
             if x.kind == "guard":
                 # an optional import of a module whose code raises ImportError: it returns there

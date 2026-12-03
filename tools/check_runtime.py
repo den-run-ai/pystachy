@@ -547,8 +547,12 @@ def runtime_py(pys):
     g = Capture()
     g.rtmode = True
     pys.MODULES["_rt"] = True
-    loader = pys.Loader([])
+    loader = pys.Loader([ROOT, os.path.join(ROOT, "lib")])
     loader.rtmode = True
+    loader.rtsources = {path: src}
+    for part in pys.runtime_ir.__globals__["RTPYPARTS"]:
+        with open(os.path.join(ROOT, part), encoding="latin-1") as f:
+            loader.rtsources[os.path.join(ROOT, part)] = f.read()
     ir = g.program(loader.program(path, src))
     del pys.MODULES["_rt"]
     return ir, ops
@@ -731,6 +735,10 @@ def main():
         bad.append("runtime cache names missing compiler source: " + ", ".join(sorted(obsolete)))
     if len(cached_sources) != len(set(cached_sources)):
         bad.append("runtime cache repeats a compiler source path")
+    runtime_sources = {str(p.relative_to(ROOT)) for p in (Path(ROOT) / "lib/_pystachy_runtime").rglob("*.py")}
+    cached_runtime = pys.runtime_ir.__globals__["RTPYPARTS"]
+    if runtime_sources != set(cached_runtime) or len(cached_runtime) != len(set(cached_runtime)):
+        bad.append("runtime module source manifest does not match lib/_pystachy_runtime")
     ll = llvm_ir(os.path.join(ROOT, "runtime.c"), "runtime.c", all_decls=True)
     bad.extend(check_roots(Path(ROOT, "runtime.c").read_text(), ll))
     bad.extend(big_layout_errors(ll))

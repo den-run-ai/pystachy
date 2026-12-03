@@ -2675,6 +2675,9 @@ class Loader:
         self.dirs = dirs  # the module search path
         self.ext = ""  # pystachy ext: the main program is the extension module of this name (its __name__)
         self.rtmode = False  # runtime.py's module imports are declarations; no module code runs
+        # A runtime build loads exactly the source bytes its cache key captured.
+        # Empty for an ordinary compilation; nonempty maps normalized paths to text.
+        self.rtsources: dict[str, str] = {}
         self.mods: dict[str, Mod] = {}
         self.order: list[Mod] = []  # every module after those its top-level code imports
         # imports in the functions of imported modules, resolved once all module-level imports
@@ -3110,6 +3113,13 @@ class Loader:
             base = name[dot + 1 :]
         for d in dirs:
             p = d + "/" + base
+            if self.rtmode and len(self.rtsources) > 0:
+                p = os.path.normpath(p)
+                if p + "/__init__.py" in self.rtsources:
+                    return p + "/__init__.py"
+                if p + ".py" in self.rtsources:
+                    return p + ".py"
+                continue
             if program_cache.tracked_isfile(p + "/__init__.py"):
                 return p + "/__init__.py"
             if program_cache.tracked_isfile(p + ".py"):
@@ -3117,6 +3127,8 @@ class Loader:
         # the portions of a namespace package: directories, also through symbolic links; CPython
         # ignores any other file of that name, such as a text file without the .py suffix
         found: list[str] = []
+        if self.rtmode and len(self.rtsources) > 0:
+            return ""  # runtime snapshots contain explicit modules, never filesystem fallbacks
         for d in dirs:
             if program_cache.tracked_isdir(d + "/" + base):
                 found.append(d + "/" + base)
@@ -3213,9 +3225,15 @@ class Loader:
         key = pkg + ":" + path
         if key in self.parsed:
             return self.parsed[key]
-        f = open(path, "r", encoding=RAW)
-        src = f.read()
-        f.close()
+        if self.rtmode and len(self.rtsources) > 0:
+            normalized = os.path.normpath(path)
+            if normalized not in self.rtsources:
+                fail(f"runtime module is not in the source snapshot: {path}", 0)
+            src = self.rtsources[normalized]
+        else:
+            f = open(path, "r", encoding=RAW)
+            src = f.read()
+            f.close()
         program_cache.track_source(path, src)
         k = len(FILES)
         FILES.append(path[2:] if path.startswith("./") else path)

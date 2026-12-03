@@ -100,7 +100,7 @@ runtime() {
   SYS=$(sysroot)
   stamp=$RT/runtime.stamp
   if [ -f "$stamp" ] && [ -f "$RT/runtime.o" ] && [ -f "$RT/stubs.o" ] && [ -f "$RT/command-eh.o" ] &&
-    [ -z "$(find runtime.c runtime.py ryu mpz wasm pystachy.py src -newer "$stamp" -type f | head -1)" ]; then
+    [ -z "$(find runtime.c runtime.py lib/_pystachy_runtime ryu mpz wasm pystachy.py src -newer "$stamp" -type f | head -1)" ]; then
     return 0
   fi
   t=$(mktemp -d "$RT/rt.XXXXXX")

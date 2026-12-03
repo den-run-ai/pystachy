@@ -168,6 +168,9 @@ echo "-- the compiler: $PYS"
 check "a first run builds the runtime" "$out" 1
 npairs 1 "one entry: a .bc and its .o"
 clean "no partial or temporary file is left"
+H=$H/
+check "a trailing slash in PYSTACHY_HOME resolves captured runtime modules" "$out" 0
+H=${H%/}
 # on Linux the JIT tier loads the runtime as a shared library, made from the .o and cached beside it
 # (RTSO in the driver); a run that finds the .o without its library makes the library again
 if [ "$(uname)" = Linux ]; then
@@ -183,6 +186,27 @@ if [ "$(uname)" = Linux ]; then
   if [ "$(tail -n 1 "$T/loaded")" = o ]; then ok "and lli links the .o instead"; else bad "lli loaded the library that the run may not execute"; fi
   chmod a+x "$B"/runtime-py-*-????????????????.so
 fi
+module="$H/lib/_pystachy_runtime/numeric.py"
+cp -p "$module" "$T/numeric.orig" || exit 1
+sed 's/(180.0 \/ 3.141592653589793)/(181.0 \/ 3.141592653589793)/' "$module" > "$T/numeric.changed"
+edit "$module" "$T/numeric.changed"
+if [ "$module" -nt "$T/ref" ] || [ "$module" -ot "$T/ref" ] || [ "$(wc -c < "$module")" != "$(wc -c < "$T/ref")" ]; then
+  bad "the numeric module edit did not keep its size and mtime"; fi
+check "an edit of an imported runtime module of the same size and mtime rebuilds it" "$out" 1
+printf 'import math\nprint(math.degrees(3.141592653589793))\n' > "$T/module-probe.py"
+if [ "$(pys run module-probe.py)" = 181.0 ]; then ok "the rebuilt runtime executes the edited module"
+else bad "the rebuilt runtime kept the old numeric implementation"; fi
+E=$(entries)
+mv "$module" "$T/numeric.missing"
+if pys run prog.py > "$T/module-missing.out" 2> "$T/module-missing.err"; then
+  bad "a missing runtime module used a cached runtime"
+elif grep -q 'cannot find runtime module' "$T/module-missing.err"; then
+  ok "a missing runtime module fails with a warm cache"
+else bad "missing runtime module diagnostic: $(cat "$T/module-missing.err")"; fi
+same "$E" "a missing runtime module publishes nothing"
+mv "$T/numeric.missing" "$module"
+edit "$module" "$T/numeric.orig"
+check "restoring the imported runtime module rebuilds the original runtime" "$out" 1
 E=$(entries)
 check "nothing changed: the cache is used" "$out" 0
 same "$E" "the same entry, not written again"
