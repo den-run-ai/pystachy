@@ -260,7 +260,11 @@ else:
                      "tests/programs/language/closure_paths.path",
                      "tests/closure_path_modules/closure_path_fixture.py"):
             self.write(name, (ROOT / name).read_text())
-        self.write("runtime.py", "def pys_probe() -> int: ...\n")
+        self.write("src/pystachy_compiler/driver.py",
+                   "RTPYPARTS = ['lib/_pystachy_runtime/__init__.py', 'lib/_pystachy_runtime/probe.py']\n")
+        self.write("lib/_pystachy_runtime/__init__.py", "")
+        self.write("lib/_pystachy_runtime/probe.py", "def pys_probe() -> int: ...\n")
+        self.write("runtime.py", "from _pystachy_runtime.probe import pys_probe\n")
         self.write("abi-compiler", f"#!{sys.executable}\n" + '''import os
 from pathlib import Path
 import sys
