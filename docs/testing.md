@@ -481,8 +481,8 @@ Markdown/docs-only PRs run Lint and submission format checks plus a lightweight
 `Verification` check. The legacy DCO job always skips pending branch settings. The x86-64
 bootstrap worker classifies the tested merge commit's changes against its base. The
 documentation plan skips toolchain setup, builds and verification/variant workers.
-The full-only qualification job skips on every PR. Renaming a source file into `docs/`
-still selects code verification.
+The qualification job skips documentation-only PRs and runs bounded native ARM64 checks
+for every code PR. Renaming a source file into `docs/` still selects code verification.
 Classification verifies the immutable event merge SHA and its PR-head parent. If
 GitHub generated that merge against a newer base than the event payload records,
 CI requires code verification and uses the validated merge's first parent for changed-case
@@ -640,8 +640,8 @@ for setup, reporting and artifact upload. A budget-limited report is marked inco
 
 ### PR budget
 
-A code PR can create **19 workflow job rows**, including the skipped full-only qualification
-and legacy DCO jobs, plus the submission format job. Its separate `Submission format` commit
+A code PR can create **19 workflow job rows**, including ARM qualification, the skipped
+legacy DCO job and the submission format job. Its separate `Submission format` commit
 status uses no runner. Lint enforces at most **19 jobs across all PR workflows**, **four native
 AOT shards and two workers per other task group**, and **15 minutes per job**
 (`tools/test_workflow_limits.py`). Path filters cannot hide a matrix
@@ -658,7 +658,7 @@ from the budget. Each test runner uses at most four processes within its worker.
 | Contracts | 1 | Complete IR/runtime/FFI and behavioral contract checks. |
 | Compiler GC | 1 | Collector-stressed self-compilation, alone in its job within its own 10-minute bound. |
 | Benchmarks and scaling | 1 | Correctness, scaling's first half, BLAS and large upstream regex. |
-| Full-only qualification | 1 skipped | O1 bootstrap comparison and native archive smoke run on main/manual CI. |
+| ARM qualification | 1 | Independent native ARM64 compiler/runtime fixed points, the common sample plus explicit representation boundaries in JIT/AOT and program GC stress, and runtime ABI/declaration controls. |
 | `Verification` | 1 | Confirms the selected plan. For code PRs, checks reports, profiles, selection manifests, counts and job results. |
 | Lint, legacy check and submission format | 3 | Lint includes CPython port preservation and selected Lean kernel/checker controls. DCO always skips; submission format validates metadata and sends an acknowledgment reminder. |
 
@@ -673,6 +673,21 @@ The two JIT/variant workers reuse the same verified bootstrap as the verificatio
 Every consumer checks source bytes, commit, architecture, toolchain,
 workflow run and artifact hashes. Runtime caches stay private; Python-free and sanitized builds
 remain independent. Pip downloads are cached by the pinned dependency files.
+
+On code PRs the existing `qualification` row runs on `ubuntu-24.04-arm`, building its
+own compiler and runtime in a private cache. It downloads no x86 executable. The common
+sample includes all changed cases without a size cap; eight additional boundary cases cover
+string headers, promoting integers, dynamic rounding, fused multiply-add and vacated GC roots.
+Both JIT and AOT run
+normally and with collection at every program allocation. String ABI mutation controls
+must run without skips, and runtime declarations must agree with their implementations.
+`tools/pr_arm_verification.py` checks both bootstrap fixed points, the compiler's AArch64
+ELF header, exact case counts, source bytes, commit, pinned Python and workflow identity.
+The existing `Verification` aggregate requires both the job's success and its complete
+report; a missing artifact, failed stage, x86 report or stale source identity fails the gate.
+The helper bounds its work to eleven minutes within the job's existing fifteen-minute
+ceiling. This is bounded PR evidence, not the exhaustive ARM release matrix.
+
 The separate full-run qualification job reuses that run's x86-64 bundle and runs
 `python3 tools/check_bootstrap_tier.py build/ci-bootstrap`.
 It forces the production Make recipe to rebuild with an O1 temporary compiler and an O2 final
@@ -691,7 +706,7 @@ Both modes retain every corpus case; the inexpensive rejection and parser checks
 The aggregate requires every exact case/mode pair once and the producer's bootstrap identity,
 including the native baselines deferred by opt-in checks. The JIT workers upload their native
 reports before running their existing sampled configurations in sequence. CI creates 16 job
-rows, including the skipped qualification row; all PR workflows together create 19.
+rows, including the ARM qualification row; all PR workflows together create 19.
 The compact cache/GC group finishes both parallel cache checks before starting its
 collector-stressed self-compilation, preserving the latter's ten-minute bound without
 three competing compiler processes.

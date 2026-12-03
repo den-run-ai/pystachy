@@ -330,7 +330,8 @@ class LimitTests(unittest.TestCase):
         qualification = jobs["qualification"]
         self.assertEqual(matrix_rows(bootstrap, "pull_request"), [{"machine": "x86_64"}])
         self.assertEqual(matrix_rows(bootstrap, "push"), [{"machine": "x86_64"}, {"machine": "aarch64"}])
-        self.assertEqual(qualification["if"], "github.event_name != 'pull_request'")
+        self.assertEqual(qualification["if"],
+                         "github.event_name != 'pull_request' || needs.bootstrap.outputs.plan_x86_64 == 'code'")
         self.assertEqual(qualification["needs"], "bootstrap")
         self.assertEqual(jobs["verification"]["needs"], "bootstrap")
         self.assertEqual(jobs["pr-variants"]["needs"], "bootstrap")

@@ -30,7 +30,7 @@ jobs:
     outputs:
       plan_x86_64: ${{ steps.plan.outputs.plan_x86_64 }}
       plan_aarch64: ${{ steps.plan.outputs.plan_aarch64 }}
-      # PRs build x86 only; full runs independently build both Linux architectures.
+      # Shared PR workers build x86 here; qualification builds ARM independently.
       base: ${{ steps.plan.outputs.base }}
     strategy:
       fail-fast: false
@@ -538,32 +538,41 @@ jobs:
           overwrite: true
 
   qualification:
-    name: Bootstrap tier and native archive qualification
-    if: github.event_name != 'pull_request'
+    name: ${{ github.event_name == 'pull_request' && 'Native ARM64 qualification' || 'Bootstrap tier and native archive qualification' }}
+    if: github.event_name != 'pull_request' || needs.bootstrap.outputs.plan_x86_64 == 'code'
     needs: bootstrap
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 15
     env:
       PYSTACHY_LLVM: /usr/lib/llvm-18/bin
+      CI_BASE_SHA: ${{ needs.bootstrap.outputs.base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version-file: .python-version
       - run: tools/setup.sh --minimal
+      - name: Fresh ARM bootstrap and native boundary checks
+        if: github.event_name == 'pull_request'
+        run: python3 tools/pr_arm_verification.py run
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        if: github.event_name != 'pull_request'
         with:
           name: verified-bootstrap-x86_64
           path: build/ci-bootstrap
       - name: Restore the verified producer and its report
+        if: github.event_name != 'pull_request'
         run: |
           python3 tools/verification_bootstrap.py restore build/ci-bootstrap
           cp build/ci-bootstrap/verification.json build/verification.json
       - name: Compare O1 temporary compiler with verified O2 bootstrap
+        if: github.event_name != 'pull_request'
         run: python3 tools/check_bootstrap_tier.py build/ci-bootstrap
       - name: Native release archive smoke
+        if: github.event_name != 'pull_request'
         run: |
           cp build/verify/pystachy2 pystachy
           python3 -m unittest discover -s tools -p 'test_release*.py'
@@ -572,7 +581,7 @@ jobs:
           python3 tools/release.py --version "$release_version" --target linux-x86_64 --output-dir build/release-smoke
           python3 tools/release_smoke.py "build/release-smoke/pystachy-$release_version-linux-x86_64.tar.gz"
       - name: Upload qualification evidence
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: bootstrap-tier-and-archive
@@ -580,6 +589,17 @@ jobs:
             build/bootstrap-tier/report.json
             build/bootstrap-tier/make.log
             build/release-smoke/*.sha256
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+      - name: Upload ARM qualification evidence
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: pr-arm64-verification
+          path: |
+            build/pr-arm/report.json
+            build/pr-arm/*.log
           if-no-files-found: error
           retention-days: 7
           overwrite: true
@@ -637,6 +657,17 @@ jobs:
         run: |
           python3 tools/ci_gate.py require-jobs "$GITHUB_EVENT_NAME" "$X86_PLAN" "$ARM_PLAN" \
             "$BOOTSTRAP_RESULT" "$GROUP_RESULT" "$VARIANTS_RESULT" "$QUALIFICATION_RESULT"
+
+      - name: Download ARM qualification evidence
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.bootstrap.outputs.plan_x86_64 == 'code' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: pr-arm64-verification
+          path: build/pr-arm-reports
+
+      - name: Require native ARM qualification
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.bootstrap.outputs.plan_x86_64 == 'code' }}
+        run: python3 tools/pr_arm_verification.py check build/pr-arm-reports/report.json
 
       - name: Upload combined verification report
         if: ${{ !cancelled() && needs.bootstrap.outputs.plan_x86_64 == 'code' && (github.event_name == 'pull_request' || needs.bootstrap.outputs.plan_aarch64 == 'code') }}
