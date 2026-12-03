@@ -107,7 +107,9 @@ CheckBig check_big_abi(__INT64_TYPE__ lo, void *hi) {
     return value;
 }
 """
-RAISES = {"pys_fail", "pys_raise", "oserr", "kbint_exit", "throw_", "pys_reraise"}
+# (pys_rt_raise_args: runtime.py's raise of an exception whose repr() shows its arguments, as
+# pys_raise's, reading the same thrower)
+RAISES = {"pys_fail", "pys_raise", "oserr", "kbint_exit", "throw_", "pys_reraise", "pys_rt_raise_args"}
 # the depth guard of runtime.py's descriptor walks (repr_walk, eqpair_walk), which counts only the
 # edges of recursive aliases, so that an op whose descriptor holds none never raises through it: R?;
 # and repr_walk's raise for a list's int past CPython's 4300 digits, which an op whose descriptor
@@ -123,13 +125,14 @@ EXC_MAKERS = {"exc_line", "exc_raise", "exc_exit"}
 # functions that store another's address rather than call it: pys_eh_on the funnels' thrower,
 # pys_unwind_file the unwind action that a landing pad or an uncaught exception runs
 STORES = {"pys_eh_on": "throw_", "pys_unwind_file": "close_with"}
-USER = {"pys_obj_eq", "pys_obj_cmp", "pys_obj_repr", "dyn_user_iter", "dyn_user_next", "dyn_user_len", "dyn_call_text"}
+USER = {"pys_obj_eq", "pys_obj_cmp", "pys_obj_repr", "dyn_user_iter", "dyn_user_next", "dyn_user_len", "dyn_call_text",
+        "pys_rt_dyn_user_iter", "pys_rt_dyn_user_next"}
 # a dynamic value's box in a descriptor walk (A): what its DynType holds decides what the walk
 # runs, an object's helpers among them, so that the compiler gives an op whose descriptor holds
 # an A every effect, as it does for an O (Gen.opfx). The walks of other entries do not look into
 # them, as they do not into user code; the dyn.* entries are checked from their own bodies.
 # pys_rt_dyn_set_key looks a set up in a set of Any values (a table of descriptor A) as a frozenset
-DYN_WALKS = {"pys_dyn_eq", "pys_dyn_cmp", "pys_dyn_hash", "dyn_eqitem", "pys_rt_dyn_eqitem", "pys_rt_dyn_set_key"}
+DYN_WALKS = {"pys_dyn_eq", "pys_dyn_cmp", "pys_dyn_hash", "pys_rt_dyn_eqitem", "pys_rt_dyn_set_key"}
 # the functions that walk a value by its descriptor (its static type), reading the lists and dicts in
 # it: runtime.py's walks, their entry points, and runtime.c's names for them
 BY_DESC = {"eqv", "opv", "repr", "eqitem", "eqpair", "big_eq", "pys_rt_eqv", "pys_rt_opv", "pys_rt_repr_to", "pys_rt_eqitem",
@@ -796,6 +799,8 @@ def main():
         for f, ops in rpy_ops.items():
             for op, x, d in ops:
                 g = pys.rtsym(x) if op == "rt" else x[1:] if op == "call" else ""
+                if op == "call" and g in DYN_WALKS:
+                    continue  # (a dynamic value's walk, runtime.py's own: its effects are the op's boundary's, as above)
                 # (an operation whose entry says U? runs user code where its descriptor holds a
                 # class, as one that lowers to a function of runtime.c: Gen.opfx. R? is each
                 # function's own, from the linked runtime)

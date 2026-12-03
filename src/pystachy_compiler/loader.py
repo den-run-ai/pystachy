@@ -98,7 +98,7 @@ from src.pystachy_compiler.specs import (
     is_excname,
 )
 from src.pystachy_compiler.syntax import NOKIDS, Node, comp_names, has_kind, mentions, mk, names_in
-from src.pystachy_compiler.utils import clone, int_fits, is_const
+from src.pystachy_compiler.utils import clone, int_fits, is_const, safepoint
 
 
 
@@ -2616,6 +2616,60 @@ def ascii_ident(s: str) -> bool:
     return s != ""
 
 
+class LoadedTables:
+    # the file-index tables Loader.program builds with a program: an inference attempt that reuses
+    # the load starts from them again (driver.compile_program), as one that loads again would
+    def __init__(self) -> None:
+        self.files: list[str] = []
+        self.enums: dict[int, str] = {}
+        self.nested: dict[int, list[str]] = {}
+        self.localwhy: dict[int, str] = {}
+        self.ordered: dict[int, str] = {}
+        self.dynfiles: dict[int, bool] = {}
+        self.idinert: dict[int, bool] = {}
+        self.staticfiles: dict[int, bool] = {}
+        self.intfiles: dict[int, bool] = {}
+        self.intspans: list[list[int]] = []
+
+
+def loaded_tables() -> LoadedTables:
+    t = LoadedTables()
+    t.files = FILES.copy()
+    t.enums = ENUMCLASSES.copy()
+    t.nested = NESTED.copy()
+    t.localwhy = LOCALWHY.copy()
+    t.ordered = ORDERED.copy()
+    t.dynfiles = DYNFILES.copy()
+    t.idinert = IDINERT.copy()
+    t.staticfiles = STATICFILES.copy()
+    t.intfiles = INTFILES.copy()
+    t.intspans = INTSPANS.copy()
+    return t
+
+
+def restore_tables(t: LoadedTables) -> None:
+    FILES.clear()
+    FILES.extend(t.files)
+    ENUMCLASSES.clear()
+    ENUMCLASSES.update(t.enums)
+    NESTED.clear()
+    NESTED.update(t.nested)
+    LOCALWHY.clear()
+    LOCALWHY.update(t.localwhy)
+    ORDERED.clear()
+    ORDERED.update(t.ordered)
+    DYNFILES.clear()
+    DYNFILES.update(t.dynfiles)
+    IDINERT.clear()
+    IDINERT.update(t.idinert)
+    STATICFILES.clear()
+    STATICFILES.update(t.staticfiles)
+    INTFILES.clear()
+    INTFILES.update(t.intfiles)
+    INTSPANS.clear()
+    INTSPANS.extend(t.intspans)
+
+
 class Loader:
     def __init__(self, dirs: list[str]):
         self.dirs = dirs  # the module search path
@@ -3173,6 +3227,7 @@ class Loader:
                 if st.kind == "subclass" and st.s == "_GeneratorContextManager":
                     cm_private_fields(st)
         tb_import(self.parsed[key])
+        safepoint()
         binary_opens(self.parsed[key])
         if not self.rtmode and len(self.dirs) > 0:
             bytearray_import(self.parsed[key])

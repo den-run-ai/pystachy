@@ -72,8 +72,8 @@ NOT_RESET = {
 PROGRAM = """
     pipeline classes tmpl compiling utags specdone funcs aliases imports fglobals mvars gtypes globs gcroots
     consts fieldnames bconsts tconsts tconstdata lconsts strs bstrs strvals vnodes cmexit rtfns opfxs out source_lines fns fll callsites summaries xcls xvals
-    xmods xsigs xctors xtypes exctree eh ntboxes nttests opts reds lazy lazyat wake called gflag ocls ocmp hcls one
-    xobj impg wide nokey nonereads noneglobalpending attrvals attrown hints newhints final xnot newx xwant newwant ncand retseen
+    xmods xsigs xctors xtypes exctree eh opts reds lazy lazyat wake called gflag ocls ocmp hcls one
+    xobj impg wide nokey nonereads noneglobalpending attrvals attrown hints newhints materialized dynwlog reclog_f reclog_field reclog_j reclog_old clslog_ci clslog_key clslog_old pendlog_key pendlog_old scalog_f scalog_old ftlog_ci ftlog_key ftlog_old lklog_f lklog_old rflog_d rflog_ref rflog_was rflog_item rflog_count final xnot newx declined_here undo_names undo_types undo_kinds undo_holes undo_holetypes undo_holeops undo_optypes undo_closed compiled_fns compiled_ret compiled_noret compiled_node compiled_scalar compiled_only instfns instkeys instwho instsize xwant newwant ncand retseen
     template_instances template_retained retainers unsupported hierarchies deferred_hierarchies tlate newlate ntag cnodes hooks chooks flagged unraised
     noneglobals intglobals rangeused objectused abcsets declflag complexused intat strglobals globanns strtuples abstracts abcmeta
     constflags late ext libdir prefix moddirs csyms csymline cdirect extvars rtmode rtdefs
@@ -84,7 +84,7 @@ PROGRAM = """
     tparams
     pep695 taliases recursive reflrecs reflstores refllate refltexts rtdatas dyntypes dynclasses
     dynfns dynkeys dynlines dynsig dynfuncs dynfnt dynboxes dynwide dynrets dynrline dynseen gidbox
-    idoff idfull idevent idsplit idtry idhint gendrops_counted genplain rdpass entries resumes_counted
+    idoff idfull idevent idsplit idtry idhint idhinted gendrops_counted genplain rdpass entries resumes_counted
     genargs genreads earlycopies sentinelglobals globvalues globowners globalts pseq pcall pstamps plogk plogv pdry
     implicitgen iterabc clsany clsused clsbodies clsannfiles clsann bsubn bsub
 """.split()

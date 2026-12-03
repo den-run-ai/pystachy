@@ -16,7 +16,7 @@ from src.pystachy_compiler.analysis import (
 from src.pystachy_compiler.diagnostics import shown
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import local_class, short
-from src.pystachy_compiler.syntax import Node, mentions, mk
+from src.pystachy_compiler.syntax import Node, mentions, mk, put_chk, put_mchk
 from src.pystachy_compiler.specs import NONEVAR
 from src.pystachy_compiler.utils import is_const, numeric_identity
 
@@ -407,7 +407,7 @@ def gen_fl_nested(self, fl: Flow, n: Node) -> None:
         # n's body, with the variables it takes; this Flow tracks no variable, so a pass here
         # would clear n.mchk and mark the reads of those that share a global's name
         return
-    n.mchk = " ".join(late)
+    put_mchk(n, " ".join(late))
     if n.kind == "def":
         fl.put(n.s)
     if self.flowmod in self.flowctx:
@@ -973,7 +973,7 @@ def gen_fl_expr(self, fl: Flow, e: Node) -> None:
     if k == "name":
         r = e.outer if e.outer != "" else e.s  # (C.N of a nested class: unbound until C is, as C.N is CPython's)
         if r in fl.tracked and r not in fl.defd and " dead" not in fl.defd:
-            e.chk = True
+            put_chk(e, True)
             fl.marks[e.s] = True
         if e.s == fl.me:
             fl.exposed()
@@ -1049,7 +1049,7 @@ def gen_fl_expr(self, fl: Flow, e: Node) -> None:
         elif c.kind != "name" or (c.s not in self.funcs and c.s not in self.classes) or c.s == fl.me:
             self.fl_expr(fl, c)  # (o(args) reads variable o, whose object is called; self shadows a function or class)
         elif (c.outer if c.outer != "" else c.s) in fl.tracked and (c.outer if c.outer != "" else c.s) not in fl.defd and " dead" not in fl.defd:
-            c.chk = True  # (C.N(...) of a nested class: unbound until C is, see fl_expr)
+            put_chk(c, True)  # (C.N(...) of a nested class: unbound until C is, see fl_expr)
             fl.marks[c.s] = True
         based = fl.me != "" and c.kind == "attr" and c.s == "__init__" and c.kids[0].kind == "name" and c.kids[0].s == fl.base and len(e.kids) > 1 and e.kids[1].kind == "name" and e.kids[1].s == fl.me
         for i in range(2 if based else 1, len(e.kids)):

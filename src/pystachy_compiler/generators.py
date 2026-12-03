@@ -36,7 +36,7 @@ from src.pystachy_compiler.specs import (
     GENVALP,
     exc_derives,
 )
-from src.pystachy_compiler.syntax import Node, comp_names, has_kind, made_var, mk, names_in
+from src.pystachy_compiler.syntax import Node, add_kid, comp_names, has_kind, made_var, mk, names_in
 from src.pystachy_compiler.utils import gelem, generator_identity, generator_slots, gsend, is_gen, is_list, numeric_identity, typestr
 
 
@@ -1400,7 +1400,7 @@ def gen_genexp_value(self, n: Node) -> Val:
         caps.append(x)
     caps.sort()
     for x in caps:
-        d.kids[0].kids.append(mk("param", x, line, [noann, noann]))
+        add_kid(d.kids[0], mk("param", x, line, [noann, noann]))
     firsts: list[Node] = []
     own: FnInfo | None = None
     if self.iterator_call(first):

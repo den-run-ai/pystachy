@@ -27,7 +27,9 @@ code is given is copied into the heap once, with no cached count.
 """
 import ast
 import bisect
+import operator
 import os
+import struct
 import sys
 
 M64 = (1 << 64) - 1
@@ -79,6 +81,13 @@ class Str(str):
 
     def __repr__(self):
         return f"<Str {self.addr:#x}>"
+
+    # (a message that runtime.py makes of a str in the heap, such as a type's name, holds its text)
+    def __add__(self, other):
+        return self.text() + (other.text() if isinstance(other, Str) else other)
+
+    def __radd__(self, other):
+        return other + self.text()
 
 
 def signed(x):
@@ -393,11 +402,12 @@ def primitives(heap):
 
 
 def nsw(op, a, b):
-    # + - * of a function that is @_rt.unchecked: runtime.c's signed arithmetic, undefined past
-    # 64 bits (floats are not its business)
-    r = a + b if op == "+" else a - b if op == "-" else a * b
+    # + - * and unary - (neg, of b) of a function that is @_rt.unchecked: runtime.c's signed
+    # arithmetic, undefined past 64 bits (floats are not its business: -x of a float is its fneg,
+    # which -0.0 is of 0.0)
+    r = a + b if op == "+" else a - b if op == "-" else -b if op == "neg" else a * b
     if type(r) is int and not MIN <= r <= MAX:
-        raise Fault(f"{a} {op} {b} overflows 64 bits in an @_rt.unchecked function")
+        raise Fault(f"{'' if op == 'neg' else a} {'-' if op == 'neg' else op} {b} overflows 64 bits in an @_rt.unchecked function")
     return r
 
 
@@ -437,7 +447,7 @@ class Unchecked(ast.NodeTransformer):
     def visit_UnaryOp(self, node):
         self.generic_visit(node)
         if self.on and isinstance(node.op, ast.USub) and not isinstance(node.operand, ast.Constant):
-            return self.call("nsw", "-", ast.Constant(0), node.operand, node)
+            return self.call("nsw", "neg", ast.Constant(0), node.operand, node)
         return node
 
     def visit_AugAssign(self, node):
@@ -484,7 +494,6 @@ class CSide:
         self.empty_ids = {k: h.static([k], "empty_identity") for k in (1, 2, 3, 9, 10)}
         self.boxes = {}
         self.on_eq = None
-        self.mpz = {}    # an Mpz's address: the int it is
         self.objs = {}   # an object's address: the CPython object that is its element or key
         self.dicts = {}  # a Dict's address: the keys it holds, as CPython values
         self.probes = 0  # the idx slots that the dicts' probes have visited (runtime.c's DICT_PROBE)
@@ -492,6 +501,7 @@ class CSide:
         self.eqs = 0     # the comparisons the walks made (runtime.c's EQ_PROBE)
         self.keyeqs = 0  # the keys that the dict probes compared by the walks (DICT_KEYEQ)
         self.generic_hashes = 0  # and the keys hashed by their class (DICT_HASH_GENERIC)
+        self.dtypes = {}  # the DynTypes of the boxes that rtcheck makes, made at their first use
 
     # ---- raw words
     def w(self, addr):
@@ -603,8 +613,14 @@ class CSide:
         raise ValueError(("None" if d == "s" and x == 0 else repr(self.text(x)) if d == "s" else str(x)) + " is not in list")
 
     def pys_dyn_big(self, lo, hi):
+        # runtime.c's box of a promoting int (an Any value's too): a small int's, or a wide one's
+        # of its Mpz, which the list tests also find by address (boxes)
         hi = self.heap.of(hi)
-        return self.heap.P(self.box(("big", hi) if hi else lo))
+        a = self.heap.new(16, "scan" if hi else "atomic", "dyn")
+        self.put(a, self.dyntype("bigint" if hi else "int"))
+        self.put(a + 8, hi if hi else lo)
+        self.boxes[a] = ("big", hi) if hi else lo
+        return self.heap.P(a)
 
     def pys_dyn_big_ptr(self, x):
         v = self.boxes[self.heap.of(x)]
@@ -616,9 +632,72 @@ class CSide:
     SET_MASK, SET_KEYS = 24, 40
 
     def new_mpz(self, value):
-        a = self.heap.new(16, "atomic", "mpz")
-        self.mpz[a] = value
+        # an Mpz of value as mpz.c lays it out: its size (the count of its 30-bit digits, negative
+        # for a negative value) and the digits, the least significant first, in 32-bit slots
+        u, digits = abs(value), []
+        while u:
+            digits.append(u & 0x3FFFFFFF)
+            u >>= 30
+        a = self.heap.new(8 + 4 * len(digits), "atomic", "mpz")
+        self.put(a, -len(digits) if value < 0 else len(digits))
+        for i, d in enumerate(digits):
+            self.heap.write(a + 8 + 4 * i, d.to_bytes(4, "little"))
         return a
+
+    def mpz_result(self, v):
+        return self.heap.P(self.new_mpz(v))
+
+    def pys_mpz_binop(self, a, b, op):
+        x, y = self.mpz_value(self.heap.of(a)), self.mpz_value(self.heap.of(b))
+        if op in (3, 4) and y == 0:
+            raise ZeroDivisionError("integer modulo by zero" if op == 4 else "integer division or modulo by zero")
+        if not 0 <= op <= 7:
+            raise ValueError("invalid mpz operation")
+        return self.mpz_result((x + y, x - y, x * y, 0, 0, x & y, x | y, x ^ y)[op] if op not in (3, 4) else x // y if op == 3 else x % y)
+
+    def pys_mpz_unary(self, a, op):
+        x = self.mpz_value(self.heap.of(a))
+        if not 0 <= op <= 2:
+            raise ValueError("invalid mpz operation")
+        return self.mpz_result((-x, abs(x), ~x)[op])
+
+    def pys_mpz_shift(self, a, count, right):
+        x = self.mpz_value(self.heap.of(a))
+        if count < 0:
+            raise ValueError("negative shift count")
+        if count == 0 or x == 0:
+            return a  # (mpz.c's: the operand itself)
+        if not right and count > (1 << 24):
+            raise Fault("a shift the model will not make")
+        return self.mpz_result(x >> count if right else x << count)
+
+    def pys_mpz_pow(self, a, e):
+        if e < 0:
+            raise ValueError("mpz exponent must be nonnegative")
+        x = self.mpz_value(self.heap.of(a))
+        if abs(x) > 1 and e > (1 << 16):
+            raise Fault("a power the model will not make")
+        return self.mpz_result(x ** e)
+
+    def pys_mpz_bit_length(self, a):
+        return self.mpz_value(self.heap.of(a)).bit_length()
+
+    def pys_mpz_from_int(self, v):
+        return self.mpz_result(v)
+
+    def pys_mpz_from_str(self, s, base):
+        return self.mpz_result(int(s.text(), base))
+
+    def pys_mpz_str(self, a):
+        return self.heap_str(str(self.mpz_value(self.heap.of(a))))
+
+    def mpz_value(self, a):
+        # the int that the Mpz at address a is, whoever made it
+        size = self.w(a)
+        v = 0
+        for i in reversed(range(abs(size))):
+            v = v << 30 | int.from_bytes(self.heap.read(a + 8 + 4 * i, 4), "little")
+        return -v if size < 0 else v
 
     def new_obj(self, obj):
         a = self.heap.new(16, "scan", "object")
@@ -630,26 +709,71 @@ class CSide:
         return k if kind & ~2 == 0 else self.text(k) if kind & ~2 == 1 else self.objs[k] if self.text(kind & ~2).lstrip("!")[0] not in "ib" else k
 
     def pys_mpz_hash(self, m):
-        return hash(self.mpz[self.heap.of(m)])
+        return hash(self.mpz_value(self.heap.of(m)))
 
     def pys_mpz_cmp(self, a, b):
-        x, y = self.mpz[self.heap.of(a)], self.mpz[self.heap.of(b)]
+        x, y = self.mpz_value(self.heap.of(a)), self.mpz_value(self.heap.of(b))
         return (x > y) - (x < y)
 
     def pys_rt_set_keyerr(self, s, k):
         raise KeyError(self.element(k, self.w(self.heap.of(s) + 8)))
 
     def pys_rt_dyn_set_key(self, s, k):
-        # (the model has no sets of Any values: an element is looked up as it is)
-        return k
+        # runtime.c's: in a set of Any values (descriptor A), a set is looked up as the frozenset of
+        # its elements; any other key, and a key of any other set, as it is
+        d = self.w(self.heap.of(s) + 8)
+        if d <= 1 or self.text(d) != "A" or self.w(self.w(k)) != 13:
+            return k
+        return self.heap.of(self.new_box("frozenset", self.heap.of(self.rt.pys_set_copy(self.heap.P(self.w(k + 8))))))
+
+    # ---- Any values: runtime.c's DynTypes (kind, desc, name, cls, base, flags, iter, next, len) and
+    # boxes (t, v), of the types that rtcheck's dynamic tests make
+    DTYPES = {"none": (0, "?s", "NoneType"), "bool": (1, "b", "bool"), "int": (2, "i", "int"), "bigint": (2, "j", "int"),
+              "float": (3, "f", "float"), "str": (4, "s", "str"), "list": (5, "LA", "list"), "dict": (6, "DAA", "dict"),
+              "tuple": (7, "VA", "tuple"), "set": (13, "SA", "set"), "frozenset": (14, "FA", "frozenset"),
+              "iter0": (10, "Q", "list_iterator"), "iter1": (10, "Q", "tuple_iterator"), "iter2": (10, "Q", "dict_keyiterator"),
+              "iter3": (10, "Q", "str_ascii_iterator"), "iter4": (10, "Q", "set_iterator"), "iter5": (10, "Q", "list_reverseiterator"),
+              "iter6": (10, "Q", "dict_reversekeyiterator"), "iter7": (10, "Q", "reversed"), "iter8": (10, "Q", "range_iterator")}
+
+    def dyntype(self, name):
+        if name not in self.dtypes:
+            kind, desc, shown = self.DTYPES[name]
+            h = self.heap
+            self.dtypes[name] = h.static([kind, h.new_str(desc.encode(), 0), h.new_str(shown.encode(), 0), -1, 0, 0, 0, 0, 0],
+                                         "dyntype " + name)
+        return self.dtypes[name]
+
+    def new_box(self, name, v):
+        a = self.heap.new(16, "scan", "dyn")
+        self.put(a, self.dyntype(name))
+        self.put(a + 8, v)
+        return self.heap.P(a)
 
     def pys_rt_bkeyerr(self, m):
-        raise KeyError(self.mpz[self.heap.of(m)])
+        raise KeyError(self.mpz_value(self.heap.of(m)))
+
+    def pys_rt_raise_args(self, kind, msg, args):
+        # runtime.c's raise of kind(...) whose str() is msg and whose repr() shows args: CPython's
+        # exception of those args, which must make msg, holding their text for rtcheck's repr. A
+        # codec's error keeps the arguments it was made with when its decoder raises it for a
+        # later error, whose position and reason (in msg) it then holds
+        def text(s):
+            return (s.text() if isinstance(s, Str) else s).encode("latin-1").decode("utf-8", "surrogatepass")
+        import builtins
+        import re
+        e = getattr(builtins, text(kind))(*ast.literal_eval("(" + text(args) + ",)"))
+        at = re.search(r" in position (\d+)(?:-(\d+))?: (.*)\Z", text(msg), re.S) if isinstance(e, UnicodeError) else None
+        if at:
+            e.start, e.end, e.reason = int(at[1]), int(at[2] or at[1]) + 1, at[3]
+        if str(e) != text(msg):
+            raise Fault(f"{text(kind)}({text(args)}) makes the message {str(e)!r}, not {text(msg)!r}")
+        e.pys_args = text(args)
+        raise e
 
     def pys_rt_dict_lacks(self, d, k, h, m, c):
         d = self.heap.of(d)
         m = self.heap.of(m)
-        return int((self.mpz[m] if m else self.element(k, self.w(d + 8))) not in self.dicts[d])
+        return int((self.mpz_value(m) if m else self.element(k, self.w(d + 8))) not in self.dicts[d])
 
     # ---- what the dicts call: the hash and the probes of the keys that a type descriptor
     # describes, the KeyError, the box of a value and the count of the slots that probes visit
@@ -718,18 +842,13 @@ class CSide:
 
     def pys_rt_mpz_digits(self, m):
         try:
-            return self.heap.P(self.heap.new_str(str(self.mpz[self.heap.of(m)]).encode(), 0))
+            return self.heap.P(self.heap.new_str(str(self.mpz_value(self.heap.of(m))).encode(), 0))
         except ValueError:  # (CPython's limit of 4300 digits, runtime.c's too)
             return self.heap.P(0)
 
     def pys_rt_mpz_cmp_float(self, m, x):
-        v = self.mpz[self.heap.of(m)]
+        v = self.mpz_value(self.heap.of(m))
         return 2 if x != x else (v > x) - (v < x)
-
-    def pys_big_cmp(self, alo, ahi, blo, bhi):
-        x = self.mpz[self.heap.of(ahi)] if self.heap.of(ahi) else alo
-        y = self.mpz[self.heap.of(bhi)] if self.heap.of(bhi) else blo
-        return (x > y) - (x < y)
 
     def pys_rt_rec_deep(self, cmp):
         raise RecursionError("maximum recursion depth exceeded in comparison" if cmp else "maximum recursion depth exceeded while getting the repr of an object")
@@ -750,31 +869,180 @@ class CSide:
         self.eqs += 1
 
     # ---- and what runtime.py's hashes and probes of keys by descriptor ask of runtime.c: the counts
-    # that tools/dictprobe.c takes, and a dynamic value's hash and equality, which the model has none of
+    # that tools/dictprobe.c takes, and for a dynamic value, which the model has none of, the
+    # addresses of builtin DynTypes and None's box, a box's type test, a native list's identity
+    # companion and the iterators
     def pys_rt_keyeq_probe(self):
         self.keyeqs += 1
 
     def pys_rt_hash_generic_probe(self):
         self.generic_hashes += 1
 
-    def pys_dyn_hash(self, x):
+    def pys_dyn_role_isa(self, x, t):
         raise Fault("the model has no dynamic values")
 
-    def pys_rt_hdyn(self, x):
+    def pys_rt_dyntype_bigint(self):
+        return self.heap.P(self.dyntype("bigint"))
+
+    def pys_rt_dyntype_int(self):
+        return self.heap.P(self.dyntype("int"))
+
+    def pys_rt_dyntype_bool(self):
+        return self.heap.P(self.dyntype("bool"))
+
+    def pys_dyn_int(self, v):
+        if not MIN <= v <= MAX:
+            # (the model's ints are CPython's: an int past 64 bits that runtime.py's checked
+            # arithmetic made would have raised this where it was made)
+            raise OverflowError("integer result does not fit in 64 bits")
+        return self.new_box("int", v)
+
+    def pys_dyn_ref(self, t, p):
+        a = self.heap.new(16, "scan", "dyn")
+        self.put(a, self.heap.of(t))
+        self.put(a + 8, self.heap.of(p))
+        return self.heap.P(a)
+
+    def pys_rt_dyntype_str(self):
+        return self.heap.P(self.dyntype("str"))
+
+    def pys_rt_dyntype_list(self):
+        return self.heap.P(self.dyntype("list"))
+
+    def pys_rt_dyntype_tuple(self):
+        return self.heap.P(self.dyntype("tuple"))
+
+    def pys_rt_dyntype_dict(self):
+        return self.heap.P(self.dyntype("dict"))
+
+    def pys_rt_dyntype_intlist(self):
         raise Fault("the model has no dynamic values")
 
-    def pys_rt_dyn_keyeq(self, a, b):
+    def pys_rt_dyn_none(self):
         raise Fault("the model has no dynamic values")
+
+    def pys_rt_dyn_native(self, o):
+        return 0  # (the model's lists of Any values hold boxes: it has no native list[int] boxes)
+
+    def pys_rt_dyn_list_extend(self, a, b):
+        # runtime.c's list.extend() of list box a: by the items of a list or a tuple (as many as it
+        # had), a str's characters or a set's elements
+        h = self.heap
+        t, v = self.w(h.of(b)), self.w(h.of(b) + 8)
+        k = self.w(t)
+        if k == 5 or k == 7:
+            items = self.w(v + 16) if k == 5 else v + 16
+            words = [self.w(items + 8 * i) for i in range(self.w(v))]
+        elif k == 4:
+            words = [h.of(self.new_box("str", h.new_str(c.encode(), 0))) for c in h.read(v + 24, self.w(v)).decode()]
+        elif k == 13 or k == 14:
+            l = h.of(self.rt.pys_set_list(h.P(v)))
+            words = [self.w(self.w(l + 16) + 8 * i) for i in range(self.w(l))]
+        else:
+            raise TypeError(f"'{self.text(self.w(t + 16))}' object is not iterable")
+        for w in words:
+            self.rt.pys_list_append(h.P(self.w(h.of(a) + 8)), w)
+
+    def pys_list_get_identity(self, l, i, kind):
+        raise Fault("the model has no dynamic values")
+
+    def pys_list_set_identity(self, l, i, v, box, kind):
+        raise Fault("the model has no dynamic values")
+
+    def pys_list_append_identity(self, l, v, box, kind):
+        raise Fault("the model has no dynamic values")
+
+    def pys_dyn_list(self, o):
+        raise Fault("the model has no dynamic values")
+
+    def pys_rt_dyn_type_error(self, m, s, x):
+        # runtime.c's TypeErrors that name box x's type, formatted without allocating
+        name = self.text(self.w(self.w(self.heap.of(x)) + 16))
+        if m == 4:
+            raise TypeError(f"descriptor '{s.text()}' for 'list' objects doesn't apply to a '{name}' object")
+        raise TypeError(("object of type '{}' has no len()", "'{}' object is not subscriptable", "'{}' object does not support item assignment",
+                         "'{}' object doesn't support item deletion", "", "iter() returned non-iterator of type '{}'",
+                         "'{}' object is not iterable", "'{}' object is not an iterator", "'{}' object is not reversible")[m].format(name))
+
+    def pys_rt_dyniter_new(self, o, reverse):
+        it = self.heap.new(72, "scan", "dyniter")
+        self.put(it, self.heap.of(o))
+        self.put(it + 48, reverse)
+        return self.heap.P(it)
+
+    def pys_rt_dyntype_iter(self, which):
+        return self.heap.P(self.dyntype(f"iter{which}"))
+
+    def pys_rt_dyn_user_iter(self, o):
+        raise Fault("the model has no classes")
+
+    def pys_rt_dyn_user_next(self, o):
+        raise Fault("the model has no classes")
+
+    # ---- Any's arithmetic: its boxes of floats and bools, and what stays in runtime.c, which the
+    # model computes with CPython's own: float ** float, // and %, and round(x, n)
+    def dyn_value(self, x):
+        # the CPython value of an int's, a bool's or a float's box
+        a = self.heap.of(x)
+        t, v = self.w(a), self.w(a + 8)
+        if t == self.dyntype("bigint"):
+            return self.mpz_value(v)
+        if t == self.dyntype("float"):
+            return struct.unpack("<d", struct.pack("<q", v))[0]
+        return bool(v) if t == self.dyntype("bool") else v
+
+    def dyn_box(self, v):
+        if isinstance(v, bool):
+            return self.pys_rt_dyn_bool(int(v))
+        if isinstance(v, float):
+            return self.pys_dyn_float(v)
+        if isinstance(v, tuple):
+            return self.rt.dyn_pair(self.dyn_box(v[0]), self.dyn_box(v[1]))
+        if -(1 << 63) <= v < (1 << 63):
+            return self.pys_dyn_int(v)
+        return self.pys_dyn_big(0, self.heap.P(self.new_mpz(v)))
+
+    def pys_dyn_float(self, x):
+        return self.new_box("float", struct.unpack("<q", struct.pack("<d", x))[0])
+
+    def pys_rt_dyn_bool(self, b):
+        return self.new_box("bool", 1 if b else 0)
+
+    DYN_OPS = (operator.add, operator.sub, operator.mul, operator.truediv, operator.floordiv, operator.mod, operator.pow,
+               operator.lshift, operator.rshift, operator.and_, operator.or_, operator.xor, divmod)
+
+    def pys_fpow(self, a, b):
+        r = a ** b
+        if isinstance(r, complex):
+            raise ValueError("math domain error")
+        return r
+
+    def pys_ffloordiv(self, a, b):
+        return a // b
+
+    def pys_fmod(self, a, b):
+        return a % b
+
+    def pys_round_n(self, x, n):
+        return round(x, n)
 
     NAMES = ("pys_alloc pys_alloc_atomic pys_rt_raw pys_rt_oom pys_rt_opt_in pys_rt_empty_list pys_rt_empty_atomic "
              "pys_rt_empty_inline pys_rt_empty_identity pys_rt_atomic_items pys_rt_list_box pys_rt_big_list "
              "pys_list_identity pys_rt_not_in_list pys_dyn_big pys_dyn_big_ptr "
              "pys_repr_enter pys_repr_leave pys_obj_eq pys_obj_cmp pys_obj_repr pys_str pys_str_float pys_rt_byte1 pys_rt_str0 pys_rt_ord_error "
-             "pys_rt_printable pys_rt_mpz_digits pys_rt_mpz_cmp_float pys_big_cmp pys_rt_rec_deep pys_rt_digits_deep "
+             "pys_rt_printable pys_rt_mpz_digits pys_rt_mpz_cmp_float pys_rt_rec_deep pys_rt_digits_deep "
+             "pys_rt_raise_args "
              "pys_rt_order_error pys_rt_eq_probe "
              "pys_mpz_hash pys_mpz_cmp pys_rt_set_keyerr pys_rt_dyn_set_key pys_rt_bkeyerr pys_rt_dict_lacks pys_rt_probe pys_rt_hash_str "
-             "pys_big_box pys_rt_dict_keyerr pys_rt_keyeq_probe pys_rt_hash_generic_probe pys_dyn_hash pys_rt_hdyn "
-             "pys_rt_dyn_keyeq").split()
+             "pys_big_box pys_rt_dict_keyerr pys_rt_keyeq_probe pys_rt_hash_generic_probe pys_dyn_role_isa "
+             "pys_rt_dyntype_bigint pys_rt_dyntype_int pys_rt_dyntype_bool "
+             "pys_dyn_int pys_dyn_ref pys_rt_dyntype_str pys_rt_dyntype_list pys_rt_dyntype_tuple "
+             "pys_rt_dyntype_intlist pys_rt_dyn_none pys_rt_dyn_native pys_rt_dyn_list_extend pys_list_get_identity "
+             "pys_list_set_identity pys_list_append_identity "
+             "pys_dyn_list pys_rt_dyn_type_error pys_rt_dyniter_new pys_rt_dyntype_iter pys_rt_dyn_user_iter pys_rt_dyn_user_next "
+             "pys_dyn_float pys_rt_dyntype_dict pys_rt_dyn_bool pys_fpow pys_ffloordiv pys_fmod pys_round_n "
+             "pys_mpz_binop pys_mpz_unary pys_mpz_shift pys_mpz_pow pys_mpz_bit_length pys_mpz_from_int "
+             "pys_mpz_from_str pys_mpz_str").split()
 
     def install(self, module):
         # give module (runtime.py, loaded) these in place of its declarations
