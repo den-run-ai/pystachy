@@ -2673,7 +2673,7 @@ def restore_tables(t: LoadedTables) -> None:
 class Loader:
     def __init__(self, dirs: list[str]):
         self.dirs = dirs  # the module search path
-        self.platform = PLATFORM  # the program's target; a Wasm frontend sets wasi before loading
+        self.platform: str = PLATFORM  # the program's target; a Wasm frontend sets wasi before loading
         self.ext = ""  # pystachy ext: the main program is the extension module of this name (its __name__)
         self.rtmode = False  # runtime.py's module imports are declarations; no module code runs
         self.mods: dict[str, Mod] = {}
