@@ -563,7 +563,7 @@ jobs:
         run: |
           python3 tools/verification_bootstrap.py restore build/ci-bootstrap
           cp build/ci-bootstrap/verification.json build/verification.json
-      - name: Compare O1 temporary compiler with verified O2 bootstrap
+      - name: Compare O0 temporary compiler with verified O2 bootstrap
         run: python3 tools/check_bootstrap_tier.py build/ci-bootstrap
       - name: Native release archive smoke
         run: |
