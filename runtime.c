@@ -5170,7 +5170,9 @@ void pys_setrecursionlimit(I n) {
 }
 I pys_getrecursionlimit(void) { return pys_recursion_state[1]; }
 Str *pys_platform(void) {              /* sys.platform */
-#if defined(__linux__)
+#if defined(__wasi__)
+  return cstr("wasi");
+#elif defined(__linux__)
   return cstr("linux");
 #elif defined(__APPLE__)
   return cstr("darwin");

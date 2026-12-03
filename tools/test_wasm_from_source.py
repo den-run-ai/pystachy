@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 
+from src.pystachy_compiler import driver
 from tools import typed_ir_text
 from wasm.tir_wasm import Emitter, parse
 
@@ -38,6 +39,42 @@ def without_lines(module):
 
 
 class WasmSourceTests(unittest.TestCase):
+    def test_source_and_llvm_fallback_fold_the_wasi_target(self):
+        # Each missing import is an independent guard: the native host's branches cannot be
+        # loaded while compiling a Wasm program, including modules that the program imports.
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / "platform_helper.py").write_text(
+                'import sys\nif sys.platform != "wasi":\n    import wrong_platform_equal\n'
+                'if sys.platform not in ("wasi", "other"):\n    import wrong_platform_member\n'
+                'if not sys.platform.startswith(("wa", "ems")):\n    import wrong_platform_prefix\n'
+                'IS_WASI = sys.platform == "wasi"\nif not IS_WASI:\n    import wrong_platform_flag\n'
+                'def value() -> str:\n    if sys.platform == "wasi":\n        return "wasi-selected"\n'
+                '    else:\n        import wrong_platform_function\n        return "unreachable"\n')
+            program = work / "program.py"
+            program.write_text('from platform_helper import value\nprint(value())\n')
+            direct = source_command(program, "-")
+            self.assertEqual(direct.returncode, 0, direct.stderr)
+            self.assertIn(b"wasi-selected", direct.stdout)
+            fallback = source_command(program, "-", "-", direct=False)
+            self.assertEqual(fallback.returncode, 3, fallback.stderr)
+            self.assertIn(b"wasi-selected", fallback.stdout)
+            self.assertNotIn(b"wrong_platform", fallback.stdout)
+
+    def test_a_wasm_compile_does_not_change_the_next_native_target(self):
+        source = ('import sys\nif sys.platform == "wasi":\n    print("wasi-selected")\n'
+                  'else:\n    print("native-selected")\n')
+        dirs = [str(ROOT / "lib")]
+        before = driver.compile_program("platform_probe.py", source, dirs, "")
+        wasm = driver.compile_program("platform_probe.py", source, dirs, "", None, "wasi")
+        after = driver.compile_program("platform_probe.py", source, dirs, "")
+        self.assertEqual(before, after)
+        self.assertIn("wasi-selected", wasm)
+        self.assertNotIn("native-selected", wasm)
+        if driver.PLATFORM != "wasi":
+            self.assertIn("native-selected", before)
+            self.assertNotIn("wasi-selected", before)
+
     def test_direct_and_printed_ir_are_byte_identical(self):
         with tempfile.TemporaryDirectory() as directory:
             for case in ("apps/ouro2_hello", "apps/ouro2_classes", "apps/ouro2_queens", "exceptions/exc_uncaught",

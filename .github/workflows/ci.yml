@@ -205,6 +205,7 @@ jobs:
                         tests/programs/inference/dynany_bound_methods.py
                         tests/programs/inference/dynany_identity_promote_generic.py
                         tests/programs/inference/dynany_cmp_union_fields.py
+                        tests/programs/library/platform_target.py
                         tests/programs/library/lib_argparse_python_int.py)
           routes=$(mktemp)
           WASM_TIR_LOG="$routes" tests/run.sh "$PYSTACHY" "wasm wasm-tir" "${direct_cases[@]}" \
