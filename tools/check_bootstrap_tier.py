@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare an O1 Make bootstrap with this checkout's verified O2 CI bundle."""
+"""Compare an O0 Make bootstrap with this checkout's verified O2 CI bundle."""
 import argparse
 import json
 import os
@@ -18,14 +18,14 @@ def make_bootstrap(root, env, log):
     # Force the production recipe even if a previous build has newer artifacts.
     # The workflow's existing 15-minute job limit also bounds this build.
     subprocess.run(["make", "--always-make", "--jobs=1", "pystachy",
-                    "BOOTSTRAP_AOT_OPT=1", f"PY={sys.executable}"],
+                    "BOOTSTRAP_AOT_OPT=0", f"PY={sys.executable}"],
                    cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
 
 
 def qualify(directory, root=ROOT):
     output = root / "build/bootstrap-tier"
     output.mkdir(parents=True, exist_ok=True)
-    report = {"schema": 1, "result": "fail", "temporary_aot_opt": "1", "final_aot_opt": "2",
+    report = {"schema": 1, "result": "fail", "temporary_aot_opt": "0", "final_aot_opt": "2",
               "performance_conclusion": "inconclusive"}
     with (output / "make.log").open("w") as log:
         try:
@@ -55,17 +55,17 @@ def qualify(directory, root=ROOT):
                     name = f"{prefix}{index}.ll"
                     data = bundle.read_file(root / "build" / name)
                     if data != expected:
-                        raise ValueError(f"O1 bootstrap witness differs from verified O2: {name}")
+                        raise ValueError(f"O0 bootstrap witness differs from verified O2: {name}")
                     witnesses[name] = bundle.digest(data)
             installed = bundle.read_file(root / "pystachy")
             if not installed or installed != bundle.read_file(root / "build/pystachy2"):
-                raise ValueError("installed compiler differs from the O1 bootstrap's final stage")
+                raise ValueError("installed compiler differs from the O0 bootstrap's final stage")
             # Recheck source/toolchain/run identity and the original bundle after Make.
             _, after = bundle.load_bundle(directory, root)
             if after["bootstrap_bundle_id"] != standard["bootstrap_bundle_id"]:
-                raise ValueError("standard bootstrap bundle changed during O1 build")
+                raise ValueError("standard bootstrap bundle changed during O0 build")
             if bundle.read_file(root / "build/verification.json") != producer_report:
-                raise ValueError("standard verification report changed during O1 build")
+                raise ValueError("standard verification report changed during O0 build")
             report.update(result="pass", witnesses=witnesses,
                           final_compiler_sha256=bundle.digest(installed),
                           standard_final_compiler_sha256=bundle.digest(files["pystachy2"]),
