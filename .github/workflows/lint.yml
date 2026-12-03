@@ -173,6 +173,8 @@ jobs:
           python3 -m unittest discover -s tools -p test_local_join_retry.py
           # One-attempt self-compilation check and restart report
           python3 -m unittest discover -s tools -p test_inference_restarts.py
+          # Class hierarchies admitted before any function compiles
+          python3 -m unittest discover -s tools -p test_hierarchy_admission.py
           # microGPT graph parity and benchmark contract tests
           python3 -m unittest discover -s tools -p test_bench_microgpt.py
           # Integer benchmark checksum agreement tests
