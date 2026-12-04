@@ -232,7 +232,7 @@ static inline int opt_in(void) { if (pys_plain) opt_in_trap(); return 1; }
    handed out nothing and lost nothing since the last sweep keeps its free list as is.
    The code is compact on purpose: under the JIT it is compiled again at every program start.
    Testing: PYSTACHY_GC_STRESS=N collects every N allocations, PYSTACHY_GC=off never
-   collects, PYSTACHY_GC=stats prints a summary at exit. */
+   collects, PYSTACHY_GC=stats prints a summary at exit, and trace also reports each collection. */
 #define PAGE 4096
 #define CHUNK 65536                    /* small-object chunk */
 #define REGION ((I)2 << 20)            /* the page heap maps memory 2 MiB at a time, so aligned */
@@ -310,7 +310,7 @@ static I gc_min = GC_MIN;              /* GC_MIN, or PYSTACHY_GC_MIN's */
 static I gc_allocd, gc_limit = GC_MIN, gc_live, gc_heap, gc_peak, gc_n, gc_ns, gc_stress, gc_tick;
 static I gc_big, gc_big_limit = BIG_MIN;   /* pointer-free large-object bytes handed out since the last collection */
 static I gc_ext;                       /* malloc'd bytes that heap objects hold: open files' buffers (see I/O) */
-static int gc_off, gc_stats, gc_busy;   /* gc_busy: a collection is running */
+static int gc_off, gc_stats, gc_trace, gc_busy;   /* gc_busy: a collection is running */
 /* WASI_GC_SAFEPOINTS (wasm/build.sh compiler-wasm): only pys_gc_safepoint and pys_gc_collect start a
    collection, never an allocation or an open, so that wasm/spill_roots.py keeps frames only on the calls
    that can reach them: the compiler built as Wasm collects at its safe points alone */
@@ -718,12 +718,25 @@ static I ntrk;                         /* Python references Pystachy objects own
 static void trk_sweep(void);
 static int gc_marked(const void *p);
 static void weakrefs_sweep(void);
+/* Formatting happens after marking and its timer: keep its varargs frame out of the scanned
+   collector frame. charged is the pacing counter, which includes free-list batches and ffi.track,
+   not a count of the program's allocation requests. No managed allocation or callback here. */
+__attribute__((noinline, cold)) static void gc_trace_report(I ns, I charged, I heap_before) {
+  fprintf(stderr, "gc: cycle=%lld pause_ns=%lld charged_bytes=%lld live_bytes=%lld "
+          "heap_before_bytes=%lld heap_after_bytes=%lld min_bytes=%lld next_limit_bytes=%lld large_limit_bytes=%lld\n",
+          (long long)gc_n, (long long)ns, (long long)charged, (long long)gc_live,
+          (long long)heap_before, (long long)gc_heap, (long long)gc_min, (long long)gc_limit, (long long)gc_big_limit);
+}
 __attribute__((noinline)) static void collect(void) {
   struct timespec t0, t1;
+  I charged = 0, heap_before = 0;
   gc_busy = 1;
   memset(text_hints, 0, sizeof text_hints);
   __builtin_unwind_init();             /* spill the callee-saved registers into this frame */
-  if (gc_stats) clock_gettime(CLOCK_MONOTONIC, &t0);
+  if (gc_stats) {
+    charged = gc_allocd; heap_before = gc_heap;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+  }
   mark_roots();
   /* trace; big arrays in 4 KiB slices keep the stack short. A range off the stack waits in mq,
      its first 128 bytes prefetched, while the MQ - 1 before it are scanned: the cache misses of
@@ -751,7 +764,9 @@ __attribute__((noinline)) static void collect(void) {
   sweep(); gc_n++; gc_busy = 0;
   if (gc_stats) {
     clock_gettime(CLOCK_MONOTONIC, &t1);
-    gc_ns += (t1.tv_sec - t0.tv_sec) * 1000000000 + t1.tv_nsec - t0.tv_nsec;
+    I ns = (t1.tv_sec - t0.tv_sec) * 1000000000 + t1.tv_nsec - t0.tv_nsec;
+    gc_ns += ns;
+    if (gc_trace) gc_trace_report(ns, charged, heap_before);
   }
 }
 /* The allocator's frames that a collection's caller holds are scanned as roots, words that no
@@ -993,7 +1008,8 @@ static void gc_init(char *sb, I **roots, I nroots) {
   if (!wasi_roots_spilled() || wasi_guest_unrooted) gc_off = 1;   /* (WASI: the stack scan cannot see
                                                                          WebAssembly's locals without them) */
 #endif
-  gc_stats = e && !strcmp(e, "stats");
+  gc_trace = e && !strcmp(e, "trace");
+  gc_stats = gc_trace || (e && !strcmp(e, "stats"));
   if (!gc_off && (e = getenv("PYSTACHY_GC_STRESS")) && decnum(e, 0) > 0) gc_stress = decnum(e, 0);
   /* PYSTACHY_GC_MIN=N: N MiB (1 to 2^20) of allocation between collections at least, for GC_MIN's 32
      (#650): a program trades memory for fewer collections, or the reverse */
