@@ -114,6 +114,7 @@ class JsonSchemaTests(unittest.TestCase):
                 self.rejected(IMPORT + call + "\n", "decode requires exactly text and a static schema, positionally")
         self.rejected(IMPORT + "alias = decode\n", "decode must be called directly")
         self.rejected(IMPORT + "decode = custom\n", "decoder imports cannot be rebound")
+        self.rejected("import pystachy_json as tj, custom as tj\nvalue = tj.decode('1', int)\n", "decoder imports cannot be rebound")
         self.rejected(IMPORT + "int = custom\nvalue = decode('1', int)\n", "scalar schemas must name unshadowed builtins")
         self.rejected(IMPORT + "def f(int):\n    return decode('1', int)\n", "scalar schemas must name unshadowed builtins")
         self.rejected(IMPORT + "def f(schema):\n    return decode('1', schema)\n", "expected a scalar")
@@ -140,6 +141,15 @@ class JsonSchemaTests(unittest.TestCase):
             with self.subTest(declaration=declaration):
                 self.rejected(IMPORT + "from dataclasses import dataclass\n" + declaration + "value = decode('{}', Record)\n", message)
         self.rejected(IMPORT + "from dataclasses import dataclass\ndef load():\n    return decode('{}', Record)\n@dataclass\nclass Record:\n    count: int\n", "record declarations must precede")
+
+    def test_field_annotation_must_not_resolve_to_a_class_member(self):
+        prefix = IMPORT + "from dataclasses import dataclass\n@dataclass\nclass Row:\n"
+        for future in ("", "from __future__ import annotations\n"):
+            for decl in ("    def int(self):\n        return 2\n    x: int\n", "    x: int\n    def int(self):\n        return 2\n"):
+                with self.subTest(future=future, decl=decl):
+                    self.rejected(future + prefix + decl + "print(decode('{}', Row))\n", "scalar schemas must name unshadowed builtins")
+        # An unrelated method is harmless in either order.
+        self.lower(prefix + "    def twice(self):\n        return self.x * 2\n    x: int\nprint(decode('{}', Row))\n")
 
     def test_schema_depth_is_bounded_before_codegen(self):
         self.rejected(IMPORT + "value = decode('[]', " + "list[" * 65 + "int" + "]" * 65 + ")\n", "schema nesting exceeds 64")

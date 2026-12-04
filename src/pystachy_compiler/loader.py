@@ -57,7 +57,7 @@ from src.pystachy_compiler.analysis import (
 )
 from src.pystachy_compiler.argparse_schema import lower_argparse, parser_import
 from src.pystachy_compiler.ctypes_schema import ctypes_import, lower_ctypes
-from src.pystachy_compiler.json_schema import decode_import, lower_json
+from src.pystachy_compiler.json_schema import decode_imports, lower_json
 from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, IDPRAGMA, INTFILES, INTSPANS, LINES, MODDUNDERS, RAW, STATICBOTH, STATICFILES, STATICPRAGMA, NeedHandlers, dynamic_pragma, fail, int_pragma, leading_pragma
 from src.pystachy_compiler.lexer import KEYWORDS, Lexer, host_text
 from src.pystachy_compiler.module import Mod
@@ -3294,7 +3294,7 @@ class Loader:
     def json_schema(self, body: Node) -> None:
         # The CPython twin path is a symlink to this exact public module. An
         # unrelated user module with the same name must retain ordinary imports.
-        if any([decode_import(st) != "" for st in body.kids]) and len(self.dirs) > 0:
+        if any([st.kind == "import" and len(decode_imports(st)) > 0 for st in body.kids]) and len(self.dirs) > 0:
             path = self.modpath("pystachy_json")
             if path == self.dirs[-1] + "/pystachy_json.py" and lower_json(body):
                 # Retain normal user-module resolution; don't call a shadowed

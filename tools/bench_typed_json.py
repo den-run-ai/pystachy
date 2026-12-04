@@ -93,7 +93,7 @@ def main(argv=None):
     directory = args.directory.resolve()
     directory.mkdir(parents=True, exist_ok=False)
     compiler = shlex.split(args.compiler)
-    env = dict(os.environ, PYTHONHASHSEED="0", PYTHONPATH=str(ROOT / "tools/rt_cpython"))
+    env = dict(os.environ, PYTHONOPTIMIZE="0", PYTHONHASHSEED="0", PYTHONPATH=str(ROOT / "tools/rt_cpython"))
     supervisor = directory / "measure"
     cc = shlex.split(env.get("CC", "cc"))
     command = cc + ["-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", str(SOURCES / "measure.c"), "-o", str(supervisor)]
@@ -102,6 +102,7 @@ def main(argv=None):
     data = directory / "events.json"
     data.write_text(text)
     report = {"metadata": metadata(compiler, env, 30), "records": args.records,
+              "python": {"command": args.python, "version": subprocess.check_output([args.python, "--version"], env=env, text=True).strip(), "PYTHONOPTIMIZE": env["PYTHONOPTIMIZE"]},
               "loops": args.loops, "samples": args.samples,
               "input_bytes": data.stat().st_size, "input_sha256": digest(data),
               "rss_supervisor": {"command": command, "source_sha256": digest(SOURCES / "measure.c"), "binary_sha256": digest(supervisor)},

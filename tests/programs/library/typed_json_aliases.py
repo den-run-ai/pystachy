@@ -1,6 +1,6 @@
 import dataclasses as dc
 import pystachy_json as tj
-from pystachy_json import decode as read
+from pystachy_json import decode as read, decode as another
 
 
 @dc.dataclass
@@ -14,6 +14,11 @@ class Entry:
 @dc.dataclass
 class key:
     r: int
+
+
+@dc.dataclass
+class optional:
+    amount: int
 
 
 calls = 0
@@ -43,3 +48,4 @@ print(local(other))
 _pys_json = "collision"
 print(read('false', bool), _pys_json)
 print(read('{"r":1}', key))
+print(another('{"amount":2}', optional | None), another('null', optional | None))

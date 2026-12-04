@@ -30,14 +30,19 @@ def dotted(n: Node) -> str:
     return ""
 
 
-def decode_import(n: Node) -> str:
+def decode_imports(n: Node) -> list[str]:
+    names: list[str] = []
     for a in n.kids if n.kind == "import" else []:
         if a.kind == "alias" and len(a.kids) == 2 and a.kids[1].s == "pystachy_json":
             if n.s == "from" and a.kids[0].s == "pystachy_json.decode":
-                return a.s
-            if n.s == "":
-                return a.s + ".decode"
-    return ""
+                names.append(a.s)
+            elif n.s == "":
+                names.append(a.s + ".decode")
+    return names
+
+
+def unique_alias(st: Node, name: str) -> bool:
+    return len([a for a in st.kids if a.s == name]) == 1
 
 
 class Schema:
@@ -110,7 +115,7 @@ class Schemas:
             if st.kind in ("class", "subclass") and sole_binding(body.kids, i, st.s):
                 self.classes[st.s] = st
             for a in st.kids if st.kind == "import" else []:
-                if a.kind == "alias" and len(a.kids) == 2 and a.kids[1].s == "dataclasses" and sole_binding(body.kids, i, a.s):
+                if a.kind == "alias" and len(a.kids) == 2 and a.kids[1].s == "dataclasses" and unique_alias(st, a.s) and sole_binding(body.kids, i, a.s):
                     if st.s == "from" and a.kids[0].s == "dataclasses.dataclass":
                         self.decorators.append(a.s)
                     elif st.s == "":
@@ -139,7 +144,7 @@ class Schemas:
             inner = n.kids[0] if n.kids[1].kind == "None" else n.kids[1]
             if inner.kind == "None":
                 reject(n, "optional schemas require a non-None type")
-            child = self.type(inner, local, line, seen + ["optional"])
+            child = self.type(inner, local, line, seen + ["?"])
             schema = self.add("optional", child.typ + " | None")
             schema.children = [child]
             return schema
@@ -152,7 +157,7 @@ class Schemas:
                 reject(n, "dictionary schemas require dict[str, T]")
             if kind == "list" and len(args) != 1:
                 reject(n, "list schemas require list[T]")
-            child = self.type(args[-1], local, line, seen + [kind])
+            child = self.type(args[-1], local, line, seen + ["[]"])
             schema = self.add(kind, kind + "[" + ("str, " if kind == "dict" else "") + child.typ + "]")
             schema.children = [child]
             return schema
@@ -178,6 +183,10 @@ class Schemas:
         fields: list[str] = []
         children: list[Schema] = []
         methods = [st.s for st in cls.kids[0].kids if st.kind == "def"]
+        # Class annotations may read a class binding instead of a module name
+        # or builtin. With deferred annotations, declaration order alone does
+        # not establish that lookup. Admit only names unambiguous either way.
+        class_names = scope_names(cls)
         for st in cls.kids[0].kids:
             if st.kind == "annassign" and st.kids[0].kind == "name":
                 field = st.kids[0].s
@@ -188,7 +197,7 @@ class Schemas:
                 if field.startswith("__") or field.startswith("_" + name.lstrip("_") + "__") or field in fields:
                     reject(st, "private or repeated fields are not supported")
                 fields.append(field)
-                children.append(self.type(st.kids[1], {}, line, seen + [name]))
+                children.append(self.type(st.kids[1], class_names, line, seen + [name]))
             elif st.kind == "def":
                 if st.s in ("__init__", "__post_init__", "__new__", "__setattr__"):
                     reject(st, "custom construction is not supported")
@@ -245,9 +254,9 @@ def lower_json(body: Node) -> bool:
     aliases: dict[str, int] = {}
     at = -1
     for i in range(len(body.kids)):
-        name = decode_import(body.kids[i])
-        if name != "":
-            if not sole_binding(body.kids, i, name.split(".")[0]):
+        st = body.kids[i]
+        for name in decode_imports(st) if st.kind == "import" else []:
+            if not unique_alias(st, name.split(".")[0]) or not sole_binding(body.kids, i, name.split(".")[0]):
                 reject(body.kids[i], "decoder imports cannot be rebound")
             aliases[name] = body.kids[i].line
             if at < 0:

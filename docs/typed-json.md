@@ -77,6 +77,10 @@ original dataclass constructor and retain the declared order and keyword-only
 behavior. Normal methods and literal dataclass options such as `frozen=True` and
 `kw_only=True` are allowed. An annotated field may not share a method's name:
 CPython would treat that method as a default value.
+Names used in a field's type annotation must also be unshadowed in the class
+body. For example, a method named `int` conflicts with an `x: int` field. The
+compiler checks this conservatively in both declaration orders because eager and
+deferred annotations can resolve names at different times.
 
 Defaults and `default_factory`, custom `__init__`, `__post_init__`, `__new__` or
 `__setattr__`, inheritance, `ClassVar`, `InitVar`, private/repeated fields and
