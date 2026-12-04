@@ -98,7 +98,7 @@ def extension_name(source: str) -> str:
 
 
 def base_report(source: str, function: str, typed_after_only: bool = False, stop_after: str = "lower",
-                extension: bool = False, runtime: bool = False) -> dict:
+                extension: bool = False, runtime: bool = False, allocation_reasons: bool = False) -> dict:
     return {
         "schema_version": SCHEMA_VERSION, "status": "error",
         "compiler": compiler_identity(),
@@ -111,6 +111,7 @@ def base_report(source: str, function: str, typed_after_only: bool = False, stop
                      "extension": extension_name(source) if extension else "",
                      "forced_environment": {"PYSTACHY_IRCHECK": "1"},
                      "stop_after": stop_after,
+                     "allocation_reasons": allocation_reasons,
                      "captures": "typed-after" if typed_after_only else "all"},
         "diagnostics": [], "attempts": [], "passes": [], "pass_contracts": {}, "program_passes": [],
         "stages": [{"name": name, "status": "unavailable", "artifact": None}
@@ -137,7 +138,8 @@ def tool_diagnostic(code: str, phase: str, message: str, source: str) -> dict:
 class Observer:
     """Read snapshots immediately: the compiler mutates ops and frees typed IR."""
 
-    def __init__(self, report: dict, output: Path, function: str, typed_after_only: bool = False, guard_evidence: bool = False):
+    def __init__(self, report: dict, output: Path, function: str, typed_after_only: bool = False, guard_evidence: bool = False,
+                 allocation_reasons: bool = False):
         from src.pystachy_compiler import diagnostics
         from src.pystachy_compiler.utils import fxs, typestr
         self.diagnostics = diagnostics
@@ -149,6 +151,7 @@ class Observer:
         # (only the typed-after snapshot: no typed-before snapshot, pass records or diffs)
         self.typed_after_only = typed_after_only
         self.guard_evidence = guard_evidence
+        self.allocation_reasons = allocation_reasons
         self.nullcheck_evidence: list[dict] = []
         # The slots the unionslots pass split, by function object (kept alive with it, so that
         # an id is never another function's): each pair's tag and payload slots and the type of
@@ -416,6 +419,67 @@ class Observer:
         if self.attempt is not None:
             footprint = self.attempt["dynamic_boundary"]["footprints"]["after"]
             footprint.update(status="partial", functions={fn.f.ll: self.boundary_function(gen, fn) for fn in gen.fns})
+            if self.allocation_reasons:
+                self.attempt["allocations"].update(status="partial", sites=self.allocation_sites(gen))
+
+    def allocation_sites(self, gen) -> list[dict]:
+        """Explain finalized policy using lowering's predicates, without emitting or changing IR."""
+        from src.pystachy_compiler.ir import tmpname
+        from src.pystachy_compiler.lowering import fresh_rets, ref_free
+        from src.pystachy_compiler.specs import FXBIT
+        from src.pystachy_compiler.utils import is_tuple, targs, two_words
+        sites = []
+        for fn in gen.fns:
+            if not self.selected(fn):
+                continue
+            runtime_two_words = two_words(fn.f, gen.rtmode)
+            returned = fresh_rets(fn, runtime_two_words) if gen.vrets.get(fn.f.ll, 0) > 0 else {}
+            for block in fn.blocks:
+                for ordinal, ins in enumerate(block.code):
+                    allocator = None
+                    if ins.op == "alloc.fixed":
+                        reference_free = ref_free(gen.classes, ins.t)
+                        cls = gen.classes.get(ins.t)
+                        fields = (list(enumerate(targs(ins.t))) if is_tuple(ins.t) else
+                                  [(name, cls.ftypes[name]) for name in cls.fields] if cls is not None else [])
+                        evidence = {"allocelide_enabled": "allocelide" in gen.opts, "runtime_mode": gen.rtmode,
+                                    "reference_free": reference_free, "representation": ins.t,
+                                    "numeric_identity_slots": cls.nbox if cls is not None else 0,
+                                    "non_scalar_fields": [{"name": str(name), "representation": typ}
+                                                          for name, typ in fields if typ not in ("int", "float", "bool")],
+                                    "tuple_return_body": tmpname(ins.r[0]) in returned,
+                                    "runtime_two_word_result": runtime_two_words and tmpname(ins.r[0]) in returned}
+                        if evidence["tuple_return_body"]:
+                            code = "PYSALLOC005"
+                            message = ("Tuple allocation omitted; the runtime ABI returns its two words directly."
+                                       if runtime_two_words else
+                                       "Tuple allocation omitted in the aggregate-return body; its wrapper may still allocate for other uses.")
+                        elif gen.rtmode:
+                            code, allocator = "PYSALLOC004", "pys_alloc"
+                            message = "Runtime compilation keeps this fixed allocation on pys_alloc."
+                        elif "allocelide" not in gen.opts:
+                            code, allocator = "PYSALLOC003", "pys_alloc"
+                            message = "allocelide is disabled; this fixed allocation uses pys_alloc."
+                        elif not reference_free:
+                            code, allocator = "PYSALLOC002", "pys_alloc"
+                            message = "Layout is not proven reference-free; pys_alloc preserves the collector's lifetime boundary."
+                        else:
+                            code, allocator = "PYSALLOC001", "pys_new"
+                            message = "Reference-free layout is eligible for LLVM allocation elision via pys_new; deletion is not established."
+                    elif ins.op == "rt" and gen.rtfns[ins.s].fx & FXBIT["A"]:
+                        runtime = gen.rtfns[ins.s]
+                        code = "PYSALLOC006"
+                        message = "Runtime call may allocate according to its declared A effect; actual allocations are not measured."
+                        evidence = {"runtime_key": ins.s, "declared_symbol": runtime.sym,
+                                    "declared_effects": self.fxs(runtime.fx)}
+                    else:
+                        continue
+                    sites.append({"code": code, "message": message, "function": self.diagnostics.shown(fn.f.name),
+                                  "symbol": fn.f.ll, "block": block.label, "instruction": ordinal,
+                                  "operation": ins.op, "results": list(ins.r), "allocator": allocator,
+                                  "location": self.location(ins.line, "line") if ins.line else None,
+                                  "evidence": evidence})
+        return sites
 
     @staticmethod
     def dynamic_types(gen) -> list[dict]:
@@ -619,6 +683,12 @@ class Observer:
                                 "fallback_reason": None, "source_provenance": "consistent",
                                 "footprints": {stage: {"status": "unavailable", "functions": {}, "totals": None}
                                                for stage in ("before", "after")}}}
+            if self.allocation_reasons:
+                self.attempt["allocations"] = {
+                    "version": 1, "stage": "finalize", "status": "unavailable", "source_provenance": "consistent",
+                    "scope": "Static fixed-allocation sites and declared allocating runtime calls in selected finalized functions; LLVM deletion and runtime allocation counts are not measured.",
+                    "sites": [],
+                }
             self.report["attempts"].append(self.attempt)
             self.diagnostics.PHASE = "semantic"
             try:
@@ -641,6 +711,8 @@ class Observer:
                 return result
             finally:
                 self.attempt["pipeline"] = self.pipeline_state(gen)
+                if self.allocation_reasons and self.attempt["status"] == "completed" and self.attempt["allocations"]["status"] == "partial":
+                    self.attempt["allocations"]["status"] = "completed"
                 boundary = self.attempt["dynamic_boundary"]
                 boundary["fallback_reason"] = gen.idevent or None
                 for footprint in boundary["footprints"].values():
@@ -898,6 +970,11 @@ class Observer:
                 for footprint in boundary["footprints"].values():
                     if footprint["status"] == "completed":
                         footprint["status"] = "partial"
+                if "allocations" in attempt:
+                    allocation = attempt["allocations"]
+                    allocation["source_provenance"] = "inconsistent"
+                    if allocation["status"] == "completed":
+                        allocation["status"] = "partial"
         # Partial snapshots remain explicitly partial, never a completed pipeline.
         for name, functions, available in (("typed-before", self.before, self.captured_before and not self.typed_after_only),
                                            ("typed-after", self.after, self.captured_after)):
@@ -925,13 +1002,14 @@ def worker(args) -> int:
     stop_after = getattr(args, "stop_after", "lower")
     extension = getattr(args, "extension", False)
     runtime = getattr(args, "runtime", False)
-    report = base_report(args.source, args.function, typed_after_only, stop_after, extension, runtime)
+    allocation_reasons = getattr(args, "allocation_reasons", False)
+    report = base_report(args.source, args.function, typed_after_only, stop_after, extension, runtime, allocation_reasons)
     if typed_after_only:
         report["stages"][0]["status"] = "skipped"
     if stop_after == "finalize":
         report["stages"][-1]["status"] = "skipped"
         report["verification"]["scope"] = "Pystachy finalized typed IR; LLVM lowering, assembly and execution are not performed"
-    observer = Observer(report, output, args.function, typed_after_only, getattr(args, "guard_evidence", False))
+    observer = Observer(report, output, args.function, typed_after_only, getattr(args, "guard_evidence", False), allocation_reasons)
     diagnostics.CAPTURE = True
     diagnostics.CAPTURED.clear()
     diagnostics.PHASE = "input"
@@ -1024,15 +1102,16 @@ def run_worker(args, output: Path) -> int:
     stop_after = getattr(args, "stop_after", "lower")
     extension = getattr(args, "extension", False)
     runtime = getattr(args, "runtime", False)
+    allocation_reasons = getattr(args, "allocation_reasons", False)
     command = [sys.executable, str(Path(__file__).resolve()), args.source, "--output", str(output),
-               "--function", args.function, "--stop-after", stop_after, "--_worker"] + (["--typed-after-only"] if typed_after_only else []) + (["--guard-evidence"] if getattr(args, "guard_evidence", False) else []) + (["--extension"] if extension else []) + (["--runtime"] if runtime else [])
+               "--function", args.function, "--stop-after", stop_after, "--_worker"] + (["--typed-after-only"] if typed_after_only else []) + (["--guard-evidence"] if getattr(args, "guard_evidence", False) else []) + (["--extension"] if extension else []) + (["--runtime"] if runtime else []) + (["--allocation-reasons"] if allocation_reasons else [])
     start = time.monotonic()
     try:
         with (output / "worker.stderr").open("w", encoding="utf-8") as errors:
             run = subprocess.run(command, env=env, stdout=subprocess.DEVNULL, stderr=errors, timeout=args.timeout)
         exitcode = run.returncode
     except (subprocess.TimeoutExpired, OSError) as error:
-        report = base_report(args.source, args.function, typed_after_only, stop_after, extension, runtime)
+        report = base_report(args.source, args.function, typed_after_only, stop_after, extension, runtime, allocation_reasons)
         timeout = isinstance(error, subprocess.TimeoutExpired)
         report["status"] = "timeout" if timeout else "error"
         report["diagnostics"].append(tool_diagnostic("PYS9002" if timeout else "PYS9001", "worker",
@@ -1041,7 +1120,7 @@ def run_worker(args, output: Path) -> int:
         write_json(output / "report.json", report)
         exitcode = 124 if timeout else 2
     if not (output / "report.json").exists():
-        report = base_report(args.source, args.function, typed_after_only, stop_after, extension, runtime)
+        report = base_report(args.source, args.function, typed_after_only, stop_after, extension, runtime, allocation_reasons)
         report["diagnostics"].append(tool_diagnostic("PYS9001", "worker",
             f"Compilation worker exited {exitcode} without a report; see worker.stderr", args.source))
         report["elapsed_seconds"] = time.monotonic() - start
@@ -1062,6 +1141,8 @@ def main() -> int:
                         help="stop with retained typed IR, or include LLVM serialization (default: lower)")
     parser.add_argument("--guard-evidence", action="store_true",
                         help="retain union tags and nullcheck pass inputs/outputs for independent checking")
+    parser.add_argument("--allocation-reasons", action="store_true",
+                        help="explain finalized fixed-allocation policy and declared allocating runtime calls by source line")
     parser.add_argument("--extension", action="store_true",
                         help="compile the program as pystachy ext does: the extension module named after its file")
     parser.add_argument("--runtime", action="store_true",
@@ -1092,6 +1173,13 @@ def main() -> int:
     changed = sum(bool(p["changed"]) for p in report["passes"])
     program_changed = sum(bool(p["changed"]) for p in report["program_passes"])
     print(f"{report['status']}: {output / 'report.json'} ({changed} changed function-pass records, {program_changed} changed program-pass records)")
+    if args.allocation_reasons and report["attempts"]:
+        observed = report["attempts"][-1]["allocations"]
+        print(f"Allocation reasons: {observed['status']}; {observed['scope']}")
+        for site in observed["sites"]:
+            location = site["location"]
+            where = f"{location['file']}:{location['line']}" if location else "<unknown>:0"
+            print(f"{where}: {site['code']} {site['message']} ({site['symbol']})")
     return exitcode
 
 
