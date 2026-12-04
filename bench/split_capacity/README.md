@@ -5,15 +5,17 @@ for the result list before appending the substrings. The ordinary string slices
 and list appends still run. Only inputs of at least 4,096 bytes and unrestricted
 splits (or a limit at least the byte length) qualify. The first, middle and
 last 64-byte windows must each contain at least eight separators before the
-runtime pays for a full count. A count is never used to estimate result length:
-the reservation uses the exact number of separators plus one.
+runtime starts counting in 32 KiB chunks. It stops if it has observed fewer
+than one separator per eight scanned bytes (rounded down). Only a completed
+count permits a reservation, always the exact number of separators plus one.
 
 This does not change the general growth policy. The list remains mutable, fresh
 and scanned for live strings. Unicode text with a single-byte separator and
 bytes can use the same path. Whitespace splitting, multi-byte separators,
 restrictive limits, small inputs and missing separators use ordinary growth.
 Three dense windows are a heuristic, not a proof that the entire input is dense;
-the "pockets" workload deliberately fools it.
+the "pockets" workload deliberately fools the initial samples. The chunk check
+abandons that count within the first 32 KiB.
 
 ## Reproduce
 
@@ -39,3 +41,8 @@ Runtime C's counters do not count every LLVM memory operation.
 The C list probe checks the actual capacity and pointer-scanning kind, reads
 every item, and verifies the allocation count under per-allocation GC. The
 recorded string corpus also covers aliases, mutation, hashes and exceptions.
+
+An earlier [three-window prototype](results/three-window-prototype.json) did
+an unconditional full count once all windows passed. On the sparse-pockets
+control that cost 1.31 ms rather than 0.97 ms (+35%) with no RSS savings.
+That result is retained to explain why the final runtime bounds the count.
