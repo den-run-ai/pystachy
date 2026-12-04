@@ -32,9 +32,13 @@ def main():
     parser.add_argument("--before-home", type=Path, required=True)
     parser.add_argument("--after-home", type=Path, required=True)
     parser.add_argument("--runs", type=int, default=7)
+    parser.add_argument("--case", choices=tuple(CASES), action="append", help="repeat to isolate selected controls")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     checked.positive_int(args.runs)
+    chosen = args.case or list(CASES)
+    if len(set(chosen)) != len(chosen):
+        parser.error("duplicate case")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.unlink(missing_ok=True)
     compiler = args.compiler.resolve(strict=True)
@@ -75,7 +79,8 @@ def main():
                                     "binary_bytes": executable.stat().st_size, "binary_sha256": sha(executable),
                                     "counter_build": instrumentation, "counter_sha256": sha(counter),
                                     "runtime_sha256": {k: sha(home / k) for k in ("runtime.c", "runtime.py")}}
-    for case, (n, loops) in CASES.items():
+    for case in chosen:
+        n, loops = CASES[case]
         # Check every field using an independent per-case rule, on all three
         # implementations. Exclude this full scan (and its allocations) from RSS/time.
         oracle = checked.run([sys.executable, str(source), case, str(n), str(loops), "validate"]).stdout
