@@ -85,3 +85,27 @@ Prepared runtime/toolchain infrastructure and repeated input reads matter; do
 not run this alongside builds or other timing jobs. Compile-time costs and
 standalone execution are recorded separately. The compact loader's additional
 validation and maintained edge count are part of the adaptation.
+
+## Measured tradeoffs
+
+On one Linux x86-64 host, the NY input contained 264,346 nodes and 733,846
+arcs. The following are medians of nine process runs after two warmups; RSS
+is the median of three separate runs in MiB. Every process matched the oracle.
+The [raw samples](results/linux-x86_64.json) include the compiler executable's
+SHA-256, compiler commit `4e26fac55`, input and source hashes, and build commands.
+
+| Runtime and command | Nested time | Compact time | Nested RSS | Compact RSS |
+|---|---:|---:|---:|---:|
+| Pystachy AOT, load and count | 218.7 ms | 170.4 ms | 71.27 | 54.12 |
+| Pystachy AOT, load and four routes | 313.7 ms | 243.5 ms | 79.39 | 62.38 |
+| CPython 3.13.16, load and count | 478.4 ms | 800.9 ms | 125.10 | 96.96 |
+| CPython 3.13.16, load and four routes | 1,467.3 ms | 2,051.8 ms | 132.73 | 104.73 |
+
+Compact storage used less memory in both runtimes. The two native commands took
+22% less time on this graph; the same adaptation took 67% and 40% more time on
+CPython. The native executable grew from 127,416 to 167,080 bytes. The single
+build observations were 0.399 and 0.452 seconds; they are not a compile-speed
+benchmark. Load-and-count includes the original program's scan over the rows;
+the adapted program maintains that count on append. Both route times include
+loading the graph and return the same four distances. These comparisons do not
+isolate edge traversal or predict results for other graphs.
