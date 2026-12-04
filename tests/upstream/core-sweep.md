@@ -184,9 +184,14 @@ python3 tools/compare_cpython_methods.py build/baseline-triage.json build/candid
 ```
 
 The comparison reports matches, promoting-integer matches, rejects, differences and
-timeouts. It names each method that started or stopped matching. Both reports must
-qualify every method selected by the file. Without `--qualification`, the two reports
-must qualify exactly the same method identities.
+timeouts. It names each method that started or stopped matching. `newly_differing`
+also names methods that now run differently, including those previously rejected or
+timed out. `no_longer_differing` names methods that left that status; its `after`
+value distinguishes a match from a rejection or timeout, which is not a fix. Both
+lists retain each method's `before` and `after` outcomes. A newly observed difference
+needs triage against documented deviations; it does not by itself establish a new
+compiler bug. Both reports must qualify every method selected by the file. Without
+`--qualification`, the two reports must qualify exactly the same method identities.
 
 ### v0.6.0-alpha.2 to v0.7.0-alpha.1
 
