@@ -19,12 +19,14 @@ HAVE_LLVM = all(shutil.which(str(Path(LLVM) / tool) if LLVM else tool)
                 for tool in ("clang", "opt", "lli", "llvm-link", "llvm-as"))
 PROGRAM = '''import os
 import sys
-from _pystachy_cache import file_hash, lock_fd, try_lock
+from _pystachy_cache import file_hash, file_stat, lock_fd, try_lock
 
 path, previous, mode = sys.argv[1], sys.argv[2], sys.argv[3]
-if mode == "nul" or mode == "hash-nul":
+if mode == "nul" or mode == "hash-nul" or mode == "stat-nul":
     path += "\\0suffix"
-if mode == "hash" or mode == "hash-nul":
+if mode == "stat" or mode == "stat-nul":
+    print(file_stat(path, int(previous) != 0))
+elif mode == "hash" or mode == "hash-nul":
     print(file_hash(path, int(previous)))
 elif mode == "hash-repeat":
     before = sorted(os.listdir("/proc/self/fd"))
@@ -71,6 +73,13 @@ import os
 import stat
 
 NATIVE = False
+
+def file_stat(path, follow):
+    try:
+        info = os.stat(path, follow_symlinks=follow)
+        return info.st_mode, info.st_size, info.st_mtime, info.st_ctime
+    except (OSError, ValueError):
+        return -1, 0, 0.0, 0.0
 
 def file_hash(path, limit):
     from unittest.mock import patch
@@ -302,13 +311,34 @@ class NativeProgramCacheLockTests(unittest.TestCase):
         self.compare("", self.lock, "hash-nul", value=100)
         self.compare("", Path("/proc/self/cmdline"), "hash", value=1)
 
+    def test_native_metadata_matches_stat_and_lstat_without_opening_files(self):
+        link = self.base / "link"
+        link.symlink_to(self.lock)
+        dangling = self.base / "dangling"
+        dangling.symlink_to(self.base / "absent")
+        fifo = self.base / "fifo"
+        os.mkfifo(fifo)
+        for path in (self.lock, self.base, link, dangling, fifo, self.base / "absent"):
+            for follow in (0, 1):
+                with self.subTest(path=path.name, follow=follow):
+                    try:
+                        info = os.stat(path, follow_symlinks=bool(follow))
+                        expected = info.st_mode, info.st_size, info.st_mtime, info.st_ctime
+                    except OSError:
+                        expected = -1, 0, 0.0, 0.0
+                    self.compare(repr(expected), path, "stat", value=follow)
+        self.compare("(-1, 0, 0.0, 0.0)", self.lock, "stat-nul", value=1)
+
     def test_primitive_rejects_direct_and_shadow_module_calls(self):
         directory = self.base / "shadow"
         directory.mkdir()
         program = directory / "probe.py"
         for primitive, arguments, definition, call in (
                 ("__pys_cache_lock", '"path"', 'def try_lock(path: str) -> int:\n    return __pys_cache_lock(path)\n', 'try_lock("path")'),
-                ("__pys_cache_lock_fd", '', 'def lock_fd() -> int:\n    return __pys_cache_lock_fd()\n', 'lock_fd()')):
+                ("__pys_cache_lock_fd", '', 'def lock_fd() -> int:\n    return __pys_cache_lock_fd()\n', 'lock_fd()'),
+                ("__pys_cache_stat", '"path", False',
+                 'def file_stat(path: str, follow: bool) -> tuple[int, int, float, float]:\n    return __pys_cache_stat(path, follow)\n',
+                 'file_stat("path", False)')):
             for source in (f'print({primitive}({arguments}))\n',
                            f'from _pystachy_cache import {call.split("(")[0]}\nprint({call})\n'):
                 program.write_text(source)

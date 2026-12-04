@@ -7,7 +7,7 @@ Programs do not call the private runtime primitives directly.
 """
 import sys
 
-__all__ = ["NATIVE", "try_lock", "lock_fd", "file_hash", "ignored_signals"]
+__all__ = ["NATIVE", "try_lock", "lock_fd", "file_hash", "file_stat", "ignored_signals"]
 NATIVE: bool = sys.implementation.name == "pystachy"
 
 
@@ -24,6 +24,11 @@ def lock_fd() -> int:
 def file_hash(path: str, limit: int) -> str:
     """Hash raw bytes with the cache's FNV digest, or return empty on failure."""
     return __pys_cache_file_hash(path, limit)
+
+
+def file_stat(path: str, follow: bool) -> tuple[int, int, float, float]:
+    """Read mode, size, mtime and ctime together; a negative mode means failure."""
+    return __pys_cache_stat(path, follow)
 
 
 def ignored_signals() -> int:

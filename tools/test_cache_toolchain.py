@@ -6,6 +6,16 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from src.pystachy_compiler import cache_toolchain as ct
+from src.pystachy_compiler import program_cache as pc
+
+
+def reference_stat(path: str, follow: bool) -> tuple[int, int, float, float]:
+    """Independent CPython stat result for the private native primitive."""
+    try:
+        info = os.stat(path, follow_symlinks=follow)
+        return info.st_mode, info.st_size, info.st_mtime, info.st_ctime
+    except (OSError, ValueError):
+        return -1, 0, 0.0, 0.0
 
 
 class SearchDiscovery(unittest.TestCase):
@@ -187,6 +197,71 @@ class SearchSnapshots(unittest.TestCase):
         self.assertEqual(ct.collect(['relative'], [], []), {})
         with patch.object(os, 'listdir', side_effect=PermissionError):
             self.assertEqual(ct.collect([str(self.include)], [], []), {})
+
+
+class NativeSearchSnapshots(SearchSnapshots):
+    """Run every layout invalidation control through the native-read branch."""
+    def setUp(self) -> None:
+        super().setUp()
+        native = patch.object(ct, 'NATIVE', True, create=True)
+        self.addCleanup(native.stop)
+        native.start()
+        metadata = patch.object(ct, 'native_file_stat', side_effect=reference_stat, create=True)
+        self.addCleanup(metadata.stop)
+        self.metadata = metadata.start()
+
+    def test_regular_candidate_needs_one_metadata_syscall(self) -> None:
+        path = str(self.include / 'old.h')
+        expected = ct.snapshot(path)
+        with patch.object(os, 'stat', wraps=os.stat) as stat_call, \
+                patch.object(os, 'lstat', wraps=os.lstat) as lstat_call:
+            self.assertEqual(ct.snapshot(path), expected)
+        self.assertEqual(stat_call.call_count + lstat_call.call_count, 1)
+
+    def test_symlink_reuses_metadata_and_still_checks_target(self) -> None:
+        alias = self.include / 'alias.h'
+        alias.symlink_to(self.include / 'old.h')
+        with patch.object(ct, 'NATIVE', False):
+            expected = ct.snapshot(str(alias))
+        self.metadata.reset_mock()
+        self.assertEqual(ct.snapshot(str(alias)), expected)
+        self.assertEqual([call.args for call in self.metadata.call_args_list],
+                         [(str(alias), False), (str(alias), True)])
+
+    def test_static_identity_needs_one_metadata_syscall(self) -> None:
+        path = str(self.include / 'old.h')
+        expected = pc._stat3(path)
+        with patch.object(pc, 'NATIVE', True), \
+                patch.object(pc, 'native_file_stat', side_effect=reference_stat, create=True), \
+                patch.object(os, 'stat', wraps=os.stat) as stat_call:
+            self.assertEqual(pc._stat3(path), expected)
+        self.assertEqual(stat_call.call_count, 1)
+
+    def test_same_size_rewrite_with_restored_mtime_keeps_content_checks(self) -> None:
+        path = self.include / 'old.h'
+        pc.start()
+        self.addCleanup(pc.stop)
+        pc.STATIC_MEMO.clear()
+        # The timestamp is settled when captured; restoring the mtime alone
+        # must not reuse that content hash after a same-size replacement.
+        with patch.object(pc, 'NATIVE', True), \
+                patch.object(pc, 'native_file_stat', side_effect=reference_stat, create=True), \
+                patch.object(pc, '_static_hash', return_value=pc.fnv('old')), \
+                patch.object(pc, '_settled', return_value=True):
+            pc.track_static(str(path))
+            snapshot = pc.STATICS[str(path)]
+            before = path.stat()
+            path.write_text('new')
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            self.assertEqual(path.stat().st_size, before.st_size)
+            self.assertEqual(path.stat().st_mtime_ns, before.st_mtime_ns)
+            self.assertFalse(pc._static_matches(str(path), snapshot))
+
+    def test_unusable_metadata_never_supplies_a_static_identity(self) -> None:
+        with patch.object(pc, 'NATIVE', True), \
+                patch.object(pc, 'native_file_stat', side_effect=reference_stat, create=True):
+            self.assertEqual(pc._stat3(str(self.root / 'absent')), '')
+            self.assertEqual(pc._stat3('nul\0path'), '')
 
 
 class SearchCapture(unittest.TestCase):

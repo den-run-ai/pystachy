@@ -5060,6 +5060,31 @@ double pys_getctime(Str *p) { return stat_secs(stat1(p).st_ctimespec); }
 double pys_getmtime(Str *p) { return stat_secs(stat1(p).st_mtim); }
 double pys_getctime(Str *p) { return stat_secs(stat1(p).st_ctim); }
 #endif
+/* Private cache metadata: one syscall supplies all fields of a candidate.
+   A nofollow read also identifies symlinks without a separate lstat. Failure
+   stays a cache miss; no error diagnostic or file is opened by this helper. */
+void **pys_cache_stat(Str *path, I follow) {
+  I mode = -1, size = 0;
+  double mtime = 0, ctime = 0;
+  struct stat st;
+  if (!nul(path) && (follow ? stat(path->s, &st) : lstat(path->s, &st)) == 0) {
+    mode = st.st_mode;
+    size = st.st_size;
+#ifdef __APPLE__
+    mtime = stat_secs(st.st_mtimespec);
+    ctime = stat_secs(st.st_ctimespec);
+#else
+    mtime = stat_secs(st.st_mtim);
+    ctime = stat_secs(st.st_ctim);
+#endif
+  }
+  I *result = pys_alloc_atomic(4 * sizeof(I));
+  result[0] = mode;
+  result[1] = size;
+  memcpy(result + 2, &mtime, sizeof mtime);
+  memcpy(result + 3, &ctime, sizeof ctime);
+  return (void **)result;
+}
 Str *pys_path_join(Str *a, Str *b);     /* os.path.join(a, b): runtime.py's, with the other functions of os.path */
 /* POSIX environment text uses UTF-8 with surrogateescape, as CPython's os.environ.
    Keep the common ASCII paths allocation-free until a value is returned. These

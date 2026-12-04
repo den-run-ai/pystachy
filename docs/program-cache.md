@@ -55,6 +55,11 @@ publication, prevent publication. Static timestamps must have settled before a
 memoized hash can be reused. A same-size edit with its mtime restored still
 changes ctime; source checks independently read the contents.
 
+Native validation reads a regular search candidate's kind, size, mtime and ctime
+in one metadata operation. A symlink still resolves its path and checks its
+target separately. Static-file metadata also comes from one coherent read;
+source reads, executable checksums and settled-hash rules remain the same.
+
 The checked toolchain identity also keys the runtime object. A changed header or
 search candidate cannot create a new program entry backed by an older runtime.
 Large static files use the optional `/usr/bin/sha256sum` fast path; an unavailable
@@ -143,3 +148,25 @@ thresholds in CI. First fills add executable construction and input discovery;
 cache validation also costs time. Report those costs separately from hits and
 prebuilt AOT execution. Existing compiler/JIT benchmark runners explicitly disable
 this cache to keep their compilation measurements comparable.
+
+The [paired cache-hit sample](../bench/results/program-cache-metadata-2026-12-04.json)
+measures the unchanged two-module road router from Imre on a three-node graph.
+With 8,368 toolchain search candidates and 258 static dependencies, the median
+launch fell from 99.8 to 77.9 ms across 15 alternating pairs on one shared
+Linux x86-64 host. The stable regression check counts metadata operations:
+four to one for an ordinary search candidate, three to one for a static file.
+The elapsed times are observations for this workload, not CI thresholds.
+
+To repeat it, extract the Linux x86-64 `v0.8.0-alpha.3` release, build the
+candidate checkout, and check out Imre at
+`c5e6864ecae47d18ca3159eaf44efbc90569741b`. From the candidate root, run:
+
+```sh
+python3 bench/program_cache/compare_hits.py --release "$RELEASE_PREFIX" \
+  --candidate . --imre "$IMRE_CHECKOUT" --llvm "$PYSTACHY_LLVM" --pairs 15
+```
+
+The driver verifies the two source hashes, uses identical release launchers and
+separate private caches, checks each result (status, stdout and stderr), and
+checks the hit trace before and after timing. It pins both compilers to the same
+CPU and prints the raw per-launch times plus each median.

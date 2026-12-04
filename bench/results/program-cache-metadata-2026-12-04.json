@@ -1,0 +1,314 @@
+{
+  "schema": "cache-metadata-comparison-v1",
+  "baseline_commit": "4e26fac55a6c7a1e600ed26008d3b1b2b4bc8de2",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu": 0,
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "method": "15 alternating pairs, one CPU, identical release shell launcher, correctness checked for every sample; program/runtime/toolchain caches warm",
+  "reproduce": "python3 bench/program_cache/compare_hits.py --release RELEASE_PREFIX --candidate BUILT_CANDIDATE_CHECKOUT --imre PINNED_IMRE_CHECKOUT --llvm LLVM_BIN --pairs 15",
+  "clocks": "Wall seconds: time.perf_counter. CPU seconds: per-launch deltas of resource.getrusage(RUSAGE_CHILDREN); medians are calculated separately for each metric.",
+  "source_sha256": {
+    "route_planner.py": "e8cb19bd745d8ebacfc7b43c967b3657aef7506df804e7c643da4be4ad23a163",
+    "tiny.gr": "27a83ec1d175bed5f9ff091992563181f7e6dfb587dd1f8faa5c4e51b3e975da",
+    "road_routing.py": "be6c3d8d1ef4aea4b596e6fc7770c1bd8923b2368cd3997843675796ab03489a"
+  },
+  "commands": {
+    "main": [
+      "/workspace/scratch/473d17ce8fe3/pystachy-release/pystachy-v0.8.0-alpha.3-linux-x86_64/bin/pystachy",
+      "run",
+      "/workspace/scratch/473d17ce8fe3/cache-analysis/workload/road_routing.py",
+      "/workspace/scratch/473d17ce8fe3/cache-analysis/workload/tiny.gr",
+      "1,3"
+    ],
+    "branch": [
+      "/workspace/scratch/473d17ce8fe3/cache-analysis/branch-install/bin/pystachy",
+      "run",
+      "/workspace/scratch/473d17ce8fe3/cache-analysis/workload/road_routing.py",
+      "/workspace/scratch/473d17ce8fe3/cache-analysis/workload/tiny.gr",
+      "1,3"
+    ]
+  },
+  "environment": {
+    "PYSTACHY_LLVM": "/workspace/scratch/ecca426189df/llvm18-local/payload/usr/lib/llvm-18/bin",
+    "LC_ALL": "C.UTF-8",
+    "PYTHONHASHSEED": "0",
+    "PYSTACHY_CACHE": {
+      "main": "/workspace/scratch/473d17ce8fe3/cache-analysis/main-cache",
+      "branch": "/workspace/scratch/473d17ce8fe3/cache-analysis/branch-cache"
+    }
+  },
+  "hit_trace": {
+    "main": "pystachy program cache: hit\n",
+    "branch": "pystachy program cache: hit\n"
+  },
+  "samples": {
+    "main": [
+      {
+        "elapsed_s": 0.17977484600123717,
+        "user_s": 0.07926700000000153,
+        "system_s": 0.08453400000000011,
+        "round": 0
+      },
+      {
+        "elapsed_s": 0.0932329059978656,
+        "user_s": 0.04627399999999682,
+        "system_s": 0.046462,
+        "round": 1
+      },
+      {
+        "elapsed_s": 0.09196541599885677,
+        "user_s": 0.04623700000000497,
+        "system_s": 0.04520799999999969,
+        "round": 2
+      },
+      {
+        "elapsed_s": 0.09840630300095654,
+        "user_s": 0.04215399999999647,
+        "system_s": 0.05465300000000006,
+        "round": 3
+      },
+      {
+        "elapsed_s": 0.09064216399929137,
+        "user_s": 0.03591800000000234,
+        "system_s": 0.05424499999999988,
+        "round": 4
+      },
+      {
+        "elapsed_s": 0.15541438000218477,
+        "user_s": 0.07158299999999684,
+        "system_s": 0.08222099999999966,
+        "round": 5
+      },
+      {
+        "elapsed_s": 0.12477402899821755,
+        "user_s": 0.04049499999999995,
+        "system_s": 0.08143499999999992,
+        "round": 6
+      },
+      {
+        "elapsed_s": 0.09543410599872004,
+        "user_s": 0.03947100000000603,
+        "system_s": 0.05413300000000021,
+        "round": 7
+      },
+      {
+        "elapsed_s": 0.09709269299855805,
+        "user_s": 0.03351299999999924,
+        "system_s": 0.06305199999999989,
+        "round": 8
+      },
+      {
+        "elapsed_s": 0.23433078299785848,
+        "user_s": 0.09269599999999656,
+        "system_s": 0.1324139999999998,
+        "round": 9
+      },
+      {
+        "elapsed_s": 0.21882418600216624,
+        "user_s": 0.05631100000000089,
+        "system_s": 0.14095799999999947,
+        "round": 10
+      },
+      {
+        "elapsed_s": 0.10023481999814976,
+        "user_s": 0.053187000000001206,
+        "system_s": 0.04641099999999998,
+        "round": 11
+      },
+      {
+        "elapsed_s": 0.09982906299774186,
+        "user_s": 0.026910999999998353,
+        "system_s": 0.07134699999999938,
+        "round": 12
+      },
+      {
+        "elapsed_s": 0.09882885499973781,
+        "user_s": 0.05423600000000306,
+        "system_s": 0.0440580000000006,
+        "round": 13
+      },
+      {
+        "elapsed_s": 0.10428826999850571,
+        "user_s": 0.02980399999999861,
+        "system_s": 0.07292899999999936,
+        "round": 14
+      }
+    ],
+    "branch": [
+      {
+        "elapsed_s": 0.08025483200253802,
+        "user_s": 0.04176100000000105,
+        "system_s": 0.03730099999999981,
+        "round": 0
+      },
+      {
+        "elapsed_s": 0.07778996500201174,
+        "user_s": 0.03779699999999764,
+        "system_s": 0.038294000000000494,
+        "round": 1
+      },
+      {
+        "elapsed_s": 0.07553866200032644,
+        "user_s": 0.030814999999996928,
+        "system_s": 0.04422700000000024,
+        "round": 2
+      },
+      {
+        "elapsed_s": 0.07487447400126257,
+        "user_s": 0.03486900000000048,
+        "system_s": 0.03834999999999944,
+        "round": 3
+      },
+      {
+        "elapsed_s": 0.0777984189990093,
+        "user_s": 0.040601999999999805,
+        "system_s": 0.03556900000000063,
+        "round": 4
+      },
+      {
+        "elapsed_s": 0.08500538899897947,
+        "user_s": 0.03506200000000348,
+        "system_s": 0.04825500000000016,
+        "round": 5
+      },
+      {
+        "elapsed_s": 0.07789025600141031,
+        "user_s": 0.03928600000000415,
+        "system_s": 0.03790000000000049,
+        "round": 6
+      },
+      {
+        "elapsed_s": 0.07704773200021009,
+        "user_s": 0.027911999999993498,
+        "system_s": 0.04857299999999931,
+        "round": 7
+      },
+      {
+        "elapsed_s": 0.0782704939992982,
+        "user_s": 0.03027099999999905,
+        "system_s": 0.04730800000000013,
+        "round": 8
+      },
+      {
+        "elapsed_s": 0.11583111900108634,
+        "user_s": 0.05679200000000151,
+        "system_s": 0.056390000000000384,
+        "round": 9
+      },
+      {
+        "elapsed_s": 0.08816836999903899,
+        "user_s": 0.04187499999999744,
+        "system_s": 0.04476800000000036,
+        "round": 10
+      },
+      {
+        "elapsed_s": 0.08186129100067774,
+        "user_s": 0.032285000000001673,
+        "system_s": 0.048955000000000304,
+        "round": 11
+      },
+      {
+        "elapsed_s": 0.07829561000107788,
+        "user_s": 0.03845900000000313,
+        "system_s": 0.03932800000000025,
+        "round": 12
+      },
+      {
+        "elapsed_s": 0.0763833059972967,
+        "user_s": 0.033035999999995624,
+        "system_s": 0.042589999999999684,
+        "round": 13
+      },
+      {
+        "elapsed_s": 0.07771639099883032,
+        "user_s": 0.027703000000002476,
+        "system_s": 0.048359000000000485,
+        "round": 14
+      }
+    ]
+  },
+  "medians": {
+    "main": {
+      "elapsed_s": 0.09982906299774186,
+      "user_s": 0.04623700000000497,
+      "system_s": 0.06305199999999989,
+      "min_elapsed_s": 0.09064216399929137,
+      "max_elapsed_s": 0.23433078299785848
+    },
+    "branch": {
+      "elapsed_s": 0.07789025600141031,
+      "user_s": 0.03506200000000348,
+      "system_s": 0.04422700000000024,
+      "min_elapsed_s": 0.07487447400126257,
+      "max_elapsed_s": 0.11583111900108634
+    }
+  },
+  "speedup": 1.2816630490460106,
+  "measured_at_utc": "2026-12-04T07:38:51.476595+00:00",
+  "input_provenance": {
+    "road_routing.py": {
+      "url": "https://github.com/astral-experiments/imre/blob/c5e6864ecae47d18ca3159eaf44efbc90569741b/examples/road_routing.py",
+      "sha256": "be6c3d8d1ef4aea4b596e6fc7770c1bd8923b2368cd3997843675796ab03489a",
+      "adaptation": "none"
+    },
+    "route_planner.py": {
+      "url": "https://github.com/astral-experiments/imre/blob/c5e6864ecae47d18ca3159eaf44efbc90569741b/examples/route_planner.py",
+      "sha256": "e8cb19bd745d8ebacfc7b43c967b3657aef7506df804e7c643da4be4ad23a163",
+      "adaptation": "none"
+    }
+  },
+  "tiny_graph": "p sp 3 3\na 1 2 3\na 2 3 4\na 1 3 20\n",
+  "expected": {
+    "exit_code": 0,
+    "stdout": "7\n",
+    "stderr": ""
+  },
+  "candidate_source_identity": {
+    "lib/_pystachy_cache.py": "7011c5bd1e7dd9023a3a6e2a0779e8de6d6c7ed46c61e545183615ab9e77d0bc",
+    "runtime.c": "6220dac81749b9e455e0fd4da6cceb762d0da5d1889849c4e897e4cef5b5304d",
+    "src/pystachy_compiler/builtins.py": "842fa1893af74f49d7122ceb99bfb85edee0cbf0f2af643f5d254dcbd037fbbd",
+    "src/pystachy_compiler/cache_toolchain.py": "ba00becfee01e42d3ff844954aa50f17e855950d75bbbaccdf3e74c72610a2af",
+    "src/pystachy_compiler/program_cache.py": "6dcae7365d5050765784302eba93b4cd2f0b2b7392e24e0810d19dd16c31e57a",
+    "src/pystachy_compiler/specs.py": "50b3565d3068eefde3fed14806519f493e0b1b3b7bfaf493534f483cb773355c"
+  },
+  "compiler_sha256": {
+    "main": "14d31c17582df87d40b3ec3b337e3d43c38ed00037c46fdee3adb724754b2755",
+    "branch": "136aa6e363ccb355d61e6b1aed4d8bc0cafa1151a8244245e98281fcef58fa7f"
+  },
+  "launcher_sha256": "6b0ecbb69f85cbcf26ae4513778b471a269cdac081ec4a5dffed1f44db309222",
+  "build": {
+    "python": "Python 3.13.16",
+    "command": "make BOOTSTRAP_AOT_OPT=0 PY=/path/to/python3.13.16",
+    "final_compiler_opt_level": 2,
+    "compiler_ir_fixed_point_lines": 1399093,
+    "runtime_ir_fixed_point_lines": 77791,
+    "llvm": "Ubuntu clang version 18.1.3 (1ubuntu1)\nTarget: x86_64-pc-linux-gnu\nThread model: posix\nInstalledDir: /workspace/scratch/ecca426189df/llvm18-local/payload/usr/lib/llvm-18/bin"
+  },
+  "manifest_records": {
+    "main": {
+      "bytes": 1021186,
+      "counts": {
+        "source": 3,
+        "probe": 4,
+        "static": 258,
+        "layout": 8368
+      }
+    },
+    "branch": {
+      "bytes": 1020103,
+      "counts": {
+        "source": 3,
+        "probe": 4,
+        "static": 258,
+        "layout": 8368
+      }
+    }
+  },
+  "paired_speedup_median": 1.2938541178518181,
+  "limits": [
+    "One shared Linux x86-64 host and one tiny-input two-module workload; advisory timing, no CI time threshold.",
+    "Both variants use identical installed-release shell launchers. Candidate installation points to the verified source tree and O2 compiler.",
+    "Initial cache fills are unmeasured; every timed launch checks exit code, stdout and stderr. Separate trace launches prove cache hits.",
+    "No claim about frontend or LLVM compile speed, incremental compilation after edits, AOT program speed or general Python compatibility."
+  ]
+}
