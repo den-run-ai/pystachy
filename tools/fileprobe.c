@@ -10,14 +10,32 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 static void *buf_malloc(size_t n);
 static void buf_free(void *p);
+static size_t sized_read(void *p, size_t size, size_t n, FILE *f);
+static int sized_stat(int fd, struct stat *st);
+static off_t sized_tell(FILE *f);
+#define PYSTACHY_PROFILE_DATA
 #define malloc(n) buf_malloc(n)
 #define free(p) buf_free(p)
+#define fread(p, size, n, f) sized_read((p), (size), (n), (f))
+#ifdef _STAT_VER
+#define __fxstat(v, fd, st) sized_stat((fd), (st))
+#else
+#define fstat(fd, st) sized_stat((fd), (st))
+#endif
+#define ftello(f) sized_tell(f)
 #include "../runtime.c"
 #undef malloc
 #undef free
+#undef fread
+#undef fstat
+#undef __fxstat
+#undef ftello
+#undef memcpy
+#undef memmove
 
 I pys_obj_eq(I c, I a, I b) { (void)c; return a == b; }
 I pys_obj_cmp(I c, I op, I a, I b) { (void)c; (void)op; return a < b ? -1 : a > b; }
@@ -40,6 +58,34 @@ static void buf_free(void *p) {
   for (I i = 0; p && i < nb; i++)
     if (bp[i] == p) { out -= bn[i]; bp[i] = bp[--nb]; bn[i] = bn[nb]; break; }
   free(p);
+}
+
+/* Change the file after read_size has inspected it, just before libc reads. No race, timer or
+   thread scheduling decides the outcome. Metadata failures and misleading sizes are hints only. */
+static FILE *sized_file;
+static int sized_fd, sized_action, sized_hint;
+static size_t sized_read(void *p, size_t size, size_t n, FILE *f) {
+  if (f == sized_file && sized_action) {
+    if (sized_action == 1 && ftruncate(sized_fd, 7)) bad("shrink sized read");
+    if (sized_action == 2 && pwrite(sized_fd, "\ndef\n", 5, 4) != 5) bad("grow sized read");
+    sized_action = 0;
+  }
+  return fread(p, size, n, f);
+}
+static int sized_stat(int fd, struct stat *st) {
+  int r = fstat(fd, st);
+  if (!r && sized_file && fd == fileno(sized_file)) {
+    if (sized_hint == 1) st->st_size = 0;
+    if (sized_hint == 2) st->st_size = (off_t)1 << 40;
+    if (sized_hint == 3) { errno = EIO; return -1; }
+    if (sized_hint == 4) st->st_size = -1;
+    if (sized_hint == 6) st->st_size = (off_t)512 << 20;
+  }
+  return r;
+}
+static off_t sized_tell(FILE *f) {
+  if (f == sized_file && sized_hint == 5) { errno = ESPIPE; return -1; }
+  return ftello(f);
 }
 
 static Str *dir;                       /* the collector's roots: the temporary directory, the file the */
@@ -115,6 +161,75 @@ static void raw_write_count(void) {    /* FileIO.write makes one OS write and re
   readback = pys_bfile_read(cur, -1);
   if (readback->len != 8 || memcmp(readback->s, "abcdefgh", 8)) bad("raw write loses or repeats bytes after a short write");
   pys_file_close(cur); cur = 0;
+}
+
+static void read_all_sized(I n, I prefix, int action, int hint, int newline) {
+  Str *path = name(2998);
+  FILE *w = fopen(path->s, "w");
+  if (!w) bad("sized-read fixture");
+  char block[4096]; memset(block, 'x', sizeof block);
+  if (action == 2) {
+    if (fwrite("abc\r", 1, 4, w) != 4) bad("sized-read growth fixture");
+  } else for (I i = 0; i < n;) {
+    I k = n - i < (I)sizeof block ? n - i : (I)sizeof block;
+    if (fwrite(block, 1, k, w) != (size_t)k) bad("sized-read fixture write");
+    i += k;
+  }
+  if (fclose(w)) bad("sized-read fixture close");
+  sized_fd = open(path->s, O_WRONLY);
+  if (sized_fd < 0) bad("sized-read mutation handle");
+  cur = pys_open(path, cstr("r"), 0, newline ? cstr("") : 0, -1);
+  if (prefix) {
+    Str *first = pys_file_read(cur, prefix);
+    if (first->len != prefix) bad("sized-read prefix length");
+    for (I i = 0; i < prefix; i++) if (first->s[i] != 'x') bad("sized-read prefix bytes");
+  }
+  sized_file = cur->f; sized_action = action; sized_hint = hint;
+  uint64_t calls = profile_alloc_calls, bytes = profile_alloc_bytes;
+  uint64_t copied = profile_memcpy_bytes + profile_memmove_bytes;
+  Str *s = pys_file_read(cur, -1);
+  calls = profile_alloc_calls - calls; bytes = profile_alloc_bytes - bytes;
+  copied = profile_memcpy_bytes + profile_memmove_bytes - copied;
+  sized_file = 0;
+  if (sized_action || close(sized_fd)) bad("sized-read mutation not performed");
+  I expected = action == 1 ? 7 : action == 2 ? (newline ? 9 : 8) : n - prefix;
+  if (s->len != expected || s->s[expected] || s->dict_hash) bad("sized-read result header or terminator");
+  if (action == 2) {
+    if (memcmp(s->s, newline ? "abc\r\ndef\n" : "abc\ndef\n", expected)) bad("sized-read growth bytes");
+  } else for (I i = 0; i < expected; i++) if (s->s[i] != 'x') bad("sized-read bytes");
+  if (!action && !hint && (calls != 1 || bytes != (uint64_t)(sizeof(Str) + expected + 1) || copied)) {
+    fprintf(stderr, "fileprobe: read requested %llu allocations, %llu bytes, %llu memcpy/memmove bytes\n",
+            (unsigned long long)calls, (unsigned long long)bytes, (unsigned long long)copied);
+    bad("stable UTF-8 read must allocate one str and copy no bytes through runtime C memcpy/memmove");
+  }
+  if (action == 1 && gc_seg(s)->size > (I)sizeof(Str) + expected + 2)
+    bad("a shrunken file retains its large hinted capacity");
+  if (hint == 6 && bytes >= 1048576) bad("tiny read reserves an oversized but representable size hint");
+  pys_list_append(held, (I)s);          /* keep the finished str through another allocation and collection */
+  collect();
+  s = (Str *)held->a[held->len - 1];
+  if (s->len != expected || s->s[0] != (action == 2 ? 'a' : 'x') || s->s[expected])
+    bad("sized-read result did not survive collection");
+  held->len--;
+  pys_file_close(cur); cur = 0;
+}
+
+/* A stale, representable 512 MiB size cannot turn a 32-byte read into a fatal MemoryError.
+   The child limits address space before reading, so a regression cannot actually map the hint. */
+static void read_all_stale(void) {
+  fflush(stdout);
+  pid_t p = fork();
+  if (!p) {
+    struct rlimit limit;
+    if (getrlimit(RLIMIT_AS, &limit)) _exit(2);
+    if (limit.rlim_cur > ((rlim_t)256 << 20)) limit.rlim_cur = (rlim_t)256 << 20;
+    if (setrlimit(RLIMIT_AS, &limit)) _exit(2);
+    read_all_sized(32, 0, 0, 6, 0);
+    _exit(0);
+  }
+  int status;
+  if (p < 0 || waitpid(p, &status, 0) != p || !WIFEXITED(status) || WEXITSTATUS(status))
+    bad("tiny read with stale 512 MiB size failed under address-space limit");
 }
 
 int main(int argc, char **argv) {
@@ -209,7 +324,21 @@ int main(int argc, char **argv) {
   /* 6. a raw write returns the accepted byte count, and later reads/writes use that position */
   raw_write_count();
 
-  /* 7. a buffer that cannot be allocated changes no counter (oom() ends the program, as always) */
+  /* 7. sized UTF-8 reads allocate once, with no C memcpy/memmove requests; offsets include
+     buffered bytes. A shrinking/growing file, zero/invalid/huge hints and failed metadata all
+     preserve the bytes. Stress runs also collect at the read's and its growth's allocations. */
+  read_all_sized(32, 0, 0, 0, 0);
+  read_all_sized(1 << 18, 17, 0, 0, 0);
+  read_all_sized(1 << 18, 0, 0, 0, 1);
+  read_all_sized(1 << 18, 0, 1, 0, 0);
+  read_all_sized(4 << 20, 0, 1, 0, 0);
+  read_all_sized(4, 0, 2, 0, 0);
+  read_all_sized(4, 0, 2, 0, 1);
+  for (int hint = 1; hint <= 5; hint++) read_all_sized(32, 0, 0, hint, 0);
+  read_all_stale();
+  puts("fileprobe: 13 sized-read controls passed; stable UTF-8 reads request one str and no C memcpy/memmove bytes");
+
+  /* 8. a buffer that cannot be allocated changes no counter (oom() ends the program, as always) */
   fflush(stdout);
   pid_t p = fork();
   if (!p) {

@@ -1,0 +1,230 @@
+0 None 0 True 0 ''
+0 True
+0 None 1 True 0 ''
+0 True
+0 None 2 True 0 ''
+0 True
+0 None 4095 True 0 ''
+0 True
+line 0 None True 0
+0 '' 0 True 0 ''
+0 True
+0 '' 1 True 0 ''
+0 True
+0 '' 2 True 0 ''
+0 True
+0 '' 4095 True 0 ''
+0 True
+line 0 '' True 0
+0 '\n' 0 True 0 ''
+0 True
+0 '\n' 1 True 0 ''
+0 True
+0 '\n' 2 True 0 ''
+0 True
+0 '\n' 4095 True 0 ''
+0 True
+line 0 '\n' True 0
+0 '\r' 0 True 0 ''
+0 True
+0 '\r' 1 True 0 ''
+0 True
+0 '\r' 2 True 0 ''
+0 True
+0 '\r' 4095 True 0 ''
+0 True
+line 0 '\r' True 0
+0 '\r\n' 0 True 0 ''
+0 True
+0 '\r\n' 1 True 0 ''
+0 True
+0 '\r\n' 2 True 0 ''
+0 True
+0 '\r\n' 4095 True 0 ''
+0 True
+line 0 '\r\n' True 0
+1 None 0 True 1 ''
+1 True
+1 None 1 True 0 ''
+1 True
+1 None 2 True 0 ''
+1 True
+1 None 4095 True 0 ''
+1 True
+line 1 None True 0
+1 '' 0 True 1 ''
+1 True
+1 '' 1 True 0 ''
+1 True
+1 '' 2 True 0 ''
+1 True
+1 '' 4095 True 0 ''
+1 True
+line 1 '' True 0
+1 '\n' 0 True 1 ''
+1 True
+1 '\n' 1 True 0 ''
+1 True
+1 '\n' 2 True 0 ''
+1 True
+1 '\n' 4095 True 0 ''
+1 True
+line 1 '\n' True 0
+1 '\r' 0 True 1 ''
+1 True
+1 '\r' 1 True 0 ''
+1 True
+1 '\r' 2 True 0 ''
+1 True
+1 '\r' 4095 True 0 ''
+1 True
+line 1 '\r' True 0
+1 '\r\n' 0 True 1 ''
+1 True
+1 '\r\n' 1 True 0 ''
+1 True
+1 '\r\n' 2 True 0 ''
+1 True
+1 '\r\n' 4095 True 0 ''
+1 True
+line 1 '\r\n' True 0
+2 None 0 True 11 ''
+2 True
+2 None 1 True 10 ''
+2 True
+2 None 2 True 9 ''
+2 True
+2 None 4095 True 0 ''
+2 True
+line 2 None True 9
+2 '' 0 True 12 ''
+2 True
+2 '' 1 True 11 ''
+2 True
+2 '' 2 True 10 ''
+2 True
+2 '' 4095 True 0 ''
+2 True
+line 2 '' True 10
+2 '\n' 0 True 12 ''
+2 True
+2 '\n' 1 True 11 ''
+2 True
+2 '\n' 2 True 10 ''
+2 True
+2 '\n' 4095 True 0 ''
+2 True
+line 2 '\n' True 7
+2 '\r' 0 True 12 ''
+2 True
+2 '\r' 1 True 11 ''
+2 True
+2 '\r' 2 True 10 ''
+2 True
+2 '\r' 4095 True 0 ''
+2 True
+line 2 '\r' True 10
+2 '\r\n' 0 True 12 ''
+2 True
+2 '\r\n' 1 True 11 ''
+2 True
+2 '\r\n' 2 True 10 ''
+2 True
+2 '\r\n' 4095 True 0 ''
+2 True
+line 2 '\r\n' True 7
+3 None 0 True 122887 ''
+3 True
+3 None 1 True 122886 ''
+3 True
+3 None 2 True 122885 ''
+3 True
+3 None 4095 True 118792 ''
+3 True
+line 3 None True 57351
+3 '' 0 True 122888 ''
+3 True
+3 '' 1 True 122887 ''
+3 True
+3 '' 2 True 122886 ''
+3 True
+3 '' 4095 True 118793 ''
+3 True
+line 3 '' True 57351
+3 '\n' 0 True 122888 ''
+3 True
+3 '\n' 1 True 122887 ''
+3 True
+3 '\n' 2 True 122886 ''
+3 True
+3 '\n' 4095 True 118793 ''
+3 True
+line 3 '\n' True 57351
+3 '\r' 0 True 122888 ''
+3 True
+3 '\r' 1 True 122887 ''
+3 True
+3 '\r' 2 True 122886 ''
+3 True
+3 '\r' 4095 True 118793 ''
+3 True
+line 3 '\r' True 57352
+3 '\r\n' 0 True 122888 ''
+3 True
+3 '\r\n' 1 True 122887 ''
+3 True
+3 '\r\n' 2 True 122886 ''
+3 True
+3 '\r\n' 4095 True 118793 ''
+3 True
+line 3 '\r\n' True 57351
+4 None 0 True 65537 ''
+4 True
+4 None 1 True 65536 ''
+4 True
+4 None 2 True 65535 ''
+4 True
+4 None 4095 True 61442 ''
+4 True
+line 4 None True 65536
+4 '' 0 True 131074 ''
+4 True
+4 '' 1 True 131073 ''
+4 True
+4 '' 2 True 131072 ''
+4 True
+4 '' 4095 True 126979 ''
+4 True
+line 4 '' True 131072
+4 '\n' 0 True 131074 ''
+4 True
+4 '\n' 1 True 131073 ''
+4 True
+4 '\n' 2 True 131072 ''
+4 True
+4 '\n' 4095 True 126979 ''
+4 True
+line 4 '\n' True 131072
+4 '\r' 0 True 131074 ''
+4 True
+4 '\r' 1 True 131073 ''
+4 True
+4 '\r' 2 True 131072 ''
+4 True
+4 '\r' 4095 True 126979 ''
+4 True
+line 4 '\r' True 131073
+4 '\r\n' 0 True 131074 ''
+4 True
+4 '\r\n' 1 True 131073 ''
+4 True
+4 '\r\n' 2 True 131072 ''
+4 True
+4 '\r\n' 4095 True 126979 ''
+4 True
+line 4 '\r\n' True 131072
+replaced 'new\n' ''
+appended 'tail\n' ''
+update 'é' 11999 3
+written True
+[exit 0]

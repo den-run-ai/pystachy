@@ -1,0 +1,11 @@
+fifo 0
+0 0 None '' 'a\nbé\nc\n' ''
+0 0 '' '' 'a\r\nbé\rc\n' ''
+0 0 '\n' '' 'a\r\nbé\rc\n' ''
+0 1 None 'a' '\nbé\nc\n' ''
+0 1 '' 'a' '\r\nbé\rc\n' ''
+0 1 '\n' 'a' '\r\nbé\rc\n' ''
+0 3 None 'a\nb' 'é\nc\n' ''
+0 3 '' 'a\r\n' 'bé\rc\n' ''
+0 3 '\n' 'a\r\n' 'bé\rc\n' ''
+[exit 0]

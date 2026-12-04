@@ -662,7 +662,8 @@ __attribute__((noinline)) static void pages_settle(Seg *freed, I keep) {
    more than a quarter of it is unused (the copy that made s left room for as much again), once it
    has not grown since the last sweep: a str that a loop is still appending to keeps its room, as
    giving it back would only make the next append copy it. The str stays where it is; the whole
-   pages past it leave the page map and go back to the system, and the heap counts them no longer */
+   pages past it leave the page map and go back to the system, and the heap counts them no longer.
+   A completed sized file read also calls this, with nlive set: its spare room will not be used. */
 static void str_trim(Seg *s) {
   I len = ((Str *)s->start)->len, m = (I)sizeof(Str) + len + 1, n = s->size - 1;
   if (s->nlive != len + 1) { s->nlive = len + 1; return; }
@@ -4119,18 +4120,54 @@ static Str *decode(File *f, Buf *b) {  /* the str of the bytes a read got: in a 
   for (I i = 0; i < b->n; i++) w += u8enc(w, (unsigned char)b->p[i]);
   return s;
 }
+static Str *read_size(File *f, Buf *b) {   /* a regular UTF-8 file's remaining bytes fit directly in its str */
+  if (f->lat) return 0;               /* Latin-1 can expand: keep decode's existing path */
+  int saved = errno;
+  struct stat st;
+  off_t at = -1;
+  if (!fstat(fileno(f->f), &st) && S_ISREG(st.st_mode)) at = ftello(f->f);
+  errno = saved;                     /* a failed hint is not the read's error */
+  if (at < 0 || st.st_size <= at) return 0;
+  uint64_t n = (uint64_t)(st.st_size - at);
+  /* A stale length must not reserve an enormous mapping before the first read. Larger files
+     use the streaming path; this bound also leaves room for the header and NUL on wasm32. */
+  if (n > ((uint64_t)128 << 20)) return 0;
+  Str *s = gc_raw((I)sizeof(Str) + (I)n + 1);
+  *b = (Buf){s->s, 0, (I)n};
+  return s;
+}
 static Str *read1(File *f, I n) {      /* n < 0: to the end; else n characters (in a Latin-1 file, n bytes) */
   use(f, 1); Buf b = {0};
   if (n < 0) {
+    Str *s = read_size(f, &b);
     char t[1 << 16];
     for (;;) {
-      size_t k = fread(t, 1, sizeof t, f->f);
-      if (k) { put(&b, t, k); f->rcons += k; }
-      if (k < sizeof t && !again(f)) break;   /* the end (a read error raises) */
+      size_t want = s && b.n < b.cap ? (size_t)(b.cap - b.n) : sizeof t;
+      char *to = s && b.n < b.cap ? b.p + b.n : t;
+      size_t k = fread(to, 1, want, f->f);
+      if (k) {
+        if (to == t) { put(&b, t, k); s = 0; }   /* past the size hint: grow by the usual chunks */
+        else b.n += k;
+        f->rcons += k;
+      }
+      if (k < want && !again(f)) break;   /* the end (a read error raises) */
     }
-    I j = 0;
-    if (!f->nl) for (I i = 0; i < b.n; i++) { char c = b.p[i]; if (c == '\r') { c = '\n'; i += i + 1 < b.n && b.p[i + 1] == '\n'; } b.p[j++] = c; }
-    if (!f->nl) b.n = j;
+    char *cr = !f->nl && b.n ? memchr(b.p, '\r', b.n) : 0;
+    if (cr) {                         /* no writes before the first CR; LF-only text needs no copy */
+      I j = cr - b.p;
+      for (I i = j; i < b.n; i++) {
+        char c = b.p[i];
+        if (c == '\r') { c = '\n'; i += i + 1 < b.n && b.p[i + 1] == '\n'; }
+        b.p[j++] = c;
+      }
+      b.n = j;
+    }
+    if (s) {                          /* EOF, including a short read: every returned byte was written */
+      s->len = b.n; s->dict_hash = 0; s->chars1 = b.n < 2 ? b.n + 1 : 0; s->s[b.n] = 0;
+      Seg *g = gc_seg(s);
+      if (g->large) { g->nlive = b.n + 1; str_trim(g); }   /* a shrunk file or CRLFs leave no large unused tail */
+      return s;
+    }
     return decode(f, &b);
   }
   /* n characters: their bytes gather in t, and go to b only when t is full, as readline's do (a
