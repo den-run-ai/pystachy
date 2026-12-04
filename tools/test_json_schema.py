@@ -194,6 +194,14 @@ class JsonSchemaTests(unittest.TestCase):
 
 
 class JsonTwinTests(unittest.TestCase):
+    def test_twin_can_materialize_the_two_native_null_only_storage_exclusions(self):
+        @dataclass
+        class Record:
+            value: None
+
+        self.assertEqual(TWIN.decode('[null,null]', list[None]), [None, None])
+        self.assertEqual(TWIN.decode('{"value":null}', Record), Record(None))
+
     def test_scalar_scanner_never_receives_a_container(self):
         import json
 

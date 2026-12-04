@@ -60,6 +60,14 @@ can distribute that standalone module with their CPython version.
 | `dict[str, T]` | A JSON object producing a fresh dictionary with values of `T`, in input order. |
 | Plain dataclass | A JSON object supplying every annotated field exactly once. Fields may use the schemas above, including other supported dataclasses. |
 
+Two combinations inherit restrictions from Pystachy's ordinary typed storage:
+the native compiler cannot construct the decoder's `list[None]`, or declare a
+dataclass field annotated only as `None`. The CPython twin can decode both.
+These restrictions do not apply to a top-level `None` schema, a `dict[str, None]`
+with null values, or optional fields and container items such as `int | None`.
+`None | None` is not a valid Python type expression; use `None` for a top-level
+null value. A nullable field still requires a supported non-null type.
+
 Integer decoding stays signed 64-bit in a module that enables
 [`# pystachy: python-int`](python-int.md). A successfully decoded value can then
 participate in promoting arithmetic. An out-of-range token raises `OverflowError`
