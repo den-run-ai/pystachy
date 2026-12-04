@@ -75,6 +75,7 @@ COMPILER_SOURCES: list[str] = [
     'src/pystachy_compiler/gen.py',
     'src/pystachy_compiler/ir.py',
     'src/pystachy_compiler/ircheck.py',
+    'src/pystachy_compiler/json_schema.py',
     'src/pystachy_compiler/lexer.py',
     'src/pystachy_compiler/llvm_abi.py',
     'src/pystachy_compiler/loader.py',

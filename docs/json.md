@@ -5,6 +5,11 @@ and recursive JSON values through the JIT/AOT pipeline. It supports data
 whose nesting and scalar alternatives are chosen by input text, without a
 CPython interpreter or a user-visible node wrapper.
 
+For a statically declared record shape, the separate experimental
+[`pystachy_json.decode(text, Schema)`](typed-json.md) API constructs required-field
+dataclasses and typed containers directly. Its strict key and number rules are
+independent of `json.loads()`.
+
 This establishes a generic representation for one useful closed set of types.
 `Any` remains inference-only in its supported positions, except in modules that opt in to
 [dynamic `Any`](dynamic-any.md). There is no runtime profiling, online compilation or automatic

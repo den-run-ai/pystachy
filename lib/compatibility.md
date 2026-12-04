@@ -290,6 +290,10 @@ identity operation. Bytes patterns are unsupported.
 
 ### `json`
 
+The separate [`pystachy_json.decode`](../docs/typed-json.md) prototype has explicit
+schemas, required dataclass fields and strict duplicate/unknown-key rules. The
+`json` rules below remain unchanged.
+
 The native prototype implements `loads(s: str) -> JSONValue` and
 `dumps(obj: JSONValue, *, ensure_ascii=True, allow_nan=True, sort_keys=False,
 separators=None) -> str`. `JSONValue` is the closed recursive union of `None`,

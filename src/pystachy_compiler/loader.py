@@ -57,6 +57,7 @@ from src.pystachy_compiler.analysis import (
 )
 from src.pystachy_compiler.argparse_schema import lower_argparse, parser_import
 from src.pystachy_compiler.ctypes_schema import ctypes_import, lower_ctypes
+from src.pystachy_compiler.json_schema import decode_imports, lower_json
 from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, IDPRAGMA, INTFILES, INTSPANS, LINES, MODDUNDERS, RAW, STATICBOTH, STATICFILES, STATICPRAGMA, NeedHandlers, dynamic_pragma, fail, int_pragma, leading_pragma
 from src.pystachy_compiler.lexer import KEYWORDS, Lexer, host_text
 from src.pystachy_compiler.module import Mod
@@ -2827,6 +2828,7 @@ class Loader:
         abc_classes(m.body, abc_names(m.body))
         self.argparse(m.body)
         self.ctypes(m.body)
+        self.json_schema(m.body)
         self.prescan(m)
         self.simplify(m, m.body, {})
         self.docstring(m)
@@ -3093,7 +3095,14 @@ class Loader:
             return ""  # a module built into CPython: no file on the path replaces it (find())
         if name == ITERS or name == RANGES or name == OBJECTS or name == COMPLEXS or name == JSONANY:
             return ""  # (iter()'s classes, range's, object's, complex's and json's of Any values, which no program imports: see program)
-        return self.filepath(name)
+        path = self.filepath(name)
+        if name == "pystachy_json" and path != "" and len(self.dirs) > 0:
+            # Its standalone CPython twin is a symlink to the public library file.
+            # Keep that file's library identity for diagnostics and integer policy.
+            shipped = self.dirs[-1] + "/pystachy_json.py"
+            if os.path.realpath(path) == os.path.realpath(shipped):
+                return shipped
+        return path
 
     def filepath(self, name: str) -> str:
         # modpath(), also of a module built into CPython
@@ -3241,6 +3250,7 @@ class Loader:
             abc_classes(self.parsed[key], abc_names(self.parsed[key]))
         self.argparse(self.parsed[key])
         self.ctypes(self.parsed[key])
+        self.json_schema(self.parsed[key])
         return self.parsed[key]
 
     def trim_missing(self, body: Node) -> None:
@@ -3280,6 +3290,18 @@ class Loader:
     def ctypes(self, body: Node) -> None:
         if any([ctypes_import(st) for st in body.kids]) and len(self.dirs) > 0 and self.modpath("ctypes") == self.dirs[-1] + "/ctypes.py":
             lower_ctypes(body)
+
+    def json_schema(self, body: Node) -> None:
+        # The CPython twin path is a symlink to this exact public module. An
+        # unrelated user module with the same name must retain ordinary imports.
+        if any([st.kind == "import" and len(decode_imports(st)) > 0 for st in body.kids]) and len(self.dirs) > 0:
+            path = self.modpath("pystachy_json")
+            if path == self.dirs[-1] + "/pystachy_json.py" and lower_json(body):
+                # Retain normal user-module resolution; don't call a shadowed
+                # reader or treat a different json._Parser as the shipped one.
+                for mod in ["json", "_pystachy_json_schema"]:
+                    if self.modpath(mod) != self.dirs[-1] + "/" + mod + ".py":
+                        fail("typed JSON schema: decode requires the shipped " + mod + " module", body.line)
 
     def pragmas(self, src: str, k: int, line: int) -> None:
         # the opt-ins of file k, whose source is src: dynamic Any, and promoting ints

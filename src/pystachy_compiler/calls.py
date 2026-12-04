@@ -118,6 +118,8 @@ def gen_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str =
             self.guard(bad, self.unbound(f.s))
         if self.lib_fn(f, "functools$wraps"):
             self.err("functools.wraps() is supported as the decorator of a def, @wraps(wrapped): call update_wrapper(wrapper, wrapped) to name another function")
+        if self.lib_fn(f, "pystachy_json$decode"):
+            self.err("typed JSON schema: use a module-level decoder import and a direct call with a static schema")
         if self.lib_fn(f, "functools$update_wrapper"):
             # (CPython's update_wrapper() of a function: the compiler gives wrapper the names, as
             # wrap_names says, and the call gives wrapper)

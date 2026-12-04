@@ -18,7 +18,7 @@ SOURCE = ROOT / "src/pystachy_compiler"
 
 # Modules whose writes build the program as loaded: the parser and the loader, and the lowerings
 # they run before any attempt (argparse and ctypes schemas, match statements)
-LOADING = {"lexer", "parser", "loader", "syntax", "module", "argparse_schema", "ctypes_schema", "patterns"}
+LOADING = {"lexer", "parser", "loader", "syntax", "module", "argparse_schema", "ctypes_schema", "json_schema", "patterns"}
 # Fields of a syntax node that no other record of the compiler has
 NODE_FIELDS = {"kids", "kind", "chk", "mchk", "memo", "outer", "pyname", "tpsource", "made", "src"}
 # Fields other records share with nodes (Ins.s, Ins.line, Values.depth): checked in modules that
