@@ -23,7 +23,7 @@ import pytest_native as runner
 from pytest_native_codegen import generate
 
 ROOT = Path(__file__).resolve().parents[1]
-EXAMPLES = ("agent", "byte_bpe", "column", "csvstat", "cut", "guarded_score", "id_filter", "latency",
+EXAMPLES = ("agent", "byte_bpe", "column", "csvstat", "cut", "graphs", "guarded_score", "id_filter", "latency",
             "linediff", "mailmerge", "match_dispatch", "mazepath", "miniui", "montecarlo", "nanogpt", "ndarray",
             "route", "suggest", "topk", "urlstats")
 IMPORTS = {"byte_bpe": ("bench/pyperformance",), "nanogpt": ("examples/ndarray",)}
