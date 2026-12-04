@@ -157,6 +157,56 @@ These are cache keys, so repeated identical calls appear once. Identities are
 local to each attempt. On failure, the map contains only completed selections
 and the diagnostic context gives the rejected request when available.
 
+## Allocation explanations
+
+Add `--allocation-reasons` to print source-located explanations and keep their
+evidence in `report.json`, under each `attempts[].allocations`:
+
+```sh
+python3 tools/inspect_compiler.py tools/inspection_examples/allocation_policy.py \
+  --output /tmp/pystachy-inspect-allocations --function cost --allocation-reasons
+```
+
+The example's `Scalar` has a reference-free layout, so its allocation is eligible
+for LLVM elision. `Reference` holds a `Scalar` alive, so its allocation retains the
+collector's lifetime boundary. The list creation has a declared allocation effect.
+The program prints `9` under CPython; inspection only compiles it.
+
+Each site records its source line, function and symbol, block and instruction index,
+typed operation, stable reason code, explanation and evidence. The fixed-layout
+decisions use the compiler's `ref_free` and tuple-return predicates. Evidence includes
+the optimization setting, runtime mode, non-scalar fields or tuple items, and hidden
+numeric-identity companion slots. A class whose visible fields are all scalar can
+still hold those reference-bearing companions in a dynamic-`Any` program.
+
+| Code | Decision at finalization |
+|---|---|
+| `PYSALLOC001` | Reference-free fixed layout is eligible for LLVM allocation elision through `pys_new`. |
+| `PYSALLOC002` | Layout is not proven reference-free; `pys_alloc` preserves the collector's lifetime boundary. |
+| `PYSALLOC003` | `allocelide` is disabled, so the fixed allocation uses `pys_alloc`. |
+| `PYSALLOC004` | Runtime compilation keeps the fixed allocation on `pys_alloc`. |
+| `PYSALLOC005` | The aggregate-return body omits this tuple allocation. Ordinary wrappers may allocate for other uses; a runtime two-word result also returns directly through its ABI wrapper. |
+| `PYSALLOC006` | A runtime call's declared `A` effect permits allocation. |
+
+`runtime_two_word_result` identifies the runtime's required two-word return ABI;
+that tuple is omitted even when `tupleret` is disabled.
+
+These are static sites in selected functions after finalization, before LLVM
+optimization. Eligibility does not establish escape, deletion or stack allocation,
+and an `A` effect gives no measured allocation count or cost. Runtime evidence's
+`declared_symbol` names the typed call's interface; lowering can choose a specialized
+helper, such as an atomic allocator for a list created empty. The inventory covers
+`alloc.fixed` and runtime calls with a declared `A` effect; `vtuple.make` construction,
+generated wrappers, implicit exception allocations and allocations through user
+callbacks are outside its scope.
+
+An attempt that never completes finalization leaves this evidence `unavailable`.
+Captured evidence stays `partial` if later lowering fails or source provenance changes;
+only a successful attempt with consistent inputs marks it `completed`. Each retry
+has its own record. `--typed-after-only` and `--stop-after finalize` retain these
+explanations. The flag leaves the typed snapshots, LLVM and compiler diagnostics
+unchanged; without it, inspection makes no allocation inventory.
+
 ## Annotated source
 
 `tools/annotate_ir.py` shows a program as Cython's annotate view does: each source line,
