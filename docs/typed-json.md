@@ -42,9 +42,11 @@ PYTHONPATH=tools/rt_cpython python3 events.py
 
 Each prints `start 7 ['api'] None`. The CPython twin is the standalone
 [`lib/pystachy_json.py`](../lib/pystachy_json.py); `tools/rt_cpython` exposes that
-file without adding the rest of `lib` to CPython's search path. This prototype's
-CPython import setup is separate from installing the compiler command. Applications
-can distribute that standalone module with their CPython version.
+file without adding the rest of `lib` to CPython's search path. Applications can
+distribute that standalone module on their **CPython** import path. For a native
+build, leave the twin off `PYSTACHY_PATH` and out of the program's directory:
+the compiler uses the decoder bundled with its selected `PYSTACHY_HOME`. An
+application module named `pystachy_json` takes precedence as an ordinary import.
 
 ## Schema contract
 

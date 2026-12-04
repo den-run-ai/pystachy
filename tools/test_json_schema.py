@@ -10,6 +10,7 @@ import importlib.util
 from io import StringIO
 import os
 from pathlib import Path
+from shutil import copytree
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -62,11 +63,11 @@ class JsonSchemaTests(unittest.TestCase):
         self.assertIn("typed JSON schema: ", output.getvalue())
         self.assertIn(message, output.getvalue())
 
-    def compile(self, source, directory, search="", success=True):
+    def compile(self, source, directory, search="", success=True, home=ROOT):
         program = directory / "program.py"
         program.write_text(source)
         env = {k: v for k, v in os.environ.items() if not k.startswith("PYSTACHY_")}
-        env.update(PYSTACHY_HOME=str(ROOT), PYSTACHY_PATH=str(search), PYSTACHY_IRCHECK="1")
+        env.update(PYSTACHY_HOME=str(home), PYSTACHY_PATH=str(search), PYSTACHY_IRCHECK="1")
         result = subprocess.run([sys.executable, str(ROOT / "pystachy.py"), "ir", str(program)],
                                 env=env, capture_output=True, text=True, timeout=30)
         if success:
@@ -168,6 +169,30 @@ class JsonSchemaTests(unittest.TestCase):
                 (modules / "pystachy_json.py").write_text("def decode(text: str, schema: int) -> int:\n    return schema + 42\n")
                 result = self.compile(IMPORT + "print(decode('local', 1))\n", directory, modules if search else "")
                 self.assertNotIn("_pystachy_json_schema", result.stdout)
+
+    def test_corpus_programs_use_the_decoder_from_the_active_native_home(self):
+        # Sanitizer and Python-free verification copy the shipped library. A corpus
+        # .path is used by *both* record.sh and run.sh: pointing it at the checkout's
+        # CPython twin would mask the selected native home's decoder.
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            home = directory / "home"
+            copytree(ROOT / "lib", home / "lib")
+            for fixture in sorted((ROOT / "tests/programs/library").glob("typed_json_*.py")):
+                with self.subTest(fixture=fixture.name):
+                    search = ""
+                    if fixture.with_suffix(".path").exists():
+                        search = subprocess.check_output(
+                            ["sh", "tests/prepare_path.sh", str(fixture), str(directory)], cwd=ROOT, text=True,
+                        ).strip()
+                        search = ROOT / search
+                    result = self.compile(fixture.read_text(), directory, search, home=home)
+                    self.assertTrue("@m._pystachy_json_schema$_Reader." in result.stdout,
+                                    "fixture did not compile the private native reader")
+            # Even in a private home, a real user module must keep its semantics.
+            (directory / "pystachy_json.py").write_text("def decode(text: str, schema: int) -> int:\n    return schema + 42\n")
+            result = self.compile(IMPORT + "print(decode('local', 1))\n", directory, home=home)
+            self.assertNotIn("_pystachy_json_schema", result.stdout)
 
     def test_local_import_reports_the_static_boundary(self):
         for search in ("", ROOT / "tools/rt_cpython"):
