@@ -2183,6 +2183,12 @@ def pys_str_join(sep: str, l: list[str]) -> str:
     return _rt.str_done(r)
 
 
+def split_reserve(out: list[str], size: int) -> None:
+    # The fresh result already has the ordinary scanned list[str] representation.
+    # Reserve its backing array without changing its length or creating parts.
+    pys_list_reserve(_rt.ref(out), size)
+
+
 def pys_str_split(s: str, sep: str, maxsplit: int) -> list[str]:
     # maxsplit < 0: no limit
     out: list[str] = []
@@ -2204,6 +2210,15 @@ def pys_str_split(s: str, sep: str, maxsplit: int) -> list[str]:
     if len(sep) == 0:
         raise ValueError("empty separator")
     c = _rt.byte(sep, 0) if len(sep) == 1 else -1
+    if c >= 0 and n >= 4096 and left >= n:
+        # Count once to avoid geometric backing arrays on long, dense input.
+        # Sample three bounded windows first: a dense prefix can otherwise pay
+        # for an extra full scan of a long sparse tail. Limited splits may stop
+        # without searching the tail; don't count them.
+        middle = n // 2 - 32
+        if (pys_str_count(s, sep, 0, 64) >= 8 and pys_str_count(s, sep, middle, middle + 64) >= 8 and
+                pys_str_count(s, sep, n - 64, n) >= 8):
+            split_reserve(out, pys_str_count(s, sep, 0, n) + 1)
     dense = False
     while left != 0:
         if c >= 0:

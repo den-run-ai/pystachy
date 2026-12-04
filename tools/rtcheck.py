@@ -2825,6 +2825,32 @@ def fuzz_format():
 
 
 def fuzz_search():
+    # A maximum is not permission to read the rest of the input: the dense
+    # reservation may call the full counting helper only for unlimited work.
+    # Record just the count ranges; splitting and its result are still real.
+    count = rt.pys_str_count
+    spans = []
+
+    def measured(s, sep, lo, hi):
+        spans.append(hi - lo)
+        return count(s, sep, lo, hi)
+
+    rt.pys_str_count = measured
+    try:
+        for name, s, sep, limit, full in [
+            ("dense", "," * 4096, ",", -1, 1), ("nonrestrictive", "," * 4096, ",", 4096, 1),
+            ("limited", "," * 4096, ",", 128, 0), ("short", "," * 4095, ",", -1, 0),
+            ("dense prefix", "," * 4000 + "x" * 96, ",", -1, 0),
+            ("dense ends", "," * 64 + "x" * 3968 + "," * 64, ",", -1, 0),
+            ("sparse head", "x" * 96 + "," * 4000, ",", -1, 0),
+            ("multi-byte separator", "," * 4096, ",,", -1, 0),
+        ]:
+            spans.clear()
+            same("split count result " + name, rt.pys_str_split(s, sep, limit) == s.split(sep, limit), True, ())
+            same("split whole counts " + name, spans.count(len(s)), full, ())
+            same("split bounded count samples " + name, sum(x for x in spans if x != len(s)) <= 192, True, ())
+    finally:
+        rt.pys_str_count = count
     # long needles in repetitive text, where search() gives up its candidate checks for memmem;
     # first a needle right after each number of failed candidates, around the cutover
     for pre in range(40):
