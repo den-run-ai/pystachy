@@ -319,7 +319,7 @@ class BootstrapBundleTests(unittest.TestCase):
         self.assertEqual(report["result"], "pass")
         self.assertEqual(report["identity"], self.current)
         self.assertEqual(report["standard_bootstrap_bundle_id"], bundle_id)
-        self.assertEqual(report["temporary_aot_opt"], "1")
+        self.assertEqual(report["temporary_aot_opt"], "0")
         self.assertEqual(report["final_aot_opt"], "2")
         self.assertEqual(len(report["witnesses"]), 6)
         self.assertFalse(report["final_compiler_bytes_identical"])

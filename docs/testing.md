@@ -690,7 +690,7 @@ ceiling. This is bounded PR evidence, not the exhaustive ARM release matrix.
 
 The separate full-run qualification job reuses that run's x86-64 bundle and runs
 `python3 tools/check_bootstrap_tier.py build/ci-bootstrap`.
-It forces the production Make recipe to rebuild with an O1 temporary compiler and an O2 final
+It forces the production Make recipe to rebuild with an O0 temporary compiler and an O2 final
 compiler, using the same checkout and a private runtime cache, with `PYSTACHY_DEBUG_LINES=0` because
 the bundle's `ir` stages have no line tables. All three compiler and all three
 runtime witnesses must match the standard bundle byte for byte; no path normalization is used.
@@ -1194,7 +1194,7 @@ compiler with pip and uv from the exact GitHub commit and verify JIT/AOT outside
 (`tools/compiler_install_smoke.py`). The [Packages workflow](../.github/workflows/packages.yml)
 builds the example and ports source wheels and runs them under CPython, JIT and AOT
 (`tools/package_smoke.py`) on `main` and manual dispatch. Full CI's separate qualification
-job runs release unit tests and native archive smoke after the O1 bootstrap comparison,
+job runs release unit tests and native archive smoke after the O0 bootstrap comparison,
 using the original verified O2 compiler for the archive. Distribution checks stay outside
 PRs; both Linux architectures retain full FFI, stack, ABI, JIT-runner and cache coverage
 in the main/manual verification matrix. The

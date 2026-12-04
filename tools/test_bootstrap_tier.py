@@ -128,7 +128,7 @@ class MakeBootstrapControls(unittest.TestCase):
             (root / "pystachy").write_text("stale compiler\n")
             os.utime(root / "source", (1, 1))
             (root / "Makefile").write_text(
-                'pystachy: source\n\ttest "$(BOOTSTRAP_AOT_OPT)" = 1\n'
+                'pystachy: source\n\ttest "$(BOOTSTRAP_AOT_OPT)" = 0\n'
                 '\tprintf "rebuilt\\n" > pystachy\n')
             with (root / "make.log").open("w") as log:
                 check_bootstrap_tier.make_bootstrap(root, environment(root), log)
@@ -180,19 +180,22 @@ stage(args, attempts=int(os.environ["BOOTSTRAP_TEST_ATTEMPTS"]), text=text)
                 self.assertTrue(installed)
 
     def test_both_fixed_points_are_required_before_installing_final_compiler(self):
-        for mismatch in ("stage3.ll", "rt2.ll"):
-            with self.subTest(mismatch=mismatch):
-                result, _, installed = self.run_make("1", mismatch)
-                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertFalse(installed)
+        for tier in ("0", "1"):
+            for mismatch in ("stage3.ll", "rt2.ll"):
+                with self.subTest(tier=tier, mismatch=mismatch):
+                    result, _, installed = self.run_make(tier, mismatch)
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertFalse(installed)
 
     def test_one_inference_attempt_is_required_before_installing_final_compiler(self):
         # (stage 3 compiles the compiler's source again: a restart there repeats every frontend phase)
-        result, calls, installed = self.run_make(attempts=3)
-        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("took 3 type-inference attempts", result.stderr)
-        self.assertEqual([call[1] for call in calls], ["build", "build", "ir"])
-        self.assertFalse(installed)
+        for tier in (None, "0"):
+            with self.subTest(tier=tier):
+                result, calls, installed = self.run_make(tier, attempts=3)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("took 3 type-inference attempts", result.stderr)
+                self.assertEqual([call[1] for call in calls], ["build", "build", "ir"])
+                self.assertFalse(installed)
 
 
 @unittest.skipUnless(os.environ.get("PYSTACHY_TEST_LLVM"), "set PYSTACHY_TEST_LLVM for real tier builds")
