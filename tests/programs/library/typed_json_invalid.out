@@ -1,0 +1,46 @@
+ValueError typed JSON: expected int at character 0
+ValueError typed JSON: expected int at character 1
+ValueError typed JSON: invalid number at character 0
+ValueError typed JSON: expected int at character 0
+ValueError typed JSON: expected int at character 0
+ValueError typed JSON: expected int at character 0
+ValueError typed JSON: expected int at character 0
+ValueError typed JSON: expected int at character 0
+ValueError typed JSON: extra data at character 1
+ValueError typed JSON: extra data at character 1
+ValueError typed JSON: extra data at character 1
+ValueError typed JSON: extra data at character 2
+OverflowError typed JSON integer exceeds signed 64-bit range
+OverflowError typed JSON integer exceeds signed 64-bit range
+OverflowError typed JSON integer exceeds signed 64-bit range
+ValueError typed JSON: expected float at character 0
+ValueError typed JSON: expected float at character 0
+ValueError typed JSON: invalid number at character 0
+ValueError typed JSON: expected finite float at character 0
+ValueError typed JSON: expected float at character 0
+ValueError typed JSON: expected float at character 0
+ValueError typed JSON: invalid number at character 0
+ValueError typed JSON: expected array at character 0
+ValueError typed JSON: expected int at character 1
+ValueError typed JSON: trailing comma at character 3
+ValueError typed JSON: expected ',' or closing delimiter at character 3
+ValueError typed JSON: expected int at character 1
+ValueError typed JSON: extra data at character 4
+JSONDecodeError Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)
+ValueError typed JSON: missing field 'name' at character 2
+ValueError typed JSON: missing field 'count' at character 12
+ValueError typed JSON: expected int at character 20
+ValueError typed JSON: unknown field 'extra' at character 30
+ValueError typed JSON: duplicate key 'count' at character 30
+ValueError typed JSON: duplicate key 'count' at character 35
+ValueError typed JSON: trailing comma at character 22
+ValueError typed JSON: expected ':' at character 8
+ValueError typed JSON: invalid string at character 8
+ValueError typed JSON: expected ',' or closing delimiter at character 21
+ValueError typed JSON: expected object key at character 11
+ValueError typed JSON: extra data at character 23
+ValueError typed JSON: duplicate key 'é' at character 11
+ValueError typed JSON: duplicate key 'a' at character 16
+ValueError typed JSON: trailing comma at character 7
+ValueError typed JSON: expected int at character 5
+[exit 0]

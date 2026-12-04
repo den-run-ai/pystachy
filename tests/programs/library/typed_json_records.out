@@ -1,0 +1,12 @@
+Report(items=[Item(name='héllo', amount=3), Item(name='😃', amount=-2)], score=-0.0, flags={'ok': True, 'bad': False})
+héllo -2 -0.0 {'ok': True, 'bad': False}
+Report(items=[], score=None, flags={})
+Empty()
+[1, -2, 0, 9223372036854775807, -9223372036854775808]
+[[1, 2], [], [3]]
+{'b': [1.5, 2.0, -0.0, 9.223372036854776e+18], 'a': []}
+[None, 'a\nb', '\ud800']
+None True a
+None [4]
+[Item(name='one', amount=9), Item(name='three', amount=3)] [Item(name='two', amount=2)]
+[exit 0]
