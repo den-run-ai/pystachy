@@ -13,11 +13,12 @@ import time
 import unittest
 
 import ci_sample
+import python_int_gate
 import verification_bootstrap as bundle
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE = "pr-arm64"
-STEPS = ("native", "gc", "runtime-abi", "runtime-table")
+STEPS = ("native", "gc", "python-int", "python-int-gc", "runtime-abi", "runtime-table")
 # The common sample already covers every corpus area and all changed cases. Keep
 # these representation boundaries even when cheaper representatives are selected.
 ARM_CASES = (
@@ -30,6 +31,9 @@ ARM_CASES = (
     "tests/programs/upstream/upstream_math_fma.py",
     "tests/programs/runtime/rt_list_vacated.py",
 )
+# This regression depends on the promoting-int frame layout on ARM. Merely
+# selecting its unchanged source above never exercises that configuration.
+PYTHON_INT_CASES = ("tests/programs/runtime/rt_list_vacated.py",)
 
 
 def selection(root, base):
@@ -74,6 +78,15 @@ def abi_controls(root=ROOT):
               "failed": len(result.failures) + len(result.errors), "skipped": len(result.skipped)}
     print(json.dumps(record, sort_keys=True))
     return 0 if expected and result.wasSuccessful() and not result.skipped else 1
+
+
+def validate_python_int(report, compiler_sha256, gc_stress, root=ROOT):
+    python_int_gate.validate_report(report, root, expected_cases=list(PYTHON_INT_CASES),
+                                    expected_gc_stress=gc_stress)
+    if (report.get("compiler_sha256") != compiler_sha256 or report.get("shard_index") != 0 or
+            report.get("shard_count") != 1 or report.get("native_suite") is not False or
+            report.get("expected_failures") != 0 or report.get("native_ir_checks") != 0):
+        raise ValueError("ARM promoting-int checks need their own bootstrap with no exemptions or deferrals")
 
 
 def validate(report, root=ROOT, base=None):
@@ -124,6 +137,9 @@ def validate(report, root=ROOT, base=None):
                       "modes": ["jit", "aot"], "program_gc_interval": interval}
             if any(step.get(key) != value for key, value in wanted.items()):
                 raise ValueError(f"ARM {step['name']} has incomplete native coverage")
+        elif step["name"] in ("python-int", "python-int-gc"):
+            validate_python_int(step.get("python_int"), hashes["pystachy2"],
+                                step["name"] == "python-int-gc", root)
         elif step["name"] == "runtime-abi":
             count = abi_suite(root).countTestCases()
             if not count or any(step.get(key) != value for key, value in
@@ -180,6 +196,18 @@ def qualify(root=ROOT, base=None):
                 report["steps"].append({"name": name, "result": "pass", "expected": expected,
                                         "passed": expected, "failed": 0, "modes": ["jit", "aot"],
                                         "program_gc_interval": interval})
+            for name in ("python-int", "python-int-gc"):
+                gc_stress = name == "python-int-gc"
+                path = output / (name + ".json")
+                path.unlink(missing_ok=True)
+                command = [sys.executable, "tools/python_int_gate.py", "--compiler", str(compiler),
+                           "--modes", "jit", "aot", "--jobs", "1", "--report", str(path)]
+                if gc_stress:
+                    command.append("--gc-stress")
+                run(name, [*command, "--cases", *PYTHON_INT_CASES])
+                evidence = bundle.read_json(bundle.read_file(path))
+                validate_python_int(evidence, report["compiler"]["sha256"], gc_stress, root)
+                report["steps"].append({"name": name, "result": "pass", "python_int": evidence})
             log = run("runtime-abi", [sys.executable, "tools/pr_arm_verification.py", "abi-controls"])
             report["steps"].append({"name": "runtime-abi", "result": "pass", **json.loads(log.splitlines()[-1])})
             log = run("runtime-table", [sys.executable, "tools/check_runtime.py"])

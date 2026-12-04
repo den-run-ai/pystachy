@@ -681,6 +681,10 @@ string headers, promoting integers, dynamic rounding, fused multiply-add and vac
 Both JIT and AOT run
 normally and with collection at every program allocation. String ABI mutation controls
 must run without skips, and runtime declarations must agree with their implementations.
+The vacated-root regression also runs in an isolated promoting-int overlay, against a fresh
+pinned-CPython oracle in both modes with normal and stressed program GC. Its four checks
+must pass without expected-failure exemptions or deferred AOT execution; the aggregate
+validates the exact cases, modes, GC setting and source/corpus/compiler identities.
 `tools/pr_arm_verification.py` checks both bootstrap fixed points, the compiler's AArch64
 ELF header, exact case counts, source bytes, commit, pinned Python and workflow identity.
 The existing `Verification` aggregate requires both the job's success and its complete

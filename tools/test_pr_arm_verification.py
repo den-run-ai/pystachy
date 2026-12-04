@@ -4,11 +4,13 @@ import json
 import os
 from pathlib import Path
 import platform
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
 
 import pr_arm_verification as arm
+import test_python_int_gate as int_tests
 import test_verification_bootstrap as bootstrap_tests
 from test_workflow_limits import matrix_rows, require_pr_budget, workflows
 import verification_bootstrap as bundle
@@ -28,7 +30,11 @@ class ArmReportTests(unittest.TestCase):
         self.case = "tests/programs/runtime/arm_boundary.py"
         (self.root / self.case).parent.mkdir(parents=True)
         (self.root / self.case).write_text("print(1)\n")
-        fixture.git("add", ".python-version", self.case)
+        (self.root / self.case).with_suffix(".out").write_text("1\n[exit 0]\n")
+        (self.root / "tests/corpus.sh").write_text("corpus() { printf '%s\\n' " + self.case + "; }\n")
+        (self.root / "tools").mkdir()
+        (self.root / arm.python_int_gate.MANIFEST).write_text('{"schema":1,"exceptions":[]}\n')
+        fixture.git("add", ".python-version", "tests", "tools")
         fixture.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                     "commit", "-qm", "ARM inputs")
         fixture.current = bundle.identity(self.root)
@@ -43,7 +49,8 @@ class ArmReportTests(unittest.TestCase):
                          "base_commit": self.base, "cases": [self.case]}
         for patch in (
             mock.patch.object(arm, "ARM_CASES", (self.case,)),
-            mock.patch.object(arm.ci_sample, "manifest", return_value=self.selected.copy()),
+            mock.patch.object(arm, "PYTHON_INT_CASES", (self.case,)),
+            mock.patch.object(arm.ci_sample, "manifest", side_effect=lambda *_: self.selected.copy()),
             mock.patch.object(arm, "abi_suite", side_effect=lambda _: unittest.TestSuite(
                 [unittest.FunctionTestCase(lambda: None), unittest.FunctionTestCase(lambda: None)])),
         ):
@@ -59,6 +66,10 @@ class ArmReportTests(unittest.TestCase):
             self.report["steps"].append({"name": name, "result": "pass", "expected": 2,
                                          "passed": 2, "failed": 0, "modes": ["jit", "aot"],
                                          "program_gc_interval": 1 if name == "gc" else 0})
+        for name in ("python-int", "python-int-gc"):
+            evidence = int_tests.report(self.root)
+            evidence.update(subset=True, compiler_sha256=bundle.digest(data), gc_stress=name == "python-int-gc")
+            self.report["steps"].append({"name": name, "result": "pass", "python_int": evidence})
         self.report["steps"].extend([
             {"name": "runtime-abi", "result": "pass", "passed": 2, "expected": 2, "failed": 0, "skipped": 0},
             {"name": "runtime-table", "result": "pass", "entries": 10, "exception_classes": 2},
@@ -78,7 +89,9 @@ class ArmReportTests(unittest.TestCase):
                     report["steps"].pop(index)
                 elif action == "failed":
                     report["steps"][index]["result"] = "fail"
-                elif index < 3:
+                elif "python_int" in report["steps"][index]:
+                    report["steps"][index]["python_int"]["passed_checks"] -= 1
+                elif "passed" in report["steps"][index]:
                     report["steps"][index]["passed"] -= 1
                 else:
                     report["steps"][index]["entries"] = 0
@@ -107,11 +120,89 @@ class ArmReportTests(unittest.TestCase):
 
     def test_native_modes_gc_and_abi_controls_cannot_be_omitted(self):
         for index, key, value in ((0, "modes", ["jit"]), (1, "program_gc_interval", 0),
-                                  (2, "skipped", 1), (2, "failed", 1)):
+                                  (4, "skipped", 1), (4, "failed", 1)):
             report = copy.deepcopy(self.report)
             report["steps"][index][key] = value
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.check(report)
+
+    def test_promoting_int_needs_both_modes_oracles_and_matching_source_and_configuration(self):
+        for index in (2, 3):
+            evidence = self.report["steps"][index]["python_int"]
+            for key, value in (
+                ("pragma", ""), ("compiler_sha256", "b" * 64), ("source_sha256", "b" * 64),
+                ("corpus_sha256", "b" * 64), ("exceptions_sha256", "b" * 64), ("python", "0.0.0"),
+                ("cases", []), ("subset", False), ("modes", ["jit"]),
+                ("gc_stress", not evidence["gc_stress"]), ("native_suite", True),
+                ("shard_count", 2), ("oracle_cases", 0), ("completed_checks", 1),
+                ("expected_failures", 1), ("native_ir_checks", 1), ("failures", ["oracle failed"]),
+                ("results", evidence["results"][:1]), ("results", [evidence["results"][0]] * 2),
+            ):
+                report = copy.deepcopy(self.report)
+                report["steps"][index]["python_int"][key] = value
+                with self.subTest(stage=report["steps"][index]["name"], key=key), self.assertRaises(ValueError):
+                    self.check(report)
+
+    def run_qualification(self, mutation=None):
+        original_run = subprocess.run
+        calls = []
+        output = self.root / "build/pr-arm"
+        output.mkdir(exist_ok=True)
+        for name in ("python-int", "python-int-gc"):
+            (output / (name + ".json")).write_text('{"stale":"success"}')
+
+        def command(args, *positional, **keywords):
+            if args[0] != "timeout":
+                return original_run(args, *positional, **keywords)
+            argv = args[3:]
+            log = keywords["stdout"]
+            if argv[:2] == ["sh", "tests/verify.sh"]:
+                calls.append("bootstrap")
+            elif argv[:2] == ["sh", "tests/run.sh"]:
+                calls.append("gc" if keywords["env"]["PYSTACHY_GC_STRESS_PROGRAM"] == "1" else "native")
+                log.write("2 passed, 0 failed\n")
+            elif argv[1] == "tools/python_int_gate.py":
+                name = "python-int-gc" if "--gc-stress" in argv else "python-int"
+                calls.append(name)
+                self.assertEqual(argv[argv.index("--cases") + 1:], [self.case])
+                self.assertEqual(argv[argv.index("--modes") + 1:argv.index("--modes") + 3], ["jit", "aot"])
+                self.assertEqual(argv[argv.index("--compiler") + 1], str(self.root / "build/verify/pystachy2"))
+                self.assertNotIn("--native-suite", argv)
+                path = Path(argv[argv.index("--report") + 1])
+                self.assertFalse(path.exists(), "a new run must remove stale promoting-int evidence")
+                evidence = copy.deepcopy(next(step["python_int"] for step in self.report["steps"]
+                                              if step["name"] == name))
+                if mutation and name == "python-int-gc":
+                    mutation(evidence)
+                path.write_text(json.dumps(evidence))
+            elif argv[1] == "tools/pr_arm_verification.py":
+                calls.append("runtime-abi")
+                log.write('{"expected":2,"passed":2,"failed":0,"skipped":0}\n')
+            elif argv[1] == "tools/check_runtime.py":
+                calls.append("runtime-table")
+                log.write("10 RUNTIME entries, 2 exception classes: pass\n")
+            else:
+                self.fail(f"unexpected qualification command: {argv}")
+            return subprocess.CompletedProcess(args, 0)
+
+        with mock.patch.object(arm.subprocess, "run", side_effect=command):
+            arm.qualify(self.root, self.base)
+        self.assertEqual(calls, ["bootstrap", *arm.STEPS])
+        return json.loads((output / "report.json").read_text())
+
+    def test_runner_executes_and_records_promoting_int_normal_and_stressed_checks(self):
+        report = self.run_qualification()
+        self.check(report)
+        self.assertEqual(sum(step["python_int"]["passed_checks"] for step in report["steps"]
+                             if "python_int" in step), 4)
+
+    def test_zero_exit_cannot_hide_wrong_gc_or_incomplete_promoting_int_evidence(self):
+        for key, value in (("gc_stress", False), ("oracle_cases", 0), ("results", [])):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.run_qualification(lambda report, key=key, value=value: report.update({key: value}))
+            report = json.loads((self.root / "build/pr-arm/report.json").read_text())
+            self.assertEqual(report["result"], "fail")
+            self.assertNotIn("runtime-abi", [step["name"] for step in report["steps"]])
 
     def test_selection_cannot_drop_changed_cases_or_lie_about_its_base(self):
         for key, value in (("cases", []), ("base_commit", "f" * 40)):
