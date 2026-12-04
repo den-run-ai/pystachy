@@ -819,17 +819,18 @@ def _unquote_impl(string: bytes | bytearray | str) -> bytes | bytearray:
 # point below 256), and _encode() and _decode() do what CPython's codecs of UTF-8, Latin-1 and ASCII
 # do. A str holds UTF-8 in Pystachy: a str's bytes are its UTF-8, a surrogate's three included
 _UTF8 = len('\xe9') == 2  # (a str holds UTF-8, as in Pystachy; else code points, as in CPython)
-_UTF_8_NAMES = {'utf_8', 'cp65001', 'u8', 'utf', 'utf8', 'utf8_ucs2', 'utf8_ucs4'}
-_LATIN_1_NAMES = {'latin_1', '8859', 'cp819', 'csisolatin1', 'ibm819', 'iso8859', 'iso8859_1',
+_UTF_8_NAMES = {'cp65001', 'u8', 'utf', 'utf8', 'utf8_ucs2', 'utf8_ucs4'}
+_LATIN_1_NAMES = {'8859', 'cp819', 'csisolatin1', 'ibm819', 'iso8859', 'iso8859_1',
                   'iso_8859_1', 'iso_8859_1_1987', 'iso_ir_100', 'l1', 'latin', 'latin1'}
-_ASCII_NAMES = {'ascii', '646', 'ansi_x3.4_1968', 'ansi_x3.4_1986', 'ansi_x3_4_1968', 'cp367',
+_ASCII_NAMES = {'646', 'ansi_x3.4_1968', 'ansi_x3.4_1986', 'ansi_x3_4_1968', 'cp367',
                 'csascii', 'ibm367', 'iso646_us', 'iso_646.irv_1991', 'iso_ir_6', 'us', 'us_ascii'}
 _codec_names: dict[str, str] = {}
 _hextochr: dict[str, str] = {}
 
 def _codec(encoding):
     # the codec encoding names: 'utf-8', 'latin-1' or 'ascii', its name normalized and looked up
-    # among encodings.aliases as codecs.lookup() does
+    # as codecs.lookup() does: an alias in encodings.aliases, as it is or with each '.' read as
+    # '_', or else the codec's module name, which no '.' may spell
     codec = _codec_names.get(encoding)
     if codec is not None:
         return codec
@@ -844,13 +845,16 @@ def _codec(encoding):
         else:
             punct = True
     alias = norm.replace('.', '_')
-    if norm in _UTF_8_NAMES or alias in _UTF_8_NAMES:
+    if norm in _UTF_8_NAMES or alias in _UTF_8_NAMES or norm == 'utf_8':
         codec = 'utf-8'
-    elif norm in _LATIN_1_NAMES or alias in _LATIN_1_NAMES:
+    elif norm in _LATIN_1_NAMES or alias in _LATIN_1_NAMES or norm == 'latin_1':
         codec = 'latin-1'
-    elif norm in _ASCII_NAMES or alias in _ASCII_NAMES:
+    elif norm in _ASCII_NAMES or alias in _ASCII_NAMES or norm == 'ascii':
         codec = 'ascii'
     else:
+        if alias == 'utf_8' or alias == 'latin_1':
+            # ("utf.8": a module's name spelled with a '.' is no alias, and CPython finds no codec)
+            raise LookupError(f"unknown encoding: {encoding}")
         raise NotImplementedError(f"encoding {encoding!r}: this urllib.parse has the codecs "
                                   "utf-8, latin-1 and ascii")
     _codec_names[encoding] = codec
