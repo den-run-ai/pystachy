@@ -208,6 +208,13 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         path = self.coerce(self.expr(args[0], "str"), "str")
         limit = self.as_int(self.expr(args[1], "int"))
         return Val(self.rt("pys_cache_file_hash", "ptr", [f"ptr {path.v}", f"i64 {limit.v}"]), "str")
+    if name == "__pys_cache_stat":
+        if (self.curfn.mod != "_pystachy_cache" or not lib_source(self.curfn.node.line, self.libdir, "_pystachy_cache.py") or
+                len(args) != 2 or any([a.kind in ["kw", "starred", "dstar"] for a in args])):
+            self.err(f"name '{name}' is not defined")
+        path = self.coerce(self.expr(args[0], "str"), "str")
+        follow = self.as_int(self.expr(args[1], "bool"))
+        return Val(self.rt("pys_cache_stat", "ptr", [f"ptr {path.v}", f"i64 {follow.v}"]), "tuple[int,int,float,float]")
     if name == "__pys_module_path":
         # importlib.metadata's search path (lib/importlib/metadata.py): the directories in which
         # the compiler finds the program's modules, in order, as CPython's sys.path is searched
