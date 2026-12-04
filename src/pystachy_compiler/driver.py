@@ -471,6 +471,15 @@ def runtime_c_snapshot(source: str, directory: str) -> str:
     return "\n".join(out)
 
 
+# The runtime's precompiled machine code (the JIT tier's object, which the program cache's
+# executables and the shared library link, and the AOT tier's) starts each loop on a 32-byte
+# boundary, where LLVM's default is 16: where a hot loop lies otherwise moves its speed with
+# unrelated changes to the runtime (a dict probe's by a quarter on x86-64). PYSTACHY_CFLAGS, after
+# it, can set another. Program code, and the one module of an extension or of an AOT build without
+# the precompiled runtime, keep LLVM's default
+RUNTIME_ALIGN = " -falign-loops=32"
+
+
 # runtime.c is compiled as PIE on Linux whatever clang's default (Ubuntu's: PIE; RHEL's: static):
 # the JIT places code anywhere, so the runtime must reach libc's data (stdout) through the GOT, not
 # a 32-bit displacement. macOS compiles position-independent code by default.
@@ -844,7 +853,7 @@ def aot_build(tc: list[str], usebc: str, plain: bool, tmp: str, parts: list[str]
         why = "the runtime has a definition that another may replace, or an unnamed one\n"
     sections = " -ffunction-sections -fdata-sections" if PLATFORM != "darwin" else ""
     if code == 0:
-        code = timed_sh("runtime.aot_codegen", f"{tc[0]} -O2 -c -Xclang -disable-llvm-passes{sections} -x ir {q(p[3])} -o {q(parts[0])} -Wno-unused-command-line-argument{ccflags}{err}")
+        code = timed_sh("runtime.aot_codegen", f"{tc[0]} -O2 -c -Xclang -disable-llvm-passes{sections}{RUNTIME_ALIGN} -x ir {q(p[3])} -o {q(parts[0])} -Wno-unused-command-line-argument{ccflags}{err}")
     if code == 0:
         # (opt without passes assembles and verifies the interface)
         code = timed_sh("runtime.aot_interface", f"{{ {tc[3]} {q(p[4])} -o {q(parts[1])} && {tc[2]} --only-needed {q(p[5])} {q(parts[1])} -o {q(parts[2])}; }}{err}")
@@ -1491,7 +1500,7 @@ def main() -> None:
     if code == 0 and cmd == "run" and (rtir != "" or not os.path.exists(rto)):
         # (from the bitcode, so runtime.py's part is in it; sanitizer passes instrumented the runtime already.
         # -x ir: clang would take a name not ending in .bc, as part's, for a linker input, and do nothing)
-        code = timed_sh("runtime.codegen", f"{tc[0]} -O2 -fPIC -c -x ir {q(usebc)} -o {q(parto)} -Wno-unused-command-line-argument{ccflags}")
+        code = timed_sh("runtime.codegen", f"{tc[0]} -O2 -fPIC{RUNTIME_ALIGN} -c -x ir {q(usebc)} -o {q(parto)} -Wno-unused-command-line-argument{ccflags}")
         useo = parto
     if code == 0 and cmd == "run" and PLATFORM == "linux" and pcroot == "":
         # the shared library: the cache's, made from the cache's .o, or one of this run's (from its own

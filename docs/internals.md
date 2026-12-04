@@ -830,6 +830,15 @@ that a plain program's list store writes no companion. The JIT tier's precompile
 `ext` keep the runtime's weak definition, 0. `ext` builds a shared CPython module with its
 boundary wrappers; see the [FFI guide](ffi.md).
 
+Both precompiled objects, the JIT tier's (which the program cache's executables and the shared
+library link) and the AOT tier's, start each loop that LLVM aligns on a 32-byte boundary
+(`-falign-loops=32`; LLVM's default on x86-64 is 16), for about 2% more code. Where a hot loop
+lies otherwise moves its speed with unrelated changes to the runtime, which paired benchmarks
+of a runtime change then report as its cost or gain. The alignment narrows that, not always:
+it is a placement change itself (the [measurements](../bench/runtime_alignment/README.md)).
+`PYSTACHY_CFLAGS`, which follows it, can set another. Program code, an extension module and an
+AOT build without the precompiled runtime keep LLVM's default.
+
 Compiled code gets its objects and fixed tuples that hold no reference from `pys_new` (the
 `allocelide` optimization, [#1017](https://github.com/den-run-ai/pystachy/issues/1017)): those
 whose every word is a 64-bit `int`, a `float` or a `bool` by the compiler's types (a class's
