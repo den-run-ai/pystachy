@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import statistics
 import subprocess
 import sys
@@ -82,6 +83,11 @@ def main() -> None:
     parser.add_argument("--json", type=Path, required=True)
     args = parser.parse_args()
     checked.positive_int(args.runs)
+    compiler_path = shutil.which(args.compiler)
+    if compiler_path is None:
+        parser.error("--compiler must name an executable")
+    compiler = Path(compiler_path).resolve(strict=True)
+    compiler_sha = hashlib.sha256(compiler.read_bytes()).hexdigest()
     graph = args.graph.resolve(strict=True)
     root = Path(__file__).resolve().parents[2]
     folder = Path(__file__).resolve().parent
@@ -101,7 +107,7 @@ def main() -> None:
     for name, source in sources.items():
         executable = work / name
         executable.unlink(missing_ok=True)
-        command = [args.compiler, "build", str(source), "-O2", "-o", str(executable)]
+        command = [str(compiler), "build", str(source), "-O2", "-o", str(executable)]
         start = time.perf_counter()
         built = checked.execute(command)
         elapsed = time.perf_counter() - start
@@ -135,8 +141,9 @@ def main() -> None:
                                     "rss_samples_kib": rss, "median_rss_kib": statistics.median(rss),
                                     "stdout": oracle.decode(), "exact_oracle_match": True}
     after = {str(path.relative_to(folder)): hashlib.sha256(path.read_bytes()).hexdigest() for path in source_files}
-    if source_hashes != after or hashlib.sha256(graph.read_bytes()).hexdigest() != graph_hash:
-        raise RuntimeError("input changed during benchmark")
+    if (source_hashes != after or hashlib.sha256(graph.read_bytes()).hexdigest() != graph_hash
+            or hashlib.sha256(compiler.read_bytes()).hexdigest() != compiler_sha):
+        raise RuntimeError("compiler or input changed during benchmark")
     cpu_model = platform.processor()
     if Path("/proc/cpuinfo").exists():
         cpu_model = next((line.split(":", 1)[1].strip() for line in Path("/proc/cpuinfo").read_text().splitlines()
@@ -144,7 +151,8 @@ def main() -> None:
     settings = {name: os.environ.get(name, "") for name in ["PYSTACHY_LLVM", "PYSTACHY_OPT", "PYSTACHY_CFLAGS", "PYSTACHY_GC", "PYSTACHY_HOME", "PYSTACHY_PATH"]}
     report = {"schema": 1, "python": sys.version, "platform": platform.platform(), "pinned_cpu": pinned,
               "cpu_model": cpu_model, "settings": settings,
-              "compiler": args.compiler, "compiler_version": checked.run([args.compiler, "--version"]).stdout.decode().strip(),
+              "compiler": str(compiler), "compiler_sha256": compiler_sha,
+              "compiler_version": checked.run([str(compiler), "--version"]).stdout.decode().strip(),
               "checkout": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
               "source_sha256": source_hashes, "graph_sha256": graph_hash, "graph_bytes": graph.stat().st_size,
               "nodes": nodes, "arcs": arcs, "queries": args.query, "builds": builds, "results": results,
