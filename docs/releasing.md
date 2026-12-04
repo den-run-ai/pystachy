@@ -100,6 +100,7 @@ same gates. New features wait for the next minor version's alphas.
 For release-candidate compatibility evidence, compare the previous release and candidate
 using the [pinned CPython method census](../tests/upstream/core-sweep.md#repeat-the-144-file-census).
 Record the common denominator, outcome counts and the names of methods that gained or lost a match.
+Review the census's newly differing methods too, including previously rejected or timed-out cases.
 
 ## Publish a version
 
