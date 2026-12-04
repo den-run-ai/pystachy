@@ -67,6 +67,15 @@ static void dense_split_capacity(void) {
     if (mixed->len != 257 || mixed->cap != 512) bad("sparse split region chose the dense path");
     kinds(mixed, 0);
   }
+  /* The samples can all be dense, while nearly the entire input is sparse.
+     Reject the speculative reservation; 192 separators still grow to 256. */
+  Str *pockets = pys_str_mul(cstr("x"), 262144);
+  memset(pockets->s, ',', 64);
+  memset(pockets->s + pockets->len / 2 - 32, ',', 64);
+  memset(pockets->s + pockets->len - 64, ',', 64);
+  List *sparse = pys_str_split(pockets, sep, -1);
+  if (sparse->len != 193 || sparse->cap != 256) bad("three dense pockets reserved sparse split storage");
+  kinds(sparse, 0);
 }
 static void check_empty(List *l) {
   if (l->len || l->cap > 4 || !l->a) bad("empty list retains backing capacity");

@@ -2189,6 +2189,22 @@ def split_reserve(out: list[str], size: int) -> None:
     pys_list_reserve(_rt.ref(out), size)
 
 
+def split_dense_capacity(s: str, sep: str, n: int) -> int:
+    # Dense samples need not represent the gaps between them. Count in chunks,
+    # continuing only after enough real separators paid for the bytes scanned.
+    # Thus at most one 32 KiB chunk (and up to seven rounding bytes) gets ahead
+    # of eight bytes per observed separator. Divide the offset, not count * 8.
+    at = 0
+    found = 0
+    while at < n:
+        end = at + min(32768, n - at)
+        found += pys_str_count(s, sep, at, end)
+        if found < end // 8:
+            return 0
+        at = end
+    return found + 1
+
+
 def pys_str_split(s: str, sep: str, maxsplit: int) -> list[str]:
     # maxsplit < 0: no limit
     out: list[str] = []
@@ -2218,7 +2234,9 @@ def pys_str_split(s: str, sep: str, maxsplit: int) -> list[str]:
         middle = n // 2 - 32
         if (pys_str_count(s, sep, 0, 64) >= 8 and pys_str_count(s, sep, middle, middle + 64) >= 8 and
                 pys_str_count(s, sep, n - 64, n) >= 8):
-            split_reserve(out, pys_str_count(s, sep, 0, n) + 1)
+            capacity = split_dense_capacity(s, sep, n)
+            if capacity > 0:
+                split_reserve(out, capacity)
     dense = False
     while left != 0:
         if c >= 0:
