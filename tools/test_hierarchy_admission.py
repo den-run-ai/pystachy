@@ -68,7 +68,7 @@ class Dormant:
 
 
 class HierarchyAdmissionTests(unittest.TestCase):
-    def compile(self, source):
+    def compile(self, source, lib=HIERLIB):
         # every attempt's Gen, and the stage each one ended in
         generators = []
         original = driver.Gen
@@ -79,7 +79,7 @@ class HierarchyAdmissionTests(unittest.TestCase):
             return generator
 
         with tempfile.TemporaryDirectory() as tmp:
-            Path(tmp, "hierlib.py").write_text(HIERLIB)
+            Path(tmp, "hierlib.py").write_text(lib)
             Path(tmp, "hieruser.py").write_text(HIERUSER)
             with patch.object(driver, "Gen", make_generator):
                 ir = driver.compile_program("hierarchy_probe.py", source, [tmp, str(ROOT / "lib")], "")
@@ -174,6 +174,21 @@ class HierarchyAdmissionTests(unittest.TestCase):
                 self.assertTrue(ir)
                 self.assertTrue(generators[-1].noadmit)
                 self.assertNotIn("hierlib$Invalid", generators[-1].hierarchies)
+
+    def test_admissions_that_make_an_any_adapter_decline_are_dropped(self):
+        # (with Invalid admitted, Total.__len__'s score() dispatches to Invalid.score, which does
+        # not compile, so len() through Any declines; main never admits Invalid, and len works)
+        lib = HIERLIB.replace("    def score(self) -> int:\n        return self.total\n",
+                              "    def score(self) -> int:\n        return self.total\n\n"
+                              "    def __len__(self) -> int:\n        return self.score()\n", 1)
+        source = ("# pystachy: dynamic-any\nfrom typing import Any\nfrom hierlib import Total, Invalid\n\n\n"
+                  "def run() -> int:\n    for x in ():\n        print(Invalid([1]).score())\n    return 2\n\n\n"
+                  "a: Any = Total([2])\nprint(run(), len(a))\n")
+        ir, generators = self.compile(source, lib)
+        self.assertTrue(ir)
+        self.assertTrue(generators[-1].noadmit)
+        self.assertNotIn("hierlib$Invalid", generators[-1].hierarchies)
+        self.assertNotIn("protocol:hierlib$Total.__len__", generators[-1].xnot)
 
     def test_an_error_after_admitting_is_reported_without_the_admissions(self):
         # (a real error ends the trial too: the attempt without admissions reports it)

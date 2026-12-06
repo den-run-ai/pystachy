@@ -166,7 +166,13 @@ def observe(compile_it):
             else:
                 last.update(final_state(gen, loaders[-1] if loaders else None))
             raise
-        last.update(final_state(gen, loaders[-1] if loaders else None))
+        if named and diagnostics.TRIAL and (gen.declined_here > 0 or len(gen.newx) > 0):
+            # (the attempt declined where admitted hierarchies may have made it fail: the driver
+            # starts again without them)
+            named.clear()
+            found.append({"cause": "admission-failed", "trial": "declined with hierarchies admitted before any body compiled"})
+        else:
+            last.update(final_state(gen, loaders[-1] if loaders else None))
         return result
 
     def observed_load(loader, filename, code):

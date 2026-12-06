@@ -6,7 +6,7 @@ import tempfile
 import time
 from typing import Callable, TypeVar, overload
 from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_cache
-from src.pystachy_compiler.diagnostics import MAXNEST, RAW, ClassBoxes, NeedHandlers, NeedHierarchy, Rejoin, fail
+from src.pystachy_compiler.diagnostics import MAXNEST, RAW, ClassBoxes, NeedHandlers, NeedHierarchy, Rejoin, Untried, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text
 from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
@@ -322,17 +322,29 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                     # LLVM clears the program's class aliases when it consumes the IR.
                     # Other backends may return or decline without consuming anything.
                     RENAMED.clear()
+            if admit_trial and (g.declined_here > 0 or len(g.newx) > 0):
+                # (an adapter or attempt declined where the admissions may have made it fail)
+                raise Untried()
             diagnostics.TRIAL = False
             WRITES.clear()
             return result
         except Rejoin as retry:
-            reload = facts.learn(g, ld, retry)
-            if isinstance(retry, NeedHandlers):
-                handlers_trial = True
-                diagnostics.TRIAL = True
-            if g.admitted_named:
-                admit_trial = True
-                diagnostics.TRIAL = True
+            if admit_trial and (g.declined_here > 0 or isinstance(retry, ClassBoxes) or len([k for k in g.newx if k not in facts.xnot]) > 0 or len([k for k in g.newwant if k not in facts.xwant]) > 0):
+                # A trial with admit_named_hierarchies' hierarchies does not turn a failure into
+                # a declined adapter, a narrowing or class boxes, which main may never need: the
+                # program is compiled from the start without them
+                admit_trial = False
+                diagnostics.TRIAL = handlers_trial
+                facts.unadmitted()
+                reload = True
+            else:
+                reload = facts.learn(g, ld, retry)
+                if isinstance(retry, NeedHandlers):
+                    handlers_trial = True
+                    diagnostics.TRIAL = True
+                if g.admitted_named:
+                    admit_trial = True
+                    diagnostics.TRIAL = True
         except Exception:
             WRITES.clear()
             if not diagnostics.TRIAL:

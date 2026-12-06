@@ -136,8 +136,9 @@ that leaves its block) is discovered so too:
 the declarations are prepared again with its hierarchy, and no function body is compiled
 twice for it (`admit_named_hierarchies`, `tools/test_hierarchy_admission.py`). The scan reads
 syntax, so it may still reach code that never compiles (a loop over `()`); the attempts after
-it are a trial, and if one fails, the program is compiled from the start without its
-admissions, which that compilation reports as before.
+it are a trial, and if one fails, or turns a failure into a declined `Any` adapter, a
+narrowing or class boxes, the program is compiled from the start without its admissions,
+which that compilation reports as before.
 Unrelated imported descendants stay deferred. A speculative adapter can still decline
 without admitting any of its constructor dependencies.
 A self-reference names the prospective nominal layout, including a subclass not yet
