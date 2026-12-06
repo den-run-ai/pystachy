@@ -10869,6 +10869,133 @@ def pys_dyn_unpack(o: _rt.Ptr, n: int) -> _rt.Ptr:
     return t
 
 
+# ---------- dynamic values: binding a runtime-sized call ----------
+# A call's packed arguments, pos (a list of boxes) and kw (a dict of str boxes to boxes), bound to
+# a fixed signature's nullable slots. names holds every parameter's name, each but the last followed
+# by '\1', and required a '1' (required) or a '0' (it has a default) for each. npos and posonly
+# are absolute parameter indices; the caller has filled the own implicit slots (a receiver, an
+# environment), and off adjusts the counts that messages give: +1 for a classmethod's omitted
+# cls, -1 for a closure's environment. An implicit or omitted default's slot stays null, which is
+# not a boxed None: the generated adapter supplies the definition-time defaults, then calls its
+# compiled function. CPython's order of checks and its messages: the keywords (all checked to be
+# strs before any is matched), then too many positionals, then the missing positionals and then
+# the missing keyword-only arguments.
+
+
+@_rt.unchecked
+def dyn_param_find(names: str, starts: _rt.Ptr, np: int, key: str) -> int:
+    # the index of the parameter named key, or -1
+    for j in range(np):
+        at = _rt.word(starts, j)
+        n = _rt.word(starts, j + 1) - at - (1 if j + 1 < np else 0)
+        if len(key) == n and _rt.cmp(str_bytes(key), _rt.offset(str_bytes(names), at), n) == 0:
+            return j
+    return -1
+
+
+@_rt.unchecked
+def dyn_param_name(names: str, starts: _rt.Ptr, np: int, j: int) -> str:
+    return pys_str_slice(names, _rt.word(starts, j), _rt.word(starts, j + 1) - (1 if j + 1 < np else 0))
+
+
+@_rt.unchecked
+def dyn_kw_key(kw: _rt.Ptr, e: int) -> _rt.Ptr:
+    # the box of entry e's key
+    return _rt.ptr(_rt.word(_rt.getp(kw, "Dict.keys"), e))
+
+
+@_rt.unchecked
+def plural(n: int) -> str:
+    return "s" if n != 1 else ""
+
+
+@_rt.unchecked
+def pys_dyn_bind(pos: _rt.Ptr, kw: _rt.Ptr, fname: str, names: str, required: str, npos: int, posonly: int, own: int, off: int) -> _rt.Ptr:
+    np = len(required)
+    starts = pys_alloc_atomic((np + 1) * 8)
+    count = 1
+    _rt.put(starts, 0, 0)
+    for i in range(len(names)):
+        if _rt.byte(names, i) == 1 and count < np:
+            _rt.put(starts, count, i + 1)
+            count += 1
+    _rt.put(starts, np, len(names))
+    bound = pys_list_new(np)
+    _rt.set(bound, "List.len", np)
+    slots = _rt.getp(bound, "List.a")
+    given = _rt.get(pos, "List.len")
+    items = _rt.getp(pos, "List.a")
+    i = 0
+    while i < given and i + own < npos:
+        _rt.put(slots, i + own, _rt.word(items, i))
+        i += 1
+    n = _rt.get(kw, "Dict.n")
+    for e in range(n):
+        if dict_live(kw, e) and dkind(dyn_kw_key(kw, e)) != 4:
+            raise TypeError("keywords must be strings")
+    for e in range(n):
+        if dict_live(kw, e):
+            key = _rt.as_str(_rt.ptr(dval(dyn_kw_key(kw, e))))
+            j = dyn_param_find(names, starts, np, key)
+            if j < 0 or j < posonly:
+                po = 0
+                for k in range(n):
+                    if dict_live(kw, k):
+                        index = dyn_param_find(names, starts, np, _rt.as_str(_rt.ptr(dval(dyn_kw_key(kw, k)))))
+                        if index >= 0 and index < posonly:
+                            po += 1
+                if po == 0:
+                    raise TypeError(fname + "() got an unexpected keyword argument '" + key + "'")
+                # (the positional-only names in the signature's order, not the keywords')
+                listed = ""
+                added = 0
+                for index in range(posonly):
+                    k = 0
+                    while k < n:
+                        if dict_live(kw, k) and dyn_param_find(names, starts, np, _rt.as_str(_rt.ptr(dval(dyn_kw_key(kw, k))))) == index:
+                            listed = listed + (", " if added > 0 else "") + dyn_param_name(names, starts, np, index)
+                            added += 1
+                            k = n
+                        k += 1
+                raise TypeError(fname + "() got some positional-only arguments passed as keyword arguments: '" + listed + "'")
+            if j < own or _rt.word(slots, j) != 0:
+                raise TypeError(fname + "() got multiple values for argument '" + key + "'")
+            _rt.put(slots, j, _rt.word(_rt.getp(kw, "Dict.vals"), e))
+    given += own
+    if given > npos:
+        defaults = 0
+        kwgiven = 0
+        for j in range(npos):
+            if _rt.byte(required, j) != 49:
+                defaults += 1
+        for j in range(npos, np):
+            if _rt.word(slots, j) != 0:
+                kwgiven += 1
+        if defaults > 0:
+            m = fname + "() takes from " + str(npos + off - defaults) + " to " + str(npos + off) + " positional arguments but " + str(given + off)
+        else:
+            m = fname + "() takes " + str(npos + off) + " positional argument" + plural(npos + off) + " but " + str(given + off)
+        if kwgiven > 0:
+            m = m + " positional argument" + plural(given + off) + " (and " + str(kwgiven) + " keyword-only argument" + plural(kwgiven) + ")"
+        raise TypeError(m + (" was given" if given + off == 1 and kwgiven == 0 else " were given"))
+    for kind in range(2):
+        missing = 0
+        for j in range(own, np):
+            if _rt.word(slots, j) == 0 and _rt.byte(required, j) == 49 and (j < npos) == (kind == 0):
+                missing += 1
+        if missing > 0:
+            m = fname + "() missing " + str(missing) + " required " + ("keyword-only" if kind == 1 else "positional") + " argument" + plural(missing) + ": "
+            added = 0
+            for j in range(own, np):
+                if _rt.word(slots, j) == 0 and _rt.byte(required, j) == 49 and (j < npos) == (kind == 0):
+                    if added > 0:
+                        m = m + (", " if added + 1 != missing else " and " if missing == 2 else ", and ")
+                    m = m + "'" + dyn_param_name(names, starts, np, j) + "'"
+                    added += 1
+            raise TypeError(m)
+    return bound
+
+
 @_rt.unchecked
 def dyn_list_extend(a: _rt.Ptr, b: _rt.Ptr) -> None:
     # list box a's extend() by b: a list's items (as many as it had: even two wrappers of one list

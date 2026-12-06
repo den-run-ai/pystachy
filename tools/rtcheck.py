@@ -1206,6 +1206,69 @@ def fuzz_dyn_iter():
             same("Any unpacking of no iterable", outcome(rt.pys_dyn_unpack, any_box(v, desc), 2), ("TypeError", f"cannot unpack non-iterable {kind} object"), (v,))
 
 
+def fuzz_dyn_bind():
+    # runtime.py's binding of a runtime-sized call (pys_dyn_bind) to a signature, against CPython's
+    # binding of a def with that signature: the slots (null for an omitted default), or the
+    # TypeError and its message. Keywords may name no parameter, a positional-only one or one
+    # given positionally, may hold a NUL or a non-ASCII character, or not be strs at all
+    desc = HEAP.new_str(b"A", 0)
+    omitted = object()
+
+    def heap_str(t):
+        return HEAP.as_str(HEAP.new_str(t.encode("latin-1"), 0))
+
+    pool = ["a", "b", "c", "dd", "e", "f1", "g_"]
+    # (none close enough to a parameter for CPython to suggest it)
+    stray = ["zq", "\x00", "", "x y", "é", "\x00zz"]
+    for _ in range(N):
+        np = R.randrange(6)
+        params = R.sample(pool, np)
+        npos = R.randrange(np + 1)
+        posonly = R.randrange(npos + 1)
+        required = []
+        defaulted = False
+        for j in range(np):
+            if j < npos:
+                defaulted = defaulted or R.randrange(3) == 0
+                required.append(not defaulted)
+            else:
+                required.append(R.randrange(2) == 0)
+        parts = []
+        for j in range(np):
+            parts.append(params[j] + ("" if required[j] else "=omitted"))
+            if j + 1 == posonly:
+                parts.append("/")
+            if j + 1 == npos and npos < np:
+                parts.append("*")
+        if npos == np == posonly and np > 0 and parts[-1] != "/":
+            parts.append("/")
+        if npos < np and "*" not in parts:
+            parts.insert(0, "*")
+        scope = {"omitted": omitted}
+        exec("def f(" + ", ".join(parts) + "):\n    return [" + ", ".join(params) + "]\n", scope)
+        pos = list(range(100, 100 + R.randrange(np + 3)))
+        kw = {}
+        for _ in range(R.randrange(4)):
+            k = R.choice(params + stray) if params and R.randrange(4) else R.choice(stray)
+            kw[R.randrange(3) if R.randrange(12) == 0 else k] = len(kw) + 200
+        l = rt.pys_list_new(0)
+        for v in pos:
+            rt.pys_list_append(l, HEAP.of(any_box(v, desc)))
+        d = rt.pys_dict_new(desc, 0)
+        for k, v in kw.items():
+            rt.pys_dict_set(d, HEAP.of(any_box(k, desc)), HEAP.of(any_box(v, desc)))
+
+        def bind():
+            r = rt.pys_dyn_bind(l, d, heap_str("f"), heap_str("\x01".join(params)), heap_str("".join("1" if x else "0" for x in required)), npos, posonly, 0, 0)
+            a = HEAP.of(r)
+            return [None if C.w(C.w(a + 16) + 8 * j) == 0 else any_value(HEAP.P(C.w(C.w(a + 16) + 8 * j))) for j in range(C.w(a))]
+
+        def want():
+            return [None if v is omitted else v for v in scope["f"](*pos, **kw)]
+
+        same("Any call binding", outcome(bind), ref(want), (parts, pos, kw))
+
+
 def fuzz_dyn_arith():
     # runtime.py's arithmetic of Any values (pys_dyn_binop, pys_dyn_inplace, pys_dyn_unary,
     # pys_dyn_round and their promoting variants) against CPython's, over every pair of a pool of
@@ -3149,6 +3212,7 @@ if ONLY in ("", "memory", "sets"):
     fuzz_dyn_sets()
     fuzz_dyn_arith()
     fuzz_dyn_iter()
+    fuzz_dyn_bind()
 if ONLY in ("", "memory", "dicts"):
     fuzz_dicts()
 if ONLY in ("", "memory", "walks"):
