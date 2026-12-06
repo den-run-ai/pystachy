@@ -27,11 +27,16 @@ PROGRAMS = ["tests/programs/classes/class_call_none_super_init_args.py",
             "tests/programs/exceptions/exit_enum_stored_reflection.py",
             "tests/programs/optional/none_field_relink.py"]
 # (one that takes a round in place, one with joins first read while declaring, which restarts,
-# one with classes and dynamic Any, and a rejection)
+# one with classes and dynamic Any, a rejection, and ones whose discover makes state that is made
+# once: a template instance retained with size 0, the attribute values that a field read as None
+# looks for, and the modules that name type[C])
 ROUNDS = ["tests/programs/classes/builtin_dict_basic.py",
           "tests/programs/classes/builtin_subclass_storage_callable_contextmanager_int.py",
           "tests/programs/inference/dynany_cmp_alias_fields.py",
-          "tests/errors/inference/alias_dict_value.py"]
+          "tests/errors/inference/alias_dict_value.py",
+          "tests/programs/classes/template_subclass_class_method.py",
+          "tests/programs/classes/template_subclass_imported.py",
+          "tests/programs/inference/dynany_class_boxes_module.py"]
 
 
 def backout(*args):

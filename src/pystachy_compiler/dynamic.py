@@ -7125,7 +7125,8 @@ def gen_tried(self) -> Tried:
                len(self.xcls), len(self.xctors), len(self.xvals), len(self.xmods), len(self.xsigs), len(self.xtypes),
                len(self.bsub), len(self.adapters), len(self.wide), len(self.dynrets), len(self.dynrline), len(self.dynseen), len(self.dynwlog),
                len(self.reclog_f), len(self.clslog_ci), len(self.pendlog_key), len(self.scalog_f), len(self.ftlog_ci),
-               len(self.lklog_f), len(self.rflog_d), len(self.hintread), len(self.hintscan), len(self.joinspans)]
+               len(self.lklog_f), len(self.rflog_d), len(self.hintread), len(self.hintscan), len(self.joinspans),
+               len(self.nonereads), len(self.attrvals)]
     t.counts = [self.template_instances, self.template_retained, self.pdry, self.ncasts, self.template_bytes, self.ngenexp, 1 if self.fieldnames else 0,
                 self.pseq, self.pcall, self.ncv]
     t.soft = self.soft
@@ -7223,9 +7224,11 @@ def gen_tried_back(self, t: Tried) -> None:
         size = self.instsize.pop()
         if key in f.insts:
             del f.insts[key]
-        self.retainers[who] = self.retainers[who] - size
-        if self.retainers[who] == 0:
-            del self.retainers[who]
+        left = self.retainers[who] - size
+        if left == 0 and who not in self.instwho:
+            del self.retainers[who]  # (the instance that made its entry: one of size 0 may keep it at 0)
+        else:
+            self.retainers[who] = left
     while len(self.undo_names) > z[31]:
         name = self.undo_names.pop()
         old = self.undo_types.pop()
@@ -7368,6 +7371,10 @@ def gen_tried_back(self, t: Tried) -> None:
     trim_dict_int(self.hintscan, z[83])
     while len(self.joinspans) > z[84]:
         self.joinspans.pop()
+    trim_dict_str(self.nonereads, z[85])
+    if z[86] == 0:
+        self.attrvals = {}  # (made once, from every module's code: made again where read)
+        self.attrown = {}
     self.template_instances = t.counts[0]
     self.template_retained = t.counts[1]
     self.pdry = t.counts[2]
@@ -7699,6 +7706,8 @@ def gen_round_back(self, r: Round) -> None:
     self.exctree = r.exctree
     self.ntdflts = dict(r.ntdflts)
     self.clsann = r.clsann
+    if r.clsann < 0:
+        self.clsannfiles = {}  # (made with clsann: class_value_annotated)
     self.clsused = dict(r.clsused)
     self.qret = dict(r.qret)
     self.qholes = {}
