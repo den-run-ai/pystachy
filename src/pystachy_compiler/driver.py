@@ -145,6 +145,9 @@ class Facts:
         # not compile with (ClassBoxes), after which the program is compiled from the start, as if
         # those reads had never been typed.
         self.clsany: dict[int, bool] = {}
+        # (an attempt with the hierarchies that admit_named_hierarchies admitted failed: the
+        # program is compiled from the start without them, admitting at first use as before)
+        self.noadmit = False
 
     def inferred(self) -> None:
         # forget what earlier attempts inferred under choices that have since changed
@@ -191,6 +194,18 @@ class Facts:
                 self.xwant[k] = True
         return False
 
+    def unadmitted(self) -> None:
+        # A failed attempt with admit_named_hierarchies' hierarchies: their methods compiled for
+        # dispatch where main code would compile none (a branch the static types decide, a loop
+        # over ()). The next compiles from the start admitting each hierarchy at its first use.
+        self.noadmit = True
+        self.inferred()
+        self.idfull = False
+        self.idtry = True
+        self.hierarchies = {}
+        self.tlate = {}
+        self.clsany = {}
+
     def untried(self) -> None:
         # A failed optional-import handler attempt: the next compiles from the start keeping none;
         # the object's class and inherited methods are unchanged on every attempt.
@@ -220,6 +235,7 @@ def attempt_gen(facts: Facts, dirs: list[str], ext: str) -> Gen:
     g.idfull = facts.idfull
     g.idtry = facts.idtry
     g.clsany = facts.clsany
+    g.noadmit = facts.noadmit
     return g
 
 
@@ -249,6 +265,9 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # of ImportError (Loader.keep_site, #1504), the passes after it keep their except clauses at
     # run time (diagnostics.TRIAL); if one of those fails, the program is compiled from the start
     # as before, keeping none, and that compilation reports what it finds.
+    # Where admit_named_hierarchies admits hierarchies before any body compiles, the passes after it
+    # are a trial too: if one fails, the program is compiled from the start without them (Facts.
+    # unadmitted), admitting each at its first use, and that compilation reports what it finds.
     # Comparisons keep a builtin-container subclass's object (Gen.bkept), and an
     # inherited class method keeps its actual class (Gen.inherit). Neither can fall
     # back to a base representation: doing so silently changes observable Python
@@ -267,6 +286,8 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     fresh = True  # (ld has loaded nothing)
     parsed = lambdas  # (LAMBDAS[0] after the load)
     tables = LoadedTables()  # (and its file-index tables)
+    handlers_trial = False
+    admit_trial = False
     while True:
         attempt = timing_start()
         g = attempt_gen(facts, dirs, ext)
@@ -307,14 +328,25 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
         except Rejoin as retry:
             reload = facts.learn(g, ld, retry)
             if isinstance(retry, NeedHandlers):
+                handlers_trial = True
+                diagnostics.TRIAL = True
+            if g.admitted_named:
+                admit_trial = True
                 diagnostics.TRIAL = True
         except Exception:
             WRITES.clear()
             if not diagnostics.TRIAL:
                 raise
             reload = True
-            diagnostics.TRIAL = False
-            facts.untried()
+            if admit_trial:
+                # (the admissions are undone first; a handlers trial goes on without them)
+                admit_trial = False
+                diagnostics.TRIAL = handlers_trial
+                facts.unadmitted()
+            else:
+                handlers_trial = False
+                diagnostics.TRIAL = False
+                facts.untried()
         finally:
             WRITING[0] = False  # (also where an error ends the compilation: no other one logs)
             timing_end("program.attempt", attempt)

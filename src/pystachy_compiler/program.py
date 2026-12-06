@@ -1101,13 +1101,15 @@ def static_maybe(t: Node) -> bool:
     # whether test t may be one that gen_static decides from the static types, so that only the
     # branch it takes compiles: isinstance(x, T), hasattr(), x is None, a parameter that may be
     # None or a *args tuple, len(args) == 2, "k" in kwargs, a library's static test, a match
-    # pattern, and not/and/or of those. Syntax alone cannot tell, so each such test counts
+    # pattern, a constant, and not/and/or of those. Syntax alone cannot tell, so each such test
+    # counts. (Code the scan still reaches may not compile, as a loop over (): the driver then
+    # compiles the program again without the admissions, Facts.unadmitted)
     k = t.kind
     if k == "unary" and t.s == "not":
         return static_maybe(t.kids[0])
     if k == "boolop":
         return static_maybe(t.kids[0]) or static_maybe(t.kids[1])
-    if k == "name" or k == "matchseq" or k == "matchclass" or k == "True" or k == "False":
+    if k == "name" or k == "matchseq" or k == "matchclass" or k == "True" or k == "False" or k == "None" or k == "int" or k == "str":
         return True
     if k == "call" and len(t.kids) > 0 and t.kids[0].kind == "name":
         f = t.kids[0].s
@@ -1178,7 +1180,7 @@ def gen_admit_named_hierarchies(self, mods: list[Mod]) -> None:
     # called), so a use only there still requests its hierarchy when compiled, as before. The
     # program is prepared again with them, before any function body is compiled, rather than
     # compiled again from its first use (#1804)
-    if self.xtry != "" or len(self.deferred_hierarchies) == 0:
+    if self.xtry != "" or self.noadmit or len(self.deferred_hierarchies) == 0:
         return
     defs: dict[str, Node] = {}
     for m in mods:
@@ -1236,6 +1238,7 @@ def gen_admit_named_hierarchies(self, mods: list[Mod]) -> None:
                 if self.hierarchy_chain(n.s, local_chain, []):
                     for c in local_chain:
                         self.hierarchies[c] = True
+        self.admitted_named = True
         raise NeedHierarchy()
 
 

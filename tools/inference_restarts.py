@@ -124,6 +124,7 @@ def observe(compile_it):
     last = {}
     loaders = []
     admitted = {}
+    named = []  # (an attempt admitted hierarchies before any body compiled: the passes after it are a trial)
     program = Gen.program
     err = Gen.err
     load = driver.Loader.program
@@ -148,9 +149,17 @@ def observe(compile_it):
             result = program(gen, mods)
         except diagnostics.Rejoin as retry:
             found.append(restart(gen, retry, error[1:] if error and error[0] is retry else [], admitted))
+            if gen.admitted_named:
+                named[:] = [True]
             raise
         except BaseException as failure:
-            if diagnostics.TRIAL and not isinstance(failure, SystemExit):
+            if diagnostics.TRIAL and not isinstance(failure, SystemExit) and named:
+                # (a pass with admit_named_hierarchies' hierarchies failed: the driver starts again
+                # without them, undoing them before any handlers trial)
+                named.clear()
+                found.append({"cause": "admission-failed",
+                              "trial": f"{type(failure).__name__} with hierarchies admitted before any body compiled"})
+            elif diagnostics.TRIAL and not isinstance(failure, SystemExit):
                 # (a pass that kept optional imports' handlers failed: the driver starts again without)
                 found.append({"cause": "handlers-failed",
                               "trial": f"{type(failure).__name__} while keeping optional-import handlers"})

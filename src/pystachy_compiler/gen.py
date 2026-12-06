@@ -1858,6 +1858,11 @@ class Gen:
         # Program-wide names only: retained by fresh-Gen retries, never speculative layouts.
         self.hierarchies: dict[str, bool] = {}
         self.deferred_hierarchies: dict[str, bool] = {}
+        # admit_named_hierarchies: whether an earlier attempt's admissions failed (then it admits
+        # nothing), and whether this pass admitted (the driver then compiles the passes after it
+        # as a trial)
+        self.noadmit = False
+        self.admitted_named = False
         # the specializations of subclasses whose own __init__ is a template that compiled code
         # made (program.py's late_sub), by specialize's key: the class and the argument types, made
         # where the classes are declared in each pass after (template_bases); retained by retries

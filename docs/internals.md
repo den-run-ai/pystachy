@@ -134,7 +134,10 @@ in the bodies of the functions that such code calls by name, but not in the bran
 test that the static types may decide, such as `isinstance()`, nor after it or a statement
 that leaves its block) is discovered so too:
 the declarations are prepared again with its hierarchy, and no function body is compiled
-twice for it (`admit_named_hierarchies`, `tools/test_hierarchy_admission.py`).
+twice for it (`admit_named_hierarchies`, `tools/test_hierarchy_admission.py`). The scan reads
+syntax, so it may still reach code that never compiles (a loop over `()`); the attempts after
+it are a trial, and if one fails, the program is compiled from the start without its
+admissions, which that compilation reports as before.
 Unrelated imported descendants stay deferred. A speculative adapter can still decline
 without admitting any of its constructor dependencies.
 A self-reference names the prospective nominal layout, including a subclass not yet

@@ -8,6 +8,8 @@ subclass that is only imported, named as a base or named in code nothing reaches
 deferred, so its members never become dispatch targets.
 """
 import sys
+import io
+from contextlib import redirect_stderr
 import tempfile
 import unittest
 from pathlib import Path
@@ -152,12 +154,36 @@ class HierarchyAdmissionTests(unittest.TestCase):
         for fn in ["def run(x: int) -> int:\n    if isinstance(x, str):\n        return Invalid([1]).score()\n    return 2\n",
                    "def run(x):\n    if isinstance(x, int):\n        return 2\n    return Invalid([1]).score()\n",
                    "def run(x: int) -> int:\n    return Invalid([1]).score() if isinstance(x, str) else 2\n",
-                   "def run(x: int) -> int:\n    return int(isinstance(x, str) and Invalid([1]).score() > 0) + 2\n"]:
+                   "def run(x: int) -> int:\n    return int(isinstance(x, str) and Invalid([1]).score() > 0) + 2\n",
+                   "def run(x: int) -> int:\n    z = None and Invalid([1]).score()\n    return 2\n"]:
             with self.subTest(fn=fn):
                 source = "from hierlib import Total, Invalid\n\n\n" + fn + "\n\nprint(run(1), Total([2]).score())\n"
                 ir, generators = self.compile(source)
                 self.assertTrue(ir)
                 self.assertNotIn("hierlib$Invalid", generators[-1].hierarchies)
+
+    def test_admissions_whose_code_never_compiles_are_dropped(self):
+        # (the body of a loop over () or an empty *args is not
+        # compiled; the scan reads it, and the attempt with Invalid admitted fails on its
+        # dispatch, so the program is compiled again from the start without the admissions)
+        for fn in ["def run() -> int:\n    for x in ():\n        print(Invalid([1]).score())\n    return 2\n",
+                   "def run(*args: int) -> int:\n    for x in args:\n        print(Invalid([x]).score())\n    return 2\n"]:
+            with self.subTest(fn=fn):
+                source = "from hierlib import Total, Invalid\n\n\n" + fn + "\n\nprint(run(), Total([2]).score())\n"
+                ir, generators = self.compile(source)
+                self.assertTrue(ir)
+                self.assertTrue(generators[-1].noadmit)
+                self.assertNotIn("hierlib$Invalid", generators[-1].hierarchies)
+
+    def test_an_error_after_admitting_is_reported_without_the_admissions(self):
+        # (a real error ends the trial too: the attempt without admissions reports it)
+        source = ("from hierlib import Total, Bonus\n\n\ndef run() -> int:\n    return Bonus([1], 2).score()\n\n\n"
+                  "print(run(), Total([2]).score(), undefined_name)\n")
+        stderr = io.StringIO()
+        with redirect_stderr(stderr), self.assertRaises(SystemExit):
+            self.compile(source)
+        self.assertEqual(stderr.getvalue().count("error:"), 1)
+        self.assertIn("undefined_name", stderr.getvalue())
 
     def test_code_before_a_static_test_still_admits(self):
         source = ("from hierlib import Total, Bonus, Invalid\n\n\ndef run(x: int) -> int:\n"
