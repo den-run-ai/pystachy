@@ -3354,7 +3354,13 @@ def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> 
                 v = Val("null", base)  # (each item in its place, in affix_any)
             if is_opt(v.t) and (join or key == "list.extend" or key == "file.writelines"):
                 v = self.unwrap(v, "TypeError: can only join an iterable" if join else "TypeError: 'NoneType' object is not iterable")
-            if join or (key == "list.extend" and (v.t in self.classes or is_gen(v.t))):
+            if key == "list.extend" and is_gen(v.t):
+                # each item is appended as the generator yields it, as for a generator
+                # expression above: the items before a raise stay (#1841)
+                it = mk("name", "__item", self.line, [])
+                self.listcomp(mk("listcomp", "gen", self.line, [it, made_var("__item", self.line), self.owned_node(v)]), o.t, "", o.v)
+                return Val("null", "None")
+            if join or (key == "list.extend" and v.t in self.classes):
                 v = self.as_list(v, "join" if join else "extend")
             if (key == "str.join" or key == "file.writelines") and v.t == "list[opt[str]]":
                 v = Val(v.v, "list[str]")  # (an item that is None raises when it runs, as CPython's error)

@@ -10990,12 +10990,22 @@ def pys_dyn_rounding(x: _rt.Ptr, mode: int, promote: int) -> _rt.Ptr:
 
 
 def pys_set_update_dyn(s: _rt.Ptr, o: _rt.Ptr) -> None:
+    # s.update(o) by an Any value: a set's table, a dict's keys, a list's or a tuple's items, or
+    # any other iterable's, each added before the next is asked for, as CPython's set_update_internal
+    # does: the items before a raise stay (#1841)
     if dset(o):
         pys_set_update(s, dlist(o))
     elif dkind(o) == 6:
         pys_set_update_dict(s, dlist(o))
-    else:
+    elif dkind(o) == 5 or dkind(o) == 7:
         pys_set_update_list(s, pys_dyn_list(o))
+    else:
+        it = pys_dyn_iter(o)
+        x = pys_dyn_next(it)
+        while not _rt.null(x):
+            k = _rt.addr(x)
+            set_add(s, k, set_hash(s, k))
+            x = pys_dyn_next(it)
 
 
 def pys_set_union_more_dyn(r: _rt.Ptr, s: _rt.Ptr, o: _rt.Ptr) -> None:
@@ -11005,10 +11015,20 @@ def pys_set_union_more_dyn(r: _rt.Ptr, s: _rt.Ptr, o: _rt.Ptr) -> None:
 
 
 def pys_set_isub_dyn(s: _rt.Ptr, o: _rt.Ptr) -> None:
+    # s.difference_update(o) by an Any value: as pys_set_update_dyn takes o's items, each
+    # discarded before the next is asked for (set_difference_update_internal)
     if dset(o):
         pys_set_isub(s, dlist(o))
-    else:
+    elif dkind(o) == 5 or dkind(o) == 7 or dkind(o) == 6:
         pys_set_isub_list(s, pys_dyn_list(o))
+    else:
+        it = pys_dyn_iter(o)
+        x = pys_dyn_next(it)
+        while not _rt.null(x):
+            k = _rt.addr(x)
+            set_discard(s, k, set_hash(s, k))
+            x = pys_dyn_next(it)
+        set_shrink(s)
 
 
 def pys_set_ixor_dyn(s: _rt.Ptr, o: _rt.Ptr) -> None:

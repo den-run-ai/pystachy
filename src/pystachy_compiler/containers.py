@@ -22,6 +22,7 @@ from src.pystachy_compiler.utils import (
     is_dict,
     is_aset,
     is_fset,
+    is_gen,
     is_kw,
     is_list,
     is_opt,
@@ -575,6 +576,13 @@ def gen_stake(self, o: Val, m: str, x: SetArg) -> Val:
     # or none (type "") where a generator added (or discarded) each item as it came
     what = f"{'frozenset' if is_fset(o.t) else 'set'}.{m}()"
     mode = "probe" if m in ["intersection", "intersection_update", "difference", "difference_update"] else ""
+    if (x.gen.kind != "listcomp" or x.gen.s != "gen") and (m == "update" or m == "difference_update") and is_gen(unopt(x.v.t)):
+        # a generator's items go into (or out of) o as it yields them, as a generator
+        # expression's do (sgen): the items before a raise stay (#1841)
+        v = self.unwrap(x.v, "TypeError: 'NoneType' object is not iterable")
+        it = mk("name", "__item", self.line, [])
+        self.listcomp(mk("listcomp", "gen", self.line, [it, made_var("__item", self.line), self.owned_node(v)]), o.t, "", o.v, None, "set" if m == "update" else "discard")
+        return Val("", "")
     if x.gen.kind != "listcomp" or x.gen.s != "gen":
         return self.sitems(x.v, selem(o.t), what, mode)
     if x.arg.split == "":
