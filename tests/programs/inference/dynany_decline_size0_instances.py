@@ -34,8 +34,8 @@ class A:
 d: Any = 1
 print(Tagged(d).fmt, Tagged((d, 1)).fmt)
 a: Any = A()
-try:
+if d == 2:
+    # (compiled, so the attempt is declined, but not run: run, it raises AttributeError, where the
+    # compiled program raises TypeError, as tests/deviations/dynany_cmp_uncompiled_body.py shows)
     print(a == 1)
-except AttributeError as e:
-    print("AttributeError")
 print(a == A())
