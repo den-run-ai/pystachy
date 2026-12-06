@@ -53,6 +53,17 @@ try:
 except ValueError:
     pass
 print(sorted(rest))
+
+
+def most() -> Iterator[int]:
+    for i in range(70):
+        if i < 30 or i > 34:
+            yield i
+
+
+big = set(range(70))
+big.difference_update(most())
+print(list(big))
 fast: set[int] = set()
 fast.update([3, 1], (2,), {7}, {8: 0})
 print(sorted(fast))
