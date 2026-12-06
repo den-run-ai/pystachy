@@ -1306,7 +1306,6 @@ from src.pystachy_compiler.program import (
     gen_hierarchy_chain as program_hierarchy_chain,
     gen_request_fixed_params as program_request_fixed_params,
     gen_request_hierarchy as program_request_hierarchy,
-    gen_admit_named_hierarchies as program_admit_named_hierarchies,
     gen_retry_hierarchy as program_retry_hierarchy,
     gen_template_fix as program_template_fix,
     gen_template_root as program_template_root,
@@ -1858,11 +1857,6 @@ class Gen:
         # Program-wide names only: retained by fresh-Gen retries, never speculative layouts.
         self.hierarchies: dict[str, bool] = {}
         self.deferred_hierarchies: dict[str, bool] = {}
-        # admit_named_hierarchies: whether an earlier attempt's admissions failed (then it admits
-        # nothing), and whether this pass admitted (the driver then compiles the passes after it
-        # as a trial)
-        self.noadmit = False
-        self.admitted_named = False
         # the specializations of subclasses whose own __init__ is a template that compiled code
         # made (program.py's late_sub), by specialize's key: the class and the argument types, made
         # where the classes are declared in each pass after (template_bases); retained by retries
@@ -4514,9 +4508,6 @@ class Gen:
 
     def request_hierarchy(self, name: str) -> None:
         return program_request_hierarchy(self, name)
-
-    def admit_named_hierarchies(self, mods: list[Mod]) -> None:
-        program_admit_named_hierarchies(self, mods)
 
     def retry_hierarchy(self, msg: str) -> None:
         return program_retry_hierarchy(self, msg)
