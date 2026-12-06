@@ -582,6 +582,8 @@ def gen_stake(self, o: Val, m: str, x: SetArg) -> Val:
         v = self.unwrap(x.v, "TypeError: 'NoneType' object is not iterable")
         it = mk("name", "__item", self.line, [])
         self.listcomp(mk("listcomp", "gen", self.line, [it, made_var("__item", self.line), self.owned_node(v)]), o.t, "", o.v, None, "set" if m == "update" else "discard")
+        if m == "difference_update":
+            self.rt("pys_set_shrink", "void", [f"ptr {o.v}"])
         return Val("", "")
     if x.gen.kind != "listcomp" or x.gen.s != "gen":
         return self.sitems(x.v, selem(o.t), what, mode)

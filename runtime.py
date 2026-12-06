@@ -6376,6 +6376,13 @@ def pys_set_isub(s: _rt.Ptr, o: _rt.Ptr) -> None:
 
 
 @_rt.unchecked
+def pys_set_shrink(s: _rt.Ptr) -> None:
+    # after s.difference_update() of a generator, whose items were discarded as they came: the
+    # rebuild that set_difference_update_internal makes once many slots are dummies
+    set_shrink(s)
+
+
+@_rt.unchecked
 def pys_set_isub_list(s: _rt.Ptr, l: _rt.Ptr) -> None:
     i = 0
     while i < _rt.get(l, "List.len"):
