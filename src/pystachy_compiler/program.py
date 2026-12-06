@@ -1097,32 +1097,73 @@ def gen_request_hierarchy(self, name: str) -> None:
         raise NeedHierarchy()
 
 
-def named_in(n: Node, out: dict[str, bool], skip_bodies: bool) -> None:
-    # the names that code n reads (name nodes, which the loader qualifies), but in the bodies of
-    # the functions, lambdas and classes it defines where skip_bodies (their code runs only where
-    # called); an import binds names without using them
-    if n.kind == "import":
-        return
-    if n.kind == "name":
-        out[n.s] = True
-    for k in n.kids:
-        if skip_bodies and (k.kind == "def" or k.kind == "class" or k.kind == "subclass" or k.kind == "lambda"):
-            continue
-        named_in(k, out, skip_bodies)
+def static_maybe(t: Node) -> bool:
+    # whether test t may be one that gen_static decides from the static types, so that only the
+    # branch it takes compiles: isinstance(x, T), hasattr(), x is None, a parameter that may be
+    # None or a *args tuple, len(args) == 2, "k" in kwargs, a library's static test, a match
+    # pattern, and not/and/or of those. Syntax alone cannot tell, so each such test counts
+    k = t.kind
+    if k == "unary" and t.s == "not":
+        return static_maybe(t.kids[0])
+    if k == "boolop":
+        return static_maybe(t.kids[0]) or static_maybe(t.kids[1])
+    if k == "name" or k == "matchseq" or k == "matchclass" or k == "True" or k == "False":
+        return True
+    if k == "call" and len(t.kids) > 0 and t.kids[0].kind == "name":
+        f = t.kids[0].s
+        return f == "isinstance" or f == "hasattr" or f.startswith("__pys_")
+    if k == "cmp" and len(t.kids) == 2:
+        if t.s == "is" or t.s == "is not" or t.kids[0].kind == "None" or t.kids[1].kind == "None":
+            return True
+        if (t.s == "in" or t.s == "not in") and t.kids[0].kind == "str":
+            return True
+        for x in t.kids:
+            if x.kind == "call" and len(x.kids) > 0 and x.kids[0].kind == "name" and x.kids[0].s == "len":
+                return True
+    return False
 
 
-def called_in(n: Node, out: dict[str, bool]) -> None:
-    # the names that code n calls directly (f(...)), but not in the bodies of the functions,
-    # lambdas and classes it defines: a function that is only named, as a callback or an Any
-    # value, may never run (a boxed function's adapter may decline without compiling its body)
-    if n.kind == "import":
+def ends_block(st: Node) -> bool:
+    # whether statement st leaves its block (return, raise, break, continue, or an if whose
+    # branches both do): code after it is not compiled in a template's function (gen_stmts)
+    if st.kind == "return" or st.kind == "raise" or st.kind == "break" or st.kind == "continue":
+        return True
+    if st.kind == "if" and len(st.kids) == 3 and len(st.kids[1].kids) > 0 and len(st.kids[2].kids) > 0:
+        return ends_block(st.kids[1].kids[-1]) and ends_block(st.kids[2].kids[-1])
+    return False
+
+
+def reached_in(n: Node, names: dict[str, bool], calls: dict[str, bool]) -> None:
+    # the names that code n reads (name nodes, which the loader qualifies) and those it calls
+    # directly (f(...)), in code that surely compiles when n does: not in the bodies of the
+    # functions, lambdas and classes it defines (their code runs only where called), not in the
+    # branches of a test the static types may decide (gen_stmt_main and gen_ifexp compile only
+    # the branch it takes), and not after a statement that leaves its block or such a test (whose
+    # branch may leave it). A function only named, as a callback or an Any value, may never run
+    # (a boxed function's adapter may decline without compiling its body); an import binds
+    # names without using them
+    k = n.kind
+    if k == "import":
         return
-    if n.kind == "call" and len(n.kids) > 0 and n.kids[0].kind == "name":
-        out[n.kids[0].s] = True
-    for k in n.kids:
-        if k.kind == "def" or k.kind == "class" or k.kind == "subclass" or k.kind == "lambda":
+    if k == "name":
+        names[n.s] = True
+    if k == "call" and len(n.kids) > 0 and n.kids[0].kind == "name":
+        calls[n.kids[0].s] = True
+    if (k == "ifexp" or k == "boolop") and len(n.kids) > 0 and static_maybe(n.kids[0]):
+        reached_in(n.kids[0], names, calls)
+        return
+    for c in n.kids:
+        if c.kind == "def" or c.kind == "class" or c.kind == "subclass" or c.kind == "lambda":
             continue
-        called_in(k, out)
+        if (c.kind == "if" or c.kind == "while" or c.kind == "assert") and len(c.kids) > 0 and static_maybe(c.kids[0]):
+            reached_in(c.kids[0], names, calls)
+            break
+        if c.kind == "match" and len(c.kids) > 0:
+            reached_in(c.kids[0], names, calls)
+            break
+        reached_in(c, names, calls)
+        if ends_block(c):
+            break
 
 
 def gen_admit_named_hierarchies(self, mods: list[Mod]) -> None:
@@ -1150,13 +1191,11 @@ def gen_admit_named_hierarchies(self, mods: list[Mod]) -> None:
     for m in mods:
         here: dict[str, bool] = {}
         work_names: dict[str, bool] = {}
-        named_in(m.body, here, True)
-        called_in(m.body, work_names)
+        reached_in(m.body, here, work_names)
         for st in m.body.kids:
             if st.kind == "class" or st.kind == "subclass":
                 # (its class body's own code; naming a class as a base uses no object of it)
-                named_in(st.kids[0] if st.kind == "subclass" else st, here, True)
-                called_in(st.kids[0] if st.kind == "subclass" else st, work_names)
+                reached_in(st.kids[0] if st.kind == "subclass" else st, here, work_names)
         for x in here:
             names[x] = True
         for x in work_names:
@@ -1169,13 +1208,12 @@ def gen_admit_named_hierarchies(self, mods: list[Mod]) -> None:
             continue
         seen[x] = True
         here_names: dict[str, bool] = {}
+        calls: dict[str, bool] = {}
         # (its body, but not the bodies of the functions and classes it defines, which run only
         # where called: a nested function nothing calls must not admit what it names)
-        named_in(defs[x], here_names, True)
+        reached_in(defs[x], here_names, calls)
         for y in here_names:
             names[y] = True
-        calls: dict[str, bool] = {}
-        called_in(defs[x], calls)
         for y in calls:
             if y not in seen:
                 work.append(y)

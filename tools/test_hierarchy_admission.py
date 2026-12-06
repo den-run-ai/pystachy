@@ -145,6 +145,30 @@ class HierarchyAdmissionTests(unittest.TestCase):
         self.assertEqual(generators[0].pipeline.active, "prepare")
         self.assertIn("hierlib$Bonus", generators[-1].hierarchies)
 
+    def test_a_branch_the_static_types_may_decide_admits_nothing(self):
+        # (gen_stmt_main compiles only the branch that a static test, such as isinstance(x, str)
+        # for an int x, takes, so Invalid's use is never compiled, and in a template's function
+        # nor is code after such a test, whose branch returns)
+        for fn in ["def run(x: int) -> int:\n    if isinstance(x, str):\n        return Invalid([1]).score()\n    return 2\n",
+                   "def run(x):\n    if isinstance(x, int):\n        return 2\n    return Invalid([1]).score()\n",
+                   "def run(x: int) -> int:\n    return Invalid([1]).score() if isinstance(x, str) else 2\n",
+                   "def run(x: int) -> int:\n    return int(isinstance(x, str) and Invalid([1]).score() > 0) + 2\n"]:
+            with self.subTest(fn=fn):
+                source = "from hierlib import Total, Invalid\n\n\n" + fn + "\n\nprint(run(1), Total([2]).score())\n"
+                ir, generators = self.compile(source)
+                self.assertTrue(ir)
+                self.assertNotIn("hierlib$Invalid", generators[-1].hierarchies)
+
+    def test_code_before_a_static_test_still_admits(self):
+        source = ("from hierlib import Total, Bonus, Invalid\n\n\ndef run(x: int) -> int:\n"
+                  "    b = Bonus([1], 2).score()\n    if isinstance(x, str):\n        return Invalid([1]).score()\n"
+                  "    return b\n\n\nprint(run(1), Total([2]).score())\n")
+        ir, generators = self.compile(source)
+        self.assertTrue(ir)
+        self.assertEqual(len(generators), 2)
+        self.assertIn("hierlib$Bonus", generators[-1].hierarchies)
+        self.assertNotIn("hierlib$Invalid", generators[-1].hierarchies)
+
     def test_a_called_nested_function_still_admits_at_its_use(self):
         # (the scan skips nested bodies; the first use requests the hierarchy as before)
         source = ("from hierlib import Total, Bonus\n\n\ndef run() -> int:\n    def inner() -> int:\n"
