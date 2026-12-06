@@ -478,11 +478,11 @@ The [CI workflow](../.github/workflows/ci.yml) runs on pull requests (including 
 to `main` and manual dispatch. Pull requests test the branch merged with the then-current
 `main`. A newer PR push cancels its previous run; commits on `main` run to completion.
 Markdown/docs-only PRs run Lint and submission format checks plus a lightweight
-`Verification` check. The legacy DCO job always skips pending branch settings. The x86-64
-bootstrap worker classifies the tested merge commit's changes against its base. The
-documentation plan skips toolchain setup, builds and verification/variant workers.
-The full-only qualification job skips on every PR. Renaming a source file into `docs/`
-still selects code verification.
+`Verification` check. The legacy DCO job always skips, preserving its required check name.
+The x86-64 bootstrap worker classifies the tested merge commit's
+changes against its base. The documentation plan skips toolchain setup, builds and
+verification/variant workers. The full-only qualification job skips on every PR.
+Renaming a source file into `docs/` still selects code verification.
 Classification verifies the immutable event merge SHA and its PR-head parent. If
 GitHub generated that merge against a newer base than the event payload records,
 CI requires code verification and uses the validated merge's first parent for changed-case
@@ -641,9 +641,9 @@ for setup, reporting and artifact upload. A budget-limited report is marked inco
 ### PR budget
 
 A code PR can create **19 workflow job rows**, including the skipped full-only qualification
-and legacy DCO jobs, plus the submission format job. Its separate `Submission format` commit
-status uses no runner. Lint enforces at most **19 jobs across all PR workflows**, **four native
-AOT shards and two workers per other task group**, and **15 minutes per job**
+and legacy DCO jobs, plus the submission format job. Lint enforces at most **19 jobs across
+all PR workflows**, **four native AOT shards and two workers per other task group**, and
+**15 minutes per job**
 (`tools/test_workflow_limits.py`). Path filters cannot hide a matrix
 from the budget. Each test runner uses at most four processes within its worker.
 
@@ -658,9 +658,9 @@ from the budget. Each test runner uses at most four processes within its worker.
 | Contracts | 1 | Complete IR/runtime/FFI and behavioral contract checks. |
 | Compiler GC | 1 | Collector-stressed self-compilation, alone in its job within its own 10-minute bound. |
 | Benchmarks and scaling | 1 | Correctness, scaling's first half, BLAS and large upstream regex. |
-| Full-only qualification | 1 skipped | O1 bootstrap comparison and native archive smoke run on main/manual CI. |
+| Full-only qualification | 1 skipped | O0 bootstrap comparison and native archive smoke run on main/manual CI. |
 | `Verification` | 1 | Confirms the selected plan. For code PRs, checks reports, profiles, selection manifests, counts and job results. |
-| Lint, legacy check and submission format | 3 | Lint includes CPython port preservation and selected Lean kernel/checker controls. DCO always skips; submission format validates metadata and sends an acknowledgment reminder. |
+| Lint, legacy check and submission format | 3 | Lint includes CPython port preservation and selected Lean kernel/checker controls. DCO always skips; submission format validates the title and description. |
 
 `VERIFY_PROFILE=pr tests/verify.sh GROUP` selects this plan; plain `make verify` stays exhaustive.
 `tools/ci_sample.py` selects deterministic representatives and changed/new cases, including
@@ -675,7 +675,7 @@ workflow run and artifact hashes. Runtime caches stay private; Python-free and s
 remain independent. Pip downloads are cached by the pinned dependency files.
 The separate full-run qualification job reuses that run's x86-64 bundle and runs
 `python3 tools/check_bootstrap_tier.py build/ci-bootstrap`.
-It forces the production Make recipe to rebuild with an O1 temporary compiler and an O2 final
+It forces the production Make recipe to rebuild with an O0 temporary compiler and an O2 final
 compiler, using the same checkout and a private runtime cache, with `PYSTACHY_DEBUG_LINES=0` because
 the bundle's `ir` stages have no line tables. All three compiler and all three
 runtime witnesses must match the standard bundle byte for byte; no path normalization is used.
@@ -731,10 +731,10 @@ are unchanged. The PR matrix retains its existing groups and budget.
 A failed group leaves the others running. The aggregate checks are
 `make verify (Linux x86-64, LLVM 18, Python 3.13)` and
 `make verify (Linux ARM64, LLVM 18, Python 3.13)`. For pull requests, maintainers
-verify `Verification` and `make lint (ruff, shellcheck, clang -Wall -Wextra)` on the
-current revision before merging. Branch protection requires both checks, including
-for administrators. Remove the retired DCO check in GitHub settings; until then it
-remains as an always-skipped compatibility job.
+verify `Verification`, `make lint (ruff, shellcheck, clang -Wall -Wextra)` and
+`Submission format` on the current revision before merging. Branch protection should
+require all three checks, including for administrators. The legacy DCO check remains
+always skipped so its existing branch-protection requirement can stay in place.
 [Issue #766](https://github.com/den-run-ai/pystachy/issues/766) records the enforcement
 work; [CONTRIBUTING.md](../CONTRIBUTING.md#ai-assistance-and-review) describes the
 review and submission requirements.
@@ -1179,7 +1179,7 @@ compiler with pip and uv from the exact GitHub commit and verify JIT/AOT outside
 (`tools/compiler_install_smoke.py`). The [Packages workflow](../.github/workflows/packages.yml)
 builds the example and ports source wheels and runs them under CPython, JIT and AOT
 (`tools/package_smoke.py`) on `main` and manual dispatch. Full CI's separate qualification
-job runs release unit tests and native archive smoke after the O1 bootstrap comparison,
+job runs release unit tests and native archive smoke after the O0 bootstrap comparison,
 using the original verified O2 compiler for the archive. Distribution checks stay outside
 PRs; both Linux architectures retain full FFI, stack, ABI, JIT-runner and cache coverage
 in the main/manual verification matrix. The
@@ -1216,11 +1216,17 @@ with the hosted compiler, JIT/AOT, GC stress and a sanitized standalone C probe.
 The [manylinux workflow](../.github/workflows/manylinux.yml) also runs apart from PR CI;
 [older glibc](#older-glibc) describes it.
 
-Contributions use the [contribution-rights policy](../CONTRIBUTING.md#contribution-rights)
-without DCO certification. The existing submission bot sends a one-time,
-non-blocking rights/guidelines/AI acknowledgment reminder on new PRs. The legacy
-DCO workflow always skips; remove it after deleting its required status in
-GitHub branch protection settings.
+Contributions use the [contribution-rights policy](../CONTRIBUTING.md#contribution-rights);
+no workflow certifies or records them. No workflow uses `pull_request_target`, which
+GitHub [blocks by default](https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2/)
+in public repositories from 2 December 2026 (`test_workflow_limits.py` keeps it out).
+The [submission workflow](../.github/workflows/submissions.yml) runs on `pull_request`
+with a read-only token for both same-repository and fork PRs; its job's `Submission format`
+check is the result. The separate [issue workflow](../.github/workflows/issue-submissions.yml)
+runs default-branch code with permission to update issue labels. Their concurrency groups
+are distinct from the retired workflow so migration runs cannot cancel its status update.
+The legacy DCO workflow uses `pull_request` and always skips, preserving its existing
+required check name without certifying contributions.
 
 ## Lessons from reviewed changes
 

@@ -1,4 +1,8 @@
-"""Cap PRs below 20 jobs, AOT at four shards, other groups at two, and jobs at 15 minutes."""
+"""Cap PRs below 20 jobs, AOT at four shards, other groups at two, and jobs at 15 minutes.
+
+Also keep pull_request_target out of every workflow: GitHub blocks it by default in public
+repositories from 2 December 2026, so a check that such a workflow reports never arrives.
+"""
 
 import ast
 from collections import Counter
@@ -216,7 +220,7 @@ class BudgetTests(unittest.TestCase):
 
     def test_budget_sums_workflows_and_both_pr_event_types(self):
         found = self.workflow()
-        found["target.yml"] = {"on": "pull_request_target", "jobs": {"dco": {}}}
+        found["target.yml"] = {"on": "pull_request_target", "jobs": {"metadata": {}}}
         self.assertEqual(sum(require_pr_budget(found).values()), 2)
         found["target.yml"]["on"] = list(PR_EVENTS)
         self.assertEqual(sum(require_pr_budget(found).values()), 3)
@@ -299,6 +303,23 @@ class LimitTests(unittest.TestCase):
     def test_worst_case_pr_job_and_worker_budget(self):
         self.assertTrue(require_pr_budget(workflows()))
 
+    def test_no_workflow_uses_pull_request_target(self):
+        # Brownout runs of the trigger ended in startup_failure without running a job (#1190).
+        found = workflows()
+        self.assertIn("submissions.yml", found)
+        self.assertEqual(sorted(name for name, workflow in found.items()
+                                if "pull_request_target" in workflow.get("on", [])), [])
+
+    def test_retired_dco_keeps_its_skipped_compatibility_check(self):
+        workflow = workflows()["dco.yml"]
+        self.assertEqual(workflow["on"], {"pull_request": {"types": ["opened", "synchronize", "reopened"]}})
+        self.assertEqual(workflow["permissions"], {"contents": "read"})
+        self.assertEqual(list(workflow["jobs"]), ["dco"])
+        job = workflow["jobs"]["dco"]
+        self.assertEqual(job["name"], "DCO certified (fork pull requests)")
+        self.assertEqual(selected_rows(job, job["if"], "pull_request"), [])
+        self.assertEqual(require_pr_budget({"dco.yml": workflow}), {"dco.yml/pull_request/dco": 1})
+
     def test_gc_identity_and_jit_jobs_are_separate_only_in_full_verification(self):
         job = workflows()["ci.yml"]["jobs"]["verification"]
         groups = {f"gc-{kind}-{shard}" for kind in ("ir", "jit") for shard in (0, 1)}
@@ -342,6 +363,25 @@ class LimitTests(unittest.TestCase):
         self.assertNotIn("continue-on-error", qualification)
         self.assertNotIn("pull_request", workflows()["performance.yml"]["on"])
         self.assertNotIn("distribution", jobs)
+
+    def test_only_intel_macos_selects_the_qualified_temporary_bootstrap_tier(self):
+        found = workflows()
+        for filename, name, smoke in (("install.yml", "smoke", "tools/install_smoke.py"),
+                                      ("release.yml", "binaries", "tools/release_smoke.py")):
+            with self.subTest(workflow=filename):
+                job = found[filename]["jobs"][name]
+                self.assertEqual(job["timeout-minutes"], "15")
+                steps = [step for step in job["steps"] if "BOOTSTRAP_AOT_OPT" in step.get("env", {})]
+                self.assertEqual(len(steps), 1)
+                bootstrap = steps[0]
+                self.assertEqual(bootstrap["env"]["BOOTSTRAP_AOT_OPT"],
+                                 "${{ matrix.os == 'macos-15-intel' && '0' || '2' }}")
+                self.assertIn("make", bootstrap["run"].splitlines())
+                self.assertNotIn("continue-on-error", bootstrap)
+                self.assertNotIn("continue-on-error", job)
+                commands = "\n".join(step.get("run", "") for step in job["steps"])
+                self.assertIn(smoke, commands)
+                self.assertIn("make test-install", commands)
 
     def test_lint_overlaps_check_fast_lint_control_suites_and_queued_tasks_on_every_event(self):
         # The three longest suites start first; every other command queues behind them on the

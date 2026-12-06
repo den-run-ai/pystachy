@@ -1,0 +1,9 @@
+equal True
+different True
+member True
+absent True
+prefix True
+flag True
+function True
+known True
+[exit 0]

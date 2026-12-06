@@ -16,7 +16,7 @@ which checks each kind of change needs.
 | Qualify original upstream test methods | [pytest_native_upstream.py](pytest_native_upstream.py), [pytest_native_json_repair.py](pytest_native_json_repair.py) | Original unittest/pytest cases, exact source and case inventories, adapted pytest, generated CPython and native JIT/AOT must agree. See [upstream selections](../tests/upstream/pytest/README.md). |
 | Prove test failures remain failures | [pytest_native_controls.py](pytest_native_controls.py) | Independent seeded success/failure inventory for assertions, aliases, Unicode, numbers, exceptions, fixture cleanup and strict XPASS. Included in `make test-pytest-native`. |
 | Verify compiler and runtime changes | `make verify` | The complete verification plan, including bootstrap, native execution and configuration variants. `tests/verify.sh --list` lists its groups. |
-| Check the temporary bootstrap tier | `python3 tools/check_bootstrap_tier.py build/ci-bootstrap` | Force an O1 temporary/O2 final Make bootstrap and compare all witnesses with a same-checkout verified O2 bundle; preserves the bundle and records diagnostic timings. Use an exclusive checkout. |
+| Check the temporary bootstrap tier | `python3 tools/check_bootstrap_tier.py build/ci-bootstrap` | Force an O0 temporary/O2 final Make bootstrap and compare all witnesses with a same-checkout verified O2 bundle; preserves the bundle and records diagnostic timings. Use an exclusive checkout. |
 | Compare a program with CPython | `make test FILES="tests/programs/AREA/CASE.py"` | JIT/AOT output and status agree with the recorded CPython reference. Use `make test-py` for the hosted compiler. |
 | Check other CPython versions | `make python-versions PYTHONS="..."`, [python_versions.sh](python_versions.sh) | Under each interpreter, the hosted compiler's IR equals stage 1's, a corpus sample passes in JIT/AOT, and the FFI passes with its libpython, skipping only what that interpreter cannot run ([other CPython versions](../docs/testing.md#other-cpython-versions)). |
 | Check the compiler on glibc 2.28 | [manylinux_check.sh](manylinux_check.sh), in the `manylinux_2_28` image | Bootstrap, glibc symbols of the compiler and of what it builds (`linux_abi.py --max-glibc 2.28`), and corpus areas in JIT/AOT ([older glibc](../docs/testing.md#older-glibc)). |
@@ -64,9 +64,9 @@ compatibility tests: compile and execute the API your application uses. See
 [measuring coverage](../docs/stdlib.md#measuring-coverage) for overlays, diagnostic
 stubs and the limits of each measurement.
 
-The metadata-only [submission check](check_submission.py) enforces the
-[issue/PR format](../CONTRIBUTING.md#issues-and-pull-requests) without running PR
-code. Its format/API controls run in Lint (`test_submission.py`).
+The [submission check](check_submission.py) enforces the
+[issue/PR format](../CONTRIBUTING.md#issues-and-pull-requests) on titles and bodies
+alone; it builds and tests nothing. Its format/API controls run in Lint (`test_submission.py`).
 
 ## Local application workers
 
