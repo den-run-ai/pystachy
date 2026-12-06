@@ -127,6 +127,24 @@ class HierarchyAdmissionTests(unittest.TestCase):
                 self.assertTrue(ir)
                 self.assertNotIn("hierlib$Invalid", generators[-1].hierarchies)
 
+    def test_a_function_only_boxed_in_any_admits_nothing(self):
+        # (f's adapter may decline without compiling make_invalid's body: naming a function
+        # reaches no code, so Invalid, whose score() would not compile, stays deferred)
+        source = ("# pystachy: dynamic-any\nfrom typing import Any\nfrom hierlib import Total, make_invalid\n\n"
+                  "f: Any = make_invalid\nprint(Total([2]).score())\n")
+        ir, generators = self.compile(source)
+        self.assertTrue(ir)
+        self.assertNotIn("hierlib$Invalid", generators[-1].hierarchies)
+
+    def test_a_called_function_admits_what_its_body_names(self):
+        # (a direct call by name reaches the callee's body, and a call there reaches its callee)
+        source = ("from hierlib import Total, Bonus\n\n\ndef make() -> int:\n    return Bonus([1], 2).score()\n\n\n"
+                  "def run() -> int:\n    return make()\n\n\nprint(run(), Total([2]).score())\n")
+        _, generators = self.compile(source)
+        self.assertEqual(len(generators), 2)
+        self.assertEqual(generators[0].pipeline.active, "prepare")
+        self.assertIn("hierlib$Bonus", generators[-1].hierarchies)
+
     def test_a_called_nested_function_still_admits_at_its_use(self):
         # (the scan skips nested bodies; the first use requests the hierarchy as before)
         source = ("from hierlib import Total, Bonus\n\n\ndef run() -> int:\n    def inner() -> int:\n"

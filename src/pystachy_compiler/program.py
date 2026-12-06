@@ -1111,13 +1111,28 @@ def named_in(n: Node, out: dict[str, bool], skip_bodies: bool) -> None:
         named_in(k, out, skip_bodies)
 
 
+def called_in(n: Node, out: dict[str, bool]) -> None:
+    # the names that code n calls directly (f(...)), but not in the bodies of the functions,
+    # lambdas and classes it defines: a function that is only named, as a callback or an Any
+    # value, may never run (a boxed function's adapter may decline without compiling its body)
+    if n.kind == "import":
+        return
+    if n.kind == "call" and len(n.kids) > 0 and n.kids[0].kind == "name":
+        out[n.kids[0].s] = True
+    for k in n.kids:
+        if k.kind == "def" or k.kind == "class" or k.kind == "subclass" or k.kind == "lambda":
+            continue
+        called_in(k, out)
+
+
 def gen_admit_named_hierarchies(self, mods: list[Mod]) -> None:
     # Before any code is compiled, the hierarchies that a compiled use of a deferred class would
     # request (request_hierarchy, at its first use: a name, isinstance(), a specialization, an
     # error that names it): those of the deferred classes that code reachable by name from the
     # program's module code names, where their chains are verified from syntax alone. Code is
     # reachable where it runs at import (each module's code outside its functions' and methods'
-    # bodies) or where reachable code names its function. A class's methods are not: naming a
+    # bodies) or where reachable code calls its function by name; a function only named (a
+    # callback, an Any value whose adapter may decline) is not. A class's methods are not: naming a
     # class compiles none of them (an Any constructor adapter may decline, a method may never be
     # called), so a use only there still requests its hierarchy when compiled, as before. The
     # program is prepared again with them, before any function body is compiled, rather than
@@ -1134,27 +1149,35 @@ def gen_admit_named_hierarchies(self, mods: list[Mod]) -> None:
     work: list[str] = []
     for m in mods:
         here: dict[str, bool] = {}
+        work_names: dict[str, bool] = {}
         named_in(m.body, here, True)
+        called_in(m.body, work_names)
         for st in m.body.kids:
             if st.kind == "class" or st.kind == "subclass":
                 # (its class body's own code; naming a class as a base uses no object of it)
                 named_in(st.kids[0] if st.kind == "subclass" else st, here, True)
+                called_in(st.kids[0] if st.kind == "subclass" else st, work_names)
         for x in here:
-            if x not in names:
-                names[x] = True
-                work.append(x)
+            names[x] = True
+        for x in work_names:
+            work.append(x)
     while len(work) > 0:
+        # (a function's body is reached where reachable code calls it by name; one that is only
+        # named, stored in an Any value or passed on, requests what it uses where compiled)
         x = work.pop()
         if x in seen or x not in defs:
             continue
         seen[x] = True
-        called: dict[str, bool] = {}
+        here_names: dict[str, bool] = {}
         # (its body, but not the bodies of the functions and classes it defines, which run only
         # where called: a nested function nothing calls must not admit what it names)
-        named_in(defs[x], called, True)
-        for y in called:
-            if y not in names:
-                names[y] = True
+        named_in(defs[x], here_names, True)
+        for y in here_names:
+            names[y] = True
+        calls: dict[str, bool] = {}
+        called_in(defs[x], calls)
+        for y in calls:
+            if y not in seen:
                 work.append(y)
     # (as request_hierarchy admits them: a chain's verified names, and then the main module's
     # subclasses whose chains are verified)
