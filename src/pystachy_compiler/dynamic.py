@@ -7221,9 +7221,11 @@ def gen_tried_back(self, t: Tried) -> None:
         size = self.instsize.pop()
         if key in f.insts:
             del f.insts[key]
-        self.retainers[who] = self.retainers[who] - size
-        if self.retainers[who] == 0:
-            del self.retainers[who]
+        left = self.retainers[who] - size
+        if left == 0 and who not in self.instwho:
+            del self.retainers[who]  # (the instance that made its entry: one of size 0 may keep it at 0)
+        else:
+            self.retainers[who] = left
     while len(self.undo_names) > z[31]:
         name = self.undo_names.pop()
         old = self.undo_types.pop()
