@@ -371,14 +371,26 @@ class LimitTests(unittest.TestCase):
             with self.subTest(workflow=filename):
                 job = found[filename]["jobs"][name]
                 self.assertEqual(job["timeout-minutes"], "15")
-                steps = [step for step in job["steps"] if "BOOTSTRAP_AOT_OPT" in step.get("env", {})]
+                # The Intel first stage runs in its own job (#1767); the next job finishes
+                # that bootstrap and builds the other platforms whole at the default tier.
+                stage1 = found[filename]["jobs"]["stage1"]
+                self.assertEqual(stage1["runs-on"], "macos-15-intel")
+                self.assertEqual(stage1["timeout-minutes"], "15")
+                self.assertIn("stage1", job["needs"])
+                first = [step for step in stage1["steps"] if "BOOTSTRAP_AOT_OPT" in step.get("env", {})]
+                self.assertEqual(len(first), 1)
+                self.assertEqual(first[0]["env"]["BOOTSTRAP_AOT_OPT"], "0")
+                self.assertIn("make stage1", first[0]["run"].splitlines())
+                self.assertFalse([step for step in job["steps"] if "BOOTSTRAP_AOT_OPT" in step.get("env", {})])
+                steps = [step for step in job["steps"] if "BOOTSTRAP_STAGE1" in step.get("env", {})]
                 self.assertEqual(len(steps), 1)
                 bootstrap = steps[0]
-                self.assertEqual(bootstrap["env"]["BOOTSTRAP_AOT_OPT"],
-                                 "${{ matrix.os == 'macos-15-intel' && '0' || '2' }}")
+                self.assertEqual(bootstrap["env"]["BOOTSTRAP_STAGE1"],
+                                 "${{ matrix.os == 'macos-15-intel' && 'reuse' || '' }}")
                 self.assertIn("make", bootstrap["run"].splitlines())
                 self.assertNotIn("continue-on-error", bootstrap)
                 self.assertNotIn("continue-on-error", job)
+                self.assertNotIn("continue-on-error", stage1)
                 commands = "\n".join(step.get("run", "") for step in job["steps"])
                 self.assertIn(smoke, commands)
                 self.assertIn("make test-install", commands)

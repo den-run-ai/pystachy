@@ -333,8 +333,45 @@ jobs:
           python3 tools/release_gate.py --repository "$GITHUB_REPOSITORY" \
             --commit "$RELEASE_COMMIT" --version "$RELEASE_VERSION" --wait-seconds 600
 
-  binaries:
+  stage1:
+    # As in Installation (#1767), the macOS Intel runner cannot reliably fit setup, the
+    # whole bootstrap and packaging into 15 minutes. Its hosted first stage runs here; its
+    # Binary job reuses it and still checks both fixed points.
     needs: prepare
+    name: Binary stage 1 (macos-x86_64)
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      - name: LLVM 20 (macOS)
+        run: brew install llvm@20
+
+      - name: Hosted first-stage compiler
+        env:
+          # Keep Intel runner headroom without changing the final compiler tier.
+          BOOTSTRAP_AOT_OPT: '0'
+        run: |
+          make stage1
+          tar -czf stage1.tgz build/pystachy1 build/stage1.ll
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: stage1-macos-x86_64
+          path: stage1.tgz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  binaries:
+    needs: [prepare, stage1]
     name: Binary (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -370,14 +407,20 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install llvm@20
 
+      - name: Download the macOS Intel first stage
+        if: matrix.os == 'macos-15-intel'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: stage1-macos-x86_64
+
       - name: Bootstrap, package, and test relocation without Python
         env:
-          # Keep Intel runner headroom without changing the final compiler tier.
-          BOOTSTRAP_AOT_OPT: ${{ matrix.os == 'macos-15-intel' && '0' || '2' }}
+          BOOTSTRAP_STAGE1: ${{ matrix.os == 'macos-15-intel' && 'reuse' || '' }}
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
           RELEASE_TARGET: ${{ matrix.target }}
         run: |
+          if [ "$BOOTSTRAP_STAGE1" = reuse ]; then tar -xzf stage1.tgz && rm stage1.tgz; fi
           make
           python3 -m unittest discover -s tools -p 'test_release*.py'
           make test-install
