@@ -142,6 +142,11 @@ class DeclinedHere(unittest.TestCase):
     def test_a_declined_attempt_leaves_no_boxed_function_type(self):
         self.same(FUNCTIONS)
 
+    def test_a_declined_attempt_takes_back_size_0_instances(self):
+        # (two instances of one class method, each retained with size 0: taking back the second
+        # raised KeyError)
+        self.same((ROOT / "tests/programs/inference/dynany_decline_size0_instances.py").read_text())
+
     def test_back_out_takes_back_what_the_body_made(self):
         # (registries that a body adds to and counters it moves, which the compile again makes
         # anew: an entry left behind would stop it making a reflection record, a dispatcher, an
