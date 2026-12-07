@@ -423,6 +423,69 @@ console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2
                 emit(source.replace(before, after))
 
     @unittest.skipUnless(shutil.which("node"), "node runs the module")
+    def test_generator_one_word_holes_are_set_and_read_in_one_block(self):
+        # A call with a dynamic result writes an identity box to a one-word stack tuple that its
+        # block stores whole first (mem.store) and reads whole after (mem.load), as
+        # tests/programs/inference/dynany_identity_typed.py's generator does: it stays on the
+        # activation's stack. One that a block reads without storing, or a wider tuple stored whole,
+        # is refused as before.
+        source = """module complete {
+  global @result type=int
+  const @name kind=string text=gen
+}
+function @main.init() -> None kind=block {
+entry:
+  %t0 = call callee=@values (int 41) : gen[int]
+  gen.resume (gen[int] %t0)
+  gen.resume (gen[int] %t0)
+  ret
+}
+function @values(seed: int) -> gen[int] coroutine {
+  %h.1 = slot kind=2 : tuple[int]
+entry:
+  %t0 = scalar.bin add (int %a0, int 0) : int
+  gen.start (str @name) -> initial
+initial:
+  ~%t1 ~%t2 = gen.yield (%slot 1) -> after
+after:
+  mem.store (&int %h.1, int %t0)
+  %t5 = rt entry=on_stack (%ptr %h.1) : int
+  %t6 = mem.load (&int %h.1) : int
+  %t8 = scalar.bin add (int %t5, int %t6) : int
+  mem.store (&int @result, int %t8)
+  ~%t9 ~%t10 = gen.ret
+}
+"""
+        script = """
+const mod = new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]));
+const memory = new WebAssembly.Memory({initial: 1});
+let heap = 4096;
+const stack = new WebAssembly.Global({value: "i32", mutable: true}, 2048);
+const seen = [];
+const rt = {__stack_pointer: stack, pys_recursion_state: 0,
+  __indirect_function_table: new WebAssembly.Table({initial: 1, element: "anyfunc"}),
+  pys_recursion_stack_error() { throw Error("stack floor"); },
+  pys_on_stack(p) { seen.push(p); return p < 2048 && p >= stack.value ? 1000n : 0n; },
+  pys_alloc(size) { const base = heap; heap += Number(size); return base; }};
+const instance = new WebAssembly.Instance(mod, {env: {memory, data: 0}, rt});
+instance.exports.init();
+console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2]), true)), seen.length, stack.value);
+"""
+        emitter = T.Emitter(T.parse(source))
+        out = emitter.module()
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "hole.wasm"
+            path.write_bytes(out)
+            run = subprocess.run(["node", "-e", script, str(path), str(emitter.addr["@result"])],
+                                 check=True, capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.stdout.split(), ["1041", "1", "2048"])  # (on the stack, then released)
+        stored_before = source.replace("  mem.store (&int %h.1, int %t0)\n", "").replace(
+            "  gen.start (str @name)", "  mem.store (&int %h.1, int %t0)\n  gen.start (str @name)")
+        for refused in (stored_before, source.replace("tuple[int]", "tuple[int,int]")):
+            with self.subTest(refused=refused[-420:-380]), self.assertRaisesRegex(T.Refused, "generator frame or entry"):
+                emit(refused)
+
+    @unittest.skipUnless(shutil.which("node"), "node runs the module")
     def test_long_chains_of_blocks_and_merges_take_no_recursion(self):
         # 300 if statements in a row (each a merge node the next one's dominator) and 300 blocks
         # that each branch to the next: structured emission keeps its pending work on a stack, so
