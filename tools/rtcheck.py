@@ -2586,6 +2586,9 @@ def fuzz_bytes():
     for s, enc, errs in [(b"\xed\xa0\x80\xff", "utf-8", "surrogatepass"), (b"a\xed\xb0\x80b\xed\xa0\x80\xc3 ", "utf-8", "surrogatepass")]:
         # (a later error raises the exception CPython made for the first, which keeps its arguments)
         same("bytes.decode error", erepr(rt.pys_bytes_decode, bt(s), enc, errs), erepr(lambda: s.decode(enc, errs)), (s, enc, errs))
+    for s in [bytes((i * 37 + 11) & 255 for i in range(4099)), b"\xff" * 2100 + b"a", b"a" * 2047 + b"\x80"]:
+        # (the Latin-1 count of bytes past 0x7F folds its sums every 255 words)
+        same("latin-1 decode", wout(rt.pys_rt_latin1_decode, bt(s)), bref(lambda: s.decode("latin-1")), (len(s),))
     for _ in range(N):
         s = data()
         n = data(3)
@@ -2642,12 +2645,20 @@ def fuzz_bytes():
              bref(lambda: s.hex(bytes_per_sep=per) if hs is None else s.hex(hs, per)), (s, hs, per))
         enc = R.choice(["utf-8", "UTF8", "latin-1", "iso-8859-1", "ascii", "us-ascii", "nope"])
         errs = R.choice(["strict", "replace", "ignore", "backslashreplace", "surrogateescape", "surrogatepass", "xmlcharrefreplace", "nope"])
-        same("bytes.decode", outcome(rt.pys_bytes_decode, bt(s), enc, errs), bref(lambda: s.decode(enc, errs)), (s, enc, errs))
+        same("bytes.decode", wout(rt.pys_bytes_decode, bt(s), enc, errs), bref(lambda: s.decode(enc, errs)), (s, enc, errs))
         same("bytes.decode error", erepr(rt.pys_bytes_decode, bt(s), enc, errs), erepr(lambda: s.decode(enc, errs)), (s, enc, errs))
         t = "".join(R.choice("aé€\U0001d11e \udc80\udcff\ud800'\"\\") for _ in range(R.randrange(6)))
         p = t.encode("utf-8", "surrogatepass").decode("latin-1")
-        same("str.encode", outcome(rt.pys_str_encode, p, enc, errs), bref(lambda: t.encode(enc, errs)), (t, enc, errs))
+        same("str.encode", wout(rt.pys_str_encode, p, enc, errs), bref(lambda: t.encode(enc, errs)), (t, enc, errs))
         same("str.encode error", erepr(rt.pys_str_encode, p, enc, errs), erepr(lambda: t.encode(enc, errs)), (t, enc, errs))
+        # the Latin-1 codec's own loops (runtime.c's Latin-1 files use them): longer texts, runs
+        # below 0x80 between the bytes above it, and now and then a character past U+00FF
+        lat = bytes(R.choice(b"ab \n'\x7f\x80\xe9\xff") for _ in range(R.randrange(40)))
+        same("latin-1 decode", wout(rt.pys_rt_latin1_decode, bt(lat)), bref(lambda: lat.decode("latin-1")), (lat,))
+        w = "".join(R.choice("ab \n'\x7f\x80\xe9\xff" if R.randrange(12) else "\u0100\u20ac\U0001d11e\ud800\udcff") for _ in range(R.randrange(40)))
+        p = w.encode("utf-8", "surrogatepass").decode("latin-1")
+        same("latin-1 encode", wout(rt.pys_rt_latin1_encode, p), bref(lambda: w.encode("latin-1")), (w,))
+        same("latin-1 encode error", erepr(rt.pys_rt_latin1_encode, p), erepr(lambda: w.encode("latin-1")), (w,))
 
 
 def num():
