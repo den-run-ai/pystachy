@@ -3410,6 +3410,69 @@ def pys_str_encode(s: str, encoding: str, errors: str) -> str:
     k = 0 if _rt.null(encoding) else codec_of(encoding)
     if _rt.null(errors):
         errors = "strict"
+    if k == 1:
+        return latin1_encode(s, errors)
+    return encode_text(s, k, errors)
+
+
+def pys_rt_latin1_encode(s: str) -> str:
+    # runtime.c's: the bytes of a write's text to a Latin-1 file, as CPython's strict codec
+    # makes them
+    return latin1_encode(s, "strict")
+
+
+@_rt.unchecked
+def text_raw(n: int) -> str:
+    # a new str of n bytes for its maker to write, its NUL after them written: no cached hash or
+    # count of characters
+    s = pys_rt_raw(_rt.sizeof("Str") + n + 1)
+    _rt.set(s, "Str.len", n)
+    _rt.set(s, "Str.dict_hash", 0)
+    _rt.set(s, "Str.chars1", 0)
+    _rt.put_byte(str_bytes(_rt.as_str(s)), n, 0)
+    return _rt.as_str(s)
+
+
+@_rt.unchecked
+def latin1_encode(s: str, errors: str) -> str:
+    # s.encode("latin-1", errors): where every character is below U+0100, its byte, a byte that
+    # begins no UTF-8 character as it is (one chr() wrote, as u8seq reads it); else encode_text's,
+    # which gives the characters past U+00FF to the error handler
+    if pys_str_isascii(s) == 1:
+        return s
+    n = len(s)
+    p = str_bytes(s)
+    m = n  # the result's length: a byte for each character
+    i = 0
+    while i < n:
+        c = _rt.byte_at(p, i)
+        if c < 0xC2 or c > 0xF4:
+            i += 1  # (ASCII, or a byte that begins no character)
+        elif c < 0xC4 and i + 1 < n and _rt.byte_at(p, i + 1) & 0xC0 == 0x80:
+            m -= 1  # (U+0080 to U+00FF: two bytes, one character)
+            i += 2
+        elif u8seq(s, i, n) == 1:
+            i += 1
+        else:
+            return encode_text(s, 1, errors)
+    r = text_raw(m)
+    q = str_bytes(r)
+    i = 0
+    j = 0
+    while i < n:
+        c = _rt.byte_at(p, i)
+        if c >= 0xC2 and c < 0xC4 and i + 1 < n and _rt.byte_at(p, i + 1) & 0xC0 == 0x80:
+            _rt.put_byte(q, j, ((c & 0x1F) << 6) | (_rt.byte_at(p, i + 1) & 0x3F))
+            i += 2
+        else:
+            _rt.put_byte(q, j, c)
+            i += 1
+        j += 1
+    return r
+
+
+def encode_text(s: str, k: int, errors: str) -> str:
+    # s.encode() by codec k (0 UTF-8, 1 Latin-1, 2 ASCII) and error handler errors
     if pys_str_isascii(s) == 1 or (k == 0 and _rt.find_byte(s, 0xED, 0, len(s)) < 0):
         return s  # (only ED begins a surrogate's bytes)
     limit = 0x80 if k == 2 else 0x100 if k == 1 else 0x110000
@@ -3584,6 +3647,8 @@ def pys_bytes_decode(b: str, encoding: str, errors: str) -> str:
     k = 0 if _rt.null(encoding) else codec_of(encoding)
     if _rt.null(errors):
         errors = "strict"
+    if k == 1:
+        return pys_rt_latin1_decode(b)
     if pys_str_isascii(b) == 1:
         return b
     out: list[str] = []
@@ -3597,12 +3662,6 @@ def pys_bytes_decode(b: str, encoding: str, errors: str) -> str:
         c = _rt.byte(b, i)
         if c < 0x80:
             i += 1
-            continue
-        if k == 1:
-            out.append(b[start:i])
-            u8put(out, c)
-            i += 1
-            start = i
             continue
         m = u8char(b, i, n) if k == 0 else 0
         if m > 0:
@@ -3622,6 +3681,62 @@ def pys_bytes_decode(b: str, encoding: str, errors: str) -> str:
         start = i
     out.append(b[start:])
     return "".join(out)
+
+
+def pys_rt_latin1_decode(b: str) -> str:
+    # b.decode("latin-1"), which never fails
+    if pys_str_isascii(b) == 1:
+        return b
+    return pys_rt_latin1_decode_at(str_bytes(b), len(b))
+
+
+@_rt.unchecked
+def high_bytes(p: _rt.Ptr, n: int) -> int:
+    # how many of the n bytes at p are 0x80 or more: one at a time to an eight-byte boundary,
+    # then a word at a time, whose bytes' high bits gather in the bytes of a sum (of at most 255
+    # words, so that none carries) that two folds add up, then the bytes left
+    h = 0
+    i = 0
+    while i < n and (_rt.addr(p) + i) & 7 != 0:
+        h += _rt.byte_at(p, i) >> 7
+        i += 1
+    while n - i >= 8:
+        w = _rt.offset(p, i)
+        m = (n - i) >> 3
+        if m > 255:
+            m = 255
+        acc = 0
+        for k in range(m):
+            acc = _rt.wrap_add(acc, _rt.lshr(_rt.word(w, k), 7) & 0x0101010101010101)  # (bit 63 a lane's)
+        acc = (acc & 0x00FF00FF00FF00FF) + (_rt.lshr(acc, 8) & 0x00FF00FF00FF00FF)
+        h += _rt.lshr(_rt.wrap_mul(acc, 0x0001000100010001), 48)
+        i += m * 8
+    while i < n:
+        h += _rt.byte_at(p, i) >> 7
+        i += 1
+    return h
+
+
+@_rt.unchecked
+def pys_rt_latin1_decode_at(p: _rt.Ptr, n: int) -> str:
+    # the str of the n bytes at p as Latin-1 decodes them (runtime.c's reads from a Latin-1 file,
+    # from their buffer): each is a character, whose two bytes of UTF-8 one from 0x80 on becomes
+    h = high_bytes(p, n)
+    if h == 0:
+        return pys_str(p, n)
+    r = text_raw(n + h)
+    q = str_bytes(r)
+    j = 0
+    for i in range(n):
+        c = _rt.byte_at(p, i)
+        if c < 0x80:
+            _rt.put_byte(q, j, c)
+            j += 1
+        else:
+            _rt.put_byte(q, j, 0xC0 | (c >> 6))
+            _rt.put_byte(q, j + 1, 0x80 | (c & 0x3F))
+            j += 2
+    return r
 
 
 def decode_error(b: str, start: int, end: int, k: int, errors: str, why: str, first: int, fend: int, fwhy: str) -> tuple[str, int]:

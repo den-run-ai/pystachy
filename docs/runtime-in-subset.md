@@ -570,7 +570,7 @@ container code move; the table gives the state and the order.
 |---|---:|---|
 | Collector and page heap | 870 | Stays. |
 | Exception unwinding and tracebacks | 930 | Stays: the Itanium ABI's tables and personality, and the line tables that a traceback reads. |
-| I/O, processes, time, `select`, `errno`, temporary directories | 2,340 | Stays: system calls and libc streams. Buffering policy and text decoding can move later. |
+| I/O, processes, time, `select`, `errno`, temporary directories | 2,300 | Stays: system calls and libc streams. A Latin-1 file's text is encoded and decoded by `runtime.py`'s codec; buffering policy can move later. |
 | Unicode and other constant tables | 1,390 | Stay as data; `runtime.py` reads them through pure helpers. |
 | Lists and tuples | 305 | `min`/`max`, counted tuples, the sort, the identity companion's searches, pops and inserts, and the pop, searches and sorts of promoting ints are `runtime.py`'s. What is left stays: the companion's gets, sets, appends and materialization with the checks that pin them, and the sort's unwind actions. |
 | Strings | 395 | `chr()`, `ord()` and `%c`, the items, slices, searches and cursors of strs by byte and by code point, with their position hints, the count of code points, the byte scans, and the equality and order of strs are `runtime.py`'s. What is left stays: allocation and owned appends, which the collector's segments size, and float formatting and parsing, which libc does. |

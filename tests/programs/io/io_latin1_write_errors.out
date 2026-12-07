@@ -1,0 +1,14 @@
+UnicodeEncodeError('latin-1', 'a\r\nb\r\n€\r\n', 6, 7, 'ordinal not in range(256)')
+'latin-1' codec can't encode character '\u20ac' in position 6: ordinal not in range(256)
+10
+UnicodeEncodeError('latin-1', 'ok€€zĀ\r\n', 2, 4, 'ordinal not in range(256)')
+'latin-1' codec can't encode characters in position 2-3: ordinal not in range(256)
+UnicodeEncodeError('latin-1', '𝄞', 0, 1, 'ordinal not in range(256)')
+'latin-1' codec can't encode character '\U0001d11e' in position 0: ordinal not in range(256)
+b'caf\xe9\r\n\xff\x80 x\r\n'
+UnicodeEncodeError UnicodeEncodeError('latin-1', 'two☃\n', 3, 4, 'ordinal not in range(256)')
+12
+b'one\xe9\nit\'s \xab\xbb "q"\n'
+145
+145 3 True
+[exit 0]
