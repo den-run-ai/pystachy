@@ -1799,7 +1799,12 @@ companion null or the box of the stored object, so a later read never finds an o
 
 A generator that yields numbers still compiles the program again from the start with every module
 tracking identity, which gives the same IR as before this split: its promise keeps the number's
-companion in tracking code, which such a generator of the other code would not fill.
+companion in tracking code, which such a generator of the other code would not fill. So does an
+object that may reach one, in a field of its class or of a class deriving from it, directly or
+through another object, a container or a tuple: it does not cross as itself
+([test](../tests/programs/inference/dynany_identity_scope_generators.py),
+[nested](../tests/programs/inference/dynany_identity_scope_generators_nested.py),
+[subclass](../tests/programs/inference/dynany_identity_scope_generators_subclass.py)).
 
 Without an identity-inert hint, a program whose main module opts in, or whose every
 module a module that opts in imports, is unaffected; one

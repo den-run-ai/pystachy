@@ -214,6 +214,32 @@ def gen_identity_free(self, t: str) -> bool:
     return False
 
 
+def gen_identity_channel(self, t: str, seen: list[str]) -> bool:
+    # may a value of type t reach a generator whose items hold numbers: its promise keeps an item's
+    # companion only where its generator function's code tracks identity, and dynamic iteration
+    # (@dyn.next) reads one, so such a generator must not cross identity_modules' split, also
+    # inside an object of the program's classes (a field of its class or of a class deriving from
+    # it), a container or a tuple that crosses as itself (identity_crosses, identity_box)
+    u = unopt(t)
+    if u in seen:
+        return False
+    if is_gen(u):
+        return not self.identity_free(gelem(u))
+    inner = seen + [u]
+    if u in self.classes:
+        return any(self.identity_channel(ft, inner) for c in self.classes.values() if self.derives(c.name, u) for ft in c.ftypes.values())
+    if u.startswith("rec["):
+        expanded = self.rec_type(u)
+        return expanded != u and self.identity_channel(expanded, inner)
+    if is_union(u):
+        return any(self.identity_channel(m, inner) for m in umembers(u))
+    if is_list(u) or is_dict(u) or is_set(u) or is_tuple(u) or is_vtuple(u):
+        return any(self.identity_channel(x, inner) for x in targs(u))
+    if is_kw(u):
+        return any(self.identity_channel(x, inner) for x in kw_types(u))
+    return False
+
+
 def gen_identity_inert(self, t: str, seen: list[str], handle: bool = False, value: bool = True, objects: bool = False) -> bool:
     # May a value of type t cross a hinted boundary: what holds no number's identity crosses as
     # it is, and a number where it is a value (value: a call's argument or result, a field's or a
@@ -233,7 +259,8 @@ def gen_identity_inert(self, t: str, seen: list[str], handle: bool = False, valu
     if numeric_identity(u):
         return value
     if u in self.classes:
-        return objects or (handle and self.classes[u].mod in self.idhint)
+        # (an object that may reach a numeric generator does not cross as a handle: identity_channel)
+        return (objects and not self.identity_channel(u, [])) or (handle and self.classes[u].mod in self.idhint)
     if objects and (u in ["file", "exc", "exctype", "env"] or is_clsval(u) or is_fn(u) or is_callable(u)):
         return True  # (other handles: a function keeps the program's calling convention, identity_abi)
     if objects and is_gen(u):
@@ -325,6 +352,14 @@ def gen_identity_box(self, v: Val, t: str) -> None:
     # layout says which of its fields an Any value's reads find a companion in (ClassInfo.fbox),
     # whichever code made it or reads it; a number of a field without one is a new object there
     here = self.fn_home(self.curfn)
+    if t in self.classes and len(self.idoff) > 0:
+        # An object that may reach a numeric generator (identity_channel) keeps none of its
+        # crossings: made an Any value by code that does not track identity, or anywhere if a
+        # class it may be of is such code's, also by a dispatcher whose code is no module's
+        # (here "?"), reading it from another object's field
+        split = (here != "?" and here in self.idoff) or any(c.mod in self.idoff for c in self.classes.values() if self.derives(c.name, t))
+        if split and self.identity_channel(t, []):
+            self.identity_event(f"{t} object holding a generator as an Any value")  # (as before by-value crossings)
     if here == "?" or here not in self.idoff:
         return
     hinted = here in self.idhint

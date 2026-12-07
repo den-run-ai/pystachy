@@ -342,7 +342,9 @@ with patch.object(Gen, 'lower_program', forbidden), patch.object(Gen, 'lower_mod
                 else:
                     self.assertIsNone(first["fallback_reason"])
 
-    def test_typed_toml_callback_reports_actual_full_graph_fallback(self):
+    def test_typed_toml_callback_crosses_identity_split_by_value(self):
+        # A float the typed callback returns to tomllib's dynamic Any code crosses by value:
+        # the program compiles once, and its main module tracks no numeric identity
         program = self.source("import tomllib\ndef parse_float(text: str) -> float:\n"
                               "    value = float(text)\n    return value\n"
                               "print(tomllib.loads('value = 1.5', parse_float=parse_float))\n")
@@ -352,14 +354,43 @@ with patch.object(Gen, 'lower_program', forbidden), patch.object(Gen, 'lower_mod
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual((destination / "llvm.ll").read_bytes(), ordinary.stdout)
         attempts = self.report(destination)["attempts"]
-        self.assertTrue(any(attempt["dynamic_boundary"]["fallback_reason"] == "number as an Any value"
-                            for attempt in attempts))
+        self.assertEqual(len(attempts), 1)
+        final = attempts[0]["dynamic_boundary"]
+        self.assertIsNone(final["fallback_reason"])
+        self.assertFalse(final["full_graph_fallback"])
+        main = next(m for m in final["modules"] if m["name"] == "")
+        self.assertFalse(main["tracks_numeric_identity"])
+        self.assertFalse(main["dynamic_any"])
+        self.assertTrue(any(m["dynamic_any"] and m["tracks_numeric_identity"] and m["name"].startswith("tomllib")
+                            for m in final["modules"]))
+        self.assertEqual(attempts[0]["selected_functions"], 0)
+        for footprint in final["footprints"].values():
+            self.assertEqual(footprint["status"], "completed")
+
+    def test_generator_holder_reports_actual_full_graph_fallback(self):
+        # An object holding a numeric generator does not cross by value: the
+        # generator's promise keeps companions only where its code tracks identity
+        self.source("# pystachy: dynamic-any\nfrom typing import Any\n\n\ndef first(x: Any) -> Any:\n"
+                    "    a = next(x.it)\n    b = next(x.it)\n    return a is b\n", "genholder.py")
+        program = self.source("from typing import Iterator\nfrom genholder import first\n\n\n"
+                              "def count(n: int) -> Iterator[int]:\n    value = n + 1000\n"
+                              "    yield value\n    yield value\n\n\nclass Holder:\n"
+                              "    def __init__(self, n: int) -> None:\n        self.it = count(n)\n\n\n"
+                              "print(first(Holder(7)))\n")
+        ordinary = self.ordinary_ir(program)
+        self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
+        completed, destination = self.inspect(program, args=("--function", "no_matching_function"))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual((destination / "llvm.ll").read_bytes(), ordinary.stdout)
+        attempts = self.report(destination)["attempts"]
         initial, final = [attempt["dynamic_boundary"] for attempt in (attempts[0], attempts[-1])]
+        self.assertEqual(initial["fallback_reason"], "Holder object holding a generator as an Any value")
+        self.assertEqual(attempts[0]["status"], "retry")
         self.assertFalse(next(m for m in initial["modules"] if m["name"] == "")["tracks_numeric_identity"])
         self.assertTrue(final["full_graph_fallback"])
         self.assertTrue(all(module["tracks_numeric_identity"] for module in final["modules"]))
         self.assertFalse(next(m for m in final["modules"] if m["name"] == "")["dynamic_any"])
-        self.assertTrue(any(m["dynamic_any"] and m["name"].startswith("tomllib") for m in final["modules"]))
+        self.assertTrue(next(m for m in final["modules"] if m["name"] == "genholder")["dynamic_any"])
         self.assertEqual(attempts[-1]["selected_functions"], 0)
         for footprint in final["footprints"].values():
             self.assertEqual(footprint["status"], "completed")
