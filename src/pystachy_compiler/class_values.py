@@ -341,12 +341,23 @@ def gen_class_value_chain(self, c: str, top: str) -> list[str]:
     # class object of type[top] may be: an ordinary class's own and its bases'. Any class's
     # class object (type[object]) may be a builtin class's as well: that of a value that is no
     # object of the program (int's of an int, bool's and int's of a bool, NoneType's of None),
-    # tuple's of a named tuple, and object's of every value
+    # tuple's of a named tuple, the builtin container's of a class deriving from one (list's of
+    # C(list[int])), int's of an IntEnum or IntFlag member, str's of a StrEnum member, and
+    # object's of every value
     recs: list[str] = []
     if self.class_value_named(c):
         recs = [self.refl_record(b) for b in self.class_value_bases(c, top)]
         if top == "object" and c in self.nts:
             recs.append(self.class_value_builtin_record("tuple"))
+        if top == "object" and self.bkind(c) != "":
+            recs.append(self.class_value_builtin_record(self.bkind(c)))  # (C(list[int]): a list's too)
+    elif top == "object" and c in self.classes and self.classes[c].node.line in ENUMCLASSES:
+        # (an enum class's class object is its EnumType object, no class object a type[object]
+        # value holds; CPython's IntEnum and IntFlag members are ints, a StrEnum's strs)
+        for kind in ["enum$IntEnum", "enum$IntFlag", "enum$StrEnum"]:
+            name = "str" if kind == "enum$StrEnum" else "int"
+            if kind in self.classes and self.derives(c, kind) and self.class_value_builtin_record(name) not in recs:
+                recs.append(self.class_value_builtin_record(name))
     elif c == "None":
         recs = [self.refl_record("None")]
     elif top == "object" and c not in self.classes:
