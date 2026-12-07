@@ -11,6 +11,10 @@ Gen.discover_again compiles discover again in place where its joins were first r
 relies on Gen.round_back restoring everything discover changed (#1804). With --round, every
 completed discover is rewound and compiled again: state and IR must match. Its negative control
 does not rewind and must be caught.
+
+program.py's gen_admit_program runs admission again in place where it asks for more hierarchies,
+after gen_admission_back takes back what it made. With --admit, every completed admission is
+taken back and run again: state and IR must match. Its negative control takes nothing back.
 """
 from pathlib import Path
 import subprocess
@@ -37,6 +41,17 @@ ROUNDS = ["tests/programs/classes/builtin_dict_basic.py",
           "tests/programs/classes/template_subclass_class_method.py",
           "tests/programs/classes/template_subclass_imported.py",
           "tests/programs/inference/dynany_class_boxes_module.py"]
+
+# (admissions that ask for hierarchies, in place: by a main-module class, by a constructor's
+# parameter, and by admit_named_hierarchies for pathlib and a template subclass; and programs
+# whose admission rewrites syntax, a generic base and a sentinel's annotated assignment, which
+# gen_admission_back undoes)
+ADMITS = ["tests/programs/classes/constructor_dependency_alias.py",
+          "tests/programs/classes/abc_set.py",
+          "tests/programs/library/lib_pathlib_subclass.py",
+          "tests/programs/classes/template_subclass_imported.py",
+          "tests/programs/classes/generic_base_init.py",
+          "tests/programs/classes/object_sentinel_params.py"]
 
 
 def backout(*args):
@@ -66,6 +81,20 @@ class Backout(unittest.TestCase):
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr[-2000:])
         self.assertIn("DIFF " + ROUNDS[0], done.stdout)
         self.assertIn("compiles differ", done.stdout)
+
+
+    def test_taken_back_admission_gives_back_its_state(self):
+        programs = [p for p in ADMITS if (ROOT / p).exists()]
+        self.assertGreaterEqual(len(programs), 4)
+        done = backout("--admit", "--state", "--jobs", "2", *programs)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr[-2000:])
+        self.assertIn(f"{len(programs)} of {len(programs)} programs compile the same", done.stdout)
+
+    def test_control_without_admission_back_differs(self):
+        done = backout("--admit", "--state", "--control", ADMITS[0])
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr[-2000:])
+        self.assertIn("DIFF " + ADMITS[0], done.stdout)
+        self.assertIn("state g.classes", done.stdout)
 
 
 if __name__ == "__main__":
