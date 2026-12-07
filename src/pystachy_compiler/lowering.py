@@ -1,6 +1,6 @@
 """Lowering component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.diagnostics import fail, int_program
+from src.pystachy_compiler.diagnostics import dynamic_program, fail, int_program
 from src.pystachy_compiler.ir import Blk, IFn, Ins, Val, slot_register, tmpname, one_num
 from src.pystachy_compiler.symbols import ClassInfo
 from src.pystachy_compiler.lower_module import const_slot, struct_types
@@ -49,7 +49,7 @@ def gen_lower(self, fn: IFn) -> None:
     prologue = len(o)
     self.ftags = {}  # (its own numbers: another function's %tN is no field address of this one)
     if fn.coro:
-        o.append(f"  %coro.promise = alloca [{promise_slots(self.gproto, generator_identity(gelem(fn.f.ret), self.fn_identity(fn.f)))} x i64], align 8")
+        o.append(f"  %coro.promise = alloca [{promise_slots(self.gproto, generator_identity(gelem(fn.f.ret), dynamic_program()))} x i64], align 8")
         self.coros = True
     for i in fn.slots:
         r = slot_register(i)
@@ -603,7 +603,7 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
         o.append("coro.begin:")
         o.append(f"  %coro.frame = phi ptr [null, %{self.lowblk}], [%coro.mem, %coro.alloc]")
         o.append("  %coro.hdl = call ptr @llvm.coro.begin(token %coro.id, ptr %coro.frame)")
-        o.append(f"  store [{promise_slots(self.gproto, generator_identity(gelem(fn.f.ret), self.fn_identity(fn.f)))} x i64] zeroinitializer, ptr %coro.promise")
+        o.append(f"  store [{promise_slots(self.gproto, generator_identity(gelem(fn.f.ret), dynamic_program()))} x i64] zeroinitializer, ptr %coro.promise")
         o.append(f"  %coro.name = getelementptr i64, ptr %coro.promise, i64 {GENNAME}")
         o.append(f"  store ptr {i.a[0].v}, ptr %coro.name")
         if self.gproto:
@@ -663,8 +663,11 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
 
 def promise_slots(gproto: bool, identity: bool = False) -> int:
     # the i64 slots of a generator's promise (specs.GENSLOTS): seven in a program that uses send()
-    # or throw(), nine where a module opts in to promoting ints; tracked numeric
-    # yields append one nullable scanned identity box after those words.
+    # or throw(), nine where a module opts in to promoting ints; numeric yields of a program that
+    # uses dynamic Any append one nullable scanned identity box after those words, in code that
+    # tracks identity or not (identity_modules): such code leaves it null, so that tracking code
+    # that iterates its generator (@dyn.next, a yield from) reads an item without one, which it
+    # boxes as a new object, as a number that crosses by value (docs/dynamic-any.md#identity-scope)
     return generator_slots(gproto, int_program(), identity)
 
 def gen_invoke(self, c: str, i: Ins) -> str:

@@ -66,6 +66,12 @@ def collect(generation: int = 2) -> int:
     return 0
 
 
+def _safepoint() -> None:
+    # Pystachy's own, which CPython's gc lacks: a collection if one is due, where the compiler
+    # built as Wasm may collect (src/pystachy_compiler/utils.py's safepoint)
+    __pys_gc_safepoint()
+
+
 # set_debug() and set_threshold() take their arguments by position only, as CPython's C functions
 # do, which raise TypeError where a call passes a keyword or another number of arguments: so do
 # these, as the call runs (a positional-only parameter would make a keyword a compile-time error).

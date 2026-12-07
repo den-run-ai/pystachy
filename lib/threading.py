@@ -188,7 +188,10 @@ class _RLock:
         self._owner = None
         self._count = 0
 
-    def acquire(self, blocking=True, timeout=-1):
+    # Pystachy port: the result annotated as the union of its returns (1 where this thread owns
+    # the lock, else the bool of _thread's acquire()), which inference would otherwise find only by
+    # compiling each program that imports threading a second time (#1804)
+    def acquire(self, blocking=True, timeout=-1) -> bool | int:
         """Acquire a lock, blocking or non-blocking.
 
         When invoked without arguments: if this thread already owns the lock,

@@ -423,6 +423,69 @@ console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2
                 emit(source.replace(before, after))
 
     @unittest.skipUnless(shutil.which("node"), "node runs the module")
+    def test_generator_one_word_holes_are_set_and_read_in_one_block(self):
+        # A call with a dynamic result writes an identity box to a one-word stack tuple that its
+        # block stores whole first (mem.store) and reads whole after (mem.load), as
+        # tests/programs/inference/dynany_identity_typed.py's generator does: it stays on the
+        # activation's stack. One that a block reads without storing, or a wider tuple stored whole,
+        # is refused as before.
+        source = """module complete {
+  global @result type=int
+  const @name kind=string text=gen
+}
+function @main.init() -> None kind=block {
+entry:
+  %t0 = call callee=@values (int 41) : gen[int]
+  gen.resume (gen[int] %t0)
+  gen.resume (gen[int] %t0)
+  ret
+}
+function @values(seed: int) -> gen[int] coroutine {
+  %h.1 = slot kind=2 : tuple[int]
+entry:
+  %t0 = scalar.bin add (int %a0, int 0) : int
+  gen.start (str @name) -> initial
+initial:
+  ~%t1 ~%t2 = gen.yield (%slot 1) -> after
+after:
+  mem.store (&int %h.1, int %t0)
+  %t5 = rt entry=on_stack (%ptr %h.1) : int
+  %t6 = mem.load (&int %h.1) : int
+  %t8 = scalar.bin add (int %t5, int %t6) : int
+  mem.store (&int @result, int %t8)
+  ~%t9 ~%t10 = gen.ret
+}
+"""
+        script = """
+const mod = new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]));
+const memory = new WebAssembly.Memory({initial: 1});
+let heap = 4096;
+const stack = new WebAssembly.Global({value: "i32", mutable: true}, 2048);
+const seen = [];
+const rt = {__stack_pointer: stack, pys_recursion_state: 0,
+  __indirect_function_table: new WebAssembly.Table({initial: 1, element: "anyfunc"}),
+  pys_recursion_stack_error() { throw Error("stack floor"); },
+  pys_on_stack(p) { seen.push(p); return p < 2048 && p >= stack.value ? 1000n : 0n; },
+  pys_alloc(size) { const base = heap; heap += Number(size); return base; }};
+const instance = new WebAssembly.Instance(mod, {env: {memory, data: 0}, rt});
+instance.exports.init();
+console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2]), true)), seen.length, stack.value);
+"""
+        emitter = T.Emitter(T.parse(source))
+        out = emitter.module()
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "hole.wasm"
+            path.write_bytes(out)
+            run = subprocess.run(["node", "-e", script, str(path), str(emitter.addr["@result"])],
+                                 check=True, capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.stdout.split(), ["1041", "1", "2048"])  # (on the stack, then released)
+        stored_before = source.replace("  mem.store (&int %h.1, int %t0)\n", "").replace(
+            "  gen.start (str @name)", "  mem.store (&int %h.1, int %t0)\n  gen.start (str @name)")
+        for refused in (stored_before, source.replace("tuple[int]", "tuple[int,int]")):
+            with self.subTest(refused=refused[-420:-380]), self.assertRaisesRegex(T.Refused, "generator frame or entry"):
+                emit(refused)
+
+    @unittest.skipUnless(shutil.which("node"), "node runs the module")
     def test_long_chains_of_blocks_and_merges_take_no_recursion(self):
         # 300 if statements in a row (each a merge node the next one's dominator) and 300 blocks
         # that each branch to the next: structured emission keeps its pending work on a stack, so
@@ -1272,7 +1335,9 @@ for (const data of [64, 128]) {
   const @dbf kind=dynfloat refs=[@pys_dyntype_float] items=(float 2.5)
   const @dbs kind=dynbox refs=[@pys_dyntype_str @s.0]
   const @dt.P kind=dyntype refs=[@s.1 @s.0 null null null null] items=(int 8, int 0, int 37)
-  const @dt.G kind=dyntype refs=[@s.1 @s.0 null @it @it] items=(int 9, int -1, int 0)
+  const @dt.G kind=dyntype refs=[@s.1 @s.0 null @do.G @dr.G] items=(int 9, int -1, int 0)
+  const @do.G kind=dynops refs=[@it @it null]
+  const @dr.G kind=dynrefl refs=[@s.0 @s.1]
 }
 function @main.init() -> None kind=block {
 entry:
@@ -1287,7 +1352,8 @@ entry:
     def test_dynamic_constants_use_wasm32_records_and_the_runtime_s_data(self):
         # runtime.c's Dyn {DynType *t; I v;} and DynType at wasm32's offsets (RTRECORDS). A
         # reference to the runtime's data (rtdata) is the start function's to store, since that
-        # data is the reactor's; a DynType's iter and next are table indices, as callbacks are
+        # data is the reactor's; a DynType points to its DynOps, whose iter and next are table
+        # indices, as callbacks are, and to its DynRefl
         emitter = T.Emitter(T.parse(self.DYNAMIC))
         module = bytes(emitter.module())
         a = emitter.addr
@@ -1299,12 +1365,16 @@ entry:
         self.assertEqual(emitter.rtdata_refs, [(a["@dbi"], "@pys_dyntype_int"), (a["@dbf"], "@pys_dyntype_float"),
                                                (a["@dbs"], "@pys_dyntype_str")])
         self.assertIn(a["@dbs"] + 8, emitter.relocs)
-        self.assertEqual(emitter.callbacks["@it"], [a["@dt.G"] + 40, a["@dt.G"] + 44])
+        self.assertEqual(struct.unpack_from("<II", emitter.data, a["@dt.G"] + 40), (a["@do.G"], a["@dr.G"]))
+        self.assertIn(a["@dt.G"] + 40, emitter.relocs)
+        self.assertEqual(struct.unpack_from("<II", emitter.data, a["@dr.G"]), (a["@s.0"], a["@s.1"]))
+        self.assertEqual(emitter.callbacks["@it"], [a["@do.G"], a["@do.G"] + 4])
+        self.assertEqual(struct.unpack_from("<I", emitter.data, a["@do.G"] + 8), (0,))  # (no __len__)
         if shutil.which("node"):
             script = """
 const assert = require('node:assert/strict');
 const mod = new WebAssembly.Module(require('node:fs').readFileSync(process.argv[1]));
-const [dbi, dbs, dtg] = process.argv.slice(2).map(Number);
+const [dbi, dbs, dtg, dog] = process.argv.slice(2).map(Number);
 const memory = new WebAssembly.Memory({initial: 1});
 const words = new DataView(memory.buffer);
 const table = new WebAssembly.Table({element: 'anyfunc', initial: 1});
@@ -1315,17 +1385,18 @@ const instance = new WebAssembly.Instance(mod, {env: {memory, data: 1024}, rt: {
 assert.equal(words.getUint32(1024 + dbi, true), 400);
 assert.equal(words.getUint32(1024 + dbs, true), 600);
 assert.equal(words.getBigInt64(1024 + dbi + 8, true), 1000n);
-assert.equal(words.getUint32(1024 + dtg + 40, true), 1);
-assert.equal(words.getUint32(1024 + dtg + 44, true), 1);
+assert.equal(words.getUint32(1024 + dtg + 40, true), dog);  // (block-relative: the loader relocates it)
+assert.equal(words.getUint32(1024 + dog, true), 1);
+assert.equal(words.getUint32(1024 + dog + 4, true), 1);
 assert.equal(table.get(1)(123), 123);
 """
             with tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / "dynamic.wasm"
                 path.write_bytes(module)
-                subprocess.run(["node", "-e", script, str(path), str(a["@dbi"]), str(a["@dbs"]), str(a["@dt.G"])],
+                subprocess.run(["node", "-e", script, str(path), str(a["@dbi"]), str(a["@dbs"]), str(a["@dt.G"]), str(a["@do.G"])],
                                check=True, timeout=10)
         for before, after, reason in (
-            ("@it(a: dyn) -> dyn", "@it(a: dyn) -> int", "DynType callback @it must take"),
+            ("@it(a: dyn) -> dyn", "@it(a: dyn) -> int", "DynOps callback @it must take"),
             ("refs=[@pys_dyntype_int]", "refs=[@pys_dyntype_bool]", "reference to @pys_dyntype_bool"),
         ):
             with self.subTest(after=after), self.assertRaisesRegex(T.Refused, reason):

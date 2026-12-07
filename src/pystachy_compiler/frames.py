@@ -1,8 +1,26 @@
 """Code-generator state records of the self-hosting Pystachy compiler."""
 from __future__ import annotations
 from src.pystachy_compiler.ir import Blk, IFn, Loop, Try, Val
-from src.pystachy_compiler.symbols import FnInfo
+from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.syntax import Node
+
+
+class DMemo:
+    # what Gen.dmemo remembers of a node for the statement being compiled (Node.memo is its index
+    # + 1): its dry-run type (Gen.dyn_dry, once dried), whether it holds an empty display that
+    # nothing in it types (Gen.dyn_untyped_empty: -1 until asked) and the names that its :=
+    # expressions bind (Gen.dyn_walrus, once walked). A display nested n deep asks each of these
+    # of its items again at each level that compiles it, which without them took time cubic in n.
+    # The dry run's narrowing is kept with its type (Gen.dyn_narrowing): only where that holds
+    # again does a dry run take the type for the item's compilation (Gen.dyn_dried)
+    def __init__(self, n: Node) -> None:
+        self.n = n
+        self.dry = ""
+        self.dried = False
+        self.narrowing = "\t"
+        self.empty = -1
+        self.walrus: list[str] = []
+        self.walked = False
 
 
 class IterArg:
@@ -173,10 +191,86 @@ class Frame:
         self.stkkey = Node("", "", 0)
         self.reflcopies = 1
         self.stmtexpr: Node | None = None
-        self.dmemo: list[Node] = []
-        self.dmemot: list[str] = []
+        self.dmemo: list[DMemo] = []
         self.n = 0
         self.cur = ""
         self.term = False
         self.line = 0
         self.curfn = curfn
+
+
+class Round:
+    # What discover starts from (Gen.round_mark): where it ends with joins that only its own code
+    # read, it is compiled again from this in the same generator with them (Gen.discover_again),
+    # as the program's next pass would compile it, instead of the program from its start (#1804).
+    # t is a function body's start (tried_back takes its registries back); the rest is what no
+    # body's back-out takes back: the state discover's own code sets, and fields of the records
+    # declarations made, which code writes as it compiles
+    def __init__(self, t: Tried) -> None:
+        self.t = t
+        self.sizes: list[int] = []  # (inited, adrets, reds, refltexts, classes, specdone, nts, lazy, funcs, lazyat)
+        self.dynsig = ""
+        self.ntag = 0
+        self.lambdas = 0  # (syntax.LAMBDAS[0], which discover_again requires unchanged)
+        self.nonepending: dict[str, bool] = {}
+        self.elsebrks: list[dict[str, str]] = []
+        self.gencallf: FnInfo | None = None
+        self.gencall = ""
+        # (made once and then reused: what made them, a global or a constant, the rewind takes back)
+        self.declflag = False
+        self.exctree = ""
+        self.ntdflts: dict[str, str] = {}
+        self.clsann = -1
+        self.clsused: dict[int, bool] = {}
+        # (by function or global: empty returns' holes and their adopted types, guesses, key kinds)
+        self.qret: dict[str, str] = {}
+        self.qholes: dict[str, list[int]] = {}
+        self.qforward: dict[str, bool] = {}
+        self.qused: dict[str, str] = {}
+        self.qroot: dict[str, FnInfo] = {}
+        self.guessed: dict[str, str] = {}
+        self.gkk: dict[str, str] = {}
+        self.origin: dict[str, str] = {}
+        self.twin_of: dict[str, str] = {}
+        self.twin_set: dict[str, list[str]] = {}
+        self.fns: list[FnInfo] = []
+        self.lastikey: list[str] = []
+        self.mayd: list[int] = []
+        self.keyread: list[int] = []
+        self.idnames: list[dict[str, bool]] = []
+        self.stk: list[int] = []
+        self.stknames: list[dict[str, bool]] = []
+        self.cls: list[ClassInfo] = []
+        self.specs: list[dict[str, str]] = []
+        self.nspec: list[int] = []
+
+
+class Tried:
+    # what compiling a function body starts from (Gen.tried): where an optional attempt made in it
+    # (Gen.xtry) fails, the body is compiled again from this, with that attempt declined
+    # (Gen.redeclined), as the program's next pass would compile it
+    def __init__(self, previous: str, fr: Frame) -> None:
+        self.attempt = ""  # (the attempt that failed in it)
+        self.previous = previous  # (xtry as it started: the attempt it is compiled in, if any)
+        self.fr = fr
+        self.building: dict[str, bool] = {}
+        self.making = 0
+        self.specing: dict[str, str] = {}
+        self.declined: dict[str, bool] = {}  # (newx as it started)
+        # the sizes of the registries and logs that only grow, and the counters and flags it may
+        # change (Gen.tried_back)
+        self.sizes: list[int] = []
+        self.counts: list[int] = []
+        self.anyopt = False
+        self.convedge = ""
+        # (what is made once and then reused, whose global or constant the back-out takes back:
+        # Gen.exctree, declflag and the size of ntdflts)
+        self.exctree = ""
+        self.declflag = False
+        self.ntdflts = 0
+        # (Gen.soft and Gen.mcall as it started: the nodes code compares with by identity)
+        self.soft = Node("", "", 0)
+        self.mcall: Node | None = None
+        # (Gen.hintn as it started, and the joins found before it: newhints)
+        self.hintmark = 0
+        self.joins: dict[str, str] = {}

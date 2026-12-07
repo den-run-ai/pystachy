@@ -1957,12 +1957,15 @@ class _FormatSpec:
         self.no_neg_0 = False
         self.alt = False
         self.zeropad = False
-        self.width = 0
+        # Pystachy port: the width and the cursor locals annotated int, a promoting int in this
+        # module, which int() of the text and i += 1 make them: inference would otherwise find
+        # that only by compiling each program that formats a Decimal a second time (#1804)
+        self.width: int = 0
         self.separator = ""
         self.precision = -1
         self.kind = ""
         n = len(text)
-        i = 0
+        i: int = 0
         explicit = False
         if n >= 2 and text[1] in "<>=^":
             self.fill = text[0]
@@ -1985,7 +1988,7 @@ class _FormatSpec:
         if i < n and text[i] == "0":
             self.zeropad = True
             i += 1
-        start = i
+        start: int = i
         while i < n and text[i].isdecimal() and not (i == start and text[i] == "0"):
             i += 1
         if i > start:
@@ -1995,7 +1998,7 @@ class _FormatSpec:
             i += 1
         if i < n and text[i] == ".":
             start = i + 1
-            j = start
+            j: int = start
             while j < n and text[j].isdecimal():
                 j += 1
             if j == start:

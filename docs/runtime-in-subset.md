@@ -265,7 +265,8 @@ at a time so, as their C did.
 A record is one of `runtime.c`'s structs, listed with its fields in `RTRECORDS`
 (`specs.py`): `Str`, `List`, `VTuple`, `Dict`, `Set`, the text `Buf` that `repr` grows, a
 dynamic value's `Dyn` and `DynType`, a class's reflection records (`ReflRec`, `ReflName`,
-`ReflField`), an exception class's `ExcClass` and a promoting int's two words, `Big`. The
+`ReflField`), an exception class's `ExcClass`, a promoting int's two words, `Big`, and the
+size of its digits, `Mpz`, whose 30-bit digits follow in 32-bit slots (`i32_at`). The
 compiler addresses a field
 through the record's LLVM type, so the target's layout places it; wasm32's four-byte
 pointers need no second spelling. `tools/check_runtime.py` compares each record with the
@@ -569,13 +570,13 @@ container code move; the table gives the state and the order.
 |---|---:|---|
 | Collector and page heap | 870 | Stays. |
 | Exception unwinding and tracebacks | 930 | Stays: the Itanium ABI's tables and personality, and the line tables that a traceback reads. |
-| I/O, processes, time, `select`, `errno`, temporary directories | 2,340 | Stays: system calls and libc streams. Buffering policy and text decoding can move later. |
+| I/O, processes, time, `select`, `errno`, temporary directories | 2,300 | Stays: system calls and libc streams. A Latin-1 file's text is encoded and decoded by `runtime.py`'s codec; buffering policy can move later. |
 | Unicode and other constant tables | 1,390 | Stay as data; `runtime.py` reads them through pure helpers. |
-| Lists and tuples | 365 | `min`/`max`, counted tuples, the sort, the identity companion's searches, pops and inserts, and the pop and searches of promoting ints are `runtime.py`'s. What is left stays: the companion's gets, sets, appends and materialization with the checks that pin them, the sort's unwind actions, and the promoting ints' sorts until `mpz/` moves. |
+| Lists and tuples | 305 | `min`/`max`, counted tuples, the sort, the identity companion's searches, pops and inserts, and the pop, searches and sorts of promoting ints are `runtime.py`'s. What is left stays: the companion's gets, sets, appends and materialization with the checks that pin them, and the sort's unwind actions. |
 | Strings | 395 | `chr()`, `ord()` and `%c`, the items, slices, searches and cursors of strs by byte and by code point, with their position hints, the count of code points, the byte scans, and the equality and order of strs are `runtime.py`'s. What is left stays: allocation and owned appends, which the collector's segments size, and float formatting and parsing, which libc does. |
 | Descriptor walks' services | 230 | Stays: the marks of reprs under way, boxes, reflection records and the errors formatted without allocating. The walks are `runtime.py`'s. |
-| Dynamic values | 1,280 | Next: boxes, dispatch, the `Any` operators and their hashes; the keys that a descriptor describes, and their probes, are `runtime.py`'s. |
-| Promoting ints and `math` | 960 | Last: needs `mpz/` beside it. libm wrappers keep their LLVM-specific guards. |
+| Dynamic values | 375 | `==`, `!=`, the orderings, the hashes and the truth of `Any` values are `runtime.py`'s, and so are their `len()`, items, membership, slices, list methods, `dict.update` and arithmetic: the binary, in-place and unary operators, `abs()` and `round()` (a promoting int's operands go through the promoting ints' functions). So is their iteration (`DynIter`, a record), with `iter()`, `next()`, `reversed()` and range iterators; `runtime.c` keeps a new iterator's allocation and the calls of a class's `__iter__` and `__next__` through its `DynType`'s function pointers. So are `list(x)`, unpacking, `str.join()`'s items and a list's extend by an iterable, which drive an iterator, `int()`, `float()` and `math.floor`/`ceil`/`trunc` of a box, and a set's methods by an `Any` value. So is argument binding (`*args`, `**kwargs` and keyword merges); its errors name a callee and a key through the program's functions, which `runtime.c`'s `pys_rt_dyn_call_text` calls. The boxes, the `DynType`s and the tests of a box's type (`pys_dyn_isa`, `pys_dyn_role_isa`) stay: `tools/lean_boundary` models those tests and reads `pys_dyn_ref` and `gc_box`'s C. |
+| Promoting ints and `math` | 685 | The promoting ints' operations, comparisons, conversions to and from floats and strs, rounding, hashes, `format()`, `pow()` with a modulus and `sum()` are `runtime.py`'s, on `mpz/`'s values, whose size and digits it reads as the `Mpz` record. `mpz/`'s arithmetic stays in C: it is self-contained and pointer-free, and release packaging takes its license notice from the file. libm wrappers keep their LLVM-specific guards. |
 
 Each step adds the records it needs to `RTRECORDS` and removes the accessors that
 `runtime.c` then no longer has to export. What a section still needs from runtime mode
@@ -587,6 +588,7 @@ decides its place in the order:
 | The address of a static | The one-byte strs, the table of text position hints, the sentinels, dynamic values (each builtin type's descriptor and the small ints' boxes). Accessor functions stand in today. |
 
 A result of two words, which promoting ints return (a 64-bit part and an `Mpz`), runtime
-mode has: the dict and set entry points that return one are `runtime.py`'s. So it has a
+mode has: the promoting ints' functions, and the dict and set entry points that return one,
+are `runtime.py`'s. So it has a
 record in a function's frame, which the sort's merge state needs next. Named integer
 constants at module level would also replace the repeated literals.

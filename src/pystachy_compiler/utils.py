@@ -1,5 +1,6 @@
 """Utils component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
+import gc
 import os
 import sys
 import time
@@ -39,7 +40,7 @@ from src.pystachy_compiler.specs import (
     RTRECORDS,
     RTSYM,
 )
-from src.pystachy_compiler.syntax import Node
+from src.pystachy_compiler.syntax import Node, put_s
 
 
 def generator_identity(t: str, tracking: bool) -> bool:
@@ -53,6 +54,18 @@ def generator_slots(protocol: bool, promoting: bool, identity: bool) -> int:
     # their old extent. The whole frame comes from scanned coroutine storage.
     base = GENSLOTSB if promoting else GENSLOTSX if protocol else GENSLOTS
     return base + (1 if identity else 0)
+
+
+def safepoint() -> None:
+    # A point where the compiler built as Wasm may collect: its runtime collects nowhere else
+    # (wasm/build.sh compiler-wasm), so wasm/spill_roots.py keeps frames only on the calls that
+    # can reach one. Between statements, after each module's parse, for each function the
+    # optimizing and exception passes finish, and for each function and each phase of one that
+    # the Wasm backend converts or emits: speculative compiling (dry) keeps what it restores
+    # reachable. Natively a collection if one is due, which allocation has already started;
+    # CPython runs none
+    if sys.implementation.name == "pystachy":
+        gc._safepoint()  # type: ignore[attr-defined]  # (lib/_pystachy_gc.py's: CPython's gc has none)
 
 
 def timing_start() -> float:
@@ -1283,6 +1296,20 @@ def holds_dyn(t: str) -> bool:
     return t == "dyn" or "[dyn" in t or ",dyn" in t
 
 
+def typed_choice(want: str, kind: str) -> bool:
+    # is want a union of typed lists (kind "list") or dicts ("dict"), and None, of which no member
+    # holds Any values: a display of mixed items there is one of them, as in a module that does
+    # not opt in, never a container of Any values, which no member takes
+    if not is_union(unopt(want)):
+        return False
+    for m in umembers(unopt(want)):
+        if m == "None":
+            continue
+        if not (is_list(m) if kind == "list" else is_dict(m)) or holds_dyn(m) or "?" in m:
+            return False
+    return True
+
+
 def contains_typed_vtuple(t: str) -> bool:
     # Boxing converts fixed tuple/union/optional leaves recursively, but a typed
     # variadic tuple has no box conversion yet (except the canonical Any tuple).
@@ -1438,7 +1465,7 @@ def clone(n: Node) -> Node:
 def rename(n: Node, name: str, to: str) -> None:
     # the reads of name in n read to instead (a class method's cls is its class)
     if n.kind == "name" and n.s == name:
-        n.s = to
+        put_s(n, to)
     for k in n.kids:
         rename(k, name, to)
 

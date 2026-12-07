@@ -70,7 +70,7 @@ class DynTypes:
         for d in consts:
             if d.kind == "dyntype" and len(d.items) == 3 and len(d.refs) >= 3:
                 # words kind, class number and flags; references descriptor, name, base,
-                # three hooks and, with DF_ROLE, its role's DynType
+                # its DynOps, DynRefl and class object's box and, with DF_ROLE, its role's DynType
                 flags = int(d.items[2].v)
                 self.kind[d.name] = int(d.items[0].v)
                 self.cls[d.name] = int(d.items[1].v)

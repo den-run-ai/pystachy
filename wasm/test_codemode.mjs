@@ -306,7 +306,9 @@ test("the frontend built as Wasm compiles in this process as the native one does
   t.after(() => output.close());
   const compilers = ["build/wasm/wasm_from_source", "build/wasm/wasm_from_source.wasm"].map(compiler => createCompiler({ compiler }));
   const tools = new Map([["lookup", key => `item ${key}`]]);
-  for (const program of [source, generator, "import json\nprint(json.dumps({'a': [1, 2.5, None]}))\n", null]) {
+  const platform = await readFile("tests/programs/library/platform_target.py", "utf8");
+  const platformOutput = (await readFile("tests/programs/library/platform_target.out", "utf8")).replace(/\[exit 0\]\n$/, "");
+  for (const program of [source, generator, "import json\nprint(json.dumps({'a': [1, 2.5, None]}))\n", platform, null]) {
     // (null: the generator through LLVM, where both frontends give the same refusal)
     const compileAll = () => Promise.all(compilers.map(compile => compile(program ?? generator)));
     const [native, wasm] = await (program === null ? viaLLVM(compileAll) : compileAll());
@@ -320,7 +322,44 @@ test("the frontend built as Wasm compiles in this process as the native one does
     assert.equal(errors[1].message, errors[0].message);
   }
   assert.equal(await readFile(join(dir, "out"), "utf8"),
-    "item α\nitem α\nitem α\n42\nitem α\n42\n" + '{"a": [1, 2.5, null]}\n'.repeat(2) + "item α\n42\n".repeat(2));
+    "item α\nitem α\nitem α\n42\nitem α\n42\n" + '{"a": [1, 2.5, null]}\n'.repeat(2) + platformOutput.repeat(2) + "item α\n42\n".repeat(2));
+});
+
+// The frontend built as Wasm collects only at the compiler's safe points (wasm/build.sh compiler-wasm):
+// a compile that imports logging, which took 1.06 GiB of heap without collecting, collects and stays
+// under 200 MiB; and collecting at every safe point (PYSTACHY_GC_STRESS) changes no module it writes
+test("the frontend built as Wasm collects at its safe points", {
+  skip: !(existsSync("build/wasm/wasm_from_source.wasm") && existsSync("build/wasm/wasm_from_source")) &&
+    "wasm/build.sh emitter and compiler-wasm build them",
+}, async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pystachy-wasm-gc-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  // (the CLI's compile, whose runtime reports its collections under PYSTACHY_GC=stats)
+  const compile = async (compiler, name, text, env = {}) => {
+    // (snippet_*: a file named for a module it imports would shadow that module)
+    const file = join(dir, `snippet_${name}.py`);
+    await writeFile(file, text);
+    // (no FALLBACK.ll: code mode's compile, which releases the typed IR as the backend consumes it)
+    const args = [file, join(dir, `snippet_${name}.${basename(compiler)}.out`)];
+    const home = new URL("..", import.meta.url).pathname;
+    const options = { env: { ...process.env, PYSTACHY_HOME: home, ...env }, encoding: "utf8" };
+    const result = compiler.endsWith(".wasm")
+      ? spawnSync(process.execPath, ["--no-warnings", "wasm/run.mjs", compiler, ...args], options)
+      : spawnSync(compiler, args, options);
+    assert.equal(result.status, 0, result.stderr);
+    return { stderr: result.stderr, module: await readFile(args[1]) };
+  };
+  const logging = 'import logging\nlogging.basicConfig(level=logging.INFO)\nlogging.getLogger("x").info("%d", 1)\nprint("ok")\n';
+  const { stderr } = await compile("build/wasm/wasm_from_source.wasm", "logging", logging, { PYSTACHY_GC: "stats" });
+  const [, collections, peak] = /gc: (\d+) collections, [\d.]+ ms; heap peak ([\d.]+) MiB/.exec(stderr);
+  assert.ok(Number(collections) > 0, stderr);
+  assert.ok(Number(peak) < 200, stderr);
+  for (const [name, text] of [["tool", source], ["json", "import json\nprint(json.dumps({'a': [1, 2.5, None]}))\n"]]) {
+    const stressed = await compile("build/wasm/wasm_from_source.wasm", name, text, { PYSTACHY_GC_STRESS: "1", PYSTACHY_GC: "stats" });
+    assert.match(stressed.stderr, /gc: [1-9]\d* collections/);
+    const native = await compile("build/wasm/wasm_from_source", name, text);
+    assert.deepEqual(stressed.module, native.module);
+  }
 });
 
 test("both frontends import a snippet's modules from a relative working directory", async t => {

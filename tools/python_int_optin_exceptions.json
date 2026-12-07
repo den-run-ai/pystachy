@@ -290,6 +290,22 @@
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     },
     {
+      "case": "tests/programs/inference/dynany_field_constants.py",
+      "mode": "jit",
+      "category": "unsupported-inference",
+      "diagnostic": "tests/programs/inference/dynany_field_constants.py:37: error: cannot infer the type of class attribute 'width'; annotate it (width: T = ...)",
+      "reason": "With the pragma the entry module's ints promote, so its constant (WIDTH = 8) is a promoting int whose spelling does not give its type: it types no field or class attribute; the unchanged program passes.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/inference/dynany_field_constants.py",
+      "mode": "aot",
+      "category": "unsupported-inference",
+      "diagnostic": "tests/programs/inference/dynany_field_constants.py:37: error: cannot infer the type of class attribute 'width'; annotate it (width: T = ...)",
+      "reason": "With the pragma the entry module's ints promote, so its constant (WIDTH = 8) is a promoting int whose spelling does not give its type: it types no field or class attribute; the unchanged program passes.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
       "case": "tests/programs/inference/dynany_forward_cycle_dict.py",
       "mode": "jit",
       "category": "unsupported-inference",

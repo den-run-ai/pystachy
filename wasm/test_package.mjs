@@ -1,20 +1,21 @@
 // The code mode package (wasm/package.mjs): its files, checksums and manifest, and its entry point
 // (wasm/package/index.mjs) loaded from the package alone, under Node with and without worker
-// threads, then in Chromium where Playwright is installed. Needs wasm/build.sh runtime-wasm and
-// compiler-wasm.
+// threads, as npm installs it, then in Chromium where Playwright is installed. Needs
+// wasm/build.sh runtime-wasm and compiler-wasm.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { extname, join } from "node:path";
+import { extname, join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { HOSTS, packageVersion, stripped, writePackage } from "./package.mjs";
+import { HOSTS, checkPackage, distTag, packageVersion, stripped, writePackage } from "./package.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const dir = mkdtempSync(join(tmpdir(), "pystachy-codemode-"));
+const dir = mkdtempSync(join(tmpdir(), "pystachy-package-"));
 process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
 const manifest = writePackage(dir);
 const { createCodeMode, artifacts, workersAvailable } = await import(pathToFileURL(join(dir, "index.mjs")).href);
@@ -34,7 +35,7 @@ test("the package holds its files, their checksums and a manifest", () => {
   const json = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
   assert.equal(json.version, packageVersion());
   assert.equal(`v${json.version}`, readFileSync(join(root, "VERSION"), "utf8").trim());
-  assert.equal(json.private, true); // (until the maintainers choose its published name)
+  assert.equal(json.private, undefined); // (published to npm by the Release workflow)
   assert.equal(json.exports["."], "./index.mjs");
   assert.equal(artifacts.compiler.href, pathToFileURL(join(dir, "compiler.wasm")).href);
 });
@@ -107,6 +108,78 @@ test("warm does the first call's work ahead of time, and reports its failures", 
   } finally {
     broken.close();
   }
+});
+
+test("a compile past compileMemoryLimit fails with MemoryError, and the host carries on", async () => {
+  for (const workers of [true, false]) {
+    const codeMode = createCodeMode({ workers, compileMemoryLimit: 64 << 20 });
+    try {
+      // (logging's compile keeps more than 64 MiB live)
+      const failed = await codeMode.execute('import logging\nlogging.getLogger("x").warning("w")\n');
+      assert.equal(failed.status, 1);
+      assert.match(failed.stderr, /MemoryError/);
+      assert.deepEqual(await codeMode.execute('print("ok")\n'), { status: 0, stdout: "ok\n", stderr: "" });
+    } finally {
+      codeMode.close();
+    }
+  }
+  for (const compileMemoryLimit of [0, 1.5, 2 ** 33]) {
+    assert.throws(() => createCodeMode({ compileMemoryLimit }), { code: "ERR_OUT_OF_RANGE" });
+  }
+});
+
+// The package as npm delivers it (checkPackage, which the Release workflow also runs before it
+// publishes): packed, installed offline into a project of its own, and run there by name.
+test("npm installs the packed package, and its README example runs by name", (t) => {
+  if (spawnSync("npm", ["--version"]).status !== 0) {
+    t.skip("npm is not installed");
+    return;
+  }
+  const work = mkdtempSync(join(tmpdir(), "pystachy-npm-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  assert.equal(checkPackage(dir, join(work, "ok")), join(work, "ok", `${manifest.name}-${manifest.version}.tgz`));
+  // a file changed after packaging fails the check before npm packs it
+  const changed = join(work, "changed");
+  cpSync(dir, changed, { recursive: true });
+  writeFileSync(join(changed, "README.md"), "changed\n");
+  assert.throws(() => checkPackage(changed, join(work, "out")), /README\.md does not match SHA256SUMS/);
+});
+
+// The Release workflow's call, with folders relative to the checkout (npm/package, npm/dist)
+test("--check packs and checks a package given relative folders", (t) => {
+  if (spawnSync("npm", ["--version"]).status !== 0) {
+    t.skip("npm is not installed");
+    return;
+  }
+  mkdirSync(join(root, "build"), { recursive: true });
+  const work = mkdtempSync(join(root, "build", "pystachy-npm-relative-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  cpSync(dir, join(work, "package"), { recursive: true });
+  const at = relative(root, work);
+  const result = spawnSync(process.execPath, ["wasm/package.mjs", "--check", join(at, "package"), `v${manifest.version}`, join(at, "dist")],
+    { cwd: root, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, `version=${manifest.version}\ndist_tag=${distTag(manifest.version)}\ntarball=${join(work, "dist", `${manifest.name}-${manifest.version}.tgz`)}\n`);
+});
+
+// The Release workflow publishes the tarball by a path that npm reads as a file: npm reads a bare
+// relative one (dist/NAME.tgz) as a GitHub repository, which failed v0.8.0-alpha.2's first publish
+test("release.yml names the tarball it publishes as npm reads a file", (t) => {
+  const [, spec] = /\bnpm publish (\S+)/.exec(readFileSync(join(root, ".github/workflows/release.yml"), "utf8"));
+  assert.match(spec, /^(\.\/|\/|"\$)/);
+  const npmRoot = spawnSync("npm", ["root", "-g"], { encoding: "utf8" });
+  if (npmRoot.status !== 0) {
+    t.skip("npm is not installed");
+    return;
+  }
+  // (npm's own parser of package specs, as npm publish reads its argument)
+  const npa = createRequire(import.meta.url)(join(npmRoot.stdout.trim(), "npm/node_modules/npm-package-arg"));
+  assert.equal(npa(spec.replaceAll("*", `${manifest.name}-${manifest.version}`)).type, "file");
+  assert.equal(npa(`dist/${manifest.name}-${manifest.version}.tgz`).type, "git");
+});
+
+test("a prerelease publishes under its own dist-tag", () => {
+  assert.deepEqual(["0.8.0-alpha.2", "1.0.0-rc.1", "1.0.0"].map(distTag), ["alpha", "rc", "latest"]);
 });
 
 test("createCodeMode chooses worker threads where Node has them", () => {

@@ -15,6 +15,12 @@ on:
         type: choice
         default: 'off'
         options: ['off', verify, publish]
+      npm:
+        description: 'Verify or publish the code mode npm package from an existing GitHub release'
+        required: true
+        type: choice
+        default: 'off'
+        options: ['off', verify, publish]
 
 concurrency:
   group: release-${{ inputs.version || github.ref_name }}
@@ -130,8 +136,137 @@ jobs:
         with:
           packages-dir: pypi/dist/
 
+  # The code mode package that main's CI built and tested at the release commit, checked again
+  # as npm installs it; only the separate publish job can reach the npm token.
+  npm-build:
+    if: github.event_name == 'workflow_dispatch' && (inputs.npm == 'verify' || inputs.npm == 'publish')
+    name: Verify the code mode npm package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      package_version: ${{ steps.check.outputs.version }}
+      dist_tag: ${{ steps.check.outputs.dist_tag }}
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.version }}
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version-file: source/.python-version
+      - name: Install pinned packaging tools
+        run: python3 -m pip install -r source/tools/requirements-packaging.txt
+      - name: Require the published tag and its exact successful main checks
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/pypi_release.py --repository "$GITHUB_REPOSITORY" \
+            --version "$RELEASE_VERSION" --source source
+      - name: Find main's CI run at that commit, which built and tested the package
+        id: ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.gate.outputs.commit }}
+        run: |
+          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$COMMIT&branch=main&event=push&status=success&per_page=1" \
+            --jq '.workflow_runs[0].id // empty')
+          [ -n "$run_id" ] || { echo "no successful main CI run at $COMMIT" >&2; exit 1; }
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: pystachy-npm
+          path: npm/package
+          run-id: ${{ steps.ci.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Check the package against its tag as npm installs it, and pack it
+        id: check
+        run: node wasm/package.mjs --check npm/package "$RELEASE_VERSION" npm/dist >> "$GITHUB_OUTPUT"
+      - name: Record the source commit, CI run and tarball checksum
+        env:
+          SOURCE_COMMIT: ${{ steps.gate.outputs.commit }}
+          CI_RUN: ${{ steps.ci.outputs.run_id }}
+          PACKAGE_VERSION: ${{ steps.check.outputs.version }}
+          DIST_TAG: ${{ steps.check.outputs.dist_tag }}
+        run: |
+          rm -rf npm/package
+          cd npm
+          jq -n --arg release "$RELEASE_VERSION" --arg commit "$SOURCE_COMMIT" --arg ci_run "$CI_RUN" \
+            --arg version "$PACKAGE_VERSION" --arg dist_tag "$DIST_TAG" '$ARGS.named' > SOURCE.json
+          sha256sum dist/*.tgz > SHA256SUMS
+          {
+            echo "Verified pystachy $PACKAGE_VERSION for npm dist-tag $DIST_TAG"
+            echo
+            echo "Source commit $SOURCE_COMMIT, built and tested by CI run $CI_RUN"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: npm-${{ steps.check.outputs.version }}
+          path: npm/
+          if-no-files-found: error
+          retention-days: 14
+
+  npm-publish:
+    if: inputs.npm == 'publish'
+    needs: npm-build
+    name: Publish the verified package to npm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/pystachy/v/${{ needs.npm-build.outputs.package_version }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PACKAGE_VERSION: ${{ needs.npm-build.outputs.package_version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: npm-${{ needs.npm-build.outputs.package_version }}
+          path: npm
+      - name: Verify the exact tarball tested by this run
+        working-directory: npm
+        run: sha256sum --check SHA256SUMS
+      - name: Publish it with provenance under its dist-tag
+        working-directory: npm
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          DIST_TAG: ${{ needs.npm-build.outputs.dist_tag }}
+        run: |
+          [ -n "$NPM_TOKEN" ] || { echo "the NPM_TOKEN secret is not set" >&2; exit 1; }
+          npmrc="$RUNNER_TEMP/publish.npmrc"
+          printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$npmrc"
+          # (./: npm reads a bare dist/NAME.tgz as a GitHub repository, wasm/test_package.mjs)
+          npm publish ./dist/*.tgz --userconfig "$npmrc" --provenance --access public --tag "$DIST_TAG"
+          rm -f "$npmrc"
+      - name: Check that the registry serves that tarball
+        working-directory: npm
+        run: |
+          tarball=(dist/*.tgz)
+          want="sha512-$(openssl dgst -sha512 -binary "${tarball[0]}" | base64 -w0)"
+          for attempt in 1 2 3 4 5 6; do
+            served=$(npm view "pystachy@$PACKAGE_VERSION" dist.integrity 2>/dev/null || true)
+            [ "$served" = "$want" ] && exit 0
+            sleep $((attempt * 5))
+          done
+          echo "the registry serves ${served:-nothing}, not $want" >&2
+          exit 1
+
   prepare:
-    if: inputs.pypi != 'verify' && inputs.pypi != 'publish'
+    if: >-
+      inputs.pypi != 'verify' && inputs.pypi != 'publish' &&
+      inputs.npm != 'verify' && inputs.npm != 'publish'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -238,7 +373,7 @@ jobs:
       - name: Bootstrap, package, and test relocation without Python
         env:
           # Keep Intel runner headroom without changing the final compiler tier.
-          BOOTSTRAP_AOT_OPT: ${{ matrix.os == 'macos-15-intel' && '1' || '2' }}
+          BOOTSTRAP_AOT_OPT: ${{ matrix.os == 'macos-15-intel' && '0' || '2' }}
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
           RELEASE_TARGET: ${{ matrix.target }}

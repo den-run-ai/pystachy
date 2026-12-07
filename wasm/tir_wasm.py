@@ -33,7 +33,7 @@ from src.pystachy_compiler.diagnostics import LINES
 from src.pystachy_compiler.machine_ir import WORD_READS
 from src.pystachy_compiler.specs import (CONTAINER_HEADERS, GENCLEAN, GENCMD, GENDONE, GENNAME, GENNEW, GENRET, GENRETP, GENRUN, GENSTATE,
                                          GENVAL, GENVALP, OP_TEMPS, RTRECORDS, RTSYM, RUNTIME, rt_record_offset)
-from src.pystachy_compiler.utils import atomic_dict, atomic_list, generator_slots, is_tuple, lt, numeric_identity, rtll, rtsig, rtsym, tslots
+from src.pystachy_compiler.utils import atomic_dict, atomic_list, generator_slots, is_tuple, lt, numeric_identity, rtll, rtsig, rtsym, safepoint, tslots
 from wasm.wasi_abi import LIBC_WRAPPERS
 
 # runtime.c's records (RTRECORDS) as wasm32 lays them out: a pointer is four bytes
@@ -110,17 +110,32 @@ class Operand:
         self.v = v
 
 
+# What every Inst starts with, shared: most have no fields, no results or no kept values, and a list or
+# dict of its own for each was three quarters of a module's bytes (by a count of a logging program's
+# 85,000 instructions: 29 of 38 MiB). No code changes them in place (Emitter.module checks it): what
+# adds a field or a target gives its Inst a dict or list of its own first (own_fields, frame_inst)
+NO_NAMES: list[str] = []
+NO_FIELDS: dict[str, str] = {}
+NO_OPERANDS: list[Operand] = []
+
+
 class Inst:
     def __init__(self, op: str):
         self.op = op
-        self.res: list[str] = []
+        self.res: list[str] = NO_NAMES
         self.operator = ""
-        self.fields: dict[str, str] = {}
-        self.args: list[Operand] = []
-        self.targets: list[str] = []
+        self.fields: dict[str, str] = NO_FIELDS
+        self.args: list[Operand] = NO_OPERANDS
+        self.targets: list[str] = NO_NAMES
         self.t = ""
-        self.keep: list[str] = []   # the values a frame keeps during its call (Emitter.spill_sets)
+        self.keep: list[str] = NO_NAMES   # the values a frame keeps during its call (Emitter.spill_sets)
         self.line = 0  # its source line, as diagnostics.LINES numbers lines (0: unknown)
+
+    def own_fields(self) -> dict[str, str]:
+        # its fields, to add one to: a dict of its own
+        if len(self.fields) == 0:
+            self.fields = {}
+        return self.fields
 
     def is_invoke(self) -> bool:
         return len(self.targets) != 0 and self.op in ("rt", "call", "icall", "init", "gen.resume")
@@ -526,6 +541,8 @@ def instruction(text: str) -> Inst:
         k += 1
     ins = Inst(text[at:k])
     ins.res = res
+    ins.fields = {}
+    ins.targets = []
     at = k
     # an operator, bare, then NAME=VALUE fields
     while at < len(text) and text[at] == " " and not text.startswith(" (", at) and not text.startswith(" -> ", at) \
@@ -897,6 +914,8 @@ def identity_word(m: Module) -> int:
 def frame_inst(op: str, args: list[Operand], result: str = "", t: str = "") -> Inst:
     i = Inst(op)
     i.args = args
+    i.fields = {}
+    i.targets = []
     i.t = t
     if result:
         i.res = [result]
@@ -984,7 +1003,9 @@ def block_local_tuples(fn: Func) -> bool:
     # every word of it first, and nothing else takes its address: then no tuple's contents outlive
     # a suspension, and each activation keeps its tuples on its own linear-memory stack. There
     # pys_on_stack sees them, so a callee that keeps one copies it (Gen.keep_stack), as it would
-    # not for a heap frame's tuple that the next resume overwrites.
+    # not for a heap frame's tuple that the next resume overwrites. A one-word tuple may also be
+    # stored and read whole (mem.store, mem.load): the hole that a call with a dynamic result
+    # writes an identity box to, which the block sets before the call and reads after it.
     for block in fn.blocks:
         stored: dict[str, dict[int, bool]] = {}
         for i in block.code:
@@ -992,11 +1013,12 @@ def block_local_tuples(fn: Func) -> bool:
                 name = i.args[j].v
                 if name not in fn.tuple_offsets:
                     continue
-                if i.op == "tuple.store" and j == 0:
+                whole = fn.tuple_words[name] == 1
+                if j == 0 and (i.op == "tuple.store" or (i.op == "mem.store" and whole)):
                     if name not in stored:
                         stored[name] = {}
                     stored[name][int(i.fields.get("index", "0"))] = True
-                elif i.op not in ("tuple.load", "call", "icall", "rt"):
+                elif i.op not in ("tuple.load", "call", "icall", "rt") and not (i.op == "mem.load" and j == 0 and whole):
                     return False
                 elif name not in stored or len(stored[name]) < fn.tuple_words[name]:
                     return False
@@ -1287,8 +1309,11 @@ def drop_function(name: str, handle: str, counted: bool, m: Module) -> Func:
 # ---------- emission ----------
 
 class Emitter:
-    def __init__(self, m: Module, standard_exceptions: bool = False, guest_roots: bool = False):
+    def __init__(self, m: Module, standard_exceptions: bool = False, guest_roots: bool = False, release_blocks: bool = False):
         self.m = m
+        # release_blocks: empty each function's blocks once emitted (tools/wasm_from_source.py without a
+        # fallback, whose module nothing reads afterwards; tests read them)
+        self.release_blocks = release_blocks
         self.funcs: list[Func] = []
         self.generator_targets: dict[str, str] = {}
         self.generator_handles: set[str] = set()
@@ -1447,6 +1472,22 @@ class Emitter:
                     functions = {fn.name: fn for fn in self.m.funcs}
                     strings = {data.name for data in self.m.consts if data.kind == "string"}
                 self.dyn_record(c, functions)
+            elif c.kind == "dynops" and len(c.refs) == len(RTRECORDS["DynOps"].split()) and len(c.items) == 0:
+                # runtime.c's DynOps, which a class's DynType points to: its __iter__, __next__ and
+                # __len__ callbacks, table indices as callbacks are (null where it lacks one)
+                if not functions:
+                    functions = {fn.name: fn for fn in self.m.funcs}
+                    strings = {data.name for data in self.m.consts if data.kind == "string"}
+                start = len(self.data)
+                fields = RTRECORDS["DynOps"].split()
+                for j in range(len(fields)):
+                    self.pad_to(start, rt_record_offset("DynOps", fields[j], PTR))
+                    self.function_ref(c.refs[j], ["dyn"], "int" if fields[j] == "len*" else "dyn", "DynOps callback", functions)
+                self.pad_to(start, rt_record_offset("DynOps", "", PTR))
+            elif c.kind == "dynrefl" and len(c.refs) == 2 and len(c.items) == 0:
+                # runtime.c's DynRefl: a class's __qualname__ and __module__ strings
+                self.ref(c.refs[0])
+                self.ref(c.refs[1])
             elif c.kind == "mpz" and c.text.lstrip("-").isdigit():
                 # mpz/mpz.c's magnitude: its signed limb count, then its base-2**30 limbs
                 self.word(int(c.text))
@@ -1594,10 +1635,7 @@ class Emitter:
             nword = 0
             for f in RTRECORDS["DynType"].split():
                 self.pad_to(start, rt_record_offset("DynType", f, PTR))
-                if f in ("iter*", "next*", "len*"):
-                    self.function_ref(refs[nref], ["dyn"], "int" if f == "len*" else "dyn", "DynType callback", functions)
-                    nref += 1
-                elif f.endswith("*"):
+                if f.endswith("*"):
                     self.ref(refs[nref])
                     nref += 1
                 else:
@@ -1897,6 +1935,7 @@ class Emitter:
         live_out: list[set[int]] = [set() for _ in range(count)]
         successors: list[list[int]] = [[] for _ in range(count)]
         for bi in range(count):
+            safepoint()
             for i in fn.blocks[bi].code:
                 if i.op == "phi":
                     for j in range(len(i.args)):   # (read at the end of the edge's source)
@@ -1926,6 +1965,7 @@ class Emitter:
                     bases[i.res[0]] = i.args[0].v
         params = {f"%a{j}" for j in range(len(fn.ptypes)) if reference_type(fn.ptypes[j])}
         for bi in range(count):
+            safepoint()  # (each call's sorted copy of the live set: 47 MiB in all for re's sre_match)
             live = live_out[bi].copy()
             code = fn.blocks[bi].code
             for j in range(len(code) - 1, -1, -1):
@@ -2138,6 +2178,7 @@ class Emitter:
         self.handler_stack = -1
         self.bindex = fn.block_indices()
         self.spills = self.spill_sets(fn)
+        safepoint()  # (a long function's liveness sets are tens of MiB: they go before its code is made)
         self.spill_local = self.scratch(I32) if self.spills else -1
         self.phis = {}
         # Finalization marks functions whose activations can recur with recursion.enter.
@@ -2161,6 +2202,7 @@ class Emitter:
         n = len(fn.blocks)
         self.dispatch_local = -1
         self.structured = self.structure(fn)
+        safepoint()
         if self.structured:
             self.ctx_kind = []
             self.ctx_node = []
@@ -2175,8 +2217,10 @@ class Emitter:
         packed = self.ltypes
         blocks = self.code
         calls = self.site_at
+        safepoint()
         if self.compact_locals:
             self.remap, packed = register_colors(fn, self.bindex, self.locals, self.ltypes)
+            safepoint()
             blocks = bytearray()
             at = 0
             moved: list[int] = []
@@ -3400,6 +3444,7 @@ class Emitter:
             if "dynamic" in attrs and fn.attrs.get("kind", "def") == "def":
                 identity_params(fn)
             addressed_slots(fn)
+            safepoint()
         self.funcs = generator_functions(self.m, self.generator_targets, self.generator_handles)
         self.rooted = self.rooted_functions()
         self.lay_out_data()
@@ -3424,12 +3469,21 @@ class Emitter:
             self.fnindex[fn.name] = len(self.fnindex)
         if "@main.init" not in self.fnindex:
             raise Refused("no @main.init")
+        if len(NO_NAMES) + len(NO_FIELDS) + len(NO_OPERANDS) > 0:
+            raise RuntimeError("internal error: an instruction changed the lists all instructions start with")
         bodies: list[bytearray] = []
         for fn in self.funcs:
             bodies.append(self.function(fn))
+            # (nothing reads an emitted function's instructions again, nor the values its calls keep,
+            # Inst.keep: its name, signature and attributes stay for the functions after it)
+            if self.release_blocks:
+                fn.blocks = []
+            safepoint()
         if self.callbacks or self.m.roots or self.guest_roots or self.rtdata_refs:
             own.append(self.types.of([], []))
             bodies.append(self.initializer())
+        if len(NO_NAMES) + len(NO_FIELDS) + len(NO_OPERANDS) > 0:
+            raise RuntimeError("internal error: an instruction changed the lists all instructions start with")
         out = bytearray(b"\x00asm\x01\x00\x00\x00")
         section(out, 1, self.types.encode())
         imp = bytearray()
@@ -3617,6 +3671,10 @@ def const_size(c: Const) -> int:
         return rt_record_offset("ReflName", "", PTR) * len(c.refs)
     if c.kind == "classfields":
         return rt_record_offset("ReflField", "", PTR) * (len(c.refs) // 2)
+    if c.kind == "dynops":
+        return rt_record_offset("DynOps", "", PTR)
+    if c.kind == "dynrefl":
+        return 2 * PTR
     if dyn_const_shape(c):
         if c.kind == "dyntype":
             return rt_record_offset("DynType", "", PTR) + PTR * max(0, len(c.refs) - 6)

@@ -59,6 +59,24 @@ print(flagged_limit(2.0, 3), flagged_limit("s", 3))
 '''
 
 
+# A numeric parameter that an Any value replaces later (a dynamic slot from its first store) boxes
+# its number at entry, reusing the caller's box, its identity argument %aid0: dyn.int_box's held
+# operand, a dyn as every identity argument is.
+WIDENED_PARAMETER = '''# pystachy: dynamic-any
+from typing import Any
+
+REPLACEMENT: list[Any] = ["text"]
+
+
+def widen(x, replace: bool):
+    if replace:
+        x = REPLACEMENT[0]
+    return x
+
+
+print(widen(int("70000"), False), widen(5, True))
+'''
+
 # A small shipped library function behind dynamic json.dumps: _Writer.key reads str and float
 # payloads after exact type guards (lib/_pystachy_json_any.py).
 JSON_KEYS = '''# pystachy: dynamic-any
@@ -870,6 +888,28 @@ class SharedSlotNumberTests(SnapshotFixture):
                 with self.assertRaisesRegex(ValueError, message) as raised:
                     self.normalized(snapshot, "flagged_limit")
                 self.assertNotIsInstance(raised.exception, Unsupported)
+
+
+class WidenedParameterTests(SnapshotFixture):
+    function_filter = "widen"
+
+    @classmethod
+    def setUpClass(cls):
+        source = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(source.cleanup)
+        cls.example = Path(source.name) / "widened_parameter.py"
+        cls.example.write_text(WIDENED_PARAMETER)
+        super().setUpClass()
+
+    def test_identity_argument_reused_as_a_box_is_dyn(self):
+        # (typed %ptr, the validator rejected widen: identity argument has wrong type)
+        _, function = self.selected("widen")
+        boxes = [[(operand["value"], operand["type"]) for operand in op["operands"]]
+                 for block in function["blocks"] for op in block["operations"]
+                 if op["op"] == "rt" and op["text"] == "dyn.int_box"]
+        self.assertEqual(boxes, [[("%a0", "int"), ("%aid0", "dyn")]])
+        self.normalized(function="widen")
+
 
 @unittest.skipUnless(CHECKER.is_file(), "build tools/lean_boundary to run the proved checker")
 class ClassAndIntTests(SnapshotFixture):

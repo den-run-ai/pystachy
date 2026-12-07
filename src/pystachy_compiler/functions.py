@@ -1,14 +1,14 @@
 """Functions component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.analysis import globals_in, inert_input_sites, lambda_flags, local_names, nonlocal_decls, numeric_statement, numeric_return_names, str_appends, targets
+from src.pystachy_compiler.analysis import globals_in, lambda_flags, local_names, nonlocal_decls, numeric_statement, numeric_return_names, str_appends, targets
 from src.pystachy_compiler.diagnostics import Rejoin, int_program
-from src.pystachy_compiler.ir import IFn, Try, Val
+from src.pystachy_compiler.ir import IFn, Ins, Try, Val
 from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.local_versions import local_versions
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.optimizations import recursion_unsnapshot
 from src.pystachy_compiler.specs import BIG, CTYPES, NONEVAR, RTPTR, RTSYM
-from src.pystachy_compiler.syntax import Node, mk
+from src.pystachy_compiler.syntax import Node, mk, put_kid, put_kids
 from src.pystachy_compiler.variables import inferred_container_signature
 from src.pystachy_compiler.utils import (
     two_words,
@@ -88,7 +88,6 @@ def gen_enter(self, f: FnInfo, body: list[Node]) -> None:
     self.reflcopies = 1
     self.stmtexpr = None
     self.dmemo = []
-    self.dmemot = []
     self.curfn = f
     self.line = f.node.line
     if not self.modlevel:
@@ -111,7 +110,8 @@ def gen_materialize(self, f: FnInfo) -> None:
     if not f.pending:
         return
     f.pending = False
-    f.node.kids[2] = clone(f.orig.kids[2])
+    self.materialized.append(f)  # (a back-out makes it pending again, as its body's writes are undone: tried_back)
+    put_kid(f.node, 2, clone(f.orig.kids[2]))
     c = f.cls
     if c in self.classes and self.classes[c].origin in self.classes:
         # (a specialization's: its template's name, as in the methods declared from the
@@ -128,6 +128,7 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
     if f.pending:
         self.materialize(f)
         body = f.node.kids[2].kids
+    declnode = f.node  # (its declaration's, which a back-out gives back: tried_back)
     if not self.modlevel and not self.rtmode and len(f.node.kids) >= 3:
         versioned = local_versions(f, body)
         # Template instances share their declaration. Mark this instance's
@@ -138,14 +139,20 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
             # another copy of the statements it replaces)
             block = f.node.kids[2]
             kept = block.kids
-            block.kids = []
+            put_kids(block, [])
             f.node = clone(f.node)
-            block.kids = kept
-            f.node.kids[2].kids = body
+            put_kids(block, kept)
+            put_kids(f.node.kids[2], body)
     if f.cls != "" and self.classes[f.cls].bad != "":
         self.err(self.classes[f.cls].bad)
     if f.bad != "" and not f.generic:
         self.err(f.bad)
+    self.compiled_fns.append(f)
+    self.compiled_ret.append(f.ret)
+    self.compiled_noret.append(f.noret)
+    self.compiled_node.append(declnode)
+    self.compiled_scalar.append(f.scalar_args)
+    self.compiled_only.append(f.scalar_only)
     self.compiled[f.ll] = True
     self.building[f.ll] = True
     sel = self.selfcls
@@ -154,9 +161,39 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
     ret = f.ret
     noret = f.noret
     asked = self.dyn_asked(f)
-    before = self.replay_state()
-    declared = len(self.rtfns)
-    self.function_body(f, body)
+    start = self.tried()
+    replayed: list[str] = []
+    while True:
+        again: list[str] = []
+        try:
+            self.function_body(f, body)
+            self.join_reads(replayed)
+            self.joins_settled(replayed)  # (read again: the joins it found since may be compiled again with)
+            replayed = []
+            # (not where the body asked to be compiled again with dynamic storage: dyn_again
+            # comes first, as the program's next pass compiles it so, and joins wait for it)
+            again = self.joins_again(f, start, None) if self.dyn_asked(f) == asked else []
+            if len(again) == 0:
+                break
+        except Rejoin as retry:
+            # (an optional attempt in its body failed: the body again, with that attempt declined
+            # from where its compile started, see redeclined; not a module's code, whose
+            # declarations and global stores nothing takes back: the program's next pass instead;
+            # or the body found joins whose first reads it made, which an error after them may
+            # have ended: the body again with them, see joins_again)
+            if f.name == "<module>" or not self.redeclined(start, retry):
+                again = self.joins_again(f, start, retry) if self.dyn_asked(f) == asked else []
+                if len(again) == 0:
+                    self.join_span(f, start)
+                    raise
+        if len(again) > 0:
+            replayed = again
+        self.building[f.ll] = True
+        self.compiled[f.ll] = True
+        self.selfcls = ""
+        f.ret = ret
+        f.noret = noret
+        start = self.tried()
     while self.dyn_again(f, asked):
         # (an Any value reached storage that its first value typed, in a module that compiles
         # Any so: again, with that storage dynamic from the start, see dyn_widen)
@@ -164,27 +201,10 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
         f.noret = noret
         asked = self.dyn_asked(f)
         self.function_body(f, body)
-    if len(self.newhints) > 0 and self.local_again(f, before):
-        f.ret = ret
-        f.noret = noret
-        # (the discarded body's runtime functions are declared again where the retry uses them,
-        # in the order the program's next pass would declare them)
-        for k in list(self.rtfns)[declared:]:
-            del self.rtfns[k]
-        self.function_body(f, body)
-        if self.replay_state() != before or f.ll in self.retseen or f.ll in self.dynseen:
-            raise Rejoin()  # the retry itself discovered a dependent layout or signature
-        prefix = self.fnkey(f) + "|"
-        for name in self.ltype:
-            key = prefix + name
-            if key in self.newhints and self.hints.get(key, "") == self.newhints[key] and self.ltype[name] == self.newhints[key]:
-                del self.newhints[key]
+    self.join_span(f, start)
     del self.building[f.ll]
     self.selfcls = sel
     self.xtry = tried
-    sites = f.inert_sites
-    if sites is not None and not all(sites.values()):
-        self.identity_event(f"hinted call of {f.name}()")
     self.number_casts()  # (after its last value: gen_cast)
     self.settle(self.fn, False)  # (the values of empty containers, which instantiate reads)
     self.instantiate(self.fn)
@@ -194,6 +214,15 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
     self.fns.append(self.fn)
 
 def gen_numeric_proof(self, f: FnInfo, body: list[Node]) -> None:
+    was = (1 if f.scalar_only else 0) + (2 if f.scalar_args else 0)
+    gen_numeric_flags(self, f, body)
+    if (1 if f.scalar_only else 0) + (2 if f.scalar_args else 0) != was:
+        # (a call's proof of another function, which a back-out gives back: tried_back)
+        self.scalog_f.append(f)
+        self.scalog_old.append(was)
+
+
+def gen_numeric_flags(self, f: FnInfo, body: list[Node]) -> None:
     f.scalar_only = False
     f.scalar_args = False
     f.idnames = {}
@@ -264,15 +293,13 @@ def gen_receiver_fields(self, c: str, me: str, body: list[Node], names: dict[str
 def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
     # one compilation of f's code into a new IFn (gen_function)
     self.enter(f, body)
-    sites = f.inert_sites
-    if sites is not None:
-        sites.clear()  # a replay must validate the body and operand types it actually emits
-        inputs = [f.params[j] for j in range(len(f.params)) if f.ptypes[j] in ["int", "float"]]
-        plain_range = "range" not in self.assigned and "range" not in f.params and "range" not in self.aliases and "range" not in self.gtypes and "range" not in self.fglobals and not self.bound("range")
-        if not all(inert_input_sites(n, inputs, sites, plain_range) for n in body):
-            self.identity_event(f"hinted call of {f.name}()")
-    if f.infer and f.ret == "" and len(self.hints) > 0 and self.fnkey(f) + "|return" in self.hints:
-        f.ret = self.hints[self.fnkey(f) + "|return"]  # (a join's type: as if annotated, see join_hint)
+    # (the joins of f's own locals, its return and its locals first assigned None: read from
+    # here, as local_hint and none_resolve read them without logging each one, see hint)
+    own = self.fnkey(f)
+    self.hint_mark(own + "|")
+    self.hint_mark("none:" + own + "|")
+    if f.infer and f.ret == "" and self.hint_has(own + "|return"):
+        f.ret = self.hint(own + "|return")  # (a join's type: as if annotated, see join_hint)
         self.ret = f.ret
     self.numeric_proof(f, body)
     self.fn.build.numeric_only = f.scalar_only
@@ -333,14 +360,29 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
                 incoming.idheld = f"%aid{i}"
                 incoming.idexact = True
             elif identity_abi(f) and numeric_identity(t):
-                incoming.idfrom = f"%aid{i}"
+                # (null where code that does not track identity passed the number by value,
+                # Gen.identity_inert: its object is made here, as a new number's is)
+                given = Val(f"%aid{i}", "dyn")
+                given_at = self.cur
+                make = self.label()
+                done = self.label()
+                self.cbr(self.ptr_cmp("==", given, Val("null", "dyn")).v, make, done)
+                self.place(make)
+                made = self.dyn_box(Val(f"%a{i}", t))
+                made_at = self.cur
+                self.br(done)
+                self.place(done)
+                ph = Ins("phi", "dyn", "")
+                self.incoming(ph, given.v, given_at)
+                self.incoming(ph, made.v, made_at)
+                incoming.idfrom = self.phi(ph)
             self.mem_store(Val(self.alloca("dyn", f.params[i]), "&dyn"), self.dyn_box(incoming))
         elif f.cmprebind != "" and i == 1:
             self.mem_store(Val(self.alloca(f.cmprebind, f.params[i]), "&" + f.cmprebind), self.coerce(Val(f"%a{i}", t), f.cmprebind))
         elif t == NONEVAR:
             # A provisional argument is null-only until its producer's inference restarts.
             # The parameter's later stores can independently reveal its own payload type.
-            pt = self.hints.get(f"none:{self.fnkey(f)}|{f.params[i]}", t)
+            pt = self.hint(f"none:{self.fnkey(f)}|{f.params[i]}", t)
             self.mem_store(Val(self.alloca(pt, f.params[i]), "&" + pt), self.coerce(Val("null", "None"), pt))
         else:
             # (as its slot's type: the cell of an int a closure takes holds a promoting int in a

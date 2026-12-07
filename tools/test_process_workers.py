@@ -52,19 +52,25 @@ finally:
 sys.exit(0 if report["complete"] else 1)
 '''
 
+# A marker appears only with its content: tests read one as soon as it exists, and
+# write_text creates the file before it writes.
 BLOCK = r'''
 import os, pathlib, signal, subprocess, sys, time
+def publish(path, text):
+    pathlib.Path(path + ".tmp").write_text(text)
+    os.replace(path + ".tmp", path)
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
 child = subprocess.Popen([sys.executable, "-c",
     "import os, pathlib, signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-    "pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); print('grandchild ready', flush=True); time.sleep(30)",
+    "p = sys.argv[1]; pathlib.Path(p + '.tmp').write_text(str(os.getpid())); os.replace(p + '.tmp', p); "
+    "print('grandchild ready', flush=True); time.sleep(30)",
     sys.argv[1] + ".child"])
-pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))
+publish(sys.argv[1], str(os.getpid()))
 print("worker ready", flush=True)
 print("worker stderr", file=sys.stderr, flush=True)
 while not pathlib.Path(sys.argv[1] + ".child").exists():
     time.sleep(.005)
-pathlib.Path(sys.argv[1] + ".ready").write_text(str(os.getpgrp()))
+publish(sys.argv[1] + ".ready", str(os.getpgrp()))
 time.sleep(30)
 '''
 

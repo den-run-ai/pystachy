@@ -44,7 +44,7 @@ position or name), `join`, `split`, `rsplit`,
 aliases as `codecs.lookup()` finds them, with the `strict`, `replace`, `ignore`,
 `backslashreplace`, `surrogateescape`, `surrogatepass` and (encoding) `xmlcharrefreplace`
 handlers. Their errors are CPython's `UnicodeDecodeError` and `UnicodeEncodeError`, with its
-messages.
+messages and the arguments `repr(e)` shows.
 
 `tuple(xs)` copies a supported homogeneous list or a string into an immutable
 runtime-length tuple; later list mutation does not change it, and a field that `__init__`
@@ -618,12 +618,15 @@ operations of an annotated one, so narrow it before other operations; a global o
 is not narrowed by a test, as described above.
 
 Where the only joins a function's body finds are its own unannotated locals, as with
-`total` above, the compiler compiles just that function again instead of the program.
-Joins of globals, fields and returns, of locals in nested functions and generators or that
-a closure captures, and of functions whose first attempt compiled another function, class,
-closure or specialization still compile the program again; so do all joins in a program
-that opts in to [dynamic `Any`](../dynamic-any.md). Either way, the result is that of the
-annotated program.
+`total` above or a local first assigned `None`, or its own inferred return, the compiler
+compiles just that function again instead of the program. Joins of globals, fields and other
+functions' returns, of locals in nested functions and generators or that a closure captures,
+of a recursive function whose result a call already read, and of functions whose first attempt
+compiled another function, class, closure or specialization still compile the program again.
+In a program that opts in to [dynamic `Any`](../dynamic-any.md), so does a function whose
+first attempt made a dispatcher, a boxed class or function, or another dynamic helper, or
+stored an `Any` value in inferred storage. Either way, the result is that of the annotated
+program.
 
 ### `int` values in `float` locations
 
@@ -1684,7 +1687,11 @@ such a name), whose value types it as that value types it in its own module
 several module-level assignments bind, also in the branches of `if` statements, to values of
 one type ([test](../../tests/programs/inference/field_global_branches.py)). A global that
 values of different types or another kind of statement bind, or a constant of a module whose
-ints promote or that opts in to dynamic `Any`, still needs the field annotated.
+ints promote, still needs the field annotated. A constant of a module that opts in to dynamic
+`Any` types the field too, as `Any` where it holds an `Any` value
+([test](../../tests/programs/inference/dynany_field_constants.py)), unless its value reads a
+list, set or dict display whose items differ in type, which that module holds as `Any` values
+([rejection](../../tests/errors/inference/dynany_field_constant_mixed.py)).
 
 Construction requires `__init__` to return `None`. A different result raises a catchable
 `TypeError` after the initializer runs, including for inherited initializers, exception

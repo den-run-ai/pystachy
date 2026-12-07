@@ -1,7 +1,7 @@
 """Analysis component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
 from src.pystachy_compiler.module import Mod
-from src.pystachy_compiler.specs import ABCS, ABCSMORE, CALLS, CTYPES, ERRNO, FUTURE, MODATTRS, MODFUNCS, MODULES, NOREF, RANGE_METHODS, RANGE_TAKERS, TYPING
+from src.pystachy_compiler.specs import ABCS, ABCSMORE, CALLS, CTYPES, ERRNO, FUTURE, MODATTRS, MODFUNCS, MODULES, NOREF, PERCENT, RANGE_METHODS, RANGE_TAKERS, TYPING
 from src.pystachy_compiler.syntax import NOKIDS, Node, comp_names, has_kind, mentions, mk, names_in, starred_target
 from src.pystachy_compiler.utils import int_fits
 
@@ -83,25 +83,6 @@ def numeric_statement(n: Node, names: dict[str, bool], blocked: dict[str, bool],
             return False
         return "range" not in names and "range" not in blocked and 2 <= len(it.kids) <= 4 and all(numeric_value(x, names, blocked, own) for x in it.kids[1:]) and all(numeric_statement(x, names, blocked, own, noresult, annotations) for x in n.kids[2:])
     return False
-
-
-def inert_input_sites(n: Node, inputs: list[str], sites: dict[Node, bool], builtin_range: bool) -> bool:
-    # Every explicit read must be an immediate operand of a primitive calculation, comparison
-    # or a builtin range loop. Callee emission validates the chosen operations at these sites.
-    if n.kind == "name":
-        return n.s not in inputs and n.s not in ["locals", "vars", "eval", "exec", "dir"]
-    if n.kind in ["def", "lambda", "class", "subclass", "genexpr", "listcomp", "setcomp", "dictcomp", "asynccomp"]:
-        return False
-    if n.kind == "for" and builtin_range:
-        it = n.kids[1]
-        if it.kind == "call" and it.kids[0].kind == "name" and it.kids[0].s == "range" and any(a.kind == "name" and a.s in inputs for a in it.kids[1:]):
-            sites[n] = False
-            return all(inert_input_sites(a, inputs, sites, builtin_range) for a in it.kids[1:] if a.kind != "name" or a.s not in inputs) and all(inert_input_sites(k, inputs, sites, builtin_range) for k in n.kids if k is not it)
-    direct = (n.kind == "binop" and n.s in ["+", "-", "*", "/"]) or (n.kind == "cmp" and all(op in ["==", "!=", "<", "<=", ">", ">="] for op in n.s.split(",")))
-    if direct and any(a.kind == "name" and a.s in inputs for a in n.kids):
-        sites[n] = False
-        return all(inert_input_sites(a, inputs, sites, builtin_range) for a in n.kids if a.kind != "name" or a.s not in inputs)
-    return all(inert_input_sites(a, inputs, sites, builtin_range) for a in n.kids)
 
 
 def numeric_aliases(n: Node, out: dict[str, bool]) -> None:
@@ -953,10 +934,17 @@ BINDERS: dict[str, bool] = {"assign": True, "annassign": True, "augassign": True
                             "global": True, "import": True, "del": True}
 
 
-def constant_writes(n: Node, count: dict[str, int]) -> None:
+def constant_writes(n: Node, count: dict[str, int], local: bool = True) -> None:
     # Count every binding in the qualified program, including module-attribute stores in other
     # modules. Local bindings with the same spelling as a main-module name conservatively count
-    # too. A global declaration or deletion excludes a name even without an accompanying store.
+    # too, except where local is False (program_writes): there a def's or class's own body counts
+    # only its global declarations. A global declaration or deletion excludes a name even without
+    # an accompanying store.
+    if not local and (n.kind == "def" or n.kind == "class" or n.kind == "subclass"):
+        if n.s != "":
+            count[n.s] = count.get(n.s, 0) + 1
+        global_decls(n, count)
+        return
     if n.kind in BINDERS:  # (no dict made at the other nodes, which bind none)
         names: dict[str, bool] = {}
         targets(n, names, False)  # (this traversal counts each walrus node itself, once)
@@ -975,7 +963,28 @@ def constant_writes(n: Node, count: dict[str, int]) -> None:
         for nm in names:
             count[nm] = count.get(nm, 0) + 1
     for k in n.kids:
-        constant_writes(k, count)
+        constant_writes(k, count, local)
+
+
+def global_decls(n: Node, count: dict[str, int]) -> None:
+    # count each name that a global declaration in n declares, once per declaration
+    if n.kind == "global":
+        for k in n.kids:
+            count[k.s] = count.get(k.s, 0) + 1
+    for k in n.kids:
+        global_decls(k, count)
+
+
+def program_writes(mods: list[Mod]) -> dict[str, int]:
+    # constant_writes of modules mods: the bindings that keep a module global from being a
+    # constant. Lib's _pystachy_percent (PERCENT), which the loader adds where a module formats
+    # with % at run time, binds no other module's global, and no default or decorator of its
+    # binds a name: its functions' locals (fmt, key) must not keep a program's global of their
+    # spelling from being one (a format module_strs gives, fmt % vars(x) in Gen.refl_percent)
+    count: dict[str, int] = {}
+    for m in mods:
+        constant_writes(m.body, count, m.name != PERCENT)
+    return count
 
 
 def module_assigns(body: list[Node], found: dict[str, list[Node]], copies: list[Node], top: bool) -> None:
@@ -1002,9 +1011,7 @@ def module_values(mods: list[Mod], values: dict[str, Node], owners: dict[str, Mo
     # the branches of module-level if statements bind (as mypyc's rtypes.py binds
     # c_pyssize_t_rprimitive under if IS_32_BIT_PLATFORM: and else:), each binding a direct
     # assignment: its first value, and its others (alts), which guess types alike
-    count: dict[str, int] = {}
-    for m in mods:
-        constant_writes(m.body, count)
+    count = program_writes(mods)
     copies: list[Node] = []
     for m in mods:
         found: dict[str, list[Node]] = {}
@@ -1033,9 +1040,7 @@ def module_ints(mods: list[Mod], at: dict[str, int]) -> dict[str, str]:
     # Only a single, direct module-level assignment of an int literal, or a from-import of
     # another such name, qualifies. Keep the stores and all flow checks: the literal replaces
     # the value load only, so a read before initialization still raises the usual error.
-    count: dict[str, int] = {}
-    for m in mods:
-        constant_writes(m.body, count)
+    count = program_writes(mods)
     out: dict[str, str] = {}
     copies: list[Node] = []
     for m in mods:
@@ -1068,9 +1073,7 @@ def module_anns(mods: list[Mod], out: dict[str, Node]) -> None:
     # x: Final[T] = v), which nothing else binds: their annotations, by which field inference
     # types a read of the global (Gen.guess). As for module_strs, a name that any other binding
     # writes is not one.
-    count: dict[str, int] = {}
-    for m in mods:
-        constant_writes(m.body, count)
+    count = program_writes(mods)
     for m in mods:
         for st in m.body.kids:
             if st.kind == "annassign" and len(st.kids) == 3 and st.kids[0].kind == "name" and count.get(st.kids[0].s, 0) == 1:
@@ -1083,9 +1086,7 @@ def module_strs(mods: list[Mod], tuples: dict[str, list[str]]) -> dict[str, str]
     # a literal format (Gen.str_format). The name is still read, with its usual checks. Those
     # bound so to a tuple of str literals go to tuples, with its items: the attribute names
     # functools.wraps()'s assigned gives (Gen.wrap_names: WRAPPER_ASSIGNMENTS)
-    count: dict[str, int] = {}
-    for m in mods:
-        constant_writes(m.body, count)
+    count = program_writes(mods)
     out: dict[str, str] = {}
     copies: list[Node] = []
     for m in mods:

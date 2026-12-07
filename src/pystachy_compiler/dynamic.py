@@ -20,16 +20,17 @@ from src.pystachy_compiler.analysis import bind_count, comp_vars, deleted, globa
 from src.pystachy_compiler.bigints import held
 from src.pystachy_compiler.builtin_bases import bstorage_join
 from src.pystachy_compiler.class_values import boxed_class_record
-from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, INTFILES, LINES, NeedSliceEH, Rejoin, TupleBoxes, dynamic_file, dynamic_program, int_lists, int_program, static_file
-from src.pystachy_compiler.frames import Reduce
+from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, INTFILES, LINES, ClassBoxes, NeedHandlers, NeedHierarchy, Rejoin, dynamic_file, dynamic_program, int_lists, int_program, static_file
+from src.pystachy_compiler.frames import DMemo, Reduce, Round, Tried
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, owner, retoken, short
 from src.pystachy_compiler.reflection import RF_DATACLASS, comparison_dict_guard, refl_record_key, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
-from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
-from src.pystachy_compiler.syntax import Node, has_kind, made_var, mentions, mk
-from src.pystachy_compiler.utils import ListLayout, builtin_key, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
+from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
+from src.pystachy_compiler.syntax import LAMBDAS, WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
+from src.pystachy_compiler.unions import LOGKEY
+from src.pystachy_compiler.utils import ListLayout, builtin_key, hpush, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, kw_types, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
 
 DYN = "dyn"
 # what isinstance(x, int) narrows a dyn local to: still the box (a bool passes the test too),
@@ -105,9 +106,11 @@ def gen_identity_modules(self, mods: list[Mod]) -> None:
     # hints (identity_inert and the crossing checks below), lib's range, object and
     # iterator modules included where they use them (Mod.deps). The others (idoff) keep their
     # classes' layouts and their functions' code: no box slots, companions or snapshots. Their
-    # values reach tracking code only through the crossings identity_call, identity_global,
-    # identity_field and identity_box check; one that could carry a number's identity makes
-    # the driver compile the program again with every module tracking (idfull), as before.
+    # values reach tracking code only through the crossings identity_call, identity_global
+    # and identity_field check (an Any value they make holds a number by value, as a new
+    # object, and an object's numeric generator's items cross so too); one that could carry a
+    # number's identity makes the driver compile the program again with every module tracking
+    # (idfull), as before.
     self.idoff = {}
     self.idhint = {}
     if self.rtmode or self.idfull or not dynamic_program():
@@ -194,11 +197,15 @@ def gen_global_identity(self, name: str) -> bool:
     return dynamic_program() and owner(name) not in self.idoff
 
 
-def gen_identity_event(self, why: str) -> None:
+def gen_identity_event(self, why: str, hinted: bool = True) -> None:
     # a crossing between code that tracks numeric identity and code that does not, which could
     # carry a number's identity (identity_modules): retry without hints first, then
-    # with every module tracking if the ordinary split also finds such a crossing
+    # with every module tracking if the ordinary split also finds such a crossing. hinted: whether
+    # an identity-inert module may be on either side; a crossing between two modules that neither
+    # is hinted crosses the same way in the closure without hints, so the driver goes straight to
+    # every module tracking (idhinted)
     self.idevent = why
+    self.idhinted = hinted
     raise Rejoin()
 
 
@@ -215,29 +222,58 @@ def gen_identity_free(self, t: str) -> bool:
     return False
 
 
-def gen_identity_inert(self, t: str, seen: list[str], handle: bool = False) -> bool:
-    # Identity-preserving scalars/list elements cannot cross a hinted boundary. A recursive
+def gen_identity_inert(self, t: str, seen: list[str], handle: bool = False, value: bool = True, objects: bool = False) -> bool:
+    # May a value of type t cross a hinted boundary: what holds no number's identity crosses as
+    # it is, and a number where it is a value (value: a call's argument or result, a field's or a
+    # module variable's, an item of those that are fixed tuples, which hold no item's object in
+    # any module) crosses by value, as a new number: its companion is null on the tracking side
+    # and absent on the other (docs/dynamic-any.md#the-identity-inert-hint). Storage that keeps
+    # companions (a numeric list's, a runtime-length tuple's) does not cross. A recursive
     # tagged union such as JSONValue already erases its numeric member's companion; its
-    # containers share that same representation. This is a representation test, not a claim
-    # that arbitrary numeric containers cannot expose identity. Class handles are allowed
-    # only directly in calls: their scalar fields and dynamic boxing are checked separately.
+    # containers share that same representation. Class handles are allowed
+    # only directly in calls (anywhere with objects): their fields and dynamic boxing are checked
+    # separately.
     u = unopt(t)
     if u in seen:
         return True
     if u in ["str", "bytes", "bool", "None", DYN, DYNINT, NONEVAR]:
         return True
     if numeric_identity(u):
-        return False
+        return value
     if u in self.classes:
-        return handle and self.classes[u].mod in self.idhint
+        return objects or (handle and self.classes[u].mod in self.idhint)
+    if objects and (u in ["file", "exc", "exctype", "env"] or is_clsval(u) or is_fn(u) or is_callable(u)):
+        return True  # (other handles: a function keeps the program's calling convention, identity_abi)
+    if objects and is_gen(u):
+        # (a numeric generator's promise has room for an item's companion in every module of a
+        # program that uses dynamic Any, which code that does not track identity leaves null:
+        # lowering's promise_slots; so its items cross by value, as a list's do)
+        return self.identity_inert(gelem(u), seen + [u], False, objects, objects)
     if u.startswith("rec["):
         expanded = self.rec_type(u)
-        return expanded != u and self.identity_inert(expanded, seen + [u])
+        return expanded != u and self.identity_inert(expanded, seen + [u], False, False, objects)
     if is_union(u):
-        return all(m in ["int", "float"] or self.identity_inert(m, seen + [u]) for m in umembers(u))
-    if is_list(u) or is_dict(u) or is_set(u) or is_tuple(u) or is_vtuple(u):
-        return all(self.identity_inert(x, seen + [u]) for x in targs(u))
+        return all(m in ["int", "float"] or self.identity_inert(m, seen + [u], False, False, objects) for m in umembers(u))
+    if is_tuple(u):
+        return all(self.identity_inert(x, seen + [u], False, value, objects) for x in targs(u))
+    if is_list(u) or is_dict(u) or is_set(u) or is_vtuple(u):
+        # (with objects, numbers too: plain container operations keep a companion array they find
+        # consistent, and tracking code boxes an item that has none: pys_list_identity)
+        return all(self.identity_inert(x, seen + [u], False, objects, objects) for x in targs(u))
+    if is_kw(u):
+        return all(self.identity_inert(x, seen + [u], False, value, objects) for x in kw_types(u))
     return False
+
+
+def gen_identity_crosses(self, t: str, here: str) -> bool:
+    # may a value of type t cross between code that tracks identity and code that does not, at a
+    # call, module variable or field of the other side: what identity_inert lets cross a hinted
+    # boundary crosses here too, a number by value, as a new object, and an object of the
+    # program's classes as its handle, wherever it is: its class's layout, not the code that
+    # reads it, says which of its fields keep a companion (ClassInfo.fbox), and each read of one
+    # is a crossing of its own (identity_field) (docs/dynamic-any.md#identity-scope); and from
+    # code that does not track identity, what holds no number at all (identity_free)
+    return self.identity_inert(t, [], False, True, True) or (here in self.idoff and self.identity_free(t))
 
 
 def gen_identity_call(self, f: FnInfo) -> None:
@@ -252,22 +288,12 @@ def gen_identity_call(self, f: FnInfo) -> None:
     if (home in self.idhint) != (here in self.idhint):
         if all(self.identity_inert(t, [], True) for t in f.ptypes) and self.identity_inert(f.ret, [], True):
             return
-        # A tracked direct call may pass raw numbers to a hinted scalar kernel. Its body
-        # must prove every input read before this compilation can finish (function_body).
-        if (home in self.idhint and here != "?" and here not in self.idoff and
-                (f.inert_sites is not None or f.ll not in self.compiled) and f.node.kind == "def" and
-                not f.synthetic and f.cls == "" and f.clo < 0 and not f.gen and not f.generic and
-                not f.inst and not f.infer and f.vararg < 0 and f.kwarg < 0 and
-                all(t in ["int", "float", "bool"] for t in f.ptypes) and self.identity_inert(f.ret, [], True)):
-            if f.inert_sites is None:
-                f.inert_sites = {}
-            return
         self.identity_event(f"hinted call of {f.name}()")
     if home == "?" or here == "?" or (home in self.idoff) == (here in self.idoff):
         return
-    if here in self.idoff and all(self.identity_free(t) for t in f.ptypes) and (self.identity_free(f.ret) or numeric_identity(f.ret)):
+    if all(self.identity_crosses(t, here) for t in f.ptypes) and self.identity_crosses(f.ret, here):
         return
-    self.identity_event(f"call of {f.name}()")
+    self.identity_event(f"call of {f.name}()", False)  # (neither side is hinted: see above)
 
 
 def gen_identity_global(self, name: str, t: str, store: bool) -> None:
@@ -282,9 +308,9 @@ def gen_identity_global(self, name: str, t: str, store: bool) -> None:
         self.identity_event(f"hinted module variable {name}")
     if here == "?" or (owner(name) in self.idoff) == (here in self.idoff):
         return
-    if here in self.idoff and (self.identity_free(t) or (not store and numeric_identity(t))):
+    if self.identity_crosses(t, here):
         return
-    self.identity_event(f"module variable {name}")
+    self.identity_event(f"module variable {name}", False)
 
 
 def gen_identity_field(self, ci: ClassInfo, t: str, store: bool) -> None:
@@ -298,34 +324,9 @@ def gen_identity_field(self, ci: ClassInfo, t: str, store: bool) -> None:
         self.identity_event(f"hinted attribute of {ci.name}")
     if here == "?" or (ci.mod in self.idoff) == (here in self.idoff):
         return
-    if here in self.idoff and (self.identity_free(t) or (not store and numeric_identity(t))):
+    if self.identity_crosses(t, here):
         return
-    self.identity_event(f"attribute of {ci.name}")
-
-
-def gen_identity_box(self, v: Val, t: str) -> None:
-    # v, of type t, made a dyn value (dyn_box), where a module does not track identity: a number
-    # of such code is a new object only where it is (an arithmetic result is not known here),
-    # and an object of a class whose code does not track identity, or of any class there, would
-    # carry its fields' numbers
-    here = self.fn_home(self.curfn)
-    if len(self.idhint) > 0 and (is_fn(t) or is_callable(t)):
-        self.identity_event("function as an Any value with identity-inert modules")
-    if t in self.classes:
-        if t not in self.idsplit:
-            self.idsplit[t] = any(c.mod in self.idoff for c in self.classes.values() if c.name == t or self.derives(c.name, t))
-        if self.idsplit[t] or (here != "?" and here in self.idoff):
-            self.identity_event(f"{t} object as an Any value")
-    if here == "?" or here not in self.idoff:
-        return
-    if (t == "int" or t == "float") and v.idfrom == "" and v.idslot == "" and not v.lit:
-        self.identity_event("number as an Any value")
-    if is_gen(t) and not self.identity_free(gelem(t)):
-        # Dynamic iterator dispatch must not interpret an untracked numeric
-        # promise as a box. Nested generators can expose that channel later.
-        self.identity_event("generator as an Any value")
-    if is_fn(t) or (is_callable(t) and not self.identity_free(t)):
-        self.identity_event("function as an Any value")
+    self.identity_event(f"attribute of {ci.name}", False)
 
 
 def gen_rtdata(self, sym: str) -> str:
@@ -443,8 +444,6 @@ def gen_dyn_class_type(self, c: str) -> str:
     # is unhashable: hcls). Each class that gets one is a case of the dispatchers (dyn_dispatchers)
     if c in self.dyntypes:
         return self.dyntypes[c]
-    if c in self.nts and self.nttests and not self.ntboxes:
-        raise TupleBoxes()  # (its objects pass isinstance(x, tuple), which this pass tested as a tuple's box)
     ci = self.classes[c]
     name = f"@dt.{c}"
     self.dyntypes[c] = name
@@ -896,21 +895,21 @@ def comparison_storage_key(self, ci: ClassInfo) -> str:
 
 def comparison_reserve_fields(self, ci: ClassInfo) -> None:
     prefix = "cmpfield:" + comparison_storage_key(self, ci) + "."
-    for key in self.hints:
+    for key in self.hint_scan(prefix):
         if key.startswith(prefix):
             name = key[len(prefix):]
-            if name not in ci.ftypes and name not in ci.methods and not self.hints[key].startswith("!"):
+            if name not in ci.ftypes and name not in ci.methods and not self.hint(key).startswith("!"):
                 # None alone has no native value slot. Keep its precise hint
                 # for later optional discovery, while an unwidened slot boxes it.
-                self.add_field(ci, name, DYN if self.hints[key] == "None" else self.hints[key])
+                self.add_field(ci, name, DYN if self.hint(key) == "None" else self.hint(key))
                 ci.fextra[name] = True
 
 
 def comparison_record_write(self, name: str, t: str) -> None:
     key = "cmpwrite:" + name
-    old = self.newhints.get(key, self.hints.get(key, ""))
+    old = self.newhints.get(key, self.hint(key))
     joined = t if old == "" else self.union_type([old, t]) if not old.startswith("!") else old
-    if joined != self.hints.get(key, ""):
+    if joined != self.hint(key):
         self.newhints[key] = joined
 
 
@@ -927,9 +926,9 @@ def comparison_storage(self, candidate: str = "") -> None:
             comparison_reserve_fields(self, ci)
         return
     fields: dict[str, str] = {}
-    for key in self.hints:
+    for key in self.hint_scan("cmpwrite:"):
         if key.startswith("cmpwrite:"):
-            fields[key[len("cmpwrite:"):]] = "" if self.hints[key].startswith("!") else self.hints[key]
+            fields[key[len("cmpwrite:"):]] = "" if self.hint(key).startswith("!") else self.hint(key)
     for own in self.classes.values():
         if not self.dyn_policy(own.node.line) or own.name in self.tmpl:
             continue
@@ -966,12 +965,12 @@ def comparison_storage(self, candidate: str = "") -> None:
             if t == "" or (a in ci.ftypes and a not in ci.fextra) or a in ci.methods:
                 continue
             key = "cmpfield:" + comparison_storage_key(self, ci) + "." + a
-            previous = self.hints.get(key, "")
+            previous = self.hint(key)
             if previous.startswith("!"):
                 continue  # an incompatible layout is terminal, never narrowed on a retry
             if previous != "" and previous != t:
                 t = self.union_type([previous, t])  # reserved layouts only grow across retries
-            if self.hints.get(key, "") != t:
+            if self.hint(key) != t:
                 self.newhints[key] = t
 
 
@@ -1546,12 +1545,13 @@ def dyn_xdict(self, a: Val, b: Val) -> None:
     self.place(hit)
     attempt = f"{a.t}.__eq__:concrete:dict[dyn,dyn]"
     items = dyn_xtype(self, a.t, "")
-    if attempt in self.xnot or items == "" or not dyn_xpair(self, items, "dict[dyn,dyn]"):
+    if self.is_declined(attempt) or items == "" or not dyn_xpair(self, items, "dict[dyn,dyn]"):
         self.ret_(Val("3", "int"))
     else:
+        xouter = self.xtry
         self.xtry = attempt
         same = dyn_xequal(self, a, self.dyn_payload(b, "dict[dyn,dyn]"))
-        self.xtry = ""
+        dyn_xtry_end(self, xouter)
         self.ret_(Val(self.select(same.v, Val("1", "int"), Val("0", "int")), "int"))
     self.place(miss)
 
@@ -1619,13 +1619,14 @@ def gen_dyn_xbody(self, c: str) -> None:
                 dynamic = self.label()
                 self.cbr(takes, run, dynamic)
                 self.place(run)
-                if f"{c}.{m}" in self.xnot:
+                if self.is_declined(f"{c}.{m}"):
                     self.ret_(Val("3", "int"))
                 else:
+                    xouter = self.xtry
                     self.xtry = f"{c}.{m}"
                     self.xdecline(method, False)
                     r = self.truth(self.expr(mk("call", "", line, [mk("attr", m, line, [self.vnode(a)]), self.vnode(b)]), ""))
-                    self.xtry = ""
+                    dyn_xtry_end(self, xouter)
                     self.xdecline(method, True)
                     if inv:
                         r = self.scalar("xor", [Val(r, "bool"), Val("true", "bool")])
@@ -1641,13 +1642,14 @@ def gen_dyn_xbody(self, c: str) -> None:
                 dyn_xpeers(self, c, "__eq__", a, b, k == 1)
                 self.place(nxt)
                 continue
-            if key in self.xnot:
+            if self.is_declined(key):
                 rebound = f"{c}.{m}:discarded-operand"
-                if len(ps) == 2 and method.deco == "" and rebound not in self.xnot and comparison_discards_operand(method.node.kids[2], method.params[0], method.params[1]):
+                if len(ps) == 2 and method.deco == "" and not self.is_declined(rebound) and comparison_discards_operand(method.node.kids[2], method.params[0], method.params[1]):
+                    xouter = self.xtry
                     self.xtry = rebound
                     concrete = self.instance(method, [c, c], [])
                     condition = self.truth(self.call_fn(concrete, [a, a], [], direct=True))
-                    self.xtry = ""
+                    dyn_xtry_end(self, xouter)
                     if inv:
                         condition = self.scalar("xor", [Val(condition, "bool"), Val("true", "bool")])
                     self.ret_(Val(self.select(condition, Val("1", "int"), Val("0", "int")), "int"))
@@ -1656,7 +1658,7 @@ def gen_dyn_xbody(self, c: str) -> None:
                 fields: list[str] = []
                 canonical = ps[1] if len(ps) == 2 and ps[1] in self.classes else c
                 shape = f"{c}.{m}:concrete-shape"
-                supported = len(ps) == 2 and method.deco == "" and shape not in self.xnot
+                supported = len(ps) == 2 and method.deco == "" and not self.is_declined(shape)
                 if supported:
                     proof = comparison_project(method.node.kids[2], method.params[0], method.params[1], self.funcs, self.gtypes)
                     supported = comparison_fields(proof, method.params[1], fields) and len(fields) > 0
@@ -1673,14 +1675,16 @@ def gen_dyn_xbody(self, c: str) -> None:
                     # the original body against the guarded concrete class instead of
                     # losing its effects. Establish the canonical field-typed body once;
                     # unsupported field types never trigger whole-program retries.
+                    xouter = self.xtry
                     self.xtry = shape
                     self.instance(method, [c, canonical], [])
-                    self.xtry = ""
+                    dyn_xtry_end(self, xouter)
                     dyn_xpeers(self, c, m, a, b, inv)
                 else:
                     self.ret_(Val("3", "int"))
                 self.place(nxt)
                 continue
+            xouter = self.xtry
             self.xtry = key
             declining = method
             self.xdecline(declining, False)
@@ -1689,7 +1693,7 @@ def gen_dyn_xbody(self, c: str) -> None:
                 r = self.truth(self.call_fn(method, [a, b], [], direct=True))
             else:
                 r = self.truth(self.expr(mk("call", "", line, [mk("attr", m, line, [self.vnode(a)]), self.vnode(b)]), ""))
-            self.xtry = ""
+            dyn_xtry_end(self, xouter)
             self.xdecline(declining, True)
             if inv:
                 r = self.scalar("xor", [Val(r, "bool"), Val("true", "bool")])
@@ -1725,8 +1729,6 @@ def gen_dyn_box(self, v: Val) -> Val:
         return self.refl_class_value(builtin_class)
     if is_clsval(unopt(t)):
         return self.class_value_box(v)
-    if len(self.idoff) > 0:
-        self.identity_box(v, t)  # (where a module's code does not track numeric identity)
     if t == "None" or t == NONEVAR or (is_opt(t) and v.v == "null"):
         # A known None can have its parameter's optional type after coercion. Do not
         # emit a union tag or payload read of literal null, even in a dead branch.
@@ -2857,15 +2859,11 @@ def gen_dyn_isinst_types(self, c: Node) -> list[str]:
         self.dyn_class_type(RANGEC)  # (the class of range objects, lib/_pystachy_range.py: boxed as its objects)
         return [RANGEC]
     if c.s == "tuple" and len(self.nts) > 0:
-        # A NamedTuple's object is a tuple. While none is boxed the test is of the tuple's box
-        # alone, as in a program without such a class, and may narrow x to its payload; once a
-        # NamedTuple class has a DynType the program starts again (TupleBoxes) with the test
-        # that accepts those objects too, which leaves x an Any value (dyn_narrow_type)
-        if self.ntboxes:
-            return ["vtuple[dyn]", NTBOX]
-        if len([k for k in self.dynclasses if k in self.nts]) > 0:
-            raise TupleBoxes()
-        self.nttests = True
+        # A NamedTuple's object is a tuple: in a program with such a class (Gen.nts, found before
+        # any code is compiled) the test also accepts those objects, boxed with a class's layout,
+        # which leaves x an Any value (dyn_narrow_type); else it is of the tuple's box alone and
+        # may narrow x to its payload
+        return ["vtuple[dyn]", NTBOX]
     m = {"int": ["int", "bool"], "bool": ["bool"], "float": ["float"], "str": ["str"], "list": ["list[dyn]", "list[int]"], "dict": ["dict[dyn,dyn]"],
          "tuple": ["vtuple[dyn]"], "set": ["set[dyn]"], "frozenset": ["frozenset[dyn]"], "object": ["*"], "type": ["%class:type"]}
     if c.s in m:
@@ -2885,12 +2883,8 @@ def gen_dyn_seq_types(self) -> list[str]:
         if self.derives(c, CABCS + "$Sequence") and not c.startswith(CABCS + "$"):
             self.err(f"a sequence pattern of an Any subject is not supported in a program whose class {short(c)} derives from collections.abc.Sequence: its objects would match it")
     ts = ["list[dyn]", "list[int]", "vtuple[dyn]"]
-    if self.ntboxes:
-        ts.append(NTBOX)
-    elif len([k for k in self.dynclasses if k in self.nts]) > 0:
-        raise TupleBoxes()
-    else:
-        self.nttests = True  # (a NamedTuple class boxed later starts the program again: TupleBoxes)
+    if len(self.nts) > 0:
+        ts.append(NTBOX)  # (as dyn_isinst_types tests a tuple)
     if RANGEC in self.classes:
         self.dyn_class_type(RANGEC)
         ts.append(RANGEC)
@@ -2994,6 +2988,8 @@ def gen_dyn_widen(self, name: str, t: str) -> bool:
         return False
     if f.ll not in self.dynwide:
         self.dynwide[f.ll] = {}
+    if name not in self.dynwide[f.ll]:
+        self.dynwlog.append(f.ll + "\x00" + name)  # (for tried_back)
     self.dynwide[f.ll][name] = True
     return True
 
@@ -3554,7 +3550,7 @@ def gen_dyn_type_module(self, v: Val) -> Val:
 def gen_dyn_bound(self, v: Val, bound: bool) -> str:
     # a typed sequence's slice's bound (or, not bound, its step) that is an Any value (slice_dyn):
     # an int's or a bool's value, None as an omitted one, else CPython's TypeError; a given bound of
-    # -2**63 is -2**63 + 1, as slice_bound clamps it (runtime.c's dbound for an Any value's slice)
+    # -2**63 is -2**63 + 1, as slice_bound clamps it (runtime.py's dyn_bound for an Any value's slice)
     return index_bound(self, index_value(self, v), bound)
 
 
@@ -3585,7 +3581,7 @@ def index_bound(self, v: Val, bound: bool) -> str:
 def gen_dyn_slice(self, o: Val, bs: list[Node]) -> Val:
     # o[lo:hi:st] for a dyn o, bs its bounds and step (omit nodes where omitted, no step where no
     # second colon): their values, evaluated in turn, as Any values (None where omitted), which
-    # runtime.c's pys_dyn_slice converts once it has tested o, as CPython's sequences do (an
+    # runtime.py's pys_dyn_slice converts once it has tested o, as CPython's sequences do (an
     # object's __getitem__ would take a slice object, which Pystachy does not have)
     vs = [o]
     for i in range(3):
@@ -3898,12 +3894,21 @@ def dyn_nt_fields_arm(self, f: FnInfo, c: str, x: Val) -> None:
     # Optional, as an iteration protocol's case is: a class whose fields no Any value holds raises
     # where its object runs as a tuple, instead of failing the program
     attempt = f"protocol:{c}.fields"
-    if attempt in self.xnot:
+    if self.is_declined(attempt):
         self.raise_("TypeError", self.sconst(f"a {short(c)} held as an Any value is not supported as a tuple: its fields have no layout as Any values"))
         return
+    xouter = self.xtry
     self.xtry = attempt
     self.dyn_return(f, self.ntup(x, True))
-    self.xtry = ""
+    dyn_xtry_end(self, xouter)
+
+
+
+def dyn_xtry_end(self, outer: str) -> None:
+    # end an attempt of dynamic Any's that began where xtry was outer: in a program that opts in to
+    # dynamic Any, back to a class tuple's narrowing attempt it was made in, which lasts to its
+    # function's end (narrows); else to none, as these attempts end in a program that does not
+    self.xtry = outer if dynamic_program() and outer.startswith("narrow:") else ""
 
 
 def dyn_builtin_method_values(self, key: str, o: Val) -> None:
@@ -3946,7 +3951,7 @@ def dyn_builtin_fn_call(self, f: FnInfo, key: str, ft: str, args: list[Val], wan
     # where it is made, instead of failing the program (the function as a value is no error)
     name = ft[5:-1]
     attempt = f"protocol:builtin:{name}:{key[len('callv.') :]}"
-    if attempt in self.xnot:
+    if self.is_declined(attempt):
         self.raise_("TypeError", self.sconst(f"{name}() of these arguments through an Any value is not supported"))
         return
     previous = self.xtry
@@ -4379,33 +4384,36 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         # (as hasattr() of a typed object of the class answers, which may run a property's getter or
         # its __getattr__; optional, as update's case is)
         attempt = f"protocol:{x.t}.hasattr.{dunder}"
-        if attempt in self.xnot:
+        if self.is_declined(attempt):
             self.raise_("NotImplementedError", self.sconst(f"hasattr() of '{dunder}' on a {short(x.t)} through Any is not supported: it cannot be compiled for its class"))
             return
+        xouter = self.xtry
         self.xtry = attempt
         self.dyn_return(f, self.refl_hasattr_lit(x, dunder, True))
-        self.xtry = ""
+        dyn_xtry_end(self, xouter)
         return
     if key == "update":
         # (optional, as an iteration protocol's case is: a class whose keys() and [] do not compile
         # for this makes no program fail to compile, and raises where it is merged)
         attempt = f"protocol:{x.t}.keys"
-        if attempt in self.xnot:
+        if self.is_declined(attempt):
             self.raise_("TypeError", self.sconst(f"dict.update() of a {short(x.t)} through Any is not supported: its keys() and [] cannot be compiled for it"))
             return
+        xouter = self.xtry
         self.xtry = attempt
         dyn_merge_arm(self, f, x, args[0])
-        self.xtry = ""
+        dyn_xtry_end(self, xouter)
         return
     if key in ["iter", "next", "nextvalue", "reversed"]:
         protocol_method = "__iter__" if key == "iter" else "__reversed__" if key == "reversed" else "__next__"
         attempt = f"protocol:{x.t}.{protocol_method}"
-        if attempt in self.xnot:
+        if self.is_declined(attempt):
             self.raise_("TypeError", self.sconst(f"{short(x.t)}.{protocol_method} through Any is not supported: its body cannot be compiled"))
             return
+        xouter = self.xtry
         self.xtry = attempt
         dyn_iteration_arm(self, f, key, x)
-        self.xtry = ""
+        dyn_xtry_end(self, xouter)
         return
     line = self.line
     xn = self.vnode(x)
@@ -4424,14 +4432,15 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
     if key.startswith("cmp."):
         receiver = args[0]
         attempt = f"{receiver.t}.{dunder}:concrete:{x.t}"
-        if attempt in self.xnot:
+        if self.is_declined(attempt):
             self.ret_(Val("3", "int"))
             return
+        xouter = self.xtry
         self.xtry = attempt
         if dyn_xkind(self, receiver.t, dunder):
             # (lib's deque or mapping and another of its kind, dyn_xpeer: their items)
             same = dyn_xequal(self, receiver, x)
-            self.xtry = ""
+            dyn_xtry_end(self, xouter)
             self.ret_(Val(self.select(same.v, Val("1", "int"), Val("0", "int")), "int"))
             return
         # Preserve typed storage and aliasing; no field is copied or reboxed. Keep
@@ -4442,7 +4451,7 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         comparison_fields(original.node.kids[2], original.params[1], fields)
         method = self.instance(original, [receiver.t, x.t], [], cmpfields=canonical)
         condition = self.truth(self.call_fn(method, [receiver, x], [], direct=True))
-        self.xtry = ""
+        dyn_xtry_end(self, xouter)
         self.ret_(Val(self.select(condition, Val("1", "int"), Val("0", "int")), "int"))
         return
     if key.split(".")[0] in ["floor", "ceil", "trunc"]:
@@ -4531,12 +4540,13 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         return
     elif key == "len":
         attempt = f"protocol:{x.t}.__len__"
-        if attempt in self.xnot:
+        if self.is_declined(attempt):
             self.raise_("TypeError", self.sconst(f"{short(x.t)}.__len__ through Any is not supported: its body cannot be compiled"))
             return
+        xouter = self.xtry
         self.xtry = attempt
         r = self.objlen(x)
-        self.xtry = ""
+        dyn_xtry_end(self, xouter)
     elif key.startswith("iop") and ("__i" + dunder[2:]) in self.classes[x.t].methods:
         r = self.expr(mk("call", "", line, [mk("attr", "__i" + dunder[2:], line, [xn])] + an), "")
     elif key == "contains":
@@ -4605,9 +4615,10 @@ def dyn_length_hint(self, x: Val) -> None:
         if method not in self.classes[x.t].methods:
             continue
         attempt = f"protocol-hint:{x.t}.{method}"
-        if attempt in self.xnot:
+        if self.is_declined(attempt):
             self.raise_("TypeError", self.sconst(f"{short(x.t)}.{method} through Any is not supported: its body cannot be compiled"))
             return
+        xouter = self.xtry
         self.xtry = attempt
         caught = self.stop_catch()
         outer = self.handler
@@ -4636,7 +4647,7 @@ def dyn_length_hint(self, x: Val) -> None:
         self.place(yes)
         self.rt("pys_exc_restore", "void", [f"ptr {caught.old}"])
         caught.tr.exit = yes
-        self.xtry = ""
+        dyn_xtry_end(self, xouter)
     self.ret_(Val("-1", "int"))
 
 
@@ -5084,8 +5095,9 @@ def dyn_prepare_factory(self, c: str) -> None:
     if (c in self.dynclasses and dyn_class_initializer(self, c) is not None) or not dyn_factory_candidate(self, c):
         return
     attempt = "protocol:constructor:" + c
-    if attempt in self.xnot:
+    if self.is_declined(attempt):
         return
+    start = self.tried()
     previous = self.xtry
     self.xtry = attempt
     fr = self.save()
@@ -5119,8 +5131,10 @@ def dyn_prepare_factory(self, c: str) -> None:
         # including a first inference-only retry before a later body error.
         self.newhints = hints
         self.newx = declined
-        if not isinstance(retry, NeedSliceEH) and not isinstance(retry, TupleBoxes) and self.idevent == "":
+        if self.idevent == "":
             self.newx[attempt] = True
+        if self.declined_at(start, attempt, retry):
+            return  # (declined where it was made: the class stays unprepared, as the attempt found it)
         raise
     self.xtry = previous
 
@@ -5273,7 +5287,7 @@ def dyn_class_arm(self, f: FnInfo, key: str, c: str, name: str, kind: str, args:
     # compiled raises NotImplementedError where it runs
     cn = mk("name", c, self.line, [])
     attempt = f"protocol:classbox:{c}.{name}:{key}"
-    if attempt in self.xnot:
+    if self.is_declined(attempt):
         self.raise_("NotImplementedError", self.sconst(f"{short(c)}.{name} of a class held as an Any value is not supported: this use of it cannot be compiled"))
         return
     previous = self.xtry
@@ -5334,13 +5348,13 @@ def dyn_class_arm(self, f: FnInfo, key: str, c: str, name: str, kind: str, args:
         self.restore(fr)
         if self.newhints != hints:
             self.err("a class member through Any requires additional inference")
-    except Rejoin as retry:
+    except Rejoin:
         # (a failed optional case exports no speculative hints: dyn_packed_invoke)
         nested = [k for k in self.newx if k not in declined and k != attempt]
         self.newhints = hints
         failed = attempt in self.newx
         self.newx = declined
-        if not isinstance(retry, NeedSliceEH) and not isinstance(retry, TupleBoxes) and self.idevent == "":
+        if self.idevent == "":
             if len(nested) > 0 and not failed:
                 for k in nested:
                     self.newx[k] = True
@@ -5444,7 +5458,7 @@ def gen_dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
         self.raise_("NotImplementedError", msg.v)
         return
     if key == "update":
-        # (another dict's items, or pairs, by the box's type: runtime.c's pys_dyn_update)
+        # (another dict's items, or pairs, by the box's type: runtime.py's pys_dyn_update)
         self.rt("pys_dyn_update", "void", [f"ptr {ps[1].v}", f"ptr {o.v}"])
         self.ret_(Val("null", "None"))
         return
@@ -5490,7 +5504,7 @@ def gen_dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
             self.ret_(Val(self.rt("pys_dyn_slice_source", "ptr", [f"ptr {o.v}"]), DYN))
             return
         if not self.eh:
-            raise NeedSliceEH()
+            self.err("internal error: exception handling is off, which Gen.program decides from the program before it compiles any code")
         caught = self.stop_catch()
         outer = self.handler
         self.handler = caught.landing
@@ -6024,7 +6038,7 @@ def gen_dyn_update(self, d: Val, x: Val) -> None:
     # d.update(x), d |= x and dict(x) of a dict of Any values d and an Any value x, as CPython's
     # dict_update_arg merges x: a dict's items; an object's whose class has keys, by its keys()
     # and its [] (dyn_merge_arm, PyDict_Merge's of a mapping); else the pairs its iteration gives
-    # (dyn_fallback: runtime.c's pys_dyn_update)
+    # (dyn_fallback: runtime.py's pys_dyn_update)
     self.dyn_call(self.dyn_dispatcher("update", [DYN, "dict[dyn,dyn]"], "None", "keys"), [x, d])
 
 
@@ -6268,7 +6282,8 @@ def gen_dyn_mixed(self, es: list[Node], display: list[Node]) -> bool:
     # (star_display leaves such expansions out too)
     rebound: dict[str, bool] = {}
     for e in display:
-        walrus_names(e, rebound)
+        for nm in dyn_walrus(self, e):
+            rebound[nm] = True
     # (a name that already has a type where the display starts keeps it for the items that
     # read it before a := rebinds it: only names with no type yet are left out)
     rebound = {n: True for n in rebound if n not in self.ltype and not (self.is_global(n) and n in self.gtypes)}
@@ -6304,7 +6319,22 @@ def gen_dyn_untyped_empty(self, e: Node) -> bool:
     # whose items each have their own type, or one in a display that no item before it types
     # (dyn_untyped_items); list(), dict() and set() are such displays too. An item that holds one
     # that its own items type, ([1], []), decides with the others whether a display's items have
-    # one type (#782)
+    # one type (#782). Remembered for the statement (dyn_memo), as each level of a nested display
+    # asks it of the levels inside again
+    if e.kind != "tuple" and e.kind != "call" and e.kind != "list" and e.kind != "dict" and e.kind != "set":
+        return False
+    m = dyn_memo_of(self, e)
+    if m is not None and m.empty >= 0:
+        return m.empty == 1
+    empty = dyn_untyped_empty_of(self, e)
+    # (recorded after the answer: its dry runs may compile a statement, as a comprehension's
+    # loop, which starts dmemo anew)
+    dyn_memo(self, e).empty = 1 if empty else 0
+    return empty
+
+
+def dyn_untyped_empty_of(self, e: Node) -> bool:
+    # dyn_untyped_empty's answer, worked out
     if e.kind == "tuple":
         return len([k for k in e.kids if self.dyn_untyped_empty(k)]) > 0
     if e.kind == "call":
@@ -6351,14 +6381,79 @@ def gen_dyn_dry(self, e: Node) -> str:
     # with each level of nesting (#781). A literal or a name costs no more to compile again
     if e.kind in ["int", "float", "str", "bytes", "True", "False", "None", "name"]:
         return self.dry(e, "")
-    j = e.memo - 1
-    if j >= 0 and j < len(self.dmemo) and self.dmemo[j] is e:
-        return self.dmemot[j]
+    m = dyn_memo_of(self, e)
+    if m is not None and m.dried:
+        return m.dry
+    narrowing = dyn_narrowing(self)
     t = self.dry(e, "")
-    e.memo = len(self.dmemo) + 1
-    self.dmemo.append(e)
-    self.dmemot.append(t)
+    m = dyn_memo(self, e)  # (after the run, which may compile a statement that starts dmemo anew)
+    m.dry = t
+    m.dried = True
+    m.narrowing = narrowing
     return t
+
+
+def dyn_narrowing(self) -> str:
+    # the narrowing in effect here, as text; a tab where it has a fact of an attribute path
+    # (path_fact), which a call or a store that compiles before a read voids: dyn_mixed's dry run
+    # of an item does not follow the items before it, as their compilation does
+    out: list[str] = []
+    for k in self.narrowed:
+        v = self.narrowed[k]
+        if "\t" in v:
+            return "\t"
+        out.append(k + " " + v)
+    return "\n".join(out)
+
+
+def dyn_dried(self, e: Node, want: str) -> str:
+    # the type that dyn_dry gave expression e, where a dry run compiles it again (gen_expr) and
+    # nothing else (or that type) is expected, with the narrowing of its dry run (dyn_narrowing)
+    # and no attribute path's; else ""
+    m = dyn_memo_of(self, e)
+    if m is None or not m.dried or m.dry == "" or (want != "" and want != m.dry) or m.narrowing == "\t":
+        return ""
+    return m.dry if m.narrowing == dyn_narrowing(self) else ""
+
+
+def dyn_memo_of(self, e: Node) -> DMemo | None:
+    # what dmemo remembers of node e for the statement being compiled (dyn_memo), or None
+    j = e.memo - 1
+    if j >= 0 and j < len(self.dmemo) and self.dmemo[j].n is e:
+        return self.dmemo[j]
+    return None
+
+
+def dyn_memo(self, e: Node) -> DMemo:
+    # what dmemo remembers of node e for the statement being compiled (gen_stmt forgets it, and a
+    # function's compilation starts its own), made the first time it is asked: Node.memo is its
+    # index + 1, where the record still holds e (an earlier statement's index holds another or none)
+    found = dyn_memo_of(self, e)
+    if found is not None:
+        return found
+    m = DMemo(e)
+    put_memo(e, len(self.dmemo) + 1)
+    self.dmemo.append(m)
+    return m
+
+
+def dyn_walrus(self, e: Node) -> list[str]:
+    # the names that the := expressions in e bind, as walrus_names finds them, remembered for the
+    # statement (dyn_memo) at each node, so that each level of a nested display asks its items
+    # once: a lambda's are those of its defaults
+    if e.kind != "walrus" and len(e.kids) == 0:
+        return []
+    m = dyn_memo(self, e)
+    if not m.walked:
+        out: dict[str, bool] = {}
+        if e.kind == "walrus":
+            out[e.s] = True
+        for k in [p.kids[1] for p in e.kids[0].kids] if e.kind == "lambda" else e.kids:
+            for nm in dyn_walrus(self, k):
+                out[nm] = True
+        m.walrus = [nm for nm in out]
+        m.walked = True
+    return m.walrus
 
 
 
@@ -6678,7 +6773,7 @@ def dyn_packed_invoke(self, f: FnInfo, fm: FnInfo, pre: list[Val], pos: Val, kws
         self.guard(self.scalar("or", [self.num_cmp("!=", npos, Val("0", "int")), self.num_cmp("!=", nkw, Val("0", "int"))]), f"TypeError: {short(constructed.t)}() takes no arguments")
     slots = dyn_packed_slots(self, fm, len(pre), pos, kws)
     attempt = "protocol:callpack:" + fm.ll + ":" + ",".join(v.t for v in pre)
-    if attempt in self.xnot:
+    if self.is_declined(attempt):
         self.raise_("NotImplementedError", self.sconst(f"{self.fname(fm)}() through runtime unpacking cannot compile this callable adapter"))
         return
     previous = self.xtry
@@ -6724,7 +6819,7 @@ def dyn_packed_invoke(self, f: FnInfo, fm: FnInfo, pre: list[Val], pos: Val, kws
         self.restore(fr)
         if self.newhints != hints:
             self.err("runtime callable adapter requires additional inference")
-    except Rejoin as retry:
+    except Rejoin:
         # A failed optional adapter must not export speculative layout hints
         # into the compiler's otherwise global inference restart, including
         # an inference-only retry that precedes a later unsupported body.
@@ -6732,7 +6827,7 @@ def dyn_packed_invoke(self, f: FnInfo, fm: FnInfo, pre: list[Val], pos: Val, kws
         self.newhints = hints
         failed = attempt in self.newx
         self.newx = declined
-        if not isinstance(retry, NeedSliceEH) and not isinstance(retry, TupleBoxes) and self.idevent == "":
+        if self.idevent == "":
             if len(nested) > 0 and not failed:
                 # A nested protocol may install its own unsupported arm and
                 # leave this otherwise usable adapter intact on the next pass.
@@ -6789,6 +6884,33 @@ def dyn_packed_body(self, f: FnInfo, o: Val, pos: Val, kws: Val, method: str) ->
         dyn_packed_invoke(self, f, fm, [self.dyn_payload(o, c)] if fm.deco == "" else [], pos, kws)
         self.place(rest)
     if method != "":
+        # (a class held as an Any value: its static and class methods, called as C.m(*args) calls
+        # them, which bind as the class box's fixed-argument cases do: dyn_class_member; what else
+        # a class gives for the name is not unpacked)
+        kinds: dict[str, str] = {}
+        for c in self.classes:
+            if "@pys.refl.c." + c in self.reflrecs and dyn_class_plain(self, c):
+                kind = dyn_class_member(self, c, method)
+                if kind != "type" and kind != "":
+                    kinds[c] = kind
+        if len(kinds) > 0:
+            box = self.label()
+            other = self.label()
+            self.cbr(self.ptr_cmp("==", typ, Val(self.rtdata("pys_dyntype_type"), "dyntype")).v, box, other)
+            self.place(box)
+            rec = Val(boxed_class_record(self, o), "%ptr")
+            for c in kinds:
+                hit = self.label()
+                rest = self.label()
+                self.cbr(self.scalar_cmp("eq", rec, Val(self.refl_record(c), "%ptr")), hit, rest)
+                self.place(hit)
+                if kinds[c] == "method":
+                    dyn_packed_invoke(self, f, self.classes[c].methods[method], [], pos, kws)
+                else:
+                    self.raise_("NotImplementedError", self.sconst(f"{short(c)}.{method}() of a class held as an Any value is not supported through runtime unpacking: {kinds[c]}"))
+                self.place(rest)
+            self.raise_("NotImplementedError", self.sconst(f"runtime unpacking of {method}() of this class is not supported"))
+            self.place(other)
         self.raise_("NotImplementedError", self.sconst(f"runtime unpacking of builtin method {method}() is not supported"))
         return
     meta = self.label()
@@ -7065,3 +7187,677 @@ def gen_json_any(self, name: str, args: list[Node], want: str, resultsoft: bool,
         return self.call_fn(self.funcs[name], [], [self.vnode(v)] + args[1:], want, resultsoft=resultsoft)
     self.add(Ins("init", "", JSONANY))
     return self.call_fn(self.funcs[q], [], [self.vnode(v)] + args[1:], want, resultsoft=resultsoft)
+
+
+# ---- optional attempts declined where they were made: a function body in which one fails is
+# compiled again with it declined, from the state its compile started from, instead of the
+# whole program (#1804). What compiling the body added to the program's registries is taken
+# back (tried_back): the state is that of a pass that declined the attempt from its start
+def gen_tried(self) -> Tried:
+    # what a function body about to be compiled starts from
+    t = Tried(self.xtry, self.save())
+    t.building = dict(self.building)
+    t.making = len(self.making)
+    t.specing = dict(self.specing)
+    t.declined = dict(self.newx)
+    t.sizes = [len(self.called), len(self.compiled), len(self.dynfns), len(self.dynkeys), len(self.dynlines), len(self.clokeys), len(self.utags),
+               len(self.dyntypes), len(self.retseen), len(self.ocls), len(self.rtfns), len(self.rtdatas), len(self.strs), len(self.bstrs), len(self.bconsts),
+               len(self.tconsts), len(self.tconstdata), len(self.lconsts), len(self.closures), len(self.dynclasses), len(self.brks), len(self.fns),
+               len(self.strvals), len(self.consts), len(self.globs), len(self.gcroots), len(self.holes), len(self.holeops), len(self.holefns), len(self.openfns),
+               len(self.instfns), len(self.undo_names), len(self.undo_holes), len(self.dynboxes), len(self.cvars), len(self.cvos), len(self.cshadowed), len(self.impg), len(self.compiled_fns), len(WRITES), len(LIBS), len(LINKDL),
+               len(self.classes), len(self.specdone), len(self.nts), len(self.lazy), len(self.funcs), len(self.gidbox), len(self.ncand),
+               len(self.plogk), len(self.vnodes), len(self.reflrecs), len(self.dispatchers), len(self.materialized), len(self.aliases),
+               len(self.dynfuncs), len(self.dynfnt), len(self.genreads), len(self.ocmp), len(self.one), len(self.xobj), len(self.hcls),
+               len(self.xcls), len(self.xctors), len(self.xvals), len(self.xmods), len(self.xsigs), len(self.xtypes),
+               len(self.bsub), len(self.adapters), len(self.wide), len(self.dynrets), len(self.dynrline), len(self.dynseen), len(self.dynwlog),
+               len(self.reclog_f), len(self.clslog_ci), len(self.pendlog_key), len(self.scalog_f), len(self.ftlog_ci),
+               len(self.lklog_f), len(self.rflog_d), len(self.hintread), len(self.hintscan), len(self.joinspans),
+               len(self.nonereads), len(self.attrvals)]
+    t.counts = [self.template_instances, self.template_retained, self.pdry, self.ncasts, self.template_bytes, self.ngenexp, 1 if self.fieldnames else 0,
+                self.pseq, self.pcall, self.ncv]
+    t.soft = self.soft
+    t.mcall = self.mcall
+    t.anyopt = self.anyopt
+    t.convedge = self.convedge
+    t.exctree = self.exctree
+    t.declflag = self.declflag
+    t.ntdflts = len(self.ntdflts)
+    t.hintmark = self.hintn
+    t.joins = dict(self.newhints)
+    return t
+
+
+def trim_dict_bool(d: dict[str, bool], n: int) -> None:
+    for k in list(d)[n:]:
+        del d[k]
+
+
+def trim_dict_str(d: dict[str, str], n: int) -> None:
+    for k in list(d)[n:]:
+        del d[k]
+
+
+def trim_dict_int(d: dict[str, int], n: int) -> None:
+    for k in list(d)[n:]:
+        del d[k]
+
+
+def gen_tried_back(self, t: Tried) -> None:
+    # the program's registries as body t's compile found them (gen_tried): what it called,
+    # compiled, specialized, boxed, dispatched, declared or decided is made again where code
+    # asks for it
+    z = t.sizes
+    calls = list(self.called)[z[0] :]
+    trim_dict_bool(self.called, z[0])
+    gone: dict[int, bool] = {}
+    for k in calls:
+        if k in self.lazyat:
+            gone[self.lazyat[k]] = True
+    if len(gone) > 0:
+        kept = [i for i in self.wake if i not in gone]
+        self.wake = []
+        for i in kept:
+            hpush(self.wake, i)
+    trim_dict_bool(self.compiled, z[1])
+    for k in list(self.dynfns)[z[2] :]:
+        del self.dynfns[k]
+    trim_dict_str(self.dynkeys, z[3])
+    trim_dict_int(self.dynlines, z[4])
+    trim_dict_int(self.clokeys, z[5])
+    trim_dict_int(self.utags, z[6])
+    trim_dict_str(self.dyntypes, z[7])
+    trim_dict_bool(self.retseen, z[8])
+    trim_dict_int(self.ocls, z[9])
+    for k in list(self.rtfns)[z[10] :]:
+        del self.rtfns[k]
+    trim_dict_bool(self.rtdatas, z[11])
+    trim_dict_str(self.strs, z[12])
+    trim_dict_str(self.bstrs, z[13])
+    for k in list(self.bconsts)[z[14] :]:
+        del self.bconsts[k]
+    trim_dict_str(self.tconsts, z[15])
+    for k in list(self.tconstdata)[z[16] :]:
+        del self.tconstdata[k]
+    trim_dict_str(self.lconsts, z[17])
+    while len(self.closures) > z[18]:
+        self.closures.pop()
+    while len(self.dynclasses) > z[19]:
+        self.dynclasses.pop()
+    while len(self.brks) > z[20]:
+        self.brks.pop()
+    while len(self.fns) > z[21]:
+        self.fns.pop()
+    while len(self.strvals) > z[22]:
+        self.strvals.pop()
+    while len(self.consts) > z[23]:
+        self.consts.pop()
+    while len(self.globs) > z[24]:
+        self.globs.pop()
+    while len(self.gcroots) > z[25]:
+        self.gcroots.pop()
+    while len(self.holes) > z[26]:
+        self.holes.pop()
+    while len(self.holeops) > z[27]:
+        self.holeops.pop()
+    while len(self.holefns) > z[28]:
+        self.holefns.pop()
+    while len(self.openfns) > z[29]:
+        self.openfns.pop().build.reopened = False
+    while len(self.instfns) > z[30]:
+        f = self.instfns.pop()
+        key = self.instkeys.pop()
+        who = self.instwho.pop()
+        size = self.instsize.pop()
+        if key in f.insts:
+            del f.insts[key]
+        left = self.retainers[who] - size
+        if left == 0 and who not in self.instwho:
+            del self.retainers[who]  # (the instance that made its entry: one of size 0 may keep it at 0)
+        else:
+            self.retainers[who] = left
+    while len(self.undo_names) > z[31]:
+        name = self.undo_names.pop()
+        old = self.undo_types.pop()
+        kinds = self.undo_kinds.pop()
+        if old == "":
+            if name in self.gtypes:
+                del self.gtypes[name]  # (a global it made: made again, as is its declaration, above)
+            continue
+        now = self.gtypes[name]
+        self.gtypes[name] = old
+        for v in self.globs:
+            if v.v == "@g." + name and v.t == now:
+                v.t = old
+        if kinds != "\x00":
+            self.gkk[name] = kinds
+    while len(self.undo_holes) > z[32]:
+        hole = self.undo_holes.pop()
+        held = self.undo_holetypes.pop()
+        op = self.undo_holeops.pop()
+        optype = self.undo_optypes.pop()
+        closed = self.undo_closed.pop()
+        if hole < len(self.holes):
+            self.holes[hole] = held
+            owner = self.holefns[hole]
+            if op is not None:
+                op.t = optype
+                if closed != "" and owner is not None and closed in owner.build.closed:
+                    del owner.build.closed[closed]
+    trim_dict_bool(self.dynboxes, z[33])
+    trim_dict_bool(self.cvars, z[34])
+    trim_dict_bool(self.cvos, z[35])
+    trim_dict_bool(self.cshadowed, z[36])
+    trim_dict_bool(self.impg, z[37])
+    while len(self.compiled_fns) > z[38]:
+        f = self.compiled_fns.pop()
+        f.ret = self.compiled_ret.pop()
+        f.noret = self.compiled_noret.pop()
+        f.node = self.compiled_node.pop()
+        f.scalar_args = self.compiled_scalar.pop()
+        f.scalar_only = self.compiled_only.pop()
+    undo_writes_to(z[39])
+    while len(LIBS) > z[40]:
+        LIBS.pop()
+    while len(LINKDL) > z[41]:
+        LINKDL.pop()
+    trim_dict_str(self.gidbox, z[47])
+    trim_dict_bool(self.ncand, z[48])
+    while len(self.plogk) > z[49]:
+        # (the attribute paths' stamps, path_stamp, and their counters, below: what a fact read
+        # after is compared with)
+        k = self.plogk.pop()
+        self.pstamps[k] = self.plogv.pop()
+        if self.pstamps[k] == 0:
+            del self.pstamps[k]
+    while len(self.vnodes) > z[50]:
+        self.vnodes.pop()
+    for k in [k for k in self.vowned if int(k) >= z[50]]:
+        del self.vowned[k]  # (a val node's, by its number: one made again may take the number)
+    for k in list(self.reflrecs)[z[51] :]:
+        del self.reflrecs[k]  # (its constant is in consts, trimmed above: made again where code asks)
+    for k in list(self.dispatchers)[z[52] :]:
+        del self.dispatchers[k]  # (its function is in fns, trimmed above)
+    while len(self.materialized) > z[53]:
+        # (its body was written into its declaration, which undo_writes_to took back above)
+        self.materialized.pop().pending = True
+    for k in list(self.aliases)[z[54] :]:
+        del self.aliases[k]  # (the names a module's code imported from typing: declared again where it runs)
+    # (the boxed function types, whose DynType constants consts trimmed above, and the work it
+    # handed to code compiled at the program's end: generators' sends, object and exception
+    # helpers, exception classes made, used as values or typed, and constructor signatures)
+    while len(self.dynfuncs) > z[55]:
+        self.dynfuncs.pop()
+    trim_dict_str(self.dynfnt, z[56])
+    trim_dict_bool(self.genreads, z[57])
+    trim_dict_bool(self.ocmp, z[58])
+    trim_dict_bool(self.one, z[59])
+    trim_dict_bool(self.xobj, z[60])
+    trim_dict_bool(self.hcls, z[61])
+    trim_dict_bool(self.xcls, z[62])
+    trim_dict_bool(self.xctors, z[63])
+    trim_dict_bool(self.xvals, z[64])
+    trim_dict_bool(self.xmods, z[65])
+    trim_dict_int(self.xsigs, z[66])
+    trim_dict_bool(self.xtypes, z[67])
+    trim_dict_str(self.bsub, z[68])  # (the builtin subclasses' bases it typed)
+    trim_dict_str(self.adapters, z[69])  # (and ncv, below: its function is in fns, trimmed above)
+    trim_dict_bool(self.wide, z[70])
+    # (the dynamic storage it asked for, dyn_widen: asked for again where the compile again stores)
+    trim_dict_str(self.dynrets, z[71])
+    trim_dict_int(self.dynrline, z[72])
+    trim_dict_bool(self.dynseen, z[73])
+    while len(self.dynwlog) > z[74]:
+        at = self.dynwlog.pop().split("\x00")
+        del self.dynwide[at[0]][at[1]]
+        if len(self.dynwide[at[0]]) == 0:
+            del self.dynwide[at[0]]
+    # (the function and class records that def and class statements write: set_param)
+    while len(self.reclog_f) > z[75]:
+        f = self.reclog_f.pop()
+        field = self.reclog_field.pop()
+        j = self.reclog_j.pop()
+        old = self.reclog_old.pop()
+        if field == "ptypes":
+            f.ptypes[j] = old
+        elif field == "dtypes":
+            f.dtypes[j] = old
+        else:
+            f.dglob[j] = old
+    while len(self.clslog_ci) > z[76]:
+        ci = self.clslog_ci.pop()
+        fl = self.clslog_key.pop()
+        was = self.clslog_old.pop()
+        if was != "\x00":
+            ci.fglob[fl] = was
+        elif fl in ci.fglob:
+            del ci.fglob[fl]
+    while len(self.scalog_f) > z[78]:
+        f = self.scalog_f.pop()
+        flags = self.scalog_old.pop()
+        f.scalar_only = flags % 2 == 1
+        f.scalar_args = flags >= 2
+    while len(self.ftlog_ci) > z[79]:
+        ci = self.ftlog_ci.pop()
+        ci.ftypes[self.ftlog_key.pop()] = self.ftlog_old.pop()
+    while len(self.lklog_f) > z[80]:
+        self.lklog_f.pop().lastikey = self.lklog_old.pop()
+    while len(self.rflog_d) > z[81]:
+        # (a record made before, whose table, in consts, was trimmed above)
+        d = self.rflog_d.pop()
+        d.refs[self.rflog_ref.pop()] = self.rflog_was.pop()
+        d.items[self.rflog_item.pop()] = self.rflog_count.pop()
+    while len(self.pendlog_key) > z[77]:
+        key = self.pendlog_key.pop()
+        was = self.pendlog_old.pop()
+        if was != "":
+            self.pending[key] = was == "1"
+        elif key in self.pending:
+            del self.pending[key]
+    trim_dict_int(self.hintread, z[82])
+    trim_dict_int(self.hintscan, z[83])
+    while len(self.joinspans) > z[84]:
+        self.joinspans.pop()
+    trim_dict_str(self.nonereads, z[85])
+    if z[86] == 0:
+        self.attrvals = {}  # (made once, from every module's code: made again where read)
+        self.attrown = {}
+    self.template_instances = t.counts[0]
+    self.template_retained = t.counts[1]
+    self.pdry = t.counts[2]
+    self.ncasts = t.counts[3]
+    self.template_bytes = t.counts[4]
+    self.ngenexp = t.counts[5]  # (generator expressions' names: made again in the same order)
+    self.fieldnames = t.counts[6] == 1  # (its table is a constant, which consts gives back)
+    self.pseq = t.counts[7]
+    self.pcall = t.counts[8]
+    self.ncv = t.counts[9]
+    self.soft = t.soft
+    self.mcall = t.mcall
+    self.hintn = t.hintmark
+    self.anyopt = t.anyopt
+    self.convedge = t.convedge
+    # (a constant or global made once: strs, consts and globs, above, took it back)
+    self.exctree = t.exctree
+    self.declflag = t.declflag
+    trim_dict_str(self.ntdflts, t.ntdflts)
+    # (what dyn_memo remembered of nodes for the statement: their Node.memo writes were taken
+    # back with the tree's, and a record made in the body would hold types of a pass that is gone)
+    self.dmemo = []
+
+
+def gen_refine_global(self, name: str, t: str) -> None:
+    # module global name holds a t from here on (gtypes), which compiling a function again
+    # gives back (tried_back): what it held before and its keys' kinds are logged
+    if self.gtypes.get(name, "") != t:
+        self.undo_names.append(name)
+        self.undo_types.append(self.gtypes.get(name, ""))
+        self.undo_kinds.append(self.gkk.get(name, "\x00"))
+    self.gtypes[name] = t
+
+
+def gen_undo_hole(self, k: int) -> None:
+    # hole k is about to be decided (decide_hole): what it held, its op's type and whether the
+    # op's result was read closed are logged, for tried_back
+    self.undo_holes.append(k)
+    self.undo_holetypes.append(self.holes[k])
+    i = self.holeops[k]
+    fn = self.holefns[k]
+    self.undo_holeops.append(i)
+    self.undo_optypes.append(i.t if i is not None else "")
+    closed = ""
+    if i is not None and fn is not None and len(i.r) > 0 and tmpname(i.r[0]) not in fn.build.closed:
+        closed = tmpname(i.r[0])
+    self.undo_closed.append(closed)
+
+
+def gen_set_param(self, f: FnInfo, field: str, j: int, t: str) -> None:
+    # parameter j of function f has t as its type ("ptypes"), its default value's type ("dtypes")
+    # or its default value's global ("dglob") from here on, which compiling a function again
+    # gives back (tried_back): what it held is logged. Records that declarations build fresh are
+    # written directly (tools/test_compiler_state_decline.py lists where)
+    old = f.ptypes[j] if field == "ptypes" else (f.dtypes[j] if field == "dtypes" else f.dglob[j])
+    self.reclog_f.append(f)
+    self.reclog_field.append(field)
+    self.reclog_j.append(j)
+    self.reclog_old.append(old)
+    if field == "ptypes":
+        f.ptypes[j] = t
+    elif field == "dtypes":
+        f.dtypes[j] = t
+    else:
+        f.dglob[j] = t
+
+
+def gen_set_fglob(self, ci: ClassInfo, fl: str, g: str) -> None:
+    # class ci's attribute fl is read from global g from here on (logged, as set_param)
+    self.clslog_ci.append(ci)
+    self.clslog_key.append(fl)
+    self.clslog_old.append(ci.fglob[fl] if fl in ci.fglob else "\x00")
+    ci.fglob[fl] = g
+
+
+def gen_set_pending(self, key: str, on: bool) -> None:
+    # default value's global key is declared and not yet stored (on), or no longer (logged, as set_param)
+    self.pendlog_key.append(key)
+    self.pendlog_old.append(("1" if self.pending[key] else "0") if key in self.pending else "")
+    if on:
+        self.pending[key] = True
+    elif key in self.pending:
+        del self.pending[key]
+
+
+def gen_set_lastikey(self, f: FnInfo, key: str) -> None:
+    # template f's last call compiled to its instance key (logged, as set_param)
+    self.lklog_f.append(f)
+    self.lklog_old.append(f.lastikey)
+    f.lastikey = key
+
+
+def gen_set_refl(self, d: Data, ref: int, name: str, item: int, count: Val) -> None:
+    # reflection record d holds table name in refs[ref] and its length in items[item] from here
+    # on (logged, as set_param: the record may be older than the table)
+    self.rflog_d.append(d)
+    self.rflog_ref.append(ref)
+    self.rflog_was.append(d.refs[ref])
+    self.rflog_item.append(item)
+    self.rflog_count.append(d.items[item])
+    d.refs[ref] = name
+    d.items[item] = count
+
+
+def gen_set_ftype(self, ci: ClassInfo, name: str, t: str) -> None:
+    # field name of class ci, typed by the first store to it (refine_field), holds a t from here
+    # on (logged, as set_param)
+    self.ftlog_ci.append(ci)
+    self.ftlog_key.append(name)
+    self.ftlog_old.append(ci.ftypes[name])
+    ci.ftypes[name] = t
+
+
+def gen_redeclined(self, t: Tried, retry: Rejoin) -> bool:
+    # whether function body t, in which retry ended the one optional attempt it made that failed
+    # (gen_err recorded it in newx; not t.previous, the attempt the function is compiled in), is
+    # compiled again with that attempt declined (declined_at)
+    new = [k for k in self.newx if k not in t.declined]
+    if len(new) != 1 or new[0] == t.previous:
+        return False
+    return self.declined_at(t, new[0], retry)
+
+
+REPLAYS = 8  # the function bodies a pass compiles again with the joins they found (joins_again)
+
+
+def gen_joins_again(self, f: FnInfo, t: Tried, retry: Rejoin | None) -> list[str]:
+    # the joins that compiling f from t found (newhints), where its compile made the first read
+    # of each (Gen.hint, hint_first): then the program's next pass, which compiles with them,
+    # compiles as this one did up to that read, inside f, so f is compiled again from t with them
+    # instead (#1804). The state goes back to t and they join hints, as declined_at does for a
+    # failed attempt; the keys installed are given back, which f's new compile must read again
+    # (join_reads). [] where f is not compiled again: no join, one first read before f's compile
+    # (in another function, or while declaring), a join that t's joins held already, a pass that
+    # widens none or ends for another reason, a class or function that nothing takes back, a
+    # module's code (as declined_at refuses it), or the pass's budget of these spent (the
+    # program's next pass then compiles with them, as before)
+    found = [k for k in self.newhints if k not in t.joins]
+    if len(found) == 0 or len(self.replaying) > 0 or any(k not in self.newhints or self.newhints[k] != t.joins[k] for k in t.joins):
+        return []
+    if f.name == "<module>" or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate or self.joinreplays >= REPLAYS:
+        return []
+    if retry is not None and (isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes)):
+        return []
+    if len([k for k in self.newx if k not in t.declined]) > 0:
+        return []  # (an attempt this compile declined, or that failed: declined_at's, or the program's)
+    for k in found:
+        first = self.hint_first(k)
+        if first < t.hintmark:
+            return []
+    # Every pending join, not only this body's, must be a local's, a return's or a local first
+    # assigned None of a function compiled in this span (whose join prefix it scanned: function_body):
+    # joins are not independent (a location is typed by its first store), and one of another
+    # location, found before or after, would see these installed earlier than the program's next
+    # pass would install them. A parameter's, a callable's or a container's items are not
+    # replayed: widening them changes which specializations calls make (#1804)
+    own = [p for p in self.hintscan if self.hintscan[p] >= t.hintmark and p.endswith("|") and len(p) < LOGKEY and not p.startswith("none:")]
+    for k in self.newhints:
+        local = k[len("none:"):] if k.startswith("none:") else k
+        if k not in t.joins and (local.startswith("global:") or local.startswith("container-items:global:")):
+            continue  # (a module variable whose first read, its declaration, this span made)
+        if not any(local.startswith(p) for p in own):
+            return []
+    z = t.sizes
+    if len(self.classes) != z[42] or len(self.specdone) != z[43] or len(self.nts) != z[44] or len(self.lazy) != z[45] or len(self.funcs) != z[46]:
+        return []
+    joined: dict[str, str] = {}
+    for k in found:
+        joined[k] = self.newhints[k]
+    self.restore(t.fr)
+    for k in [k for k in self.building if k not in t.building]:
+        del self.building[k]
+    while len(self.making) > t.making:
+        self.making.pop()
+    for k in [k for k in self.specing if k not in t.specing]:
+        del self.specing[k]
+    gen_tried_back(self, t)
+    self.newhints = dict(t.joins)
+    for k in found:
+        self.hints[k] = joined[k]
+        # (and pending, until the body compiled again reads it: an error there is then the
+        # program's Rejoin, as before, and not a diagnostic, gen_err; not in newhints, which
+        # code reads as joins this pass found, and the program's next pass would not)
+        self.replaying.append(k)
+    self.joinreplays += 1
+    self.xtry = t.previous
+    return found
+
+
+def round_fns(self) -> list[FnInfo]:
+    # the function records the program's declarations made (Gen.round_mark): its functions and
+    # methods, its modules' code, closures and the instances made of templates
+    fns: list[FnInfo] = []
+    for f in self.funcs.values():
+        fns.append(f)
+    for f in self.lazy.values():
+        fns.append(f)
+    for f in self.inits.values():
+        fns.append(f)
+    for ci in self.classes.values():
+        for f in ci.methods.values():
+            fns.append(f)
+    for c in self.closures:
+        fns.append(c.f)
+    i = 0
+    while i < len(fns):
+        for g in fns[i].insts.values():
+            fns.append(g)
+        i += 1
+    return fns
+
+
+def gen_round_mark(self) -> Round:
+    # what discover starts from (Round): where its code ends with joins that only it read, it is
+    # compiled again from here with them (discover_again)
+    r = Round(self.tried())
+    r.sizes = [len(self.inited), len(self.adrets), len(self.reds), len(self.refltexts), len(self.classes), len(self.specdone),
+               len(self.nts), len(self.lazy), len(self.funcs), len(self.lazyat)]
+    r.dynsig = self.dynsig
+    r.ntag = self.ntag
+    r.lambdas = LAMBDAS[0]
+    r.nonepending = dict(self.noneglobalpending)
+    r.elsebrks = [dict(b) for b in self.elsebrks]
+    r.gencallf = self.gencallf
+    r.gencall = self.gencall
+    r.declflag = self.declflag
+    r.exctree = self.exctree
+    r.ntdflts = dict(self.ntdflts)
+    r.clsann = self.clsann
+    r.clsused = dict(self.clsused)
+    r.qret = dict(self.qret)
+    for k in self.qholes:
+        r.qholes[k] = list(self.qholes[k])
+    r.qforward = dict(self.qforward)
+    r.qused = dict(self.qused)
+    r.qroot = dict(self.qroot)
+    r.guessed = dict(self.guessed)
+    r.gkk = dict(self.gkk)
+    r.origin = dict(self.origin)
+    r.twin_of = dict(self.twin_of)
+    for k in self.twin_set:
+        r.twin_set[k] = list(self.twin_set[k])
+    for f in round_fns(self):
+        r.fns.append(f)
+        r.lastikey.append(f.lastikey)
+        r.mayd.append(f.mayd)
+        r.keyread.append(f.keyread)
+        r.idnames.append(dict(f.idnames))
+        r.stk.append(f.stk)
+        r.stknames.append(dict(f.stknames))
+    for ci in self.classes.values():
+        r.cls.append(ci)
+        r.specs.append(dict(ci.specs))
+        r.nspec.append(ci.nspec)
+    return r
+
+
+def gen_discover_again(self, r: Round, retry: Rejoin) -> bool:
+    # whether discover, which retry ended, is compiled again from r with the joins it found
+    # (#1804): where every one was first read by discover's own code, the program's next pass would
+    # compile as this one did up to that read, after the same declarations, so the state goes back
+    # to r and they join hints, as Facts.learn installs them for a next pass, counting as one
+    # (Gen.passleft). Not where the pass ends for another reason (a hierarchy, class boxes, an
+    # identity crossing, an attempt declined or a narrowing wanted: their next pass changes what
+    # declarations make), where a join was first read while declaring, or in runtime mode
+    t = r.t
+    if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes) or isinstance(retry, NeedHandlers):
+        return False
+    if self.rtmode or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate or len(self.clsused) > 0:
+        return False
+    if len(self.newhints) == 0 or len(t.joins) > 0 or len(self.replaying) > 0 or self.declined_here > 0:
+        return False
+    if len([k for k in self.newx if not self.is_declined(k)]) > 0 or len([k for k in self.newwant if not self.is_wanted(k)]) > 0:
+        return False
+    for k in self.newhints:
+        if self.hint_first(k) < t.hintmark:
+            return False
+    if LAMBDAS[0] != r.lambdas:
+        return False  # (code parsed a lambda, which the driver numbers again for the next pass)
+    joined = dict(self.newhints)
+    self.round_back(r)
+    self.newhints = {}
+    self.joinspans = []
+    self.joinreplays = 0
+    for k in joined:
+        self.hints[k] = joined[k]
+    self.passleft -= 1
+    self.final = self.passleft <= 0
+    self.rounds += 1
+    return True
+
+
+def gen_round_back(self, r: Round) -> None:
+    # the state back to where discover started, r (discover_again; tools/compiler_state_backout.py
+    # --round checks over the corpus that it is all of it: #1804)
+    t = r.t
+    self.restore(t.fr)
+    for k in [k for k in self.building if k not in t.building]:
+        del self.building[k]
+    while len(self.making) > t.making:
+        self.making.pop()
+    for k in [k for k in self.specing if k not in t.specing]:
+        del self.specing[k]
+    gen_tried_back(self, t)
+    self.xtry = t.previous
+    z = r.sizes
+    trim_dict_bool(self.inited, z[0])
+    trim_dict_str(self.adrets, z[1])
+    for k in list(self.reds)[z[2] :]:
+        del self.reds[k]
+    while len(self.refltexts) > z[3]:
+        self.refltexts.pop()
+    for k in list(self.classes)[z[4] :]:
+        del self.classes[k]
+    trim_dict_str(self.specdone, z[5])
+    trim_dict_bool(self.nts, z[6])
+    for k in list(self.lazy)[z[7] :]:
+        del self.lazy[k]
+    for k in list(self.funcs)[z[8] :]:
+        del self.funcs[k]
+    trim_dict_int(self.lazyat, z[9])
+    self.dynsig = r.dynsig
+    self.ntag = r.ntag
+    self.noneglobalpending = dict(r.nonepending)
+    self.elsebrks = [dict(b) for b in r.elsebrks]
+    self.gencallf = r.gencallf
+    self.gencall = r.gencall
+    self.declflag = r.declflag
+    self.exctree = r.exctree
+    self.ntdflts = dict(r.ntdflts)
+    self.clsann = r.clsann
+    if r.clsann < 0:
+        self.clsannfiles = {}  # (made with clsann: class_value_annotated)
+    self.clsused = dict(r.clsused)
+    self.qret = dict(r.qret)
+    self.qholes = {}
+    for k in r.qholes:
+        self.qholes[k] = list(r.qholes[k])
+    self.qforward = dict(r.qforward)
+    self.qused = dict(r.qused)
+    self.qroot = dict(r.qroot)
+    self.guessed = dict(r.guessed)
+    self.gkk = dict(r.gkk)
+    self.origin = dict(r.origin)
+    self.twin_of = dict(r.twin_of)
+    self.twin_set = {}
+    for k in r.twin_set:
+        self.twin_set[k] = list(r.twin_set[k])
+    for i in range(len(r.fns)):
+        f = r.fns[i]
+        f.lastikey = r.lastikey[i]
+        f.mayd = r.mayd[i]
+        f.keyread = r.keyread[i]
+        f.idnames = dict(r.idnames[i])
+        f.stk = r.stk[i]
+        f.stknames = dict(r.stknames[i])
+    for i in range(len(r.cls)):
+        r.cls[i].specs = dict(r.specs[i])
+        r.cls[i].nspec = r.nspec[i]
+
+
+def gen_join_reads(self, keys: list[str]) -> None:
+    # after a body compiled again with joins keys (joins_again): each must have been read again,
+    # or the pass did not compile as the next one would, and the program is compiled again
+    for k in keys:
+        if self.hint_first(k) < 0:
+            raise Rejoin()
+
+
+def gen_joins_settled(self, keys: list[str]) -> None:
+    # joins keys, which a body compiled again with (joins_again), are no longer pending
+    self.replaying = [k for k in self.replaying if k not in keys]
+
+
+def gen_declined_at(self, t: Tried, attempt: str, retry: Rejoin) -> bool:
+    # whether optional attempt, which retry ended in what t started (a function body, or the
+    # attempt itself), is declined there: the program's state goes back to t, and the attempt
+    # joins xnot (Gen.declined_here), as a pass that declined it from its start would have it.
+    # Not while drying, in a pass that may widen no join, or where the pass ends for another
+    # reason (an identity crossing, a hierarchy, class boxes)
+    if self.is_declined(attempt) or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate:
+        return False
+    if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes):
+        return False
+    z = t.sizes
+    if len(self.classes) != z[42] or len(self.specdone) != z[43] or len(self.nts) != z[44] or len(self.lazy) != z[45] or len(self.funcs) != z[46]:
+        return False  # (it made a class, or a function, that nothing here takes back: the program again)
+    self.restore(t.fr)
+    for k in [k for k in self.building if k not in t.building]:
+        del self.building[k]
+    while len(self.making) > t.making:
+        self.making.pop()
+    for k in [k for k in self.specing if k not in t.specing]:
+        del self.specing[k]
+    gen_tried_back(self, t)
+    t.attempt = attempt
+    self.xnot[t.attempt] = True
+    self.declined_here += 1
+    self.xtry = t.previous
+    return True

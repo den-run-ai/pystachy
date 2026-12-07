@@ -176,9 +176,9 @@ CALLS: dict[str, str] = {
 # (TBAA), so that a loop that builds one str keeps the lengths it reads in registers. udiv and
 # urem divide 64-bit patterns as unsigned ints, and mul_ovf tells whether a * b would overflow.
 # find_sub(h, n, st, en) is the first index of n in h[st:en], or -1 (memmem, linear in glibc).
-# fail(kind, msg) raises builtin exception kind (a str literal) with message msg, as pys_raise
-# does: for those a raise statement cannot give a message to (UnicodeDecodeError's constructor
-# takes the parts of its message). mul_hi(a, b) is the high 64 bits of the 128-bit product of two
+# fail(kind, msg) raises builtin exception kind (a str literal) with message msg as it is, as
+# pys_raise does, where a raise statement makes the message of its argument (KeyError's repr()).
+# mul_hi(a, b) is the high 64 bits of the 128-bit product of two
 # 64-bit patterns as unsigned ints (wrap_mul gives the low ones), and urem_wide(hi, lo, d) the
 # remainder of the 128-bit hi:lo by d: the two of (a * b) % d where the product passes 64 bits.
 # float_bits(x) and bits_float(i) give a float's IEEE 754 bits as an int and the float of such
@@ -230,6 +230,8 @@ RTRECORDS: dict[str, str] = {
     "ReflField": "name* desc* off flag",
     "ExcClass": "kind* disp* str* repr* exit*",
     "Big": "lo hi*",
+    "Mpz": "size",
+    "DynIter": "o* i used count step left reverse range done",
 }
 
 
@@ -382,11 +384,11 @@ FLOATINFO: dict[str, str] = {"sys.float_info.max": "1.7976931348623157e+308", "s
                              "sys.float_info.mant_dig": "53", "sys.float_info.epsilon": "2.220446049250313e-16",
                              "sys.float_info.radix": "2", "sys.float_info.rounds": "1"}
 # sys.platform as the runtime reports it (pys_platform() in runtime.c) on the system the compiler
-# runs on, which is the one it compiles for, and sys.implementation.name: tests of them, and of
-# os.name (OSCONST), in if statements and conditional expressions are decided at compile time
+# runs on, the default target (a Wasm frontend sets Loader.platform), and sys.implementation.name:
+# tests of them and of os.name (OSCONST), in if statements and conditional expressions, are decided at compile time
 # (Loader.platform_test())
 PLATFORM = "unknown"
-for _k in ("linux", "darwin", "freebsd"):
+for _k in ("linux", "darwin", "freebsd", "wasi"):
     if sys.platform.startswith(_k):
         PLATFORM = _k
 IMPLEMENTATION = "pystachy"
@@ -1203,8 +1205,8 @@ RUNTIME: dict[str, str] = {
     # __eq__, __lt__ or __hash__: U) and raise; boxing a number allocates (A), but the boxes of
     # -5..256 are constants
     "dyn.int": "dyn:int|A|", "dyn.float": "dyn:float|A|", "dyn.ref": "dyn:%ptr,%ptr|A rL wL|",
-    "dyn.int_box": "dyn:int,%ptr|A|", "dyn.float_box": "dyn:float,%ptr|A|",
-    "dyn.big": "dyn:int,%ptr|A|", "dyn.big_box": "dyn:int,%ptr,%ptr|A|",
+    "dyn.int_box": "dyn:int,dyn|A|", "dyn.float_box": "dyn:float,dyn|A|",
+    "dyn.big": "dyn:int,%ptr|A|", "dyn.big_box": "dyn:int,%ptr,dyn|A|",
     "dyn.big_unbox": "int+:%ptr|R|", "dyn.big_of": "int+:%ptr|R A|",
     "dyn.int_box_of": "dyn:%ptr|R A|",
     "dyn.index_bound": "int:%ptr,int|R|",
@@ -1323,7 +1325,7 @@ RUNTIME: dict[str, str] = {
     "set.int_find_any": "int:S,%ptr|R A I rD wD U|", "set.slot_del": "None:S,int|rD wD|",
     "set.update": "None:S,U|R? A rD wD U?|", "set.update_list": "None:S,list[T]|R? A rL rD wD U?|", "set.update_dict": "None:S,dict[T,V]|R? A rD wD U?|",
     "set.union_more": "None:S,S,U|R? A rD wD U?|", "set.or": "R:S,U|R? A rD U?|", "set.and": "R:S,U|R? A rD U?|", "set.and_list": "S:S,list[T]|R? A rL rD U?|",
-    "set.assign": "None:S,U|rD wD|", "set.isub": "None:S,U|R? A rD wD U?|", "set.isub_list": "None:S,list[T]|R? A rL rD wD U?|",
+    "set.assign": "None:S,U|rD wD|", "set.isub": "None:S,U|R? A rD wD U?|", "set.isub_list": "None:S,list[T]|R? A rL rD wD U?|", "set.shrink": "None:S|A rD wD|",
     "set.sub": "S:S,U|R? A rD U?|", "set.sub_list": "S:S,list[T]|R? A rL rD U?|", "set.sub_dict": "S:S,dict[T,V]|R? A rD U?|",
     "set.xor": "R:S,U|R? A rD U?|", "set.xor_list": "S:S,list[T]|R? A rL rD U?|", "set.xor_dict": "S:S,dict[T,V]|R? A rD U?|",
     "set.ixor": "None:S,U|R? A rD wD U?|", "set.ixor_list": "None:S,list[T]|R? A rL rD wD U?|", "set.ixor_dict": "None:S,dict[T,V]|R? A rD wD U?|",
@@ -1505,7 +1507,7 @@ RUNTIME: dict[str, str] = {
     # and copy, over the bytes of strs (a str that _rt.str_new made is written only before
     # _rt.str_done hands it out, so these need no letter either)
     "tool_call": "str:str,str|R A I|",
-    "alloc_atomic": "%ptr:int|A|", "init_lib": "None:%ptr,int|A I|", "cstr": "opt[str]:%ptr,int|R A|", "c_check": "int:int,int|R I|", "c_str": "None:str|R|", "c_at": "%ptr:%ptr,int|R|", "string_at": "str:int,int|R A|", "bytes_at": "bytes:int,int|R A|", "load_library": "int:str|R A I|", "track": "int:%ptr,int,int|A I|", "gc_collect": "None:|A I|", "c_bind": "None:%ptr,%ptr,%ptr|R A I|", "untrack": "None:int|I|", "collected": "int:|I|", "memchr": "%ptr:%ptr,%i32,int||memchr", "memcmp": "%i32:%ptr,%ptr,int||memcmp",
+    "alloc_atomic": "%ptr:int|A|", "init_lib": "None:%ptr,int|A I|", "cstr": "opt[str]:%ptr,int|R A|", "c_check": "int:int,int|R I|", "c_str": "None:str|R|", "c_at": "%ptr:%ptr,int|R|", "string_at": "str:int,int|R A|", "bytes_at": "bytes:int,int|R A|", "load_library": "int:str|R A I|", "track": "int:%ptr,int,int|A I|", "gc_collect": "None:|A I|", "gc_safepoint": "None:|A I|", "c_bind": "None:%ptr,%ptr,%ptr|R A I|", "untrack": "None:int|I|", "collected": "int:|I|", "memchr": "%ptr:%ptr,%i32,int||memchr", "memcmp": "%i32:%ptr,%ptr,int||memcmp",
     "memmem": "%ptr:%ptr,int,%ptr,int||memmem", "memmove": "None:%ptr,%ptr,int,%i1||llvm.memmove.p0.p0.i64",
     "memcpy": "None:%ptr,%ptr,int,%i1||llvm.memcpy.p0.p0.i64", "memset": "None:%ptr,%byte,int,%i1||llvm.memset.p0.i64",
 }

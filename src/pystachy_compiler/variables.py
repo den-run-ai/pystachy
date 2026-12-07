@@ -1,7 +1,7 @@
 """Variables component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
 from src.pystachy_compiler.builtin_bases import BDEL, BITEM, BITER, BSTORE, bborrow, bstorage_join
-from src.pystachy_compiler.utils import identity_default, is_union, umembers
+from src.pystachy_compiler.utils import identity_default, is_union, typed_choice, umembers
 import os
 from src.pystachy_compiler.analysis import (
     aliases,
@@ -430,13 +430,13 @@ def gen_closure(self, n: Node) -> Val:
         if v.t == "None" and t == "":
             self.err(f"a default value None of a parameter of {what} is not supported here: annotate the parameter ({f.params[j]}: T | None = None)")
         if f.dtypes[j] == "":
-            f.dtypes[j] = v.t
+            self.set_param(f, "dtypes", j, v.t)
         value = self.coerce(v, f.dtypes[j])
         if self.idhere() and numeric_identity(value.t):
             captured = Val(value.v, value.t).identity(value)
             captured.idfrom = self.dyn_id_box(value).v
             value = captured
-        f.dglob[j] = f"&{offset}"
+        self.set_param(f, "dglob", j, f"&{offset}")
         offset += 2 if value.t == "int+" else 1
         dvals.append(value)
     # The environment mixes defaults and pointers. Each slot is an eight-byte word on every target.
@@ -595,7 +595,7 @@ def gen_none_resolve(self, name: str, t: str) -> None:
     # slot, not the final type of the source name: a later straight-line rebind may reuse that
     # name for another slot. Separate hints preserve local_versions' later rebindings.
     if t != NONEVAR and self.lreg[name] in self.nonepending:
-        if self.final or self.rtmode or name in self.compvars:
+        if self.last_pass() or self.rtmode or name in self.compvars:
             self.err(f"cannot infer the type of '{name}' from None here; annotate it ({name}: T | None)")
         self.newhints[f"none:{self.fnkey(self.curfn)}|{name}"] = t
     if t != NONEVAR:
@@ -693,10 +693,10 @@ def gen_none_global_resolve(self, name: str, t: str) -> None:
         # read's lookahead finds it (if items is None: items = [x]): declined, see narrows)
         self.err(f"'{short(name)}' would take a union that a narrowing made")
     if self.gtypes[name] == NONEVAR and t != NONEVAR and name in self.noneglobalpending:
-        if self.final or self.rtmode:
+        if self.last_pass() or self.rtmode:
             self.err(f"cannot infer the type of '{short(name)}' from None here; annotate it{self.where_def(name)} ({short(name)}: T | None = None)")
         self.newhints["none-global:" + name] = t
-    self.gtypes[name] = t
+    self.refine_global(name, t)
     if t != NONEVAR:
         self.decide_global(name, t)
 
@@ -1250,7 +1250,7 @@ def gen_refine(self, name: str, t: str, glob: bool = False) -> None:
             self.err(f"'{short(name)}' would take a union that a narrowing made")
         for nm in [name] + self.twins(name):
             if nm == name or "?" in self.gtypes[nm]:
-                self.gtypes[nm] = t
+                self.refine_global(nm, t)
                 self.decide_global(nm, t)
                 toks += " " + self.gkk.pop(nm, "")
     if is_dict(t) and self.key_problem(targs(t)[0]) != "":
@@ -1400,7 +1400,7 @@ def inferred_container_item(self, source: Node, container: str, item: str) -> bo
     # another member of its builtin family. Ask for boxes at the original allocation.
     # Specialized parameters propagate the requirement to their callers; aliases
     # without a single fresh origin keep their fixed layout.
-    if self.final or self.drying > 0 or self.rtmode or not (is_list(container) or is_dict(container)):
+    if self.last_pass() or self.drying > 0 or self.rtmode or not (is_list(container) or is_dict(container)):
         return False
     old = elem(container) if is_list(container) else targs(container)[1]
     members = (umembers(old) if is_union(old) else [old]) + (umembers(item) if is_union(item) else [item])
@@ -1422,14 +1422,14 @@ def inferred_container_item(self, source: Node, container: str, item: str) -> bo
             return False
         types[index] = joined
         needed = "callable[" + ",".join(types) + "]" if pending else self.ctype("callable", types)
-        if needed == self.hints.get(key, ""):
+        if needed == self.hint(key, ""):
             return False
         self.newhints[key] = needed
         return True
     if at[0] == "parameter":
         key = "parameter-items:" + self.fnkey(self.curfn) + "|" + at[1]
         joined = self.join_type(self.newhints.get(key, container), other)
-        if joined == "" or joined == container or joined == self.hints.get(key, ""):
+        if joined == "" or joined == container or joined == self.hint(key, ""):
             return False
         # The current body is discarded. Its caller must prove the allocation's
         # origin and request that layout there before any call can use tagged slots.
@@ -1438,10 +1438,10 @@ def inferred_container_item(self, source: Node, container: str, item: str) -> bo
     changed = False
     for i in range(0, len(at), 3):
         key = at[i + 1] if at[i] == "field" else "global:" + at[i + 1] if at[i] == "global" else f"{self.fnkey(self.curfn)}|{at[i + 1]}"
-        current = self.hints.get(key, container)
+        current = self.hint(key, container)
         if at[i + 2] == "annotated":
             joined = self.join_type(self.newhints.get(key, current), other)
-            if joined != "" and joined != current and joined != self.hints.get(key, ""):
+            if joined != "" and joined != current and joined != self.hint(key, ""):
                 # The allocation and its aliases are rebuilt together, before any
                 # reference can expose items in the earlier untagged layout.
                 self.newhints[key] = joined
@@ -1463,7 +1463,7 @@ def inferred_container_arguments(self, f: FnInfo, sources: list[Node], values: l
     prefix = "parameter-items:" + self.fnkey(f) + "|"
     for j in range(len(f.params)):
         key = prefix + f.params[j]
-        needed = self.newhints.get(key, self.hints.get(key, ""))
+        needed = self.newhints.get(key, self.hint(key, ""))
         if needed == "" or values[j].t == needed:
             continue
         if sources[j] is self.nokey and defaults.defaults[j].kind != "noann":
@@ -1471,9 +1471,9 @@ def inferred_container_arguments(self, f: FnInfo, sources: list[Node], values: l
             # not to this particular argument signature. Rebuild its one global
             # or each closure environment before an omitted call reads the slots.
             default_key = "default-items:" + self.fnkey(defaults) + "|" + defaults.params[j]
-            current = self.newhints.get(default_key, self.hints.get(default_key, values[j].t))
+            current = self.newhints.get(default_key, self.hint(default_key, values[j].t))
             joined = bstorage_join(self, current, needed)
-            if joined != "" and joined != self.hints.get(default_key, ""):
+            if joined != "" and joined != self.hint(default_key, ""):
                 self.newhints[default_key] = joined
                 changed = True
                 continue
@@ -1488,7 +1488,7 @@ def inferred_container_arguments(self, f: FnInfo, sources: list[Node], values: l
 def inferred_container_default_type(self, f: FnInfo, j: int, t: str) -> str:
     # Defaults are shared by all instances of a function template and by calls
     # through one closure. Their owner decides the storage before allocation.
-    needed = self.hints.get("default-items:" + self.fnkey(f) + "|" + f.params[j], "")
+    needed = self.hint("default-items:" + self.fnkey(f) + "|" + f.params[j], "")
     if needed == "":
         return t
     actual = self.dry(f.defaults[j]) if t == "" else t
@@ -1500,13 +1500,13 @@ def inferred_container_signature(self, f: FnInfo) -> None:
     # needs tagged items. Every caller checks this signature before passing a value.
     # Its own shared defaults rebuild at definition time before callers read them;
     # template instances instead propagate to their original call sites.
-    if f.inst or f.generic or f.extern or f.export or f.pyexport or f.gen or f.name in ["<callable>", "<dispatch>"] or len(self.hints) == 0:
+    if f.inst or f.generic or f.extern or f.export or f.pyexport or f.gen or f.name in ["<callable>", "<dispatch>"]:
         return
     prefix = "parameter-items:" + self.fnkey(f) + "|"
     for j in range(len(f.params)):
-        needed = self.hints.get(prefix + f.params[j], "")
+        needed = self.hint(prefix + f.params[j], "")
         if needed != "" and bstorage_join(self, f.ptypes[j], needed) == needed and (f.defaults[j].kind == "noann" or (f.clo < 0 and self.dflt_fn(f) is f)):
-            f.ptypes[j] = needed
+            self.set_param(f, "ptypes", j, needed)
 
 
 def inferred_container_assignment(self, target: Node, source: Node, wanted: str, actual: str) -> bool:
@@ -1612,6 +1612,11 @@ def gen_retval(self, e: Node, want: str) -> Val:
         # Their items still infer normally when that layout does not fit.
         kind = self.empty_of(e)
         t = unopt(self.curfn.rctx)
+        if kind == "" and e.kind in ["list", "dict"] and self.dyn_policy(e.line) and typed_choice(t, e.kind):
+            # (a display of items, in a module that opts in to dynamic Any, where the caller
+            # expects one of several typed lists or dicts: the one its items make, as elsewhere,
+            # not one of Any values, which none of them takes: typed_choice)
+            want = t
         if is_union(t):
             matches = [m for m in umembers(t) if m.startswith((kind if kind != "" else e.kind) + "[")]
             t = matches[0] if len(matches) == 1 else ""
@@ -2009,11 +2014,11 @@ def gen_new_global(self, name: str, t: str) -> None:
         # store creates (global items; items = x) for code outside the attempt: declined, as
         # none_global_resolve declines one that only None was given so far)
         self.err(f"'{short(name)}' would take a union that a narrowing made")
-    if len(self.hints) > 0 and "global:" + name in self.hints:
-        t = self.hints["global:" + name]  # (a join's type: as if annotated, see join_hint)
+    if self.hint_has("global:" + name):
+        t = self.hint("global:" + name)  # (a join's type: as if annotated, see join_hint)
     elif t == NONEVAR:
-        t = self.hints.get("none-global:" + name, t)
-    self.gtypes[name] = t
+        t = self.hint("none-global:" + name, t)
+    self.refine_global(name, t)  # (logged: compiling a function again takes it back, tried_back)
     self.global_var(f"@g.{name}", t)
     if name in self.gflag:
         self.global_var(f"@g.{name}.def", "bool")
@@ -2027,7 +2032,7 @@ def gen_declare(self, name: str, t: str) -> None:
     if self.is_global(name):
         if name not in self.gtypes:
             if t == NONEVAR:
-                t = self.hints.get("none-global:" + name, t)
+                t = self.hint("none-global:" + name, t)
             self.new_global(name, t)
         old = self.gtypes[name]
     elif name in self.ltype:
@@ -2035,7 +2040,7 @@ def gen_declare(self, name: str, t: str) -> None:
     else:
         self.alloca(t, name)
         old = t
-    if old != t and self.hints.get("global:" + name, "") != old:
+    if old != t and self.hint("global:" + name, "") != old:
         self.err(f"'{name}' was declared as {old}, not {t}")
 
 def gen_store_name(self, name: str, v: Val, retype: bool = False) -> None:
@@ -2121,7 +2126,7 @@ def gen_store_name(self, name: str, v: Val, retype: bool = False) -> None:
         elif name not in self.ltype and v.t == "None":
             # first None: T | None, typed by the first store of another value, or by a read
             # that needs the type before it (see none_read)
-            self.alloca(self.hints.get(f"none:{self.fnkey(self.curfn)}|{name}", NONEVAR), name)
+            self.alloca(self.hint(f"none:{self.fnkey(self.curfn)}|{name}", NONEVAR), name)
         elif name not in self.ltype:
             self.alloca(v.t, name)
         t = self.ltype[name]
@@ -2173,9 +2178,9 @@ def gen_target_type(self, n: Node, base: bool = False) -> str:
             return self.narrowed[n.s] if self.narrowed[n.s] != "dyn[int]" else "dyn"
         if base and n.s not in self.ltype and (n.s not in self.assigned or n.s in self.gdecl):
             return self.gtypes.get(n.s, "")
-        if len(self.hints) > 0 and n.s not in self.ltype and n.s not in self.gtypes:
+        if n.s not in self.ltype and n.s not in self.gtypes:
             # (a join's type of a variable not yet bound, as an annotation: see join_hint)
-            return self.hints.get("global:" + n.s, "") if self.is_global(n.s) else self.local_hint(n.s)
+            return self.hint("global:" + n.s) if self.is_global(n.s) else self.local_hint(n.s)
         return self.ltype.get(n.s, self.gtypes.get(n.s, "") if self.is_global(n.s) else "")
     if n.kind == "slice":
         t = unopt(self.target_type(n.kids[0], True))
@@ -2186,13 +2191,13 @@ def gen_target_type(self, n: Node, base: bool = False) -> str:
         t = self.target_type(n.kids[0], True)
         if n.kind == "attr" and n.kids[0].kind == "name" and n.kids[0].s in self.classes and n.kids[0].s not in self.ltype:
             ci = self.classes[n.kids[0].s]
-            if n.s in ci.ftypes and "container-items:" + self.field_key(ci, n.s) in self.hints:
+            if n.s in ci.ftypes and self.hint_has("container-items:" + self.field_key(ci, n.s)):
                 return ci.ftypes[n.s]  # (a fresh RHS of a marked class-variable store)
-        if n.kind == "attr" and t == "" and any(storage_key.startswith("container-items:field:") and storage_key.endswith("." + n.s) for storage_key in self.hints):
+        if n.kind == "attr" and t == "" and any(storage_key.startswith("container-items:field:") and storage_key.endswith("." + n.s) for storage_key in self.hint_scan("container-items:field:")):
             # A call receiver is evaluated after the RHS at runtime. Its static
             # field layout can still type a fresh RHS without executing that call.
             actual = unopt(self.dry(n.kids[0]))
-            if actual in self.classes and n.s in self.classes[actual].ftypes and "container-items:" + self.field_key(self.classes[actual], n.s) in self.hints:
+            if actual in self.classes and n.s in self.classes[actual].ftypes and self.hint_has("container-items:" + self.field_key(self.classes[actual], n.s)):
                 return self.classes[actual].ftypes[n.s]
         if n.kind == "index" and self.bdecays(t, BSTORE) and "?" not in self.bbase(t):
             t = self.bbase(t)  # (an item of the builtin container its class derives from: builtin_bases.py)
@@ -2385,7 +2390,7 @@ def gen_assign(self, t: Node, v: Val) -> None:
             if t.s not in ci.ftypes and t.s not in ci.methods and not ci.slotlimit and o.t not in self.nts and "frozen" not in ci.dcopts and ci.exc == "":
                 key = "cmpfield:" + comparison_storage_key(self, ci) + "." + t.s
                 ty = v.t
-                if not self.hints.get(key, "").startswith("!") and self.hints.get(key, "") != ty:
+                if not self.hint(key, "").startswith("!") and self.hint(key, "") != ty:
                     self.newhints[key] = ty
                     comparison_record_write(self, t.s, ty)
                     raise Rejoin()

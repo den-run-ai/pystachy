@@ -85,9 +85,42 @@ or create another specialization while resolving, retain the existing inference 
 Each specialization request owns its in-progress keys and borrows `selfcls`, source
 location, library mode and diagnostic context. These unwind on success, error and
 `Rejoin`. Completed semantic tables remain owned by the current `Gen`; an interrupted
-pass is discarded, not rolled back for reuse. Retries still create a fresh `Gen`, and
-inspection still uses fresh workers. Captured diagnostics belong to the observer and
-retain a copy of their context across internal retries.
+pass is discarded, not rolled back for reuse, with one exception. Where an optional attempt
+(`Gen.xtry`) fails in a function body, the body is compiled again with that attempt declined,
+from the state its compile started from (`Gen.tried`): `Gen.tried_back` takes back what the
+body called, compiled, specialized, declared and decided, the global and placeholder types it
+gave and its syntax writes, and the pass goes on. A body that made a class or a function this
+cannot take back restarts the program as before. `tools/test_compiler_state_decline.py` checks
+that both compile the same IR. A body is compiled again the same way with the joins it found
+(`Gen.joins_again`), where it made the first read of each: every read of `Gen.hints` goes
+through `hint`, `hint_has` and `hint_scan`, which log the first read of each key and prefix,
+and the program's next pass would compile as this one did up to that read. The log keeps at
+most 1,024 characters of a key (`unions.LOGKEY`; a template instance's hold its argument types):
+a longer one is logged as a scan of its start, which only makes first reads earlier. The joins stay
+pending until the body's new compile reads them again. Otherwise, or where a first read came
+before the body (a field's or a return's, while declaring classes and functions, or a module
+variable's that another function widens), for a module's code, which `Gen.declined_at` refuses
+too, and for a parameter's, a callable's or a container's items, whose widening changes which
+specializations calls make, the program restarts as before
+(`tools/test_local_join_retry.py`, #1804). The back-out also takes back the attribute paths'
+stamps, the records, adapters and dispatchers it made, the dynamic storage it asked for and
+the nodes compared by identity, and what def and class statements wrote into existing function
+and class records: their parameter, default and field globals go through `Gen.set_param`,
+`set_fglob` and `set_pending`, which log the old value (a test rejects other writes). The body's
+new compile then gives the IR of a pass compiled with those joins from the start. Where every
+join a pass found was first read while function bodies compiled (discover), a module
+variable's included, discover is compiled again in place instead: `Gen.round_back` rewinds the
+generator to where discover started (`Gen.round_mark`), the joins join the hints and the round
+counts as one of the driver's passes (`Gen.discover_again`). The load, the `Gen` and the
+declarations are kept; joins read while declarations are prepared, and declines, narrowings,
+identity and hierarchy events, still restart. `tools/compiler_state_backout.py` checks over the
+corpus that a body's back-out, and with `--round` discover's rewind, compiles the same IR.
+Restarts still create a fresh `Gen`, and inspection still uses fresh workers. Retries reuse the loaded program, though: an attempt
+writes into its syntax tree only through `syntax`'s logged writers (`put_kids` and the others,
+enforced by `tools/check_node_writes.py`), and the driver undoes those writes and restores the
+load's file-index tables (`loader.restore_tables`) before the next attempt. A restart that changes
+what the loader reads (optional-import handlers) loads the program again. Captured
+diagnostics belong to the observer and retain a copy of their context across internal retries.
 
 Ordinary single-inheritance hierarchies carry a class tag. Base-typed instance-method calls
 select a concrete implementation, then reuse method specialization for that receiver.
@@ -118,7 +151,24 @@ dependencies need no inheritance tag; unused imported descendants do not discove
 Discovery starts at a compiled hierarchy use or a failed standalone template
 construction whose required annotation dependencies can be verified by the same rule.
 A failure requests a fresh whole-program pass; previously valid specializations do not
-trigger discovery on their own.
+trigger discovery on their own. Before any function is compiled, a deferred class that code
+reachable by name from the modules' own code names (outside imports and base lists, and
+in the bodies of the functions that such code calls by name, but not in the branches of a
+test that the static types may decide, such as `isinstance()`, nor after it or a statement
+that leaves its block) is discovered so too:
+the declarations are prepared again with its hierarchy, and no function body is compiled
+twice for it (`admit_named_hierarchies`, `tools/test_hierarchy_admission.py`).
+Prepare's class admission is the only code before declarations that reads the hierarchies,
+and it reads no join, decline or narrowing: where it asks for more (this scan, a main-module
+class or a constructor parameter that needs a deferred one), it runs again in place with the
+larger set, in the same attempt, rather than the program being loaded and normalized again
+(`gen_admit_program`). It does so only in an attempt that started with no such fact, which the
+next attempt would forget; `tools/compiler_state_backout.py --admit --state` checks that
+`gen_admission_back` takes back everything admission made. The scan reads
+syntax, so it may still reach code that never compiles (a loop over `()`); the attempts after
+it are a trial, and if one fails, or turns a failure into a declined `Any` adapter, a
+narrowing or class boxes, the program is compiled from the start without its admissions,
+which that compilation reports as before.
 Unrelated imported descendants stay deferred. A speculative adapter can still decline
 without admitting any of its constructor dependencies.
 A self-reference names the prospective nominal layout, including a subclass not yet
@@ -347,9 +397,10 @@ the method (`hook_prop`). Where the method's value is not of the field's type, t
 rejected if an object of the class or of a derived one may lack the field: `fl_fields` records
 those fields per class (`ClassInfo.funset`), with `super().__init__()` assigning what the
 base's `__init__` surely does. `getattr()` with a default and `hasattr()` wrap these lookups in
-the handler they already use for a getter. A program that reaches such a handler without
-exception handling is compiled again with it on, as a dynamic slice is (`NeedSliceEH`). A class
-without the method compiles to the IR it compiled to before.
+the handler they already use for a getter. A program that defines such a method, or reads
+`getattr()` or `hasattr()` and defines a property, has exception handling on from the start, as
+one whose dynamic slices may take a user object's `__iter__` does. A class without the method
+compiles to the IR it compiled to before.
 
 **Dynamic values.** Opt-in `Any` values use immutable `{DynType *, payload}` boxes.
 The `DynType` identifies the Python type and payload layout; compiler-generated helpers
@@ -925,7 +976,8 @@ pystachy-timing<TAB>stage<TAB>elapsed-seconds
 
 Frontend phases are `load`, `prepare`, `discover`, `analysis`, `optimize`,
 `finalize` and `lower`, prefixed with `program.` or `runtime.`. `program.attempt`
-includes one inference attempt; retries repeat phase names. `program.frontend`
+includes one inference attempt; retries repeat phase names, all but `load` when they
+reuse the loaded program. `program.frontend`
 contains all attempts. Runtime lookup, frontend, LLVM build, code generation and
 shared linking are separate records, as are the precompiled AOT runtime's
 specialization, split, code generation and interface (`runtime.aot_*`). AOT also
@@ -958,11 +1010,12 @@ This fixed point catches disagreements that affect self-compilation; differentia
 provide the broader behavior check. See [testing](testing.md) for the commands.
 
 Stage 2's own `ir` of the compiler must also infer its types in one attempt
-(`tools/self_compile_once.sh` counts its `program.attempt` records). A restart compiles the whole
-program again, so a variable, field or return that holds two types in the compiler's source can
+(`tools/self_compile_once.sh` counts its `program.attempt` records). A restart runs every frontend
+phase on the whole program again, so a variable, field or return that holds two types in the compiler's source can
 double every self-compilation. `python3 tools/inference_restarts.py [PROGRAM.py]` runs the hosted
 compiler and names each restart's kind, the error that raised it and the joins it found; rename or
-annotate what it names.
+annotate what it names. Its `--record` and `--compare` modes do the same for the corpus
+([inference restarts](testing.md#inference-restarts)).
 
 `pystachy build FILE.py -o EXE --emit-ir RAW.ll` retains the same raw module that
 `PYSTACHY_DEBUG_LINES=1 pystachy ir FILE.py` emits, with the build's line tables (none with

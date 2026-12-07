@@ -3410,6 +3410,69 @@ def pys_str_encode(s: str, encoding: str, errors: str) -> str:
     k = 0 if _rt.null(encoding) else codec_of(encoding)
     if _rt.null(errors):
         errors = "strict"
+    if k == 1:
+        return latin1_encode(s, errors)
+    return encode_text(s, k, errors)
+
+
+def pys_rt_latin1_encode(s: str) -> str:
+    # runtime.c's: the bytes of a write's text to a Latin-1 file, as CPython's strict codec
+    # makes them
+    return latin1_encode(s, "strict")
+
+
+@_rt.unchecked
+def text_raw(n: int) -> str:
+    # a new str of n bytes for its maker to write, its NUL after them written: no cached hash or
+    # count of characters
+    s = pys_rt_raw(_rt.sizeof("Str") + n + 1)
+    _rt.set(s, "Str.len", n)
+    _rt.set(s, "Str.dict_hash", 0)
+    _rt.set(s, "Str.chars1", 0)
+    _rt.put_byte(str_bytes(_rt.as_str(s)), n, 0)
+    return _rt.as_str(s)
+
+
+@_rt.unchecked
+def latin1_encode(s: str, errors: str) -> str:
+    # s.encode("latin-1", errors): where every character is below U+0100, its byte, a byte that
+    # begins no UTF-8 character as it is (one chr() wrote, as u8seq reads it); else encode_text's,
+    # which gives the characters past U+00FF to the error handler
+    if pys_str_isascii(s) == 1:
+        return s
+    n = len(s)
+    p = str_bytes(s)
+    m = n  # the result's length: a byte for each character
+    i = 0
+    while i < n:
+        c = _rt.byte_at(p, i)
+        if c < 0xC2 or c > 0xF4:
+            i += 1  # (ASCII, or a byte that begins no character)
+        elif c < 0xC4 and i + 1 < n and _rt.byte_at(p, i + 1) & 0xC0 == 0x80:
+            m -= 1  # (U+0080 to U+00FF: two bytes, one character)
+            i += 2
+        elif u8seq(s, i, n) == 1:
+            i += 1
+        else:
+            return encode_text(s, 1, errors)
+    r = text_raw(m)
+    q = str_bytes(r)
+    i = 0
+    j = 0
+    while i < n:
+        c = _rt.byte_at(p, i)
+        if c >= 0xC2 and c < 0xC4 and i + 1 < n and _rt.byte_at(p, i + 1) & 0xC0 == 0x80:
+            _rt.put_byte(q, j, ((c & 0x1F) << 6) | (_rt.byte_at(p, i + 1) & 0x3F))
+            i += 2
+        else:
+            _rt.put_byte(q, j, c)
+            i += 1
+        j += 1
+    return r
+
+
+def encode_text(s: str, k: int, errors: str) -> str:
+    # s.encode() by codec k (0 UTF-8, 1 Latin-1, 2 ASCII) and error handler errors
     if pys_str_isascii(s) == 1 or (k == 0 and _rt.find_byte(s, 0xED, 0, len(s)) < 0):
         return s  # (only ED begins a surrogate's bytes)
     limit = 0x80 if k == 2 else 0x100 if k == 1 else 0x110000
@@ -3444,7 +3507,7 @@ def pys_str_encode(s: str, encoding: str, errors: str) -> str:
             cps.append(cp)
             i += m
             pos += 1
-        out.append(encode_error(cps, first, k, errors))
+        out.append(encode_error(s, cps, first, k, errors))
         start = i
     out.append(s[start:])
     return "".join(out)
@@ -3473,8 +3536,29 @@ def pys_unicode_error_str(dec: int, encoding: str, obj: str, start: int, end: in
     return "'" + encoding + "' codec can't encode characters in position " + str(start) + "-" + str(end - 1) + ": " + reason
 
 
-def encode_error(cps: list[int], pos: int, k: int, errors: str) -> str:
-    # the bytes error handler errors makes of code points cps, from character pos of the str on,
+def pys_rt_raise_args(kind: str, msg: str, args: str) -> None: ...
+
+
+@_rt.unchecked
+def unicode_raise(dec: int, encoding: str, obj: str, start: int, end: int, reason: str, msg: str) -> None:
+    # raise UnicodeDecodeError(encoding, obj, start, end, reason) (dec 1: obj a bytes) or
+    # UnicodeEncodeError(...), whose str() is msg, with the arguments repr(e) shows (runtime.c's
+    # pys_rt_raise_args)
+    b = _rt.local("Buf")
+    buf_open(b)
+    pys_rt_repr_str(b, encoding)
+    put_text(b, ", ")
+    if dec == 1:
+        repr_bytes(b, obj)
+    else:
+        pys_rt_repr_str(b, obj)
+    put_text(b, ", " + str(start) + ", " + str(end) + ", ")
+    pys_rt_repr_str(b, reason)
+    pys_rt_raise_args("UnicodeDecodeError" if dec == 1 else "UnicodeEncodeError", msg, buf_done(b))
+
+
+def encode_error(s: str, cps: list[int], pos: int, k: int, errors: str) -> str:
+    # the bytes error handler errors makes of code points cps, from character pos of str s on,
     # which codec k cannot encode, as CPython's handlers make them
     if errors == "replace":
         return "?" * len(cps)
@@ -3507,8 +3591,10 @@ def encode_error(cps: list[int], pos: int, k: int, errors: str) -> str:
     end = pos + len(cps)
     reason = "surrogates not allowed" if k == 0 else "ordinal not in range(256)" if k == 1 else "ordinal not in range(128)"
     if end - start == 1:
-        _rt.fail("UnicodeEncodeError", "'" + codec_name(k) + "' codec can't encode character '" + escaped(cps[j]) + "' in position " + str(start) + ": " + reason)
-    _rt.fail("UnicodeEncodeError", "'" + codec_name(k) + "' codec can't encode characters in position " + str(start) + "-" + str(end - 1) + ": " + reason)
+        msg = "'" + codec_name(k) + "' codec can't encode character '" + escaped(cps[j]) + "' in position " + str(start) + ": " + reason
+    else:
+        msg = "'" + codec_name(k) + "' codec can't encode characters in position " + str(start) + "-" + str(end - 1) + ": " + reason
+    unicode_raise(0, codec_name(k), s, start, end, reason, msg)
     return ""
 
 
@@ -3561,22 +3647,21 @@ def pys_bytes_decode(b: str, encoding: str, errors: str) -> str:
     k = 0 if _rt.null(encoding) else codec_of(encoding)
     if _rt.null(errors):
         errors = "strict"
+    if k == 1:
+        return pys_rt_latin1_decode(b)
     if pys_str_isascii(b) == 1:
         return b
     out: list[str] = []
     n = len(b)
     i = 0
     start = 0  # out holds the characters of b[:start]
+    first = -1  # where the first error surrogatepass took began (fend, fwhy: its end and reason)
+    fend = 0
+    fwhy = ""
     while i < n:
         c = _rt.byte(b, i)
         if c < 0x80:
             i += 1
-            continue
-        if k == 1:
-            out.append(b[start:i])
-            u8put(out, c)
-            i += 1
-            start = i
             continue
         m = u8char(b, i, n) if k == 0 else 0
         if m > 0:
@@ -3586,7 +3671,11 @@ def pys_bytes_decode(b: str, encoding: str, errors: str) -> str:
         why = "ordinal not in range(128)" if k == 2 else "invalid start byte" if end == i + 1 and (c < 0xC2 or c > 0xF4) else "unexpected end of data" if end < 0 else "invalid continuation byte"
         end = -end if end < 0 else end
         out.append(b[start:i])
-        rep = decode_error(b, i, end, k, errors, why)
+        rep = decode_error(b, i, end, k, errors, why, first, fend, fwhy)
+        if first < 0 and errors == "surrogatepass":
+            first = i
+            fend = end
+            fwhy = why
         out.append(rep[0])
         i = rep[1]
         start = i
@@ -3594,9 +3683,67 @@ def pys_bytes_decode(b: str, encoding: str, errors: str) -> str:
     return "".join(out)
 
 
-def decode_error(b: str, start: int, end: int, k: int, errors: str, why: str) -> tuple[str, int]:
+def pys_rt_latin1_decode(b: str) -> str:
+    # b.decode("latin-1"), which never fails
+    if pys_str_isascii(b) == 1:
+        return b
+    return pys_rt_latin1_decode_at(str_bytes(b), len(b))
+
+
+@_rt.unchecked
+def high_bytes(p: _rt.Ptr, n: int) -> int:
+    # how many of the n bytes at p are 0x80 or more: one at a time to an eight-byte boundary,
+    # then a word at a time, whose bytes' high bits gather in the bytes of a sum (of at most 255
+    # words, so that none carries) that two folds add up, then the bytes left
+    h = 0
+    i = 0
+    while i < n and (_rt.addr(p) + i) & 7 != 0:
+        h += _rt.byte_at(p, i) >> 7
+        i += 1
+    while n - i >= 8:
+        w = _rt.offset(p, i)
+        m = (n - i) >> 3
+        if m > 255:
+            m = 255
+        acc = 0
+        for k in range(m):
+            acc = _rt.wrap_add(acc, _rt.lshr(_rt.word(w, k), 7) & 0x0101010101010101)  # (bit 63 a lane's)
+        acc = (acc & 0x00FF00FF00FF00FF) + (_rt.lshr(acc, 8) & 0x00FF00FF00FF00FF)
+        h += _rt.lshr(_rt.wrap_mul(acc, 0x0001000100010001), 48)
+        i += m * 8
+    while i < n:
+        h += _rt.byte_at(p, i) >> 7
+        i += 1
+    return h
+
+
+@_rt.unchecked
+def pys_rt_latin1_decode_at(p: _rt.Ptr, n: int) -> str:
+    # the str of the n bytes at p as Latin-1 decodes them (runtime.c's reads from a Latin-1 file,
+    # from their buffer): each is a character, whose two bytes of UTF-8 one from 0x80 on becomes
+    h = high_bytes(p, n)
+    if h == 0:
+        return pys_str(p, n)
+    r = text_raw(n + h)
+    q = str_bytes(r)
+    j = 0
+    for i in range(n):
+        c = _rt.byte_at(p, i)
+        if c < 0x80:
+            _rt.put_byte(q, j, c)
+            j += 1
+        else:
+            _rt.put_byte(q, j, 0xC0 | (c >> 6))
+            _rt.put_byte(q, j + 1, 0x80 | (c & 0x3F))
+            j += 2
+    return r
+
+
+def decode_error(b: str, start: int, end: int, k: int, errors: str, why: str, first: int, fend: int, fwhy: str) -> tuple[str, int]:
     # what error handler errors makes of the bytes b[start:end], which codec k cannot decode (for
-    # why), and where decoding goes on, as CPython's handlers do
+    # why), and where decoding goes on, as CPython's handlers do. Where surrogatepass took an
+    # earlier error, from first to fend for fwhy, CPython made its exception then, and raises it
+    # now with those arguments, though its message tells of this one
     out: list[str] = []
     if errors == "replace":
         u8put(out, 0xFFFD)
@@ -3623,8 +3770,12 @@ def decode_error(b: str, start: int, end: int, k: int, errors: str, why: str) ->
     if errors != "strict" and errors != "surrogatepass":
         raise LookupError("unknown error handler name '" + errors + "'")
     if end - start == 1:
-        _rt.fail("UnicodeDecodeError", "'" + codec_name(k) + "' codec can't decode byte 0x" + hexpart(_rt.byte(b, start), 2) + " in position " + str(start) + ": " + why)
-    _rt.fail("UnicodeDecodeError", "'" + codec_name(k) + "' codec can't decode bytes in position " + str(start) + "-" + str(end - 1) + ": " + why)
+        msg = "'" + codec_name(k) + "' codec can't decode byte 0x" + hexpart(_rt.byte(b, start), 2) + " in position " + str(start) + ": " + why
+    else:
+        msg = "'" + codec_name(k) + "' codec can't decode bytes in position " + str(start) + "-" + str(end - 1) + ": " + why
+    if first >= 0:
+        unicode_raise(1, codec_name(k), b, first, fend, fwhy, msg)
+    unicode_raise(1, codec_name(k), b, start, end, why, msg)
     return ("", end)
 
 
@@ -4402,8 +4553,6 @@ def pys_list_remove(l: _rt.Ptr, v: int, d: str) -> None:
 
 
 def pys_list_narrow(l: _rt.Ptr) -> None: ...
-def pys_big_cmp_float(lo: int, hi: _rt.Ptr, x: float) -> int: ...
-def pys_big_str(lo: int, hi: _rt.Ptr) -> str: ...
 
 
 @_rt.unchecked
@@ -4902,8 +5051,6 @@ def pys_rt_sort_guard(l: _rt.Ptr, a: _rt.Ptr, n: int, cap: int, rev: int) -> _rt
 def pys_rt_sort_note(dst: _rt.Ptr, src: _rt.Ptr, k: int) -> None: ...
 def pys_rt_sort_noted() -> None: ...
 def pys_unwind_pop() -> None: ...
-def pys_rt_big_sort(l: _rt.Ptr, d: str, reverse: int) -> None: ...
-def pys_rt_big_ranks(k: _rt.Ptr) -> _rt.Ptr: ...
 def pys_rt_taken_records(t: _rt.Ptr, p: _rt.Ptr) -> None: ...
 def pys_list_take(l: _rt.Ptr) -> _rt.Ptr: ...
 def pys_list_give(t: _rt.Ptr) -> None: ...
@@ -5362,6 +5509,157 @@ def list_has_big(l: _rt.Ptr) -> bool:
 
 
 @_rt.unchecked
+def big_at_cmp(v: _rt.Ptr, x: int, y: int) -> int:
+    # promoting ints v[x] and v[y] of an array of two words each, the value where it fits and
+    # else 0, then its Mpz or null
+    return pys_big_cmp(_rt.word(v, 2 * x), _rt.ptr(_rt.word(v, 2 * x + 1)), _rt.word(v, 2 * y), _rt.ptr(_rt.word(v, 2 * y + 1)))
+
+
+@_rt.unchecked
+def big_at_swap(v: _rt.Ptr, x: int, y: int) -> None:
+    lo = _rt.word(v, 2 * x)
+    hi = _rt.word(v, 2 * x + 1)
+    _rt.put(v, 2 * x, _rt.word(v, 2 * y))
+    _rt.put(v, 2 * x + 1, _rt.word(v, 2 * y + 1))
+    _rt.put(v, 2 * y, lo)
+    _rt.put(v, 2 * y + 1, hi)
+
+
+@_rt.unchecked
+def big_sift(v: _rt.Ptr, i: int, n: int) -> None:
+    # heapsort's sift of v[i] down the max-heap v[0, n)
+    c = 2 * i + 1
+    while c < n:
+        if c + 1 < n and big_at_cmp(v, c, c + 1) < 0:
+            c += 1
+        if big_at_cmp(v, i, c) >= 0:
+            return
+        big_at_swap(v, i, c)
+        i = c
+        c = 2 * i + 1
+
+
+@_rt.unchecked
+def big_ranks(k: _rt.Ptr) -> _rt.Ptr:
+    # k's ints, some past 64 bits (BIGIDS), as their ranks: 64-bit ints in their order. (An int's
+    # comparisons run no code of the program's.)
+    n = _rt.get(k, "List.len")
+    if n > 576460752303423487:
+        pys_rt_oom()
+    v = pys_alloc(n * 16)  # (scanned: Mpz pointers)
+    for i in range(n):
+        x = pys_rt_lbig(k, i)
+        _rt.put(v, 2 * i, _rt.word(_rt.getp(k, "List.a"), i) if _rt.null(x) else 0)
+        _rt.put(v, 2 * i + 1, _rt.addr(x))
+    i = n // 2
+    while i > 0:
+        i -= 1
+        big_sift(v, i, n)
+    i = n - 1
+    while i > 0:
+        big_at_swap(v, 0, i)
+        big_sift(v, 0, i)
+        i -= 1
+    m = 0
+    for i in range(n):
+        if m == 0 or big_at_cmp(v, i, m - 1) != 0:
+            _rt.put(v, 2 * m, _rt.word(v, 2 * i))
+            _rt.put(v, 2 * m + 1, _rt.word(v, 2 * i + 1))
+            m += 1
+    r = pys_list_new_atomic(n)
+    for i in range(n):
+        x = pys_rt_lbig(k, i)
+        xlo = _rt.word(_rt.getp(k, "List.a"), i) if _rt.null(x) else 0
+        lo = 0
+        hi = m - 1
+        while lo < hi:
+            mid = lo + (hi - lo) // 2
+            if pys_big_cmp(_rt.word(v, 2 * mid), _rt.ptr(_rt.word(v, 2 * mid + 1)), xlo, x) < 0:
+                lo = mid + 1
+            else:
+                hi = mid
+        _rt.put(_rt.getp(r, "List.a"), i, lo)
+    _rt.set(r, "List.len", n)
+    return r
+
+
+@_rt.unchecked
+def big_merge_sort(v: _rt.Ptr, t: _rt.Ptr, n: int) -> None:
+    # the Mpzs v[0, n) by value, through t (n words)
+    w = 1
+    while w < n:
+        lo = 0
+        while lo < n:
+            mid = lo + w if lo + w < n else n
+            hi = lo + 2 * w if lo + 2 * w < n else n
+            i = lo
+            j = mid
+            k = lo
+            while i < mid and j < hi:
+                if pys_mpz_cmp(_rt.ptr(_rt.word(v, j)), _rt.ptr(_rt.word(v, i))) < 0:
+                    _rt.put(t, k, _rt.word(v, j))
+                    j += 1
+                else:
+                    _rt.put(t, k, _rt.word(v, i))
+                    i += 1
+                k += 1
+            while i < mid:
+                _rt.put(t, k, _rt.word(v, i))
+                i += 1
+                k += 1
+            while j < hi:
+                _rt.put(t, k, _rt.word(v, j))
+                j += 1
+                k += 1
+            lo += 2 * w
+        _rt.cpy(v, t, n * 8)
+        w *= 2
+
+
+@_rt.unchecked
+def big_sort(l: _rt.Ptr, d: str, reverse: int) -> None:
+    # sort() of a list of ints that holds some past 64 bits (BIGIDS): those that are negative go
+    # before every 64-bit int and the others after them, so the 64-bit ints sort as before and
+    # only the others are compared as Mpzs. (An int's comparisons run no code of the program's,
+    # and equal ints cannot be told apart, so this order is the sort's.)
+    n = _rt.get(l, "List.len")
+    ids = _rt.getp(l, "List.ids")
+    if n > 576460752303423487:
+        pys_rt_oom()
+    b = pys_alloc(n * 16)  # (scanned: the Mpzs, then the merge's room)
+    a = _rt.getp(l, "List.a")
+    k = 0
+    nb = 0
+    neg = 0
+    for i in range(n):
+        m = pys_rt_lbig(l, i)
+        if not _rt.null(m):
+            _rt.put(b, nb, _rt.addr(m))
+            nb += 1
+            if _rt.get(m, "Mpz.size") < 0:
+                neg += 1
+        else:
+            _rt.put(a, k, _rt.word(a, i))
+            k += 1
+    _rt.set(l, "List.len", k)
+    _rt.setp(l, "List.ids", _rt.nil())
+    pys_rt_sort_items(l, d, 0)
+    _rt.set(l, "List.len", n)
+    _rt.setp(l, "List.ids", ids)
+    big_merge_sort(b, _rt.at(b, nb), nb)
+    a = _rt.getp(l, "List.a")
+    _rt.move(_rt.at(a, neg), a, k * 8)
+    for i in range(n):
+        w = _rt.word(b, i) if i < neg else _rt.word(b, i - k) if i >= neg + k else 0
+        if w != 0:
+            _rt.put(a, i, -9223372036854775807 - 1)
+        _rt.put(ids, i + 1, w)
+    if reverse != 0:
+        rev_words(a, n)
+        rev_words(_rt.at(ids, 1), n)
+
+
+@_rt.unchecked
 def pys_list_sort_r(l: _rt.Ptr, d: str, reverse: int) -> None:
     if pys_rt_big_list(l) != 0 and not list_has_big(l):
         # (promoting ints that fit: no companion entry to move)
@@ -5371,7 +5669,7 @@ def pys_list_sort_r(l: _rt.Ptr, d: str, reverse: int) -> None:
         _rt.setp(l, "List.ids", ids)
         return
     if pys_rt_big_list(l) != 0:
-        pys_rt_big_sort(l, d, reverse)
+        big_sort(l, d, reverse)
         return
     if not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0:
         # Numeric comparisons cannot call user code. Records of the number and its box move
@@ -5395,8 +5693,8 @@ def pys_list_sort_r(l: _rt.Ptr, d: str, reverse: int) -> None:
 
 @_rt.unchecked
 def pys_rt_sort_items(l: _rt.Ptr, d: str, reverse: int) -> None:
-    # the timsort of l's items, which have no companion to move with them (runtime.c's big_sort
-    # sorts the ints that fit with it)
+    # the timsort of l's items, which have no companion to move with them (big_sort sorts the
+    # ints that fit with it)
     n = _rt.get(l, "List.len")
     cap = _rt.get(l, "List.cap")
     a = _rt.getp(l, "List.a")
@@ -5484,7 +5782,7 @@ def pys_list_keyed(l: _rt.Ptr, keys: _rt.Ptr, taken: int) -> _rt.Ptr:
     if not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0:
         pys_list_identity(l, _rt.word(_rt.getp(l, "List.ids"), 0))
     if list_has_big(keys):
-        keys = pys_rt_big_ranks(keys)  # (ints past 64 bits: sorted by their ranks)
+        keys = big_ranks(keys)  # (ints past 64 bits: sorted by their ranks)
     n = _rt.get(l, "List.len")
     boxed = not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0
     width = 3 if boxed else 2
@@ -6338,6 +6636,13 @@ def pys_set_isub(s: _rt.Ptr, o: _rt.Ptr) -> None:
         if h != -1:
             set_discard_any(s, _rt.word(_rt.getp(o, "Set.keys"), i), h, pys_rt_sbig(o, i))
         i += 1
+    set_shrink(s)
+
+
+@_rt.unchecked
+def pys_set_shrink(s: _rt.Ptr) -> None:
+    # after s.difference_update() of a generator, whose items were discarded as they came: the
+    # rebuild that set_difference_update_internal makes once many slots are dummies
     set_shrink(s)
 
 
@@ -7870,12 +8175,8 @@ def pys_obj_repr(c: int, a: int, b: int) -> str: ...
 def pys_exc_repr(e: _rt.Ptr) -> str: ...
 def pys_exc_type(e: _rt.Ptr) -> str: ...
 def pys_exc_id(e: _rt.Ptr) -> _rt.Ptr: ...
-def pys_dyn_eq(a: _rt.Ptr, b: _rt.Ptr) -> int: ...
-def pys_dyn_cmp(a: _rt.Ptr, b: _rt.Ptr, op: int) -> int: ...
-def pys_rt_dyn_eqitem(a: _rt.Ptr, b: _rt.Ptr) -> int: ...
 def pys_rt_mpz_digits(m: _rt.Ptr) -> _rt.Ptr: ...
 def pys_rt_mpz_cmp_float(m: _rt.Ptr, x: float) -> int: ...
-def pys_big_cmp(alo: int, ahi: _rt.Ptr, blo: int, bhi: _rt.Ptr) -> int: ...
 def pys_str_float(x: float) -> str: ...
 def pys_rt_printable(c: int) -> int: ...
 def pys_rt_rec_deep(cmp: int) -> None: ...
@@ -9105,13 +9406,10 @@ def pys_rt_opv(a: int, b: int, d: _rt.Ptr, op: int) -> int:
 # FNV over a tuple's items' hashes. A probe of such keys compares a tuple of ints, bools and strs
 # in place (keq), and calls the walks' equality only for an item that may run the program's
 # code (dkeyeq), after which it starts again where an __eq__ changed the table or the entry, as
-# CPython's lookdict does. runtime.c keeps a dynamic value's hash and equality, the KeyErrors,
-# and the counts that tools/dictprobe.c takes of the generic hashes and the comparisons.
+# CPython's lookdict does. runtime.c keeps the KeyErrors and the counts that tools/dictprobe.c
+# takes of the generic hashes and the comparisons; a dynamic value's hash and equality are below.
 
 
-def pys_dyn_hash(x: _rt.Ptr) -> int: ...
-def pys_rt_hdyn(x: _rt.Ptr) -> int: ...
-def pys_rt_dyn_keyeq(a: _rt.Ptr, b: _rt.Ptr) -> int: ...
 def pys_rt_keyeq_probe() -> None: ...
 def pys_rt_hash_generic_probe() -> None: ...
 
@@ -9605,7 +9903,7 @@ def dict_look(d: _rt.Ptr, k: int, h: int, m: int, objs: int) -> int:
             if c == ord("T"):
                 eq = keq(x, k, s, True)
             elif c == ord("A") and _rt.byte_at(s, 1) == 0:
-                eq = pys_rt_dyn_keyeq(_rt.ptr(x), _rt.ptr(k))
+                eq = dyn_keyeq(_rt.ptr(x), _rt.ptr(k))
             if eq == 2:
                 eq = dkeyeq(d, e - 1, x, k)
                 ran = True
@@ -9675,6 +9973,2632 @@ def pys_rt_set_eq(s: _rt.Ptr, j: int, x: int, k: int, add: int) -> int:
 def pys_rt_dfind_obj(d: _rt.Ptr, k: int, h: int) -> int:
     # the dicts' probe of a key that a descriptor describes, as theirs: k's idx slot, or below zero
     return dict_find_obj(d, k, h)
+
+
+# ---------- dynamic values: ==, ordering, hashes and truth of Any's boxes ----------
+# A box (runtime.c's Dyn) holds its type's DynType and a payload word. A DynType's kind (DK_*): 0
+# None, 1 bool, 2 int, 3 float, 4 str, 5 list, 6 dict, 7 tuple, 8 an object, 9 a function, 10 a
+# builtin iterator, 11 a generator, 12 a type. Its flags (DF_*): 1, 2, 4 and 16 the class's ==,
+# ordering, hash and != run the program's helpers; 32 its comparison methods take a value of any
+# type (dobj); 64 a compiler-owned iterator class; 128 an int past 64 bits, whose payload is its
+# Mpz. runtime.c keeps the boxes, their DynTypes and the tests of a box's type (pys_dyn_isa,
+# pys_dyn_role_isa), whose payload guards tools/lean_boundary checks; docs/dynamic-any.md gives
+# what these comparisons support.
+
+
+def pys_dyn_role_isa(x: _rt.Ptr, t: _rt.Ptr) -> int: ...
+def pys_rt_dyntype_bigint() -> _rt.Ptr: ...
+def pys_rt_dyntype_int() -> _rt.Ptr: ...
+def pys_rt_dyntype_bool() -> _rt.Ptr: ...
+
+
+@_rt.inline
+@_rt.unchecked
+def dtype(x: _rt.Ptr) -> _rt.Ptr:
+    return _rt.getp(x, "Dyn.t")
+
+
+@_rt.inline
+@_rt.unchecked
+def dkind(x: _rt.Ptr) -> int:
+    return _rt.get(_rt.getp(x, "Dyn.t"), "DynType.kind")
+
+
+@_rt.inline
+@_rt.unchecked
+def dval(x: _rt.Ptr) -> int:
+    return _rt.get(x, "Dyn.v")
+
+
+@_rt.inline
+@_rt.unchecked
+def dset(x: _rt.Ptr) -> bool:
+    # a set or a frozenset, whose payload is its Set
+    k = dkind(x)
+    return k == 13 or k == 14
+
+
+@_rt.inline
+@_rt.unchecked
+def dnum(x: _rt.Ptr) -> bool:
+    # an int or a bool
+    k = dkind(x)
+    return k == 2 or k == 1
+
+
+@_rt.inline
+@_rt.unchecked
+def dwide(x: _rt.Ptr) -> bool:
+    # an int past 64 bits (pys_dyntype_bigint's box), whose payload is its Mpz
+    return _rt.addr(_rt.getp(x, "Dyn.t")) == _rt.addr(pys_rt_dyntype_bigint())
+
+
+@_rt.inline
+@_rt.unchecked
+def dlo(x: _rt.Ptr) -> int:
+    # a number's 64-bit part as a promoting int's two words give it (0 past 64 bits), and dhi its Mpz
+    return 0 if dwide(x) else dval(x)
+
+
+@_rt.inline
+@_rt.unchecked
+def dhi(x: _rt.Ptr) -> _rt.Ptr:
+    return _rt.ptr(dval(x)) if dwide(x) else _rt.nil()
+
+
+@_rt.inline
+@_rt.unchecked
+def dyn_ops(o: _rt.Ptr) -> _rt.Ptr:
+    # the DynOps of box o's class (its DynType's protocol callbacks), or null where it has none
+    return _rt.getp(dtype(o), "DynType.ops")
+
+
+@_rt.inline
+@_rt.unchecked
+def dyn_iter_hook(o: _rt.Ptr) -> _rt.Ptr:
+    # the compiled __iter__ of box o's class (its DynOps'), or null: one place that reads it
+    ops = dyn_ops(o)
+    return _rt.nil() if _rt.null(ops) else _rt.getp(ops, "DynOps.iter")
+
+
+@_rt.inline
+@_rt.unchecked
+def dyn_next_hook(o: _rt.Ptr) -> _rt.Ptr:
+    # the compiled __next__ of box o's class, or null
+    ops = dyn_ops(o)
+    return _rt.nil() if _rt.null(ops) else _rt.getp(ops, "DynOps.next")
+
+
+@_rt.inline
+@_rt.unchecked
+def dyn_len_hook(o: _rt.Ptr) -> _rt.Ptr:
+    # the compiled __len__ of box o's class, or null
+    ops = dyn_ops(o)
+    return _rt.nil() if _rt.null(ops) else _rt.getp(ops, "DynOps.len")
+
+
+@_rt.unchecked
+def dname(x: _rt.Ptr) -> str:
+    # the name of box x's type, for an error's text
+    return _rt.as_str(_rt.getp(_rt.getp(x, "Dyn.t"), "DynType.name"))
+
+
+@_rt.unchecked
+def same_name(a: _rt.Ptr, b: _rt.Ptr) -> bool:
+    return pys_str_eq(_rt.as_str(_rt.getp(a, "DynType.name")), _rt.as_str(_rt.getp(b, "DynType.name"))) != 0
+
+
+@_rt.unchecked
+def pys_dyn_same_type(a: _rt.Ptr, b: _rt.Ptr) -> int:
+    # type(x) is type(y) of the boxes of DynTypes a and b (null where no box holds a value of that
+    # type). Generators, functions and builtin iterators can have distinct storage descriptors for
+    # one Python type. Only compiler-owned builtin iterator classes carry DF_ITER: a user class
+    # with the same name remains distinct. This does not make their payloads interchangeable
+    if _rt.addr(a) == _rt.addr(b):
+        return 1
+    if _rt.null(a) or _rt.null(b):
+        return 0
+    ka = _rt.get(a, "DynType.kind")
+    kb = _rt.get(b, "DynType.kind")
+    if ka == kb and (ka == 2 or ka == 5 or ka == 11):
+        return 1
+    if ka == 9 and kb == 9:
+        return 1 if same_name(a, b) else 0
+    ai = ka == 10 or (ka == 8 and _rt.get(a, "DynType.flags") & 64 != 0)
+    bi = kb == 10 or (kb == 8 and _rt.get(b, "DynType.flags") & 64 != 0)
+    return 1 if ai and bi and same_name(a, b) else 0
+
+
+@_rt.unchecked
+def pys_dyn_truth(x: _rt.Ptr) -> int:
+    # bool(x): an object of a class without __bool__ and __len__ is true (the program tests those
+    # first)
+    k = dkind(x)
+    if k == 0:
+        return 0
+    if k == 1 or k == 2:
+        return 1 if dval(x) != 0 else 0
+    if k == 3:
+        return 1 if _rt.bits_float(dval(x)) != 0.0 else 0
+    if k == 4:
+        return 1 if _rt.get(_rt.ptr(dval(x)), "Str.len") != 0 else 0
+    if k == 5:
+        return 1 if _rt.get(_rt.ptr(dval(x)), "List.len") != 0 else 0
+    if k == 6:
+        return 1 if _rt.get(_rt.ptr(dval(x)), "Dict.len") != 0 else 0
+    if k == 7:
+        return 1 if _rt.get(_rt.ptr(dval(x)), "VTuple.len") != 0 else 0
+    if k == 13 or k == 14:
+        return 1 if _rt.get(_rt.ptr(dval(x)), "Set.len") != 0 else 0
+    return 1
+
+
+# ==, ordering and hash, also of a box in a container (descriptor A). Objects of one class, or of a
+# class and its subclass, compare as typed code compares them, through the program's helpers of the
+# class both are objects of (dhier); an object and another value, an object of an unrelated class
+# among them, as CPython's do_richcompare: the left operand's method, else the right one's reflected
+# method (dobj), else identity for == and != and TypeError for an ordering. There is no
+# NotImplemented (#499): the first method that runs gives the result. An unavailable compiled body
+# raises explicitly, rather than silently replacing the method with identity.
+
+
+@_rt.unchecked
+def dhier(a: _rt.Ptr, b: _rt.Ptr) -> _rt.Ptr:
+    if dkind(a) != 8 or dkind(b) != 8:
+        return _rt.nil()
+    if pys_dyn_role_isa(b, dtype(a)) != 0:
+        return dtype(a)
+    if pys_dyn_role_isa(a, dtype(b)) != 0:
+        return dtype(b)
+    return _rt.nil()
+
+
+@_rt.cold
+@_rt.noinline
+@_rt.unchecked
+def dobj_uncompiled(a: _rt.Ptr, b: _rt.Ptr, k: int) -> None:
+    m = "__eq__" if k == 0 else "__ne__" if k == 1 else "__lt__" if k == 2 else "__le__" if k == 3 else "__gt__" if k == 4 else "__ge__"
+    raise TypeError("unsupported dynamic comparison: " + dname(a) + "." + m + " could not be compiled for " + dname(b))
+
+
+@_rt.unchecked
+def dobj(a: _rt.Ptr, b: _rt.Ptr, k: int) -> int:
+    # comparison k (0 ==, 1 !=, 2 <, 3 <=, 4 >, 5 >=) of the object a with b by a's class's own
+    # method, which the program's helper calls with b as an Any value (pys_obj_cmp(-1 - id, 1 + k,
+    # a, b)): 0 or 1, its result, 2 where a is no object or its class has no such method, as
+    # object's methods decline, or 3 where its method's body cannot compile for b. Only absence may
+    # try the reflected method; an unavailable body is not Python's NotImplemented and must never
+    # become a boolean result
+    if dkind(a) != 8 or _rt.get(dtype(a), "DynType.flags") & 32 == 0:
+        return 2
+    r = pys_obj_cmp(-1 - _rt.get(dtype(a), "DynType.cls"), 1 + k, dval(a), _rt.addr(b))
+    if r == 3:
+        dobj_uncompiled(a, b, k)
+    return r
+
+
+@_rt.unchecked
+def dyn_list_compare(a: _rt.Ptr, b: _rt.Ptr, op: int) -> int:
+    # Lists of different descriptors (op -1 ==, 0..3 an ordering) still denote the same Python type.
+    # Compare each payload through its own item reader; decoding both with the left descriptor
+    # would reinterpret integers as pointers (or pointers as integers). Keep the ordinary
+    # same-layout paths in eqv/opv, including their existing treatment of nested dynamic graphs. A
+    # callback may change either list, so lengths, and the ordering pair after equality, are read
+    # again
+    x = _rt.ptr(dval(a))
+    y = _rt.ptr(dval(b))
+    i = 0
+    if op < 0 and _rt.get(x, "List.len") != _rt.get(y, "List.len"):
+        return 0
+    while i < _rt.get(x, "List.len") and i < _rt.get(y, "List.len"):
+        if pys_rt_dyn_eqitem(pys_rt_dyn_list_at(a, i), pys_rt_dyn_list_at(b, i)) == 0:
+            break
+        i += 1
+    if i >= _rt.get(x, "List.len") or i >= _rt.get(y, "List.len"):
+        xn = _rt.get(x, "List.len")
+        yn = _rt.get(y, "List.len")
+        if op < 0:
+            return 1 if xn == yn else 0
+        return 1 if cmpop((1 if xn > yn else 0) - (1 if xn < yn else 0), op) else 0
+    if op < 0:
+        return 0
+    return pys_dyn_cmp(pys_rt_dyn_list_at(a, i), pys_rt_dyn_list_at(b, i), op)
+
+
+@_rt.unchecked
+def pys_dyn_eq(a: _rt.Ptr, b: _rt.Ptr) -> int:
+    ka = dkind(a)
+    kb = dkind(b)
+    if ka == 8 or kb == 8:
+        t = dhier(a, b)
+        if not _rt.null(t):
+            # (x == x runs __eq__ too; a container's search tries identity first)
+            if _rt.get(t, "DynType.flags") & 1 != 0:
+                return pys_obj_eq(_rt.get(t, "DynType.cls"), dval(a), dval(b))
+            return 1 if dval(a) == dval(b) else 0
+        r = dobj(a, b, 0)
+        if r == 2:
+            r = dobj(b, a, 0)
+        return 0 if r >= 2 else r  # (no method that runs: identity, and these are not one object)
+    if dnum(a) and dnum(b):
+        if not dwide(a) and not dwide(b):
+            return 1 if dval(a) == dval(b) else 0
+        return 1 if pys_big_cmp(dlo(a), dhi(a), dlo(b), dhi(b)) == 0 else 0
+    if ka == 3 or kb == 3:
+        if ka == 3 and kb == 3:
+            return 1 if _rt.bits_float(dval(a)) == _rt.bits_float(dval(b)) else 0
+        if ka == 3 and dnum(b):
+            return 1 if pys_big_cmp_float(dlo(b), dhi(b), _rt.bits_float(dval(a))) == 0 else 0
+        if kb == 3 and dnum(a):
+            return 1 if pys_big_cmp_float(dlo(a), dhi(a), _rt.bits_float(dval(b))) == 0 else 0
+        return 0
+    if dset(a) and dset(b):
+        return 1 if pys_set_cmp(_rt.ptr(dval(a)), _rt.ptr(dval(b)), 4) != 0 else 0  # (a set equals a frozenset of its elements)
+    if ka != kb:
+        return 0
+    if ka == 0:
+        return 1
+    if ka == 9:
+        # (the same function, and object or env)
+        return 1 if _rt.addr(dtype(a)) == _rt.addr(dtype(b)) and dval(a) == dval(b) else 0
+    if ka == 5 and _rt.addr(dtype(a)) != _rt.addr(dtype(b)):
+        return dyn_list_compare(a, b, -1)
+    return 1 if eqv(dval(a), dval(b), desc_of(_rt.getp(dtype(a), "DynType.desc"))) else 0
+
+
+@_rt.unchecked
+def pys_dyn_ne(a: _rt.Ptr, b: _rt.Ptr) -> int:
+    # a != b: where the class both objects are of (as for ==) or a subclass defines __ne__ (DF_NE),
+    # the program's helper, pys_obj_cmp(-1 - id, 0, a, b), runs it as typed code does; else not ==,
+    # as object.__ne__ inverts __eq__. An object and another value: as for ==, by __ne__
+    if dkind(a) == 8 or dkind(b) == 8:
+        t = dhier(a, b)
+        if not _rt.null(t):
+            if _rt.get(t, "DynType.flags") & 16 != 0:
+                return 1 if pys_obj_cmp(-1 - _rt.get(t, "DynType.cls"), 0, dval(a), dval(b)) != 0 else 0
+            return 0 if pys_dyn_eq(a, b) != 0 else 1
+        r = dobj(a, b, 1)  # (a's __ne__, else not its __eq__, as object.__ne__ inverts it)
+        if r == 2:
+            r = dobj(b, a, 1)
+        return 1 if r >= 2 else r
+    return 0 if pys_dyn_eq(a, b) != 0 else 1
+
+
+@_rt.unchecked
+def pys_rt_dyn_eqitem(a: _rt.Ptr, b: _rt.Ptr) -> int:
+    # the items of a container: identity first, as CPython's PyObject_RichCompareBool (a float box is
+    # a float object here, so a NaN equals itself in a list)
+    if _rt.addr(a) == _rt.addr(b):
+        return 1
+    if dkind(a) != 3 and _rt.addr(dtype(a)) == _rt.addr(dtype(b)) and dval(a) == dval(b):
+        return 1
+    return 1 if pys_dyn_eq(a, b) != 0 else 0
+
+
+@_rt.unchecked
+def dyn_keyeq(a: _rt.Ptr, b: _rt.Ptr) -> int:
+    # two keys of an Any-keyed dict whose comparison runs no code (the probes', #780): 1 or 0 for
+    # boxes of one type that compares by payload, a str by its bytes and an int or a bool by its
+    # value; else 2, for dkeyeq to compare as pys_rt_dyn_eqitem does (1, 1.0 and True are one key;
+    # a NaN; objects)
+    if _rt.addr(dtype(a)) != _rt.addr(dtype(b)):
+        return 2
+    k = dkind(a)
+    if dwide(a):
+        return 1 if pys_mpz_cmp(_rt.ptr(dval(a)), _rt.ptr(dval(b))) == 0 else 0
+    if k == 4:
+        if dval(a) == dval(b):
+            return 1
+        return 1 if pys_str_eq(_rt.as_str(_rt.ptr(dval(a))), _rt.as_str(_rt.ptr(dval(b)))) != 0 else 0
+    if k == 2 or k == 1:
+        return 1 if dval(a) == dval(b) else 0
+    return 2
+
+
+@_rt.cold
+@_rt.noinline
+@_rt.unchecked
+def dyn_noorder(a: _rt.Ptr, b: _rt.Ptr, op: int) -> None:
+    raise TypeError("'" + ("<" if op == 0 else "<=" if op == 1 else ">" if op == 2 else ">=")
+                    + "' not supported between instances of '" + dname(a) + "' and '" + dname(b) + "'")
+
+
+@_rt.unchecked
+def pys_dyn_cmp(a: _rt.Ptr, b: _rt.Ptr, op: int) -> int:
+    # a OP b, op 0..3: < <= > >=
+    ka = dkind(a)
+    kb = dkind(b)
+    if ka == 8 or kb == 8:
+        t = dhier(a, b)
+        if not _rt.null(t) and _rt.get(t, "DynType.flags") & 2 != 0:
+            return 1 if pys_obj_cmp(_rt.get(t, "DynType.cls"), op, dval(a), dval(b)) != 0 else 0
+        if _rt.null(t):
+            r = dobj(a, b, 2 + op)
+            if r == 2:
+                r = dobj(b, a, 2 + (op ^ 2))  # (the reflected method: < and >, <= and >= swap)
+            if r < 2:
+                return r
+        dyn_noorder(a, b, op)
+        return 0  # (not reached)
+    if dnum(a) and dnum(b):
+        if not dwide(a) and not dwide(b):
+            return 1 if cmpop((1 if dval(a) > dval(b) else 0) - (1 if dval(a) < dval(b) else 0), op) else 0
+        return 1 if cmpop(pys_big_cmp(dlo(a), dhi(a), dlo(b), dhi(b)), op) else 0
+    if (ka == 3 or dnum(a)) and (kb == 3 or dnum(b)):
+        if ka == 3 and kb == 3:
+            return 1 if opv(dval(a), dval(b), str_bytes("f"), op) else 0
+        c = 0
+        if ka == 3:
+            c = -pys_big_cmp_float(dlo(b), dhi(b), _rt.bits_float(dval(a)))
+        else:
+            c = pys_big_cmp_float(dlo(a), dhi(a), _rt.bits_float(dval(b)))
+        return 0 if c == 2 or c == -2 else 1 if cmpop(c, op) else 0  # (a NaN: unordered, every comparison false)
+    if dset(a) and dset(b):
+        return 1 if pys_set_cmp(_rt.ptr(dval(a)), _rt.ptr(dval(b)), op) != 0 else 0  # (subsets and supersets, of either kind)
+    if ka != kb or (ka != 4 and ka != 5 and ka != 7):
+        dyn_noorder(a, b, op)
+    if ka == 5 and _rt.addr(dtype(a)) != _rt.addr(dtype(b)):
+        return dyn_list_compare(a, b, op)
+    return 1 if opv(dval(a), dval(b), desc_of(_rt.getp(dtype(a), "DynType.desc")), op) else 0
+
+
+@_rt.unchecked
+def pys_rt_hdyn(x: _rt.Ptr) -> int:
+    # an Any key's hash (hkey's): a str's cached one in one call, else pys_dyn_hash's, which is the same
+    if dkind(x) == 4:
+        return pys_rt_str_hash(_rt.ptr(dval(x)))
+    return pys_dyn_hash(x)
+
+
+@_rt.cold
+@_rt.noinline
+@_rt.unchecked
+def dyn_unhashable(x: _rt.Ptr) -> None:
+    raise TypeError("unhashable type: '" + dname(x) + "'")
+
+
+@_rt.unchecked
+def pys_dyn_hash(x: _rt.Ptr) -> int:
+    k = dkind(x)
+    if k == 0:
+        return 4238894112  # (hash(None) since CPython 3.12)
+    if k == 1 or k == 2:
+        return pys_mpz_hash(_rt.ptr(dval(x))) if dwide(x) else pys_rt_hash_long(dval(x))
+    if k == 3:
+        return pys_rt_hash_float(_rt.bits_float(dval(x)))
+    if k == 4:
+        return pys_rt_str_hash(_rt.ptr(dval(x)))
+    if k == 7:
+        t = _rt.ptr(dval(x))
+        return pys_rt_htuple(vtuple_items(t), _rt.get(t, "VTuple.len"), str_bytes("A"), 0)
+    if k == 8:
+        if _rt.get(dtype(x), "DynType.flags") & 4 != 0:
+            return pys_obj_eq(-1 - _rt.get(dtype(x), "DynType.cls"), dval(x), 0)
+        return pys_hash_id(_rt.ptr(dval(x)))
+    if k == 9 or k == 10 or k == 11 or k == 12:
+        return pys_hash_id(_rt.ptr(dval(x)))
+    if k == 14:
+        return pys_rt_hfset(_rt.ptr(dval(x)))  # (of its elements' hashes, which its table keeps; a set is unhashable)
+    dyn_unhashable(x)
+    return 0  # (not reached)
+
+
+@_rt.noinline
+@_rt.unchecked
+def pys_dict_find_int_nobox(d: _rt.Ptr, value: int) -> int:
+    # A typed integer query in a canonical Any dictionary, without materializing its box. Return
+    # the entry, -1 for absence, or -2 before a comparison that needs the original query object.
+    # The caller boxes its original value on that last path and repeats the ordinary lookup. All
+    # comparisons before the fallback were pure, so this preserves callback order, identity and
+    # mutation restarts. Hashes and probe order stay unchanged; this helper neither allocates nor
+    # mutates the dictionary
+    if _rt.get(d, "Dict.size") == 0:
+        return -1
+    h = pys_rt_hash_long(value)
+    m = _rt.get(d, "Dict.size") - 1
+    i = h & m
+    p = h
+    while True:
+        pys_rt_probe()
+        e = _rt.i32_at(_rt.getp(d, "Dict.idx"), i)
+        if e == 0:
+            return -1
+        if e > 0 and _rt.word(_rt.getp(d, "Dict.hs"), e - 1) == h:
+            key = _rt.ptr(_rt.word(_rt.getp(d, "Dict.keys"), e - 1))
+            t = _rt.addr(dtype(key))
+            if t != _rt.addr(pys_rt_dyntype_int()) and t != _rt.addr(pys_rt_dyntype_bool()):
+                return -2
+            if dval(key) == value:
+                return e - 1
+        p = _rt.lshr(p, 5)
+        i = dict_step(i, p, m)
+    return -1  # (not reached)
+
+
+# ---------- dynamic values: len(), items, membership, slices and list methods ----------
+# A list box's list holds boxes, but a native list[int]'s box (pys_dyntype_intlist's or
+# pys_dyntype_biglist's, in a program that opts in to one) holds int slots, with each item's box
+# in the list's identity companion: dnative tells them apart, and every read and store of an
+# item below goes through pys_rt_dyn_list_at and pys_rt_dyn_list_store, which keep the two in
+# step. A Python list tag is not a proof that its slots hold boxes.
+
+
+def pys_dyn_int(v: int) -> _rt.Ptr: ...
+def pys_dyn_ref(t: _rt.Ptr, p: _rt.Ptr) -> _rt.Ptr: ...
+def pys_rt_dyntype_str() -> _rt.Ptr: ...
+def pys_rt_dyntype_list() -> _rt.Ptr: ...
+def pys_rt_dyntype_tuple() -> _rt.Ptr: ...
+def pys_rt_dyntype_intlist() -> _rt.Ptr: ...
+def pys_rt_dyn_none() -> _rt.Ptr: ...
+def pys_rt_dyn_native(o: _rt.Ptr) -> int: ...
+def pys_list_get_identity(l: _rt.Ptr, i: int, kind: int) -> _rt.Ptr: ...
+def pys_list_set_identity(l: _rt.Ptr, i: int, v: int, box: _rt.Ptr, kind: int) -> None: ...
+def pys_list_append_identity(l: _rt.Ptr, v: int, box: _rt.Ptr, kind: int) -> None: ...
+def pys_fail(m: _rt.Ptr) -> None: ...
+def pys_rt_dyn_type_error(m: int, s: str, x: _rt.Ptr) -> None: ...
+
+
+@_rt.inline
+@_rt.unchecked
+def dnative(o: _rt.Ptr) -> bool:
+    return pys_rt_dyn_native(o) != 0
+
+
+@_rt.inline
+@_rt.unchecked
+def dlist(o: _rt.Ptr) -> _rt.Ptr:
+    # the list, dict, tuple, str or Set of a box of one
+    return _rt.ptr(dval(o))
+
+
+@_rt.unchecked
+def dyn_iterable(o: _rt.Ptr) -> bool:
+    # a builtin container (a set and a frozenset too), a str, a builtin iterator or an object whose
+    # class defines __iter__
+    k = dkind(o)
+    return (k >= 4 and k <= 7) or k == 10 or k == 13 or k == 14 or not _rt.null(dyn_iter_hook(o))
+
+
+@_rt.unchecked
+def pys_rt_dyn_list_at(o: _rt.Ptr, i: int) -> _rt.Ptr:
+    # o[i] of list box o (IndexError past its ends): a native list gives the original int's box
+    if dnative(o):
+        return pys_list_get_identity(dlist(o), i, 1)
+    return _rt.ptr(pys_list_get(dlist(o), i))
+
+
+@_rt.unchecked
+def dyn_list_slot(o: _rt.Ptr, v: _rt.Ptr) -> int:
+    # box v's slot in native list box o: an int's value, or -2**63 for one past 64 bits, which only a
+    # promoting list (pys_dyntype_biglist's) holds
+    if dkind(v) != 2:
+        raise TypeError("native list[int] requires int, got " + dname(v))
+    if dwide(v) and _rt.addr(dtype(o)) == _rt.addr(pys_rt_dyntype_intlist()):
+        raise OverflowError("Python int too large to convert to C long")
+    return -9223372036854775807 - 1 if dwide(v) else dval(v)
+
+
+@_rt.unchecked
+def pys_rt_dyn_list_store(o: _rt.Ptr, i: int, v: _rt.Ptr, method: int) -> None:
+    # list box o's append of v (method 0), insert of v at i (1) or o[i] = v (2)
+    l = dlist(o)
+    if method == 2:
+        n = _rt.get(l, "List.len")
+        if i < 0:
+            i += n
+        if i < 0 or i >= n:
+            raise IndexError("list assignment index out of range")
+    if dnative(o):
+        slot = dyn_list_slot(o, v)
+        if method == 0:
+            pys_list_append_identity(l, slot, v, 1)
+        elif method == 1:
+            pys_list_insert_identity(l, i, slot, v, 1)
+        else:
+            pys_list_set_identity(l, i, slot, v, 1)
+    elif method == 0:
+        pys_list_append(l, _rt.addr(v))
+    elif method == 1:
+        pys_list_insert(l, i, _rt.addr(v))
+    else:
+        pys_list_set(l, i, _rt.addr(v))
+
+
+@_rt.unchecked
+def pys_rt_dyn_list_boxed_slice(o: _rt.Ptr, lo: int, hi: int, st: int) -> _rt.Ptr:
+    # o[lo:hi:st] of list box o, a new list of boxes: it takes its items' identities, never a native
+    # source's restriction of what it may store (copy()'s path too)
+    l = dlist(o)
+    if not dnative(o):
+        return pys_list_slice(l, lo, hi) if st == 1 else pys_list_slice_step(l, lo, hi, st)
+    st = slice_step(st)
+    lo = slice_lo(lo, st, _rt.get(l, "List.len"))
+    n = slice_count(lo, hi, st, _rt.get(l, "List.len"))
+    pys_list_identity(l, 1)
+    r = pys_list_new(n)
+    for i in range(n):
+        _rt.put(_rt.getp(r, "List.a"), i, _rt.word(_rt.getp(l, "List.ids"), lo + i * st + 1))
+    _rt.set(r, "List.len", n)
+    return r
+
+
+@_rt.unchecked
+def pys_dyn_len(x: _rt.Ptr) -> int:
+    k = dkind(x)
+    if k == 4:
+        return pys_text_len(_rt.as_str(dlist(x)))
+    if k == 5:
+        return _rt.get(dlist(x), "List.len")
+    if k == 6:
+        return _rt.get(dlist(x), "Dict.len")
+    if k == 7:
+        return _rt.get(dlist(x), "VTuple.len")
+    if k == 13 or k == 14:
+        return _rt.get(dlist(x), "Set.len")
+    pys_rt_dyn_type_error(0, "", x)  # (formatted without allocating: RUNTIME gives len() no A)
+    return -1  # (not reached)
+
+
+@_rt.cold
+@_rt.noinline
+@_rt.unchecked
+def dyn_index_error(o: _rt.Ptr, k: _rt.Ptr) -> None:
+    # k, which is not an int or a bool of 64 bits, as sequence o's index
+    if dnum(k):
+        raise IndexError("cannot fit 'int' into an index-sized integer")
+    if dkind(o) == 4:
+        raise TypeError("string indices must be integers, not '" + dname(k) + "'")
+    raise TypeError(dname(o) + " indices must be integers or slices, not " + dname(k))
+
+
+@_rt.inline
+@_rt.unchecked
+def dyn_index(o: _rt.Ptr, k: _rt.Ptr) -> int:
+    # box k as sequence o's index: an int or a bool, inlined into each item's read and store
+    if not dnum(k) or dwide(k):
+        dyn_index_error(o, k)
+    return dval(k)
+
+
+@_rt.unchecked
+def pys_dyn_getitem(o: _rt.Ptr, k: _rt.Ptr) -> _rt.Ptr:
+    kind = dkind(o)
+    if kind == 5:
+        return pys_rt_dyn_list_at(o, dyn_index(o, k))
+    if kind == 6:
+        return _rt.ptr(pys_dict_getitem(dlist(o), _rt.addr(k)))
+    if kind == 7:
+        t = dlist(o)
+        i = dyn_index(o, k)
+        n = _rt.get(t, "VTuple.len")
+        if i < 0:
+            i += n
+        if i < 0 or i >= n:
+            raise IndexError("tuple index out of range")
+        return _rt.ptr(_rt.word(vtuple_items(t), i))
+    if kind == 4:
+        return pys_dyn_ref(pys_rt_dyntype_str(), _rt.ref(pys_text_get(_rt.as_str(dlist(o)), dyn_index(o, k))))
+    raise TypeError("'" + dname(o) + "' object is not subscriptable")
+
+
+@_rt.unchecked
+def pys_dyn_setitem(o: _rt.Ptr, k: _rt.Ptr, v: _rt.Ptr) -> None:
+    if dkind(o) == 5:
+        pys_rt_dyn_list_store(o, dyn_index(o, k), v, 2)
+        return
+    if dkind(o) == 6:
+        pys_dict_set(dlist(o), _rt.addr(k), _rt.addr(v))
+        return
+    raise TypeError("'" + dname(o) + "' object does not support item assignment")
+
+
+@_rt.unchecked
+def pys_dyn_delitem(o: _rt.Ptr, k: _rt.Ptr) -> None:
+    if dkind(o) == 5:
+        pys_list_del(dlist(o), dyn_index(o, k))
+        return
+    if dkind(o) == 6:
+        pys_dict_del(dlist(o), _rt.addr(k))
+        return
+    raise TypeError("'" + dname(o) + "' object doesn't support item deletion")
+
+
+@_rt.unchecked
+def pys_dyn_contains(o: _rt.Ptr, k: _rt.Ptr) -> int:
+    # k in o
+    kind = dkind(o)
+    if kind == 5:
+        # (an __eq__ may change the list: its length is read again at every step)
+        l = dlist(o)
+        i = 0
+        while i < _rt.get(l, "List.len"):
+            if pys_rt_dyn_eqitem(pys_rt_dyn_list_at(o, i), k) != 0:
+                return 1
+            i += 1
+        return 0
+    if kind == 7:
+        t = dlist(o)
+        for i in range(_rt.get(t, "VTuple.len")):
+            if pys_rt_dyn_eqitem(_rt.ptr(_rt.word(vtuple_items(t), i)), k) != 0:
+                return 1
+        return 0
+    if kind == 6:
+        return pys_dict_has(dlist(o), _rt.addr(k))
+    if kind == 13 or kind == 14:
+        return pys_set_has(dlist(o), _rt.addr(k))  # (a set k as a frozenset of its elements: set_key)
+    if kind == 4:
+        if dkind(k) != 4:
+            raise TypeError("'in <string>' requires string as left operand, not " + dname(k))
+        return pys_str_contains(_rt.as_str(dlist(o)), _rt.as_str(dlist(k)))
+    if kind != 10 and _rt.null(dyn_iter_hook(o)):
+        raise TypeError("argument of type '" + dname(o) + "' is not iterable")
+    it = pys_dyn_iter(o)
+    v = pys_dyn_next(it)
+    while not _rt.null(v):
+        if pys_rt_dyn_eqitem(v, k) != 0:
+            return 1
+        v = pys_dyn_next(it)
+    return 0
+
+
+@_rt.unchecked
+def dyn_bound(x: _rt.Ptr, bound: bool) -> int:
+    # a slice's bound (or, not bound, its step) that is an Any value: None an omitted one (-2**63, a
+    # step's 1), an int or a bool its value (a bound of -2**63 is -2**63 + 1, as the compiler clamps
+    # a typed one's), else CPython's TypeError (no object here has __index__)
+    k = dkind(x)
+    if k == 0:
+        return -9223372036854775807 - 1 if bound else 1
+    if k != 2 and k != 1:
+        raise TypeError("slice indices must be integers or None or have an __index__ method")
+    if dwide(x):
+        return -9223372036854775807 if _rt.word(dlist(x), 0) < 0 else 9223372036854775807
+    if bound and dval(x) == -9223372036854775807 - 1:
+        return -9223372036854775807
+    return dval(x)
+
+
+@_rt.unchecked
+def pys_dyn_index_bound(x: _rt.Ptr, bound: int) -> int:
+    return dyn_bound(x, bound != 0)
+
+
+@_rt.unchecked
+def dyn_method_index(x: _rt.Ptr) -> int:
+    # a list method's index: the compiler has called an object's __index__ before the method, and
+    # passes the int box it gave. insert and pop take a Py_ssize_t, where index's bounds clamp
+    if not dnum(x):
+        raise TypeError("'" + dname(x) + "' object cannot be interpreted as an integer")
+    if dwide(x):
+        raise OverflowError("Python int too large to convert to C ssize_t")
+    return dval(x)
+
+
+@_rt.unchecked
+def pys_dyn_list_descriptor(o: _rt.Ptr, method: str) -> None:
+    if dkind(o) != 5:
+        pys_rt_dyn_type_error(4, method, o)
+
+
+@_rt.unchecked
+def pys_dyn_list_method(o: _rt.Ptr, op: int, a: _rt.Ptr, b: _rt.Ptr, c: _rt.Ptr) -> _rt.Ptr:
+    # list box o's method op (0 append, 1 insert, 2 pop, 3 extend, 4 count, 5 index, 6 remove, 7
+    # copy, 8 clear, 9 reverse) of arguments a, b and c, null where one is omitted (None is not):
+    # the compiler's binder checks arity and keywords. A boxed list and a native one both take
+    # them, so that an Any source extends either layout without an unchecked list[Any] payload
+    if dkind(o) != 5:
+        raise TypeError("expected list, got " + dname(o))
+    l = dlist(o)
+    if op == 0:
+        pys_rt_dyn_list_store(o, 0, a, 0)
+        return pys_rt_dyn_none()
+    if op == 1:
+        pys_rt_dyn_list_store(o, dyn_method_index(a), b, 1)
+        return pys_rt_dyn_none()
+    if op == 2:
+        # (the stored int itself, with its identity)
+        i = -1 if _rt.null(a) else dyn_method_index(a)
+        if dnative(o):
+            return pys_list_pop_identity(l, i, 1)
+        return _rt.ptr(pys_list_pop(l, i))
+    if op == 3:
+        # (each item checked and stored before the next is taken)
+        dyn_list_extend(o, a)
+        return pys_rt_dyn_none()
+    if op >= 4 and op <= 6:
+        # count, index and remove, whose queries need not be ints
+        start = 0
+        stop = 9223372036854775807
+        count = 0
+        if op == 5:
+            if (not _rt.null(b) and not dnum(b)) or (not _rt.null(c) and not dnum(c)):
+                raise TypeError("slice indices must be integers or have an __index__ method")
+            if not _rt.null(b):
+                start = dyn_bound(b, True)
+            if not _rt.null(c):
+                stop = dyn_bound(c, True)
+            if start < 0:
+                start += _rt.get(l, "List.len")
+                if start < 0:
+                    start = 0
+            if stop < 0:
+                stop += _rt.get(l, "List.len")
+                if stop < 0:
+                    stop = 0
+        i = start
+        while i < stop and i < _rt.get(l, "List.len"):
+            if pys_rt_dyn_eqitem(pys_rt_dyn_list_at(o, i), a) != 0:
+                if op == 5:
+                    return pys_dyn_int(i)
+                if op == 6:
+                    if i < _rt.get(l, "List.len"):  # (an __eq__ may have removed this index)
+                        pys_list_del(l, i)
+                    return pys_rt_dyn_none()
+                count += 1
+            i += 1
+        if op == 4:
+            return pys_dyn_int(count)
+        if op == 5:
+            pys_rt_not_in_list(_rt.addr(a), "A")
+        raise ValueError("list.remove(x): x not in list")
+    if op == 7:
+        return pys_dyn_ref(pys_rt_dyntype_list(), pys_rt_dyn_list_boxed_slice(o, -9223372036854775807 - 1, -9223372036854775807 - 1, 1))
+    if op == 8:
+        pys_list_clear(l)
+        return pys_rt_dyn_none()
+    if op == 9:
+        pys_list_reverse(l)
+        return pys_rt_dyn_none()
+    raise TypeError("unsupported dynamic list method")
+
+
+@_rt.unchecked
+def pys_dyn_list_check(o: _rt.Ptr, operation: int) -> None:
+    # may box o be sliced (operation 0), assigned a slice (1) or have one deleted (2). The compiler
+    # makes this check before it calls the bounds' __index__ methods, and passes the ints they give:
+    # an augmented assignment may read a str's or tuple's slice before its store is refused
+    k = dkind(o)
+    if k != 5 and (operation != 0 or (k != 4 and k != 7)):
+        pys_rt_dyn_type_error(operation + 1, "", o)  # (formatted without allocating, as above)
+
+
+@_rt.unchecked
+def pys_dyn_list_slice(o: _rt.Ptr, lo: int, hi: int, st: int) -> _rt.Ptr:
+    pys_dyn_list_check(o, 0)
+    if st == 0:
+        raise ValueError("slice step cannot be zero")
+    k = dkind(o)
+    if k == 5:
+        return pys_dyn_ref(pys_rt_dyntype_list(), pys_rt_dyn_list_boxed_slice(o, lo, hi, st))
+    if k == 4:
+        s = _rt.as_str(dlist(o))
+        return pys_dyn_ref(pys_rt_dyntype_str(), _rt.ref(pys_text_slice(s, lo, hi) if st == 1 else pys_text_slice_step(s, lo, hi, st)))
+    return pys_dyn_ref(pys_rt_dyntype_tuple(), pys_vtuple_slice(dlist(o), lo, hi, st))
+
+
+@_rt.unchecked
+def pys_dyn_slice_source(value: _rt.Ptr) -> _rt.Ptr:
+    # the items of a slice assignment: PySequence_Fast replaces a TypeError only while it takes the
+    # first iterator, which the compiler's handler around this call covers where a user iterator
+    # may raise; taking the items again, their length hint and their reading stay outside it
+    if not dyn_iterable(value):
+        raise TypeError("must assign iterable to extended slice")
+    k = dkind(value)
+    return value if k == 5 or k == 7 else pys_dyn_iter_box(value)
+
+
+@_rt.unchecked
+def pys_dyn_list_set_slice(o: _rt.Ptr, lo: int, hi: int, st: int, value: _rt.Ptr) -> None:
+    pys_dyn_list_check(o, 1)
+    if st == 0:
+        raise ValueError("slice step cannot be zero")
+    v = pys_dyn_list(value)
+    l = dlist(o)
+    if dnative(o):
+        step = slice_step(st)
+        first = slice_lo(lo, step, _rt.get(l, "List.len"))
+        n = slice_count(first, hi, step, _rt.get(l, "List.len"))
+        m = _rt.get(v, "List.len")
+        if step != 1 and m != n:
+            raise ValueError("attempt to assign sequence of size " + str(m) + " to extended slice of size " + str(n))
+        # Every replacement is checked before the target changes, after the callbacks that made
+        # them have run. The scratch native list has the original's int slots and scanned
+        # identity companion
+        for i in range(m):
+            dyn_list_slot(o, _rt.ptr(_rt.word(_rt.getp(v, "List.a"), i)))
+        native = pys_list_new_atomic(m)
+        for i in range(m):
+            item = _rt.ptr(_rt.word(_rt.getp(v, "List.a"), i))
+            pys_list_append_identity(native, -9223372036854775807 - 1 if dwide(item) else dval(item), item, 1)
+        v = native
+    pys_list_set_slice(l, lo, hi, st, v)
+
+
+@_rt.unchecked
+def pys_dyn_list_del_slice(o: _rt.Ptr, lo: int, hi: int, st: int) -> None:
+    pys_dyn_list_check(o, 2)
+    pys_list_del_slice(dlist(o), lo, hi, st)
+
+
+@_rt.cold
+@_rt.noinline
+@_rt.unchecked
+def dyn_slice_key(lo: _rt.Ptr, hi: _rt.Ptr, st: _rt.Ptr) -> None:
+    # a dict's KeyError of slice(lo, hi, st), which no dict holds as a key, once the slice is hashed
+    # as CPython 3.12's are: its start, stop and step in turn (an unhashable one's TypeError, an
+    # object's __hash__). The message is the KeyError's own text, as pys_fail takes one
+    pys_dyn_hash(lo)
+    pys_dyn_hash(hi)
+    pys_dyn_hash(st)
+    a = _rt.ref("A")
+    m = "KeyError: slice(" + pys_repr(_rt.addr(lo), a) + ", " + pys_repr(_rt.addr(hi), a) + ", " + pys_repr(_rt.addr(st), a) + ")"
+    pys_fail(_rt.offset(_rt.ref(m), _rt.sizeof("Str")))
+
+
+@_rt.unchecked
+def pys_dyn_slice(o: _rt.Ptr, lo: _rt.Ptr, hi: _rt.Ptr, st: _rt.Ptr) -> _rt.Ptr:
+    # o[lo:hi:st] of an Any value, with its bounds and step as Any values (None where omitted), as
+    # CPython's sequences take the slice: a str's, list's or tuple's items, a new value of its type
+    # (all of a str or tuple is itself), the step converted first, as PySlice_Unpack does
+    k = dkind(o)
+    if k == 6:
+        dyn_slice_key(lo, hi, st)
+    if k != 4 and k != 5 and k != 7:
+        raise TypeError("'" + dname(o) + "' object is not subscriptable")
+    s = dyn_bound(st, False)
+    if s == 0:
+        raise ValueError("slice step cannot be zero")
+    a = dyn_bound(lo, True)
+    z = dyn_bound(hi, True)
+    return pys_dyn_list_slice(o, a, z, s)
+
+
+@_rt.unchecked
+def pys_dyn_update(d: _rt.Ptr, x: _rt.Ptr) -> None:
+    # d.update(x) of a dict of Any values: another dict's items, else x's items, each an iterable of
+    # two, whose items it takes as CPython's dict.update does (a dict's are its keys), with its
+    # messages for one of another length, or no iterable
+    if dkind(x) == 6:
+        pys_dict_update(d, dlist(x))
+        return
+    it = pys_dyn_iter(x)
+    n = 0
+    e = pys_dyn_next(it)
+    while not _rt.null(e):
+        if not dyn_iterable(e):
+            raise TypeError("cannot convert dictionary update sequence element #" + str(n) + " to a sequence")
+        # PySequence_Fast takes a builtin list or tuple itself; of another iterable it makes a list
+        # of the iterator's items, calling that iterator's __iter__ and length hint, not the pair's
+        k = dkind(e)
+        kv = pys_dyn_list(e if k == 5 or k == 7 else pys_dyn_iter_box(e))
+        if _rt.get(kv, "List.len") != 2:
+            raise ValueError("dictionary update sequence element #" + str(n) + " has length "
+                             + str(_rt.get(kv, "List.len")) + "; 2 is required")
+        pys_dict_set(d, _rt.word(_rt.getp(kv, "List.a"), 0), _rt.word(_rt.getp(kv, "List.a"), 1))
+        n += 1
+        e = pys_dyn_next(it)
+
+
+# ---------- dynamic values: iteration ----------
+# Builtin iterators (DynIter, a box of kind 10) retain the original container and read its live
+# items. Exhaustion is sticky, and releases that container. A custom iterator can recover after
+# StopIteration; its __next__ therefore receives every next() call, even after it returned null.
+# runtime.c keeps a new DynIter's allocation (pys_rt_dyniter_new, which keeps its struct in the
+# layout tools/check_runtime.py compares with RTRECORDS), the iterators' DynTypes (pys_rt_dyntype_iter:
+# 0 list, 1 tuple, 2 dict keys, 3 str, 4 set, 5 a list's reversed, 6 a dict's, 7 another reversed,
+# 8 range) and the calls of a class's __iter__ and __next__ through its DynType (pys_rt_dyn_user_*),
+# user code's boundaries.
+
+
+def pys_rt_dyniter_new(o: _rt.Ptr, reverse: int) -> _rt.Ptr: ...
+def pys_rt_dyntype_iter(which: int) -> _rt.Ptr: ...
+def pys_rt_dyn_user_iter(o: _rt.Ptr) -> _rt.Ptr: ...
+def pys_rt_dyn_user_next(o: _rt.Ptr) -> _rt.Ptr: ...
+
+
+@_rt.inline
+@_rt.unchecked
+def dyn_builtin_iterable(o: _rt.Ptr) -> bool:
+    # a list, tuple, dict, str, set or frozenset
+    k = dkind(o)
+    return (k >= 4 and k <= 7) or k == 13 or k == 14
+
+
+@_rt.unchecked
+def pys_dyn_iter_check(o: _rt.Ptr) -> _rt.Ptr:
+    # what iter() returned, which must be an iterator
+    if dkind(o) != 10 and _rt.null(dyn_next_hook(o)):
+        pys_rt_dyn_type_error(5, "", o)  # (formatted without allocating: RUNTIME gives it no A)
+    return o
+
+
+@_rt.unchecked
+def dyn_builtin_iter(o: _rt.Ptr, reverse: int) -> _rt.Ptr:
+    it = pys_rt_dyniter_new(o, reverse)
+    k = dkind(o)
+    if k == 6:
+        _rt.set(it, "DynIter.used", _rt.get(dlist(o), "Dict.len"))
+        if reverse != 0:
+            _rt.set(it, "DynIter.i", _rt.get(dlist(o), "Dict.n") - 1)
+    elif k == 13 or k == 14:
+        # (its slots from the first: CPython's set iterator, which no reversed() makes)
+        _rt.set(it, "DynIter.used", _rt.get(dlist(o), "Set.len"))
+    elif reverse != 0:
+        if k == 5:
+            _rt.set(it, "DynIter.i", _rt.get(dlist(o), "List.len") - 1)
+        elif k == 7:
+            _rt.set(it, "DynIter.i", _rt.get(dlist(o), "VTuple.len") - 1)
+        else:
+            _rt.set(it, "DynIter.i", len(_rt.as_str(dlist(o))))
+    return it
+
+
+@_rt.unchecked
+def pys_dyn_iter_box(o: _rt.Ptr) -> _rt.Ptr:
+    # iter(o)
+    k = dkind(o)
+    if k == 10:
+        return o
+    if dyn_builtin_iterable(o):
+        which = 0 if k == 5 else 1 if k == 7 else 2 if k == 6 else 4 if k == 13 or k == 14 else 3
+        return pys_dyn_ref(pys_rt_dyntype_iter(which), dyn_builtin_iter(o, 0))
+    if not _rt.null(dyn_iter_hook(o)):
+        return pys_dyn_iter_check(pys_rt_dyn_user_iter(o))
+    pys_rt_dyn_type_error(6, "", o)
+    return o
+
+
+@_rt.unchecked
+def pys_dyn_iter(o: _rt.Ptr) -> _rt.Ptr:
+    # the DynIter that a for loop over o reads
+    if dkind(o) == 10:
+        return _rt.ptr(dval(o))
+    if dyn_builtin_iterable(o):
+        return dyn_builtin_iter(o, 0)
+    o = pys_dyn_iter_box(o)
+    if dkind(o) == 10:
+        return _rt.ptr(dval(o))
+    return pys_rt_dyniter_new(o, 0)
+
+
+@_rt.unchecked
+def pys_dyn_next_box(o: _rt.Ptr) -> _rt.Ptr:
+    # next(o)'s item, or null at the end
+    if dkind(o) == 10:
+        return pys_dyn_next(_rt.ptr(dval(o)))
+    if not _rt.null(dyn_next_hook(o)):
+        return pys_rt_dyn_user_next(o)
+    pys_rt_dyn_type_error(7, "", o)
+    return o
+
+
+@_rt.unchecked
+def dyn_iter_done(it: _rt.Ptr) -> _rt.Ptr:
+    # exhausted, which releases the container
+    _rt.set(it, "DynIter.done", 1)
+    _rt.setp(it, "DynIter.o", _rt.nil())
+    return _rt.nil()
+
+
+@_rt.unchecked
+def pys_dyn_next(it: _rt.Ptr) -> _rt.Ptr:
+    # the next item, or null at the end
+    if _rt.get(it, "DynIter.done") != 0:
+        return _rt.nil()
+    if _rt.get(it, "DynIter.range") != 0:
+        if _rt.get(it, "DynIter.left") == 0:
+            _rt.set(it, "DynIter.done", 1)
+            return _rt.nil()
+        cur = _rt.get(it, "DynIter.i")
+        _rt.set(it, "DynIter.left", _rt.wrap_sub(_rt.get(it, "DynIter.left"), 1))
+        _rt.set(it, "DynIter.i", _rt.wrap_add(cur, _rt.get(it, "DynIter.step")))
+        return pys_dyn_int(cur)
+    o = _rt.getp(it, "DynIter.o")
+    if not _rt.null(dyn_next_hook(o)):
+        return pys_rt_dyn_user_next(o)
+    k = dkind(o)
+    i = _rt.get(it, "DynIter.i")
+    step = -1 if _rt.get(it, "DynIter.reverse") != 0 else 1
+    if k == 5:
+        if i >= 0 and i < _rt.get(dlist(o), "List.len"):
+            v = pys_rt_dyn_list_at(o, i)
+            _rt.set(it, "DynIter.i", i + step)
+            return v
+    elif k == 7:
+        t = dlist(o)
+        if i >= 0 and i < _rt.get(t, "VTuple.len"):
+            _rt.set(it, "DynIter.i", i + step)
+            return _rt.ptr(_rt.word(vtuple_items(t), i))
+    elif k == 6:
+        d = dlist(o)
+        if _rt.get(it, "DynIter.used") != _rt.get(d, "Dict.len"):
+            _rt.set(it, "DynIter.used", -1)  # a size error stays an error even if the size is restored
+        # A size error stays live, but a keys-changed error exhausts the iterator. The count is
+        # checked here, after an entry is found, so both directions release their source before
+        # raising, as CPython does
+        used = _rt.get(it, "DynIter.used")
+        e = pys_dict_prev(d, i, used, -1) if step < 0 else pys_dict_next(d, i, used, -1)
+        if e >= 0:
+            if _rt.get(it, "DynIter.count") >= used:
+                dyn_iter_done(it)
+                raise RuntimeError("dictionary keys changed during iteration")
+            _rt.set(it, "DynIter.i", e + step)
+            _rt.set(it, "DynIter.count", _rt.get(it, "DynIter.count") + 1)
+            return _rt.ptr(_rt.word(_rt.getp(d, "Dict.keys"), e))
+    elif k == 4:
+        s = _rt.as_str(dlist(o))
+        if step < 0:
+            if i > 0:
+                i = pys_text_prev(s, i)
+                _rt.set(it, "DynIter.i", i)
+                return pys_dyn_ref(pys_rt_dyntype_str(), _rt.ref(pys_text_at(s, i)))
+        elif i < len(s):
+            c = pys_text_at(s, i)
+            _rt.set(it, "DynIter.i", pys_text_next(s, i))
+            return pys_dyn_ref(pys_rt_dyntype_str(), _rt.ref(c))
+    elif k == 13 or k == 14:
+        # CPython's setiter_iternext: a change of size is an error, which stays one even if the size
+        # is restored; else the element of the next slot that holds one, from where the last was
+        st = dlist(o)
+        if _rt.get(it, "DynIter.used") != _rt.get(st, "Set.len"):
+            _rt.set(it, "DynIter.used", -1)
+            raise RuntimeError("Set changed size during iteration")
+        mask = _rt.get(st, "Set.mask")
+        while i <= mask and _rt.word(_rt.getp(st, "Set.hs"), i) == -1:
+            i += 1
+        _rt.set(it, "DynIter.i", i)
+        if i <= mask:
+            _rt.set(it, "DynIter.i", i + 1)
+            return _rt.ptr(_rt.word(_rt.getp(st, "Set.keys"), i))
+    else:
+        return pys_dyn_next_box(o)
+    return dyn_iter_done(it)
+
+
+@_rt.unchecked
+def pys_dyn_reversed(o: _rt.Ptr) -> _rt.Ptr:
+    if not dyn_builtin_iterable(o) or dset(o):
+        pys_rt_dyn_type_error(8, "", o)
+    k = dkind(o)
+    return pys_dyn_ref(pys_rt_dyntype_iter(5 if k == 5 else 6 if k == 6 else 7), dyn_builtin_iter(o, 1))
+
+
+@_rt.unchecked
+def pys_dyn_range_iter(start: int, stop: int, step: int, reverse: int) -> _rt.Ptr:
+    n = pys_range_len(start, stop, step)
+    it = pys_rt_dyniter_new(_rt.nil(), 0)
+    _rt.set(it, "DynIter.range", 1)
+    _rt.set(it, "DynIter.left", n)
+    _rt.set(it, "DynIter.i", _rt.wrap_add(start, _rt.wrap_mul(_rt.wrap_sub(n, 1), step)) if reverse != 0 and n != 0 else start)
+    _rt.set(it, "DynIter.step", _rt.wrap_sub(0, step) if reverse != 0 else step)
+    return pys_dyn_ref(pys_rt_dyntype_iter(8), it)
+
+
+# ---------- dynamic values: what drives an iterator ----------
+# list(x), the strs that str.join() takes, unpacking and a list's extend by any iterable. A class's
+# __len__ gives the length hint (runtime.c's pys_rt_dyn_user_len, below zero where it declined with
+# a TypeError), which runs after __iter__ and its check, as CPython's list() runs them.
+
+
+def pys_rt_dyn_user_len(o: _rt.Ptr) -> int: ...
+
+
+@_rt.unchecked
+def pys_dyn_list(o: _rt.Ptr) -> _rt.Ptr:
+    # a new list of o's items
+    it = pys_dyn_iter(o)  # (__iter__ and its validation precede __len__'s hint)
+    k = dkind(o)
+    if not _rt.null(dyn_len_hook(o)):
+        cap = pys_rt_dyn_user_len(o)
+    elif k == 5:
+        cap = _rt.get(dlist(o), "List.len")
+    elif k == 13 or k == 14:
+        cap = _rt.get(dlist(o), "Set.len")
+    else:
+        cap = 0
+    if cap < 0:
+        cap = 0  # (a TypeError in a length hint is declined, unlike a negative __len__)
+    if cap > 1152921504606846975:  # (INT64_MAX / 8)
+        raise MemoryError
+    l = pys_list_new(cap)
+    x = pys_dyn_next(it)
+    while not _rt.null(x):
+        pys_list_append(l, _rt.addr(x))
+        x = pys_dyn_next(it)
+    return l
+
+
+@_rt.unchecked
+def pys_dyn_strs(o: _rt.Ptr) -> _rt.Ptr:
+    # the strs of o, which str.join() takes. PySequence_Fast first obtains an iterator, then
+    # materializes that iterator: the second __iter__ and length hint belong to the iterator, not
+    # the original iterable, and builtin lists and tuples need no protocol calls. The items are
+    # checked only after all are taken; the private fresh list's slots can then hold the strs
+    if not dyn_iterable(o):
+        raise TypeError("can only join an iterable")
+    k = dkind(o)
+    l = pys_dyn_list(o if k == 5 or k == 7 else pys_dyn_iter_box(o))
+    i = 0
+    while i < _rt.get(l, "List.len"):
+        x = _rt.ptr(_rt.word(_rt.getp(l, "List.a"), i))
+        if dkind(x) != 4:
+            raise TypeError("sequence item " + str(i) + ": expected str instance, " + dname(x) + " found")
+        _rt.put(_rt.getp(l, "List.a"), i, dval(x))
+        i += 1
+    return l
+
+
+@_rt.unchecked
+def pys_dyn_unpack(o: _rt.Ptr, n: int) -> _rt.Ptr:
+    # a, b = o: o's items, which must be n, all taken before the first is stored (CPython's
+    # unpack_iterable)
+    if not dyn_iterable(o):
+        raise TypeError("cannot unpack non-iterable " + dname(o) + " object")
+    t = pys_alloc(_rt.sizeof("VTuple") + n * 8)
+    _rt.set(t, "VTuple.len", n)
+    it = pys_dyn_iter(o)
+    k = 0
+    x = pys_dyn_next(it)
+    while not _rt.null(x):
+        if k == n:
+            raise ValueError("too many values to unpack (expected " + str(n) + ")")
+        _rt.put(vtuple_items(t), k, _rt.addr(x))
+        k += 1
+        x = pys_dyn_next(it)
+    if k < n:
+        raise ValueError("not enough values to unpack (expected " + str(n) + ", got " + str(k) + ")")
+    return t
+
+
+# ---- dynamic values: argument binding. A call with *args or **kwargs packs its arguments in a
+# fresh list and dict of boxes (the boxes themselves: no typed storage is reinterpreted), and an
+# adapter binds them to its function's parameters (pys_dyn_bind). An error that names the callee
+# or a key calls the program's functions for their text, which runtime.c's pys_rt_dyn_call_text
+# calls (user code: only once the error is known, after every argument is evaluated)
+
+
+def pys_rt_dyn_call_text(convert: _rt.Ptr, value: _rt.Ptr) -> str: ...
+
+
+@_rt.unchecked
+def pys_dyn_star_extend(dest: _rt.Ptr, source: _rt.Ptr, callee: _rt.Ptr, name: _rt.Ptr) -> None:
+    # f(*source): source's items appended to dest. A null name is a list display's *source
+    if not dyn_iterable(source):
+        if _rt.null(name):
+            raise TypeError("Value after * must be an iterable, not " + dname(source))
+        raise TypeError(pys_rt_dyn_call_text(name, callee) + " argument after * must be an iterable, not " + dname(source))
+    k = dkind(source)
+    if k == 5:
+        n = _rt.get(dlist(source), "List.len")
+        for i in range(n):
+            pys_list_append(dest, _rt.addr(pys_rt_dyn_list_at(source, i)))
+        return
+    if k == 7:
+        t = dlist(source)
+        for i in range(_rt.get(t, "VTuple.len")):
+            pys_list_append(dest, _rt.word(vtuple_items(t), i))
+        return
+    it = pys_dyn_iter(source)  # (__iter__ and its validation precede the length hint)
+    if not _rt.null(dyn_len_hook(source)) and pys_rt_dyn_user_len(source) > 1152921504606846975:
+        raise MemoryError
+    x = pys_dyn_next(it)
+    while not _rt.null(x):
+        pys_list_append(dest, _rt.addr(x))
+        x = pys_dyn_next(it)
+
+
+@_rt.unchecked
+def dyn_kw_duplicate(callee: _rt.Ptr, name: _rt.Ptr, key: _rt.Ptr, stringify: _rt.Ptr) -> None:
+    # CPython formats the callee before the key; either can raise
+    who = pys_rt_dyn_call_text(name, callee)
+    keyname = _rt.as_str(dlist(key)) if dkind(key) == 4 else pys_rt_dyn_call_text(stringify, key)
+    raise TypeError(who + " got multiple values for keyword argument '" + keyname + "'")
+
+
+@_rt.unchecked
+def pys_dyn_kw_merge(dest: _rt.Ptr, source: _rt.Ptr, callee: _rt.Ptr, name: _rt.Ptr, stringify: _rt.Ptr) -> None:
+    # f(**source): source's entries merged into dest. ** takes builtin dicts; another mapping is
+    # an explicit boundary. An entry merges with its stored hash (hashing it again would call
+    # __hash__), and keys that are not strs are rejected only once every mapping has merged
+    # (pys_dyn_bind), as CPython's CALL_FUNCTION_EX does
+    if dkind(source) != 6:
+        if dkind(source) == 8:
+            raise NotImplementedError("dynamic ** calls require builtin dict mappings")
+        raise TypeError(pys_rt_dyn_call_text(name, callee) + " argument after ** must be a mapping, not " + dname(source))
+    src = dlist(source)
+    if _rt.get(src, "Dict.len") == 0:
+        return
+    empty = _rt.get(dest, "Dict.len") == 0
+    if empty and pys_rt_dclean(src) != 0:
+        pys_rt_dretable(dest, src)
+        return
+    size = _rt.get(dest, "Dict.size")
+    if (size if size != 0 else 8) * 2 // 3 < _rt.get(src, "Dict.len"):
+        pys_rt_dbuild(dest, dest, pys_rt_keysize(((_rt.get(dest, "Dict.len") + _rt.get(src, "Dict.len")) * 3 + 1) // 2))
+    used = _rt.get(src, "Dict.len")
+    e = 0
+    while e < _rt.get(src, "Dict.n"):
+        if dict_live(src, e):
+            key = _rt.word(_rt.getp(src, "Dict.keys"), e)
+            value = _rt.word(_rt.getp(src, "Dict.vals"), e)
+            h = _rt.word(_rt.getp(src, "Dict.hs"), e)  # (comparisons can replace the source's table)
+            # CPython's _PyDict_MergeEx looks a key up in a destination that had entries, then
+            # insertdict looks it up again, and a second comparison can run code or answer
+            # otherwise. A destination empty at first is merged without the first look
+            if not empty and pys_rt_dfind(dest, key, h) >= 0:
+                dyn_kw_duplicate(callee, name, _rt.ptr(key), stringify)
+            pys_rt_dset(dest, key, h, value)
+            if _rt.get(src, "Dict.len") != used:
+                raise RuntimeError("dict mutated during update")
+        e += 1
+
+
+@_rt.unchecked
+def dyn_param_find(names: str, starts: _rt.Ptr, np: int, key: str) -> int:
+    # the index of the parameter named key, or -1
+    for j in range(np):
+        n = _rt.word(starts, j + 1) - _rt.word(starts, j) - (1 if j + 1 < np else 0)
+        if len(key) == n and _rt.cmp(str_bytes(key), _rt.offset(str_bytes(names), _rt.word(starts, j)), n) == 0:
+            return j
+    return -1
+
+
+@_rt.unchecked
+def dyn_param_name(names: str, starts: _rt.Ptr, np: int, j: int) -> str:
+    return pys_str(_rt.offset(str_bytes(names), _rt.word(starts, j)), _rt.word(starts, j + 1) - _rt.word(starts, j) - (1 if j + 1 < np else 0))
+
+
+@_rt.unchecked
+def dyn_kw_name(kw: _rt.Ptr, e: int) -> str:
+    # the str of keyword entry e, whose key is a str box
+    return _rt.as_str(dlist(_rt.ptr(_rt.word(_rt.getp(kw, "Dict.keys"), e))))
+
+
+@_rt.unchecked
+def dyn_kw_unexpected(kw: _rt.Ptr, fname: str, names: str, starts: _rt.Ptr, np: int, posonly: int, key: str) -> None:
+    # the TypeError for keyword key, which names no parameter or a positional-only one: if any
+    # keyword names a positional-only parameter, those, in the signature's order
+    po = 0
+    for e in range(_rt.get(kw, "Dict.n")):
+        if dict_live(kw, e):
+            index = dyn_param_find(names, starts, np, dyn_kw_name(kw, e))
+            if index >= 0 and index < posonly:
+                po += 1
+    if po == 0:
+        raise TypeError(fname + "() got an unexpected keyword argument '" + key + "'")
+    m = fname + "() got some positional-only arguments passed as keyword arguments: '"
+    added = 0
+    for index in range(posonly):
+        for e in range(_rt.get(kw, "Dict.n")):
+            if dict_live(kw, e) and dyn_param_find(names, starts, np, dyn_kw_name(kw, e)) == index:
+                if added != 0:
+                    m = m + ", "
+                added += 1
+                m = m + dyn_param_name(names, starts, np, index)
+                break
+    raise TypeError(m + "'")
+
+
+@_rt.unchecked
+def plural(n: int) -> str:
+    return "" if n == 1 else "s"
+
+
+@_rt.unchecked
+def pys_dyn_bind(pos: _rt.Ptr, kw: _rt.Ptr, fname: str, names: str, required: str, npos: int, posonly: int, own: int, off: int) -> _rt.Ptr:
+    # a fixed signature's arguments in slots, null where none was given. names has every
+    # parameter's name, each but the last followed by a 1 byte; required has 1 for a parameter
+    # that is required and 0 for one with a default. npos and posonly are parameter indices, the
+    # own slots (a receiver, an environment) are filled already, and off adjusts the counts in
+    # messages for a classmethod's omitted cls (+1) or a closure's environment (-1). The adapter
+    # supplies the defaults and calls its compiled function
+    np = len(required)
+    if np > 1152921504606846974:
+        pys_rt_oom()
+    starts = pys_alloc_atomic((np + 1) * 8)
+    count = 1
+    _rt.put(starts, 0, 0)
+    nb = str_bytes(names)
+    for i in range(len(names)):
+        if _rt.byte_at(nb, i) == 1 and count < np:
+            _rt.put(starts, count, i + 1)
+            count += 1
+    _rt.put(starts, np, len(names))
+    bound = pys_list_new(np)
+    _rt.set(bound, "List.len", np)
+    b = _rt.getp(bound, "List.a")
+    i = 0
+    while i < _rt.get(pos, "List.len") and i + own < npos:
+        _rt.put(b, i + own, _rt.word(_rt.getp(pos, "List.a"), i))
+        i += 1
+    # CPython checks that every keyword is a str before it matches any to a parameter
+    for e in range(_rt.get(kw, "Dict.n")):
+        if dict_live(kw, e) and dkind(_rt.ptr(_rt.word(_rt.getp(kw, "Dict.keys"), e))) != 4:
+            raise TypeError("keywords must be strings")
+    for e in range(_rt.get(kw, "Dict.n")):
+        if dict_live(kw, e):
+            key = dyn_kw_name(kw, e)
+            j = dyn_param_find(names, starts, np, key)
+            if j < 0 or j < posonly:
+                dyn_kw_unexpected(kw, fname, names, starts, np, posonly, key)
+            if j < own or _rt.word(b, j) != 0:
+                raise TypeError(fname + "() got multiple values for argument '" + key + "'")
+            _rt.put(b, j, _rt.word(_rt.getp(kw, "Dict.vals"), e))
+    rb = str_bytes(required)
+    given = _rt.get(pos, "List.len") + own
+    if given > npos:
+        defaults = 0
+        kwgiven = 0
+        for j in range(npos):
+            if _rt.byte_at(rb, j) != ord("1"):
+                defaults += 1
+        for j in range(npos, np):
+            if _rt.word(b, j) != 0:
+                kwgiven += 1
+        if defaults != 0:
+            m = fname + "() takes from " + str(npos + off - defaults) + " to " + str(npos + off) + " positional arguments but " + str(given + off)
+        else:
+            m = fname + "() takes " + str(npos + off) + " positional argument" + plural(npos + off) + " but " + str(given + off)
+        if kwgiven != 0:
+            m = m + " positional argument" + plural(given + off) + " (and " + str(kwgiven) + " keyword-only argument" + plural(kwgiven) + ")"
+        raise TypeError(m + (" was given" if given + off == 1 and kwgiven == 0 else " were given"))
+    for kind in range(2):
+        missing = 0
+        for j in range(own, np):
+            if _rt.word(b, j) == 0 and _rt.byte_at(rb, j) == ord("1") and (j < npos) == (kind == 0):
+                missing += 1
+        if missing != 0:
+            m = fname + "() missing " + str(missing) + " required " + ("keyword-only" if kind != 0 else "positional") + " argument" + plural(missing) + ": "
+            added = 0
+            for j in range(own, np):
+                if _rt.word(b, j) == 0 and _rt.byte_at(rb, j) == ord("1") and (j < npos) == (kind == 0):
+                    if added != 0 and added + 1 == missing:
+                        m = m + (" and " if missing == 2 else ", and ")
+                    elif added != 0:
+                        m = m + ", "
+                    m = m + "'" + dyn_param_name(names, starts, np, j) + "'"
+                    added += 1
+            raise TypeError(m)
+    return bound
+
+
+@_rt.unchecked
+def dyn_list_extend(a: _rt.Ptr, b: _rt.Ptr) -> None:
+    # list box a's extend() by b: a list's items (as many as it had: even two wrappers of one list
+    # extend only its original items), a tuple's, or any iterable's, each stored before the next is
+    # asked for
+    kb = dkind(b)
+    if kb == 5:
+        if _rt.addr(dtype(a)) == _rt.addr(dtype(b)):
+            pys_list_extend(dlist(a), dlist(b))
+            return
+        n = _rt.get(dlist(b), "List.len")
+        for i in range(n):
+            pys_rt_dyn_list_store(a, 0, pys_rt_dyn_list_at(b, i), 0)
+        return
+    if kb == 7:
+        t = dlist(b)
+        for i in range(_rt.get(t, "VTuple.len")):
+            pys_rt_dyn_list_store(a, 0, _rt.ptr(_rt.word(vtuple_items(t), i)), 0)
+        return
+    it = pys_dyn_iter(b)
+    if not _rt.null(dyn_len_hook(b)) and pys_rt_dyn_user_len(b) > 1152921504606846975:
+        raise MemoryError
+    x = pys_dyn_next(it)
+    while not _rt.null(x):
+        pys_rt_dyn_list_store(a, 0, x, 0)
+        x = pys_dyn_next(it)
+
+
+# ---------- dynamic values: int(), float(), floor/ceil/trunc, and a set's methods by an Any value ----------
+# int(x), float(x) and math.floor/ceil/trunc(x) of a builtin box; and the methods of a set of Any
+# values (descriptor A, every boxed set's table) whose argument is an Any value o, chosen by o's
+# box as the typed methods take a set, a dict or a list of items: a set's or a frozenset's table
+# is merged or walked as setobject.c takes another set, a dict's keys with their hashes where
+# CPython's method takes a dict so (update, difference, symmetric_difference), and any other
+# iterable's items as the list of them (pys_dyn_list).
+
+
+def pys_float_str(s: str) -> float: ...
+
+
+@_rt.unchecked
+def pys_dyn_int_of(x: _rt.Ptr) -> int:
+    k = dkind(x)
+    if k == 1 or k == 2:
+        if dwide(x):
+            raise OverflowError("Python int too large to convert to C long")
+        return dval(x)
+    if k == 3:
+        return pys_f2i(_rt.bits_float(dval(x)))
+    if k == 4:
+        return pys_int_str(_rt.as_str(dlist(x)), 10)
+    raise TypeError("int() argument must be a string, a bytes-like object or a real number, not '" + dname(x) + "'")
+
+
+@_rt.unchecked
+def pys_dyn_big_of(x: _rt.Ptr) -> tuple[int, _rt.Ptr]:
+    k = dkind(x)
+    if k == 1 or k == 2:
+        return dlo(x), dhi(x)
+    if k == 3:
+        lo, hi = pys_big_from_float(_rt.bits_float(dval(x)))
+        return lo, hi
+    if k == 4:
+        lo, hi = pys_big_from_str(_rt.as_str(dlist(x)), 10)
+        return lo, hi
+    raise TypeError("int() argument must be a string, a bytes-like object or a real number, not '" + dname(x) + "'")
+
+
+@_rt.unchecked
+def pys_dyn_int_box_of(x: _rt.Ptr) -> _rt.Ptr:
+    if dkind(x) == 2:
+        return x
+    lo, hi = pys_dyn_big_of(x)
+    return pys_dyn_big(lo, hi)
+
+
+@_rt.unchecked
+def pys_dyn_float_of(x: _rt.Ptr) -> float:
+    k = dkind(x)
+    if k == 1 or k == 2:
+        return pys_big_float(dlo(x), dhi(x))
+    if k == 3:
+        return _rt.bits_float(dval(x))
+    if k == 4:
+        return pys_float_str(_rt.as_str(dlist(x)))
+    raise TypeError("float() argument must be a string or a real number, not '" + dname(x) + "'")
+
+
+@_rt.unchecked
+def pys_dyn_real_of(x: _rt.Ptr) -> float:
+    # a builtin box as PyFloat_AsDouble() takes it: a number
+    k = dkind(x)
+    if k == 1 or k == 2:
+        return pys_big_float(dlo(x), dhi(x))
+    if k == 3:
+        return _rt.bits_float(dval(x))
+    raise TypeError("must be real number, not " + dname(x))
+
+
+@_rt.unchecked
+def pys_dyn_rounding(x: _rt.Ptr, mode: int, promote: int) -> _rt.Ptr:
+    # math.floor(x) (mode 0), math.ceil(x) (1) and math.trunc(x) (2) of a builtin box: an int
+    # itself, a bool's 0 or 1, a float's integer below, above or toward 0 (exact past 64 bits where
+    # promote, else as the typed functions give it), else CPython's TypeError
+    k = dkind(x)
+    if k == 2:
+        return x
+    if k == 1:
+        return pys_dyn_int(dval(x))
+    if k == 3:
+        d = _rt.bits_float(dval(x))
+        if promote != 0:
+            lo, hi = pys_big_from_float(_rt.ffloor(d) if mode == 0 else _rt.fceil(d) if mode == 1 else _rt.ftrunc(d))
+            return pys_dyn_big(lo, hi)
+        return pys_dyn_int(pys_floor(d) if mode == 0 else pys_ceil(d) if mode == 1 else pys_m_trunc(d))
+    if mode == 2:
+        raise TypeError("type " + dname(x) + " doesn't define __trunc__ method")
+    raise TypeError("must be real number, not " + dname(x))
+
+
+def pys_set_update_dyn(s: _rt.Ptr, o: _rt.Ptr) -> None:
+    # s.update(o) by an Any value: a set's table, a dict's keys, a list's or a tuple's items, or
+    # any other iterable's, each added before the next is asked for, as CPython's set_update_internal
+    # does: the items before a raise stay (#1841)
+    if dset(o):
+        pys_set_update(s, dlist(o))
+    elif dkind(o) == 6:
+        pys_set_update_dict(s, dlist(o))
+    elif dkind(o) == 5 or dkind(o) == 7:
+        pys_set_update_list(s, pys_dyn_list(o))
+    else:
+        it = pys_dyn_iter(o)
+        x = pys_dyn_next(it)
+        while not _rt.null(x):
+            k = _rt.addr(x)
+            set_add(s, k, set_hash(s, k))
+            x = pys_dyn_next(it)
+
+
+def pys_set_union_more_dyn(r: _rt.Ptr, s: _rt.Ptr, o: _rt.Ptr) -> None:
+    # s.union(..., o, ...) into r, the union so far: not s itself, which set_union skips
+    if not dset(o) or _rt.addr(dlist(o)) != _rt.addr(s):
+        pys_set_update_dyn(r, o)
+
+
+def pys_set_isub_dyn(s: _rt.Ptr, o: _rt.Ptr) -> None:
+    # s.difference_update(o) by an Any value: as pys_set_update_dyn takes o's items, each
+    # discarded before the next is asked for (set_difference_update_internal)
+    if dset(o):
+        pys_set_isub(s, dlist(o))
+    elif dkind(o) == 5 or dkind(o) == 7 or dkind(o) == 6:
+        pys_set_isub_list(s, pys_dyn_list(o))
+    else:
+        it = pys_dyn_iter(o)
+        x = pys_dyn_next(it)
+        while not _rt.null(x):
+            k = _rt.addr(x)
+            set_discard(s, k, set_hash(s, k))
+            x = pys_dyn_next(it)
+        set_shrink(s)
+
+
+def pys_set_ixor_dyn(s: _rt.Ptr, o: _rt.Ptr) -> None:
+    if dset(o):
+        pys_set_ixor(s, dlist(o))
+    elif dkind(o) == 6:
+        pys_set_ixor_dict(s, dlist(o))
+    else:
+        pys_set_ixor_list(s, pys_dyn_list(o))
+
+
+def pys_set_and_dyn(s: _rt.Ptr, o: _rt.Ptr) -> _rt.Ptr:
+    return pys_set_and(s, dlist(o)) if dset(o) else pys_set_and_list(s, pys_dyn_list(o))
+
+
+def pys_set_sub_dyn(s: _rt.Ptr, o: _rt.Ptr) -> _rt.Ptr:
+    if dset(o):
+        return pys_set_sub(s, dlist(o))
+    if dkind(o) == 6:
+        return pys_set_sub_dict(s, dlist(o))
+    r = pys_set_copy(s)  # (before o's items are taken, as set_copy_and_difference copies s first)
+    pys_set_isub_list(r, pys_dyn_list(o))
+    return r
+
+
+def pys_set_xor_dyn(s: _rt.Ptr, o: _rt.Ptr) -> _rt.Ptr:
+    if dset(o):
+        return pys_set_xor(s, dlist(o))
+    if dkind(o) == 6:
+        return pys_set_xor_dict(s, dlist(o))
+    return pys_set_xor_list(s, pys_dyn_list(o))
+
+
+def pys_set_le_dyn(s: _rt.Ptr, o: _rt.Ptr) -> int:
+    return pys_set_cmp(s, dlist(o), 1) if dset(o) else pys_set_le_list(s, pys_dyn_list(o))
+
+
+def pys_set_ge_dyn(s: _rt.Ptr, o: _rt.Ptr) -> int:
+    return pys_set_cmp(s, dlist(o), 3) if dset(o) else pys_set_ge_list(s, pys_dyn_list(o))
+
+
+def pys_set_isdisjoint_dyn(s: _rt.Ptr, o: _rt.Ptr) -> int:
+    return pys_set_isdisjoint(s, dlist(o)) if dset(o) else pys_set_isdisjoint_list(s, pys_dyn_list(o))
+
+
+def pys_set_frozen_dyn(o: _rt.Ptr, kind: int) -> _rt.Ptr:
+    # frozenset(o): o's own frozenset where it holds one, as CPython's frozenset() gives an exact
+    # frozenset itself, else a new one of o's elements (kind: descriptor A), as set(o)
+    if dkind(o) == 14:
+        return dlist(o)
+    r = pys_set_new(kind)
+    pys_set_update_dyn(r, o)
+    return r
+
+
+# ---------- promoting ints (# pystachy: python-int, docs/python-int.md) ----------
+# An int of a module that opts in is two words, (lo, hi): hi is null and lo the value where it fits
+# in 64 bits; otherwise hi is the value's immutable Mpz, which never fits, and lo is 0. Compiled
+# code does 64-bit operands and results inline and calls these for the rest. Every result is
+# demoted where it fits, so a value has one representation: values whose hi is null are equal
+# where their lo are, and a value with an Mpz never equals one without. An Mpz (mpz/mpz.c, whose
+# arithmetic stays C) is its size, the count of its 30-bit digits with the value's sign (zero has
+# none), and the digits, the least significant first, in 32-bit slots.
+
+
+def pys_mpz_binop(a: _rt.Ptr, b: _rt.Ptr, op: int) -> _rt.Ptr: ...
+def pys_mpz_unary(a: _rt.Ptr, op: int) -> _rt.Ptr: ...
+def pys_mpz_shift(a: _rt.Ptr, count: int, right: int) -> _rt.Ptr: ...
+def pys_mpz_pow(a: _rt.Ptr, exponent: int) -> _rt.Ptr: ...
+def pys_mpz_bit_length(a: _rt.Ptr) -> int: ...
+def pys_mpz_from_int(value: int) -> _rt.Ptr: ...
+def pys_mpz_from_str(s: str, base: int) -> _rt.Ptr: ...
+def pys_mpz_str(a: _rt.Ptr) -> str: ...
+
+
+@_rt.inline
+@_rt.unchecked
+def ult(a: int, b: int) -> bool:
+    # a < b of two 64-bit patterns as unsigned ints
+    return (a ^ (-9223372036854775807 - 1)) < (b ^ (-9223372036854775807 - 1))
+
+
+@_rt.inline
+@_rt.unchecked
+def zn(m: _rt.Ptr) -> int:
+    # the count of Mpz m's digits
+    s = _rt.get(m, "Mpz.size")
+    return -s if s < 0 else s
+
+
+@_rt.inline
+@_rt.unchecked
+def zdigits(m: _rt.Ptr) -> _rt.Ptr:
+    # the address of Mpz m's digits, 30 bits in each 32-bit slot
+    return _rt.offset(m, _rt.sizeof("Mpz"))
+
+
+@_rt.inline
+@_rt.unchecked
+def zneg(m: _rt.Ptr) -> bool:
+    return _rt.get(m, "Mpz.size") < 0
+
+
+@_rt.inline
+@_rt.unchecked
+def imul_hi(a: int, b: int) -> int:
+    # the high 64 bits of the signed 128-bit product of a and b (wrap_mul gives the low ones)
+    return _rt.wrap_sub(_rt.wrap_sub(_rt.mul_hi(a, b), b if a < 0 else 0), a if b < 0 else 0)
+
+
+@_rt.unchecked
+def big_of(m: _rt.Ptr) -> tuple[int, _rt.Ptr]:
+    # Mpz m's value, demoted where it fits
+    n = zn(m)
+    if n < 3 or (n == 3 and _rt.i32_at(zdigits(m), 2) < 16):  # at most 64 bits of magnitude
+        u = 0
+        i = n
+        while i > 0:
+            i -= 1
+            u = _rt.shl(u, 30) | _rt.i32_at(zdigits(m), i)
+        if not zneg(m):
+            if u >= 0:  # (u <= INT64_MAX as unsigned)
+                return u, _rt.nil()
+        elif u >= 0 or u == -9223372036854775807 - 1:  # (u <= 2**63)
+            return _rt.wrap_sub(0, u), _rt.nil()
+    return 0, m
+
+
+@_rt.unchecked
+def big128(hi: int, lo: int) -> tuple[int, _rt.Ptr]:
+    # the exact 128-bit result hi:lo (two's complement) of two 64-bit operands
+    if hi == _rt.ashr(lo, 63):
+        return lo, _rt.nil()
+    negative = hi < 0
+    if negative:  # its magnitude
+        hi = ~hi if lo != 0 else _rt.wrap_sub(0, hi)
+        lo = _rt.wrap_sub(0, lo)
+    m = pys_alloc_atomic(_rt.sizeof("Mpz") + 20)  # (2**127 has 128 bits: five 30-bit digits)
+    n = 0
+    while hi != 0 or lo != 0:
+        _rt.put_i32(zdigits(m), n, lo & 1073741823)
+        lo = _rt.lshr(lo, 30) | _rt.shl(hi, 34)
+        hi = _rt.lshr(hi, 30)
+        n += 1
+    _rt.set(m, "Mpz.size", -n if negative else n)
+    return 0, m
+
+
+@_rt.unchecked
+def big_mpz(lo: int, hi: _rt.Ptr, tmp: _rt.Ptr) -> _rt.Ptr:
+    # a value as an Mpz: its own, or one that fits written into tmp, three words of the caller's
+    # frame (three 30-bit digits hold 64 bits). The pys_mpz_* functions only read their operands
+    # and return fresh values or the shared zero (a shift by 0 returns its operand, which big_of
+    # then demotes), so none of tmp outlives the call that made it
+    if not _rt.null(hi):
+        return hi
+    u = _rt.wrap_sub(0, lo) if lo < 0 else lo
+    n = 0
+    while u != 0:
+        _rt.put_i32(zdigits(tmp), n, u & 1073741823)
+        u = _rt.lshr(u, 30)
+        n += 1
+    _rt.set(tmp, "Mpz.size", -n if lo < 0 else n)
+    return tmp
+
+
+@_rt.unchecked
+def big_pow64(a: int, b: int) -> tuple[int, int]:
+    # a ** b for b >= 0: (1, the power) where it fits in 64 bits, else (0, 0)
+    if a == 0 or a == 1:
+        return 1, a if b != 0 else 1
+    if a == -1:
+        return 1, -1 if b & 1 != 0 else 1
+    r = 1
+    x = a
+    while True:  # |a| >= 2: past 63 steps it no longer fits
+        if b & 1 != 0:
+            if _rt.mul_ovf(r, x):
+                return 0, 0
+            r = r * x
+        b = _rt.lshr(b, 1)
+        if b == 0:
+            return 1, r
+        if _rt.mul_ovf(x, x):
+            return 0, 0
+        x = x * x
+    return 0, 0
+
+
+@_rt.unchecked
+def pys_big_op(alo: int, ahi: _rt.Ptr, blo: int, bhi: _rt.Ptr, op: int) -> tuple[int, _rt.Ptr]:
+    # a op b; op is pys_mpz_binop's 0 + 1 - 2 * 3 // 4 % 5 & 6 | 7 ^, or 8 <<, 9 >>, 10 **
+    if _rt.null(ahi) and _rt.null(bhi):  # both fit: where the compiled 64-bit step overflowed
+        if op == 0:
+            r = _rt.wrap_add(alo, blo)
+            lo, hi = big128(_rt.ashr(alo, 63) + _rt.ashr(blo, 63) + (1 if ult(r, alo) else 0), r)
+            return lo, hi
+        if op == 1:
+            r = _rt.wrap_sub(alo, blo)
+            lo, hi = big128(_rt.ashr(alo, 63) - _rt.ashr(blo, 63) - (1 if ult(alo, blo) else 0), r)
+            return lo, hi
+        if op == 2:
+            lo, hi = big128(imul_hi(alo, blo), _rt.wrap_mul(alo, blo))
+            return lo, hi
+        if op == 3:
+            if blo == -1:  # -a, which past 64 bits is 2**63
+                lo, hi = big128(~_rt.ashr(alo, 63) + (1 if alo == 0 else 0), _rt.wrap_sub(0, alo))
+                return lo, hi
+            return pys_floordiv(alo, blo), _rt.nil()
+        if op == 4:
+            return pys_mod(alo, blo), _rt.nil()
+        if op == 5:
+            return alo & blo, _rt.nil()
+        if op == 6:
+            return alo | blo, _rt.nil()
+        if op == 7:
+            return alo ^ blo, _rt.nil()
+        if op == 8:
+            if blo < 0:
+                raise ValueError("negative shift count")
+            if alo == 0:
+                return 0, _rt.nil()
+            if blo < 64:
+                r = _rt.shl(alo, blo)
+                if _rt.ashr(r, blo) == alo:
+                    return r, _rt.nil()
+        elif op == 9:
+            return pys_shr(alo, blo), _rt.nil()
+        elif op == 10:
+            if blo < 0:
+                if alo != 0:
+                    raise ValueError("negative exponent for int ** int")
+                raise ZeroDivisionError("0.0 cannot be raised to a negative power")
+            fits, r = big_pow64(alo, blo)
+            if fits != 0:
+                return r, _rt.nil()
+        else:
+            raise ValueError("invalid int operation")
+    ta = _rt.words(3)
+    tb = _rt.words(3)
+    a = big_mpz(alo, ahi, ta)
+    if op <= 7:
+        lo, hi = big_of(pys_mpz_binop(a, big_mpz(blo, bhi, tb), op))
+        return lo, hi
+    negative = zneg(bhi) if not _rt.null(bhi) else blo < 0
+    if op == 8 or op == 9:
+        if negative:
+            raise ValueError("negative shift count")
+        # a left shift by 2**62 or more of a nonzero value needs more memory than there is:
+        # CPython's MemoryError, where pys_mpz_shift's size check would raise OverflowError near 2**63
+        if _rt.null(bhi) and (op == 9 or zn(a) == 0 or blo < 4611686018427387904):
+            lo, hi = big_of(pys_mpz_shift(a, blo, 1 if op == 9 else 0))
+            return lo, hi
+        if op == 9 or zn(a) == 0:
+            return -1 if op == 9 and zneg(a) else 0, _rt.nil()
+        raise MemoryError  # (a count past 64 bits: CPython runs out of memory)
+    if op != 10:
+        raise ValueError("invalid int operation")
+    if negative:
+        if zn(a) != 0:
+            raise ValueError("negative exponent for int ** int")
+        raise ZeroDivisionError("0.0 cannot be raised to a negative power")
+    if _rt.null(bhi):
+        lo, hi = big_of(pys_mpz_pow(a, blo))
+        return lo, hi
+    # an exponent past 64 bits: only 0, 1 and -1 have a power that fits in memory
+    if _rt.null(ahi) and (alo == 0 or alo == 1):
+        return alo, _rt.nil()
+    if _rt.null(ahi) and alo == -1:
+        return -1 if _rt.i32_at(zdigits(bhi), 0) & 1 != 0 else 1, _rt.nil()
+    raise MemoryError
+
+
+@_rt.unchecked
+def pys_big_cmp(alo: int, ahi: _rt.Ptr, blo: int, bhi: _rt.Ptr) -> int:
+    # -1, 0 or 1
+    if _rt.null(ahi) and _rt.null(bhi):
+        return 1 if alo > blo else -1 if alo < blo else 0
+    if not _rt.null(ahi) and not _rt.null(bhi):
+        return pys_mpz_cmp(ahi, bhi)
+    # one Mpz, which never fits: its sign orders it past every 64-bit value
+    if not _rt.null(ahi):
+        return -1 if zneg(ahi) else 1
+    return 1 if zneg(bhi) else -1
+
+
+@_rt.unchecked
+def mpz_of_float(d: float) -> _rt.Ptr:
+    # the Mpz of a whole float d, |d| >= 2**63 and finite: its 53-bit significand, shifted
+    b = _rt.float_bits(d) & 9223372036854775807
+    t = pys_mpz_shift(pys_mpz_from_int((b & 4503599627370495) | 4503599627370496), _rt.lshr(b, 52) - 1075, 0)
+    return pys_mpz_unary(t, 0) if d < 0.0 else t
+
+
+@_rt.unchecked
+def pys_big_cmp_float(lo: int, hi: _rt.Ptr, d: float) -> int:
+    # exactly, as CPython: -1, 0, 1, or 2 where d is a NaN
+    if _rt.null(hi):
+        return pys_cmp_if(lo, d)
+    b = _rt.float_bits(d) & 9223372036854775807
+    if b > 9218868437227405312:  # (a NaN)
+        return 2
+    if b == 9218868437227405312:  # (an infinity)
+        return -1 if d > 0.0 else 1
+    if abs(d) < 9223372036854775808.0:  # (hi is past 2**63)
+        return -1 if zneg(hi) else 1
+    return pys_mpz_cmp(hi, mpz_of_float(d))
+
+
+def pys_big_str(lo: int, hi: _rt.Ptr) -> str:
+    return pys_mpz_str(hi) if not _rt.null(hi) else pys_str_int(lo)
+
+
+@_rt.unchecked
+def pys_big_from_str(s: str, base: int) -> tuple[int, _rt.Ptr]:
+    lo, hi = big_of(pys_mpz_from_str(s, base))
+    return lo, hi
+
+
+@_rt.unchecked
+def pys_big_from_float(d: float) -> tuple[int, _rt.Ptr]:
+    # int(d): truncated toward zero, exactly
+    b = _rt.float_bits(d) & 9223372036854775807
+    if b > 9218868437227405312:
+        raise ValueError("cannot convert float NaN to integer")
+    if b == 9218868437227405312:
+        raise OverflowError("cannot convert float infinity to integer")
+    if d > -9223372036854775808.0 and d < 9223372036854775808.0:
+        return _rt.f2i(d), _rt.nil()
+    lo, hi = big_of(mpz_of_float(d))
+    return lo, hi
+
+
+@_rt.unchecked
+def pys_big_round(d: float) -> tuple[int, _rt.Ptr]:
+    # round(d): half to even, exactly. From 2**52 on, d is whole (a NaN fails the test too): int(d)'s
+    # value, and its errors
+    if abs(d) < 4503599627370496.0:
+        return pys_round(d), _rt.nil()
+    lo, hi = pys_big_from_float(d)
+    return lo, hi
+
+
+@_rt.unchecked
+def pys_big_round_int(lo: int, hi: _rt.Ptr, n: int) -> tuple[int, _rt.Ptr]:
+    # round(x, n) of an int: x for n >= 0, else the nearest multiple of 10**-n, ties to the even one
+    if n >= 0:
+        return lo, hi
+    if _rt.null(hi) and n >= -18:  # 10**18 < 2**63: q * m in 128 bits
+        m = 1
+        k = n
+        while k != 0:
+            m = m * 10
+            k += 1
+        q = _rt.sdiv(lo, m)
+        r = _rt.srem(lo, m)
+        if r < 0:  # lo = q * m + r, 0 <= r < m
+            r += m
+            q -= 1
+        if 2 * r > m or (2 * r == m and q & 1 != 0):
+            q += 1
+        rlo, rhi = big128(imul_hi(q, m), _rt.wrap_mul(q, m))
+        return rlo, rhi
+    t = _rt.words(3)
+    x = big_mpz(lo, hi, t)
+    # |x| < 2**b for b bits, and 10**k >= 2**(b + 1) for k > b: there x rounds to 0, without
+    # computing 10**k, which past b bits could exhaust memory (CPython computes it)
+    if n < -pys_mpz_bit_length(x):
+        return 0, _rt.nil()
+    p = pys_mpz_pow(pys_mpz_from_int(10), -n)
+    pq = pys_mpz_binop(x, p, 3)  # floor division: 0 <= pr < p
+    pr = pys_mpz_binop(x, p, 4)
+    c = pys_mpz_cmp(pys_mpz_shift(pr, 1, 0), p)
+    if c > 0 or (c == 0 and zn(pq) != 0 and _rt.i32_at(zdigits(pq), 0) & 1 != 0):
+        pq = pys_mpz_binop(pq, pys_mpz_from_int(1), 0)
+    rlo, rhi = big_of(pys_mpz_binop(pq, p, 2))
+    return rlo, rhi
+
+
+@_rt.unchecked
+def pys_big_hash(lo: int, hi: _rt.Ptr) -> int:
+    # CPython's: the magnitude modulo 2**61 - 1, then the sign. Its high bits are worth 1 each
+    # (2**61 is 1 modulo 2**61 - 1), so one subtraction reduces their sum
+    if not _rt.null(hi):
+        return pys_mpz_hash(hi)
+    u = _rt.wrap_sub(0, lo) if lo < 0 else lo
+    m = (u & 2305843009213693951) + _rt.lshr(u, 61)
+    if m >= 2305843009213693951:
+        m -= 2305843009213693951
+    r = -m if lo < 0 else m
+    return -2 if r == -1 else r
+
+
+@_rt.unchecked
+def pys_big_bit_length(lo: int, hi: _rt.Ptr) -> int:
+    return pys_mpz_bit_length(hi) if not _rt.null(hi) else pys_int_bit_length(lo)
+
+
+@_rt.unchecked
+def pys_big_bit_count(lo: int, hi: _rt.Ptr) -> int:
+    # the ones of |x|
+    if _rt.null(hi):
+        return pys_int_bit_count(lo)
+    c = 0
+    for i in range(zn(hi)):
+        c += _rt.ctpop(_rt.i32_at(zdigits(hi), i))
+    return c
+
+
+def pys_big_format(lo: int, hi: _rt.Ptr, spec: str) -> str:
+    # format(x, spec), as CPython formats an int
+    if _rt.null(hi):
+        return pys_format_int(lo, 0, spec)
+    # the type is the spec's last character, where it is a letter or %: a fill character is
+    # followed by its alignment
+    t = _rt.byte(spec, len(spec) - 1) if len(spec) != 0 else 0
+    if t == ord("e") or t == ord("E") or t == ord("f") or t == ord("F") or t == ord("g") or t == ord("G") or t == ord("%"):
+        return pys_format_float(pys_big_float(lo, hi), spec)
+    if t == ord("c"):
+        raise OverflowError("Python int too large to convert to C long")  # (CPython's, for a code past 64 bits)
+    bits = 1 if t == ord("b") else 3 if t == ord("o") else 4 if t == ord("x") or t == ord("X") else 0
+    if bits == 0:
+        digits = pys_mpz_str(pys_mpz_unary(hi, 1))  # (CPython's 4300-digit limit applies)
+    else:  # |x| in base 2, 8 or 16, from its bits
+        nd = (pys_mpz_bit_length(hi) + bits - 1) // bits
+        s = _rt.str_new(nd)
+        for k in range(nd):  # digit k from the least significant
+            v = 0
+            j = bits
+            while j > 0:
+                j -= 1
+                bit = k * bits + j
+                w = bit // 30
+                v = v << 1 | ((_rt.i32_at(zdigits(hi), w) >> bit % 30) & 1 if w < zn(hi) else 0)
+            _rt.str_put(s, nd - 1 - k, 48 + v if v < 10 else (55 if t == ord("X") else 87) + v)
+        digits = _rt.str_done(s)
+    return pys_format_bigdigits(1 if zneg(hi) else 0, digits, spec)
+
+
+@_rt.unchecked
+def pys_big_powmod(alo: int, ahi: _rt.Ptr, blo: int, bhi: _rt.Ptr, mlo: int, mhi: _rt.Ptr) -> tuple[int, _rt.Ptr]:
+    # pow(a, b, m), as CPython's long_pow
+    if _rt.null(ahi) and _rt.null(bhi) and _rt.null(mhi):
+        return pys_powmod(alo, blo, mlo), _rt.nil()
+    ta = _rt.words(3)
+    tb = _rt.words(3)
+    tm = _rt.words(3)
+    a = big_mpz(alo, ahi, ta)
+    b = big_mpz(blo, bhi, tb)
+    m = big_mpz(mlo, mhi, tm)
+    if zn(m) == 0:
+        raise ValueError("pow() 3rd argument cannot be 0")
+    n = pys_mpz_unary(m, 1)  # n = |m|
+    x = a
+    if zn(n) == 1 and _rt.i32_at(zdigits(n), 0) == 1:
+        return 0, _rt.nil()
+    if zneg(b):  # a negative exponent: the power of a's inverse modulo n
+        p = x  # (long_invmod: Euclid)
+        q = n
+        s = pys_mpz_from_int(1)
+        t = pys_mpz_from_int(0)
+        while zn(q) != 0:
+            d = pys_mpz_binop(p, q, 3)
+            u = pys_mpz_binop(p, pys_mpz_binop(d, q, 2), 1)
+            w = pys_mpz_binop(s, pys_mpz_binop(d, t, 2), 1)
+            p = q
+            q = u
+            s = t
+            t = w
+        if zn(p) != 1 or zneg(p) or _rt.i32_at(zdigits(p), 0) != 1:
+            raise ValueError("base is not invertible for the given modulus")
+        x = s
+        b = pys_mpz_unary(b, 1)
+    x = pys_mpz_binop(x, n, 4)  # 0 <= x < n
+    r = pys_mpz_from_int(1)
+    i = pys_mpz_bit_length(b)
+    while i != 0:  # left to right: square, then multiply where the bit is set
+        r = pys_mpz_binop(pys_mpz_binop(r, r, 2), n, 4)
+        if _rt.lshr(_rt.i32_at(zdigits(b), _rt.udiv(i - 1, 30)), _rt.urem(i - 1, 30)) & 1 != 0:
+            r = pys_mpz_binop(pys_mpz_binop(r, x, 2), n, 4)
+        i -= 1
+    if zneg(m) and zn(r) != 0:  # the result has the sign of m
+        r = pys_mpz_binop(r, n, 1)
+    lo, hi = big_of(r)
+    return lo, hi
+
+
+@_rt.unchecked
+def pys_big_sum(l: _rt.Ptr, slo: int, shi: _rt.Ptr) -> tuple[int, _rt.Ptr]:
+    # sum(l, start) of a list of ints: past 64 bits, exactly
+    i = 0
+    big = not _rt.null(_rt.getp(l, "List.ids"))
+    if _rt.null(shi):  # 64-bit additions until one overflows or an item is past 64 bits
+        s = slo
+        while i < _rt.get(l, "List.len"):
+            v = _rt.word(_rt.getp(l, "List.a"), i)
+            if big and not _rt.null(pys_rt_lbig(l, i)):
+                break
+            t = _rt.wrap_add(s, v)
+            if (s ^ t) & (v ^ t) < 0:
+                break
+            s = t
+            i += 1
+        if i == _rt.get(l, "List.len"):
+            return s, _rt.nil()
+        slo = s
+    alo = slo
+    ahi = shi
+    while i < _rt.get(l, "List.len"):
+        m = pys_rt_lbig(l, i)
+        alo, ahi = pys_big_op(alo, ahi, 0 if not _rt.null(m) else _rt.word(_rt.getp(l, "List.a"), i), m, 0)
+        i += 1
+    return alo, ahi
+
+
+@_rt.inline
+@_rt.unchecked
+def pow2(e: int) -> float:
+    # 2**e, for -1022 <= e <= 1023
+    return _rt.bits_float(_rt.shl(e + 1023, 52))
+
+
+@_rt.unchecked
+def scale2(x: float, e: int) -> float:
+    # ldexp(x, e) of a float x below 2**64, for |e| < 2000: by powers of two, each product exact
+    # while it is normal, as the results here are where they are not infinite
+    if e < -1000:
+        x = x * pow2(-1000)
+        e += 1000
+    elif e > 1000:
+        x = x * pow2(1000)
+        e -= 1000
+    return x * pow2(e)
+
+
+@_rt.inline
+@_rt.unchecked
+def u2f(u: int) -> float:
+    # a 64-bit pattern as an unsigned int, converted to a float (rounded once: the bit shifted
+    # away sticks to the one below)
+    return float(u) if u >= 0 else float(_rt.lshr(u, 1) | (u & 1)) * 2.0
+
+
+@_rt.unchecked
+def pys_big_truediv(alo: int, ahi: _rt.Ptr, blo: int, bhi: _rt.Ptr) -> float:
+    # a / b, rounded once: CPython 3.13.16's long_true_divide (Objects/longobject.c), whose steps and
+    # rounding of the low digit this follows on the Mpz core, used under the Python Software
+    # Foundation License Version 2 (THIRD_PARTY_NOTICES)
+    if _rt.null(ahi) and _rt.null(bhi):
+        return pys_idiv(alo, blo)
+    ta = _rt.words(3)
+    tb = _rt.words(3)
+    a = big_mpz(alo, ahi, ta)
+    b = big_mpz(blo, bhi, tb)
+    if zn(b) == 0:
+        raise ZeroDivisionError("division by zero")
+    zero = _rt.bits_float(-9223372036854775807 - 1) if zneg(a) != zneg(b) else 0.0
+    if zn(a) == 0:
+        return zero
+    # x = |a| * 2**-shift, with shift chosen so that x // |b| has DBL_MANT_DIG + 2 or 3 bits (or
+    # fewer, for a subnormal result); the bits shifted or divided away make the sticky bit
+    diff = pys_mpz_bit_length(a) - pys_mpz_bit_length(b)
+    if diff > 1024:  # (DBL_MAX_EXP)
+        raise OverflowError("integer division result too large for a float")
+    if diff < -1021 - 53 - 1:  # (DBL_MIN_EXP - DBL_MANT_DIG - 1)
+        return zero
+    shift = (diff if diff > -1021 else -1021) - 53 - 2
+    m = pys_mpz_unary(a, 1)  # |a|: fresh
+    inexact = 0
+    if shift <= 0:
+        x = pys_mpz_shift(m, -shift, 0)
+    else:
+        x = pys_mpz_shift(m, shift, 1)
+        inexact = 1 if pys_mpz_cmp(pys_mpz_shift(x, shift, 0), m) != 0 else 0
+    d = pys_mpz_unary(b, 1)
+    q = pys_mpz_binop(x, d, 3)  # a fresh quotient, never 0
+    if zn(pys_mpz_binop(x, d, 4)) != 0:
+        inexact = 1
+    qbits = pys_mpz_bit_length(q)
+    extra = (qbits if qbits > -1021 - shift else -1021 - shift) - 53  # 2 or 3
+    mask = _rt.shl(1, extra - 1)
+    low = _rt.i32_at(zdigits(q), 0) | inexact
+    if low & mask != 0 and low & (3 * mask - 1) != 0:  # round half to even (a carry stays in the digit)
+        low += mask
+    _rt.put_i32(zdigits(q), 0, low & ~(2 * mask - 1))
+    dq = 0.0  # exact: at most 54 bits
+    i = zn(q)
+    while i != 0:
+        dq = dq * 1073741824.0 + float(_rt.i32_at(zdigits(q), i - 1))
+        i -= 1
+    if shift + qbits >= 1024 and (shift + qbits > 1024 or dq == pow2(qbits)):
+        raise OverflowError("integer division result too large for a float")
+    r = scale2(dq, shift)
+    return -r if zneg(a) != zneg(b) else r
+
+
+@_rt.unchecked
+def pys_big_float(lo: int, hi: _rt.Ptr) -> float:
+    # rounded once, to nearest even, as CPython's int.__float__
+    if _rt.null(hi):
+        return float(lo)
+    n = zn(hi)
+    k = n if n < 3 else 3
+    bits = pys_mpz_bit_length(hi)
+    if bits > 1024:
+        raise OverflowError("int too large to convert to float")
+    # the top digits, at most 90 bits (thi:tlo), then 64 of them with a sticky bit for the rest
+    thi = 0
+    tlo = 0
+    i = n
+    while i > n - k:
+        thi = _rt.shl(thi, 30) | _rt.lshr(tlo, 34)
+        tlo = _rt.shl(tlo, 30) | _rt.i32_at(zdigits(hi), i - 1)
+        i -= 1
+    sticky = 0
+    i = n - k
+    while i != 0 and sticky == 0:
+        sticky = 1 if _rt.i32_at(zdigits(hi), i - 1) != 0 else 0
+        i -= 1
+    e = (n - k) * 30
+    tb = bits - e
+    s = tb - 64 if tb > 64 else 0
+    if s != 0:
+        sticky |= 1 if tlo & (_rt.shl(1, s) - 1) != 0 else 0
+        tlo = _rt.lshr(tlo, s) | _rt.shl(thi, 64 - s)
+        e += s
+    r = scale2(u2f(tlo | sticky), e)  # 64 bits: the sticky bit is below the rounding
+    if _rt.float_bits(r) & 9223372036854775807 == 9218868437227405312:
+        raise OverflowError("int too large to convert to float")
+    return -r if zneg(hi) else r
+
+
+# ---------- dynamic values: arithmetic ----------
+# a OP b of Any's boxes, op 0..11 = + - * / // % ** << >> & | ^ and 12 divmod() (the program runs a
+# class's dunders first), a OP= b, the unary operators - + ~ abs() (op 0..3) and round(). Where an
+# operand is a promoting int (an int past 64 bits, or any int in a module that promotes them),
+# dyn_big_* compute the result with the promoting ints' functions above.
+
+
+def pys_dyn_float(x: float) -> _rt.Ptr: ...
+def pys_rt_dyntype_dict() -> _rt.Ptr: ...
+def pys_rt_dyn_bool(b: int) -> _rt.Ptr: ...
+def pys_fpow(a: float, b: float) -> float: ...
+def pys_ffloordiv(a: float, b: float) -> float: ...
+def pys_fmod(a: float, b: float) -> float: ...
+def pys_round_n(x: float, n: int) -> float: ...
+
+
+@_rt.unchecked
+def dyn_big_binop(a: _rt.Ptr, b: _rt.Ptr, op: int) -> _rt.Ptr:
+    # a OP b of two ints or bools, op 0..12 as pys_dyn_binop's
+    xlo = dlo(a)
+    xhi = dhi(a)
+    ylo = dlo(b)
+    yhi = dhi(b)
+    if op == 12:  # (x // y first: its ZeroDivisionError is divmod()'s)
+        qlo, qhi = pys_big_op(xlo, xhi, ylo, yhi, 3)
+        q = pys_dyn_big(qlo, qhi)
+        rlo, rhi = pys_big_op(xlo, xhi, ylo, yhi, 4)
+        return dyn_pair(q, pys_dyn_big(rlo, rhi))
+    if op == 3:
+        return pys_dyn_float(pys_big_truediv(xlo, xhi, ylo, yhi))
+    if op == 6 and (zneg(yhi) if not _rt.null(yhi) else ylo < 0):
+        return pys_dyn_float(pys_fpow(pys_big_float(xlo, xhi), pys_big_float(ylo, yhi)))
+    if op >= 9 and dkind(a) == 1 and dkind(b) == 1:  # (bool's bitwise operators return bool, in a promoting module too)
+        return pys_rt_dyn_bool(dval(a) & dval(b) if op == 9 else dval(a) | dval(b) if op == 10 else dval(a) ^ dval(b))
+    k = op if op <= 2 else 3 if op == 4 else 4 if op == 5 else 10 if op == 6 else 8 if op == 7 else 9 if op == 8 else op - 4
+    lo, hi = pys_big_op(xlo, xhi, ylo, yhi, k)
+    return pys_dyn_big(lo, hi)
+
+
+@_rt.unchecked
+def dyn_big_unary(a: _rt.Ptr, op: int) -> _rt.Ptr:
+    # op 0..3 (- + ~ abs) of an int or a bool
+    xlo = dlo(a)
+    xhi = dhi(a)
+    if op == 1 and dkind(a) == 2:
+        return a
+    if op == 3 and not (zneg(xhi) if not _rt.null(xhi) else xlo < 0):
+        return a if dkind(a) == 2 else pys_dyn_int(xlo)
+    if op == 0 or op == 3:
+        lo, hi = pys_big_op(0, _rt.nil(), xlo, xhi, 1)
+        return pys_dyn_big(lo, hi)
+    if op == 2:
+        lo, hi = pys_big_op(xlo, xhi, -1, _rt.nil(), 7)
+        return pys_dyn_big(lo, hi)
+    return pys_dyn_int(xlo)  # (+bool is int)
+
+
+@_rt.unchecked
+def dyn_big_round(a: _rt.Ptr, nd: int) -> _rt.Ptr:
+    # round(x, nd) of an int x, for nd < 0: the nearest multiple of m = 10**-nd, a tie to the even
+    # multiple, as CPython's _PyLong_DivmodNear gives it; 0 where |x| < m / 2, without making m
+    xlo = dlo(a)
+    xhi = dhi(a)
+    if nd < -pys_big_bit_length(xlo, xhi):
+        return pys_dyn_int(0)
+    mlo, mhi = pys_big_op(10, _rt.nil(), -nd, _rt.nil(), 10)
+    qlo, qhi = pys_big_op(xlo, xhi, mlo, mhi, 3)
+    rlo, rhi = pys_big_op(xlo, xhi, mlo, mhi, 4)  # (0 <= r < m)
+    tlo, thi = pys_big_op(rlo, rhi, 2, _rt.nil(), 2)
+    c = pys_big_cmp(tlo, thi, mlo, mhi)
+    odd = 0
+    if c == 0:
+        odd, ohi = pys_big_op(qlo, qhi, 1, _rt.nil(), 5)
+    if c > 0 or odd != 0:
+        qlo, qhi = pys_big_op(qlo, qhi, 1, _rt.nil(), 0)
+    lo, hi = pys_big_op(qlo, qhi, mlo, mhi, 2)
+    return pys_dyn_big(lo, hi)
+
+
+@_rt.inline
+@_rt.unchecked
+def dseq(x: _rt.Ptr) -> bool:
+    # a str, list or tuple
+    k = dkind(x)
+    return k == 4 or k == 5 or k == 7
+
+
+@_rt.inline
+@_rt.unchecked
+def dfloat(x: _rt.Ptr) -> float:
+    # a number's value as a float: a float's own, an int's or a bool's converted
+    return _rt.bits_float(dval(x)) if dkind(x) == 3 else pys_big_float(dlo(x), dhi(x))
+
+
+@_rt.unchecked
+def dyn_pair(x: _rt.Ptr, y: _rt.Ptr) -> _rt.Ptr:
+    # the tuple (x, y), as divmod() returns its quotient and remainder
+    t = pys_alloc(_rt.sizeof("VTuple") + 16)
+    _rt.set(t, "VTuple.len", 2)
+    _rt.put(vtuple_items(t), 0, _rt.addr(x))
+    _rt.put(vtuple_items(t), 1, _rt.addr(y))
+    return pys_dyn_ref(pys_rt_dyntype_tuple(), t)
+
+
+@_rt.unchecked
+def dop_name(op: int) -> str:
+    if op == 0:
+        return "+"
+    if op == 1:
+        return "-"
+    if op == 2:
+        return "*"
+    if op == 3:
+        return "/"
+    if op == 4:
+        return "//"
+    if op == 5:
+        return "%"
+    if op == 6:
+        return "**"
+    if op == 7:
+        return "<<"
+    if op == 8:
+        return ">>"
+    if op == 9:
+        return "&"
+    if op == 10:
+        return "|"
+    if op == 11:
+        return "^"
+    return "divmod()"
+
+
+@_rt.cold
+@_rt.unchecked
+def dyn_unsupported(a: _rt.Ptr, b: _rt.Ptr, op: int, inplace: int) -> _rt.Ptr:
+    # (CPython's text names an in-place operator by its own symbol, **= too, and ** as "** or pow()")
+    raise TypeError("unsupported operand type(s) for " + dop_name(op) + ("=" if inplace != 0 else " or pow()" if op == 6 else "") + ": '" + dname(a) + "' and '" + dname(b) + "'")
+
+
+@_rt.cold
+@_rt.unchecked
+def dyn_not_int(n: _rt.Ptr) -> _rt.Ptr:
+    raise TypeError("can't multiply sequence by non-int of type '" + dname(n) + "'")
+
+
+@_rt.unchecked
+def dyn_repeat(seq: _rt.Ptr, n: _rt.Ptr) -> _rt.Ptr:
+    # seq * n, for a str, list or tuple and an int (or bool)
+    if dwide(n):
+        raise OverflowError("cannot fit 'int' into an index-sized integer")
+    k = 0 if dval(n) < 0 else dval(n)
+    ks = dkind(seq)
+    if ks == 4:
+        return pys_dyn_ref(pys_rt_dyntype_str(), _rt.ref(pys_str_mul(_rt.as_str(dlist(seq)), k)))
+    if ks == 5:
+        if not dnative(seq):
+            return pys_dyn_ref(pys_rt_dyntype_list(), pys_list_mul(dlist(seq), k))
+        nitems = _rt.get(dlist(seq), "List.len")
+        if k == 0 or nitems == 0:
+            return pys_dyn_ref(pys_rt_dyntype_list(), pys_list_new(0))
+        if nitems > _rt.udiv(576460752303423487, k):  # (INT64_MAX >> 4)
+            raise MemoryError
+        r = pys_rt_dyn_list_boxed_slice(seq, -9223372036854775807 - 1, -9223372036854775807 - 1, 1)
+        pys_list_imul(r, k)
+        return pys_dyn_ref(pys_rt_dyntype_list(), r)
+    t = dlist(seq)
+    nt = _rt.get(t, "VTuple.len")
+    if k == 1 or nt == 0:
+        return seq  # (CPython's tuple * 1 is the tuple itself)
+    if k == 0:
+        return pys_dyn_ref(pys_rt_dyntype_tuple(), pys_alloc(_rt.sizeof("VTuple")))  # (the empty tuple)
+    if nt > _rt.udiv(_rt.udiv(9223372036854775807 - _rt.sizeof("VTuple"), 8), k):  # (its size in bytes fits)
+        raise MemoryError
+    r = pys_alloc(_rt.sizeof("VTuple") + nt * k * 8)
+    _rt.set(r, "VTuple.len", nt * k)
+    for i in range(k):
+        _rt.cpy(_rt.at(vtuple_items(r), i * nt), vtuple_items(t), nt * 8)
+    return pys_dyn_ref(pys_rt_dyntype_tuple(), r)
+
+
+def dyn_intop(x: int, y: int, op: int, bools: bool) -> _rt.Ptr:
+    # x OP y of two ints or bools within 64 bits (checked: a result past them raises OverflowError)
+    if op == 0:
+        return pys_dyn_int(x + y)
+    if op == 1:
+        return pys_dyn_int(x - y)
+    if op == 2:
+        return pys_dyn_int(x * y)
+    if op == 3:
+        return pys_dyn_float(pys_idiv(x, y))
+    if op == 4:
+        return pys_dyn_int(pys_floordiv(x, y))
+    if op == 5:
+        return pys_dyn_int(pys_mod(x, y))
+    if op == 6:
+        if y < 0:
+            return pys_dyn_float(pys_fpow(float(x), float(y)))  # (2 ** -1 is 0.5)
+        return pys_dyn_int(pys_pow(x, y))
+    if op == 7:
+        return pys_dyn_int(pys_shl(x, y))
+    if op == 8:
+        return pys_dyn_int(pys_shr(x, y))
+    if op <= 11:
+        r = x & y if op == 9 else x | y if op == 10 else x ^ y
+        return pys_rt_dyn_bool(r) if bools else pys_dyn_int(r)  # (True & False is a bool)
+    q = pys_dyn_int(pys_floordiv(x, y))
+    return dyn_pair(q, pys_dyn_int(pys_mod(x, y)))
+
+
+@_rt.unchecked
+def dyn_floatop(x: float, y: float, op: int) -> _rt.Ptr:
+    # x OP y where an operand is a float, for op 0..6 and 12
+    if op == 0:
+        return pys_dyn_float(x + y)
+    if op == 1:
+        return pys_dyn_float(x - y)
+    if op == 2:
+        return pys_dyn_float(x * y)
+    if op == 3:
+        return pys_dyn_float(pys_fdiv(x, y))
+    if op == 4:
+        return pys_dyn_float(pys_ffloordiv(x, y))
+    if op == 5:
+        return pys_dyn_float(pys_fmod(x, y))
+    if op == 6:
+        return pys_dyn_float(pys_fpow(x, y))
+    if y == 0.0:  # (CPython's float_divmod, whose quotient and remainder // and % give)
+        raise ZeroDivisionError("float divmod()")
+    q = pys_dyn_float(pys_ffloordiv(x, y))
+    return dyn_pair(q, pys_dyn_float(pys_fmod(x, y)))
+
+
+@_rt.unchecked
+def dyn_concat(a: _rt.Ptr, b: _rt.Ptr) -> _rt.Ptr:
+    # a + b of two strs, lists or tuples of one kind
+    ka = dkind(a)
+    if ka == 4:
+        return pys_dyn_ref(pys_rt_dyntype_str(), _rt.ref(pys_str_add(_rt.as_str(dlist(a)), _rt.as_str(dlist(b)))))
+    if ka == 5:
+        if not dnative(a) and not dnative(b):
+            return pys_dyn_ref(pys_rt_dyntype_list(), pys_list_add(dlist(a), dlist(b)))
+        na = _rt.get(dlist(a), "List.len")
+        nb = _rt.get(dlist(b), "List.len")
+        if na > 1152921504606846975 - nb:  # (INT64_MAX / 8)
+            raise MemoryError
+        r = pys_list_new(na + nb)
+        for i in range(na):
+            pys_list_append(r, _rt.addr(pys_rt_dyn_list_at(a, i)))
+        for i in range(nb):
+            pys_list_append(r, _rt.addr(pys_rt_dyn_list_at(b, i)))
+        return pys_dyn_ref(pys_rt_dyntype_list(), r)
+    x = dlist(a)
+    y = dlist(b)
+    nx = _rt.get(x, "VTuple.len")
+    ny = _rt.get(y, "VTuple.len")
+    if ny == 0:
+        return a
+    if nx == 0:
+        return b
+    t = pys_alloc(_rt.sizeof("VTuple") + (nx + ny) * 8)
+    _rt.set(t, "VTuple.len", nx + ny)
+    _rt.cpy(vtuple_items(t), vtuple_items(x), nx * 8)
+    _rt.cpy(_rt.at(vtuple_items(t), nx), vtuple_items(y), ny * 8)
+    return pys_dyn_ref(pys_rt_dyntype_tuple(), t)
+
+
+@_rt.unchecked
+def dyn_binop(a: _rt.Ptr, b: _rt.Ptr, op: int, inplace: int, promote: int) -> _rt.Ptr:
+    # a OP b, or a's in-place fallback (inplace)
+    ka = dkind(a)
+    kb = dkind(b)
+    if dnum(a) and dnum(b):
+        if promote != 0 or dwide(a) or dwide(b):
+            return dyn_big_binop(a, b, op)
+        return dyn_intop(dval(a), dval(b), op, ka == 1 and kb == 1)
+    if (ka == 3 or dnum(a)) and (kb == 3 or dnum(b)) and (op <= 6 or op == 12):
+        x = dfloat(a)
+        return dyn_floatop(x, dfloat(b), op)
+    if op == 0 and dseq(a):
+        if ka != kb:
+            raise TypeError("can only concatenate " + dname(a) + ' (not "' + dname(b) + '") to ' + dname(a))
+        return dyn_concat(a, b)
+    if dset(a) and dset(b) and (op == 1 or 9 <= op <= 11):
+        # s - t, s & t, s | t and s ^ t of sets and frozensets: a new one of the left operand's
+        # type, as set_sub, set_and, set_or and set_xor make it (the typed operators' functions;
+        # divmod() of them is unsupported)
+        sa = dlist(a)
+        sb = dlist(b)
+        if op == 1:
+            return pys_dyn_ref(dtype(a), pys_set_sub(sa, sb))
+        if op == 9:
+            return pys_dyn_ref(dtype(a), pys_set_and(sa, sb))
+        if op == 10:
+            return pys_dyn_ref(dtype(a), pys_set_or(sa, sb))
+        return pys_dyn_ref(dtype(a), pys_set_xor(sa, sb))
+    if op == 10 and ka == 6 and kb == 6:
+        # d | e: a new dict of d's items updated with e's, as dict.__or__
+        r = pys_dict_copy(dlist(a))
+        pys_dict_update(r, dlist(b))
+        return pys_dyn_ref(pys_rt_dyntype_dict(), r)
+    if inplace != 0 and op == 2 and (ka == 6 or ka == 8 or ka == 13 or ka == 14):
+        # (CPython's *= repeats a sequence on the right only where the left operand's type has no
+        # sequence methods: a dict's, a set's, a frozenset's and an object's have them, though no
+        # repeat)
+        return dyn_unsupported(a, b, op, inplace)
+    if op == 2 and (dseq(a) or dseq(b)):
+        if dseq(a):
+            if not dnum(b):
+                return dyn_not_int(b)
+            return dyn_repeat(a, b)
+        if not dnum(a):
+            return dyn_not_int(a)
+        return dyn_repeat(b, a)
+    return dyn_unsupported(a, b, op, inplace)
+
+
+def pys_dyn_binop(a: _rt.Ptr, b: _rt.Ptr, op: int) -> _rt.Ptr:
+    return dyn_binop(a, b, op, 0, 0)
+
+
+def pys_dyn_binop_promote(a: _rt.Ptr, b: _rt.Ptr, op: int) -> _rt.Ptr:
+    return dyn_binop(a, b, op, 0, 1)
+
+
+@_rt.unchecked
+def dyn_inplace(a: _rt.Ptr, b: _rt.Ptr, op: int, promote: int) -> _rt.Ptr:
+    # a OP= b: a list extends or repeats itself in place, as list's __iadd__ and __imul__ do, a
+    # dict updates itself, as dict's __ior__ does (dict.update(b): a mapping, or pairs), and a set
+    # by another set or frozenset, as set's __ior__, __iand__, __isub__ and __ixor__ do (a
+    # frozenset has none of these); other values have no in-place operation and make a new value
+    ka = dkind(a)
+    if ka == 6 and op == 10:
+        pys_dyn_update(dlist(a), b)
+        return a
+    if ka == 13 and dset(b) and (op == 1 or 9 <= op <= 11):
+        s = dlist(a)
+        o = dlist(b)
+        if op == 10:
+            pys_set_update(s, o)
+        elif op == 9:
+            pys_set_assign(s, pys_set_and(s, o))  # (s takes the intersection's table, set_swap_bodies)
+        elif op == 1:
+            pys_set_isub(s, o)
+        else:
+            pys_set_ixor(s, o)
+        return a
+    if ka == 5 and op == 0:
+        dyn_list_extend(a, b)
+        return a
+    if ka == 5 and op == 2:
+        if not dnum(b):
+            return dyn_not_int(b)
+        if dwide(b):
+            raise OverflowError("cannot fit 'int' into an index-sized integer")
+        pys_list_imul(dlist(a), 0 if dval(b) < 0 else dval(b))
+        return a
+    return dyn_binop(a, b, op, 1, promote)
+
+
+def pys_dyn_inplace(a: _rt.Ptr, b: _rt.Ptr, op: int) -> _rt.Ptr:
+    return dyn_inplace(a, b, op, 0)
+
+
+def pys_dyn_inplace_promote(a: _rt.Ptr, b: _rt.Ptr, op: int) -> _rt.Ptr:
+    return dyn_inplace(a, b, op, 1)
+
+
+@_rt.unchecked
+def dyn_unary(a: _rt.Ptr, op: int, promote: int) -> _rt.Ptr:
+    # op 0..3: - + ~ abs
+    k = dkind(a)
+    if dnum(a) and (promote != 0 or dwide(a)):
+        return dyn_big_unary(a, op)
+    if op == 3:
+        if dnum(a):
+            v = dval(a)
+            if v == -9223372036854775807 - 1:
+                raise OverflowError("integer result does not fit in 64 bits")
+            # CPython keeps a nonnegative exact int's identity; bool's result is an int
+            return a if k == 2 and v >= 0 else pys_dyn_int(-v if v < 0 else v)
+        if k == 3:
+            return pys_dyn_float(abs(_rt.bits_float(dval(a))))
+        raise TypeError("bad operand type for abs(): '" + dname(a) + "'")
+    if dnum(a):
+        v = dval(a)
+        if op == 0:
+            if v == -9223372036854775807 - 1:
+                raise OverflowError("integer result does not fit in 64 bits")
+            return pys_dyn_int(-v)
+        return pys_dyn_int(v if op == 1 else ~v)  # (+True is 1)
+    if k == 3 and op < 2:
+        return a if op == 1 else pys_dyn_float(-_rt.bits_float(dval(a)))
+    raise TypeError("bad operand type for unary " + ("-" if op == 0 else "+" if op == 1 else "~") + ": '" + dname(a) + "'")
+
+
+def pys_dyn_unary(a: _rt.Ptr, op: int) -> _rt.Ptr:
+    return dyn_unary(a, op, 0)
+
+
+def pys_dyn_unary_promote(a: _rt.Ptr, op: int) -> _rt.Ptr:
+    return dyn_unary(a, op, 1)
+
+
+@_rt.unchecked
+def dyn_round(x: _rt.Ptr, n: _rt.Ptr, promote: int) -> _rt.Ptr:
+    # round(x) (n null) and round(x, n) of an int, a bool or a float, as int.__round__ and
+    # float.__round__ give them; the program runs a class's own __round__ first, and passes the
+    # __index__() of an object n. An exact int stays itself where no digits are dropped, as
+    # CPython's does; a float rounds half to even, to an int, or with n to a float
+    k = dkind(x)
+    if not dnum(x) and k != 3:
+        raise TypeError("type " + dname(x) + " doesn't define __round__ method")
+    if not _rt.null(n) and not dnum(n):
+        raise TypeError("'" + dname(n) + "' object cannot be interpreted as an integer")
+    # (an n past 64 bits is clipped, as PyNumber_AsSsize_t clips it for float.__round__)
+    nd = 0
+    if not _rt.null(n):
+        if not dwide(n):
+            nd = dval(n)
+        elif pys_big_cmp(0, dhi(n), 0, _rt.nil()) < 0:
+            nd = -9223372036854775807 - 1
+        else:
+            nd = 9223372036854775807
+    if k == 3:
+        d = _rt.bits_float(dval(x))
+        if not _rt.null(n):
+            return pys_dyn_float(pys_round_n(d, nd))
+        if promote != 0:
+            lo, hi = pys_big_round(d)  # (nearbyint(d)'s value: round(d) from 2**52 on is d)
+            return pys_dyn_big(lo, hi)
+        return pys_dyn_int(pys_round(d))
+    if _rt.null(n) or nd >= 0:
+        return x if k == 2 else pys_dyn_int(dval(x))  # (round(True) is 1)
+    if promote != 0 or dwide(x):
+        return dyn_big_round(x, nd)
+    return pys_dyn_int(pys_round_int(dval(x), nd))
+
+
+def pys_dyn_round(x: _rt.Ptr, n: _rt.Ptr) -> _rt.Ptr:
+    return dyn_round(x, n, 0)
+
+
+def pys_dyn_round_promote(x: _rt.Ptr, n: _rt.Ptr) -> _rt.Ptr:
+    return dyn_round(x, n, 1)
 
 
 # ---------- floats and ints: division, conversion, rounding, comparison ----------
