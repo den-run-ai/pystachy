@@ -11,7 +11,7 @@ from src.pystachy_compiler.ir import Val
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, LOCALS, ORDERED, RENAMED, local_class, owner, short
-from src.pystachy_compiler.pipeline import PreparedProgram
+from src.pystachy_compiler.pipeline import NormalizedProgram, PreparedProgram
 from src.pystachy_compiler.specs import (
     ABSTRACT_DECOS,
     CABCS,
@@ -26,6 +26,8 @@ from src.pystachy_compiler.specs import (
     INERT_DECOS,
     is_excname,
     ITERS,
+    LIBS,
+    LINKDL,
     MODATTRS,
     OBJECTS,
     PURE,
@@ -37,7 +39,7 @@ from src.pystachy_compiler.specs import (
     TYPING,
     UNSUPPORTED,
 )
-from src.pystachy_compiler.syntax import NOKIDS, WRITES, WRITING, Node, dc_args, has_kind, mentions, mk, names_in, put_kid, put_kids, undo_writes_to
+from src.pystachy_compiler.syntax import LAMBDAS, NOKIDS, WRITES, WRITING, Node, dc_args, has_kind, mentions, mk, names_in, put_kid, put_kids, undo_writes_to
 from src.pystachy_compiler.utils import (
     RtFn,
     clone,
@@ -2335,20 +2337,130 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
     self.pipeline.begin("prepare")
     started = timing_start()
     phase = "runtime" if self.rtmode else "program"
-    self.opts = optimizations()
-    self.identity_modules(mods)  # (which modules' code tracks numeric identity: dynamic.py)
-    self.clsbodies = [m.body for m in mods]  # (class_values.py's class_value_annotated)
+    carried = self.normal
+    if carried is not None:
+        # a round from mark A (driver.compile_program): the attempt before normalized this load
+        gen_normal_carry(self, carried)
+        gen_admit_program(self, mods, carried.own)
+        tops = gen_prep_declare(self, mods, carried.tvdefs)
+        timing_end(phase + ".prepare", started)
+        self.pipeline.complete("prepare")
+        return PreparedProgram(self.pipeline, mods, tops)
     # (lib's modules of range objects, of object()'s and of complex numbers bind no global of another module: the
     # names they bind do not keep a global of the program from being constant)
     own = [m for m in mods if m.name != RANGES and m.name != OBJECTS and m.name != COMPLEXS]
+    tvdefs = gen_normalize_program(self, mods, own)
+    if WRITING[0] and not self.rtmode:
+        self.normal = gen_normalized(self, own, tvdefs)  # (only where the driver logs the tree's writes)
+    gen_admit_program(self, mods, own)
+    tops = gen_prep_declare(self, mods, tvdefs)
+    timing_end(phase + ".prepare", started)
+    self.pipeline.complete("prepare")
+    return PreparedProgram(self.pipeline, mods, tops)
+
+
+def gen_normalized(self, own: list[Mod], tvdefs: list[Node]) -> NormalizedProgram:
+    # mark A: what gen_normalize_program made of the program, for the rounds that start from it
+    # (pipeline.NormalizedProgram). gen_normal_carry assigns the same fields back
+    n = NormalizedProgram()
+    n.writes = len(WRITES)
+    n.lambdas = LAMBDAS[0]
+    n.libs = len(LIBS)
+    n.linkdl = len(LINKDL)
+    n.renamed = RENAMED.copy()
+    n.idfull = self.idfull
+    n.idtry = self.idtry
+    n.own = own
+    n.tvdefs = tvdefs
+    n.line = self.line
+    n.opts = self.opts
+    n.eh = self.eh
+    n.gproto = self.gproto
+    n.excread = self.excread
+    n.causeread = self.causeread
+    n.idoff = self.idoff
+    n.idhint = self.idhint
+    n.clsbodies = self.clsbodies
+    n.imports = self.imports
+    n.intglobals = self.intglobals
+    n.intat = self.intat
+    n.strglobals = self.strglobals
+    n.strtuples = self.strtuples
+    n.globanns = self.globanns
+    n.globvalues = self.globvalues
+    n.globowners = self.globowners
+    n.globalts = self.globalts
+    n.abstracts = self.abstracts
+    n.abcmeta = self.abcmeta
+    n.galias = self.galias
+    n.nts = self.nts.copy()
+    n.cnts = self.cnts
+    n.typevars = self.typevars
+    n.tvtuples = self.tvtuples
+    n.tvdefaults = self.tvdefaults
+    n.tparams = self.tparams
+    n.implicitgen = self.implicitgen
+    n.iterabc = self.iterabc
+    n.pep695 = self.pep695
+    n.taliases = self.taliases
+    n.recursive = self.recursive.copy()
+    n.unaliased = self.unaliased
+    return n
+
+
+def gen_normal_carry(self, n: NormalizedProgram) -> None:
+    # A new Gen as gen_normalize_program would leave it, from mark A of the attempt that
+    # normalized this load (gen_normalized): every field normalizing leaves other than a new Gen
+    # has it. tools/test_compiler_state_backout.py reads this list
+    self.line = n.line
+    self.opts = n.opts
+    self.eh = n.eh
+    self.gproto = n.gproto
+    self.excread = n.excread
+    self.causeread = n.causeread
+    self.idoff = n.idoff
+    self.idhint = n.idhint
+    self.clsbodies = n.clsbodies
+    self.imports = n.imports
+    self.intglobals = n.intglobals
+    self.intat = n.intat
+    self.strglobals = n.strglobals
+    self.strtuples = n.strtuples
+    self.globanns = n.globanns
+    self.globvalues = n.globvalues
+    self.globowners = n.globowners
+    self.globalts = n.globalts
+    self.abstracts = n.abstracts
+    self.abcmeta = n.abcmeta
+    self.galias = n.galias
+    self.nts = n.nts.copy()
+    self.cnts = n.cnts
+    self.typevars = n.typevars
+    self.tvtuples = n.tvtuples
+    self.tvdefaults = n.tvdefaults
+    self.tparams = n.tparams
+    self.implicitgen = n.implicitgen
+    self.iterabc = n.iterabc
+    self.pep695 = n.pep695
+    self.taliases = n.taliases
+    self.recursive = n.recursive.copy()
+    self.unaliased = n.unaliased
+
+
+def gen_normalize_program(self, mods: list[Mod], own: list[Mod]) -> list[Node]:
+    # Prepare's normalizing of mods, before any class is admitted: the program's imports, globals,
+    # typing forms and aliases, and the rewrites of its tree for them. It reads no hierarchy, join,
+    # decline or narrowing; of the facts only the identity choices (identity_modules). It gives
+    # back the TypeVar statements, which declarations check (gen_prep_declare)
+    self.opts = optimizations()
+    self.identity_modules(mods)  # (which modules' code tracks numeric identity: dynamic.py)
+    self.clsbodies = [m.body for m in mods]  # (class_values.py's class_value_annotated)
     if "moduleints" in self.opts:
         self.intglobals = module_ints(own, self.intat)
     self.strglobals = module_strs(own, self.strtuples)
     module_anns(own, self.globanns)
     for m in mods:
         put_kids(m.body, self.abstract_defs(m.body.kids))
-    # the modules in the order their code may first run, the main program last
-    tops: list[list[Node]] = []
     props: dict[str, bool] = {}
     for m in mods:
         refl_props(m.body, props)
@@ -2472,11 +2584,7 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
         # an annotation that names a type alias is its value (unalias)
         for m in mods:
             self.unalias_all(m.body)
-    gen_admit_program(self, mods, own)
-    tops = gen_prep_declare(self, mods, tvdefs)
-    timing_end(phase + ".prepare", started)
-    self.pipeline.complete("prepare")
-    return PreparedProgram(self.pipeline, mods, tops)
+    return tvdefs
 
 
 def gen_admit_program(self, mods: list[Mod], own: list[Mod]) -> None:

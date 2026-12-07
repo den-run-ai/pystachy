@@ -119,7 +119,17 @@ Restarts still create a fresh `Gen`, and inspection still uses fresh workers. Re
 writes into its syntax tree only through `syntax`'s logged writers (`put_kids` and the others,
 enforced by `tools/check_node_writes.py`), and the driver undoes those writes and restores the
 load's file-index tables (`loader.restore_tables`) before the next attempt. A restart that changes
-what the loader reads (optional-import handlers) loads the program again. Captured
+what the loader reads (optional-import handlers) loads the program again.
+A restart that loads nothing again and leaves the identity choices as they were is a round
+from mark A, the start of class admission. Prepare's normalizing before it (imports, globals,
+typing forms, aliases) reads no hierarchy, join, decline or narrowing, so the new `Gen` takes
+what it made from the attempt before (`pipeline.NormalizedProgram`, `gen_normal_carry`), the
+driver undoes only the tree's writes after the mark, and admission, declarations and every body
+compile again with the facts learned as before. A round removes the normalizing alone: it is a
+restart from a later stage, not one avoided. Handlers, identity events, a failed trial and
+anything normalizing raises still start from the load or from prepare's start.
+`tools/compiler_state_backout.py --decl --state` checks over the corpus that a round starts
+from the state a restart reaches there. Captured
 diagnostics belong to the observer and retain a copy of their context across internal retries.
 
 Ordinary single-inheritance hierarchies carry a class tag. Base-typed instance-method calls

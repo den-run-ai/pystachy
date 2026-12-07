@@ -1371,6 +1371,7 @@ from src.pystachy_compiler.program import (
     gen_tmpl_of as program_tmpl_of,
 )
 from src.pystachy_compiler.pipeline import (
+    NormalizedProgram,
     PipelineState,
     PreparedProgram,
     gen_analyze_program as pipeline_analyze_program,
@@ -1591,6 +1592,10 @@ from src.pystachy_compiler.variables import (
 class Gen:
     def __init__(self):
         self.pipeline = PipelineState()  # attempt-owned; never borrowed by a function Frame
+        # Mark A of the attempt that normalized this load (pipeline.NormalizedProgram): prepare
+        # makes it, and where the driver gives it to a new Gen, prepare starts from it instead of
+        # normalizing again. Attempt-owned, as pipeline: no Frame, dry() or round holds or restores it
+        self.normal: NormalizedProgram | None = None
         self.classes: dict[str, ClassInfo] = {}
         self.tmpl: dict[str, bool] = {}  # the class templates (an __init__ parameter without an annotation)
         self.compiling = False  # every declaration is made: code is being compiled (see guess)

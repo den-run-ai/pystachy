@@ -4,7 +4,10 @@
 Each restart (diagnostics.Rejoin or a subclass) runs every frontend phase on the
 whole program again (on the program as loaded, which the driver reuses unless the
 restart changes what the loader reads), so a variable that holds two types can
-double a program's compile time. The bootstrap requires the compiler's own source
+double a program's compile time. Where the restart changes nothing that prepare's
+normalizing read, the next attempt is a round from mark A (driver.compile_program):
+it skips normalizing and runs admission, declarations and every body again. Both are
+attempts; a restart that the next attempt took as a round is marked "round". The bootstrap requires the compiler's own source
 to compile in one attempt (tools/self_compile_once.sh); run this under CPython to
 list each restart's kind, the error that raised it and the joins it found.
 
@@ -21,7 +24,8 @@ optional-import choices. That final state is what one inference pass must find.
                                     tests/programs/*/*.py), --jobs at a time
   --compare BASE.json HEAD.json     list programs whose attempts or final state
                                     changed; exits 1 if one needs more attempts
-  --summary REC.json                count restarts by cause and their share of time
+  --summary REC.json                count restarts and rounds from mark A by cause, and
+                                    their share of time
   --oracle OUT.json [FILE.py ...]   compile each FILE that restarts once more, in one attempt from
                                     the facts its last attempt compiled with (driver.Facts), and
                                     compare the IR; exits 1 if one differs or needs more attempts
@@ -114,6 +118,11 @@ def final_state(gen, loader):
     }
 
 
+def rounds_of(result):
+    """The restarts of RESULT (a program's record) that the next attempt took as a round from mark A."""
+    return [found for found in result.get("restarts", []) if found.get("round", False)]
+
+
 def describe(found):
     """The lines that name one restart, as the single-program report prints them."""
     if "trial" in found:
@@ -160,6 +169,9 @@ def observe(compile_it):
     def observed_program(gen, mods):
         # (an attempt starts at its load, where it loads the program, else at this call)
         starts.append(loading[0] if loading else time.perf_counter())
+        if not loading and getattr(gen, "normal", None) is not None and found:
+            # (the driver gave this attempt the mark of the one before: a round from mark A)
+            found[-1]["round"] = True
         loading.clear()
         error.clear()
         # (the hierarchies admitted before this attempt: the driver's dict, which Gen adds to)
@@ -224,7 +236,8 @@ def observe(compile_it):
 
 
 def restarts(path):
-    """Compile PATH as `pystachy ir` does; return each restart's description and the attempts."""
+    """Compile PATH as `pystachy ir` does; return each restart's description, whether the next
+    attempt was a round from mark A, and the attempts."""
     def compile_it():
         diagnostics.SRC = str(path)
         driver.compile_program(str(path), path.read_text(encoding="utf-8"),
@@ -233,7 +246,7 @@ def restarts(path):
     found, _, seconds, status = observe(compile_it)
     if status != 0:
         sys.exit(status)
-    return [describe(f) for f in found], len(seconds)
+    return [(describe(f), f.get("round", False)) for f in found], len(seconds)
 
 
 def record_one(name):
@@ -246,8 +259,9 @@ def record_one(name):
         found, last, seconds, status = observe(compile_it)
     # (and the function bodies its attempts compiled again in place with the joins they found:
     # Gen.joins_again, which a restart would otherwise have taken)
+    # (attempts counts every pass over the program, rounds from mark A included: mark_rounds)
     return {"status": status, "attempts": len(seconds), "seconds": seconds, "restarts": found, "final": last,
-            "replays": sum(REPLAYED), "rounds": sum(ROUNDED)}
+            "replays": sum(REPLAYED), "rounds": sum(ROUNDED), "mark_rounds": len([f for f in found if f.get("round", False)])}
 
 
 def corpus():
@@ -289,8 +303,10 @@ def record(out, names, jobs, timeout):
 
 
 def summary(rec):
-    """Lines that count REC's restarts by cause, and the share of compile time they discarded."""
+    """Lines that count REC's restarts from the start and its rounds from mark A by cause, and the
+    share of compile time the attempts they ended took."""
     causes = {}
+    rounds = {}
     restarted = 0
     total = 0.0
     discarded = 0.0
@@ -302,10 +318,16 @@ def summary(rec):
         restarted += result["attempts"] > 1
         for found in result["restarts"]:
             causes[found["cause"]] = causes.get(found["cause"], 0) + 1
+            if found.get("round", False):
+                rounds[found["cause"]] = rounds.get(found["cause"], 0) + 1
         total += sum(result["seconds"])
         discarded += sum(result["seconds"][:-1])
     lines = [f"{len(rec)} programs, {restarted} restarted, {sum(causes.values())} restarts"]
     lines += [f"  {count:5} {name}" for name, count in sorted(causes.items(), key=lambda item: (-item[1], item[0]))]
+    if rounds:
+        # (a round skips normalizing alone: it runs admission, declarations and every body again)
+        lines.append(f"of them {sum(rounds.values())} rounds from mark A, {sum(causes.values()) - sum(rounds.values())} from the start")
+        lines += [f"  {count:5} {name}" for name, count in sorted(rounds.items(), key=lambda item: (-item[1], item[0]))]
     if total > 0:
         lines.append(f"discarded attempts: {discarded:.1f} s of {total:.1f} s ({100 * discarded / total:.1f}%)")
     lines += [f"not recorded: {line}" for line in missing]
@@ -329,6 +351,9 @@ def compare(base, head):
             lines.append(f"{name}: more attempts {old['attempts']} -> {new['attempts']} ({causes})")
         elif new["attempts"] < old["attempts"]:
             lines.append(f"{name}: fewer attempts {old['attempts']} -> {new['attempts']}")
+        if len(rounds_of(old)) != len(rounds_of(new)):
+            # (attempts that were restarts from the start and are rounds from mark A, or the reverse)
+            lines.append(f"{name}: rounds from mark A {len(rounds_of(old))} -> {len(rounds_of(new))} of {new['attempts'] - 1} restarts")
         old_final, new_final = old.get("final", {}), new.get("final", {})
         changed = [key for key in sorted(set(old_final) | set(new_final)) if old_final.get(key) != new_final.get(key)]
         if changed:
@@ -482,8 +507,8 @@ def main(argv=None):
     if len(args.program) > 1:
         parser.error("name one program, or use --record")
     found, attempts = restarts(Path(args.program[0]) if args.program else ROOT / "pystachy.py")
-    for index, lines in enumerate(found):
-        print(f"restart {index + 1}: {lines[0]}")
+    for index, (lines, round_) in enumerate(found):
+        print(f"restart {index + 1}{' (a round from mark A)' if round_ else ''}: {lines[0]}")
         for line in lines[1:]:
             print(line)
     print(f"{attempts} inference attempt{'s' if attempts != 1 else ''}")
