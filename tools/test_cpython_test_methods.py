@@ -497,6 +497,55 @@ class Cases(unittest.TestCase):
 
 
 class CompareReportsTests(unittest.TestCase):
+    def test_compare_names_every_transition_into_and_out_of_differences(self):
+        statuses = ("compile-error", "timeout", "differs", "match", "match-python-int")
+        entering = {("compile-error", "differs"), ("timeout", "differs"),
+                    ("match", "differs"), ("match-python-int", "differs")}
+        leaving = {("differs", "compile-error"), ("differs", "timeout"),
+                   ("differs", "match"), ("differs", "match-python-int")}
+        identity = {"file": "Lib/test/test_collections.py", "test": "TestCounter.test_copy_subclass"}
+        for old in statuses:
+            for new in statuses:
+                with self.subTest(before=old, after=new):
+                    before = {"records": [identity | {"status": old}]}
+                    after = {"records": [identity | {"status": new}]}
+                    result = comparison.compare(before, after)
+                    change = identity | {"before": old, "after": new}
+                    self.assertEqual(result.get("newly_differing"), [change] if (old, new) in entering else [])
+                    self.assertEqual(result.get("no_longer_differing"), [change] if (old, new) in leaving else [])
+                    if (old, new) in {("match", "differs"), ("match-python-int", "differs")}:
+                        self.assertEqual(result["no_longer_matching"], [change])
+                    if (old, new) in {("differs", "compile-error"), ("differs", "timeout")}:
+                        self.assertEqual(result["newly_matching"], [])
+                    self.assertEqual(result["qualified"], 1)
+                    self.assertEqual(result["before"], {old: 1})
+                    self.assertEqual(result["after"], {new: 1})
+
+    def test_difference_lists_keep_the_frozen_cohort_and_canonical_order(self):
+        rows = [("test_z.py", "T.b", "compile-error", "differs", "ok"),
+                ("test_a.py", "T.z", "timeout", "differs", "ok"),
+                ("test_a.py", "T.a", "match-python-int", "differs", "ok"),
+                ("test_z.py", "T.a", "differs", "compile-error", "ok"),
+                ("test_a.py", "T.b", "differs", "timeout", "ok"),
+                ("test_ignored.py", "T.a", "compile-error", "differs", "fail"),
+                ("test_ignored.py", "T.b", "differs", "match", "fail")]
+        before = {"records": [{"file": f"/old/Lib/test/{file}", "test": name, "status": old}
+                              for file, name, old, _, _ in rows]}
+        after = {"records": [{"file": "C:\\new\\Lib\\test\\" + file, "test": name, "status": new}
+                             for file, name, _, new, _ in reversed(rows)]}
+        qualification = {"records": [{"file": f"Lib/test/{file}", "test": name, "cpython": status}
+                                     for file, name, _, _, status in rows]}
+        result = comparison.compare(before, after, qualification)
+        self.assertEqual(result["qualified"], 5)
+        self.assertEqual(result.get("newly_differing"), [
+            {"file": "Lib/test/test_a.py", "test": "T.a", "before": "match-python-int", "after": "differs"},
+            {"file": "Lib/test/test_a.py", "test": "T.z", "before": "timeout", "after": "differs"},
+            {"file": "Lib/test/test_z.py", "test": "T.b", "before": "compile-error", "after": "differs"}])
+        self.assertEqual(result.get("no_longer_differing"), [
+            {"file": "Lib/test/test_a.py", "test": "T.b", "before": "differs", "after": "timeout"},
+            {"file": "Lib/test/test_z.py", "test": "T.a", "before": "differs", "after": "compile-error"}])
+        self.assertEqual(result["newly_matching"], [])
+
     def test_compare_keeps_qualified_identities_and_promoting_matches(self):
         def report(prefix, statuses):
             return {"records": [{"file": prefix + "Lib/test/test_x.py", "test": method, "status": status}
