@@ -2919,6 +2919,8 @@ def gen_prep_declare(self, mods: list[Mod], tvdefs: list[Node]) -> list[list[Nod
                     grown = True
     for m in mods:
         self.mfile[m.name] = m.path[2:] if m.path.startswith("./") else m.path
+        if m.endread:
+            self.endread[m.name] = True
     return tops
 
 

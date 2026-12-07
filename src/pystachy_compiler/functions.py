@@ -457,6 +457,9 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
         self.place(tr.body)
     self.lazy_fields(f, body)
     self.stmts(body)
+    if f.ll.startswith("@init.") and f.ll[6:] in self.endread and not self.term:
+        # (where its code ends, CPython's import attaches a submodule to its package: Gen.modchk)
+        self.mem_store(Val(self.ended_flag(f.ll[6:]), "&bool"), Val("true", "bool"))
     if f.gen:
         self.gen_end(f)
     if f.ret == "":

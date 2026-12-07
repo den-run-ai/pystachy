@@ -1,0 +1,6 @@
+AttributeError: cannot access submodule 'xa' of module 'subcyc' (most likely due to a circular import)
+xa ended
+yb 7
+AttributeError: cannot access submodule 'xc' of module 'subcyc' (most likely due to a circular import)
+6 5 7 9
+[exit 0]
