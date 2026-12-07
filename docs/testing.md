@@ -1113,7 +1113,7 @@ its SHA-256 on every restore, downloads a verified replacement for a missing or 
 archive, and extracts a fresh toolchain. Compiled checkers and proof results are not cached.
 
 Complete Lean corpus sweeps run on main and manual CI. The x86-64 `gc-jit-1` group runs
-`make check-lean-corpus`: the corpus tool's tests
+`make check-lean-corpus` in four workers after its verify group: the corpus tool's tests
 (`tools/test_lean_corpus.py`), then each dynamic-`Any` test program compiled by
 the hosted compiler, failing unless Lean proves every dynamic payload read guarded
 and every [unchecked list read and dict entry](../tools/lean_boundary/ACCESS.md) in

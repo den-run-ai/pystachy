@@ -615,7 +615,9 @@ establish full `copyreg` or `pickle` support.
 
 A callable held in `Any` can receive `factory(*args, **kwargs)` with runtime-sized
 arguments. This supports fixed signatures of functions, closures, ordinary user
-methods and callable objects, plus the prepared class constructors above. Reducers
+methods and callable objects, static and class methods called on an ordinary class
+held in `Any` (`k.make(*args)`, as the class box's fixed-argument calls bind them),
+plus the prepared class constructors above. Reducers
 can therefore return `(type(value), args)` without a consumer indexing each argument.
 
 Positional packs accept supported dynamic iterables, including lists, tuples,

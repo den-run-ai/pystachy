@@ -27,6 +27,18 @@ def run(names: list[str], ids: dict[int, bool]) -> None:
 run(["a"], {1: True})
 """
 RENAMED = REUSED.replace("for k in ids:\n        seen[k]", "for n in ids:\n        seen[n]")
+# A field that its class's declaration types int, given a str: declared before any body is
+# compiled, so no body holds its first read and the program is compiled again (#1804)
+WIDENED = """\
+class Box:
+    def __init__(self) -> None:
+        self.v = 0
+
+
+b = Box()
+b.v = "x"
+print(b.v)
+"""
 
 # A stand-in for a bootstrap stage: FAKE_ATTEMPTS attempt records, a message and FAKE_STATUS.
 FAKE = """#!/bin/sh
@@ -102,14 +114,20 @@ class InferenceRestarts(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(result.stdout, "1 inference attempt\n")
 
-    def test_names_the_join_and_the_error_that_restarted(self):
-        result = self.restarts(REUSED)
+    def test_names_the_join_that_restarted(self):
+        result = self.restarts(WIDENED)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         lines = result.stdout.splitlines()
         self.assertEqual(len([line for line in lines if line.startswith("restart ")]), 1, result.stdout)
-        self.assertRegex(lines[0], r"^restart 1: Rejoin after .*/program\.py:7: ")
-        self.assertRegex(lines[1], r"^  join \S*run\|k: union\[int,str\]$")
+        self.assertRegex(lines[0], r"^restart 1: Rejoin")
+        self.assertEqual(lines[1], "  join field:Box.v: union[int,str]")
         self.assertEqual(lines[-1], "2 inference attempts")
+
+    def test_a_join_its_function_found_and_read_first_compiles_once(self):
+        # (run found k's join and made its first read: run alone is compiled again, joins_again)
+        result = self.restarts(REUSED)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, "1 inference attempt\n")
 
     def test_library_cursors_need_no_join(self):
         # (lib's decimal format spec and the json_repair port's number scan annotate the locals and
@@ -146,30 +164,36 @@ class CorpusRecord(unittest.TestCase):
             return {Path(name).name: rec[name] for name in names}, result.stdout
 
     def test_records_each_restart_and_the_final_state(self):
-        rec, summary = self.record({"reused.py": REUSED, "renamed.py": RENAMED,
+        rec, summary = self.record({"widened.py": WIDENED, "reused.py": REUSED, "renamed.py": RENAMED,
                                     "bad.py": "x: int = 'a'\n"})
-        reused, renamed, bad = rec["reused.py"], rec["renamed.py"], rec["bad.py"]
-        self.assertEqual((reused["status"], reused["attempts"]), (0, 2))
-        self.assertEqual([found["cause"] for found in reused["restarts"]], ["join"])
-        [(key, value)] = reused["restarts"][0]["joins"].items()
+        widened, reused, renamed, bad = rec["widened.py"], rec["reused.py"], rec["renamed.py"], rec["bad.py"]
+        self.assertEqual((widened["status"], widened["attempts"]), (0, 2))
+        self.assertEqual([found["cause"] for found in widened["restarts"]], ["join"])
+        [(key, value)] = widened["restarts"][0]["joins"].items()
+        self.assertEqual((key, value), ("field:Box.v", "union[int,str]"))
+        # (its first read was made while declaring Box, before any function: compiled again)
+        self.assertEqual(widened["restarts"][0]["first_reads"][key].split(" ")[0], "prepare")
+        # (the last attempt compiled with the join it found as a hint, and nothing else)
+        self.assertEqual(widened["final"]["joins"], {key: value})
+        self.assertEqual(widened["final"]["declines"], [])
+        self.assertEqual(widened["final"]["identity"], "split")
+        self.assertEqual(len(widened["seconds"]), 2)
+        # (run found k's join and made its first read: compiled again in place, joins_again)
+        self.assertEqual((reused["status"], reused["attempts"], reused["restarts"]), (0, 1, []))
+        [(key, value)] = reused["final"]["joins"].items()
         self.assertRegex(key, r"run\|k$")
         self.assertEqual(value, "union[int,str]")
-        # (the last attempt compiled with the join it found as a hint, and nothing else)
-        self.assertEqual(reused["final"]["joins"], {key: value})
-        self.assertEqual(reused["final"]["declines"], [])
-        self.assertEqual(reused["final"]["identity"], "split")
-        self.assertEqual(len(reused["seconds"]), 2)
         self.assertEqual((renamed["status"], renamed["attempts"], renamed["restarts"]), (0, 1, []))
         self.assertEqual(renamed["final"]["joins"], {})
         self.assertEqual(bad["status"], 1)
         self.assertIn(": error: ", bad["error"])
-        self.assertIn("3 programs, 1 restarted, 1 restarts", summary)
+        self.assertIn("4 programs, 1 restarted, 1 restarts", summary)
         self.assertIn("      1 join", summary)
 
     def test_oracle_compiles_once_from_the_final_facts(self):
         with tempfile.TemporaryDirectory() as directory:
             names = []
-            for name, text in (("reused.py", REUSED), ("renamed.py", RENAMED)):
+            for name, text in (("widened.py", WIDENED), ("renamed.py", RENAMED)):
                 (Path(directory) / name).write_text(text)
                 names.append(str(Path(directory) / name))
             out = Path(directory) / "oracle.json"
@@ -177,11 +201,10 @@ class CorpusRecord(unittest.TestCase):
                                     cwd=ROOT, env=environment(), capture_output=True, text=True, timeout=300)
             rec = json.loads(out.read_text())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        reused, renamed = rec[names[0]], rec[names[1]]
-        self.assertEqual((reused["attempts"], reused["seeded_attempts"], reused["same"]), (2, 1, True))
-        [(key, value)] = reused["facts"]["hints"].items()
-        self.assertRegex(key, r"run\|k$")
-        self.assertEqual(value, "union[int,str]")
+        widened, renamed = rec[names[0]], rec[names[1]]
+        self.assertEqual((widened["attempts"], widened["seeded_attempts"], widened["same"]), (2, 1, True))
+        [(key, value)] = widened["facts"]["hints"].items()
+        self.assertEqual((key, value), ("field:Box.v", "union[int,str]"))
         self.assertEqual(renamed, {"status": 0, "attempts": 1})
         self.assertEqual(result.stdout.splitlines()[:2], [
             "2 programs, 1 restarted",

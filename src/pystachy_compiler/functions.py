@@ -161,57 +161,47 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
     ret = f.ret
     noret = f.noret
     asked = self.dyn_asked(f)
-    before = self.replay_state()
-    declared = len(self.rtfns)
     start = self.tried()
+    replayed: list[str] = []
     while True:
+        again: list[str] = []
         try:
             self.function_body(f, body)
-            break
+            self.join_reads(replayed)
+            self.joins_settled(replayed)  # (read again: the joins it found since may be compiled again with)
+            replayed = []
+            # (not where the body asked to be compiled again with dynamic storage: dyn_again
+            # comes first, as the program's next pass compiles it so, and joins wait for it)
+            again = self.joins_again(f, start, None) if self.dyn_asked(f) == asked else []
+            if len(again) == 0:
+                break
         except Rejoin as retry:
             # (an optional attempt in its body failed: the body again, with that attempt declined
             # from where its compile started, see redeclined; not a module's code, whose
-            # declarations and global stores nothing takes back: the program's next pass instead)
+            # declarations and global stores nothing takes back: the program's next pass instead;
+            # or the body found joins whose first reads it made, which an error after them may
+            # have ended: the body again with them, see joins_again)
             if f.name == "<module>" or not self.redeclined(start, retry):
-                raise
-            self.building[f.ll] = True
-            self.compiled[f.ll] = True
-            self.selfcls = ""
-            f.ret = ret
-            f.noret = noret
-            start = self.tried()
-            before = self.replay_state()
-    widened = False
+                again = self.joins_again(f, start, retry) if self.dyn_asked(f) == asked else []
+                if len(again) == 0:
+                    self.join_span(f, start)
+                    raise
+        if len(again) > 0:
+            replayed = again
+        self.building[f.ll] = True
+        self.compiled[f.ll] = True
+        self.selfcls = ""
+        f.ret = ret
+        f.noret = noret
+        start = self.tried()
     while self.dyn_again(f, asked):
         # (an Any value reached storage that its first value typed, in a module that compiles
         # Any so: again, with that storage dynamic from the start, see dyn_widen)
         f.ret = "dyn" if f.ll in self.dynrets else ret
         f.noret = noret
         asked = self.dyn_asked(f)
-        widened = True
         self.function_body(f, body)
-    if len(self.newhints) > 0 and not widened and self.local_again(f, before):
-        f.ret = ret
-        f.noret = noret
-        # (the discarded body's runtime functions are declared again where the retry uses them,
-        # in the order the program's next pass would declare them)
-        for k in list(self.rtfns)[declared:]:
-            del self.rtfns[k]
-        self.function_body(f, body)
-        if self.replay_state() != before or f.ll in self.retseen or f.ll in self.dynseen or self.dyn_asked(f) != asked:
-            raise Rejoin()  # the retry itself discovered a dependent layout, signature or Any storage
-        prefix = self.fnkey(f) + "|"
-        for name in self.ltype:
-            key = prefix + name
-            if key in self.newhints and self.hints.get(key, "") == self.newhints[key] and self.ltype[name] == self.newhints[key]:
-                del self.newhints[key]
-        key = prefix + "return"
-        if key in self.newhints and self.hints.get(key, "") == self.newhints[key] and f.ret == self.newhints[key]:
-            del self.newhints[key]
-        for name in self.ltype:
-            key = "none:" + prefix + name
-            if key in self.newhints and self.hints.get(key, "") == self.newhints[key]:
-                del self.newhints[key]
+    self.join_span(f, start)
     del self.building[f.ll]
     self.selfcls = sel
     self.xtry = tried
@@ -303,8 +293,13 @@ def gen_receiver_fields(self, c: str, me: str, body: list[Node], names: dict[str
 def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
     # one compilation of f's code into a new IFn (gen_function)
     self.enter(f, body)
-    if f.infer and f.ret == "" and len(self.hints) > 0 and self.fnkey(f) + "|return" in self.hints:
-        f.ret = self.hints[self.fnkey(f) + "|return"]  # (a join's type: as if annotated, see join_hint)
+    # (the joins of f's own locals, its return and its locals first assigned None: read from
+    # here, as local_hint and none_resolve read them without logging each one, see hint)
+    own = self.fnkey(f)
+    self.hint_mark(own + "|")
+    self.hint_mark("none:" + own + "|")
+    if f.infer and f.ret == "" and self.hint_has(own + "|return"):
+        f.ret = self.hint(own + "|return")  # (a join's type: as if annotated, see join_hint)
         self.ret = f.ret
     self.numeric_proof(f, body)
     self.fn.build.numeric_only = f.scalar_only
@@ -387,7 +382,7 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
         elif t == NONEVAR:
             # A provisional argument is null-only until its producer's inference restarts.
             # The parameter's later stores can independently reveal its own payload type.
-            pt = self.hints.get(f"none:{self.fnkey(f)}|{f.params[i]}", t)
+            pt = self.hint(f"none:{self.fnkey(f)}|{f.params[i]}", t)
             self.mem_store(Val(self.alloca(pt, f.params[i]), "&" + pt), self.coerce(Val("null", "None"), pt))
         else:
             # (as its slot's type: the cell of an int a closure takes holds a promoting int in a

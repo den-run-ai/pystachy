@@ -54,10 +54,12 @@ def gen_err(self, msg: str) -> None:
             # joins are found again where they are not its, see narrows)
             self.newhints = {}
         raise Rejoin()
-    if len(self.newhints) > 0 and not self.final:
+    if len(self.newhints) > 0 and not self.last_pass():
         raise Rejoin()  # (an error after a join may come of the narrower type it widens: see Rejoin)
     if self.declined_here > 0:
         raise Rejoin()  # (or of an attempt that a function declined where it was made: redeclined)
+    if len(self.replaying) > 0:
+        raise Rejoin()  # (or of joins a body is compiled again with, which the next pass compiles with too: joins_again)
     if self.newlate:
         # (or of a hierarchy that code made a specialization of a class in, late_sub: the next pass
         # makes it before code is compiled, and reports the error if it stays)
@@ -74,7 +76,7 @@ def gen_err(self, msg: str) -> None:
         # may come of x's base type there; an error in that pass declines them, above, and this
         # pass's error is reported then)
         key = f"narrow:{self.fnkey(self.curfn)}:"
-        want = [c for c in self.ncand if c.startswith(key) and c not in self.xwant and c not in self.xnot]
+        want = [c for c in self.ncand if c.startswith(key) and not self.is_wanted(c) and not self.is_declined(c)]
         if len(want) > 0:
             for c in want:
                 self.newwant[c] = True
@@ -84,13 +86,13 @@ def gen_err(self, msg: str) -> None:
         for i in range(len(self.making) - 1, -1, -1):
             msg += ("; " if i < len(self.making) - 1 else " (") + self.making[i]
         msg += ")"
-    if FLOATAT in self.hints:
+    if self.hint_has(FLOATAT):
         # (an error of a pass after a join of a location annotated float, which may come of the
         # union it holds now: float_takes)
-        msg += f" (note: what is annotated float and was given an int at {self.hints[FLOATAT]} holds an int | float; a float there, as in 1.0 or float(x), keeps it a float)"
-    if MEMBERAT in self.hints:
+        msg += f" (note: what is annotated float and was given an int at {self.hint(FLOATAT)} holds an int | float; a float there, as in 1.0 or float(x), keeps it a float)"
+    if self.hint_has(MEMBERAT):
         # (and of one annotated int or str, given an enum member: ann_takes)
-        at = self.hints[MEMBERAT].split("|")
+        at = self.hint(MEMBERAT).split("|")
         kept = "an int" if at[1] == "int" else "a str"
         msg += f" (note: what is annotated {at[1]} and was given a member of {short(at[2])} at {at[0]} holds {at[1]} | {short(at[2])}, as CPython's does; its .value there keeps it {kept})"
     if "opt[" in msg or "union[" in msg:
