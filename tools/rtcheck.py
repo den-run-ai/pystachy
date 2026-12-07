@@ -1209,8 +1209,9 @@ def fuzz_dyn_iter():
 def fuzz_dyn_bind():
     # runtime.py's binding of Any calls' arguments (pys_dyn_bind, pys_dyn_star_extend and
     # pys_dyn_kw_merge) against CPython's: a random signature of positional-only, positional and
-    # keyword-only parameters, required or with defaults, called with random positional and keyword
-    # arguments (unknown names, a parameter given twice, keys that are not strs) as a function, a
+    # keyword-only parameters of names of several lengths, required or with defaults, called with
+    # random positional and keyword arguments (unknown names, empty, with a NUL or past ASCII among
+    # them, a parameter given twice, keys that are not strs) as a function, a
     # method (its receiver's slot filled: own 1), a classmethod (cls not a slot: off 1) or a closure
     # (its environment's slot filled and not counted: own 1, off -1); *x and **x of what is no
     # iterable or mapping, and a keyword given by two mappings
@@ -1224,7 +1225,7 @@ def fuzz_dyn_bind():
         posonly = R.randrange(npos + 1)
         nreq = R.randrange(npos + 1)
         req = [j < nreq if j < npos else R.random() < 0.5 for j in range(np)]
-        params = [f"p{j}" for j in range(np)]
+        params = R.sample(["a", "b", "c", "dd", "e", "f1", "g_"], np)
         mode = R.choice(["function", "method", "classmethod", "closure"])
         lead = {"function": [], "method": ["self"], "classmethod": ["cls"], "closure": []}[mode]
         # CPython's function: the parameters after its receiver or cls, if any
@@ -1247,13 +1248,15 @@ def fuzz_dyn_bind():
         kw = {}
         for _ in range(R.randrange(4)):
             r = R.random()
-            k = R.choice(params) if params and r < 0.7 else R.choice(["zz", "unknown"]) if r < 0.9 else 7
+            k = R.choice(params) if params and r < 0.7 else R.choice(["zz", "unknown", "", "\x00", "x y", "é", "\x00zz"]) if r < 0.9 else 7
             kw[k] = 200 + len(kw)
         want = outcome(lambda: ns["f"](*([0] if lead else []), *pos, **kw))
         if want[0] == "TypeError" and ". Did you mean" in want[1]:  # (CPython's hint, which Pystachy does not give)
             want = (want[0], want[1][:want[1].index(". Did you mean")])
         if want[0] == "ok":
             want = ("ok", [None if v is sentinel else v for v in want[1][len(lead):]])
+        else:
+            want = (want[0], b(want[1]))  # (the message as a Pystachy str: a key may be past ASCII)
         # runtime.py's: its names and counts as the compiler gives them
         names = (["self"] if mode == "method" else ["env"] if mode == "closure" else []) + params
         own = 1 if mode in ("method", "closure") else 0
