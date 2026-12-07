@@ -130,15 +130,21 @@ program() { # tests/programs/AREA/NAME.py, its sidecars B.in, B.out... (B: the p
 # executable's traceback, which names this checkout's files, goes before the comparison: .out
 # holds an uncaught error's last line, as JIT code reports it.
 untraced() { sed '/^Traceback (most recent call last):$/,/^[^ ]/{/^Traceback (most recent call last):$/d;/^  /d;}' "$1"; }
-deviation() { # tests/deviations/NAME.py
+deviation() { # tests/deviations/NAME.py, NAME.path beside it where it imports a helper package
   n=${1##*/}; n=${n%.py}; exp="tests/deviations/$n.out"
+  mp=$PYSTACHY_PATH
+  if [ -f "${1%.py}.path" ]; then
+    mp=$(sh tests/prepare_path.sh "$1" "$T") || {
+      fail=$((fail + 1)); echo "FAIL deviations/$n: cannot prepare import path"; return;
+    }
+  fi
   for mode in $MODES; do
     if [ $mode = jit ]; then
-      ($PYS run "$1" a1 a2 < /dev/null 2>&1; echo "[exit $?]") > "$T/dev.$n.$mode"
+      (PYSTACHY_PATH=$mp $PYS run "$1" a1 a2 < /dev/null 2>&1; echo "[exit $?]") > "$T/dev.$n.$mode"
     elif [ $mode = wasm ] || [ $mode = wasm-tir ]; then
-      { PYSTACHY=$PYS wasm/build.sh "$([ $mode = wasm ] && echo program || echo tir)" "$1" "$T/dev.$n.exe.wasm" 2>&1 && $XENV $WASMRUN "$T/dev.$n.exe.wasm" a1 a2 < /dev/null 2>&1; echo "[exit $?]"; } > "$T/dev.$n.$mode"
+      { PYSTACHY_PATH=$mp PYSTACHY=$PYS wasm/build.sh "$([ $mode = wasm ] && echo program || echo tir)" "$1" "$T/dev.$n.exe.wasm" 2>&1 && $XENV $WASMRUN "$T/dev.$n.exe.wasm" a1 a2 < /dev/null 2>&1; echo "[exit $?]"; } > "$T/dev.$n.$mode"
     else
-      { $PYS build "$1" -o "$T/dev.$n.exe" 2>&1 && $XENV "$T/dev.$n.exe" a1 a2 < /dev/null 2>&1; echo "[exit $?]"; } > "$T/dev.$n.$mode"
+      { PYSTACHY_PATH=$mp $PYS build "$1" -o "$T/dev.$n.exe" 2>&1 && $XENV "$T/dev.$n.exe" a1 a2 < /dev/null 2>&1; echo "[exit $?]"; } > "$T/dev.$n.$mode"
     fi
     untraced "$T/dev.$n.$mode" > "$T/dev.$n.$mode.untraced"
     if cmp -s "$T/dev.$n.$mode.untraced" "$exp"; then pass=$((pass + 1)); else
