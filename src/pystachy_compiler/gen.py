@@ -372,6 +372,8 @@ from src.pystachy_compiler.reflection import (
     gen_refl_class_problem as reflection_refl_class_problem,
     gen_refl_class_value as reflection_refl_class_value,
     gen_refl_type_value as reflection_refl_type_value,
+    gen_refl_standin_pick as reflection_refl_standin_pick,
+    gen_refl_standin_of as reflection_refl_standin_of,
     gen_refl_dynamic_type as reflection_refl_dynamic_type,
     gen_refl_type_of as reflection_refl_type_of,
     gen_refl_class_of as reflection_refl_class_of,
@@ -1182,6 +1184,10 @@ from src.pystachy_compiler.generators import (
     gen_gen_list as generators_gen_list,
     gen_hidden_loop as generators_hidden_loop,
     gen_gen_name as generators_gen_name,
+    gen_gen_name_ref as generators_gen_name_ref,
+    gen_gen_standin as generators_gen_standin,
+    gen_gen_standin_index as generators_gen_standin_index,
+    gen_gen_standins as generators_gen_standins,
     gen_gen_next as generators_gen_next,
     gen_gen_resume_enter as generators_gen_resume_enter,
     gen_gen_none_end as generators_gen_none_end,
@@ -2943,6 +2949,12 @@ class Gen:
     def refl_type_value(self, v: Val) -> Val:
         return reflection_refl_type_value(self, v)
 
+    def refl_standin_pick(self, k: Val, what: str, default: Val) -> Val:
+        return reflection_refl_standin_pick(self, k, what, default)
+
+    def refl_standin_of(self, v: Val) -> Val:
+        return reflection_refl_standin_of(self, v)
+
     def refl_dynamic_type(self, v: Val) -> None:
         return reflection_refl_dynamic_type(self, v)
 
@@ -4236,6 +4248,18 @@ class Gen:
 
     def gen_name(self, f: FnInfo) -> str:
         return generators_gen_name(self, f)
+
+    def gen_name_ref(self, f: FnInfo) -> str:
+        return generators_gen_name_ref(self, f)
+
+    def gen_standin(self, f: FnInfo) -> str:
+        return generators_gen_standin(self, f)
+
+    def gen_standin_index(self, h: Val) -> Val:
+        return generators_gen_standin_index(self, h)
+
+    def gen_standins(self) -> dict[str, str]:
+        return generators_gen_standins(self)
 
     def gen_next(self, h: Val, done: str) -> str:
         return generators_gen_next(self, h, done)
