@@ -157,7 +157,14 @@ in the bodies of the functions that such code calls by name, but not in the bran
 test that the static types may decide, such as `isinstance()`, nor after it or a statement
 that leaves its block) is discovered so too:
 the declarations are prepared again with its hierarchy, and no function body is compiled
-twice for it (`admit_named_hierarchies`, `tools/test_hierarchy_admission.py`). The scan reads
+twice for it (`admit_named_hierarchies`, `tools/test_hierarchy_admission.py`).
+Prepare's class admission is the only code before declarations that reads the hierarchies,
+and it reads no join, decline or narrowing: where it asks for more (this scan, a main-module
+class or a constructor parameter that needs a deferred one), it runs again in place with the
+larger set, in the same attempt, rather than the program being loaded and normalized again
+(`gen_admit_program`). It does so only in an attempt that started with no such fact, which the
+next attempt would forget; `tools/compiler_state_backout.py --admit --state` checks that
+`gen_admission_back` takes back everything admission made. The scan reads
 syntax, so it may still reach code that never compiles (a loop over `()`); the attempts after
 it are a trial, and if one fails, or turns a failure into a declined `Any` adapter, a
 narrowing or class boxes, the program is compiled from the start without its admissions,

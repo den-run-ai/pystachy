@@ -14,9 +14,14 @@ discover that completes is rewound to where it started (Gen.round_mark), and wit
 generator's state is then also compared with a snapshot taken there, apart from the fields in
 EXPECTED and FACTS. Rounds that Gen.discover_again takes itself are left as they are.
 
-usage: python3 -I tools/compiler_state_backout.py [--round [--state]] [--jobs N] [--control] PROGRAM...
+With --admit, every admission (program.py's gen_prep_admit) that completes is taken back to where
+it started (gen_admission_back, as gen_admit_program does where admission asks for more hierarchies)
+and runs again; with --state the state is compared as with --round, apart from the hierarchies
+admission adds to (ADMITTED).
+
+usage: python3 -I tools/compiler_state_backout.py [--round|--admit [--state]] [--jobs N] [--control] PROGRAM...
   --control  negative control: nothing is taken back but the frame (bodies) or nothing at all
-             (--round), so programs whose work makes anything must differ
+             (--round, --admit), so programs whose work makes anything must differ
 Prints a line per program that differs and a count; exits 1 if any differs.
 """
 from __future__ import annotations
@@ -42,6 +47,8 @@ EXPECTED = {"hintwhere", "compiling", "modlevel"}
 FACTS = {"hints", "joinreplays", "newx", "xnot", "declined_here", "newwant", "xwant"}
 # (module-level caches: of pure functions, or display names by specialization, which the driver
 # keeps across a program's passes too)
+# (what admission adds to and keeps when it runs again in place: program.py's gen_admit_program)
+ADMITTED = {"g.hierarchies", "g.admitted_named", "g.admitted_here"}
 PURE = {"ir.SLOT_NAMES", "ir.SLOT_FLAGS", "ir.SLOT_STACK", "ir.ADDRESSES", "ir.ONENUMS", "ir.TMPNAMES", "ir.PARAMS", "ir.PARAM_IDS",
         "specs.SPECSHOW", "templates.SPECSHOW", "utils.SPECSHOW"}
 
@@ -119,16 +126,37 @@ def first_difference(a, b, path):
     return f"{path}: {repr(a)[:120]} -> {repr(b)[:120]}"
 
 
-def child(how, path, round_, state, control):
+def child(how, path, round_, state, control, admit=False):
     # (in a fresh process: the compiler keeps module-level counters between compiles)
     sys.path.insert(0, str(ROOT))
     sys.setrecursionlimit(100000)
-    from src.pystachy_compiler import diagnostics, driver
+    from src.pystachy_compiler import diagnostics, driver, program, syntax
     from src.pystachy_compiler.dynamic import gen_tried_back
     from src.pystachy_compiler.gen import Gen
 
     stats = {"backouts": 0, "state": []}
-    if how == "backout" and round_:
+    if how == "backout" and admit:
+        admit_once = program.gen_prep_admit
+
+        def prep_admit(self, mods, own):
+            if self.rtmode or not syntax.WRITING[0]:
+                return admit_once(self, mods, own)
+            line = self.line
+            writes = len(syntax.WRITES)
+            before = snapshot(self) if state else None
+            admit_once(self, mods, own)  # (a NeedHierarchy goes on to gen_admit_program, as the compiler's)
+            if not control:
+                program.gen_admission_back(self, line, writes)
+            stats["backouts"] += 1
+            if before is not None:
+                after = snapshot(self)
+                for k in sorted(before.keys() | after.keys()):
+                    if before.get(k) != after.get(k) and k not in ADMITTED:
+                        stats["state"].append(first_difference(before.get(k), after.get(k), k))
+            return admit_once(self, mods, own)
+
+        program.gen_prep_admit = prep_admit
+    elif how == "backout" and round_:
         mark, code = Gen.round_mark, Gen.discover_code
         at = {}
 
@@ -209,10 +237,10 @@ def child(how, path, round_, state, control):
     print("JSON " + json.dumps(stats))
 
 
-def run(how, path, round_, state, control):
+def run(how, path, round_, state, control, admit=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYSTACHY_")}
     env["PYSTACHY_IRCHECK"] = "0"
-    flags = (["--round"] if round_ else []) + (["--state"] if state else []) + (["--control"] if control else [])
+    flags = (["--round"] if round_ else []) + (["--admit"] if admit else []) + (["--state"] if state else []) + (["--control"] if control else [])
     args = [sys.executable, "-I", __file__, "--child", how] + flags + [path]
     done = subprocess.run(args, cwd=ROOT, env=env, capture_output=True, text=True, timeout=1800)
     lines = [ln for ln in done.stdout.splitlines() if ln.startswith("JSON ")]
@@ -223,9 +251,9 @@ def run(how, path, round_, state, control):
     return out
 
 
-def check(path, round_, state, control):
+def check(path, round_, state, control, admit=False):
     plain = run("plain", path, False, False, False)
-    backout = run("backout", path, round_, state, control)
+    backout = run("backout", path, round_, state, control, admit)
     problems = []
     if (plain["status"], plain["ir"], plain["stderr"]) != (backout["status"], backout["ir"], backout["stderr"]):
         problems.append(f"compiles differ: {plain['status'][:100]} / {backout['status'][:100]}")
@@ -240,18 +268,21 @@ def main():
     ap.add_argument("--round", action="store_true")
     ap.add_argument("--state", action="store_true")
     ap.add_argument("--control", action="store_true")
+    ap.add_argument("--admit", action="store_true")
     ap.add_argument("programs", nargs="+")
     a = ap.parse_args()
-    if a.state and not a.round:
-        ap.error("--state needs --round")
+    if a.state and not (a.round or a.admit):
+        ap.error("--state needs --round or --admit")
+    if a.round and a.admit:
+        ap.error("--round and --admit are separate checks")
     if a.child is not None:
-        child(a.child, a.programs[0], a.round, a.state, a.control)
+        child(a.child, a.programs[0], a.round, a.state, a.control, a.admit)
         return 0
-    what = "discovers rewound" if a.round else "bodies backed out"
+    what = "discovers rewound" if a.round else "admissions taken back" if a.admit else "bodies backed out"
     differ = 0
     backouts = 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=a.jobs) as pool:
-        for path, n, problems in pool.map(lambda p: check(p, a.round, a.state, a.control), a.programs):
+        for path, n, problems in pool.map(lambda p: check(p, a.round, a.state, a.control, a.admit), a.programs):
             backouts += n
             if problems:
                 differ += 1
