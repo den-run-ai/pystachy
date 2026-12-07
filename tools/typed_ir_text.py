@@ -156,7 +156,7 @@ ROOT = Path(__file__).resolve().parent.parent
 TEXT_VERSION = 3
 # runtime.c's DynType kinds (its DK_* enum, in order: a kind is its index) and flags (DF_*), by
 # the names a dyntype declaration writes them with (kind=obj, flags=[eq hash])
-DYN_KINDS = ("none", "bool", "int", "float", "str", "list", "dict", "tuple", "obj", "func", "iter", "gen", "type")
+DYN_KINDS = ("none", "bool", "int", "float", "str", "list", "dict", "tuple", "obj", "func", "iter", "gen", "type", "set", "fset")
 DYN_FLAGS = (("eq", 1), ("cmp", 2), ("hash", 4), ("boxid", 8), ("ne", 16), ("x", 32), ("iter", 64), ("big", 128), ("role", 256))
 LOOP_ATOMS = ("kind", "mode", "head", "body", "step", "exit", "counter")
 LOOP_LISTS = ("tests", "indices")

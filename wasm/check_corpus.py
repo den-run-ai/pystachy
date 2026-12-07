@@ -21,7 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KNOWN = os.path.join(ROOT, "wasm", "known_differences.txt")
 MODES = ("wasm", "wasm-tir")
 REASONS = ("errno", "dev-full", "process", "descriptors", "enosys", "signal", "select", "thread",
-           "closed-stdio", "gc", "libm", "unexplained")
+           "closed-stdio", "gc", "libm", "platform", "unexplained")
 FAIL = re.compile(r"^FAIL (\S+) \((\S+)\)$")
 
 

@@ -1,4 +1,4 @@
-# error: class patterns require a concrete subject type; dynamic Any and union subjects are not supported
+# error: class patterns require a concrete subject type; union subjects are not supported
 from dataclasses import dataclass
 
 

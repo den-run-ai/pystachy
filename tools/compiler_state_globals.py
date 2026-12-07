@@ -25,7 +25,7 @@ cached_run.BUILD_ENV cached_run.CPU_FIELDS cached_run.KEYED_ENV
 cache_toolchain.SYSTEM_INPUTS
 driver.COMPILER_SOURCES driver.CPUID driver.LLJIT_LLVM driver.RTPARTS
 dynamic.XCMP dynamic.XOPS dynamic.BINOPS dynamic.UNOPS dynamic.CMPOPS
-dynamic.BINDUNDERS dynamic.BUILTIN dynamic_proof.BUILTIN_KINDS dynamic_proof.BUILTIN_PAYLOADS
+dynamic.BINDUNDERS dynamic.BUILTIN dynamic.BUILTIN_BOXES dynamic.CALLABLE_BUILTIN_CLASSES dynamic.ROUNDINGS dynamic.RUNTIME_ATTR_EXTRA dynamic.RUNTIME_ATTR_TYPES dynamic_proof.BUILTIN_KINDS dynamic_proof.BUILTIN_PAYLOADS
 dynamic_proof.BOX_TAGS expressions.ORDERS expressions.CMPDUNDERS
 ir.NONUMS ir.NOVALS ir.NOLABELS ir.OPERAND_KINDS
 dynamic_proof.NO_TYPES union_state.NO_DOMAINS union_state.NO_NAMES union_state.NO_IMPLICATIONS
@@ -58,14 +58,18 @@ syntax.DCOPTS syntax.EXPRNAMES syntax.STARTS syntax.CMPOPS syntax.AUGOPS syntax.
 unions.ANNTYPES utils.DECRUNS
 """.split())
 
-# These four rewind boundaries have executable removal controls in
+# These rewind boundaries have executable removal controls in
 # test_compiler_state_probe.py. This inventory does not substitute for them.
 REWOUND = {
-    "syntax.LAMBDAS": "restore the entry counter",
+    "syntax.LAMBDAS": "restore the entry counter, or the load's when the next pass reuses the load",
+    "syntax.WRITES": "undo the pass's logged writes into the loaded tree, which the next pass reuses",
+    "syntax.WRITING": "log writes only during a pass: off after each, so loading and other compilations do not",
     "names.RENAMED": "clear class display-name discoveries",
     "specs.LIBS": "truncate appended link libraries to the entry length",
     "specs.LINKDL": "truncate appended dynamic-link requirements to the entry length",
 }
+# The loader rebuilds these with each load; an inference attempt that reuses the load restores the
+# load's copies (loader.restore_tables), so each attempt starts from the tables of its load.
 RESET = {
     "diagnostics.FILES": "loader rebuilds the program file-index space before parsing",
     "diagnostics.DYNFILES": "loader resets file-index opt-ins with the file table",
@@ -120,18 +124,22 @@ WRITERS = {
     # Only fail appends terminal records inside the compiler. The hosted observer's
     # pre-request clear is outside this source inventory; see docs/testing.md.
     "diagnostics.CAPTURED": {"diagnostics.fail"},
-    "diagnostics.FILES": {"loader.Loader.program", "loader.Loader.parse"},
-    "diagnostics.DYNFILES": {"loader.Loader.program", "loader.Loader.pragmas"},
-    "diagnostics.STATICFILES": {"loader.Loader.program", "loader.Loader.pragmas"},
-    "diagnostics.IDINERT": {"loader.Loader.program", "loader.Loader.pragmas"},
-    "diagnostics.INTFILES": {"loader.Loader.program", "loader.Loader.pragmas"},
-    "diagnostics.INTSPANS": {"loader.Loader.program", "loader.Loader.int_spans"},
+    "diagnostics.FILES": {"loader.Loader.program", "loader.Loader.parse", "loader.restore_tables"},
+    "diagnostics.DYNFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
+    "diagnostics.STATICFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
+    "diagnostics.IDINERT": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
+    "diagnostics.INTFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
+    "diagnostics.INTSPANS": {"loader.Loader.program", "loader.Loader.int_spans", "loader.restore_tables"},
     "syntax.LAMBDAS": {"parser.Parser.test1", "driver.compile_program"},
+    "syntax.WRITES": {"syntax.put_kids", "syntax.put_kid", "syntax.add_kid", "syntax.put_kind", "syntax.put_s",
+                      "syntax.put_chk", "syntax.put_mchk", "syntax.put_memo",
+                      "syntax.undo_writes_to", "driver.compile_program"},
+    "syntax.WRITING": {"driver.compile_program"},
     "names.RENAMED": {"program.gen_prepare_program", "pipeline.gen_lower_program", "driver.compile_program"},
-    "names.ENUMCLASSES": {"loader.Loader.program", "loader.enum_classes"},
-    "names.NESTED": {"loader.Loader.program", "loader.hoist_nested"},
-    "names.LOCALWHY": {"loader.Loader.program", "loader.local_classes"},
-    "names.ORDERED": {"loader.Loader.program", "loader.functools_classes"},
+    "names.ENUMCLASSES": {"loader.Loader.program", "loader.enum_classes", "loader.restore_tables"},
+    "names.NESTED": {"loader.Loader.program", "loader.hoist_nested", "loader.restore_tables"},
+    "names.LOCALWHY": {"loader.Loader.program", "loader.local_classes", "loader.restore_tables"},
+    "names.ORDERED": {"loader.Loader.program", "loader.functools_classes", "loader.restore_tables"},
     "program_cache.ACTIVE": {"program_cache.start", "program_cache.stop"},
     "program_cache.VALID": {"program_cache.start", "program_cache._record", "program_cache.tracked_kind",
                             "program_cache.track_source", "program_cache.track_static", "program_cache.track_layout"},
@@ -144,10 +152,10 @@ WRITERS = {
     "program_cache.LAYOUTS": {"program_cache.start"},
     "program_cache.STATIC_MEMO": {"program_cache.track_static", "program_cache._load_memo"},
     "program_cache.MEMO_ROOT": {"program_cache._load_memo"},
-    "specs.LIBS": {"lower_module.gen_cextern", "driver.compile_program", "driver.main"},
+    "specs.LIBS": {"lower_module.gen_cextern", "driver.compile_program", "driver.main", "dynamic.gen_tried_back"},
     # CDLL emits ffi.load_library even without foreign symbols. Its builtin
     # appends the same per-pass requirement as @extern; compile_program rewinds it.
-    "specs.LINKDL": {"lower_module.gen_cextern", "builtins.gen_builtin", "driver.compile_program"},
+    "specs.LINKDL": {"lower_module.gen_cextern", "builtins.gen_builtin", "driver.compile_program", "dynamic.gen_tried_back"},
     "specs.GLUE": {"loader.Loader.load"},
     "specs.SPECSHOW": {"templates.gen_specialize", "templates.gen_member_spec"},
     "specs.MODULES": {"driver.runtime_ir", "driver.prefer_program_ffi"},

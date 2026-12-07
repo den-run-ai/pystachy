@@ -828,8 +828,9 @@ static type of the value selects its copy as the program compiles, with CPython'
   an opaque object that it can pass to `deepcopy()`. A dict cannot be given as `deepcopy()`'s
   memo.
 - In a module compiled with [dynamic `Any`](../docs/dynamic-any.md), an `Any` value that holds a
-  number, a str, `None`, a list, a dict or a tuple is copied as above
-  ([test](../tests/programs/library/lib_copy_any.py)); one that holds an object, an iterator or
+  number, a str, `None`, a list, a dict, a tuple, a set or a frozenset is copied as above
+  ([test](../tests/programs/library/lib_copy_any.py),
+  [sets](../tests/programs/inference/dynany_set_copy.py)); one that holds an object, an iterator or
   (for `deepcopy()`) a function raises `TypeError`, where CPython copies it
   ([deviation](../tests/deviations/lib_copy_any_object.py)).
 - These are compile-time errors: copies of exceptions, of objects of the library's classes

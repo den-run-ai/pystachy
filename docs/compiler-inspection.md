@@ -230,7 +230,8 @@ the recorded completion sequence.
 For example, a failure in LLVM lowering can leave `stage: "finalize"`,
 `active_stage: "lower"` and a complete inventory of finalization-time functions.
 The retained snapshot is still marked `partial`; it is not accepted as a completed
-Lean-checker input. A retry owns a fresh loader, generator and pipeline state.
+Lean-checker input. A retry owns a fresh generator and pipeline state, and reuses
+the loaded program only after the driver has undone the earlier attempt's writes to it.
 Earlier attempts' completion sequences cannot certify a later attempt.
 
 The [typed-IR pipeline](typed-ir.md#pipeline) documents the internal staged API

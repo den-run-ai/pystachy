@@ -31,9 +31,9 @@ import sys
 
 from src.pystachy_compiler.diagnostics import LINES
 from src.pystachy_compiler.machine_ir import WORD_READS
-from src.pystachy_compiler.specs import (CONTAINER_HEADERS, GENCLEAN, GENCMD, GENDONE, GENNAME, GENNEW, GENRET, GENRUN, GENSTATE,
-                                         GENVAL, OP_TEMPS, RTRECORDS, RTSYM, RUNTIME, rt_record_offset)
-from src.pystachy_compiler.utils import atomic_dict, atomic_list, generator_slots, is_tuple, lt, rtll, rtsig, rtsym, tslots
+from src.pystachy_compiler.specs import (CONTAINER_HEADERS, GENCLEAN, GENCMD, GENDONE, GENNAME, GENNEW, GENRET, GENRETP, GENRUN, GENSTATE,
+                                         GENVAL, GENVALP, OP_TEMPS, RTRECORDS, RTSYM, RUNTIME, rt_record_offset)
+from src.pystachy_compiler.utils import atomic_dict, atomic_list, generator_slots, is_tuple, lt, numeric_identity, rtll, rtsig, rtsym, safepoint, tslots
 from wasm.wasi_abi import LIBC_WRAPPERS
 
 # runtime.c's records (RTRECORDS) as wasm32 lays them out: a pointer is four bytes
@@ -110,17 +110,32 @@ class Operand:
         self.v = v
 
 
+# What every Inst starts with, shared: most have no fields, no results or no kept values, and a list or
+# dict of its own for each was three quarters of a module's bytes (by a count of a logging program's
+# 85,000 instructions: 29 of 38 MiB). No code changes them in place (Emitter.module checks it): what
+# adds a field or a target gives its Inst a dict or list of its own first (own_fields, frame_inst)
+NO_NAMES: list[str] = []
+NO_FIELDS: dict[str, str] = {}
+NO_OPERANDS: list[Operand] = []
+
+
 class Inst:
     def __init__(self, op: str):
         self.op = op
-        self.res: list[str] = []
+        self.res: list[str] = NO_NAMES
         self.operator = ""
-        self.fields: dict[str, str] = {}
-        self.args: list[Operand] = []
-        self.targets: list[str] = []
+        self.fields: dict[str, str] = NO_FIELDS
+        self.args: list[Operand] = NO_OPERANDS
+        self.targets: list[str] = NO_NAMES
         self.t = ""
-        self.keep: list[str] = []   # the values a frame keeps during its call (Emitter.spill_sets)
+        self.keep: list[str] = NO_NAMES   # the values a frame keeps during its call (Emitter.spill_sets)
         self.line = 0  # its source line, as diagnostics.LINES numbers lines (0: unknown)
+
+    def own_fields(self) -> dict[str, str]:
+        # its fields, to add one to: a dict of its own
+        if len(self.fields) == 0:
+            self.fields = {}
+        return self.fields
 
     def is_invoke(self) -> bool:
         return len(self.targets) != 0 and self.op in ("rt", "call", "icall", "init", "gen.resume")
@@ -189,7 +204,7 @@ def live_after_blocks(fn: Func, labels: dict[str, int], values: dict[str, int]) 
     count = len(fn.blocks)
     uses: list[set[int]] = [set() for _ in range(count)]
     defs: list[set[int]] = [set() for _ in range(count)]
-    successors: list[set[int]] = [set() for _ in range(count)]
+    successors: list[list[int]] = [[] for _ in range(count)]
     edge_uses: list[set[int]] = [set() for _ in range(count)]
     for b in range(count):
         for i in fn.blocks[b].code:
@@ -203,28 +218,47 @@ def live_after_blocks(fn: Func, labels: dict[str, int], values: dict[str, int]) 
                     if arg.v in values and values[arg.v] not in defs[b]:
                         uses[b].add(values[arg.v])
                 for label in i.targets:
-                    successors[b].add(labels[label])
+                    successors[b].append(labels[label])
                 if i.op == "check":
                     key = i.fields.get("key", "") or i.fields.get("message", "")
-                    successors[b].add(labels[fn.cold[key]])
+                    successors[b].append(labels[fn.cold[key]])
             for name in i.res:
                 if name in values:
                     defs[b].add(values[name])
 
-    live_in = [u.copy() for u in uses]
     live_out = [u.copy() for u in edge_uses]
+    solve_liveness(uses, defs, successors, live_out)
+    return live_out
+
+
+def solve_liveness(uses: list[set[int]], defs: list[set[int]], successors: list[list[int]], live_out: list[set[int]]) -> None:
+    # The least live_out with live_in[b] = uses[b] | (live_out[b] - defs[b]) and live_out[b] the
+    # union of its successors' live_in, from each block's starting live_out (its phis' inputs).
+    # The sets only grow: each round adds what is new in place, as a long function's thousands of
+    # values made a fresh set per block and round most of the emitter's allocation.
+    count = len(uses)
+    live_in = [u.copy() for u in uses]
+    for b in range(count):
+        for v in live_out[b]:
+            if v not in defs[b]:
+                live_in[b].add(v)
+    added: list[int] = []
     changed = True
     while changed:
         changed = False
         for b in range(count - 1, -1, -1):
+            out = live_out[b]
             for succ in successors[b]:
-                live_out[b].update(live_in[succ])
-            before = uses[b] | (live_out[b] - defs[b])
-            if before != live_in[b]:
-                live_in[b] = before
-                changed = True
-
-    return live_out
+                for v in live_in[succ]:
+                    if v not in out:
+                        out.add(v)
+                        if v not in defs[b]:
+                            added.append(v)
+            for v in added:
+                if v not in live_in[b]:
+                    live_in[b].add(v)
+                    changed = True
+            added.clear()
 
 
 def reference_type(t: str) -> bool:
@@ -241,19 +275,27 @@ def register_colors(fn: Func, labels: dict[str, int], locals_: dict[str, int], t
     edges: dict[int, set[int]] = {idx: set() for idx in values.values()}
     for b in range(count):
         live = live_out[b].copy()
-        phis: set[int] = set()
-        for j in range(len(fn.blocks[b].code) - 1, -1, -1):
-            inst = fn.blocks[b].code[j]
-            written = {values[name] for name in inst.res if name in values}
+        phis: list[int] = []
+        code = fn.blocks[b].code
+        for j in range(len(code) - 1, -1, -1):
+            inst = code[j]
+            written = [values[name] for name in inst.res if name in values]
             if inst.op == "phi":
-                phis.update(written)
+                phis += written
                 continue
-            read = {values[arg.v] for arg in inst.args if arg.v in values}
+            read = [values[arg.v] for arg in inst.args if arg.v in values]
             # An operation can write a result before its final operand read (e.g. vtuple.make).
-            interfere(edges, written, live | read | written, types)
-            live.difference_update(written)
-            live.update(read)
-        interfere(edges, phis, live | phis, types)
+            for dst in written:
+                interfere(edges, dst, live, types)
+                interfere_list(edges, dst, read, types)
+                interfere_list(edges, dst, written, types)
+            for v in written:
+                live.discard(v)
+            for v in read:
+                live.add(v)
+        for dst in phis:
+            interfere(edges, dst, live, types)
+            interfere_list(edges, dst, phis, types)
 
     slots = [-1] * len(types)
     packed: list[int] = []
@@ -264,27 +306,43 @@ def register_colors(fn: Func, labels: dict[str, int], locals_: dict[str, int], t
     # Color the most constrained values first. Keep the original allocation order on ties.
     order = sorted([(-len(edges[k]), k) for k in edges])
     colors: dict[int, list[int]] = {I32: [], I64: [], F64: []}
+    # taken[slot] == k: a neighbor of k already holds slot (one list for all k, no set per value)
+    taken = [-1] * len(packed)
     for pair in order:
         k = pair[1]
         wt = types[k]
-        taken = {slots[other] for other in edges[k]}
+        for other in edges[k]:
+            if slots[other] >= 0:
+                taken[slots[other]] = k
         for slot in colors[wt]:
-            if slot not in taken:
+            if taken[slot] != k:
                 slots[k] = slot
                 break
         if slots[k] < 0:
             slots[k] = len(packed)
             colors[wt].append(len(packed))
             packed.append(wt)
+            taken.append(-1)
     return (slots, packed)
 
 
-def interfere(edges: dict[int, set[int]], written: set[int], live: set[int], types: list[int]) -> None:
-    for dst in written:
-        for src in live:
-            if dst != src and types[dst] == types[src]:
-                edges[dst].add(src)
-                edges[src].add(dst)
+def interfere(edges: dict[int, set[int]], dst: int, live: set[int], types: list[int]) -> None:
+    # (dst's register cannot be any of live's of its Wasm type)
+    near = edges[dst]
+    wt = types[dst]
+    for src in live:
+        if src != dst and types[src] == wt and src not in near:
+            near.add(src)
+            edges[src].add(dst)
+
+
+def interfere_list(edges: dict[int, set[int]], dst: int, others: list[int], types: list[int]) -> None:
+    near = edges[dst]
+    wt = types[dst]
+    for src in others:
+        if src != dst and types[src] == wt and src not in near:
+            near.add(src)
+            edges[src].add(dst)
 
 
 class ClassDecl:
@@ -316,12 +374,17 @@ class Module:
         self.objects: list[str] = []
         self.compared: dict[str, bool] = {}
         self.hashed: dict[str, bool] = {}
+        # dynamic Any's comparisons through a class's own methods (Gen.one: @o.ne.<class>; Gen.xobj:
+        # @o.x.<class>), which runtime.c reaches through pys_obj_cmp(-1 - id, ...)
+        self.unequal: dict[str, bool] = {}
+        self.crossed: dict[str, bool] = {}
         self.holes: dict[int, str] = {}
         self.keykinds: dict[str, str] = {}
         self.builtkinds: dict[str, str] = {}
         self.funcs: list[Func] = []
         self.plain_generators: dict[str, int] = {}
         self.files: list[str] = []  # the source files that a line's index names (lines section)
+        self.rtdatas: list[str] = []   # the runtime's data the module names (RTDATA), imported by address
 
     def set_object_tables(self, objects: dict[str, int], compared: dict[str, bool], hashed: dict[str, bool]) -> None:
         # Descriptors hold the numeric ID, independent of declaration or attribute order.
@@ -343,6 +406,13 @@ class Module:
         self.objects = names
         self.compared = compared
         self.hashed = hashed
+
+    def set_dynamic_tables(self, unequal: dict[str, bool], crossed: dict[str, bool]) -> None:
+        for cls in list(unequal) + list(crossed):
+            if cls not in self.objects or cls not in self.classes:
+                raise Refused(f"no object dispatch ID for {cls}")
+        self.unequal = unequal
+        self.crossed = crossed
 
 
 def unquote(text: str, at: int) -> tuple[str, int]:
@@ -471,6 +541,8 @@ def instruction(text: str) -> Inst:
         k += 1
     ins = Inst(text[at:k])
     ins.res = res
+    ins.fields = {}
+    ins.targets = []
     at = k
     # an operator, bare, then NAME=VALUE fields
     while at < len(text) and text[at] == " " and not text.startswith(" (", at) and not text.startswith(" -> ", at) \
@@ -570,6 +642,10 @@ def parse(text: str) -> Module:
         compared = {c: True for c in object_table(m.attrs.get("compared", "[]"), "compared")}
         hashed = {c: True for c in object_table(m.attrs.get("hashed", "[]"), "hashed")}
         m.set_object_tables(objects, compared, hashed)
+    if "unequal" in m.attrs or "crossed" in m.attrs:
+        unequal = {c: True for c in object_table(m.attrs.get("unequal", "[]"), "unequal")}
+        crossed = {c: True for c in object_table(m.attrs.get("crossed", "[]"), "crossed")}
+        m.set_dynamic_tables(unequal, crossed)
     return m
 
 
@@ -663,6 +739,8 @@ def declaration(m: Module, line: str) -> None:
         f = fields(line, at, len(line))
         m.keykinds[name] = f.get("kind", "")
         m.builtkinds[name] = f.get("built", "")
+    elif keyword == "rtdata":
+        m.rtdatas.append(name)
     elif keyword == "root":
         if not name or at != len(line):
             raise Refused("invalid global root declaration")
@@ -738,6 +816,33 @@ def wasm_type(ll: str) -> int:
     raise Refused(f"values of LLVM type {ll}")
 
 
+# A promoting int (python-int, int+): {i64 lo, ptr hi}, a 64-bit value or, with hi set, a wide one.
+# Its value is two locals, %v (lo) and %v.hi (hi, a reference the collector must see); calls pass
+# and return both, its memory holds lo at 0 and hi at 8, and the runtime returns one through a
+# pointer to a 16-byte result (wasm32's C ABI for a struct, which the emitter's frame holds)
+BIG = "int+"
+BIG_LL = "{i64, ptr}"
+HI = ".hi"
+SRET = "%wasm.sret"
+BIG_ROOT = "getelementptr inbounds ({i64, ptr}, ptr "   # (a promoting int global's hi word, a root)
+BIG_ROOT_END = ", i32 0, i32 1)"
+
+
+def wasm_types(t: str) -> list[int]:
+    # the WebAssembly values that carry a typed-IR value of type t
+    if t == BIG:
+        return [I64, I32]
+    return [wasm_type(value_ll(t))]
+
+
+def size_align(ll: str) -> tuple[int, int]:
+    # the bytes and alignment of an LLVM type in wasm32's memory
+    if ll == BIG_LL:
+        return 16, 8
+    size = access(ll)[3]
+    return size, size
+
+
 def value_ll(t: str) -> str:
     # the LLVM type of a typed-IR value of type t (None as a value: a null pointer)
     return "ptr" if t == "None" else "ptr" if t.startswith("&") else lt(t)
@@ -790,17 +895,27 @@ class Import:
         self.sym = sym
         self.ll = ll
         self.typ = typ
+        self.sret = ll[0] == BIG_LL   # (its result through a pointer, its first parameter)
 
 
 # The public promise starts at the handle. Its optional send and throw slots
 # precede the private resume label, function-table index, source slots and spills.
 def promise_words(m: Module) -> int:
-    return generator_slots("protocol" in m.attrs, False, False)
+    # (as lowering's promise_slots: send and throw's words, a promoting int's hi words GENVALP and
+    # GENRETP, and in a module with dynamic values a yielded number's identity box after them)
+    return generator_slots("protocol" in m.attrs, "promoting" in m.attrs, "dynamic" in m.attrs)
+
+
+def identity_word(m: Module) -> int:
+    # the promise's word that holds a yielded number's identity box (-1: none)
+    return generator_slots("protocol" in m.attrs, "promoting" in m.attrs, False) if "dynamic" in m.attrs else -1
 
 
 def frame_inst(op: str, args: list[Operand], result: str = "", t: str = "") -> Inst:
     i = Inst(op)
     i.args = args
+    i.fields = {}
+    i.targets = []
     i.t = t
     if result:
         i.res = [result]
@@ -817,14 +932,19 @@ def frame_store(block: Block, address: str, value: Operand) -> None:
     block.code.append(frame_inst("mach.store", [Operand("%ptr", address), value]))
 
 
-def frame_addresses(block: Block, fn: Func, promise: int) -> None:
-    for name, index in [("%wasm.value", GENVAL), ("%wasm.return", GENRET), ("%wasm.state", GENSTATE),
-                        ("%wasm.name", GENNAME), ("%wasm.pc", promise), ("%wasm.target", promise + 1)]:
+def frame_addresses(block: Block, fn: Func, promise: int, m: Module) -> None:
+    words = [("%wasm.value", GENVAL), ("%wasm.return", GENRET), ("%wasm.state", GENSTATE),
+             ("%wasm.name", GENNAME), ("%wasm.pc", promise), ("%wasm.target", promise + 1)]
+    if "promoting" in m.attrs:
+        words += [("%wasm.value.hi", GENVALP), ("%wasm.return.hi", GENRETP)]
+    if identity_word(m) >= 0:
+        words.append(("%wasm.identity", identity_word(m)))
+    for name, index in words:
         frame_address(block, name, index)
     at = promise + 2
     for slot in fn.slots:
         frame_address(block, slot, at)
-        at += 1
+        at += 2 if fn.slots[slot] == BIG else 1  # (a promoting int's two words)
 
 
 def spill_type(i: Inst, index: int) -> str:
@@ -912,7 +1032,7 @@ def split_generator(fn: Func, resume: Func, target_slot: str, m: Module) -> Func
         raise Refused(f"generator initial suspension in {fn.name}")
     spills = generator_spills(fn, labels)
     promise = promise_words(m)
-    first_spill = promise + 2 + len(fn.slots)
+    first_spill = promise + 2 + sum([2 if fn.slots[slot] == BIG else 1 for slot in fn.slots])
     words: dict[str, int] = {}
     for saved in spills.values():
         for value in saved:
@@ -933,7 +1053,7 @@ def split_generator(fn: Func, resume: Func, target_slot: str, m: Module) -> Func
     alloc = frame_inst("rt", [Operand("int", str(size))], "%wasm.frame", "%ptr")
     alloc.fields["entry"] = "alloc"
     init.code.append(alloc)
-    frame_addresses(init, fn, promise)
+    frame_addresses(init, fn, promise, m)
     init.code.extend(entry.code[:-1])
     frame_store(init, "%wasm.name", start.args[0])
     if "protocol" in m.attrs:
@@ -946,7 +1066,7 @@ def split_generator(fn: Func, resume: Func, target_slot: str, m: Module) -> Func
     dispatch = Block(entry.label)
     resume.blocks.append(dispatch)
     dispatch.code.append(frame_inst("cast", [Operand("%ptr", "%a0")], "%wasm.frame", "%ptr"))
-    frame_addresses(dispatch, fn, promise)
+    frame_addresses(dispatch, fn, promise, m)
     dispatch.code.append(frame_inst("mach.load", [Operand("%ptr", "%wasm.pc")], "%wasm.position", "int"))
     switch = frame_inst("switch", [Operand("int", "%wasm.position")])
     switch.targets = ["wasm.invalid.position"]
@@ -990,18 +1110,29 @@ def split_generator(fn: Func, resume: Func, target_slot: str, m: Module) -> Func
         resume.blocks.append(out)
         for i in block.code:
             if i.op == "gen.yield":
-                if len(i.args) != 1:
+                # (as lowering's gen.yield: a promoting int's hi word, then a number's identity box)
+                if len(i.args) > 3 or (len(i.args) >= 2 and "promoting" not in m.attrs and (len(i.args) == 2 or i.args[1].v != "null")) \
+                        or (len(i.args) == 3 and identity_word(m) < 0):
                     raise Refused(f"generator yield with an extended promise in {fn.name}")
                 frame_store(out, "%wasm.value", i.args[0])
+                if len(i.args) >= 2 and "promoting" in m.attrs:
+                    frame_store(out, "%wasm.value.hi", i.args[1])
+                if len(i.args) == 3:
+                    frame_store(out, "%wasm.identity", i.args[2])
                 save_generator_position(out, spills[block.label], words, positions[block.label])
                 # (GENCLEAN where closing it here runs its code: generator_drops)
                 frame_store(out, "%wasm.state", Operand("int", i.fields.get("cleanup", "0")))
                 out.code.append(frame_inst("ret", []))
             elif i.op == "gen.ret":
-                if len(i.args) > 1:
+                if len(i.args) > 2 or (len(i.args) == 2 and "promoting" not in m.attrs):
                     raise Refused(f"extended generator return in {fn.name}")
                 if i.args:
                     frame_store(out, "%wasm.return", i.args[0])
+                elif fn.attrs.get("gret", "") == "dyn":
+                    # (a bare return in an Any return channel: None's box, as lowering stores it)
+                    frame_store(out, "%wasm.return", Operand("dyn", "@pys_dyn_none_box"))
+                if len(i.args) == 2:
+                    frame_store(out, "%wasm.return.hi", i.args[1])
                 frame_store(out, "%wasm.state", Operand("int", str(GENDONE)))
                 out.code.append(frame_inst("ret", []))
             elif i.op == "gen.promise" and not i.args:
@@ -1175,8 +1306,11 @@ def drop_function(name: str, handle: str, counted: bool, m: Module) -> Func:
 # ---------- emission ----------
 
 class Emitter:
-    def __init__(self, m: Module, standard_exceptions: bool = False, guest_roots: bool = False):
+    def __init__(self, m: Module, standard_exceptions: bool = False, guest_roots: bool = False, release_blocks: bool = False):
         self.m = m
+        # release_blocks: empty each function's blocks once emitted (tools/wasm_from_source.py without a
+        # fallback, whose module nothing reads afterwards; tests read them)
+        self.release_blocks = release_blocks
         self.funcs: list[Func] = []
         self.generator_targets: dict[str, str] = {}
         self.generator_handles: set[str] = set()
@@ -1188,6 +1322,9 @@ class Emitter:
         self.spills = False             # whether this function's calls keep values in frames (spill_sets)
         self.spill_local = -1           # the address of the call frame that keeps them
         self.late: list[str] = []       # kept values whose locals a call's frame needed before their definition
+        self.rtdata_globals: dict[str, int] = {}   # @SYMBOL: the global index of its imported address
+        self.rtdata_refs: list[tuple[int, str]] = []   # constants' words that hold a runtime data address
+        self.dynamic_rows = 0                     # the data offset of the dynamic dispatch rows
         self.types = Types()
         self.imports: dict[str, Import] = {}
         self.import_order: list[str] = []
@@ -1327,13 +1464,23 @@ class Emitter:
                         else:
                             raise Refused(f"ReflField field {f}")
                     self.pad_to(start, rt_record_offset("ReflField", "", PTR))
+            elif dyn_const_shape(c):
+                if not functions:
+                    functions = {fn.name: fn for fn in self.m.funcs}
+                    strings = {data.name for data in self.m.consts if data.kind == "string"}
+                self.dyn_record(c, functions)
+            elif c.kind == "mpz" and c.text.lstrip("-").isdigit():
+                # mpz/mpz.c's magnitude: its signed limb count, then its base-2**30 limbs
+                self.word(int(c.text))
+                for limb in c.items:
+                    self.data.extend(struct.pack("<I", int(limb.v)))
             else:
                 raise Refused(f"constants of kind {c.kind}")
         for g in self.m.order:
             self.align8()
             self.addr[g] = len(self.data)
             t = self.m.globals[g]
-            n = access(value_ll(t))[3]
+            n = size_align(value_ll(t))[0]
             for _ in range(n):
                 self.data.append(0)
         self.align8()
@@ -1357,8 +1504,27 @@ class Emitter:
                     if target not in functions or functions[target].ptypes != params or functions[target].ret != result:
                         raise Refused(f"object callback {target} must take {params} and return {result}")
                     self.callback_ref(target)
+        if self.m.unequal or self.m.crossed:
+            # wasm/reactor.c's DynamicDispatch by class ID: @o.ne.<class> and @o.x.<class>
+            functions = {fn.name: fn for fn in self.m.funcs}
+            self.dynamic_rows = len(self.data)
+            for cls in self.m.objects:
+                if cls in self.m.unequal:
+                    self.function_ref("@o.ne." + cls, [cls, cls], "bool", "object callback", functions)
+                else:
+                    self.ref("null")
+                if cls in self.m.crossed:
+                    self.function_ref("@o.x." + cls, ["int", cls, "dyn"], "int", "object callback", functions)
+                else:
+                    self.ref("null")
         self.root_table = len(self.data)
         for g in self.m.roots:
+            # (a promoting int's root is its hi word, which lowering names by a GEP of its global)
+            hi = g[len(BIG_ROOT):-len(BIG_ROOT_END)] if g.startswith(BIG_ROOT) and g.endswith(BIG_ROOT_END) else ""
+            if hi != "" and self.m.globals.get(hi, "") == BIG:
+                self.relocs.append(len(self.data))
+                self.data.extend(struct.pack("<I", self.addr[hi] + 8))
+                continue
             if g not in self.m.globals or lt(self.m.globals[g]) != "ptr":
                 raise Refused(f"global root requires a pointer slot: {g}")
             self.ref(g)
@@ -1416,14 +1582,62 @@ class Emitter:
         self.data.extend(bytes(4))
 
     def ref(self, name: str) -> None:
-        # a 4-byte address: null, or a constant's (relocated)
+        # a 4-byte address: null, a constant's (relocated), or the runtime's data (RTDATA), which
+        # is in the reactor's memory: the start function stores it (rtdata_refs)
         if name == "null":
             self.data.extend(bytes(4))
         elif name in self.addr:
             self.relocs.append(len(self.data))
             self.data.extend(struct.pack("<I", self.addr[name]))
+        elif name.startswith("@") and name[1:] in self.m.rtdatas:
+            self.rtdata_refs.append((len(self.data), name))
+            self.data.extend(bytes(4))
         else:
             raise Refused(f"a constant's reference to {name}")
+
+    def function_ref(self, target: str, params: list[str], result: str, what: str, functions: dict[str, Func]) -> None:
+        # a C function pointer that the runtime calls: the table index of a program function of
+        # exactly that signature (call_indirect checks it)
+        if target == "null":
+            self.ref("null")
+            return
+        if target not in functions or functions[target].ptypes != params or functions[target].ret != result:
+            raise Refused(f"{what} {target} must take {params} and return {result}")
+        self.callback_ref(target)
+
+    def dyn_record(self, c: Const, functions: dict[str, Func]) -> None:
+        # runtime.c's DynType, Dyn or DynRoleType at wasm32's offsets (RTRECORDS), as
+        # lower_module.lower_data lays out a dynamic constant
+        start = len(self.data)
+        if c.kind == "dyntype":
+            # (refs past those given are null, as rt_record_values makes them)
+            refs = c.refs[:6] + ["null" for _ in range(6 - min(6, len(c.refs)))]
+            nref = 0
+            nword = 0
+            for f in RTRECORDS["DynType"].split():
+                self.pad_to(start, rt_record_offset("DynType", f, PTR))
+                if f in ("iter*", "next*", "len*"):
+                    self.function_ref(refs[nref], ["dyn"], "int" if f == "len*" else "dyn", "DynType callback", functions)
+                    nref += 1
+                elif f.endswith("*"):
+                    self.ref(refs[nref])
+                    nref += 1
+                else:
+                    self.slot(c.items[nword])
+                    nword += 1
+            self.pad_to(start, rt_record_offset("DynType", "", PTR))
+            if len(c.refs) == 7:
+                self.ref(c.refs[6])  # (DynRoleType's role, after its DynType)
+            return
+        self.ref(c.refs[0])  # the box's DynType
+        self.pad_to(start, rt_record_offset("Dyn", "v", PTR))
+        if c.kind == "dynbox":
+            self.ref(c.refs[-1])  # (its payload: that constant's address, zero-extended)
+            self.data.extend(bytes(4))
+        elif c.kind == "dynint":
+            self.word(int(c.items[0].v))
+        else:
+            self.data.extend(float_bytes(c.items[0].v))
 
     def slot(self, v: Operand) -> None:
         # an 8-byte slot of a constant tuple's item: as lower_module.const_slot gives it
@@ -1464,7 +1678,9 @@ class Emitter:
         if sym not in self.imports:
             ll = [rtll(t) for t in rtsig(key)]
             params = [wasm_type(t) for t in ll[1:]]
-            results: list[int] = [] if ll[0] == "void" else [wasm_type(ll[0])]
+            results: list[int] = [] if ll[0] == "void" else [wasm_type(ll[0])] if ll[0] != BIG_LL else []
+            if ll[0] == BIG_LL:
+                params = [I32] + params
             self.imports[sym] = Import(sym, ll, self.types.of(params, results))
             self.import_order.append(sym)
         return self.imports[sym]
@@ -1542,6 +1758,8 @@ class Emitter:
             self.runtime("exit_hook")
         if self.m.objects:
             self.import_table_setter("pys_wasi_set_object_dispatch")
+        if self.m.unequal or self.m.crossed:
+            self.import_table_setter("pys_wasi_set_dynamic_dispatch")
         if self.m.roots:
             self.import_table_setter("pys_wasi_set_global_roots")
         if self.guest_roots:
@@ -1634,9 +1852,9 @@ class Emitter:
             if name not in self.locals:
                 self.late.append(name)   # (defined further on: function emits fn again)
                 continue
-            k = self.locals[name]
-            if k in self.refs and k not in ks:
-                ks.append(k)
+            for k in (self.locals[name], self.locals.get(name + HI, -1)):
+                if k in self.refs and k not in ks:
+                    ks.append(k)
         if not ks:
             return 0
         size = (8 * len(ks) + 15) // 16 * 16
@@ -1680,7 +1898,8 @@ class Emitter:
         out = False
         for blk in fn.blocks:
             for i in blk.code:
-                i.keep = []
+                if i.keep:
+                    i.keep = []
         if not self.guest_roots or fn.name not in self.collecting:
             return out
         values: dict[str, int] = {}
@@ -1698,8 +1917,9 @@ class Emitter:
         uses: list[set[int]] = [set() for _ in range(count)]
         defs: list[set[int]] = [set() for _ in range(count)]
         live_out: list[set[int]] = [set() for _ in range(count)]
-        successors: list[set[int]] = [set() for _ in range(count)]
+        successors: list[list[int]] = [[] for _ in range(count)]
         for bi in range(count):
+            safepoint()
             for i in fn.blocks[bi].code:
                 if i.op == "phi":
                     for j in range(len(i.args)):   # (read at the end of the edge's source)
@@ -1710,22 +1930,12 @@ class Emitter:
                         if v not in defs[bi]:
                             uses[bi].add(v)
                     for label in i.targets:
-                        successors[bi].add(self.bindex[label])
+                        successors[bi].append(self.bindex[label])
                     if i.op == "check":
-                        successors[bi].add(self.bindex[fn.cold[i.fields.get("key", "") or i.fields.get("message", "")]])
+                        successors[bi].append(self.bindex[fn.cold[i.fields.get("key", "") or i.fields.get("message", "")]])
                 for v in self.writes(i, values):
                     defs[bi].add(v)
-        live_in = [u.copy() for u in uses]
-        changed = True
-        while changed:
-            changed = False
-            for bi in range(count - 1, -1, -1):
-                for succ in successors[bi]:
-                    live_out[bi].update(live_in[succ])
-                before = uses[bi] | (live_out[bi] - defs[bi])
-                if before != live_in[bi]:
-                    live_in[bi] = before
-                    changed = True
+        solve_liveness(uses, defs, successors, live_out)
         # A pointer into an object that another kept value or a reference parameter (which no code
         # writes) also points into needs no root of its own: the collector moves nothing and finds an
         # object from any pointer into it (runtime.c's page map). A word's address, a generator's
@@ -1739,6 +1949,7 @@ class Emitter:
                     bases[i.res[0]] = i.args[0].v
         params = {f"%a{j}" for j in range(len(fn.ptypes)) if reference_type(fn.ptypes[j])}
         for bi in range(count):
+            safepoint()  # (each call's sorted copy of the live set: 47 MiB in all for re's sre_match)
             live = live_out[bi].copy()
             code = fn.blocks[bi].code
             for j in range(len(code) - 1, -1, -1):
@@ -1821,6 +2032,10 @@ class Emitter:
 
     def push(self, a: Operand, ll: str) -> None:
         # push operand a as LLVM type ll
+        if ll == BIG_LL:
+            self.push_half(a, 0)
+            self.push_half(a, 1)
+            return
         v = a.v
         wt = wasm_type(ll)
         if v in self.fn.tuple_offsets:
@@ -1847,6 +2062,9 @@ class Emitter:
         elif v.startswith("@"):
             if v in self.addr and wt == I32:
                 self.data_addr(v, 0)
+            elif v in self.rtdata_globals and wt == I32:
+                self.code.append(0x23)  # global.get rt.SYMBOL: the runtime's data address
+                uleb(self.code, self.rtdata_globals[v])
             elif v in self.fnindex and ll == "ptr":
                 # Bound and captured callables store code in heap objects. Read its
                 # relocated table index from a slot populated by the start function.
@@ -1873,9 +2091,13 @@ class Emitter:
             if sym.startswith("getelementptr (i8, ptr @") and sym.endswith(", i64 2)"):
                 sym = sym[len("getelementptr (i8, ptr "):len(sym) - len(", i64 2)")]
                 tag = 2
-            if sym not in self.addr:
+            if sym in self.rtdata_globals and tag == 0:
+                self.code.append(0x23)  # global.get rt.SYMBOL (the runtime's data, as a word)
+                uleb(self.code, self.rtdata_globals[sym])
+            elif sym in self.addr:
+                self.data_addr(sym, tag)
+            else:
                 raise Refused(f"symbol {sym} as a value")
-            self.data_addr(sym, tag)
             self.op(0xAD)
         elif wt == F64:
             self.op(0x44)
@@ -1888,6 +2110,9 @@ class Emitter:
             self.i32c(int(v))
 
     def define(self, name: str, t: str) -> int:
+        if t == BIG:
+            self.local(name + HI, I32, True)
+            return self.local(name, I64, False)
         return self.local(name, wasm_type(value_ll(t)), t not in SCALARS)
 
     def function(self, fn: Func) -> bytearray:
@@ -1895,8 +2120,8 @@ class Emitter:
         # is live across: a second pass declares those values' locals first (spill)
         out = self.emit_function(fn, [])
         if self.late:
-            late = [(name, self.ltypes[self.locals[name]], self.locals[name] in self.refs)
-                    for name in self.late if name in self.locals]
+            late = [(x, self.ltypes[self.locals[x]], self.locals[x] in self.refs)
+                    for name in self.late for x in (name, name + HI) if x in self.locals]
             self.sites.pop()
             out = self.emit_function(fn, late)
             if self.late:
@@ -1919,14 +2144,17 @@ class Emitter:
         self.depth_local = -1
         # (a parameter of type None is not passed, as lowering's IFn.ps: its uses read a null local)
         for j in range(len(fn.ptypes)):
-            if fn.ptypes[j] != "None":
+            if fn.ptypes[j] == BIG:
+                self.local(f"%a{j}", I64, False)
+                self.local(f"%a{j}{HI}", I32, True)
+            elif fn.ptypes[j] != "None":
                 self.local(f"%a{j}", wasm_type(value_ll(fn.ptypes[j])), fn.ptypes[j] not in SCALARS)
         self.nparams = len(self.ltypes)
         for j in range(len(fn.ptypes)):
             if fn.ptypes[j] == "None":
                 self.local(f"%a{j}", I32)
         for s in fn.slots:
-            self.local(s, wasm_type(value_ll(fn.slots[s])), fn.slots[s] not in SCALARS)
+            self.define(s, fn.slots[s])
         for name, wt, ref in late:
             self.local(name, wt, ref)
         self.frame_local = self.scratch(I32) if fn.frame_bytes else -1
@@ -1934,6 +2162,7 @@ class Emitter:
         self.handler_stack = -1
         self.bindex = fn.block_indices()
         self.spills = self.spill_sets(fn)
+        safepoint()  # (a long function's liveness sets are tens of MiB: they go before its code is made)
         self.spill_local = self.scratch(I32) if self.spills else -1
         self.phis = {}
         # Finalization marks functions whose activations can recur with recursion.enter.
@@ -1957,6 +2186,7 @@ class Emitter:
         n = len(fn.blocks)
         self.dispatch_local = -1
         self.structured = self.structure(fn)
+        safepoint()
         if self.structured:
             self.ctx_kind = []
             self.ctx_node = []
@@ -1971,8 +2201,10 @@ class Emitter:
         packed = self.ltypes
         blocks = self.code
         calls = self.site_at
+        safepoint()
         if self.compact_locals:
             self.remap, packed = register_colors(fn, self.bindex, self.locals, self.ltypes)
+            safepoint()
             blocks = bytearray()
             at = 0
             moved: list[int] = []
@@ -2284,6 +2516,8 @@ class Emitter:
                 raise Refused(f"phi in {label} without a value from {here}")
             self.push(p.args[k], value_ll(p.t))
         for j in range(len(phis) - 1, -1, -1):
+            if phis[j].t == BIG:
+                self.set(self.locals[phis[j].res[0] + HI])
             self.set(self.locals[phis[j].res[0]])
 
     def goto(self, label: str, extra_depth: int) -> None:
@@ -2326,6 +2560,8 @@ class Emitter:
     def call_import(self, imp: Import, args: list[Operand]) -> None:
         if len(args) != len(imp.ll) - 1:
             raise Refused(f"call of {imp.sym} with {len(args)} arguments")
+        if imp.sret:
+            self.sret_address()
         for j in range(len(args)):
             self.push(args[j], imp.ll[j + 1])
         self.call_op(0x10)
@@ -2372,7 +2608,29 @@ class Emitter:
             self.goto(i.targets[0], 0)
 
     def result(self, i: Inst, k: int, t: str) -> None:
-        self.set(self.define(i.res[k], t))
+        lo = self.define(i.res[k], t)
+        if t == BIG:
+            self.set(self.locals[i.res[k] + HI])  # (the stack holds lo, then hi)
+        self.set(lo)
+
+    def sret_address(self) -> None:
+        # the 16 bytes of this function's frame where the runtime returns a promoting int
+        self.get(self.frame_local)
+        self.i32c(self.fn.tuple_offsets[SRET])
+        self.op(0x6A)
+
+    def push_half(self, a: Operand, half: int) -> None:
+        # one word of a promoting int: lo (0), an i64, or hi (1), a pointer
+        if a.v in ("null", "zeroinitializer"):
+            if half == 0:
+                self.i64c(0)
+            else:
+                self.i32c(0)
+            return
+        name = a.v + HI if half == 1 else a.v
+        if not a.v.startswith("%") or a.v in self.fn.slots or a.v + HI not in self.locals:
+            raise Refused(f"value {a.v} used before it is defined")
+        self.get(self.locals[name])
 
     def address(self, a: Operand) -> None:
         # a computed address (an i32 value)
@@ -2432,7 +2690,14 @@ class Emitter:
                 kind = self.m.keykinds.get(h, "0") if h != "" else "0"
                 args = [key_kind_operand(kind)] + args[1:]
             self.call_import(imp, args)
-            if imp.ll[0] != "void":
+            if imp.sret:
+                if len(i.res) > 0:
+                    self.sret_address()
+                    self.mem(0x29, 3, 0)  # i64.load: lo
+                    self.sret_address()
+                    self.mem(0x28, 2, 8)  # i32.load: hi
+                    self.result(i, 0, BIG)
+            elif imp.ll[0] != "void":
                 if len(i.res) == 0:
                     self.op(0x1A)
                 else:
@@ -2448,8 +2713,8 @@ class Emitter:
                     self.push(a, value_ll(a.t))
             if op == "icall":
                 self.indirect_calls = True
-                params = [wasm_type(value_ll(a.t)) for a in args if a.t != "None"]
-                results: list[int] = [] if i.t == "None" else [wasm_type(value_ll(i.t))]
+                params = [w for a in args if a.t != "None" for w in wasm_types(a.t)]
+                results: list[int] = [] if i.t == "None" else wasm_types(i.t)
                 self.push(i.args[0], "ptr")
                 self.call_op(0x11)  # call_indirect expects the index after the arguments
                 uleb(self.code, self.types.of(params, results))
@@ -2518,8 +2783,12 @@ class Emitter:
         elif op == "ret.none":
             self.restore_frame()
             if self.fn.ret == "dyn":
-                raise Refused("dynamic values")
-            if self.fn.ret != "None":
+                # (None as a dynamic value: its constant box, as lowering returns it)
+                if "@pys_dyn_none_box" not in self.rtdata_globals:
+                    raise Refused("a dynamic None without the runtime's box (rtdata pys_dyn_none_box)")
+                self.code.append(0x23)  # global.get rt.pys_dyn_none_box
+                uleb(self.code, self.rtdata_globals["@pys_dyn_none_box"])
+            elif self.fn.ret != "None":
                 self.i32c(0)
             self.op(0x0F)
         elif op == "br":
@@ -2604,6 +2873,22 @@ class Emitter:
                 self.push(a, "i64")
                 self.op(0xB9)  # (f64.convert_i64_s)
             self.result(i, 0, i.t)
+        elif op == "select" and i.t == BIG:
+            for half in (0, 1):
+                self.push_half(i.args[1], half)
+                self.push_half(i.args[2], half)
+                self.push(i.args[0], "i1")
+                self.op(0x1B)
+            self.result(i, 0, BIG)
+        elif op in ("big.make", "big.lo", "big.hi"):
+            # (lowering's insertvalue and extractvalue: a promoting int's two words)
+            if op == "big.make":
+                self.push(i.args[0], "i64")
+                self.push(i.args[1], "ptr")
+                self.result(i, len(i.res) - 1, BIG)
+            else:
+                self.push_half(i.args[0], 0 if op == "big.lo" else 1)
+                self.result(i, 0, "int" if op == "big.lo" else "%ptr")
         elif op == "select":
             ll = value_ll(i.t)
             self.push(i.args[1], ll)
@@ -2648,6 +2933,15 @@ class Emitter:
                 if key not in [str(k) for k in range(len(members))]:
                     raise Refused(f"field {key} of {element}")
                 self.i32c(self.member_offset(members, int(key)))
+            elif element in RECORD_ELEMENTS:
+                # field k of runtime.c's DynType or ReflRec (maddr("dyntype" or "classrec", t, k)),
+                # at wasm32's offset (RTRECORDS)
+                record = RECORD_ELEMENTS[element]
+                fs = RTRECORDS[record].split()
+                key = i.args[1].v
+                if key not in [str(k) for k in range(len(fs))]:
+                    raise Refused(f"field {key} of {element}")
+                self.i32c(rt_record_offset(record, fs[int(key)], PTR))
             else:
                 if element not in ("int", "%ptr", "%byte"):
                     raise Refused(f"mach.addr element {element}")
@@ -2956,6 +3250,20 @@ class Emitter:
         a = i.args[0]
         k = self.slot_target(a)
         ll = value_ll(i.t)
+        if i.t == BIG:
+            if k >= 0:
+                self.get(k)
+                self.get(self.locals[a.v + HI])
+            else:
+                for at, opcode, align in ((0, 0x29, 3), (8, 0x28, 2)):
+                    if a.v.startswith("@") and a.v in self.m.globals:
+                        self.code.extend(b"\x23\x00")  # global.get env.data
+                        self.mem(opcode, align, self.addr[a.v] + at)
+                    else:
+                        self.address(a)
+                        self.mem(opcode, align, at)
+            self.result(i, 0, BIG)
+            return
         if k >= 0:
             self.get(k)
         elif a.v.startswith("@") and a.v in self.m.globals:
@@ -2972,6 +3280,22 @@ class Emitter:
         v = i.args[1]
         k = self.slot_target(a)
         ll = value_ll(v.t)
+        if v.t == BIG:
+            if k >= 0:
+                self.push(v, BIG_LL)
+                self.set(self.locals[a.v + HI])
+                self.set(k)
+                return
+            for half, opcode, align in ((0, 0x37, 3), (1, 0x36, 2)):
+                if a.v.startswith("@") and a.v in self.m.globals:
+                    self.code.extend(b"\x23\x00")  # global.get env.data
+                    self.push_half(v, half)
+                    self.mem(opcode, align, self.addr[a.v] + 8 * half)
+                else:
+                    self.address(a)
+                    self.push_half(v, half)
+                    self.mem(opcode, align, 8 * half)
+            return
         if k >= 0:
             self.push(v, wasm_ll(self.ltypes[k], ll))
             self.set(k)
@@ -3006,8 +3330,8 @@ class Emitter:
     def member_offset(self, ms: list[str], k: int) -> int:
         at = 0
         for j in range(k + 1):
-            size = access(ms[j])[3]
-            at = (at + size - 1) // size * size
+            size, align = size_align(ms[j])
+            at = (at + align - 1) // align * align
             if j < k:
                 at += size
         return at
@@ -3016,9 +3340,9 @@ class Emitter:
         at = 0
         most = 1
         for t in self.members(c):
-            size = access(t)[3]
-            at = (at + size - 1) // size * size + size
-            most = max(most, size)
+            size, align = size_align(t)
+            at = (at + align - 1) // align * align + size
+            most = max(most, align)
         return max(most, (at + most - 1) // most * most)
 
     def install_callbacks(self) -> None:
@@ -3047,6 +3371,8 @@ class Emitter:
             j += 1
         if self.m.objects:
             self.register_table("pys_wasi_set_object_dispatch", self.object_rows, len(self.m.objects))
+        if self.m.unequal or self.m.crossed:
+            self.register_table("pys_wasi_set_dynamic_dispatch", self.dynamic_rows, len(self.m.objects))
 
     def register_table(self, sym: str, offset: int, count: int) -> None:
         self.code.extend(b"\x23\x00")  # global.get env.data
@@ -3062,6 +3388,12 @@ class Emitter:
             self.install_callbacks()
         else:
             self.code = bytearray([0])
+        for offset, sym in self.rtdata_refs:
+            # (a constant's reference to the runtime's data: its address, which the runtime exports)
+            self.code.extend(b"\x23\x00")  # global.get env.data
+            self.code.append(0x23)  # global.get rt.SYMBOL
+            uleb(self.code, self.rtdata_globals[sym])
+            self.mem(0x36, 2, offset)  # i32.store
         if self.m.roots:
             # Start hands the reactor the table address. The loader relocates its
             # entries before pys_wasi_run uses them to initialize the collector.
@@ -3084,16 +3416,28 @@ class Emitter:
         if attrs.get("version", TEXT_VERSION) != TEXT_VERSION:
             # (a text written for another version may mean something else: tools/typed_ir_text.py)
             raise Refused(f"a module text of version {attrs['version']}, where this emitter reads version {TEXT_VERSION}")
-        for flag in ("dynamic", "promoting", "rtmode", "extension", "debuglines"):
+        for flag in ("rtmode", "extension", "debuglines"):
             if flag in attrs:
                 raise Refused(f"module attribute {flag}")
-        for table in ("unequal", "crossed", "unsupported"):
+        for table in ("unsupported",):
             if table in attrs and attrs[table] != "[]":
                 raise Refused(f"module attribute {table}")
+        if "dynamic" in attrs and "pys_dyn_none_box" not in self.m.rtdatas:
+            self.m.rtdatas.append("pys_dyn_none_box")  # (None's box, which lowering names as it lowers)
+        for fn in self.m.funcs:
+            if "dynamic" in attrs and fn.attrs.get("kind", "def") == "def":
+                identity_params(fn)
+            addressed_slots(fn)
+            safepoint()
         self.funcs = generator_functions(self.m, self.generator_targets, self.generator_handles)
         self.rooted = self.rooted_functions()
         self.lay_out_data()
         self.collect_imports()
+        # The runtime exports each data symbol's address as a global; the program imports those it
+        # names after env.data, rt.pys_recursion_state and, with frames or handlers, rt.__stack_pointer.
+        first = 3 if self.stack_frames or self.catches else 2
+        for k in range(len(self.m.rtdatas)):
+            self.rtdata_globals["@" + self.m.rtdatas[k]] = first + k
         tag_type = self.types.of([I32], []) if self.catches else -1
         for sym in self.import_order:
             self.fnindex[sym] = len(self.fnindex)
@@ -3103,24 +3447,33 @@ class Emitter:
             callback = kind == "class" and fn.name in self.callbacks
             if (kind not in ("def", "block") and not callback) or "export" in fn.attrs or "extern" in fn.attrs:
                 raise Refused(f"function {fn.name} of kind {kind}")
-            params = [wasm_type(value_ll(t)) for t in fn.ptypes if t != "None"]
-            results: list[int] = [] if fn.ret == "None" else [wasm_type(value_ll(fn.ret))]
+            params = [w for t in fn.ptypes if t != "None" for w in wasm_types(t)]
+            results: list[int] = [] if fn.ret == "None" else wasm_types(fn.ret)
             own.append(self.types.of(params, results))
             self.fnindex[fn.name] = len(self.fnindex)
         if "@main.init" not in self.fnindex:
             raise Refused("no @main.init")
+        if len(NO_NAMES) + len(NO_FIELDS) + len(NO_OPERANDS) > 0:
+            raise RuntimeError("internal error: an instruction changed the lists all instructions start with")
         bodies: list[bytearray] = []
         for fn in self.funcs:
             bodies.append(self.function(fn))
-        if self.callbacks or self.m.roots or self.guest_roots:
+            # (nothing reads an emitted function's instructions again, nor the values its calls keep,
+            # Inst.keep: its name, signature and attributes stay for the functions after it)
+            if self.release_blocks:
+                fn.blocks = []
+            safepoint()
+        if self.callbacks or self.m.roots or self.guest_roots or self.rtdata_refs:
             own.append(self.types.of([], []))
             bodies.append(self.initializer())
+        if len(NO_NAMES) + len(NO_FIELDS) + len(NO_OPERANDS) > 0:
+            raise RuntimeError("internal error: an instruction changed the lists all instructions start with")
         out = bytearray(b"\x00asm\x01\x00\x00\x00")
         section(out, 1, self.types.encode())
         imp = bytearray()
         stack = self.stack_frames or self.catches
         table = self.indirect_calls or len(self.callbacks) != 0
-        uleb(imp, 3 + len(self.import_order) + int(stack) + int(self.catches) + int(table))
+        uleb(imp, 3 + len(self.m.rtdatas) + len(self.import_order) + int(stack) + int(self.catches) + int(table))
         name_bytes(imp, "env")
         name_bytes(imp, "memory")
         imp.append(0x02)
@@ -3142,6 +3495,12 @@ class Emitter:
             imp.append(0x03)
             imp.append(I32)
             imp.append(0x01)  # mutable global shared with the reactor
+        for sym in self.m.rtdatas:
+            name_bytes(imp, "rt")
+            name_bytes(imp, sym)
+            imp.append(0x03)
+            imp.append(I32)
+            imp.append(0x00)
         if self.catches:
             name_bytes(imp, "env")
             name_bytes(imp, "pystachy_exception")
@@ -3169,7 +3528,7 @@ class Emitter:
         exp.append(0x00)
         uleb(exp, self.fnindex["@main.init"])
         section(out, 7, exp)
-        if self.callbacks or self.m.roots or self.guest_roots:
+        if self.callbacks or self.m.roots or self.guest_roots or self.rtdata_refs:
             start = bytearray()
             uleb(start, len(self.import_order) + len(self.funcs))
             section(out, 8, start)
@@ -3296,7 +3655,79 @@ def const_size(c: Const) -> int:
         return rt_record_offset("ReflName", "", PTR) * len(c.refs)
     if c.kind == "classfields":
         return rt_record_offset("ReflField", "", PTR) * (len(c.refs) // 2)
+    if dyn_const_shape(c):
+        if c.kind == "dyntype":
+            return rt_record_offset("DynType", "", PTR) + PTR * max(0, len(c.refs) - 6)
+        return rt_record_offset("Dyn", "", PTR)
+    if c.kind == "mpz":
+        return 8 + 4 * len(c.items)
     raise Refused(f"constants of kind {c.kind}")
+
+
+def identity_params(fn: Func) -> None:
+    # dynamic Any's identity ABI (utils.identity_abi, lowering.gen_lower): in a module with
+    # dynamic values, a def also takes the identity box of each numeric parameter (%aid<j>) and,
+    # where it returns a number, %idret, after its own parameters, as its calls pass them. They
+    # become parameters %a<k> past its own, so that its type, locals and roots include them
+    names: dict[str, str] = {}
+    n = len(fn.ptypes)
+    for j in range(n):
+        if fn.ptypes[j] != "None" and numeric_identity(fn.ptypes[j]):
+            names[f"%aid{j}"] = f"%a{len(fn.ptypes)}"
+            fn.ptypes.append("dyn")
+    if fn.ret != "None" and numeric_identity(fn.ret):
+        names["%idret"] = f"%a{len(fn.ptypes)}"
+        fn.ptypes.append("dyn")
+    if not names:
+        return
+    for block in fn.blocks:
+        for ins in block.code:
+            for a in ins.args:
+                if a.v in names:
+                    a.v = names[a.v]
+
+
+# machine IR's records, which mach.addr addresses a field of: their runtime.c records
+RECORD_ELEMENTS = {"dyntype": "DynType", "classrec": "ReflRec"}
+
+# the operations whose first operand names a slot to read or write, as a local can be
+SLOT_ACCESSES = ("mem.load", "mem.store", "mach.load", "mach.store", "store", "landing")
+
+
+def addressed_slots(fn: Func) -> None:
+    # A slot whose address is a value (an identity ABI's &dyn result, which the callee stores
+    # through) cannot be a local: it gets a word of the function's frame on the reactor's stack,
+    # as a fixed tuple does, where loads, stores and the collector's stack scan reach it
+    escaped: list[str] = []
+    for block in fn.blocks:
+        for ins in block.code:
+            for k in range(len(ins.args)):
+                v = ins.args[k].v
+                if v in fn.slots and v not in escaped and not (k == 0 and ins.op in SLOT_ACCESSES):
+                    escaped.append(v)
+    for v in escaped:
+        words = 2 if fn.slots[v] == BIG else 1
+        del fn.slots[v]
+        fn.tuple_offsets[v] = fn.frame_bytes
+        fn.tuple_words[v] = words
+        fn.frame_bytes += 8 * words
+    # the 16 bytes where the runtime returns a promoting int (Import.sret), where any call does
+    if any(ins.op == "rt" and ins.t == BIG for block in fn.blocks for ins in block.code):
+        fn.tuple_offsets[SRET] = fn.frame_bytes
+        fn.tuple_words[SRET] = 2
+        fn.frame_bytes += 16
+
+
+def dyn_const_shape(c: Const) -> bool:
+    # a dynamic constant as dynamic.py makes it: a DynType (six refs, a seventh for a role; three
+    # words), a box of a constant (dynbox) or of an int or float literal
+    if c.kind == "dyntype":
+        return len(c.refs) <= 7 and len(c.items) == 3
+    if c.kind == "dynbox":
+        return len(c.refs) >= 1 and len(c.items) == 0
+    if c.kind in ("dynint", "dynfloat"):
+        return len(c.refs) == 1 and len(c.items) == 1
+    return False
 
 
 def wasm_ll(wt: int, ll: str) -> str:

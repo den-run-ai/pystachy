@@ -1,0 +1,6 @@
+NotImplementedError vars() of a type through Any is not supported
+NotImplementedError vars() of a function through Any is not supported
+NotImplementedError vars() of Branchy is not supported: the order its __init__ assigns attributes in is not known at compile time (an assignment in a branch, a loop or a property's setter) (#486)
+NotImplementedError vars() of a Tagged object through Any is not supported: its attribute tags holds a list[str], which cannot become an Any value
+['x']
+[exit 0]

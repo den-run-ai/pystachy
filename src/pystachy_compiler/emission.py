@@ -56,6 +56,8 @@ def gen_err(self, msg: str) -> None:
         raise Rejoin()
     if len(self.newhints) > 0 and not self.final:
         raise Rejoin()  # (an error after a join may come of the narrower type it widens: see Rejoin)
+    if self.declined_here > 0:
+        raise Rejoin()  # (or of an attempt that a function declined where it was made: redeclined)
     if self.newlate:
         # (or of a hierarchy that code made a specialization of a class in, late_sub: the next pass
         # makes it before code is compiled, and reports the error if it stays)
@@ -154,7 +156,6 @@ def gen_save(self) -> Frame:
     fr.reflcopies = self.reflcopies
     fr.stmtexpr = self.stmtexpr
     fr.dmemo = self.dmemo
-    fr.dmemot = self.dmemot
     fr.n = self.n
     fr.cur = self.cur
     fr.term = self.term
@@ -218,7 +219,6 @@ def gen_restore(self, fr: Frame) -> None:
     self.reflcopies = fr.reflcopies
     self.stmtexpr = fr.stmtexpr
     self.dmemo = fr.dmemo
-    self.dmemot = fr.dmemot
     self.n = fr.n
     self.cur = fr.cur
     self.term = fr.term
@@ -1118,6 +1118,7 @@ def gen_decide_hole(self, k: int, t: str, read: bool = True) -> None:
     # decided but at the placeholder (its local's slot and the reads of it, a template's return:
     # Gen.settle gives those the type decided). read: a use may have read it so; a
     # comprehension's list has none before its items decide it
+    self.undo_hole(k)
     self.holes[k] = t
     i = self.holeops[k]
     fn = self.holefns[k]
@@ -1377,8 +1378,8 @@ def machine_primitive(self, name: str, vals: list[Val]) -> Val:
         n = 0
         if name == "words":
             n = int(a[0]) if a[0].isdigit() else 0
-            if n < 1 or n > 16:
-                self.err("_rt.words() takes the count of words, from 1 to 16, as an int literal")
+            if n < 1 or n > 256:
+                self.err("_rt.words() takes the count of words, from 1 to 256, as an int literal")
         else:
             if not a[0].startswith("@rec.") or a[0][5:] not in RTRECORDS:
                 self.err("_rt.local() takes a record of the runtime (RTRECORDS) as a str literal")

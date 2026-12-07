@@ -19,12 +19,21 @@ def values():
 for v in values():
     print(v)
 `;
-// (the direct emitter refuses a module that opts in to dynamic Any, #1746: LLVM builds it)
-const refused = "# pystachy: dynamic-any\n";
-const generator = refused + source + generatorBody;
+const generator = source + generatorBody;
+
+// Compile through LLVM: WASM_DIRECT=0 makes the direct emitter refuse every module, as no Python
+// construct is sure to stay refused (#1746). Both frontends read it when they start.
+async function viaLLVM(compile) {
+  process.env.WASM_DIRECT = "0";
+  try {
+    return await compile();
+  } finally {
+    delete process.env.WASM_DIRECT;
+  }
+}
 
 test("LLVM fallback catches Python exceptions and lets host errors escape", async t => {
-  const script = `${refused}from codemode import call
+  const script = `from codemode import call
 
 def parse():
     try:
@@ -38,7 +47,7 @@ try:
 except BaseException as e:
     print("caught", str(e))
 `;
-  const artifact = await createCompiler()(script);
+  const artifact = await viaLLVM(() => createCompiler()(script));
   assert.equal(artifact.backend, "llvm");
   const run = createRunner();
   const directory = await mkdtemp(join(tmpdir(), "pystachy-command-eh-"));
@@ -76,14 +85,14 @@ test("source strings and a generator fallback call the host once per run", async
   const timedOptions = { ...options, executionTimeoutMs: 2000 };
   assert.equal(await direct(source, timedOptions), 0);
   assert.equal(await direct(source, options), 0);
-  await assert.rejects(direct(generator, options), { code: 3 });
+  await assert.rejects(viaLLVM(() => direct(generator, options)), { code: 3 });
   await assert.rejects(runPython("print(unknown_name)\n", options), { code: 1 });
   assert.equal(calls, 2);
-  assert.equal(await runPython(generator, timedOptions), 0);
+  assert.equal(await viaLLVM(() => runPython(generator, timedOptions)), 0);
 
   await writeFile(path, generator);
   const build = spawnSync("wasm/build.sh", ["tir", path, wasm], {
-    env: { ...process.env, WASM_TIR_LOG: log }, encoding: "utf8",
+    env: { ...process.env, WASM_TIR_LOG: log, WASM_DIRECT: "0" }, encoding: "utf8",
   });
   assert.equal(build.status, 0, build.stderr);
   assert.match(await readFile(log, "utf8"), / refused: /);
@@ -108,10 +117,11 @@ print(os.environ[name])
   const output = await open(path, "w");
   t.after(() => output.close());
   for (const backend of ["direct", "llvm"]) {
-    const artifact = await compile((backend === "direct" ? "" : refused) + stateful + generatorBody);
+    const build = () => compile(stateful + generatorBody);
+    const artifact = await (backend === "direct" ? build() : viaLLVM(build));
     assert.ok(artifact.module instanceof WebAssembly.Module);
     assert.equal(artifact.backend, backend);
-    if (backend === "llvm") assert.match(artifact.refusal, /^tir_wasm: refused: .*dynamic/);
+    if (backend === "llvm") assert.match(artifact.refusal, /^tir_wasm: refused: WASM_DIRECT=0/);
     else assert.equal(artifact.refusal, null);
     for (const reply of ["first", "second"]) {
       const tools = new Map([["lookup", previous => {
@@ -123,7 +133,9 @@ print(os.environ[name])
   }
   assert.equal(await readFile(path, "utf8"), "first\n42\nsecond\n42\nfirst\n42\nsecond\n42\n");
   await assert.rejects(compile("print(unknown_name)\n"), { code: 1, message: /unknown_name/ });
-  await assert.rejects(createCompiler({ fallback: false })(generator), { code: 3, message: /refused: .*dynamic/ });
+  await assert.rejects(viaLLVM(() => createCompiler({ fallback: false })(generator)), { code: 3, message: /refused: WASM_DIRECT=0/ });
+  // dynamic Any's modules are emitted directly
+  assert.equal((await createCompiler({ fallback: false })("# pystachy: dynamic-any\n" + stateful)).backend, "direct");
 });
 
 test("Python's recursion limit, not the host's stack, ends deep recursion on both routes", async t => {
@@ -148,7 +160,7 @@ except RecursionError:
   t.after(() => output.close());
   const tools = new Map([["leaf", () => "7"]]);
   for (const backend of ["direct", "llvm"]) {
-    const artifact = await createCompiler()(backend === "direct" ? program : refused + program);
+    const artifact = await (backend === "direct" ? createCompiler()(program) : viaLLVM(() => createCompiler()(program)));
     assert.equal(artifact.backend, backend);
     assert.equal(await createRunner()(artifact.module, { tools, stdout: output.fd }), 0);
   }
@@ -220,6 +232,28 @@ except BaseException:
   assert.equal(await readFile(err, "utf8"), "wasm trap: host tool failed\n");
 });
 
+test("a memory limit ends a program that outgrows it with MemoryError on both routes", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pystachy-memory-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const out = join(dir, "out"), err = join(dir, "err");
+  const stdout = await open(out, "w"), stderr = await open(err, "w");
+  t.after(() => Promise.all([stdout.close(), stderr.close()]));
+  const run = createRunner();
+  const big = "xs = [i for i in range(20_000_000)]\nprint(len(xs))\n";
+  for (const route of ["direct", "llvm"]) {
+    const compile = source => (route === "direct" ? createCompiler()(source) : viaLLVM(() => createCompiler()(source)));
+    const options = memoryLimit => ({ memoryLimit, stdout: stdout.fd, stderr: stderr.fd });
+    const { module, backend } = await compile(big);
+    assert.equal(backend, route);
+    assert.equal(await run(module, options(64 << 20)), 1);
+    const small = (await compile('print("fits")\n')).module;
+    assert.equal(await run(small, options(32 << 20)), 0);
+    await assert.rejects(run(small, options(1 << 20)), { code: "ERR_OUT_OF_RANGE", message: /initial memory/ });
+  }
+  assert.equal(await readFile(out, "utf8"), "fits\nfits\n");
+  assert.equal(await readFile(err, "utf8"), "MemoryError\n".repeat(2));
+});
+
 test("a JSON tool result runs directly with the typed decoder", async t => {
   const source = await readFile(new URL("../bench/startup/wasm_json_filter.py", import.meta.url), "utf8");
   const { module, backend } = await createCompiler({ fallback: false })(source + `
@@ -272,8 +306,12 @@ test("the frontend built as Wasm compiles in this process as the native one does
   t.after(() => output.close());
   const compilers = ["build/wasm/wasm_from_source", "build/wasm/wasm_from_source.wasm"].map(compiler => createCompiler({ compiler }));
   const tools = new Map([["lookup", key => `item ${key}`]]);
-  for (const program of [source, generator, "import json\nprint(json.dumps({'a': [1, 2.5, None]}))\n"]) {
-    const [native, wasm] = await Promise.all(compilers.map(compile => compile(program)));
+  const platform = await readFile("tests/programs/library/platform_target.py", "utf8");
+  const platformOutput = (await readFile("tests/programs/library/platform_target.out", "utf8")).replace(/\[exit 0\]\n$/, "");
+  for (const program of [source, generator, "import json\nprint(json.dumps({'a': [1, 2.5, None]}))\n", platform, null]) {
+    // (null: the generator through LLVM, where both frontends give the same refusal)
+    const compileAll = () => Promise.all(compilers.map(compile => compile(program ?? generator)));
+    const [native, wasm] = await (program === null ? viaLLVM(compileAll) : compileAll());
     assert.equal(wasm.backend, native.backend);
     assert.equal(wasm.refusal, native.refusal);
     for (const artifact of [native, wasm]) assert.equal(await createRunner()(artifact.module, { tools, stdout: output.fd }), 0);
@@ -284,7 +322,44 @@ test("the frontend built as Wasm compiles in this process as the native one does
     assert.equal(errors[1].message, errors[0].message);
   }
   assert.equal(await readFile(join(dir, "out"), "utf8"),
-    "item α\nitem α\nitem α\n42\nitem α\n42\n" + '{"a": [1, 2.5, null]}\n'.repeat(2));
+    "item α\nitem α\nitem α\n42\nitem α\n42\n" + '{"a": [1, 2.5, null]}\n'.repeat(2) + platformOutput.repeat(2) + "item α\n42\n".repeat(2));
+});
+
+// The frontend built as Wasm collects only at the compiler's safe points (wasm/build.sh compiler-wasm):
+// a compile that imports logging, which took 1.06 GiB of heap without collecting, collects and stays
+// under 200 MiB; and collecting at every safe point (PYSTACHY_GC_STRESS) changes no module it writes
+test("the frontend built as Wasm collects at its safe points", {
+  skip: !(existsSync("build/wasm/wasm_from_source.wasm") && existsSync("build/wasm/wasm_from_source")) &&
+    "wasm/build.sh emitter and compiler-wasm build them",
+}, async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pystachy-wasm-gc-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  // (the CLI's compile, whose runtime reports its collections under PYSTACHY_GC=stats)
+  const compile = async (compiler, name, text, env = {}) => {
+    // (snippet_*: a file named for a module it imports would shadow that module)
+    const file = join(dir, `snippet_${name}.py`);
+    await writeFile(file, text);
+    // (no FALLBACK.ll: code mode's compile, which releases the typed IR as the backend consumes it)
+    const args = [file, join(dir, `snippet_${name}.${basename(compiler)}.out`)];
+    const home = new URL("..", import.meta.url).pathname;
+    const options = { env: { ...process.env, PYSTACHY_HOME: home, ...env }, encoding: "utf8" };
+    const result = compiler.endsWith(".wasm")
+      ? spawnSync(process.execPath, ["--no-warnings", "wasm/run.mjs", compiler, ...args], options)
+      : spawnSync(compiler, args, options);
+    assert.equal(result.status, 0, result.stderr);
+    return { stderr: result.stderr, module: await readFile(args[1]) };
+  };
+  const logging = 'import logging\nlogging.basicConfig(level=logging.INFO)\nlogging.getLogger("x").info("%d", 1)\nprint("ok")\n';
+  const { stderr } = await compile("build/wasm/wasm_from_source.wasm", "logging", logging, { PYSTACHY_GC: "stats" });
+  const [, collections, peak] = /gc: (\d+) collections, [\d.]+ ms; heap peak ([\d.]+) MiB/.exec(stderr);
+  assert.ok(Number(collections) > 0, stderr);
+  assert.ok(Number(peak) < 200, stderr);
+  for (const [name, text] of [["tool", source], ["json", "import json\nprint(json.dumps({'a': [1, 2.5, None]}))\n"]]) {
+    const stressed = await compile("build/wasm/wasm_from_source.wasm", name, text, { PYSTACHY_GC_STRESS: "1", PYSTACHY_GC: "stats" });
+    assert.match(stressed.stderr, /gc: [1-9]\d* collections/);
+    const native = await compile("build/wasm/wasm_from_source", name, text);
+    assert.deepEqual(stressed.module, native.module);
+  }
 });
 
 test("both frontends import a snippet's modules from a relative working directory", async t => {
@@ -374,4 +449,28 @@ test("uncaught errors in direct programs print CPython's tracebacks", async t =>
   const snippet = "def f(x: int) -> int:\n    return 10 // x\n\nprint(f(0))\n";
   assert.equal(await createCodeMode({ fallback: false })(snippet, { stderr: err.fd }), 1);
   assert.equal(await readFile(join(dir, "err"), "utf8"), 'Traceback (most recent call last):\n  File "<codemode>.py", line 4, in <module>\n  File "<codemode>.py", line 2, in f\nZeroDivisionError: integer division or modulo by zero\n');
+});
+
+test("tools may answer with promises on both routes", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pystachy-async-tools-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const out = join(dir, "out"), err = join(dir, "err");
+  const stdout = await open(out, "w"), stderr = await open(err, "w");
+  t.after(() => Promise.all([stdout.close(), stderr.close()]));
+  const program = `from codemode import call
+print(call("lookup", "a") + call("lookup", "b"))
+`;
+  const lookup = key => new Promise(resolve => setTimeout(() => resolve(key.toUpperCase()), 5));
+  const run = createRunner();
+  for (const route of ["direct", "llvm"]) {
+    const { module, backend } = await (route === "direct" ? createCompiler()(program) : viaLLVM(() => createCompiler()(program)));
+    assert.equal(backend, route);
+    const options = tool => ({ tools: new Map([["lookup", tool]]), stdout: stdout.fd, stderr: stderr.fd });
+    assert.equal(await run(module, { ...options(lookup), executionTimeoutMs: 5000 }), 0);
+    assert.equal(await run(module, options(async () => { throw new Error("async tool failed"); })), 134);
+    await assert.rejects(run(module, { ...options(() => new Promise(() => {})), executionTimeoutMs: 50 }),
+      { code: "ERR_SCRIPT_EXECUTION_TIMEOUT" });
+  }
+  assert.equal(await readFile(out, "utf8"), "AB\nAB\n");
+  assert.equal(await readFile(err, "utf8"), "wasm trap: async tool failed\n".repeat(2));
 });

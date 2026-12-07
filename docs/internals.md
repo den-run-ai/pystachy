@@ -85,9 +85,19 @@ or create another specialization while resolving, retain the existing inference 
 Each specialization request owns its in-progress keys and borrows `selfcls`, source
 location, library mode and diagnostic context. These unwind on success, error and
 `Rejoin`. Completed semantic tables remain owned by the current `Gen`; an interrupted
-pass is discarded, not rolled back for reuse. Retries still create a fresh `Gen`, and
-inspection still uses fresh workers. Captured diagnostics belong to the observer and
-retain a copy of their context across internal retries.
+pass is discarded, not rolled back for reuse, with one exception. Where an optional attempt
+(`Gen.xtry`) fails in a function body, the body is compiled again with that attempt declined,
+from the state its compile started from (`Gen.tried`): `Gen.tried_back` takes back what the
+body called, compiled, specialized, declared and decided, the global and placeholder types it
+gave and its syntax writes, and the pass goes on. A body that made a class or a function this
+cannot take back restarts the program as before. `tools/test_compiler_state_decline.py` checks
+that both compile the same IR. Retries still create a fresh `Gen`, and
+inspection still uses fresh workers. Retries reuse the loaded program, though: an attempt
+writes into its syntax tree only through `syntax`'s logged writers (`put_kids` and the others,
+enforced by `tools/check_node_writes.py`), and the driver undoes those writes and restores the
+load's file-index tables (`loader.restore_tables`) before the next attempt. A restart that changes
+what the loader reads (optional-import handlers) loads the program again. Captured
+diagnostics belong to the observer and retain a copy of their context across internal retries.
 
 Ordinary single-inheritance hierarchies carry a class tag. Base-typed instance-method calls
 select a concrete implementation, then reuse method specialization for that receiver.
@@ -347,9 +357,10 @@ the method (`hook_prop`). Where the method's value is not of the field's type, t
 rejected if an object of the class or of a derived one may lack the field: `fl_fields` records
 those fields per class (`ClassInfo.funset`), with `super().__init__()` assigning what the
 base's `__init__` surely does. `getattr()` with a default and `hasattr()` wrap these lookups in
-the handler they already use for a getter. A program that reaches such a handler without
-exception handling is compiled again with it on, as a dynamic slice is (`NeedSliceEH`). A class
-without the method compiles to the IR it compiled to before.
+the handler they already use for a getter. A program that defines such a method, or reads
+`getattr()` or `hasattr()` and defines a property, has exception handling on from the start, as
+one whose dynamic slices may take a user object's `__iter__` does. A class without the method
+compiles to the IR it compiled to before.
 
 **Dynamic values.** Opt-in `Any` values use immutable `{DynType *, payload}` boxes.
 The `DynType` identifies the Python type and payload layout; compiler-generated helpers
@@ -925,7 +936,8 @@ pystachy-timing<TAB>stage<TAB>elapsed-seconds
 
 Frontend phases are `load`, `prepare`, `discover`, `analysis`, `optimize`,
 `finalize` and `lower`, prefixed with `program.` or `runtime.`. `program.attempt`
-includes one inference attempt; retries repeat phase names. `program.frontend`
+includes one inference attempt; retries repeat phase names, all but `load` when they
+reuse the loaded program. `program.frontend`
 contains all attempts. Runtime lookup, frontend, LLVM build, code generation and
 shared linking are separate records, as are the precompiled AOT runtime's
 specialization, split, code generation and interface (`runtime.aot_*`). AOT also
@@ -958,11 +970,12 @@ This fixed point catches disagreements that affect self-compilation; differentia
 provide the broader behavior check. See [testing](testing.md) for the commands.
 
 Stage 2's own `ir` of the compiler must also infer its types in one attempt
-(`tools/self_compile_once.sh` counts its `program.attempt` records). A restart compiles the whole
-program again, so a variable, field or return that holds two types in the compiler's source can
+(`tools/self_compile_once.sh` counts its `program.attempt` records). A restart runs every frontend
+phase on the whole program again, so a variable, field or return that holds two types in the compiler's source can
 double every self-compilation. `python3 tools/inference_restarts.py [PROGRAM.py]` runs the hosted
 compiler and names each restart's kind, the error that raised it and the joins it found; rename or
-annotate what it names.
+annotate what it names. Its `--record` and `--compare` modes do the same for the corpus
+([inference restarts](testing.md#inference-restarts)).
 
 `pystachy build FILE.py -o EXE --emit-ir RAW.ll` retains the same raw module that
 `PYSTACHY_DEBUG_LINES=1 pystachy ir FILE.py` emits, with the build's line tables (none with

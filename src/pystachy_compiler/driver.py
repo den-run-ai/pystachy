@@ -6,16 +6,17 @@ import tempfile
 import time
 from typing import Callable, TypeVar, overload
 from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_cache
-from src.pystachy_compiler.diagnostics import MAXNEST, RAW, ClassBoxes, NeedHandlers, NeedHierarchy, NeedSliceEH, Rejoin, TupleBoxes, fail
+from src.pystachy_compiler.diagnostics import MAXNEST, RAW, ClassBoxes, NeedHandlers, NeedHierarchy, Rejoin, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text
-from src.pystachy_compiler.loader import Loader
+from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
 from src.pystachy_compiler.lower_module import OBJHOOKS, OBJHOOKS_MAIN, address_runtime_ir, jit_alloc, unprofiled_generators
+from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import RENAMED
 from src.pystachy_compiler.parser import Parser
 from src.pystachy_compiler.source_lines import PROGRAM, SourceLines, wanted
 from src.pystachy_compiler.specs import JIT_INLINE, LIBS, LINKDL, MODULES, OPTS, PLATFORM
-from src.pystachy_compiler.syntax import LAMBDAS
+from src.pystachy_compiler.syntax import LAMBDAS, WRITES, WRITING, undo_writes
 from src.pystachy_compiler.utils import optimizations, timing_end, timing_start
 try:
     # A native-only primitive; the CPython-hosted compiler asks its signal module.
@@ -113,23 +114,133 @@ COMPILER_SOURCES: list[str] = [
 BackendResult = TypeVar("BackendResult")
 
 
+class Facts:
+    # What one attempt at a program's IR compiles with, as the attempts before it decided
+    # (compile_program): an attempt is a function of the program and these alone
+    # (tools/inference_restarts.py --oracle compiles once from a program's last ones, #1804).
+    # An attempt reads them and extends some in place (Gen.hierarchies, Gen.tlate, and Gen.hints
+    # where it compiles one function again: local_again).
+    def __init__(self) -> None:
+        # the optional imports whose except clauses an attempt keeps at run time (Loader.keeps),
+        # and that it keeps none, as after an attempt that kept some failed (Loader.nokeep)
+        self.keeps: dict[str, bool] = {}
+        self.nokeep = False
+        # the joins found (Gen.hints), the methods compiled without a declined specialization
+        # (Gen.xnot) and the narrowings of class tuples that functions need (Gen.xwant)
+        self.hints: dict[str, str] = {}
+        self.xnot: dict[str, bool] = {}
+        self.xwant: dict[str, bool] = {}
+        self.passes = 0  # attempts that found joins alone; after JOINS of them none widens (Gen.final)
+        # In a program that uses dynamic Any, the code of modules that neither opt in nor are imported
+        # by one that does tracks no numeric identity (Gen.identity_modules), until an attempt finds a
+        # crossing that could carry one (Gen.identity_event): the program is then compiled from the
+        # start with every module tracking it (idfull), as if that split had never been tried.
+        self.idfull = False
+        self.idtry = True
+        self.hierarchies: dict[str, bool] = {}
+        # (the specializations of subclasses whose own __init__ is a template that code made: Gen.tlate)
+        self.tlate: dict[str, list[str]] = {}
+        # The files of modules that opt in to dynamic Any whose classes are read as class boxes, not
+        # as typed class objects (Gen.class_value_static): each one whose typed reads an attempt did
+        # not compile with (ClassBoxes), after which the program is compiled from the start, as if
+        # those reads had never been typed.
+        self.clsany: dict[int, bool] = {}
+
+    def inferred(self) -> None:
+        # forget what earlier attempts inferred under choices that have since changed
+        self.hints = {}
+        self.xnot = {}
+        self.xwant = {}
+        self.passes = 0
+
+    def learn(self, g: Gen, ld: Loader, retry: Rejoin) -> bool:
+        # what retry, which ended g's attempt (whose loader is ld), adds; whether the next attempt
+        # loads the program again
+        if isinstance(retry, NeedHandlers):
+            for k in ld.newkeeps:
+                self.keeps[k] = True
+            return True
+        if isinstance(retry, NeedHierarchy):
+            # Class-template instances may now be nominal classes. Recompute joins
+            # and declined dynamic adapters against those layouts; only the monotone
+            # class-name registry survives alongside the identity/EH policy.
+            self.inferred()
+        elif isinstance(retry, ClassBoxes):
+            # (the monotone class-name registry survives, as the identity restart below keeps it)
+            for index in g.clsused:
+                self.clsany[index] = True
+            self.inferred()
+            self.idfull = False
+            self.idtry = True
+        elif g.idevent != "" and not self.idfull:
+            if self.idtry and len(g.idhint) > 0 and g.idhinted:
+                # (retry today's dependency closure before full tracking; a crossing between
+                # two modules that neither is hinted crosses the same way there: idhinted)
+                self.idtry = False
+            else:
+                self.idfull = True
+            self.inferred()
+        else:
+            for k in g.newhints:
+                self.hints[k] = g.newhints[k]
+            if len([k for k in g.newx if k not in self.xnot]) == 0 and len([k for k in g.newwant if k not in self.xwant]) == 0:
+                self.passes += 1
+            for k in g.newx:
+                self.xnot[k] = True
+            for k in g.newwant:
+                self.xwant[k] = True
+        return False
+
+    def untried(self) -> None:
+        # A failed optional-import handler attempt: the next compiles from the start keeping none;
+        # the object's class and inherited methods are unchanged on every attempt.
+        self.keeps = {}
+        self.nokeep = True
+        self.inferred()
+        self.idfull = False
+        self.idtry = True
+        self.hierarchies = {}
+        self.tlate = {}
+        self.clsany = {}
+
+
+def attempt_gen(facts: Facts, dirs: list[str], ext: str) -> Gen:
+    # the code generator of one attempt at a program's IR, compiling with facts
+    g = Gen()
+    g.ext = ext
+    g.libdir = dirs[-1] if len(dirs) > 0 else ""
+    g.prefix = host_text(os.path.realpath(dirs[-1] + "/..")) if len(dirs) > 0 else ""
+    g.moddirs = [host_text(os.path.realpath(d)) for d in dirs]
+    g.hints = facts.hints
+    g.xnot = facts.xnot
+    g.xwant = facts.xwant
+    g.hierarchies = facts.hierarchies
+    g.tlate = facts.tlate
+    g.final = facts.passes >= JOINS
+    g.idfull = facts.idfull
+    g.idtry = facts.idtry
+    g.clsany = facts.clsany
+    return g
+
+
 @overload
-def compile_program(path: str, src: str, dirs: list[str], ext: str, backend: None = None) -> str: ...
+def compile_program(path: str, src: str, dirs: list[str], ext: str, backend: None = None, target: str = "") -> str: ...
 
 
 @overload
 def compile_program(path: str, src: str, dirs: list[str], ext: str,
-                    backend: Callable[[Gen], BackendResult]) -> BackendResult: ...
+                    backend: Callable[[Gen], BackendResult], target: str = "") -> BackendResult: ...
 
 
 def compile_program(path: str, src: str, dirs: list[str], ext: str,
-                    backend: Callable[[Gen], BackendResult] | None = None) -> str | BackendResult:
+                    backend: Callable[[Gen], BackendResult] | None = None, target: str = "") -> str | BackendResult:
     # the program's IR: where a join finds a location's inferred type too narrow for a value the
     # program stores to it (Gen.join_hint), the program is compiled again with the union of both
     # types, as if annotated, until no join widens one (at most JOINS passes after the first).
     # Where a comparison method's call with an Any value does not compile, it is compiled again
-    # without that call (Gen.xnot: each such pass adds a method, so these passes count toward no
-    # limit). Unsupported iteration protocol bodies use the same per-method retry
+    # without that call (Gen.xnot): the function whose body made it, in the same pass, from the
+    # state its compile started from (Gen.redeclined), or else the program (such passes count
+    # toward no limit). Unsupported iteration protocol bodies use the same per-method retry
     # registry, but their replacement arms raise an explicit compatibility error. Where a
     # function with isinstance() tests of class tuples does not compile, it is compiled again
     # with those tests narrowing to the classes' union (Gen.xwant; these passes count toward no
@@ -142,60 +253,42 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # inherited class method keeps its actual class (Gen.inherit). Neither can fall
     # back to a base representation: doing so silently changes observable Python
     # behavior. Unsupported storage or method bodies report their own diagnostics.
-    keeps: dict[str, bool] = {}
-    nokeep = False
-    hints: dict[str, str] = {}
-    xnot: dict[str, bool] = {}
-    xwant: dict[str, bool] = {}  # (the narrowings of class tuples that functions need: Gen.xwant)
+    facts = Facts()
     lambdas = LAMBDAS[0]
     libs = len(LIBS)
     linkdl = len(LINKDL)
-    passes = 0
-    # In a program that uses dynamic Any, the code of modules that neither opt in nor are imported
-    # by one that does tracks no numeric identity (Gen.identity_modules), until a pass finds a
-    # crossing that could carry one (Gen.identity_event): the program is then compiled from the
-    # start with every module tracking it (idfull), as if that split had never been tried.
-    idfull = False
-    idtry = True
-    slice_eh = False
-    # A NamedTuple's objects are boxed as Any values in a program whose isinstance(x, tuple) tests
-    # were compiled for a tuple's box alone (TupleBoxes): the tests then accept those objects too
-    # and leave x an Any value (Gen.ntboxes)
-    ntboxes = False
-    hierarchies: dict[str, bool] = {}
-    # (the specializations of subclasses whose own __init__ is a template that code made: Gen.tlate)
-    tlate: dict[str, list[str]] = {}
-    # The files of modules that opt in to dynamic Any whose classes are read as class boxes, not
-    # as typed class objects (Gen.class_value_static): each one whose typed reads a pass did not
-    # compile with (ClassBoxes), after which the program is compiled from the start, as if those
-    # reads had never been typed.
-    clsany: dict[int, bool] = {}
+    # The program as its loader built it, which an attempt after the first reuses rather than
+    # parsing it again: syntax.WRITES logs what an attempt writes into its tree, and undo_writes
+    # restores the tree (see syntax.put_kids). A restart that changes what the loader reads (keeps,
+    # nokeep) loads the program again.
+    ld = Loader(dirs)
+    mods: list[Mod] = []
+    reload = True
+    fresh = True  # (ld has loaded nothing)
+    parsed = lambdas  # (LAMBDAS[0] after the load)
+    tables = LoadedTables()  # (and its file-index tables)
     while True:
         attempt = timing_start()
-        g = Gen()
-        g.ext = ext
-        g.eh = slice_eh
-        g.ntboxes = ntboxes
-        g.libdir = dirs[-1] if len(dirs) > 0 else ""
-        g.prefix = host_text(os.path.realpath(dirs[-1] + "/..")) if len(dirs) > 0 else ""
-        g.moddirs = [host_text(os.path.realpath(d)) for d in dirs]
-        g.hints = hints
-        g.xnot = xnot
-        g.xwant = xwant
-        g.hierarchies = hierarchies
-        g.tlate = tlate
-        g.final = passes >= JOINS
-        g.idfull = idfull
-        g.idtry = idtry
-        g.clsany = clsany
-        ld = Loader(dirs)
-        ld.ext = ext
-        ld.keeps = keeps
-        ld.nokeep = nokeep
+        g = attempt_gen(facts, dirs, ext)
+        if reload and not fresh:
+            ld = Loader(dirs)
+        if reload:
+            ld.platform = target if target != "" else PLATFORM
+            ld.ext = ext
+            ld.keeps = facts.keeps
+            ld.nokeep = facts.nokeep
+        fresh = False
         try:
-            loaded = timing_start()
-            mods = ld.program(path, src)
-            timing_end("program.load", loaded)
+            if reload:
+                WRITES.clear()
+                loaded = timing_start()
+                mods = ld.program(path, src)
+                timing_end("program.load", loaded)
+                parsed = LAMBDAS[0]
+                tables = loaded_tables()
+            else:
+                restore_tables(tables)
+            WRITING[0] = True
             # Alternate backends take the finalized IR before LLVM consumes its
             # bodies. Keep their optional LLVM fallback inside the same retry scope.
             if backend is None:
@@ -209,83 +302,33 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                     # Other backends may return or decline without consuming anything.
                     RENAMED.clear()
             diagnostics.TRIAL = False
+            WRITES.clear()
             return result
         except Rejoin as retry:
+            reload = facts.learn(g, ld, retry)
             if isinstance(retry, NeedHandlers):
-                for k in ld.newkeeps:
-                    keeps[k] = True
                 diagnostics.TRIAL = True
-            elif isinstance(retry, NeedHierarchy):
-                # Class-template instances may now be nominal classes. Recompute joins
-                # and declined dynamic adapters against those layouts; only the monotone
-                # class-name registry survives alongside the identity/EH policy.
-                hints = {}
-                xnot = {}
-                xwant = {}
-                passes = 0
-            elif isinstance(retry, ClassBoxes):
-                # (the monotone class-name registry survives, as the identity restart below keeps it)
-                for index in g.clsused:
-                    clsany[index] = True
-                hints = {}
-                xnot = {}
-                xwant = {}
-                passes = 0
-                idfull = False
-                idtry = True
-                slice_eh = False
-                ntboxes = False
-            elif isinstance(retry, NeedSliceEH):
-                slice_eh = True
-            elif isinstance(retry, TupleBoxes):
-                ntboxes = True
-            elif g.idevent != "" and not idfull:
-                if idtry and len(g.idhint) > 0:
-                    idtry = False  # retry today's dependency closure before full tracking
-                else:
-                    idfull = True
-                hints = {}
-                xnot = {}
-                xwant = {}
-                passes = 0
-            else:
-                for k in g.newhints:
-                    hints[k] = g.newhints[k]
-                if len([k for k in g.newx if k not in xnot]) == 0 and len([k for k in g.newwant if k not in xwant]) == 0:
-                    passes += 1
-                for k in g.newx:
-                    xnot[k] = True
-                for k in g.newwant:
-                    xwant[k] = True
         except Exception:
+            WRITES.clear()
             if not diagnostics.TRIAL:
                 raise
-            # A failed optional-import handler pass retries without those handlers;
-            # the object's class and inherited methods are unchanged on every pass.
-            nokeep = True
+            reload = True
             diagnostics.TRIAL = False
-            keeps = {}
-            hints = {}
-            xnot = {}
-            xwant = {}
-            passes = 0
-            idfull = False
-            idtry = True
-            slice_eh = False
-            ntboxes = False
-            hierarchies = {}
-            tlate = {}
-            clsany = {}
+            facts.untried()
         finally:
+            WRITING[0] = False  # (also where an error ends the compilation: no other one logs)
             timing_end("program.attempt", attempt)
         # (as parsing and lowering found them: the next pass numbers lambdas and
-        # lists C libraries as the first did; Loader.program rebuilds its file-index space)
-        LAMBDAS[0] = lambdas
+        # lists C libraries as the first did, or reuses the load and its count of lambdas;
+        # Loader.program rebuilds its file-index space)
+        LAMBDAS[0] = lambdas if reload else parsed
         RENAMED.clear()
         while len(LIBS) > libs:
             LIBS.pop()
         while len(LINKDL) > linkdl:
             LINKDL.pop()
+        if not reload:
+            undo_writes()
 
 
 def runtime_ir(path: str, src: str, cache: bool) -> str:
@@ -873,6 +916,7 @@ def print_usage(err: bool) -> None:
         "       pystachy ext NAME.py [-o NAME.abi3.so]  compile to a CPython extension module (abi3, CPython 3.12+)",
         "                    [--abi abi3t]      for CPython 3.15+, GIL and free-threaded",
         "       pystachy ir FILE.py [-o OUT.ll]  emit LLVM IR",
+        "                    [--target-platform wasi] fold platform tests for a Wasm program",
         "       pystachy check FILE.py           only parse it, with the checks CPython makes before running it",
         "                    [--semantic]       also compile it as ir does, without LLVM, and report its first error",
         "       pystachy rt runtime.py [-o OUT.ll] emit the LLVM IR of the runtime's part written in the subset",
@@ -911,6 +955,27 @@ def build_options(argv: list[str]) -> list[str]:
             kept.append(a)
         i += 1
     return kept
+
+
+def ir_options(argv: list[str]) -> tuple[list[str], str]:
+    # The Wasm LLVM route still uses the selected compiler, with the target made explicit before
+    # imports and platform branches are decided. This changes no native command or global setting.
+    kept = argv[:3]
+    target = ""
+    i = 3
+    while i < len(argv):
+        if argv[i] == "-o" and i + 1 < len(argv):
+            kept.extend(argv[i:i + 2])
+            i += 2
+        elif argv[i] == "--target-platform":
+            if target != "" or i + 1 >= len(argv) or argv[i + 1] != "wasi":
+                fail("--target-platform requires wasi, once", 0)
+            target = argv[i + 1]
+            i += 2
+        else:
+            kept.append(argv[i])
+            i += 1
+    return kept, target
 
 
 def ignored_arguments(cmd: str, args: list[str]) -> None:
@@ -989,6 +1054,9 @@ def main() -> None:
     diagnostics.SRC = argv[2]
     if not os.path.exists(diagnostics.SRC):
         fail("file not found", 0)
+    target = ""
+    if cmd == "ir":
+        argv, target = ir_options(argv)
     retained = retained_ir_path(cmd, diagnostics.SRC, argv[3:])
     aotopt = aot_optimization() if cmd == "build" else "2"
     aotprofile = aot_profile() if cmd == "build" else ["", ""]
@@ -1084,7 +1152,7 @@ def main() -> None:
     # (runtime.c); code that the JIT runs has them only where PYSTACHY_DEBUG_LINES=1 asks
     PROGRAM[0] = cmd == "build" or pcroot != ""
     frontend = timing_start()
-    ir = compile_program(diagnostics.SRC, f.read(), dirs, ext)
+    ir = compile_program(diagnostics.SRC, f.read(), dirs, ext, None, target)
     timing_end("program.frontend", frontend)
     f.close()
     if cmd == "check":  # (--semantic: what ir would emit is valid; no LLVM, no output)

@@ -1,0 +1,160 @@
+3
+2
+5
+2
+TypeError object of type 'int' has no len()
+TypeError object of type 'NoneType' has no len()
+10
+1
+h
+30
+b
+o
+IndexError list index out of range
+IndexError tuple index out of range
+l
+IndexError list index out of range
+IndexError tuple index out of range
+é
+20
+b
+é
+10
+1
+h
+IndexError cannot fit 'int' into an index-sized integer
+IndexError cannot fit 'int' into an index-sized integer
+IndexError cannot fit 'int' into an index-sized integer
+IndexError cannot fit 'int' into an index-sized integer
+IndexError cannot fit 'int' into an index-sized integer
+IndexError cannot fit 'int' into an index-sized integer
+TypeError list indices must be integers or slices, not str
+TypeError tuple indices must be integers or slices, not str
+TypeError string indices must be integers, not 'str'
+TypeError list indices must be integers or slices, not float
+TypeError tuple indices must be integers or slices, not float
+TypeError string indices must be integers, not 'float'
+TypeError list indices must be integers or slices, not NoneType
+TypeError tuple indices must be integers or slices, not NoneType
+TypeError string indices must be integers, not 'NoneType'
+one
+KeyError 'missing'
+TypeError 'int' object is not subscriptable
+KeyError slice(1, 2, None)
+KeyError slice(None, None, None)
+TypeError unhashable type: 'list'
+[10, 20, 30]
+héllo
+(1, 'b')
+[10, 20, 30]
+héllo
+(1, 'b')
+[10, 30]
+hlo
+(1,)
+[30, 20, 10]
+olléh
+('b', 1)
+[30]
+o
+('b',)
+[20, 30]
+éllo
+(1,)
+[20, 30]
+éllo
+(1,)
+[20]
+él
+(1,)
+[20, 10]
+éh
+()
+[20]
+é
+()
+[20, 30]
+lo
+()
+[20, 30]
+lo
+()
+[20]
+l
+()
+[20, 10]
+lléh
+('b',)
+[20]
+l
+('b',)
+[]
+
+(1, 'b')
+[]
+
+(1, 'b')
+[]
+
+(1,)
+[30, 20, 10]
+olléh
+()
+[30]
+o
+()
+[10, 20, 30]
+héllo
+()
+[10, 20, 30]
+héllo
+()
+[10, 30]
+hlo
+()
+[]
+
+('b', 1)
+[]
+
+('b',)
+[20, 30]
+éllo
+(1,)
+[20, 30]
+éllo
+(1,)
+[20]
+él
+(1,)
+[20, 10]
+éh
+()
+[20]
+é
+()
+ValueError slice step cannot be zero
+TypeError slice indices must be integers or None or have an __index__ method
+TypeError 'int' object is not subscriptable
+drain 1
+False []
+True
+TypeError 'in <string>' requires string as left operand, not int
+True
+True
+True
+TypeError argument of type 'int' is not iterable
+6 1 [2, 3, 4, 5, 7]
+[2, 3, 4, 5, 7, 'x'] [2, 3, 4, 5, 7]
+[2, 4, 7, None] [2, 3, 4, 5, 7]
+attempt to assign sequence of size 1 to extended slice of size 3
+[8, 0, 5, 8] 3 2
+8 is not in list
+[5]
+5
+{1: 2, 3: 4, 'a': 'b'}
+ValueError dictionary update sequence element #0 has length 3; 2 is required
+TypeError cannot convert dictionary update sequence element #0 to a sequence
+ValueError dictionary update sequence element #0 has length 1; 2 is required
+{1: 2, 3: 4, 'a': 'b'}
+[exit 0]

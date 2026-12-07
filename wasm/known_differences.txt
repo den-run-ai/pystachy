@@ -13,6 +13,7 @@
 #   closed-stdio  a standard descriptor closed at the start is open in the guest
 #   gc            the collector is off: weak references stay alive and dropped files stay open
 #   libm          wasi-libc's libm differs from glibc's in the last place of some results
+#   platform      a native-only fixture selects code for an unsupported platform on WASI
 #   unexplained   a difference not yet diagnosed
 #   #N            a bug that pull request #N fixes
 
@@ -104,3 +105,5 @@ math_more libm
 port_sgp4_api libm
 upstream_math_functions libm
 upstream_math_testfiles libm
+
+platform_tests platform

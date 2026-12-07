@@ -1,0 +1,15 @@
+['A', 'b', 'c'] ['Cherry', 'Banana', 'apple'] Cherry A
+arg -
+arg +
+a+b+c ['a', 'b-c'] A-B-C
+arg 0
+1 0 2 {'k': 1, 'y': 2}
+int TypeError: descriptor 'lower' for 'str' objects doesn't apply to a 'int' object
+object TypeError: descriptor 'lower' for 'str' objects doesn't apply to a 'Lower' object
+arg a
+arg b
+args first TypeError: descriptor 'replace' for 'str' objects doesn't apply to a 'int' object
+arg k
+dict of str TypeError: descriptor 'get' for 'dict' objects doesn't apply to a 'str' object
+mixed key TypeError: descriptor 'lower' for 'str' objects doesn't apply to a 'int' object
+[exit 0]

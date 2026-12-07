@@ -1,0 +1,16 @@
+TypeError: unsupported operand type(s) for divmod(): 'set' and 'set'
+TypeError: unsupported operand type(s) for divmod(): 'frozenset' and 'set'
+TypeError: unsupported operand type(s) for divmod(): 'set' and 'frozenset'
+[1, 5] [1] [1, 2, 5] [2]
+TypeError: unsupported operand type(s) for *=: 'set' and 'str'
+TypeError: unsupported operand type(s) for *=: 'frozenset' and 'str'
+{3} frozenset({4})
+TypeError: unsupported operand type(s) for *=: 'set' and 'list'
+TypeError: unsupported operand type(s) for *=: 'frozenset' and 'list'
+{3} frozenset({4})
+TypeError: unsupported operand type(s) for *=: 'set' and 'tuple'
+TypeError: unsupported operand type(s) for *=: 'frozenset' and 'tuple'
+{3} frozenset({4})
+[7, 7]
+TypeError: unsupported operand type(s) for *=: 'dict' and 'list'
+[exit 0]

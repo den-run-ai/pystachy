@@ -1,6 +1,6 @@
 """Gen component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.diagnostics import STATICFILES
+from src.pystachy_compiler.diagnostics import STATICFILES, Rejoin
 from src.pystachy_compiler.source_lines import SourceLines, wanted
 from src.pystachy_compiler.lowering import gen_lower_scalar as scalar_ir_lower_scalar
 from src.pystachy_compiler.scalar_ir import (
@@ -139,6 +139,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_builtin_arg as dynamic_dyn_builtin_arg,
     gen_dyn_builtin_methods as dynamic_dyn_builtin_methods,
     gen_dyn_builtin_takes as dynamic_dyn_builtin_takes,
+    gen_dyn_percent as dynamic_dyn_percent,
     gen_dyn_call as dynamic_dyn_call,
     gen_dyn_call_args as dynamic_dyn_call_args,
     gen_dyn_call_value as dynamic_dyn_call_value,
@@ -157,12 +158,30 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_field_stores as dynamic_dyn_field_stores,
     gen_dyn_fields as dynamic_dyn_fields,
     gen_dyn_float as dynamic_dyn_float,
+    gen_dyn_real as dynamic_dyn_real,
     gen_dyn_format as dynamic_dyn_format,
     gen_dyn_fn_arms as dynamic_dyn_fn_arms,
     gen_dyn_fn_box as dynamic_dyn_fn_box,
     gen_dyn_fn_takes as dynamic_dyn_fn_takes,
     gen_dyn_fn_type as dynamic_dyn_fn_type,
     gen_dyn_fresh as dynamic_dyn_fresh,
+    gen_dyn_packed_fixed as dynamic_dyn_packed_fixed,
+    gen_declined_at as dynamic_declined_at,
+    gen_set_param as dynamic_set_param,
+    gen_set_fglob as dynamic_set_fglob,
+    gen_set_pending as dynamic_set_pending,
+    gen_set_ftype as dynamic_set_ftype,
+    gen_set_lastikey as dynamic_set_lastikey,
+    gen_set_refl as dynamic_set_refl,
+    gen_redeclined as dynamic_redeclined,
+    gen_refine_global as dynamic_refine_global,
+    gen_undo_hole as dynamic_undo_hole,
+    gen_tried as dynamic_tried,
+    gen_dyn_packed_fixed_fn as dynamic_dyn_packed_fixed_fn,
+    gen_dyn_attr_runtime as dynamic_dyn_attr_runtime,
+    gen_dyn_fresh_items as dynamic_dyn_fresh_items,
+    gen_dyn_dir as dynamic_dyn_dir,
+    gen_dyn_vars as dynamic_dyn_vars,
     gen_dyn_getattr as dynamic_dyn_getattr,
     gen_dyn_getitem as dynamic_dyn_getitem,
     gen_dyn_global_ahead as dynamic_dyn_global_ahead,
@@ -191,6 +210,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_int as dynamic_dyn_int,
     gen_dyn_isa as dynamic_dyn_isa,
     gen_dyn_isinst as dynamic_dyn_isinst,
+    gen_dyn_seq_types as dynamic_dyn_seq_types,
     gen_dyn_isinst_types as dynamic_dyn_isinst_types,
     gen_dyn_items_ahead as dynamic_dyn_items_ahead,
     gen_dyn_len as dynamic_dyn_len,
@@ -242,6 +262,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_type_module as dynamic_dyn_type_module,
     gen_dyn_type_name as dynamic_dyn_type_name,
     gen_dyn_typeof as dynamic_dyn_typeof,
+    gen_dyn_is_dataclass as dynamic_dyn_is_dataclass,
     gen_dyn_types_of as dynamic_dyn_types_of,
     gen_dyn_unary as dynamic_dyn_unary,
     gen_dyn_unbox as dynamic_dyn_unbox,
@@ -431,6 +452,8 @@ from src.pystachy_compiler.builtins import (
     gen_tmethod as builtins_tmethod,
     gen_dict_pairs as builtins_dict_pairs,
     gen_isclose as builtins_isclose,
+    gen_dist_any as builtins_dist_any,
+    gen_dyn_stream as builtins_dyn_stream,
     gen_prod_seq as builtins_prod_seq,
     gen_prod_item as builtins_prod_item,
     gen_builtin as builtins_builtin,
@@ -564,6 +587,7 @@ from src.pystachy_compiler.class_values import (
     gen_class_value_sub as class_values_class_value_sub,
     gen_class_value_isinst as class_values_class_value_isinst,
     gen_class_value_issub as class_values_class_value_issub,
+    gen_dyn_class_object as class_values_dyn_class_object,
     gen_class_value_dynamic as class_values_class_value_dynamic,
     gen_class_value_call as class_values_class_value_call,
     gen_class_value_attr as class_values_class_value_attr,
@@ -1189,7 +1213,7 @@ from src.pystachy_compiler.functions import (
     gen_materialize as functions_materialize,
     gen_untold as functions_untold,
 )
-from src.pystachy_compiler.frames import Exit, FmtArgs, Frame, IterArg, Reduce, SeqStart, SetArg, StopCatch
+from src.pystachy_compiler.frames import DMemo, Exit, FmtArgs, Frame, IterArg, Reduce, SeqStart, SetArg, StopCatch, Tried
 from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, Loop, Val, Values
 from src.pystachy_compiler.symbols import ClassInfo, Closure, FnInfo
 from src.pystachy_compiler.ircheck import (
@@ -1679,6 +1703,7 @@ class Gen:
         self.idtry = True  # try checked identity-inert module hints on this pass
         self.idhint: dict[str, bool] = {}  # hinted modules excluded from tracking
         self.idevent = ""
+        self.idhinted = True  # (whether idevent's crossing may involve a hinted module)
         self.idsplit: dict[str, bool] = {}
         # the number of stores into each such slot (a new binding) that the compiler has emitted in
         # the function being compiled: a value read before one crosses with the box its slot held
@@ -1754,6 +1779,31 @@ class Gen:
         # pass, as for every compilation but driver.compile_program's earlier ones)
         self.hints: dict[str, str] = {}
         self.newhints: dict[str, str] = {}
+        self.materialized: list[FnInfo] = []  # inherited methods given their own bodies (materialize), in order
+        self.dynwlog: list[str] = []  # the locals dyn_widen made dynamic, "function\0name", in order (tried_back)
+        # what set_param, set_fglob and set_pending wrote over, in order (tried_back)
+        self.reclog_f: list[FnInfo] = []
+        self.reclog_field: list[str] = []
+        self.reclog_j: list[int] = []
+        self.reclog_old: list[str] = []
+        self.clslog_ci: list[ClassInfo] = []
+        self.clslog_key: list[str] = []
+        self.clslog_old: list[str] = []
+        self.pendlog_key: list[str] = []
+        self.pendlog_old: list[str] = []
+        self.scalog_f: list[FnInfo] = []  # functions whose numeric proof changed, and what it was (numeric_proof)
+        self.scalog_old: list[int] = []
+        self.ftlog_ci: list[ClassInfo] = []  # fields typed where code first stores to them, and what they held (set_ftype)
+        self.ftlog_key: list[str] = []
+        self.ftlog_old: list[str] = []
+        self.lklog_f: list[FnInfo] = []  # templates whose last instance key changed, and what it was (set_lastikey)
+        self.lklog_old: list[str] = []
+        # reflection records whose name or field table was attached, with the slots it held (set_refl)
+        self.rflog_d: list[Data] = []
+        self.rflog_ref: list[int] = []
+        self.rflog_was: list[str] = []
+        self.rflog_item: list[int] = []
+        self.rflog_count: list[Val] = []
         self.final = True
         # comparison methods (Class.method) that @o.x.<class> does not call with an Any value, as
         # their call with one did not compile on an earlier pass (dyn_xbody); the ones this pass
@@ -1764,6 +1814,34 @@ class Gen:
         self.newwant: dict[str, bool] = {}  # and those this pass found it needs
         self.ncand: dict[str, bool] = {}  # the narrowings this pass did not make (narrows)
         self.xtry = ""
+        # the optional attempts this pass declined where they were made (redeclined), each one's
+        # function compiled again from where it started
+        self.declined_here = 0
+        # the global types this pass refined, what each held before and its keys' kinds (gkk;
+        # "\x00": none), and the holes it decided and what each held before, which compiling a
+        # function again gives back (tried_back)
+        self.undo_names: list[str] = []
+        self.undo_types: list[str] = []
+        self.undo_kinds: list[str] = []
+        self.undo_holes: list[int] = []
+        self.undo_holetypes: list[str] = []
+        self.undo_holeops: list[Ins | None] = []  # (and each one's op, its type and its read mark)
+        self.undo_optypes: list[str] = []
+        self.undo_closed: list[str] = []
+        # the specializations made so far (instance): each template, its key in the template's
+        # insts, the name messages give it and its signature's bytes
+        # the functions compiled so far and what each one's compile changes of it held before
+        # (gen_function), which tried_back gives back to those whose compile it takes back
+        self.compiled_fns: list[FnInfo] = []
+        self.compiled_ret: list[str] = []
+        self.compiled_noret: list[bool] = []
+        self.compiled_node: list[Node] = []
+        self.compiled_scalar: list[bool] = []
+        self.compiled_only: list[bool] = []
+        self.instfns: list[FnInfo] = []
+        self.instkeys: list[str] = []
+        self.instwho: list[str] = []
+        self.instsize: list[int] = []
         self.joinkind = ""  # the location being stored to, which a join may widen: "local", "global", "field"
         self.joinname = ""  # (its name: the variable's, or the field's key, see field_key)
         self.jointype = ""  # (and its type)
@@ -2020,14 +2098,6 @@ class Gen:
         self.rtdatas: dict[str, bool] = {}
         self.dyntypes: dict[str, str] = {}
         self.dynclasses: list[str] = []
-        # isinstance(x, tuple) of an Any value (dyn_isinst_types, #1581): ntboxes is the driver's,
-        # set where a NamedTuple's objects are boxed, which pass that test with a class's layout,
-        # so the test accepts them and x stays an Any value after it; nttests says that this pass
-        # compiled the test for a tuple's box alone, after which the first NamedTuple DynType
-        # starts the program again (TupleBoxes). nttests only grows within a pass, so speculative
-        # compilation (dry) may set it: that costs a pass, never a wrong read
-        self.ntboxes = False
-        self.nttests = False
         self.dynfns: dict[str, FnInfo] = {}
         self.dynkeys: dict[str, str] = {}
         self.dynlines: dict[str, int] = {}
@@ -2050,8 +2120,7 @@ class Gen:
         self.dynseen: dict[str, bool] = {}
         # and the items of displays whose dry-run types dyn_dry remembers for the statement being
         # compiled, with those types (each item's memo is its position)
-        self.dmemo: list[Node] = []
-        self.dmemot: list[str] = []
+        self.dmemo: list[DMemo] = []
 
     # ---- promoting ints (bigints.py)
     def int_policy(self, line: int) -> bool:
@@ -2325,8 +2394,8 @@ class Gen:
     def global_identity(self, name: str) -> bool:
         return dynamic_global_identity(self, name)
 
-    def identity_event(self, why: str) -> None:
-        dynamic_identity_event(self, why)
+    def identity_event(self, why: str, hinted: bool = True) -> None:
+        dynamic_identity_event(self, why, hinted)
 
     def identity_free(self, t: str) -> bool:
         return dynamic_identity_free(self, t)
@@ -2348,6 +2417,9 @@ class Gen:
 
     def rtdata(self, sym: str) -> str:
         return dynamic_rtdata(self, sym)
+
+    def dyn_percent(self, fmt: Val, args: Val) -> Val:
+        return dynamic_dyn_percent(self, fmt, args)
 
     def dyn_boxable(self, t: str) -> str:
         return dynamic_dyn_boxable(self, t)
@@ -2436,6 +2508,9 @@ class Gen:
     def dyn_tagged_type(self, v: Val) -> str:
         return dynamic_dyn_tagged_type(self, v)
 
+    def dyn_is_dataclass(self, o: Val) -> Val:
+        return dynamic_dyn_is_dataclass(self, o)
+
     def dyn_typeof(self, v: Val) -> str:
         return dynamic_dyn_typeof(self, v)
 
@@ -2480,6 +2555,9 @@ class Gen:
 
     def dyn_isinst_types(self, c: Node) -> list[str]:
         return dynamic_dyn_isinst_types(self, c)
+
+    def dyn_seq_types(self) -> list[str]:
+        return dynamic_dyn_seq_types(self)
 
     def dyn_isinst(self, v: Val, c: Node) -> Val:
         return dynamic_dyn_isinst(self, v, c)
@@ -2577,6 +2655,9 @@ class Gen:
     def dyn_float(self, v: Val) -> Val:
         return dynamic_dyn_float(self, v)
 
+    def dyn_real(self, v: Val) -> Val:
+        return dynamic_dyn_real(self, v)
+
     def dyn_type_name(self, v: Val) -> Val:
         return dynamic_dyn_type_name(self, v)
 
@@ -2628,6 +2709,56 @@ class Gen:
     def dyn_fresh(self, v: Val) -> Val:
         return dynamic_dyn_fresh(self, v)
 
+    def tried(self) -> Tried:
+        return dynamic_tried(self)
+
+    def redeclined(self, t: Tried, retry: Rejoin) -> bool:
+        return dynamic_redeclined(self, t, retry)
+
+    def declined_at(self, t: Tried, attempt: str, retry: Rejoin) -> bool:
+        return dynamic_declined_at(self, t, attempt, retry)
+
+    def set_param(self, f: FnInfo, field: str, j: int, t: str) -> None:
+        dynamic_set_param(self, f, field, j, t)
+
+    def set_fglob(self, ci: ClassInfo, fl: str, g: str) -> None:
+        dynamic_set_fglob(self, ci, fl, g)
+
+    def set_pending(self, key: str, on: bool) -> None:
+        dynamic_set_pending(self, key, on)
+
+    def set_ftype(self, ci: ClassInfo, name: str, t: str) -> None:
+        dynamic_set_ftype(self, ci, name, t)
+
+    def set_lastikey(self, f: FnInfo, key: str) -> None:
+        dynamic_set_lastikey(self, f, key)
+
+    def set_refl(self, d: Data, ref: int, name: str, item: int, count: Val) -> None:
+        dynamic_set_refl(self, d, ref, name, item, count)
+
+    def refine_global(self, name: str, t: str) -> None:
+        return dynamic_refine_global(self, name, t)
+
+    def undo_hole(self, k: int) -> None:
+        return dynamic_undo_hole(self, k)
+
+    def dyn_packed_fixed(self, t: str) -> bool:
+        return dynamic_dyn_packed_fixed(self, t)
+
+    def dyn_packed_fixed_fn(self, fm: FnInfo) -> bool:
+        return dynamic_dyn_packed_fixed_fn(self, fm)
+
+    def dyn_attr_runtime(self, op: str, o: Val, name: Val, v: Val) -> Val:
+        return dynamic_dyn_attr_runtime(self, op, o, name, v)
+    def dyn_fresh_items(self, v: Val) -> Val:
+        return dynamic_dyn_fresh_items(self, v)
+
+    def dyn_dir(self, o: Val) -> Val:
+        return dynamic_dyn_dir(self, o)
+
+    def dyn_vars(self, o: Val, attr: bool) -> Val:
+        return dynamic_dyn_vars(self, o, attr)
+
     def dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
         return dynamic_dyn_fallback(self, f, key, ps)
 
@@ -2670,8 +2801,8 @@ class Gen:
     def dyn_bound(self, v: Val, bound: bool) -> str:
         return dynamic_dyn_bound(self, v, bound)
 
-    def dyn_index(self, v: Val, none: str) -> Val:
-        return dynamic_dyn_index(self, v, none)
+    def dyn_index(self, v: Val, none: str, wide: bool = False) -> Val:
+        return dynamic_dyn_index(self, v, none, wide)
 
     def dyn_slice(self, o: Val, bs: list[Node]) -> Val:
         return dynamic_dyn_slice(self, o, bs)
@@ -2786,8 +2917,8 @@ class Gen:
     def refl_phi(self, vals: list[Val], blocks: list[str], end: str, what: str) -> Val:
         return reflection_refl_phi(self, vals, blocks, end, what)
 
-    def refl_catch_attr(self, x: Val, a: str, d: Val, vals: list[Val], blocks: list[str], end: str, truth: bool = False, body: Node | None = None) -> None:
-        return reflection_refl_catch_attr(self, x, a, d, vals, blocks, end, truth, body)
+    def refl_catch_attr(self, x: Val, a: str, d: Val, vals: list[Val], blocks: list[str], end: str, truth: bool = False, body: Node | None = None, runtime: Val | None = None) -> None:
+        return reflection_refl_catch_attr(self, x, a, d, vals, blocks, end, truth, body, runtime)
 
     def refl_getattr(self, args: list[Node], want: str, split: bool = False) -> Val:
         return reflection_refl_getattr(self, args, want, split)
@@ -5688,6 +5819,9 @@ class Gen:
     def class_value_issub(self, k: Val, t: Node) -> Val:
         return class_values_class_value_issub(self, k, t)
 
+    def dyn_class_object(self, v: Val) -> Val:
+        return class_values_dyn_class_object(self, v)
+
     def class_value_dynamic(self, t: Node) -> bool:
         return class_values_class_value_dynamic(self, t)
 
@@ -6131,6 +6265,12 @@ class Gen:
 
     def isclose(self, args: list[Node]) -> Val:
         return builtins_isclose(self, args)
+
+    def dyn_stream(self, name: str, it: Node, start: Node | None) -> Val:
+        return builtins_dyn_stream(self, name, it, start)
+
+    def dist_any(self, p: Val, q: Val) -> Val:
+        return builtins_dist_any(self, p, q)
 
     def prod_item(self, s: Val, item: Val) -> Val:
         return builtins_prod_item(self, s, item)

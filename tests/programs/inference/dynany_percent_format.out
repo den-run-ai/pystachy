@@ -1,0 +1,11 @@
+1-x a-None
+<'q'> <[1, 2]> <3>
+    7|3.14    |
+x/3 03.14 1
+1+
+TypeError not enough arguments for format string
+TypeError not all arguments converted during string formatting
+TypeError not enough arguments for format string
+ValueError unsupported format character 'q' (0x71) at index 1
+ValueError incomplete format
+[exit 0]

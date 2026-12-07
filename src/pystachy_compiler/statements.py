@@ -1,7 +1,7 @@
 """Statements component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
 from src.pystachy_compiler.builtin_bases import BDEL, BITEM, BITER, BREV, BSTORE, bborrow, bparameter_type, bstorage_join
-from src.pystachy_compiler.utils import identity_abi, identity_default, is_union, umembers
+from src.pystachy_compiler.utils import identity_abi, identity_default, is_union, safepoint, umembers
 from src.pystachy_compiler.analysis import appends_to, builtin_has, local_names, none_display
 from src.pystachy_compiler.diagnostics import Rejoin, shown
 from src.pystachy_compiler.frames import Exit, IterArg, SeqStart, StopCatch
@@ -260,24 +260,24 @@ def gen_early_default(self, f: FnInfo, j: int) -> None:
     if f.cls != "" and f.name == "__init__" and f.node.kids[0].kind == "noann":
         # a dataclass's __init__: the class statement evaluates the field's default
         self.class_default(self.classes[f.cls], f.params[j])
-        f.dglob[j] = self.classes[f.cls].fglob[f.params[j]]
+        self.set_param(f, "dglob", j, self.classes[f.cls].fglob[f.params[j]])
         return
     t = f.ptypes[j]
     bad = self.default_problem(f.defaults[j], t) if f.mod != "" and not self.class_reads(f.defaults[j], FnInfo("", "", f.node, ""), t) else ""
     if bad != "":
-        f.dglob[j] = "!" + bad
+        self.set_param(f, "dglob", j, "!" + bad)
         return
     if t == "":
         t = self.modtype(f.defaults[j], f.mod)
         if t == "" or "?" in t:
             self.err(f"the default value of parameter '{f.params[j]}' of {f.name}() cannot be typed here, before its def statement runs; annotate the parameter")
     t = inferred_container_default_type(self, f, j, t)
-    self.pending[f"{f.ll}.{j}"] = True
+    self.set_pending(f"{f.ll}.{j}", True)
     if t == "None":
-        f.dglob[j] = "=None"
+        self.set_param(f, "dglob", j, "=None")
         return
-    f.dtypes[j] = t
-    f.dglob[j] = f"@d.{f.ll[1:]}.{f.params[j]}"
+    self.set_param(f, "dtypes", j, t)
+    self.set_param(f, "dglob", j, f"@d.{f.ll[1:]}.{f.params[j]}")
     self.global_var(f.dglob[j], t)
     if self.fn_identity(f) and numeric_identity(t):
         self.global_var(f.dglob[j] + ".box", "dyn")
@@ -288,12 +288,12 @@ def gen_class_default(self, ci: ClassInfo, fl: str) -> None:
     # exception class deriving from it shares
     h = self.default_home(ci, fl)
     if fl not in h.fglob:
-        h.fglob[fl] = f"@d.c.{h.name}.{fl}"
+        self.set_fglob(h, fl, f"@d.c.{h.name}.{fl}")
         self.global_var(h.fglob[fl], h.ftypes[fl])
         if numeric_identity(h.ftypes[fl]) and self.class_identity(h):
             self.global_var(h.fglob[fl] + ".box", "dyn")
-        self.pending[h.fglob[fl]] = True
-    ci.fglob[fl] = h.fglob[fl]
+        self.set_pending(h.fglob[fl], True)
+    self.set_fglob(ci, fl, h.fglob[fl])
 
 def gen_hoist(self, f: FnInfo) -> None:
     # Python evaluates default values once, when the def statement runs
@@ -309,7 +309,7 @@ def gen_hoist(self, f: FnInfo) -> None:
                 # a function of an imported module: the default is an error only where a call
                 # needs it, if evaluating it when the def runs does nothing
                 self.eager(self.partly(d, 0), bad, "evaluates this default value")
-                f.dglob[j] = "!" + bad
+                self.set_param(f, "dglob", j, "!" + bad)
                 continue
             v = self.expr(d, t)
             if t != "" and v.t != t and bstorage_join(self, v.t, t) == t:
@@ -324,11 +324,11 @@ def gen_hoist(self, f: FnInfo) -> None:
                 # also the program's own constant default (z: complex = 0), which a program that
                 # tracks numeric identity (dynamic Any) evaluates here only for its identity
                 # (after claude/blissful-hawking-ve4fwg-complex, 8e338e03)
-                f.dglob[j] = f"!expected complex, got {typestr(v.t)} as the default value of parameter '{f.params[j]}' of {short(f.name)}() (write a complex literal like 2+0j, or use complex())"
+                self.set_param(f, "dglob", j, f"!expected complex, got {typestr(v.t)} as the default value of parameter '{f.params[j]}' of {short(f.name)}() (write a complex literal like 2+0j, or use complex())")
                 continue
             if early:
                 # a call compiled before this statement declared its global (early_default)
-                del self.pending[f"{f.ll}.{j}"]
+                self.set_pending(f"{f.ll}.{j}", False)
                 if f.dglob[j] != "=None":
                     value = self.coerce(v, f.dtypes[j])
                     self.mstore(f.dtypes[j], value.v, f.dglob[j])
@@ -336,11 +336,11 @@ def gen_hoist(self, f: FnInfo) -> None:
                         self.mstore("dyn", self.dyn_id_box(value).v, f.dglob[j] + ".box")
                 continue
             if v.t == "None" and t == "":
-                f.dglob[j] = "=None"  # a None value is no global: calls pass None
+                self.set_param(f, "dglob", j, "=None")  # a None value is no global: calls pass None
                 continue
-            f.dtypes[j] = v.t
+            self.set_param(f, "dtypes", j, v.t)
             value = self.coerce(v, t) if t != "" else v
-            f.dglob[j] = self.hidden(f"@d.{f.ll[1:]}.{f.params[j]}", value)
+            self.set_param(f, "dglob", j, self.hidden(f"@d.{f.ll[1:]}.{f.params[j]}", value))
             if self.fn_identity(f) and numeric_identity(value.t):
                 self.hidden(f.dglob[j] + ".box", self.dyn_id_box(value))
 
@@ -448,7 +448,7 @@ def gen_hoist_class(self, ci: ClassInfo) -> None:
                     if inferred_container_item(self, st.kids[2], value.t, item):
                         raise Rejoin()
                 self.class_store(ci, fl, value)
-                self.pending.pop(ci.fglob[fl], False)
+                self.set_pending(ci.fglob[fl], False)
             self.ann_reads(st.kids[1])  # (CPython evaluates the annotation after the value)
         elif st.kind == "annassign":
             self.ann_reads(st.kids[1])
@@ -466,7 +466,7 @@ def gen_hoist_class(self, ci: ClassInfo) -> None:
         init = ci.methods["__init__"]
         for j in range(1, len(init.params)):
             h = self.default_home(ci, init.params[j])  # (a base dataclass's field: the global of its class's default)
-            init.dglob[j] = h.fglob.get(init.params[j], "") if init.dglob[j] != "()" else "()"
+            self.set_param(init, "dglob", j, h.fglob.get(init.params[j], "") if init.dglob[j] != "()" else "()")
     ci.bad = later if later != "" else ci.hook  # (an imported module's class: an error where the program uses it)
 
 def gen_no_class_names(self, e: Node, bound: dict[str, bool], ci: ClassInfo) -> None:
@@ -695,6 +695,7 @@ def gen_with_cm(self, m: Val, it: Node, body: list[Node]) -> None:
     self.exits = self.exits[:n0]
 
 def gen_stmt(self, n: Node) -> None:
+    safepoint()
     if len(self.fn.build.lazyobj) > 0 or len(self.fn.build.movebit) > 0:
         self.id_stmt(n)  # (lazy field locals and moves: dynamic.py)
     else:
@@ -710,9 +711,8 @@ def gen_stmt_main(self, n: Node) -> None:
         self.preads = []
         self.preadb = []
     if len(self.dmemo) > 0:
-        # (the dry-run types of the display items of the statement before, see dyn_dry)
+        # (what dyn_memo remembered of the nodes of the statement before)
         self.dmemo = []
-        self.dmemot = []
     if self.curfn.vararg >= 0 and self.stack_ok(self.curfn):
         self.keep_stack(n)
     if k == "expr":
@@ -1711,6 +1711,10 @@ def gen_inplace(self, op: str, cur: Val, rhs: Node) -> Val:
         # s |= t, s &= t, s -= t, s ^= t of a set t: s changes in place (a frozenset s is
         # rebound to s op t, as CPython's has no in-place operators)
         b = self.expr(rhs, unopt(cur.t))
+        if b.t == "dyn" and cur.t == "set[dyn]":
+            # (an Any value: the in-place operator of the set's box, which changes this set where b
+            # holds a set or a frozenset, and raises CPython's TypeError for any other value)
+            return self.coerce(self.dyn_arith(op, cur, b, True), cur.t)
         if b.t == EMPTYFS:
             b = self.coerce(b, self.ctype("frozenset", [selem(unopt(cur.t))]))  # (frozenset() that nothing typed)
         if is_opt(cur.t) or is_opt(b.t):

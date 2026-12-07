@@ -1,0 +1,51 @@
+float 0.25
+index 3
+float 0.25
+index 3
+0.6 7.75 7.75 0.0
+yield 1
+yield obj
+float 2.0
+yield obj
+index 3
+yield 4
+fsum gen 10.0
+fsum genexp 1.2
+yield 1
+yield 2
+fsum str TypeError: must be real number, not str
+yield 1
+yield None
+fsum none TypeError: must be real number, not NoneType
+fsum inf OverflowError: intermediate overflow in fsum
+24 48 1.0 1
+yield 2
+yield 3
+yield 4
+prod gen 24
+prod seq ababab
+rmul 3 2
+prod objects 6
+mul 1 M(3)
+mul 10 2
+prod objects first M(100)
+yield 2
+yield None
+prod bad TypeError: unsupported operand type(s) for *: 'int' and 'NoneType'
+9.0 36.0
+index 4
+float 1.0
+5.0 5.0
+dist dim ValueError: both points must have the same number of dimensions
+float 1.0
+dist str TypeError: must be real number, not str
+float 2.0
+index 1
+index 1
+True False True
+isclose str TypeError: must be real number, not str
+isclose none TypeError: must be real number, not NoneType
+float 0.25
+index 3
+3.5 7.75
+[exit 0]

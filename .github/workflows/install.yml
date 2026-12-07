@@ -15,8 +15,47 @@ permissions:
   contents: read
 
 jobs:
+  stage1:
+    # The macOS Intel runner cannot reliably fit setup, the whole bootstrap and the smoke
+    # tests into 15 minutes (#1767). Its hosted first stage runs here; the smoke job reuses
+    # it and still checks both fixed points.
+    name: Install stage 1 (macos-15-intel)
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      - name: LLVM toolchain (install only when missing)
+        run: tools/setup.sh --minimal
+
+      - name: Hosted first-stage compiler
+        # Only the temporary compiler uses O0; the smoke job builds the installed
+        # compiler at O2 and checks all compiler/runtime fixed-point witnesses.
+        env:
+          BOOTSTRAP_AOT_OPT: '0'
+        run: |
+          make stage1
+          tar -czf stage1.tgz build/pystachy1 build/stage1.ll
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: install-stage1-macos-15-intel
+          path: stage1.tgz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
   smoke:
     name: Install (${{ matrix.os }})
+    needs: stage1
+    # Other platforms do not use stage1's result: run them even if it failed.
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -40,12 +79,18 @@ jobs:
           tools/setup.sh --check
           make test-install
 
+      - name: Download the macOS Intel first stage
+        if: matrix.os == 'macos-15-intel'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: install-stage1-macos-15-intel
+
       - name: Bootstrap fixed point
-        # Only the temporary compiler uses O1; Make still builds the installed
-        # compiler at O2 and checks all compiler/runtime fixed-point witnesses.
         env:
-          BOOTSTRAP_AOT_OPT: ${{ matrix.os == 'macos-15-intel' && '1' || '2' }}
-        run: make
+          BOOTSTRAP_STAGE1: ${{ matrix.os == 'macos-15-intel' && 'reuse' || '' }}
+        run: |
+          if [ "$BOOTSTRAP_STAGE1" = reuse ]; then tar -xzf stage1.tgz && rm stage1.tgz; fi
+          make
 
       - name: Hosted and native JIT/AOT smoke
         run: python3 tools/install_smoke.py

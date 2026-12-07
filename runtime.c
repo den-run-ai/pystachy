@@ -241,7 +241,15 @@ static inline int opt_in(void) { if (pys_plain) opt_in_trap(); return 1; }
 #define SMALL 8200                     /* largest size class */
 #define MQ 16                          /* ranges marking prefetches before it scans them (a power of two) */
 #define NK 80                          /* free lists: 40 classes x {scanned, atomic} */
+#ifdef WASI_GC_SAFEPOINTS
+/* The compiler built as Wasm (below): its heap is linear memory, which never gives a page back, so the
+   heap's peak is what a compile costs its host, and most compiles allocate less than 32 MiB in all: one
+   that imports json took 30.6 MiB without ever collecting, and takes 19.9 MiB with one collection of
+   4 ms; one that imports re goes from 73 MiB to 52 MiB for seven collections more (0.07 s in 0.8 s) */
+#define GC_MIN ((I)16 << 20)
+#else
 #define GC_MIN ((I)32 << 20)           /* least allocation between collections */
+#endif
 #define BIG_MIN ((I)4 << 20)           /* least pointer-free large-object allocation between them */
 typedef uintptr_t __attribute__((may_alias)) W;   /* a heap or stack word: aliases every type */
 typedef struct Seg Seg;
@@ -303,6 +311,14 @@ static I gc_allocd, gc_limit = GC_MIN, gc_live, gc_heap, gc_peak, gc_n, gc_ns, g
 static I gc_big, gc_big_limit = BIG_MIN;   /* pointer-free large-object bytes handed out since the last collection */
 static I gc_ext;                       /* malloc'd bytes that heap objects hold: open files' buffers (see I/O) */
 static int gc_off, gc_stats, gc_busy;   /* gc_busy: a collection is running */
+/* WASI_GC_SAFEPOINTS (wasm/build.sh compiler-wasm): only pys_gc_safepoint and pys_gc_collect start a
+   collection, never an allocation or an open, so that wasm/spill_roots.py keeps frames only on the calls
+   that can reach them: the compiler built as Wasm collects at its safe points alone */
+#ifdef WASI_GC_SAFEPOINTS
+#define GC_AUTO 0
+#else
+#define GC_AUTO 1
+#endif
 /* GC_NO_ROOT(gc_bottom): stack boundary; mark_roots scans the stack range explicitly. */
 static char *gc_bottom;                /* the stack is scanned from the collector up to here */
 /* How far past sb, the frame address of @main or of an extension's outermost entry (pys_enter),
@@ -469,9 +485,12 @@ static I os_page(void) {               /* the system's page size; 0 if unusable 
 static void heap_add(I bytes) { if ((gc_heap += bytes) > gc_peak) gc_peak = gc_heap; }
 static char *map_pages(I bytes) {      /* bytes (whole system pages) of zero pages, aligned to REGION */
 #ifdef __wasi__
-  /* (WASI, wasm/README.md: linear memory has no mappings; the C library's allocator gives the aligned
-     pages, and munmap, of a whole mapping only, frees them: wasm/wasi_stubs.c) */
-  char *z = aligned_alloc(REGION, (size_t)bytes);
+  /* (WASI, wasm/README.md: linear memory has no mappings; the C library's allocator gives the
+     pages, and munmap, of a whole mapping only, frees them: wasm/wasi_stubs.c. Aligned to a page of
+     the collector's map, as the static first region is: nothing there needs a region's own alignment,
+     and aligned_alloc(REGION) left the 2 MiB before each region unused, so that linear memory grew
+     to twice the heap) */
+  char *z = aligned_alloc(PAGE, (size_t)bytes);
   if (!z) oom();
   return memset(z, 0, (size_t)bytes);
 #endif
@@ -776,7 +795,7 @@ __attribute__((noinline)) static void *big_new(I n, int how) {
 }
 static void refill(int k) {            /* give free list k more free slots */
   Seg *s = avail[k];
-  if (!s && !gc_off && gc_allocd >= gc_limit) { collect(); s = avail[k]; }
+  if (GC_AUTO && !s && !gc_off && gc_allocd >= gc_limit) { collect(); s = avail[k]; }
   if (!s) s = chunk_new(k);
   I sz = s->size;
   if (~s->free) {                      /* the slots the last sweep freed */
@@ -797,9 +816,9 @@ static void refill(int k) {            /* give free list k more free slots */
 __attribute__((noinline)) static void *gc_slow(I n, int how) {
   int atomic = how & 1;
   if ((uint64_t)n > (uint64_t)1 << 40) oom();
-  if (gc_stress && ++gc_tick >= gc_stress) { gc_tick = 0; collect(); }
+  if (GC_AUTO && gc_stress && ++gc_tick >= gc_stress) { gc_tick = 0; collect(); }
   if (n >= SMALL) {                    /* large object */
-    if (!gc_off && (gc_allocd + n >= gc_limit ||
+    if (GC_AUTO && !gc_off && (gc_allocd + n >= gc_limit ||
         (gc_big + (atomic ? n : 0) >= gc_big_limit && 2 * gc_big >= gc_allocd))) collect();
     return big_new(n, how);
   }
@@ -1108,11 +1127,10 @@ static Str *byte1(unsigned char c) {  /* the one str of byte c: chr(c), s[i], a 
   if (!ch1[c]) { char b = (char)c; ch1[c] = pys_str(&b, 1); }
   return ch1[c];
 }
-Str *pys_chr(I c) {                    /* below 256 the byte itself (str holds bytes); above, UTF-8 */
-  if (c < 0 || c > 0x10FFFF) pys_fail("ValueError: chr() arg not in range(0x110000)");
-  if (c > 255) { char b[4]; return pys_str(b, u8enc(b, c)); }
-  return byte1((unsigned char)c);
-}
+/* chr(), ord() and %c are runtime.py's; byte1's cache (ch1) and the empty str (str0) stay here,
+   for the collector scans the one and not the other, and runtime.py reads them through these */
+Str *pys_rt_byte1(I c) { return byte1((unsigned char)c); }
+Str *pys_chr(I c);
 static I u8char(const char *p, I n, I *cp) {   /* the character at p (n > 0 bytes left): its code point and byte
                                                   count; a UTF-8 sequence as chr() writes it, else one byte */
   unsigned char c = p[0]; I k = c > 0xF4 ? 1 : c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC2 ? 2 : 1, v = c & (0x7F >> k);
@@ -1122,22 +1140,13 @@ static I u8char(const char *p, I n, I *cp) {   /* the character at p (n > 0 byte
   if (v < (k == 2 ? 0x80 : k == 3 ? 0x800 : 0x10000) || v > 0x10FFFF) return 1;
   *cp = v; return k;
 }
-I pys_ord(Str *s) {                    /* a byte, or one UTF-8 encoded character */
-  I cp, n = 0;
-  if (s->len && u8char(s->s, s->len, &cp) == s->len) return cp;
-  for (I i = 0; i < s->len; n++) i += u8char(s->s + i, s->len - i, &cp);   /* the length in characters */
+I pys_ord(Str *s);
+_Noreturn NOMERGE void pys_rt_ord_error(I n) {   /* ord() of a str of n characters, n != 1: formatted
+                                                   here, without allocating, as ord's effects promise */
   char b[96]; snprintf(b, 96, "TypeError: ord() expected a character, but string of length %lld found", (long long)n); pys_fail(b);
 }
-Str *pys_pct_char(Str *s) {            /* "%c" % s: s must be one character, as for ord() */
-  I cp;
-  if (!s->len || u8char(s->s, s->len, &cp) != s->len) pys_fail("TypeError: %c requires int or char");
-  return s;
-}
-Str *pys_pct_chr(I c) {                /* "%c" % i: the character, UTF-8 encoded also below 256 (unlike chr()) */
-  if (c < 0 || c > 0x10FFFF) pys_fail("OverflowError: %c arg not in range(0x110000)");
-  char b[4];
-  return c < 128 ? pys_chr(c) : pys_str(b, u8enc(b, c));
-}
+Str *pys_pct_char(Str *s);
+Str *pys_pct_chr(I c);
 Str *pys_ascii(Str *r);                       /* ascii(): the repr-escaping pass is in runtime.py */
 static I idx(I i, I n, const char *m) { if (i < 0) i += n; if (i < 0 || i >= n) pys_fail(m); return i; }
 static void span(I *lo, I *hi, I n) {
@@ -1145,27 +1154,11 @@ static void span(I *lo, I *hi, I n) {
   if (*hi == NONE) *hi = n; else if (*hi < 0 && (*hi += n) < 0) *hi = 0; else if (*hi > n) *hi = n;
   if (*hi < *lo) *hi = *lo;
 }
-/* lo:hi:st over n items, as CPython's PySlice_Unpack and PySlice_AdjustIndices: the slice's
-   first index goes to *lo, and the number of its items is returned (they are *lo + i * st).
-   NONE is an omitted bound; a step of -2**63 becomes -(2**63 - 1), as in CPython */
-static I sspan(I *lo, I hi, I *st, I n) {
-  I s = *st;
-  if (!s) pys_fail("ValueError: slice step cannot be zero");
-  if (s < -INT64_MAX) *st = s = -INT64_MAX;
-  if (*lo == NONE) *lo = s < 0 ? n - 1 : 0;
-  else if (*lo < 0 && (*lo += n) < 0) *lo = s < 0 ? -1 : 0;
-  else if (*lo >= n) *lo = s < 0 ? n - 1 : n;
-  if (hi == NONE) hi = s < 0 ? -1 : n;
-  else if (hi < 0 && (hi += n) < 0) hi = s < 0 ? -1 : 0;
-  else if (hi >= n) hi = s < 0 ? n - 1 : n;
-  if (s < 0) return hi < *lo ? (*lo - hi - 1) / -s + 1 : 0;
-  return *lo < hi ? (hi - *lo - 1) / s + 1 : 0;
-}
-Str *pys_str_get(Str *s, I i) { return pys_chr((unsigned char)s->s[idx(i, s->len, "IndexError: string index out of range")]); }
+Str *pys_str_get(Str *s, I i);   /* runtime.py's, as the byte slices below */
 /* bytes: a Str whose bytes are the bytes object's. Its operations are a str's, which work on bytes,
    but where a bytes item is an int (b[i], iteration), and in their messages and repr(); they have
    names of their own, so that a str's that comes to work on code points leaves them as they are */
-I pys_bytes_get(Str *s, I i) { return (unsigned char)s->s[idx(i, s->len, "IndexError: index out of range")]; }
+I pys_bytes_get(Str *s, I i);
 /* the one empty str that an empty slice is, as CPython has one; a 1-byte slice is pys_chr's str of
    its byte (byte1), as s[i] is, so that the parts of ",,,".split(",") are no new strs. Nothing writes a
    str in place but what made it (pys_str_iadd's owned str is one an append allocated, _rt.str_new's
@@ -1173,213 +1166,44 @@ I pys_bytes_get(Str *s, I i) { return (unsigned char)s->s[idx(i, s->len, "IndexE
    as a literal is, and the GC skips it as it does a literal (not in its heap) */
 /* GC_NO_ROOT(str0): static empty string; this union contains no heap pointers. */
 static union { Str s; char b[sizeof(Str) + 1]; } str0;
-static Str *short_slice(Str *s, I lo, I n) { return n ? byte1((unsigned char)s->s[lo]) : &str0.s; }
-Str *pys_str_slice(Str *s, I lo, I hi) {      /* all of s is s itself, as in CPython: s[:], a strip that strips nothing */
-  span(&lo, &hi, s->len);
-  I n = hi - lo;
-  return n == s->len ? s : n < 2 ? short_slice(s, lo, n) : pys_str(s->s + lo, n);
-}
-Str *pys_str_slice_step(Str *s, I lo, I hi, I st) {   /* s[lo:hi:st], over bytes as s[lo:hi] is */
-  I n = sspan(&lo, hi, &st, s->len);
-  if (st == 1 && n == s->len) return s;
-  if (n < 2) return short_slice(s, lo, n);   /* (n = 0: lo, unread, may be past either end) */
-  if (st == 1) return pys_str(s->s + lo, n);
-  Str *r = gc_raw(sizeof(Str) + n + 1); r->len = n; r->dict_hash = 0; r->s[n] = 0;
-  int ascii = 1;
-  for (I i = 0; i < n; i++) {
-    r->s[i] = s->s[lo + i * st];
-    ascii &= (unsigned char)r->s[i] < 128;
-  }
-  r->chars1 = ascii ? n + 1 : 0;
-  return r;
-}
-Str *pys_bytes_slice(Str *s, I lo, I hi) { return pys_str_slice(s, lo, hi); }
-Str *pys_bytes_slice_step(Str *s, I lo, I hi, I st) { return pys_str_slice_step(s, lo, hi, st); }
+Str *pys_rt_str0(void) { return &str0.s; }
+Str *pys_str_slice(Str *s, I lo, I hi);
+Str *pys_str_slice_step(Str *s, I lo, I hi, I st);
+Str *pys_bytes_slice(Str *s, I lo, I hi);
+Str *pys_bytes_slice_step(Str *s, I lo, I hi, I st);
 /* Public str operations use code points; runtime.py and bytes retain the byte operations
    above. Keeping len as the byte length preserves allocation, hashing, I/O and _rt's
    contracts. chars1 caches the logical length; equality with len + 1 gives the byte fast
    path. UTF-8 surrogates are individual code points, as in Python strings. Invalid raw
    bytes retain u8char's one-byte fallback until the separate decoding-boundary work. */
-static I ascii_end(const char *p, I i, I n) {   /* the first index from i of a byte >= 128 in p[:n], or n */
-  for (; i + 32 <= n; i += 32) {                 /* (32 bytes at a time, which compilers vectorize) */
-    uint64_t w[4];
-    memcpy(w, p + i, 32);
-    if ((w[0] | w[1] | w[2] | w[3]) & 0x8080808080808080ULL) break;
-  }
-  while (i < n && (unsigned char)p[i] < 128) i++;
-  return i;
-}
 #ifndef BYTESCAN_WORD
 #define BYTESCAN_WORD() ((void)0)
 #endif
 #ifndef BYTESCAN_BYTE
 #define BYTESCAN_BYTE() ((void)0)
 #endif
-static I byte_scan(const char *p, I i, I end, unsigned first, unsigned second, unsigned below) {
-  /* Skip eight bytes only after proving all are ordinary. memcpy permits every alignment
-     and reads only within [i, end); neither a NUL terminator nor allocation padding is read.
-     Refine a matching word in byte order: subtraction can mark neighboring lanes through
-     borrowing, and the same code must work on both little- and big-endian targets. */
-  if (below <= 128 && end - i >= 8) {
-    const uint64_t ones = UINT64_C(0x0101010101010101), highs = UINT64_C(0x8080808080808080);
-    uint64_t a = ones * first, b = ones * second, low = ones * below;
-    do {
-      uint64_t w;
-      memcpy(&w, p + i, sizeof w);
-      BYTESCAN_WORD();
-      uint64_t x = w ^ a, y = w ^ b;
-      if ((((x - ones) & ~x) | ((y - ones) & ~y) | ((w - low) & ~w)) & highs) break;
-      i += 8;
-    } while (end - i >= 8);
-  }
-  while (i < end) {
-    unsigned c = (unsigned char)p[i];
-    BYTESCAN_BYTE();
-    if (c == first || c == second || c < below) break;
-    i++;
-  }
-  return i;
-}
-I pys_bytes_scan(Str *s, I start, I end, I first, I second, I below) {
-  if (start < 0 || end < start) pys_fail("IndexError: byte scan out of range");
-  if (!s) pys_fail("TypeError: object of type 'NoneType' has no len()");
-  if (end > s->len) pys_fail("IndexError: byte scan out of range");
-  if ((uint64_t)first > 255 || (uint64_t)second > 255 || (uint64_t)below > 256)
-    pys_fail("ValueError: invalid byte scan predicate");
-  return byte_scan(s->s, start, end, (unsigned)first, (unsigned)second, (unsigned)below);
-}
-I pys_text_len(Str *s) {
-  if (!s->chars1) {
-    I n = 0, cp, i = 0;
-    while (i < s->len) {              /* an ASCII run is a code point per byte, as u8char reads it */
-      I j = ascii_end(s->s, i, s->len);
-      n += j - i;
-      i = j;
-      if (i < s->len) { i += u8char(s->s + i, s->len - i, &cp); n++; }
-    }
-    s->chars1 = n + 1;
-  }
-  return s->chars1 - 1;
-}
+/* the byte scans and the count of code points, which read a word at a time, are runtime.py's;
+   these count their steps for tools/bytescanprobe.c, else they are nothing */
+void pys_rt_bytescan_word(void) { BYTESCAN_WORD(); }
+void pys_rt_bytescan_byte(void) { BYTESCAN_BYTE(); }
+I pys_bytes_scan(Str *s, I start, I end, I first, I second, I below);
+I pys_text_len(Str *s);
 static TextHint *text_hint_slot(Str *s) {
   uintptr_t p = (uintptr_t)s;
   return &text_hints[((p >> 4) ^ (p >> 12) ^ (p >> 20)) & 63];
 }
-static TextHint *text_hint(Str *s) {
-  TextHint *h = text_hint_slot(s);
-  if (h->s != s) *h = (TextHint){s, 0, 0};
-  return h;
-}
-static I text_before(Str *s, I at) {   /* preceding character, for a valid nonzero byte boundary */
-  if ((unsigned char)s->s[at - 1] < 128) return at - 1;
-  I start = at - 1, cp;
-  while (start > 0 && at - start < 4 && (s->s[start] & 0xC0) == 0x80) start--;
-  return u8char(s->s + start, at - start, &cp) == at - start ? start : at - 1;
-}
-static I text_offset(Str *s, I n) {   /* byte offset of code point n, with 0 <= n <= text_len(s) */
-  if (s->chars1 == s->len + 1 || !n) return n;
-  I len = s->chars1 - 1;
-  if (n == len) return s->len;   /* default search/slice endpoints must not evict an interior hint */
-  TextHint *h = text_hint(s);
-  I at = h->byte, point = h->point, cp, distance = point > n ? point - n : n - point;
-  if (n < distance) { at = point = 0; distance = n; }
-  if (len - n < distance) { at = s->len; point = len; }
-  while (point < n) { TEXT_PROBE(); at += u8char(s->s + at, s->len - at, &cp); point++; }
-  while (point > n) { TEXT_PROBE(); at = text_before(s, at); point--; }
-  h->byte = at; h->point = point; return at;
-}
-static I text_index(Str *s, I at) {   /* code-point index at a byte boundary (round up for raw invalid needles) */
-  if (s->chars1 == s->len + 1 || !at) return at;
-  I len = s->chars1 - 1;
-  if (at == s->len) return len;
-  TextHint *h = text_hint(s);
-  I byte = h->byte, point = h->point, cp, distance = byte > at ? byte - at : at - byte;
-  if (at < distance) { byte = point = 0; distance = at; }
-  if (s->len - at < distance) { byte = s->len; point = len; }
-  while (byte < at) { TEXT_PROBE(); byte += u8char(s->s + byte, s->len - byte, &cp); point++; }
-  while (byte > at) {
-    TEXT_PROBE(); I before = text_before(s, byte);
-    if (before < at) break;
-    byte = before; point--;
-  }
-  h->byte = byte; h->point = point; return point;
-}
-Str *pys_text_chr(I c) {
-  if (c < 0 || c > 0x10FFFF) pys_fail("ValueError: chr() arg not in range(0x110000)");
-  char b[4];
-  Str *s = c < 128 ? byte1((unsigned char)c) : pys_str(b, u8enc(b, c));
-  s->chars1 = 2; return s;
-}
-Str *pys_text_get(Str *s, I i) {
-  i = idx(i, pys_text_len(s), "IndexError: string index out of range");
-  if (s->chars1 == s->len + 1) return byte1((unsigned char)s->s[i]);
-  I at = text_offset(s, i), cp, k = u8char(s->s + at, s->len - at, &cp);
-  Str *r = k == 1 ? byte1((unsigned char)s->s[at]) : pys_str(s->s + at, k);
-  r->chars1 = 2; return r;
-}
-I pys_text_ord_at(Str *s, I i) {
-  i = idx(i, pys_text_len(s), "IndexError: string index out of range");
-  if (s->chars1 == s->len + 1) return (unsigned char)s->s[i];
-  I at = text_offset(s, i), cp;
-  u8char(s->s + at, s->len - at, &cp);
-  return cp;
-}
-Str *pys_text_at(Str *s, I at) {   /* linear iteration's byte cursor, always at a character boundary */
-  if (at < 0 || at >= s->len) pys_fail("IndexError: string index out of range");
-  if ((unsigned char)s->s[at] < 128) return byte1((unsigned char)s->s[at]);
-  I cp, k = u8char(s->s + at, s->len - at, &cp);
-  Str *r = k == 1 ? byte1((unsigned char)s->s[at]) : pys_str(s->s + at, k);
-  r->chars1 = 2; return r;
-}
-I pys_text_next(Str *s, I at) {
-  if (at < 0 || at >= s->len) pys_fail("IndexError: string index out of range");
-  if ((unsigned char)s->s[at] < 128) return at + 1;
-  I cp;
-  return at + u8char(s->s + at, s->len - at, &cp);
-}
-I pys_text_prev(Str *s, I at) {
-  if (!at) return -1;   /* exhausted reverse iterator */
-  if (at < 0 || at > s->len) pys_fail("IndexError: string index out of range");
-  return text_before(s, at);
-}
-Str *pys_text_slice(Str *s, I lo, I hi) {
-  span(&lo, &hi, pys_text_len(s));
-  Str *r = pys_str_slice(s, text_offset(s, lo), text_offset(s, hi));
-  r->chars1 = hi - lo + 1; return r;
-}
-static int text_selected(I i, I lo, I st, I n) {
-  if (st > 0) return i >= lo && (i - lo) / st < n && (i - lo) % st == 0;
-  return i <= lo && (lo - i) / -st < n && (lo - i) % -st == 0;
-}
-Str *pys_text_slice_step(Str *s, I lo, I hi, I st) {
-  I len = pys_text_len(s), n = sspan(&lo, hi, &st, len);
-  if (!n) return &str0.s;
-  if (st == 1) return pys_text_slice(s, lo, lo + n);
-  if (len == s->len) return pys_str_slice_step(s, lo, hi, st);
-  /* Two linear passes: size the exact byte buffer, then copy selected characters.
-     A negative step fills backwards, without reversing any UTF-8 sequence. */
-  I m = 0, cp, k, chars1 = n + 1;
-  for (I at = 0, i = 0; at < s->len; at += k, i++) {
-    k = u8char(s->s + at, s->len - at, &cp);
-    if (text_selected(i, lo, st, n)) {
-      m += k;
-      /* Raw one-byte fallbacks can join into a valid UTF-8 sequence after slicing.
-         Only complete characters preserve the selected count at the new seams. */
-      if (k == 1 && (unsigned char)s->s[at] >= 128) chars1 = 0;
-    }
-  }
-  Str *r = pys_alloc_atomic(sizeof(Str) + m + 1); r->len = m; r->chars1 = chars1;
-  I out = st > 0 ? 0 : m;
-  for (I at = 0, i = 0; at < s->len; at += k, i++) {
-    k = u8char(s->s + at, s->len - at, &cp);
-    if (text_selected(i, lo, st, n)) {
-      if (st < 0) out -= k;
-      memcpy(r->s + out, s->s + at, k);
-      if (st > 0) out += k;
-    }
-  }
-  return r;
-}
+TextHint *pys_rt_text_hint(Str *s) { return text_hint_slot(s); }   /* runtime.py's text_hint: the slot's address */
+void pys_rt_text_probe(void) { TEXT_PROBE(); }   /* a step of runtime.py's text_offset or text_index */
+/* the code-point items, slices, searches and cursors of strs (TEXT_OPS) are runtime.py's, with the
+   walks that use the hints above */
+Str *pys_text_chr(I c);
+Str *pys_text_get(Str *s, I i);
+I pys_text_ord_at(Str *s, I i);
+Str *pys_text_at(Str *s, I at);
+I pys_text_next(Str *s, I at);
+I pys_text_prev(Str *s, I at);
+Str *pys_text_slice(Str *s, I lo, I hi);
+Str *pys_text_slice_step(Str *s, I lo, I hi, I st);
 static I text_cat_count(I chars1, I len, Str *b) {
   if (!len) return b->len ? b->chars1 : 1;
   if (!b->len) return chars1;
@@ -1424,11 +1248,8 @@ Str *pys_str_cat(I n, Str *a, Str *b, Str *c, Str *d, Str *e, Str *f, Str *g, St
 Str *pys_str_mul(Str *a, I n);
 Str *pys_bytes_add(Str *a, Str *b);
 Str *pys_bytes_mul(Str *a, I n);
-I pys_str_eq(Str *a, Str *b) { return a == b || (a->len == b->len && !memcmp(a->s, b->s, a->len)); }
-I pys_str_cmp(Str *a, Str *b) {
-  int c = memcmp(a->s, b->s, a->len < b->len ? a->len : b->len);
-  return c ? c : (a->len > b->len) - (a->len < b->len);
-}
+I pys_str_eq(Str *a, Str *b);   /* runtime.py's */
+I pys_str_cmp(Str *a, Str *b);
 /* the str methods are in runtime.py */
 I pys_str_find(Str *h, Str *n, I st, I en);
 I pys_str_rfind(Str *h, Str *n, I st, I en);
@@ -1440,54 +1261,13 @@ I pys_bytes_has(Str *b, I x);
 I pys_bytes_contains(Str *h, Str *n);
 I pys_str_startswith(Str *s, Str *p, I st, I en);
 I pys_str_endswith(Str *s, Str *p, I st, I en);
-static int text_bounds(Str *s, I *st, I *en) {
-  I n = pys_text_len(s);
-  if (*st < 0 && (*st += n) < 0) *st = 0;
-  if (*en > n) *en = n;
-  else if (*en < 0 && (*en += n) < 0) *en = 0;
-  return *st <= *en;   /* unlike slices, a start past the end does not match an empty needle */
-}
-/* start 0 and an end at or past the byte length, which no code-point count exceeds: the whole
-   str, whose byte bounds text_bounds and text_offset would give too, without counting the code
-   points of a receiver that no operation has counted (s.upper().startswith("L"), #1301). The
-   other bounds take an out-of-line path, so that LLVM inlines a call with the default bounds
-   (0 and INT64_MAX), whose test then folds away */
-static int text_whole(Str *s, I st, I en) { return st == 0 && en >= s->len; }
-__attribute__((noinline)) static I text_tail(Str *s, Str *p, I st, I en, int end) {
-  if (!text_bounds(s, &st, &en)) return 0;
-  st = text_offset(s, st); en = text_offset(s, en);
-  return end ? pys_str_endswith(s, p, st, en) : pys_str_startswith(s, p, st, en);
-}
-I pys_text_find(Str *s, Str *p, I st, I en) {
-  if (!text_bounds(s, &st, &en)) return -1;
-  I at = pys_str_find(s, p, text_offset(s, st), text_offset(s, en));
-  return at < 0 ? -1 : text_index(s, at);
-}
-I pys_text_rfind(Str *s, Str *p, I st, I en) {
-  if (!text_bounds(s, &st, &en)) return -1;
-  I at = pys_str_rfind(s, p, text_offset(s, st), text_offset(s, en));
-  return at < 0 ? -1 : text_index(s, at);
-}
-I pys_text_index(Str *s, Str *p, I st, I en) {
-  I at = pys_text_find(s, p, st, en);
-  if (at < 0) pys_fail("ValueError: substring not found");
-  return at;
-}
-I pys_text_rindex(Str *s, Str *p, I st, I en) {
-  I at = pys_text_rfind(s, p, st, en);
-  if (at < 0) pys_fail("ValueError: substring not found");
-  return at;
-}
-I pys_text_count(Str *s, Str *p, I st, I en) {
-  if (!text_bounds(s, &st, &en)) return 0;
-  return !p->len ? en - st + 1 : pys_str_count(s, p, text_offset(s, st), text_offset(s, en));
-}
-I pys_text_startswith(Str *s, Str *p, I st, I en) {
-  return text_whole(s, st, en) ? pys_str_startswith(s, p, 0, s->len) : text_tail(s, p, st, en, 0);
-}
-I pys_text_endswith(Str *s, Str *p, I st, I en) {
-  return text_whole(s, st, en) ? pys_str_endswith(s, p, 0, s->len) : text_tail(s, p, st, en, 1);
-}
+I pys_text_find(Str *s, Str *p, I st, I en);
+I pys_text_rfind(Str *s, Str *p, I st, I en);
+I pys_text_index(Str *s, Str *p, I st, I en);
+I pys_text_rindex(Str *s, Str *p, I st, I en);
+I pys_text_count(Str *s, Str *p, I st, I en);
+I pys_text_startswith(Str *s, Str *p, I st, I en);
+I pys_text_endswith(Str *s, Str *p, I st, I en);
 Str *pys_str_replace(Str *s, Str *a, Str *b);
 Str *pys_str_replace_count(Str *s, Str *a, Str *b, I count);
 Str *pys_str_strip(Str *s, Str *cs);
@@ -1697,210 +1477,17 @@ typedef struct { I lo; void *hi; } Big;
 typedef struct Dyn Dyn;
 void *pys_dyn_big_ptr(Dyn *x);
 static Big big_small(I v) { Big r = {v, NULL}; return r; }
-static Big big_of(Mpz *m) {                    /* m's value, demoted where it fits */
-  I n = zn(m);
-  if (n < 3 || (n == 3 && m->d[2] < 16)) {     /* at most 64 bits of magnitude */
-    uint64_t u = 0;
-    for (I i = n; i; i--) u = (u << 30) | m->d[i - 1];
-    if (m->size >= 0 && u <= INT64_MAX) return big_small((I)u);
-    if (m->size < 0 && u <= UINT64_C(1) << 63) return big_small((I)(0 - u));
-  }
-  Big r = {0, m}; return r;
-}
-static Big big_wide(__int128 v) {              /* an exact 128-bit result of two 64-bit operands */
-  if (v >= INT64_MIN && v <= INT64_MAX) return big_small((I)v);
-  unsigned __int128 u = v < 0 ? -(unsigned __int128)v : (unsigned __int128)v; I n = 0;
-  Mpz *m = zalloc(5);                          /* 2^127 has 128 bits: five 30-bit digits */
-  for (; u; u >>= 30) m->d[n++] = (uint32_t)(u & 0x3FFFFFFF);
-  m->size = v < 0 ? -n : n; Big r = {0, m}; return r;
-}
-/* room in the caller's frame for the Mpz of a value that fits (three 30-bit digits hold 64 bits),
-   whose size and digits are written and read as the union's Mpz */
-typedef union { Mpz m; uint64_t words[3]; } MpzTmp;
-/* a value as an Mpz: its own, or one that fits written into tmp. The pys_mpz_* functions only read
-   their operands and return fresh values or the shared zero (a shift by 0 returns its operand,
-   which big_of then demotes), so none of tmp outlives the call that made it */
-static Mpz *big_mpz(I lo, void *hi, MpzTmp *tmp) {
-  if (hi) return hi;
-  Mpz *t = &tmp->m; uint64_t u = lo < 0 ? 0 - (uint64_t)lo : (uint64_t)lo; I n = 0;
-  for (; u; u >>= 30) t->d[n++] = (uint32_t)(u & 0x3FFFFFFF);
-  t->size = lo < 0 ? -n : n; return t;
-}
-static int big_pow64(I a, I b, I *out) {       /* a ** b for b >= 0, where it fits in 64 bits */
-  I r = 1, x = a;
-  if (a == 0 || a == 1) { *out = b ? a : 1; return 1; }
-  if (a == -1) { *out = b & 1 ? -1 : 1; return 1; }
-  for (;;) {                                   /* |a| >= 2: past 63 steps it no longer fits */
-    if ((b & 1) && __builtin_mul_overflow(r, x, &r)) return 0;
-    if (!(b >>= 1)) { *out = r; return 1; }
-    if (__builtin_mul_overflow(x, x, &x)) return 0;
-  }
-}
-/* a op b; op is pys_mpz_binop's 0 + 1 - 2 * 3 // 4 % 5 & 6 | 7 ^, or 8 <<, 9 >>, 10 ** */
-Big pys_big_op(I alo, void *ahi, I blo, void *bhi, I op) {
-  if (!ahi && !bhi) {                          /* both fit: where the compiled 64-bit step overflowed */
-    I r;
-    switch (op) {
-    case 0: return big_wide((__int128)alo + blo);
-    case 1: return big_wide((__int128)alo - blo);
-    case 2: return big_wide((__int128)alo * blo);
-    case 3: return blo == -1 ? big_wide(-(__int128)alo) : big_small(pys_floordiv(alo, blo));
-    case 4: return big_small(pys_mod(alo, blo));
-    case 5: return big_small(alo & blo);
-    case 6: return big_small(alo | blo);
-    case 7: return big_small(alo ^ blo);
-    case 8:
-      if (blo < 0) pys_fail("ValueError: negative shift count");
-      if (!alo) return big_small(0);
-      if (blo < 64 && (r = (I)((uint64_t)alo << blo)) >> blo == alo) return big_small(r);
-      break;
-    case 9: return big_small(pys_shr(alo, blo));
-    case 10:
-      if (blo < 0) pys_fail(alo ? "ValueError: negative exponent for int ** int" : "ZeroDivisionError: 0.0 cannot be raised to a negative power");
-      if (big_pow64(alo, blo, &r)) return big_small(r);
-      break;
-    default: pys_fail("ValueError: invalid int operation");
-    }
-  }
-  MpzTmp ta, tb;
-  Mpz *a = big_mpz(alo, ahi, &ta);
-  if (op <= 7) return big_of(pys_mpz_binop(a, big_mpz(blo, bhi, &tb), op));
-  int negative = bhi ? ((Mpz *)bhi)->size < 0 : blo < 0;
-  if (op == 8 || op == 9) {
-    if (negative) pys_fail("ValueError: negative shift count");
-    /* a left shift by 2**62 or more of a nonzero value needs more memory than there is: CPython's
-       MemoryError, where pys_mpz_shift's size check would raise OverflowError near 2**63 */
-    if (!bhi && (op == 9 || !zn(a) || blo < (I)1 << 62)) return big_of(pys_mpz_shift(a, blo, op == 9));
-    if (op == 9 || !zn(a)) return big_small(op == 9 && a->size < 0 ? -1 : 0);
-    pys_fail("MemoryError");                   /* a count past 64 bits: CPython runs out of memory */
-  }
-  if (op != 10) pys_fail("ValueError: invalid int operation");
-  if (negative) pys_fail(zn(a) ? "ValueError: negative exponent for int ** int" : "ZeroDivisionError: 0.0 cannot be raised to a negative power");
-  if (!bhi) return big_of(pys_mpz_pow(a, blo));
-  /* an exponent past 64 bits: only 0, 1 and -1 have a power that fits in memory */
-  if (!ahi && (alo == 0 || alo == 1)) return big_small(alo);
-  if (!ahi && alo == -1) return big_small(((Mpz *)bhi)->d[0] & 1 ? -1 : 1);
-  pys_fail("MemoryError");
-}
-I pys_big_cmp(I alo, void *ahi, I blo, void *bhi) {   /* -1, 0 or 1 */
-  if (!ahi && !bhi) return (alo > blo) - (alo < blo);
-  if (ahi && bhi) return pys_mpz_cmp(ahi, bhi);
-  /* one Mpz, which never fits: its sign orders it past every 64-bit value */
-  return ahi ? (((Mpz *)ahi)->size < 0 ? -1 : 1) : (((Mpz *)bhi)->size < 0 ? 1 : -1);
-}
-I pys_big_cmp_float(I lo, void *hi, double d) {   /* exactly, as CPython: -1, 0, 1, or 2 where d is a NaN */
-  if (!hi) return pys_cmp_if(lo, d);
-  if (isnan(d)) return 2;
-  Mpz *a = hi;
-  if (isinf(d)) return d > 0 ? -1 : 1;
-  if (fabs(d) < 9223372036854775808.0) return a->size < 0 ? -1 : 1;   /* a is past 2^63 */
-  int e; double m = frexp(fabs(d), &e);        /* |d| = m * 2^e, 0.5 <= m < 1, an integer here */
-  Mpz *t = pys_mpz_shift(pys_mpz_from_int((I)ldexp(m, 53)), e - 53, 0);
-  return pys_mpz_cmp(a, d < 0 ? pys_mpz_unary(t, 0) : t);
-}
-Str *pys_big_str(I lo, void *hi) { return hi ? pys_mpz_str(hi) : pys_str_int(lo); }
-Big pys_big_from_str(Str *s, I base) { return big_of(pys_mpz_from_str(s, base)); }
-Big pys_big_from_float(double d) {             /* int(d): truncated toward zero, exactly */
-  if (isnan(d)) pys_fail("ValueError: cannot convert float NaN to integer");
-  if (isinf(d)) pys_fail("OverflowError: cannot convert float infinity to integer");
-  if (d > -9223372036854775808.0 && d < 9223372036854775808.0) return big_small((I)d);
-  int e; double m = frexp(fabs(d), &e);        /* |d| = m * 2^e: an integer, 53 bits shifted left */
-  Mpz *t = pys_mpz_shift(pys_mpz_from_int((I)ldexp(m, 53)), e - 53, 0);
-  return big_of(d < 0 ? pys_mpz_unary(t, 0) : t);
-}
-I pys_round(double d);
-Big pys_big_round(double d) {                  /* round(d): half to even, exactly */
-  /* from 2**52 on, d is whole (NaN fails the test too): int(d)'s value, and its errors */
-  return fabs(d) < 0x1p52 ? big_small(pys_round(d)) : pys_big_from_float(d);
-}
-Big pys_big_round_int(I lo, void *hi, I n) {   /* round(x, n) of an int: x for n >= 0, else the
-                                                  nearest multiple of 10**-n, ties to the even one */
-  if (n >= 0) { Big r = {lo, hi}; return r; }
-  if (!hi && n >= -18) {                       /* 10**18 < 2**63: q * m in 128 bits */
-    I m = 1, q, r;
-    for (I k = n; k; k++) m *= 10;
-    q = lo / m; r = lo % m;
-    if (r < 0) { r += m; q--; }                /* lo = q * m + r, 0 <= r < m */
-    if (2 * r > m || (2 * r == m && (q & 1))) q++;
-    return big_wide((__int128)q * m);
-  }
-  MpzTmp t; Mpz *x = big_mpz(lo, hi, &t);
-  /* |x| < 2**b for b bits, and 10**k >= 2**(b + 1) for k > b: there x rounds to 0, without
-     computing 10**k, which past b bits could exhaust memory (CPython computes it) */
-  if (n < -pys_mpz_bit_length(x)) return big_small(0);
-  Mpz *m = pys_mpz_pow(pys_mpz_from_int(10), -n);
-  Mpz *q = pys_mpz_binop(x, m, 3), *r = pys_mpz_binop(x, m, 4);   /* floor division: 0 <= r < m */
-  I c = pys_mpz_cmp(pys_mpz_shift(r, 1, 0), m);
-  if (c > 0 || (c == 0 && zn(q) && (q->d[0] & 1))) q = pys_mpz_binop(q, pys_mpz_from_int(1), 0);
-  return big_of(pys_mpz_binop(q, m, 2));
-}
-I pys_big_hash(I lo, void *hi) {               /* CPython's: the magnitude modulo 2^61 - 1, then the sign */
-  if (hi) return pys_mpz_hash(hi);
-  uint64_t m = (lo < 0 ? 0 - (uint64_t)lo : (uint64_t)lo) % ((UINT64_C(1) << 61) - 1);
-  I r = lo < 0 ? -(I)m : (I)m; return r == -1 ? -2 : r;
-}
-I pys_big_bit_length(I lo, void *hi) { return hi ? pys_mpz_bit_length(hi) : pys_int_bit_length(lo); }
-I pys_big_bit_count(I lo, void *hi) {          /* the ones of |x| */
-  if (!hi) return pys_int_bit_count(lo);
-  Mpz *a = hi; I c = 0;
-  for (I i = zn(a); i; i--) c += __builtin_popcount(a->d[i - 1]);
-  return c;
-}
-Str *pys_format_int(I v, I isbool, Str *spec);
-Str *pys_format_float(double x, Str *spec);
-Str *pys_format_bigdigits(I neg, Str *digits, Str *spec);
+/* runtime.py's: the promoting ints' operations (big_of and its kin there demote each result) */
+Big pys_big_op(I alo, void *ahi, I blo, void *bhi, I op);
+I pys_big_cmp(I alo, void *ahi, I blo, void *bhi);
+Big pys_big_from_str(Str *s, I base);
+Big pys_big_from_float(double d);
+I pys_big_bit_length(I lo, void *hi);
+Str *pys_big_format(I lo, void *hi, Str *spec);
+double pys_big_truediv(I alo, void *ahi, I blo, void *bhi);
 double pys_big_float(I lo, void *hi);
-Str *pys_big_format(I lo, void *hi, Str *spec) {   /* format(x, spec), as CPython formats an int */
-  if (!hi) return pys_format_int(lo, 0, spec);
-  /* the type is the spec's last character, where it is a letter or %: a fill character is
-     followed by its alignment */
-  int t = spec->len ? (unsigned char)spec->s[spec->len - 1] : 0;
-  if (t && strchr("eEfFgG%", t)) return pys_format_float(pys_big_float(lo, hi), spec);
-  if (t == 'c') pys_fail("OverflowError: Python int too large to convert to C long");   /* (CPython's, for a code past 64 bits) */
-  Mpz *a = hi; int bits = t == 'b' ? 1 : t == 'o' ? 3 : t == 'x' || t == 'X' ? 4 : 0;
-  Str *digits;
-  if (!bits) digits = pys_mpz_str(pys_mpz_unary(a, 1));   /* (CPython's 4300-digit limit applies) */
-  else {                                       /* |x| in base 2, 8 or 16, from its bits */
-    const char *hex = t == 'X' ? "0123456789ABCDEF" : "0123456789abcdef";
-    I nbits = pys_mpz_bit_length(a), nd = (nbits + bits - 1) / bits;
-    char *buf = pys_alloc_atomic(nd + 1);
-    for (I k = 0; k < nd; k++) {               /* digit k from the least significant */
-      unsigned v = 0;
-      for (int j = bits - 1; j >= 0; j--) {
-        I bit = k * bits + j, w = bit / 30;
-        v = v << 1 | (w < zn(a) ? (a->d[w] >> (bit % 30)) & 1 : 0);
-      }
-      buf[nd - 1 - k] = hex[v];
-    }
-    digits = pys_str(buf, nd);
-  }
-  return pys_format_bigdigits(a->size < 0, digits, spec);
-}
-Big pys_big_powmod(I alo, void *ahi, I blo, void *bhi, I mlo, void *mhi) {   /* pow(a, b, m), as CPython's long_pow */
-  if (!ahi && !bhi && !mhi) return big_small(pys_powmod(alo, blo, mlo));
-  MpzTmp ta, tb, tm;
-  Mpz *a = big_mpz(alo, ahi, &ta), *b = big_mpz(blo, bhi, &tb), *m = big_mpz(mlo, mhi, &tm);
-  if (!zn(m)) pys_fail("ValueError: pow() 3rd argument cannot be 0");
-  Mpz *n = pys_mpz_unary(m, 1), *x = a;        /* n = |m| */
-  if (zn(n) == 1 && n->d[0] == 1) return big_small(0);
-  if (b->size < 0) {                           /* a negative exponent: the power of a's inverse modulo n */
-    Mpz *p = x, *q = n, *s = pys_mpz_from_int(1), *t = pys_mpz_from_int(0);   /* long_invmod: Euclid */
-    while (zn(q)) {
-      Mpz *d = pys_mpz_binop(p, q, 3), *u = pys_mpz_binop(p, pys_mpz_binop(d, q, 2), 1), *w = pys_mpz_binop(s, pys_mpz_binop(d, t, 2), 1);
-      p = q; q = u; s = t; t = w;
-    }
-    if (zn(p) != 1 || p->size < 0 || p->d[0] != 1) pys_fail("ValueError: base is not invertible for the given modulus");
-    x = s; b = pys_mpz_unary(b, 1);
-  }
-  x = pys_mpz_binop(x, n, 4);                  /* 0 <= x < n */
-  Mpz *r = pys_mpz_from_int(1);
-  for (I i = pys_mpz_bit_length(b); i; i--) {  /* left to right: square, then multiply where the bit is set */
-    r = pys_mpz_binop(pys_mpz_binop(r, r, 2), n, 4);
-    if ((b->d[(i - 1) / 30] >> ((i - 1) % 30)) & 1) r = pys_mpz_binop(pys_mpz_binop(r, x, 2), n, 4);
-  }
-  if (m->size < 0 && zn(r)) r = pys_mpz_binop(r, n, 1);   /* the result has the sign of m */
-  return big_of(r);
-}
+Big pys_big_sum(List *l, I slo, void *shi);   /* (tools/listprobe.c's) */
+Str *pys_big_str(I lo, void *hi);
 /* A list of ints holds an item past 64 bits as -2**63 in its slot and the item's Mpz in a
    companion of kind BIGIDS (the list code's identity companion, which see) */
 enum { BIGIDS = 3 };
@@ -1949,68 +1536,6 @@ static I mpz_cmp_float(Mpz *m, double d) {   /* m, past 64 bits, against d, exac
   for (; v; v >>= 30) t.m.d[n++] = (uint32_t)(v & 0x3FFFFFFF);
   t.m.size = d < 0 ? -n : n;
   return pys_mpz_cmp(m, &t.m);
-}
-Big pys_big_sum(List *l, I slo, void *shi) {   /* sum(l, start) of a list of ints: past 64 bits, exactly */
-  I i = 0, big = l->ids != NULL;
-  if (!shi) {                                  /* 64-bit additions until one overflows or an item is past 64 bits */
-    I s = slo, t;
-    for (; i < l->len; i++) { if ((big && lbig(l, i)) || __builtin_add_overflow(s, l->a[i], &t)) break; s = t; }
-    if (i == l->len) return big_small(s);
-    slo = s;
-  }
-  Big acc = {slo, shi};
-  for (; i < l->len; i++) { Big x = litem(l, i); acc = pys_big_op(acc.lo, acc.hi, x.lo, x.hi, 0); }
-  return acc;
-}
-enum { TD_MANT = 53, TD_MIN_EXP = -1021, TD_MAX_EXP = 1024 };   /* <float.h>'s DBL_MANT_DIG, DBL_MIN_EXP, DBL_MAX_EXP */
-/* a / b, rounded once: CPython 3.13.16's long_true_divide (Objects/longobject.c), whose steps and
-   rounding of the low digit this follows on the Mpz core, used under the Python Software Foundation
-   License Version 2 (THIRD_PARTY_NOTICES) */
-double pys_big_truediv(I alo, void *ahi, I blo, void *bhi) {
-  if (!ahi && !bhi) return pys_idiv(alo, blo);
-  MpzTmp ta, tb;
-  Mpz *a = big_mpz(alo, ahi, &ta), *b = big_mpz(blo, bhi, &tb);
-  if (!zn(b)) pys_fail("ZeroDivisionError: division by zero");
-  int negate = (a->size < 0) != (b->size < 0);
-  if (!zn(a)) return negate ? -0.0 : 0.0;
-  /* x = |a| * 2**-shift, with shift chosen so that x // |b| has DBL_MANT_DIG + 2 or 3 bits (or
-     fewer, for a subnormal result); the bits shifted or divided away make the sticky bit */
-  I diff = pys_mpz_bit_length(a) - pys_mpz_bit_length(b);
-  if (diff > TD_MAX_EXP) goto overflow;
-  if (diff < TD_MIN_EXP - TD_MANT - 1) return negate ? -0.0 : 0.0;
-  I shift = (diff > TD_MIN_EXP ? diff : TD_MIN_EXP) - TD_MANT - 2;
-  Mpz *m = pys_mpz_unary(a, 1), *x;              /* |a|: fresh */
-  int inexact = 0;
-  if (shift <= 0) x = pys_mpz_shift(m, -shift, 0);
-  else { x = pys_mpz_shift(m, shift, 1); inexact = pys_mpz_cmp(pys_mpz_shift(x, shift, 0), m) != 0; }
-  Mpz *d = pys_mpz_unary(b, 1), *q = pys_mpz_binop(x, d, 3);   /* q: a fresh quotient, never 0 */
-  if (zn(pys_mpz_binop(x, d, 4))) inexact = 1;
-  I qbits = pys_mpz_bit_length(q);
-  I extra = (qbits > TD_MIN_EXP - shift ? qbits : TD_MIN_EXP - shift) - TD_MANT;   /* 2 or 3 */
-  uint32_t mask = (uint32_t)1 << (extra - 1), low = q->d[0] | (uint32_t)inexact;
-  if ((low & mask) && (low & (3U * mask - 1U))) low += mask;   /* round half to even (a carry stays in the digit) */
-  q->d[0] = low & ~(2U * mask - 1U);
-  double dq = 0;                                 /* exact: at most 54 bits */
-  for (I i = zn(q); i; i--) dq = dq * 1073741824.0 + q->d[i - 1];
-  if (shift + qbits >= TD_MAX_EXP && (shift + qbits > TD_MAX_EXP || dq == ldexp(1.0, (int)qbits))) goto overflow;
-  double r = ldexp(dq, (int)shift);
-  return negate ? -r : r;
-overflow:
-  pys_fail("OverflowError: integer division result too large for a float");
-}
-double pys_big_float(I lo, void *hi) {         /* rounded once, to nearest even, as CPython's int.__float__ */
-  if (!hi) return (double)lo;
-  Mpz *a = hi; I n = zn(a), k = n < 3 ? n : 3, bits = pys_mpz_bit_length(a);
-  if (bits > 1024) pys_fail("OverflowError: int too large to convert to float");
-  /* the top digits, at most 90 bits, then 64 of them with a sticky bit for the rest */
-  unsigned __int128 top = 0; int sticky = 0;
-  for (I i = n; i > n - k; i--) top = (top << 30) | a->d[i - 1];
-  for (I i = n - k; i && !sticky; i--) sticky = a->d[i - 1] != 0;
-  I e = (n - k) * 30, tb = bits - e, s = tb > 64 ? tb - 64 : 0;
-  if (s) { sticky |= (top & (((unsigned __int128)1 << s) - 1)) != 0; top >>= s; e += s; }
-  double r = ldexp((double)((uint64_t)top | (uint64_t)sticky), (int)e);   /* 64 bits: the sticky bit is below the rounding */
-  if (isinf(r)) pys_fail("OverflowError: int too large to convert to float");
-  return a->size < 0 ? -r : r;
 }
 /* Wherever libm's pow is finite, it is what CPython's float ** float (float_pow) and math.pow() return:
    their special cases of zeros, infinities and NaNs give C99's values, and they raise only where pow is
@@ -2663,14 +2188,15 @@ Dyn *pys_dyn_int(I v);
 Dyn *pys_dyn_big(I lo, void *hi);
 Dyn *pys_dyn_float(double x);
 extern const Dyn pys_dyn_none_box;
-static int dyn_eqitem(Dyn *a, Dyn *b);
-static int dyn_keyeq(Dyn *a, Dyn *b);
-static uint64_t hdyn(Dyn *x);
-DynIter *pys_dyn_iter(Dyn *o);
+I pys_rt_dyn_eqitem(Dyn *a, Dyn *b);   /* (runtime.py's: a container item's ==, identity first) */
+I pys_rt_hdyn(Dyn *x);
+I pys_dict_find_int_nobox(Dict *d, I value);   /* (runtime.py's probe of a typed int in an Any-keyed dict, which tools/dictprobe.c counts) */
+DynIter *pys_dyn_iter(Dyn *o);   /* runtime.py's, as pys_dyn_iter_box */
 Dyn *pys_dyn_next(DynIter *it);
+Dyn *pys_dyn_iter_box(Dyn *o);
+List *pys_dyn_list(Dyn *o);   /* runtime.py's: list(o) */
 static I dyn_user_len(Dyn *o);
 I pys_rt_ocls(const char *d);   /* runtime.py's: an object's class number, from its id's digits */
-static inline I ocls(const char *d) { return pys_rt_ocls(d); }
 Str *pys_default_repr(Str *cls, void *p) {
   const char *f = "<%s object at %p>"; int n = snprintf(0, 0, f, cls->s, p);
   Str *s = pys_alloc_atomic(sizeof(Str) + n + 1); s->len = n; snprintf(s->s, n + 1, f, cls->s, p); return s;
@@ -2823,36 +2349,21 @@ static I entry(Dict *d, I k);
 static I dfind(Dict *d, I k, uint64_t h, I *free);
 static I dbfind(Dict *d, Mpz *m, uint64_t h, I *free);
 I pys_set_cmp(Set *a, Set *b, I op);
-/* runtime.py's walks, for this file's (d: a descriptor's bytes): a == b (eqv), the same as a
-   container's items, identity first (eqitem), of two descriptors (eqpair), an int past 64 bits
-   against a value (big_eq), and a OP b for op 0..3 = < <= > >= (opv); eqresolve gives the value and
-   the descriptor past a value's boxes, and whether a recursive alias's edge led there */
+/* runtime.py's walks, for this file's (d: a descriptor's bytes): a == b (eqv) and a OP b for
+   op 0..3 = < <= > >= (opv) */
 I pys_rt_eqv(I a, I b, const char *d);
-I pys_rt_eqitem(I a, I b, const char *d);
-I pys_rt_eqpair(I a, I b, const char *x, const char *y);
-I pys_rt_big_eq(Mpz *m, I b, const char *y);
 I pys_rt_opv(I a, I b, const char *d, I op);
 const char *pys_rt_eqresolve(I v, const char *d, I *out);
-static inline int eqv(I a, I b, const char *d) { return pys_rt_eqv(a, b, d) != 0; }
-static inline int eqitem(I a, I b, const char *d) { return pys_rt_eqitem(a, b, d) != 0; }
-static inline int eqpair(I a, I b, const char *x, const char *y) { return pys_rt_eqpair(a, b, x, y) != 0; }
-static inline int big_eq(Mpz *m, I b, const char *y) { return pys_rt_big_eq(m, b, y) != 0; }
-static inline int opv(I a, I b, const char *d, I op) { return pys_rt_opv(a, b, d, op) != 0; }
-typedef struct { I value; const char *desc; int edge; } EqValue;
-static EqValue eqresolve(I v, const char *d) {
-  I w[2]; const char *r = pys_rt_eqresolve(v, d, w);
-  return (EqValue){w[0], r, (int)w[1]};
-}
+__attribute__((unused)) static inline int eqv(I a, I b, const char *d) { return pys_rt_eqv(a, b, d) != 0; }   /* (tools/listprobe.c's) */
+__attribute__((unused)) static inline int opv(I a, I b, const char *d, I op) { return pys_rt_opv(a, b, d, op) != 0; }   /* (tools/listprobe.c's) */
 /* what the walks ask of this file: an item of dynamic values compared as a container's, an Mpz
    against a float without allocating, and EQ_PROBE (tools/eqprobe.c's count of comparisons) */
-I pys_rt_dyn_eqitem(Dyn *a, Dyn *b) { return dyn_eqitem(a, b); }
 static I mpz_cmp_float(Mpz *m, double d);
 I pys_rt_mpz_cmp_float(Mpz *m, double d) { return mpz_cmp_float(m, d); }
 #ifndef EQ_PROBE
 #define EQ_PROBE()
 #endif
 void pys_rt_eq_probe(void) { EQ_PROBE(); }
-static int cmpop(I c, I op) { return op == 0 ? c < 0 : op == 1 ? c <= 0 : op == 2 ? c > 0 : c >= 0; }
 static const char *tyname(char d);
 /* opv's TypeError where no ordering holds, with the text CPython gives it: the operands' descriptor
    letters (n: None), or the exceptions ea and eb; op 0..3 for < <= > >= */
@@ -2882,113 +2393,20 @@ void pys_unpack_ex_check(I have, I want) {
   pys_fail(b);
 }
 
-/* Variable-length tuples own copied slots; later list mutation cannot change the
-   tuple. Scanned allocation retains pointer-valued elements and optional boxes.
-   The source remains live through the allocation because memcpy reads it after. */
 void pys_list_identity(List *l, I kind);
 static I list_box(I value, I kind);
 
-/* Identities are immutable once materialized. Copies own their companion arrays,
-   but share the item boxes. Materialize before sharing a pending numeric item. */
-static void vtuple_ids(VTuple *t, I kind) {
-  opt_in();
-  if (!t->ids) {
-    if (t->len > INT64_MAX / (I)sizeof(I) - 1) oom();
-    I *ids = pys_alloc((t->len + 1) * sizeof(I));
-    ids[0] = kind; t->ids = ids;
-  }
-}
-static void vtuple_identity(VTuple *t) {
-  if (t->ids && opt_in())
-    for (I i = 0; i < t->len; i++)
-      if (!t->ids[i + 1]) t->ids[i + 1] = list_box(t->a[i], t->ids[0]);
-}
-void pys_vtuple_set_identity(VTuple *t, I index, Dyn *box, I kind) {
-  vtuple_ids(t, kind); t->ids[index + 1] = (I)box;
-}
-Dyn *pys_vtuple_get_identity(VTuple *t, I index, I kind) {
-  if (!t) pys_fail("TypeError: 'NoneType' object is not subscriptable");
-  index = idx(index, t->len, "IndexError: tuple index out of range");
-  vtuple_ids(t, kind);
-  if (!t->ids[index + 1]) t->ids[index + 1] = list_box(t->a[index], kind);
-  return (Dyn *)t->ids[index + 1];
-}
-
-VTuple *pys_vtuple_from(I *src, I count) {
-  if (count < 0 || count > (INT64_MAX - (I)sizeof(VTuple)) / (I)sizeof(I)) pys_fail("MemoryError");
-  if (count && !src) pys_fail("TypeError: 'NoneType' object is not iterable");
-  VTuple *t = pys_alloc(sizeof(VTuple) + count * sizeof(I));
-  t->len = count;
-  if (count) memcpy(t->a, src, count * sizeof(I));
-  return t;
-}
-VTuple *pys_vtuple_new(List *src) {
-  if (!src) pys_fail("TypeError: 'NoneType' object is not iterable");
-  list_narrow(src);   /* (a tuple[int, ...] holds 64-bit ints: BIGIDS) */
-  VTuple *t = pys_vtuple_from(src->a, src->len);
-  if (src->ids && !big_list(src) && opt_in()) {
-    pys_list_identity(src, src->ids[0]);
-    vtuple_ids(t, src->ids[0]);
-    memcpy(t->ids + 1, src->ids + 1, src->len * sizeof(I));
-  }
-  return t;
-}
-/* Immutable widening from int/float/bool to the same scalar | None. The
-   compiler restricts this helper to unboxed scalar source elements. */
-VTuple *pys_vtuple_box(VTuple *src) {
-  if (!src) pys_fail("TypeError: 'NoneType' object is not iterable");
-  VTuple *t = pys_vtuple_from(src->a, src->len);
-  for (I i = 0; i < src->len; i++) t->a[i] = (I)pys_box(src->a[i]);
-  if (src->ids && opt_in()) {
-    vtuple_identity(src);
-    vtuple_ids(t, src->ids[0] | 8);
-    memcpy(t->ids + 1, src->ids + 1, src->len * sizeof(I));
-  }
-  return t;
-}
-I pys_vtuple_get(VTuple *t, I index) {
-  if (!t) pys_fail("TypeError: 'NoneType' object is not subscriptable");
-  return t->a[idx(index, t->len, "IndexError: tuple index out of range")];
-}
-/* a + b: a new tuple of the items of both, or the other operand itself where one is empty, as
-   CPython's tupleconcat gives it */
-VTuple *pys_vtuple_concat(VTuple *a, VTuple *b) {
-  if (!a->len) return b;
-  if (!b->len) return a;
-  if (a->len > (INT64_MAX - (I)sizeof(VTuple)) / (I)sizeof(I) - b->len) pys_fail("MemoryError");
-  VTuple *t = pys_alloc(sizeof(VTuple) + (a->len + b->len) * sizeof(I));
-  t->len = a->len + b->len;
-  memcpy(t->a, a->a, a->len * sizeof(I));
-  memcpy(t->a + a->len, b->a, b->len * sizeof(I));
-  if ((a->ids || b->ids) && opt_in()) {
-    I kind = a->ids ? a->ids[0] : b->ids[0];
-    vtuple_ids(a, kind); vtuple_ids(b, kind);
-    vtuple_identity(a); vtuple_identity(b); vtuple_ids(t, kind);
-    memcpy(t->ids + 1, a->ids + 1, a->len * sizeof(I));
-    memcpy(t->ids + a->len + 1, b->ids + 1, b->len * sizeof(I));
-  }
-  return t;
-}
-VTuple *pys_vtuple_slice(VTuple *t, I lo, I hi, I st) {   /* t[lo:hi:st]; all of t is t itself, as in CPython */
-  I n = sspan(&lo, hi, &st, t->len);
-  if (st == 1 && n == t->len) return t;
-  VTuple *r = pys_alloc(sizeof(VTuple) + n * sizeof(I));
-  r->len = n;
-  for (I i = 0; i < n; i++) r->a[i] = t->a[lo + i * st];
-  if (t->ids && opt_in()) {
-    vtuple_identity(t); vtuple_ids(r, t->ids[0]);
-    for (I i = 0; i < n; i++) r->ids[i + 1] = t->ids[lo + i * st + 1];
-  }
-  return r;
-}
-static int eqitem(I a, I b, const char *d);
-I pys_vtuple_index(VTuple *t, I v, Str *d, I st, I en) {   /* tuple.index(v, start, stop), as tuple_index_impl */
-  if (st < 0 && (st += t->len) < 0) st = 0;
-  if (en < 0) en += t->len;
-  for (I j = st; j < en && j < t->len; j++) if (eqitem(t->a[j], v, d->s)) return j;
-  pys_fail("ValueError: tuple.index(x): x not in tuple");
-}
-I pys_vtuple_count(VTuple *t, I v, Str *d) { I c = 0; for (I i = 0; i < t->len; i++) c += eqitem(t->a[i], v, d->s); return c; }
+/* counted tuples (VTuple) are runtime.py's */
+void pys_vtuple_set_identity(VTuple *t, I index, Dyn *box, I kind);
+Dyn *pys_vtuple_get_identity(VTuple *t, I index, I kind);
+VTuple *pys_vtuple_from(I *src, I count);
+VTuple *pys_vtuple_new(List *src);
+VTuple *pys_vtuple_box(VTuple *src);
+I pys_vtuple_get(VTuple *t, I index);
+VTuple *pys_vtuple_concat(VTuple *a, VTuple *b);
+VTuple *pys_vtuple_slice(VTuple *t, I lo, I hi, I st);
+I pys_vtuple_index(VTuple *t, I v, Str *d, I st, I en);
+I pys_vtuple_count(VTuple *t, I v, Str *d);
 
 /* ---------- lists ----------
    A list's header is scanned. Its item array is atomic when the items cannot be pointers: the
@@ -3097,29 +2515,8 @@ I pys_rt_big_list(List *l) { return big_list(l); }
 _Noreturn void pys_rt_oom(void) { oom(); }
 void pys_list_forget_identity(List *l);   /* runtime.py's: fresh identities after the CPython FFI twin's copy back */
 
-List *pys_m_ufloats(List *l, Str *d) {   /* math.fsum()'s floats of a list of a union's numbers (d the union's) */
-  List *r = pys_list_new_atomic(l->len);
-  for (I i = 0; i < l->len; i++) {
-    EqValue x = eqresolve(l->a[i], d->s);
-    double f = *x.desc == 'f' ? dbl(x.value) : (double)x.value;
-    memcpy(&r->a[i], &f, 8);
-  }
-  r->len = l->len;
-  return r;
-}
-List *pys_vtuple_list(VTuple *t) {
-  if (!t) pys_fail("TypeError: 'NoneType' object is not iterable");
-  List *l = pys_list_new(t->len);
-  if (t->len) memcpy(l->a, t->a, t->len * sizeof(I));
-  l->len = t->len;
-  if (t->ids && opt_in()) {
-    vtuple_identity(t);
-    if (l->cap > INT64_MAX / (I)sizeof(I) - 1) oom();
-    l->ids = pys_alloc((l->cap + 1) * sizeof(I));
-    memcpy(l->ids, t->ids, (t->len + 1) * sizeof(I));
-  }
-  return l;
-}
+List *pys_m_ufloats(List *l, Str *d);   /* runtime.py's: math.fsum()'s floats of a list of a union's numbers */
+List *pys_vtuple_list(VTuple *t);
 void pys_list_reserve(List *l, I n);        /* runtime.py's: room for n items */
 static inline void reserve(List *l, I n) { pys_list_reserve(l, n); }
 /* element access through a distinct struct type: TBAA then knows a store to an element
@@ -3145,21 +2542,10 @@ void pys_list_set_identity(List *l, I i, I v, Dyn *id, I kind) {
 /* a slot a list no longer uses is zeroed: the collector scans the whole array, so a stale
    pointer there would keep the removed item alive (and a removed file open) */
 I pys_list_pop(List *l, I i);
-Dyn *pys_list_pop_identity(List *l, I i, I kind) {
-  if (!l->len) pys_fail("IndexError: pop from empty list");
-  i = idx(i, l->len, "IndexError: pop index out of range");
-  pys_list_identity(l, kind); Dyn *id = (Dyn *)l->ids[i + 1];
-  pys_list_pop(l, i); return id;
-}
+Dyn *pys_list_pop_identity(List *l, I i, I kind);   /* runtime.py's, as the insert, the searches and min/max */
 void pys_list_del(List *l, I i);
 void pys_list_insert(List *l, I i, I v);
-void pys_list_insert_identity(List *l, I i, I v, Dyn *id, I kind) {
-  if (i < 0 && (i += l->len) < 0) i = 0;
-  if (i > l->len) i = l->len;
-  pys_list_identity(l, kind); reserve(l, l->len + 1);
-  memmove(l->ids + i + 2, l->ids + i + 1, (l->len - i) * 8); l->ids[i + 1] = (I)id;
-  memmove(l->a + i + 1, l->a + i, (l->len - i) * 8); l->a[i] = v; l->len++;
-}
+void pys_list_insert_identity(List *l, I i, I v, Dyn *id, I kind);
 /* An item past 64 bits of a list of ints (BIGIDS, above): its slot holds -2**63, and its entry
    in the companion, which the first such item makes, its Mpz. Compiled code stores an int that
    fits as before (the stores above clear its entry), and reads the Mpz where it reads -2**63 */
@@ -3167,12 +2553,7 @@ void pys_list_set_big(List *l, I i, Mpz *m);      /* runtime.py's, with the comp
 void pys_list_append_big(List *l, Mpz *m);
 void pys_list_insert_big(List *l, I i, Mpz *m);
 Mpz *pys_list_big_at(List *l, I i);   /* the Mpz of the item at index i (as pys_list_get takes it) whose slot holds -2**63, or NULL */
-Big pys_list_big_pop(List *l, I i) {   /* l.pop(i) of a list of ints, as a promoting int */
-  if (!l->len) pys_fail("IndexError: pop from empty list");
-  i = idx(i, l->len, "IndexError: pop index out of range");
-  Big r = litem(l, i);
-  pys_list_pop(l, i); return r;
-}
+Big pys_list_big_pop(List *l, I i);   /* l.pop(i) of a list of ints, as a promoting int */
 void pys_list_extend(List *l, List *m);
 List *pys_list_slice(List *l, I lo, I hi);
 Str *pys_str_join_slice(Str *sep, List *l, I lo, I hi) {
@@ -3198,10 +2579,7 @@ List *pys_list_mul(List *a, I n);               /* xs * n */
    bools or strs and the list has no companion, else item by item through its eqitem (an __eq__
    may change the list) */
 I pys_list_find(List *l, I v, Str *d);
-I pys_list_find_pair(List *l, I v, Str *d, Str *vd) {
-  for (I i = 0; i < l->len; i++) { Mpz *m = lbig(l, i); if (m ? big_eq(m, v, vd->s) : eqpair(l->a[i], v, d->s, vd->s)) return i; }
-  return -1;
-}
+I pys_list_find_pair(List *l, I v, Str *d, Str *vd);
 static _Noreturn NOMERGE void not_in_list(I x, const char *xd) {
   Buf b = {0}; put(&b, "ValueError: ", 12); repr(&b, x, xd); put(&b, " is not in list", 16); pys_fail(b.p);
 }
@@ -3210,278 +2588,34 @@ I pys_list_index(List *l, I v, Str *d, I st, I en);   /* list.index(v, start, st
 I pys_list_index_as(List *l, I v, Str *d, I st, I en, I ok, I x, Str *xd);
 I pys_list_count(List *l, I v, Str *d);
 void pys_list_remove(List *l, I v, Str *d);
-/* x in l (op 0: x's first index, or -1), l.count(x) (1), l.index(x, st, en) (2) and l.remove(x) (3)
-   of a list of ints l in a program that opts in to promoting ints, where x is a promoting int
-   ({lo, hi}) or, where isf, a float (of bits lo), which an int past 64 bits may equal: exactly */
-static int big_item_is(List *l, I i, I lo, Mpz *hi, I isf) {
-  Mpz *m = lbig(l, i);
-  if (isf) return m ? pys_big_cmp_float(0, m, dbl(lo)) == 0 : pys_cmp_if(l->a[i], dbl(lo)) == 0;
-  return m || hi ? m && hi && pys_mpz_cmp(m, hi) == 0 : l->a[i] == lo;
-}
-I pys_list_big_find(List *l, I lo, Mpz *hi, I isf, I op, I st, I en) {
-  if (op != 2) { st = 0; en = INT64_MAX; }
-  if (st < 0 && (st += l->len) < 0) st = 0;
-  if (en < 0 && (en += l->len) < 0) en = 0;
-  I c = 0;
-  for (I i = st; i < en && i < l->len; i++) {
-    if (!big_item_is(l, i, lo, hi, isf)) continue;
-    if (op == 1) { c++; continue; }
-    if (op == 3) pys_list_del(l, i);
-    return i;
-  }
-  if (op == 1) return c;
-  if (op == 3) pys_fail("ValueError: list.remove(x): x not in list");
-  if (op == 2) {
-    Str *s = isf ? pys_str_float(dbl(lo)) : pys_big_str(lo, hi);
-    Buf b = {0}; put(&b, "ValueError: ", 12); put(&b, s->s, s->len); put(&b, " is not in list", 16); pys_fail(b.p);
-  }
-  return -1;
-}
-/* Numeric queries retain the query's identity as well as its raw value. This is
-   observable for NaNs in membership, count/index/remove and sequence comparison. */
-static int list_query_eq(List *l, I i, I v, Dyn *id, const char *d, const char *vd) {
-  if (*vd == 'A') pys_list_identity(l, l->ids[0]);   /* __eq__ may have made a raw store at the next index */
-  Dyn *item = (Dyn *)l->ids[i + 1];
-  if (item == id) return 1;
-  if (*vd == 'A') return pys_dyn_eq(item, id);   /* the original query may be wide or run __eq__ */
-  Mpz *m = lbig(l, i);
-  return m ? big_eq(m, v, vd) : eqpair(l->a[i], v, d, vd);
-}
-I pys_list_find_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind) {
-  pys_list_identity(l, kind);
-  for (I i = 0; i < l->len; i++) if (list_query_eq(l, i, v, id, d->s, vd->s)) return i;
-  return -1;
-}
-I pys_list_index_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind, I st, I en) {
-  pys_list_identity(l, kind);
-  if (st < 0 && (st += l->len) < 0) st = 0;
-  if (en < 0 && (en += l->len) < 0) en = 0;
-  for (I i = st; i < en && i < l->len; i++) if (list_query_eq(l, i, v, id, d->s, vd->s)) return i;
-  not_in_list(v, vd->s);
-}
-I pys_list_count_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind) {
-  pys_list_identity(l, kind); I n = 0;
-  for (I i = 0; i < l->len; i++) n += list_query_eq(l, i, v, id, d->s, vd->s);
-  return n;
-}
-void pys_list_remove_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind) {
-  I i = pys_list_find_identity(l, v, id, d, vd, kind);
-  if (i < 0) pys_fail("ValueError: list.remove(x): x not in list");
-  if (i < l->len) pys_list_del(l, i);
-}
+/* runtime.py's: x in l, l.count(x), l.index(x) and l.remove(x) of a list of ints and a promoting
+   int or a float (pys_list_big_find), and of a list of numbers with identities (*_identity) */
+I pys_list_big_find(List *l, I lo, Mpz *hi, I isf, I op, I st, I en);
+I pys_list_find_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind);
+I pys_list_index_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind, I st, I en);
+I pys_list_count_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind);
+void pys_list_remove_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind);
 static void rev(I *a, I n) { for (I i = 0, j = n - 1; i < j; i++, j--) { I t = a[i]; a[i] = a[j]; a[j] = t; } }
 void pys_list_reverse(List *l);                /* runtime.py's */
-/* Portions derived from CPython's Objects/listobject.c: Copyright (c) 2001-2024 Python Software
-   Foundation; All Rights Reserved; used under the PSF License Agreement (see THIRD_PARTY_NOTICES). */
-/* list.sort is CPython 3.13's timsort (Objects/listobject.c, designed in listsort.txt), ported
-   function by function so that it makes exactly CPython's sequence of `<` comparisons, which is
-   observable (where NaNs end up, what an __lt__ with side effects sees): each ISLT(x, y) there is
-   one LT(x, y) here, in the same order. Natural runs, extended to minrun items by binary insertion,
-   are merged as the powersort policy decides; a merge copies the shorter run to a buffer and
-   gallops while one side keeps winning. key= sorts records of the keys and the items (below,
-   pys_list_keyed); CPython's type-specialized compares make the same comparisons as opv. As in CPython (ob_item NULL, allocated -1), the list looks empty while it is
-   sorted, and growing it from __lt__ makes the sort fail afterwards. Items can exist only in the
-   merge buffer when a comparison runs the collector: the buffer is scanned memory, and it and the
-   item array stay in volatile fields of the MergeState (MS) on the stack. A comparison that
-   raises into a try leaves the list with all its items, in the order reached, as in CPython: an
-   unwind action (sort_undo) copies back the items that are only in the merge buffer, from where
-   the merge noted them last (KEEP, before each comparison that may raise), undoes reverse='s
-   reversal and gives the list its array back. What it needs is in a record on the heap (Undo),
-   so that it can run when the sort's frame is gone, and the merges find it in a static (keep_u),
-   not in the MS: a program without try or with (eh 0) keeps the sort it had, instruction for
-   instruction. In one with either, the notes (3 stores a comparison) cost a sort of objects a
-   few percent. Speed: the common item types compare inline, and binary insertion and the
-   one-at-a-time merging of ints and floats use selects, as random data makes their branches
-   unpredictable (merging strings or objects keeps the branches, which let the CPU fetch their
-   data early). */
-#define MIN_GALLOP 7
-typedef struct { I s, n; int power; } Run;          /* a pending run: start, length, powersort power */
-typedef struct {
-  const char *d; int kind; I cls;                   /* element descriptor; its kind (below) and class id */
-  I *volatile a, *volatile t;                       /* item array and merge buffer: roots for the collector */
-  I n, nt, min_gallop; int np; Run p[64];           /* items; buffer size; the stack of pending runs */
-} MS;
+/* list.sort is runtime.py's: CPython 3.13's timsort, ported so that it makes CPython's sequence of
+   comparisons (see its comment there). What it takes from here: whether the program has try or with
+   (eh), the sentinel that a list's items are while it is sorted, and the unwind action that a
+   comparison raising into a try runs. That action (sort_undo) copies back the items that are only
+   in the merge buffer, from where the merge noted them last (pys_rt_sort_note, before each
+   comparison that may raise), undoes reverse='s reversal and gives the list its array back. What it
+   needs is in a record on the heap (Undo), so that it can run when the sort's frame is gone, and
+   the merges find it in a static (keep_u): a program without try or with makes none, and its sort
+   calls none of these. The promoting ints' sorts (big_sort, big_ranks) stay with promoting ints,
+   and take/give with their unwind action (untake). */
 typedef struct Undo {                               /* for sort_undo: the list, its item array, length, */
-  List *l; I *a, n, cap; int rev;                   /* capacity and reverse=; KEEP notes fs[:fn], the */
+  List *l; I *a, n, cap; int rev;                   /* capacity and reverse=; the notes fs[:fn], the */
   I *fd, *fs, fn;                                   /* items only in the buffer, and fd, where they go back; */
   struct Undo *outer;                               /* keep_u when the sort began */
 } Undo;
 /* GC_NO_ROOT(keep_u): points to the active sort frame; its stack/unwind action roots the values. */
 static Undo *keep_u;                                /* the Undo of the sort running (a comparison may sort */
                                                     /* another list), NULL if it needs none; set only when eh */
-#define KEEP(dst, src, k) do { Undo *u_ = keep_u; u_->fd = (dst); u_->fs = (src); u_->fn = (k); } while (0)
 static I sorting[1];                                /* the items of a list while it is being sorted */
-enum { INT = 1, FLOAT, STR, OBJ };                  /* kinds of items whose ISLT is inline */
-static inline int islt(MS *ms, I x, I y) {          /* ISLT: opv(x, y, d, 0), its common cases inline */
-  int k = ms->kind;
-  return k == INT ? x < y : k == FLOAT ? dbl(x) < dbl(y) : k == STR ? pys_str_cmp((Str *)x, (Str *)y) < 0 :
-         k == OBJ ? pys_obj_cmp(ms->cls, 0, x, y) != 0 : opv(x, y, ms->d, 0);
-}
-#define LT(x, y) islt(ms, x, y)
-static void binarysort(MS *ms, I *a, I n, I ok) {   /* a[:ok] is sorted: binary insertion of the rest */
-  for (ok += !ok; ok < n; ok++) {
-    I L = 0, R = ok, x = a[ok];
-    do { I M = (L + R) >> 1; if (__builtin_unpredictable(LT(x, a[M]))) R = M; else L = M + 1; } while (L < R);   /* selects */
-    memmove(a + L + 1, a + L, (ok - L) * 8); a[L] = x;
-  }
-}
-static I count_run(MS *ms, I *a, I n) {             /* length of the run that starts a[:n], made ascending */
-  I k = 1, neq = 0;
-  while (k < n && !LT(a[k], a[k - 1])) k++;
-  if (k == n) return k;
-  if (k > 1) { if (LT(a[0], a[k - 1])) return k; rev(a, k); }   /* all equal so far: descending */
-  for (k++; k < n; k++) {                           /* descending: stretches of equal items are */
-    if (LT(a[k], a[k - 1])) { rev(a + k - neq - 1, neq + 1); neq = 0; }   /* reversed on the way, */
-    else if (LT(a[k - 1], a[k])) break;             /* so the final reversal keeps them in order */
-    else neq++;
-  }
-  rev(a + k - neq - 1, neq + 1); rev(a, k);
-  while (k < n && !LT(a[k], a[k - 1])) k++;         /* reversed, it may go on ascending */
-  return k;
-}
-/* gallop_left (right 0) and gallop_right (right 1): where key goes in the sorted a[:n], searching
-   outwards from a[hint]; the k with a[k-1] < key <= a[k], or a[k-1] <= key < a[k]. PRE(x) says x
-   goes before key: x < key for gallop_left, not key < x for gallop_right. */
-static I gallop(MS *ms, I key, I *a, I n, I hint, int right) {
-#define PRE(x) (right ? !LT(key, x) : LT(x, key))
-  I ofs = 1, last = 0, k;
-  if (PRE(a[hint])) {                               /* right, until a[hint+ofs] does not go before key */
-    I max = n - hint;
-    while (ofs < max && PRE(a[hint + ofs])) { last = ofs; ofs = (ofs << 1) + 1; }
-    if (ofs > max) ofs = max;
-    last += hint; ofs += hint;
-  } else {                                          /* left, until a[hint-ofs] goes before key */
-    I max = hint + 1;
-    while (ofs < max && !PRE(a[hint - ofs])) { last = ofs; ofs = (ofs << 1) + 1; }
-    if (ofs > max) ofs = max;
-    k = last; last = hint - ofs; ofs = hint - k;
-  }
-  for (last++; last < ofs;) { I m = last + ((ofs - last) >> 1); if (PRE(a[m])) last = m + 1; else ofs = m; }
-  return ofs;
-#undef PRE
-}
-static I *getmem(MS *ms, I need) {                  /* merge_getmem, growing geometrically */
-  if (need > ms->nt) {                               /* (ints and floats: nothing in it to scan) */
-    ms->nt = need > 2 * ms->nt ? need : 2 * ms->nt;
-    ms->t = ms->kind == INT || ms->kind == FLOAT ? pys_alloc_atomic(ms->nt * 8) : pys_alloc(ms->nt * 8);
-  }
-  return ms->t;
-}
-/* The merges, written once (MERGES) and compiled twice: merge_lo and merge_hi, where NOTE notes
-   nothing, are those merge_at calls for a sort that needs no Undo, the code they had before;
-   merge_lo_k and merge_hi_k, where NOTE is KEEP, those it calls (by merge_keep) when eh and
-   keep_u: a program without try or with does not keep them */
-#define MERGES(SFX, NOTE) \
-static void merge_lo##SFX(MS *ms, I *a, I na, I *b, I nb) {   /* na <= nb: a goes to the buffer, merge from the left */ \
-  I *d = a, *pa = memcpy(getmem(ms, na), a, na * 8), *pb = b, k, mg = ms->min_gallop;                                   \
-  *d++ = *pb++;                                                                                                         \
-  if (--nb == 0) goto done;                                                                                             \
-  if (na == 1) goto copyb;                                                                                              \
-  for (;;) {                                                                                                            \
-    I ac = 0, bc = 0, w;                            /* times a and b won in a row */                                    \
-    if (ms->kind == INT || ms->kind == FLOAT) do {  /* one item at a time: scalars by selects */                        \
-      w = LT(*pb, *pa); *d++ = w ? *pb : *pa;                                                                           \
-      pb += w; nb -= w; pa += !w; na -= !w; bc = w ? bc + 1 : 0; ac = w ? 0 : ac + 1;                                   \
-    } while (nb && na > 1 && ac < mg && bc < mg);   /* a step moves one side: all of CPython's exits */                 \
-    else for (;;) {                                 /* the others by branches */                                        \
-      NOTE(d, pa, na);                                                                                                  \
-      if (LT(*pb, *pa)) { *d++ = *pb++; bc++; ac = 0; if (--nb == 0 || bc >= mg) break; }                               \
-      else { *d++ = *pa++; ac++; bc = 0; if (--na == 1 || ac >= mg) break; }                                            \
-    }                                                                                                                   \
-    if (!nb) goto done;                                                                                                 \
-    if (na == 1) goto copyb;                                                                                            \
-    mg++;                                                                                                               \
-    do {                                            /* galloping */                                                     \
-      mg -= mg > 1; ms->min_gallop = mg;                                                                                \
-      NOTE(d, pa, na);                                                                                                  \
-      ac = k = gallop(ms, *pb, pa, na, 0, 1);                                                                           \
-      if (k) { memcpy(d, pa, k * 8); d += k; pa += k; na -= k; if (na == 1) goto copyb; if (!na) goto done; }           \
-      *d++ = *pb++;                                                                                                     \
-      if (--nb == 0) goto done;                                                                                         \
-      NOTE(d, pa, na);                                                                                                  \
-      bc = k = gallop(ms, *pa, pb, nb, 0, 0);                                                                           \
-      if (k) { memmove(d, pb, k * 8); d += k; pb += k; if ((nb -= k) == 0) goto done; }                                 \
-      *d++ = *pa++;                                                                                                     \
-      if (--na == 1) goto copyb;                                                                                        \
-    } while (ac >= MIN_GALLOP || bc >= MIN_GALLOP);                                                                     \
-    ms->min_gallop = ++mg;                          /* penalize leaving galloping mode */                               \
-  }                                                                                                                     \
-done:                                                                                                                   \
-  if (na) memcpy(d, pa, na * 8);                                                                                        \
-  return;                                                                                                               \
-copyb:                                              /* the last of a goes after the rest of b */                        \
-  memmove(d, pb, nb * 8); d[nb] = *pa;                                                                                  \
-}                                                                                                                       \
-static void merge_hi##SFX(MS *ms, I *a, I na, I *b, I nb) {   /* na > nb: b goes to the buffer, merge from the right */ \
-  I *t = memcpy(getmem(ms, nb), b, nb * 8), *d = b + nb, *pa = b, *pb = t + nb, k, mg = ms->min_gallop;                 \
-  *--d = *--pa;                                     /* d, pa, pb: just past the next slot, a's and b's last */          \
-  if (--na == 0) goto done;                                                                                             \
-  if (nb == 1) goto copya;                                                                                              \
-  for (;;) {                                                                                                            \
-    I ac = 0, bc = 0, w;                                                                                                \
-    if (ms->kind == INT || ms->kind == FLOAT) do {                                                                      \
-      w = LT(pb[-1], pa[-1]); *--d = w ? pa[-1] : pb[-1];                                                               \
-      pa -= w; na -= w; pb -= !w; nb -= !w; ac = w ? ac + 1 : 0; bc = w ? 0 : bc + 1;                                   \
-    } while (na && nb > 1 && ac < mg && bc < mg);                                                                       \
-    else for (;;) {                                                                                                     \
-      NOTE(d - nb, t, nb);                                                                                              \
-      if (LT(pb[-1], pa[-1])) { *--d = *--pa; ac++; bc = 0; if (--na == 0 || ac >= mg) break; }                         \
-      else { *--d = *--pb; bc++; ac = 0; if (--nb == 1 || bc >= mg) break; }                                            \
-    }                                                                                                                   \
-    if (!na) goto done;                                                                                                 \
-    if (nb == 1) goto copya;                                                                                            \
-    mg++;                                                                                                               \
-    do {                                                                                                                \
-      mg -= mg > 1; ms->min_gallop = mg;                                                                                \
-      NOTE(d - nb, t, nb);                                                                                              \
-      ac = k = na - gallop(ms, pb[-1], a, na, na - 1, 1);                                                               \
-      if (k) { d -= k; pa -= k; memmove(d, pa, k * 8); if ((na -= k) == 0) goto done; }                                 \
-      *--d = *--pb;                                                                                                     \
-      if (--nb == 1) goto copya;                                                                                        \
-      NOTE(d - nb, t, nb);                                                                                              \
-      bc = k = nb - gallop(ms, pa[-1], t, nb, nb - 1, 0);                                                               \
-      if (k) { d -= k; pb -= k; memcpy(d, pb, k * 8); nb -= k; if (nb == 1) goto copya; if (!nb) goto done; }           \
-      *--d = *--pa;                                                                                                     \
-      if (--na == 0) goto done;                                                                                         \
-    } while (ac >= MIN_GALLOP || bc >= MIN_GALLOP);                                                                     \
-    ms->min_gallop = ++mg;                                                                                              \
-  }                                                                                                                     \
-done:                                                                                                                   \
-  if (nb) memcpy(d - nb, t, nb * 8);                                                                                    \
-  return;                                                                                                               \
-copya:                                              /* the first of b goes before the rest of a */                      \
-  d -= na; pa -= na; memmove(d, pa, na * 8); d[-1] = pb[-1];                                                            \
-}
-#define NOTHING(dst, src, k)
-MERGES(, NOTHING)
-MERGES(_k, KEEP)
-static __attribute__((noinline)) void merge_keep(MS *ms, I *a, I na, I *b, I nb) {
-  if (na <= nb) merge_lo_k(ms, a, na, b, nb); else merge_hi_k(ms, a, na, b, nb);
-}
-static void merge_at(MS *ms, int i) {               /* merge pending runs i and i+1 */
-  Run *p = ms->p;
-  I *a = ms->a + p[i].s, na = p[i].n, *b = a + na, nb = p[i + 1].n, k;
-  p[i].n = na + nb;
-  if (i == ms->np - 3) p[i + 1] = p[i + 2];
-  ms->np--;
-  k = gallop(ms, *b, a, na, 0, 1);                  /* a[:k] and then b[nb:] are in place already */
-  a += k;
-  if (!(na -= k) || !(nb = gallop(ms, a[na - 1], b, nb, nb - 1, 0))) return;
-  if (eh && keep_u) { merge_keep(ms, a, na, b, nb); keep_u->fn = 0; }   /* every item is in the array again */
-  else if (na <= nb) merge_lo(ms, a, na, b, nb); else merge_hi(ms, a, na, b, nb);
-}
-static void found_new_run(MS *ms, I n2) {           /* powersort: merge the runs below of greater power */
-  if (!ms->np) return;
-  Run *p = ms->p + ms->np - 1;
-  I n = ms->n, a = 2 * p->s + p->n, b = a + p->n + n2;   /* powerloop: twice the two runs' midpoints */
-  int power = 0;
-  for (;; a <<= 1, b <<= 1) {                       /* the first bit where a/n and b/n differ */
-    power++;
-    if (a >= n) { a -= n; b -= n; } else if (b >= n) break;
-  }
-  while (ms->np > 1 && ms->p[ms->np - 2].power > power) merge_at(ms, ms->np - 2);
-  ms->p[ms->np - 1].power = power;
-}
 static void sort_undo(void *p) {
   Undo *u = p;
   if (u->fn) memcpy(u->fd, u->fs, u->fn * 8);
@@ -3489,6 +2623,21 @@ static void sort_undo(void *p) {
   u->l->len = u->n; u->l->cap = u->cap; u->l->a = u->a;
   keep_u = u->outer;
 }
+I pys_rt_eh(void) { return eh; }
+I *pys_rt_sorting(void) { return sorting; }
+Undo *pys_rt_keep_u(void) { return keep_u; }
+void pys_rt_set_keep_u(Undo *u) { keep_u = u; }
+Undo *pys_rt_sort_guard(List *l, I *a, I n, I cap, I rev) {   /* the Undo of a sort whose comparisons may raise */
+  Undo *u = pys_alloc(sizeof(Undo));
+  u->l = l; u->a = a; u->n = n; u->cap = cap; u->rev = rev != 0; u->outer = keep_u;
+  unwind_push(sort_undo, u);
+  return u;
+}
+void pys_rt_sort_note(I *dst, I *src, I k) { Undo *u = keep_u; u->fd = dst; u->fs = src; u->fn = k; }
+void pys_rt_sort_noted(void) { keep_u->fn = 0; }   /* every item is in the array again */
+void pys_list_sort_r(List *l, Str *d, I reverse);   /* runtime.py's, as the four below */
+void pys_rt_sort_items(List *l, Str *d, I reverse);   /* its timsort of items without a companion */
+void pys_list_sort(List *l, Str *d);
 List *pys_list_keyed(List *l, List *keys, I taken);
 void pys_list_unkey(List *l, List *p);
 List *pys_list_take(List *l);
@@ -3517,7 +2666,6 @@ static List *big_ranks(List *k) {   /* k's ints, some past 64 bits (BIGIDS), as 
   }
   r->len = n; return r;
 }
-void pys_list_sort_r(List *l, Str *d, I reverse);
 static void big_merge_sort(Mpz **v, Mpz **t, I n) {   /* v[0, n) by value, through t (n slots) */
   for (I w = 1; w < n; w *= 2) {
     for (I lo = 0; lo < n; lo += 2 * w) {
@@ -3541,7 +2689,7 @@ static void big_sort(List *l, Str *d, I reverse) {
     Mpz *m = lbig(l, i);
     if (m) { b[nb++] = m; neg += m->size < 0; } else l->a[k++] = l->a[i];
   }
-  l->len = k; l->ids = NULL; pys_list_sort_r(l, d, 0); l->len = n; l->ids = ids;
+  l->len = k; l->ids = NULL; pys_rt_sort_items(l, d, 0); l->len = n; l->ids = ids;
   big_merge_sort(b, b + nb, nb);
   memmove(l->a + neg, l->a, k * 8);
   for (I i = 0; i < n; i++) {
@@ -3551,69 +2699,14 @@ static void big_sort(List *l, Str *d, I reverse) {
   }
   if (reverse) { rev(l->a, n); rev(ids + 1, n); }
 }
-void pys_list_sort_r(List *l, Str *d, I reverse) {
-  if (big_list(l) && !list_has_big(l)) {   /* (promoting ints that fit: no companion entry to move) */
-    I *ids = l->ids; l->ids = NULL; pys_list_sort_r(l, d, reverse); l->ids = ids; return;
-  }
-  if (big_list(l)) { big_sort(l, d, reverse); return; }
-  if (l->ids && opt_in()) {
-    /* Numeric comparisons cannot call user code. Move a record containing the number
-       and its box through the same stable timsort, preserving NaN comparison order. The
-       records sort by K and the items' whole descriptor (K?i for int | None: K? alone
-       would compare the boxes), and the list gives its items up meanwhile, as for key=,
-       so a comparison with None that raises leaves them in the order the sort reached. */
-    I dn = d->len;
-    Str *kd = pys_alloc_atomic(sizeof(Str) + dn + 2);
-    kd->len = dn + 1; kd->chars1 = dn + 2; kd->s[0] = 'K'; memcpy(kd->s + 1, d->s, dn + 1);
-    List *t = pys_list_take(l);
-    pys_list_sort_r(pys_list_keyed(t, t, 1), kd, reverse); pys_list_give(t); return;
-  }
-  I n = l->len, cap = l->cap, *a = l->a, m = n, r = 0, c = *d->s;
-  MS ms = {.d = d->s, .kind = c == 'i' || c == 'b' ? INT : c == 'f' ? FLOAT : c == 's' ? STR : c == 'O' ? OBJ : 0,
-           .cls = c == 'O' ? ocls(d->s + 1) : 0, .a = a, .n = n, .min_gallop = MIN_GALLOP};
-  Undo *u = 0, *outer = keep_u;
-  if (eh && n > 1 && (ms.kind == OBJ || !ms.kind)) {   /* a comparison may raise into a try */
-    u = pys_alloc(sizeof(Undo));
-    u->l = l; u->a = a; u->n = n; u->cap = cap; u->rev = reverse != 0; u->outer = outer;
-    unwind_push(sort_undo, u);
-  }
-  if (eh) keep_u = u;
-  l->len = l->cap = 0; l->a = sorting;
-  if (n > 1) {
-    if (reverse) rev(a, n);                         /* reverse=True: reverse, sort stably, reverse back */
-    while (m >= 64) { r |= m & 1; m >>= 1; }        /* merge_compute_minrun */
-    m += r;
-    for (I lo = 0, k; lo < n; lo += k) {
-      k = count_run(&ms, a + lo, n - lo);
-      if (k < m) { I f = n - lo < m ? n - lo : m; binarysort(&ms, a + lo, f, k); k = f; }   /* extend to minrun */
-      found_new_run(&ms, k);
-      ms.p[ms.np++] = (Run){lo, k, 0};
-    }
-    while (ms.np > 1) {                             /* merge_force_collapse */
-      int i = ms.np - 2;
-      if (i > 0 && ms.p[i - 1].n < ms.p[i + 1].n) i--;
-      merge_at(&ms, i);
-    }
-    if (reverse) rev(a, n);
-  }
-  if (eh) { keep_u = outer; if (u) unwind_pop(); }
-  if (l->a != sorting) {                            /* items added meanwhile are dropped, as in CPython */
-    if (eh) { l->len = n; l->cap = cap; l->a = a; }
-    pys_fail("ValueError: list modified during sort");
-  }
-  l->len = n; l->cap = cap; l->a = a;
-}
-void pys_list_sort(List *l, Str *d) { pys_list_sort_r(l, d, 0); }
-/* key= (sorted(xs, key=f), xs.sort(key=f)): CPython sorts the keys and moves the values along with
-   them (its sortslice). Here each key and its value make a record {key, value}, and a list of the
-   records sorts by the descriptor K followed by the keys' (opv compares two records' first slots),
-   so the sort makes CPython's comparisons, in its order; the values then go back in the order of
-   the records (pys_list_unkey). xs.sort(key=f) gives its items up while compiled code calls f on
-   each (pys_list_take), as CPython's list does: it looks empty meanwhile, a change to it makes the
-   sort fail afterwards (pys_list_give), and a raise gives it its items back (untake): as they were
-   if a key call raised, else in the order the sort reached when a comparison raised. A list of
-   numbers with identity companions sorts through the same records and take/give, its items being
-   their own keys, so each box moves with its number (pys_list_sort_r). */
+void pys_rt_big_sort(List *l, Str *d, I reverse) { big_sort(l, d, reverse); }
+List *pys_rt_big_ranks(List *k) { return big_ranks(k); }
+/* key= sorts records of the keys and the items (runtime.py's pys_list_keyed). xs.sort(key=f) gives
+   its items up while compiled code calls f on each (pys_list_take), as CPython's list does: it
+   looks empty meanwhile, a change to it makes the sort fail afterwards (pys_list_give), and a raise
+   gives it its items back (untake): as they were if a key call raised, else in the order the sort
+   reached when a comparison raised. A list of numbers with identity companions sorts through the
+   same records and take/give, its items being their own keys, so each box moves with its number */
 typedef struct { List t; List *l, *p; } Taken;     /* the items l gave up, and the records sorting them */
 static void untake(void *p) {
   Taken *k = p;
@@ -3628,28 +2721,7 @@ List *pys_list_take(List *l) {
   if (eh) unwind_push(untake, k);
   return &k->t;
 }
-List *pys_list_keyed(List *l, List *keys, I taken) {   /* the records of l's items and their keys */
-  if (l->ids && opt_in()) pys_list_identity(l, l->ids[0]);
-  if (list_has_big(keys)) keys = big_ranks(keys);   /* (ints past 64 bits: sorted by their ranks) */
-  I n = l->len, width = l->ids && opt_in() ? 3 : 2;
-  if (l->ids && opt_in() && n > (INT64_MAX - 8) / (width * 8)) oom();
-  I *r = pys_alloc(n * width * 8 + 8);
-  List *p = pys_list_new(n);
-  for (I i = 0; i < n; i++) {
-    r[width * i] = keys->a[i]; r[width * i + 1] = l->a[i];
-    if (l->ids && opt_in()) r[width * i + 2] = l->ids[i + 1];
-    p->a[i] = (I)(r + width * i);
-  }
-  p->len = n;
-  if (taken) ((Taken *)l)->p = p;                    /* (l is what pys_list_take returned) */
-  return p;
-}
-void pys_list_unkey(List *l, List *p) {
-  for (I i = 0; i < p->len; i++) {
-    l->a[i] = ((I *)p->a[i])[1];
-    if (l->ids && opt_in()) l->ids[i + 1] = ((I *)p->a[i])[2];
-  }
-}
+void pys_rt_taken_records(List *t, List *p) { ((Taken *)t)->p = p; }   /* t: what pys_list_take returned */
 void pys_list_give(List *t) {
   Taken *k = (Taken *)t;
   int changed = k->l->a != sorting;                 /* items added meanwhile are dropped, as in CPython */
@@ -3657,35 +2729,9 @@ void pys_list_give(List *t) {
   untake(k);
   if (changed) pys_fail("ValueError: list modified during sort");
 }
-I pys_list_minmax(List *l, Str *d, I max) {   /* keeps the item it compared, whatever the comparison did to l */
-  if (!l->len) pys_fail(max ? "ValueError: max() iterable argument is empty" : "ValueError: min() iterable argument is empty");
-  list_narrow(l);
-  I m = l->a[0];
-  for (I i = 1; i < l->len; i++) { I v = l->a[i]; if (opv(v, m, d->s, max ? 2 : 0)) m = v; }   /* item > max / item < min */
-  return m;
-}
-Big pys_list_big_minmax(List *l, I max) {   /* min(l) or max(l) of a list of ints, as a promoting int: the first of equal ones */
-  if (!l->len) pys_fail(max ? "ValueError: max() iterable argument is empty" : "ValueError: min() iterable argument is empty");
-  Big m = litem(l, 0);
-  for (I i = 1; i < l->len; i++) {
-    Big v = litem(l, i);
-    I c = v.hi || m.hi ? pys_big_cmp(v.lo, v.hi, m.lo, m.hi) : (v.lo > m.lo) - (v.lo < m.lo);
-    if (max ? c > 0 : c < 0) m = v;
-  }
-  return m;
-}
-Dyn *pys_list_minmax_identity(List *l, Str *d, I max, I kind) {
-  if (!l->len) pys_fail(max ? "ValueError: max() iterable argument is empty" : "ValueError: min() iterable argument is empty");
-  pys_list_identity(l, kind); I at = 0;
-  for (I i = 1; i < l->len; i++) {
-    Mpz *m = lbig(l, i), *n = lbig(l, at);
-    if (m || n) {
-      I c = pys_big_cmp(m ? 0 : l->a[i], m, n ? 0 : l->a[at], n);
-      if (max ? c > 0 : c < 0) at = i;
-    } else if (opv(l->a[i], l->a[at], d->s, max ? 2 : 0)) at = i;
-  }
-  return (Dyn *)l->ids[at + 1];
-}
+I pys_list_minmax(List *l, Str *d, I max);   /* runtime.py's, as the two below */
+Big pys_list_big_minmax(List *l, I max);
+Dyn *pys_list_minmax_identity(List *l, Str *d, I max, I kind);
 /* any(), all() and the sums of a list are runtime.py's (the compiler narrows the list of an int sum
    first, in a program whose lists may hold an int past 64 bits: NARROWED) */
 I pys_any(List *l);
@@ -3697,16 +2743,8 @@ double pys_sum_int_float(List *l, double s);
 I pys_range_len(I a, I b, I s);
 I pys_range_has(I x, I a, I b, I s);
 List *pys_range_list(I a, I b, I s);   /* runtime.py's: list(range(a, b, s)), allocated once at its length */
-List *pys_str_list(Str *s) { List *l = pys_list_new(s->len); for (I i = 0; i < s->len; i++) pys_list_append(l, (I)pys_chr((unsigned char)s->s[i])); return l; }
-List *pys_text_list(Str *s) {
-  List *l = pys_list_new(pys_text_len(s));
-  for (I at = 0, cp, k; at < s->len; at += k) {
-    k = u8char(s->s + at, s->len - at, &cp);
-    Str *c = k == 1 ? byte1((unsigned char)s->s[at]) : pys_str(s->s + at, k);
-    c->chars1 = 2; pys_list_append(l, (I)c);
-  }
-  return l;
-}
+List *pys_str_list(Str *s);    /* runtime.py's, as pys_text_list: list(s) */
+List *pys_text_list(Str *s);
 List *pys_bytes_list(Str *s);   /* runtime.py's: list(b), a list[int] */
 
 /* ---------- dicts: CPython's compact ordered layout ---------- */
@@ -3753,8 +2791,6 @@ List *pys_bytes_list(Str *s);   /* runtime.py's: list(b), a list[int] */
 #define NONE_HASH 0xFCA86420                         /* hash(None) since CPython 3.12 */
 I pys_hash_str(Str *s);                  /* the hash functions are in runtime.py */
 I pys_hash_int(I k);
-static I hint(I k);
-static I hstr(Str *s);
 /* The hashes of keys that a descriptor describes, their comparison and the probes of their tables
    are runtime.py's ("keys by descriptor"): this file's dynamic values and tools/dictprobe.c take
    them through these, and runtime.py counts what dictprobe.c counts through the probes below */
@@ -3896,14 +2932,9 @@ static _Noreturn NOMERGE void bkeyerr(Mpz *m) {   /* the KeyError of a dict's ke
    those of 64-bit elements (pys_set_add, ...) none. */
 #define LINEAR_PROBES 9
 I pys_rt_hash_long(I v);                             /* long_hash, which is runtime.py's */
-static inline I hint(I v) { return pys_rt_hash_long(v); }
-static inline I hstr(Str *s) { return pys_rt_str_hash(s); }   /* (which caches both sentinel normalizations) */
 I pys_hash_id(void *p);                               /* runtime.py's: _Py_HashPointer, object.__hash__ */
 I pys_rt_hash_float(double v);                       /* _Py_HashDouble */
 I pys_rt_htuple(I *t, I n, const char *e, I each);   /* tuplehash */
-static inline I hptr(I p) { return pys_hash_id((void *)p); }
-static inline I hdbl(double v) { return pys_rt_hash_float(v); }
-static inline I htuple(I *t, I n, const char *e, int each) { return pys_rt_htuple(t, n, e, each); }
 /* ---------- dynamic values ----------
    A module whose first lines, before any code, hold the comment "# pystachy: dynamic-any"
    compiles typing.Any as a dynamic type (docs/dynamic-any.md). A value of it is a pointer to
@@ -3912,10 +2943,11 @@ static inline I htuple(I *t, I n, const char *e, int each) { return pys_rt_htupl
    (and a class's objects) apart, name is type(x).__name__, desc the payload's layout as the
    descriptor walks above read it, cls a class's O<id> and base its base class's DynType. v is
    the payload's slot: an int's, float's or bool's bits, or the original pointer of a str,
-   list, dict, tuple or object, so that boxing never copies a container or gives an alias a
+   list, dict, tuple, set or object, so that boxing never copies a container or gives an alias a
    second layout. Most containers a box may hold have boxes for items (list[Any] LA, dict[Any,
-   Any] DAA, tuple VA): descriptor A is such a slot, which the walks follow through its box's
-   DynType. Native list[int] also crosses by reference, under a distinct descriptor: its
+   Any] DAA, tuple VA, set[Any] SA, frozenset[Any] FA): descriptor A is such a slot, which the
+   walks follow through its box's DynType; a set's table of them has that descriptor as its kind,
+   so it hashes and compares its elements as Python's do. Native list[int] also crosses by reference, under a distinct descriptor: its
    numeric backing stays atomic, its identity companion holds the item boxes, and every
    dynamic store checks the native element contract before changing that slot. The checked
    and promoting variants both have payload descriptor Li; their distinct DynTypes record
@@ -3926,16 +2958,17 @@ static inline I htuple(I *t, I n, const char *e, int each) { return pys_rt_htupl
    immutable Mpz digits through a scanned box, under the same Python kind with its own
    payload descriptor. An int's, a float's and a bound method's box is its
    identity for `is` and id() (pys_dyn_id), other values' their payload's (#797). */
-enum { DK_NONE, DK_BOOL, DK_INT, DK_FLOAT, DK_STR, DK_LIST, DK_DICT, DK_TUPLE, DK_OBJ, DK_FUNC, DK_ITER, DK_GEN, DK_TYPE };
+enum { DK_NONE, DK_BOOL, DK_INT, DK_FLOAT, DK_STR, DK_LIST, DK_DICT, DK_TUPLE, DK_OBJ, DK_FUNC, DK_ITER, DK_GEN, DK_TYPE, DK_SET, DK_FSET };
 enum { DF_EQ = 1, DF_CMP = 2, DF_HASH = 4, DF_BOXID = 8, DF_NE = 16, DF_X = 32, DF_ITER = 64, DF_BIG = 128, DF_ROLE = 256 };   /* a class's ==, ordering, hash and != run the program's
                                                                      helpers; a box of this type is its own identity (a bound method's);
                                                                      the class's comparison methods take a value of any type (dobj) */
 #define DSTR(id, lit) static struct { I len; uint64_t h; I c1; char s[sizeof lit]; } id = {sizeof lit - 1, 0, sizeof lit, lit}
 DSTR(dd_none, "?s"); DSTR(dd_bool, "b"); DSTR(dd_int, "i"); DSTR(dd_bigint, "j"); DSTR(dd_float, "f"); DSTR(dd_str, "s");
 DSTR(dd_list, "LA"); DSTR(dd_intlist, "Li"); DSTR(dd_dict, "DAA"); DSTR(dd_tuple, "VA");
+DSTR(dd_set, "SA"); DSTR(dd_fset, "FA");
 DSTR(dd_type, "Y"); DSTR(dn_type, "type");
 DSTR(dn_none, "NoneType"); DSTR(dn_bool, "bool"); DSTR(dn_int, "int"); DSTR(dn_float, "float"); DSTR(dn_str, "str");
-DSTR(dn_list, "list"); DSTR(dn_dict, "dict"); DSTR(dn_tuple, "tuple");
+DSTR(dn_list, "list"); DSTR(dn_dict, "dict"); DSTR(dn_tuple, "tuple"); DSTR(dn_set, "set"); DSTR(dn_fset, "frozenset");
 #define DTYPE(id, k, d, n) const DynType id = {k, (Str *)&d, (Str *)&n, -1, 0, 0, 0, 0, 0} /* GC_NO_ROOT(pys_dyntype_none, pys_dyntype_bool, pys_dyntype_int, pys_dyntype_float, pys_dyntype_str, pys_dyntype_list, pys_dyntype_intlist, pys_dyntype_biglist, pys_dyntype_dict, pys_dyntype_tuple): immutable descriptors reference only static strings. */
 DTYPE(pys_dyntype_none, DK_NONE, dd_none, dn_none); DTYPE(pys_dyntype_bool, DK_BOOL, dd_bool, dn_bool);
 DTYPE(pys_dyntype_int, DK_INT, dd_int, dn_int); DTYPE(pys_dyntype_float, DK_FLOAT, dd_float, dn_float);
@@ -3946,8 +2979,19 @@ DTYPE(pys_dyntype_intlist, DK_LIST, dd_intlist, dn_list); DTYPE(pys_dyntype_bigl
 DTYPE(pys_dyntype_dict, DK_DICT, dd_dict, dn_dict); DTYPE(pys_dyntype_tuple, DK_TUPLE, dd_tuple, dn_tuple);
 /* GC_NO_ROOT(pys_dyntype_type): immutable descriptor references only static strings. */
 DTYPE(pys_dyntype_type, DK_TYPE, dd_type, dn_type);
+/* GC_NO_ROOT(pys_dyntype_set, pys_dyntype_frozenset): immutable descriptors reference only static strings. */
+DTYPE(pys_dyntype_set, DK_SET, dd_set, dn_set); DTYPE(pys_dyntype_frozenset, DK_FSET, dd_fset, dn_fset);
+/* the addresses of builtin DynTypes, for runtime.py, which has no address of a static: inlined into it */
+const DynType *pys_rt_dyntype_bigint(void) { return &pys_dyntype_bigint; }
+const DynType *pys_rt_dyntype_int(void) { return &pys_dyntype_int; }
+const DynType *pys_rt_dyntype_bool(void) { return &pys_dyntype_bool; }
+const DynType *pys_rt_dyntype_str(void) { return &pys_dyntype_str; }
+const DynType *pys_rt_dyntype_list(void) { return &pys_dyntype_list; }
+const DynType *pys_rt_dyntype_tuple(void) { return &pys_dyntype_tuple; }
+const DynType *pys_rt_dyntype_intlist(void) { return &pys_dyntype_intlist; }
 const Dyn pys_dyn_none_box = {&pys_dyntype_none, 0}; /* GC_NO_ROOT(pys_dyn_none_box, pys_dyn_true_box, pys_dyn_false_box): immutable scalar boxes reference only static type descriptors. */
 const Dyn pys_dyn_true_box = {&pys_dyntype_bool, 1}, pys_dyn_false_box = {&pys_dyntype_bool, 0};
+const Dyn *pys_rt_dyn_none(void) { return &pys_dyn_none_box; }   /* (runtime.py's None box) */
 #define DI(v) {&pys_dyntype_int, v}
 #define DI4(v) DI(v), DI(v + 1), DI(v + 2), DI(v + 3)
 #define DI16(v) DI4(v), DI4(v + 4), DI4(v + 8), DI4(v + 12)
@@ -3957,12 +3001,15 @@ static const Dyn smallint[262] = {DI4(-5), DI(-1), DI64(0), DI64(64), DI64(128),
 #define DNONE ((Dyn *)&pys_dyn_none_box)
 #define DKIND(x) ((x)->t->kind)
 #define DNAME(x) ((x)->t->name->s)
-static int dnum(const Dyn *x) { return DKIND(x) == DK_INT || DKIND(x) == DK_BOOL; }
 static int dwide(const Dyn *x) { return x->t == &pys_dyntype_bigint; }
+Set *pys_set_new(I kind); Set *pys_set_copy(Set *s); LOOKUP I pys_set_has(Set *s, I k);
+Set *pys_set_or(Set *a, Set *b); Set *pys_set_and(Set *a, Set *b); Set *pys_set_sub(Set *a, Set *b); Set *pys_set_xor(Set *a, Set *b);
+void pys_set_update(Set *s, Set *o); void pys_set_assign(Set *s, Set *t); void pys_set_isub(Set *s, Set *o); void pys_set_ixor(Set *s, Set *o);
 /* The native dynamic-list paths need companions. Plain programs can still use
    generic formatting helpers, but cannot carry either opt-in descriptor. */
 static int dyn_native_list_type(const DynType *t) { return (t == &pys_dyntype_intlist || t == &pys_dyntype_biglist) && opt_in(); }
 static int dyn_native_list(const Dyn *x) { return dyn_native_list_type(x->t); }
+I pys_rt_dyn_native(const Dyn *x) { return dyn_native_list(x); }   /* (runtime.py's: inlined into it) */
 static Big dbigint(const Dyn *x) { return dwide(x) ? (Big){0, (void *)x->v} : big_small(x->v); }
 void *pys_dyn_big_ptr(Dyn *x) { return dwide(x) ? (void *)x->v : NULL; }
 static I dsmall(const Dyn *x) { if (dwide(x)) pys_fail(NARROW); return x->v; }
@@ -3990,63 +3037,12 @@ Dyn *pys_dyn_ref(const DynType *t, void *p) {
   if (dyn_native_list_type(t)) pys_list_identity((List *)p, 1);
   Dyn *d = gc_box(0); d->t = t; d->v = (I)p; return d;
 }
-static Dyn *dlist(List *l) { return pys_dyn_ref(&pys_dyntype_list, l); }
 static Dyn *dstr(Str *s) { return pys_dyn_ref(&pys_dyntype_str, s); }
 static Dyn *dtuple(VTuple *t) { return pys_dyn_ref(&pys_dyntype_tuple, t); }
-static Dyn *ddict(Dict *d) { return pys_dyn_ref(&pys_dyntype_dict, d); }
-/* A Python list tag is not a proof that its slots hold Dyn pointers. Keep every dynamic
-   list read/write behind the payload descriptor, including method calls and iterators.
-   The native companion gives reads the original integer box, even in a checked caller
-   reading a promoting list. Wide integers use the existing -2**63 slot sentinel. */
-static Dyn *dyn_list_at(Dyn *o, I i) {
-  return dyn_native_list(o) ? pys_list_get_identity((List *)o->v, i, 1) : (Dyn *)pys_list_get((List *)o->v, i);
-}
-static I dyn_list_slot(Dyn *o, Dyn *v) {
-  if (DKIND(v) != DK_INT) failf("TypeError: native list[int] requires int, got %s", DNAME(v));
-  if (dwide(v) && o->t == &pys_dyntype_intlist) pys_fail(NARROW);
-  return dwide(v) ? INT64_MIN : v->v;
-}
-static void dyn_list_store(Dyn *o, I i, Dyn *v, I method) {   /* 0 append, 1 insert, 2 item assignment */
-  List *l = (List *)o->v;
-  if (method == 2) i = idx(i, l->len, "IndexError: list assignment index out of range");
-  if (dyn_native_list(o)) {
-    I slot = dyn_list_slot(o, v);
-    if (method == 0) pys_list_append_identity(l, slot, v, 1);
-    else if (method == 1) pys_list_insert_identity(l, i, slot, v, 1);
-    else pys_list_set_identity(l, i, slot, v, 1);
-  } else {
-    if (method == 0) pys_list_append(l, (I)v);
-    else if (method == 1) pys_list_insert(l, i, (I)v);
-    else pys_list_set(l, i, (I)v);
-  }
-}
-/* A fresh dynamic list has unrestricted boxed storage; it inherits item identities,
-   never the native source's future store restriction. This is also copy()'s path. */
-static List *dyn_list_boxed_slice(Dyn *o, I lo, I hi, I st) {
-  List *l = (List *)o->v;
-  if (!dyn_native_list(o)) return st == 1 ? pys_list_slice(l, lo, hi) : pys_list_slice_step(l, lo, hi, st);
-  I n = sspan(&lo, hi, &st, l->len);
-  pys_list_identity(l, 1);
-  List *r = pys_list_new(n);
-  for (I i = 0; i < n; i++) r->a[i] = l->ids[lo + i * st + 1];
-  r->len = n; return r;
-}
-static void dyn_list_extend(Dyn *a, Dyn *b) {
-  if (DKIND(b) == DK_LIST) {
-    if (a->t == b->t) { pys_list_extend((List *)a->v, (List *)b->v); return; }
-    I n = ((List *)b->v)->len;   /* snapshot: even two wrappers of one list extend only its original items */
-    for (I i = 0; i < n; i++) dyn_list_store(a, 0, dyn_list_at(b, i), 0);
-    return;
-  }
-  if (DKIND(b) == DK_TUPLE) {
-    VTuple *t = (VTuple *)b->v;
-    for (I i = 0; i < t->len; i++) dyn_list_store(a, 0, (Dyn *)t->a[i], 0);
-    return;
-  }
-  DynIter *it = pys_dyn_iter(b);   /* consume and store each item before requesting the next */
-  if (b->t->len && dyn_user_len(b) > INT64_MAX / (I)sizeof(I)) pys_fail("MemoryError");
-  for (Dyn *v; (v = pys_dyn_next(it));) dyn_list_store(a, 0, v, 0);
-}
+/* runtime.py's: an item of list box o, which keeps a native list[int]'s slots and identity
+   companion in step */
+Dyn *pys_rt_dyn_list_at(Dyn *o, I i);
+static Dyn *dyn_list_at(Dyn *o, I i) { return pys_rt_dyn_list_at(o, i); }
 /* DF_ROLE descriptors extend the ordinary layout with one fieldless secondary base. */
 typedef struct { DynType type; const DynType *role; } DynRoleType;
 static int derives(const DynType *a, const DynType *b) { for (; a; a = a->base) if (a == b) return 1; return 0; }
@@ -4060,8 +3056,8 @@ I pys_dyn_role_isa(Dyn *x, const DynType *t) {
 }
 /* is box x its own copy (lib/copy.py's __pys_copy_is_own and __pys_deepcopy_is_own of an Any
    value): None, a bool, an int, a float or a str, as CPython's copy gives it; for copy.copy()
-   (deep 0) also a tuple or a function */
-I pys_dyn_copy_is_own(Dyn *x, I deep) { int k = DKIND(x); return k <= DK_STR || k == DK_TYPE || (!deep && (k == DK_TUPLE || k == DK_FUNC)); }
+   (deep 0) also a tuple, a frozenset or a function */
+I pys_dyn_copy_is_own(Dyn *x, I deep) { int k = DKIND(x); return k <= DK_STR || k == DK_TYPE || (!deep && (k == DK_TUPLE || k == DK_FUNC || k == DK_FSET)); }
 /* lib/copy.py's memo retains the payload, so typed and Any aliases have one key and
    one copy. A deep list copy preserves its original physical layout; reboxing a
    memo hit uses that descriptor. Shallow dynamic copy() remains unrestricted. */
@@ -4078,21 +3074,6 @@ Dyn *pys_dyn_copy_list(Dyn *x) {
   return pys_dyn_ref(x->t, pys_list_copy((List *)x->v));
 }
 
-/* type(x) is type(y) of the boxes of DynTypes a and b (null where no box holds a value of that
-   type). Generators, functions and builtin iterators can have distinct storage descriptors
-   for one Python type. Only compiler-owned builtin iterator classes carry DF_ITER: a user
-   class with the same name remains distinct. This does not make their payloads interchangeable. */
-I pys_dyn_same_type(const DynType *a, const DynType *b) {
-  if (a == b) return 1;
-  if (!a || !b) return 0;
-  if (a->kind == DK_INT && b->kind == DK_INT) return 1;
-  if (a->kind == DK_LIST && b->kind == DK_LIST) return 1;
-  if (a->kind == DK_GEN && b->kind == DK_GEN) return 1;
-  if (a->kind == DK_FUNC && b->kind == DK_FUNC) return strcmp(a->name->s, b->name->s) == 0;
-  int ai = a->kind == DK_ITER || (a->kind == DK_OBJ && (a->flags & DF_ITER));
-  int bi = b->kind == DK_ITER || (b->kind == DK_OBJ && (b->flags & DF_ITER));
-  return ai && bi && strcmp(a->name->s, b->name->s) == 0;
-}
 /* x as a value of type t, which the compiler expects: its payload (None's is 0) where x has that
    type (pys_dyn_isa), else TypeError, where CPython would not check the annotation
    (docs/dynamic-any.md) */
@@ -4113,569 +3094,79 @@ Big pys_dyn_big_unbox(Dyn *x) {
 /* repr(), str(), truth, format() */
 Str *pys_dyn_repr(Dyn *x) { return pys_repr(x->v, x->t->desc); }
 Str *pys_dyn_str(Dyn *x) { return DKIND(x) == DK_STR ? (Str *)x->v : pys_repr(x->v, x->t->desc); }
-I pys_dyn_truth(Dyn *x) {
-  switch (DKIND(x)) {
-  case DK_NONE: return 0;
-  case DK_BOOL: case DK_INT: return x->v != 0;
-  case DK_FLOAT: return dbl(x->v) != 0;
-  case DK_STR: return ((Str *)x->v)->len != 0;
-  case DK_LIST: return ((List *)x->v)->len != 0;
-  case DK_DICT: return ((Dict *)x->v)->len != 0;
-  case DK_TUPLE: return ((VTuple *)x->v)->len != 0;
-  }
-  return 1;   /* an object of a class without __bool__ and __len__ (the program tests those first) */
-}
 
-/* ==, ordering and hash, also of a box in a container (descriptor A). Objects of one class, or of a
-   class and its subclass, compare as typed code compares them, through the program's helpers of the
-   class both are objects of (dhier); an object and another value, an object of an unrelated class
-   among them, as CPython's do_richcompare: the left operand's method, else the right one's reflected
-   method (dobj), else identity for == and != and TypeError for an ordering. There is no
-   NotImplemented (#499): the first method that runs gives the result. An unavailable compiled
-   body raises explicitly, rather than silently replacing the method with identity. */
-static const DynType *dhier(Dyn *a, Dyn *b) {
-  if (DKIND(a) != DK_OBJ || DKIND(b) != DK_OBJ) return 0;
-  return pys_dyn_role_isa(b, a->t) ? a->t : pys_dyn_role_isa(a, b->t) ? b->t : 0;
-}
-/* comparison k (0 ==, 1 !=, 2 <, 3 <=, 4 >, 5 >=) of the object a with b by a's class's own method,
-   which the program's helper calls with b as an Any value (pys_obj_cmp(-1 - id, 1 + k, a, b)): 0 or 1,
-   its result, 2 where a is no object or its class has no such method, as object's methods decline,
-   or 3 where its method's body cannot compile for b. Only absence may try the reflected method;
-   an unavailable body is not Python's NotImplemented and must never become a boolean result. */
-static I dobj(Dyn *a, Dyn *b, I k) {
-  if (DKIND(a) != DK_OBJ || !(a->t->flags & DF_X)) return 2;
-  I r = pys_obj_cmp(-1 - a->t->cls, 1 + k, a->v, (I)b);
-  if (r == 3) {
-    const char *method = k == 0 ? "__eq__" : k == 1 ? "__ne__" : k == 2 ? "__lt__" : k == 3 ? "__le__" : k == 4 ? "__gt__" : "__ge__";
-    failf("TypeError: unsupported dynamic comparison: %s.%s could not be compiled for %s", DNAME(a), method, DNAME(b));
-  }
-  return r;
-}
-/* Different list descriptors still denote the same Python type. Compare each payload
-   through its own item reader; decoding both with the left descriptor would reinterpret
-   integers as pointers (or pointers as integers). Keep the ordinary same-layout paths in
-   eqv/opv, including their existing treatment of nested dynamic graphs. A callback may
-   change either list, so lengths, and the ordering pair after equality, are read again. */
-static I dyn_list_compare(Dyn *a, Dyn *b, I op) {   /* op -1 ==, 0..3 ordering */
-  List *x = (List *)a->v, *y = (List *)b->v; I i = 0;
-  if (op < 0 && x->len != y->len) return 0;
-  while (i < x->len && i < y->len) {
-    Dyn *left = dyn_list_at(a, i), *right = dyn_list_at(b, i);
-    if (!dyn_eqitem(left, right)) break;
-    i++;
-  }
-  if (i >= x->len || i >= y->len)
-    return op < 0 ? x->len == y->len : cmpop((x->len > y->len) - (x->len < y->len), op);
-  if (op < 0) return 0;
-  Dyn *left = dyn_list_at(a, i), *right = dyn_list_at(b, i);
-  return pys_dyn_cmp(left, right, op);
-}
-I pys_dyn_eq(Dyn *a, Dyn *b) {
-  int ka = DKIND(a), kb = DKIND(b);
-  if (ka == DK_OBJ || kb == DK_OBJ) {
-    const DynType *t = dhier(a, b);
-    if (t) return t->flags & DF_EQ ? pys_obj_eq(t->cls, a->v, b->v) : a->v == b->v;   /* (x == x runs __eq__ too; a container's search tries identity first) */
-    I r = dobj(a, b, 0);
-    if (r == 2) r = dobj(b, a, 0);
-    return r >= 2 ? 0 : r;   /* (no method that runs: identity, and these are not one object) */
-  }
-  if (dnum(a) && dnum(b)) {
-    if (!dwide(a) && !dwide(b)) return a->v == b->v;
-    Big x = dbigint(a), y = dbigint(b); return pys_big_cmp(x.lo, x.hi, y.lo, y.hi) == 0;
-  }
-  if (ka == DK_FLOAT || kb == DK_FLOAT) {
-    if (ka == DK_FLOAT && kb == DK_FLOAT) return dbl(a->v) == dbl(b->v);
-    if (ka == DK_FLOAT && dnum(b)) { Big y = dbigint(b); return pys_big_cmp_float(y.lo, y.hi, dbl(a->v)) == 0; }
-    if (kb == DK_FLOAT && dnum(a)) { Big x = dbigint(a); return pys_big_cmp_float(x.lo, x.hi, dbl(b->v)) == 0; }
-    return 0;
-  }
-  if (ka != kb) return 0;
-  if (ka == DK_NONE) return 1;
-  if (ka == DK_FUNC) return a->t == b->t && a->v == b->v;   /* the same function, and object or env */
-  if (ka == DK_LIST && a->t != b->t) return dyn_list_compare(a, b, -1);
-  return eqv(a->v, b->v, a->t->desc->s);
-}
-/* a != b: where the class both objects are of (as for ==) or a subclass defines __ne__ (DF_NE),
-   the program's helper, pys_obj_cmp(-1 - id, 0, a, b), runs it as typed code does; else not ==,
-   as object.__ne__ inverts __eq__. An object and another value: as for ==, by __ne__ */
-I pys_dyn_ne(Dyn *a, Dyn *b) {
-  if (DKIND(a) == DK_OBJ || DKIND(b) == DK_OBJ) {
-    const DynType *t = dhier(a, b);
-    if (t) return t->flags & DF_NE ? pys_obj_cmp(-1 - t->cls, 0, a->v, b->v) != 0 : !pys_dyn_eq(a, b);
-    I r = dobj(a, b, 1);   /* (a's __ne__, else not its __eq__, as object.__ne__ inverts it) */
-    if (r == 2) r = dobj(b, a, 1);
-    return r >= 2 ? 1 : r;
-  }
-  return !pys_dyn_eq(a, b);
-}
-/* the items of a container: identity first, as CPython's PyObject_RichCompareBool (a float box
-   is a float object here, so a NaN equals itself in a list) */
-static int dyn_eqitem(Dyn *a, Dyn *b) { return a == b || (DKIND(a) != DK_FLOAT && a->t == b->t && a->v == b->v) || pys_dyn_eq(a, b); }
-/* two keys of an Any-keyed dict whose comparison runs no code (dlook, #780): 1 or 0 for boxes of
-   one type that compares by payload, a str by its bytes and an int or a bool by its value; else 2,
-   for dkeyeq to compare as dyn_eqitem does (1, 1.0 and True are one key; a NaN; objects) */
-static int dyn_keyeq(Dyn *a, Dyn *b) {
-  if (a->t != b->t) return 2;
-  int k = DKIND(a);
-  if (dwide(a)) return pys_mpz_cmp((Mpz *)a->v, (Mpz *)b->v) == 0;
-  return k == DK_STR ? a->v == b->v || pys_str_eq((Str *)a->v, (Str *)b->v) : k == DK_INT || k == DK_BOOL ? a->v == b->v : 2;
-}
-I pys_rt_dyn_keyeq(Dyn *a, Dyn *b) { return dyn_keyeq(a, b); }   /* (runtime.py's probes: 2 asks for the walk) */
-static _Noreturn NOMERGE void dyn_noorder(Dyn *a, Dyn *b, I op) {
-  failf("TypeError: '%s' not supported between instances of '%s' and '%s'", op == 0 ? "<" : op == 1 ? "<=" : op == 2 ? ">" : ">=", DNAME(a), DNAME(b));
-}
-I pys_dyn_cmp(Dyn *a, Dyn *b, I op) {   /* a OP b, op 0..3: < <= > >= */
-  int ka = DKIND(a), kb = DKIND(b);
-  if (ka == DK_OBJ || kb == DK_OBJ) {
-    const DynType *t = dhier(a, b);
-    if (t && (t->flags & DF_CMP)) return pys_obj_cmp(t->cls, op, a->v, b->v) != 0;
-    if (!t) {
-      I r = dobj(a, b, 2 + op);
-      if (r == 2) r = dobj(b, a, 2 + (op ^ 2));   /* (the reflected method: < and >, <= and >= swap) */
-      if (r < 2) return r;
-    }
-    dyn_noorder(a, b, op);
-  }
-  if (dnum(a) && dnum(b)) {
-    if (!dwide(a) && !dwide(b)) return cmpop((a->v > b->v) - (a->v < b->v), op);
-    Big x = dbigint(a), y = dbigint(b); return cmpop(pys_big_cmp(x.lo, x.hi, y.lo, y.hi), op);
-  }
-  if ((ka == DK_FLOAT || dnum(a)) && (kb == DK_FLOAT || dnum(b))) {
-    if (ka == DK_FLOAT && kb == DK_FLOAT) return opv(a->v, b->v, "f", op);
-    Big x = dbigint(ka == DK_FLOAT ? b : a);
-    I c = ka == DK_FLOAT ? -pys_big_cmp_float(x.lo, x.hi, dbl(a->v)) : pys_big_cmp_float(x.lo, x.hi, dbl(b->v));
-    return c == 2 || c == -2 ? 0 : cmpop(c, op);   /* (a NaN: unordered, every comparison false) */
-  }
-  if (ka != kb || (ka != DK_STR && ka != DK_LIST && ka != DK_TUPLE)) dyn_noorder(a, b, op);
-  if (ka == DK_LIST && a->t != b->t) return dyn_list_compare(a, b, op);
-  return opv(a->v, b->v, a->t->desc->s, op);
-}
-/* an Any key's hash (hkey): a str's cached one in one call, else pys_dyn_hash's, which is the same */
-static uint64_t hdyn(Dyn *x) { return (uint64_t)(DKIND(x) == DK_STR ? hstr((Str *)x->v) : pys_dyn_hash(x)); }
-I pys_rt_hdyn(Dyn *x) { return (I)hdyn(x); }          /* (an Any key's hash, runtime.py's hkey's) */
-I pys_dyn_hash(Dyn *x) {
-  switch (DKIND(x)) {
-  case DK_NONE: return NONE_HASH;
-  case DK_BOOL: case DK_INT: return dwide(x) ? pys_mpz_hash((Mpz *)x->v) : hint(x->v);
-  case DK_FLOAT: return hdbl(dbl(x->v));
-  case DK_STR: return hstr((Str *)x->v);
-  case DK_TUPLE: return htuple(((VTuple *)x->v)->a, ((VTuple *)x->v)->len, "A", 0);
-  case DK_OBJ: return x->t->flags & DF_HASH ? pys_obj_eq(-1 - x->t->cls, x->v, 0) : hptr(x->v);
-  case DK_FUNC: case DK_ITER: case DK_GEN: case DK_TYPE: return hptr(x->v);
-  }
-  failf("TypeError: unhashable type: '%s'", DNAME(x));
-}
 
-/* A typed integer query in a canonical Any dictionary, without materializing its box.
-   Return the entry, -1 for absence, or -2 before a comparison that needs the original
-   query object. The caller boxes its original value on that last path and repeats the
-   ordinary lookup. All comparisons before the fallback were pure, so this preserves
-   callback order, identity and mutation restarts. Hashes and probe order stay unchanged;
-   this helper neither allocates nor mutates the dictionary. */
-LOOKUP I pys_dict_find_int_nobox(Dict *d, I value) {
-  if (!d->size) return -1;
-  uint64_t h = (uint64_t)hint(value), m = d->size - 1;
-  for (uint64_t i = h & m, p = h;; p >>= 5, i = (i * 5 + p + 1) & m) {
-    DICT_PROBE();
-    int32_t e = d->idx[i];
-    if (!e) return -1;
-    if (e > 0 && d->hs[e - 1] == h) {
-      Dyn *key = (Dyn *)d->keys[e - 1];
-      if (key->t != &pys_dyntype_int && key->t != &pys_dyntype_bool) return -2;
-      if (key->v == value) return e - 1;
-    }
-  }
-}
+/* runtime.py's True and False boxes, and the DynType of its dicts (which Any's arithmetic makes) */
+const Dyn *pys_rt_dyn_bool(I b) { return dbool(b); }   /* (runtime.py's True and False boxes) */
+const DynType *pys_rt_dyntype_dict(void) { return &pys_dyntype_dict; }
 
-/* arithmetic: op 0..11 = + - * / // % ** << >> & | ^, and 12 = divmod() (the program runs a class's
-   dunders first) */
-/* GC_NO_ROOT(dops): operator names are C string literals. */
-static const char *const dops[] = {"+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^", "divmod()"};
-static Dyn *dyn_pair(Dyn *x, Dyn *y) {   /* the tuple (x, y), as divmod() returns its quotient and remainder */
-  VTuple *t = pys_alloc(sizeof(VTuple) + 2 * sizeof(I)); t->len = 2;
-  t->a[0] = (I)x; t->a[1] = (I)y;
-  return dtuple(t);
-}
-/* (CPython's text names an in-place operator by its own symbol, **= too, and ** as "** or pow()") */
-static _Noreturn NOMERGE void dyn_unsupported(Dyn *a, Dyn *b, I op, int inplace) {
-  failf("TypeError: unsupported operand type(s) for %s%s: '%s' and '%s'", dops[op], inplace ? "=" : op == 6 ? " or pow()" : "", DNAME(a), DNAME(b));
-}
-static Dyn *dyn_repeat(Dyn *seq, Dyn *n) {   /* seq * n, for a str, list or tuple and an int (or bool) */
-  if (dwide(n)) pys_fail("OverflowError: cannot fit 'int' into an index-sized integer");
-  I k = n->v < 0 ? 0 : n->v;
-  if (DKIND(seq) == DK_STR) return dstr(pys_str_mul((Str *)seq->v, k));
-  if (DKIND(seq) == DK_LIST) {
-    if (!dyn_native_list(seq)) return dlist(pys_list_mul((List *)seq->v, k));
-    I nitems = ((List *)seq->v)->len;
-    if (!k || !nitems) return dlist(pys_list_new(0));
-    if (nitems > (INT64_MAX >> 4) / k) pys_fail("MemoryError");
-    List *r = dyn_list_boxed_slice(seq, NONE, NONE, 1);
-    pys_list_imul(r, k); return dlist(r);
+/* iteration of the builtin containers and str (len(), items and membership are runtime.py's) */
+/* runtime.py's: len(), items, membership, slices and list methods of Any values (the probes call
+   some; the program, all) */
+Dyn *pys_dyn_getitem(Dyn *o, Dyn *k);
+void pys_dyn_setitem(Dyn *o, Dyn *k, Dyn *v);
+Dyn *pys_dyn_list_method(Dyn *o, I op, Dyn *a, Dyn *b, Dyn *c);
+Dyn *pys_dyn_list_slice(Dyn *o, I lo, I hi, I st);
+/* their TypeErrors that name box x's type where the entry allocates nothing (RUNTIME gives it no
+   A), formatted here without allocating: m 0 len(), 1 a slice's read, 2 its assignment, 3 its
+   deletion, 4 list method s's descriptor */
+_Noreturn NOMERGE void pys_rt_dyn_type_error(I m, Str *s, Dyn *x) {
+  switch (m) {
+  case 0: failf("TypeError: object of type '%s' has no len()", DNAME(x));
+  case 1: failf("TypeError: '%s' object is not subscriptable", DNAME(x));
+  case 2: failf("TypeError: '%s' object does not support item assignment", DNAME(x));
+  case 3: failf("TypeError: '%s' object doesn't support item deletion", DNAME(x));
+  case 5: failf("TypeError: iter() returned non-iterator of type '%s'", DNAME(x));
+  case 6: failf("TypeError: '%s' object is not iterable", DNAME(x));
+  case 7: failf("TypeError: '%s' object is not an iterator", DNAME(x));
+  case 8: failf("TypeError: '%s' object is not reversible", DNAME(x));
   }
-  VTuple *t = (VTuple *)seq->v;
-  if (k == 1 || !t->len) return seq;   /* (CPython's tuple * 1 is the tuple itself) */
-  if (!k) return dtuple(pys_alloc(sizeof(VTuple)));   /* (the empty tuple) */
-  if (t->len > (INT64_MAX - (I)sizeof(VTuple)) / (I)sizeof(I) / k) pys_fail("MemoryError");   /* (its size in bytes fits) */
-  VTuple *r = pys_alloc(sizeof(VTuple) + t->len * k * sizeof(I)); r->len = t->len * k;
-  for (I i = 0; i < k; i++) memcpy(r->a + i * t->len, t->a, t->len * sizeof(I));
-  return dtuple(r);
-}
-static int dseq(const Dyn *x) { return DKIND(x) == DK_STR || DKIND(x) == DK_LIST || DKIND(x) == DK_TUPLE; }
-static Dyn *dyn_binop(Dyn *a, Dyn *b, I op, int inplace, int promote) {   /* a OP b, or a's in-place fallback (inplace) */
-  int ka = DKIND(a), kb = DKIND(b);
-  if (dnum(a) && dnum(b)) {
-    if (promote || dwide(a) || dwide(b)) {
-      Big x = dbigint(a), y = dbigint(b);
-      if (op == 12) {   /* (x // y first: its ZeroDivisionError is divmod()'s) */
-        Dyn *q = dboxbig(pys_big_op(x.lo, x.hi, y.lo, y.hi, 3));
-        return dyn_pair(q, dboxbig(pys_big_op(x.lo, x.hi, y.lo, y.hi, 4)));
-      }
-      if (op == 3) return pys_dyn_float(pys_big_truediv(x.lo, x.hi, y.lo, y.hi));
-      if (op == 6 && (y.hi ? ((Mpz *)y.hi)->size < 0 : y.lo < 0))
-        return pys_dyn_float(pys_fpow(pys_big_float(x.lo, x.hi), pys_big_float(y.lo, y.hi)));
-      /* Bool's bitwise operators return bool, including in a promoting module. */
-      if (op >= 9 && ka == DK_BOOL && kb == DK_BOOL)
-        return dbool(op == 9 ? a->v & b->v : op == 10 ? a->v | b->v : a->v ^ b->v);
-      I k = op <= 2 ? op : op == 4 ? 3 : op == 5 ? 4 : op == 6 ? 10 : op == 7 ? 8 : op == 8 ? 9 : op - 4;
-      return dboxbig(pys_big_op(x.lo, x.hi, y.lo, y.hi, k));
-    }
-    I x = a->v, y = b->v, r;
-    switch (op) {
-    case 0: if (__builtin_add_overflow(x, y, &r)) pys_fail(OVF); return pys_dyn_int(r);
-    case 1: if (__builtin_sub_overflow(x, y, &r)) pys_fail(OVF); return pys_dyn_int(r);
-    case 2: if (__builtin_mul_overflow(x, y, &r)) pys_fail(OVF); return pys_dyn_int(r);
-    case 3: return pys_dyn_float(pys_idiv(x, y));
-    case 4: return pys_dyn_int(pys_floordiv(x, y));
-    case 5: return pys_dyn_int(pys_mod(x, y));
-    case 6: return y < 0 ? pys_dyn_float(pys_fpow((double)x, (double)y)) : pys_dyn_int(pys_pow(x, y));   /* (2 ** -1 is 0.5) */
-    case 7: return pys_dyn_int(pys_shl(x, y));
-    case 8: return pys_dyn_int(pys_shr(x, y));
-    case 9: case 10: case 11: {
-      r = op == 9 ? x & y : op == 10 ? x | y : x ^ y;
-      return ka == DK_BOOL && kb == DK_BOOL ? dbool(r) : pys_dyn_int(r);   /* (True & False is a bool) */
-    }
-    case 12: { Dyn *q = pys_dyn_int(pys_floordiv(x, y)); return dyn_pair(q, pys_dyn_int(pys_mod(x, y))); }
-    }
-  }
-  if ((ka == DK_FLOAT || dnum(a)) && (kb == DK_FLOAT || dnum(b)) && (op <= 6 || op == 12)) {
-    Big ax = dbigint(a), bx = dbigint(b);
-    double x = ka == DK_FLOAT ? dbl(a->v) : pys_big_float(ax.lo, ax.hi), y = kb == DK_FLOAT ? dbl(b->v) : pys_big_float(bx.lo, bx.hi);
-    switch (op) {
-    case 0: return pys_dyn_float(x + y);
-    case 1: return pys_dyn_float(x - y);
-    case 2: return pys_dyn_float(x * y);
-    case 3: return pys_dyn_float(pys_fdiv(x, y));
-    case 4: return pys_dyn_float(pys_ffloordiv(x, y));
-    case 5: return pys_dyn_float(pys_fmod(x, y));
-    case 6: return pys_dyn_float(pys_fpow(x, y));
-    case 12: {   /* (CPython's float_divmod, whose quotient and remainder // and % give) */
-      if (y == 0) pys_fail("ZeroDivisionError: float divmod()");
-      Dyn *q = pys_dyn_float(pys_ffloordiv(x, y));
-      return dyn_pair(q, pys_dyn_float(pys_fmod(x, y)));
-    }
-    }
-  }
-  if (op == 0 && dseq(a)) {
-    if (ka != kb) failf("TypeError: can only concatenate %s (not \"%s\") to %s", DNAME(a), DNAME(b), DNAME(a));
-    if (ka == DK_STR) return dstr(pys_str_add((Str *)a->v, (Str *)b->v));
-    if (ka == DK_LIST) {
-      if (!dyn_native_list(a) && !dyn_native_list(b)) return dlist(pys_list_add((List *)a->v, (List *)b->v));
-      I na = ((List *)a->v)->len, nb = ((List *)b->v)->len;
-      if (na > INT64_MAX / (I)sizeof(I) - nb) pys_fail("MemoryError");
-      List *r = pys_list_new(na + nb);
-      for (I i = 0; i < na; i++) pys_list_append(r, (I)dyn_list_at(a, i));
-      for (I i = 0; i < nb; i++) pys_list_append(r, (I)dyn_list_at(b, i));
-      return dlist(r);
-    }
-    VTuple *x = (VTuple *)a->v, *y = (VTuple *)b->v;
-    if (!y->len) return a;
-    if (!x->len) return b;
-    VTuple *r = pys_alloc(sizeof(VTuple) + (x->len + y->len) * sizeof(I)); r->len = x->len + y->len;
-    memcpy(r->a, x->a, x->len * sizeof(I)); memcpy(r->a + x->len, y->a, y->len * sizeof(I));
-    return dtuple(r);
-  }
-  if (op == 10 && ka == DK_DICT && kb == DK_DICT) {   /* d | e: a new dict of d's items updated with e's, as dict.__or__ */
-    Dict *r = pys_dict_copy((Dict *)a->v);
-    pys_dict_update(r, (Dict *)b->v);
-    return ddict(r);
-  }
-  if (inplace && op == 2 && (ka == DK_DICT || ka == DK_OBJ))
-    dyn_unsupported(a, b, op, inplace);   /* (CPython's *= repeats a sequence on the right only where the left operand's type has no
-                                             sequence methods: a dict's and an object's have them, though no repeat) */
-  if (op == 2 && (dseq(a) || dseq(b))) {
-    Dyn *s = dseq(a) ? a : b, *n = s == a ? b : a;
-    if (!dnum(n)) failf("TypeError: can't multiply sequence by non-int of type '%s'", DNAME(n));
-    return dyn_repeat(s, n);
-  }
-  dyn_unsupported(a, b, op, inplace);
-}
-Dyn *pys_dyn_binop(Dyn *a, Dyn *b, I op) { return dyn_binop(a, b, op, 0, 0); }
-Dyn *pys_dyn_binop_promote(Dyn *a, Dyn *b, I op) { return dyn_binop(a, b, op, 0, 1); }
-void pys_dyn_update(Dict *d, Dyn *x);
-/* a OP= b: a list extends or repeats itself in place, as list's __iadd__ and __imul__ do, and a
-   dict updates itself, as dict's __ior__ does (dict.update(b): a mapping, or pairs); other values
-   have no in-place operation and make a new value */
-static Dyn *dyn_inplace(Dyn *a, Dyn *b, I op, int promote) {
-  if (DKIND(a) == DK_DICT && op == 10) { pys_dyn_update((Dict *)a->v, b); return a; }
-  if (DKIND(a) == DK_LIST && op == 0) {
-    dyn_list_extend(a, b); return a;
-  }
-  if (DKIND(a) == DK_LIST && op == 2) {
-    if (!dnum(b)) failf("TypeError: can't multiply sequence by non-int of type '%s'", DNAME(b));
-    if (dwide(b)) pys_fail("OverflowError: cannot fit 'int' into an index-sized integer");
-    pys_list_imul((List *)a->v, b->v < 0 ? 0 : b->v);
-    return a;
-  }
-  return dyn_binop(a, b, op, 1, promote);
-}
-Dyn *pys_dyn_inplace(Dyn *a, Dyn *b, I op) { return dyn_inplace(a, b, op, 0); }
-Dyn *pys_dyn_inplace_promote(Dyn *a, Dyn *b, I op) { return dyn_inplace(a, b, op, 1); }
-static Dyn *dyn_unary(Dyn *a, I op, int promote) {   /* op 0..3: - + ~ abs */
-  if (dnum(a) && (promote || dwide(a))) {
-    Big x = dbigint(a);
-    if (op == 1 && DKIND(a) == DK_INT) return a;
-    if (op == 3 && (x.hi ? ((Mpz *)x.hi)->size >= 0 : x.lo >= 0)) return DKIND(a) == DK_INT ? a : pys_dyn_int(x.lo);
-    if (op == 0 || op == 3) return dboxbig(pys_big_op(0, NULL, x.lo, x.hi, 1));
-    if (op == 2) return dboxbig(pys_big_op(x.lo, x.hi, -1, NULL, 7));
-    return pys_dyn_int(x.lo);   /* +bool is int */
-  }
-  if (op == 3) {
-    if (dnum(a)) {
-      if (a->v == INT64_MIN) pys_fail(OVF);
-      /* CPython keeps a nonnegative exact int's identity; bool's result is an int. */
-      return DKIND(a) == DK_INT && a->v >= 0 ? a : pys_dyn_int(a->v < 0 ? -a->v : a->v);
-    }
-    if (DKIND(a) == DK_FLOAT) return pys_dyn_float(fabs(dbl(a->v)));
-    failf("TypeError: bad operand type for abs(): '%s'", DNAME(a));
-  }
-  if (dnum(a)) {
-    if (op == 0) { if (a->v == INT64_MIN) pys_fail(OVF); return pys_dyn_int(-a->v); }
-    return pys_dyn_int(op == 1 ? a->v : ~a->v);   /* (+True is 1) */
-  }
-  if (DKIND(a) == DK_FLOAT && op < 2) return op == 1 ? a : pys_dyn_float(-dbl(a->v));
-  failf("TypeError: bad operand type for unary %s: '%s'", op == 0 ? "-" : op == 1 ? "+" : "~", DNAME(a));
-}
-Dyn *pys_dyn_unary(Dyn *a, I op) { return dyn_unary(a, op, 0); }
-Dyn *pys_dyn_unary_promote(Dyn *a, I op) { return dyn_unary(a, op, 1); }
-/* round(x, nd) of an int x past 64 bits, or in a module that promotes ints, for nd < 0: the
-   nearest multiple of m = 10**-nd, a tie to the even multiple, as CPython's _PyLong_DivmodNear
-   gives it; 0 where |x| < m / 2, without making m */
-static Dyn *dyn_round_big(Big x, I nd) {
-  if (nd < -pys_big_bit_length(x.lo, x.hi)) return pys_dyn_int(0);
-  Big m = pys_big_op(10, NULL, -nd, NULL, 10);
-  Big q = pys_big_op(x.lo, x.hi, m.lo, m.hi, 3), r = pys_big_op(x.lo, x.hi, m.lo, m.hi, 4);   /* (0 <= r < m) */
-  Big twice = pys_big_op(r.lo, r.hi, 2, NULL, 2);
-  I c = pys_big_cmp(twice.lo, twice.hi, m.lo, m.hi);
-  if (c > 0 || (c == 0 && pys_big_op(q.lo, q.hi, 1, NULL, 5).lo)) q = pys_big_op(q.lo, q.hi, 1, NULL, 0);
-  return dboxbig(pys_big_op(q.lo, q.hi, m.lo, m.hi, 2));
-}
-/* round(x) (n NULL) and round(x, n) of an int, a bool or a float, as int.__round__ and
-   float.__round__ give them; the program runs a class's own __round__ first, and passes the
-   __index__() of an object n. An exact int stays itself where no digits are dropped, as
-   CPython's does; a float rounds half to even, to an int, or with n to a float */
-static Dyn *dyn_round(Dyn *x, Dyn *n, int promote) {
-  int k = DKIND(x);
-  if (!dnum(x) && k != DK_FLOAT) failf("TypeError: type %s doesn't define __round__ method", DNAME(x));
-  if (n && !dnum(n)) failf("TypeError: '%s' object cannot be interpreted as an integer", DNAME(n));
-  /* (an n past 64 bits is clipped, as PyNumber_AsSsize_t clips it for float.__round__) */
-  I nd = !n ? 0 : !dwide(n) ? n->v : ((Mpz *)n->v)->size < 0 ? INT64_MIN : INT64_MAX;
-  if (k == DK_FLOAT) {
-    double d = dbl(x->v);
-    if (n) return pys_dyn_float(pys_round_n(d, nd));
-    return promote ? dboxbig(pys_big_from_float(nearbyint(d))) : pys_dyn_int(pys_round(d));
-  }
-  if (!n || nd >= 0) return k == DK_INT ? x : pys_dyn_int(x->v);   /* (round(True) is 1) */
-  if (promote || dwide(x)) return dyn_round_big(dbigint(x), nd);
-  return pys_dyn_int(pys_round_int(x->v, nd));
-}
-Dyn *pys_dyn_round(Dyn *x, Dyn *n) { return dyn_round(x, n, 0); }
-Dyn *pys_dyn_round_promote(Dyn *x, Dyn *n) { return dyn_round(x, n, 1); }
-
-/* len(), items, membership and iteration of the builtin containers and str */
-I pys_dyn_len(Dyn *x) {
-  switch (DKIND(x)) {
-  case DK_STR: return pys_text_len((Str *)x->v);
-  case DK_LIST: return ((List *)x->v)->len;
-  case DK_DICT: return ((Dict *)x->v)->len;
-  case DK_TUPLE: return ((VTuple *)x->v)->len;
-  }
-  failf("TypeError: object of type '%s' has no len()", DNAME(x));
-}
-static I dindex(Dyn *o, Dyn *k) {   /* k as a sequence's index: an int or a bool */
-  if (dnum(k)) {
-    if (dwide(k)) pys_fail("IndexError: cannot fit 'int' into an index-sized integer");
-    return k->v;
-  }
-  if (DKIND(o) == DK_STR) failf("TypeError: string indices must be integers, not '%s'", DNAME(k));
-  failf("TypeError: %s indices must be integers or slices, not %s", DNAME(o), DNAME(k));
-}
-Dyn *pys_dyn_getitem(Dyn *o, Dyn *k) {
-  switch (DKIND(o)) {
-  case DK_LIST: return dyn_list_at(o, dindex(o, k));
-  case DK_DICT: return (Dyn *)pys_dict_getitem((Dict *)o->v, (I)k);
-  case DK_TUPLE: { VTuple *t = (VTuple *)o->v; return (Dyn *)t->a[idx(dindex(o, k), t->len, "IndexError: tuple index out of range")]; }
-  case DK_STR: return dstr(pys_text_get((Str *)o->v, dindex(o, k)));
-  }
-  failf("TypeError: '%s' object is not subscriptable", DNAME(o));
-}
-void pys_dyn_setitem(Dyn *o, Dyn *k, Dyn *v) {
-  if (DKIND(o) == DK_LIST) { dyn_list_store(o, dindex(o, k), v, 2); return; }
-  if (DKIND(o) == DK_DICT) { pys_dict_set((Dict *)o->v, (I)k, (I)v); return; }
-  failf("TypeError: '%s' object does not support item assignment", DNAME(o));
-}
-void pys_dyn_delitem(Dyn *o, Dyn *k) {
-  if (DKIND(o) == DK_LIST) { pys_list_del((List *)o->v, dindex(o, k)); return; }
-  if (DKIND(o) == DK_DICT) { pys_dict_del((Dict *)o->v, (I)k); return; }
-  failf("TypeError: '%s' object doesn't support item deletion", DNAME(o));
-}
-I pys_dyn_contains(Dyn *o, Dyn *k) {   /* k in o */
-  switch (DKIND(o)) {
-  case DK_LIST: {   /* (an __eq__ may change the list: re-read its length at every step) */
-    List *l = (List *)o->v;
-    for (I i = 0; i < l->len; i++) if (dyn_eqitem(dyn_list_at(o, i), k)) return 1;
-    return 0;
-  }
-  case DK_TUPLE: { VTuple *t = (VTuple *)o->v; for (I i = 0; i < t->len; i++) if (dyn_eqitem((Dyn *)t->a[i], k)) return 1; return 0; }
-  case DK_DICT: return pys_dict_has((Dict *)o->v, (I)k);
-  case DK_STR:
-    if (DKIND(k) != DK_STR) failf("TypeError: 'in <string>' requires string as left operand, not %s", DNAME(k));
-    return pys_str_contains((Str *)o->v, (Str *)k->v);
-  }
-  if (DKIND(o) != DK_ITER && !o->t->iter) failf("TypeError: argument of type '%s' is not iterable", DNAME(o));
-  DynIter *it = pys_dyn_iter(o);
-  for (Dyn *v; (v = pys_dyn_next(it));) if (dyn_eqitem(v, k)) return 1;
-  return 0;
+  failf("TypeError: descriptor '%s' for 'list' objects doesn't apply to a '%s' object", s->s, DNAME(x));
 }
 /* Builtin iterators retain the original container and read its live items. Exhaustion is
    sticky, and releases that container. A custom iterator can recover after StopIteration;
    its callback therefore receives every next() call, even after it returned null. */
-struct DynIter { Dyn *o; I i, used, count, step; uint64_t left; int reverse, range, done; };
+struct DynIter { Dyn *o; I i, used, count, step, left, reverse, range, done; };   /* runtime.py's (RTRECORDS) */
 DSTR(dd_iter, "Q");
 DSTR(dn_listiter, "list_iterator"); DSTR(dn_tupleiter, "tuple_iterator");
 DSTR(dn_dictiter, "dict_keyiterator"); DSTR(dn_striter, "str_ascii_iterator");
 DSTR(dn_listrev, "list_reverseiterator"); DSTR(dn_dictrev, "dict_reversekeyiterator");
-DSTR(dn_reverse, "reversed"); DSTR(dn_rangeiter, "range_iterator");
+DSTR(dn_reverse, "reversed"); DSTR(dn_rangeiter, "range_iterator"); DSTR(dn_setiter, "set_iterator");
 /* GC_NO_ROOT(dt_listiter, dt_tupleiter, dt_dictiter, dt_striter, dt_listrev, dt_dictrev,
-   dt_reverse, dt_rangeiter): immutable iterator descriptors reference only static strings. */
+   dt_reverse, dt_rangeiter, dt_setiter): immutable iterator descriptors reference only static strings. */
 DTYPE(dt_listiter, DK_ITER, dd_iter, dn_listiter); DTYPE(dt_tupleiter, DK_ITER, dd_iter, dn_tupleiter);
 DTYPE(dt_dictiter, DK_ITER, dd_iter, dn_dictiter); DTYPE(dt_striter, DK_ITER, dd_iter, dn_striter);
 DTYPE(dt_listrev, DK_ITER, dd_iter, dn_listrev); DTYPE(dt_dictrev, DK_ITER, dd_iter, dn_dictrev);
 DTYPE(dt_reverse, DK_ITER, dd_iter, dn_reverse); DTYPE(dt_rangeiter, DK_ITER, dd_iter, dn_rangeiter);
+DTYPE(dt_setiter, DK_ITER, dd_iter, dn_setiter);
 /* These wrappers are user-code boundaries, also tracked by check_runtime.py. */
 static Dyn *dyn_user_iter(Dyn *o) { return o->t->iter(o); }
 static Dyn *dyn_user_next(Dyn *o) { return o->t->next(o); }
 static I dyn_user_len(Dyn *o) { return o->t->len(o); }
 static int dyn_builtin_iterable(Dyn *o) {
   I k = DKIND(o);
-  return k == DK_LIST || k == DK_TUPLE || k == DK_DICT || k == DK_STR;
+  return k == DK_LIST || k == DK_TUPLE || k == DK_DICT || k == DK_STR || k == DK_SET || k == DK_FSET;
 }
 static int dyn_iterable(Dyn *o) { return dyn_builtin_iterable(o) || DKIND(o) == DK_ITER || o->t->iter; }
-Dyn *pys_dyn_iter_check(Dyn *o) {
-  if (DKIND(o) != DK_ITER && !o->t->next) failf("TypeError: iter() returned non-iterator of type '%s'", DNAME(o));
-  return o;
-}
-static DynIter *dyn_builtin_iter(Dyn *o, int reverse) {
-  DynIter *it = pys_alloc(sizeof(DynIter)); it->o = o; it->reverse = reverse;
-  I k = DKIND(o);
-  if (k == DK_DICT) {
-    Dict *d = (Dict *)o->v;
-    it->used = d->len;
-    if (reverse) it->i = d->n - 1;
-  } else if (reverse) {
-    it->i = k == DK_LIST ? ((List *)o->v)->len - 1 : k == DK_TUPLE ? ((VTuple *)o->v)->len - 1 : ((Str *)o->v)->len;
+/* runtime.py's: a new iterator of o (zeroed: from the first item, or the last where reverse), the
+   iterators' DynTypes by number, and the calls of a class's __iter__ and __next__ */
+DynIter *pys_rt_dyniter_new(Dyn *o, I reverse) { DynIter *it = pys_alloc(sizeof(DynIter)); it->o = o; it->reverse = reverse; return it; }
+const DynType *pys_rt_dyntype_iter(I which) {
+  switch (which) {
+  case 0: return &dt_listiter;
+  case 1: return &dt_tupleiter;
+  case 2: return &dt_dictiter;
+  case 3: return &dt_striter;
+  case 4: return &dt_setiter;
+  case 5: return &dt_listrev;
+  case 6: return &dt_dictrev;
+  case 7: return &dt_reverse;
   }
-  return it;
+  return &dt_rangeiter;
 }
-Dyn *pys_dyn_iter_box(Dyn *o) {
-  if (DKIND(o) == DK_ITER) return o;
-  if (dyn_builtin_iterable(o)) {
-    const DynType *t = DKIND(o) == DK_LIST ? &dt_listiter : DKIND(o) == DK_TUPLE ? &dt_tupleiter : DKIND(o) == DK_DICT ? &dt_dictiter : &dt_striter;
-    return pys_dyn_ref(t, dyn_builtin_iter(o, 0));
-  }
-  if (o->t->iter) return pys_dyn_iter_check(dyn_user_iter(o));
-  failf("TypeError: '%s' object is not iterable", DNAME(o));
-}
-DynIter *pys_dyn_iter(Dyn *o) {
-  if (DKIND(o) == DK_ITER) return (DynIter *)o->v;
-  if (dyn_builtin_iterable(o)) return dyn_builtin_iter(o, 0);
-  o = pys_dyn_iter_box(o);
-  if (DKIND(o) == DK_ITER) return (DynIter *)o->v;
-  DynIter *it = pys_alloc(sizeof(DynIter)); it->o = o;
-  return it;
-}
-Dyn *pys_dyn_next_box(Dyn *o) {
-  if (DKIND(o) == DK_ITER) return pys_dyn_next((DynIter *)o->v);
-  if (o->t->next) return dyn_user_next(o);
-  failf("TypeError: '%s' object is not an iterator", DNAME(o));
-}
-Dyn *pys_dyn_next(DynIter *it) {   /* the next item, or null at the end */
-  if (it->done) return 0;
-  if (it->range) {
-    if (!it->left) { it->done = 1; return 0; }
-    I v = it->i; it->left--;
-    it->i = (I)((uint64_t)it->i + (uint64_t)it->step);
-    return pys_dyn_int(v);
-  }
-  Dyn *o = it->o;
-  if (o->t->next) return dyn_user_next(o);
-  switch (DKIND(o)) {
-  case DK_LIST: {
-    List *l = (List *)o->v;
-    if (it->i >= 0 && it->i < l->len) {
-      Dyn *v = dyn_list_at(o, it->i); it->i += it->reverse ? -1 : 1; return v;
-    }
-    break;
-  }
-  case DK_TUPLE: {
-    VTuple *t = (VTuple *)o->v;
-    if (it->i >= 0 && it->i < t->len) {
-      Dyn *v = (Dyn *)t->a[it->i]; it->i += it->reverse ? -1 : 1; return v;
-    }
-    break;
-  }
-  case DK_DICT: {
-    Dict *d = (Dict *)o->v;
-    if (it->used != d->len) it->used = -1;   /* a size error stays an error even if the size is restored */
-    /* A size error stays live, but a keys-changed error exhausts the iterator.
-       Check the count here, after locating an entry, so both directions can
-       release their source before raising, as CPython does. */
-    I e = it->reverse ? pys_dict_prev(d, it->i, it->used, -1) : pys_dict_next(d, it->i, it->used, -1);
-    if (e < 0) break;
-    if (it->count >= it->used) {
-      it->done = 1; it->o = 0;
-      pys_fail("RuntimeError: dictionary keys changed during iteration");
-    }
-    it->i = e + (it->reverse ? -1 : 1); it->count++;
-    return (Dyn *)d->keys[e];
-  }
-  case DK_STR: {
-    Str *s = (Str *)o->v;
-    if (it->reverse) {
-      if (it->i <= 0) break;
-      it->i = pys_text_prev(s, it->i);
-      return dstr(pys_text_at(s, it->i));
-    }
-    if (it->i >= s->len) break;
-    Str *c = pys_text_at(s, it->i); it->i = pys_text_next(s, it->i);
-    return dstr(c);
-  }
-  default: return pys_dyn_next_box(o);
-  }
-  it->done = 1; it->o = 0;
-  return 0;
-}
-Dyn *pys_dyn_reversed(Dyn *o) {
-  if (!dyn_builtin_iterable(o)) failf("TypeError: '%s' object is not reversible", DNAME(o));
-  const DynType *t = DKIND(o) == DK_LIST ? &dt_listrev : DKIND(o) == DK_DICT ? &dt_dictrev : &dt_reverse;
-  return pys_dyn_ref(t, dyn_builtin_iter(o, 1));
-}
-Dyn *pys_dyn_range_iter(I start, I stop, I step, I reverse) {
-  uint64_t n = (uint64_t)pys_range_len(start, stop, step);
-  DynIter *it = pys_alloc(sizeof(DynIter)); it->range = 1; it->left = n;
-  it->i = reverse && n ? (I)((uint64_t)start + (n - 1) * (uint64_t)step) : start;
-  it->step = reverse ? (I)(-(uint64_t)step) : step;
-  return pys_dyn_ref(&dt_rangeiter, it);
-}
+Dyn *pys_rt_dyn_user_iter(Dyn *o) { return dyn_user_iter(o); }
+Dyn *pys_rt_dyn_user_next(Dyn *o) { return dyn_user_next(o); }
+I pys_rt_dyn_user_len(Dyn *o) { return dyn_user_len(o); }   /* (the length hint of list(x) and extend()) */
 /* the box of slot v of descriptor d, of a fresh result that a builtin method gave (a str's split, a
    dict's items): a number, a str, a box, None or a value, a tuple of these (made one of boxes) */
 static Dyn *dyn_of(I v, const char *d) {
@@ -4706,152 +3197,6 @@ List *pys_dyn_list_of(List *src, Str *d) {   /* a list of boxes of src's items, 
     pys_list_append(l, ids ? src->ids[i + 1] : m ? (I)pys_dyn_big(0, m) : (I)dyn_of(src->a[i], d->s));
   }
   return l;
-}
-/* a slice's bound (or, not bound, its step) that is an Any value: None is an omitted one (NONE, a
-   step's 1), an int or a bool its value (a bound of -2**63 is -2**63 + 1, as the compiler clamps a
-   typed one's), else CPython's TypeError (no object here has __index__) */
-static I dbound(Dyn *x, int bound) {
-  if (DKIND(x) == DK_NONE) return bound ? NONE : 1;
-  if (DKIND(x) != DK_INT && DKIND(x) != DK_BOOL) pys_fail("TypeError: slice indices must be integers or None or have an __index__ method");
-  if (dwide(x)) return ((Mpz *)x->v)->size < 0 ? -INT64_MAX : INT64_MAX;
-  return bound && x->v == NONE ? NONE + 1 : x->v;
-}
-I pys_dyn_index_bound(Dyn *x, I bound) { return dbound(x, bound != 0); }
-/* The compiler resolves a method argument's __index__ before this call, retaining
-   its integer box. insert/pop need Py_ssize_t, while index's bounds clamp wide ints. */
-static I dyn_list_method_index(Dyn *x) {
-  if (!dnum(x)) failf("TypeError: '%s' object cannot be interpreted as an integer", DNAME(x));
-  if (dwide(x)) pys_fail("OverflowError: Python int too large to convert to C ssize_t");
-  return x->v;
-}
-void pys_dyn_list_descriptor(Dyn *o, Str *method) {
-  if (DKIND(o) != DK_LIST)
-    failf("TypeError: descriptor '%s' for 'list' objects doesn't apply to a '%s' object", method->s, DNAME(o));
-}
-Dyn *pys_dyn_list_method(Dyn *o, I op, Dyn *a, Dyn *b, Dyn *c) {
-  /* Arity and keyword checks belong to the shared compiler binder. Missing optional
-     arguments are null, not None. Both boxed and native lists use these operations so
-     an Any source can extend either layout without an unchecked list[Any] payload. */
-  if (DKIND(o) != DK_LIST) failf("TypeError: expected list, got %s", DNAME(o));
-  List *l = (List *)o->v;
-  switch (op) {
-  case 0: dyn_list_store(o, 0, a, 0); return DNONE;   /* append */
-  case 1: dyn_list_store(o, dyn_list_method_index(a), b, 1); return DNONE;   /* insert */
-  case 2: {   /* pop: return the full stored integer, including its identity */
-    I i = a ? dyn_list_method_index(a) : -1;
-    return dyn_native_list(o) ? pys_list_pop_identity(l, i, 1) : (Dyn *)pys_list_pop(l, i);
-  }
-  case 3: dyn_list_extend(o, a); return DNONE;   /* extend: checked, incremental stores */
-  case 4: case 5: case 6: {   /* count, index, remove: queries need not be integers */
-    I start = 0, stop = INT64_MAX, count = 0;
-    if (op == 5) {
-      if ((b && !dnum(b)) || (c && !dnum(c))) pys_fail("TypeError: slice indices must be integers or have an __index__ method");
-      start = b ? dbound(b, 1) : 0; stop = c ? dbound(c, 1) : INT64_MAX;
-      if (start < 0 && (start += l->len) < 0) start = 0;
-      if (stop < 0 && (stop += l->len) < 0) stop = 0;
-    }
-    for (I i = start; i < stop && i < l->len; i++) {
-      if (!dyn_eqitem(dyn_list_at(o, i), a)) continue;
-      if (op == 4) { count++; continue; }
-      if (op == 5) return pys_dyn_int(i);
-      if (i < l->len) pys_list_del(l, i);   /* an equality callback may have removed this index */
-      return DNONE;
-    }
-    if (op == 4) return pys_dyn_int(count);
-    if (op == 5) not_in_list((I)a, "A");
-    pys_fail("ValueError: list.remove(x): x not in list");
-  }
-  case 7: return dlist(dyn_list_boxed_slice(o, NONE, NONE, 1));   /* copy */
-  case 8: pys_list_clear(l); return DNONE;
-  case 9: pys_list_reverse(l); return DNONE;
-  }
-  pys_fail("TypeError: unsupported dynamic list method");
-}
-/* Slice assignment uses the same explicit list-layout contract as item stores.
-   The compiler performs receiver checks before executing the bounds' __index__
-   methods, and supplies converted bounds here. Augmented assignment may read a str
-   or tuple slice before its eventual assignment is rejected. */
-void pys_dyn_list_check(Dyn *o, I operation) {   /* 0 read, 1 assignment, 2 deletion */
-  int k = DKIND(o);
-  if (k == DK_LIST || (!operation && (k == DK_STR || k == DK_TUPLE))) return;
-  if (!operation) failf("TypeError: '%s' object is not subscriptable", DNAME(o));
-  if (operation == 1) failf("TypeError: '%s' object does not support item assignment", DNAME(o));
-  failf("TypeError: '%s' object doesn't support item deletion", DNAME(o));
-}
-Dyn *pys_dyn_list_slice(Dyn *o, I lo, I hi, I st) {
-  pys_dyn_list_check(o, 0);
-  if (!st) pys_fail("ValueError: slice step cannot be zero");
-  if (DKIND(o) == DK_LIST) return dlist(dyn_list_boxed_slice(o, lo, hi, st));
-  if (DKIND(o) == DK_STR) return dstr(st == 1 ? pys_text_slice((Str *)o->v, lo, hi) : pys_text_slice_step((Str *)o->v, lo, hi, st));
-  return dtuple(pys_vtuple_slice((VTuple *)o->v, lo, hi, st));
-}
-List *pys_dyn_list(Dyn *o);
-/* PySequence_Fast replaces TypeError only while obtaining the first iterator.
-   The compiler wraps this call when a user iterator may throw. Re-iteration,
-   the length hint and consumption of the items remain outside that handler. */
-Dyn *pys_dyn_slice_source(Dyn *value) {
-  if (!dyn_iterable(value)) pys_fail("TypeError: must assign iterable to extended slice");
-  return DKIND(value) == DK_LIST || DKIND(value) == DK_TUPLE ? value : pys_dyn_iter_box(value);
-}
-void pys_dyn_list_set_slice(Dyn *o, I lo, I hi, I st, Dyn *value) {
-  pys_dyn_list_check(o, 1);
-  if (!st) pys_fail("ValueError: slice step cannot be zero");
-  List *v = pys_dyn_list(value);
-  List *l = (List *)o->v;
-  if (dyn_native_list(o)) {
-    I first = lo, step = st, n = sspan(&first, hi, &step, l->len);
-    if (step != 1 && v->len != n)
-      failf("ValueError: attempt to assign sequence of size %lld to extended slice of size %lld", (long long)v->len, (long long)n);
-    /* Validate every replacement before modifying the target, while retaining
-       callbacks' effects during materialization. The scratch native list uses the
-       same numeric slots and scanned identity companion as the original. */
-    for (I i = 0; i < v->len; i++) dyn_list_slot(o, (Dyn *)v->a[i]);
-    List *native = pys_list_new_atomic(v->len);
-    for (I i = 0; i < v->len; i++) {
-      Dyn *item = (Dyn *)v->a[i];
-      pys_list_append_identity(native, dwide(item) ? INT64_MIN : item->v, item, 1);
-    }
-    v = native;
-  }
-  pys_list_set_slice(l, lo, hi, st, v);
-}
-void pys_dyn_list_del_slice(Dyn *o, I lo, I hi, I st) {
-  pys_dyn_list_check(o, 2);
-  pys_list_del_slice((List *)o->v, lo, hi, st);
-}
-/* o[lo:hi:st] of an Any value, with its bounds and step as Any values (None where omitted), as
-   CPython's sequences take the slice: a str's, list's or tuple's items, a new value of its type (all
-   of a str or tuple is itself), the step converted first, as PySlice_Unpack does; a dict's KeyError
-   is the slice's, which no dict holds as a key, once the slice is hashed as CPython 3.12's are (its
-   start, stop and step in turn: an unhashable one's TypeError, an object's __hash__) */
-Dyn *pys_dyn_slice(Dyn *o, Dyn *lo, Dyn *hi, Dyn *st) {
-  int k = DKIND(o);
-  if (k == DK_DICT) {
-    pys_dyn_hash(lo); pys_dyn_hash(hi); pys_dyn_hash(st);
-    Buf b = {0}; put(&b, "KeyError: slice(", 16); repr(&b, (I)lo, "A"); put(&b, ", ", 2); repr(&b, (I)hi, "A");
-    put(&b, ", ", 2); repr(&b, (I)st, "A"); put(&b, ")", 2); pys_fail(b.p);
-  }
-  if (k != DK_STR && k != DK_LIST && k != DK_TUPLE) failf("TypeError: '%s' object is not subscriptable", DNAME(o));
-  I s = dbound(st, 0);
-  if (!s) pys_fail("ValueError: slice step cannot be zero");
-  I a = dbound(lo, 1), z = dbound(hi, 1);
-  return pys_dyn_list_slice(o, a, z, s);
-}
-/* d.update(x) of a dict of Any values: another dict's items, else x's items, each an iterable of
-   two, whose items it takes as CPython's dict.update does (a dict's are its keys), with its
-   messages for one of another length, or no iterable */
-void pys_dyn_update(Dict *d, Dyn *x) {
-  if (DKIND(x) == DK_DICT) { pys_dict_update(d, (Dict *)x->v); return; }
-  DynIter *it = pys_dyn_iter(x);
-  I n = 0;
-  for (Dyn *e; (e = pys_dyn_next(it)); n++) {
-    if (!dyn_iterable(e)) failf("TypeError: cannot convert dictionary update sequence element #%lld to a sequence", (long long)n);
-    /* PySequence_Fast uses a builtin list/tuple directly; otherwise it materializes the
-       iterator, calling that iterator's __iter__ and length hint, not the original pair's. */
-    List *kv = pys_dyn_list(DKIND(e) == DK_LIST || DKIND(e) == DK_TUPLE ? e : pys_dyn_iter_box(e));
-    if (kv->len != 2) failf("ValueError: dictionary update sequence element #%lld has length %lld; 2 is required", (long long)n, (long long)kv->len);
-    pys_dict_set(d, kv->a[0], kv->a[1]);
-  }
 }
 /* Runtime-sized call packs own fresh scanned containers. Their elements retain the original
    boxes (including native-list identity companions); no typed aliased storage is reinterpreted.
@@ -5027,72 +3372,9 @@ List *pys_dyn_bind(List *pos, Dict *kw, Str *fname, Str *names, Str *required, I
   return bound;
 }
 /* list(o): a new list of o's items; str.join's items, which must be strs (CPython's message) */
-List *pys_dyn_list(Dyn *o) {
-  DynIter *it = pys_dyn_iter(o);   /* __iter__ and its validation precede __len__'s hint */
-  I cap = o->t->len ? dyn_user_len(o) : DKIND(o) == DK_LIST ? ((List *)o->v)->len : 0;
-  if (cap < 0) cap = 0;   /* TypeError in a length hint is declined, unlike a negative __len__ */
-  if (cap > INT64_MAX / (I)sizeof(I)) pys_fail("MemoryError");
-  List *l = pys_list_new(cap);
-  for (Dyn *x; (x = pys_dyn_next(it));) pys_list_append(l, (I)x);
-  return l;
-}
-List *pys_dyn_strs(Dyn *o) {
-  if (!dyn_iterable(o)) pys_fail("TypeError: can only join an iterable");
-  /* PySequence_Fast first obtains an iterator, then materializes that iterator. The
-     second __iter__ and length hint belong to the iterator, not the original iterable.
-     Builtin lists/tuples need no protocol calls. Validate items only after consumption;
-     the private fresh list's scanned slots can then hold the strings themselves. */
-  List *l = pys_dyn_list(DKIND(o) == DK_LIST || DKIND(o) == DK_TUPLE ? o : pys_dyn_iter_box(o));
-  for (I i = 0; i < l->len; i++) {
-    Dyn *x = (Dyn *)l->a[i];
-    if (DKIND(x) != DK_STR) failf("TypeError: sequence item %lld: expected str instance, %s found", (long long)i, DNAME(x));
-    l->a[i] = x->v;
-  }
-  return l;
-}
-/* a, b = o: o's items, which must be n, all taken before the first is stored (CPython's unpack_iterable) */
-VTuple *pys_dyn_unpack(Dyn *o, I n) {
-  if (!dyn_iterable(o)) failf("TypeError: cannot unpack non-iterable %s object", DNAME(o));
-  VTuple *t = pys_alloc(sizeof(VTuple) + n * sizeof(I)); t->len = n;
-  DynIter *it = pys_dyn_iter(o); I k = 0;
-  for (Dyn *x; (x = pys_dyn_next(it));) {
-    if (k == n) failf("ValueError: too many values to unpack (expected %lld)", (long long)n);
-    t->a[k++] = (I)x;
-  }
-  if (k < n) failf("ValueError: not enough values to unpack (expected %lld, got %lld)", (long long)n, (long long)k);
-  return t;
-}
 /* id(x): a reference's own address, as the identity of the object it is; a number's box's (the
    collector moves nothing, so neither changes while the value lives) */
 I pys_dyn_id(Dyn *x) { return DKIND(x) >= DK_STR && !(x->t->flags & DF_BOXID) ? x->v : (I)x; }
-/* int(x) and float(x) */
-I pys_dyn_int_of(Dyn *x) {
-  switch (DKIND(x)) {
-  case DK_BOOL: case DK_INT: return dsmall(x);
-  case DK_FLOAT: return pys_f2i(dbl(x->v));
-  case DK_STR: return pys_int_str((Str *)x->v, 10);
-  }
-  failf("TypeError: int() argument must be a string, a bytes-like object or a real number, not '%s'", DNAME(x));
-}
-Big pys_dyn_big_of(Dyn *x) {
-  switch (DKIND(x)) {
-  case DK_BOOL: case DK_INT: return dbigint(x);
-  case DK_FLOAT: return pys_big_from_float(dbl(x->v));
-  case DK_STR: return pys_big_from_str((Str *)x->v, 10);
-  }
-  failf("TypeError: int() argument must be a string, a bytes-like object or a real number, not '%s'", DNAME(x));
-}
-Dyn *pys_dyn_int_box_of(Dyn *x) {
-  return DKIND(x) == DK_INT ? x : dboxbig(pys_dyn_big_of(x));
-}
-double pys_dyn_float_of(Dyn *x) {
-  switch (DKIND(x)) {
-  case DK_BOOL: case DK_INT: { Big a = dbigint(x); return pys_big_float(a.lo, a.hi); }
-  case DK_FLOAT: return dbl(x->v);
-  case DK_STR: return pys_float_str((Str *)x->v);
-  }
-  failf("TypeError: float() argument must be a string or a real number, not '%s'", DNAME(x));
-}
 /* An Any query does not have to have the integer table's storage type. Numeric
    comparisons need no allocation; a user's comparison may retain its argument,
    so that path receives a heap box, never the address of this temporary. */
@@ -5101,7 +3383,7 @@ static int int_query_eq(I lo, Mpz *m, Dyn *query) {
   return pys_dyn_eq(DKIND(query) == DK_OBJ ? pys_dyn_big(lo, m) : &key, query);
 }
 LOOKUP I pys_dict_int_find_any(Dict *d, Dyn *query) {
-  uint64_t h = hdyn(query);                         /* hash once, even when empty */
+  uint64_t h = (uint64_t)pys_rt_hdyn(query);                         /* hash once, even when empty */
 restart:;
   if (!d->size) return -1;
   for (uint64_t mask = dmask(d), i = h & mask, p = h;; p >>= 5, i = (i * 5 + p + 1) & mask) {
@@ -5129,6 +3411,18 @@ Set *pys_set_copy(Set *s);
 List *pys_set_list(Set *s);
 void pys_rt_set_table(Set *s, I size);              /* an empty table of size slots */
 I pys_rt_set_clean(Set *s, I k, I h);               /* set_insert_clean: k's slot in a table without dummies, nor k */
+/* k as an element to look up in a set of Any values (descriptor A; runtime.py's pys_set_has,
+   pys_set_discard and pys_set_remove ask for a table of any descriptor): a set, which is
+   unhashable, as a new frozenset of its elements, as CPython's set_contains, set_discard and
+   set_remove look one up again after the TypeError of its hash (an element that is added is hashed
+   as it is: set.add() raises it). Only a table of descriptor A takes this path, whose op the
+   compiler gives every effect (Gen.opfx), as a descriptor walk's dynamic boxes (check_runtime.py's
+   DYN_WALKS) */
+I pys_rt_dyn_set_key(Set *s, I k) {
+  const char *d = s->kind > 1 ? ((Str *)s->kind)->s : "";
+  if (d[0] != 'A' || d[1] || DKIND((Dyn *)k) != DK_SET) return k;
+  return (I)pys_dyn_ref(&pys_dyntype_frozenset, pys_set_copy((Set *)((Dyn *)k)->v));
+}
 _Noreturn NOMERGE void pys_rt_set_keyerr(Set *s, I k) {   /* s.remove(k) of an element s has not */
   Buf b = {0}; put(&b, "KeyError: ", 10); repr(&b, k, s->kind > 1 ? ((Str *)s->kind)->s : s->kind ? "s" : "i"); put(&b, "", 1); pys_fail(b.p);
 }
@@ -5136,7 +3430,8 @@ _Noreturn NOMERGE void pys_rt_bkeyerr(Mpz *m) { bkeyerr(m); }
 /* has dict d no key k of the set's hash h (m: its Mpz past 64 bits; c: d keeps CPython's hashes) */
 I pys_rt_dict_lacks(Dict *d, I k, I h, Mpz *m, I c) { return (m ? dbfind(d, m, hbig(d, m), 0) : c ? dfind(d, k, (uint64_t)h, 0) : entry(d, k)) < 0; }
 LOOKUP I pys_set_int_find_any(Set *s, Dyn *query) {
-  I h = (I)hdyn(query);                             /* preserve __hash__ side effects */
+  if (DKIND(query) == DK_SET) return -1;            /* (a set, which CPython looks up as the frozenset of its elements: no int) */
+  I h = pys_rt_hdyn(query);                                           /* preserve __hash__ side effects */
 restart:;
   uint64_t mask = s->mask, i = (uint64_t)h & mask, perturb = (uint64_t)h;
   for (;; perturb >>= 5, i = (i * 5 + 1 + perturb) & mask) {
@@ -5170,6 +3465,18 @@ Set *pys_set_unbox(Set *o, const DynType *t, I kind) {
   }
   return s;
 }
+/* The methods of a set of Any values (descriptor A, the kind of every boxed set's table) whose
+   argument is an Any value o: as the typed methods take a set, a dict or a list of items, chosen
+   here by o's box. A set's or a frozenset's table is merged or walked as setobject.c takes another
+   set (set_merge: one resize first, then its slots in order), a dict's keys with their hashes
+   where CPython's method takes a dict so (update, difference, symmetric_difference), and any other
+   iterable's items as the list of them (pys_dyn_list), which the typed methods take of an Any
+   value. The typed methods are runtime.py's */
+void pys_set_update_dict(Set *s, Dict *d); void pys_set_update_list(Set *s, List *l); void pys_set_isub_list(Set *s, List *l);
+void pys_set_ixor_dict(Set *s, Dict *d); void pys_set_ixor_list(Set *s, List *l); Set *pys_set_and_list(Set *s, List *l);
+Set *pys_set_sub_dict(Set *s, Dict *d); Set *pys_set_xor_dict(Set *s, Dict *d); Set *pys_set_xor_list(Set *s, List *l);
+I pys_set_le_list(Set *s, List *l); I pys_set_ge_list(Set *s, List *l); I pys_set_isdisjoint(Set *a, Set *b);
+I pys_set_isdisjoint_list(Set *s, List *l);
 
 /* ---------- formatting: f"{x:spec}" ---------- */
 /* CPython's format-spec mini-language for int (and bool), float and str:
@@ -5725,12 +4032,12 @@ File *pys_open(Str *path, Str *mode, Str *enc, Str *nl, I buffering) {   /* CPyt
   if (!(x + r + w + a)) pys_fail("ValueError: Must have exactly one of create/read/write/append mode and at most one plus");
   io_in();
   struct stat st;
-  if (nfiles && !gc_off && !stat(path->s, &st) && writing(st.st_dev, st.st_ino))   /* a writer to this file that */
+  if (GC_AUTO && nfiles && !gc_off && !stat(path->s, &st) && writing(st.st_dev, st.st_ino))   /* a writer to this file that */
     collect();                         /* nothing refers to any more has been closed by CPython: a collection closes it first */
   char m[4] = {x || w ? 'w' : r ? 'r' : 'a', plus ? '+' : 0, 0, 0};
   if (x) m[plus ? 2 : 1] = 'x';        /* glibc: O_EXCL */
   FILE *f = fopen(path->s, m);
-  if (!f && (errno == EMFILE || errno == ENFILE) && !gc_off) { collect(); f = fopen(path->s, m); }   /* unreachable files closed */
+  if (GC_AUTO && !f && (errno == EMFILE || errno == ENFILE) && !gc_off) { collect(); f = fopen(path->s, m); }   /* unreachable files closed */
   if (!f) oserr(path->s);
   file_cloexec(f, path);
   if (fstat(fileno(f), &st)) memset(&st, 0, sizeof st);
@@ -5747,7 +4054,7 @@ File *pys_open(Str *path, Str *mode, Str *enc, Str *nl, I buffering) {   /* CPyt
   if (o->wr) {                         /* buffering=1, or -1 on a terminal: line buffered */
     I bs = buffering > 1 ? buffering : st.st_blksize > 1 ? st.st_blksize : 8192;
     o->lb = buffering == 1 || (buffering < 0 && isatty(fileno(f)));
-    if (!gc_off && gc_allocd + 8192 + bs >= gc_limit) collect();   /* its buffers are heap bytes: as gc_slow */
+    if (GC_AUTO && !gc_off && gc_allocd + 8192 + bs >= gc_limit) collect();   /* its buffers are heap bytes: as gc_slow */
     setbuf1(o, bs);
   }
   if (a) fseek(f, 0, SEEK_END);        /* CPython starts an append file at its end */
@@ -5953,12 +4260,12 @@ File *pys_bopen(Str *path, Str *mode, Str *enc, Str *errs, Str *nl, I buffering)
   if (!(x + r + w + a)) pys_fail("ValueError: Must have exactly one of create/read/write/append mode and at most one plus");
   io_in();
   struct stat st;
-  if (nfiles && !gc_off && !stat(path->s, &st) && writing(st.st_dev, st.st_ino))   /* as pys_open: a writer to this */
+  if (GC_AUTO && nfiles && !gc_off && !stat(path->s, &st) && writing(st.st_dev, st.st_ino))   /* as pys_open: a writer to this */
     collect();                         /* file that nothing refers to any more has been closed by CPython */
   char m[4] = {x || w ? 'w' : r ? 'r' : 'a', plus ? '+' : 0, 0, 0};
   if (x) m[plus ? 2 : 1] = 'x';        /* glibc: O_EXCL */
   FILE *f = fopen(path->s, m);
-  if (!f && (errno == EMFILE || errno == ENFILE) && !gc_off) { collect(); f = fopen(path->s, m); }
+  if (GC_AUTO && !f && (errno == EMFILE || errno == ENFILE) && !gc_off) { collect(); f = fopen(path->s, m); }
   if (!f) oserr(path->s);
   file_cloexec(f, path);
   if (fstat(fileno(f), &st)) memset(&st, 0, sizeof st);
@@ -5970,7 +4277,7 @@ File *pys_bopen(Str *path, Str *mode, Str *enc, Str *errs, Str *nl, I buffering)
   if (!buffering) setvbuf(f, 0, _IONBF, 0);
   else {                               /* buffering=, when above 1, else st_blksize bytes (1 is the program's error) */
     I bs = buffering > 1 ? buffering : st.st_blksize > 1 ? st.st_blksize : 8192;
-    if (!gc_off && gc_allocd + bs >= gc_limit) collect();   /* its buffer is heap bytes: as gc_slow */
+    if (GC_AUTO && !gc_off && gc_allocd + bs >= gc_limit) collect();   /* its buffer is heap bytes: as gc_slow */
     setbuf1(o, bs);
   }
   if (a) fseeko(f, 0, SEEK_END);       /* FileIO starts an append file at its end */
@@ -6680,7 +4987,9 @@ void pys_setrecursionlimit(I n) {
 }
 I pys_getrecursionlimit(void) { return pys_recursion_state[1]; }
 Str *pys_platform(void) {              /* sys.platform */
-#if defined(__linux__)
+#if defined(__wasi__)
+  return cstr("wasi");
+#elif defined(__linux__)
   return cstr("linux");
 #elif defined(__APPLE__)
   return cstr("darwin");
@@ -9796,7 +8105,7 @@ I pys_track(void *o, I v, I n) {
      near INT64_MAX, which a __sizeof__ that lies gives, overflowed it, and no collection started again, #1584) */
   I add = n > 0 ? n : 0;
   gc_allocd = add < INT64_MAX / 2 - TRK_BYTES - gc_allocd ? gc_allocd + TRK_BYTES + add : INT64_MAX / 2;
-  if (!gc_off && gc_allocd >= gc_limit) collect();   /* (as an allocation of that size would: o is live in the caller) */
+  if (GC_AUTO && !gc_off && gc_allocd >= gc_limit) collect();   /* (as an allocation of that size would: o is live in the caller) */
   I i = trk_free;
   if (i >= 0) trk_free = trk[i].v;
   else {
@@ -9816,6 +8125,14 @@ static void trk_sweep(void) {          /* after marking */
 }
 I pys_collected(void) { return ndq ? dq[--ndq] : 0; }   /* a value whose owner a collection found dropped, once; 0: none */
 void pys_gc_collect(void) { if (!gc_off) collect(); }   /* gc.collect() (lib/_pystachy_gc.py): a collection now, but for PYSTACHY_GC=off */
+/* gc._safepoint() (lib/_pystachy_gc.py), which the compiler calls between statements, modules and functions
+   (utils.safepoint): a collection if as much has been allocated since the last as an allocation would start one
+   for, which elsewhere it already has; with WASI_GC_SAFEPOINTS, where nothing else collects, at each one under
+   PYSTACHY_GC_STRESS */
+void pys_gc_safepoint(void) {
+  if (!gc_off && (gc_allocd >= gc_limit || (gc_big >= gc_big_limit && 2 * gc_big >= gc_allocd) || (!GC_AUTO && gc_stress)))
+    collect();
+}
 static I trk_report(I *ex) { *ex = trk_exit; return trk ? trk_gc : -1; }
 I pys_trk_pop(void) {                  /* at exit (pyembed.c): every value not released yet, then 0 */
   static I i = -1;
