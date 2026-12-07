@@ -99,7 +99,10 @@ def freeze(value, seen):
 
 
 def roots(g):
-    out = {"g." + k: v for k, v in vars(g).items() if k not in EXPECTED and k not in FACTS}
+    # (not g.normal, mark A's record: the same object on both sides of a comparison, whose shared
+    # fields are roots of their own and whose copies only mark A writes; freezing it would walk
+    # the program's trees again, through its modules, for every state)
+    out = {"g." + k: v for k, v in vars(g).items() if k not in EXPECTED and k not in FACTS and k != "normal"}
     # (a path's stamp of 0 is its absence: path_undo writes it back)
     out["g.pstamps"] = {k: v for k, v in g.pstamps.items() if v != 0}
     for name, mod in list(sys.modules.items()):
