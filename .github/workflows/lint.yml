@@ -130,6 +130,8 @@ jobs:
           python3 -m unittest discover -s tools -p 'test_process_worker*.py'
           # pyperformance runner and port record tests
           python3 -m unittest discover -s tools -p test_bench_pyperformance.py
+          # Quick benchmark command failures and separate output streams
+          python3 -m unittest discover -s tools -p test_bench_run.py
           # Native text reads on open pipes
           PYSTACHY_TEXT_READ_COMPILER='python3 -m pystachy' python3 -m unittest discover -s tools -p test_text_read_progress.py
           # Compact CI sampling and variant controls
