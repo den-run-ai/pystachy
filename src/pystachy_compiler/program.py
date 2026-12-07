@@ -2471,6 +2471,18 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
         # an annotation that names a type alias is its value (unalias)
         for m in mods:
             self.unalias_all(m.body)
+    gen_prep_admit(self, mods, own)
+    tops = gen_prep_declare(self, mods, tvdefs)
+    timing_end(phase + ".prepare", started)
+    self.pipeline.complete("prepare")
+    return PreparedProgram(self.pipeline, mods, tops)
+
+
+def gen_prep_admit(self, mods: list[Mod], own: list[Mod]) -> None:
+    # Prepare's admission of the program's classes, after its normalizing of mods: each class's
+    # ClassInfo, its problems and tag, the templates and the class hierarchies it admits
+    # (admit_named_hierarchies), which it reads from Gen.hierarchies; it reads no join, decline
+    # or narrowing, which declarations (gen_prep_declare) read first
     class_counts: dict[str, int] = {}
     for m in mods:
         for st in m.body.kids:
@@ -2657,6 +2669,13 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
                 self.line = ci.node.line
                 self.err(why)
     self.admit_named_hierarchies(mods)
+
+
+def gen_prep_declare(self, mods: list[Mod], tvdefs: list[Node]) -> list[list[Node]]:
+    # Prepare's declarations of the admitted classes and of mods: each function's FnInfo, the
+    # classes' fields and methods, and the statements of each module's code, which it gives
+    # back; the first reader of joins, declines and narrowings inferred in an attempt
+    tops: list[list[Node]] = []
     for m in mods:
         # (made now: a specialization that a declaration's annotation names may compile a
         # method whose call needs a default's type, which its module's frame gives, see modtype)
@@ -2851,9 +2870,7 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
                     grown = True
     for m in mods:
         self.mfile[m.name] = m.path[2:] if m.path.startswith("./") else m.path
-    timing_end(phase + ".prepare", started)
-    self.pipeline.complete("prepare")
-    return PreparedProgram(self.pipeline, mods, tops)
+    return tops
 
 
 def gen_discover_program(self, prepared: PreparedProgram) -> None:
