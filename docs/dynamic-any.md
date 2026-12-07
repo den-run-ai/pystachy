@@ -404,18 +404,19 @@ unpacking remain conservative and may materialize boxes.
 Consumers copy the companion into their own result slot before another resume,
 so later yields or closing the generator cannot overwrite a previous result's
 identity. Promoting integers retain their existing raw high pointer alongside the
-companion. Isolated nontracking modules retain their old raw slots and frame size.
-A generator crossing into tracking code triggers the existing recompilation
-fallback before representations can mix, including erasure to `Any` and nested
-generators. `yield from` can widen a scalar numeric channel to its optional type,
+companion. In a program that uses dynamic `Any`, a numeric generator's promise has room
+for the companion in every module; code that does not track identity leaves it null, and
+tracking code that iterates such a generator, typed or as an `Any` value, boxes each item
+as a new object ([identity scope](#identity-scope)). `yield from` can widen a scalar numeric channel to its optional type,
 preserving the delegated object's identity. Optional integer channels retain their
 checked 64-bit boundary, including in promoting-int modules. Generator returns
 and general numeric union yield channels retain their existing identity limits.
 
 Coverage: `dynany_identity_generator.py`, `dynany_identity_generator_fresh.py`,
-`dynany_identity_generator_protocol.py`, `dynany_identity_generator_scope.py` and
-`python_int_generator_identity.py`, the `dynany_identity_generator_optional*`
-cases and `python_int_generator_optional_identity.py`. The [scoring workload](../bench/generator_identity/README.md)
+`dynany_identity_generator_protocol.py` and `python_int_generator_identity.py`, the
+`dynany_identity_generator_optional*` cases and `python_int_generator_optional_identity.py`;
+the deviations `dynany_identity_generator_scope.py` and
+`dynany_identity_generator_optional_scope.py` cross the identity split. The [scoring workload](../bench/generator_identity/README.md)
 separates typed consumption, actual dynamic observation and repeated aliases.
 
 `yield from` boxes compatible typed yields into an `Any` yield channel, and checks
@@ -1203,8 +1204,10 @@ copies retain the source global's object, including imports in non-opt-in functi
 Constant-folding forms beyond the
 [bounded integer arithmetic](#constant-folding-and-comprehensions) remain gaps.
 
-A number that crosses the boundary of an [`identity-inert`](#the-identity-inert-hint) module,
-such as `json`'s, may be a new object on the other side.
+A number that crosses between a module that [tracks identity](#identity-scope) and one that
+does not, or the boundary of an [`identity-inert`](#the-identity-inert-hint) module such as
+`json`'s, is a new object on the other side, and so is one read through `Any` from a field of a
+class of a module that does not track identity.
 
 Starred displays capture numeric objects when their dynamic result can be inferred
 before evaluation, or an already typed expansion supplies dynamic items. Displays
@@ -1788,22 +1791,43 @@ dynamic `Any`: its classes keep their layouts, with no companion slots, and its 
 no box slots, take no snapshots and allocate no boxes for their calls. Typically such a module
 is the main program that does not opt in but imports `tomllib` or the json_repair port.
 
-Values cross from that code into tracking code only where they cannot carry a number's
-identity: it may pass strings, bools, `None`, `Any` values (which keep their boxes), and
-containers and `Callable` values of these, make `Any` values of these and of numeric
-literals, receive these and plain numbers, and read numbers from the variables and objects
-of tracking modules.
+Values cross between that code and tracking code by value, as at an
+[`identity-inert`](#the-identity-inert-hint) boundary. A number that a call passes in or gives
+back, that a module variable, class attribute or field of the other side holds, or that that
+code makes an `Any` value, is a new object on the other side, where CPython's names hold one
+object ([deviation](../tests/deviations/dynany_identity_scope_numbers.py)), so a NaN, which
+equals nothing, is not found there in a container that holds it
+([deviation](../tests/deviations/dynany_identity_scope_nan.py)). Its value is
+CPython's, and a number bound in tracking code is one object from then on. An object of the
+program's classes crosses as itself: its class's layout, not the code that reads it, says which
+of its fields keep a companion box, so a number read through `Any` from a field of that code's
+class is a new object at each read ([deviation](../tests/deviations/dynany_identity_scope_fields.py)).
+Strings, bytes, bools, `None`, `Any` values, files and containers of these and of objects cross
+as they are, and so does a function value: every function keeps the program's calling
+convention, in which that code passes null companions and gives none back. A list, dict, set or
+runtime-length tuple of numbers crosses as itself too: plain container operations keep the
+companions they find consistent, and tracking code boxes an item that has none, a new object
+([test](../tests/programs/inference/dynany_identity_scope_lists.py)). A store into a tracking module's variable or field, from either side, leaves its
+companion null or the box of the stored object, so a later read never finds an older object
+([test](../tests/programs/inference/dynany_identity_scope_stores.py)).
 
-Any other crossing compiles the program again from the start with every module tracking identity, which
-gives the same IR as before this split: one of its numbers or objects made an `Any` value, a
-call of a tracking module's function, constructor or method that takes or gives back anything
-else, or a store into a tracking module's variable, class attribute or object.
+A generator that yields numbers crosses as itself and its items by value: in a program that
+uses dynamic `Any`, its promise has room for an item's companion in every module, which that
+code leaves null, so tracking code that iterates it boxes each item as a new object
+([deviation](../tests/deviations/dynany_identity_generator_scope.py)). That holds wherever it
+reaches tracking code: in an object's field, directly or through another object
+([test](../tests/programs/inference/dynany_identity_scope_generators.py),
+[nested](../tests/programs/inference/dynany_identity_scope_generators_nested.py),
+[subclass](../tests/programs/inference/dynany_identity_scope_generators_subclass.py)), or from
+a function, method or `__iter__` called as an `Any` value
+([function](../tests/programs/inference/dynany_identity_scope_generator_function.py),
+[method](../tests/programs/inference/dynany_identity_scope_generator_method.py),
+[`__iter__`](../tests/programs/inference/dynany_identity_scope_generator_iter.py)).
 
 Without an identity-inert hint, a program whose main module opts in, or whose every
 module a module that opts in imports, is unaffected; one
 that falls back compiles its modules twice, the first time up to the crossing
-(`tests/programs/inference/dynany_identity_scope.py`, `dynany_identity_scope_fields.py`,
-`dynany_identity_scope_numbers.py`, `tests/ir/dynany_identity_scope.py`,
+(`tests/programs/inference/dynany_identity_scope.py`, `tests/ir/dynany_identity_scope.py`,
 `tools/test_identity_scope.py`).
 
 ### The `identity-inert` hint
@@ -1817,14 +1841,13 @@ The hint changes nothing inside the module. At its boundary a number crosses by 
 field, class attribute or module variable holds, or that a fixed tuple carries there, may be a
 new object on the other side, where CPython's names hold one object
 ([deviation](../tests/deviations/dynany_identity_inert_value.py)). Its value is CPython's, and a
-number bound in tracking code is one object from then on. "May", because a crossing the hint
-does not admit discards it for the whole program and restores CPython's identities.
+number bound in tracking code is one object from then on.
 
 Calls may also exchange strings, bytes, bools, `None`, boxed values and storage that carries no
 numeric companion in any module, including recursive `JSONValue` storage. A hinted class may
-cross directly as a typed handle. Numeric lists, runtime-length tuples, dicts and sets of
-numbers, a hinted object or function made an `Any` value, and mixed tracked and hinted
-inheritance discard the hint. Numeric list operations inside the module also discard it,
+cross directly as a typed handle, and its object may become an `Any` value, whose fields' numbers
+are new objects at each read. Numeric lists, runtime-length tuples, dicts and sets of
+numbers and mixed tracked and hinted inheritance discard the hint. Numeric list operations inside the module also discard it,
 because searches and equality can observe a shared NaN even when nothing numeric crosses a
 module boundary.
 

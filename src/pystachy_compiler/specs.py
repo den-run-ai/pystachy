@@ -1204,8 +1204,8 @@ RUNTIME: dict[str, str] = {
     # __eq__, __lt__ or __hash__: U) and raise; boxing a number allocates (A), but the boxes of
     # -5..256 are constants
     "dyn.int": "dyn:int|A|", "dyn.float": "dyn:float|A|", "dyn.ref": "dyn:%ptr,%ptr|A rL wL|",
-    "dyn.int_box": "dyn:int,%ptr|A|", "dyn.float_box": "dyn:float,%ptr|A|",
-    "dyn.big": "dyn:int,%ptr|A|", "dyn.big_box": "dyn:int,%ptr,%ptr|A|",
+    "dyn.int_box": "dyn:int,dyn|A|", "dyn.float_box": "dyn:float,dyn|A|",
+    "dyn.big": "dyn:int,%ptr|A|", "dyn.big_box": "dyn:int,%ptr,dyn|A|",
     "dyn.big_unbox": "int+:%ptr|R|", "dyn.big_of": "int+:%ptr|R A|",
     "dyn.int_box_of": "dyn:%ptr|R A|",
     "dyn.index_bound": "int:%ptr,int|R|",
