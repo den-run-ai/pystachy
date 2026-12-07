@@ -22,7 +22,8 @@ In scope:
 - the runtime (`runtime.c`, `runtime.py`, `lib/`) and the FFI boundary;
 - the pip and uv launcher's LLVM download and its checksum verification
   (`pystachy_toolchain.py`);
-- release archives, Docker images and the workflows that publish them.
+- release archives, Docker images, the code mode npm package and the workflows
+  that publish them.
 
 Compiling a program runs code you supply, as running it under CPython does:
 compile only source you trust. A program that Pystachy rejects is not a
