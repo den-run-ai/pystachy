@@ -203,7 +203,7 @@ jobs:
                         tests/programs/numbers/int_masked_low32.py
                         tests/programs/classes/builtin_list_gc.py tests/programs/classes/builtin_dict_gc.py
                         tests/programs/inference/dynany_bound_methods.py
-                        tests/programs/inference/dynany_identity_promote_generic.py
+                        tests/deviations/dynany_identity_promote_generic.py
                         tests/programs/inference/dynany_math_rounding_promote.py
                         tests/programs/inference/dynany_cmp_union_fields.py
                         tests/programs/inference/dynany_identity_typed.py
