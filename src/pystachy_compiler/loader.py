@@ -57,7 +57,7 @@ from src.pystachy_compiler.analysis import (
 )
 from src.pystachy_compiler.argparse_schema import lower_argparse, parser_import
 from src.pystachy_compiler.ctypes_schema import ctypes_import, lower_ctypes
-from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, IDPRAGMA, INTFILES, INTSPANS, LINES, MODDUNDERS, RAW, STATICBOTH, STATICFILES, STATICPRAGMA, NeedHandlers, dynamic_pragma, fail, int_pragma, leading_pragma
+from src.pystachy_compiler.diagnostics import DYNFILES, FILES, FORCEDYN, IDINERT, IDPRAGMA, INTFILES, INTSPANS, LINES, MODDUNDERS, RAW, STATICBOTH, STATICFILES, STATICPRAGMA, NeedHandlers, dynamic_pragma, fail, int_pragma, leading_pragma
 from src.pystachy_compiler.lexer import KEYWORDS, Lexer, host_text
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, LOCALS, LOCALWHY, NESTED, ORDERED, owner, short
@@ -2811,7 +2811,7 @@ class Loader:
         INTFILES.clear()
         INTSPANS.clear()
         m = Mod("", path, "")
-        self.pragmas(src, len(FILES), 1)
+        self.pragmas(src, len(FILES), 1, path)
         FILES.append(path)
         m.body = self.parse_source(src, 1)
         tb_import(m.body)
@@ -3220,7 +3220,7 @@ class Loader:
         program_cache.track_source(path, src)
         k = len(FILES)
         FILES.append(path[2:] if path.startswith("./") else path)
-        self.pragmas(src, k, k * LINES + 1)
+        self.pragmas(src, k, k * LINES + 1, FILES[k])
         self.parsed[key] = self.parse_source(src, k * LINES + 1, self.in_lib(path))
         self.trim_missing(self.parsed[key])
         if self.in_lib(path) and path.endswith("/contextlib.py"):
@@ -3281,11 +3281,12 @@ class Loader:
         if any([ctypes_import(st) for st in body.kids]) and len(self.dirs) > 0 and self.modpath("ctypes") == self.dirs[-1] + "/ctypes.py":
             lower_ctypes(body)
 
-    def pragmas(self, src: str, k: int, line: int) -> None:
-        # the opt-ins of file k, whose source is src: dynamic Any, and promoting ints
+    def pragmas(self, src: str, k: int, line: int, path: str) -> None:
+        # the opt-ins of file k, whose source is src and FILES spelling path: dynamic Any (also where
+        # a fallback made it opt in: FORCEDYN), and promoting ints
         if leading_pragma(src, IDPRAGMA):
             IDINERT[k] = True
-        if dynamic_pragma(src):
+        if dynamic_pragma(src) or path in FORCEDYN:
             DYNFILES[k] = True
         if leading_pragma(src, STATICPRAGMA):
             if dynamic_pragma(src):

@@ -6,7 +6,7 @@ import tempfile
 import time
 from typing import Callable, TypeVar, overload
 from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_cache
-from src.pystachy_compiler.diagnostics import MAXNEST, RAW, ClassBoxes, NeedHandlers, NeedHierarchy, Rejoin, Untried, fail
+from src.pystachy_compiler.diagnostics import DYNPRAGMA, MAXNEST, RAW, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, Rejoin, Untried, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text
 from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
@@ -274,6 +274,12 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # inherited class method keeps its actual class (Gen.inherit). Neither can fall
     # back to a base representation: doing so silently changes observable Python
     # behavior. Unsupported storage or method bodies report their own diagnostics.
+    # With PYSTACHY_DYNAMIC_ANY_FALLBACK=1, an error in the code of a module that does not opt in to
+    # dynamic Any (and is not static) makes the program compile from the start with that module opted
+    # in, once per module, and a warning names it with the error (diagnostics.Fallback, #1529); a
+    # program that compiles without it compiles as before.
+    fallback = os.getenv("PYSTACHY_DYNAMIC_ANY_FALLBACK", "") == "1"
+    diagnostics.FORCEDYN.clear()
     facts = Facts()
     lambdas = LAMBDAS[0]
     libs = len(LIBS)
@@ -312,12 +318,15 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             else:
                 restore_tables(tables)
             WRITING[0] = True
+            diagnostics.FALLBACK = fallback  # (the program's code; not its load, nor a backend's)
             # Alternate backends take the finalized IR before LLVM consumes its
             # bodies. Keep their optional LLVM fallback inside the same retry scope.
             if backend is None:
                 result = g.program(mods)
+                diagnostics.FALLBACK = False
             else:
                 g.typed_program(mods)
+                diagnostics.FALLBACK = False
                 try:
                     result = backend(g)
                 finally:
@@ -331,6 +340,16 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             diagnostics.TRIAL = False
             WRITES.clear()
             return result
+        except Fallback as fell:
+            # (compiled again from the start, as the first attempt was, with fell.file opted in)
+            WRITES.clear()
+            diagnostics.FORCEDYN[fell.file] = True
+            print(f"pystachy: warning: {fell.file} compiled with dynamic Any, as if it began with '{DYNPRAGMA}' ({fell.error})", file=sys.stderr)
+            facts = Facts()
+            reload = True
+            handlers_trial = False
+            admit_trial = False
+            diagnostics.TRIAL = False
         except Rejoin as retry:
             facts.passes += g.rounds  # (discover's code compiled again in place: Gen.discover_again)
             admit_trial = admit_trial or g.admitted_here  # (the rest of an attempt that admitted in place)
@@ -367,6 +386,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                 facts.untried()
         finally:
             WRITING[0] = False  # (also where an error ends the compilation: no other one logs)
+            diagnostics.FALLBACK = False
             timing_end("program.attempt", attempt)
         # (as parsing and lowering found them: the next pass numbers lambdas and
         # lists C libraries as the first did, or reuses the load and its count of lambdas;
