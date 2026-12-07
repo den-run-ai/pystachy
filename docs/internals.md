@@ -94,7 +94,9 @@ cannot take back restarts the program as before. `tools/test_compiler_state_decl
 that both compile the same IR. A body is compiled again the same way with the joins it found
 (`Gen.joins_again`), where it made the first read of each: every read of `Gen.hints` goes
 through `hint`, `hint_has` and `hint_scan`, which log the first read of each key and prefix,
-and the program's next pass would compile as this one did up to that read. The joins stay
+and the program's next pass would compile as this one did up to that read. The log keeps at
+most 1,024 characters of a key (`unions.LOGKEY`; a template instance's hold its argument types):
+a longer one is logged as a scan of its start, which only makes first reads earlier. The joins stay
 pending until the body's new compile reads them again. Otherwise, or where a first read came
 before the body (a field's or a return's, while declaring classes and functions, or a module
 variable's that another function widens), for a module's code, which `Gen.declined_at` refuses

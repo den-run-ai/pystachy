@@ -1163,7 +1163,10 @@ intrinsics. It does not replace bootstrap, IR parity or runtime verification.
 
 On `main` and manual dispatch, the [Installation workflow](../.github/workflows/install.yml)
 builds on Ubuntu x86-64/ARM64 and macOS ARM64/x86-64, then runs hosted/native JIT/AOT
-installation smoke (`tools/install_smoke.py`). Both Linux smoke jobs and the macOS
+installation smoke (`tools/install_smoke.py`). On macOS x86-64 a separate job runs the
+hosted first stage (`make stage1`), and the smoke job finishes that bootstrap with
+`BOOTSTRAP_STAGE1=reuse`, checking both fixed points, so each job fits its 15 minutes
+([#1767](https://github.com/den-run-ai/pystachy/issues/1767)). Both Linux smoke jobs and the macOS
 ARM64 smoke job also check the optional [netio bridge](../examples/netio/README.md)
 with the freshly built compiler. All twelve
 socket/readiness scenarios and the completion-order pipe drain run against

@@ -184,9 +184,14 @@ python3 tools/compare_cpython_methods.py build/baseline-triage.json build/candid
 ```
 
 The comparison reports matches, promoting-integer matches, rejects, differences and
-timeouts. It names each method that started or stopped matching. Both reports must
-qualify every method selected by the file. Without `--qualification`, the two reports
-must qualify exactly the same method identities.
+timeouts. It names each method that started or stopped matching. `newly_differing`
+also names methods that now run differently, including those previously rejected or
+timed out. `no_longer_differing` names methods that left that status; its `after`
+value distinguishes a match from a rejection or timeout, which is not a fix. Both
+lists retain each method's `before` and `after` outcomes. A newly observed difference
+needs triage against documented deviations; it does not by itself establish a new
+compiler bug. Both reports must qualify every method selected by the file. Without
+`--qualification`, the two reports must qualify exactly the same method identities.
 
 ### v0.6.0-alpha.2 to v0.7.0-alpha.1
 
@@ -280,6 +285,29 @@ as in alpha.1 ([#1689](https://github.com/den-run-ai/pystachy/pull/1689)).
 `TestCounter.test_copy_subclass` fails an assertion because `copy()` of a `Counter`
 subclass returns a `Counter`, a silent wrong result since alpha.3
 ([#1741](https://github.com/den-run-ai/pystachy/issues/1741)).
+
+### v0.7.0 to v0.8.0-rc.1
+
+The checksum-verified Linux x86-64 release binaries at `4799a9bc` (v0.7.0) and
+`a9c71d60` (v0.8.0-rc.1), each with its shipped library, ran in JIT mode with
+LLVM 18.1.3. The extractor at `a9c71d60` ran only the 5,905 methods of the
+qualification file, through `--selection`, and reproduced every one of them; it
+did not extract the other 3,950. All 5,905 still passed CPython 3.13.18.
+
+| JIT outcome on the same 5,905 methods | v0.7.0 | v0.8.0-rc.1 |
+| --- | ---: | ---: |
+| Matching, including promoting integers | 687 | 688 |
+| Matching only with promoting integers | 7 | 8 |
+| Compile rejection | 5,192 | 5,191 |
+| Runtime difference | 26 | 26 |
+| Timeout | 0 | 0 |
+
+No method stopped matching or started to differ, and the 26 runtime differences
+are those of the [v0.7.0-alpha.1 list](core-differences-v0.7.0-alpha.1.txt). The
+one gain, `MersenneTwister_TestBasicOps.test_randrange_bug_1590891`, is the
+unseeded method described above. Its promoting-integer retry matched in 3 of 12
+runs on v0.7.0 and 2 of 12 on rc.1, so it is not a change. Without it, both
+releases match 687 of 5,904 methods.
 
 ### Delivered programs
 

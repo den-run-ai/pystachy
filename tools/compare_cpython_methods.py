@@ -55,14 +55,20 @@ def compare(before, after, qualification=None):
         current = select_cohort(current, selected, "candidate")
     elif prior.keys() != current.keys():
         raise ValueError(f"qualification differs at {min(prior.keys() ^ current.keys())}; use identical method sets")
-    gains, losses = [], []
+    gains, losses, newly_differing, no_longer_differing = [], [], [], []
     for key in sorted(prior):
         old, new = prior[key], current[key]
+        change = {"file": key[0], "test": key[1], "before": old, "after": new}
         if (old in MATCHES) != (new in MATCHES):
             changed = gains if new in MATCHES else losses
-            changed.append({"file": key[0], "test": key[1], "before": old, "after": new})
+            changed.append(change)
+        if new == "differs" and old != "differs":
+            newly_differing.append(change)
+        if old == "differs" and new != "differs":
+            no_longer_differing.append(change)
     return {"qualified": len(prior), "before": dict(Counter(prior.values())), "after": dict(Counter(current.values())),
-            "newly_matching": gains, "no_longer_matching": losses}
+            "newly_matching": gains, "no_longer_matching": losses,
+            "newly_differing": newly_differing, "no_longer_differing": no_longer_differing}
 
 
 def main():

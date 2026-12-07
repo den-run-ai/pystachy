@@ -29,6 +29,7 @@ from src.pystachy_compiler.names import ENUMCLASSES, owner, retoken, short
 from src.pystachy_compiler.reflection import comparison_dict_guard, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
 from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
 from src.pystachy_compiler.syntax import LAMBDAS, WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
+from src.pystachy_compiler.unions import LOGKEY
 from src.pystachy_compiler.utils import ListLayout, builtin_key, hpush, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
 
 DYN = "dyn"
@@ -214,28 +215,34 @@ def gen_identity_free(self, t: str) -> bool:
     return False
 
 
-def gen_identity_inert(self, t: str, seen: list[str], handle: bool = False) -> bool:
-    # Identity-preserving scalars/list elements cannot cross a hinted boundary. A recursive
+def gen_identity_inert(self, t: str, seen: list[str], handle: bool = False, value: bool = True) -> bool:
+    # May a value of type t cross a hinted boundary: what holds no number's identity crosses as
+    # it is, and a number where it is a value (value: a call's argument or result, a field's or a
+    # module variable's, an item of those that are fixed tuples, which hold no item's object in
+    # any module) crosses by value, as a new number: its companion is null on the tracking side
+    # and absent on the other (docs/dynamic-any.md#the-identity-inert-hint). Storage that keeps
+    # companions (a numeric list's, a runtime-length tuple's) does not cross. A recursive
     # tagged union such as JSONValue already erases its numeric member's companion; its
-    # containers share that same representation. This is a representation test, not a claim
-    # that arbitrary numeric containers cannot expose identity. Class handles are allowed
-    # only directly in calls: their scalar fields and dynamic boxing are checked separately.
+    # containers share that same representation. Class handles are allowed
+    # only directly in calls: their fields and dynamic boxing are checked separately.
     u = unopt(t)
     if u in seen:
         return True
     if u in ["str", "bytes", "bool", "None", DYN, DYNINT, NONEVAR]:
         return True
     if numeric_identity(u):
-        return False
+        return value
     if u in self.classes:
         return handle and self.classes[u].mod in self.idhint
     if u.startswith("rec["):
         expanded = self.rec_type(u)
-        return expanded != u and self.identity_inert(expanded, seen + [u])
+        return expanded != u and self.identity_inert(expanded, seen + [u], False, False)
     if is_union(u):
-        return all(m in ["int", "float"] or self.identity_inert(m, seen + [u]) for m in umembers(u))
-    if is_list(u) or is_dict(u) or is_set(u) or is_tuple(u) or is_vtuple(u):
-        return all(self.identity_inert(x, seen + [u]) for x in targs(u))
+        return all(m in ["int", "float"] or self.identity_inert(m, seen + [u], False, False) for m in umembers(u))
+    if is_tuple(u):
+        return all(self.identity_inert(x, seen + [u], False, value) for x in targs(u))
+    if is_list(u) or is_dict(u) or is_set(u) or is_vtuple(u):
+        return all(self.identity_inert(x, seen + [u], False, False) for x in targs(u))
     return False
 
 
@@ -250,16 +257,6 @@ def gen_identity_call(self, f: FnInfo) -> None:
     here = self.fn_home(self.curfn)
     if (home in self.idhint) != (here in self.idhint):
         if all(self.identity_inert(t, [], True) for t in f.ptypes) and self.identity_inert(f.ret, [], True):
-            return
-        # A tracked direct call may pass raw numbers to a hinted scalar kernel. Its body
-        # must prove every input read before this compilation can finish (function_body).
-        if (home in self.idhint and here != "?" and here not in self.idoff and
-                (f.inert_sites is not None or f.ll not in self.compiled) and f.node.kind == "def" and
-                not f.synthetic and f.cls == "" and f.clo < 0 and not f.gen and not f.generic and
-                not f.inst and not f.infer and f.vararg < 0 and f.kwarg < 0 and
-                all(t in ["int", "float", "bool"] for t in f.ptypes) and self.identity_inert(f.ret, [], True)):
-            if f.inert_sites is None:
-                f.inert_sites = {}
             return
         self.identity_event(f"hinted call of {f.name}()")
     if home == "?" or here == "?" or (home in self.idoff) == (here in self.idoff):
@@ -6825,6 +6822,33 @@ def dyn_packed_body(self, f: FnInfo, o: Val, pos: Val, kws: Val, method: str) ->
         dyn_packed_invoke(self, f, fm, [self.dyn_payload(o, c)] if fm.deco == "" else [], pos, kws)
         self.place(rest)
     if method != "":
+        # (a class held as an Any value: its static and class methods, called as C.m(*args) calls
+        # them, which bind as the class box's fixed-argument cases do: dyn_class_member; what else
+        # a class gives for the name is not unpacked)
+        kinds: dict[str, str] = {}
+        for c in self.classes:
+            if "@pys.refl.c." + c in self.reflrecs and dyn_class_plain(self, c):
+                kind = dyn_class_member(self, c, method)
+                if kind != "type" and kind != "":
+                    kinds[c] = kind
+        if len(kinds) > 0:
+            box = self.label()
+            other = self.label()
+            self.cbr(self.ptr_cmp("==", typ, Val(self.rtdata("pys_dyntype_type"), "dyntype")).v, box, other)
+            self.place(box)
+            rec = Val(boxed_class_record(self, o), "%ptr")
+            for c in kinds:
+                hit = self.label()
+                rest = self.label()
+                self.cbr(self.scalar_cmp("eq", rec, Val(self.refl_record(c), "%ptr")), hit, rest)
+                self.place(hit)
+                if kinds[c] == "method":
+                    dyn_packed_invoke(self, f, self.classes[c].methods[method], [], pos, kws)
+                else:
+                    self.raise_("NotImplementedError", self.sconst(f"{short(c)}.{method}() of a class held as an Any value is not supported through runtime unpacking: {kinds[c]}"))
+                self.place(rest)
+            self.raise_("NotImplementedError", self.sconst(f"runtime unpacking of {method}() of this class is not supported"))
+            self.place(other)
         self.raise_("NotImplementedError", self.sconst(f"runtime unpacking of builtin method {method}() is not supported"))
         return
     meta = self.label()
@@ -7531,7 +7555,7 @@ def gen_joins_again(self, f: FnInfo, t: Tried, retry: Rejoin | None) -> list[str
     # location, found before or after, would see these installed earlier than the program's next
     # pass would install them. A parameter's, a callable's or a container's items are not
     # replayed: widening them changes which specializations calls make (#1804)
-    own = [p for p in self.hintscan if self.hintscan[p] >= t.hintmark and p.endswith("|") and not p.startswith("none:")]
+    own = [p for p in self.hintscan if self.hintscan[p] >= t.hintmark and p.endswith("|") and len(p) < LOGKEY and not p.startswith("none:")]
     for k in self.newhints:
         local = k[len("none:"):] if k.startswith("none:") else k
         if k not in t.joins and (local.startswith("global:") or local.startswith("container-items:global:")):
