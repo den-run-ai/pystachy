@@ -22,29 +22,32 @@ or a pass on it and compare the printed result; `from_ifn` is its inverse.
 `print` writes a typed-after snapshot as a module, and the functions alone where --function
 selects some or the snapshot holds no module data (typed-before.json). The other modes read a
 module or functions alone. A module gives its attributes on its `module` line, as declarations
-give their fields, its declarations, one a line, before its `}`, and then its functions:
+give their fields, the first its text's version (TEXT_VERSION), its declarations, one a line,
+before its `}`, and then its functions:
 
-    module complete opts=[fieldtbaa tupleret] exceptions {
-      class Both base=Storage roles=[Reader] tagged fields=[" class":int value:int " Storage.0":bool " Storage.box.0":dyn] flags=[value:2] boxes=[value:3]
-      class Reader overlaps=[Storage] tagged fields=[" class":int]
-      dyntype @dt.Both kind=8 cls=1 flags=256 base=@dt.Storage role=@dt.Reader payload=Both
-      layout Both descriptor=@dt.Both base=@dt.Storage role=@dt.Reader number=1 members=[int int bool dyn] llvm=[i64 i64 i1 ptr]
+    module version=3 complete opts=[fieldtbaa tupleret] exceptions {
+      class Both base=Storage roles=[Reader] tag=1 fields=[" class":int value:int " Storage.0":bool " Storage.box.0":dyn] flags=[value:2] boxes=[value:3]
+      class Reader overlaps=[Storage] tag=2 fields=[" class":int]
+      dyntype @dt.Both kind=obj cls=1 flags=[role] base=@dt.Storage role=@dt.Reader payload=Both
+      layout Both descriptor=@dt.Both base=@dt.Storage role=@dt.Reader number=1 members=[int int bool dyn]
     }
 
-    class NAME [base=CLASS] [roles=[CLASS ...]] [overlaps=[CLASS ...]] [tagged] [fields=[FIELD:TYPE ...]] [flags=[FIELD:INT ...]] [boxes=[FIELD:INT ...]]
-    dyntype SYMBOL kind=INT cls=INT [flags=INT] [base=SYMBOL] [role=SYMBOL] [payload=TYPE]
-    layout NAME descriptor=SYMBOL [base=SYMBOL] [role=SYMBOL] number=INT [members=[TYPE ...]] [llvm=[TYPE ...]]
+    class NAME [base=CLASS] [roles=[CLASS ...]] [overlaps=[CLASS ...]] [tag=INT] [fields=[FIELD:TYPE ...]] [flags=[FIELD:INT ...]] [boxes=[FIELD:INT ...]]
+    dyntype SYMBOL kind=KIND cls=INT [flags=[FLAG ...]] [base=SYMBOL] [role=SYMBOL] [payload=TYPE]
+    layout NAME descriptor=SYMBOL [base=SYMBOL] [role=SYMBOL] number=INT [members=[TYPE ...]]
 
 A class gives its single base (a class or a builtin exception class), its fieldless secondary
-bases, the unrelated classes it shares a subclass with, whether its objects begin with a class
-tag, and its struct as field.addr indexes it: its fields in order with their types (a hidden
+bases, the unrelated classes it shares a subclass with, its tag (the number that its objects'
+class word holds, ClassInfo.tag; 0, omitted, where its objects have none), and its struct as
+field.addr indexes it: its fields in order with their types (a hidden
 field's name begins with a space, so it is quoted), and the index of each field's "is
 assigned" flag and identity box (ClassInfo.fflag and fbox). Its own flags take the indexes
 after its fields and its own boxes those after its flags; a base's are among its fields
 (" Storage.0" and " Storage.box.0"), as a derived class's struct begins with its base's
-(flow.gen_fl_fields). A dyntype gives a DynType's kind, class number, flags, base and role
-DynTypes and its boxes' payload type (dynamic.py); a layout, the struct of a class that has a
-DynType, by its members' types and their LLVM types (inspect_compiler.py's classes,
+(flow.gen_fl_fields). A dyntype gives a DynType's kind and flags by runtime.c's names for them
+(DYN_KINDS, DYN_FLAGS), its class number, its base and role DynTypes and its boxes' payload
+type (dynamic.py); a layout, the struct of a class that has a DynType, by its members' types,
+from which a record's LLVM types of them (llvm) are derived (inspect_compiler.py's classes,
 dynamic_types and dynamic_layouts). Classes come first, then dyntypes, then layouts; a field
 that holds its default ("", [], {}, 0 or false) is omitted.
 
@@ -55,7 +58,13 @@ lowering_state takes from the code generator once finalize_program has run (docs
 lists them by what lowering reads). A class also says whether it is a class template, the
 builtin exception class it derives from and its module; then come the holes' types (by number,
 from 1), globals, GC roots, module data (ir.Data), runtime functions and data, extern plans
-(lower_module.ExternDecl) and the key kinds of holes' dicts and sets, in the compiler's order:
+(lower_module.ExternDecl), the key kinds of holes' dicts and sets, in the compiler's order,
+where the module has LLVM line tables (debuglines), the program's files (diagnostics.FILES, by
+number from 0), which its instructions' locations and its functions' `line` attributes name,
+where it is an extension module (extension=NAME: pystachy ext), the functions CPython sees,
+in the order of its table (lower_module.extension_entries), and, where it is runtime.py's
+module (rtmode: pystachy rt), the runtime functions it defines under their C names, which it
+does not declare (Gen.rtdefs: each the function @NAME):
 
     hole N [type=TYPE]
     global SYMBOL type=TYPE
@@ -65,14 +74,24 @@ from 1), globals, GC roots, module data (ir.Data), runtime functions and data, e
     rtdata SYMBOL
     extern KEY symbol=SYMBOL [params=[TYPE ...]] result=TYPE [provided] [c] [csym=SYMBOL] ...
     keykind TYPE [kind=KIND] [built=KIND]
+    file N path=PATH
+    entry SYMBOL
+    rtdef NAME
 
-`compile` builds a code generator that holds a module's state (gen_for_module) and runs the
-compiler's own lowering on it (compile_module): a module printed from a typed-after snapshot
-compiles to the LLVM module that the compiler emitted, byte for byte. It refuses (refusals) a
-module that does not declare lowering's state (complete), one whose printer named what it could
-not hold (unsupported), an extension module's entry points, runtime.py's module and LLVM line
-tables. `roundtrip` inspects programs (tools/inspect_compiler.py), prints each one's module,
-compiles it and compares the LLVM with what the compiler emitted.
+A module with line tables also gives the directory its files' nodes name (`directory`, the
+compiler's working directory), and the text prints each instruction's location.
+
+`compile` builds a code generator that holds a module's state (gen_for_module), runs the
+compiler's verifier on each function and then its own lowering (compile_module): a module
+printed from a typed-after snapshot compiles to the LLVM module that the compiler emitted, byte
+for byte. It refuses (refusals) a module that does not declare lowering's state (complete), one
+whose printer named what it could not hold (unsupported) and one with a function that does not
+verify. The module's attributes also hold the verifier's tables beyond its declarations (union
+tags, globals' and recursive types, exception classes made: MODULE_ATTRIBUTES), and a class what
+the class view and ClassProof read of it (its template, second exception base, builtin
+container base, and whether it has no objects or cannot be compiled: verifier_state). `roundtrip` inspects programs (tools/inspect_compiler.py;
+--extension: as pystachy ext compiles them, --runtime: as pystachy rt compiles runtime.py),
+prints each one's module, compiles it and compares the LLVM with what the compiler emitted.
 
 One instruction is one line:
 
@@ -101,8 +120,10 @@ only with -mlir-print-debuginfo: `loc(12)` is line 12 of the program's main file
 An instruction without one reads as 0.
 
 An atom (a type, a value, a label, a text, a name) is written bare where that is unambiguous,
-else as a JSON string. The form is for tests and review. It is no stable interchange format: its
-declarations follow the compiler's tables.
+else as a JSON string. Every block has a label, the first block's being entry. The form is for
+tests, review and the WebAssembly emitter (wasm/tir_wasm.py), which compiles a module from it.
+Its declarations follow the compiler's tables, so a text is read by the same compiler's tools;
+its version says which form a text is in.
 
 `verify` runs the compiler's verifier (PYSTACHY_IRCHECK=1's) on each function, as MLIR's
 -verify-diagnostics does. A comment line `; expected-error {{MESSAGE}}` in a function says that
@@ -111,7 +132,8 @@ its verification must fail with an error that contains MESSAGE, in the block the
 at its first error, so a function expects one at most. A module's functions are verified with
 its classes (class_infos): the class view of an operand's type (specs.TYPE_VIEWS) relates them
 by their bases, secondary bases and overlaps, and a field.addr addresses a member of its
-operand's class's struct, of that member's declared type. A function list declares no class.
+operand's class's struct, of that member's declared type. They are verified with its holes and
+its other tables that the verifier reads too (gen_for, verifier_state). A function list declares no class, and each hole it names has its own op's type.
 """
 import argparse
 from contextlib import redirect_stderr
@@ -127,6 +149,15 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 
+# The version of the text form, a module's first attribute (version=3): what a module text means
+# changes only with it, so that a reader of module texts other than this one (the WebAssembly
+# emitter, wasm/tir_wasm.py) can tell a text it was not written for. parse refuses another
+# version; test_typed_ir_text.py's golden module holds the form, and changing that changes this.
+TEXT_VERSION = 3
+# runtime.c's DynType kinds (its DK_* enum, in order: a kind is its index) and flags (DF_*), by
+# the names a dyntype declaration writes them with (kind=obj, flags=[eq hash])
+DYN_KINDS = ("none", "bool", "int", "float", "str", "list", "dict", "tuple", "obj", "func", "iter", "gen", "type", "set", "fset")
+DYN_FLAGS = (("eq", 1), ("cmp", 2), ("hash", 4), ("boxid", 8), ("ne", 16), ("x", 32), ("iter", 64), ("big", 128), ("role", 256))
 LOOP_ATOMS = ("kind", "mode", "head", "body", "step", "exit", "counter")
 LOOP_LISTS = ("tests", "indices")
 # A module's declarations, by keyword, in the order a module gives them: the module record's
@@ -134,19 +165,23 @@ LOOP_LISTS = ("tests", "indices")
 # names to records), and its fields in the order they are written: (key, kind, default). A field
 # that holds its default is omitted (None: none, it is always written). Kinds: an atom, an int, a
 # list of atoms, a list of ints, a flag, written as its bare key where it is true, a list of typed
-# names (each {"name", "type"}, written NAME:TYPE), a dict of names to ints (NAME:INT) or a list
-# of typed values (each {"value", "type"}, written as an op's operands are: (TYPE VALUE, ...)).
+# names (each {"name", "type"}, written NAME:TYPE), a dict of names to ints (NAME:INT), a list
+# of typed values (each {"value", "type"}, written as an op's operands are: (TYPE VALUE, ...)), a
+# DynType's kind (an int, written by its name in DYN_KINDS) or flags (an int, written as the list
+# of its flags' names in DYN_FLAGS), or a list derived from the other fields (DERIVED), which is
+# never written: parsing derives it, and printing refuses a record that holds another.
 # The first three are what the verifier reads of the program's classes; the others are what
 # lowering reads (gen_lower_module, gen_lower): lowering_state, docs/typed-ir.md#lowering-state.
 DECLARATIONS = {
     "class": ("classes", "", (("base", "atom", ""), ("roles", "list", []), ("overlaps", "list", []),
-                              ("tagged", "flag", False), ("fields", "typed", []), ("flags", "indexed", {}),
+                              ("tag", "int", 0), ("fields", "typed", []), ("flags", "indexed", {}),
                               ("boxes", "indexed", {}), ("template", "flag", False), ("exception", "atom", ""),
-                              ("module", "atom", ""))),
-    "dyntype": ("dynamic_types", "symbol", (("kind", "int", None), ("cls", "int", None), ("flags", "int", 0),
+                              ("module", "atom", ""), ("origin", "atom", ""), ("excsecond", "atom", ""),
+                              ("builtin", "atom", ""), ("excluded", "flag", False), ("bad", "atom", ""))),
+    "dyntype": ("dynamic_types", "symbol", (("kind", "dynkind", None), ("cls", "int", None), ("flags", "dynflags", 0),
                                            ("base", "atom", ""), ("role", "atom", ""), ("payload", "atom", ""))),
     "layout": ("dynamic_layouts", "name", (("descriptor", "atom", None), ("base", "atom", ""), ("role", "atom", ""),
-                                          ("number", "int", None), ("members", "list", []), ("llvm", "list", []))),
+                                          ("number", "int", None), ("members", "list", []), ("llvm", "derived", None))),
     "hole": ("holes", "number", (("type", "atom", ""),)),
     "global": ("globals", "symbol", (("type", "atom", None),)),
     "root": ("roots", "value", ()),
@@ -160,20 +195,28 @@ DECLARATIONS = {
                                   ("at", "flag", False), ("direct", "flag", False), ("declare", "flag", False),
                                   ("dynamic", "flag", False), ("narrow", "flag", False))),
     "keykind": ("key_kinds", "type", (("kind", "atom", ""), ("built", "atom", ""))),
+    "file": ("source_files", "number", (("path", "atom", None),)),
+    "entry": ("entries", "function", ()),
+    "rtdef": ("runtime_definitions", "symbol", ()),
 }
 # The tables a typed-after snapshot holds for the verifier (inspect_compiler.py): a snapshot with
 # them is printed as a module, whose other tables come from its "lowering" record, if any
 SNAPSHOT_TABLES = ("classes", "dynamic_types", "dynamic_layouts")
 # A module's attributes, written on its "module" line before its "{" as a declaration's fields
 # are (MLIR's module attributes): the program's settings and whole-program tables that lowering
-# reads. complete: the module declares all of lowering's state (it was printed at the lowering
-# boundary), which compile requires; unsupported: what the printer found it cannot serialize yet
-MODULE_ATTRIBUTES = (("complete", "flag", False), ("opts", "list", []), ("exceptions", "flag", False),
+# reads, and those the verifier reads beyond the declarations (gen_verify): unions, the tag number
+# of each type a union holds (Gen.utags); globaltypes, each module global's type (Gen.gtypes);
+# recursive, each named recursive type (Gen.recursive); excclasses, the exception classes whose
+# objects are made (Gen.xcls). complete: the module declares all of lowering's and the verifier's
+# state (it was printed at the lowering boundary), which compile requires; unsupported: what the
+# printer found it cannot serialize yet
+MODULE_ATTRIBUTES = (("version", "int", None), ("complete", "flag", False), ("opts", "list", []), ("exceptions", "flag", False),
                      ("protocol", "flag", False), ("dynamic", "flag", False), ("promoting", "flag", False),
-                     ("extension", "atom", ""), ("rtmode", "flag", False), ("debuglines", "flag", False),
+                     ("extension", "atom", ""), ("rtmode", "flag", False), ("debuglines", "flag", False), ("directory", "atom", ""),
                      ("plain", "list", []), ("untracked", "list", []), ("objects", "indexed", {}),
                      ("compared", "list", []), ("hashed", "list", []), ("unequal", "list", []),
-                     ("crossed", "list", []), ("unsupported", "list", []))
+                     ("crossed", "list", []), ("unions", "indexed", {}), ("globaltypes", "typed", []),
+                     ("recursive", "typed", []), ("excclasses", "list", []), ("unsupported", "list", []))
 # A function's attributes, written in its header after its effects: what lowering reads of its
 # FnInfo and IFn beyond its signature and body, and the whole-program tables' entries for it
 FUNCTION_ATTRIBUTES = (("name", "atom", ""), ("class", "atom", ""), ("decorator", "atom", ""),
@@ -181,14 +224,25 @@ FUNCTION_ATTRIBUTES = (("name", "atom", ""), ("class", "atom", ""), ("decorator"
                        ("kind", "atom", "def"), ("export", "flag", False), ("pyexport", "flag", False),
                        ("extern", "flag", False), ("gret", "atom", ""), ("rdepth", "atom", ""),
                        ("casts", "ints", []), ("closed", "flag", False), ("tupleret", "int", 0),
-                       ("tupleconst", "flag", False), ("tuplecalls", "list", []))
+                       ("tupleconst", "flag", False), ("tuplecalls", "list", []), ("line", "int", 0))
 MODULE_KEYS = ["attributes"] + [table for table, _, _ in DECLARATIONS.values()] + ["functions"]
 # the tables of a module's declarations that a typed-after snapshot's lowering record holds
 LOWERING_TABLES = tuple(table for table, _, _ in DECLARATIONS.values() if table not in SNAPSHOT_TABLES)
 # each kind's Python type in a record, and what a message calls a value of it
 KINDS = {"atom": (str, "an atom"), "int": (int, "an int"), "list": (list, "a list"), "flag": (bool, "a flag"),
          "ints": (list, "a list of ints"), "typed": (list, "a list of names with types"),
-         "indexed": (dict, "a dict of names to ints"), "values": (list, "a list of typed values")}
+         "indexed": (dict, "a dict of names to ints"), "values": (list, "a list of typed values"),
+         "dynkind": (int, "an int"), "dynflags": (int, "an int"), "derived": (list, "a list")}
+
+
+def layout_llvm(record):
+    """A layout's members' LLVM types, lower_module.struct_types: what its llvm holds."""
+    utils = compiler()[4]
+    return [utils.lt(t) for t in record["members"]]
+
+
+# The derived fields (kind "derived"), by key: what derives each from its record, and what that is
+DERIVED = {"llvm": (layout_llvm, "its members' LLVM types")}
 DECODER = json.JSONDecoder()
 
 
@@ -607,10 +661,21 @@ def fields_text(record, fields, what):
     for key, kind, default in fields:
         value = record[key]
         require(type(value) is KINDS[kind][0], f"{what}: {key} must be {KINDS[kind][1]}")
+        if kind == "derived":
+            derive, derived = DERIVED[key]
+            require(value == derive(record), f"{what}: {key} must hold {derived}")
+            continue
         if value == default:
             continue
         if kind == "flag":
             parts.append(key)
+        elif kind == "dynkind":
+            require(0 <= value < len(DYN_KINDS), f"{what}: {key} {value} is no DynType kind")
+            parts.append(f"{key}={DYN_KINDS[value]}")
+        elif kind == "dynflags":
+            names = [name for name, bit in DYN_FLAGS if value & bit != 0]
+            require(sum(bit for _, bit in DYN_FLAGS if value & bit != 0) == value, f"{what}: {key} {value} holds no DynType flag")
+            parts.append(f"{key}=[{' '.join(names)}]")
         elif kind == "list":
             parts.append(f"{key}=[{' '.join(atom(v) for v in value)}]")
         elif kind == "ints":
@@ -647,6 +712,7 @@ def read_fields(text, at, end, fields, what):
         later = [k for k in keys[keys.index(key) + 1 :] if k in record]
         require(not later, f"{what} field {key} must come before {later[0] if later else ''}")
         _, kind, default = fields[keys.index(key)]
+        require(kind != "derived", f"{what} field {key} is derived from the others, not written")
         at = word.end()
         if kind == "flag":
             require(at == end or text.startswith(" ", at), f"{what} field {key} is a flag, written bare")
@@ -657,14 +723,18 @@ def read_fields(text, at, end, fields, what):
             value, at = int(number.group(1)), number.end()
         elif kind == "values":
             value, at = read_operands(text, expect(text, at, "="))
-        elif kind in ("list", "ints", "typed", "indexed"):
+        elif kind == "dynkind":
+            name, at = read_atom(text, expect(text, at, "="))
+            require(name in DYN_KINDS, f"{key}= needs a DynType kind: {', '.join(DYN_KINDS)}")
+            value = DYN_KINDS.index(name)
+        elif kind in ("list", "ints", "typed", "indexed", "dynflags"):
             at = expect(text, at, "=[")
             value = {} if kind == "indexed" else []
             while not text.startswith("]", at):
                 require(at < end, f"{key}=[ has no closing ']'")
                 if value:
                     at = expect(text, at, " ")
-                if kind == "list":
+                if kind == "list" or kind == "dynflags":
                     item, at = read_atom(text, at)
                     value.append(item)
                     continue
@@ -687,15 +757,25 @@ def read_fields(text, at, end, fields, what):
                     require(item not in value, f"{what} field {key} names {item!r} twice")
                     value[item], at = int(number.group(0)), number.end()
             at += 1
+            if kind == "dynflags":
+                bits = dict(DYN_FLAGS)
+                require(all(name in bits for name in value), f"{key}=[ needs DynType flags: {', '.join(bits)}")
+                require(len(set(value)) == len(value) and value == [name for name, _ in DYN_FLAGS if name in value],
+                        f"{key}=[ names each flag once, in the order {' '.join(bits)}")
+                value = sum(bits[name] for name in value)
         else:
             value, at = read_atom(text, expect(text, at, "="))
         require(at <= end, f"unexpected text at column {end + 1}")
         require(value != default, f"{what} field {key} is omitted where it holds its default")
         record[key] = value
     for key, kind, default in fields:
-        require(key in record or default is not None, f"{what} needs {key}=")
-    return {key: record[key] if key in record else type(default)(default) if isinstance(default, (list, dict)) else default
-            for key, kind, default in fields}
+        require(key in record or default is not None or kind == "derived", f"{what} needs {key}=")
+    out = {key: record[key] if key in record else type(default)(default) if isinstance(default, (list, dict)) else default
+           for key, kind, default in fields}
+    for key, kind, default in fields:
+        if kind == "derived":
+            out[key] = DERIVED[key][0](out)
+    return out
 
 
 def declaration_text(keyword, name, record):
@@ -726,7 +806,7 @@ def read_declaration(text):
 
 def format_module(module, locations=False):
     """The text of a module record: its declarations, then its functions, with each instruction's
-    location where locations."""
+    location where locations or the module has line tables (debuglines), which read them."""
     require(isinstance(module, dict) and sorted(module) == sorted(MODULE_KEYS), f"a module record holds {', '.join(MODULE_KEYS)}")
     attributes = module["attributes"]
     require(isinstance(attributes, dict) and sorted(attributes) == sorted(key for key, _, _ in MODULE_ATTRIBUTES),
@@ -738,7 +818,8 @@ def format_module(module, locations=False):
         for name, record in ([(r.get(named) if isinstance(r, dict) else None, r) for r in entries] if named else entries.items()):
             lines.append("  " + declaration_text(keyword, name, record))
     lines.append("}")
-    return "\n".join(["\n".join(lines) + "\n"] + [format_function(r, locations) for r in module["functions"]])
+    located = locations or attributes["debuglines"]
+    return "\n".join(["\n".join(lines) + "\n"] + [format_function(r, located) for r in module["functions"]])
 
 
 def parse(text):
@@ -774,6 +855,8 @@ def parse(text):
             elif record is None and line.startswith("module") and line.endswith(" {") and re.match(r"module[ {]", line):
                 require(module is None and not records, "a module's declarations come once, before its functions")
                 module = {"attributes": read_fields(line, len("module"), len(line) - 2, MODULE_ATTRIBUTES, "module")}
+                version = module["attributes"]["version"]
+                require(version == TEXT_VERSION, f"a module text of version {version}, where this one reads version {TEXT_VERSION}")
                 module.update({table: [] if named else {} for table, named, _ in DECLARATIONS.values()})
                 module["functions"] = records
                 declaring = True
@@ -895,15 +978,30 @@ def module_from_snapshot(snapshot):
         require(sorted(lowering["class_order"]) == sorted(classes), "the lowering record orders other classes than the snapshot's")
         order = lowering["class_order"]
         extra = lowering["classes"]
+    # (a class's tag is the number its objects' class word holds, which the lowering record gives;
+    # a snapshot without one says only whether a class has a tag, and the compiler numbers those
+    # that do from 1 in its order, where it excluded none of them from a hierarchy: program.py)
+    numbered = {}
+    for name in order:
+        if classes[name]["tagged"]:
+            numbered[name] = len(numbered) + 1
+    records = {}
+    for name in order:
+        c = classes[name]
+        record = {key: c[key] for key in c if key != "tagged"}
+        record.update(roles=list(c["roles"]), overlaps=list(c["overlaps"]), fields=[dict(f) for f in c["fields"]],
+                      flags=dict(c["flags"]), boxes=dict(c["boxes"]))
+        record.update(extra.get(name, {"template": False, "exception": "", "module": "", "tag": numbered.get(name, 0), "origin": "",
+                                       "excsecond": "", "builtin": "", "excluded": False, "bad": ""}))
+        require((record["tag"] != 0) == c["tagged"], f"class {name}: the lowering record's tag {record['tag']} and the snapshot disagree")
+        records[name] = record
     module = {
         "attributes": {key: type(default)(default) if isinstance(default, (list, dict)) else default for key, _, default in MODULE_ATTRIBUTES},
-        "classes": {name: dict(classes[name], roles=list(classes[name]["roles"]), overlaps=list(classes[name]["overlaps"]),
-                               fields=[dict(f) for f in classes[name]["fields"]], flags=dict(classes[name]["flags"]),
-                               boxes=dict(classes[name]["boxes"]), **extra.get(name, {"template": False, "exception": "", "module": ""}))
-                    for name in order},
+        "classes": records,
         "dynamic_types": [dict(t) for t in snapshot["dynamic_types"]],
         "dynamic_layouts": [dict(t, members=list(t["members"]), llvm=list(t["llvm"])) for t in snapshot["dynamic_layouts"]],
     }
+    module["attributes"]["version"] = TEXT_VERSION
     for table in LOWERING_TABLES:
         module[table] = copy.deepcopy(lowering[table]) if lowering is not None else []
     files = snapshot.get("files", [])
@@ -948,7 +1046,7 @@ def to_ifn(record):
     tuplecalls) are a module's to give the generator (gen_for_module)."""
     ir, specs, symbols, syntax, utils = compiler()
     a = record["attributes"]
-    f = symbols.FnInfo(a["name"], record["symbol"], syntax.Node(a["kind"], a["name"], 1), a["class"])
+    f = symbols.FnInfo(a["name"], record["symbol"], syntax.Node(a["kind"], a["name"], a["line"] if a["line"] != 0 else 1), a["class"])
     f.params = [p["name"] for p in record["parameters"]]
     f.ptypes = [p["type"] for p in record["parameters"]]
     f.ret = record["return"]
@@ -1020,6 +1118,8 @@ def function_attributes(fn, gen=None):
         prefix = f.ll + " "
         attributes.update({"closed": f.ll in gen.rdpass, "tupleret": gen.vrets.get(f.ll, 0), "tupleconst": f.ll in gen.vconst,
                            "tuplecalls": [key[len(prefix):] for key in gen.vcalls if key.startswith(prefix)]})
+        if gen.source_lines.enabled:
+            attributes["line"] = f.node.line  # (its definition's, which its line table's scope names)
     return attributes
 
 
@@ -1112,24 +1212,94 @@ def class_infos(module):
         info.base = c["base"]
         info.roles = list(c["roles"])
         info.overlaps = list(c["overlaps"])
+        info.tag = c["tag"]
+        info.exc = c["exception"]
+        info.mod = c["module"]
+        # (a specialization's class template, its second exception base, and whether it has no
+        # objects or cannot be compiled: what the class view and ClassProof's domains read)
+        require(c["origin"] == "" or c["origin"] in declared, f"class {name}: its origin {c['origin']} is no declared class")
+        require(c["excsecond"] == "" or c["excsecond"] in declared or c["excsecond"] in specs.EXCBASES,
+                f"class {name}: its second exception base {c['excsecond']} is neither a declared class nor a builtin exception class")
+        info.origin = c["origin"]
+        info.excsecond = c["excsecond"]
+        info.excluded = c["excluded"]
+        info.bad = c["bad"]
         class_struct(name, c, info)
         infos[name] = info
     return infos
 
 
-def gen_for(fn, classes=None):
+def verifier_state(g, module):
+    """Give code generator g the tables of module that the verifier reads beyond its classes,
+    functions and holes (gen_verify): the union tags, globals' types, recursive types and
+    exception classes that the module's attributes hold; each builtin container a class derives
+    from, and the type its objects begin as (Gen.bsubn, bsub: builtin_text); and the DynType of
+    each payload type its boxes hold (Gen.dyntypes and dynfnt, which the dynamic proof reads
+    alike: DynTypes.held), from its dyntype declarations."""
+    ir, specs, symbols, syntax, utils = compiler()
+    a = module["attributes"]
+    g.utags = dict(a["unions"])
+    g.gtypes = {x["name"]: x["type"] for x in a["globaltypes"]}
+    g.recursive = {x["name"]: x["type"] for x in a["recursive"]}
+    for c in a["excclasses"]:
+        require(c in module["classes"], f"excclasses: {c} is no declared class")
+        g.xcls[c] = True
+    for name, c in module["classes"].items():
+        if c["builtin"] != "":
+            kind = c["builtin"].split("[")[0]
+            require(kind in specs.CONTAINER_HEADERS, f"class {name}: its builtin base {c['builtin']} is no container")
+            g.bsubn[name] = syntax.Node("name", kind, 1)
+            if kind != c["builtin"]:
+                g.bsub[name] = c["builtin"]
+    for t in module["dynamic_types"]:
+        if t["payload"] != "":
+            g.dyntypes[t["payload"]] = t["symbol"]
+
+
+def gen_for(fn, classes=None, functions=(), holes=None, module=None):
     """A fresh code generator that has declared the runtime functions fn calls and knows the
-    classes of its module (class_infos), if any."""
+    classes of its module (class_infos), if any, its functions, which its calls call, its
+    holes' types (Gen.holes, from 1) and the module's other tables that the verifier reads
+    (verifier_state). A function alone names no module's holes: each hole that it makes a
+    container of, or stores the key kind of, has the type its op gives the container, or none
+    while that is open."""
     ir, specs, symbols, syntax, utils = compiler()
     from src.pystachy_compiler.gen import Gen
     g = Gen()
     g.classes.update(classes or {})
+    if module is not None:
+        verifier_state(g, module)
+    for other in functions:
+        g.fll[other.f.ll] = len(g.fns)
+        g.fns.append(other)
+    own = [""]
     for block in fn.blocks:
         for i in block.code:
             if i.op == "rt":
                 require(i.s in specs.RUNTIME, f"no RUNTIME entry for {i.s}")
                 g.runtime(specs.RUNTIME[i.s].split("|")[2] or "pys_" + i.s.replace(".", "_"))
+            # (an empty.kind without its one operand names no type: the verifier reports its shape)
+            if holes is None and i.k > 0 and ((i.op == "empty.kind" and len(i.a) == 1) or (i.op == "rt" and i.s in ("list.new", "dict.new", "set.new"))):
+                own.extend([""] * (i.k + 1 - len(own)))
+                t = i.a[0].t if i.op == "empty.kind" else i.t
+                if "?" not in t:
+                    own[i.k] = t
+    g.holes = own if holes is None else holes
     return g
+
+
+def builtin_text(gen, name):
+    """A class's builtin field: the builtin container it derives from (Gen.bsubn, which Gen.bkind
+    reads), as the type its objects begin as where that is decided (Gen.bsub: list[int]), else
+    by its name alone (list), or "" for none."""
+    from src.pystachy_compiler.builtin_bases import builtin_base
+    if name not in gen.bsubn:
+        return ""
+    kind = builtin_base(gen.bsubn[name])
+    require(kind != "", f"class {name}: its builtin base is no container")
+    t = gen.bsub.get(name, "")
+    require(t == "" or t.startswith(kind + "["), f"class {name}: it derives from {kind}, whose objects begin as {t}")
+    return t if t != "" else kind
 
 
 def lowering_state(gen):
@@ -1140,6 +1310,7 @@ def lowering_state(gen):
     hold yet is named in the attributes' unsupported, which compile refuses."""
     ir, specs, symbols, syntax, utils = compiler()
     from src.pystachy_compiler import diagnostics
+    from src.pystachy_compiler.lower_module import extension_entries
     unsupported = []
     for fn in gen.fns:
         # (state that to_ifn derives from the record: refuse what it would derive otherwise)
@@ -1154,7 +1325,16 @@ def lowering_state(gen):
         own = [len([k for k in table.values() if k >= len(ci.fields)]) for table in (ci.fflag, ci.fbox)]
         if own != [ci.nflag, ci.nbox]:
             unsupported.append(f"class {name}: its struct's flags and boxes are not those its fields name")
-    lowered = {fn.f.ll for fn in gen.fns}
+    lowered = {fn.f.ll: fn.f for fn in gen.fns}
+    # (pystachy ext: the functions CPython sees, which gen_pyext reads of Gen.funcs, as compiled)
+    entries = extension_entries(gen.funcs) if gen.ext != "" else []
+    for f in entries:
+        if lowered.get(f.ll) is not f:
+            unsupported.append(f"extension entry {f.name}: {f.ll} is not a function the program lowers")
+    # (pystachy rt: the runtime functions the module defines, which it does not declare)
+    for sym, f in gen.rtdefs.items():
+        if f.ll != "@" + sym or lowered.get(f.ll) is not f:
+            unsupported.append(f"runtime definition {sym}: @{sym} is not the function the program lowers for it")
     for table, keys in (("rdpass", list(gen.rdpass)), ("vrets", list(gen.vrets)), ("vconst", list(gen.vconst)),
                         ("vcalls", [key[: key.find(" ")] for key in gen.vcalls])):
         if any(key not in lowered for key in keys):
@@ -1163,14 +1343,21 @@ def lowering_state(gen):
         "complete": True, "opts": list(gen.opts), "exceptions": gen.eh, "protocol": gen.gproto,
         "dynamic": diagnostics.dynamic_program(), "promoting": diagnostics.int_program(), "extension": gen.ext,
         "rtmode": gen.rtmode, "debuglines": gen.source_lines.enabled, "plain": list(gen.genplain),
+        "directory": os.getcwd() if gen.source_lines.enabled else "",
         "untracked": list(gen.idoff), "objects": dict(gen.ocls), "compared": list(gen.ocmp), "hashed": list(gen.hcls),
-        "unequal": list(gen.one), "crossed": list(gen.xobj), "unsupported": unsupported,
+        "unequal": list(gen.one), "crossed": list(gen.xobj), "unions": dict(gen.utags),
+        "globaltypes": [{"name": name, "type": t} for name, t in gen.gtypes.items()],
+        "recursive": [{"name": name, "type": t} for name, t in gen.recursive.items()],
+        "excclasses": list(gen.xcls), "unsupported": unsupported,
     }
     kinds = list(gen.keykinds) + [t for t in gen.builtkinds if t not in gen.keykinds]
     return {
         "attributes": attributes,
         "class_order": list(gen.classes),
-        "classes": {name: {"template": name in gen.tmpl, "exception": ci.exc, "module": ci.mod} for name, ci in gen.classes.items()},
+        "classes": {name: {"template": name in gen.tmpl, "exception": ci.exc, "module": ci.mod, "tag": ci.tag, "origin": ci.origin,
+                           "excsecond": ci.excsecond, "builtin": builtin_text(gen, name), "excluded": ci.excluded, "bad": ci.bad}
+                    for name, ci in gen.classes.items()},
+        "source_files": [{"number": str(k), "path": path} for k, path in enumerate(diagnostics.FILES)] if gen.source_lines.enabled else [],
         "holes": [{"number": str(k), "type": gen.holes[k]} for k in range(1, len(gen.holes))],
         "globals": [{"symbol": g.v, "type": g.t} for g in gen.globs],
         "roots": [{"value": r} for r in gen.gcroots],
@@ -1183,6 +1370,8 @@ def lowering_state(gen):
                      "direct": p.direct, "declare": p.declare, "dynamic": p.dynamic, "narrow": p.narrow}
                     for key, p in gen.externs.items()],
         "key_kinds": [{"type": t, "kind": gen.keykinds.get(t, ""), "built": gen.builtkinds.get(t, "")} for t in kinds],
+        "entries": [{"function": f.ll} for f in entries],
+        "runtime_definitions": [{"symbol": sym} for sym in gen.rtdefs],
         "functions": {fn.f.ll: function_attributes(fn, gen) for fn in gen.fns},
         "function_order": [fn.f.ll for fn in gen.fns],
     }
@@ -1196,12 +1385,8 @@ def refusals(module):
     if not a["complete"]:
         found.append("the module does not declare the state that lowering reads: print it from a typed-after "
                       "snapshot (tools/inspect_compiler.py), taken at the lowering boundary")
-    if a["extension"] != "":
-        found.append(f"the entry points of extension module {a['extension']} (pystachy ext: Gen.funcs, gen_pyext) are not serializable yet")
-    if a["rtmode"]:
-        found.append("runtime.py's module (pystachy rt: Gen.rtdefs) is not serializable yet")
-    if a["debuglines"]:
-        found.append("LLVM line tables (PYSTACHY_DEBUG_LINES=1: the program's files, its definitions' lines) are not serializable yet")
+    if a["debuglines"] and (len(module["source_files"]) == 0 or a["directory"] == ""):
+        found.append("the module has LLVM line tables (PYSTACHY_DEBUG_LINES), but no files or directory for them to name")
     return found + list(a["unsupported"])
 
 
@@ -1213,12 +1398,19 @@ def gen_for_module(module):
     require(not problems, "cannot compile the module: " + "; ".join(problems))
     ir, specs, symbols, syntax, utils = compiler()
     from src.pystachy_compiler.gen import Gen
-    from src.pystachy_compiler.lower_module import ExternDecl
+    from src.pystachy_compiler.lower_module import ExternDecl, extension_entries
     from src.pystachy_compiler.source_lines import SourceLines
     a = module["attributes"]
     g = Gen()
-    g.source_lines = SourceLines(False)  # (whatever PYSTACHY_DEBUG_LINES says: the module has none)
+    # (whatever PYSTACHY_DEBUG_LINES says: the module's line tables, if it has them, name its files
+    # in its directory, which compile_module gives diagnostics.FILES)
+    g.source_lines = SourceLines(a["debuglines"])
+    g.source_lines.directory = a["directory"]
+    require([x["number"] for x in module["source_files"]] == [str(k) for k in range(len(module["source_files"]))],
+            "files are numbered from 0, in order")
     g.opts = {o: True for o in a["opts"]}
+    g.ext = a["extension"]
+    g.rtmode = a["rtmode"]
     g.eh = a["exceptions"]
     g.gproto = a["protocol"]
     g.genplain = {t: True for t in a["plain"]}
@@ -1230,8 +1422,6 @@ def gen_for_module(module):
     g.xobj = {c: True for c in a["crossed"]}
     infos = class_infos(module)
     for name, c in module["classes"].items():
-        infos[name].exc = c["exception"]
-        infos[name].mod = c["module"]
         if c["template"]:
             g.tmpl[name] = True
     g.classes.update(infos)
@@ -1273,6 +1463,8 @@ def gen_for_module(module):
             # (each runtime function an op calls is one the module declares, as the frontend
             # declares it where it makes the op: Gen.runtime)
             require(ins["text"] in g.rtfns, f"{symbol}: rt entry={ins['text']} calls a runtime function the module does not declare")
+        require(symbol not in g.fll, f"{symbol}: a second function of that symbol")
+        g.fll[symbol] = len(g.fns)
         g.fns.append(to_ifn(record))
         if fa["closed"]:
             g.rdpass[symbol] = True
@@ -1282,6 +1474,25 @@ def gen_for_module(module):
             g.vconst[symbol] = True
         for v in fa["tuplecalls"]:
             g.vcalls[f"{symbol} {v}"] = True
+    # pystachy ext: the functions CPython sees, in the order of its table (gen_pyext reads them
+    # of Gen.funcs): each a public function of the main module that the module compiles
+    require(not module["entries"] or a["extension"] != "", "entries are an extension module's")
+    compiled = {fn.f.ll: fn.f for fn in g.fns}
+    for x in module["entries"]:
+        f = compiled.get(x["function"])
+        require(f is not None, f"entry {x['function']}: no function of the module")
+        require(extension_entries({f.name: f}) == [f], f"entry {x['function']}: {f.name} is not a public function of the main module")
+        require(f.name not in g.funcs, f"entry {x['function']}: a second entry named {f.name}")
+        g.funcs[f.name] = f
+    # pystachy rt: the runtime functions runtime.py's module defines under their C names, which
+    # lowering does not declare (gen_lower_module reads Gen.rtdefs)
+    require(not module["runtime_definitions"] or a["rtmode"], "runtime definitions are runtime.py's module's")
+    for x in module["runtime_definitions"]:
+        f = compiled.get("@" + x["symbol"])
+        require(f is not None, f"rtdef {x['symbol']}: no function @{x['symbol']} of the module")
+        require(x["symbol"] not in g.rtdefs, f"rtdef {x['symbol']}: defined twice")
+        g.rtdefs[x["symbol"]] = f
+    verifier_state(g, module)
     # (the typed program is final: lowering is the next stage, pipeline.py)
     g.pipeline.stage = "finalize"
     g.pipeline.history = ["prepare", "discover", "analyze", "optimize", "finalize"]
@@ -1290,12 +1501,15 @@ def gen_for_module(module):
 
 def compile_module(module):
     """The LLVM module that the compiler's own lowering (Gen.lower_program) prints for a module
-    record, with the program's opt-ins (dynamic Any, promoting ints) set as it reads them."""
+    record, with the program's opt-ins (dynamic Any, promoting ints) set as it reads them, once
+    the compiler's verifier (PYSTACHY_IRCHECK=1's Gen.verify, as finalize_program leaves the
+    program: after eh_ir, where the module has exceptions) accepts each of its functions."""
     compiler()
     from src.pystachy_compiler import diagnostics
     g = gen_for_module(module)
     a = module["attributes"]
-    saved = (dict(diagnostics.DYNFILES), dict(diagnostics.INTFILES))
+    saved = (dict(diagnostics.DYNFILES), dict(diagnostics.INTFILES), list(diagnostics.FILES))
+    diagnostics.FILES[:] = [x["path"] for x in module["source_files"]]  # (the files its line tables name)
     diagnostics.DYNFILES.clear()
     diagnostics.INTFILES.clear()
     if a["dynamic"]:
@@ -1303,19 +1517,29 @@ def compile_module(module):
     if a["promoting"]:
         diagnostics.INTFILES[0] = True
     errors = StringIO()
+    stage = "verification"
     try:
         with redirect_stderr(errors):
+            # (the verifier reports a function's first error as bad IR and exits)
+            for fn in g.fns:
+                g.verify(fn, g.eh)
+            stage = "lowering"
             lowered = g.lower_program()
     except SystemExit:
+        if stage == "verification":
+            reported = REPORTED.search(errors.getvalue())
+            raise TextError("the module does not verify: " + (f"{reported.group(1)}, block {reported.group(2)}: {reported.group(3)}"
+                                                              if reported is not None else errors.getvalue().strip())) from None
         raise TextError(f"lowering failed: {errors.getvalue().strip()}") from None
     except (KeyError, IndexError, ValueError, AttributeError) as error:
         # (a module whose declarations do not hold what its functions name)
-        raise TextError(f"lowering failed: {type(error).__name__}: {error}") from None
+        raise TextError(f"{stage} failed: {type(error).__name__}: {error}") from None
     finally:
         diagnostics.DYNFILES.clear()
         diagnostics.DYNFILES.update(saved[0])
         diagnostics.INTFILES.clear()
         diagnostics.INTFILES.update(saved[1])
+        diagnostics.FILES[:] = saved[2]
     sys.stderr.write(errors.getvalue())
     return lowered
 
@@ -1348,10 +1572,13 @@ def expectations(text):
 
 def verify_errors(text, eh=False):
     """Why the functions of a text do not verify as their expected errors say, or []. A module's
-    are verified with its classes."""
+    are verified with its classes and holes, and with its functions, which their calls may call."""
     parsed = parse(text)
     records = parsed["functions"] if isinstance(parsed, dict) else parsed
     classes = class_infos(parsed) if isinstance(parsed, dict) else {}
+    functions = [to_ifn(r) for r in records] if isinstance(parsed, dict) else []
+    holes = [""] + [h["type"] for h in parsed["holes"]] if isinstance(parsed, dict) else None
+    module = parsed if isinstance(parsed, dict) else None
     problems = []
     for record, expected in zip(records, expectations(text), strict=True):
         name = record["symbol"]
@@ -1362,7 +1589,7 @@ def verify_errors(text, eh=False):
         errors = StringIO()
         try:
             with redirect_stderr(errors):
-                gen_for(fn, classes).verify(fn, eh)
+                gen_for(fn, classes, functions, holes, module).verify(fn, eh)
             reported = None
         except SystemExit:
             reported = REPORTED.search(errors.getvalue())
@@ -1375,9 +1602,11 @@ def verify_errors(text, eh=False):
             continue
         want = expected[0]
         block = want["block"] if want["block"] is not None else record["blocks"][0]["label"]
+        # (the verifier names a block without a label "(unnamed)", where the text writes it "")
+        got = "" if reported is not None and reported.group(2) == "(unnamed)" else reported.group(2) if reported is not None else None
         if reported is None:
             problems.append(f"{name}: line {want['line']}: expected error {{{{{want['message']}}}}} was not reported")
-        elif want["message"] not in reported.group(3) or reported.group(2) != block:
+        elif want["message"] not in reported.group(3) or got != block:
             problems.append(f"{name}: line {want['line']}: expected error {{{{{want['message']}}}}} in block {block}, "
                             f"got in block {reported.group(2)}: {reported.group(3)}")
     return problems
@@ -1414,10 +1643,12 @@ def module_roundtrip_errors(module):
     return []
 
 
-def inspected(program, directory, timeout=300.0):
+def inspected(program, directory, timeout=300.0, extension=False, runtime=False):
     """(report, typed-after snapshot or None, LLVM text or None) of a program, inspected in a
     new directory under directory (tools/inspect_compiler.py, typed-after only), with the
-    PYSTACHY_PATH that tests/run.sh gives it where it has a NAME.path."""
+    PYSTACHY_PATH that tests/run.sh gives it where it has a NAME.path; extension: as pystachy
+    ext compiles it, the extension module named after its file; runtime: as pystachy rt compiles
+    runtime.py."""
     output = Path(directory) / "inspect"
     env = dict(os.environ)
     program = Path(program).resolve()
@@ -1426,7 +1657,9 @@ def inspected(program, directory, timeout=300.0):
                                   capture_output=True, text=True, check=True)
         env["PYSTACHY_PATH"] = str((ROOT / prepared.stdout.strip()).resolve())
     subprocess.run([sys.executable, str(ROOT / "tools/inspect_compiler.py"), str(program), "--output", str(output),
-                    "--typed-after-only", "--timeout", str(timeout)], cwd=ROOT, env=env, capture_output=True, check=False)
+                    "--typed-after-only", "--timeout", str(timeout)] + (["--extension"] if extension else [])
+                   + (["--runtime"] if runtime else []),
+                   cwd=ROOT, env=env, capture_output=True, check=False)
     report = json.loads((output / "report.json").read_text(encoding="utf-8"))
     snapshot = json.loads((output / "typed-after.json").read_text(encoding="utf-8")) if (output / "typed-after.json").exists() else None
     llvm = (output / "llvm.ll").read_text(encoding="latin-1") if (output / "llvm.ll").exists() else None
@@ -1442,14 +1675,16 @@ def first_difference(want, got):
     return f"the compiler's LLVM has {len(left)} lines, the text's {len(right)}"
 
 
-def roundtrip_program(program, timeout=300.0):
+def roundtrip_program(program, timeout=300.0, extension=False, runtime=False):
     """(status, detail) of a program's round trip: its typed-after module printed, parsed back and
     compiled (compile_module), the LLVM compared byte for byte with what the compiler emitted in
-    the same inspection. status: ok; differs (detail: where); refused (detail: what the module
-    cannot hold yet, refusals); rejected (the compiler rejects the program); error."""
+    the same inspection (extension: as pystachy ext compiles it; runtime: as pystachy rt does).
+    status: ok; differs (detail:
+    where); refused (detail: what the module cannot hold yet, refusals); rejected (the compiler
+    rejects the program); error."""
     with tempfile.TemporaryDirectory(prefix=".typed-ir-roundtrip-") as directory:
         try:
-            report, snapshot, llvm = inspected(program, directory, timeout)
+            report, snapshot, llvm = inspected(program, directory, timeout, extension, runtime)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             return "error", f"inspection failed: {error}"
     if report["status"] != "ok" or snapshot is None or llvm is None:
@@ -1474,9 +1709,9 @@ def roundtrip_program(program, timeout=300.0):
 
 
 def roundtrip_worker(job):
-    program, timeout = job
+    program, timeout, extension, runtime = job
     try:
-        return program, roundtrip_program(program, timeout)
+        return program, roundtrip_program(program, timeout, extension, runtime)
     except Exception as error:  # (a measurement records every program, as an error)
         return program, ("error", f"{type(error).__name__}: {error}")
 
@@ -1491,6 +1726,10 @@ def main():
     parser.add_argument("--jobs", type=int, default=1, help="roundtrip: programs inspected at once (default: 1)")
     parser.add_argument("--timeout", type=float, default=300.0, help="roundtrip: each inspection's deadline in seconds")
     parser.add_argument("--records", type=Path, help="roundtrip: write each program's result here, as JSON lines")
+    parser.add_argument("--extension", action="store_true",
+                        help="roundtrip: compile each program as pystachy ext does, the extension module named after its file")
+    parser.add_argument("--runtime", action="store_true",
+                        help="roundtrip: compile each file as pystachy rt compiles runtime.py")
     args = parser.parse_args()
     if args.mode != "roundtrip" and len(args.path) != 1:
         parser.error(f"{args.mode} takes one file")
@@ -1553,7 +1792,7 @@ def roundtrip_main(args):
     the most common reasons of the programs that do not round-trip."""
     from collections import Counter
     from concurrent.futures import ProcessPoolExecutor
-    jobs = [(str(p), args.timeout) for p in args.path]
+    jobs = [(str(p), args.timeout, args.extension, args.runtime) for p in args.path]
     results = {}
     out = args.records.open("w", encoding="utf-8") if args.records is not None else None
     try:

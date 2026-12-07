@@ -9,13 +9,14 @@ import contextlib
 import json
 import os
 from pathlib import Path
-import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+
+from verify_doubles import STAGE, copy_scripts
 
 ROOT =Path(__file__).resolve().parent.parent
 # in each phase, each lane's first step waits for the others' (a barrier): run one after another,
@@ -84,17 +85,15 @@ class ContractLaneTests(unittest.TestCase):
         for name in ("tests", "tests/programs", "tests/programs/x", "tests/errors", "tests/errors/x",
                      "tests/ffi", "tools", "src", "lib", "ryu", "mpz", "bin"):
             (self.root / name).mkdir()
-        for name in ("tests/verify.sh", "tests/corpus.sh"):
-            shutil.copy(ROOT / name, self.root / name)
+        copy_scripts(self.root)
         for name in ("pystachy.py", "runtime.py", "runtime.c", "tests/programs/x/example.py"):
             (self.root / name).write_text("# fixture\n")
         (self.root / "tests/errors/x/example.py").write_text("# error: mock rejection\n")
         header = f"import json\nBARRIERS = {BARRIERS!r}\nBESIDE_LIMITS = {BESIDE_LIMITS!r}\n"
         tool = header + TOOL
         compiler = self.root / "bin/compiler"
-        compiler.write_text(f"#!{sys.executable}\n" + '''import os
+        compiler.write_text(f"#!{sys.executable}\n" + STAGE + '''import os
 from pathlib import Path
-import shutil
 import sys
 args = sys.argv[1:]
 if args in (["-"], ["--version"]):
@@ -109,12 +108,10 @@ if args[0] == "pystachy.py":
     args = args[1:]
 if args[0] == "run":
     sys.exit(0)
-output = Path(args[args.index("-o") + 1])
-if args[0] == "build":
-    shutil.copy(__file__, output)
-    output.chmod(0o755)
-else:
-    output.write_text("fixed point\\n")
+if args[0] == "rt" and args[args.index("-o") + 1].endswith("dictprobe-rt.ll"):  # (runtime.py's four dict probes)
+    Path(args[args.index("-o") + 1]).write_text("".join(f"define i64 @f.dict_find_{k}() {{\\n  ret i64 0\\n}}\\n" for k in ("int", "str", "ktag", "obj")))
+    sys.exit(0)
+stage(args)
 ''')
         (self.root / "bin/tool.py").write_text(tool)
         for script, name in (("tools/check_ir.sh", "check_ir"), ("tests/ffi/run.sh", "ffi")):
@@ -134,9 +131,8 @@ import sys
 args = sys.argv[1:]
 if "-o" in args:
     out = Path(args[args.index("-o") + 1])
-    if out.name == "dictprobe.ll":  # (dict-probes checks the probes: only dfindc tests for wide int keys)
-        out.write_text("define i64 @dfind() {\\n  ret i64 0\\n}\\ndefine i64 @dfindc(i64 %k) {\\n  %w = icmp eq i64 %k, -9223372036854775808\\n  ret i64 0\\n}\\n"
-                       "define i64 @dfindi() {\\n  ret i64 0\\n}\\ndefine i64 @dfinds() {\\n  ret i64 0\\n}\\n")
+    if out.name == "dictprobe-opt.ll":  # (dict-probes checks the probes: only dict_find_ktag tests for wide int keys)
+        out.write_text("define i64 @f.dict_find_obj() {\\n  ret i64 0\\n}\\ndefine i64 @f.dict_find_ktag(i64 %k) {\\n  %w = icmp eq i64 %k, -9223372036854775808\\n  ret i64 0\\n}\\n")
     elif out.name == "fileprobe.ll":  # (file-buffers checks both readers and their per-byte inlining)
         mode = os.environ.get("MOCK_FILE_READ_IR", "inline")
         ir = "define ptr @pys_file_read() {\\n  ret ptr null\\n}\\ndefine ptr @pys_file_readline() {\\n  ret ptr null\\n}\\n"

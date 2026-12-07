@@ -16,6 +16,7 @@ import unittest
 from unittest.mock import patch
 
 import check_bootstrap_tier
+from verify_doubles import MAKE_SCRIPTS, STAGE, copy_scripts
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.pystachy_compiler import driver
@@ -127,22 +128,23 @@ class MakeBootstrapControls(unittest.TestCase):
             (root / "pystachy").write_text("stale compiler\n")
             os.utime(root / "source", (1, 1))
             (root / "Makefile").write_text(
-                'pystachy: source\n\ttest "$(BOOTSTRAP_AOT_OPT)" = 1\n'
+                'pystachy: source\n\ttest "$(BOOTSTRAP_AOT_OPT)" = 0\n'
                 '\tprintf "rebuilt\\n" > pystachy\n')
             with (root / "make.log").open("w") as log:
                 check_bootstrap_tier.make_bootstrap(root, environment(root), log)
             self.assertEqual((root / "pystachy").read_text(), "rebuilt\n")
 
-    def run_make(self, tier=None, mismatch=""):
+    def run_make(self, tier=None, mismatch="", attempts=1, reuse=None, goal="pystachy"):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = (ROOT / "Makefile").read_text().split("\n# FILES:", 1)[0]
             (root / "Makefile").write_text(source)
+            copy_scripts(root, MAKE_SCRIPTS)
             (root / "lib").mkdir()
             (root / "lib/_pystachy_cache.py").touch()
             (root / "runtime.c").touch()
             (root / "runtime.py").touch()
-            fake = f"#!{sys.executable}\n" + '''import json
+            fake = f"#!{sys.executable}\n" + STAGE + '''import json
 import os
 from pathlib import Path
 import sys
@@ -151,22 +153,30 @@ output = Path(args[args.index("-o") + 1])
 with open("commands.jsonl", "a") as log:
     log.write(json.dumps([sys.argv[0], args[0], os.getenv("PYSTACHY_AOT_OPT")]) + "\\n")
 if args[0] == "build":
-    output.write_bytes(Path(__file__).read_bytes())
-    output.chmod(0o755)
     Path(args[args.index("--emit-ir") + 1]).write_text("compiler witness\\n")
-else:
-    text = "compiler witness\\n" if args[0] == "ir" else "runtime witness\\n"
-    if os.getenv("BOOTSTRAP_TEST_MISMATCH") == output.name:
-        text = "wrong witness\\n"
-    output.write_text(text)
+text = "compiler witness\\n" if args[0] == "ir" else "runtime witness\\n"
+if os.getenv("BOOTSTRAP_TEST_MISMATCH") == output.name:
+    text = "wrong witness\\n"
+stage(args, attempts=int(os.environ["BOOTSTRAP_TEST_ATTEMPTS"]), text=text)
 '''
             (root / "pystachy.py").write_text(fake)
-            env = environment(root) | {"PYSTACHY_AOT_OPT": "0", "BOOTSTRAP_TEST_MISMATCH": mismatch}
-            command = ["make", "pystachy", f"PY={sys.executable}"]
+            if reuse is not None:
+                # A first stage made by `make stage1` elsewhere (#1767); reuse=False leaves it out.
+                (root / "build").mkdir()
+                if reuse:
+                    (root / "build/stage1.ll").write_text(reuse)
+                    (root / "build/pystachy1").write_text(fake)
+                    (root / "build/pystachy1").chmod(0o755)
+            env = environment(root) | {"PYSTACHY_AOT_OPT": "0", "BOOTSTRAP_TEST_MISMATCH": mismatch,
+                                       "BOOTSTRAP_TEST_ATTEMPTS": str(attempts)}
+            command = ["make"] + ([goal] if goal else []) + [f"PY={sys.executable}"]
             if tier is not None:
                 command.append("BOOTSTRAP_AOT_OPT=" + tier)
+            if reuse is not None:
+                command.append("BOOTSTRAP_STAGE1=reuse")
             result = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=15)
-            calls = [json.loads(line) for line in (root / "commands.jsonl").read_text().splitlines()]
+            log = root / "commands.jsonl"
+            calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
             return result, calls, (root / "pystachy").exists()
 
     def test_opt_in_changes_only_temporary_compiler_and_default_remains_o2(self):
@@ -180,10 +190,40 @@ else:
                 self.assertTrue(installed)
 
     def test_both_fixed_points_are_required_before_installing_final_compiler(self):
-        for mismatch in ("stage3.ll", "rt2.ll"):
-            with self.subTest(mismatch=mismatch):
-                result, _, installed = self.run_make("1", mismatch)
+        for tier in ("0", "1"):
+            for mismatch in ("stage3.ll", "rt2.ll"):
+                with self.subTest(tier=tier, mismatch=mismatch):
+                    result, _, installed = self.run_make(tier, mismatch)
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertFalse(installed)
+
+    def test_stage1_builds_only_the_temporary_compiler(self):
+        result, calls, installed = self.run_make("0", goal="stage1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([call[1:] for call in calls], [["build", "0"]])
+        self.assertFalse(installed)
+
+    def test_reused_first_stage_skips_only_its_build_and_keeps_both_fixed_points(self):
+        # (plain `make`, as the workflows run it: the default goal stays the whole bootstrap)
+        result, calls, installed = self.run_make(reuse="compiler witness\n", goal=None)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([call[1:] for call in calls if call[1] == "build"], [["build", "2"]])
+        self.assertEqual([call[1] for call in calls], ["build", "ir", "rt", "rt", "rt"])
+        self.assertTrue(installed)
+        for reuse in (False, "stale witness\n"):
+            with self.subTest(reuse=reuse):
+                result, _, installed = self.run_make(reuse=reuse)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertFalse(installed)
+
+    def test_one_inference_attempt_is_required_before_installing_final_compiler(self):
+        # (stage 3 compiles the compiler's source again: a restart there repeats every frontend phase)
+        for tier in (None, "0"):
+            with self.subTest(tier=tier):
+                result, calls, installed = self.run_make(tier, attempts=3)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("took 3 type-inference attempts", result.stderr)
+                self.assertEqual([call[1] for call in calls], ["build", "build", "ir"])
                 self.assertFalse(installed)
 
 
@@ -200,7 +240,8 @@ class RealTierBuilds(unittest.TestCase):
                 source.write_text(program)
                 oracle = subprocess.run([sys.executable, str(source)], env=env,
                                         capture_output=True, check=True, timeout=10)
-                raw = subprocess.run(compiler + ["ir", str(source)], cwd=ROOT, env=env,
+                # (a build gives the program's functions line tables, which ir gives where asked)
+                raw = subprocess.run(compiler + ["ir", str(source)], cwd=ROOT, env=env | {"PYSTACHY_DEBUG_LINES": "1"},
                                      capture_output=True, check=True, timeout=30).stdout
                 for tier in ("0", "1", "2"):
                     with self.subTest(program=index, tier=tier):

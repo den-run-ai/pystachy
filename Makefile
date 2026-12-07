@@ -1,16 +1,28 @@
 # Bootstrap: CPython runs pystachy.py on itself (stage 1); that native compiler rebuilds
-# itself (stage 2) and must reproduce its own LLVM IR byte for byte (fixed point).
+# itself (stage 2) and must reproduce its own LLVM IR byte for byte (fixed point). build gives a
+# program line tables unless PYSTACHY_DEBUG_LINES=0, and ir only where PYSTACHY_DEBUG_LINES=1: stage 3
+# asks for them as the builds have them, and must infer the compiler's types in one attempt
+# (tools/self_compile_once.sh).
 PY ?= $(shell command -v python3.13 || command -v python3)
 export PYSTACHY_LLVM ?= $(shell $(PY) -c 'import pystachy; print(pystachy.llvm_dir())')
 COMPILER_SOURCES := pystachy.py lib/_pystachy_cache.py $(wildcard src/*.py src/pystachy_compiler/*.py)
 # Experimental: lower only the temporary first-stage compiler's AOT tier.
 BOOTSTRAP_AOT_OPT ?= 2
+STAGE1_BUILD = PYSTACHY_AOT_OPT="$(BOOTSTRAP_AOT_OPT)" $(PY) pystachy.py build pystachy.py -o build/pystachy1 --emit-ir build/stage1.ll
+# `make stage1` builds only stage 1. BOOTSTRAP_STAGE1=reuse lets a later `make` start from that
+# build/pystachy1 and build/stage1.ll, copied from a job on the same commit and runner type
+# (#1767); every fixed-point check still compares them.
+ifeq ($(BOOTSTRAP_STAGE1),reuse)
+STAGE1_STEP = test -x build/pystachy1 && test -s build/stage1.ll
+else
+STAGE1_STEP = $(STAGE1_BUILD)
+endif
 
 pystachy: $(COMPILER_SOURCES) runtime.c runtime.py $(wildcard ryu/*.c ryu/*.h mpz/*.c)
 	mkdir -p build
-	PYSTACHY_AOT_OPT="$(BOOTSTRAP_AOT_OPT)" $(PY) pystachy.py build pystachy.py -o build/pystachy1 --emit-ir build/stage1.ll
+	$(STAGE1_STEP)
 	PYSTACHY_AOT_OPT=2 build/pystachy1 build pystachy.py -o build/pystachy2 --emit-ir build/stage2.ll
-	build/pystachy2 ir pystachy.py -o build/stage3.ll
+	PYSTACHY_DEBUG_LINES=$${PYSTACHY_DEBUG_LINES:-1} tools/self_compile_once.sh build/pystachy2 build/stage3.ll
 	cmp build/stage1.ll build/stage2.ll && cmp build/stage2.ll build/stage3.ll
 	@echo "fixed point: stage1 == stage2 == stage3 ($$(wc -l < build/stage1.ll) lines of IR)"
 	$(PY) pystachy.py rt runtime.py -o build/rt1.ll
@@ -19,6 +31,11 @@ pystachy: $(COMPILER_SOURCES) runtime.c runtime.py $(wildcard ryu/*.c ryu/*.h mp
 	cmp build/rt1.ll build/rt2.ll && cmp build/rt2.ll build/rt3.ll
 	@echo "fixed point: runtime.py's IR, rt1 == rt2 == rt3 ($$(wc -l < build/rt1.ll) lines)"
 	cp build/pystachy2 pystachy
+
+.PHONY: stage1
+stage1:
+	mkdir -p build
+	$(STAGE1_BUILD)
 
 # FILES: only these cases, e.g. make test FILES="tests/programs/strings/str_*.py tests/errors/runtime/rtmode_*.py"
 test: pystachy
@@ -194,25 +211,28 @@ bench-match: $(BENCH_COMPILER)
 
 # Slots that dict lookups visit for keys that defeat a weak hash (tools/dictprobe.c): deterministic
 # counts, so the run fails above a fixed limit; the timings it prints are for information only
-# (it includes runtime.c, whose hash functions are runtime.py's: llvm-link adds those). It also
-# checks that the collector scans no key table of ints, and those of strs, tuples and objects,
-# and that only dfindc, the probe of CPython-hashed (KTAG) tables, tests entries for a key past 64
-# bits (kbig's -2**63): not dfinds, the probe of every str key, dfindi, that of native int keys, which
-# compares no strs, or dfind's generic one, whose tuple items it compares as dfindc does (keq)
+# (it includes runtime.c, whose dict tables are runtime.py's: llvm-link adds those, and their
+# probes call the counter that it defines). It also checks that the collector scans no key table
+# of ints, and those of strs, tuples and objects, and that only dict_find_ktag, the probe of
+# CPython-hashed (KTAG) tables, tests entries for a key past 64 bits (dict_key_big's -2**63), in
+# the linked module that -O2 makes: not dict_find_str, the probe of every str key, dict_find_int,
+# that of native int keys, which compares no strs, or dict_find_obj, the generic one, whose tuple
+# items it compares as dict_find_ktag does (keq); all four are runtime.py's
 LLVMBIN = $(if $(PYSTACHY_LLVM),"$(PYSTACHY_LLVM)/")
 dictprobe: tools/dictprobe.c runtime.c runtime.py pystachy
 	mkdir -p build
 	./pystachy rt runtime.py -o build/dictprobe-rt.ll
 	$(LLVMBIN)clang -O2 -S -emit-llvm tools/dictprobe.c -o build/dictprobe.ll
 	@if grep -Eq '^define[^@]*@hobj[.(]' build/dictprobe.ll; then echo 'dictprobe: scalar-key hashing must inline hobj' >&2; exit 1; fi
-	@if [ "$$(grep -Ec '^define[^@]*@dfind[cis]?\(' build/dictprobe.ll)" != 4 ]; then echo 'dictprobe: build/dictprobe.ll must define dfind, dfindc, dfindi and dfinds' >&2; exit 1; fi
-	@if sed -n '/^define[^@]*@dfinds(/,/^}/p' build/dictprobe.ll | grep -q -- '-9223372036854775808'; then echo 'dictprobe: the str-key probe (dfinds) must not test entries for wide int keys' >&2; exit 1; fi
-	@if sed -n '/^define[^@]*@dfindi(/,/^}/p' build/dictprobe.ll | grep -Eq '@(bcmp|memcmp|pys_str_eq)\('; then echo 'dictprobe: dfindi, the probe of native int keys, must compare no strs (str keys use dfinds)' >&2; exit 1; fi
-	@if sed -n '/^define[^@]*@dfindi(/,/^}/p' build/dictprobe.ll | grep -q -- '-9223372036854775808'; then echo 'dictprobe: dfindi, the probe of native int keys, must not test entries for wide int keys (hbig)' >&2; exit 1; fi
-	@ktag=$$(sed -n '/^define[^@]*@dfindc(/,/^}/p' build/dictprobe.ll | grep -c -- '-9223372036854775808'); \
-	generic=$$(sed -n '/^define[^@]*@dfind(/,/^}/p' build/dictprobe.ll | grep -c -- '-9223372036854775808'); \
-	if [ "$$ktag" -le "$$generic" ]; then echo "dictprobe: dfindc must test entries for wide int keys, and dfind's generic probe must not: they compare $$ktag and $$generic words with -2**63" >&2; exit 1; fi
+	@if [ "$$(grep -Ec '^define[^@]*@f\.dict_find_(int|str|ktag|obj)\(' build/dictprobe-rt.ll)" != 4 ]; then echo 'dictprobe: build/dictprobe-rt.ll must define dict_find_int, dict_find_str, dict_find_ktag and dict_find_obj' >&2; exit 1; fi
+	@if sed -n '/^define[^@]*@f\.dict_find_str(/,/^}/p' build/dictprobe-rt.ll | grep -q -- '-9223372036854775808'; then echo 'dictprobe: the str-key probe (dict_find_str) must not test entries for wide int keys' >&2; exit 1; fi
+	@if sed -n '/^define[^@]*@f\.dict_find_int(/,/^}/p' build/dictprobe-rt.ll | grep -Eq '@(bcmp|memcmp|pys_str_eq|f\.same_str)\('; then echo 'dictprobe: dict_find_int, the probe of native int keys, must compare no strs (str keys use dict_find_str)' >&2; exit 1; fi
+	@if sed -n '/^define[^@]*@f\.dict_find_int(/,/^}/p' build/dictprobe-rt.ll | grep -q -- '-9223372036854775808'; then echo 'dictprobe: dict_find_int, the probe of native int keys, must not test entries for wide int keys (hbig)' >&2; exit 1; fi
 	$(LLVMBIN)llvm-link build/dictprobe-rt.ll build/dictprobe.ll -o build/dictprobe.bc
+	$(LLVMBIN)opt -O2 -S build/dictprobe.bc -o build/dictprobe-opt.ll
+	@ktag=$$(sed -n '/^define[^@]*@f\.dict_find_ktag(/,/^}/p' build/dictprobe-opt.ll | grep -c -- '-9223372036854775808'); \
+	generic=$$(sed -n '/^define[^@]*@f\.dict_find_obj(/,/^}/p' build/dictprobe-opt.ll | grep -c -- '-9223372036854775808'); \
+	if [ "$$ktag" -le "$$generic" ]; then echo "dictprobe: dict_find_ktag must test entries for wide int keys, and dict_find_obj, the generic probe, must not: they compare $$ktag and $$generic words with -2**63" >&2; exit 1; fi
 	$(LLVMBIN)clang -O2 build/dictprobe.bc -o build/dictprobe -lm
 	build/dictprobe
 	PYSTACHY_GC_STRESS=1 build/dictprobe --hash-cache
@@ -483,6 +503,7 @@ check-fast: lint-python typecheck check-repository
 	$(PY) -m unittest discover -s tools -p test_compiler_pipeline.py
 	$(PY) -m unittest discover -s tools -p test_compiler_stage_admission.py
 	$(PY) -m unittest discover -s tools -p test_compiler_abi_stages.py
+	$(PY) -m unittest discover -s tools -p test_runtime_records.py
 	$(PY) -m unittest discover -s tools -p 'test_lean_boundary*.py'
 	$(PY) -m unittest discover -s tools -p test_lean_access.py
 	$(PY) -m unittest discover -s tools -p test_lean_inline.py
@@ -513,6 +534,7 @@ check-fast: lint-python typecheck check-repository
 check-lean-boundary:
 	cd tools/lean_boundary && lake build
 	$(PY) tools/check_lean_wasm_frame.py
+	$(PY) tools/check_lean_wasm_dispatch.py
 	LEAN_BOUNDARY_REQUIRED=1 $(PY) -m unittest discover -s tools -p 'test_lean_boundary*.py'
 	LEAN_BOUNDARY_REQUIRED=1 $(PY) -m unittest discover -s tools -p test_lean_access.py
 	LEAN_BOUNDARY_REQUIRED=1 $(PY) -m unittest discover -s tools -p test_lean_inline.py

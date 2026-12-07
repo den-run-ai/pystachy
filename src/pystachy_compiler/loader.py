@@ -41,6 +41,7 @@ from src.pystachy_compiler.analysis import (
     own_specials,
     complex_values,
     object_values,
+    percent_values,
     range_values,
     read_names,
     rebound,
@@ -78,6 +79,7 @@ from src.pystachy_compiler.specs import (
     ITERS,
     JSONANY,
     MODNAMES,
+    PERCENT,
     MODULES,
     NOCALL,
     IMPLEMENTATION,
@@ -96,7 +98,7 @@ from src.pystachy_compiler.specs import (
     is_excname,
 )
 from src.pystachy_compiler.syntax import NOKIDS, Node, comp_names, has_kind, mentions, mk, names_in
-from src.pystachy_compiler.utils import clone, int_fits, is_const
+from src.pystachy_compiler.utils import clone, int_fits, is_const, safepoint
 
 
 
@@ -2614,9 +2616,64 @@ def ascii_ident(s: str) -> bool:
     return s != ""
 
 
+class LoadedTables:
+    # the file-index tables Loader.program builds with a program: an inference attempt that reuses
+    # the load starts from them again (driver.compile_program), as one that loads again would
+    def __init__(self) -> None:
+        self.files: list[str] = []
+        self.enums: dict[int, str] = {}
+        self.nested: dict[int, list[str]] = {}
+        self.localwhy: dict[int, str] = {}
+        self.ordered: dict[int, str] = {}
+        self.dynfiles: dict[int, bool] = {}
+        self.idinert: dict[int, bool] = {}
+        self.staticfiles: dict[int, bool] = {}
+        self.intfiles: dict[int, bool] = {}
+        self.intspans: list[list[int]] = []
+
+
+def loaded_tables() -> LoadedTables:
+    t = LoadedTables()
+    t.files = FILES.copy()
+    t.enums = ENUMCLASSES.copy()
+    t.nested = NESTED.copy()
+    t.localwhy = LOCALWHY.copy()
+    t.ordered = ORDERED.copy()
+    t.dynfiles = DYNFILES.copy()
+    t.idinert = IDINERT.copy()
+    t.staticfiles = STATICFILES.copy()
+    t.intfiles = INTFILES.copy()
+    t.intspans = INTSPANS.copy()
+    return t
+
+
+def restore_tables(t: LoadedTables) -> None:
+    FILES.clear()
+    FILES.extend(t.files)
+    ENUMCLASSES.clear()
+    ENUMCLASSES.update(t.enums)
+    NESTED.clear()
+    NESTED.update(t.nested)
+    LOCALWHY.clear()
+    LOCALWHY.update(t.localwhy)
+    ORDERED.clear()
+    ORDERED.update(t.ordered)
+    DYNFILES.clear()
+    DYNFILES.update(t.dynfiles)
+    IDINERT.clear()
+    IDINERT.update(t.idinert)
+    STATICFILES.clear()
+    STATICFILES.update(t.staticfiles)
+    INTFILES.clear()
+    INTFILES.update(t.intfiles)
+    INTSPANS.clear()
+    INTSPANS.extend(t.intspans)
+
+
 class Loader:
     def __init__(self, dirs: list[str]):
         self.dirs = dirs  # the module search path
+        self.platform: str = PLATFORM  # the program's target; a Wasm frontend sets wasi before loading
         self.ext = ""  # pystachy ext: the main program is the extension module of this name (its __name__)
         self.rtmode = False  # runtime.py's module imports are declarations; no module code runs
         self.mods: dict[str, Mod] = {}
@@ -2845,6 +2902,16 @@ class Loader:
             self.order = [self.order[-1]] + self.order[:-1]
             for x in users:
                 x.deps[ITERS] = True
+        dyn = [FILES[k][2:] if FILES[k].startswith("./") else FILES[k] for k in DYNFILES if k < len(FILES)]
+        users = [x for x in self.order if (x.path[2:] if x.path.startswith("./") else x.path) in dyn and percent_values(x.body)] if not self.rtmode and len(self.dirs) > 0 and PERCENT not in self.mods else []
+        if len(users) > 0:
+            # % of an Any value, or of a format only the run time knows, in a module that compiles
+            # Any as dynamic values: lib's printf-style formatting (dyn_percent), whose module
+            # nothing imports where logging does not (as range's)
+            self.load(PERCENT, self.dirs[-1] + "/" + PERCENT + ".py", "")
+            self.order = [self.order[-1]] + self.order[:-1]
+            for x in users:
+                x.deps[PERCENT] = True
         if not self.rtmode and len(self.dirs) > 0 and JSONANY not in self.mods and "json" in self.mods and self.mods["json"].path == self.dirs[-1] + "/json.py" and len(DYNFILES) > 0:
             # json.loads() and json.dumps() of Any values (#779), which the compiler calls in the
             # modules that compile Any as dynamic values (Gen.json_any): lib's, whose module nothing
@@ -3161,6 +3228,7 @@ class Loader:
                 if st.kind == "subclass" and st.s == "_GeneratorContextManager":
                     cm_private_fields(st)
         tb_import(self.parsed[key])
+        safepoint()
         binary_opens(self.parsed[key])
         if not self.rtmode and len(self.dirs) > 0:
             bytearray_import(self.parsed[key])
@@ -3939,6 +4007,8 @@ class Loader:
         p = self.bpath(e) if k == "attr" else ""
         if p.startswith("ffi.") and (p[4:] in CTYPES or p[4:] in ("c_buf", "c_float")):
             return False  # (the same C type as a from-ffi import, including module aliases)
+        if self.rtmode and p == "_rt.Ptr":
+            return False  # (runtime mode's raw address type)
         if p != "" and not p.startswith("typing.") and p != "os.PathLike" and p != "collections.abc" and not (p.startswith("collections.abc.") and p[16:] in ABCS) and p != "dataclasses.KW_ONLY":
             return True  # (a builtin module may lack the attribute)
         return k not in ANNKINDS or (self.kind_of(b) == "v" and not (top and k == "name") and not (k == "name" and self.typevar(e))) or (k == "index" and self.kind_of(b) == "" and b.s in PYBUILTINS and b.kind == "name" and b.s not in GENERICS)
@@ -5147,7 +5217,7 @@ class Loader:
 
     def platform_test(self, m: Mod, e: Node, scope: dict[str, bool]) -> int:
         # a test of the system Pystachy compiles for, which CPython makes as the code runs, with what
-        # the runtime reports: sys.platform == or != a literal str (PLATFORM), in or not in a tuple
+        # the runtime reports: sys.platform == or != a literal str (self.platform), in or not in a tuple
         # or list of those, sys.platform.startswith() of one or a tuple of those, os.name == or != a
         # literal str ("posix") and sys.implementation.name == or != one ("pystachy"): 1 or 0; -1
         # for anything else
@@ -5156,14 +5226,14 @@ class Loader:
             for x in e.kids[1].kids:
                 if x.kind != "str":
                     return -1
-                if x.s == PLATFORM:
+                if x.s == self.platform:
                     r = 1
             return r if e.s == "in" else 1 - r
         if e.kind == "cmp" and (e.s == "==" or e.s == "!=") and e.kids[1].kind == "str" and e.kids[0].kind == "attr":
             a = e.kids[0]
             r = -1
             if self.is_platform(m, a, scope):
-                r = 1 if e.kids[1].s == PLATFORM else 0
+                r = 1 if e.kids[1].s == self.platform else 0
             elif a.s == "name" and a.kids[0].kind == "name" and self.special(m, a.kids[0].s, scope) == "os":
                 r = 1 if e.kids[1].s == OSCONST["os.name"] else 0
             elif a.s == "name" and a.kids[0].kind == "attr" and a.kids[0].s == "implementation" and a.kids[0].kids[0].kind == "name" and self.special(m, a.kids[0].kids[0].s, scope) == "sys":
@@ -5174,7 +5244,7 @@ class Loader:
             for x in e.kids[1].kids if e.kids[1].kind == "tuple" else [e.kids[1]]:
                 if x.kind != "str":
                     return -1
-                if PLATFORM.startswith(x.s):
+                if self.platform.startswith(x.s):
                     r = 1
             return r
         return -1
@@ -5501,16 +5571,38 @@ class Loader:
                 names.append(a.s)
                 flags[-1] = self.import_binds(m, a.s, infn)
             elif a.s == "*":
-                for x in self.public(src):
-                    mine = self.rebinds(m, src, x, x, infn)  # (a def or class statement of m binds x)
+                exported = self.public(src)
+                added: list[str] = []
+                changes = 0
+                if src.done and not infn and src.kinds.get("__all__", "") == "v" and (src.pdir == "" or has_all(src.body.kids)):
+                    changes = self.export_changes(src.body.kids, added, False)
+                # Conditional assignment can remove a public name. A conditional extension
+                # only adds names to the unconditional exports.
+                candidates = exported + [x for x in added if x not in exported] if changes > 0 else exported
+                for x in candidates:
+                    guarded = False
+                    if changes > 0 and (changes == 2 or x not in exported):
+                        guarded = src.kinds.get(x, "") == "v" and x in src.sure and m.kinds.get(x, "v") == "v"
+                        if x not in exported and (not guarded or not self.can_add_export(m, src, x)):
+                            # Introducing a second possible type for an existing destination
+                            # can reject code that uses its original type on the untaken path.
+                            continue
+                    mine = self.rebinds(m, src, x, x, infn)
                     k = src.kinds[x] if mine else self.take(m, src, x, x, infn, keep, inits, copies, line)
+                    if guarded:
+                        name = src.q + "__all__"
+                        member = mk("cmp", "in", line, [mk("str", x, line, []), mk("name", name, line, [])])
+                        if changes == 2:
+                            bound = mk("exportbound", name, line, [])
+                            member = mk("ifexp", "", line, [bound, member, mk("False" if x.startswith("_") else "True", "", line, [])])
+                        copies[-1] = mk("if", "", line, [member, mk("block", "", line, [copies[-1]]), mk("block", "", line, [])])
                     took.append(" " if mine else x if k != "v" else "")
                     # Aliases may acquire a flag only after late_aliases. Other imports check
                     # only existing source flags: from . import submodule must not check the
                     # destination flag that this same statement will create in its package.
                     key = f"{src.name}  {x}"
                     checks.append(f"?{src.name} {x}" if k.startswith("a:") else f"{self.fragile[key]} {x} I" if k != "v" and key in self.fragile else "")
-                    if not mine:
+                    if not mine and not guarded:
                         names.append(x)
                 if src.pdir != "" and not has_all(src.body.kids):
                     self.stars.append(mk("star", "", line, [mk("str", src.name, line, [])]))
@@ -5609,6 +5701,65 @@ class Loader:
         if base == "":
             fail("attempted relative import beyond top-level package", line)
         return base + "." + path if path != "" else base
+
+    def can_add_export(self, m: Mod, src: Mod, name: str) -> bool:
+        # A conditional addition can introduce a variable or recopy the same source
+        # variable. Neither case widens a binding already used at another type.
+        if name in PYBUILTINS:
+            return False
+        if name not in m.kinds:
+            return True
+        scope = "@" + m.name
+        if scope + " " + name not in self.vtook:
+            return False
+        for take in self.vtaken:
+            if take.s == name and take.kids[4].s == scope and (take.kids[0].s != src.name or take.kids[1].s != name):
+                return False
+        return True
+
+    def export_changes(self, body: list[Node], out: list[str], branch: bool) -> int:
+        # 2 if a branch may replace __all__, 1 if it only extends it, 0 if neither,
+        # -1 for bindings outside this model. Membership is tested in the live list.
+        changes = 0
+        for st in body:
+            if st.kind == "if" or st.kind == "try":
+                for child in st.kids:
+                    block = child.kids[1] if child.kind == "except" else child
+                    if block.kind == "block":
+                        nested = self.export_changes(block.kids, out, True)
+                        if nested < 0:
+                            return -1
+                        changes = max(changes, nested)
+                continue
+            if not names_name(st, "__all__"):
+                continue
+            items: list[Node] = []
+            if (st.kind == "assign" or (st.kind == "augassign" and st.s == "+")) and len(st.kids) == 2 and st.kids[0].kind == "name" and st.kids[0].s == "__all__":
+                seq = st.kids[1]
+                if seq.kind != "list" or len(seq.kids) == 0:
+                    return -1
+                items = seq.kids
+            elif st.kind == "expr" and st.kids[0].kind == "call" and len(st.kids[0].kids) == 2:
+                call = st.kids[0]
+                method = call.kids[0]
+                if method.kind != "attr" or method.kids[0].kind != "name" or method.kids[0].s != "__all__":
+                    return -1
+                if method.s == "append":
+                    items = [call.kids[1]]
+                elif method.s == "extend" and call.kids[1].kind == "list":
+                    items = call.kids[1].kids
+                else:
+                    return -1
+            else:
+                return -1
+            for item in items:
+                if item.kind != "str":
+                    return -1
+                if branch and item.s not in out:
+                    out.append(item.s)
+            if branch:
+                changes = max(changes, 2 if st.kind == "assign" else 1)
+        return changes
 
     def public(self, src: Mod) -> list[str]:
         # the names from src import * takes: those __all__ lists, else the names not starting with _

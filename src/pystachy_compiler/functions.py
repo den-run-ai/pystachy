@@ -2,14 +2,16 @@
 from __future__ import annotations
 from src.pystachy_compiler.analysis import globals_in, inert_input_sites, lambda_flags, local_names, nonlocal_decls, numeric_statement, numeric_return_names, str_appends, targets
 from src.pystachy_compiler.diagnostics import Rejoin, int_program
-from src.pystachy_compiler.ir import Blk, IFn, Try, Val
+from src.pystachy_compiler.ir import IFn, Try, Val
 from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.local_versions import local_versions
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.optimizations import recursion_unsnapshot
-from src.pystachy_compiler.specs import BIG, CTYPES, NONEVAR, RTSYM
-from src.pystachy_compiler.syntax import Node, mk
+from src.pystachy_compiler.specs import BIG, CTYPES, NONEVAR, RTPTR, RTSYM
+from src.pystachy_compiler.syntax import Node, mk, put_kid, put_kids
+from src.pystachy_compiler.variables import inferred_container_signature
 from src.pystachy_compiler.utils import (
+    two_words,
     RtFn,
     clone,
     closure_default_slots,
@@ -27,6 +29,7 @@ from src.pystachy_compiler.utils import (
 
 def gen_enter(self, f: FnInfo, body: list[Node]) -> None:
     # the code generator's state at the start of function f, whose statements are body
+    inferred_container_signature(self, f)
     self.fn = IFn(f)
     self.fn.located = True  # (each op it adds takes the line being compiled: Gen.add)
     self.blk = self.fn.blocks[0]
@@ -85,7 +88,6 @@ def gen_enter(self, f: FnInfo, body: list[Node]) -> None:
     self.reflcopies = 1
     self.stmtexpr = None
     self.dmemo = []
-    self.dmemot = []
     self.curfn = f
     self.line = f.node.line
     if not self.modlevel:
@@ -108,8 +110,14 @@ def gen_materialize(self, f: FnInfo) -> None:
     if not f.pending:
         return
     f.pending = False
-    f.node.kids[2] = clone(f.orig.kids[2])
-    rename(f.node.kids[2], f.orig.kids[0].kids[0].s, f.cls)
+    self.materialized.append(f)  # (a back-out makes it pending again, as its body's writes are undone: tried_back)
+    put_kid(f.node, 2, clone(f.orig.kids[2]))
+    c = f.cls
+    if c in self.classes and self.classes[c].origin in self.classes:
+        # (a specialization's: its template's name, as in the methods declared from the
+        # template's own defs, whose cls(...) makes the specialization that fits the arguments)
+        c = self.classes[c].origin
+    rename(f.node.kids[2], f.orig.kids[0].kids[0].s, c)
     mod = self.flowmod
     self.flowmod = f.mod
     ctx = self.flowctx[f.mod]
@@ -120,6 +128,7 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
     if f.pending:
         self.materialize(f)
         body = f.node.kids[2].kids
+    declnode = f.node  # (its declaration's, which a back-out gives back: tried_back)
     if not self.modlevel and not self.rtmode and len(f.node.kids) >= 3:
         versioned = local_versions(f, body)
         # Template instances share their declaration. Mark this instance's
@@ -130,14 +139,20 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
             # another copy of the statements it replaces)
             block = f.node.kids[2]
             kept = block.kids
-            block.kids = []
+            put_kids(block, [])
             f.node = clone(f.node)
-            block.kids = kept
-            f.node.kids[2].kids = body
+            put_kids(block, kept)
+            put_kids(f.node.kids[2], body)
     if f.cls != "" and self.classes[f.cls].bad != "":
         self.err(self.classes[f.cls].bad)
     if f.bad != "" and not f.generic:
         self.err(f.bad)
+    self.compiled_fns.append(f)
+    self.compiled_ret.append(f.ret)
+    self.compiled_noret.append(f.noret)
+    self.compiled_node.append(declnode)
+    self.compiled_scalar.append(f.scalar_args)
+    self.compiled_only.append(f.scalar_only)
     self.compiled[f.ll] = True
     self.building[f.ll] = True
     sel = self.selfcls
@@ -148,15 +163,34 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
     asked = self.dyn_asked(f)
     before = self.replay_state()
     declared = len(self.rtfns)
-    self.function_body(f, body)
+    start = self.tried()
+    while True:
+        try:
+            self.function_body(f, body)
+            break
+        except Rejoin as retry:
+            # (an optional attempt in its body failed: the body again, with that attempt declined
+            # from where its compile started, see redeclined; not a module's code, whose
+            # declarations and global stores nothing takes back: the program's next pass instead)
+            if f.name == "<module>" or not self.redeclined(start, retry):
+                raise
+            self.building[f.ll] = True
+            self.compiled[f.ll] = True
+            self.selfcls = ""
+            f.ret = ret
+            f.noret = noret
+            start = self.tried()
+            before = self.replay_state()
+    widened = False
     while self.dyn_again(f, asked):
         # (an Any value reached storage that its first value typed, in a module that compiles
         # Any so: again, with that storage dynamic from the start, see dyn_widen)
         f.ret = "dyn" if f.ll in self.dynrets else ret
         f.noret = noret
         asked = self.dyn_asked(f)
+        widened = True
         self.function_body(f, body)
-    if len(self.newhints) > 0 and self.local_again(f, before):
+    if len(self.newhints) > 0 and not widened and self.local_again(f, before):
         f.ret = ret
         f.noret = noret
         # (the discarded body's runtime functions are declared again where the retry uses them,
@@ -164,12 +198,19 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
         for k in list(self.rtfns)[declared:]:
             del self.rtfns[k]
         self.function_body(f, body)
-        if self.replay_state() != before or f.ll in self.retseen or f.ll in self.dynseen:
-            raise Rejoin()  # the retry itself discovered a dependent layout or signature
+        if self.replay_state() != before or f.ll in self.retseen or f.ll in self.dynseen or self.dyn_asked(f) != asked:
+            raise Rejoin()  # the retry itself discovered a dependent layout, signature or Any storage
         prefix = self.fnkey(f) + "|"
         for name in self.ltype:
             key = prefix + name
             if key in self.newhints and self.hints.get(key, "") == self.newhints[key] and self.ltype[name] == self.newhints[key]:
+                del self.newhints[key]
+        key = prefix + "return"
+        if key in self.newhints and self.hints.get(key, "") == self.newhints[key] and f.ret == self.newhints[key]:
+            del self.newhints[key]
+        for name in self.ltype:
+            key = "none:" + prefix + name
+            if key in self.newhints and self.hints.get(key, "") == self.newhints[key]:
                 del self.newhints[key]
     del self.building[f.ll]
     self.selfcls = sel
@@ -178,12 +219,23 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
     if sites is not None and not all(sites.values()):
         self.identity_event(f"hinted call of {f.name}()")
     self.number_casts()  # (after its last value: gen_cast)
+    self.settle(self.fn, False)  # (the values of empty containers, which instantiate reads)
     self.instantiate(self.fn)
+    self.settle(self.fn, True)  # (what instantiate left open, and the runtime's words)
     self.fn.n = self.n
     self.fn.build.otherbinds = None  # the binding index is needed only while building this function
     self.fns.append(self.fn)
 
 def gen_numeric_proof(self, f: FnInfo, body: list[Node]) -> None:
+    was = (1 if f.scalar_only else 0) + (2 if f.scalar_args else 0)
+    gen_numeric_flags(self, f, body)
+    if (1 if f.scalar_only else 0) + (2 if f.scalar_args else 0) != was:
+        # (a call's proof of another function, which a back-out gives back: tried_back)
+        self.scalog_f.append(f)
+        self.scalog_old.append(was)
+
+
+def gen_numeric_flags(self, f: FnInfo, body: list[Node]) -> None:
     f.scalar_only = False
     f.scalar_args = False
     f.idnames = {}
@@ -437,33 +489,22 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
             # (a template's function that ends without a return, or one returning T | None: None;
             # also C | None for a class C, whose type, C's, includes None without showing it)
             self.ret_(Val("null", f.ret))
-            if len(self.fn.cold) > 0:
-                # the jump to the first cold block that follows is a block of its own, which
-                # LLVM starts after a terminator, without a label
-                self.blk = Blk("")
-                self.fn.blocks.append(self.blk)
-                self.term = False
         else:
             self.raise_("RuntimeError", self.sconst(f"{short(f.name)}() ended without returning a value"))
-    # One raise block serves every check of its message (guard). With line tables, it is the line
-    # of those checks where they share one, else line 0, as LLVM numbers code merged from several
-    # lines; never the line of the statement the function happens to end with
-    checklines: dict[str, int] = {}
-    if self.source_lines.enabled:
-        for cb in self.fn.blocks:
-            for chk in cb.code:
-                if chk.op == "check":
-                    ck = chk.x if chk.x != "" else chk.s
-                    checklines[ck] = chk.line if ck not in checklines or checklines[ck] == chk.line else 0
+    # One raise block serves every check of its message (guard). With line tables, one serves the
+    # checks of a line, whose line it has (its key's last line); never the line of the statement the
+    # function happens to end with
     ended = self.line
     for key in self.fn.cold:
         self.place(self.fn.cold[key])
-        if self.source_lines.enabled:
-            self.line = checklines[key] if key in checklines else 0
         msg = key
         if key in self.fn.coldh:
             self.blk.handler = self.fn.coldh[key]
             msg = key[len(self.fn.coldh[key]) + 1 :]
+        at = msg.find("\n")
+        if at >= 0:
+            self.line = int(msg[at + 1 :])
+            msg = msg[:at]
         i = msg.find(": ")
         self.raise_(msg[:i], self.sconst(msg[i + 2 :]))
     self.line = ended
@@ -473,7 +514,7 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
         for t in f.ptypes + [f.ret]:
             if t == "bool" or t == "":
                 self.err(f"runtime function {f.name}() takes or returns {typestr(t) if t != '' else 'an untyped value'}: the runtime ABI passes bools as int")
-        have = [lt(f.ret)] + [lt(f.ptypes[j]) for j in self.fn.ps]
+        have = ["{i64, ptr}" if two_words(f, self.rtmode) else lt(f.ret)] + [lt(f.ptypes[j]) for j in self.fn.ps]
         if f.ll[1:] in RTSYM and have != RtFn(RTSYM[f.ll[1:]]).ll:
             want = RtFn(RTSYM[f.ll[1:]]).ll
             self.err(f"{f.name}() is defined as {have[0]}({', '.join(have[1:])}), but the compiler calls it as {want[0]}({', '.join(want[1:])}) (RUNTIME's {RTSYM[f.ll[1:]]})")
@@ -562,7 +603,7 @@ def gen_untold(self, f: FnInfo, ts: list[str], how: str) -> None:
     # passes those alone
     if f.ll[1:] not in RTSYM:
         for t in ts:
-            if t not in ("int", "float", "str", "None"):
-                self.err(f"{f.name}() is {how} with {typestr(t)}, which RUNTIME has no entry to check: a function of runtime mode that the compiler does not call takes and returns int, float, str or None")
+            if t not in ("int", "float", "str", "None", RTPTR):
+                self.err(f"{f.name}() is {how} with {typestr(t)}, which RUNTIME has no entry to check: a function of runtime mode that the compiler does not call takes and returns int, float, str, _rt.Ptr or None")
 
 # ---- lowering: an IFn as LLVM text

@@ -108,7 +108,9 @@ A traceback containing that message does not pass. Syntax cases also exercise th
 
 `tests/deviations/*.py` use hand-written expectations for the
 [documented differences](language/compatibility.md#deviations-from-cpython). They are kept apart
-from CPython-recorded outputs. The suite covers language behavior, compiler diagnostics,
+from CPython-recorded outputs. An executable's traceback, which names the checkout's files, is
+removed before the comparison, so an uncaught error's expectation is its last line. The suite
+covers language behavior, compiler diagnostics,
 library APIs, upstream-derived cases, files, exceptions and collector stress. Exact current
 counts come from the files and the verification report, rather than a fixed number in this guide.
 
@@ -208,14 +210,37 @@ Use `FILES="..."` to select cases; otherwise the corpus includes the compiler, r
 differential tests, deviations, benchmarks and compile-only IR probes.
 
 The oracle compares emitted IR byte for byte, rejection messages and exit statuses.
-It normalizes each compiler's own library prefix to `lib/` in diagnostic source locations;
-diagnostic text, line numbers, unrelated paths and IR remain significant. Each compiler
+It normalizes each compiler's own library prefix to `lib/` in diagnostic source locations.
+In IR, a string constant whose text is the compiler's real library directory, its home, a
+library module's file or the `ImportError` message naming one becomes `<lib>` or `<home>`,
+with the constant's sizes recomputed. No compiler emits those placeholders, so a relative
+path where the other compiler embeds a real one still differs. Diagnostic text, line
+numbers, unrelated paths and other IR remain significant. Each compiler
 still reads its own library and runtime inputs. Direct executables and Python script
 commands have their homes recognized; unfamiliar wrappers keep raw comparisons.
 Messages with quoted library paths or ambiguous quoting also stay raw so normalization
-cannot hide a change to diagnostic prose.
+cannot hide a change to diagnostic prose; possessives such as `CPython's` and `f()'s` are
+prose, not quotes.
 Use it when a refactor should preserve code generation. An intentional optimization can
 change IR and needs behavioral tests instead.
+
+## Inference restarts
+
+A restart compiles the whole program again ([bootstrap](internals.md#bootstrap)). The
+hosted `python3 tools/inference_restarts.py --record OUT.json [FILE.py ...]` compiles each
+file as `pystachy ir` does, `--jobs` at a time (default: `pystachy.py` and
+`tests/programs/*/*.py`), and records each restart's cause, what the attempt found and how
+long each attempt took. It also records the choices the last attempt compiled with: the join
+hints, declined specializations, wanted narrowings, admitted hierarchies and the identity,
+class-box, exception-handling and optional-import settings. A single inference pass must
+reproduce that state ([#1804](https://github.com/den-run-ai/pystachy/issues/1804)).
+`--summary REC.json` counts restarts by cause and the share of hosted compile time that
+discarded attempts took. `--compare BASE.json HEAD.json` names the programs whose attempts
+or final state differ and exits 1 if any needs more attempts. Record the base in a checkout
+of its own commit, as `irsame` builds its own reference compiler. `--oracle OUT.json [FILE.py
+...]` compiles each file that restarts once more, in a fresh process and one attempt, from the
+facts its last attempt compiled with (`driver.Facts`), and exits 1 unless the IR is the same:
+those facts must be all that an attempt depends on.
 
 `make check-ir` verifies typed-IR structure, LLVM acceptance, and the effect summaries,
 runtime calls, function attributes, field TBAA tags or calls of compiled functions recorded for
@@ -453,11 +478,11 @@ The [CI workflow](../.github/workflows/ci.yml) runs on pull requests (including 
 to `main` and manual dispatch. Pull requests test the branch merged with the then-current
 `main`. A newer PR push cancels its previous run; commits on `main` run to completion.
 Markdown/docs-only PRs run Lint and submission format checks plus a lightweight
-`Verification` check. The legacy DCO job always skips pending branch settings. The x86-64
-bootstrap worker classifies the tested merge commit's changes against its base. The
-documentation plan skips toolchain setup, builds and verification/variant workers.
-The full-only qualification job skips on every PR. Renaming a source file into `docs/`
-still selects code verification.
+`Verification` check. The legacy DCO job always skips, preserving its required check name.
+The x86-64 bootstrap worker classifies the tested merge commit's
+changes against its base. The documentation plan skips toolchain setup, builds and
+verification/variant workers. The full-only qualification job skips on every PR.
+Renaming a source file into `docs/` still selects code verification.
 Classification verifies the immutable event merge SHA and its PR-head parent. If
 GitHub generated that merge against a newer base than the event payload records,
 CI requires code verification and uses the validated merge's first parent for changed-case
@@ -616,26 +641,26 @@ for setup, reporting and artifact upload. A budget-limited report is marked inco
 ### PR budget
 
 A code PR can create **19 workflow job rows**, including the skipped full-only qualification
-and legacy DCO jobs, plus the submission format job. Its separate `Submission format` commit
-status uses no runner. Lint enforces at most **19 jobs across all PR workflows**, **four native
-AOT shards and two workers per other task group**, and **15 minutes per job**
+and legacy DCO jobs, plus the submission format job. Lint enforces at most **19 jobs across
+all PR workflows**, **four native AOT shards and two workers per other task group**, and
+**15 minutes per job**
 (`tools/test_workflow_limits.py`). Path filters cannot hide a matrix
 from the budget. Each test runner uses at most four processes within its worker.
 
 | PR work | Jobs | Coverage |
 |---|---:|---|
-| Linux bootstrap | 1 | x86-64 compiler/runtime fixed points and verified compiler bundle. |
-| Hosted | 1 | Every corpus case: hosted/native IR, diagnostics and check parity; hosted driver end-to-end strata. |
-| Native AOT | 4 | Disjoint quarters of the **complete** corpus in AOT; the third worker then runs both runtime-cache checks, side by side, and the fourth checks scaling's second half. |
+| Linux bootstrap | 1 | x86-64 compiler/runtime fixed points, one inference attempt for the compiler's source and verified compiler bundle. |
+| Hosted | 1 | Half of the corpus (even positions): hosted/native IR, diagnostics and check parity; hosted driver end-to-end strata. The first safety worker compares the other half first, since one job neared 15 minutes. |
+| Native AOT | 4 | Disjoint quarters of the **complete** corpus in AOT; the second worker then runs the bounded Lean null/union proofs and native thread-stack controls, the third both runtime-cache checks, side by side, and the fourth checks scaling's second half. |
 | Native JIT and variants | 2 | Disjoint halves of the **complete** corpus in JIT, then seven sampled configurations split across the same workers; the first then checks native program-cache invalidation and execution, the second runtime ABI, cache and GC controls. |
 | Safety | 2 | Representative and changed cases: optimizer off, Python-free rebuild, UBSan rebuild, JIT/AOT GC stress; generated ASan controls on the second worker. |
 | Opt-in compatibility | 1 | Selected programs with dynamic `Any` and promoting ints, against fresh CPython oracles; shared pytest example APIs and native runner qualification. |
-| Contracts | 1 | Complete IR/runtime/FFI and behavioral contract checks; bounded Lean null/union proofs. |
+| Contracts | 1 | Complete IR/runtime/FFI and behavioral contract checks. |
 | Compiler GC | 1 | Collector-stressed self-compilation, alone in its job within its own 10-minute bound. |
 | Benchmarks and scaling | 1 | Correctness, scaling's first half, BLAS and large upstream regex. |
-| Full-only qualification | 1 skipped | O1 bootstrap comparison and native archive smoke run on main/manual CI. |
+| Full-only qualification | 1 skipped | O0 bootstrap comparison and native archive smoke run on main/manual CI. |
 | `Verification` | 1 | Confirms the selected plan. For code PRs, checks reports, profiles, selection manifests, counts and job results. |
-| Lint, legacy check and submission format | 3 | Lint includes CPython port preservation and selected Lean kernel/checker controls. DCO always skips; submission format validates metadata and sends an acknowledgment reminder. |
+| Lint, legacy check and submission format | 3 | Lint includes CPython port preservation and selected Lean kernel/checker controls. DCO always skips; submission format validates the title and description. |
 
 `VERIFY_PROFILE=pr tests/verify.sh GROUP` selects this plan; plain `make verify` stays exhaustive.
 `tools/ci_sample.py` selects deterministic representatives and changed/new cases, including
@@ -650,8 +675,9 @@ workflow run and artifact hashes. Runtime caches stay private; Python-free and s
 remain independent. Pip downloads are cached by the pinned dependency files.
 The separate full-run qualification job reuses that run's x86-64 bundle and runs
 `python3 tools/check_bootstrap_tier.py build/ci-bootstrap`.
-It forces the production Make recipe to rebuild with an O1 temporary compiler and an O2 final
-compiler, using the same checkout and a private runtime cache. All three compiler and all three
+It forces the production Make recipe to rebuild with an O0 temporary compiler and an O2 final
+compiler, using the same checkout and a private runtime cache, with `PYSTACHY_DEBUG_LINES=0` because
+the bundle's `ir` stages have no line tables. All three compiler and all three
 runtime witnesses must match the standard bundle byte for byte; no path normalization is used.
 The check revalidates source, toolchain and run identity after the build and requires the standard
 bundle and verification report to remain unchanged. Consumers continue using the standard O2
@@ -683,7 +709,7 @@ benchmark correctness, and Lint checks CPython port preservation. The full group
 
 | Group | Work after bootstrap |
 |---|---|
-| `hosted` | The CPython-hosted compiler against stage 2 on every corpus case: identical IR, messages and exit status (`tools/irsame.sh`) and `check` results (`tools/irsame.sh --check`); one case in 64 and a program of each hosted-driver path after the IR also run end to end, JIT and AOT. |
+| `hosted` | The CPython-hosted compiler against stage 2 on every corpus case, in two halves (`tests-cpython` and `tests-cpython-1`): identical IR, messages and exit status (`tools/irsame.sh`) and `check` results (`tools/irsame.sh --check`); one case in 64 and a program of each hosted-driver path after the IR also run end to end, JIT and AOT. |
 | `native-0`, `native-1`, `native-2` | Three disjoint thirds of the native differential suite, JIT and AOT. |
 | `opt-off-0`, `opt-off-1`, `opt-off-2` | Three disjoint thirds of the native suite with IR optimizations disabled. |
 | `python-free-0`, `python-free-1`, `python-free-2`, `python-free-3` | Rebuild with no Python on `PATH`; four disjoint quarters of the suite with that compiler. |
@@ -705,10 +731,10 @@ are unchanged. The PR matrix retains its existing groups and budget.
 A failed group leaves the others running. The aggregate checks are
 `make verify (Linux x86-64, LLVM 18, Python 3.13)` and
 `make verify (Linux ARM64, LLVM 18, Python 3.13)`. For pull requests, maintainers
-verify `Verification` and `make lint (ruff, shellcheck, clang -Wall -Wextra)` on the
-current revision before merging. Branch protection requires both checks, including
-for administrators. Remove the retired DCO check in GitHub settings; until then it
-remains as an always-skipped compatibility job.
+verify `Verification`, `make lint (ruff, shellcheck, clang -Wall -Wextra)` and
+`Submission format` on the current revision before merging. Branch protection should
+require all three checks, including for administrators. The legacy DCO check remains
+always skipped so its existing branch-protection requirement can stay in place.
 [Issue #766](https://github.com/den-run-ai/pystachy/issues/766) records the enforcement
 work; [CONTRIBUTING.md](../CONTRIBUTING.md#ai-assistance-and-review) describes the
 review and submission requirements.
@@ -897,7 +923,10 @@ shards and Python-free four, retaining their complete corpus and mode counts. Th
 still needs repeated CI timing evidence for the headroom target; the 15-minute job limit is unchanged.
 The CPython-hosted compiler is checked by identity rather than by executing its output again:
 `hosted` requires its IR (`rt` for `rtmode_*` cases, with the IR check on), every message and the
-exit status to equal stage 2's for every case (`sources.corpus_cases`), and its `check` results
+exit status to equal stage 2's for every case (`sources.corpus_cases`): `tests-cpython` compares the
+cases at even positions of the corpus in C order and `tests-cpython-1` the others, and the gate
+requires each half's count (`HOSTED_IR_SHARDS`). A PR runs `tests-cpython-1` first in `safety-0`,
+because the whole comparison took 9.5 to 15.3 minutes of one 15-minute job. It requires its `check` results
 for every `syntax_*` case (`sources.syntax_cases`; both counted in `tests/corpus.sh`'s corpus), each
 comparison in a worker per CPU. The LLVM tools build the same program from the
 same IR, and the `native-*` groups run every case's stage-2 output in JIT and AOT, so executing
@@ -1029,12 +1058,22 @@ When Lean validation is selected, Lint builds and audits the pinned checker firs
 `make check-fast` then runs all boundary test groups once with missing checkers treated as
 errors. Ordinary local `make check-fast` retains its existing optional Lean behavior.
 `make check-fast lint` and the verification-harness and compiler-state control suites
-overlap as three isolated processes, which keeps Lint well inside its 15 minutes
-([#1525](https://github.com/den-run-ai/pystachy/issues/1525)). Lint waits for all three,
-prints their logs separately in that order and fails if any suite fails; the same
-coverage runs for documentation PRs, main and manual runs. The coordinator preserves
-normal SIGINT handling, cancels every process group and reaps the suite processes
-before returning from SIGINT or SIGTERM cancellation.
+start first as three isolated processes. Every other Lint command, `make check-recordings`
+included, is a queued task in the same step; [`tools/lint_controls.py`](../tools/lint_controls.py)
+runs at most four at once, longest first, so the queue fills CPUs as suites finish and keeps
+Lint well inside its 15 minutes ([#1525](https://github.com/den-run-ai/pystachy/issues/1525)).
+Lint runs every task even after a failure, prints the logs separately in command order,
+reports each task's time and result on standard error, and fails if any command fails; the
+same coverage runs for documentation PRs, main and manual runs. The coordinator preserves
+normal SIGINT handling, starts no queued task after cancellation, cancels every process
+group and reaps the suite processes before returning from SIGINT or SIGTERM cancellation.
+
+The verification-harness tests run the real `tests/verify.sh` and Makefile bootstrap with
+compiler doubles. The doubles take their bootstrap stage (`build`, the fixed points' `ir`
+and `rt`, and stage 3's one inference attempt) and the scripts the bootstrap runs from
+`tools/verify_doubles.py`; `tools/test_verify_doubles.py` checks both against
+`tools/self_compile_once.sh`, `tests/verify.sh` and the Makefile. A change to the
+bootstrap's interface is then made in that module, not in each double.
 
 Generated-user and generated-runtime ASan controls run in the existing x86-64
 `safety-1` worker on code PRs and `gc-jit-0` on main pushes and manual runs, using
@@ -1083,7 +1122,7 @@ bounds and live, followed by `make check-lean-int` for promoting-integer
 `lean-corpus.json` and `lean-int.json`. Full-run x86 `scaling`
 runs `make check-lean-storage` for [storage guards](../tools/lean_boundary/STORAGE.md),
 including programs that import opted-in modules, and upload `lean-storage.json`.
-Code PRs and full CI retain `make check-lean-guards` in the x86 `contracts` group on the explicit
+Code PRs run `make check-lean-guards` in the x86 `native-aot-1` job, and full CI in `contracts`, on the explicit
 `null_guards.py`, `null_reloads.py`, `union_effects.py`, `union_guards.py`, `union_split.py`,
 `union_memory.py`, `union_defaults.py`, `gc_arrays.py` and `field_init.py` examples, uploading
 `lean-guards.json`. The selection and its limits are recorded in
@@ -1124,7 +1163,10 @@ intrinsics. It does not replace bootstrap, IR parity or runtime verification.
 
 On `main` and manual dispatch, the [Installation workflow](../.github/workflows/install.yml)
 builds on Ubuntu x86-64/ARM64 and macOS ARM64/x86-64, then runs hosted/native JIT/AOT
-installation smoke (`tools/install_smoke.py`). Both Linux smoke jobs and the macOS
+installation smoke (`tools/install_smoke.py`). On macOS x86-64 a separate job runs the
+hosted first stage (`make stage1`), and the smoke job finishes that bootstrap with
+`BOOTSTRAP_STAGE1=reuse`, checking both fixed points, so each job fits its 15 minutes
+([#1767](https://github.com/den-run-ai/pystachy/issues/1767)). Both Linux smoke jobs and the macOS
 ARM64 smoke job also check the optional [netio bridge](../examples/netio/README.md)
 with the freshly built compiler. All twelve
 socket/readiness scenarios and the completion-order pipe drain run against
@@ -1140,7 +1182,7 @@ compiler with pip and uv from the exact GitHub commit and verify JIT/AOT outside
 (`tools/compiler_install_smoke.py`). The [Packages workflow](../.github/workflows/packages.yml)
 builds the example and ports source wheels and runs them under CPython, JIT and AOT
 (`tools/package_smoke.py`) on `main` and manual dispatch. Full CI's separate qualification
-job runs release unit tests and native archive smoke after the O1 bootstrap comparison,
+job runs release unit tests and native archive smoke after the O0 bootstrap comparison,
 using the original verified O2 compiler for the archive. Distribution checks stay outside
 PRs; both Linux architectures retain full FFI, stack, ABI, JIT-runner and cache coverage
 in the main/manual verification matrix. The
@@ -1153,7 +1195,10 @@ and on relevant `main` pushes; no check requires it; [reading coverage](#reading
 does the [Variants workflow](../.github/workflows/variants.yml), which
 [configuration variants](#configuration-variants) describes, and the
 [Python versions workflow](../.github/workflows/python-versions.yml), which
-[other CPython versions](#other-cpython-versions) describes.
+[other CPython versions](#other-cpython-versions) describes. The
+[Wasm corpus workflow](../.github/workflows/wasm-corpus.yml) runs daily and manually, and no check
+requires it either: six shards compare every program in both Wasm modes with
+[the known differences](../wasm/README.md#checking-the-whole-corpus), where PR CI builds a few dozen.
 
 The [LLVM toolchain workflow](../.github/workflows/llvm-toolchain.yml) runs only when a person
 dispatches it, apart from PR CI; no check requires it. Compiling LLVM and clang
@@ -1174,11 +1219,17 @@ with the hosted compiler, JIT/AOT, GC stress and a sanitized standalone C probe.
 The [manylinux workflow](../.github/workflows/manylinux.yml) also runs apart from PR CI;
 [older glibc](#older-glibc) describes it.
 
-Contributions use the [contribution-rights policy](../CONTRIBUTING.md#contribution-rights)
-without DCO certification. The existing submission bot sends a one-time,
-non-blocking rights/guidelines/AI acknowledgment reminder on new PRs. The legacy
-DCO workflow always skips; remove it after deleting its required status in
-GitHub branch protection settings.
+Contributions use the [contribution-rights policy](../CONTRIBUTING.md#contribution-rights);
+no workflow certifies or records them. No workflow uses `pull_request_target`, which
+GitHub [blocks by default](https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2/)
+in public repositories from 2 December 2026 (`test_workflow_limits.py` keeps it out).
+The [submission workflow](../.github/workflows/submissions.yml) runs on `pull_request`
+with a read-only token for both same-repository and fork PRs; its job's `Submission format`
+check is the result. The separate [issue workflow](../.github/workflows/issue-submissions.yml)
+runs default-branch code with permission to update issue labels. Their concurrency groups
+are distinct from the retired workflow so migration runs cannot cancel its status update.
+The legacy DCO workflow uses `pull_request` and always skips, preserving its existing
+required check name without certifying contributions.
 
 ## Lessons from reviewed changes
 

@@ -22,6 +22,7 @@ from src.pystachy_compiler.utils import (
     is_dict,
     is_aset,
     is_fset,
+    is_gen,
     is_kw,
     is_list,
     is_opt,
@@ -402,6 +403,9 @@ def gen_siter(self, n: Node, et: str, what: str, resultsoft: bool = False, mode:
     # gives them (a list's, a tuple's, a str's characters, what a generator yields, ...)
     if (et == "" or none_key(et)) and none_display(n) == "list":
         return self.sitems(self.none_container(n), et, what, mode)  # ([None, None]: a list of None, which is each such element)
+    if et == "dyn" and (n.kind == "set" or n.kind == "setcomp"):
+        # (frozenset({1, 2}) of Any values: the display's own set holds them, dynamic.py)
+        return self.sitems(self.expr(n, "set[dyn]", resultsoft=resultsoft), et, what, mode)
     return self.sitems(self.consume(n, self.ctype("list", [et]) if et != "" and et != "None" else "", resultsoft=resultsoft), et, what, mode)
 
 def gen_set_kind(self, et: str) -> str:
@@ -450,6 +454,12 @@ def gen_sitems(self, v: Val, et: str, what: str, mode: str = "") -> Val:
     # "peer": the method compares the two sets (isdisjoint, issubset, issuperset): such a set is
     # taken as a set of both types (wider's), as which the caller then takes its own set
     v = self.unwrap(v, "TypeError: 'NoneType' object is not iterable")
+    if v.t == "dyn" and (et == "dyn" or (et == "" and mode == "any")):
+        # an Any value for a set of Any values (mode "any": set(x) and frozenset(x) that nothing
+        # types, whose elements it decides) stays one: runtime.c's set.*_dyn take a set's or a
+        # frozenset's table, or a dict's keys, where its box holds one, as the typed methods take a
+        # set or a dict, and any other iterable's items as the list of them
+        return v
     if v.t == EMPTYFS and et != "":
         v = self.coerce(v, self.ctype("frozenset", [et]))  # (frozenset() that nothing typed: an empty one of the set's elements)
     if v.t == "str":
@@ -462,6 +472,11 @@ def gen_sitems(self, v: Val, et: str, what: str, mode: str = "") -> Val:
         v = self.as_list(v, "set")
     if not is_set(v.t) and not is_dict(v.t) and not is_list(v.t):
         self.err(f"'{tname(v.t)}' object is not iterable")
+    if et == "dyn" and is_list(v.t) and elem(v.t) != "dyn" and elem(v.t) != NONE_ITEM and "?" not in v.t and self.dyn_boxable(elem(v.t)) == "":
+        # (a typed iterable's items, for a set of Any values: a fresh list of their boxes, which
+        # the set takes in their order, as CPython takes the items of an iterable that is no set)
+        item = mk("name", "__pys_sitem", self.line, [])
+        v = self.listcomp(mk("listcomp", "", self.line, [item, made_var("__pys_sitem", self.line), self.vnode(v)]), "list[dyn]")
     it = self.iter_elem(v.t)
     if it == NONE_ITEM and (et == "" or none_key(et)) and is_list(v.t):
         return v  # (a list of None so far, [None] * n: its items are None, which the elements may be)
@@ -501,6 +516,8 @@ def gen_supdate(self, s: str, v: Val, et: str) -> None:
         self.rt("pys_set_update", "void", [f"ptr {s}", f"ptr {v.v}"], self.key_fx(et))
     elif is_dict(v.t):
         self.rt("pys_set_update_dict", "void", [f"ptr {s}", f"ptr {v.v}"], self.key_fx(et))
+    elif v.t == "dyn":
+        self.rt("pys_set_update_dyn", "void", [f"ptr {s}", f"ptr {v.v}"], self.key_fx(et))  # (sitems)
     else:
         self.rt("pys_set_update_list", "void", [f"ptr {s}", f"ptr {v.v}"], self.key_fx(et))
 
@@ -559,6 +576,15 @@ def gen_stake(self, o: Val, m: str, x: SetArg) -> Val:
     # or none (type "") where a generator added (or discarded) each item as it came
     what = f"{'frozenset' if is_fset(o.t) else 'set'}.{m}()"
     mode = "probe" if m in ["intersection", "intersection_update", "difference", "difference_update"] else ""
+    if (x.gen.kind != "listcomp" or x.gen.s != "gen") and (m == "update" or m == "difference_update") and is_gen(unopt(x.v.t)):
+        # a generator's items go into (or out of) o as it yields them, as a generator
+        # expression's do (sgen): the items before a raise stay (#1841)
+        v = self.unwrap(x.v, "TypeError: 'NoneType' object is not iterable")
+        it = mk("name", "__item", self.line, [])
+        self.listcomp(mk("listcomp", "gen", self.line, [it, made_var("__item", self.line), self.owned_node(v)]), o.t, "", o.v, None, "set" if m == "update" else "discard")
+        if m == "difference_update":
+            self.rt("pys_set_shrink", "void", [f"ptr {o.v}"])
+        return Val("", "")
     if x.gen.kind != "listcomp" or x.gen.s != "gen":
         return self.sitems(x.v, selem(o.t), what, mode)
     if x.arg.split == "":
@@ -594,6 +620,8 @@ def gen_set_new(self, name: str, args: list[Node], want: str, resultsoft: bool =
             self.err(f"{name}() takes no keyword arguments")
     if len(args) > 1:
         self.err(f"{name} expected at most 1 argument, got {len(args)}")
+    if want == "dyn":
+        want = "frozenset[dyn]" if fz else "set[dyn]"  # (a set that flows into dynamic storage holds dynamic values: dynamic.py)
     w = want if is_set(want) and is_fset(want) == fz and "?" not in want else ""
     if is_aset(want) and "?" not in want:
         w = self.ctype(name, [selem(want)])  # (for an AbstractSet[T]: a set[T], or a frozenset[T], which is one)
@@ -606,7 +634,16 @@ def gen_set_new(self, name: str, args: list[Node], want: str, resultsoft: bool =
         if w == "":
             self.err(f"cannot infer the type of an empty {name}; add a type annotation ({'s: set[T] = set()' if not fz else 'f: frozenset[T] = frozenset()'})")
         return Val(self.rt("pys_set_new", "ptr", [f"i64 {self.key_kind(selem(w))}"], t=self.ctype("set", [selem(w)])), w)
-    v = self.siter(args[0], selem(w) if w != "" else "", f"{name}()", resultsoft)
+    v = self.siter(args[0], selem(w) if w != "" else "", f"{name}()", resultsoft, "any")
+    if v.t == "dyn":
+        # (an Any value's elements: a new set of Any values, or of frozenset(x) the frozenset x
+        # holds, as CPython's frozenset() gives an exact frozenset itself)
+        t = self.ctype(name, ["dyn"])
+        if fz:
+            return Val(self.rt("pys_set_frozen_dyn", "ptr", [f"ptr {v.v}", f"i64 {self.key_kind('dyn')}"]), t)
+        r = self.rt("pys_set_new", "ptr", [f"i64 {self.key_kind('dyn')}"], t=t)
+        self.supdate(r, v, "dyn")
+        return Val(r, t)
     it = self.iter_elem(v.t)
     t = self.ctype(name, [selem(w) if w != "" else "None" if it == NONE_ITEM else self.none_items(it)])  # (set([None, None]): set[None])
     if fz and is_fset(v.t) and not is_aset(v.t):
@@ -712,6 +749,8 @@ def gen_smethod(self, o: Val, m: str, args: list[Node]) -> Val:
                     pass  # (a generator: each item went as it came)
                 elif m == "update":
                     self.supdate(o.v, v, et)
+                elif v.t == "dyn":
+                    self.rt("pys_set_isub_dyn", "void", [ov, f"ptr {v.v}"], kx)  # (an Any value: sitems)
                 else:
                     self.rt("pys_set_isub" if is_set(v.t) else "pys_set_isub_list", "void", [ov, f"ptr {self.keys_list(v).v}"], kx)
             return none
@@ -721,6 +760,8 @@ def gen_smethod(self, o: Val, m: str, args: list[Node]) -> Val:
                 v = self.stake(o, m, x)
                 if is_set(v.t):
                     self.rt("pys_set_union_more", "void", [f"ptr {r.v}", ov, f"ptr {v.v}"], kx)  # (but o itself)
+                elif v.t == "dyn":
+                    self.rt("pys_set_union_more_dyn", "void", [f"ptr {r.v}", ov, f"ptr {v.v}"], kx)  # (an Any value, but o itself)
                 else:
                     self.supdate(r.v, v, et)
             return r
@@ -728,6 +769,9 @@ def gen_smethod(self, o: Val, m: str, args: list[Node]) -> Val:
             r = o if n > 0 else Val(self.rt("pys_set_copy", "ptr", [ov]), o.t)
             for x in sa:
                 v = self.stake(o, m, x)
+                if v.t == "dyn":
+                    r = Val(self.rt("pys_set_and_dyn", "ptr", [f"ptr {r.v}", f"ptr {v.v}"], kx), o.t)  # (an Any value: sitems)
+                    continue
                 r = Val(self.rt("pys_set_and" if is_set(v.t) else "pys_set_and_list", "ptr", [f"ptr {r.v}", f"ptr {self.keys_list(v).v}"], kx, o.t if is_set(v.t) else ""), o.t)
             if m == "intersection":
                 return r
@@ -743,9 +787,12 @@ def gen_smethod(self, o: Val, m: str, args: list[Node]) -> Val:
             self.rt("pys_set_isub_list", "void", [f"ptr {r.v}", f"ptr {self.stake(o, m, x).v}"], kx)
         else:
             v = self.stake(o, m, x)
-            r = Val(self.rt("pys_set_sub" if is_set(v.t) else "pys_set_sub_dict" if is_dict(v.t) else "pys_set_sub_list", "ptr", [ov, f"ptr {v.v}"], kx), o.t)
+            r = Val(self.rt("pys_set_sub" if is_set(v.t) else "pys_set_sub_dict" if is_dict(v.t) else "pys_set_sub_dyn" if v.t == "dyn" else "pys_set_sub_list", "ptr", [ov, f"ptr {v.v}"], kx), o.t)
         for x in sa[1:]:
             v = self.stake(o, m, x)
+            if v.t == "dyn":
+                self.rt("pys_set_isub_dyn", "void", [f"ptr {r.v}", f"ptr {v.v}"], kx)
+                continue
             self.rt("pys_set_isub" if is_set(v.t) else "pys_set_isub_list", "void", [f"ptr {r.v}", f"ptr {self.keys_list(v).v}"], kx)
         return r
     if (m == "issuperset" or m == "isdisjoint") and ((args[0].kind == "listcomp" and args[0].s == "gen") or self.is_mapcall(args[0])):
@@ -761,6 +808,15 @@ def gen_smethod(self, o: Val, m: str, args: list[Node]) -> Val:
         # (sitems's peer): o is compared as one too)
         ov = f"ptr {self.set_rekind(o, selem(v.t)).v}"
         kx = self.key_fx(selem(v.t))
+    if v.t == "dyn":
+        # an Any value of a set of Any values (sitems): runtime.c's set.*_dyn choose by its box
+        if m == "symmetric_difference":
+            return Val(self.rt("pys_set_xor_dyn", "ptr", [ov, f"ptr {v.v}"], kx), o.t)
+        if m == "symmetric_difference_update":
+            self.rt("pys_set_ixor_dyn", "void", [ov, f"ptr {v.v}"], kx)
+            return none
+        hit = self.rt("pys_set_isdisjoint_dyn" if m == "isdisjoint" else "pys_set_le_dyn" if m == "issubset" else "pys_set_ge_dyn", "i64", [ov, f"ptr {v.v}"], kx)
+        return self.num_cmp('!=', Val(hit, "int"), Val('0', "int"))
     if m == "symmetric_difference":
         return Val(self.rt("pys_set_xor" if is_set(v.t) else "pys_set_xor_dict" if is_dict(v.t) else "pys_set_xor_list", "ptr", [ov, f"ptr {v.v}"], kx, o.t if is_set(v.t) else ""), o.t)
     if m == "symmetric_difference_update":
@@ -782,6 +838,8 @@ def gen_fromkeys(self, args: list[Node], want: str, resultsoft: bool = False) ->
             self.err("dict.fromkeys() takes no keyword arguments")
     if len(args) == 0 or len(args) > 2:
         self.err(f"fromkeys expected {'at least 1 argument' if len(args) == 0 else 'at most 2 arguments'}, got {len(args)}")
+    if want == "dyn":
+        want = "dict[dyn,dyn]"  # (a new dict that flows into Any storage holds Any items, as a display does)
     kv = targs(want) if is_dict(want) and "?" not in want else ["", ""]
     w = self.ctype("list", [kv[0]]) if kv[0] != "" and (args[0].kind == "list" or args[0].kind == "listcomp") else ""
     if kv[0] != "" and args[0].kind == "dict" and len(args[0].kids) == 0:
@@ -1279,7 +1337,7 @@ def gen_to_str(self, v: Val) -> Val:
     if t == "exctype":
         return Val(self.rt("pys_exc_type", "ptr", [f"ptr {v.v}"]), "str")
     if is_clsval(unopt(t)):
-        # (an ordinary class's class object, or None: runtime.c's repr of its record, <class 'M.Q'>)
+        # (an ordinary class's class object, or None: runtime.py's repr of its record, <class 'M.Q'>)
         return Val(self.rt("pys_repr", "ptr", ["i64 " + self.to_slot(v), f"ptr {self.sconst(self.desc(t, 'repr'))}"]), "str")
     if t == "opt[exc]" or t == "opt[exctype]":
         # (an __exit__'s exception, or its class: str(e), or "None")
@@ -1472,7 +1530,7 @@ def gen_repr(self, v: Val) -> Val:
     if v.t == BIGOPT:
         return self.big_opt_str(v)  # (None, or a promoting int: bigints.py)
     if is_tuple(v.t) and BIG in v.t and big_tree(v.t):
-        # (of promoting ints, whose items runtime.c's repr reads: desc's J)
+        # (of promoting ints, whose items runtime.py's repr reads: desc's J)
         return Val(self.rt("pys_repr", "ptr", ["i64 " + self.to_slot(v, True), f"ptr {self.sconst(self.desc(v.t, 'repr'))}"]), "str")
     if is_tuple(v.t) and BIG in v.t:
         return self.big_tuple_repr(v)  # (of promoting ints, item by item: bigints.py)

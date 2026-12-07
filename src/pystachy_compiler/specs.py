@@ -45,7 +45,7 @@ ABSTRACT_DECOS: dict[str, str] = {"abc$abstractmethod": "", "abc$abstractpropert
                                   "abc$abstractclassmethod": "classmethod", "abc$abstractstaticmethod": "staticmethod"}
 # the modules built into CPython that lib/ has a stand-in for, in the typed subset: Pystachy loads
 # that file as the module (Loader.modpath), where CPython imports its C module
-STANDINS: dict[str, str] = {"binascii": "_pystachy_binascii", "_codecs": "_pystachy_codecs", "atexit": "_pystachy_atexit",
+STANDINS: dict[str, str] = {"zlib": "_pystachy_zlib", "binascii": "_pystachy_binascii", "_codecs": "_pystachy_codecs", "atexit": "_pystachy_atexit",
                             "abc": "_pystachy_abc", "_struct": "_pystachy_struct", "_thread": "_pystachy_thread",
                             "_io": "_pystachy__io",
                             "unicodedata": "_pystachy_unicodedata", "itertools": "_pystachy_itertools",
@@ -176,9 +176,9 @@ CALLS: dict[str, str] = {
 # (TBAA), so that a loop that builds one str keeps the lengths it reads in registers. udiv and
 # urem divide 64-bit patterns as unsigned ints, and mul_ovf tells whether a * b would overflow.
 # find_sub(h, n, st, en) is the first index of n in h[st:en], or -1 (memmem, linear in glibc).
-# fail(kind, msg) raises builtin exception kind (a str literal) with message msg, as pys_raise
-# does: for those a raise statement cannot give a message to (UnicodeDecodeError's constructor
-# takes the parts of its message). mul_hi(a, b) is the high 64 bits of the 128-bit product of two
+# fail(kind, msg) raises builtin exception kind (a str literal) with message msg as it is, as
+# pys_raise does, where a raise statement makes the message of its argument (KeyError's repr()).
+# mul_hi(a, b) is the high 64 bits of the 128-bit product of two
 # 64-bit patterns as unsigned ints (wrap_mul gives the low ones), and urem_wide(hi, lo, d) the
 # remainder of the 128-bit hi:lo by d: the two of (a * b) % d where the product passes 64 bits.
 # float_bits(x) and bits_float(i) give a float's IEEE 754 bits as an int and the float of such
@@ -188,17 +188,117 @@ CALLS: dict[str, str] = {
 RTL: dict[str, str] = {
     "byte": "str,int:int", "str_new": "int:str", "str_put": "str,int,int:None", "str_done": "str:str",
     "copy": "str,int,str,int,int:None", "wrap_add": "int,int:int", "wrap_sub": "int,int:int",
-    "wrap_mul": "int,int:int", "shl": "int,int:int", "lshr": "int,int:int", "ashr": "int,int:int", "null": "str:bool",
+    "wrap_mul": "int,int:int", "shl": "int,int:int", "lshr": "int,int:int", "ashr": "int,int:int", "null": "ref:bool",
     "same": "str,int,str,int,int:bool", "find_byte": "str,int,int,int:int", "udiv": "int,int:int",
     "urem": "int,int:int", "mul_ovf": "int,int:bool", "find_sub": "str,str,int,int:int", "fail": "str,str:None",
     "sdiv": "int,int:int", "srem": "int,int:int", "ctlz": "int:int", "ctpop": "int:int",
     "mul_hi": "int,int:int", "udiv_wide": "int,int,int:int", "urem_wide": "int,int,int:int", "float_bits": "float:int", "bits_float": "int:float",
     "fma": "float,float,float:float", "sqrt": "float:float", "fdiv": "float,float:float",
+    # a float's whole parts as libm rounds them, its sign, its truncation to an int (defined only
+    # where the result fits: the caller tests that) and unsigned order
+    "ftrunc": "float:float", "ffloor": "float:float", "fceil": "float:float", "frint": "float:float",
+    "copysign": "float,float:float", "f2i": "float:int", "ult": "int,int:bool", "ule": "int,int:bool",
+    # machine memory, unchecked as C's (docs/runtime-in-subset.md#machine-memory). ref: any reference
+    # (a str, a list, an _rt.Ptr); a field is a record's, "List.len" (RTRECORDS), given as a literal
+    "nil": ":rtptr", "ptr": "int:rtptr", "addr": "ref:int", "ref": "ref:rtptr", "as_str": "ref:str",
+    "word": "ref,int:int", "put": "ref,int,int:None", "byte_at": "ref,int:int", "put_byte": "ref,int,int:None",
+    "i32_at": "ref,int:int", "put_i32": "ref,int,int:None", "at": "ref,int:rtptr", "offset": "ref,int:rtptr",
+    "get": "ref,str:int", "set": "ref,str,int:None", "getp": "ref,str:rtptr", "setp": "ref,str,ref:None",
+    "field": "ref,str:rtptr", "sizeof": "str:int", "local": "str:rtptr", "words": "int:rtptr",
+    "move": "ref,ref,int:None", "cpy": "ref,ref,int:None", "fill": "ref,int,int:None", "cmp": "ref,ref,int:int",
 }
-STR_HEADER_SIZE = 24  # offsetof(Str, s), checked against runtime.c and both CPython glues by rt-abi
+RTPTR = "rtptr"  # runtime mode's raw address (_rt.Ptr): a native reference that names no layout
+# The one definition of the layouts of runtime.c's records that compiled code reads, writes or
+# emits as constants, and that runtime.py reads and writes by field (_rt.get, _rt.set, ...): each
+# field in order, a 64-bit word or (*) a pointer. Lowering addresses a field through the record's
+# LLVM type (rt_record_ll), so that the target's layout places it (wasm32's pointers are four
+# bytes); wasm/tir_wasm.py, which lays out wasm32's memory itself, takes byte offsets from
+# rt_record_offset. tools/check_runtime.py compares each record with runtime.c's struct of its name
+RTRECORDS: dict[str, str] = {
+    "Str": "len dict_hash chars1",
+    "List": "len cap a* ids*",
+    "VTuple": "len ids*",
+    "Dict": "len kind n size keys* vals* hs* idx* cut vatomic vb* kb*",
+    "Set": "len kind fill mask finger keys* hs* kb*",
+    "Buf": "p* n cap",
+    "Dyn": "t* v",
+    "DynType": "kind desc* name* cls base* flags iter* next* len*",
+    "ReflRec": "name* qual* mod* flags nnames names* nfields fields*",
+    "TextHint": "s* byte point",
+    "ReflName": "name* kind",
+    "ReflField": "name* desc* off flag",
+    "ExcClass": "kind* disp* str* repr* exit*",
+    "Big": "lo hi*",
+    "Mpz": "size",
+    "DynIter": "o* i used count step left reverse range done",
+}
+
+
+def rt_record_ll(name: str, upto: int = -1) -> str:
+    # the LLVM type of runtime record name (RTRECORDS), or of its first upto fields, through which
+    # a GEP addresses those fields as through the whole record's: a word is an i64, a pointer a ptr
+    fs = RTRECORDS[name].split()
+    if upto >= 0:
+        fs = fs[:upto]
+    return "{" + ", ".join(["ptr" if f.endswith("*") else "i64" for f in fs]) + "}"
+
+
+def rt_record_values(name: str, refs: list[str], words: list[str]) -> str:
+    # an LLVM constant's members of runtime record name: its pointers from refs, its words from
+    # words, each in order (a pointer past refs' end is null)
+    out: list[str] = []
+    r = 0
+    w = 0
+    for f in RTRECORDS[name].split():
+        if f.endswith("*"):
+            out.append("ptr " + (refs[r] if r < len(refs) else "null"))
+            r += 1
+        else:
+            out.append("i64 " + words[w])
+            w += 1
+    return ", ".join(out)
+
+
+def rt_record_index(name: str, field: str) -> int:
+    # the index of field in runtime record name (a GEP's), or -1
+    fs = RTRECORDS[name].split()
+    for j in range(len(fs)):
+        if fs[j] == field or fs[j] == field + "*":
+            return j
+    return -1
+
+
+def rt_record_offset(name: str, field: str, ptr: int) -> int:
+    # the byte offset of field in runtime record name where a pointer is ptr bytes (8, or wasm32's
+    # 4), each member at a multiple of its size as the targets' C ABIs place it; field "" gives the
+    # record's size, a multiple of its largest member, where a flexible array (Str's bytes, VTuple's
+    # items) begins. -1: no such field
+    at = 0
+    most = 1
+    for f in RTRECORDS[name].split():
+        size = ptr if f.endswith("*") else 8
+        at = (at + size - 1) // size * size
+        if f == field or f == field + "*":
+            return at
+        at += size
+        most = max(most, size)
+    if field != "":
+        return -1
+    return (at + most - 1) // most * most
+
+
+BIGLL = rt_record_ll("Big")  # a promoting int (bigints.py), {lo, hi} as runtime.c's Big returns it
+LIST_ITEMS = rt_record_index("List", "a")  # a List's item array, which lowering reads through
+LIST_ITEMS_LL = rt_record_ll("List", LIST_ITEMS + 1)  # the List's fields up to it
+STR_HEADER_SIZE = rt_record_offset("Str", "", 8)  # offsetof(Str, s), checked against runtime.c and both CPython glues by rt-abi
 TBAA_LEN = 3
 TBAA_BYTES = 4
 STRLEN_RANGE = 5  # !range of a str's length in runtime mode: 0 to 2**63 - 18 (_rt.str_new's limit)
+# runtime mode's machine memory (_rt.word, _rt.get, ...): the access tags of an item array's word, a
+# record's word field and a record's address field, which never alias one another (runtime.c
+# reads items through a struct of their own for the same reason), and their type nodes after them
+RT_TBAA: dict[str, int] = {"rt.word": 13, "rt.int": 14, "rt.ptr": 15}
+RT_TBAA_TYPES = 16
 # Program-only metadata, below the object-field tags. The recursion scalar types
 # share the object-field root so LLVM can distinguish their storage from fields.
 TBAA_DEPTH = 6
@@ -283,11 +383,11 @@ FLOATINFO: dict[str, str] = {"sys.float_info.max": "1.7976931348623157e+308", "s
                              "sys.float_info.mant_dig": "53", "sys.float_info.epsilon": "2.220446049250313e-16",
                              "sys.float_info.radix": "2", "sys.float_info.rounds": "1"}
 # sys.platform as the runtime reports it (pys_platform() in runtime.c) on the system the compiler
-# runs on, which is the one it compiles for, and sys.implementation.name: tests of them, and of
-# os.name (OSCONST), in if statements and conditional expressions are decided at compile time
+# runs on, the default target (a Wasm frontend sets Loader.platform), and sys.implementation.name:
+# tests of them and of os.name (OSCONST), in if statements and conditional expressions, are decided at compile time
 # (Loader.platform_test())
 PLATFORM = "unknown"
-for _k in ("linux", "darwin", "freebsd"):
+for _k in ("linux", "darwin", "freebsd", "wasi"):
     if sys.platform.startswith(_k):
         PLATFORM = _k
 IMPLEMENTATION = "pystachy"
@@ -410,6 +510,7 @@ COMPLEXC = "_pystachy_complex$complex"  # (that class)
 # lib's module of json.loads() and json.dumps() of Any values, for the modules that compile Any as
 # dynamic values (Loader.program, Gen.json_any: #779)
 JSONANY = "_pystachy_json_any"
+PERCENT = "_pystachy_percent"  # lib's printf-style formatting of Any values and of formats known at run time (Loader.program)
 # the calls whose positional argument range(...) is no range object (analysis.range_values): the
 # consumers that take the numbers at once (1: the first, 2: the first that is the only one, 3:
 # each), of the builtins (fsum and prod also of math, as imported) and of methods (str.join(),
@@ -841,22 +942,25 @@ CAST_KINDS: dict[str, str] = {
     "object": "a %ptr as a closed union of classes: the object that a box of the union holds (Gen.cmp_object's phi), which only a ptr.cmp, a mach.load of its class word (an int or a %ptr) and member casts read",
     "member": "an object cast's value as one of its union's classes or a class derived from one: Gen.cmp_alts makes one for each class it tells apart, beside the object cast, and only code that a test of the object's class leads to reads it",
     "opaque": "a reference as a str, and back, in lib/_pystachy_copy.py, whose deep-copy memo keeps any reference as a str",
+    "raw": "a reference as runtime mode's raw address (an rtptr, runtime.py's _rt.Ptr), and back: the runtime reads its own layouts through it",
 }
 
 # How an operand may read its value at a type other than the one the value's definition gives it
 # (the definition's type D, the operand's U), each a reading of the same bits that no op of the IR
 # writes (ircheck.value_types). The IR check rejects any other difference. In MLIR a value has one
 # type, which its uses share, and an op converts it; these are the readings that no op makes
-# explicit yet (a cast op makes the others: CAST_KINDS). Those that narrow (bits, opt[U] as U, a
-# derived class, other union members) rely on what the frontend knows, such as a test before
-# them, which the check does not see. instance, alias, optional and class hold inside a type's
-# brackets as well (list[opt[str]] as list[str]). A value whose definition gives only a machine
-# type (%ptr, %slot), a runtime type variable or a placeholder is read at related types by every
-# operand that names a type of its own (an rt op's operands name their runtime signature's).
+# explicit yet (a cast op makes the others: CAST_KINDS). Of those that narrow, opt[U] as U
+# (ircheck.optional_reads), a class its value's need not derive from (class_reads, class_proof.py)
+# and a union without some of its value's members (union_reads) need a proof that a test before
+# them shows it; bits relies on the runtime's declared signatures. instance, alias, optional and
+# class hold inside a type's brackets as well (list[opt[str]] as list[str]). A value whose
+# definition gives only a machine type (%ptr, %slot), a runtime type variable or a placeholder is
+# read at related types by every operand that names a type of its own (an rt op's operands name
+# their runtime signature's).
 TYPE_VIEWS: dict[str, str] = {
     "machine": "U is D's machine type: %ptr for a reference, an address &T or None (null), %slot for a packed slot *T or an int, %addr for a slot's address",
-    "bits": "D is %ptr, read as a reference or an address &T, or %slot, read as an int, a packed slot *T or an rt op's bool, where an rt op defines it (its RUNTIME result type) or an rt op's operand of a runtime type variable (*T, S) reads it; another op's word is read through a bits cast",
-    "instance": "D or U holds an empty container's placeholder (list[?], or opt[None] for a local first assigned None) or a runtime type variable (T K V S U R) that no binding replaced (Gen.instantiate), in an rt op's result or operand or where no class has its name: each stands for one type",
+    "bits": "D is %ptr, read as a reference or an address &T, or %slot, read as an int, a packed slot *T or a bool, by an rt op's operand of a runtime type variable (*T, S), as the runtime reads it; any other op reads a word, an rt op's result too, through a bits cast (Gen.settle)",
+    "instance": "D or U holds a runtime type variable (T K V S U R) that nothing binds (Gen.instantiate, Gen.settle), in an rt op's result or operand or where no class has its name, or D a placeholder that nothing decided (a template's empty result, list[?], or a location that only None reached, opt[None]) read by an rt op's variable: each stands for one type",
     "alias": "one object by two types: a str and a bytes, an exc and its exctype, a recursive alias rec[A] and A's definition (or a union of fewer members stored in it), a set, a frozenset and an AbstractSet, a fixed tuple and a keyword record (kw[...]), a generator with and without its return type; inside brackets an int and an int+, and inside a tuple's a bool read as an int",
     "int slot": "an int read as a packed slot *int, which holds its value, and back",
     "optional": "D read as opt[D] of a reference D, None as any reference or opt[...], or opt[U] as U where the closed-union proof shows the value not None (ircheck.optional_reads)",
@@ -1029,10 +1133,10 @@ DISPATCH_INLINE = 8
 # stdout and exits); N never returns; A allocates on the way to returning (a collection may run, and
 # running out of memory ends the program); U may run user code, and so has every other letter (U?:
 # when the static type, the descriptor of a # parameter or a dict's keys, Ins.x, holds a class; R?:
-# R when Ins.x holds a recursive alias's edge, R<n>:, of which runtime.c's descriptor walks follow
-# at most 512 before raising RecursionError, in rec_deep, or a list, set or dict of ints, in a program
-# whose lists, sets and dicts hold promoting ints (int_lists), of which repr raises CPython's
-# ValueError for one past 4300 digits, in digits_deep: ircheck.big_digits); I
+# R when Ins.x holds a recursive alias's edge, R<n>:, of which runtime.py's descriptor walks follow
+# at most 512 before raising RecursionError, in runtime.c's depth guard, or a list, set or dict of
+# ints, in a program whose lists, sets and dicts hold promoting ints (int_lists), of which repr raises
+# CPython's ValueError for one past 4300 digits, in runtime.c's digits guard: ircheck.big_digits); I
 # does I/O, or uses the process or global runtime state; rL wL, rD wD, rO wO, rG wG, rF wF read or
 # write lists, dicts, objects' fields and flags, globals and their flags, files. Strings and tuples
 # are immutable, slots are never address-taken, dict keys are ints, strs, objects, or tuples of
@@ -1084,6 +1188,7 @@ RUNTIME: dict[str, str] = {
     "big.op": "int+:int,%ptr,int,%ptr,int|R A|", "big.cmp": "int:int,%ptr,int,%ptr||",
     "big.cmp_float": "int:int,%ptr,float|R A|", "big.str": "str:int,%ptr|R A|",
     "big.from_str": "int+:str,int|R A|", "big.from_float": "int+:float|R A|", "big.hash": "int:int,%ptr||",
+    "big.round": "int+:float|R A|", "big.round_int": "int+:int,%ptr,int|R A|",
     "big.float": "float:int,%ptr|R|", "big.truediv": "float:int,%ptr,int,%ptr|R A|",
     "big.bit_length": "int:int,%ptr||", "big.bit_count": "int:int,%ptr||", "big.format": "str:int,%ptr,str|R A|",
     "big.powmod": "int+:int,%ptr,int,%ptr,int,%ptr|R A|", "big.sum": "int+:list[T],int,%ptr|R A rL|",
@@ -1111,6 +1216,7 @@ RUNTIME: dict[str, str] = {
     "dyn.eq": "bool:%ptr,%ptr|R A I U|", "dyn.ne": "bool:%ptr,%ptr|R A I U|", "dyn.cmp": "bool:%ptr,%ptr,int|R A I U|", "dyn.hash": "int:%ptr|R A I U|",
     "dyn.binop": "dyn:%ptr,%ptr,int|R A I U|", "dyn.inplace": "dyn:%ptr,%ptr,int|R A I U|", "dyn.unary": "dyn:%ptr,int|R A|",
     "dyn.binop_promote": "dyn:%ptr,%ptr,int|R A I U|", "dyn.inplace_promote": "dyn:%ptr,%ptr,int|R A I U|", "dyn.unary_promote": "dyn:%ptr,int|R A|",
+    "dyn.round": "dyn:%ptr,%ptr|R A|", "dyn.round_promote": "dyn:%ptr,%ptr|R A|",
     "dyn.len": "int:%ptr|R rL rD|", "dyn.getitem": "dyn:%ptr,%ptr|R A I U|", "dyn.setitem": "None:%ptr,%ptr,%ptr|R A I U|",
     "dyn.delitem": "None:%ptr,%ptr|R A I U|", "dyn.contains": "bool:%ptr,%ptr|R A I U|",
     "dyn.list_method": "dyn:%ptr,int,%ptr,%ptr,%ptr|R A I U rL wL|",
@@ -1123,7 +1229,7 @@ RUNTIME: dict[str, str] = {
     "dyn.iter": "%ptr:%ptr|R A I U rL rD|", "dyn.next": "%ptr:%ptr|R A I U rL rD|",
     "dyn.iter_box": "dyn:%ptr|R A I U rL rD|", "dyn.next_box": "%ptr:%ptr|R A I U rL rD|", "dyn.iter_check": "dyn:%ptr|R|",
     "dyn.reversed": "dyn:%ptr|R A rL rD|", "dyn.range_iter": "dyn:int,int,int,int|R A|",
-    "dyn.int_of": "int:%ptr|R A|", "dyn.float_of": "float:%ptr|R A|", "dyn.unpack": "%ptr:%ptr,int|R A I U rL rD|",
+    "dyn.int_of": "int:%ptr|R A|", "dyn.float_of": "float:%ptr|R A|", "dyn.real_of": "float:%ptr|R A|", "dyn.rounding": "dyn:%ptr,int,int|R A|", "dyn.unpack": "%ptr:%ptr,int|R A I U rL rD|",
     "dyn.slice": "dyn:%ptr,%ptr,%ptr,%ptr|R A I U|", "dyn.update": "None:%ptr,%ptr|R A I U|",
     "dyn.list_of": "list[dyn]:%ptr,%ptr|R A rL wL|", "dyn.list": "list[T]:%ptr|R A I U rL rD|", "dyn.strs": "list[str]:%ptr|R A I U rL rD|", "dyn.id": "int:%ptr||",
     "dyn.star_extend": "None:list[dyn],%ptr,%ptr,%ptr|R A I U rL wL rD|",
@@ -1218,13 +1324,19 @@ RUNTIME: dict[str, str] = {
     "set.int_find_any": "int:S,%ptr|R A I rD wD U|", "set.slot_del": "None:S,int|rD wD|",
     "set.update": "None:S,U|R? A rD wD U?|", "set.update_list": "None:S,list[T]|R? A rL rD wD U?|", "set.update_dict": "None:S,dict[T,V]|R? A rD wD U?|",
     "set.union_more": "None:S,S,U|R? A rD wD U?|", "set.or": "R:S,U|R? A rD U?|", "set.and": "R:S,U|R? A rD U?|", "set.and_list": "S:S,list[T]|R? A rL rD U?|",
-    "set.assign": "None:S,U|rD wD|", "set.isub": "None:S,U|R? A rD wD U?|", "set.isub_list": "None:S,list[T]|R? A rL rD wD U?|",
+    "set.assign": "None:S,U|rD wD|", "set.isub": "None:S,U|R? A rD wD U?|", "set.isub_list": "None:S,list[T]|R? A rL rD wD U?|", "set.shrink": "None:S|A rD wD|",
     "set.sub": "S:S,U|R? A rD U?|", "set.sub_list": "S:S,list[T]|R? A rL rD U?|", "set.sub_dict": "S:S,dict[T,V]|R? A rD U?|",
     "set.xor": "R:S,U|R? A rD U?|", "set.xor_list": "S:S,list[T]|R? A rL rD U?|", "set.xor_dict": "S:S,dict[T,V]|R? A rD U?|",
     "set.ixor": "None:S,U|R? A rD wD U?|", "set.ixor_list": "None:S,list[T]|R? A rL rD wD U?|", "set.ixor_dict": "None:S,dict[T,V]|R? A rD wD U?|",
     "set.cmp": "int:S,U,int|R? rD U?|", "set.le_list": "bool:S,list[T]|R? A rL rD U?|", "set.ge_list": "bool:S,list[T]|R? rL rD U?|",
     "set.isdisjoint": "bool:S,U|R? rD U?|", "set.isdisjoint_list": "bool:S,list[T]|R? rL rD U?|", "set.next": "int:S,int,int|R rD|",
     "set.key": "*T:S,int|rD|", "set.list": "list[T]:S|A rD|",
+    # a set of Any values' methods of an Any value: another set's table, a dict's keys or list() of it
+    "set.update_dyn": "None:S,%ptr|R A I U rL rD wD|", "set.union_more_dyn": "None:S,S,%ptr|R A I U rL rD wD|",
+    "set.isub_dyn": "None:S,%ptr|R A I U rL rD wD|", "set.ixor_dyn": "None:S,%ptr|R A I U rL rD wD|",
+    "set.and_dyn": "S:S,%ptr|R A I U rL rD|", "set.sub_dyn": "S:S,%ptr|R A I U rL rD|", "set.xor_dyn": "S:S,%ptr|R A I U rL rD|",
+    "set.le_dyn": "bool:S,%ptr|R A I U rL rD|", "set.ge_dyn": "bool:S,%ptr|R A I U rL rD|",
+    "set.isdisjoint_dyn": "bool:S,%ptr|R A I U rL rD|", "set.frozen_dyn": "frozenset[dyn]:%ptr,int|R A I U rL rD|",
     # a set of ints whose elements may be past 64 bits (bigints.py, runtime.c's sbig)
     "set.big_add": "None:S,int,%ptr|R? A rD wD U?|", "set.big_has": "bool:S,int,%ptr|R? rD U?|",
     "set.big_discard": "None:S,int,%ptr|R? rD wD U?|", "set.big_remove": "None:S,int,%ptr|R A I rD wD U?|",
@@ -1287,6 +1399,8 @@ RUNTIME: dict[str, str] = {
     "ceil": "int:float|R|", "int.str": "int:str,int|R A|", "float.str": "float:str|R A|", "float.hex": "str:float|A|",
     "float.is_integer": "bool:float||", "int.bit_length": "int:int||", "int.bit_count": "int:int||", "fabs": "float:float||fabs",
     "fma": "float:float,float,float||llvm.fma.f64", "sqrt": "float:float||llvm.sqrt.f64",
+    "ftrunc": "float:float||llvm.trunc.f64", "ffloor": "float:float||llvm.floor.f64", "fceil": "float:float||llvm.ceil.f64",
+    "frint": "float:float||llvm.nearbyint.f64", "copysign": "float:float,float||llvm.copysign.f64",
     "ctlz": "int:int,%i1||llvm.ctlz.i64", "ctpop": "int:int||llvm.ctpop.i64",
     "ovf.sadd": "%ovf:int,int||llvm.sadd.with.overflow.i64", "ovf.ssub": "%ovf:int,int||llvm.ssub.with.overflow.i64",
     "ovf.smul": "%ovf:int,int||llvm.smul.with.overflow.i64",
@@ -1392,18 +1506,25 @@ RUNTIME: dict[str, str] = {
     # and copy, over the bytes of strs (a str that _rt.str_new made is written only before
     # _rt.str_done hands it out, so these need no letter either)
     "tool_call": "str:str,str|R A I|",
-    "alloc_atomic": "%ptr:int|A|", "init_lib": "None:%ptr,int|A I|", "cstr": "opt[str]:%ptr,int|R A|", "c_check": "int:int,int|R I|", "c_str": "None:str|R|", "c_at": "%ptr:%ptr,int|R|", "string_at": "str:int,int|R A|", "bytes_at": "bytes:int,int|R A|", "load_library": "int:str|R A I|", "track": "int:%ptr,int,int|A I|", "gc_collect": "None:|A I|", "c_bind": "None:%ptr,%ptr,%ptr|R A I|", "untrack": "None:int|I|", "collected": "int:|I|", "memchr": "%ptr:%ptr,%i32,int||memchr", "memcmp": "%i32:%ptr,%ptr,int||memcmp",
+    "alloc_atomic": "%ptr:int|A|", "init_lib": "None:%ptr,int|A I|", "cstr": "opt[str]:%ptr,int|R A|", "c_check": "int:int,int|R I|", "c_str": "None:str|R|", "c_at": "%ptr:%ptr,int|R|", "string_at": "str:int,int|R A|", "bytes_at": "bytes:int,int|R A|", "load_library": "int:str|R A I|", "track": "int:%ptr,int,int|A I|", "gc_collect": "None:|A I|", "gc_safepoint": "None:|A I|", "c_bind": "None:%ptr,%ptr,%ptr|R A I|", "untrack": "None:int|I|", "collected": "int:|I|", "memchr": "%ptr:%ptr,%i32,int||memchr", "memcmp": "%i32:%ptr,%ptr,int||memcmp",
     "memmem": "%ptr:%ptr,int,%ptr,int||memmem", "memmove": "None:%ptr,%ptr,int,%i1||llvm.memmove.p0.p0.i64",
+    "memcpy": "None:%ptr,%ptr,int,%i1||llvm.memcpy.p0.p0.i64", "memset": "None:%ptr,%byte,int,%i1||llvm.memset.p0.i64",
 }
 # LLVM symbol -> RUNTIME key (spelt out here as rtsym does: module code calls no function before
 # the last def has run, which spares the compiled functions a check that each callee is defined)
 # the runtime's data that programs name (docs/dynamic-any.md): the DynTypes of the builtin types
 # and the constant boxes of None, True and False, with their LLVM types; a module declares those
 # it uses (Gen.rtdata), and tools/check_runtime.py checks that runtime.c defines them
-CLASSREC_LL = "{ptr, ptr, ptr, i64, i64, ptr, i64, ptr}"
-DYNTYPE_LL = "{i64, ptr, ptr, i64, ptr, i64, ptr, ptr, ptr}"
-RTDATA: dict[str, str] = {"pys_dyn_none_box": "{ptr, i64}", "pys_dyn_true_box": "{ptr, i64}", "pys_dyn_false_box": "{ptr, i64}"}
-for _k in "none bool int bigint float str list intlist biglist dict tuple type".split():
+# Pointers in this private prefix use the same scanned slot type as other hidden
+# references. Integer fields are always i64, including on wasm32 (runtime.c).
+CONTAINER_HEADERS: dict[str, list[str]] = {
+    "list": ["int", "int", "str", "str"],
+    "dict": ["int", "int", "int", "int", "str", "str", "str", "str", "int", "int", "str", "str"],
+}
+CLASSREC_LL = rt_record_ll("ReflRec")
+DYNTYPE_LL = rt_record_ll("DynType")
+RTDATA: dict[str, str] = {"pys_dyn_none_box": rt_record_ll("Dyn"), "pys_dyn_true_box": rt_record_ll("Dyn"), "pys_dyn_false_box": rt_record_ll("Dyn")}
+for _k in "none bool int bigint float str list intlist biglist dict tuple type set frozenset".split():
     RTDATA["pys_dyntype_" + _k] = DYNTYPE_LL
 RTSYM: dict[str, str] = {}
 for _k in RUNTIME:

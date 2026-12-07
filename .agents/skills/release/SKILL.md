@@ -1,6 +1,6 @@
 ---
 name: release
-description: Plan, qualify, publish and audit a Pystachy alpha, release candidate or stable release, including PyPI and Docker. Use when asked to cut, continue, finish or verify a release, or to decide whether a version is ready for its next stage.
+description: Plan, qualify, publish and audit a Pystachy alpha, release candidate or stable release, including PyPI, npm and Docker. Use when asked to cut, continue, finish or verify a release, or to decide whether a version is ready for its next stage.
 ---
 
 # Releases
@@ -50,6 +50,8 @@ for its outward actions: merging, dispatching workflows and publishing.
    prerelease never moves `latest`.
 9. Dispatch **Release** again from a ref the `pypi` environment allows (so far
    `release/pypi-v0.2.0`), with the same `version` and `pypi` set to `publish`.
+   Dispatch it once more from `main` with `npm` set to `verify`, then `publish`, for code
+   mode's `pystachy` npm package.
 
 ## Audit what was published
 
@@ -61,7 +63,9 @@ for its outward actions: merging, dispatching workflows and publishing.
     anonymous registry requests after rate limits.
 12. Check that PyPI holds the tested sdist and wheel, and compare the sdist's files with
     the Git blobs at the tag. A pip installation reports `commit unknown` by design.
-    For a stable version, also check that GitHub's latest release, Docker's `latest` tag
-    and PyPI's current version all name it.
+    Check that `npm view pystachy@VERSION` lists the dist-tag for its stage and that
+    `npm install pystachy@VERSION` runs the package README's example.
+    For a stable version, also check that GitHub's latest release, Docker's `latest` tag,
+    PyPI's current version and npm's `latest` all name it.
 13. Comment on the issues the release advances, with `Refs` for partial work, and file
     follow-ups for anything the audit found.

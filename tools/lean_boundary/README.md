@@ -8,17 +8,18 @@ the model does not establish that the exporter or runtime implements that model.
 |---|---|---|
 | Typed-IR shape and def-before-use | Each instruction has the counts and fields of its row of the operation table, each block ends in its one terminator, labels name blocks, each value number has one definition that every operand reading it names, and that definition is reached on every path to each read, against a checked dominator tree ([SHAPE.md](SHAPE.md)) | Python adapter, operation table and control-flow edges, operand classification, types, effects and lowering |
 | Direct Wasm tuple frames | The emitted guard leaves room for the aligned reservation above the stack floor, and normal return recovers the entry pointer | Single-function fixture bytecode, wasm32 runtime floor ABI, standard Wasm instruction semantics; excludes exceptional exits and GC roots |
+| Direct Wasm object callbacks | Four-byte slots for distinct class and operation pairs are disjoint and in bounds when the table fits in wasm32 memory. A two-class emitted module installs its five callbacks and leaves unused slots zero. | Fixture start, element, code and data sections, Wasm instruction semantics, import and function bindings, and the reactor’s C layout |
 | Compiler stages | Completed stages form an ordered prefix; unfinished stages block new starts; lowering follows finalization and is terminal; successful inspection reports bind the snapshot to the terminal attempt ([PIPELINE.md](PIPELINE.md)) | Python state/exporter correspondence, stage body semantics and artifact authenticity |
 | Dynamic `Any` | Payload reads have matching type guards and compatible class layout prefixes | Exported layouts, runtime tag/boxing contracts and LLVM offsets |
 | Reference boxing | A non-null reference round trip preserves its address, mutable aliases and abstract tracing edge | Bounded C-AST adapter, physical layout correspondence and allocator/collector semantics |
-| Numeric-list identity | Initialized companions preserve identity readback and tracing after stores, reserve growth and contiguous slice/copy | Bounded C-AST adapter, valid nonoverflowing lengths, allocation-time liveness and collector semantics |
+| Numeric-list identity | Initialized companions preserve identity readback and tracing after stores, reserve growth and contiguous slice/copy | Bounded C-AST and Python-AST adapters, the compiler's lowering of `runtime.py`'s fields and words, valid nonoverflowing lengths, allocation-time liveness and collector semantics |
 | Lists, dictionaries and sets | Unchecked accesses have bounds/live-entry facts | Runtime effects and container contracts |
 | Closure cells and calls | Captured-container facts survive only valid reads; visible callee writes invalidate facts | Independent Python body-effect scan and cell ABI |
 | Promoting integers | Selected result-fit claims and actual checked `+`, `-`, `*` reconstruction paths | Other inline arithmetic, LLVM and integer runtime |
 | Integer storage | Low-word, tuple-tail, narrowing and complete stack-copy obligations | Exported representations, fresh allocation and stack ABI |
 | Null-check removal | Removed checks are redundant in the captured before-pass graph, including through fields, globals, closure cells and box payloads | Whole-pass equivalence, box immutability across calls, runtime effect contracts and the classes table |
 | Closed unions | Inventoried tag/payload reads have nonnull/member guards, across writes and calls where no compiled code may write a union box, through joins; fields, globals, container items, parameters and results hold members of their declared unions, each write proved (an unassigned word only where field initialization, a definition check or call order does not exclude it); payload bits are read, boxed and stored in split locals only as their box's member | Reconstruction from other tag sources, closure cells, split slot records, IR operand/item types, runtime callbacks' arguments, the adapter's dominance and call-graph analyses and box immutability's typed-memory and runtime ABI |
-| Field initialization | Each field a class's code reads without an "is assigned" flag test is assigned before that code can see an object under construction, through `__init__`, other calls and closures called directly or through their `Callable` (whose cells stay private until an environment escapes) by inferred contracts | Class layouts and the closure layout, that only compiled allocations make objects of the program's classes and set flags after fields, and raw accesses of objects under construction (escapes) |
+| Field initialization | Each field a class's code reads without an "is assigned" flag test is assigned before that code can see an object under construction, through `__init__`, other calls and closures called directly or through their `Callable` (whose cells stay private until an environment escapes) by inferred contracts | Class layouts and the closure layout, that only compiled allocations make objects of the program's classes and set flags after fields, that the words stored into a list or dict subclass's header form a valid header, and raw accesses of objects under construction (escapes) |
 | Collector scanning | No list, dict or set whose item, value or key array may be atomic (unscanned) reaches a use, argument, return or store whose type lets that array hold pointers, and words that may be pointers are written only into scanned arrays, from the allocator, type hole, key kind and `empty.kind` that made it, with each memory word typed once for the program ([GC.md](GC.md)) | Runtime array kinds through copies, columns and writes, exported holes and key descriptors, declared and item types, every function of a program accepted; strings and buffers, roots and lifetime are not covered |
 
 All accepted certificates are checked by Lean. Mutation controls exercise the
@@ -316,16 +317,21 @@ an anonymous union is rejected even if the runtime's own assertions allow it.
 The raw `Slot` must contain exactly one full word at offset zero, so padding cannot
 change the setter's stride or address. Member-name macros are undefined before
 independent layout extraction. Clang AST comparisons
-check the complete bounded constructor, companion allocation/materialization,
-clean-companion fast path, identity setter/getter, reserve and contiguous
-slice/copy bodies. Header and companion allocations must use scanned storage.
+check the complete bounded companion allocation/materialization, clean-companion
+fast path and identity setter/getter bodies, which `runtime.c` defines. The
+constructor, reserve and contiguous slice/copy are `runtime.py`'s: Python's AST of
+each must equal a reference contract, statement for statement, and `runtime.py`
+may only declare the allocators those trees call. Its field names resolve through
+the compiler's `List` record, which must be the header that clang lays out; the
+lowering of a field or a word to an address is trusted, as the C compiler's was.
+Header and companion allocations must use scanned storage.
 The adapter derives the copy's source/destination offsets, extra header words
 and scanned extent; Lean checks their relationships. The pointer attachment,
 setter and getter must retain the same addresses and `i + 1` word. Unknown
 statements, narrowing length/capacity fields, changed copy sources, truncated
-extents and missing/overwritten attachments fail closed. The reference spells
-out the raw-data store independently of `AT` and undefines callable macros before
-parsing, so those macros cannot rewrite both the code and its reference. Schema 2
+extents and missing/overwritten attachments fail closed, in either file. The C
+reference spells out the raw-data store independently of `AT` and undefines callable
+macros before parsing, so those macros cannot rewrite both the code and its reference. Schema 2
 requires both copy contracts; the native parser rejects omissions, schema
 downgrades, extra fields and oversized offsets. Run
 `python3.13 tools/check_lean_companion.py`; its tests and theorem axiom audit are

@@ -2,7 +2,7 @@
 from __future__ import annotations
 from src.pystachy_compiler.reflection import refl_needs_eh, refl_props
 from src.pystachy_compiler.builtin_bases import builtin_base
-from src.pystachy_compiler.analysis import all_imports, chk_names, collect, constant_writes, defines, module_anns, module_ints, module_reads, module_strs, module_values, name_nodes, needs_eh, none_assigns, reads_builtin
+from src.pystachy_compiler.analysis import all_imports, chk_names, collect, defines, module_anns, module_ints, module_reads, module_strs, module_values, program_writes, name_nodes, needs_eh, none_assigns, reads_builtin
 from src.pystachy_compiler.diagnostics import NeedHierarchy, Rejoin, dynamic_program, fail, shown
 from src.pystachy_compiler.dynamic import comparison_properties, comparison_storage
 from src.pystachy_compiler.generators import reads_cause, reads_handled, uses_protocol
@@ -36,7 +36,7 @@ from src.pystachy_compiler.specs import (
     TYPING,
     UNSUPPORTED,
 )
-from src.pystachy_compiler.syntax import NOKIDS, Node, dc_args, has_kind, mentions, mk, names_in
+from src.pystachy_compiler.syntax import NOKIDS, Node, dc_args, has_kind, mentions, mk, names_in, put_kid, put_kids
 from src.pystachy_compiler.utils import (
     RtFn,
     clone,
@@ -265,7 +265,14 @@ def gen_subclass_problem(self, st: Node) -> str:
             return "inheritance from a NamedTuple is not supported"
         if self.is_dc(base_ci.name) and not dc:
             return "inheritance from a dataclass is only supported by a @dataclass class"
-        if self.init_template(base_ci.node, True) or self.init_template(st.kids[0], True) or (st.s not in self.hierarchies and self.fixed_hierarchy(base_ci.name)):
+        root = self.template_root(base_ci.name)
+        if root != "":
+            # (a class template, or a class that derives from one without an __init__ of its own:
+            # template_bases)
+            why = self.template_subclass(st, base_ci.name, root)
+            if why != "":
+                return why
+        elif self.init_template(base_ci.node, True) or self.init_template(st.kids[0], True) or (st.s not in self.hierarchies and self.fixed_hierarchy(base_ci.name)):
             return "inheritance with generic class templates is not supported: " + self.template_fix([base_ci.node, st.kids[0]])
         if dc and not self.is_dc(base_ci.name):
             return "a @dataclass class whose base is not a dataclass is not supported"
@@ -304,7 +311,11 @@ def gen_generic_subclass(self, st: Node) -> str:
             continue
         g = b.kids[0].s
         if self.init_template(self.classes[g].node):
-            return f"a subclass of {shown(g)}[...] is not supported: the __init__ of {shown(g)} binds its type variables, as its calls' arguments do"
+            # (class IntBox(Box[int]): its objects begin as those of the specialization Box[int]
+            # names, which template_bases makes its base; only as its one base, of types)
+            xs = b.kids[1].kids if b.kids[1].kind == "tuple" else [b.kids[1]]
+            if len(st.kids) != 2 or len(own) > 0 or self.typevar_in(xs, []) != "":
+                return f"a subclass of {shown(g)}[...] is not supported: the __init__ of {shown(g)} binds its type variables, as its calls' arguments do (a subclass of one specialization, class C({short(g)}[X]) of types X, is)"
         if "__class_getitem__" in self.body_names(self.classes[g].node):
             # (as generic_ann: g[T] calls it, which may run code or name another class; also
             # where the arguments are the class's own type variables, passed on)
@@ -333,7 +344,7 @@ def gen_generic_subclass(self, st: Node) -> str:
         if st.s not in self.genargs:
             self.genargs[st.s] = {}
         self.genargs[st.s][g] = args
-        st.kids[j] = b.kids[0]
+        put_kid(st, j, b.kids[0])
     return ""
 
 def gen_iter_abc(self, st: Node) -> str:
@@ -453,30 +464,45 @@ def gen_inherit(self, ci: ClassInfo) -> None:
         f = b.methods[m]
         if f.acc != "" and m not in ci.methods and f.node.s in ci.methods and ci.methods[f.node.s].cls == ci.name:
             continue  # (its own @property def makes a new property, without the base's setter and deleter)
-        if m not in ci.methods and f.clsuse and f.mod == ci.mod and len([x for x in f.defaults if not is_const(x) and x.kind != "noann"]) == 0:
-            self.line = f.node.line
-            self.lib = f.mod != ""
+        src = f
+        defined = f.clsdef
+        if m not in ci.methods and not f.clsuse and f.deco == "classmethod" and b.origin in self.classes and m in self.classes[b.origin].methods:
+            # (a specialization's class method is declared again from its template's def, in
+            # which cls already reads the template's name: the template's is the one that uses
+            # cls, and a class deriving from the specialization gets its own copy of it, as
+            # from any other base. Its cls names the class, or its template: materialize, #1744)
+            tf = self.classes[b.origin].methods[m]
+            if tf.deco == "classmethod" and tf.clsuse and tf.node is f.node:
+                src = tf
+                defined = tf.cls
+        if m not in ci.methods and src.clsuse and (src.mod == ci.mod or defined != "") and (defined != "" or len([x for x in src.defaults if not is_const(x) and x.kind != "noann"]) == 0):
+            self.line = src.node.line
+            self.lib = src.mod != ""
             self.selfcls = ci.name
             # Clone the declaration only. Its immutable body is shared until the method
             # is needed; declaring and flowing a copy per subclass costs body * subclasses
             # even when no inherited method is called.
-            d = Node(f.orig.kind, f.orig.s, f.orig.line, [f.orig.kids[i] if i == 2 else clone(f.orig.kids[i]) for i in range(len(f.orig.kids))])
+            d = Node(src.orig.kind, src.orig.s, src.orig.line, [src.orig.kids[i] if i == 2 else clone(src.orig.kids[i]) for i in range(len(src.orig.kids))])
             g = self.declare_fn(d, ci.name, True)
             if g.tvret == "":
                 # (f.orig was cloned after its declaration erased the TypeVar annotations: their
                 # binding plan, over the same parameters, carries over: tv_plan)
-                g.tvret = f.tvret
-                g.tvbparams = list(f.tvbparams)
-                g.tvbclass = list(f.tvbclass)
-                g.tvbpos = list(f.tvbpos)
-            g.orig = f.orig
+                g.tvret = src.tvret
+                g.tvbparams = list(src.tvbparams)
+                g.tvbclass = list(src.tvbclass)
+                g.tvbpos = list(src.tvbpos)
+            g.orig = src.orig
             g.clsuse = True
+            g.clsdef = defined
+            # cls names this class even if its constructor or stores cannot compile.
+            # Falling back to the template's body would silently construct or mutate
+            # the wrong class; an unsupported copy must report its own diagnostic.
             g.pending = True
-            g.bad = g.bad if g.bad != "" else f.bad  # the defining declaration checked the body
+            g.bad = g.bad if g.bad != "" else src.bad  # the defining declaration checked the body
             ci.methods[m] = g
             self.selfcls = ""
             self.lib = False
-            ci.methods[m].mod = f.mod
+            ci.methods[m].mod = src.mod
             self.lazy[ci.methods[m].ll] = ci.methods[m]  # (compiled only if called: cls(...) may not fit this class)
         elif m not in ci.methods:
             ci.methods[m] = f
@@ -675,7 +701,7 @@ def gen_ordered_class(self, ci: ClassInfo) -> None:
         self.err(f"@total_ordering of class {short(ci.name)} is not supported where it inherits {roots[0]}" + (f" from {short(held[0])}" if len(held) > 0 else "") +
                  f": CPython's decorator computes {listed} from that method" + (f", not from {own[0]} of its body" if len(own) > 0 else ""))
     drop = [op for op in roots if op not in own]
-    ci.node.kids[0].kids = [d for d in ci.node.kids[0].kids if d.kind != "def" or d.s not in drop]
+    put_kids(ci.node.kids[0], [d for d in ci.node.kids[0].kids if d.kind != "def" or d.s not in drop])
 
 def gen_on_chain(self, c: str, a: str) -> bool:
     # is class a class c or one of the classes c derives from by its primary bases
@@ -817,6 +843,16 @@ def gen_derives(self, c: str, base: str) -> bool:
         c = info.base
     return c in EXCBASES and exc_derives(c, base)
 
+def gen_tmpl_derives(self, c: str, base: str) -> bool:
+    # is class c, of the program, of class template base: a specialization of it, or derived from
+    # one, as a template hierarchy's classes are (template_bases); isinstance(x, base) of an object
+    # of c (derives, which names specializations, not their template)
+    while c in self.classes:
+        if c == base or self.classes[c].origin == base:
+            return True
+        c = self.classes[c].base
+    return False
+
 def gen_init_generic(self, st: Node, hier: bool = False) -> bool:
     # is class statement st a class template: no decorator (a dataclass's fields are annotated)
     # and an __init__ of its own with a parameter but self that has no annotation, mentions Any,
@@ -946,7 +982,30 @@ def gen_fixed_init(self, st: Node) -> bool:
                     base = b.kids[0] if b.kind == "index" else b
                     if base.kind == "name" and base.s == st.s:
                         return False
+    if sub_args_generic(self, st):
+        # (a subclass of a class template whose super().__init__(...) passes it what its own
+        # parameters take, of any type: the specialization it derives from, and so its layout, is
+        # each call's, a template's, tmpl_sub)
+        return False
     return self.fixed_layout(st)
+
+def sub_args_generic(self, st: Node) -> bool:
+    # (fixed_init) does class statement st, of a class that derives from a class template, pass a
+    # parameter of its own __init__ that init_generic makes a template's, unannotated, Any or
+    # object, to its base's __init__ (super_inits)?
+    if st.s not in self.classes or self.classes[st.s].base not in self.classes or self.template_root(self.classes[st.s].base) == "":
+        return False
+    for d in st.kids[0].kids:
+        if d.kind == "def" and d.s == "__init__" and len(d.kids) == 3 and len(d.kids[0].kids) > 0:
+            ps = d.kids[0].kids
+            generic = [ps[i].s for i in range(1, len(ps)) if ps[i].kind != "param" or ps[i].kids[0].kind == "noann" or self.any_in([ps[i].kids[0]]) or (ps[i].kids[0].kind == "name" and ps[i].kids[0].s == "object") or self.tmpl_ann(ps[i].kids[0])]
+            calls: list[Node] = []
+            super_inits(d.kids[2], self.classes[st.s].base, ps[0].s, calls)
+            for call in calls:
+                for a in super_init_args(call):
+                    if mentions(a, generic):
+                        return True
+    return False
 
 
 def gen_fixed_hierarchy(self, name: str) -> bool:
@@ -954,8 +1013,8 @@ def gen_fixed_hierarchy(self, name: str) -> bool:
     # formerly excluded descendants' admission. Other ordinary hierarchies stay unchanged.
     while name in self.classes:
         ci = self.classes[name]
-        if name in self.hierarchies and self.init_generic(ci.node):
-            return True
+        if name in self.hierarchies and self.init_generic(ci.node) and self.template_root(name) != name:
+            return True  # (not a template hierarchy's root, whose classes derive as template_bases has them)
         name = ci.base
     return False
 
@@ -981,8 +1040,16 @@ def gen_hierarchy_chain(self, name: str, chain: list[str], seen: list[str]) -> b
         return False
     if node.kind == "subclass":
         for base in node.kids[1:]:
-            if base.kind != "name" or not self.hierarchy_chain(base.s, chain, seen):
+            if base.kind != "name":
                 return False
+            before = len(chain)
+            if not self.hierarchy_chain(base.s, chain, seen):
+                # (a class template that stays one, the root of a template hierarchy whose
+                # classes derive from its specializations, template_bases: kept with them where
+                # it needs no dependency of its own)
+                if len(chain) != before or base.s not in self.classes or self.template_root(base.s) != base.s or self.template_hierarchy(self.classes[base.s]) != "":
+                    return False
+                chain.append(base.s)
     if self.init_generic(st, True) and not self.fixed_layout(st):
         # Imported descendants may be deferred before acquiring a tag. Discover
         # dependencies only when this layout needs their annotations to become nominal.
@@ -993,6 +1060,11 @@ def gen_hierarchy_chain(self, name: str, chain: list[str], seen: list[str]) -> b
         for c in named:
             if c != name and c in self.tmpl and not self.hierarchy_chain(c, chain, seen):
                 return False
+        if node.kind == "subclass" and len(node.kids) == 2 and node.kids[1].kind == "name" and node.kids[1].s in self.classes and self.template_root(node.kids[1].s) != "":
+            # (a subclass of a class template whose own __init__ is one, tmpl_sub: a template of
+            # the hierarchy whose classes derive as template_bases has them, as a member is)
+            chain.append(name)
+            return True
         return False  # recheck after a fresh pass, with only verified dependencies retained
     chain.append(name)
     return True
@@ -1190,6 +1262,304 @@ def gen_template_fix(self, cs: list[Node]) -> str:
                 if reads_builtin(d.kids[2], "iter", False, {}) or len([p for p in d.kids[0].kids if p.kind == "param" and self.iter_item(p.kids[0]) is not None]) > 0:
                     return "an __init__ that calls iter() or takes an Iterator[T] or Iterable[T] makes one (an iterator's type is its class)"
     return "annotate __init__ parameters with concrete types (not Any or object)"
+
+# ---- template hierarchies (#962). A class template R (no base of its own) may have subclasses.
+# One without an __init__ of its own is a template too, a member of R's (tmpl_member): each
+# specialization of R, R-k, is made with one of each member, whose objects begin as R-k's do and
+# whose base R-k is (templates.member_spec), so that a value of R-k's type dispatches over all
+# the classes whose objects it may be. Any other subclass has an __init__ of its own that is no
+# template, and derives from one specialization of R (or of a member), made where the classes
+# are declared, before any code is compiled (template_bases): the one its class statement names
+# (class IntBox(Box[int])), or the one its super().__init__(...) makes, which the types of its
+# arguments, as guess infers them there, decide. Each specialization is thus a hierarchy's class.
+
+def gen_template_root(self, name: str) -> str:
+    # the class template whose __init__ the objects of class name run, name or a class it derives
+    # from without an __init__ of its own between them: one that stays a template in a hierarchy,
+    # where request_hierarchy cannot admit it with a fixed layout (fixed_layout: that path is
+    # tried first, as before); else ""
+    c = name
+    while c in self.classes:
+        if self.declares(c, "__init__"):
+            node = self.classes[c].node
+            return c if self.init_generic(node, True) and not self.fixed_layout(node) else ""
+        c = self.classes[c].base
+    return ""
+
+def super_inits(n: Node, base: str, me: str, out: list[Node]) -> None:
+    # the calls super().__init__(...) in code n, also nested, and base.__init__(me, ...) of class
+    # base, which class_call calls as the specialization of me's class derives from (out)
+    if n.kind == "call" and n.kids[0].kind == "attr" and n.kids[0].s == "__init__" and n.kids[0].kids[0].kind == "call" and n.kids[0].kids[0].kids[0].kind == "name" and n.kids[0].kids[0].kids[0].s == "super":
+        out.append(n)
+    elif n.kind == "call" and n.kids[0].kind == "attr" and n.kids[0].s == "__init__" and n.kids[0].kids[0].kind == "name" and n.kids[0].kids[0].s == base and len(n.kids) > 1 and n.kids[1].kind == "name" and n.kids[1].s == me:
+        out.append(n)
+    for k in n.kids:
+        super_inits(k, base, me, out)
+
+def super_init_args(call: Node) -> list[Node]:
+    # the arguments that a call of super_inits passes to the base's __init__: but self
+    return call.kids[1:] if call.kids[0].kids[0].kind == "call" else call.kids[2:]
+
+def gen_super_init_problem(self, name: str, init: Node, base: str, root: str) -> str:
+    # why __init__ init of class name, whose class statement names base, a class template root
+    # or one that derives from root, does not tell which specialization the class derives from:
+    # it must call super().__init__(...) (no arguments to super()), or base.__init__(self, ...),
+    # once, in a statement of its own in its body; else ""
+    calls: list[Node] = []
+    super_inits(init.kids[2], base, init.kids[0].kids[0].s if len(init.kids[0].kids) > 0 else "", calls)
+    top = [st for st in init.kids[2].kids if st.kind == "expr" and len(calls) == 1 and st.kids[0] is calls[0]]
+    if len(calls) != 1 or len(top) != 1 or (calls[0].kids[0].kids[0].kind == "call" and len(calls[0].kids[0].kids[0].kids) != 1):
+        return f"the __init__ of {short(name)}, a subclass of class template {shown(root)}, must call super().__init__(...) once, in a statement of its own: the types of its arguments decide which specialization of {short(root)} its objects begin as"
+    return ""
+
+def gen_template_subclass(self, st: Node, base: str, root: str) -> str:
+    # why class statement st, whose base base is class template root or derives from it without
+    # an __init__ of its own, cannot be compiled, or "": its class is a member of root's or
+    # derives from one specialization (see template_bases)
+    old = "inheritance with generic class templates is not supported: " + self.template_fix([self.classes[base].node, st.kids[0]])
+    if owner(st.s) != "" and st.s not in self.hierarchies:
+        # (an imported module's class: left out until the program uses it, which requests its
+        # hierarchy, hierarchy_chain, as an imported subclass of a fixed layout's is)
+        return old
+    rc = self.classes[root]
+    # (root may derive from a class template itself, whose own __init__ is one: tmpl_sub)
+    if (rc.base != "" and self.template_root(rc.base) == "") or len(rc.roles) > 0 or root in self.nts or root in self.cnts or root in self.bsubn or self.is_dc(root) or self.literal_class(root):
+        return old
+    if len(st.kids) != 2:
+        return f"a subclass of class template {shown(root)} with a secondary base is not supported"
+    if len(st.kids[0].kids) > 1:
+        return f"a subclass of class template {shown(root)} with a decorator is not supported"
+    inits = [d for d in st.kids[0].kids[0].kids if d.kind == "def" and d.s == "__init__"]
+    if len(inits) == 0:
+        return ""
+    if self.init_generic(st.kids[0], True):
+        # (a template too, tmpl_sub: each of its specializations derives from the one that its
+        # super().__init__(...) makes, for the types of its own arguments; also one whose own
+        # fields keep one layout, fixed_layout, whose calls' arguments may still make that one,
+        # and so its base, differ)
+        if (st.s in self.genargs and base in self.genargs[st.s]) or root in self.tparams:
+            return f"a subclass of class template {shown(root)} whose own __init__ is a class template is not supported: annotate the parameters of {short(st.s)}.__init__ with concrete types (not Any or object)"
+        return self.super_init_problem(st.s, inits[0], base, root)
+    if st.s in self.genargs and base in self.genargs[st.s]:
+        return ""  # (class IntBox(Box[int]): that specialization)
+    return self.super_init_problem(st.s, inits[0], base, root)
+
+def gen_tmpl_member(self, ci: ClassInfo) -> bool:
+    # is class ci a member of a template hierarchy: no __init__ of its own, its base a class
+    # template (a member too, or the hierarchy's root), and no specialization named as its base
+    return ci.base in self.tmpl and ci.origin == "" and not self.declares(ci.name, "__init__") and not (ci.name in self.genargs and ci.base in self.genargs[ci.name])
+
+def gen_tmpl_sub(self, ci: ClassInfo) -> bool:
+    # is class template ci a subclass of a class template whose own __init__ is one too (#962):
+    # each of its specializations derives from the specialization of its base that its
+    # super().__init__(...) makes, for the types of its own arguments (sub_base), and is made
+    # where the classes are declared, before any code is compiled (late_sub, template_bases)
+    return ci.base in self.tmpl and ci.origin == "" and ci.name in self.tmpl and self.declares(ci.name, "__init__") and ci.name not in self.tparams and not (ci.name in self.genargs and ci.base in self.genargs[ci.name])
+
+def gen_template_hierarchy(self, ci: ClassInfo) -> str:
+    # why class template ci, in a hierarchy, cannot be compiled, or "": a member of a template
+    # hierarchy, a subclass of a template whose own __init__ is one (tmpl_sub), or its root, a
+    # class template with an __init__ of its own and no base
+    if self.tmpl_member(ci) or self.tmpl_sub(ci):
+        return ""
+    if ci.base != "" or len(ci.roles) > 0 or not self.declares(ci.name, "__init__") or ci.name in self.nts or ci.name in self.cnts or ci.name in self.bsubn or self.is_dc(ci.name) or self.literal_class(ci.name):
+        return "inheritance with generic class templates is not supported: " + self.template_fix([ci.node])
+    return ""
+
+def gen_template_bases(self) -> None:
+    # each class whose base is a class template and which is no template itself (template_root):
+    # its base becomes the specialization its objects begin as, made now, before any code is
+    # compiled (as its class tag is assigned), so that dispatch on that specialization's values
+    # knows it. Its base's methods and fields are then inherited from that specialization
+    for ci in list(self.classes.values()):
+        if ci.base not in self.tmpl or ci.name in self.tmpl or ci.origin != "":
+            continue
+        self.line = ci.node.line
+        b = ci.base
+        root = b
+        while not self.declares(root, "__init__"):
+            root = self.classes[root].base
+        given: dict[str, str] = {}
+        ts: list[str] = []
+        named = ci.name in self.genargs and b in self.genargs[ci.name] and b in self.tparams
+        if named:
+            tvs = self.tparams[b]
+            for i in range(len(tvs)):
+                given[tvs[i]] = self.genargs[ci.name][b][i]
+        else:
+            if "__init__" not in ci.methods or ci.methods["__init__"].cls != ci.name:
+                self.err(f"class {short(ci.name)} derives from class template {shown(root)} without an __init__ of its own and without being a template: not supported")
+            init = ci.methods["__init__"]
+            why = self.super_init_problem(ci.name, init.node, b, root)
+            if why != "":
+                self.err(why)
+            calls: list[Node] = []
+            super_inits(init.node.kids[2], b, init.params[0], calls)
+            ts = self.super_arg_types(self.classes[root].methods["__init__"], super_init_args(calls[0]), init)
+            if "!" in ts:
+                self.line = calls[0].line
+                self.err(f"the types of the arguments of super().__init__(...) in {short(ci.name)}.__init__ must be known where class {short(ci.name)} is declared (literals, its parameters' annotations, functions, the defaults of {short(root)}.__init__): they decide which specialization of class template {short(root)} its objects begin as")
+        # (its fields are typed there too, as guess types them before code is compiled, a class
+        # template's object too (tbasing: Semaphore's Condition(Lock())); an error in them says so,
+        # after the specialization's own note)
+        depth = len(self.making)
+        self.making.append(f"making the specialization of class template {shown(root)} that {short(ci.name)} derives from, where it is declared, before any code is compiled")
+        self.tbasing += 1
+        try:
+            ci.base = self.specialize(b, ts, given, named, {})
+        finally:
+            self.tbasing -= 1
+            while len(self.making) > depth:
+                self.making.pop()
+    for k in list(self.tlate):
+        # (the specializations of subclasses whose own __init__ is a template, tmpl_sub, that an
+        # earlier pass's code made, late_sub: made here in turn, with their bases, before any code
+        # is compiled; a class that this pass does not declare, an imported one that the program
+        # does not use yet, has none)
+        c = self.tlate[k][0]
+        if "<factory>(" in k and c in self.classes:
+            # Private layouts of fixed subclasses, requested by inherited factories,
+            # must join the class-tag registry before any dispatch is compiled too.
+            self.tbasing += 1
+            try:
+                self.specialize(c, self.factory_resolve(self.tlate[k][1:]), {}, False, {}, True)
+            finally:
+                self.tbasing -= 1
+            continue
+        if c not in self.classes or not self.tmpl_sub(self.classes[c]):
+            continue
+        ts = self.tlate[k][1:]
+        self.line = self.classes[c].node.line
+        depth = len(self.making)
+        self.making.append(f"making the specialization {short(c)}({', '.join([typestr(x) for x in ts])}) that code of the program makes, where the classes are declared, before any code is compiled")
+        self.tbasing += 1
+        try:
+            self.specialize(c, ts, {}, False, {})
+        finally:
+            self.tbasing -= 1
+            while len(self.making) > depth:
+                self.making.pop()
+    for s in list(self.classes.values()):
+        # (the members' specializations of those made before every class statement was declared,
+        # as an annotation makes Box[int] before a subclass's: specialize leaves them for now)
+        if s.origin in self.tmpl and s.tag != 0:
+            for m in [x.name for x in self.classes.values() if x.base == s.origin and self.tmpl_member(x)]:
+                self.member_spec(s.name, m)
+
+def gen_sub_base(self, t: ClassInfo, init: FnInfo, ts: list[str], base: str = "", factory: bool = False) -> str:
+    # the specialization that the specialization of class t (tmpl_sub) for arguments of types ts
+    # derives from: the one of t's base that its __init__ init's super().__init__(...) (or
+    # base.__init__(self, ...)) makes, for the types that guess gives its arguments where ts types
+    # init's parameters, as template_bases gives a fixed subclass's
+    base = t.base if base == "" else base
+    root = base
+    while not self.declares(root, "__init__"):
+        root = self.classes[root].base
+    why = self.super_init_problem(t.name, init.node, base, root)
+    if why != "":
+        self.err(why)
+    f = FnInfo("__init__", init.ll, init.node, t.name)
+    f.params = init.params
+    f.ptypes = [t.name] + ts
+    f.mod = init.mod
+    calls: list[Node] = []
+    super_inits(init.node.kids[2], base, init.params[0], calls)
+    pts = self.super_arg_types(self.classes[root].methods["__init__"], super_init_args(calls[0]), f)
+    if "!" in pts:
+        self.line = calls[0].line
+        self.err(f"the types of the arguments of super().__init__(...) in {short(t.name)}.__init__ must be known from the types of its parameters (literals, its parameters, functions, the defaults of {short(root)}.__init__): they decide which specialization of class template {short(root)} its objects begin as")
+    return self.specialize(base, pts, {}, False, {}, factory)
+
+def gen_late_sub(self, c: str, ts: list[str], doing: str) -> None:
+    # a specialization of class c (tmpl_sub) for arguments of types ts (doing: specialize's key of
+    # it), which compiled code makes: code that dispatches on a value of its base's type, or tests
+    # its class, may have been compiled without it. It is kept in tlate, which the passes keep, as
+    # hierarchies, and the pass ends (NeedHierarchy, once discovery has compiled the program, or at
+    # an error, err): the next one makes it where the classes are declared (template_bases), so
+    # that every class a value may be of is known before code is compiled. Only for types that
+    # the declarations know, all of the same name in each pass: no specialization of a class
+    # template, nor a lambda, nested function or bound method, which a pass makes as its code
+    # needs them (late_type)
+    if doing in self.tlate:
+        self.err(f"internal error: the specialization {short(c)}({', '.join([typestr(x) for x in ts])}) made where the classes are declared is made again by compiled code")
+    for x in ts:
+        if not late_type(x):
+            self.err(f"a subclass of a class template whose own __init__ is a class template, {short(c)}, is not supported for an argument of type {typestr(x)} (an object of a class template's specialization, a lambda, a nested function or a bound method): its specializations are made where the classes are declared, before code makes these")
+    self.tlate[doing] = [c] + ts
+    self.newlate = True
+
+def late_type(t: str) -> bool:
+    # (late_sub) does type t name only what the declarations know: no specialization (C-1), and of
+    # functions (fn[...]) only a module's (f:), a builtin module's (b:) or a builtin type's method
+    # (u:), not a lambda or nested function (c:) or a bound method (m:)
+    if "-" in t or "<" in t:
+        return False
+    i = t.find("fn[")
+    while i >= 0:
+        if t[i + 3 : i + 5] != "f:" and t[i + 3 : i + 5] != "b:" and t[i + 3 : i + 5] != "u:":
+            return False
+        i = t.find("fn[", i + 3)
+    return True
+
+def super_arg_type(self, e: Node, f: FnInfo) -> str:
+    # (super_arg_types) the type of argument e of a call in function f, as guess infers it; None's
+    # and an empty tuple's too, which call_fn passes as such
+    if e.kind == "None":
+        return "None"
+    if e.kind == "tuple" and len(e.kids) == 0:
+        return self.ctype("tuple", [])
+    return self.guess(e, f)
+
+def gen_super_arg_types(self, init: FnInfo, args: list[Node], f: FnInfo) -> list[str]:
+    # the types of the arguments that super().__init__(args), in __init__ f of a subclass of a
+    # class template, passes to the template's __init__ init (after self), as call_fn binds them:
+    # by position and by name, a default where none is given, *args as a tuple and **kwargs as a
+    # record (guess_varargs); each as guess infers it, None and () too. ["!"] where one cannot be
+    np = len(init.params)
+    ts = [""] * (np - 1)
+    extra: list[str] = []
+    names: list[str] = []
+    types: list[str] = []
+    pos = 1
+    if init.vartup != "":
+        return ["!"]
+    for a in args:
+        if a.kind == "starred" or a.kind == "dstar":
+            return ["!"]
+        t = super_arg_type(self, a.kids[0] if a.kind == "kw" else a, f)
+        if t == "" or t.startswith("!"):
+            return ["!"]
+        if a.kind == "kw":
+            j = init.params.index(a.s) if a.s in init.params else -1
+            if init.kwarg >= 0 and (j < 0 or j < init.posonly or j == init.kwarg or j == init.vararg):
+                if a.s in names:
+                    return ["!"]
+                names.append(a.s)
+                types.append(init.kwelem if init.kwelem != "" else t)
+            elif j < 1 or j < init.posonly or j == init.vararg or ts[j - 1] != "":
+                return ["!"]
+            else:
+                ts[j - 1] = t
+        elif init.vararg >= 0 and pos >= init.vararg:
+            extra.append(init.varelem if init.varelem != "" else t)
+        elif pos >= np or pos == init.kwarg or (init.npos >= 0 and pos >= init.npos):
+            return ["!"]
+        else:
+            ts[pos - 1] = t
+            pos += 1
+    for i in range(1, np):
+        if i == init.vararg:
+            ts[i - 1] = self.ctype("tuple", extra)
+        elif i == init.kwarg:
+            ts[i - 1] = "kw[" + ",".join([names[j] + ":" + types[j] for j in range(len(names))]) + "]"
+        elif ts[i - 1] == "" and init.defaults[i].kind == "noann":
+            return ["!"]
+        elif ts[i - 1] == "":
+            t = super_arg_type(self, init.defaults[i], FnInfo("", "", init.node, ""))
+            if t == "" or t.startswith("!"):
+                return ["!"]
+            ts[i - 1] = t
+    return ts
 
 def gen_makes_tmpl(self, n: Node) -> bool:
     # does n call a class template, making an object of one of its specializations? iter(x)
@@ -1591,7 +1961,7 @@ def gen_generic_aliases(self, body: list[Node]) -> None:
                     self.galias[c.s] = True
                 else:
                     keep.append(x)
-            c.kids[0].kids = keep if len(keep) > 0 else [mk("pass", "", c.line, [])]
+            put_kids(c.kids[0], keep if len(keep) > 0 else [mk("pass", "", c.line, [])])
         for k in c.kids:
             if k.kind == "block":
                 self.generic_aliases(k.kids)
@@ -1614,7 +1984,7 @@ def gen_abstract_defs(self, body: list[Node]) -> list[Node]:
                     self.abcmeta[st.s] = True
                 else:
                     keep.append(b)
-            st.kids = keep
+            put_kids(st, keep)
             if len(keep) == 1:
                 st = keep[0]
         c = st.kids[0] if st.kind == "subclass" else st
@@ -1627,7 +1997,7 @@ def gen_abstract_defs(self, body: list[Node]) -> list[Node]:
                             keep.append(x)
                         elif ABSTRACT_DECOS[x.s] != "":
                             keep.append(mk("deco", ABSTRACT_DECOS[x.s], x.line, []))  # (@abstractproperty: @property)
-                    d.kids = keep
+                    put_kids(d, keep)
                     if st.s not in self.abstracts:
                         self.abstracts[st.s] = []
                     if d.s not in self.abstracts[st.s]:
@@ -1830,7 +2200,7 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
     self.strglobals = module_strs(own, self.strtuples)
     module_anns(own, self.globanns)
     for m in mods:
-        m.body.kids = self.abstract_defs(m.body.kids)
+        put_kids(m.body, self.abstract_defs(m.body.kids))
     # the modules in the order their code may first run, the main program last
     tops: list[list[Node]] = []
     props: dict[str, bool] = {}
@@ -1852,6 +2222,14 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
         self.eh = True
     if any(defines(m.body, "__len__") for m in mods) and any(defines(m.body, "__iter__") for m in mods):
         self.eh = True  # typed consumers also ignore TypeError from optional length hints
+    if any(defines(m.body, "__getattr__") for m in mods) or (len(props) > 0 and any(module_reads(m.body, "getattr") or module_reads(m.body, "hasattr") for m in mods)):
+        # A class's __getattr__ answers a read of a name its object lacks, and a read that may
+        # reach it, or a property's getter, catches the AttributeError that the getter or the
+        # hook raises, as getattr() with a default and hasattr() do (reflection.py)
+        self.eh = True
+    if dynamic_program() and any(m.name not in [ITERS, RANGES] and defines(m.body, "__iter__") for m in mods):
+        # (a dynamic slice of a user object whose first __iter__ may raise TypeError: slice_source)
+        self.eh = True
     if not self.eh and len([m for m in mods if defines(m.body, "__next__")]) > 0:
         # a __next__ method's StopIteration is caught where a loop (or unpacking, in, a consumer)
         # takes the items of an object through its __iter__ (obj_iterator, the only way to an
@@ -1862,7 +2240,7 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
         self.generic_aliases(m.body.kids)
     tvdefs: list[Node] = []  # (the TypeVar statements, whose arguments are checked below)
     for m in mods:
-        m.body.kids = self.typing_forms(m, m.body.kids, False, False, True)
+        put_kids(m.body, self.typing_forms(m, m.body.kids, False, False, True))
         for i in range(len(m.body.kids)):
             st = m.body.kids[i]
             if (st.kind == "class" or st.kind == "subclass") and local_class(st.s):
@@ -1870,30 +2248,30 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
                 # Loader's local_classes)
                 RENAMED[st.s] = st.s.replace(LOCALS, ".<locals>.")
             if st.kind == "subclass" and len(st.kids) == 2 and self.nt_base(st.kids[1]):
-                m.body.kids[i] = st.kids[0]  # class P(NamedTuple): a class (see nt_class)
+                put_kid(m.body, i, st.kids[0])  # class P(NamedTuple): a class (see nt_class)
                 self.nts[st.s] = True
             elif st.kind == "subclass" and st.kids[1].kind == "namedtuple":
                 # NAME = namedtuple(...): a NamedTuple that is a class template, its fields typed by
                 # each call (Loader.nt_class); the class's name is the call's typename
-                m.body.kids[i] = st.kids[0]
+                put_kid(m.body, i, st.kids[0])
                 self.nts[st.s] = True
                 self.cnts[st.s] = st.kids[1]
                 if st.kids[1].s != short(st.s):
                     RENAMED[st.s] = st.kids[1].s
             elif st.kind == "subclass" and len(st.kids) == 2 and len(self.generic_base(st.kids[1])) > 0:
-                m.body.kids[i] = st.kids[0]  # class C(Generic[T]): a class whose objects bind T (see bind)
+                put_kid(m.body, i, st.kids[0])  # class C(Generic[T]): a class whose objects bind T (see bind)
                 self.tparams[st.s] = self.generic_base(st.kids[1])
             elif st.kind == "subclass" and len(st.kids) > 2 and self.generic_traits(st) > 0:
                 # class N(Generic[T], A[T], B[T]): generic class N's other bases (generic_subclass)
                 gk = self.generic_traits(st)
                 self.tparams[st.s] = self.generic_base(st.kids[gk])
-                st.kids = [st.kids[j] for j in range(len(st.kids)) if j != gk]
+                put_kids(st, [st.kids[j] for j in range(len(st.kids)) if j != gk])
             elif st.kind == "subclass" and len(st.kids) == 2 and self.iter_abc(st) != "":
                 # class C(Iterator[T]) of typing or collections.abc, which defines the methods
                 # that abstract base requires (iter_abc): a class of its own, generic in the type
                 # variables its subscript names, as with Generic[T] (the base gives it nothing it
                 # uses; ABCMeta's attributes are rejected where reflection would show them)
-                m.body.kids[i] = st.kids[0]
+                put_kid(m.body, i, st.kids[0])
                 self.iterabc[st.s] = True
                 tvs: list[str] = []
                 subscript_tvars(st.kids[1], self.typevars, tvs)
@@ -1905,22 +2283,22 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
                 self.tparams[st.s] = self.implicit_tparams(st)
                 self.implicitgen[st.s] = True
             elif st.kind == "subclass" and st.kids[1].kind == "typeparams" and self.class_params(st) == "":
-                m.body.kids[i] = st.kids[0]  # class C[T]: as class C(Generic[T]) (see class_params)
+                put_kid(m.body, i, st.kids[0])  # class C[T]: as class C(Generic[T]) (see class_params)
                 self.tparams[st.s] = st.kids[1].s.split()
                 self.pep695[st.s] = True
             elif self.typevar_def(st):
                 self.typevars.append(st.kids[0].s)
                 tvdefs.append(st)
-                m.body.kids[i] = mk("pass", "", st.line, [])
+                put_kid(m.body, i, mk("pass", "", st.line, []))
             elif st.kind == "typealias" and st.s in self.taliases:
-                m.body.kids[i] = mk("pass", "", st.line, [])  # (a type alias, which only annotations name)
+                put_kid(m.body, i, mk("pass", "", st.line, []))  # (a type alias, which only annotations name)
             elif st.kind == "assign" and st.kids[0].kind == "name" and st.kids[0].s in self.taliases and self.taliases[st.kids[0].s] is st and not self.alias_kept(st.kids[0].s):
                 # (N = NewType("N", T) binds N where it runs, as a def does: a call N(x) that may come
                 # first checks it, see call. CPython evaluates an alias's value there, which may read
                 # a class through its module before that module binds it: see ann_reads)
                 vreads: dict[str, bool] = {}
                 chk_names(st.kids[1], vreads)
-                m.body.kids[i] = mk("newtype", st.kids[0].s, st.line, []) if self.newtype_name(st.kids[0].s) else mk("aliasvalue", st.kids[0].s, st.line, []) if len(vreads) > 0 else mk("pass", "", st.line, [])
+                put_kid(m.body, i, mk("newtype", st.kids[0].s, st.line, []) if self.newtype_name(st.kids[0].s) else mk("aliasvalue", st.kids[0].s, st.line, []) if len(vreads) > 0 else mk("pass", "", st.line, []))
     module_values(own, self.globvalues, self.globowners, self.globalts)  # (after typing_forms: x: Final = v is x = v)
     for q in self.taliases:
         # (CPython evaluates an assigned alias's value where it assigns it, a type statement's
@@ -2028,13 +2406,27 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
         if ci.node.line in ORDERED:
             self.ordered_class(ci)  # (before the methods of the class bodies are declared)
     for m in mods:
+        self.class_stores(m.body.kids, "", "")  # (before an annotation makes a class template's specialization)
+    for ci in self.classes.values():
+        home = ci
+        seen: dict[str, bool] = {}
+        while True:
+            for d in home.node.kids[0].kids:
+                # An inherited class method stores on its receiver class. Discover
+                # those possible shadows before compiling any read or specialization.
+                if d.kind == "def" and d.s not in seen:
+                    seen[d.s] = True
+                    if len(d.kids) == 4 and len(d.kids[3].kids) == 0 and d.kids[3].s == "classmethod" and len(d.kids[0].kids) > 0 and d.kids[0].kids[0].kind == "param":
+                        self.class_stores(d.kids[2].kids, d.kids[0].kids[0].s, ci.name)
+            if home.base not in self.classes:
+                break
+            home = self.classes[home.base]
+    for m in mods:
         self.any_variables(m.body, False)
     # the sentinels, NAME = object() (also NAME: Final[Any] = object()), that nothing else binds,
     # in any module: constant_writes also counts global declarations and other modules' stores
     # of mod.NAME. A parameter annotated T whose default is one is a sentinel parameter (declare_fn)
-    writes: dict[str, int] = {}
-    for m in own:
-        constant_writes(m.body, writes)
+    writes = program_writes(own)
     for m in mods:
         for st in m.body.kids:
             v = st.kids[-1] if (st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3) else None
@@ -2078,6 +2470,7 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
         if ci.tag != 0:
             tag += 1
             ci.tag = tag
+    self.ntag = tag  # (a template hierarchy's specializations take the next ones: templates.new_tag)
     self.cm_exits()  # (decided while the class templates are classes too: see cm_exits)
     # The classes for which a template is an error, as init_template's hier takes them: those of
     # a hierarchy, and the classes that the __init__ of one of these takes as a parameter
@@ -2107,15 +2500,17 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
         # names a class template (Holder(b: Box)), which then types nothing either
         grow = False
         for ci in self.classes.values():
-            if ci.name not in self.tmpl and ci.exc == "" and self.init_template(ci.node, ci.name in fixedcls):
+            if ci.name not in self.tmpl and ci.exc == "" and (self.init_template(ci.node, ci.name in fixedcls) or self.tmpl_member(ci)):
                 self.tmpl[ci.name] = True
                 grow = True
     for ci in self.classes.values():
         ci.init_only = ci.exc == "" and ci.name not in self.tmpl and self.init_generic(ci.node)
         if ci.tag != 0 and ci.name in self.tmpl:
             self.request_fixed_params(ci.name)
-            self.line = ci.node.line
-            self.err("inheritance with generic class templates is not supported: " + self.template_fix([ci.node]))
+            why = self.template_hierarchy(ci)  # (a template hierarchy's root or member: template_bases)
+            if why != "":
+                self.line = ci.node.line
+                self.err(why)
     for m in mods:
         # (made now: a specialization that a declaration's annotation names may compile a
         # method whose call needs a default's type, which its module's frame gives, see modtype)
@@ -2175,6 +2570,7 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
             else:
                 top.append(st)
         tops.append(top)
+    self.template_bases()  # (the specializations that a template hierarchy's classes derive from)
     for ci in self.classes.values():
         self.inherit(ci)
     for m in mods:
@@ -2201,6 +2597,9 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
     comparison_storage(self)
     for m in mods:
         self.cvar_stores(m.body.kids)
+    for k in list(self.cstores):
+        if k not in self.cvars:
+            del self.cstores[k]  # (no class variable: a dataclass's, or no attribute of the class's body)
     for m in mods:
         imps: list[str] = []
         all_imports(m.body.kids, imps)
@@ -2444,6 +2843,8 @@ def gen_discover_program(self, prepared: PreparedProgram) -> None:
     timing_end(phase + ".discover", started)
     # Finite comparison field discoveries only grow (incompatible joins are
     # terminal). Finish these even if earlier fields used the ordinary join budget.
+    if self.newlate:
+        raise NeedHierarchy()  # (code made a specialization that the next pass makes first: late_sub)
     if len(self.newhints) > 0 and (not self.final or any(k.startswith("cmpfield:") or k.startswith("cmpwrite:") for k in self.newhints)):
         raise Rejoin()  # (joins found wider types: the next pass compiles them, see join_hint)
     self.pipeline.complete("discover")

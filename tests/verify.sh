@@ -2,13 +2,16 @@
 # Verification harness: every check below runs (a failing step does not stop the others) and the
 # results go to build/verification.json -- per step: name, pass/fail, duration, counts -- with the
 # toolchain versions, git commit and a timestamp. Exit status 0 only if every step passed.
-#   bootstrap      CPython -> stage1 -> stage2 -> stage3 compilers emit identical LLVM IR
-#   tests-cpython  the CPython-hosted compiler against stage 2 on every case of the corpus
-#                  (tools/irsame.sh): the same IR (`ir`, `rt` for rtmode_*), messages and exit status,
-#                  byte for byte, and the same `check` output and status for each syntax_*.py, so that
-#                  tests-native's JIT and AOT runs execute exactly what it compiles; a sample (shard 0
+#   bootstrap      CPython -> stage1 -> stage2 -> stage3 compilers emit identical LLVM IR, and stage 3
+#                  infers the compiler's types in one attempt (tools/self_compile_once.sh)
+#   tests-cpython  the CPython-hosted compiler against stage 2 on the cases at even positions of the
+#                  corpus (tools/irsame.sh): the same IR (`ir`, `rt` for rtmode_*), messages and exit
+#                  status, byte for byte, and the same `check` output and status for each syntax_*.py, so
+#                  that tests-native's JIT and AOT runs execute exactly what it compiles; a sample (shard 0
 #                  of HOSTED_SAMPLE_OF, a program of each hosted_strata kind) runs end to end too, JIT
 #                  and AOT
+#   tests-cpython-1 the same IR comparison on the corpus's other cases, so the two halves compare
+#                  every case (HOSTED_IR_SHARDS); a PR runs this half in another job
 #   tests-native-0/-1/-2 tests/run.sh with the stage-2 native compiler, JIT and AOT, each on one of
 #                  three disjoint thirds of the corpus (shard_cases)
 #   tests-opt-off-0/-1/-2 tests/run.sh with the stage-2 compiler and every optimization on the IR
@@ -50,7 +53,8 @@
 #                  existing JSON repair process cases and agent loopback-HTTP checks also pass, and
 #                  the recorded JSON repair corpus replays natively, JIT and AOT
 #   rtcheck        tools/rtcheck.py: runtime.py, run by CPython, gives what CPython's str methods and
-#                  math functions give on random inputs
+#                  math functions give on random inputs; its lists and strs, on a model of the
+#                  heap that checks each access, are CPython's lists and strs
 #   re-fuzz        tools/re_fuzz.py: lib/re, run by CPython, compiles random patterns to the code and
 #                  errors CPython's re does and matches, splits and substitutes as it does, on CPython's
 #                  strs and on Pystachy's UTF-8 ones, and so do test_re's cases too big for gc-stress
@@ -93,9 +97,10 @@
 #   dict-probes    tools/dictprobe.c: dict lookups visit few table slots for keys that defeat a weak
 #                  hash or probe sequence (deterministic counts against a fixed limit, no timings);
 #                  the collector scans the key tables of strs and tuples, and none of ints;
-#                  only dfindc, the probe of CPython-hashed tables, tests entries for a key
-#                  past 64 bits: not dfinds (str keys), dfindi (native int keys, which
-#                  compares no strs) or dfind's generic probe
+#                  only dict_find_ktag, runtime.py's probe of CPython-hashed tables, tests
+#                  entries for a key past 64 bits (in the linked module -O2 makes): not
+#                  dict_find_str (str keys), dict_find_int (native int keys, which compares
+#                  no strs) or dict_find_obj's generic probe
 #   compile-limits tools/compilelimits.py: hosted/native ir/run/build reject growing types,
 #                  specialization breadth and the signature bytes specializations retain under
 #                  256 MiB / ten CPU seconds, with short diagnostics;
@@ -154,17 +159,19 @@ esac
 plan() {
   if [ "$PROFILE" = pr ]; then
     case $1 in
-      all) echo 'bootstrap tests-cpython tests-native-jit-0 tests-native-jit-1 tests-native-aot-0 tests-native-aot-1 tests-native-aot-2 tests-native-aot-3 tests-opt-off-0 runtime-cache python-free-0 ubsan-0 gc-self gc-jit-0 gc-aot-0 benchmarks example-cli dynany-optin-0 python-int-optin-0 annotation-widening check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit scaling-0 scaling-1'; return ;;
+      all) echo 'bootstrap tests-cpython tests-cpython-1 tests-native-jit-0 tests-native-jit-1 tests-native-aot-0 tests-native-aot-1 tests-native-aot-2 tests-native-aot-3 tests-opt-off-0 runtime-cache python-free-0 ubsan-0 gc-self gc-jit-0 gc-aot-0 benchmarks example-cli dynany-optin-0 python-int-optin-0 annotation-widening check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit scaling-0 scaling-1'; return ;;
       native-jit-[01]|native-aot-[01]) echo "bootstrap tests-$1"; return ;;
       # (the shortest quarter takes the two runtime-cache lanes; GC self-compilation has a job alone)
       native-aot-2) echo 'bootstrap tests-native-aot-2 runtime-cache'; return ;;
       native-aot-3) echo 'bootstrap tests-native-aot-3 scaling-1'; return ;;
-      safety-0) echo 'bootstrap tests-opt-off-0 python-free-0 gc-jit-0'; return ;;
+      # (the hosted IR oracle's second half fills the lightest job: hosted alone neared 15 minutes)
+      hosted) echo 'bootstrap tests-cpython'; return ;;
+      safety-0) echo 'bootstrap tests-cpython-1 tests-opt-off-0 python-free-0 gc-jit-0'; return ;;
       safety-1) echo 'bootstrap ubsan-0 gc-aot-0'; return ;;
       opt-in) echo 'bootstrap dynany-optin-0 python-int-optin-0 annotation-widening'; return ;;
       gc-self) echo 'bootstrap gc-self'; return ;;
       benchmarks) echo 'bootstrap benchmarks example-cli scaling-0'; return ;;
-      bootstrap|hosted|contracts) ;; # shared names and steps below
+      bootstrap|contracts) ;; # shared names and steps below
       *) echo "verify: unknown PR group: $1" >&2; return 2 ;;
     esac
   fi
@@ -172,8 +179,8 @@ plan() {
     bootstrap) echo 'bootstrap' ;;
     # (in the order a run of all records them: the contracts' steps, as their lanes report them, after
     # the opt-in sweeps)
-    all) echo 'bootstrap tests-cpython tests-native-0 tests-native-1 tests-native-2 tests-opt-off-0 tests-opt-off-1 tests-opt-off-2 runtime-cache python-free-0 python-free-1 python-free-2 python-free-3 ubsan-0 ubsan-1 ubsan-2 ubsan-3 ubsan-4 gc-self gc-ir-0 gc-ir-1 gc-ir-2 gc-jit-0 gc-jit-1 gc-aot-0 gc-aot-1 gc-aot-2 benchmarks example-cli dynany-optin-0 dynany-optin-1 dynany-optin-2 python-int-optin-0 python-int-optin-1 python-int-optin-2 annotation-widening check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit scaling-0 scaling-1' ;;
-    hosted) echo 'bootstrap tests-cpython' ;;
+    all) echo 'bootstrap tests-cpython tests-cpython-1 tests-native-0 tests-native-1 tests-native-2 tests-opt-off-0 tests-opt-off-1 tests-opt-off-2 runtime-cache python-free-0 python-free-1 python-free-2 python-free-3 ubsan-0 ubsan-1 ubsan-2 ubsan-3 ubsan-4 gc-self gc-ir-0 gc-ir-1 gc-ir-2 gc-jit-0 gc-jit-1 gc-aot-0 gc-aot-1 gc-aot-2 benchmarks example-cli dynany-optin-0 dynany-optin-1 dynany-optin-2 python-int-optin-0 python-int-optin-1 python-int-optin-2 annotation-widening check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit scaling-0 scaling-1' ;;
+    hosted) echo 'bootstrap tests-cpython tests-cpython-1' ;;
     native-0) echo 'bootstrap tests-native-0' ;;
     native-1) echo 'bootstrap tests-native-1' ;;
     native-2) echo 'bootstrap tests-native-2' ;;
@@ -403,7 +410,7 @@ else
     "$V/pystachy1" build pystachy.py -o "$V/pystachy2" &&
     t0=$(now) && $PY pystachy.py ir pystachy.py -o "$V/stage1.ll" &&
     t1=$(now) && "$V/pystachy1" ir pystachy.py -o "$V/stage2.ll" &&
-    t2=$(now) && "$V/pystachy2" ir pystachy.py -o "$V/stage3.ll" && t3=$(now) &&
+    t2=$(now) && tools/self_compile_once.sh "$V/pystachy2" "$V/stage3.ll" && t3=$(now) &&
     cmp "$V/stage1.ll" "$V/stage2.ll" && cmp "$V/stage2.ll" "$V/stage3.ll" &&
     echo "fixed point: stage1 == stage2 == stage3 ($(lines "$V/stage1.ll") lines of IR)" &&
     $PY pystachy.py rt runtime.py -o "$V/rt1.ll" && "$V/pystachy1" rt runtime.py -o "$V/rt2.ll" &&
@@ -486,7 +493,8 @@ if want gc-self && [ -x "$V/pystachy2" ]; then
     status=$?
     # A signal interrupts wait; stay alive until the compiler exits so timeout can
     # escalate to KILL if it ignores TERM, and cancellation reaps it before returning.
-    if [ "$status" -gt 128 ]; then wait "$child"; status=$?; fi
+    # timeout sends TERM to this shell and then its group: each can interrupt a wait.
+    while [ "$status" -gt 128 ] && kill -0 "$child" 2>/dev/null; do wait "$child"; status=$?; done
     echo "gc-self: finished after $(($(date +%s) - started))s, exit $status"
     exit "$status"
   ' gc-self env PYSTACHY_GC=stats PYSTACHY_GC_STRESS=7000 \
@@ -511,6 +519,11 @@ start_gc_self
 # compiler's source again at every start; each module is checked by hash, as an
 # edit within the same second may keep its mtime and size)
 HOSTED_SAMPLE_OF=64
+# tests-cpython compares the IR of shard 0 of HOSTED_IR_SHARDS (sample_cases: the cases at positions 0
+# modulo it of the corpus in C order) and tests-cpython-1 that of shard 1: the halves are disjoint and
+# together every case (tools/merge_verification.py's HOSTED_IR_SHARDS checks their counts)
+HOSTED_IR_SHARDS=2
+HOSTED_BYTECODE='import glob, py_compile as c; [c.compile(p, doraise=True, invalidation_mode=c.PycInvalidationMode.CHECKED_HASH) for p in ["pystachy.py"] + sorted(glob.glob("src/**/*.py", recursive=True))]'
 # hosted_strata CASES: KIND CASE for each kind of program whose run takes the hosted driver past the IR
 # along a path of its own, CASE the first program of that kind in the list CASES (none if there is
 # none): sigint, one that sends itself SIGINT (of tests/run.sh's SIG cases); full, one with NAME.full
@@ -538,19 +551,20 @@ if want tests-cpython; then
   (LC_ALL=C; export LC_ALL; corpus) > "$V/tests-cpython-cases.log"
   hosted_strata "$V/tests-cpython-cases.log" > "$V/tests-cpython-strata.log"
   sample_cases 0 $HOSTED_SAMPLE_OF "$V/tests-cpython-shard.log"
+  sample_cases 0 $HOSTED_IR_SHARDS "$V/tests-cpython-ir-cases.log"
   # the sample: shard 0's cases and the strata's programs, once each, in the corpus's order
   sed 's/^[a-z]* //' "$V/tests-cpython-strata.log" | cat "$V/tests-cpython-shard.log" - > "$V/tests-cpython-want.log"
   grep -Fx -f "$V/tests-cpython-want.log" "$V/tests-cpython-cases.log" > "$V/tests-cpython-sample.log"
   grep '/syntax_[^/]*\.py$' "$V/tests-cpython-cases.log" > "$V/tests-cpython-syntax.log"
   chk_n=$(lines "$V/tests-cpython-syntax.log")
   set --
-  while IFS= read -r f; do set -- "$@" "$f"; done < "$V/tests-cpython-cases.log"
+  while IFS= read -r f; do set -- "$@" "$f"; done < "$V/tests-cpython-ir-cases.log"
   cases=$#
   {
-    $PY -c 'import glob, py_compile as c; [c.compile(p, doraise=True, invalidation_mode=c.PycInvalidationMode.CHECKED_HASH) for p in ["pystachy.py"] + sorted(glob.glob("src/**/*.py", recursive=True))]' || cases=0
+    $PY -c "$HOSTED_BYTECODE" || cases=0
     # An empty corpus must not silently invoke irsame's or run.sh's whole-corpus default.
     if [ "$cases" != 0 ]; then
-      echo "== IR, messages and exit status of $cases cases: stage 2, then CPython-hosted (tools/irsame.sh)"
+      echo "== IR, messages and exit status of $cases cases (shard 0 of $HOSTED_IR_SHARDS): stage 2, then CPython-hosted (tools/irsame.sh)"
       PYSTACHY_IRCHECK=1 tools/irsame.sh "$V/pystachy2" "$PY -m pystachy" "$@" > "$V/tests-cpython-ir.log" 2>&1
       st=$?; cat "$V/tests-cpython-ir.log"
       ir_n=$(tail -1 "$V/tests-cpython-ir.log" | sed -n 's/^\([0-9]*\) programs identical$/\1/p')
@@ -590,7 +604,31 @@ if want tests-cpython; then
   strata=$(while read -r k f; do
     if [ "$f" = none ]; then printf ', "%s": null' "$k"; else printf ', "%s": %s' "$k" "$(js "$f")"; fi
   done < "$V/tests-cpython-strata.log")
-  step tests-cpython $r "$s" "$L" ', "compiler": "CPython-hosted", "reference": "stage2", "ir_cases": '"${ir_n:-0}"', "ir_identical": '"$ir_ok"', "check_cases": '"$chk_n"', "check_identical": '"$chk_ok"', "modes": ["jit", "aot"], "sample_index": 0, "sample_count": '"$HOSTED_SAMPLE_OF"', "sample_cases": '"$#"', "sample": ['"${sample#, }"'], "sample_strata": {'"${strata#, }"'}'"$x"
+  step tests-cpython $r "$s" "$L" ', "compiler": "CPython-hosted", "reference": "stage2", "ir_shard_index": 0, "ir_shard_count": '"$HOSTED_IR_SHARDS"', "ir_cases": '"${ir_n:-0}"', "ir_identical": '"$ir_ok"', "check_cases": '"$chk_n"', "check_identical": '"$chk_ok"', "modes": ["jit", "aot"], "sample_index": 0, "sample_count": '"$HOSTED_SAMPLE_OF"', "sample_cases": '"$#"', "sample": ['"${sample#, }"'], "sample_strata": {'"${strata#, }"'}'"$x"
+fi
+# tests-cpython-1: the IR, messages and exit status of shard 1 of HOSTED_IR_SHARDS, compared as
+# tests-cpython compares shard 0 (a job of its own byte-compiles the hosted compiler as that one does)
+if want tests-cpython-1; then
+  L=$V/tests-cpython-1.log; s=$(now); r=fail; ir_n=0
+  sample_cases 1 $HOSTED_IR_SHARDS "$V/tests-cpython-1-cases.log"
+  set --
+  while IFS= read -r f; do set -- "$@" "$f"; done < "$V/tests-cpython-1-cases.log"
+  cases=$#
+  {
+    $PY -c "$HOSTED_BYTECODE" || cases=0
+    # An empty shard must not silently invoke irsame's whole-corpus default.
+    if [ "$cases" != 0 ]; then
+      echo "== IR, messages and exit status of $cases cases (shard 1 of $HOSTED_IR_SHARDS): stage 2, then CPython-hosted (tools/irsame.sh)"
+      PYSTACHY_IRCHECK=1 tools/irsame.sh "$V/pystachy2" "$PY -m pystachy" "$@" > "$V/tests-cpython-1-ir.log" 2>&1
+      st=$?; cat "$V/tests-cpython-1-ir.log"
+      ir_n=$(tail -1 "$V/tests-cpython-1-ir.log" | sed -n 's/^\([0-9]*\) programs identical$/\1/p')
+      [ $st = 0 ] && [ "${ir_n:-0}" = "$cases" ] && r=pass
+    else
+      echo 'no CPython-hosted cases in shard 1 (an empty shard, or the compiler did not byte-compile)'
+    fi
+  } > "$L" 2>&1
+  ir_ok=false; [ $r = pass ] && ir_ok=true
+  step tests-cpython-1 $r "$s" "$L" ', "compiler": "CPython-hosted", "reference": "stage2", "ir_shard_index": 1, "ir_shard_count": '"$HOSTED_IR_SHARDS"', "ir_cases": '"${ir_n:-0}"', "ir_identical": '"$ir_ok"
 fi
 native_steps='tests-native-0 tests-native-1 tests-native-2'
 [ "$PROFILE" != pr ] || native_steps='tests-native-jit-0 tests-native-jit-1 tests-native-aot-0 tests-native-aot-1 tests-native-aot-2 tests-native-aot-3'
@@ -1143,19 +1181,21 @@ fi
 if want dict-probes; then
 L=$V/dict-probes.log; s=$(now); r=fail
 { "$V/pystachy2" rt runtime.py -o "$V/dictprobe-rt.ll" && "${LLVM}clang" -O2 -S -emit-llvm tools/dictprobe.c -o "$V/dictprobe.ll" &&
-  if [ "$(grep -Ec '^define[^@]*@dfind[cis]?\(' "$V/dictprobe.ll")" != 4 ]; then
-    echo 'dict-probes: dictprobe.ll must define dfind, dfindc, dfindi and dfinds'; false; fi &&
-  if sed -n '/^define[^@]*@dfinds(/,/^}/p' "$V/dictprobe.ll" | grep -q -- '-9223372036854775808'; then
-    echo 'dict-probes: the str-key probe (dfinds) must not test entries for wide int keys'; false; fi &&
-  if sed -n '/^define[^@]*@dfindi(/,/^}/p' "$V/dictprobe.ll" | grep -Eq '@(bcmp|memcmp|pys_str_eq)\('; then
-    echo 'dict-probes: dfindi, the probe of native int keys, must compare no strs (str keys use dfinds)'; false; fi &&
-  if sed -n '/^define[^@]*@dfindi(/,/^}/p' "$V/dictprobe.ll" | grep -q -- '-9223372036854775808'; then
-    echo 'dict-probes: dfindi, the probe of native int keys, must not test entries for wide int keys (hbig)'; false; fi &&
-  ktag_wide=$(sed -n '/^define[^@]*@dfindc(/,/^}/p' "$V/dictprobe.ll" | grep -c -- '-9223372036854775808' || true) &&
-  generic_wide=$(sed -n '/^define[^@]*@dfind(/,/^}/p' "$V/dictprobe.ll" | grep -c -- '-9223372036854775808' || true) &&
+  if [ "$(grep -Ec '^define[^@]*@f\.dict_find_(int|str|ktag|obj)\(' "$V/dictprobe-rt.ll")" != 4 ]; then
+    echo 'dict-probes: dictprobe-rt.ll must define dict_find_int, dict_find_str, dict_find_ktag and dict_find_obj'; false; fi &&
+  if sed -n '/^define[^@]*@f\.dict_find_str(/,/^}/p' "$V/dictprobe-rt.ll" | grep -q -- '-9223372036854775808'; then
+    echo 'dict-probes: the str-key probe (dict_find_str) must not test entries for wide int keys'; false; fi &&
+  if sed -n '/^define[^@]*@f\.dict_find_int(/,/^}/p' "$V/dictprobe-rt.ll" | grep -Eq '@(bcmp|memcmp|pys_str_eq|f\.same_str)\('; then
+    echo 'dict-probes: dict_find_int, the probe of native int keys, must compare no strs (str keys use dict_find_str)'; false; fi &&
+  if sed -n '/^define[^@]*@f\.dict_find_int(/,/^}/p' "$V/dictprobe-rt.ll" | grep -q -- '-9223372036854775808'; then
+    echo 'dict-probes: dict_find_int, the probe of native int keys, must not test entries for wide int keys (hbig)'; false; fi &&
+  "${LLVM}llvm-link" "$V/dictprobe-rt.ll" "$V/dictprobe.ll" -o "$V/dictprobe.bc" &&
+  "${LLVM}opt" -O2 -S "$V/dictprobe.bc" -o "$V/dictprobe-opt.ll" &&
+  ktag_wide=$(sed -n '/^define[^@]*@f\.dict_find_ktag(/,/^}/p' "$V/dictprobe-opt.ll" | grep -c -- '-9223372036854775808' || true) &&
+  generic_wide=$(sed -n '/^define[^@]*@f\.dict_find_obj(/,/^}/p' "$V/dictprobe-opt.ll" | grep -c -- '-9223372036854775808' || true) &&
   if [ "$ktag_wide" -le "$generic_wide" ]; then
-    echo "dict-probes: dfindc must test entries for wide int keys, and dfind's generic probe must not: they compare $ktag_wide and $generic_wide words with -2**63"; false; fi &&
-  "${LLVM}llvm-link" "$V/dictprobe-rt.ll" "$V/dictprobe.ll" -o "$V/dictprobe.bc" && "${LLVM}clang" -O2 "$V/dictprobe.bc" -o "$V/dictprobe" -lm &&
+    echo "dict-probes: dict_find_ktag must test entries for wide int keys, and dict_find_obj's generic probe must not: they compare $ktag_wide and $generic_wide words with -2**63"; false; fi &&
+  "${LLVM}clang" -O2 "$V/dictprobe.bc" -o "$V/dictprobe" -lm &&
   "$V/dictprobe" && PYSTACHY_GC_STRESS=1 "$V/dictprobe" --hash-cache && r=pass; } > "$L" 2>&1
 step dict-probes $r "$s" "$L" "$(sed -n 's/^worst average: \([0-9.]*\) slots per lookup (limit \([0-9.]*\))$/, "worst_average_slots": \1, "limit": \2/p' "$L")"
 fi

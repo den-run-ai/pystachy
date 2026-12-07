@@ -85,9 +85,19 @@ or create another specialization while resolving, retain the existing inference 
 Each specialization request owns its in-progress keys and borrows `selfcls`, source
 location, library mode and diagnostic context. These unwind on success, error and
 `Rejoin`. Completed semantic tables remain owned by the current `Gen`; an interrupted
-pass is discarded, not rolled back for reuse. Retries still create a fresh `Gen`, and
-inspection still uses fresh workers. Captured diagnostics belong to the observer and
-retain a copy of their context across internal retries.
+pass is discarded, not rolled back for reuse, with one exception. Where an optional attempt
+(`Gen.xtry`) fails in a function body, the body is compiled again with that attempt declined,
+from the state its compile started from (`Gen.tried`): `Gen.tried_back` takes back what the
+body called, compiled, specialized, declared and decided, the global and placeholder types it
+gave and its syntax writes, and the pass goes on. A body that made a class or a function this
+cannot take back restarts the program as before. `tools/test_compiler_state_decline.py` checks
+that both compile the same IR. Retries still create a fresh `Gen`, and
+inspection still uses fresh workers. Retries reuse the loaded program, though: an attempt
+writes into its syntax tree only through `syntax`'s logged writers (`put_kids` and the others,
+enforced by `tools/check_node_writes.py`), and the driver undoes those writes and restores the
+load's file-index tables (`loader.restore_tables`) before the next attempt. A restart that changes
+what the loader reads (optional-import handlers) loads the program again. Captured
+diagnostics belong to the observer and retain a copy of their context across internal retries.
 
 Ordinary single-inheritance hierarchies carry a class tag. Base-typed instance-method calls
 select a concrete implementation, then reuse method specialization for that receiver.
@@ -270,6 +280,16 @@ The `rt-abi` contract compares clang's `offsetof`/`sizeof` probes with that cons
 checks literal header values against their bytes, so exchanging same-typed cache fields
 cannot pass merely because their LLVM types match.
 
+The records of `runtime.c` that compiled code reads, writes or emits as constants, and that
+`runtime.py` reads and writes by field (`Str`, `List`, `DynType`, class reflection records and
+others), have one layout definition: `RTRECORDS`
+in `specs.py` lists each record's fields in order, each a 64-bit word or a pointer. Lowering
+derives the records' LLVM types from it, so each target's ABI places their fields, and
+`STR_HEADER_SIZE` is the `Str` record's size. `wasm/tir_wasm.py` takes wasm32's byte offsets
+from `rt_record_offset`. `make check-runtime` compares each record with clang's layout of the
+`runtime.c` struct of its name. Frames, generator promises and closure environments are still
+laid out by each backend.
+
 `runtime.py` is compiled in a restricted runtime mode using `_rt` primitives, then linked with
 `runtime.c`. This reuses the compiler for string methods, formatting and numeric helpers.
 The [runtime guide](runtime-in-subset.md) covers those primitives and their constraints.
@@ -337,9 +357,10 @@ the method (`hook_prop`). Where the method's value is not of the field's type, t
 rejected if an object of the class or of a derived one may lack the field: `fl_fields` records
 those fields per class (`ClassInfo.funset`), with `super().__init__()` assigning what the
 base's `__init__` surely does. `getattr()` with a default and `hasattr()` wrap these lookups in
-the handler they already use for a getter. A program that reaches such a handler without
-exception handling is compiled again with it on, as a dynamic slice is (`NeedSliceEH`). A class
-without the method compiles to the IR it compiled to before.
+the handler they already use for a getter. A program that defines such a method, or reads
+`getattr()` or `hasattr()` and defines a property, has exception handling on from the start, as
+one whose dynamic slices may take a user object's `__iter__` does. A class without the method
+compiles to the IR it compiled to before.
 
 **Dynamic values.** Opt-in `Any` values use immutable `{DynType *, payload}` boxes.
 The `DynType` identifies the Python type and payload layout; compiler-generated helpers
@@ -354,10 +375,30 @@ Type-erased `Protocol` and iterator storage with shared method tables remains a
 
 ## Errors and cleanup
 
-Overflow, invalid receivers and uninitialized reads branch to shared cold error blocks.
+Overflow, invalid receivers and uninitialized reads branch to shared cold error blocks, one per
+message, and per line where the program has line tables.
 For programs that use `try` or `with`, exception lowering gives may-raise calls explicit
 unwind edges to LLVM landing pads. The runtime unwinds through native frames using its own
 personality routine; local raises can branch directly to their handler.
+
+An uncaught exception prints CPython's traceback before its last line: each frame's file, line,
+function and source line, outermost first, with CPython's cutoff for repeated frames. The
+driver gives an executable's program functions line tables (`build`, and `run` where the
+[program cache](program-cache.md) keeps one), and runtime.c reads the executable's DWARF only
+when it reports the error (`traceback`). Each frame's return address gives its function, the
+functions inlined there and the lines that call them. Calls that raise stay distinct
+(`nomerge` on the runtime's `_Noreturn` functions and on the program's raises), so a return
+address names one line. In a program with `try` or `with`, each raise records the frames its
+forced unwind passes, so an exception that a bare `raise` or a `finally` raises again keeps the
+frames below its handler. The runtime and the compiler's wrappers have no lines and show no
+frames. Chained exceptions' tracebacks, CPython's `~^` markers, JIT code, macOS and
+`PYSTACHY_DEBUG_LINES=0` print the last line alone.
+
+A directly emitted WebAssembly program has no return addresses or DWARF. Its Node host reads
+the engine's stack instead: a raise of a new exception asks it to keep the stack, and the
+report asks for the program's frames, each as the module offset of its call. The emitter's
+`pystachy.lines` section maps those offsets to lines and functions ([wasm/README.md](../wasm/README.md)).
+LLVM-built WebAssembly commands and the Wasmtime host print the last line alone.
 
 Handlers match exception classes and rethrow unmatched exceptions. `finally` and `with`
 cleanup run on the relevant normal and exceptional exits. Nested `finally` handling avoids
@@ -895,7 +936,8 @@ pystachy-timing<TAB>stage<TAB>elapsed-seconds
 
 Frontend phases are `load`, `prepare`, `discover`, `analysis`, `optimize`,
 `finalize` and `lower`, prefixed with `program.` or `runtime.`. `program.attempt`
-includes one inference attempt; retries repeat phase names. `program.frontend`
+includes one inference attempt; retries repeat phase names, all but `load` when they
+reuse the loaded program. `program.frontend`
 contains all attempts. Runtime lookup, frontend, LLVM build, code generation and
 shared linking are separate records, as are the precompiled AOT runtime's
 specialization, split, code generation and interface (`runtime.aot_*`). AOT also
@@ -927,8 +969,17 @@ The bootstrap checks that all three emit identical LLVM IR for the compiler and 
 This fixed point catches disagreements that affect self-compilation; differential tests
 provide the broader behavior check. See [testing](testing.md) for the commands.
 
+Stage 2's own `ir` of the compiler must also infer its types in one attempt
+(`tools/self_compile_once.sh` counts its `program.attempt` records). A restart runs every frontend
+phase on the whole program again, so a variable, field or return that holds two types in the compiler's source can
+double every self-compilation. `python3 tools/inference_restarts.py [PROGRAM.py]` runs the hosted
+compiler and names each restart's kind, the error that raised it and the joins it found; rename or
+annotate what it names. Its `--record` and `--compare` modes do the same for the corpus
+([inference restarts](testing.md#inference-restarts)).
+
 `pystachy build FILE.py -o EXE --emit-ir RAW.ll` retains the same raw module that
-`pystachy ir FILE.py` emits, without another frontend invocation. It excludes the
+`PYSTACHY_DEBUG_LINES=1 pystachy ir FILE.py` emits, with the build's line tables (none with
+`PYSTACHY_DEBUG_LINES=0`), without another frontend invocation. It excludes the
 AOT-only `pys_plain` marker and subsequent LLVM optimization. The IR file is replaced
 only after a successful native build; a failed build preserves an earlier IR file.
 The IR path must differ from the source and executable, including symbolic and hard
@@ -959,10 +1010,10 @@ are required before promotion. `make verify` keeps the standard tier.
 | `PYSTACHY_LIBPYTHON` | The CPython 3.12+ shared library that a program importing `pyobj` [embeds](ffi.md#calling-cpython) |
 | `PYSTACHY_RUNTIME_C_CACHE=1` | Opt in to Linux default-flag C-runtime bitcode reuse across compiler producers; `0` (default) disables it |
 | `PYSTACHY_CFLAGS` | Extra clang flags for runtime compilation and AOT linking; part of the cache key |
-| `PYSTACHY_AOT_OPT=0\|1\|2` | Experimental ordinary `build` program optimization/codegen tier; `2` is the default. Runtime compilation, raw IR, JIT and extensions keep their existing tiers. Use `make BOOTSTRAP_AOT_OPT=1` for the temporary bootstrap stage only. |
+| `PYSTACHY_AOT_OPT=0\|1\|2` | Experimental ordinary `build` program optimization/codegen tier; `2` is the default. Runtime compilation, raw IR, JIT and extensions keep their existing tiers. `build -O0`, `-O1` or `-O2` sets it for one build, over the environment. Use `make BOOTSTRAP_AOT_OPT=1` for the temporary bootstrap stage only. |
 | `PYSTACHY_PROFILE_GENERATE=DIR` | Make `build` write an executable that records a raw profile in `DIR` each time it runs; see [profile-guided builds](#profile-guided-builds) |
 | `PYSTACHY_PROFILE_USE=FILE` | Make `build` optimize with the indexed profile `FILE`; not together with `PYSTACHY_PROFILE_GENERATE` |
-| `PYSTACHY_DEBUG_LINES=1` | Emit deterministic Python file, function and instruction line metadata in LLVM IR; AOT retains DWARF line tables. No local variable descriptions; part of the runtime and program cache keys. See [source attribution](../bench/source_attribution/README.md) for JIT and profiler limits. |
+| `PYSTACHY_DEBUG_LINES=0\|1` | Deterministic Python file, function and instruction line metadata in LLVM IR, which executables keep as DWARF line tables; no local variable descriptions. Unset, `build` and cached `run` give the program's functions line tables, which [tracebacks](#errors-and-cleanup) read, and `ir`, JIT code and `runtime.py` have none; `1` gives all of them line tables; `0` gives none. `build -g` sets `1` for one build. Part of the runtime and program cache keys. See [source attribution](../bench/source_attribution/README.md) for JIT and profiler limits. |
 | `PYSTACHY_TIMING=1` | Print monotonic compiler [stage durations](#compiler-stage-timings) to stderr; nested totals overlap |
 | `PYSTACHY_IRCHECK=1` | Verify typed IR before lowering and after transforming passes |
 | `PYSTACHY_IRFX=1` | Print function effect summaries to stderr |

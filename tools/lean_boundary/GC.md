@@ -39,6 +39,12 @@ type at a call, the function's declared return type at a return and the memory w
 store, so a view that disagrees with what it is passed to cannot hide an atomic array. A value's
 type may be `S` (a runtime copy's receiver type), an optional or a bound builtin method
 (`fn[d:append:list[str]]` is its list): the adapter takes its family from its definition and uses.
+A container that a runtime function takes as a pointer (`%ptr`) is used at its own type: the
+payload of an `Any` box that `dyn.ref` makes, `dyn.update`'s receiver, `list.keyed`'s keys and
+`dyn.list_of`'s source. A box of a builtin container DynType (`pys_dyntype_list`, `_dict`, `_set`,
+`_frozenset`) is also a use at its payload type (`list[dyn]`, `dict[dyn,dyn]`, `set[dyn]`), whose
+arrays the runtime writes boxes into through `Any`: an int list given such a box is rejected, and
+a function whose containers only become boxes is checked.
 
 Writes are checked whatever any view of their receiver says, so a dict or set that only runtime
 functions hold is checked too. An item write (`list.append`, `list.set`, `list.insert`, the
@@ -53,7 +59,9 @@ result that takes another operand's words (`set.or`, `set.xor`, `set.and_list`, 
 list and dict forms, `dict.fromkeys`), needs its array scanned where the source's static types may
 hold pointers, or the source's array atomic: an atomic array holds no pointer, since every write
 of one into it is rejected. Both are offered; the adapter keeps the one its inferred facts prove,
-and Lean checks it. A fresh container that no other operation uses is empty and writes nothing,
+and Lean checks it. A set of `Any` values' method of another `Any` value (`set.update_dyn`,
+`set.ixor_dyn`, `set.union_more_dyn`, and the results of `set.and_dyn`, `set.xor_dyn` and
+`set.frozen_dyn`) writes that value's elements, boxes, so it is an item write of that operand. A fresh container that no other operation uses is empty and writes nothing,
 and a column's, `dict.items` list's or vtuple's list's static type is its source's part.
 
 A memory word, a module global or class variable by its symbol or a field by its word (as union
@@ -81,7 +89,8 @@ function's obligations are proved: a program's proof needs every function accept
 The runtime's array kinds (allocators, copies, columns and writes keeping their arrays' kinds;
 `empty.kind` setting the kind of a dict's or set's next tables), lowering's zero-initialized
 slots, the exported type holes and key descriptors, the IR's declared, operand and item types, Callable typing at indirect calls, a
-dynamic box's descriptor matching its list's static type (which the payload checker's reads test),
+dynamic box's descriptor matching its payload's static type (which the payload checker's reads test;
+the arrays of a container box's payload are checked here),
 the views of a memory word whose address escapes (none of the corpus's container globals) and the
 Python adapter (its static types, item types, inferred global invariants and choice of obligation)
 are trusted. The check does not cover pointers stored in other atomic memory (strings,
@@ -136,3 +145,35 @@ sweep left unsupported raised no rejection. Designing the check found the bug `e
 `list(())` allocated an atomic array that its callers typed as a list of strs. The check rejected
 `generic_annotations.py` and `iterate_tuples.py` before the fix, and its regressions crash without
 it.
+
+### Alpha.1 container subclasses and open enum values
+
+The 106 programs added from v0.6.1 to `41dffd36201e` contain 60 rejected
+function records in 15 programs ([#1643](https://github.com/den-run-ai/pystachy/issues/1643)).
+At 57 first failures, a subclass-typed value reaches an operation requiring
+a scanned array or scanned dict keys, with no inferred allocation kind. This
+includes direct calls such as `Rows.add` appending a string, and conversions
+such as `Registry` used as `opt[dict[str,int]]`. Recovering the subtype's
+built-in view alone is insufficient: a proof must connect its backing header
+to an allocator or a verified caller contract.
+
+Two other failures in `builtin_list_iterate` and `builtin_list_stack` have a
+known atomic destination. `set.new(0)` creates a set of integers and
+`set.update_list` takes a subclass as a list of integers (L183:39 and L162:39).
+The model requires a scanned destination when it cannot rule out pointer
+elements in that source. The sixtieth failure, in `lib_enum_boundary`, is a
+different case: `_FlagType._missing_` loads a `dict[int,T]` field before
+`dict.set` at L429:25. The open value type leaves the value-array kind unproved.
+These diagnostics identify the missing allocation or element facts. They do
+not establish a runtime collection failure.
+
+The GC adapter also reports two unsupported initializers. Candidate inference
+reaches its resource bound for `getattr_hook_lookup`, and structural validation
+of `getattr_hook_unbound` finds an unreachable definition (`%t188`). To repeat
+the release-scoped sweep after building the Lean checkers, run:
+
+```sh
+git diff --diff-filter=A --name-only v0.6.1 41dffd36201e -- tests/programs tests/deviations \
+  | grep '\.py$' | xargs python3.13 tools/lean_report.py --jobs 1 \
+    --output /tmp/alpha1.md --records /tmp/alpha1.jsonl
+```

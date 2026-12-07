@@ -205,8 +205,11 @@ applies. Bytes case methods remain ASCII-only.
 
 - **Earlier errors:** statically invalid operations (such as ordering dicts or a
   constant tuple index out of range) fail compilation, before any program output.
-- **Uncaught errors:** only the final traceback line is printed, without name
-  suggestions; stdout is flushed and exit status is 1. Compile-time
+- **Uncaught errors:** an executable (`build`, or `run` with the program cache)
+  and a directly emitted WebAssembly program under Node print CPython's traceback,
+  without its `~^` markers, name suggestions or the tracebacks of chained exceptions;
+  JIT-run programs, LLVM-built WebAssembly and `PYSTACHY_DEBUG_LINES=0` print only
+  its final line. stdout is flushed and exit status is 1. Compile-time
   `SyntaxWarning`s are omitted.
 - **Process failures:** out-of-memory, Ctrl-C and unguarded stack exhaustion end
   execution without `except`/`finally` cleanup. Explicitly raised `MemoryError`
@@ -290,11 +293,14 @@ or generator/async initializers retain eager formatting
 - **Builtin names bound on a path that does not run**, such as `len = mylen` in an `except`
   clause or an untaken `if` branch at module level, raise `NameError` when read; CPython
   finds the builtin ([#1512](https://github.com/den-run-ai/pystachy/issues/1512)).
-- **Star imports** see `__all__` only as the module's top-level statements bind and extend it.
-  Where only an `if` branch, a `try` statement or a loop binds it, the import takes every public
-  name; where the top level binds it, a change in such a statement, as
-  `if flag: __all__ += ["b"]`, is not seen. CPython takes the `__all__` that the module's code
-  leaves ([#1513](https://github.com/den-run-ai/pystachy/issues/1513)).
+- **Star imports** check the live `__all__` for ordinary module variables named by
+  literal string lists assigned or extended with `+=`, `append()` or `extend()` in
+  `if` and `try` suites. This includes packages that assign `__all__` at the top level.
+  A name added to a top-level list this way can bind a new variable. An existing
+  destination keeps its binding when that list did not originally name it.
+  Packages without a top-level export list, conditional function or class exports, and changes outside these literal
+  forms retain the top-level export rules
+  ([#1513](https://github.com/den-run-ai/pystachy/issues/1513)).
 - **`except E as name` at module level**, where an import bound `name`, leaves the module
   bound after a handler that ran; CPython unbinds `name`, so a later read raises `NameError`
   ([#1514](https://github.com/den-run-ai/pystachy/issues/1514)).
@@ -373,6 +379,24 @@ The prototype's [operation matrix](../dynamic-any.md#operations),
 [typed/dynamic boundary](../dynamic-any.md#the-typeddynamic-contract) and
 [deviations](../dynamic-any.md#deviations) define comparison adapters, field writes,
 iteration, reflection and identity limits.
+
+Attribute names known only at run time take an `Any` object's names as the literal names do.
+`dir()` of a class or function held in `Any` raises `NotImplementedError`, where CPython lists its
+namespace ([case](../../tests/deviations/dynany_dir_class_any.py)), and so does a call through
+`Any` of a `str`'s `encode` method held in `Any`, where CPython returns its `bytes`, which no
+`Any` value holds ([case](../../tests/deviations/dynany_bound_encode_call.py)). The literal
+names' limits on class objects and on new attributes stay
+([cases](../../tests/deviations/dynany_attr_runtime_limits.py)).
+`vars()` and `__dict__` of a class or function held in `Any`, of an object whose attribute order
+typed `vars()` does not know, or of one holding a typed container that cannot become an `Any`
+value raise `NotImplementedError`, where CPython gives its `__dict__`
+([cases](../../tests/deviations/dynany_vars_limits.py)).
+
+`send()` through `Any` of a value other than `None` to a generator whose send type is `None` (no
+`Generator[Y, S, R]` annotation) raises `TypeError` where a generator function of its type uses a
+yield's value or yields from another; CPython delivers the value. See the
+[direct](../../tests/deviations/dynany_generator_send_lost.py) and
+[`yield from`](../../tests/deviations/dynany_generator_send_lost_from.py) cases.
 
 ### Promoting ints (opt-in prototype)
 
@@ -548,9 +572,10 @@ See [object protocols](semantics.md#object-protocols) and
   narrow a base-typed receiver if only its subclass defines `__ipow__`. The other in-place
   operators call a subclass's method through a base-typed value only where its result and
   the base class's operator's result have a common type.
-- **Comparisons:** equality between unrelated ordinary classes outside inheritance
-  hierarchies when the left operand has no applicable comparison method; methods whose
-  parameter type excludes a possible operand. The method restriction covers direct
+- **Comparisons:** equality between an object of a library class or an exception class and
+  an unrelated object or builtin value when the left operand has no applicable comparison
+  method ([objects of the program's classes compare](semantics.md#object-protocols));
+  methods whose parameter type excludes a possible operand. The method restriction covers direct
   base-typed comparisons, container membership/equality/sorting, subclass overrides,
   and nested dataclass or NamedTuple fields. Printing these containers works.
 - **Tuples and slices:** constant out-of-range fixed-tuple indices; nonliteral fixed-tuple /
@@ -577,11 +602,16 @@ See [object protocols](semantics.md#object-protocols) and
 See [fields and records](typing.md#fields-dataclasses-and-namedtuples) and
 [single inheritance](typing.md#single-inheritance).
 
-- **Inheritance:** multiple bases outside the [method-only secondary bases](typing.md#method-only-secondary-bases) subset; ordinary hierarchies involving layout-specialized templates,
+- **Inheritance:** multiple bases outside the [method-only secondary bases](typing.md#method-only-secondary-bases) subset; hierarchies involving layout-specialized templates
+  outside the [template hierarchy subset](typing.md#subclasses-of-class-templates) (a subclass
+  whose `super().__init__(...)` arguments' types its declaration does not tell; one whose own
+  `__init__` is a template, given an object of a template's specialization, a lambda, a nested
+  function or a bound method; a template with a base of its own),
   NamedTuple or builtins; a `collections.abc` base beside other bases or a keyword, naming a type
   variable (`Sequence[T]`), or rebound by its module, and the [mixin forms](../../lib/compatibility.md#collectionsabc)
   that differ (`reversed()` of a `Mapping`, `pop(k, default=d)`, a class-method `_from_iterable`); generic inheritance outside the [visitor subset](typing.md#explicit-generic-classes)
-  (bases whose constructor binds type variables, or a type variable inside a base's type
+  (bases whose constructor binds type variables, but one specialization, `Box[int]`, or a type
+  variable inside a base's type
   argument: `Visitor[list[T]]`); mixed dataclass/ordinary hierarchies; decorated subclasses except
   dataclass-from-dataclass and [identity decorators](typing.md#single-inheritance); changing method kind; incompatible virtual call signatures or
   results; overridden static/class methods called through base-typed objects; reads of the
@@ -598,7 +628,7 @@ See [fields and records](typing.md#fields-dataclasses-and-namedtuples) and
 - **Builtin bases:** a base other than `list`, `list[T]`, `dict` or `dict[K, V]` (`set`,
   `str`, `int`, `tuple`, ...); for a [list or dict
   subclass](typing.md#subclasses-of-list-and-dict), storing or passing its object where a
-  `list[T]`, a `dict[K, V]` or a dynamic `Any` value is expected, `copy.copy()` and
+  dynamic `Any` value is expected, `copy.copy()` and
   `copy.deepcopy()` of it, a class deriving from it, multiple inheritance or a decorator with
   it, a `TypeVar` item type, `__new__`, special methods other than `__init__`, `__getitem__`,
   `__setitem__`, `__delitem__`, `__contains__`, `__len__`, `__repr__` and `__str__` through
@@ -606,11 +636,11 @@ See [fields and records](typing.md#fields-dataclasses-and-namedtuples) and
   sequence patterns, a key that `__missing__` would see converted (a `bool` among `int` keys),
   and a bare base whose objects receive no item, or items of different types (name the types
   in the base).
-- **Inherited members:** assigning inherited class attributes through subclasses without their
-  own defaults; changing field types; derived-only fields without supported narrowing;
+- **Inherited members:** outside the [template-class method support](typing.md#subclasses-of-class-templates),
+  assigning inherited class attributes through subclasses without their own defaults, or
   inherited `cls`-using classmethods through base-typed objects, across modules or with
-  nonconstant defaults; `super` outside supported instance-method contexts, with an unrelated
-  class or a different receiver.
+  nonconstant defaults; changing field types; derived-only fields without supported narrowing;
+  `super` outside supported instance-method contexts, with an unrelated class or a different receiver.
 - **Methods and hooks:** assigning `cls`; static/class decorators on special
   methods; `C.__init__(o)` outside ordinary inheritance; decorators beyond staticmethod, classmethod,
   property/setter/deleter, abstractmethod, contextmanager, functools.cached_property,

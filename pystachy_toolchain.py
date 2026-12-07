@@ -14,7 +14,7 @@ import tarfile
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen as open_request
 
 
 TOOLS = ("clang", "lli", "llvm-as", "llvm-link", "opt")
@@ -50,6 +50,15 @@ MACOS_RELEASE = (
     f"/LLVM-{MACOS_VERSION}-macOS-ARM64.tar.xz"
 )
 MACOS_SHA256 = "a9a22f450d35f1f73cd61ab6a17c6f27d8f6051d56197395c1eb397f0c9bbec4"
+
+
+# Ubuntu's archive and ports mirrors answer urllib's default User-Agent (Python-urllib/3.x)
+# with 403, so every fallback from a failed snapshot download failed too
+USER_AGENT = "pystachy-toolchain"
+
+
+def urlopen(url: str, timeout: float):
+    return open_request(Request(url, headers={"User-Agent": USER_AGENT}), timeout=timeout)
 
 
 # The connection to an endpoint failed or ended early: refused, reset, closed, cut short or

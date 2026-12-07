@@ -16,6 +16,7 @@ import unittest
 
 import merge_verification as merge
 from test_verify_case_weights import reference_shards
+from verify_doubles import STAGE, copy_scripts
 
 ROOT = Path(__file__).resolve().parent.parent
 TIMEOUT = shutil.which("timeout")
@@ -80,8 +81,7 @@ class GCVerificationTests(unittest.TestCase):
         for name in ("tests", "tests/programs", "tests/programs/x", "tests/deviations", "tests/errors",
                      "tests/errors/x", "src", "lib", "ryu", "mpz", "bin", "tools"):
             (self.root / name).mkdir()
-        for name in ("tests/verify.sh", "tests/corpus.sh", "tools/irsame.sh"):
-            shutil.copy(ROOT / name, self.root / name)
+        copy_scripts(self.root)
         for name in ("pystachy.py", "runtime.py", "runtime.c", "tests/programs/x/example.py",
                      "tests/programs/x/syntax_example.py", "tests/deviations/example.py", *FILLERS):
             (self.root / name).write_text("# fixture\n")
@@ -99,8 +99,7 @@ class GCVerificationTests(unittest.TestCase):
 import signal
 if os.environ.get("VERIFY_MOCK_MODE") == "timeout-kill" and os.environ.get("PYSTACHY_GC_STRESS") == "7000":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)   # before the other imports: TERM must find it ignored
-from pathlib import Path
-import shutil
+''' + STAGE + '''from pathlib import Path
 import sys
 import time
 args = sys.argv[1:]
@@ -141,25 +140,24 @@ if args[0] in ("ir", "rt", "check") and (args[1].startswith("tests/") or (args[0
     sys.exit(3 if differs and mode == "gc-status-differs" else 0)
 if args[0] == "pystachy.py":
     args = args[1:]
-output = Path(args[args.index("-o") + 1])
-if args[0] == "build":
-    shutil.copy(__file__, output)
-    output.chmod(0o755)
-else:
-    text = "fixed point\\n"
-    if stress:
-        assert stress == "7000", stress
-        assert os.environ["PYSTACHY_GC"] == "stats"
-        Path("gc-child.pid").write_text(str(os.getpid()))
-        if mode in ("timeout", "timeout-kill", "signal"):
-            time.sleep(30)
-        if mode == "failure":
-            print("mock compiler failed", file=sys.stderr)
-            sys.exit(7)
-        if mode == "mismatch":
-            text = "wrong IR\\n"
-        print("gc statistics", file=sys.stderr)
-    output.write_text(text)
+text = "fixed point\\n"
+if args[0] != "build" and stress:
+    assert stress == "7000", stress
+    assert os.environ["PYSTACHY_GC"] == "stats"
+    # Publish the PID whole: a reader polling for the file must never see it empty. (Before
+    # it, the shell that waits for this compiler, which timeout-kill's timeout double signals.)
+    Path("gc-wrapper.pid").write_text(str(os.getppid()))
+    Path("gc-child.pid.tmp").write_text(str(os.getpid()))
+    os.replace("gc-child.pid.tmp", "gc-child.pid")
+    if mode in ("timeout", "timeout-kill", "signal"):
+        time.sleep(30)
+    if mode == "failure":
+        print("mock compiler failed", file=sys.stderr)
+        sys.exit(7)
+    if mode == "mismatch":
+        text = "wrong IR\\n"
+    print("gc statistics", file=sys.stderr)
+stage(args, text=text)
 ''')
         compiler.chmod(0o755)
         suite = self.root / "tests/run.sh"
@@ -197,12 +195,35 @@ echo "$checks passed, 0 failed"
         suite.chmod(0o755)
         timeout = self.root / "bin/timeout"
         timeout.write_text(f"#!{sys.executable}\n" + f'''import os
+import signal
+import subprocess
 import sys
+import time
 assert sys.argv[1:4] == ["--verbose", "--kill-after=10s", "10m"]
 mode = os.environ["VERIFY_MOCK_MODE"]
-# timeout-kill's mock must ignore TERM before it comes: 0.2s is less than a cold Python's start
-limit = "3s" if mode == "timeout-kill" else "0.2s" if mode.startswith("timeout") else "10s"
-os.execv({TIMEOUT!r}, [{TIMEOUT!r}, "--verbose", "--kill-after=0.2s", limit, *sys.argv[4:]])
+command = [{TIMEOUT!r}, "--verbose"]
+if mode == "timeout-kill":
+    # The mock must ignore TERM before it comes, and it does before it publishes its PID. A
+    # fixed 3s lost that race to a cold Python start on a loaded runner, so expire the limit
+    # once the PID is there: SIGALRM is timeout's own expiry, and KILL follows 1s later.
+    if os.path.exists("gc-child.pid"):  # (an earlier run's)
+        os.unlink("gc-child.pid")
+    process = subprocess.Popen([*command, "--kill-after=1s", "50s", *sys.argv[4:]])
+    while not os.path.exists("gc-child.pid") and process.poll() is None:
+        time.sleep(0.02)
+    if process.poll() is None:
+        process.send_signal(signal.SIGALRM)
+        # timeout signals the waiting shell, then its group; on a loaded runner the second TERM
+        # can come after the shell's trap ran. Send one that surely does, before the KILL.
+        time.sleep(0.3)
+        with open("gc-wrapper.pid") as pidfile:
+            wrapper = int(pidfile.read())
+        try:
+            os.kill(wrapper, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    sys.exit(process.wait())
+os.execv(command[0], [*command, "--kill-after=0.2s", "0.2s" if mode == "timeout" else "10s", *sys.argv[4:]])
 ''')
         timeout.chmod(0o755)
         self.env = {**os.environ, "PY": str(compiler), "LC_ALL": "C.UTF-8",

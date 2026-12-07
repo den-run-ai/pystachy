@@ -4,8 +4,8 @@ from src.pystachy_compiler.diagnostics import fail, int_program
 from src.pystachy_compiler.ir import Blk, IFn, Ins, Val, slot_register, tmpname, one_num
 from src.pystachy_compiler.symbols import ClassInfo
 from src.pystachy_compiler.lower_module import const_slot, struct_types
-from src.pystachy_compiler.specs import CHECKED, CLASSREC_LL, COMPLEXC, DYNTYPE_LL, FCMP, FXBIT, GENDONE, GENNAME, GENNEW, GENRET, GENRETP, GENSTATE, GENVALP, ICMP, OBJECTC, RANGEC, STRLEN_RANGE, TBAA_BYTES, TBAA_DEPTH, TBAA_FIELDS, TBAA_LEN, TBAA_SIZES
-from src.pystachy_compiler.utils import atomic_dict, atomic_list, gelem, generator_identity, generator_slots, identity_abi, numeric_identity, is_dict, is_tuple, lt, selem, takes_self, targs, tslots
+from src.pystachy_compiler.specs import BIGLL, RTSYM, CHECKED, CLASSREC_LL, COMPLEXC, CONTAINER_HEADERS, DYNTYPE_LL, FCMP, FXBIT, GENDONE, GENNAME, GENNEW, GENRET, GENRETP, GENSTATE, GENVALP, ICMP, LIST_ITEMS, LIST_ITEMS_LL, OBJECTC, RANGEC, RTRECORDS, RT_TBAA, STRLEN_RANGE, TBAA_BYTES, TBAA_DEPTH, TBAA_FIELDS, TBAA_LEN, TBAA_SIZES, rt_record_ll
+from src.pystachy_compiler.utils import two_words, atomic_dict, atomic_list, gelem, generator_identity, generator_slots, identity_abi, numeric_identity, is_dict, is_tuple, lt, selem, takes_self, targs, tslots
 
 
 def gen_lower(self, fn: IFn) -> None:
@@ -26,20 +26,25 @@ def gen_lower(self, fn: IFn) -> None:
     # @v.<its symbol>, returning them as an LLVM aggregate, and its own symbol is a wrapper below
     n = self.vrets.get(f.ll, 0)
     agg = vagg(n, f.ll in self.vconst)
-    self.vtuples = fresh_rets(fn) if n > 0 else {}
+    self.vtuples = fresh_rets(fn, two_words(f, self.rtmode)) if n > 0 else {}
     self.vslots = {}
     self.vaggs = {}
     # closed recursion (Gen.recursionscope): the body is @r.<its symbol>, whose last argument is
     # the depth its caller was at (%rd), and its own symbol is a wrapper below
     rd = f.ll in self.rdpass
-    cold = " cold noinline" if raises_only(fn) else ""
+    cold = " cold noinline" if raises_only(fn) or (self.rtmode and f.cold) else ""  # (or runtime mode's @_rt.cold)
+    if cold == "" and self.rtmode and f.inlining != "":
+        cold = " noinline" if f.inlining == "noinline" else " alwaysinline"  # (@_rt.noinline, @_rt.inline)
+    two = n > 0 and two_words(f, self.rtmode)
+    outer = cold if two else ""  # (a two-word result's wrapper is what callers call: its attributes are the function's)
+    cold = "" if two else cold
     name = "@v." + f.ll[1:] if n > 0 else "@r." + f.ll[1:] if rd else f.ll
     scope = self.source_lines.function(f.name, name, f.node.line)
     debug = " !dbg " + scope if scope != "" else ""
     # (a generator function is a coroutine that LLVM's coroutine passes split: see gen.start)
     # (a function that only raises is an error path: cold, and kept out of its callers, so that
     # what it formats does not keep LLVM from inlining the checks that call it: raises_only)
-    o.append(f"define {'' if f.export and not rd else 'internal '}{agg if n > 0 else lt(f.ret)} {name}({', '.join(ps + ['i64 %rd'] if rd else ps)}){' presplitcoroutine' if fn.coro else ''}{cold}{' personality ptr @pys_personality' if fn.pads else ''}{debug} {{")
+    o.append(f"define {'' if f.export and not rd and n == 0 else 'internal '}{agg if n > 0 else lt(f.ret)} {name}({', '.join(ps + ['i64 %rd'] if rd else ps)}){' presplitcoroutine' if fn.coro else ''}{cold}{' personality ptr @pys_personality' if fn.pads else ''}{debug} {{")
     o.append("entry:")
     prologue = len(o)
     self.ftags = {}  # (its own numbers: another function's %tN is no field address of this one)
@@ -58,7 +63,7 @@ def gen_lower(self, fn: IFn) -> None:
             o.append(f"  store {lt(i.t)} zeroinitializer, ptr {r}")
     self.source_lines.mark(o, prologue, scope, 0)
     for b in fn.blocks:
-        if b.label != "entry" and b.label != "":
+        if b.label != "entry":
             o.append(b.label + ":")
         self.lowblk = b.label
         for i in b.code:
@@ -109,7 +114,20 @@ def gen_lower(self, fn: IFn) -> None:
             o.append(f"  %r = call {lt(f.ret)} @r.{f.ll[1:]}({', '.join(forwarded)})")
             o.append(f"  ret {lt(f.ret)} %r")
         o.append("}")
-    if n > 0:
+    if two:
+        # a two-word result (two_words): the symbol the runtime exports returns the slots as the
+        # {i64, ptr} that RUNTIME's int+ is, the second a pointer
+        o.append(f"define {{i64, ptr}} {f.ll}({', '.join(ps)}){outer} {{")
+        o.append("entry:")
+        o.append(f"  %v = call {agg} @v.{f.ll[1:]}({', '.join([f'{lt(f.ptypes[j])} %a{j}' for j in fn.ps])})")
+        o.append(f"  %v0 = extractvalue {agg} %v, 0")
+        o.append(f"  %v1 = extractvalue {agg} %v, 1")
+        o.append("  %p1 = inttoptr i64 %v1 to ptr")
+        o.append("  %r0 = insertvalue {i64, ptr} undef, i64 %v0, 0")
+        o.append("  %r1 = insertvalue {i64, ptr} %r0, ptr %p1, 1")
+        o.append("  ret {i64, ptr} %r1")
+        o.append("}")
+    elif n > 0:
         # its symbol, for every other use: the tuple, made from the slots the body returns
         o.append(f"define internal ptr {f.ll}({', '.join(ps)}) {{")
         o.append("entry:")
@@ -171,9 +189,10 @@ def ref_free(classes: dict[str, ClassInfo], t: str) -> bool:
     ci = classes[t]
     return ci.nbox == 0 and all(ci.ftypes[x] in ["int", "float", "bool"] for x in ci.fields)
 
-def gen_tuple_rets(self) -> None:
+def gen_tuple_rets(self, all: bool = True) -> None:
     # tupleret: which functions return their fixed tuple's slots by value, and which calls take
-    # them so (Gen.vrets, Gen.vcalls), once the program's IR is final. Such a function returns,
+    # them so (Gen.vrets, Gen.vcalls), once the program's IR is final; all False (the optimization
+    # turned off): runtime mode's results of two words alone, which the ABI returns so. Such a function returns,
     # wherever it returns, a tuple that an alloc.fixed of the ret's block made, which nothing but
     # that block's tuple.stores reach (fresh_rets): a new tuple, which no code could hold. Such
     # a call's result is read by tuple.loads alone (an unpacking, a constant index, a loop over
@@ -181,9 +200,19 @@ def gen_tuple_rets(self) -> None:
     # never seen. A function that such a call calls is lowered to return the slots (gen_lower);
     # the others are lowered as before
     fns: dict[str, int] = {}
+    two: dict[str, bool] = {}
     for fn in self.fns:
+        if not all and not two_words(fn.f, self.rtmode):
+            continue
         # (one that returns constant tuples alone returns their addresses, which need no tuple made)
-        rets = fresh_rets(fn)
+        rets = fresh_rets(fn, two_words(fn.f, self.rtmode))
+        if two_words(fn.f, self.rtmode):
+            # (runtime mode's result of two words is always returned by value: its body must make
+            # the tuple at each return)
+            if len(rets) == 0 or len([v for v in rets if v.startswith("@tc.")]) > 0:
+                fail(f"{fn.f.name}() returns two words (RUNTIME's {RTSYM[fn.f.ll[1:]]} is a promoting int): each of its returns must make the tuple of them", fn.f.node.line)
+            two[fn.f.ll] = True
+            self.vrets[fn.f.ll] = tslots(fn.f.ret)
         if len([v for v in rets if not v.startswith("@tc.")]) > 0:
             fns[fn.f.ll] = tslots(fn.f.ret)
             if len([v for v in rets if v.startswith("@tc.")]) > 0:
@@ -202,6 +231,8 @@ def gen_tuple_rets(self) -> None:
             if v not in used:
                 self.vcalls[f"{fn.f.ll} {v}"] = True
                 self.vrets[calls[v]] = fns[calls[v]]
+            elif calls[v] in two:
+                fail(f"{fn.f.name}() uses the result of {calls[v][1:]}() as a tuple: a result of two words may only be unpacked", fn.f.node.line)
 
 def gen_key_kinds(self) -> None:
     # The key kinds that lowering stores for the dicts and sets of holes, whose types a later use
@@ -221,13 +252,14 @@ def gen_key_kinds(self) -> None:
                     if t != "" and t not in self.builtkinds:
                         self.builtkinds[t] = self.key_kind(targs(t)[0] if is_dict(t) else selem(t), is_dict(t), True)
 
-def fresh_rets(fn: IFn) -> dict[str, bool]:
+def fresh_rets(fn: IFn, two: bool = False) -> dict[str, bool]:
     # the tuples that fn returns (tupleret), if each is made by an alloc.fixed of its ret's block,
     # of fn's fixed tuple type, and nothing but tuple.stores and the ret reach it, or is a constant
     # tuple of that type (@tc.N, which any code may read: Gen.tuple_const); else none. Not a
-    # generator's (its returns are gen.ret), nor an exported function's, whose ABI C or CPython use
+    # generator's (its returns are gen.ret), nor an exported function's, whose ABI C or CPython use,
+    # but runtime mode's result of two words (two: two_words), which that ABI returns by value
     t = fn.f.ret
-    if fn.coro or fn.f.export or fn.f.pyexport or not is_tuple(t) or not t.endswith("]") or len(targs(t)) == 0 or "..." in targs(t) or "" in targs(t):
+    if fn.coro or (fn.f.export and not two) or fn.f.pyexport or not is_tuple(t) or not t.endswith("]") or len(targs(t)) == 0 or "..." in targs(t) or "" in targs(t):
         return {}
     rets: dict[str, bool] = {}
     for b in fn.blocks:
@@ -283,6 +315,10 @@ def gen_field_tag(self, c: str, k: int) -> str:
     ci = self.classes[c]
     while ci.base in self.classes and k < len(self.classes[ci.base].fields) + self.classes[ci.base].nflag + self.classes[ci.base].nbox:
         ci = self.classes[ci.base]
+    # The same header is also accessed through its builtin container view.
+    # A class-field tag would tell LLVM these stores cannot alias @list loads.
+    if k < len(ci.fields) and ci.fields[k].startswith((" list.", " dict.")):
+        return ""
     key = f"{ci.name} {k}"
     if key not in self.tbaa:
         if ci.name not in self.tbaacls:  # (once a class: its struct has as many members as fields)
@@ -313,7 +349,7 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
         self.lower_scalar(i)
 
     elif op == "mach.load" or op == "mach.store":
-        metadata = f", !tbaa !{TBAA_LEN}" if i.s == "length" or i.s == "length.range" else f", !tbaa !{TBAA_BYTES}" if i.s == "bytes" else ""
+        metadata = f", !tbaa !{TBAA_LEN}" if i.s == "length" or i.s == "length.range" else f", !tbaa !{TBAA_BYTES}" if i.s == "bytes" else f", !tbaa !{RT_TBAA[i.s]}" if i.s in RT_TBAA else ""
         if i.s == "length.range":
             metadata += f", !range !{STRLEN_RANGE}"
         if op == "mach.load":
@@ -325,6 +361,13 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
         # including the padding between pointers and 64-bit integers.
         if i.s == "dyntype" or i.s == "classrec":
             element = DYNTYPE_LL if i.s == "dyntype" else CLASSREC_LL
+            index = f"i32 0, i32 {i.a[1].v}"
+        elif i.s.startswith("rec."):
+            # (runtime mode: a field of one of runtime.c's records, or the address past it)
+            element = rt_record_ll(i.s[4:])
+            index = f"i32 0, i32 {i.a[1].v}" if int(i.a[1].v) < len(RTRECORDS[i.s[4:]].split()) else "i64 1"
+        elif i.s in ("list.header", "dict.header"):
+            element = "{" + ", ".join([lt(t) for t in CONTAINER_HEADERS[i.s[:-7]]]) + "}"
             index = f"i32 0, i32 {i.a[1].v}"
         else:
             element = lt(i.s)
@@ -398,10 +441,10 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
     elif op == "ptr.cmp":
         o.append(f"  {tmpname(i.r[0])} = icmp {ICMP[i.s]} ptr {i.a[0].v}, {i.a[1].v}")
     elif op == "big.make":
-        o.append(f"  {tmpname(i.r[0])} = insertvalue {{i64, ptr}} undef, i64 {i.a[0].v}, 0")
-        o.append(f"  {tmpname(i.r[1])} = insertvalue {{i64, ptr}} {tmpname(i.r[0])}, ptr {i.a[1].v}, 1")
+        o.append(f"  {tmpname(i.r[0])} = insertvalue {BIGLL} undef, i64 {i.a[0].v}, 0")
+        o.append(f"  {tmpname(i.r[1])} = insertvalue {BIGLL} {tmpname(i.r[0])}, ptr {i.a[1].v}, 1")
     elif op == "big.lo" or op == "big.hi":
-        o.append(f"  {tmpname(i.r[0])} = extractvalue {{i64, ptr}} {i.a[0].v}, {0 if op == 'big.lo' else 1}")
+        o.append(f"  {tmpname(i.r[0])} = extractvalue {BIGLL} {i.a[0].v}, {0 if op == 'big.lo' else 1}")
     elif op == "br":
         o.append(f"  br label %{i.b[0]}")
     elif op == "cbr":
@@ -445,7 +488,8 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
         # (None: null, but a dynamic value's, which is its constant box: dynamic.py)
         o.append("  ret void" if fn.f.ret == "None" else f"  ret ptr {self.rtdata('pys_dyn_none_box')}" if fn.f.ret == "dyn" else "  ret ptr null")
     elif op == "raise":
-        o.append(f"  call void @pys_raise(ptr {i.a[0].v}, ptr {i.a[1].v})")
+        # (nomerge: with line tables, LLVM keeps each raise apart, whose line a traceback shows)
+        o.append(f"  call void @pys_raise(ptr {i.a[0].v}, ptr {i.a[1].v}){' nomerge' if self.source_lines.enabled else ''}")
         o.append("  unreachable")
     elif op == "unreachable":
         o.append("  unreachable")
@@ -519,9 +563,9 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
         o.append(f"  store i64 {kind}, ptr {tmpname(i.r[0])}")
     elif op == "list.load":
         # the item of a list at an index within its length (listget): l->a[index], as runtime.c
-        # lays a List out ({len, cap, a}), in the 8-byte slot pys_list_get would have returned
+        # lays a List out (RTRECORDS), in the 8-byte slot pys_list_get would have returned
         r = i.r
-        o.append(f"  {tmpname(r[1])} = getelementptr inbounds {{i64, i64, ptr}}, ptr {i.a[0].v}, i64 0, i32 2")
+        o.append(f"  {tmpname(r[1])} = getelementptr inbounds {LIST_ITEMS_LL}, ptr {i.a[0].v}, i64 0, i32 {LIST_ITEMS}")
         o.append(f"  {tmpname(r[2])} = load ptr, ptr {tmpname(r[1])}{self.list_tag('items')}")
         o.append(f"  {tmpname(r[3])} = getelementptr inbounds i64, ptr {tmpname(r[2])}, i64 {i.a[1].v}")
         o.append(f"  {tmpname(r[0])} = load i64, ptr {tmpname(r[3])}{self.list_tag('slot')}")
@@ -529,7 +573,7 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
         # l->a[index] = item, at an index within its length (listguard), as pys_list_set stores it
         # where the list has no identity companion (ircheck: no list of the program has one)
         r = i.r
-        o.append(f"  {tmpname(r[0])} = getelementptr inbounds {{i64, i64, ptr}}, ptr {i.a[0].v}, i64 0, i32 2")
+        o.append(f"  {tmpname(r[0])} = getelementptr inbounds {LIST_ITEMS_LL}, ptr {i.a[0].v}, i64 0, i32 {LIST_ITEMS}")
         o.append(f"  {tmpname(r[1])} = load ptr, ptr {tmpname(r[0])}{self.list_tag('items')}")
         o.append(f"  {tmpname(r[2])} = getelementptr inbounds i64, ptr {tmpname(r[1])}, i64 {i.a[1].v}")
         o.append(f"  store i64 {i.a[2].v}, ptr {tmpname(r[2])}{self.list_tag('slot')}")
@@ -540,7 +584,7 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
         o.append(f"  store ptr {tmpname(r[1])}, ptr {i.a[0].v}")
         o.append(f"  br label %{i.b[0]}")
     elif op == "throw":
-        o.append(f"  call void @pys_throw(ptr {i.a[0].v})")
+        o.append(f"  call void @pys_throw(ptr {i.a[0].v}){' nomerge' if self.source_lines.enabled else ''}")
         o.append("  unreachable")
     elif op == "exc.match":
         o.append(f"  {tmpname(i.r[0])} = call i64 @pys_exc_in(ptr {i.a[0].v}, ptr {i.a[1].v})")

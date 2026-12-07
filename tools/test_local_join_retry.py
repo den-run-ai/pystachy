@@ -22,16 +22,16 @@ from src.pystachy_compiler.gen import Gen  # noqa: E402
 
 class LocalJoinRetryTests(unittest.TestCase):
     def compile(self, path, source, enabled, retry_error=False):
-        loads = []
+        passes = []  # (whole-program inference passes: a restart is another)
         bodies = Counter()
-        load = driver.Loader.program
+        program = Gen.program
         body = Gen.function_body
         saved = {name: getattr(driver, name).copy()
                  for name in ("LAMBDAS", "RENAMED", "LIBS", "LINKDL")}
 
-        def observed_load(loader, filename, code):
-            loads.append(filename)
-            return load(loader, filename, code)
+        def observed_program(generator, modules):
+            passes.append(generator)
+            return program(generator, modules)
 
         def observed_body(generator, function, statements):
             name = function.name.rsplit("$", 1)[-1]
@@ -43,7 +43,7 @@ class LocalJoinRetryTests(unittest.TestCase):
 
         try:
             with ExitStack() as stack:
-                stack.enter_context(patch.object(driver.Loader, "program", observed_load))
+                stack.enter_context(patch.object(Gen, "program", observed_program))
                 stack.enter_context(patch.object(Gen, "function_body", observed_body))
                 if not enabled:
                     # The negative control: the same compiler with only the local retry removed.
@@ -58,7 +58,7 @@ class LocalJoinRetryTests(unittest.TestCase):
                 else:
                     current.clear()
                     current.update(value)
-        return ir, len(loads), bodies
+        return ir, len(passes), bodies
 
     def pair(self, source, retry_error=False):
         source = textwrap.dedent(source).lstrip()
@@ -70,7 +70,7 @@ class LocalJoinRetryTests(unittest.TestCase):
         return without, with_retry
 
     def assert_function_retry(self, source):
-        # One program load instead of two; target's body compiled twice either way.
+        # One whole-program pass instead of two; target's body compiled twice either way.
         without, with_retry = self.pair(source)
         self.assertEqual((without[1], with_retry[1]), (2, 1))
         self.assertEqual(with_retry[2]["target"], 2)
@@ -194,13 +194,74 @@ class LocalJoinRetryTests(unittest.TestCase):
             print(total)
         """)
 
-    def test_return_join_keeps_program_retry(self):
-        self.assert_program_retry("""
-            def half(n: int):
+    def test_own_return_join_retries_only_its_function(self):
+        # (its caller has not read the result: it is compiled again with the joined return)
+        self.assert_function_retry("""
+            def target(n: int):
                 if n % 2 == 0:
                     return n // 2
                 return n / 2
-            print(half(3), half(4))
+            print(target(3), target(4))
+        """)
+
+    def test_none_local_retries_only_its_function(self):
+        # (a local first assigned None, read before a later loop store types it: T | None)
+        self.assert_function_retry("""
+            def target(n: int) -> None:
+                y = None
+                for i in range(n):
+                    print("truthy" if y else "falsy")
+                    w = i * 10 + 5
+                    y = w
+                print(y is None)
+            target(3)
+        """)
+
+    def test_return_that_a_recursive_call_read_keeps_program_retry(self):
+        self.assert_program_retry("""
+            def target(n: int):
+                if n <= 0:
+                    return 0
+                if n % 2 == 0:
+                    return target(n - 1) + 1
+                return n / 2
+            print(target(3), target(4))
+        """)
+
+    def test_dynamic_program_local_join_retries_only_its_function(self):
+        self.assert_function_retry("""
+            # pystachy: dynamic-any
+            from typing import Any
+
+            def target(xs: list[float]) -> float:
+                total = 0
+                for x in xs:
+                    total += x
+                return total / len(xs)
+
+            box: Any = target([1.5, 2.5])
+            print(box)
+        """)
+
+    def test_dynamic_program_new_dispatcher_keeps_program_retry(self):
+        # The discarded body asks for a dispatcher of an Any value's attribute, whose work later
+        # code compiles: the retry must not inherit it (replay_state counts the registries).
+        self.assert_program_retry("""
+            # pystachy: dynamic-any
+            from typing import Any
+
+            class P:
+                def __init__(self) -> None:
+                    self.w = 2
+
+            def target(o: Any, xs: list[float]) -> float:
+                total = 0
+                print(o.w)
+                for x in xs:
+                    total += x
+                return total / len(xs)
+
+            print(target(P(), [1.5]))
         """)
 
     def test_field_and_other_pending_joins_keep_program_retry(self):

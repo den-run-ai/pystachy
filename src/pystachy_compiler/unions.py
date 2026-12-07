@@ -1,6 +1,7 @@
 """Explicit closed scalar, container and native reference unions."""
 from __future__ import annotations
 from src.pystachy_compiler.analysis import ann_target
+from src.pystachy_compiler.builtin_bases import bfamily
 from src.pystachy_compiler.diagnostics import dynamic_program, int_lists, where
 from src.pystachy_compiler.ir import Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
@@ -29,6 +30,8 @@ def gen_object_union(self, t: str) -> bool:
     # a method call or an attribute needs the member, as a reference union's. A complex number
     # is not one of its objects: beside scalars it is a scalar member (cx_union), and beside
     # objects and files alone a reference member (complex | C), as optional() and union_type say
+    if bfamily(self, t) != "":
+        return True
     ms = umembers(unopt(t)) if is_union(unopt(t)) else []
     refs = [m for m in ms if m == "file" or (m in self.classes and m != COMPLEXC)]
     return 0 < len(refs) < len(ms) and all([m in refs or m in ["int", "float", "bool", "str"] for m in ms])
@@ -44,11 +47,20 @@ def gen_cx_union(self, t: str) -> bool:
 
 def gen_num_union(self, t: str) -> bool:
     # a union of numbers (int, float, bool), not None: sum() adds its values and orderings compare
-    # them, an int with a float exactly (runtime.c's opv)
+    # them, an int with a float exactly (runtime.py's opv)
     return is_union(t) and all([m == "int" or m == "float" or m == "bool" for m in umembers(t)])
 
 def gen_value_union(self, t: str) -> bool:
     return is_union(unopt(t)) and all([m in ["int", "float", "bool", "str", COMPLEXC] or is_list(m) or is_dict(m) for m in umembers(unopt(t))])
+
+def gen_tuple_union(self, t: str) -> bool:
+    # a closed union (or one | None) that holds a tuple beside a value union's members
+    # (str | tuple[str, list[str]]): the box holds the tuple as a container's slot does, and
+    # isinstance(x, tuple) names its one tuple type (union_type). Truth, len(), str(), repr()
+    # and equality select the member's; an index, a loop, arithmetic, an ordering or a method
+    # call needs the member, as a reference union's does
+    ms = umembers(unopt(t)) if is_union(unopt(t)) else []
+    return len([m for m in ms if is_tuple(m) or is_vtuple(m)]) > 0 and all([m in ["int", "float", "bool", "str", COMPLEXC] or is_list(m) or is_dict(m) or is_tuple(m) or is_vtuple(m) for m in ms])
 
 def gen_ueq_type(self, t: str) -> bool:
     # Finite builtin value trees: paired runtime descriptors handle their layouts,
@@ -71,7 +83,7 @@ def gen_uop(self, v: Val, op: str) -> Val:
         return self.refl_union_str(v, "__str__")  # (each class's: reflection.py)
     calls = op == "truth" and is_union(unopt(v.t)) and all([m in ["int", "float", "bool", "str"] or is_list(m) or is_dict(m) or is_callable(m) for m in umembers(unopt(v.t))])
     objects = self.object_union(v.t) and op != "len"  # (each member's own, an object's by its methods; repr() too)
-    if not self.value_union(v.t) and not calls and not objects:
+    if not self.value_union(v.t) and not calls and not objects and not self.tuple_union(v.t):
         if len([m for m in umembers(unopt(v.t)) if is_callable(m)]) > 0:
             self.err("a union that holds a Callable requires narrowing with isinstance() or callable() first")
         self.err("closed reference union operations require narrowing with isinstance() first")
@@ -99,13 +111,13 @@ def gen_uop(self, v: Val, op: str) -> Val:
             if nxt != "":
                 self.place(nxt)
             continue
-        if op == "len" and not (members[i] == "str" or is_list(members[i]) or is_dict(members[i])):
+        if op == "len" and not (members[i] == "str" or is_list(members[i]) or is_dict(members[i]) or is_tuple(members[i]) or is_vtuple(members[i])):
             # (a number: CPython's error for that object, as len() of it alone is rejected)
             self.raise_("TypeError", self.sconst(f"object of type '{tname(members[i])}' has no len()"))
             if nxt != "":
                 self.place(nxt)
             continue
-        if op == "repr" and members[i] not in self.classes:
+        if op == "repr" and members[i] not in self.classes and bfamily(self, v.t) == "":
             result = self.repr(self.scalar_view(v))  # (the runtime reads the box's own tag)
         else:
             item = self.uget(Val(v.v, unopt(v.t)), members[i])
@@ -376,6 +388,8 @@ def gen_uequal(self, op: str, a: Val, b: Val) -> Val:
     a = self.big_tuple_narrow(a) if is_tuple(a.t) and BIG in a.t else a
     b = self.big_tuple_narrow(b) if is_tuple(b.t) and BIG in b.t else b
     t = self.union_type([a.t, b.t])
+    if not t.startswith("!") and self.tuple_union(t) and not self.tuple_union(a.t) and not self.tuple_union(b.t):
+        t = "!"  # (a tuple compared with a union that holds none: by its own descriptor, below)
     if t.startswith("!") and self.ueq_type(a.t) and self.ueq_type(b.t):
         # A tuple need not become a union member just to compare with a union.
         # Each descriptor keeps its own layout, including optional/union boxes.
@@ -398,6 +412,10 @@ def gen_umember_problem(self, t: str) -> str:
         return ""
     if is_callable(t):
         return ""  # (a function value, as a Callable variable holds it: a pointer to its code and environment)
+    if (is_tuple(t) or is_vtuple(t)) and "?" not in t:
+        if BIG in t:
+            return f"{typestr(t)} of promoting ints in a closed union is not supported (a union's box holds 64-bit ints)"
+        return ""  # (a tuple, as a container holds it in a slot)
     return f"{typestr(t)} in a closed union is not supported (use scalar, list/dict or native class/file types)"
 
 def gen_union_type(self, ts: list[str]) -> str:
@@ -434,6 +452,8 @@ def gen_union_type(self, ts: list[str]) -> str:
             return "!" + self.umember_problem(m)
     if len([m for m in ms if is_callable(m)]) > 1:
         return "!a closed union holds one Callable type: callable() cannot tell two apart"
+    if len([m for m in ms if is_tuple(m) or is_vtuple(m)]) > 1:
+        return "!a closed union holds one tuple type: isinstance() cannot tell two apart"
     refs = [m for m in ms if m == "file" or m in self.classes]
     if COMPLEXC in refs and len(refs) != len(ms):
         # (a complex number is a scalar member beside scalars or containers, and a reference
@@ -443,11 +463,12 @@ def gen_union_type(self, ts: list[str]) -> str:
         # (scalars may be members beside them, each under its own tag: object_union; but not a
         # complex number as well, which is a scalar member beside scalars, see above)
         others = [m for m in ms if m not in refs and m not in ["int", "float", "bool", "str"]]
-        if len([m for m in others if m != COMPLEXC]) > 0:
+        family = bfamily(self, self.ctype("union", ms))
+        if len([m for m in others if m != COMPLEXC]) > 0 and family == "":
             return "!reference unions cannot mix native references with container members"
-        if len(others) > 0:
+        if len(others) > 0 and family == "":
             return "!reference unions cannot mix native references with complex and scalar members"
-        if len(refs) > 4:
+        if len(refs) > 4 and family == "":
             return "!reference unions support at most four members"
         for a in refs:
             for b in refs:
@@ -526,6 +547,12 @@ def gen_to_union(self, v: Val, t: str, what: str) -> Val:
         # holds (to_callable, with its errors), in the union's box
         v = self.coerce(v, calls[0], what)
         src = calls[0]
+    tups = [m for m in ms if is_tuple(m) or is_vtuple(m)]
+    if src not in ms and len(tups) == 1 and (is_tuple(src) or is_vtuple(src)):
+        # a tuple where the union's tuple member is expected: as that type takes it (an int item
+        # where it holds a float, a fixed tuple where it is of any length), in the union's box
+        v = self.coerce(v, tups[0], what)
+        src = tups[0]
     if src not in ms:
         bases = [m for m in ms if src in self.classes and m in self.classes and self.derives(src, m)]
         if len(bases) != 1:
@@ -674,11 +701,12 @@ def gen_uisinst(self, v: Val, c: Node) -> str:
 def gen_umethod(self, o: Val, m: str, args: list[Node]) -> Val:
     # Resolve the receiver before evaluating arguments. Each expression is then
     # evaluated once; only the selected native member performs its call/defaults.
-    if not self.reference_union(o.t):
+    family = bfamily(self, o.t)
+    if not self.reference_union(o.t) and family == "":
         self.err("closed union method calls require narrowing with isinstance() first")
     members = umembers(unopt(o.t))
     for member in members:
-        if member in self.classes and m not in self.classes[member].methods:
+        if member in self.classes and m not in self.classes[member].methods and family == "":
             self.err(f"reference union member {typestr(member)} must declare method {m}() (callable fields are not supported)")
     self.guard(self.ptr_cmp('==', o, Val('null', 'None')).v, f"AttributeError: 'NoneType' object has no attribute '{m}'")
     bound: list[Node] = []
@@ -1061,7 +1089,7 @@ def field_home(self, ci: ClassInfo, name: str) -> ClassInfo:
     # specialization, the template, where its body annotates the field float, int or str (its
     # specializations share that annotation, and so the join of a value given to it: ann_takes)
     root = self.field_root(ci, name)
-    return self.classes[root.origin] if root.origin != "" and name in self.classes[root.origin].fann else root
+    return self.classes[root.origin] if root.origin != "" and "<factory>(" not in root.speckey and name in self.classes[root.origin].fann else root
 
 
 def gen_field_key(self, ci: ClassInfo, name: str) -> str:
@@ -1250,6 +1278,13 @@ def gen_join_type(self, a: str, b: str) -> str:
         return self.ctype("vtuple", [e]) if e != "" and unopt(e) != BIG and self.vtuple_holds(e) else ""
     if a == b:
         return a
+    if a in self.classes and b in self.classes and (self.tmpl_of(a) != "" or self.tmpl_of(b) != ""):
+        # A factory bound to a template subclass returns that subclass's object.
+        # A later base object can share its inferred location using the existing
+        # tagged base layout; no container elements are copied or reinterpreted.
+        j = self.join(a, b)
+        if j in self.classes:
+            return j
     if is_clsval(unopt(a)) or is_clsval(unopt(b)):
         # class objects: those of a class that both classes derive from; with another value, where
         # the module opts in to dynamic Any, an Any value (the class's box, which such a module's
@@ -1273,6 +1308,8 @@ def gen_joinable(self, t: str) -> bool:
     # members of enum classes whose objects are also CPython's ints or strs (member_takes) where
     # it has that type: an int | C, whose member keeps its class
     u = unopt(t)
+    if bfamily(self, u) != "":
+        return True
     if not is_union(u):
         return is_opt(t)
     ms = umembers(u)
@@ -1282,37 +1319,59 @@ def gen_joinable(self, t: str) -> bool:
 def gen_replay_state(self) -> list[int]:
     # what a function body that local_again discards must not leave behind: the functions,
     # classes, closures, specializations, globals and roots compiled so far (an unused
-    # specialization still counts toward the compiler's bounded inference budgets)
-    return [len(self.fns), len(self.classes), len(self.closures), self.template_instances, self.template_retained,
-            len(self.globs), len(self.gcroots)]
+    # specialization still counts toward the compiler's bounded inference budgets), and in a
+    # program that uses dynamic Any the work its registries hand to later code: the dispatchers,
+    # the DynTypes and function boxes, the object, class and comparison helpers and the runtime
+    # data that dyn_dispatchers and the program's end compile from them
+    state = [len(self.fns), len(self.classes), len(self.closures), self.template_instances, self.template_retained,
+             len(self.globs), len(self.gcroots)]
+    if dynamic_program():
+        state += [len(self.dynfns), len(self.dynkeys), len(self.dyntypes), len(self.dynclasses), len(self.dynfuncs),
+                  len(self.dynfnt), len(self.dynboxes), len(self.genreads), len(self.rtdatas), len(self.ocls),
+                  len(self.ocmp), len(self.one), len(self.xobj), len(self.hcls), len(self.xcls), len(self.xctors),
+                  len(self.xvals), len(self.xmods), len(self.xsigs), len(self.xtypes)]
+    return state
 
 
 def gen_local_again(self, f: FnInfo, before: list[int]) -> bool:
     # A bounded alternative to Rejoin: where every join that compiling f found (join_hint) widens
     # one of f's own unannotated locals (a total that 0 starts and floats are added to; an int
     # local that a promoting int reaches, bigints.py), f alone is compiled again with those joins,
-    # as the program's next pass would compile it. Joins of parameters, globals, fields and
-    # returns (f's own is the key ...|return, which names no local), a generator or closure, a
-    # function with captured cells and a body that compiled a new dependency (replay_state) keep
-    # the whole-program pass, as does dynamic Any's own retry. No new Gen/Frame state: the
-    # driver's hints survive a fallback, and dry() cannot request joins.
-    if dynamic_program() or self.modlevel or self.rtmode or f.gen or f.clo >= 0 or f.node.kind != "def":
+    # as the program's next pass would compile it, and so is one whose inferred return f's own
+    # returns widen (its key ...|return, which names no local: a first return of 1, a later one of
+    # a str), which its caller has not read yet. Joins of parameters, globals, fields and other
+    # functions' returns, a generator or closure, a function with captured cells, a recursive one
+    # whose result a call read (retseen) and a body that compiled a new dependency (replay_state) keep
+    # the whole-program pass, as does a body that dynamic Any's own retry compiled again
+    # (dyn_again). No new Gen/Frame state: the driver's hints survive a fallback, and dry() cannot
+    # request joins.
+    if self.modlevel or self.rtmode or f.gen or f.clo >= 0 or f.node.kind != "def":
         return False
     if len(self.cells) > 0 or f.ll in self.retseen or f.ll in self.dynseen or self.replay_state() != before:
         return False
     prefix = self.fnkey(f) + "|"
     names: list[str] = []
+    nones: list[str] = []
     for key in self.newhints:
+        if key.startswith("none:" + prefix) and key[len(prefix) + 5:] in self.ltype and key[len(prefix) + 5:] not in f.params:
+            # (a local first assigned None, which a later store types: its slot T | None, none_resolve)
+            nones.append(key)
+            continue
         name = key[len(prefix):] if key.startswith(prefix) else ""
+        if name == "return" and f.infer:
+            names.append(name)  # (function_body gives the retry the joined return type)
+            continue
         if name == "" or name in f.params or name in self.compvars or name not in self.ltype:
             return False  # another pending join already needs the whole-program fallback
         if self.newhints[key] == BIG and (not int_lists() or self.ltype[name] != "int"):
             return False  # (a promoting int replaces only an int local, where a module opts in)
         names.append(name)
-    if len(names) == 0:
+    if len(names) == 0 and len(nones) == 0:
         return False
     for name in names:
         self.hints[prefix + name] = self.newhints[prefix + name]
+    for key in nones:
+        self.hints[key] = self.newhints[key]
     # Keep newhints until the retry succeeds: gen_err then falls back through Rejoin if
     # a changed type exposes a diagnostic or a specialization limit during this attempt.
     # Its result is inferred afresh, just as in dyn_again; no recursive consumer took it.

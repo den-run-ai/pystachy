@@ -63,10 +63,22 @@ def populate(tags: list[str], depth: int) -> int:
     return len(tags)
 
 
-def check(k: int, tags: list[str]) -> None:
+def below(n: int, k: int, tags: list[str]) -> int:
+    # Create and remove the files n frames below check(). The collection that open() runs in
+    # check() scans the stack from its own frames up, about 1 KiB on ARM64, so what dead File
+    # or Box a frame this deep keeps (a callee-saved register's save slot, a word of alignment
+    # padding, which the frames' layout leaves wherever the target, the optimizer and the calls
+    # of a promoting int's operations put it) is never scanned. scrub() overwrites the rest.
+    if n:
+        return below(n - 1, k, tags) * 7 % 1000003
     count = populate(tags, 2)
     assert count == len(tags) * 49
     remove(k)
+    return count
+
+
+def check(k: int, tags: list[str]) -> None:
+    below(48, k, tags)
     print(len(boxes), scrub(400))
     for t in tags:
         p = f"rt_list_vacated_{t}.txt"

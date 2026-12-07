@@ -438,7 +438,8 @@ def same(text: str) -> str:
 
 
 class IdentityInertTests(unittest.TestCase):
-    def compile(self, source, helper=INERTLIB, hints=True):
+    def compile(self, source, helper=INERTLIB, hints=True, extra=None):
+        # extra: other modules on the module path, by file name
         generators = []
         original = driver.Gen
         original_scope = gen.dynamic_identity_modules
@@ -455,6 +456,8 @@ class IdentityInertTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "inertlib.py").write_text(helper)
+            for name, text in (extra or {}).items():
+                Path(tmp, name).write_text(text)
             with patch.object(driver, "Gen", make_generator), patch.object(gen, "dynamic_identity_modules", scope):
                 ir = driver.compile_program("identity_inert_probe.py", source, [tmp, str(ROOT / "lib")], "")
         return ir, generators
@@ -590,6 +593,25 @@ print(p.step('def'), inertlib.decode('1000'))
         with patch.object(gen, "dynamic_identity_call", lambda self, f: None):
             with self.assertRaises(AssertionError):
                 IdentityInertTests().test_scalar_unions_are_not_identity_inert()
+
+    def test_unhinted_crossings_skip_the_closure_without_hints(self):
+        # A main program that does not opt in imports trackmod, which does and which imports the
+        # hinted inertlib. main's number reaching trackmod crosses between two unhinted modules,
+        # which the closure without hints splits alike: the driver tracks identity everywhere at
+        # once (#1804). trackmod's call that inertlib's hint rejects still tries that closure.
+        trackmod = ("# pystachy: dynamic-any\nfrom typing import Any\nimport inertlib\nkept: list[Any] = []\n\n"
+                    "def keep(x: Any) -> None:\n    kept.append(x)\n\n"
+                    "def number(text: str) -> int:\n    return inertlib.numeric(text)\n")
+        cases = [
+            ("trackmod.keep(int('1000'))\n", "number as an Any value", [(True, False), (True, True)]),
+            ("print(trackmod.number('1000'))\n", "hinted call of inertlib$numeric()", [(True, False), (False, False)]),
+        ]
+        for body, why, tiers in cases:
+            with self.subTest(body=body):
+                ir, generators = self.compile("import trackmod\n" + body, extra={"trackmod.py": trackmod})
+                self.assertEqual(generators[0].idevent, why)
+                self.assertEqual([(g.idtry, g.idfull) for g in generators], tiers)
+                self.assertTrue(ir)
 
 if __name__ == "__main__":
     unittest.main()

@@ -57,25 +57,35 @@ NOT_RESET = {
 # and the function it interrupts sees what it added. Only Gen.__init__ assigns them of the lists.
 # source_lines accumulates metadata across module lowering, outside AST/dry traversal.
 # pipeline belongs to the compilation attempt; nested functions never advance or restore it.
+# tlate keeps the specializations that compiled code made of subclasses whose own __init__ is a
+# template, which each later pass makes before code compiles; newlate says this pass added one.
+# ntag is the greatest class tag: a template hierarchy's specialization that a nested compile or
+# dry() makes keeps its class, and so its tag, as classes does (templates.new_tag).
 # bsubn and bsub are each builtin subclass's base and its type (builtin_bases.py): a nested compile
 # or dry() that finds a bare base's type by a first fill leaves it for the function it interrupts,
 # which needs it; the next pass starts from the hint that the find leaves in newhints.
+# holeops and holefns keep the op of each hole and its function, as holes keeps its type, which
+# Gen.decide_hole gives the op whichever function decides it; openfns the built functions a
+# placeholder was left in, which gen_settle_program revisits once the program is built.
+# genreads is the generator types whose functions use a yield's value: what dry() adds is read from
+# a body's text, and an extra type only makes send() of a value through Any raise, never lose it.
 PROGRAM = """
     pipeline classes tmpl compiling utags specdone funcs aliases imports fglobals mvars gtypes globs gcroots
     consts fieldnames bconsts tconsts tconstdata lconsts strs bstrs strvals vnodes cmexit rtfns opfxs out source_lines fns fll callsites summaries xcls xvals
-    xmods xsigs xctors xtypes exctree eh ntboxes nttests opts reds lazy lazyat wake called gflag ocls ocmp hcls one
-    xobj impg wide nokey nonereads noneglobalpending attrvals attrown hints newhints final xnot newx xwant newwant ncand retseen
-    template_instances template_retained retainers unsupported hierarchies deferred_hierarchies cnodes hooks chooks flagged unraised
+    xmods xsigs xctors xtypes exctree eh opts reds lazy lazyat wake called gflag ocls ocmp hcls one
+    xobj impg wide nokey nonereads noneglobalpending attrvals attrown hints newhints materialized dynwlog reclog_f reclog_field reclog_j reclog_old clslog_ci clslog_key clslog_old pendlog_key pendlog_old scalog_f scalog_old ftlog_ci ftlog_key ftlog_old lklog_f lklog_old rflog_d rflog_ref rflog_was rflog_item rflog_count final xnot newx declined_here undo_names undo_types undo_kinds undo_holes undo_holetypes undo_holeops undo_optypes undo_closed compiled_fns compiled_ret compiled_noret compiled_node compiled_scalar compiled_only instfns instkeys instwho instsize xwant newwant ncand retseen
+    template_instances template_retained retainers unsupported hierarchies deferred_hierarchies tlate newlate ntag cnodes hooks chooks flagged unraised
     noneglobals intglobals rangeused objectused abcsets declflag complexused intat strglobals globanns strtuples abstracts abcmeta
     constflags late ext libdir prefix moddirs csyms csymline cdirect extvars rtmode rtdefs
     rtcache externs deps comp flowctx closures clokeys adapters adrets ncv dispatchers cacheforms decorated
     decoexprs cvos ngenexp vowned gendrops gproto excread causeread coros tbaa tbaacls vrets vconst vcalls ncasts keykinds builtkinds
-    gkk holes twin_of twin_set origin inits mfile compiled pending qret qholes qused qforward qroot
-    inited guessed galias nts cnts ntdflts hasfrozen cvars typevars tvtuples tvdefaults tparams
+    gkk holes holeops holefns openfns twin_of twin_set origin inits mfile compiled pending qret qholes qused qforward qroot
+    inited guessed galias nts cnts ntdflts hasfrozen cvars cstores cshadowed typevars tvtuples tvdefaults
+    tparams
     pep695 taliases recursive reflrecs reflstores refllate refltexts rtdatas dyntypes dynclasses
     dynfns dynkeys dynlines dynsig dynfuncs dynfnt dynboxes dynwide dynrets dynrline dynseen gidbox
-    idoff idfull idevent idsplit idtry idhint gendrops_counted genplain rdpass entries resumes_counted
-    genargs earlycopies sentinelglobals globvalues globowners globalts pseq pcall pstamps plogk plogv pdry
+    idoff idfull idevent idsplit idtry idhint idhinted gendrops_counted genplain rdpass entries resumes_counted
+    genargs genreads earlycopies sentinelglobals globvalues globowners globalts pseq pcall pstamps plogk plogv pdry
     implicitgen iterabc clsany clsused clsbodies clsannfiles clsann bsubn bsub
 """.split()
 # Gen's fields that hold a module's state, one lowering's, or one operation's, which the operation
@@ -130,6 +140,7 @@ SCOPED = {
     "guessing": "module constants whose values guess() is typing: a recursion guard, set and cleared around it",
     "globguess": "the types guess() gave constants' values within one outermost guess of one: cleared as that starts",
     "guesscuts": "how often guess() cut a constant's recursion: compared before and after each guess of a value",
+    "tbasing": "template_bases makes a hierarchy's specializations before code compiles: guess may specialize templates, set around it",
 }
 # those of SCOPED that a nested compile wrongly sees or changes today, each with its reproducer: a
 # fix saves and resets each as Frame and gen_enter do, and moves it out of SCOPED (as #822's

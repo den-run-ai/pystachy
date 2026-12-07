@@ -10,6 +10,8 @@ The tool runs the real `pystachy ir` path in a fresh worker process, with
 `PYSTACHY_IRCHECK=1`. It does not execute the input program, run LLVM's optimization
 pipeline, build an executable or prove JIT/AOT correctness. `pystachy check`
 remains parse-only; it is not the inspection tool's compilation oracle.
+`pystachy check --semantic` compiles as `ir` does and reports only the first error,
+without this tool's JSON capture or snapshots.
 
 ## Quick start
 
@@ -49,6 +51,13 @@ complete `typed-after` snapshot is captured when `Gen.finalize_program` returns;
 it does not depend on observing each function as LLVM lowering consumes it.
 Failed compilations may stop before any typed IR or LLVM output is available;
 read `report.json` first.
+
+`--extension` compiles the program as `pystachy ext` does: the CPython extension module named
+after its file, whose LLVM module `llvm.ll` holds, without building the shared library. The
+report's `settings.extension` names the module.
+
+`--runtime` compiles the file as `pystachy rt` compiles `runtime.py`: its `pys_*` functions under
+their C names, with runtime.c's types. The report's `settings.command` is then `rt`.
 
 To inspect retained typed IR without serializing LLVM, add `--stop-after finalize`.
 This still prepares, discovers, analyzes, optimizes and finalizes the whole
@@ -221,7 +230,8 @@ the recorded completion sequence.
 For example, a failure in LLVM lowering can leave `stage: "finalize"`,
 `active_stage: "lower"` and a complete inventory of finalization-time functions.
 The retained snapshot is still marked `partial`; it is not accepted as a completed
-Lean-checker input. A retry owns a fresh loader, generator and pipeline state.
+Lean-checker input. A retry owns a fresh generator and pipeline state, and reuses
+the loaded program only after the driver has undone the earlier attempt's writes to it.
 Earlier attempts' completion sequences cannot certify a later attempt.
 
 The [typed-IR pipeline](typed-ir.md#pipeline) documents the internal staged API

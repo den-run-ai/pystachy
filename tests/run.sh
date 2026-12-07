@@ -71,7 +71,7 @@ fi
 export PYSTACHY_IRCHECK="${PYSTACHY_IRCHECK:-1}"
 JOBS=${PYSTACHY_JOBS:-$( (nproc || getconf _NPROCESSORS_ONLN) 2> /dev/null)}
 case $JOBS in '' | *[!0-9]* | 0) JOBS=1 ;; esac
-XENV=${PYSTACHY_GC_STRESS_PROGRAM:+env PYSTACHY_GC_STRESS=$PYSTACHY_GC_STRESS_PROGRAM}  # (an AOT program's)
+XENV=${PYSTACHY_GC_STRESS_PROGRAM:+env PYSTACHY_GC_STRESS=$PYSTACHY_GC_STRESS_PROGRAM}  # (an AOT or Wasm program's)
 TIMES=${PYSTACHY_CASE_TIMES:-}
 if [ -n "$TIMES" ]; then
   case $(date +%s%N) in
@@ -104,7 +104,7 @@ program() { # tests/programs/AREA/NAME.py, its sidecars B.in, B.out... (B: the p
       (PYSTACHY_PATH=$mp $PYS run "$1" a1 a2 < "$in" <&$si >&$o 2>&$se; echo "[exit $?]") > "$T/$n.$mode" 2> "$T/$n.err"
     elif [ $mode = wasm ] || [ $mode = wasm-tir ]; then
       PYSTACHY_PATH=$mp PYSTACHY=$PYS wasm/build.sh "$([ $mode = wasm ] && echo program || echo tir)" "$1" "$T/$n.exe.wasm" 2> "$T/$n.build" &&
-        ($WASMRUN "$T/$n.exe.wasm" a1 a2 < "$in" <&$si >&$o 2>&$se; echo "[exit $?]") > "$T/$n.$mode" 2> "$T/$n.err"
+        ($XENV $WASMRUN "$T/$n.exe.wasm" a1 a2 < "$in" <&$si >&$o 2>&$se; echo "[exit $?]") > "$T/$n.$mode" 2> "$T/$n.err"
     else
       PYSTACHY_PATH=$mp $PYS build "$1" -o "$T/$n.exe" 2> "$T/$n.build" &&
         ($XENV "$T/$n.exe" a1 a2 < "$in" <&$si >&$o 2>&$se; echo "[exit $?]") > "$T/$n.$mode" 2> "$T/$n.err"
@@ -126,19 +126,23 @@ program() { # tests/programs/AREA/NAME.py, its sidecars B.in, B.out... (B: the p
   esac
 }
 # Documented deviations from CPython: tests/deviations/*.out is written by hand and holds
-# stdout and stderr together (the runtime flushes stdout before reporting an error).
+# stdout and stderr together (the runtime flushes stdout before reporting an error). An
+# executable's traceback, which names this checkout's files, goes before the comparison: .out
+# holds an uncaught error's last line, as JIT code reports it.
+untraced() { sed '/^Traceback (most recent call last):$/,/^[^ ]/{/^Traceback (most recent call last):$/d;/^  /d;}' "$1"; }
 deviation() { # tests/deviations/NAME.py
   n=${1##*/}; n=${n%.py}; exp="tests/deviations/$n.out"
   for mode in $MODES; do
     if [ $mode = jit ]; then
       ($PYS run "$1" a1 a2 < /dev/null 2>&1; echo "[exit $?]") > "$T/dev.$n.$mode"
     elif [ $mode = wasm ] || [ $mode = wasm-tir ]; then
-      { PYSTACHY=$PYS wasm/build.sh "$([ $mode = wasm ] && echo program || echo tir)" "$1" "$T/dev.$n.exe.wasm" 2>&1 && $WASMRUN "$T/dev.$n.exe.wasm" a1 a2 < /dev/null 2>&1; echo "[exit $?]"; } > "$T/dev.$n.$mode"
+      { PYSTACHY=$PYS wasm/build.sh "$([ $mode = wasm ] && echo program || echo tir)" "$1" "$T/dev.$n.exe.wasm" 2>&1 && $XENV $WASMRUN "$T/dev.$n.exe.wasm" a1 a2 < /dev/null 2>&1; echo "[exit $?]"; } > "$T/dev.$n.$mode"
     else
       { $PYS build "$1" -o "$T/dev.$n.exe" 2>&1 && $XENV "$T/dev.$n.exe" a1 a2 < /dev/null 2>&1; echo "[exit $?]"; } > "$T/dev.$n.$mode"
     fi
-    if cmp -s "$T/dev.$n.$mode" "$exp"; then pass=$((pass + 1)); else
-      fail=$((fail + 1)); echo "FAIL deviations/$n ($mode)"; diff "$exp" "$T/dev.$n.$mode" | head -10; fi
+    untraced "$T/dev.$n.$mode" > "$T/dev.$n.$mode.untraced"
+    if cmp -s "$T/dev.$n.$mode.untraced" "$exp"; then pass=$((pass + 1)); else
+      fail=$((fail + 1)); echo "FAIL deviations/$n ($mode)"; diff "$exp" "$T/dev.$n.$mode.untraced" | head -10; fi
   done
 }
 # A rejection exits with status 1 and writes one line to stderr, the diagnostic FILE:LINE: error:
@@ -198,7 +202,7 @@ worker() {
 # the cached runtime is built once, before the workers start (each would rebuild a stale one);
 # so is the WebAssembly runtime of mode wasm (wasm/README.md)
 # (a WebAssembly program that runs past 120 s is stopped: a busy loop on what WASI cannot do)
-WASMRUN="node --disable-warning=ExperimentalWarning wasm/run.mjs"
+WASMRUN="node --disable-warning=ExperimentalWarning wasm/run.mjs --runtime ${WASM_RUNTIME:-build/wasm}/runtime.wasm"
 if command -v timeout > /dev/null 2>&1; then WASMRUN="timeout 120 $WASMRUN"; fi
 case " $MODES " in
   *" wasm "* | *" wasm-tir "*) PYSTACHY=$PYS wasm/build.sh runtime || { echo "tests/run.sh: cannot build the WebAssembly runtime" >&2; exit 1; } ;;

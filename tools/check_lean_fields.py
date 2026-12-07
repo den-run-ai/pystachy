@@ -42,6 +42,7 @@ import check_lean_boundary as boundary  # noqa: E402
 
 SET, UNSET, OTHER, STALE = "set", "unset", "other", "stale"
 EXCEPTION_HIDDEN = (" cls", " str", " args")  # (exc_object's ExcClass, str(e) and repr(e) text)
+HEADER = (" list.", " dict.")  # (a list or dict subclass's hidden header words)
 CALLS = {"call", "invoke", "icall", "rt", "init"}
 KINDS = ("reads", "escapes", "calls", "returns", "flags")
 LIMITATIONS = ("Proves, in a finite-tag model, that each field a class's code reads without a flag "
@@ -49,8 +50,10 @@ LIMITATIONS = ("Proves, in a finite-tag model, that each field a class's code re
                "inspection's class layouts and classes table, that only compiled allocations make "
                "objects of the program's classes, that complete objects' flags are set only after their "
                "fields, the closure layout (cells, environments and Callables), the IR's operand views and "
-               "typed memory; a Callable that escapes lets its environment's objects escape, and a raw "
-               "access of an object under construction counts as an escape")
+               "typed memory, and that the words stored into a list or dict subclass's hidden header "
+               "form a valid header (each is a field its code reads unflagged). A "
+               "Callable that escapes lets its environment's objects escape, and raw addresses into "
+               "an object under construction count as escapes")
 
 
 def unchecked(layout):
@@ -61,8 +64,18 @@ def unchecked(layout):
             and (field not in layout["flags"] or field in layout["sure"])}
 
 
+def header_words(layout):
+    """The struct indexes of a list or dict subclass's hidden header (" list.0", ...): the
+    built-in container's words, which a compiled base cannot declare (flow.py's fl_fields names
+    a compiled base's flag places the same way, so only a class with no compiled base has them).
+    Its runtime and the inherited methods read them unflagged."""
+    return {k for k, field in enumerate(layout["fields"])
+            if field.startswith(HEADER) and field.split(".", 1)[1].isdigit()}
+
+
 def class_tables(snapshot):
-    """Each class's layout, and its view: what its code and its bases' code read unflagged."""
+    """Each class's layout, and its view: what its code and its bases' code read unflagged,
+    with a built-in container base's header words."""
     layouts = snapshot.get("class_layouts")
     classes = snapshot.get("classes")
     boundary.require(isinstance(layouts, dict) and isinstance(classes, dict),
@@ -74,7 +87,10 @@ def class_tables(snapshot):
         while line in layouts and line not in seen:
             seen.add(line)
             view[name] |= unchecked(layouts[line])
-            line = classes.get(line, {}).get("base", "")
+            base = classes.get(line, {}).get("base", "")
+            if base not in layouts:
+                view[name] |= header_words(layouts[line])
+            line = base
     return layouts, view
 
 
@@ -959,7 +975,7 @@ def emit(ctx, fn, contracts, known):
             if kind == "mem.load" and args[0] in addresses:
                 obj, k, cls = addresses[args[0]]
                 boundary.require(cls in layouts, "field read through an unknown class view")
-                if k in unchecked(layouts[cls]):
+                if k in unchecked(layouts[cls]) or (k in view[cls] and layouts[cls]["fields"][k].startswith(HEADER)):
                     require(obj, lambda o, k=k: {k}, site, "reads")
                 uses = [u for u in uses if u[0] != 0]
             elif kind == "mem.load" and args[0] in slot_of:

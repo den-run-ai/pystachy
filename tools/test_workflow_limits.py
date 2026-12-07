@@ -1,4 +1,8 @@
-"""Cap PRs below 20 jobs, AOT at four shards, other groups at two, and jobs at 15 minutes."""
+"""Cap PRs below 20 jobs, AOT at four shards, other groups at two, and jobs at 15 minutes.
+
+Also keep pull_request_target out of every workflow: GitHub blocks it by default in public
+repositories from 2 December 2026, so a check that such a workflow reports never arrives.
+"""
 
 import ast
 from collections import Counter
@@ -216,7 +220,7 @@ class BudgetTests(unittest.TestCase):
 
     def test_budget_sums_workflows_and_both_pr_event_types(self):
         found = self.workflow()
-        found["target.yml"] = {"on": "pull_request_target", "jobs": {"dco": {}}}
+        found["target.yml"] = {"on": "pull_request_target", "jobs": {"metadata": {}}}
         self.assertEqual(sum(require_pr_budget(found).values()), 2)
         found["target.yml"]["on"] = list(PR_EVENTS)
         self.assertEqual(sum(require_pr_budget(found).values()), 3)
@@ -299,6 +303,23 @@ class LimitTests(unittest.TestCase):
     def test_worst_case_pr_job_and_worker_budget(self):
         self.assertTrue(require_pr_budget(workflows()))
 
+    def test_no_workflow_uses_pull_request_target(self):
+        # Brownout runs of the trigger ended in startup_failure without running a job (#1190).
+        found = workflows()
+        self.assertIn("submissions.yml", found)
+        self.assertEqual(sorted(name for name, workflow in found.items()
+                                if "pull_request_target" in workflow.get("on", [])), [])
+
+    def test_retired_dco_keeps_its_skipped_compatibility_check(self):
+        workflow = workflows()["dco.yml"]
+        self.assertEqual(workflow["on"], {"pull_request": {"types": ["opened", "synchronize", "reopened"]}})
+        self.assertEqual(workflow["permissions"], {"contents": "read"})
+        self.assertEqual(list(workflow["jobs"]), ["dco"])
+        job = workflow["jobs"]["dco"]
+        self.assertEqual(job["name"], "DCO certified (fork pull requests)")
+        self.assertEqual(selected_rows(job, job["if"], "pull_request"), [])
+        self.assertEqual(require_pr_budget({"dco.yml": workflow}), {"dco.yml/pull_request/dco": 1})
+
     def test_gc_identity_and_jit_jobs_are_separate_only_in_full_verification(self):
         job = workflows()["ci.yml"]["jobs"]["verification"]
         groups = {f"gc-{kind}-{shard}" for kind in ("ir", "jit") for shard in (0, 1)}
@@ -343,8 +364,46 @@ class LimitTests(unittest.TestCase):
         self.assertNotIn("pull_request", workflows()["performance.yml"]["on"])
         self.assertNotIn("distribution", jobs)
 
-    def test_lint_overlaps_check_fast_lint_and_both_control_suites_on_every_event(self):
-        # The three longest suites run at once, so Lint keeps headroom under 15 minutes (#1525).
+    def test_only_intel_macos_selects_the_qualified_temporary_bootstrap_tier(self):
+        found = workflows()
+        for filename, name, smoke in (("install.yml", "smoke", "tools/install_smoke.py"),
+                                      ("release.yml", "binaries", "tools/release_smoke.py")):
+            with self.subTest(workflow=filename):
+                job = found[filename]["jobs"][name]
+                self.assertEqual(job["timeout-minutes"], "15")
+                if filename == "install.yml":
+                    # The Intel first stage runs in its own job (#1767); the smoke job
+                    # finishes that bootstrap and builds the others whole at the default tier.
+                    stage1 = found[filename]["jobs"]["stage1"]
+                    self.assertEqual(stage1["runs-on"], "macos-15-intel")
+                    self.assertEqual(stage1["timeout-minutes"], "15")
+                    self.assertNotIn("continue-on-error", stage1)
+                    self.assertEqual(job["needs"], "stage1")
+                    first = [step for step in stage1["steps"] if "BOOTSTRAP_AOT_OPT" in step.get("env", {})]
+                    self.assertEqual(len(first), 1)
+                    self.assertEqual(first[0]["env"]["BOOTSTRAP_AOT_OPT"], "0")
+                    self.assertIn("make stage1", first[0]["run"].splitlines())
+                    self.assertFalse([step for step in job["steps"] if "BOOTSTRAP_AOT_OPT" in step.get("env", {})])
+                    steps = [step for step in job["steps"] if "BOOTSTRAP_STAGE1" in step.get("env", {})]
+                    self.assertEqual(len(steps), 1)
+                    self.assertEqual(steps[0]["env"]["BOOTSTRAP_STAGE1"],
+                                     "${{ matrix.os == 'macos-15-intel' && 'reuse' || '' }}")
+                else:
+                    steps = [step for step in job["steps"] if "BOOTSTRAP_AOT_OPT" in step.get("env", {})]
+                    self.assertEqual(len(steps), 1)
+                    self.assertEqual(steps[0]["env"]["BOOTSTRAP_AOT_OPT"],
+                                     "${{ matrix.os == 'macos-15-intel' && '0' || '2' }}")
+                bootstrap = steps[0]
+                self.assertIn("make", bootstrap["run"].splitlines())
+                self.assertNotIn("continue-on-error", bootstrap)
+                self.assertNotIn("continue-on-error", job)
+                commands = "\n".join(step.get("run", "") for step in job["steps"])
+                self.assertIn(smoke, commands)
+                self.assertIn("make test-install", commands)
+
+    def test_lint_overlaps_check_fast_lint_control_suites_and_queued_tasks_on_every_event(self):
+        # The three longest suites start first; every other command queues behind them on the
+        # runner's four CPUs, so Lint keeps headroom under 15 minutes (#1525).
         steps = workflows()["lint.yml"]["jobs"]["lint"]["steps"]
         controls = [step for step in steps if "test_*verif*.py" in step.get("run", "")]
         self.assertEqual(len(controls), 1)
@@ -354,9 +413,24 @@ class LimitTests(unittest.TestCase):
         commands = "\n".join(step.get("run", "") for step in steps)
         for pattern in ("test_*verif*.py", "test_compiler_state*.py", "check-fast", "check-recordings"):
             self.assertEqual(commands.count(pattern), 1, pattern)
-        self.assertEqual(control["run"].splitlines(), [
-            "python3 -m unittest discover -s tools -p test_lint_controls.py",
-            "python3 tools/lint_controls.py --make 'check-fast lint' 'test_*verif*.py' 'test_compiler_state*.py'",
+        lines = control["run"].splitlines()
+        self.assertEqual(lines[0], "python3 -m unittest discover -s tools -p test_lint_controls.py")
+        self.assertEqual(lines[-1], "python3 tools/lint_controls.py --make 'check-fast lint' --jobs 4 "
+                                    "\"${tasks[@]}\" 'test_*verif*.py' 'test_compiler_state*.py'")
+        # Nothing runs after the queue, so no command escapes its overlap or its failure.
+        self.assertIs(steps[-1], control)
+        queued = lines[lines.index("done <<'TASKS'") + 1:lines.index("TASKS")]
+        expected = [line for line in queued if line and not line.startswith("#")]
+        self.assertEqual(expected[0], "make check-recordings")
+        self.assertEqual(len(expected), len(set(expected)))
+        # Run the step's own reader with a stand-in python3: each queued line is one --task.
+        script = "python3() { printf '%s\\n' \"$@\"; }\n" + "\n".join(lines[1:]) + "\n"
+        result = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True,
+                                check=True, timeout=10)
+        self.assertEqual(result.stdout.splitlines(), [
+            "tools/lint_controls.py", "--make", "check-fast lint", "--jobs", "4",
+            *(arg for task in expected for arg in ("--task", task)),
+            "test_*verif*.py", "test_compiler_state*.py",
         ])
         # check-fast's Lean boundary tests still require the checker that Lint built first.
         self.assertEqual(control["env"]["LEAN_BOUNDARY_REQUIRED"],

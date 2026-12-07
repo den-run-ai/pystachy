@@ -51,16 +51,16 @@ LOCATED = (WRITTEN.replace("  %left.1 = slot name=left : int\n", "  %left.1 = sl
            .replace("(tuple[int,str] %stk.2) : %slot\n", "(tuple[int,str] %stk.2) : %slot loc(8)\n")
            .replace("  ret.none\n", "  ret.none loc(12)\n")
            .replace("-> L8, L5, L8\n", "-> L8, L5, L8 loc(9999999)\n"))
-MODULE = """module {
-  class Base tagged
+MODULE = """module version=3 {
+  class Base tag=1
   class Error base=Exception fields=[" cls":str " str":str " args":str]
-  class Node base=Base roles=[Reader] tagged fields=[" class":int value:int "a:b":"odd type" next:opt[Node]] flags=[value:4 "a:b":5] boxes=[value:6]
-  class Reader overlaps=[Base "odd name"] tagged
+  class Node base=Base roles=[Reader] tag=2 fields=[" class":int value:int "a:b":"odd type" next:opt[Node]] flags=[value:4 "a:b":5] boxes=[value:6]
+  class Reader overlaps=[Base "odd name"] tag=3
   class "odd name"
-  dyntype @dt.Node kind=8 cls=1 flags=256 base=@dt.Base role=@dt.Reader payload=Node
-  dyntype @dtf.0 kind=9 cls=-1 flags=8 payload=fn[m:Node.f]
-  dyntype @dt.Base kind=8 cls=0
-  layout Node descriptor=@dt.Node base=@dt.Base role=@dt.Reader number=1 members=[int tuple[int,str] dyn] llvm=[i64 "{i64, ptr}" ptr]
+  dyntype @dt.Node kind=obj cls=1 flags=[role] base=@dt.Base role=@dt.Reader payload=Node
+  dyntype @dtf.0 kind=func cls=-1 flags=[boxid] payload=fn[m:Node.f]
+  dyntype @dt.Base kind=obj cls=0
+  layout Node descriptor=@dt.Node base=@dt.Base role=@dt.Reader number=1 members=[int int+ dyn]
   layout Base descriptor=@dt.Base number=0
 }
 
@@ -281,28 +281,41 @@ class TextTests(unittest.TestCase):
 
 
 class ModuleTests(unittest.TestCase):
+    def test_dyntype_kinds_and_flags_are_named_as_runtime_c_names_them(self):
+        source = (ROOT / "runtime.c").read_text(encoding="utf-8")
+        kinds = re.search(r"enum \{ (DK_NONE[^}]*) \};", source).group(1).split(",")
+        self.assertEqual([k.strip().removeprefix("DK_").lower() for k in kinds], list(text.DYN_KINDS))
+        flags = re.search(r"enum \{ (DF_EQ[^}]*) \};", source).group(1).split(",")
+        self.assertEqual([(f.split("=")[0].strip().removeprefix("DF_").lower(), int(f.split("=")[1])) for f in flags],
+                         list(text.DYN_FLAGS))
+
     def test_written_module_reads_and_prints_unchanged(self):
         module = text.parse_module(MODULE)
         self.assertEqual(text.format_module(module), MODULE)
         self.assertEqual(text.module_roundtrip_errors(module), [])
         self.assertEqual(list(module), text.MODULE_KEYS)
-        self.assertEqual(module["attributes"], {key: default for key, _, default in text.MODULE_ATTRIBUTES})
+        self.assertEqual(module["attributes"], dict({key: default for key, _, default in text.MODULE_ATTRIBUTES}, version=3))
+        self.assertEqual(module["dynamic_types"][0], {"symbol": "@dt.Node", "kind": 8, "cls": 1, "flags": 256, "base": "@dt.Base",
+                                                      "role": "@dt.Reader", "payload": "Node"})
+        self.assertEqual(module["dynamic_layouts"][0]["llvm"], ["i64", "{i64, ptr}", "ptr"])
         self.assertEqual(list(module["classes"]), ["Base", "Error", "Node", "Reader", "odd name"])
         self.assertEqual(module["classes"]["Node"], {
-            "base": "Base", "roles": ["Reader"], "overlaps": [], "tagged": True,
+            "base": "Base", "roles": ["Reader"], "overlaps": [], "tag": 2,
             "fields": [{"name": " class", "type": "int"}, {"name": "value", "type": "int"}, {"name": "a:b", "type": "odd type"},
                        {"name": "next", "type": "opt[Node]"}],
-            "flags": {"value": 4, "a:b": 5}, "boxes": {"value": 6}, "template": False, "exception": "", "module": ""})
+            "flags": {"value": 4, "a:b": 5}, "boxes": {"value": 6}, "template": False, "exception": "", "module": "",
+            "origin": "", "excsecond": "", "builtin": "", "excluded": False, "bad": ""})
         self.assertEqual(module["classes"]["Reader"]["overlaps"], ["Base", "odd name"])
-        self.assertEqual(module["classes"]["odd name"], {"base": "", "roles": [], "overlaps": [], "tagged": False,
+        self.assertEqual(module["classes"]["odd name"], {"base": "", "roles": [], "overlaps": [], "tag": 0,
                                                          "fields": [], "flags": {}, "boxes": {}, "template": False,
-                                                         "exception": "", "module": ""})
+                                                         "exception": "", "module": "", "origin": "", "excsecond": "",
+                                                     "builtin": "", "excluded": False, "bad": ""})
         self.assertEqual(module["dynamic_types"][1], {"symbol": "@dtf.0", "kind": 9, "cls": -1, "flags": 8, "base": "",
                                                       "role": "", "payload": "fn[m:Node.f]"})
         self.assertEqual(module["dynamic_types"][2], {"symbol": "@dt.Base", "kind": 8, "cls": 0, "flags": 0, "base": "",
                                                       "role": "", "payload": ""})
         self.assertEqual(module["dynamic_layouts"][0], {"name": "Node", "descriptor": "@dt.Node", "base": "@dt.Base",
-                                                        "role": "@dt.Reader", "number": 1, "members": ["int", "tuple[int,str]", "dyn"],
+                                                        "role": "@dt.Reader", "number": 1, "members": ["int", "int+", "dyn"],
                                                         "llvm": ["i64", "{i64, ptr}", "ptr"]})
         self.assertEqual(module["dynamic_layouts"][1]["members"], [])
         self.assertEqual(module["functions"], [text.parse_function(WRITTEN)])
@@ -317,20 +330,21 @@ class ModuleTests(unittest.TestCase):
         with self.assertRaisesRegex(text.TextError, "expected a module, found functions alone"):
             text.parse_module(WRITTEN)
         # (a module without declarations or functions)
-        self.assertEqual(text.format_module(text.parse_module("; empty\nmodule {\n}\n")), "module {\n}\n")
+        self.assertEqual(text.format_module(text.parse_module("; empty\nmodule version=3 {\n}\n")), "module version=3 {\n}\n")
 
     def test_malformed_module_is_rejected_with_its_line(self):
         for old, new, expected in (
-                ("  class Base tagged\n", "  klass Base tagged\n", "line 2: expected a declaration: class, dyntype, layout, hole"),
-                ("  class Base tagged\n", "class Base tagged\n", "line 2: expected a declaration, indented by two spaces"),
-                ("  class Base tagged\n", "  class Base tagged=1\n", "line 2: class field tagged is a flag, written bare"),
-                ("  class Base tagged\n", "  class Base tagged base=X\n", "line 2: class field base must come before tagged"),
-                ("  class Base tagged\n", "  class Base tagged tagged\n", "line 2: class field tagged is repeated"),
-                ("  class Base tagged\n", "  class Base sort=X\n", "line 2: unknown class field 'sort'"),
-                ("  class Base tagged\n", '  class Base base="" tagged\n', "line 2: class field base is omitted where it holds its default"),
-                ("  class Base tagged\n", "  class Base roles=[] tagged\n", "line 2: class field roles is omitted where it holds its default"),
-                ("  class Base tagged\n", "  class Base roles=Reader\n", "line 2: expected '=['"),
-                ("  class Base tagged\n", '  class "Base" tagged\n', "line 2: atom 'Base' must be written bare"),
+                ("  class Base tag=1\n", "  klass Base tag=1\n", "line 2: expected a declaration: class, dyntype, layout, hole"),
+                ("  class Base tag=1\n", "class Base tag=1\n", "line 2: expected a declaration, indented by two spaces"),
+                ("  class Base tag=1\n", "  class Base tag\n", "line 2: tag= needs an integer"),
+                ("  class Base tag=1\n", "  class Base tag=0\n", "line 2: class field tag is omitted where it holds its default"),
+                ("  class Base tag=1\n", "  class Base tag=1 base=X\n", "line 2: class field base must come before tag"),
+                ("  class Base tag=1\n", "  class Base tag=1 tag=1\n", "line 2: class field tag is repeated"),
+                ("  class Base tag=1\n", "  class Base sort=X\n", "line 2: unknown class field 'sort'"),
+                ("  class Base tag=1\n", '  class Base base="" tag=1\n', "line 2: class field base is omitted where it holds its default"),
+                ("  class Base tag=1\n", "  class Base roles=[] tag=1\n", "line 2: class field roles is omitted where it holds its default"),
+                ("  class Base tag=1\n", "  class Base roles=Reader\n", "line 2: expected '=['"),
+                ("  class Base tag=1\n", '  class "Base" tag=1\n', "line 2: atom 'Base' must be written bare"),
                 # (a struct: NAME:TYPE fields, NAME:INT flags and boxes, a name quoted where it has
                 # a space or a colon)
                 ('fields=[" cls":str " str":str " args":str]', "fields=[]", "line 3: class field fields is omitted where it holds its default"),
@@ -340,33 +354,42 @@ class ModuleTests(unittest.TestCase):
                 ('fields=[" cls":str', 'fields=[" cls": str', "line 3: expected an atom at column 43"),
                 ('fields=[" cls":str', 'fields=[ cls:str', "line 3: expected an atom at column 36"),
                 ('fields=[" cls":str', 'fields=["cls":str', "line 3: atom 'cls' must be written bare"),
-                ('"a:b":"odd type"', 'a:b:"odd type"', "line 4: expected ' ' at column 79"),
+                ('"a:b":"odd type"', 'a:b:"odd type"', "line 4: expected ' ' at column 78"),
                 ("flags=[value:4", "flags=[value:04", "line 4: flags=[ needs an integer after value:"),
                 ("flags=[value:4", "flags=[value:x", "line 4: flags=[ needs an integer after value:"),
                 ('flags=[value:4 "a:b":5]', "flags=[value:4 value:5]", "line 4: class field flags names 'value' twice"),
                 (' flags=[value:4 "a:b":5] boxes=[value:6]', ' boxes=[value:6] flags=[value:4 "a:b":5]',
                  "line 4: class field flags must come before boxes"),
-                ('" args":str]\n', '" args":str] tagged\n', "line 3: class field tagged must come before fields"),
-                ("kind=8 cls=0\n", "kind=8 cls=0 flags=0\n", "line 9: dyntype field flags is omitted where it holds its default"),
-                ("kind=8 cls=0\n", "kind=8\n", "line 9: dyntype @dt.Base needs cls="),
+                ('" args":str]\n', '" args":str] tag=4\n', "line 3: class field tag must come before fields"),
+                ("kind=obj cls=0\n", "kind=obj cls=0 flags=[]\n", "line 9: dyntype field flags is omitted where it holds its default"),
+                ("kind=obj cls=0\n", "kind=obj\n", "line 9: dyntype @dt.Base needs cls="),
+                ("kind=func", "kind=function", "line 8: kind= needs a DynType kind: none, bool, int"),
+                ("kind=func", "kind=9", "line 8: kind= needs a DynType kind"),
+                ("flags=[role]", "flags=[256]", "line 7: flags=[ needs DynType flags: eq, cmp, hash"),
+                ("flags=[boxid]", "flags=[boxid eq]", "line 8: flags=[ names each flag once, in the order eq cmp hash"),
+                ("flags=[boxid]", "flags=[boxid boxid]", "line 8: flags=[ names each flag once"),
+                ("dyn]\n", "dyn] llvm=[i64 \"{i64, ptr}\" ptr]\n", "line 10: layout field llvm is derived from the others, not written"),
+                ("module version=3 {", "module {", "line 1: module needs version="),
+                ("module version=3 {", "module version=2 {", "line 1: a module text of version 2, where this one reads version 3"),
+                ("module version=3 {", "module complete version=3 {", "line 1: module field version must come before complete"),
                 ("cls=-1", "cls=-01", "line 8: cls= needs an integer"),
                 ("number=0\n", "number=x\n", "line 11: number= needs an integer"),
-                ("ptr]\n", "ptr\n", "line 10: llvm=[ has no closing ']'"),
+                ("dyn]\n", "dyn\n", "line 10: members=[ has no closing ']'"),
                 ("  layout Base", "  class Late\n  layout Base", "line 11: a class after the layouts"),
-                ("  layout Base", "  dyntype @dt.Late kind=8 cls=2\n  layout Base", "line 11: a dyntype after the layouts"),
+                ("  layout Base", "  dyntype @dt.Late kind=obj cls=2\n  layout Base", "line 11: a dyntype after the layouts"),
                 ("  class Error base=Exception", "  class Error\n  class Error base=Exception", "line 4: class Error is declared twice"),
-                ("  dyntype @dt.Base kind=8 cls=0\n", "  dyntype @dt.Base kind=8 cls=0\n  dyntype @dt.Node kind=8 cls=1\n",
+                ("  dyntype @dt.Base kind=obj cls=0\n", "  dyntype @dt.Base kind=obj cls=0\n  dyntype @dt.Node kind=obj cls=1\n",
                  "line 10: dyntype @dt.Node is declared twice"),
                 ("}\n\nfunction", "\nfunction", "line 13: expected a declaration, indented by two spaces"),
-                ("function @written", "module {\n}\nfunction @written", "line 14: a module's declarations come once, before its functions")):
+                ("function @written", "module version=3 {\n}\nfunction @written", "line 14: a module's declarations come once, before its functions")):
             with self.subTest(expected=expected):
                 changed = MODULE.replace(old, new, 1)
                 self.assertNotEqual(changed, MODULE)
                 with self.assertRaises(text.TextError) as raised:
                     text.parse(changed)
                 self.assertIn(expected, str(raised.exception))
-        for source, expected in (("module {\n  class A\n", "the module's declarations have no closing brace"),
-                                 (WRITTEN + "module {\n}\n", "line 21: a module's declarations come once, before its functions")):
+        for source, expected in (("module version=3 {\n  class A\n", "the module's declarations have no closing brace"),
+                                 (WRITTEN + "module version=3 {\n}\n", "line 21: a module's declarations come once, before its functions")):
             with self.subTest(expected=expected), self.assertRaisesRegex(text.TextError, expected):
                 text.parse(source)
 
@@ -374,9 +397,9 @@ class ModuleTests(unittest.TestCase):
         module = text.parse_module(MODULE)
         for change, expected in ((lambda m: m.pop("dynamic_layouts"), "a module record holds attributes, classes, dynamic_types, dynamic_layouts, holes"),
                                  (lambda m: m.__setitem__("dynamic_types", {}), "a module's dynamic_types must be a list"),
-                                 (lambda m: m["classes"]["Base"].pop("tagged"),
-                                  "class Base: the record must hold base, roles, overlaps, tagged, fields, flags, boxes, template, exception, module"),
-                                 (lambda m: m["classes"]["Base"].__setitem__("tagged", 1), "class Base: tagged must be a flag"),
+                                 (lambda m: m["classes"]["Base"].pop("tag"),
+                                  "class Base: the record must hold base, roles, overlaps, tag, fields, flags, boxes, template, exception, module"),
+                                 (lambda m: m["classes"]["Base"].__setitem__("tag", True), "class Base: tag must be an int"),
                                  (lambda m: m["classes"]["Base"].__setitem__("fields", {}), "class Base: fields must be a list of names with types"),
                                  (lambda m: m["classes"]["Node"]["fields"].append({"name": "x"}),
                                   "class Node: each of its fields must hold a name and a type"),
@@ -386,7 +409,10 @@ class ModuleTests(unittest.TestCase):
                                  (lambda m: m["dynamic_types"][0].__setitem__("kind", "8"), "dyntype @dt.Node: kind must be an int"),
                                  (lambda m: m["dynamic_types"][0].__setitem__("flags", True), "dyntype @dt.Node: flags must be an int"),
                                  (lambda m: m["dynamic_layouts"][0].__setitem__("members", "int"), "layout Node: members must be a list"),
-                                 (lambda m: m["dynamic_layouts"][0]["llvm"].append(1), "an atom must be a string, not 1"),
+                                 (lambda m: m["dynamic_types"][0].__setitem__("kind", 15), "dyntype @dt.Node: kind 15 is no DynType kind"),
+                                 (lambda m: m["dynamic_types"][0].__setitem__("flags", 512), "dyntype @dt.Node: flags 512 holds no DynType flag"),
+                                 (lambda m: m["dynamic_layouts"][0]["llvm"].append("i64"), "layout Node: llvm must hold its members' LLVM types"),
+                                 (lambda m: m["attributes"].__setitem__("version", None), "module: version must be an int"),
                                  (lambda m: m["functions"][0].__setitem__("coroutine", 1), "@written: coroutine must be a boolean")):
             with self.subTest(expected=expected):
                 broken = json.loads(json.dumps(module))
@@ -472,11 +498,17 @@ class CompilerTests(unittest.TestCase):
             self.assertEqual(module, text.module_from_snapshot(snapshot))
             for table in ("dynamic_types", "dynamic_layouts") + text.LOWERING_TABLES:
                 self.assertEqual(module[table], snapshot[table] if table in snapshot else snapshot["lowering"][table])
-            # (a class's record is the snapshot's, and what lowering reads of it, in the compiler's order)
+            # (a class's record is the snapshot's, and what lowering reads of it, in the compiler's order;
+            # its tag the lowering record's number, where the snapshot says only whether it has one)
             lowering = snapshot["lowering"]
             self.assertEqual(list(module["classes"]), lowering["class_order"])
-            self.assertEqual(module["classes"], {name: dict(snapshot["classes"][name], **lowering["classes"][name])
+            self.assertEqual(module["classes"], {name: dict({k: v for k, v in snapshot["classes"][name].items() if k != "tagged"},
+                                                            **lowering["classes"][name])
                                                  for name in lowering["class_order"]})
+            tags = [c["tag"] for c in module["classes"].values() if c["tag"] != 0]
+            self.assertEqual(tags, list(range(1, len(tags) + 1)))
+            self.assertEqual(sorted(name for name, c in module["classes"].items() if c["tag"] != 0),
+                             sorted(name for name, c in snapshot["classes"].items() if c["tagged"]))
             self.assertTrue(module["attributes"]["complete"])
             self.assertEqual(text.refusals(module), [])
             # (secondary bases, overlaps, and the DynTypes and layouts of a dynamic program are among them)
@@ -637,14 +669,14 @@ L1:
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 1)
             self.assertIn("@f: unexpected error in block entry", result.stderr)
-            for fixture in (self.INVALID, self.CLASSES, self.FIELDS):
+            for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.STRUCTURE, self.CLASS_READS, self.CALLS):
                 result = subprocess.run([sys.executable, str(ROOT / "tools/typed_ir_text.py"), "verify", str(fixture)],
                                         capture_output=True, text=True, check=False)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("functions verify as expected", result.stdout)
 
     def test_annotated_fixtures_are_in_the_printed_form_but_for_their_comments(self):
-        for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.OPTIONAL):
+        for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.OPTIONAL, self.STRUCTURE, self.CLASS_READS, self.CALLS):
             with self.subTest(fixture=fixture.name):
                 bare = "\n".join(line for line in fixture.read_text().split("\n") if not line.lstrip().startswith(";"))
                 bare = re.sub(r"\n{3,}", "\n\n", bare).lstrip("\n")
@@ -653,6 +685,229 @@ L1:
     CLASSES = FIXTURES / "classes.tir"
     FIELDS = FIXTURES / "fields.tir"
     OPTIONAL = FIXTURES / "optional.tir"
+    STRUCTURE = FIXTURES / "structure.tir"
+    CLASS_READS = FIXTURES / "class_reads.tir"
+    CALLS = FIXTURES / "calls.tir"
+
+    def test_a_call_has_its_callees_function_type(self):
+        source = self.CALLS.read_text()
+        self.assertEqual(text.verify_errors(source), [])
+        expected = text.expectations(source)
+        self.assertEqual(sum(1 for e in expected if e), 6)
+        # (a function alone has no callee: without its module, every call names none)
+        alone = text.format_function(text.parse_function(next(t for t in source.split("\n\n") if "@a_call_at_its_callees_type" in t)))
+        self.assertEqual(text.verify_errors(alone), ["@a_call_at_its_callees_type: unexpected error in block entry: a call of @add, which is not compiled"])
+
+    # A container made empty is lowered by its hole's type, not its own (its allocator, atomic or
+    # scanned, and a dict's or set's key kind), so the two agree once a use decides the hole: a
+    # list[str] made by a hole of list[int] would keep its strs in an array the collector does not
+    # scan. A hole no use decided leaves its container's type open; an empty.kind of a template's
+    # open result may store the kind of a hole a later return decided.
+    HOLES = """module version=VERSION {
+  hole 1 type=list[str]
+  hole 2
+  hole 3 type=dict[str,int]
+  hole 4 type=dict[str,int]
+  runtime list.new
+  runtime dict.new
+}
+
+function @a_list_made_as_its_hole_holds() -> list[str] {
+entry:
+  %t1 = rt entry=list.new hole=1 (int 0) : list[str]
+  ret(list[str] %t1)
+}
+
+function @a_list_whose_hole_no_use_decided() -> list[?] {
+entry:
+  %t1 = rt entry=list.new hole=2 (int 0) : list[?]
+  ret(list[?] %t1)
+}
+
+function @a_list_typed_apart_from_its_hole() -> list[int] {
+entry:
+  ; expected-error {{list.new of hole 1 has type list[int], where its hole holds list[str]}}
+  %t1 = rt entry=list.new hole=1 (int 0) : list[int]
+  ret(list[int] %t1)
+}
+
+function @a_list_typed_where_no_use_decided_its_hole() -> list[int] {
+entry:
+  ; expected-error {{list.new of hole 2 has type list[int], where its hole holds no type}}
+  %t1 = rt entry=list.new hole=2 (int 0) : list[int]
+  ret(list[int] %t1)
+}
+
+function @a_dict_typed_apart_from_its_hole() -> dict[int,int] {
+entry:
+  ; expected-error {{dict.new of hole 3 has type dict[int,int], where its hole holds dict[str,int]}}
+  %t1 = rt entry=dict.new hole=3 (int 0, int 0) : dict[int,int]
+  ret(dict[int,int] %t1)
+}
+
+function @an_open_result_whose_hole_a_return_decided(d: dict[?,?]) -> None {
+entry:
+  %t1 = empty.kind hole=4 (dict[?,?] %a0)
+  ret.none
+}
+
+function @a_decided_result_of_its_holes_type(d: dict[str,int]) -> None {
+entry:
+  %t1 = empty.kind hole=4 (dict[str,int] %a0)
+  ret.none
+}
+
+function @a_decided_result_of_another_type(d: dict[int,int]) -> None {
+entry:
+  ; expected-error {{empty.kind of hole 4 reads a dict[int,int], where its hole holds dict[str,int]}}
+  %t1 = empty.kind hole=4 (dict[int,int] %a0)
+  ret.none
+}
+
+function @an_empty_kind_without_its_container() -> None {
+entry:
+  ; expected-error {{empty.kind with 0 operands, where the operation table has 1}}
+  %t1 = empty.kind hole=4
+  ret.none
+}
+"""
+
+    def test_a_container_made_empty_has_its_holes_type(self):
+        source = self.HOLES.replace("VERSION", str(text.TEXT_VERSION))
+        self.assertEqual(text.verify_errors(source), [])
+        self.assertEqual(sum(1 for e in text.expectations(source) if e), 5)
+        # (a function alone names no module's holes: each has the type its own op gives it, and an
+        # op of the wrong shape names none, which the verifier reports as of any function; the
+        # function printed alone has no expected-error comments)
+        shape = "@an_empty_kind_without_its_container: unexpected error in block entry: empty.kind with 0 operands, where the operation table has 1"
+        for name, op, errors in (("@a_list_typed_apart", "list.new hole=1 (int 0) : list[int]", []), ("@an_empty_kind_without", "empty.kind hole=4\n", [shape])):
+            alone = text.format_function(text.parse_function(next(t for t in source.split("\n\n") if name in t)))
+            self.assertIn(op, alone)
+            self.assertEqual(text.verify_errors(alone), errors)
+
+    # An array the collector does not scan (pys_list_new_atomic, a constant list, a dict's values
+    # from pys_dict_new_atomic) holds ints, floats or bools alone.
+    ATOMIC = """function @ints() -> list[int] {
+entry:
+  %t1 = rt entry=list.new_atomic (int 4) : list[int]
+  ret(list[int] %t1)
+}
+
+function @strs() -> list[str] {
+entry:
+  ; expected-error {{list.new_atomic makes a list[str], whose array the collector does not scan}}
+  %t1 = rt entry=list.new_atomic (int 4) : list[str]
+  ret(list[str] %t1)
+}
+
+function @constant_strs() -> list[str] {
+entry:
+  ; expected-error {{list.from_const makes a list[str], whose array the collector does not scan}}
+  %t1 = rt entry=list.from_const (%ptr null, int 2) : list[str]
+  ret(list[str] %t1)
+}
+
+function @str_keys() -> dict[str,float] {
+entry:
+  %t1 = rt entry=dict.new_atomic (int 1, int 0) : dict[str,float]
+  ret(dict[str,float] %t1)
+}
+
+function @str_values() -> dict[int,str] {
+entry:
+  ; expected-error {{dict.new_atomic makes a dict[int,str], whose array the collector does not scan}}
+  %t1 = rt entry=dict.new_atomic (int 1, int 0) : dict[int,str]
+  ret(dict[int,str] %t1)
+}
+"""
+
+    def test_an_unscanned_array_holds_no_pointer(self):
+        self.assertEqual(text.verify_errors(self.ATOMIC), [])
+        self.assertEqual(sum(1 for e in text.expectations(self.ATOMIC) if e), 3)
+
+    def test_a_class_read_needs_a_test_of_the_objects_class_word(self):
+        source = self.CLASS_READS.read_text()
+        self.assertEqual(text.verify_errors(source), [])
+        expected = text.expectations(source)
+        records = text.parse_functions(source)
+        admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (8, 9))
+        for found in expected:
+            for e in found:
+                self.assertRegex(e["message"], r"^(field.addr|ret) operand 0 reads %\w+ as (\w+) without a proof that its class derives from \2$")
+        # (a test of a class word against itself, or a switch on a constant, tells the proof
+        # nothing: without their tests, the reads it admitted are errors, but for the one whose
+        # class word the function stores)
+        untested = re.sub(r"\((int|%ptr) (%t\d+), (int|%ptr) (\d+|@x\.\w+)\)", r"(\1 \2, \1 \2)", source)
+        untested = untested.replace("switch(int %t1,", "switch(int 7,")
+        self.assertNotIn("@x.F)", untested)
+        problems = [p for p in text.verify_errors(untested) if ": unexpected error" in p]
+        self.assertEqual(sorted(p.split(":")[0] for p in problems), sorted(a for a in admitted if a != "@the_class_word_a_constructor_stores"))
+        for problem in problems:
+            self.assertRegex(problem, r"reads %\w+ as \w+ without a proof that its class derives from \w+$")
+
+    def test_a_union_read_at_a_union_without_its_members_needs_a_test_of_its_tag(self):
+        def errors(source, utags):
+            fn = text.to_ifn(text.parse_function(source))
+            gen = text.gen_for(fn)
+            gen.utags = utags
+            reported = StringIO()
+            try:
+                with redirect_stderr(reported):
+                    gen.verify(fn, False)
+            except SystemExit:
+                return reported.getvalue()
+            return ""
+        tested = """function @narrow(x: union[float,int,str], y: union[int,str]) -> union[int,str] {
+entry:
+  %t1 = union.tag(union[float,int,str] %a0) : int
+  %t2 = num.cmp == (int %t1, int 2) : bool
+  cbr(bool %t2) -> L3, L4
+L3:
+  ret(union[int,str] %a1)
+L4:
+  ret(union[int,str] %a0)
+}
+"""
+        tags = {"int": 1, "float": 2, "str": 3}
+        self.assertEqual(errors(tested, tags), "")
+        # (a test of another member leaves the float in the box)
+        self.assertIn("block L4: ret operand 0 reads %a0 as union[int,str] without a proof that it holds no float",
+                      errors(tested.replace("int 2)", "int 1)"), tags))
+
+    def test_control_flow_is_structured_and_loop_records_name_its_loops(self):
+        from src.pystachy_compiler.structure import Structure
+        source = self.STRUCTURE.read_text()
+        self.assertEqual(text.verify_errors(source), [])
+        expected = text.expectations(source)
+        records = text.parse_functions(source)
+        admitted = [r for r, e in zip(records, expected, strict=True) if not e]
+        self.assertEqual((len(admitted), len(records) - len(admitted)), (3, 4))
+        # (without their loop records, the functions whose records were wrong verify; the cycle
+        # with two entries does not)
+        bare = "\n".join(line for line in source.split("\n") if not line.startswith("loop "))
+        unreported = sorted(p.split(":")[0] for p in text.verify_errors(bare) if "was not reported" in p)
+        self.assertEqual(unreported, ["@a_loop_record_that_names_no_block", "@a_loop_record_whose_body_is_out_of_its_loop",
+                                      "@a_loop_record_whose_exit_is_in_its_loop"])
+        # (a structured backend finds each accepted loop at its record's head, in nesting order;
+        # a body that always leaves closes no cycle, and a test before a loop may skip it)
+        for record in admitted:
+            fn = text.to_ifn(record)
+            flow = Structure(fn)
+            at = {b.label: j for j, b in enumerate(fn.blocks)}
+            self.assertEqual(flow.irreducible(), [])
+            for lp in fn.loops:
+                with self.subTest(function=record["symbol"], head=lp.head):
+                    blocks = flow.loop(at[lp.head])
+                    self.assertEqual(at[lp.body] in blocks, record["symbol"] != "@a_loop_whose_body_always_leaves")
+                    self.assertNotIn(at[lp.exit], blocks)
+        nested = text.to_ifn(next(r for r in admitted if r["symbol"] == "@nested_loops"))
+        flow = Structure(nested)
+        self.assertEqual(sorted(nested.blocks[j].label for j in flow.loop(1)), ["L1", "L3", "L5"])
+        self.assertEqual(sorted(nested.blocks[j].label for j in flow.loop(2)), ["L3", "L5"])
+        skipped = text.to_ifn(next(r for r in admitted if r["symbol"] == "@a_loop_entered_after_a_test_that_may_skip_it"))
+        flow = Structure(skipped)
+        self.assertTrue(flow.dominates(0, 3) and not flow.dominates(1, 3))
 
     def test_an_optional_read_at_its_type_needs_a_test_that_it_is_not_none(self):
         source = self.OPTIONAL.read_text()
@@ -660,7 +915,7 @@ L1:
         expected = text.expectations(source)
         records = text.parse_functions(source)
         admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
-        self.assertEqual((len(admitted), len(expected) - len(admitted)), (9, 6))
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (10, 7))
         for found in expected:
             for e in found:
                 self.assertRegex(e["message"], r"^(rt operand 0|phi operand from \w+) reads %\w+ as str without a proof that it is not None$")
@@ -714,19 +969,19 @@ L1:
         admitted = [r["symbol"] for r, e in zip(text.parse_functions(source), expected, strict=True) if not e]
         self.assertEqual((len(admitted), len(expected) - len(admitted)), (6, 2))
         # (as functions alone the verifier knows no class: each reading the view admits is an error)
-        alone = re.sub(r"(?ms)^module \{$.*?^\}$\n", "", source)
+        alone = re.sub(r"(?ms)^module version=3 \{$.*?^\}$\n", "", source)
         self.assertIsInstance(text.parse(alone), list)
         problems = text.verify_errors(alone)
         self.assertEqual([p.split(":")[0] for p in problems], admitted)
         for problem in problems:
-            self.assertRegex(problem, r": unexpected error in block entry: ret operand 0 reads %a0 as \w+, but it is \w+$")
+            self.assertRegex(problem, r": unexpected error in block \w+: ret operand 0 reads %a0 as \w+, but it is \w+$")
 
     def test_a_modules_structs_are_the_ones_field_addr_indexes(self):
         source = self.FIELDS.read_text()
         self.assertEqual(text.verify_errors(source), [])
         expected = text.expectations(source)
         admitted = [r["symbol"] for r, e in zip(text.parse_functions(source), expected, strict=True) if not e]
-        self.assertEqual((len(admitted), len(expected) - len(admitted)), (7, 7))
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (6, 8))
         self.assertEqual({e["message"] for found in expected for e in found},
                          {"field.addr result must address the declared member type",
                           "field.addr needs a declared field, assignment flag or identity box index"})
@@ -776,12 +1031,254 @@ L1:
                                         "class A: the box of 'x' is at 1, field ' B.0' of type bool, where a base's box is a dyn field")):
             with self.subTest(expected=expected):
                 with self.assertRaises(text.TextError) as raised:
-                    text.verify_errors("module {\n" + declarations + "}\n\n" + self.CASE)
+                    text.verify_errors("module version=3 {\n" + declarations + "}\n\n" + self.CASE)
                 self.assertEqual(str(raised.exception), expected)
-        self.assertEqual(text.verify_errors("module {\n  class A base=KeyError\n  class B base=A\n}\n\n" + self.CASE), [])
+        self.assertEqual(text.verify_errors("module version=3 {\n  class A base=KeyError\n  class B base=A\n}\n\n" + self.CASE), [])
         # (a base's flag and box, at its hidden fields, and the derived class's own after its fields)
-        self.assertEqual(text.verify_errors('module {\n  class A fields=[x:int " B.0":bool " B.box.0":dyn y:int] '
+        self.assertEqual(text.verify_errors('module version=3 {\n  class A fields=[x:int " B.0":bool " B.box.0":dyn y:int] '
                                             'flags=[x:1 y:4] boxes=[x:2 y:5]\n}\n\n' + self.CASE), [])
+
+
+class SettleTests(unittest.TestCase):
+    # Gen.settle, once a function is built: each value whose type the frontend left open takes
+    # the type the frontend decided for it (a hole's, Gen.decide_hole; a slot's or a value's,
+    # FnBuild.decided) and the values that flow from it theirs, a runtime type variable that
+    # nothing binds takes the one type its uses read it at, and a runtime call's word that an
+    # operand reads as a typed value is read through a bits cast. Each settled function verifies.
+    def settle(self, source, holes=(), decided=None, errors=()):
+        fn = text.to_ifn(text.parse_function(source))
+        gen = text.gen_for(fn)
+        gen.holes = [""] + list(holes)
+        gen.n = 100
+        fn.build.decided = dict(decided or {})
+        gen.settle(fn, False)
+        gen.instantiate(fn)
+        gen.settle(fn, True)
+        out = text.format_function(text.from_ifn(fn))
+        self.assertEqual(text.verify_errors(out), list(errors), out)
+        return fn, out
+
+    def test_an_empty_list_takes_the_type_its_use_decided(self):
+        _, out = self.settle("""function @f(n: int) -> list[str] {
+  %xs.1 = slot name=xs : list[?]
+entry:
+  %t2 = rt entry=list.new hole=1 (int 0) : list[?]
+  mem.store(&list[?] %xs.1, list[?] %t2)
+  %t3 = mem.load(&list[?] %xs.1) : list[?]
+  %t4 = rt entry=str.int (int %a0) : str
+  %t5 = slot.pack(str %t4) : *str
+  rt entry=list.append (list[str] %t3, *str %t5) : None
+  %t6 = mem.load(&list[str] %xs.1) : list[str]
+  ret(list[str] %t6)
+}
+""", ["list[str]"])
+        self.assertNotIn("?", out)
+        self.assertIn("%xs.1 = slot name=xs : list[str]", out)
+        self.assertIn("mem.store(&list[str] %xs.1, list[str] %t2)", out)
+        self.assertIn("%t3 = mem.load(&list[str] %xs.1) : list[str]", out)
+
+    def test_a_dicts_items_bind_its_runtime_calls_variables(self):
+        _, out = self.settle("""function @g() -> dict[str,int] {
+  %d.1 = slot name=d : dict[?,?]
+entry:
+  %t2 = rt entry=dict.new hole=1 (int 0, int 0) : dict[?,?]
+  mem.store(&dict[?,?] %d.1, dict[?,?] %t2)
+  %t3 = mem.load(&dict[?,?] %d.1) : dict[?,?]
+  %t4 = slot.pack(str %a0) : *str
+  rt entry=dict.set (dict[?,?] %t3, *str %t4, *V 1) : None
+  %t5 = mem.load(&dict[str,int] %d.1) : dict[str,int]
+  ret(dict[str,int] %t5)
+}
+""".replace("@g()", "@g(s: str)"), ["dict[str,int]"])
+        self.assertNotIn("?", out)
+        self.assertIn("rt entry=dict.set (dict[str,int] %t3, *str %t4, *int 1) : None", out)
+
+    def test_the_type_a_use_decided_wins_over_a_view_of_it(self):
+        # (bytes.join's runtime signature reads its list as a list[str]: the alias view)
+        _, out = self.settle("""function @j(b: bytes) -> str {
+entry:
+  %t1 = rt entry=list.new hole=1 (int 0) : list[?]
+  %t2 = slot.pack(bytes %a0) : *bytes
+  rt entry=list.append (list[bytes] %t1, *bytes %t2) : None
+  %t3 = rt entry=bytes.join (str %a0, list[str] %t1) : str
+  ret(str %t3)
+}
+""".replace("(str %a0, list[str]", "(str @b.0, list[str]"), ["list[bytes]"])
+        self.assertIn("%t1 = rt entry=list.new hole=1 (int 0) : list[bytes]", out)
+        self.assertIn("(str @b.0, list[str] %t1)", out)
+
+    def test_a_runtime_word_read_as_a_typed_value_is_read_through_a_cast(self):
+        fn, out = self.settle("""function @k() -> int {
+entry:
+  %t1 = rt entry=alloc (int 8) : %ptr
+  mem.store(&int %t1, int 0)
+  %t2 = mem.load(&int %t1) : int
+  ret(int %t2)
+}
+""")
+        self.assertEqual(fn.casts, [101])
+        self.assertIn("  %t1 = rt entry=alloc (int 8) : %ptr\n  %t101 = cast bits (%ptr %t1) : &int\n  mem.store(&int %t101, int 0)\n", out)
+        self.assertIn("%t2 = mem.load(&int %t101) : int", out)
+
+    def test_a_placeholder_the_frontend_decided_nothing_for_stays_open(self):
+        source = """function @h() -> str {
+  %b.1 = slot name=b : opt[None]
+entry:
+  mem.store(&opt[None] %b.1, opt[None] null)
+  %t2 = mem.load(&str %b.1) : str
+  %t3 = rt entry=list.new hole=1 (int 0) : list[?]
+  %t4 = list.len(list[?] %t3) : int
+  ret(str %t2)
+}
+"""
+        _, out = self.settle(source, [""], errors=["@h: unexpected error in block entry: mem.load operand 0 reads %b.1 as &str, but it is &opt[None]"])
+        self.assertEqual(out.split("\n", 1)[1], source.split("\n", 1)[1])  # (its body: not its effects)
+
+    def test_a_use_that_reads_a_placeholder_decides_nothing(self):
+        # (no reader's type decides a placeholder: the verifier rejects the read instead)
+        _, out = self.settle("""function @u(s: str) -> None {
+  %xs.1 = slot name=xs : list[?]
+entry:
+  %t2 = rt entry=list.new hole=1 (int 0) : list[?]
+  mem.store(&list[?] %xs.1, list[?] %t2)
+  %t3 = mem.load(&list[?] %xs.1) : list[?]
+  %t4 = slot.pack(str %a0) : *str
+  rt entry=list.append (list[str] %t3, *str %t4) : None
+  ret.none
+}
+""", [""], errors=["@u: unexpected error in block entry: rt operand 0 reads %t3 as list[str], but it is list[?]"])
+        self.assertIn("%xs.1 = slot name=xs : list[?]", out)
+
+    def test_a_first_nones_slot_takes_the_type_the_frontend_decided(self):
+        _, out = self.settle("""function @n(s: opt[str]) -> opt[str] {
+  %b.1 = slot name=b : opt[None]
+entry:
+  mem.store(&opt[None] %b.1, opt[None] null)
+  mem.store(&opt[str] %b.1, opt[str] %a0)
+  %t2 = mem.load(&opt[str] %b.1) : opt[str]
+  ret(opt[str] %t2)
+}
+""", decided={"%b.1": "opt[str]"})
+        self.assertNotIn("opt[None]", out)
+        self.assertIn("%b.1 = slot name=b : opt[str]", out)
+        self.assertIn("mem.store(&opt[str] %b.1, opt[str] null)", out)
+
+    def test_a_none_lists_items_take_the_type_its_local_was_given(self):
+        _, out = self.settle("""function @l(s: str) -> list[opt[str]] {
+  %xs.1 = slot name=xs : list[opt[?]]
+entry:
+  %t2 = rt entry=list.new (int 1) : list[opt[?]]
+  rt entry=list.append (list[opt[?]] %t2, *opt[?] 0) : None
+  mem.store(&list[opt[?]] %xs.1, list[opt[?]] %t2)
+  %t3 = mem.load(&list[opt[str]] %xs.1) : list[opt[str]]
+  ret(list[opt[str]] %t3)
+}
+""", decided={"%xs.1": "list[opt[str]]"})
+        self.assertNotIn("?", out)
+        self.assertIn("%t2 = rt entry=list.new (int 1) : list[opt[str]]", out)
+        self.assertIn("rt entry=list.append (list[opt[str]] %t2, *opt[str] 0) : None", out)
+
+    def test_a_value_takes_the_type_the_frontend_read_it_at(self):
+        # (list(()) makes a list that its caller types: Gen.decide_value)
+        _, out = self.settle("""function @c() -> list[str] {
+entry:
+  %t1 = rt entry=list.new (int 0) : list[?]
+  %t2 = rt entry=list.copy (list[?] %t1) : list[?]
+  ret(list[str] %t2)
+}
+""", decided={"%t1": "list[str]"})
+        self.assertNotIn("?", out)
+        self.assertIn("%t2 = rt entry=list.copy (list[str] %t1) : list[str]", out)
+
+
+class DecidedTypesTests(unittest.TestCase):
+    # The frontend gives each placeholder of a function the type it decides for it before the
+    # function is built: an empty container's, a comprehension's, a [None] list's and a first
+    # None's (docs/typed-ir.md#operand-types). Only a template's empty result, which each call
+    # types (Gen.typed_empty), stays open in the template's own IR.
+    SOURCE = """class P:
+    def __init__(self, x: int) -> None:
+        self.x = x
+
+
+class Count:
+    def __init__(self, n: int) -> None:
+        self.i = 0
+        self.n = n
+
+    def __iter__(self) -> "Count":
+        return self
+
+    def __next__(self) -> int:
+        if self.i >= self.n:
+            raise StopIteration
+        self.i += 1
+        return self.i
+
+
+def evens(n: int) -> list[int]:
+    xs = []
+    for i in range(n):
+        if len(xs) > 3:
+            break
+        xs.append(i * 2)
+    return xs
+
+
+def best(n: int) -> int:
+    b = None
+    for i in range(n):
+        p = P(i)
+        if b is None or p.x > b.x:
+            b = p
+    return b.x if b is not None else -1
+
+
+def counts(ws: list[str]) -> dict[str, int]:
+    d = {}
+    for w in ws:
+        d[w] = d.get(w, 0) + 1
+    return d
+
+
+def slots(n: int) -> list[str | None]:
+    out = [None] * n
+    out[0] = "a"
+    return out
+
+
+def empty(n):
+    return []
+
+
+names: list[str] = empty(1)
+names.append("x")
+print(evens(5), best(4), counts(["a", "b", "a"]), slots(2), [x * x for x in range(3)], names, list(Count(3)))
+"""
+
+    def test_no_placeholder_reaches_a_built_function(self):
+        # (each function's types as its building ends: later passes promote its slots)
+        slot_types = {}
+        open_types = {}
+        settle = Gen.settle
+
+        def capture(g, fn, late):
+            settle(g, fn, late)
+            if late:
+                for i in fn.slots:
+                    slot_types[(fn.f.name, i.s)] = i.t
+                types = [i.t for i in fn.slots] + [i.t for b in fn.blocks for i in b.code] + [a.t for b in fn.blocks for i in b.code for a in i.a]
+                open_types[fn.f.name] = sorted({t for t in types if "?" in t or "opt[None]" in t})
+
+        with patch.object(Gen, "settle", capture):
+            Gen().program(Loader([]).program("decided.py", self.SOURCE))
+        self.assertTrue({"evens", "best", "counts", "slots", "empty"}.issubset(open_types), sorted(open_types))
+        self.assertEqual(slot_types[("evens", "xs")], "list[int]")
+        self.assertEqual(slot_types[("best", "b")], "P")
+        self.assertEqual(slot_types[("counts", "d")], "dict[str,int]")
+        self.assertEqual(slot_types[("slots", "out")], "list[opt[str]]")
+        for name in open_types:
+            self.assertEqual(open_types[name], ["list[?]"] if name == "empty" else [], name)
 
 
 if __name__ == "__main__":

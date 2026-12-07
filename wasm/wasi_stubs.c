@@ -89,11 +89,39 @@ void _Unwind_SetIP(struct _Unwind_Context *c, _Unwind_Word v) { (void)c; (void)v
 int pys_wasi_memcmp(const void *a, const void *b, int64_t n) { return memcmp(a, b, (size_t)n); }
 void *pys_wasi_memchr(const void *s, int c, int64_t n) { return memchr(s, c, (size_t)n); }
 void *pys_wasi_memmem(const void *h, int64_t hn, const void *n, int64_t nn) { return memmem(h, (size_t)hn, n, (size_t)nn); }
+/* runtime.py's llvm.fma.f64 is renamed too: wasi-libc's fma (musl's) returns x * y + z for a zero z,
+   so a negative product that rounds to -0.0 takes +0.0's sign. The product is the result rounded once */
+#include <math.h>
+double pys_wasi_fma(double x, double y, double z) { return z == 0 && x != 0 && y != 0 ? x * y : fma(x, y, z); }
 
 /* memory: runtime.c's page heap takes its regions from aligned_alloc (map_pages) and gives each
    back whole */
 #include <sys/mman.h>
 int munmap(void *p, size_t n) { (void)n; free(p); return 0; }
+
+/* A host's cap on linear memory, in 64 KiB pages (0: none), which it stores before the module's
+   constructors run (wasm/link.mjs). The C library's malloc grows memory only through sbrk, so
+   this sbrk, which replaces wasi-libc's, fails past the cap: the runtime's allocation then ends
+   the program with MemoryError, as a native build's does when the system has no more */
+#define WASM_PAGE 65536
+static size_t page_cap;
+__attribute__((export_name("pys_wasi_memory_cap"))) void pys_wasi_memory_cap(uint32_t pages) { page_cap = pages; }
+void *sbrk(intptr_t increment) {
+  size_t pages = __builtin_wasm_memory_size(0);
+  if (increment == 0) return (void *)(pages * WASM_PAGE);
+  if (increment < 0 || increment % WASM_PAGE) abort();   /* (as wasi-libc's: malloc asks for whole pages) */
+  size_t more = (size_t)increment / WASM_PAGE;
+  if (page_cap && (pages > page_cap || more > page_cap - pages)) {
+    errno = ENOMEM;
+    return (void *)-1;
+  }
+  size_t old = __builtin_wasm_memory_grow(0, more);
+  if (old == SIZE_MAX) {
+    errno = ENOMEM;
+    return (void *)-1;
+  }
+  return (void *)(old * WASM_PAGE);
+}
 
 /* the working directory: WASI's C library starts at "/", and wasm/run.mjs passes node's as PWD */
 __attribute__((constructor)) static void wasi_cwd(void) {
