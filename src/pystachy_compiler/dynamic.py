@@ -29,6 +29,7 @@ from src.pystachy_compiler.names import ENUMCLASSES, owner, retoken, short
 from src.pystachy_compiler.reflection import comparison_dict_guard, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
 from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
 from src.pystachy_compiler.syntax import LAMBDAS, WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
+from src.pystachy_compiler.unions import LOGKEY
 from src.pystachy_compiler.utils import ListLayout, builtin_key, hpush, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
 
 DYN = "dyn"
@@ -7531,7 +7532,7 @@ def gen_joins_again(self, f: FnInfo, t: Tried, retry: Rejoin | None) -> list[str
     # location, found before or after, would see these installed earlier than the program's next
     # pass would install them. A parameter's, a callable's or a container's items are not
     # replayed: widening them changes which specializations calls make (#1804)
-    own = [p for p in self.hintscan if self.hintscan[p] >= t.hintmark and p.endswith("|") and not p.startswith("none:")]
+    own = [p for p in self.hintscan if self.hintscan[p] >= t.hintmark and p.endswith("|") and len(p) < LOGKEY and not p.startswith("none:")]
     for k in self.newhints:
         local = k[len("none:"):] if k.startswith("none:") else k
         if k not in t.joins and (local.startswith("global:") or local.startswith("container-items:global:")):

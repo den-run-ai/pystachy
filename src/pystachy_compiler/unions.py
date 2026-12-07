@@ -1066,6 +1066,8 @@ def gen_stable(self, s: str) -> str:
     # type (or key of types) s for joins' keys, the same in every pass: a class template's
     # specialization in it is named by the types of the call that made it, not by the order
     # that numbered it (Box-2), as each specialization or instance has joins of its own
+    if "-" not in s:
+        return s  # (no specialization: templates.py names each one Box-N, a template's name and a number)
     out = ""
     w = ""
     for ch in s + " ":
@@ -1181,7 +1183,9 @@ def gen_hint(self, key: str, default: str = "") -> str:
     # and prefix (hintread, hintscan): a pass that a join ends would compile as this one did up
     # to the first read of the key it adds, so a span of code that holds that read can be
     # compiled again with the join where the span starts (#1804)
-    if key not in self.hintread:
+    if len(key) > LOGKEY:
+        self.hint_mark(key)  # (logged as a scan of its first LOGKEY characters)
+    elif key not in self.hintread:
         self.hint_log(key)
         self.hintread[key] = self.hintn
         self.hintn += 1
@@ -1207,7 +1211,9 @@ def gen_last_pass(self) -> bool:
 
 def gen_hint_has(self, key: str) -> bool:
     # whether a join of an earlier pass found a type for key (see hint)
-    if key not in self.hintread:
+    if len(key) > LOGKEY:
+        self.hint_mark(key)
+    elif key not in self.hintread:
         self.hint_log(key)
         self.hintread[key] = self.hintn
         self.hintn += 1
@@ -1220,11 +1226,20 @@ def gen_hint_scan(self, prefix: str) -> list[str]:
     return [k for k in self.hints if k.startswith(prefix)] if len(self.hints) > 0 else []
 
 
+# The most of a key or prefix that the log of first reads keeps (hintread, hintscan): a template
+# instance's keys hold its argument types, which can be far longer (tools/compilelimits.py). A
+# longer one is logged as a scan of its first LOGKEY characters, which covers it and others: their
+# first reads are then logged earlier than they were made, never later, so fewer spans are
+# compiled again in place, and joins_again counts no such prefix as a function's own
+LOGKEY = 1024
+
+
 def gen_hint_mark(self, prefix: str) -> None:
     # (a scan of prefix: every key that starts with it is read from here on, see hint)
-    if prefix not in self.hintscan:
-        self.hint_log(prefix + "*")
-        self.hintscan[prefix] = self.hintn
+    p = prefix[:LOGKEY] if len(prefix) > LOGKEY else prefix
+    if p not in self.hintscan:
+        self.hint_log(p + "*")
+        self.hintscan[p] = self.hintn
         self.hintn += 1
 
 

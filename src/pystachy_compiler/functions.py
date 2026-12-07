@@ -305,10 +305,11 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
             self.identity_event(f"hinted call of {f.name}()")
     # (the joins of f's own locals, its return and its locals first assigned None: read from
     # here, as local_hint and none_resolve read them without logging each one, see hint)
-    self.hint_mark(self.fnkey(f) + "|")
-    self.hint_mark("none:" + self.fnkey(f) + "|")
-    if f.infer and f.ret == "" and self.hint_has(self.fnkey(f) + "|return"):
-        f.ret = self.hint(self.fnkey(f) + "|return")  # (a join's type: as if annotated, see join_hint)
+    own = self.fnkey(f)
+    self.hint_mark(own + "|")
+    self.hint_mark("none:" + own + "|")
+    if f.infer and f.ret == "" and self.hint_has(own + "|return"):
+        f.ret = self.hint(own + "|return")  # (a join's type: as if annotated, see join_hint)
         self.ret = f.ret
     self.numeric_proof(f, body)
     self.fn.build.numeric_only = f.scalar_only
