@@ -1,0 +1,6 @@
+list display False False True
+list append False False True
+list replacement False False True
+list item copy False False True
+list pop False False True
+[exit 0]

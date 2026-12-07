@@ -1,0 +1,8 @@
+typed field False False True
+Any field False False False
+field self store False False False
+copied field False False False
+field replacement False False True
+field and local chain False False True
+chained Any field False False False
+[exit 0]

@@ -674,7 +674,10 @@ print(outer())
 
 
 class PromotingIntegerIdentityTests(unittest.TestCase):
-    def compile(self, source):
+    def compile(self, source, tracking=False):
+        # tracking: the program opts in to dynamic Any too, so its own code tracks numeric identity;
+        # otherwise only observer's does, and numbers cross between them by value
+        # (docs/dynamic-any.md#identity-scope)
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "observer.py").write_text(
                 "# pystachy: dynamic-any\nfrom typing import Any\n"
@@ -682,7 +685,8 @@ class PromotingIntegerIdentityTests(unittest.TestCase):
                 "def same(x: Any, y: Any) -> bool:\n    return x is y\n"
                 "def number() -> Any:\n    return int('2')\n")
             return driver.compile_program("promoting_identity_probe.py",
-                                          "# pystachy: python-int\nimport observer\n" + source,
+                                          ("# pystachy: dynamic-any\n" if tracking else "")
+                                          + "# pystachy: python-int\nimport observer\n" + source,
                                           [tmp, str(ROOT / "lib")], "")
 
     def test_promoting_storage_has_numeric_companions(self):
@@ -704,11 +708,14 @@ class PromotingIntegerIdentityTests(unittest.TestCase):
         self.assertIn("ptr %aid0", ir)
 
     def test_chained_assignment_shares_one_companion(self):
-        ir = self.compile("first = second = int('1000')\nprint(observer.same(first, second))\n")
+        source = "first = second = int('1000')\nprint(observer.same(first, second))\n"
+        ir = self.compile(source, tracking=True)
         boxes = [re.search(r"store ptr ([^,]+), ptr @g\." + name + r"\.box", ir).group(1)
                  for name in ("first", "second")]
         self.assertEqual(boxes[0], boxes[1])
         self.assertNotEqual(boxes[0], "null")
+        # (code that does not track identity keeps no companion: each number crosses as a new object)
+        self.assertNotIn("@g.first.box", self.compile(source))
 
     def test_actual_any_crossing_preserves_wide_value(self):
         ir = self.compile("large = int('1180591620717411303424')\nobserver.observe(large)\n")
@@ -716,7 +723,7 @@ class PromotingIntegerIdentityTests(unittest.TestCase):
 
     def test_promoting_literal_retains_constant_pool_identity(self):
         ir = self.compile("def carry(value: int) -> int:\n    return value\n"
-                          "observer.observe(carry(1000))\n")
+                          "observer.observe(carry(1000))\n", tracking=True)
         self.assertIn("@dbi.", ir)
         self.assertIn("ptr %aid0", ir)
 

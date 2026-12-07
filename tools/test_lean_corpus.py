@@ -91,7 +91,7 @@ class ReachTests(unittest.TestCase):
                 self.assertEqual(corpus.Reach().dynamic(program, self.directories), expected)
 
     def test_search_path_is_the_programs_directory_its_path_file_then_lib(self):
-        program = ROOT / "tests/programs/inference/dynany_identity_promote_module.py"
+        program = ROOT / "tests/deviations/dynany_identity_promote_module.py"
         self.assertEqual(corpus.search_path(program),
                          [program.parent, ROOT / "tests/dynany_promote_support", ROOT / "lib"])
 
@@ -104,7 +104,7 @@ class SelectionTests(unittest.TestCase):
     def test_corpus_selection_covers_each_way_to_reach_dynamic_code(self):
         for program in ("tests/programs/inference/dynany_slices.py",
                         "tests/programs/upstream/upstream_tomllib_misc.py",
-                        "tests/programs/inference/dynany_identity_promote_module.py",
+                        "tests/deviations/dynany_identity_promote_module.py",
                         "tests/deviations/dynany_abs_overflow.py"):
             with self.subTest(program=program):
                 self.assertIn(program, self.selected)
