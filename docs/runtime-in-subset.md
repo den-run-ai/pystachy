@@ -1,8 +1,8 @@
 # The runtime in the Pystachy subset
 
-Pystachy's runtime has two parts: `runtime.py`, written in the same typed Python
-subset as programs, and `runtime.c`, which provides memory management and native
-services. Both JIT and AOT use them together as part of the normal build.
+Pystachy's runtime has two parts: `runtime.py` and its private modules, written in
+the same typed Python subset as programs, and `runtime.c`, which provides memory
+management and native services. Both JIT and AOT use them together in the normal build.
 
 This guide covers the architecture, development workflow and private interface
 used by `runtime.py`. Ordinary programs cannot use that interface.
@@ -15,13 +15,20 @@ used by `runtime.py`. Ordinary programs cannot use that interface.
 
 | Part | Responsibilities |
 |---|---|
-| `runtime.py` | String methods and ASCII escaping, `os.path`'s string functions, `str(int)` and `int(str, base)`, scalar and integer `math`, `math.hypot`/`dist`/`fma`, `any`/`all`, `sum`/`fsum`/`prod`, fixed-width integer division, remainder, shifts and bit counts, checked integer power and `pow(a, b, m)`, `round(int, n)`, range arithmetic, float-to-int conversion and rounding, the order of an int and a float, dict hashing, format-spec parsing, `str` concatenation and repetition, `chr()`, `ord()`, `%c`, the items, slices, searches and cursors of strs by byte and by code point and their order, and the list header and item array with the operations that move, search or sort items and `min`/`max`, and counted tuples. |
+| `runtime.py` | String methods and ASCII escaping, `os.path`'s string functions, `str(int)` and `int(str, base)`, float-to-int conversion and rounding, the order of an int and a float, dict hashing, format-spec parsing, `str` concatenation and repetition, `chr()`, `ord()`, `%c`, the items, slices, searches and cursors of strs by byte and by code point and their order, and the list header and item array with the operations that move, search or sort items and `min`/`max`, and counted tuples. |
+| `lib/_pystachy_runtime/numeric.py` | Scalar and integer `math`, `math.hypot`/`dist`/`fma`, `any`/`all`, `sum`/`fsum`/`prod`, fixed-width integer division, remainder, shifts and bit counts, checked integer power and `pow(a, b, m)`, `round(int, n)` and range arithmetic. |
 | `runtime.c` | Collector, allocator, I/O, signals, exception unwinding, native library calls, float conversion and the container code not yet moved ([what remains](#what-remains-in-runtimec)). |
 | [The compiler](../src/README.md) | Runtime compilation, checked primitives, runtime signatures and linking. |
 
 Moving a function into the subset keeps its C symbol and signature. Programs
 continue calling the same runtime entry points. LLVM can inline across the two
 parts after their bitcode is linked.
+
+`lib/_pystachy_runtime/numeric.py` owns scalar and integer arithmetic, range
+arithmetic, numeric reductions and vector norms. `runtime.py` imports its public
+runtime functions; private helpers keep their module namespace. The remaining
+semantic families still live in `runtime.py`. Ordinary programs cannot import
+the private `_rt` primitives that these modules use.
 
 Numeric migrations preserve native scalar and list representations: the scalar,
 range, power and compensated-sum helpers allocate nothing on successful paths.
@@ -92,6 +99,11 @@ programs, with these additional rules:
 
 - Top-level `pys_*` definitions are exported under their C names. Every parameter
   must be annotated; `*args` is not allowed in exported signatures.
+- The same rules apply to imported runtime modules, including definitions that
+  nothing in the importing module calls. One module owns each C symbol's
+  declaration or definition; other modules import that owner. Imports qualify
+  private helpers and resolve relative imports. Private runtime modules must be
+  imported at module level, and no runtime module's initialization code runs.
 - `def pys_name(...) -> T: ...` declares a function provided by `runtime.c`.
   A `str` crosses this boundary as the runtime's `Str *`, rather than `char *`.
 - Exported and external signatures cannot take or return `bool`: the runtime ABI
@@ -426,8 +438,9 @@ walks, the hashes of keys, dynamic values and the sort, step through a descripto
 <a id="building-and-caching"></a>
 ## Build and cache
 
-The driver reads and compiles a source snapshot of `runtime.c`, its `ryu/` and `mpz/` includes
-and `runtime.py`, links the bitcode with `llvm-link`, then runs `opt -O2`. The C
+The driver reads and compiles a source snapshot of `runtime.c`, its `ryu/` and `mpz/` includes,
+`runtime.py` and the private modules in the driver's `RTPYPARTS` manifest, links
+the bitcode with `llvm-link`, then runs `opt -O2`. The C
 part is built with `-fexceptions` so exceptions can unwind through runtime frames.
 When `PYSTACHY_CFLAGS` enables AddressSanitizer, generated subset definitions
 are marked `sanitize_address` and compiled to bitcode through Clang's ASan
@@ -454,6 +467,13 @@ LLVM tool identities. Host CPU information is included for flags such as
 `-march=native`. The path/flag group `L` separates compiler and tool configurations.
 When a new runtime is published, old entries in its group are removed, with their
 precompiled AOT runtimes.
+
+The loader resolves cached runtime imports only from those captured module bytes,
+including each package's `__init__.py`; it never falls back to a file outside the
+snapshot. A missing installed module fails even with a warm cache. Add a private
+module to `RTPYPARTS` when extracting another family; `check-runtime` compares the
+manifest with `lib/_pystachy_runtime`. The existing installation and package rules
+carry these files with `lib/`, and bootstrap reports record their source hashes.
 
 `runtime-py.hashes` memoizes file hashes with size, mtime and ctime. Recently
 modified files are hashed again to avoid coarse timestamp races. Builds use
@@ -484,6 +504,11 @@ character per byte. Runtime checks compare string operations, integer `math`,
 hashing and formatting. CPython integers do not overflow at 64 bits, so compiled
 differential tests cover overflow behavior; CPython also does not enforce subset
 typing.
+
+The CPython heap-model loader applies its unchecked-arithmetic instrumentation to
+private runtime imports too, using fresh source for each load.
+`tools/rtcheck.py --runtime FILE` replaces the entry file and keeps this checkout's private runtime
+modules; this is also how the seeded entry-file mutation controls run.
 
 [Machine memory](#machine-memory) runs on CPython too, on a model of the heap
 (`tools/rt_cpython/rt_heap.py`): addresses are integers, an allocation is a block

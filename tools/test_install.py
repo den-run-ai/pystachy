@@ -24,6 +24,9 @@ class InstallTests(unittest.TestCase):
         for name in ("lib", "ryu", "mpz"):
             (self.source / name).mkdir()
             (self.source / name / "fixture.txt").write_text(name)
+        (self.source / "lib/_pystachy_runtime").mkdir()
+        for name in ("__init__.py", "numeric.py"):
+            (self.source / "lib/_pystachy_runtime" / name).write_text(f"# {name}\n")
         self.native = self.source / "pystachy"
         self.native.write_text(
             f"#!{sys.executable}\n"
@@ -62,6 +65,9 @@ class InstallTests(unittest.TestCase):
         self.assertEqual((data / "REVISION").read_text(), "unknown\n")
         for name in ("lib", "ryu", "mpz"):
             self.assertEqual((data / name / "fixture.txt").read_text(), name)
+        for name in ("__init__.py", "numeric.py"):
+            self.assertEqual((data / "lib/_pystachy_runtime" / name).read_bytes(),
+                             (self.source / "lib/_pystachy_runtime" / name).read_bytes())
         self.assertTrue(os.access(data / "pystachy", os.X_OK))
         self.assertTrue(os.access(self.prefix / "bin/pystachy", os.X_OK))
         result = self.run_launcher()

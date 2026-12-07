@@ -330,8 +330,9 @@ from `rt_record_offset`. `make check-runtime` compares each record with clang's 
 `runtime.c` struct of its name. Frames, generator promises and closure environments are still
 laid out by each backend.
 
-`runtime.py` is compiled in a restricted runtime mode using `_rt` primitives, then linked with
-`runtime.c`. This reuses the compiler for string methods, formatting and numeric helpers.
+`runtime.py` and its private `lib/_pystachy_runtime` modules compile in restricted runtime
+mode using `_rt` primitives, then link with `runtime.c`. Numeric arithmetic, reductions and
+norms live in the private numeric module; string methods and formatting remain in the entry file.
 The [runtime guide](runtime-in-subset.md) covers those primitives and their constraints.
 
 <a id="reflection"></a>

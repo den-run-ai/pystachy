@@ -18,7 +18,7 @@ else
 STAGE1_STEP = $(STAGE1_BUILD)
 endif
 
-pystachy: $(COMPILER_SOURCES) runtime.c runtime.py $(wildcard ryu/*.c ryu/*.h mpz/*.c)
+pystachy: $(COMPILER_SOURCES) runtime.c runtime.py $(wildcard lib/_pystachy_runtime/*.py ryu/*.c ryu/*.h mpz/*.c)
 	mkdir -p build
 	$(STAGE1_STEP)
 	PYSTACHY_AOT_OPT=2 build/pystachy1 build pystachy.py -o build/pystachy2 --emit-ir build/stage2.ll
@@ -479,6 +479,7 @@ lint-python:
 	@command -v ruff >/dev/null || { echo "ruff is required: install tools/requirements-dev.txt and activate its environment" >&2; exit 1; }
 	ruff check
 	ruff check --no-force-exclude bench/pyperformance/pytest/*.py
+	ruff check --no-force-exclude lib/_pystachy_runtime/*.py
 
 # Fast feedback for compiler edits; full native/runtime validation remains in verify.
 check-fast: lint-python typecheck check-repository

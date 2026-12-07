@@ -53,6 +53,7 @@ from src.pystachy_compiler import driver
 driver.compile_program = lambda *args: Path(os.environ['PROBE_IR']).read_text()
 driver.runtime_ir = lambda *args: '; empty subset runtime\\n'
 driver.RTPARTS = ['probe/empty.h']
+driver.RTPYPARTS = []
 sys.argv = sys.argv[1:]
 driver.main()
 """

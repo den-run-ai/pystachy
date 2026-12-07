@@ -23,6 +23,8 @@ class BootstrapBundleTests(unittest.TestCase):
         (self.root / "src").mkdir()
         for name in ("pystachy.py", "runtime.c", "runtime.py", "src/compiler.py", "test-input.txt"):
             (self.root / name).write_text("source\n")
+        (self.root / "lib/_pystachy_runtime").mkdir(parents=True)
+        (self.root / "lib/_pystachy_runtime/numeric.py").write_text("source\n")
         subprocess.run(["git", "init", "-q", str(self.root)], check=True, capture_output=True)
         self.git("add", ".")
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
@@ -48,7 +50,7 @@ class BootstrapBundleTests(unittest.TestCase):
         (self.work / "home").mkdir()
         (self.work / "home/runtime.cache").write_text("must not be exported")
         sources = {name: {"lines": 1, "sha256": bundle.digest(b"source\n")}
-                   for name in ("pystachy.py", "runtime.c", "runtime.py", "src/compiler.py")}
+                   for name in ("pystachy.py", "runtime.c", "runtime.py", "src/compiler.py", "lib/_pystachy_runtime/numeric.py")}
         sources.update(suite_checks=10, mode_checks=6)
         self.report = {
             "project": "Pystachy", "group": "bootstrap", "result": "pass",
@@ -213,6 +215,8 @@ class BootstrapBundleTests(unittest.TestCase):
             lambda r: r["git"].update(commit="b" * 40),
             lambda r: r["toolchain"].update(clang="wrong"),
             lambda r: r["sources"]["runtime.c"].update(sha256="b" * 64),
+            lambda r: r["sources"]["lib/_pystachy_runtime/numeric.py"].update(sha256="b" * 64),
+            lambda r: r["sources"].pop("lib/_pystachy_runtime/numeric.py"),
         )
         for index, mutate in enumerate(mutations):
             report = copy.deepcopy(self.report)

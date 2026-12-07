@@ -1393,6 +1393,7 @@ import os
 from pathlib import Path
 paths = [Path(p) for p in ("pystachy.py", "runtime.c", "runtime.py")]
 paths += sorted(Path("src").rglob("*.py"))
+paths += sorted(Path("lib/_pystachy_runtime").rglob("*.py"))
 sources = {str(p): {"lines": p.read_bytes().count(b"\n"),
                     "sha256": hashlib.sha256(p.read_bytes()).hexdigest()} for p in paths}
 # (suite_checks: the checks of the whole corpus in JIT and AOT, which the shards of each such suite
