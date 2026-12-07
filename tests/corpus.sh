@@ -4,7 +4,8 @@
 # tools/irsame.sh, tools/check_ir.sh), which source this file from the repository's root:
 #   tests/programs/AREA/NAME.py   a differential program, its sidecars beside it: NAME.out and NAME.err
 #                                 (CPython's recording), NAME.in, NAME.full and NAME.path
-#   tests/deviations/NAME.py      a documented deviation, with its hand-written NAME.out
+#   tests/deviations/NAME.py      a documented deviation, with its hand-written NAME.out, and NAME.path
+#                                 where it imports one of the helper packages in tests/
 #   tests/errors/AREA/NAME.py     a rejection, its expected message in its first line, NAME.path beside
 #                                 it where it imports one of the helper packages in tests/
 # tools/rtabi.py finds them with the same patterns in Python.
