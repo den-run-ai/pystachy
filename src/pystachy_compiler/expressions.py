@@ -179,9 +179,10 @@ def gen_narrows(self, n: Node, truth: bool, out: dict[str, str]) -> None:
                 return
             u = self.union_type(ms)
             attempt = f"narrow:{self.fnkey(self.curfn)}:{n.line}:{nm}:{u}"
-            if u.startswith("!") or self.is_declined(attempt) or self.curfn.infer or self.curfn.ret == "" or self.modlevel or dynamic_program():
+            if u.startswith("!") or self.is_declined(attempt) or self.curfn.infer or self.curfn.ret == "" or self.modlevel or (dynamic_program() and self.xtry != "" and not self.xtry.startswith("narrow:")):
                 # (nor where a return it infers could take the union to code outside the attempt,
-                # nor where dynamic Any's attempts, which end by clearing xtry, may end this one)
+                # nor, in a program that opts in to dynamic Any, inside another attempt, whose
+                # error must decline that attempt)
                 return
             if not self.is_wanted(attempt):
                 # (only where the function does not compile without it, x as the classes' base:

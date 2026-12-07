@@ -454,6 +454,9 @@ raises CPython's `TypeError` where CPython reaches it
 `NoneType` where `type` is the builtin or a local that holds it, such as a parameter
 `type=type`; a test through another local `type` is rejected
 (`tests/errors/inference/dynany_isinstance_type_shadowed.py`).
+In a module that opts in, `isinstance()` with a tuple of program classes also narrows an
+object to their union where its function needs it, as it does elsewhere
+(`tests/programs/classes/dynany_isinstance_class_tuples.py`).
 `isinstance(x, int)` retains the box because a bool also passes that test, but
 proves an int or bool payload for arithmetic and comparisons. Bool `&`, `|` and
 `^` with another bool, and `**`, stay dynamic because their result rules differ
