@@ -85,9 +85,18 @@ class DiagnosticCaptureTests(unittest.TestCase):
 
     def generator(self, **changes):
         values = dict(retry_hierarchy=lambda msg: None, xtry="", newx={}, hints={}, newhints={}, final=False, making=[], recursive=[], line=4,
-                      ncand={}, xwant={}, xnot={}, newwant={}, curfn=None, fnkey=lambda f: f, clsused={}, newlate=False, declined_here=0)
+                      ncand={}, xwant={}, xnot={}, newwant={}, curfn=None, fnkey=lambda f: f, clsused={}, newlate=False, declined_here=0,
+                      replaying=[])
         values.update(changes)
-        return SimpleNamespace(**values)
+        generator = SimpleNamespace(**values)
+        # (Gen's accessors of these, unions.py's gen_last_pass, gen_is_wanted, gen_is_declined,
+        # gen_hint_has and gen_hint, without the log of first reads)
+        generator.last_pass = lambda: generator.final
+        generator.is_wanted = lambda attempt: attempt in generator.xwant
+        generator.is_declined = lambda attempt: attempt in generator.xnot
+        generator.hint_has = lambda key: key in generator.hints
+        generator.hint = lambda key, default="": generator.hints.get(key, default)
+        return generator
 
     def test_error_after_a_late_specialization_restarts_the_pass(self):
         # code made a specialization of a subclass whose own __init__ is a class template, which the

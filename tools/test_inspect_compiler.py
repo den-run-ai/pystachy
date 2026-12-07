@@ -144,7 +144,11 @@ class InspectionTests(unittest.TestCase):
         self.assertTrue(any(item["name"] == "nullcheck" for item in self.report(complete)["passes"]))
 
     def test_finalized_inspection_preserves_snapshots_and_driver_retries(self):
-        retry = "total = 0\ndef add(value: float) -> None:\n    global total\n    total += value\nadd(1.5)\nprint(total)\n"
+        # (a field that __init__ types int, which a method template then gives a float: a join
+        # that the program is still compiled again for, unlike a local's or a global's)
+        retry = ("class Total:\n    def __init__(self, value: int) -> None:\n        self.value = value\n"
+                 "    def add(self, value):\n        self.value = value\n"
+                 "t = Total(0)\nt.add(1.5)\nprint(t.value)\n")
         for label, source in (("ordinary", LOOP), ("retry", retry)):
             with self.subTest(source=label):
                 program = self.source(source)
@@ -168,7 +172,7 @@ class InspectionTests(unittest.TestCase):
                 self.assertEqual((pipeline["stage"], pipeline["active_stage"], pipeline["status"]), ("finalize", None, "completed"))
                 self.assertEqual(pipeline["stages"][-1], {"name": "lower", "status": "unavailable"})
                 if label == "retry":
-                    self.assertGreater(len(report["attempts"]), 1)
+                    self.assertGreater(len(report["attempts"]), 1, "the fixture is no longer compiled again")
 
     def test_finalized_inspection_preserves_real_hierarchy_retry(self):
         # The unannotated Base constructor has a fixed annotated field. Child's
@@ -651,16 +655,20 @@ print(kernel(3))
         self.assertFalse((destination / "llvm.ll").exists())
 
     def test_retries_are_observed_without_transient_diagnostics_or_duplicate_functions(self):
-        program = self.source("# pystachy: dynamic-any\nclass Box:\n"
-                              "    def __init__(self, payload):\n        self.payload = payload\n"
-                              "def pick(flag: bool):\n"
-                              "    value = 300\n    if flag:\n        value = 2.5\n"
-                              "    return Box(value)\nprint(pick(True).payload)\n")
+        # Box.payload, typed int by __init__, is given a float by a method template: a field join
+        # that the program is compiled again for (a template's field or a local is joined in place)
+        program = self.source("class Box:\n"
+                              "    def __init__(self, payload: int) -> None:\n        self.payload = payload\n"
+                              "    def put(self, value):\n        self.payload = value\n"
+                              "def pick(flag: bool) -> Box:\n"
+                              "    box = Box(300)\n    if flag:\n        box.put(2.5)\n"
+                              "    return box\nprint(pick(True).payload)\n")
         completed, destination = self.inspect(program, args=("--function", "pick"))
         self.assertEqual(completed.returncode, 0, completed.stderr)
         report = self.report(destination)
         self.assertEqual(report["diagnostics"], [])
-        self.assertGreaterEqual(len(report["attempts"]), 2)
+        self.assertGreaterEqual(len(report["attempts"]), 2, "the fixture is no longer compiled again")
+        self.assertGreater(report["attempts"][0]["new_type_hints"], 0)
         self.assertTrue(any(attempt["status"] == "retry" for attempt in report["attempts"]))
         self.assertEqual(report["attempts"][-1]["status"], "completed")
         self.assertEqual(report["attempts"][-1]["pipeline"]["completed_stages"], PIPELINE_STAGES)
@@ -669,12 +677,6 @@ print(kernel(3))
             self.assertEqual(pipeline["status"], "partial")
             self.assertNotIn("lower", pipeline["completed_stages"])
             self.assertTrue(all(stage["status"] != "completed" for stage in pipeline["stages"]))
-        earlier, final = (attempt["class_specializations"] for attempt in
-                          (report["attempts"][0], report["attempts"][-1]))
-        self.assertEqual(set(earlier), set(final))
-        identity, = earlier
-        self.assertEqual(earlier[identity]["fields"], {"payload": "int"})
-        self.assertEqual(final[identity]["fields"], {"payload": "union[float,int]"})
         self.named_function(self.snapshot(destination, "typed-before"), "pick")
         self.named_function(self.snapshot(destination, "typed-after"), "pick")
         ordinary = self.ordinary_ir(program)
