@@ -258,7 +258,10 @@ order. These cases are covered by `dynany_display_empty.py`,
 displays. A variable or result receiving an `int` and a `float` is `int | float`;
 an additional `Any` value widens it to `Any`. Boxing a union selects the member
 named by its tag (`dynany_unions.py`). A mixed display such as `[1, 2.5]` still uses
-`Any` items, which permit later stores of other types.
+`Any` items, which permit later stores of other types. Where a union of typed lists or dicts
+is expected, by an annotation or a template's caller, the display is the member its items
+make instead, as without the opt-in
+(`tests/programs/generics/dynany_display_union_context.py`).
 
 Opting in can reject programs that compile with inference-only `Any`, including
 concrete-container return contexts and nested iterator/generator item types. The

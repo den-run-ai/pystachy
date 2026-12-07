@@ -67,6 +67,7 @@ from src.pystachy_compiler.utils import (
     clone,
     contains_typed_vtuple,
     disjoint_sets,
+    typed_choice,
     elem,
     fbits,
     fconst,
@@ -1531,7 +1532,7 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
             want = self.bbase(unopt(want))  # (a display is a list, typed as the list that the class expected there derives from: builtin_bases.py)
         et = elem(want) if is_list(want) and "?" not in want else ""
         soft = n is self.soft  # (an operand of ==: as its items are, see compare)
-        if et == "" and not soft and self.dyn_policy(n.line) and self.dyn_mixed(n.kids, n.kids):
+        if et == "" and not soft and self.dyn_policy(n.line) and not typed_choice(want, "list") and self.dyn_mixed(n.kids, n.kids):
             et = "dyn"  # (items of no one type: dynamic values, and the displays among them hold them too)
         items: list[Val] = []
         kept: dict[int, Val] = {}  # (tuples of promoting ints, which the list holds as they are: held)
@@ -1564,7 +1565,7 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
             et = jt  # None among strings (or T | None among T): T | None (also as tuple items); class objects: of a base class in common
         if not given and self.class_join(et, jt, "") != "":
             et = jt  # (objects of classes of one hierarchy: of their nearest common base)
-        if not given and jt == "-" and self.dyn_policy(n.line) and not self.dyn_callables([v.t for v in items]):
+        if not given and jt == "-" and self.dyn_policy(n.line) and not typed_choice(want, "list") and not self.dyn_callables([v.t for v in items]):
             et = "dyn"  # (items of no one type, in a module that compiles Any so: dynamic values)
         if given and soft:
             for v in items:
@@ -1614,7 +1615,7 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
             want = self.bbase(unopt(want))  # (a display is a dict, typed as the dict that the class expected there derives from: builtin_bases.py)
         kv = targs(want) if is_dict(want) and "?" not in want else ["", ""]
         soft = n is self.soft
-        if kv[1] == "" and not soft and self.dyn_policy(n.line) and (self.dyn_mixed([n.kids[i] for i in range(0, len(n.kids), 2)], n.kids) or self.dyn_mixed([n.kids[i] for i in range(1, len(n.kids), 2)], n.kids)):
+        if kv[1] == "" and not soft and self.dyn_policy(n.line) and not typed_choice(want, "dict") and (self.dyn_mixed([n.kids[i] for i in range(0, len(n.kids), 2)], n.kids) or self.dyn_mixed([n.kids[i] for i in range(1, len(n.kids), 2)], n.kids)):
             kv = ["dyn", "dyn"]  # (keys or values of no one type: dynamic.py)
         ks: list[Val] = []
         vs: list[Val] = []
@@ -1674,7 +1675,7 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
                 kv[1] = vh  # (values of mixed scalar types: of their union, as if annotated)
         if not kgiven and is_tuple(kj):
             kv[0] = self.none_items(kj)
-        if self.dyn_policy(n.line) and ((not given and jt == "-" and not self.dyn_callables([b.t for b in vs])) or (not kgiven and kj == "-")):
+        if self.dyn_policy(n.line) and not typed_choice(want, "dict") and ((not given and jt == "-" and not self.dyn_callables([b.t for b in vs])) or (not kgiven and kj == "-")):
             kv = ["dyn", "dyn"]  # (keys or values of no one type, in a module that compiles Any so: dynamic.py)
         if given and soft:
             for b in vs:

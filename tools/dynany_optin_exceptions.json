@@ -2,20 +2,6 @@
   "schema": 1,
   "exceptions": [
     {
-      "case": "tests/programs/generics/template_return_context_ambiguous.py",
-      "mode": "jit",
-      "diagnostic": "tests/programs/generics/template_return_context_ambiguous.py:8: error: expected list[float | int | str] | list[float | int], got list[Any]",
-      "reason": "The heterogeneous template result becomes list[Any] instead of adopting its concrete union-of-list return context.",
-      "issue": "https://github.com/den-run-ai/pystachy/issues/782"
-    },
-    {
-      "case": "tests/programs/generics/template_return_context_ambiguous.py",
-      "mode": "aot",
-      "diagnostic": "tests/programs/generics/template_return_context_ambiguous.py:8: error: expected list[float | int | str] | list[float | int], got list[Any]",
-      "reason": "The heterogeneous template result becomes list[Any] instead of adopting its concrete union-of-list return context.",
-      "issue": "https://github.com/den-run-ai/pystachy/issues/782"
-    },
-    {
       "case": "tests/programs/generics/template_return_context_local.py",
       "mode": "jit",
       "diagnostic": "tests/programs/generics/template_return_context_local.py:10: error: expected list[float | int], got list[Any]",
