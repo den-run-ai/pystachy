@@ -20,15 +20,16 @@ from src.pystachy_compiler.analysis import bind_count, comp_vars, deleted, globa
 from src.pystachy_compiler.bigints import held
 from src.pystachy_compiler.builtin_bases import bstorage_join
 from src.pystachy_compiler.class_values import boxed_class_record
-from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, INTFILES, LINES, ClassBoxes, NeedHierarchy, Rejoin, dynamic_file, dynamic_program, int_lists, int_program, static_file
-from src.pystachy_compiler.frames import DMemo, Reduce, Tried
+from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, INTFILES, LINES, ClassBoxes, NeedHandlers, NeedHierarchy, Rejoin, dynamic_file, dynamic_program, int_lists, int_program, static_file
+from src.pystachy_compiler.frames import DMemo, Reduce, Round, Tried
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, owner, retoken, short
 from src.pystachy_compiler.reflection import comparison_dict_guard, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
 from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
-from src.pystachy_compiler.syntax import WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
+from src.pystachy_compiler.syntax import LAMBDAS, WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
+from src.pystachy_compiler.unions import LOGKEY
 from src.pystachy_compiler.utils import ListLayout, builtin_key, hpush, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
 
 DYN = "dyn"
@@ -889,21 +890,21 @@ def comparison_storage_key(self, ci: ClassInfo) -> str:
 
 def comparison_reserve_fields(self, ci: ClassInfo) -> None:
     prefix = "cmpfield:" + comparison_storage_key(self, ci) + "."
-    for key in self.hints:
+    for key in self.hint_scan(prefix):
         if key.startswith(prefix):
             name = key[len(prefix):]
-            if name not in ci.ftypes and name not in ci.methods and not self.hints[key].startswith("!"):
+            if name not in ci.ftypes and name not in ci.methods and not self.hint(key).startswith("!"):
                 # None alone has no native value slot. Keep its precise hint
                 # for later optional discovery, while an unwidened slot boxes it.
-                self.add_field(ci, name, DYN if self.hints[key] == "None" else self.hints[key])
+                self.add_field(ci, name, DYN if self.hint(key) == "None" else self.hint(key))
                 ci.fextra[name] = True
 
 
 def comparison_record_write(self, name: str, t: str) -> None:
     key = "cmpwrite:" + name
-    old = self.newhints.get(key, self.hints.get(key, ""))
+    old = self.newhints.get(key, self.hint(key))
     joined = t if old == "" else self.union_type([old, t]) if not old.startswith("!") else old
-    if joined != self.hints.get(key, ""):
+    if joined != self.hint(key):
         self.newhints[key] = joined
 
 
@@ -920,9 +921,9 @@ def comparison_storage(self, candidate: str = "") -> None:
             comparison_reserve_fields(self, ci)
         return
     fields: dict[str, str] = {}
-    for key in self.hints:
+    for key in self.hint_scan("cmpwrite:"):
         if key.startswith("cmpwrite:"):
-            fields[key[len("cmpwrite:"):]] = "" if self.hints[key].startswith("!") else self.hints[key]
+            fields[key[len("cmpwrite:"):]] = "" if self.hint(key).startswith("!") else self.hint(key)
     for own in self.classes.values():
         if not self.dyn_policy(own.node.line) or own.name in self.tmpl:
             continue
@@ -959,12 +960,12 @@ def comparison_storage(self, candidate: str = "") -> None:
             if t == "" or (a in ci.ftypes and a not in ci.fextra) or a in ci.methods:
                 continue
             key = "cmpfield:" + comparison_storage_key(self, ci) + "." + a
-            previous = self.hints.get(key, "")
+            previous = self.hint(key)
             if previous.startswith("!"):
                 continue  # an incompatible layout is terminal, never narrowed on a retry
             if previous != "" and previous != t:
                 t = self.union_type([previous, t])  # reserved layouts only grow across retries
-            if self.hints.get(key, "") != t:
+            if self.hint(key) != t:
                 self.newhints[key] = t
 
 
@@ -1539,7 +1540,7 @@ def dyn_xdict(self, a: Val, b: Val) -> None:
     self.place(hit)
     attempt = f"{a.t}.__eq__:concrete:dict[dyn,dyn]"
     items = dyn_xtype(self, a.t, "")
-    if attempt in self.xnot or items == "" or not dyn_xpair(self, items, "dict[dyn,dyn]"):
+    if self.is_declined(attempt) or items == "" or not dyn_xpair(self, items, "dict[dyn,dyn]"):
         self.ret_(Val("3", "int"))
     else:
         self.xtry = attempt
@@ -1612,7 +1613,7 @@ def gen_dyn_xbody(self, c: str) -> None:
                 dynamic = self.label()
                 self.cbr(takes, run, dynamic)
                 self.place(run)
-                if f"{c}.{m}" in self.xnot:
+                if self.is_declined(f"{c}.{m}"):
                     self.ret_(Val("3", "int"))
                 else:
                     self.xtry = f"{c}.{m}"
@@ -1634,9 +1635,9 @@ def gen_dyn_xbody(self, c: str) -> None:
                 dyn_xpeers(self, c, "__eq__", a, b, k == 1)
                 self.place(nxt)
                 continue
-            if key in self.xnot:
+            if self.is_declined(key):
                 rebound = f"{c}.{m}:discarded-operand"
-                if len(ps) == 2 and method.deco == "" and rebound not in self.xnot and comparison_discards_operand(method.node.kids[2], method.params[0], method.params[1]):
+                if len(ps) == 2 and method.deco == "" and not self.is_declined(rebound) and comparison_discards_operand(method.node.kids[2], method.params[0], method.params[1]):
                     self.xtry = rebound
                     concrete = self.instance(method, [c, c], [])
                     condition = self.truth(self.call_fn(concrete, [a, a], [], direct=True))
@@ -1649,7 +1650,7 @@ def gen_dyn_xbody(self, c: str) -> None:
                 fields: list[str] = []
                 canonical = ps[1] if len(ps) == 2 and ps[1] in self.classes else c
                 shape = f"{c}.{m}:concrete-shape"
-                supported = len(ps) == 2 and method.deco == "" and shape not in self.xnot
+                supported = len(ps) == 2 and method.deco == "" and not self.is_declined(shape)
                 if supported:
                     proof = comparison_project(method.node.kids[2], method.params[0], method.params[1], self.funcs, self.gtypes)
                     supported = comparison_fields(proof, method.params[1], fields) and len(fields) > 0
@@ -3878,7 +3879,7 @@ def dyn_nt_fields_arm(self, f: FnInfo, c: str, x: Val) -> None:
     # Optional, as an iteration protocol's case is: a class whose fields no Any value holds raises
     # where its object runs as a tuple, instead of failing the program
     attempt = f"protocol:{c}.fields"
-    if attempt in self.xnot:
+    if self.is_declined(attempt):
         self.raise_("TypeError", self.sconst(f"a {short(c)} held as an Any value is not supported as a tuple: its fields have no layout as Any values"))
         return
     self.xtry = attempt
@@ -3926,7 +3927,7 @@ def dyn_builtin_fn_call(self, f: FnInfo, key: str, ft: str, args: list[Val], wan
     # where it is made, instead of failing the program (the function as a value is no error)
     name = ft[5:-1]
     attempt = f"protocol:builtin:{name}:{key[len('callv.') :]}"
-    if attempt in self.xnot:
+    if self.is_declined(attempt):
         self.raise_("TypeError", self.sconst(f"{name}() of these arguments through an Any value is not supported"))
         return
     previous = self.xtry
@@ -4361,7 +4362,7 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         # (as hasattr() of a typed object of the class answers, which may run a property's getter or
         # its __getattr__; optional, as update's case is)
         attempt = f"protocol:{x.t}.hasattr.{dunder}"
-        if attempt in self.xnot:
+        if self.is_declined(attempt):
             self.raise_("NotImplementedError", self.sconst(f"hasattr() of '{dunder}' on a {short(x.t)} through Any is not supported: it cannot be compiled for its class"))
             return
         self.xtry = attempt
@@ -4372,7 +4373,7 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         # (optional, as an iteration protocol's case is: a class whose keys() and [] do not compile
         # for this makes no program fail to compile, and raises where it is merged)
         attempt = f"protocol:{x.t}.keys"
-        if attempt in self.xnot:
+        if self.is_declined(attempt):
             self.raise_("TypeError", self.sconst(f"dict.update() of a {short(x.t)} through Any is not supported: its keys() and [] cannot be compiled for it"))
             return
         self.xtry = attempt
@@ -4382,7 +4383,7 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
     if key in ["iter", "next", "nextvalue", "reversed"]:
         protocol_method = "__iter__" if key == "iter" else "__reversed__" if key == "reversed" else "__next__"
         attempt = f"protocol:{x.t}.{protocol_method}"
-        if attempt in self.xnot:
+        if self.is_declined(attempt):
             self.raise_("TypeError", self.sconst(f"{short(x.t)}.{protocol_method} through Any is not supported: its body cannot be compiled"))
             return
         self.xtry = attempt
@@ -4406,7 +4407,7 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
     if key.startswith("cmp."):
         receiver = args[0]
         attempt = f"{receiver.t}.{dunder}:concrete:{x.t}"
-        if attempt in self.xnot:
+        if self.is_declined(attempt):
             self.ret_(Val("3", "int"))
             return
         self.xtry = attempt
@@ -4515,7 +4516,7 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         return
     elif key == "len":
         attempt = f"protocol:{x.t}.__len__"
-        if attempt in self.xnot:
+        if self.is_declined(attempt):
             self.raise_("TypeError", self.sconst(f"{short(x.t)}.__len__ through Any is not supported: its body cannot be compiled"))
             return
         self.xtry = attempt
@@ -4589,7 +4590,7 @@ def dyn_length_hint(self, x: Val) -> None:
         if method not in self.classes[x.t].methods:
             continue
         attempt = f"protocol-hint:{x.t}.{method}"
-        if attempt in self.xnot:
+        if self.is_declined(attempt):
             self.raise_("TypeError", self.sconst(f"{short(x.t)}.{method} through Any is not supported: its body cannot be compiled"))
             return
         self.xtry = attempt
@@ -5068,7 +5069,7 @@ def dyn_prepare_factory(self, c: str) -> None:
     if (c in self.dynclasses and dyn_class_initializer(self, c) is not None) or not dyn_factory_candidate(self, c):
         return
     attempt = "protocol:constructor:" + c
-    if attempt in self.xnot:
+    if self.is_declined(attempt):
         return
     start = self.tried()
     previous = self.xtry
@@ -5260,7 +5261,7 @@ def dyn_class_arm(self, f: FnInfo, key: str, c: str, name: str, kind: str, args:
     # compiled raises NotImplementedError where it runs
     cn = mk("name", c, self.line, [])
     attempt = f"protocol:classbox:{c}.{name}:{key}"
-    if attempt in self.xnot:
+    if self.is_declined(attempt):
         self.raise_("NotImplementedError", self.sconst(f"{short(c)}.{name} of a class held as an Any value is not supported: this use of it cannot be compiled"))
         return
     previous = self.xtry
@@ -6714,7 +6715,7 @@ def dyn_packed_invoke(self, f: FnInfo, fm: FnInfo, pre: list[Val], pos: Val, kws
         self.guard(self.scalar("or", [self.num_cmp("!=", npos, Val("0", "int")), self.num_cmp("!=", nkw, Val("0", "int"))]), f"TypeError: {short(constructed.t)}() takes no arguments")
     slots = dyn_packed_slots(self, fm, len(pre), pos, kws)
     attempt = "protocol:callpack:" + fm.ll + ":" + ",".join(v.t for v in pre)
-    if attempt in self.xnot:
+    if self.is_declined(attempt):
         self.raise_("NotImplementedError", self.sconst(f"{self.fname(fm)}() through runtime unpacking cannot compile this callable adapter"))
         return
     previous = self.xtry
@@ -7152,7 +7153,8 @@ def gen_tried(self) -> Tried:
                len(self.xcls), len(self.xctors), len(self.xvals), len(self.xmods), len(self.xsigs), len(self.xtypes),
                len(self.bsub), len(self.adapters), len(self.wide), len(self.dynrets), len(self.dynrline), len(self.dynseen), len(self.dynwlog),
                len(self.reclog_f), len(self.clslog_ci), len(self.pendlog_key), len(self.scalog_f), len(self.ftlog_ci),
-               len(self.lklog_f), len(self.rflog_d)]
+               len(self.lklog_f), len(self.rflog_d), len(self.hintread), len(self.hintscan), len(self.joinspans),
+               len(self.nonereads), len(self.attrvals)]
     t.counts = [self.template_instances, self.template_retained, self.pdry, self.ncasts, self.template_bytes, self.ngenexp, 1 if self.fieldnames else 0,
                 self.pseq, self.pcall, self.ncv]
     t.soft = self.soft
@@ -7162,6 +7164,8 @@ def gen_tried(self) -> Tried:
     t.exctree = self.exctree
     t.declflag = self.declflag
     t.ntdflts = len(self.ntdflts)
+    t.hintmark = self.hintn
+    t.joins = dict(self.newhints)
     return t
 
 
@@ -7391,6 +7395,14 @@ def gen_tried_back(self, t: Tried) -> None:
             self.pending[key] = was == "1"
         elif key in self.pending:
             del self.pending[key]
+    trim_dict_int(self.hintread, z[82])
+    trim_dict_int(self.hintscan, z[83])
+    while len(self.joinspans) > z[84]:
+        self.joinspans.pop()
+    trim_dict_str(self.nonereads, z[85])
+    if z[86] == 0:
+        self.attrvals = {}  # (made once, from every module's code: made again where read)
+        self.attrown = {}
     self.template_instances = t.counts[0]
     self.template_retained = t.counts[1]
     self.pdry = t.counts[2]
@@ -7403,6 +7415,7 @@ def gen_tried_back(self, t: Tried) -> None:
     self.ncv = t.counts[9]
     self.soft = t.soft
     self.mcall = t.mcall
+    self.hintn = t.hintmark
     self.anyopt = t.anyopt
     self.convedge = t.convedge
     # (a constant or global made once: strs, consts and globs, above, took it back)
@@ -7513,13 +7526,264 @@ def gen_redeclined(self, t: Tried, retry: Rejoin) -> bool:
     return self.declined_at(t, new[0], retry)
 
 
+REPLAYS = 8  # the function bodies a pass compiles again with the joins they found (joins_again)
+
+
+def gen_joins_again(self, f: FnInfo, t: Tried, retry: Rejoin | None) -> list[str]:
+    # the joins that compiling f from t found (newhints), where its compile made the first read
+    # of each (Gen.hint, hint_first): then the program's next pass, which compiles with them,
+    # compiles as this one did up to that read, inside f, so f is compiled again from t with them
+    # instead (#1804). The state goes back to t and they join hints, as declined_at does for a
+    # failed attempt; the keys installed are given back, which f's new compile must read again
+    # (join_reads). [] where f is not compiled again: no join, one first read before f's compile
+    # (in another function, or while declaring), a join that t's joins held already, a pass that
+    # widens none or ends for another reason, a class or function that nothing takes back, a
+    # module's code (as declined_at refuses it), or the pass's budget of these spent (the
+    # program's next pass then compiles with them, as before)
+    found = [k for k in self.newhints if k not in t.joins]
+    if len(found) == 0 or len(self.replaying) > 0 or any(k not in self.newhints or self.newhints[k] != t.joins[k] for k in t.joins):
+        return []
+    if f.name == "<module>" or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate or self.joinreplays >= REPLAYS:
+        return []
+    if retry is not None and (isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes)):
+        return []
+    if len([k for k in self.newx if k not in t.declined]) > 0:
+        return []  # (an attempt this compile declined, or that failed: declined_at's, or the program's)
+    for k in found:
+        first = self.hint_first(k)
+        if first < t.hintmark:
+            return []
+    # Every pending join, not only this body's, must be a local's, a return's or a local first
+    # assigned None of a function compiled in this span (whose join prefix it scanned: function_body):
+    # joins are not independent (a location is typed by its first store), and one of another
+    # location, found before or after, would see these installed earlier than the program's next
+    # pass would install them. A parameter's, a callable's or a container's items are not
+    # replayed: widening them changes which specializations calls make (#1804)
+    own = [p for p in self.hintscan if self.hintscan[p] >= t.hintmark and p.endswith("|") and len(p) < LOGKEY and not p.startswith("none:")]
+    for k in self.newhints:
+        local = k[len("none:"):] if k.startswith("none:") else k
+        if k not in t.joins and (local.startswith("global:") or local.startswith("container-items:global:")):
+            continue  # (a module variable whose first read, its declaration, this span made)
+        if not any(local.startswith(p) for p in own):
+            return []
+    z = t.sizes
+    if len(self.classes) != z[42] or len(self.specdone) != z[43] or len(self.nts) != z[44] or len(self.lazy) != z[45] or len(self.funcs) != z[46]:
+        return []
+    joined: dict[str, str] = {}
+    for k in found:
+        joined[k] = self.newhints[k]
+    self.restore(t.fr)
+    for k in [k for k in self.building if k not in t.building]:
+        del self.building[k]
+    while len(self.making) > t.making:
+        self.making.pop()
+    for k in [k for k in self.specing if k not in t.specing]:
+        del self.specing[k]
+    gen_tried_back(self, t)
+    self.newhints = dict(t.joins)
+    for k in found:
+        self.hints[k] = joined[k]
+        # (and pending, until the body compiled again reads it: an error there is then the
+        # program's Rejoin, as before, and not a diagnostic, gen_err; not in newhints, which
+        # code reads as joins this pass found, and the program's next pass would not)
+        self.replaying.append(k)
+    self.joinreplays += 1
+    self.xtry = t.previous
+    return found
+
+
+def round_fns(self) -> list[FnInfo]:
+    # the function records the program's declarations made (Gen.round_mark): its functions and
+    # methods, its modules' code, closures and the instances made of templates
+    fns: list[FnInfo] = []
+    for f in self.funcs.values():
+        fns.append(f)
+    for f in self.lazy.values():
+        fns.append(f)
+    for f in self.inits.values():
+        fns.append(f)
+    for ci in self.classes.values():
+        for f in ci.methods.values():
+            fns.append(f)
+    for c in self.closures:
+        fns.append(c.f)
+    i = 0
+    while i < len(fns):
+        for g in fns[i].insts.values():
+            fns.append(g)
+        i += 1
+    return fns
+
+
+def gen_round_mark(self) -> Round:
+    # what discover starts from (Round): where its code ends with joins that only it read, it is
+    # compiled again from here with them (discover_again)
+    r = Round(self.tried())
+    r.sizes = [len(self.inited), len(self.adrets), len(self.reds), len(self.refltexts), len(self.classes), len(self.specdone),
+               len(self.nts), len(self.lazy), len(self.funcs), len(self.lazyat)]
+    r.dynsig = self.dynsig
+    r.ntag = self.ntag
+    r.lambdas = LAMBDAS[0]
+    r.nonepending = dict(self.noneglobalpending)
+    r.elsebrks = [dict(b) for b in self.elsebrks]
+    r.gencallf = self.gencallf
+    r.gencall = self.gencall
+    r.declflag = self.declflag
+    r.exctree = self.exctree
+    r.ntdflts = dict(self.ntdflts)
+    r.clsann = self.clsann
+    r.clsused = dict(self.clsused)
+    r.qret = dict(self.qret)
+    for k in self.qholes:
+        r.qholes[k] = list(self.qholes[k])
+    r.qforward = dict(self.qforward)
+    r.qused = dict(self.qused)
+    r.qroot = dict(self.qroot)
+    r.guessed = dict(self.guessed)
+    r.gkk = dict(self.gkk)
+    r.origin = dict(self.origin)
+    r.twin_of = dict(self.twin_of)
+    for k in self.twin_set:
+        r.twin_set[k] = list(self.twin_set[k])
+    for f in round_fns(self):
+        r.fns.append(f)
+        r.lastikey.append(f.lastikey)
+        r.mayd.append(f.mayd)
+        r.keyread.append(f.keyread)
+        r.idnames.append(dict(f.idnames))
+        r.stk.append(f.stk)
+        r.stknames.append(dict(f.stknames))
+    for ci in self.classes.values():
+        r.cls.append(ci)
+        r.specs.append(dict(ci.specs))
+        r.nspec.append(ci.nspec)
+    return r
+
+
+def gen_discover_again(self, r: Round, retry: Rejoin) -> bool:
+    # whether discover, which retry ended, is compiled again from r with the joins it found
+    # (#1804): where every one was first read by discover's own code, the program's next pass would
+    # compile as this one did up to that read, after the same declarations, so the state goes back
+    # to r and they join hints, as Facts.learn installs them for a next pass, counting as one
+    # (Gen.passleft). Not where the pass ends for another reason (a hierarchy, class boxes, an
+    # identity crossing, an attempt declined or a narrowing wanted: their next pass changes what
+    # declarations make), where a join was first read while declaring, or in runtime mode
+    t = r.t
+    if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes) or isinstance(retry, NeedHandlers):
+        return False
+    if self.rtmode or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate or len(self.clsused) > 0:
+        return False
+    if len(self.newhints) == 0 or len(t.joins) > 0 or len(self.replaying) > 0 or self.declined_here > 0:
+        return False
+    if len([k for k in self.newx if not self.is_declined(k)]) > 0 or len([k for k in self.newwant if not self.is_wanted(k)]) > 0:
+        return False
+    for k in self.newhints:
+        if self.hint_first(k) < t.hintmark:
+            return False
+    if LAMBDAS[0] != r.lambdas:
+        return False  # (code parsed a lambda, which the driver numbers again for the next pass)
+    joined = dict(self.newhints)
+    self.round_back(r)
+    self.newhints = {}
+    self.joinspans = []
+    self.joinreplays = 0
+    for k in joined:
+        self.hints[k] = joined[k]
+    self.passleft -= 1
+    self.final = self.passleft <= 0
+    self.rounds += 1
+    return True
+
+
+def gen_round_back(self, r: Round) -> None:
+    # the state back to where discover started, r (discover_again; tools/compiler_state_backout.py
+    # --round checks over the corpus that it is all of it: #1804)
+    t = r.t
+    self.restore(t.fr)
+    for k in [k for k in self.building if k not in t.building]:
+        del self.building[k]
+    while len(self.making) > t.making:
+        self.making.pop()
+    for k in [k for k in self.specing if k not in t.specing]:
+        del self.specing[k]
+    gen_tried_back(self, t)
+    self.xtry = t.previous
+    z = r.sizes
+    trim_dict_bool(self.inited, z[0])
+    trim_dict_str(self.adrets, z[1])
+    for k in list(self.reds)[z[2] :]:
+        del self.reds[k]
+    while len(self.refltexts) > z[3]:
+        self.refltexts.pop()
+    for k in list(self.classes)[z[4] :]:
+        del self.classes[k]
+    trim_dict_str(self.specdone, z[5])
+    trim_dict_bool(self.nts, z[6])
+    for k in list(self.lazy)[z[7] :]:
+        del self.lazy[k]
+    for k in list(self.funcs)[z[8] :]:
+        del self.funcs[k]
+    trim_dict_int(self.lazyat, z[9])
+    self.dynsig = r.dynsig
+    self.ntag = r.ntag
+    self.noneglobalpending = dict(r.nonepending)
+    self.elsebrks = [dict(b) for b in r.elsebrks]
+    self.gencallf = r.gencallf
+    self.gencall = r.gencall
+    self.declflag = r.declflag
+    self.exctree = r.exctree
+    self.ntdflts = dict(r.ntdflts)
+    self.clsann = r.clsann
+    if r.clsann < 0:
+        self.clsannfiles = {}  # (made with clsann: class_value_annotated)
+    self.clsused = dict(r.clsused)
+    self.qret = dict(r.qret)
+    self.qholes = {}
+    for k in r.qholes:
+        self.qholes[k] = list(r.qholes[k])
+    self.qforward = dict(r.qforward)
+    self.qused = dict(r.qused)
+    self.qroot = dict(r.qroot)
+    self.guessed = dict(r.guessed)
+    self.gkk = dict(r.gkk)
+    self.origin = dict(r.origin)
+    self.twin_of = dict(r.twin_of)
+    self.twin_set = {}
+    for k in r.twin_set:
+        self.twin_set[k] = list(r.twin_set[k])
+    for i in range(len(r.fns)):
+        f = r.fns[i]
+        f.lastikey = r.lastikey[i]
+        f.mayd = r.mayd[i]
+        f.keyread = r.keyread[i]
+        f.idnames = dict(r.idnames[i])
+        f.stk = r.stk[i]
+        f.stknames = dict(r.stknames[i])
+    for i in range(len(r.cls)):
+        r.cls[i].specs = dict(r.specs[i])
+        r.cls[i].nspec = r.nspec[i]
+
+
+def gen_join_reads(self, keys: list[str]) -> None:
+    # after a body compiled again with joins keys (joins_again): each must have been read again,
+    # or the pass did not compile as the next one would, and the program is compiled again
+    for k in keys:
+        if self.hint_first(k) < 0:
+            raise Rejoin()
+
+
+def gen_joins_settled(self, keys: list[str]) -> None:
+    # joins keys, which a body compiled again with (joins_again), are no longer pending
+    self.replaying = [k for k in self.replaying if k not in keys]
+
+
 def gen_declined_at(self, t: Tried, attempt: str, retry: Rejoin) -> bool:
     # whether optional attempt, which retry ended in what t started (a function body, or the
     # attempt itself), is declined there: the program's state goes back to t, and the attempt
     # joins xnot (Gen.declined_here), as a pass that declined it from its start would have it.
     # Not while drying, in a pass that may widen no join, or where the pass ends for another
     # reason (an identity crossing, a hierarchy, class boxes)
-    if attempt in self.xnot or self.drying > 0 or self.final or self.idevent != "" or self.newlate:
+    if self.is_declined(attempt) or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate:
         return False
     if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes):
         return False
