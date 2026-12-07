@@ -1,7 +1,8 @@
 # Deliberately no dynamic-any directive: this module does not track numeric identity, and its
 # generator of numbers reaches genlib, which opts in, only in a field of an object that becomes an
-# Any value there. Such an object does not cross the split as a handle: the program is compiled
-# with every module tracking identity (docs/dynamic-any.md#identity-scope).
+# Any value there. Such an object crosses the split as itself, and the generator's items by value:
+# its promise has room for an item's companion, which this module's code leaves null
+# (docs/dynamic-any.md#identity-scope).
 from typing import Iterator
 import genlib
 

@@ -1,7 +1,7 @@
 # pystachy: dynamic-any
-# A module that opts in, which reads generators of numbers that the importing program
-# (dynany_identity_scope_generators.py), which does not, made and keeps in its objects' fields
-# (docs/dynamic-any.md#identity-scope).
+# A module that opts in, which reads generators of numbers that the importing programs
+# (dynany_identity_scope_generator*.py), which do not, made: kept in their objects' fields, or
+# from their functions, methods and __iter__ called as Any values (docs/dynamic-any.md#identity-scope).
 from typing import Any
 
 
@@ -18,3 +18,20 @@ def nested(x: Any) -> list[int]:
 
 def held(x: Any) -> int:
     return next(x.base.it)
+
+
+def call(f: Any) -> list[int]:
+    g = f()
+    return [next(g), next(g)]
+
+
+def call_method(o: Any) -> int:
+    g = o.items()
+    return next(g) + next(g)
+
+
+def iterate(o: Any) -> list[float]:
+    out: list[float] = []
+    for x in o:
+        out.append(x * 2)
+    return out

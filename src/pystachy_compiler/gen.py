@@ -230,13 +230,11 @@ from src.pystachy_compiler.dynamic import (
     gen_fn_identity as dynamic_fn_identity,
     gen_global_identity as dynamic_global_identity,
     gen_idhere as dynamic_idhere,
-    gen_identity_box as dynamic_identity_box,
     gen_identity_call as dynamic_identity_call,
     gen_identity_event as dynamic_identity_event,
     gen_identity_field as dynamic_identity_field,
     gen_identity_free as dynamic_identity_free,
     gen_identity_inert as dynamic_identity_inert,
-    gen_identity_channel as dynamic_identity_channel,
     gen_identity_crosses as dynamic_identity_crosses,
     gen_identity_global as dynamic_identity_global,
     gen_identity_modules as dynamic_identity_modules,
@@ -2406,9 +2404,6 @@ class Gen:
     def identity_crosses(self, t: str, here: str) -> bool:
         return dynamic_identity_crosses(self, t, here)
 
-    def identity_channel(self, t: str, seen: list[str]) -> bool:
-        return dynamic_identity_channel(self, t, seen)
-
     def identity_call(self, f: FnInfo) -> None:
         dynamic_identity_call(self, f)
 
@@ -2417,9 +2412,6 @@ class Gen:
 
     def identity_field(self, ci: ClassInfo, t: str, store: bool) -> None:
         dynamic_identity_field(self, ci, t, store)
-
-    def identity_box(self, v: Val, t: str) -> None:
-        dynamic_identity_box(self, v, t)
 
     def rtdata(self, sym: str) -> str:
         return dynamic_rtdata(self, sym)

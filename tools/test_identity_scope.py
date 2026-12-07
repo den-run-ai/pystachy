@@ -2,10 +2,11 @@
 
 A program that does not opt in to dynamic Any but imports a module that does (tomllib) keeps
 its own classes' layouts and its functions' code: no companion boxes, box slots or boxing calls.
-Numbers, objects, functions and containers cross into tracking code by value, in one pass; a
-generator of numbers, whose promise keeps a number's companion, makes the compiler start
-again with every module tracking identity, which must give the same IR as tracking from the start
-(docs/dynamic-any.md#identity-scope).
+Numbers, objects, functions, containers and generators cross into tracking code by value, in
+one pass: a numeric generator's promise has room for an item's companion in every module, which
+code that does not track identity leaves null. A call of an exception class value with a number
+in that code still makes the compiler start again with every module tracking identity, which must
+give the same IR as tracking from the start (docs/dynamic-any.md#identity-scope).
 """
 import re
 import sys
@@ -17,7 +18,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from src.pystachy_compiler import driver, gen  # noqa: E402
+from src.pystachy_compiler import driver, gen, lowering  # noqa: E402
 
 # a number's box made, or a list item's companion read or written
 BOXING = re.compile(r"@pys_dyn_(int|float)(_box)?\(|@pys_list_\w*identity\(")
@@ -186,30 +187,60 @@ scopelib.keep("only a string crosses")
                 self.assertIsNone(BOXING.search(body))
                 self.assertNotIn(".box.", body)
 
-    def test_boxed_generator_crossing_restarts_identity_tracking(self):
-        for nested in [False, True]:
-            source = """from typing import Iterator
+    def generator_crossings(self):
+        # a numeric generator of the main program's code reaching scopelib's, which tracks
+        # identity: typed, as an Any value, and nested in another generator
+        source = """from typing import Iterator
 import scopelib
 
 def values() -> Iterator[float]:
     value = float("nan")
     yield value
     yield value
-"""
-            if nested:
-                source += """
+
 def outer() -> Iterator[Iterator[float]]:
     yield values()
-scopelib.keep(outer())
+
+def count() -> Iterator[int]:
+    yield int("1000")
 """
-            else:
-                source += "scopelib.keep(values())\n"
-            with self.subTest(nested=nested):
+        return [source + body for body in ["scopelib.keep(values())\n", "scopelib.keep(outer())\n",
+                                           "print(scopelib.first(count()))\n"]]
+
+    def promises(self, generator, ir):
+        # the promise size of each generator function of the main program's own code
+        found = {}
+        for name, body in self.main_functions(generator, ir).items():
+            m = re.search(r"%coro\.promise = alloca \[(\d+) x i64\]", body)
+            if m:
+                found[name] = int(m.group(1))
+        return found
+
+    def test_generators_cross_by_value_with_one_promise_layout(self):
+        # Code that does not track identity gives its numeric generators the promise of code that
+        # does, with the companion's word left null, so tracking code that iterates one reads it
+        for source in self.generator_crossings():
+            with self.subTest(source=source.splitlines()[-1]):
                 ir, generations = self.compile(source)
-                self.assertEqual(generations[0].idevent, "generator as an Any value")
-                self.assertTrue(generations[-1].idfull)
-                forced, _ = self.compile(source, full=True)
-                self.assertEqual(ir, forced)
+                self.assertEqual([g.idevent for g in generations], [""])
+                self.assertIn("", generations[0].idoff)
+                forced, full = self.compile(source, full=True)
+                split = self.promises(generations[0], ir)
+                self.assertTrue(split)
+                self.assertEqual(split, self.promises(full[0], forced))
+
+    def test_promise_layout_negative_control(self):
+        # (with the layout of before, by whether the generator's own code tracks identity, the
+        # main program's promises would lack the word that tracking code reads)
+        source = self.generator_crossings()[0]
+        forced, full = self.compile(source, full=True)
+        tracked = self.promises(full[0], forced)
+        with patch.object(lowering, "dynamic_program", lambda: False):
+            ir, generations = self.compile(source)
+        self.assertEqual([g.idevent for g in generations], [""])
+        split = self.promises(generations[0], ir)
+        self.assertEqual(sorted(split), sorted(tracked))
+        self.assertTrue(all(split[k] == tracked[k] - 1 for k in split), (split, tracked))
 
     def test_percent_padding_limits_numeric_boxes(self):
         source = 'from _pystachy_percent import percent_format\nprint(percent_format("%+08d", 7))\n'
@@ -360,8 +391,9 @@ print(literal, left, right)
         self.assertNotIn("@g.right.box", ir)
 
     def test_numbers_and_objects_cross_by_value(self):
-        # Each crossing alone: a number, an object, a function or a field of the code that does
-        # not track identity reaching code that does, or the reverse, in one pass that keeps the split
+        # Each crossing alone: a number, an object, a function, a field or a generator of the code
+        # that does not track identity reaching code that does, or the reverse, in one pass that
+        # keeps the split
         programs = [
             "n = int('1000')\nscopelib.keep(n)\n",
             "def f(x: int) -> None:\n    scopelib.keep(x)\nf(1000)\n",
@@ -374,6 +406,8 @@ print(literal, left, right)
             "print(scopelib.call(lambda s: len(s), 'x'))\n",
             "def f(x: int) -> int:\n    return x\nscopelib.keep(f)\n",
             "print(scopelib.total([int('1000')]))\n",
+            "def g():\n    yield int('1000')\nprint(scopelib.first(g()))\n",
+            "def g():\n    yield int('1000')\nscopelib.keep(g())\n",
         ]
         for body in programs:
             with self.subTest(body=body):
@@ -382,23 +416,19 @@ print(literal, left, right)
                 self.assertIn("", generators[0].idoff)
                 self.assertNotIn("scopelib", generators[0].idoff)
 
-    def test_storage_crossings_track_identity_everywhere(self):
-        # Each crossing alone: a generator of numbers, whose promise keeps a number's companion
-        # in tracking code, from code that does not track identity
-        programs = [
-            ("def g():\n    yield int('1000')\nprint(scopelib.first(g()))\n", "call of scopelib$first()"),
-            ("def g():\n    yield int('1000')\nscopelib.keep(g())\n", "generator as an Any value"),
-        ]
-        for body, why in programs:
-            with self.subTest(body=body):
-                _, generators = self.compile("import scopelib\n" + body)
-                self.assertEqual(len(generators), 2)
-                self.assertTrue(generators[0].idevent.startswith(why), generators[0].idevent)
-                self.assertTrue(generators[1].idfull)
-                self.assertEqual(generators[1].idoff, {})
+    def test_exception_class_value_calls_track_identity_everywhere(self):
+        # an exception class value, which may be one of tracking code's classes, called with a
+        # number in code that does not track identity
+        body = "def build(k: type[Exception], n: int) -> Exception:\n    return k(n)\nprint(str(build(ValueError, int('1000'))))\n"
+        _, generators = self.compile("import scopelib\n" + body)
+        self.assertEqual(len(generators), 2)
+        self.assertEqual(generators[0].idevent, "call of an exception class value")
+        self.assertTrue(generators[1].idfull)
+        self.assertEqual(generators[1].idoff, {})
 
     def test_fallback_compiles_as_full_tracking_does(self):
-        source = "import scopelib\n" + COUNTER + "def steps():\n    yield c.pos\n    yield c.n\nprint(scopelib.first(steps()))\n"
+        source = ("import scopelib\n" + COUNTER + "def build(k: type[Exception], n: int) -> Exception:\n"
+                  "    return k(n)\nprint(str(build(ValueError, c.pos)))\n")
         ir, generators = self.compile(source)
         self.assertTrue(generators[-1].idfull)
         full, _ = self.compile(source, full=True)
@@ -409,17 +439,6 @@ print(literal, left, right)
         ir, generators = self.compile("# pystachy: dynamic-any\n" + COUNTER)
         self.assertEqual([g.idoff for g in generators], [{}])
         self.assertIn("%C.Counter = type {i64, i64, ptr, ptr}", ir)
-
-    def test_dropping_the_crossing_checks_is_detected(self):
-        # Without identity_call's check, a generator of numbers passed to tracking code would
-        # keep no companions.
-        def no_check(self, f):
-            return None
-
-        with patch.object(gen, "dynamic_identity_call", no_check):
-            with self.assertRaises(AssertionError):
-                IdentityScopeTests().test_storage_crossings_track_identity_everywhere()
-
 
 
 INERTLIB = """# pystachy: identity-inert
@@ -694,15 +713,17 @@ print(p.step('def'), inertlib.decode('1000'))
 
     def test_unhinted_crossings_skip_the_closure_without_hints(self):
         # A main program that does not opt in imports trackmod, which does and which imports the
-        # hinted inertlib. main's generator of numbers reaching trackmod crosses between two unhinted modules,
-        # which the closure without hints splits alike: the driver tracks identity everywhere at
-        # once (#1804). trackmod's call that inertlib's hint rejects still tries that closure.
+        # hinted inertlib. main's call of an exception class value with a number is code of an
+        # unhinted module, which the closure without hints splits alike: the driver tracks
+        # identity everywhere at once (#1804). trackmod's call that inertlib's hint rejects still
+        # tries that closure.
         trackmod = ("# pystachy: dynamic-any\nfrom typing import Any, Iterator\nimport inertlib\nkept: list[Any] = []\n\n"
                     "def keep(x: Any) -> None:\n    kept.append(x)\n\n"
                     "def number(text: str) -> int:\n    return inertlib.sequence(text)[0]\n\n"
                     "def first(it: Iterator[int]) -> int:\n    return next(it)\n")
         cases = [
-            ("def g():\n    yield int('1000')\nprint(trackmod.first(g()))\n", "call of trackmod$first()", [(True, False), (True, True)]),
+            ("def build(k: type[Exception], n: int) -> Exception:\n    return k(n)\nprint(str(build(ValueError, int('1000'))))\n",
+             "call of an exception class value", [(True, False), (True, True)]),
             ("print(trackmod.number('1000'))\n", "hinted call of inertlib$sequence()", [(True, False), (False, False)]),
         ]
         for body, why, tiers in cases:

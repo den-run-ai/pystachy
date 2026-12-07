@@ -100,9 +100,11 @@ def gen_identity_modules(self, mods: list[Mod]) -> None:
     # hints (identity_inert and the crossing checks below), lib's range, object and
     # iterator modules included where they use them (Mod.deps). The others (idoff) keep their
     # classes' layouts and their functions' code: no box slots, companions or snapshots. Their
-    # values reach tracking code only through the crossings identity_call, identity_global,
-    # identity_field and identity_box check; one that could carry a number's identity makes
-    # the driver compile the program again with every module tracking (idfull), as before.
+    # values reach tracking code only through the crossings identity_call, identity_global
+    # and identity_field check (an Any value they make holds a number by value, as a new
+    # object, and an object's numeric generator's items cross so too); one that could carry a
+    # number's identity makes the driver compile the program again with every module tracking
+    # (idfull), as before.
     self.idoff = {}
     self.idhint = {}
     if self.rtmode or self.idfull or not dynamic_program():
@@ -214,32 +216,6 @@ def gen_identity_free(self, t: str) -> bool:
     return False
 
 
-def gen_identity_channel(self, t: str, seen: list[str]) -> bool:
-    # may a value of type t reach a generator whose items hold numbers: its promise keeps an item's
-    # companion only where its generator function's code tracks identity, and dynamic iteration
-    # (@dyn.next) reads one, so such a generator must not cross identity_modules' split, also
-    # inside an object of the program's classes (a field of its class or of a class deriving from
-    # it), a container or a tuple that crosses as itself (identity_crosses, identity_box)
-    u = unopt(t)
-    if u in seen:
-        return False
-    if is_gen(u):
-        return not self.identity_free(gelem(u))
-    inner = seen + [u]
-    if u in self.classes:
-        return any(self.identity_channel(ft, inner) for c in self.classes.values() if self.derives(c.name, u) for ft in c.ftypes.values())
-    if u.startswith("rec["):
-        expanded = self.rec_type(u)
-        return expanded != u and self.identity_channel(expanded, inner)
-    if is_union(u):
-        return any(self.identity_channel(m, inner) for m in umembers(u))
-    if is_list(u) or is_dict(u) or is_set(u) or is_tuple(u) or is_vtuple(u):
-        return any(self.identity_channel(x, inner) for x in targs(u))
-    if is_kw(u):
-        return any(self.identity_channel(x, inner) for x in kw_types(u))
-    return False
-
-
 def gen_identity_inert(self, t: str, seen: list[str], handle: bool = False, value: bool = True, objects: bool = False) -> bool:
     # May a value of type t cross a hinted boundary: what holds no number's identity crosses as
     # it is, and a number where it is a value (value: a call's argument or result, a field's or a
@@ -259,12 +235,14 @@ def gen_identity_inert(self, t: str, seen: list[str], handle: bool = False, valu
     if numeric_identity(u):
         return value
     if u in self.classes:
-        # (an object that may reach a numeric generator does not cross as a handle: identity_channel)
-        return (objects and not self.identity_channel(u, [])) or (handle and self.classes[u].mod in self.idhint)
+        return objects or (handle and self.classes[u].mod in self.idhint)
     if objects and (u in ["file", "exc", "exctype", "env"] or is_clsval(u) or is_fn(u) or is_callable(u)):
         return True  # (other handles: a function keeps the program's calling convention, identity_abi)
     if objects and is_gen(u):
-        return self.identity_inert(gelem(u), seen + [u], False, False, objects)  # (a number's promise is its companion)
+        # (a numeric generator's promise has room for an item's companion in every module of a
+        # program that uses dynamic Any, which code that does not track identity leaves null:
+        # lowering's promise_slots; so its items cross by value, as a list's do)
+        return self.identity_inert(gelem(u), seen + [u], False, objects, objects)
     if u.startswith("rec["):
         expanded = self.rec_type(u)
         return expanded != u and self.identity_inert(expanded, seen + [u], False, False, objects)
@@ -343,30 +321,6 @@ def gen_identity_field(self, ci: ClassInfo, t: str, store: bool) -> None:
     if self.identity_crosses(t, here):
         return
     self.identity_event(f"attribute of {ci.name}", False)
-
-
-def gen_identity_box(self, v: Val, t: str) -> None:
-    # v, of type t, made a dyn value (dyn_box), where a module does not track identity: a number
-    # of such code is a new object, as one that crosses into tracking code by value is
-    # (identity_inert), and an object of the program's classes keeps its own: its class's
-    # layout says which of its fields an Any value's reads find a companion in (ClassInfo.fbox),
-    # whichever code made it or reads it; a number of a field without one is a new object there
-    here = self.fn_home(self.curfn)
-    if t in self.classes and len(self.idoff) > 0:
-        # An object that may reach a numeric generator (identity_channel) keeps none of its
-        # crossings: made an Any value by code that does not track identity, or anywhere if a
-        # class it may be of is such code's, also by a dispatcher whose code is no module's
-        # (here "?"), reading it from another object's field
-        split = (here != "?" and here in self.idoff) or any(c.mod in self.idoff for c in self.classes.values() if self.derives(c.name, t))
-        if split and self.identity_channel(t, []):
-            self.identity_event(f"{t} object holding a generator as an Any value")  # (as before by-value crossings)
-    if here == "?" or here not in self.idoff:
-        return
-    hinted = here in self.idhint
-    if is_gen(t) and not self.identity_free(gelem(t)):
-        # Dynamic iterator dispatch must not interpret an untracked numeric
-        # promise as a box. Nested generators can expose that channel later.
-        self.identity_event("generator as an Any value", hinted)
 
 
 def gen_rtdata(self, sym: str) -> str:
@@ -1759,8 +1713,6 @@ def gen_dyn_box(self, v: Val) -> Val:
         return self.refl_class_value(builtin_class)
     if is_clsval(unopt(t)):
         return self.class_value_box(v)
-    if len(self.idoff) > 0:
-        self.identity_box(v, t)  # (where a module's code does not track numeric identity)
     if t == "None" or t == NONEVAR or (is_opt(t) and v.v == "null"):
         # A known None can have its parameter's optional type after coercion. Do not
         # emit a union tag or payload read of literal null, even in a dead branch.

@@ -367,11 +367,11 @@ with patch.object(Gen, 'lower_program', forbidden), patch.object(Gen, 'lower_mod
         for footprint in final["footprints"].values():
             self.assertEqual(footprint["status"], "completed")
 
-    def test_generator_holder_reports_actual_full_graph_fallback(self):
-        # An object holding a numeric generator does not cross by value: the
-        # generator's promise keeps companions only where its code tracks identity
+    def test_generator_holder_crosses_identity_split_by_value(self):
+        # An object holding a numeric generator crosses as itself: the generator's promise has
+        # room for an item's companion in every module, which the main module's code leaves null
         self.source("# pystachy: dynamic-any\nfrom typing import Any\n\n\ndef first(x: Any) -> Any:\n"
-                    "    a = next(x.it)\n    b = next(x.it)\n    return a is b\n", "genholder.py")
+                    "    a = next(x.it)\n    b = next(x.it)\n    return a + b\n", "genholder.py")
         program = self.source("from typing import Iterator\nfrom genholder import first\n\n\n"
                               "def count(n: int) -> Iterator[int]:\n    value = n + 1000\n"
                               "    yield value\n    yield value\n\n\nclass Holder:\n"
@@ -383,18 +383,39 @@ with patch.object(Gen, 'lower_program', forbidden), patch.object(Gen, 'lower_mod
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual((destination / "llvm.ll").read_bytes(), ordinary.stdout)
         attempts = self.report(destination)["attempts"]
+        self.assertEqual(len(attempts), 1)
+        boundary = attempts[0]["dynamic_boundary"]
+        self.assertIsNone(boundary["fallback_reason"])
+        self.assertFalse(boundary["full_graph_fallback"])
+        self.assertFalse(next(m for m in boundary["modules"] if m["name"] == "")["tracks_numeric_identity"])
+        self.assertTrue(next(m for m in boundary["modules"] if m["name"] == "genholder")["tracks_numeric_identity"])
+
+    def test_hinted_numeric_list_reports_actual_fallback(self):
+        # A numeric list in an identity-inert module's own code still discards the hint: the
+        # report names the reason, and the final attempt tracks the module
+        self.source("# pystachy: identity-inert\n\n\ndef observes() -> bool:\n"
+                    "    value = float(\"nan\")\n    items = [value]\n"
+                    "    return value in items and items == [value]\n", "inertlist.py")
+        program = self.source("# pystachy: dynamic-any\nimport inertlist\n\nprint(inertlist.observes())\n")
+        ordinary = self.ordinary_ir(program)
+        self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
+        completed, destination = self.inspect(program, args=("--function", "no_matching_function"))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual((destination / "llvm.ll").read_bytes(), ordinary.stdout)
+        attempts = self.report(destination)["attempts"]
         initial, final = [attempt["dynamic_boundary"] for attempt in (attempts[0], attempts[-1])]
-        self.assertEqual(initial["fallback_reason"], "Holder object holding a generator as an Any value")
+        self.assertEqual(initial["fallback_reason"], "numeric list in an identity-inert module")
         self.assertEqual(attempts[0]["status"], "retry")
-        self.assertFalse(next(m for m in initial["modules"] if m["name"] == "")["tracks_numeric_identity"])
-        self.assertTrue(final["full_graph_fallback"])
-        self.assertTrue(all(module["tracks_numeric_identity"] for module in final["modules"]))
-        self.assertFalse(next(m for m in final["modules"] if m["name"] == "")["dynamic_any"])
-        self.assertTrue(next(m for m in final["modules"] if m["name"] == "genholder")["dynamic_any"])
-        self.assertEqual(attempts[-1]["selected_functions"], 0)
+        self.assertTrue(attempts[0]["identity_retry"])
+        self.assertTrue(next(m for m in initial["modules"] if m["name"] == "inertlist")["identity_inert_active"])
+        self.assertEqual(attempts[-1]["status"], "completed")
+        self.assertFalse(final["full_graph_fallback"])
+        module = next(m for m in final["modules"] if m["name"] == "inertlist")
+        self.assertTrue(module["identity_inert_requested"])
+        self.assertFalse(module["identity_inert_active"])
+        self.assertTrue(module["tracks_numeric_identity"])
         for footprint in final["footprints"].values():
             self.assertEqual(footprint["status"], "completed")
-            self.assertGreater(footprint["totals"]["functions"], 0)
             self.assertGreater(footprint["totals"]["numeric_companion_slots"], 0)
 
     def test_library_intrinsics_keep_exact_llvm_when_observed(self):

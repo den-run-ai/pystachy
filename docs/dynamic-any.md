@@ -401,18 +401,19 @@ unpacking remain conservative and may materialize boxes.
 Consumers copy the companion into their own result slot before another resume,
 so later yields or closing the generator cannot overwrite a previous result's
 identity. Promoting integers retain their existing raw high pointer alongside the
-companion. Isolated nontracking modules retain their old raw slots and frame size.
-A generator crossing into tracking code triggers the existing recompilation
-fallback before representations can mix, including erasure to `Any` and nested
-generators. `yield from` can widen a scalar numeric channel to its optional type,
+companion. In a program that uses dynamic `Any`, a numeric generator's promise has room
+for the companion in every module; code that does not track identity leaves it null, and
+tracking code that iterates such a generator, typed or as an `Any` value, boxes each item
+as a new object ([identity scope](#identity-scope)). `yield from` can widen a scalar numeric channel to its optional type,
 preserving the delegated object's identity. Optional integer channels retain their
 checked 64-bit boundary, including in promoting-int modules. Generator returns
 and general numeric union yield channels retain their existing identity limits.
 
 Coverage: `dynany_identity_generator.py`, `dynany_identity_generator_fresh.py`,
-`dynany_identity_generator_protocol.py`, `dynany_identity_generator_scope.py` and
-`python_int_generator_identity.py`, the `dynany_identity_generator_optional*`
-cases and `python_int_generator_optional_identity.py`. The [scoring workload](../bench/generator_identity/README.md)
+`dynany_identity_generator_protocol.py` and `python_int_generator_identity.py`, the
+`dynany_identity_generator_optional*` cases and `python_int_generator_optional_identity.py`;
+the deviations `dynany_identity_generator_scope.py` and
+`dynany_identity_generator_optional_scope.py` cross the identity split. The [scoring workload](../bench/generator_identity/README.md)
 separates typed consumption, actual dynamic observation and repeated aliases.
 
 `yield from` boxes compatible typed yields into an `Any` yield channel, and checks
@@ -1797,14 +1798,18 @@ companions they find consistent, and tracking code boxes an item that has none, 
 companion null or the box of the stored object, so a later read never finds an older object
 ([test](../tests/programs/inference/dynany_identity_scope_stores.py)).
 
-A generator that yields numbers still compiles the program again from the start with every module
-tracking identity, which gives the same IR as before this split: its promise keeps the number's
-companion in tracking code, which such a generator of the other code would not fill. So does an
-object that may reach one, in a field of its class or of a class deriving from it, directly or
-through another object, a container or a tuple: it does not cross as itself
+A generator that yields numbers crosses as itself and its items by value: in a program that
+uses dynamic `Any`, its promise has room for an item's companion in every module, which that
+code leaves null, so tracking code that iterates it boxes each item as a new object
+([deviation](../tests/deviations/dynany_identity_generator_scope.py)). That holds wherever it
+reaches tracking code: in an object's field, directly or through another object
 ([test](../tests/programs/inference/dynany_identity_scope_generators.py),
 [nested](../tests/programs/inference/dynany_identity_scope_generators_nested.py),
-[subclass](../tests/programs/inference/dynany_identity_scope_generators_subclass.py)).
+[subclass](../tests/programs/inference/dynany_identity_scope_generators_subclass.py)), or from
+a function, method or `__iter__` called as an `Any` value
+([function](../tests/programs/inference/dynany_identity_scope_generator_function.py),
+[method](../tests/programs/inference/dynany_identity_scope_generator_method.py),
+[`__iter__`](../tests/programs/inference/dynany_identity_scope_generator_iter.py)).
 
 Without an identity-inert hint, a program whose main module opts in, or whose every
 module a module that opts in imports, is unaffected; one
