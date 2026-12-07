@@ -3026,7 +3026,7 @@ def gen_guess(self, e: Node, f: FnInfo) -> str:
         vs = [v]
         if e.s in self.globalts:
             vs = vs + self.globalts[e.s]
-        if e.s not in asg and len([x for x in vs if self.int_policy(x.line) or self.dyn_policy(x.line)]) == 0:
+        if e.s not in asg and len([x for x in vs if self.int_policy(x.line)]) == 0:
             if len(self.guessing) == 0:
                 self.globguess = {}  # (each guess of a constant's value starts afresh: see below)
             if e.s in self.globguess:
