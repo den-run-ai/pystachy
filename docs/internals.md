@@ -131,7 +131,8 @@ restart from a later stage, not one avoided. Handlers, identity events, a failed
 normalizing that read another fact and anything normalizing raises still start from the load
 or from prepare's start.
 `tools/compiler_state_backout.py --decl --state` checks over the corpus that a round starts
-from the state a restart reaches there. Captured
+from the state a restart reaches there; its `--ungated` control takes the mark although
+normalizing read a fact, and must differ. Captured
 diagnostics belong to the observer and retain a copy of their context across internal retries.
 
 Ordinary single-inheritance hierarchies carry a class tag. Base-typed instance-method calls

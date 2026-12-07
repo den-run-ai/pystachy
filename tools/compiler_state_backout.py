@@ -28,12 +28,15 @@ must be one that gen_normal_carry carries (CARRIED, read from its source). With 
 compile takes each of those attempts as the compiler did before rounds, normalizing again, and the
 state at every arrival at mark A (the Gen, the program's modules and the compiler's module tables)
 must be the same in both: so no product of normalizing is missing from a round, and nothing after
-the mark changed one.
+the mark changed one. Prepare takes no mark where normalizing read a fact that a restart may change
+(program.py's gen_prepare_program); --ungated takes it there all the same, a negative control.
 
-usage: python3 -I tools/compiler_state_backout.py [--round|--admit|--decl [--state]] [--jobs N] [--control] PROGRAM...
+usage: python3 -I tools/compiler_state_backout.py [--round|--admit|--decl [--state]] [--jobs N] [--control|--ungated] PROGRAM...
   --control  negative control: nothing is taken back but the frame (bodies) or nothing at all
              (--round, --admit), or a round starts without one of normalizing's products, the
              optimizations on (--decl), so programs whose work makes anything must differ
+  --ungated  negative control (--decl): prepare takes mark A where normalizing read a fact, so a
+             program whose restart changes that fact must differ from restarts (--state)
 Prints a line per program that differs and a count; exits 1 if any differs.
 """
 from __future__ import annotations
@@ -209,7 +212,7 @@ def digests(g, mods):
     return out
 
 
-def child(how, path, round_, state, control, admit=False, decl=False):
+def child(how, path, round_, state, control, admit=False, decl=False, ungated=False):
     # (in a fresh process: the compiler keeps module-level counters between compiles)
     sys.path.insert(0, str(ROOT))
     sys.setrecursionlimit(100000)
@@ -253,7 +256,22 @@ def child(how, path, round_, state, control, admit=False, decl=False):
                     self.normal = None  # (the driver then compiles from the start of prepare, as before rounds)
                 raise
 
+        held = {}
+        if ungated:
+            normalize = program.gen_normalize_program
+
+            def normalize_ungated(self, mods, own):
+                # (what normalizing read, hidden from prepare's gate until admission starts)
+                tvdefs = normalize(self, mods, own)
+                held["read"] = (self.hintread, self.hintscan, self.normalfact)
+                self.hintread, self.hintscan, self.normalfact = {}, {}, ""
+                return tvdefs
+
+            program.gen_normalize_program = normalize_ungated
+
         def admit_at_mark(self, mods, own):
+            if "read" in held:
+                self.hintread, self.hintscan, self.normalfact = held.pop("read")
             if not self.rtmode and syntax.WRITING[0]:
                 new = vars(made["new"]())
                 memo = {}
@@ -380,10 +398,10 @@ def child(how, path, round_, state, control, admit=False, decl=False):
     print("JSON " + json.dumps(stats))
 
 
-def run(how, path, round_, state, control, admit=False, decl=False):
+def run(how, path, round_, state, control, admit=False, decl=False, ungated=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYSTACHY_")}
     env["PYSTACHY_IRCHECK"] = "0"
-    flags = (["--round"] if round_ else []) + (["--admit"] if admit else []) + (["--decl"] if decl else []) + (["--state"] if state else []) + (["--control"] if control else [])
+    flags = (["--round"] if round_ else []) + (["--admit"] if admit else []) + (["--decl"] if decl else []) + (["--state"] if state else []) + (["--control"] if control else []) + (["--ungated"] if ungated else [])
     args = [sys.executable, "-I", __file__, "--child", how] + flags + [path]
     done = subprocess.run(args, cwd=ROOT, env=env, capture_output=True, text=True, timeout=1800)
     lines = [ln for ln in done.stdout.splitlines() if ln.startswith("JSON ")]
@@ -395,9 +413,9 @@ def run(how, path, round_, state, control, admit=False, decl=False):
     return out
 
 
-def check(path, round_, state, control, admit=False, decl=False):
+def check(path, round_, state, control, admit=False, decl=False, ungated=False):
     plain = run("plain", path, False, False, False)
-    backout = run("backout", path, round_, state, control, admit, decl)
+    backout = run("backout", path, round_, state, control, admit, decl, ungated)
     problems = []
     if (plain["status"], plain["ir"], plain["stderr"]) != (backout["status"], backout["ir"], backout["stderr"]):
         problems.append(f"compiles differ: {plain['status'][:100]} / {backout['status'][:100]}")
@@ -423,6 +441,7 @@ def main():
     ap.add_argument("--round", action="store_true")
     ap.add_argument("--state", action="store_true")
     ap.add_argument("--control", action="store_true")
+    ap.add_argument("--ungated", action="store_true")
     ap.add_argument("--admit", action="store_true")
     ap.add_argument("--decl", action="store_true")
     ap.add_argument("programs", nargs="+")
@@ -431,15 +450,17 @@ def main():
         ap.error("--state needs --round, --admit or --decl")
     if a.round + a.admit + a.decl > 1:
         ap.error("--round, --admit and --decl are separate checks")
+    if a.ungated and not a.decl:
+        ap.error("--ungated needs --decl")
     if a.child is not None:
-        child(a.child, a.programs[0], a.round, a.state, a.control, a.admit, a.decl)
+        child(a.child, a.programs[0], a.round, a.state, a.control, a.admit, a.decl, a.ungated)
         return 0
     what = "discovers rewound" if a.round else "admissions taken back" if a.admit else "discovers sent back to mark A" if a.decl else "bodies backed out"
     differ = 0
     backouts = 0
     seen = set()
     with concurrent.futures.ThreadPoolExecutor(max_workers=a.jobs) as pool:
-        for path, n, problems, nonfresh in pool.map(lambda p: check(p, a.round, a.state, a.control, a.admit, a.decl), a.programs):
+        for path, n, problems, nonfresh in pool.map(lambda p: check(p, a.round, a.state, a.control, a.admit, a.decl, a.ungated), a.programs):
             backouts += n
             seen |= set(nonfresh)
             if problems:

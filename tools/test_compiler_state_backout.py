@@ -23,6 +23,8 @@ once: IR and messages must match, and with --state the state at each arrival at 
 the one a restart reaches there. Its negative control starts a round without one product. The
 fields gen_normal_carry carries must be the ones that normalizing leaves other than a new Gen
 has them: none more over FIELDS, whose programs together make each, and none fewer in any.
+Where normalizing reads a fact (READS), prepare takes no mark: the restart normalizes again. Its
+negative control (--ungated) takes the mark there all the same, which must differ.
 """
 import ast
 from pathlib import Path
@@ -73,6 +75,9 @@ DECLS = ["tests/programs/classes/builtin_subclass_storage_callable_contextmanage
          "tests/programs/inference/dynany_class_boxes_module.py",
          "tests/errors/inference/alias_dict_value.py",
          "tests/programs/inference/dynany_identity_inert_internal.py"]
+# (normalizing reads the storage join of a recursive alias's Callable, which its restart
+# changes: a round from a mark there kept the alias's members as they were, #1908)
+READS = "tests/programs/classes/builtin_subclass_storage_callable_recursive_alias.py"
 # (programs that together make every product of normalizing: an Iterator[T] base and abstract
 # methods, PEP 695 parameters with defaults and aliases, a generator that reads the handled
 # exception, namedtuple(), a GenericAlias class, __cause__, functools.wraps's tuples, identity
@@ -160,6 +165,17 @@ class Backout(unittest.TestCase):
         self.assertIn("DIFF " + DECLS[0], done.stdout)
         self.assertIn("compiles differ", done.stdout)
         self.assertIn("state g.opts at arrival 2 at mark A", done.stdout)
+
+    def test_no_mark_where_normalizing_read_a_fact(self):
+        done = backout("--decl", "--state", READS)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr[-2000:])
+        self.assertIn("1 of 1 programs compile the same (0 discovers sent back to mark A)", done.stdout)
+
+    def test_control_with_a_mark_where_normalizing_read_a_fact_differs(self):
+        done = backout("--decl", "--state", "--ungated", READS)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr[-2000:])
+        self.assertIn("DIFF " + READS, done.stdout)
+        self.assertIn("compiles differ", done.stdout)
 
     def test_carried_fields_are_the_ones_normalizing_leaves(self):
         # (a field that normalizing leaves and no round carries fails its program: "no round
