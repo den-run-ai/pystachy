@@ -1497,7 +1497,6 @@ static int big_list(List *l) { return l->ids && (l->ids[0] & 3) == BIGIDS && opt
    BIGIDS companion is still only Mpzs until an observer asks for identities. */
 Mpz *pys_rt_lbig(List *l, I i);   /* runtime.py's: item i's Mpz where its slot holds -2**63 and a companion has one */
 static inline Mpz *lbig(List *l, I i) { return pys_rt_lbig(l, i); }
-static Big litem(List *l, I i) { Mpz *m = lbig(l, i); Big r = {m ? 0 : l->a[i], m}; return r; }   /* l[i] as a promoting int */
 /* A promoting int in a descriptor walk (descriptor J) is a pointer to two words, its slot and its
    Mpz: the value and null where it fits, else -2**63 and the Mpz, as the box of an int | None of a
    module that opts in holds it (pys_big_box; -2**63 itself has a null Mpz). A fixed tuple holds its
@@ -2605,8 +2604,7 @@ void pys_list_reverse(List *l);                /* runtime.py's */
    comparison that may raise), undoes reverse='s reversal and gives the list its array back. What it
    needs is in a record on the heap (Undo), so that it can run when the sort's frame is gone, and
    the merges find it in a static (keep_u): a program without try or with makes none, and its sort
-   calls none of these. The promoting ints' sorts (big_sort, big_ranks) stay with promoting ints,
-   and take/give with their unwind action (untake). */
+   calls none of these. So do take/give with their unwind action (untake). */
 typedef struct Undo {                               /* for sort_undo: the list, its item array, length, */
   List *l; I *a, n, cap; int rev;                   /* capacity and reverse=; the notes fs[:fn], the */
   I *fd, *fs, fn;                                   /* items only in the buffer, and fd, where they go back; */
@@ -2642,65 +2640,6 @@ List *pys_list_keyed(List *l, List *keys, I taken);
 void pys_list_unkey(List *l, List *p);
 List *pys_list_take(List *l);
 void pys_list_give(List *t);
-static I big_cmp_items(const Big *x, const Big *y) { return pys_big_cmp(x->lo, x->hi, y->lo, y->hi); }
-static void big_sift(Big *v, I i, I n) {   /* heapsort's sift of v[i] down the max-heap v[0, n) */
-  for (I c; (c = 2 * i + 1) < n; i = c) {
-    if (c + 1 < n && big_cmp_items(&v[c], &v[c + 1]) < 0) c++;
-    if (big_cmp_items(&v[i], &v[c]) >= 0) return;
-    Big t = v[i]; v[i] = v[c]; v[c] = t;
-  }
-}
-static List *big_ranks(List *k) {   /* k's ints, some past 64 bits (BIGIDS), as their ranks: 64-bit ints in their order */
-  I n = k->len, m = 0;
-  if (n > INT64_MAX / (I)sizeof(Big)) oom();
-  Big *v = pys_alloc(n * sizeof(Big));        /* (scanned: Mpz pointers) */
-  for (I i = 0; i < n; i++) v[i] = litem(k, i);
-  for (I i = n / 2; i--;) big_sift(v, i, n);   /* (an int's comparisons run no code of the program's) */
-  for (I i = n; i-- > 1;) { Big t = v[0]; v[0] = v[i]; v[i] = t; big_sift(v, 0, i); }
-  for (I i = 0; i < n; i++) if (!m || big_cmp_items(&v[i], &v[m - 1])) v[m++] = v[i];
-  List *r = pys_list_new_atomic(n);
-  for (I i = 0; i < n; i++) {
-    Big x = litem(k, i); I lo = 0, hi = m - 1;
-    while (lo < hi) { I mid = lo + (hi - lo) / 2; if (big_cmp_items(&v[mid], &x) < 0) lo = mid + 1; else hi = mid; }
-    r->a[i] = lo;
-  }
-  r->len = n; return r;
-}
-static void big_merge_sort(Mpz **v, Mpz **t, I n) {   /* v[0, n) by value, through t (n slots) */
-  for (I w = 1; w < n; w *= 2) {
-    for (I lo = 0; lo < n; lo += 2 * w) {
-      I mid = lo + w < n ? lo + w : n, hi = lo + 2 * w < n ? lo + 2 * w : n, i = lo, j = mid, k = lo;
-      while (i < mid && j < hi) t[k++] = pys_mpz_cmp(v[j], v[i]) < 0 ? v[j++] : v[i++];
-      while (i < mid) t[k++] = v[i++];
-      while (j < hi) t[k++] = v[j++];
-    }
-    memcpy(v, t, n * sizeof(Mpz *));
-  }
-}
-static void big_sort(List *l, Str *d, I reverse) {
-  /* sort() of a list of ints that holds some past 64 bits (BIGIDS): those that are negative go
-     before every 64-bit int and the others after them, so the 64-bit ints sort as before and
-     only the others are compared as Mpzs. (An int's comparisons run no code of the program's,
-     and equal ints cannot be told apart, so this order is the sort's.) */
-  I n = l->len, k = 0, nb = 0, neg = 0, *ids = l->ids;
-  if (n > INT64_MAX / (I)(2 * sizeof(Mpz *))) oom();
-  Mpz **b = pys_alloc(2 * n * sizeof(Mpz *));   /* (scanned: the Mpzs, then the merge's room) */
-  for (I i = 0; i < n; i++) {
-    Mpz *m = lbig(l, i);
-    if (m) { b[nb++] = m; neg += m->size < 0; } else l->a[k++] = l->a[i];
-  }
-  l->len = k; l->ids = NULL; pys_rt_sort_items(l, d, 0); l->len = n; l->ids = ids;
-  big_merge_sort(b, b + nb, nb);
-  memmove(l->a + neg, l->a, k * 8);
-  for (I i = 0; i < n; i++) {
-    Mpz *m = i < neg ? b[i] : i >= neg + k ? b[i - k] : NULL;
-    if (m) l->a[i] = INT64_MIN;
-    ids[i + 1] = (I)m;
-  }
-  if (reverse) { rev(l->a, n); rev(ids + 1, n); }
-}
-void pys_rt_big_sort(List *l, Str *d, I reverse) { big_sort(l, d, reverse); }
-List *pys_rt_big_ranks(List *k) { return big_ranks(k); }
 /* key= sorts records of the keys and the items (runtime.py's pys_list_keyed). xs.sort(key=f) gives
    its items up while compiled code calls f on each (pys_list_take), as CPython's list does: it
    looks empty meanwhile, a change to it makes the sort fail afterwards (pys_list_give), and a raise
