@@ -608,7 +608,7 @@ class Observer:
 
     def program_wrapper(self, original):
         def wrapped(gen, *args, **kwargs):
-            from src.pystachy_compiler.diagnostics import NeedSliceEH, Rejoin
+            from src.pystachy_compiler.diagnostics import Rejoin
             self.before, self.after = [], []
             self.gen = gen
             self.captured_before = False
@@ -630,9 +630,8 @@ class Observer:
                     result = ""
                 else:
                     result = original(gen, *args, **kwargs)
-            except Rejoin as retry:
-                reason = ("dynamic slice iterator acquisition requires exception handling" if isinstance(retry, NeedSliceEH)
-                          else "compiler requested a fresh semantic attempt")
+            except Rejoin:
+                reason = "compiler requested a fresh semantic attempt"
                 self.attempt.update(status="retry", reason=reason,
                                     new_type_hints=len(gen.newhints), declined_methods=len(gen.newx),
                                     identity_retry=bool(gen.idevent))
@@ -941,8 +940,8 @@ def worker(args) -> int:
         # (pystachy ext: the program is the extension module named after its file, whose LLVM
         # module ir prints, as ext compiles it before building the shared library)
         def as_extension(original):
-            def compile_program(path, src, dirs, ext, backend=None):
-                return original(path, src, dirs, extension_name(path), backend)
+            def compile_program(path, src, dirs, ext, backend=None, target=""):
+                return original(path, src, dirs, extension_name(path), backend, target)
             return compile_program
         observer.wrap(driver, "compile_program", as_extension)
     start = time.monotonic()

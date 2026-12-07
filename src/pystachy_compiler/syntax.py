@@ -23,7 +23,7 @@ class Node:
         self.outer = ""
         self.depth = 1  # levels of nodes from this one down, as mk counted them
         self.made = False  # a name the compiler makes (a comprehension's variable or f-string helper)
-        self.memo = 0  # an item of a display: where Gen.dmemo remembers its dry-run type, + 1 (Gen.dyn_dry)
+        self.memo = 0  # where Gen.dmemo remembers facts of this node for its statement, + 1 (Gen.dyn_memo)
         # a tuple display that the source writes (the parser's, not one the compiler makes):
         # CPython's compiler makes one of literals a constant of its module (Gen.tuple_const)
         self.src = False
@@ -116,8 +116,14 @@ def put_memo(n: Node, memo: int) -> None:
 
 def undo_writes() -> None:
     # the tree as its loader built it, before the writes WRITES logged
+    undo_writes_to(0)
+
+
+def undo_writes_to(mark: int) -> None:
+    # the tree as it was before the writes WRITES logged from mark on (Gen.tried_back: those of
+    # a function body compiled again)
     j = len(WRITES) - 1
-    while j >= 0:
+    while j >= mark:
         w = WRITES[j]
         if w.what == W_KIDS:
             w.n.kids = w.old
@@ -137,7 +143,8 @@ def undo_writes() -> None:
         else:
             w.n.memo = w.i
         j -= 1
-    WRITES.clear()
+    while len(WRITES) > mark:
+        WRITES.pop()
 
 
 def private_name(name: str, cls: str, only: list[str]) -> str:
