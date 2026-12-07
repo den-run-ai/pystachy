@@ -386,6 +386,31 @@ def gen_class_value_isinst(self, v: Val, k: Val, known: bool) -> Val:
     return Val(self.phi(ph), "bool")
 
 
+def gen_class_value_union_typeof(self, t: Node) -> bool:
+    # is t type(x) (or x.__class__) of an object x of a union of ordinary classes
+    x: Node | None = None
+    if t.kind == "call" or (t.kind == "attr" and t.s == "__class__"):
+        x = self.refl_typeof(t)
+    if x is None:
+        return False
+    xt = self.dry(x)
+    return is_union(unopt(xt)) and self.class_value_objects(xt)
+
+
+def gen_class_value_held(self, v: Val) -> Val:
+    # Any value v as isinstance()'s second argument: the class object it holds (type[object]),
+    # else None, which raises CPython's TypeError where the test unwraps it. A tuple of classes
+    # held as an Any value is not supported: it raises NotImplementedError rather than the
+    # TypeError CPython would not raise
+    tup = self.label()
+    other = self.label()
+    self.cbr(self.dyn_test(v, ["vtuple[dyn]"]), tup, other)
+    self.place(tup)
+    self.raise_("NotImplementedError", self.sconst("isinstance() of a tuple held as an Any value is not supported: pass the tuple of classes itself"))
+    self.place(other)
+    return self.dyn_class_object(v)
+
+
 def gen_dyn_class_object(self, v: Val) -> Val:
     # the class object (type[object], its record) that Any value v holds, else None: a value that
     # is no class, which issubclass() raises CPython's TypeError for where it checks it
@@ -521,7 +546,10 @@ def gen_class_value_dynamic(self, t: Node) -> bool:
     if t.kind == "name":
         if t.s not in self.ltype and (t.s in self.classes or t.s not in self.gtypes):
             return False
-        return is_clsval(unopt(self.static_type(t)))
+        # (or an Any value, in a module that opts in to dynamic Any: the class it may hold, see
+        # class_value_held; any other value raises CPython's TypeError there)
+        st = unopt(self.static_type(t))
+        return is_clsval(st) or (st == "dyn" and self.dyn_policy(self.line))
     if t.kind == "ifexp":
         for k in t.kids[1:]:
             named = k.kind == "name" and k.s not in self.ltype and self.class_value_named(k.s)
@@ -542,13 +570,16 @@ def gen_class_value_dynamic(self, t: Node) -> bool:
             # (type(x) of another value: its builtin class's class object, class_value_type;
             # type(None) names NoneType, which the static test decides)
             return xt != "None" and xt != "dyn" and xt != "exc" and unopt(xt) != "exctype" and unopt(xt) not in self.classes
-        # (where a module opts in to dynamic Any, type(x) may be a class box: class_value_typed)
-        return not self.dyn_policy(self.line) or is_clsval(unopt(self.dry(t)))
+        # (where a module opts in to dynamic Any, type(x) may be a class box: class_value_typed,
+        # whose class class_value_held reads)
+        return not self.dyn_policy(self.line) or is_clsval(unopt(self.dry(t))) or self.dry(t) == "dyn"
     if t.kind == "attr" and t.kids[0].kind == "name" and self.dotted(t) == "":
         o = unopt(self.static_type(t.kids[0]))
         return o in self.classes and t.s not in self.classes[o].methods and is_clsval(unopt(self.classes[o].ftypes.get(t.s, "")))
     if (t.kind == "call" or t.kind == "index" or (t.kind == "attr" and t.s != "__class__")) and self.dotted(t) == "" and not self.puretype(t, False):
-        return is_clsval(unopt(self.dry(t)))
+        # (an Any value too, kinds[0] of a list[Any], where a module opts in to dynamic Any)
+        dt = unopt(self.dry(t))
+        return is_clsval(dt) or (dt == "dyn" and self.dyn_policy(self.line))
     return False
 
 

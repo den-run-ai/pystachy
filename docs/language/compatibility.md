@@ -394,6 +394,9 @@ names' limits on class objects and on new attributes stay
 typed `vars()` does not know, or of one holding a typed container that cannot become an `Any`
 value raise `NotImplementedError`, where CPython gives its `__dict__`
 ([cases](../../tests/deviations/dynany_vars_limits.py)).
+`isinstance(x, k)` where `Any` value `k` holds a tuple of classes raises `NotImplementedError`,
+where CPython tests each class; the tuple written as the argument is supported
+([case](../../tests/deviations/dynany_isinstance_any_tuple.py)).
 
 `send()` through `Any` of a value other than `None` to a generator whose send type is `None` (no
 `Generator[Y, S, R]` annotation) raises `TypeError` where a generator function of its type uses a

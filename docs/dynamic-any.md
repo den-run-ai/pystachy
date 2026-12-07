@@ -598,9 +598,12 @@ Outside these paths, an uncompiled initializer, a new nominal argument layout,
 or a default that cannot bind raises `NotImplementedError` if selected. Builtin
 classes, class templates, dataclasses, NamedTuples, decorated or variadic
 initializers, `__init__` stored as class data, and custom `__new__` remain outside
-this construction path. Runtime class creation, metaclasses, writable class
-dictionaries and classes held as the second argument of `isinstance` also remain
-unsupported. Overrides of `__module__` and `__qualname__` must be fixed literal
+this construction path. Runtime class creation, metaclasses and writable class
+dictionaries also remain unsupported. `isinstance()` takes as its second argument an
+`Any` value that holds a class: a variable, a parameter, an item of a `list[Any]` or
+`type(x)` of one (`tests/programs/classes/dynany_isinstance_any_class.py`). A value that
+holds no class raises CPython's `TypeError`, and a tuple of classes held as an `Any` value
+raises `NotImplementedError` (`tests/deviations/dynany_isinstance_any_tuple.py`). Overrides of `__module__` and `__qualname__` must be fixed literal
 strings. Computed overrides or later writes to `__name__`, `__qualname__` or
 `__module__` are rejected for a stored class value, or raise `NotImplementedError`
 when reached through a dynamic type query.

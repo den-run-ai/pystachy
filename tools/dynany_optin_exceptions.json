@@ -58,20 +58,6 @@
       "issue": "https://github.com/den-run-ai/pystachy/issues/777"
     },
     {
-      "case": "tests/programs/classes/class_value_complex.py",
-      "mode": "jit",
-      "diagnostic": "tests/programs/classes/class_value_complex.py:8: error: isinstance() is only supported with the builtin types and classes as its second argument",
-      "reason": "With the pragma the entry module opts in to dynamic Any, where type(x) gives a class box, an Any value, as it did before class objects were typed, and isinstance() takes no Any value as its second argument; the unchanged program passes.",
-      "issue": "https://github.com/den-run-ai/pystachy/issues/9"
-    },
-    {
-      "case": "tests/programs/classes/class_value_complex.py",
-      "mode": "aot",
-      "diagnostic": "tests/programs/classes/class_value_complex.py:8: error: isinstance() is only supported with the builtin types and classes as its second argument",
-      "reason": "With the pragma the entry module opts in to dynamic Any, where type(x) gives a class box, an Any value, as it did before class objects were typed, and isinstance() takes no Any value as its second argument; the unchanged program passes.",
-      "issue": "https://github.com/den-run-ai/pystachy/issues/9"
-    },
-    {
       "case": "tests/programs/inference/static_module.py",
       "mode": "jit",
       "diagnostic": "tests/programs/inference/static_module.py:1: error: '# pystachy: static' and '# pystachy: dynamic-any' cannot both apply to a module: static rejects the Any values that dynamic-any makes",
