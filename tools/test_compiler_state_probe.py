@@ -67,6 +67,8 @@ class StateProbeTests(unittest.TestCase):
 
         class FakeGen:
             def __init__(self):
+                self.admitted_named = False
+                self.rounds = 0  # (discover's code compiled again in place: Gen.discover_again)
                 self.newhints = {}
                 self.newx = {}
                 self.newwant = {}
@@ -133,6 +135,8 @@ class StateProbeTests(unittest.TestCase):
 
         class FakeGen:
             def __init__(self):
+                self.admitted_named = False
+                self.rounds = 0  # (discover's code compiled again in place: Gen.discover_again)
                 self.gtypes = {}
                 generations.append(self)
 
@@ -373,6 +377,8 @@ class StateProbeTests(unittest.TestCase):
 
         class FakeGen:
             def __init__(self):
+                self.admitted_named = False
+                self.rounds = 0  # (discover's code compiled again in place: Gen.discover_again)
                 self.newhints = {}
                 self.newx = {}
                 self.newwant = {}
@@ -422,6 +428,8 @@ class StateProbeTests(unittest.TestCase):
 
         class FakeGen:
             def __init__(self):
+                self.admitted_named = False
+                self.rounds = 0  # (discover's code compiled again in place: Gen.discover_again)
                 self.newhints = {}
                 self.newx = {}
                 self.newwant = {}
@@ -465,6 +473,8 @@ class StateProbeTests(unittest.TestCase):
 
         class FakeGen:
             def __init__(self):
+                self.admitted_named = False
+                self.rounds = 0  # (discover's code compiled again in place: Gen.discover_again)
                 self.newhints = {}
                 self.newx = {}
                 self.newwant = {}

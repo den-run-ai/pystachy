@@ -24,12 +24,19 @@ def first(values: list[int]) -> int:
 
 print(total([1, 2, 3]), first([]))
 """
-RETRY = """total = 0
-def add(value: float) -> None:
-    global total
-    total += value
-add(1.5)
-print(total)
+# (a field that __init__ types int, which a method template then gives a float: a join the
+# program is still compiled again for, where a local's or a global's is joined in place)
+RETRY = """class Total:
+    def __init__(self, value: int) -> None:
+        self.value = value
+
+    def add(self, value):
+        self.value = value
+
+
+t = Total(0)
+t.add(1.5)
+print(t.value)
 """
 
 # All real compiles run in fresh interpreters. Neither the stage API nor these
@@ -296,7 +303,7 @@ try:
 except diagnostics.Rejoin:
     pass
 else:
-    raise AssertionError('global type widening did not request its fresh attempt')
+    raise AssertionError("a field's type widening did not request its fresh attempt")
 assert g.pipeline.stage == 'prepare'
 assert g.pipeline.active == 'discover'
 assert g.pipeline.history == ['prepare']

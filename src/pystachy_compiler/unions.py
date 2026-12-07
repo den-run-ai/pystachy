@@ -2,9 +2,10 @@
 from __future__ import annotations
 from src.pystachy_compiler.analysis import ann_target
 from src.pystachy_compiler.builtin_bases import bfamily
-from src.pystachy_compiler.diagnostics import dynamic_program, int_lists, where
+from src.pystachy_compiler.diagnostics import where
 from src.pystachy_compiler.ir import Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
+from src.pystachy_compiler.frames import Tried
 from src.pystachy_compiler.names import owner
 from src.pystachy_compiler.syntax import Node, mk
 from src.pystachy_compiler.specs import BIG, BIGOPT, COMPLEXC, FXBIT, NONEVAR, OPTTYPES, PYMETHODS
@@ -1065,6 +1066,8 @@ def gen_stable(self, s: str) -> str:
     # type (or key of types) s for joins' keys, the same in every pass: a class template's
     # specialization in it is named by the types of the call that made it, not by the order
     # that numbered it (Box-2), as each specialization or instance has joins of its own
+    if "-" not in s:
+        return s  # (no specialization: templates.py names each one Box-N, a template's name and a number)
     out = ""
     w = ""
     for ch in s + " ":
@@ -1174,9 +1177,109 @@ def ann_returns(f: FnInfo) -> bool:
     return f.cls == "" or not (f.name.startswith("__") and f.name.endswith("__"))
 
 
+def gen_hint(self, key: str, default: str = "") -> str:
+    # the type a join of an earlier pass found for key (join_hint), or default. Every read of
+    # Gen.hints goes through hint, hint_has and hint_scan, which log the first read of each key
+    # and prefix (hintread, hintscan): a pass that a join ends would compile as this one did up
+    # to the first read of the key it adds, so a span of code that holds that read can be
+    # compiled again with the join where the span starts (#1804)
+    if len(key) > LOGKEY:
+        self.hint_mark(key)  # (logged as a scan of its first LOGKEY characters)
+    elif key not in self.hintread:
+        self.hint_log(key)
+        self.hintread[key] = self.hintn
+        self.hintn += 1
+    return self.hints.get(key, default)
+
+
+def gen_is_declined(self, attempt: str) -> bool:
+    # whether an earlier pass declined optional attempt (Gen.xnot, a fact like a join's hint).
+    # Facts are read only through hint, hint_has, hint_scan, local_hint and these three, so that
+    # what reads a fact can be found (tools/test_compiler_state_decline.py holds it; #1804)
+    return attempt in self.xnot
+
+
+def gen_is_wanted(self, attempt: str) -> bool:
+    # whether an earlier pass found that a function needs the narrowing attempt (Gen.xwant)
+    return attempt in self.xwant
+
+
+def gen_last_pass(self) -> bool:
+    # whether this pass may widen no join (Gen.final): what does not fit is reported
+    return self.final
+
+
+def gen_hint_has(self, key: str) -> bool:
+    # whether a join of an earlier pass found a type for key (see hint)
+    if len(key) > LOGKEY:
+        self.hint_mark(key)
+    elif key not in self.hintread:
+        self.hint_log(key)
+        self.hintread[key] = self.hintn
+        self.hintn += 1
+    return key in self.hints
+
+
+def gen_hint_scan(self, prefix: str) -> list[str]:
+    # the keys of the joins of earlier passes that start with prefix (see hint)
+    self.hint_mark(prefix)
+    return [k for k in self.hints if k.startswith(prefix)] if len(self.hints) > 0 else []
+
+
+# The most of a key or prefix that the log of first reads keeps (hintread, hintscan): a template
+# instance's keys hold its argument types, which can be far longer (tools/compilelimits.py). A
+# longer one is logged as a scan of its first LOGKEY characters, which covers it and others: their
+# first reads are then logged earlier than they were made, never later, so fewer spans are
+# compiled again in place, and joins_again counts no such prefix as a function's own
+LOGKEY = 1024
+
+
+def gen_hint_mark(self, prefix: str) -> None:
+    # (a scan of prefix: every key that starts with it is read from here on, see hint)
+    p = prefix[:LOGKEY] if len(prefix) > LOGKEY else prefix
+    if p not in self.hintscan:
+        self.hint_log(p + "*")
+        self.hintscan[p] = self.hintn
+        self.hintn += 1
+
+
+def gen_hint_log(self, key: str) -> None:
+    # where a first read of key (or a prefix's scan, key*) is made: the compiler's stage and the
+    # function being compiled, for tools/inference_restarts.py
+    if key not in self.hintwhere:
+        self.hintwhere[key] = self.pipeline.active + " " + (self.curfn.ll if self.curfn is not None else "")
+
+
+def gen_join_span(self, f: FnInfo, start: Tried) -> None:
+    # the joins found while f was compiled from start (newhints), and whether f's compile made
+    # the first read of each (hint_first): then compiling f again with them, from start, would
+    # give what the program's next pass gives (#1804; recorded for tools/inference_restarts.py)
+    found = [k for k in self.newhints if k not in start.joins]
+    if len(found) == 0:
+        return
+    inside = True
+    for k in found:
+        first = self.hint_first(k)
+        if first >= 0 and first < start.hintmark:
+            inside = False
+    self.joinspans.append(("in " if inside else "out ") + f.ll + " " + " ".join(found))
+
+
+def gen_hint_first(self, key: str) -> int:
+    # when this pass first read key, alone or by a scan of a prefix of it (hint); -1: never
+    first = self.hintread.get(key, -1)
+    for prefix in self.hintscan:
+        if key.startswith(prefix) and (first < 0 or self.hintscan[prefix] < first):
+            first = self.hintscan[prefix]
+    return first
+
+
 def gen_local_hint(self, name: str) -> str:
     # the type a join of an earlier pass gave local name of the function being compiled, or ""
-    return self.hints.get(f"{self.fnkey(self.curfn)}|{name}", "") if len(self.hints) > 0 else ""
+    # (logged as its function's keys, see hint: dry() and guess() read them outside its compile)
+    prefix = self.fnkey(self.curfn) + "|"
+    self.hint_mark(prefix)
+    return self.hints.get(prefix + name, "") if len(self.hints) > 0 else ""
 
 
 def gen_join_at(self, kind: str, name: str, t: str) -> list[str]:
@@ -1198,7 +1301,7 @@ def gen_join_hint(self, t: str, vt: str) -> bool:
     # str (a variable, a field: "ann:field", or a function's return: "ann:return") joins too, but
     # only with the values it also holds (ann_takes: the numbers a float does, the enum members an
     # int or a str does), from its annotation's type or from the join an earlier pass gave it
-    if self.final or self.joinkind == "" or t != self.jointype or self.drying > 0 or self.rtmode:
+    if self.last_pass() or self.joinkind == "" or t != self.jointype or self.drying > 0 or self.rtmode:
         return False
     key = ""
     ann = self.joinkind == "ann:field" or self.joinkind == "ann:return"
@@ -1215,10 +1318,10 @@ def gen_join_hint(self, t: str, vt: str) -> bool:
         key = f"global:{self.joinname}"
     elif self.joinkind == "field" or self.joinkind == "return" or ann:
         key = self.joinname
-    if ann and not (ann_takes(self, t, vt) and (t in ANNTYPES or (ann_site(t) and self.hints.get(key, "") == t)) and ann_open(self)):
+    if ann and not (ann_takes(self, t, vt) and (t in ANNTYPES or (ann_site(t) and self.hint(key) == t)) and ann_open(self)):
         return False
     j = self.join_type(self.newhints.get(key, t), vt)
-    if key != "" and (j == "" or j == t or j == self.hints.get(key, "")) and (is_list(t) or is_dict(t)) and self.join_type(t, vt) == t:
+    if key != "" and (j == "" or j == t or j == self.hint(key)) and (is_list(t) or is_dict(t)) and self.join_type(t, vt) == t:
         # a list or dict of another item type, which the location's cannot be as it is: where a
         # call of a function or method without a return annotation made it, the function returns
         # the location's type, as if annotated, and makes a fresh result of it (see retval)
@@ -1235,14 +1338,14 @@ def gen_join_hint(self, t: str, vt: str) -> bool:
         if len(fs) == 1 and fs[0].node.kind == "def" and fs[0].node.kids[1].kind == "noann":
             tf = fs[0]
             rk = f"{self.fnkey(tf.insts[tf.lastikey] if tf.lastikey in tf.insts else tf)}|return"  # (the call's instance)
-            if self.hints.get(rk, "") != t and self.newhints.get(rk, "") != t:
+            if self.hint(rk) != t and self.newhints.get(rk, "") != t:
                 self.newhints[rk] = t
                 return True
-    if key == "" or j == "" or j == t or j == self.hints.get(key, ""):
+    if key == "" or j == "" or j == t or j == self.hint(key):
         return False
     self.newhints[key] = j
     at = FLOATAT if float_takes(vt) else MEMBERAT
-    if ann and self.joinkind != "local" and at not in self.hints and at not in self.newhints:
+    if ann and self.joinkind != "local" and not self.hint_has(at) and at not in self.newhints:
         # (the first such store, which an error names: err; a member's with the annotation and its
         # class)
         base = [m for m in umembers(t) if m in ANNTYPES and ann_takes(self, m, vt)][0] if is_union(t) else t
@@ -1314,70 +1417,3 @@ def gen_joinable(self, t: str) -> bool:
         return is_opt(t)
     ms = umembers(u)
     return all([m in ["int", "float", "bool", "str"] or (m in self.classes and self.enum_builtin(m) in ms) for m in ms])
-
-
-def gen_replay_state(self) -> list[int]:
-    # what a function body that local_again discards must not leave behind: the functions,
-    # classes, closures, specializations, globals and roots compiled so far (an unused
-    # specialization still counts toward the compiler's bounded inference budgets), and in a
-    # program that uses dynamic Any the work its registries hand to later code: the dispatchers,
-    # the DynTypes and function boxes, the object, class and comparison helpers and the runtime
-    # data that dyn_dispatchers and the program's end compile from them
-    state = [len(self.fns), len(self.classes), len(self.closures), self.template_instances, self.template_retained,
-             len(self.globs), len(self.gcroots)]
-    if dynamic_program():
-        state += [len(self.dynfns), len(self.dynkeys), len(self.dyntypes), len(self.dynclasses), len(self.dynfuncs),
-                  len(self.dynfnt), len(self.dynboxes), len(self.genreads), len(self.rtdatas), len(self.ocls),
-                  len(self.ocmp), len(self.one), len(self.xobj), len(self.hcls), len(self.xcls), len(self.xctors),
-                  len(self.xvals), len(self.xmods), len(self.xsigs), len(self.xtypes)]
-    return state
-
-
-def gen_local_again(self, f: FnInfo, before: list[int]) -> bool:
-    # A bounded alternative to Rejoin: where every join that compiling f found (join_hint) widens
-    # one of f's own unannotated locals (a total that 0 starts and floats are added to; an int
-    # local that a promoting int reaches, bigints.py), f alone is compiled again with those joins,
-    # as the program's next pass would compile it, and so is one whose inferred return f's own
-    # returns widen (its key ...|return, which names no local: a first return of 1, a later one of
-    # a str), which its caller has not read yet. Joins of parameters, globals, fields and other
-    # functions' returns, a generator or closure, a function with captured cells, a recursive one
-    # whose result a call read (retseen) and a body that compiled a new dependency (replay_state) keep
-    # the whole-program pass, as does a body that dynamic Any's own retry compiled again
-    # (dyn_again). No new Gen/Frame state: the driver's hints survive a fallback, and dry() cannot
-    # request joins.
-    if self.modlevel or self.rtmode or f.gen or f.clo >= 0 or f.node.kind != "def":
-        return False
-    if len(self.cells) > 0 or f.ll in self.retseen or f.ll in self.dynseen or self.replay_state() != before:
-        return False
-    prefix = self.fnkey(f) + "|"
-    names: list[str] = []
-    nones: list[str] = []
-    for key in self.newhints:
-        if key.startswith("none:" + prefix) and key[len(prefix) + 5:] in self.ltype and key[len(prefix) + 5:] not in f.params:
-            # (a local first assigned None, which a later store types: its slot T | None, none_resolve)
-            nones.append(key)
-            continue
-        name = key[len(prefix):] if key.startswith(prefix) else ""
-        if name == "return" and f.infer:
-            names.append(name)  # (function_body gives the retry the joined return type)
-            continue
-        if name == "" or name in f.params or name in self.compvars or name not in self.ltype:
-            return False  # another pending join already needs the whole-program fallback
-        if self.newhints[key] == BIG and (not int_lists() or self.ltype[name] != "int"):
-            return False  # (a promoting int replaces only an int local, where a module opts in)
-        names.append(name)
-    if len(names) == 0 and len(nones) == 0:
-        return False
-    for name in names:
-        self.hints[prefix + name] = self.newhints[prefix + name]
-    for key in nones:
-        self.hints[key] = self.newhints[key]
-    # Keep newhints until the retry succeeds: gen_err then falls back through Rejoin if
-    # a changed type exposes a diagnostic or a specialization limit during this attempt.
-    # Its result is inferred afresh, just as in dyn_again; no recursive consumer took it.
-    self.guessed.pop(f.ll, "")
-    self.qused.pop(f.ll, "")
-    self.qret.pop(f.ll, "")
-    self.qholes.pop(f.ll, [])
-    self.qforward.pop(f.ll, False)
-    return True
