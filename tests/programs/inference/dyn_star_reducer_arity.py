@@ -1,5 +1,5 @@
 # pystachy: dynamic-any
-# Runtime-sized argument packs bound by the runtime binder (runtime.c's pys_dyn_bind) report
+# Runtime-sized argument packs bound by the runtime binder (runtime.py's pys_dyn_bind) report
 # CPython's arity errors for functions without defaults, a method's bound self, a single given
 # argument, three missing parameters and keyword-only ones, beside dyn_star_reducer_messages.py.
 from typing import Any

@@ -1206,6 +1206,108 @@ def fuzz_dyn_iter():
             same("Any unpacking of no iterable", outcome(rt.pys_dyn_unpack, any_box(v, desc), 2), ("TypeError", f"cannot unpack non-iterable {kind} object"), (v,))
 
 
+def fuzz_dyn_bind():
+    # runtime.py's binding of Any calls' arguments (pys_dyn_bind, pys_dyn_star_extend and
+    # pys_dyn_kw_merge) against CPython's: a random signature of positional-only, positional and
+    # keyword-only parameters of names of several lengths, required or with defaults, called with
+    # random positional and keyword arguments (unknown names, empty, with a NUL or past ASCII among
+    # them, a parameter given twice, keys that are not strs) as a function, a
+    # method (its receiver's slot filled: own 1), a classmethod (cls not a slot: off 1) or a closure
+    # (its environment's slot filled and not counted: own 1, off -1); *x and **x of what is no
+    # iterable or mapping, and a keyword given by two mappings
+    sentinel = object()
+    for _ in range(max(1, N // 10)):
+        HEAP.reset()
+        C.setup()
+        desc = HEAP.new_str(b"A", 0)
+        np = R.randrange(6)
+        npos = R.randrange(np + 1)
+        posonly = R.randrange(npos + 1)
+        nreq = R.randrange(npos + 1)
+        req = [j < nreq if j < npos else R.random() < 0.5 for j in range(np)]
+        params = R.sample(["a", "b", "c", "dd", "e", "f1", "g_"], np)
+        mode = R.choice(["function", "method", "classmethod", "closure"])
+        lead = {"function": [], "method": ["self"], "classmethod": ["cls"], "closure": []}[mode]
+        # CPython's function: the parameters after its receiver or cls, if any
+        cp = lead + params
+        cpo = posonly + len(lead) if posonly else 0
+        cnpos = npos + len(lead)
+        creq = [True] * len(lead) + req
+        parts = []
+        for j, name in enumerate(cp):
+            if j == cpo and cpo:
+                parts.append("/")
+            if j == cnpos:
+                parts.append("*")
+            parts.append(name if creq[j] else name + "=D")
+        if cpo == len(cp) and cpo:
+            parts.append("/")
+        ns = {"D": sentinel, "__name__": "m"}
+        exec(f"def f({', '.join(parts)}):\n    return [{', '.join(cp)}]\n", ns)
+        pos = [100 + i for i in range(R.randrange(npos + 3))]
+        kw = {}
+        for _ in range(R.randrange(4)):
+            r = R.random()
+            k = R.choice(params) if params and r < 0.7 else R.choice(["zz", "unknown", "", "\x00", "x y", "é", "\x00zz"]) if r < 0.9 else 7
+            kw[k] = 200 + len(kw)
+        want = outcome(lambda: ns["f"](*([0] if lead else []), *pos, **kw))
+        if want[0] == "TypeError" and ". Did you mean" in want[1]:  # (CPython's hint, which Pystachy does not give)
+            want = (want[0], want[1][:want[1].index(". Did you mean")])
+        if want[0] == "ok":
+            want = ("ok", [None if v is sentinel else v for v in want[1][len(lead):]])
+        else:
+            want = (want[0], b(want[1]))  # (the message as a Pystachy str: a key may be past ASCII)
+        # runtime.py's: its names and counts as the compiler gives them
+        names = (["self"] if mode == "method" else ["env"] if mode == "closure" else []) + params
+        own = 1 if mode in ("method", "closure") else 0
+        off = {"function": 0, "method": 0, "classmethod": 1, "closure": -1}[mode]
+        rflags = "1" * own + "".join("1" if q else "0" for q in req)
+        pl = rt.pys_list_new(0)
+        for v in pos:
+            rt.pys_list_append(pl, HEAP.of(any_box(v, desc)))
+        kd = rt.pys_dict_new(desc, 0)
+        for k, v in kw.items():
+            rt.pys_dict_set(kd, HEAP.of(any_box(k, desc)), HEAP.of(any_box(v, desc)))
+
+        def bind():
+            l = HEAP.of(rt.pys_dyn_bind(pl, kd, b("f"), b("\x01".join(names)), b(rflags), npos + own,
+                                        posonly + own if posonly else 0, own, off))
+            slots = [C.w(C.w(l + 16) + 8 * j) for j in range(C.w(l))]
+            return [any_value(HEAP.P(a)) if a else None for a in slots[own:]]
+        same("Any call's binding", outcome(bind), want, (mode, parts, pos, kw))
+        # f(*x) and f(**a, **b): x's items, a's and b's entries, or the TypeError of what is no
+        # iterable or mapping or of a keyword given twice. (A key that is no str is rejected later,
+        # by the binding: the merge keeps it)
+        exec("def g(*a, **k):\n    return list(a), k\n", ns)
+        who = any_box("m.g()", desc)
+        x = R.choice([None, 5, 1.5, "ab", [1, "z"], (3,), {4: 5}, {6}])
+        dest = rt.pys_list_new(0)
+        want = outcome(lambda: ns["g"](*x)[0])
+        got = outcome(lambda: (rt.pys_dyn_star_extend(dest, any_box(x, desc), who, HEAP.P(1)),
+                               [any_value(HEAP.P(C.w(C.w(HEAP.of(dest) + 16) + 8 * i))) for i in range(C.w(HEAP.of(dest)))])[1])
+        same("Any f(*x)", got, want, (x,))
+        dest = rt.pys_list_new(0)
+        same("Any [*x]", outcome(lambda: (rt.pys_dyn_star_extend(dest, any_box(x, desc), who, HEAP.P(0)), C.w(HEAP.of(dest)))[1]),
+             outcome(lambda: len([*x])), (x,))
+        ma = R.choice([{}, {"p0": 1}, {"p0": 1, 3: 2}, {None: 0, "zz": 1}])
+        mb = R.choice([{}, {"p1": 4}, {"p0": 5, "zz": 6}, {3: 7}, {None: 8}, 9, [("p0", 1)], "ab"])
+        want = outcome(lambda: ns["g"](**ma, **mb)[1])
+        if want == ("TypeError", "keywords must be strings"):
+            want = ("ok", {**ma, **mb})
+        dest = rt.pys_dict_new(desc, 0)
+
+        def merge():
+            for src in (ma, mb):
+                rt.pys_dyn_kw_merge(dest, any_box(src, desc), who, HEAP.P(1), HEAP.P(2))
+            d = HEAP.of(dest)
+            out = {}
+            for e in range(C.w(d + 16)):
+                if rt.dict_live(dest, e):
+                    out[any_value(HEAP.P(C.w(C.w(d + 32) + 8 * e)))] = any_value(HEAP.P(C.w(C.w(d + 40) + 8 * e)))
+            return out
+        same("Any f(**a, **b)", outcome(merge), want, (ma, mb))
+
+
 def fuzz_dyn_arith():
     # runtime.py's arithmetic of Any values (pys_dyn_binop, pys_dyn_inplace, pys_dyn_unary,
     # pys_dyn_round and their promoting variants) against CPython's, over every pair of a pool of
@@ -2484,6 +2586,9 @@ def fuzz_bytes():
     for s, enc, errs in [(b"\xed\xa0\x80\xff", "utf-8", "surrogatepass"), (b"a\xed\xb0\x80b\xed\xa0\x80\xc3 ", "utf-8", "surrogatepass")]:
         # (a later error raises the exception CPython made for the first, which keeps its arguments)
         same("bytes.decode error", erepr(rt.pys_bytes_decode, bt(s), enc, errs), erepr(lambda: s.decode(enc, errs)), (s, enc, errs))
+    for s in [bytes((i * 37 + 11) & 255 for i in range(4099)), b"\xff" * 2100 + b"a", b"a" * 2047 + b"\x80"]:
+        # (the Latin-1 count of bytes past 0x7F folds its sums every 255 words)
+        same("latin-1 decode", wout(rt.pys_rt_latin1_decode, bt(s)), bref(lambda: s.decode("latin-1")), (len(s),))
     for _ in range(N):
         s = data()
         n = data(3)
@@ -2540,12 +2645,20 @@ def fuzz_bytes():
              bref(lambda: s.hex(bytes_per_sep=per) if hs is None else s.hex(hs, per)), (s, hs, per))
         enc = R.choice(["utf-8", "UTF8", "latin-1", "iso-8859-1", "ascii", "us-ascii", "nope"])
         errs = R.choice(["strict", "replace", "ignore", "backslashreplace", "surrogateescape", "surrogatepass", "xmlcharrefreplace", "nope"])
-        same("bytes.decode", outcome(rt.pys_bytes_decode, bt(s), enc, errs), bref(lambda: s.decode(enc, errs)), (s, enc, errs))
+        same("bytes.decode", wout(rt.pys_bytes_decode, bt(s), enc, errs), bref(lambda: s.decode(enc, errs)), (s, enc, errs))
         same("bytes.decode error", erepr(rt.pys_bytes_decode, bt(s), enc, errs), erepr(lambda: s.decode(enc, errs)), (s, enc, errs))
         t = "".join(R.choice("aé€\U0001d11e \udc80\udcff\ud800'\"\\") for _ in range(R.randrange(6)))
         p = t.encode("utf-8", "surrogatepass").decode("latin-1")
-        same("str.encode", outcome(rt.pys_str_encode, p, enc, errs), bref(lambda: t.encode(enc, errs)), (t, enc, errs))
+        same("str.encode", wout(rt.pys_str_encode, p, enc, errs), bref(lambda: t.encode(enc, errs)), (t, enc, errs))
         same("str.encode error", erepr(rt.pys_str_encode, p, enc, errs), erepr(lambda: t.encode(enc, errs)), (t, enc, errs))
+        # the Latin-1 codec's own loops (runtime.c's Latin-1 files use them): longer texts, runs
+        # below 0x80 between the bytes above it, and now and then a character past U+00FF
+        lat = bytes(R.choice(b"ab \n'\x7f\x80\xe9\xff") for _ in range(R.randrange(40)))
+        same("latin-1 decode", wout(rt.pys_rt_latin1_decode, bt(lat)), bref(lambda: lat.decode("latin-1")), (lat,))
+        w = "".join(R.choice("ab \n'\x7f\x80\xe9\xff" if R.randrange(12) else "\u0100\u20ac\U0001d11e\ud800\udcff") for _ in range(R.randrange(40)))
+        p = w.encode("utf-8", "surrogatepass").decode("latin-1")
+        same("latin-1 encode", wout(rt.pys_rt_latin1_encode, p), bref(lambda: w.encode("latin-1")), (w,))
+        same("latin-1 encode error", erepr(rt.pys_rt_latin1_encode, p), erepr(lambda: w.encode("latin-1")), (w,))
 
 
 def num():
@@ -3149,6 +3262,7 @@ if ONLY in ("", "memory", "sets"):
     fuzz_dyn_sets()
     fuzz_dyn_arith()
     fuzz_dyn_iter()
+    fuzz_dyn_bind()
 if ONLY in ("", "memory", "dicts"):
     fuzz_dicts()
 if ONLY in ("", "memory", "walks"):

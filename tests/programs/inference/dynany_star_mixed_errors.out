@@ -1,0 +1,24 @@
+evaluated first
+TypeError: Value after * must be an iterable, not int
+evaluated first
+TypeError: Value after * must be an iterable, not NoneType
+evaluated first
+TypeError: Value after * must be an iterable, not float
+evaluated first
+evaluated last
+1231
+evaluated first
+evaluated last
+1410
+evaluated first
+evaluated last
+1510
+evaluated first
+evaluated last
+TypeError: f() takes from 1 to 4 positional arguments but 5 were given
+TypeError: outer.<locals>.inner() missing 2 required positional arguments: 'b' and 'c'
+TypeError: outer.<locals>.inner() takes 3 positional arguments but 4 were given
+16
+TypeError: outer.<locals>.inner() missing 3 required positional arguments: 'a', 'b', and 'c'
+TypeError: outer.<locals>.inner() got an unexpected keyword argument 'd'
+[exit 0]

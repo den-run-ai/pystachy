@@ -3410,6 +3410,69 @@ def pys_str_encode(s: str, encoding: str, errors: str) -> str:
     k = 0 if _rt.null(encoding) else codec_of(encoding)
     if _rt.null(errors):
         errors = "strict"
+    if k == 1:
+        return latin1_encode(s, errors)
+    return encode_text(s, k, errors)
+
+
+def pys_rt_latin1_encode(s: str) -> str:
+    # runtime.c's: the bytes of a write's text to a Latin-1 file, as CPython's strict codec
+    # makes them
+    return latin1_encode(s, "strict")
+
+
+@_rt.unchecked
+def text_raw(n: int) -> str:
+    # a new str of n bytes for its maker to write, its NUL after them written: no cached hash or
+    # count of characters
+    s = pys_rt_raw(_rt.sizeof("Str") + n + 1)
+    _rt.set(s, "Str.len", n)
+    _rt.set(s, "Str.dict_hash", 0)
+    _rt.set(s, "Str.chars1", 0)
+    _rt.put_byte(str_bytes(_rt.as_str(s)), n, 0)
+    return _rt.as_str(s)
+
+
+@_rt.unchecked
+def latin1_encode(s: str, errors: str) -> str:
+    # s.encode("latin-1", errors): where every character is below U+0100, its byte, a byte that
+    # begins no UTF-8 character as it is (one chr() wrote, as u8seq reads it); else encode_text's,
+    # which gives the characters past U+00FF to the error handler
+    if pys_str_isascii(s) == 1:
+        return s
+    n = len(s)
+    p = str_bytes(s)
+    m = n  # the result's length: a byte for each character
+    i = 0
+    while i < n:
+        c = _rt.byte_at(p, i)
+        if c < 0xC2 or c > 0xF4:
+            i += 1  # (ASCII, or a byte that begins no character)
+        elif c < 0xC4 and i + 1 < n and _rt.byte_at(p, i + 1) & 0xC0 == 0x80:
+            m -= 1  # (U+0080 to U+00FF: two bytes, one character)
+            i += 2
+        elif u8seq(s, i, n) == 1:
+            i += 1
+        else:
+            return encode_text(s, 1, errors)
+    r = text_raw(m)
+    q = str_bytes(r)
+    i = 0
+    j = 0
+    while i < n:
+        c = _rt.byte_at(p, i)
+        if c >= 0xC2 and c < 0xC4 and i + 1 < n and _rt.byte_at(p, i + 1) & 0xC0 == 0x80:
+            _rt.put_byte(q, j, ((c & 0x1F) << 6) | (_rt.byte_at(p, i + 1) & 0x3F))
+            i += 2
+        else:
+            _rt.put_byte(q, j, c)
+            i += 1
+        j += 1
+    return r
+
+
+def encode_text(s: str, k: int, errors: str) -> str:
+    # s.encode() by codec k (0 UTF-8, 1 Latin-1, 2 ASCII) and error handler errors
     if pys_str_isascii(s) == 1 or (k == 0 and _rt.find_byte(s, 0xED, 0, len(s)) < 0):
         return s  # (only ED begins a surrogate's bytes)
     limit = 0x80 if k == 2 else 0x100 if k == 1 else 0x110000
@@ -3584,6 +3647,8 @@ def pys_bytes_decode(b: str, encoding: str, errors: str) -> str:
     k = 0 if _rt.null(encoding) else codec_of(encoding)
     if _rt.null(errors):
         errors = "strict"
+    if k == 1:
+        return pys_rt_latin1_decode(b)
     if pys_str_isascii(b) == 1:
         return b
     out: list[str] = []
@@ -3597,12 +3662,6 @@ def pys_bytes_decode(b: str, encoding: str, errors: str) -> str:
         c = _rt.byte(b, i)
         if c < 0x80:
             i += 1
-            continue
-        if k == 1:
-            out.append(b[start:i])
-            u8put(out, c)
-            i += 1
-            start = i
             continue
         m = u8char(b, i, n) if k == 0 else 0
         if m > 0:
@@ -3622,6 +3681,62 @@ def pys_bytes_decode(b: str, encoding: str, errors: str) -> str:
         start = i
     out.append(b[start:])
     return "".join(out)
+
+
+def pys_rt_latin1_decode(b: str) -> str:
+    # b.decode("latin-1"), which never fails
+    if pys_str_isascii(b) == 1:
+        return b
+    return pys_rt_latin1_decode_at(str_bytes(b), len(b))
+
+
+@_rt.unchecked
+def high_bytes(p: _rt.Ptr, n: int) -> int:
+    # how many of the n bytes at p are 0x80 or more: one at a time to an eight-byte boundary,
+    # then a word at a time, whose bytes' high bits gather in the bytes of a sum (of at most 255
+    # words, so that none carries) that two folds add up, then the bytes left
+    h = 0
+    i = 0
+    while i < n and (_rt.addr(p) + i) & 7 != 0:
+        h += _rt.byte_at(p, i) >> 7
+        i += 1
+    while n - i >= 8:
+        w = _rt.offset(p, i)
+        m = (n - i) >> 3
+        if m > 255:
+            m = 255
+        acc = 0
+        for k in range(m):
+            acc = _rt.wrap_add(acc, _rt.lshr(_rt.word(w, k), 7) & 0x0101010101010101)  # (bit 63 a lane's)
+        acc = (acc & 0x00FF00FF00FF00FF) + (_rt.lshr(acc, 8) & 0x00FF00FF00FF00FF)
+        h += _rt.lshr(_rt.wrap_mul(acc, 0x0001000100010001), 48)
+        i += m * 8
+    while i < n:
+        h += _rt.byte_at(p, i) >> 7
+        i += 1
+    return h
+
+
+@_rt.unchecked
+def pys_rt_latin1_decode_at(p: _rt.Ptr, n: int) -> str:
+    # the str of the n bytes at p as Latin-1 decodes them (runtime.c's reads from a Latin-1 file,
+    # from their buffer): each is a character, whose two bytes of UTF-8 one from 0x80 on becomes
+    h = high_bytes(p, n)
+    if h == 0:
+        return pys_str(p, n)
+    r = text_raw(n + h)
+    q = str_bytes(r)
+    j = 0
+    for i in range(n):
+        c = _rt.byte_at(p, i)
+        if c < 0x80:
+            _rt.put_byte(q, j, c)
+            j += 1
+        else:
+            _rt.put_byte(q, j, 0xC0 | (c >> 6))
+            _rt.put_byte(q, j + 1, 0x80 | (c & 0x3F))
+            j += 2
+    return r
 
 
 def decode_error(b: str, start: int, end: int, k: int, errors: str, why: str, first: int, fend: int, fwhy: str) -> tuple[str, int]:
@@ -4936,8 +5051,6 @@ def pys_rt_sort_guard(l: _rt.Ptr, a: _rt.Ptr, n: int, cap: int, rev: int) -> _rt
 def pys_rt_sort_note(dst: _rt.Ptr, src: _rt.Ptr, k: int) -> None: ...
 def pys_rt_sort_noted() -> None: ...
 def pys_unwind_pop() -> None: ...
-def pys_rt_big_sort(l: _rt.Ptr, d: str, reverse: int) -> None: ...
-def pys_rt_big_ranks(k: _rt.Ptr) -> _rt.Ptr: ...
 def pys_rt_taken_records(t: _rt.Ptr, p: _rt.Ptr) -> None: ...
 def pys_list_take(l: _rt.Ptr) -> _rt.Ptr: ...
 def pys_list_give(t: _rt.Ptr) -> None: ...
@@ -5396,6 +5509,157 @@ def list_has_big(l: _rt.Ptr) -> bool:
 
 
 @_rt.unchecked
+def big_at_cmp(v: _rt.Ptr, x: int, y: int) -> int:
+    # promoting ints v[x] and v[y] of an array of two words each, the value where it fits and
+    # else 0, then its Mpz or null
+    return pys_big_cmp(_rt.word(v, 2 * x), _rt.ptr(_rt.word(v, 2 * x + 1)), _rt.word(v, 2 * y), _rt.ptr(_rt.word(v, 2 * y + 1)))
+
+
+@_rt.unchecked
+def big_at_swap(v: _rt.Ptr, x: int, y: int) -> None:
+    lo = _rt.word(v, 2 * x)
+    hi = _rt.word(v, 2 * x + 1)
+    _rt.put(v, 2 * x, _rt.word(v, 2 * y))
+    _rt.put(v, 2 * x + 1, _rt.word(v, 2 * y + 1))
+    _rt.put(v, 2 * y, lo)
+    _rt.put(v, 2 * y + 1, hi)
+
+
+@_rt.unchecked
+def big_sift(v: _rt.Ptr, i: int, n: int) -> None:
+    # heapsort's sift of v[i] down the max-heap v[0, n)
+    c = 2 * i + 1
+    while c < n:
+        if c + 1 < n and big_at_cmp(v, c, c + 1) < 0:
+            c += 1
+        if big_at_cmp(v, i, c) >= 0:
+            return
+        big_at_swap(v, i, c)
+        i = c
+        c = 2 * i + 1
+
+
+@_rt.unchecked
+def big_ranks(k: _rt.Ptr) -> _rt.Ptr:
+    # k's ints, some past 64 bits (BIGIDS), as their ranks: 64-bit ints in their order. (An int's
+    # comparisons run no code of the program's.)
+    n = _rt.get(k, "List.len")
+    if n > 576460752303423487:
+        pys_rt_oom()
+    v = pys_alloc(n * 16)  # (scanned: Mpz pointers)
+    for i in range(n):
+        x = pys_rt_lbig(k, i)
+        _rt.put(v, 2 * i, _rt.word(_rt.getp(k, "List.a"), i) if _rt.null(x) else 0)
+        _rt.put(v, 2 * i + 1, _rt.addr(x))
+    i = n // 2
+    while i > 0:
+        i -= 1
+        big_sift(v, i, n)
+    i = n - 1
+    while i > 0:
+        big_at_swap(v, 0, i)
+        big_sift(v, 0, i)
+        i -= 1
+    m = 0
+    for i in range(n):
+        if m == 0 or big_at_cmp(v, i, m - 1) != 0:
+            _rt.put(v, 2 * m, _rt.word(v, 2 * i))
+            _rt.put(v, 2 * m + 1, _rt.word(v, 2 * i + 1))
+            m += 1
+    r = pys_list_new_atomic(n)
+    for i in range(n):
+        x = pys_rt_lbig(k, i)
+        xlo = _rt.word(_rt.getp(k, "List.a"), i) if _rt.null(x) else 0
+        lo = 0
+        hi = m - 1
+        while lo < hi:
+            mid = lo + (hi - lo) // 2
+            if pys_big_cmp(_rt.word(v, 2 * mid), _rt.ptr(_rt.word(v, 2 * mid + 1)), xlo, x) < 0:
+                lo = mid + 1
+            else:
+                hi = mid
+        _rt.put(_rt.getp(r, "List.a"), i, lo)
+    _rt.set(r, "List.len", n)
+    return r
+
+
+@_rt.unchecked
+def big_merge_sort(v: _rt.Ptr, t: _rt.Ptr, n: int) -> None:
+    # the Mpzs v[0, n) by value, through t (n words)
+    w = 1
+    while w < n:
+        lo = 0
+        while lo < n:
+            mid = lo + w if lo + w < n else n
+            hi = lo + 2 * w if lo + 2 * w < n else n
+            i = lo
+            j = mid
+            k = lo
+            while i < mid and j < hi:
+                if pys_mpz_cmp(_rt.ptr(_rt.word(v, j)), _rt.ptr(_rt.word(v, i))) < 0:
+                    _rt.put(t, k, _rt.word(v, j))
+                    j += 1
+                else:
+                    _rt.put(t, k, _rt.word(v, i))
+                    i += 1
+                k += 1
+            while i < mid:
+                _rt.put(t, k, _rt.word(v, i))
+                i += 1
+                k += 1
+            while j < hi:
+                _rt.put(t, k, _rt.word(v, j))
+                j += 1
+                k += 1
+            lo += 2 * w
+        _rt.cpy(v, t, n * 8)
+        w *= 2
+
+
+@_rt.unchecked
+def big_sort(l: _rt.Ptr, d: str, reverse: int) -> None:
+    # sort() of a list of ints that holds some past 64 bits (BIGIDS): those that are negative go
+    # before every 64-bit int and the others after them, so the 64-bit ints sort as before and
+    # only the others are compared as Mpzs. (An int's comparisons run no code of the program's,
+    # and equal ints cannot be told apart, so this order is the sort's.)
+    n = _rt.get(l, "List.len")
+    ids = _rt.getp(l, "List.ids")
+    if n > 576460752303423487:
+        pys_rt_oom()
+    b = pys_alloc(n * 16)  # (scanned: the Mpzs, then the merge's room)
+    a = _rt.getp(l, "List.a")
+    k = 0
+    nb = 0
+    neg = 0
+    for i in range(n):
+        m = pys_rt_lbig(l, i)
+        if not _rt.null(m):
+            _rt.put(b, nb, _rt.addr(m))
+            nb += 1
+            if _rt.get(m, "Mpz.size") < 0:
+                neg += 1
+        else:
+            _rt.put(a, k, _rt.word(a, i))
+            k += 1
+    _rt.set(l, "List.len", k)
+    _rt.setp(l, "List.ids", _rt.nil())
+    pys_rt_sort_items(l, d, 0)
+    _rt.set(l, "List.len", n)
+    _rt.setp(l, "List.ids", ids)
+    big_merge_sort(b, _rt.at(b, nb), nb)
+    a = _rt.getp(l, "List.a")
+    _rt.move(_rt.at(a, neg), a, k * 8)
+    for i in range(n):
+        w = _rt.word(b, i) if i < neg else _rt.word(b, i - k) if i >= neg + k else 0
+        if w != 0:
+            _rt.put(a, i, -9223372036854775807 - 1)
+        _rt.put(ids, i + 1, w)
+    if reverse != 0:
+        rev_words(a, n)
+        rev_words(_rt.at(ids, 1), n)
+
+
+@_rt.unchecked
 def pys_list_sort_r(l: _rt.Ptr, d: str, reverse: int) -> None:
     if pys_rt_big_list(l) != 0 and not list_has_big(l):
         # (promoting ints that fit: no companion entry to move)
@@ -5405,7 +5669,7 @@ def pys_list_sort_r(l: _rt.Ptr, d: str, reverse: int) -> None:
         _rt.setp(l, "List.ids", ids)
         return
     if pys_rt_big_list(l) != 0:
-        pys_rt_big_sort(l, d, reverse)
+        big_sort(l, d, reverse)
         return
     if not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0:
         # Numeric comparisons cannot call user code. Records of the number and its box move
@@ -5429,8 +5693,8 @@ def pys_list_sort_r(l: _rt.Ptr, d: str, reverse: int) -> None:
 
 @_rt.unchecked
 def pys_rt_sort_items(l: _rt.Ptr, d: str, reverse: int) -> None:
-    # the timsort of l's items, which have no companion to move with them (runtime.c's big_sort
-    # sorts the ints that fit with it)
+    # the timsort of l's items, which have no companion to move with them (big_sort sorts the
+    # ints that fit with it)
     n = _rt.get(l, "List.len")
     cap = _rt.get(l, "List.cap")
     a = _rt.getp(l, "List.a")
@@ -5518,7 +5782,7 @@ def pys_list_keyed(l: _rt.Ptr, keys: _rt.Ptr, taken: int) -> _rt.Ptr:
     if not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0:
         pys_list_identity(l, _rt.word(_rt.getp(l, "List.ids"), 0))
     if list_has_big(keys):
-        keys = pys_rt_big_ranks(keys)  # (ints past 64 bits: sorted by their ranks)
+        keys = big_ranks(keys)  # (ints past 64 bits: sorted by their ranks)
     n = _rt.get(l, "List.len")
     boxed = not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0
     width = 3 if boxed else 2
@@ -10874,6 +11138,218 @@ def pys_dyn_unpack(o: _rt.Ptr, n: int) -> _rt.Ptr:
     if k < n:
         raise ValueError("not enough values to unpack (expected " + str(n) + ", got " + str(k) + ")")
     return t
+
+
+# ---- dynamic values: argument binding. A call with *args or **kwargs packs its arguments in a
+# fresh list and dict of boxes (the boxes themselves: no typed storage is reinterpreted), and an
+# adapter binds them to its function's parameters (pys_dyn_bind). An error that names the callee
+# or a key calls the program's functions for their text, which runtime.c's pys_rt_dyn_call_text
+# calls (user code: only once the error is known, after every argument is evaluated)
+
+
+def pys_rt_dyn_call_text(convert: _rt.Ptr, value: _rt.Ptr) -> str: ...
+
+
+@_rt.unchecked
+def pys_dyn_star_extend(dest: _rt.Ptr, source: _rt.Ptr, callee: _rt.Ptr, name: _rt.Ptr) -> None:
+    # f(*source): source's items appended to dest. A null name is a list display's *source
+    if not dyn_iterable(source):
+        if _rt.null(name):
+            raise TypeError("Value after * must be an iterable, not " + dname(source))
+        raise TypeError(pys_rt_dyn_call_text(name, callee) + " argument after * must be an iterable, not " + dname(source))
+    k = dkind(source)
+    if k == 5:
+        n = _rt.get(dlist(source), "List.len")
+        for i in range(n):
+            pys_list_append(dest, _rt.addr(pys_rt_dyn_list_at(source, i)))
+        return
+    if k == 7:
+        t = dlist(source)
+        for i in range(_rt.get(t, "VTuple.len")):
+            pys_list_append(dest, _rt.word(vtuple_items(t), i))
+        return
+    it = pys_dyn_iter(source)  # (__iter__ and its validation precede the length hint)
+    if not _rt.null(dyn_len_hook(source)) and pys_rt_dyn_user_len(source) > 1152921504606846975:
+        raise MemoryError
+    x = pys_dyn_next(it)
+    while not _rt.null(x):
+        pys_list_append(dest, _rt.addr(x))
+        x = pys_dyn_next(it)
+
+
+@_rt.unchecked
+def dyn_kw_duplicate(callee: _rt.Ptr, name: _rt.Ptr, key: _rt.Ptr, stringify: _rt.Ptr) -> None:
+    # CPython formats the callee before the key; either can raise
+    who = pys_rt_dyn_call_text(name, callee)
+    keyname = _rt.as_str(dlist(key)) if dkind(key) == 4 else pys_rt_dyn_call_text(stringify, key)
+    raise TypeError(who + " got multiple values for keyword argument '" + keyname + "'")
+
+
+@_rt.unchecked
+def pys_dyn_kw_merge(dest: _rt.Ptr, source: _rt.Ptr, callee: _rt.Ptr, name: _rt.Ptr, stringify: _rt.Ptr) -> None:
+    # f(**source): source's entries merged into dest. ** takes builtin dicts; another mapping is
+    # an explicit boundary. An entry merges with its stored hash (hashing it again would call
+    # __hash__), and keys that are not strs are rejected only once every mapping has merged
+    # (pys_dyn_bind), as CPython's CALL_FUNCTION_EX does
+    if dkind(source) != 6:
+        if dkind(source) == 8:
+            raise NotImplementedError("dynamic ** calls require builtin dict mappings")
+        raise TypeError(pys_rt_dyn_call_text(name, callee) + " argument after ** must be a mapping, not " + dname(source))
+    src = dlist(source)
+    if _rt.get(src, "Dict.len") == 0:
+        return
+    empty = _rt.get(dest, "Dict.len") == 0
+    if empty and pys_rt_dclean(src) != 0:
+        pys_rt_dretable(dest, src)
+        return
+    size = _rt.get(dest, "Dict.size")
+    if (size if size != 0 else 8) * 2 // 3 < _rt.get(src, "Dict.len"):
+        pys_rt_dbuild(dest, dest, pys_rt_keysize(((_rt.get(dest, "Dict.len") + _rt.get(src, "Dict.len")) * 3 + 1) // 2))
+    used = _rt.get(src, "Dict.len")
+    e = 0
+    while e < _rt.get(src, "Dict.n"):
+        if dict_live(src, e):
+            key = _rt.word(_rt.getp(src, "Dict.keys"), e)
+            value = _rt.word(_rt.getp(src, "Dict.vals"), e)
+            h = _rt.word(_rt.getp(src, "Dict.hs"), e)  # (comparisons can replace the source's table)
+            # CPython's _PyDict_MergeEx looks a key up in a destination that had entries, then
+            # insertdict looks it up again, and a second comparison can run code or answer
+            # otherwise. A destination empty at first is merged without the first look
+            if not empty and pys_rt_dfind(dest, key, h) >= 0:
+                dyn_kw_duplicate(callee, name, _rt.ptr(key), stringify)
+            pys_rt_dset(dest, key, h, value)
+            if _rt.get(src, "Dict.len") != used:
+                raise RuntimeError("dict mutated during update")
+        e += 1
+
+
+@_rt.unchecked
+def dyn_param_find(names: str, starts: _rt.Ptr, np: int, key: str) -> int:
+    # the index of the parameter named key, or -1
+    for j in range(np):
+        n = _rt.word(starts, j + 1) - _rt.word(starts, j) - (1 if j + 1 < np else 0)
+        if len(key) == n and _rt.cmp(str_bytes(key), _rt.offset(str_bytes(names), _rt.word(starts, j)), n) == 0:
+            return j
+    return -1
+
+
+@_rt.unchecked
+def dyn_param_name(names: str, starts: _rt.Ptr, np: int, j: int) -> str:
+    return pys_str(_rt.offset(str_bytes(names), _rt.word(starts, j)), _rt.word(starts, j + 1) - _rt.word(starts, j) - (1 if j + 1 < np else 0))
+
+
+@_rt.unchecked
+def dyn_kw_name(kw: _rt.Ptr, e: int) -> str:
+    # the str of keyword entry e, whose key is a str box
+    return _rt.as_str(dlist(_rt.ptr(_rt.word(_rt.getp(kw, "Dict.keys"), e))))
+
+
+@_rt.unchecked
+def dyn_kw_unexpected(kw: _rt.Ptr, fname: str, names: str, starts: _rt.Ptr, np: int, posonly: int, key: str) -> None:
+    # the TypeError for keyword key, which names no parameter or a positional-only one: if any
+    # keyword names a positional-only parameter, those, in the signature's order
+    po = 0
+    for e in range(_rt.get(kw, "Dict.n")):
+        if dict_live(kw, e):
+            index = dyn_param_find(names, starts, np, dyn_kw_name(kw, e))
+            if index >= 0 and index < posonly:
+                po += 1
+    if po == 0:
+        raise TypeError(fname + "() got an unexpected keyword argument '" + key + "'")
+    m = fname + "() got some positional-only arguments passed as keyword arguments: '"
+    added = 0
+    for index in range(posonly):
+        for e in range(_rt.get(kw, "Dict.n")):
+            if dict_live(kw, e) and dyn_param_find(names, starts, np, dyn_kw_name(kw, e)) == index:
+                if added != 0:
+                    m = m + ", "
+                added += 1
+                m = m + dyn_param_name(names, starts, np, index)
+                break
+    raise TypeError(m + "'")
+
+
+@_rt.unchecked
+def plural(n: int) -> str:
+    return "" if n == 1 else "s"
+
+
+@_rt.unchecked
+def pys_dyn_bind(pos: _rt.Ptr, kw: _rt.Ptr, fname: str, names: str, required: str, npos: int, posonly: int, own: int, off: int) -> _rt.Ptr:
+    # a fixed signature's arguments in slots, null where none was given. names has every
+    # parameter's name, each but the last followed by a 1 byte; required has 1 for a parameter
+    # that is required and 0 for one with a default. npos and posonly are parameter indices, the
+    # own slots (a receiver, an environment) are filled already, and off adjusts the counts in
+    # messages for a classmethod's omitted cls (+1) or a closure's environment (-1). The adapter
+    # supplies the defaults and calls its compiled function
+    np = len(required)
+    if np > 1152921504606846974:
+        pys_rt_oom()
+    starts = pys_alloc_atomic((np + 1) * 8)
+    count = 1
+    _rt.put(starts, 0, 0)
+    nb = str_bytes(names)
+    for i in range(len(names)):
+        if _rt.byte_at(nb, i) == 1 and count < np:
+            _rt.put(starts, count, i + 1)
+            count += 1
+    _rt.put(starts, np, len(names))
+    bound = pys_list_new(np)
+    _rt.set(bound, "List.len", np)
+    b = _rt.getp(bound, "List.a")
+    i = 0
+    while i < _rt.get(pos, "List.len") and i + own < npos:
+        _rt.put(b, i + own, _rt.word(_rt.getp(pos, "List.a"), i))
+        i += 1
+    # CPython checks that every keyword is a str before it matches any to a parameter
+    for e in range(_rt.get(kw, "Dict.n")):
+        if dict_live(kw, e) and dkind(_rt.ptr(_rt.word(_rt.getp(kw, "Dict.keys"), e))) != 4:
+            raise TypeError("keywords must be strings")
+    for e in range(_rt.get(kw, "Dict.n")):
+        if dict_live(kw, e):
+            key = dyn_kw_name(kw, e)
+            j = dyn_param_find(names, starts, np, key)
+            if j < 0 or j < posonly:
+                dyn_kw_unexpected(kw, fname, names, starts, np, posonly, key)
+            if j < own or _rt.word(b, j) != 0:
+                raise TypeError(fname + "() got multiple values for argument '" + key + "'")
+            _rt.put(b, j, _rt.word(_rt.getp(kw, "Dict.vals"), e))
+    rb = str_bytes(required)
+    given = _rt.get(pos, "List.len") + own
+    if given > npos:
+        defaults = 0
+        kwgiven = 0
+        for j in range(npos):
+            if _rt.byte_at(rb, j) != ord("1"):
+                defaults += 1
+        for j in range(npos, np):
+            if _rt.word(b, j) != 0:
+                kwgiven += 1
+        if defaults != 0:
+            m = fname + "() takes from " + str(npos + off - defaults) + " to " + str(npos + off) + " positional arguments but " + str(given + off)
+        else:
+            m = fname + "() takes " + str(npos + off) + " positional argument" + plural(npos + off) + " but " + str(given + off)
+        if kwgiven != 0:
+            m = m + " positional argument" + plural(given + off) + " (and " + str(kwgiven) + " keyword-only argument" + plural(kwgiven) + ")"
+        raise TypeError(m + (" was given" if given + off == 1 and kwgiven == 0 else " were given"))
+    for kind in range(2):
+        missing = 0
+        for j in range(own, np):
+            if _rt.word(b, j) == 0 and _rt.byte_at(rb, j) == ord("1") and (j < npos) == (kind == 0):
+                missing += 1
+        if missing != 0:
+            m = fname + "() missing " + str(missing) + " required " + ("keyword-only" if kind != 0 else "positional") + " argument" + plural(missing) + ": "
+            added = 0
+            for j in range(own, np):
+                if _rt.word(b, j) == 0 and _rt.byte_at(rb, j) == ord("1") and (j < npos) == (kind == 0):
+                    if added != 0 and added + 1 == missing:
+                        m = m + (" and " if missing == 2 else ", and ")
+                    elif added != 0:
+                        m = m + ", "
+                    m = m + "'" + dyn_param_name(names, starts, np, j) + "'"
+                    added += 1
+            raise TypeError(m)
+    return bound
 
 
 @_rt.unchecked

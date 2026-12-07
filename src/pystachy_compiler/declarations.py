@@ -3026,7 +3026,7 @@ def gen_guess(self, e: Node, f: FnInfo) -> str:
         vs = [v]
         if e.s in self.globalts:
             vs = vs + self.globalts[e.s]
-        if e.s not in asg and len([x for x in vs if self.int_policy(x.line) or self.dyn_policy(x.line)]) == 0:
+        if e.s not in asg and len([x for x in vs if self.int_policy(x.line)]) == 0:
             if len(self.guessing) == 0:
                 self.globguess = {}  # (each guess of a constant's value starts afresh: see below)
             if e.s in self.globguess:
@@ -3044,6 +3044,8 @@ def gen_guess(self, e: Node, f: FnInfo) -> str:
                     # error of one that guess finds a call it cannot compile in)
                     tx = self.guess(x, init) if not t.startswith("!") else t
                     t = tx if tx.startswith("!") else t if tx == t else ""
+                if not t.startswith("!") and len([x for x in vs if self.dyn_policy(x.line) and mixed_display(self, x, init)]) > 0:
+                    t = ""  # (a display that a module opting in to dynamic Any holds as Any values: none)
             finally:
                 del self.guessing[e.s]  # (also where an error unwinds to the next pass: Rejoin)
             if self.guesscuts == cuts:
@@ -3344,6 +3346,20 @@ def gen_class_reads(self, e: Node, f: FnInfo, t: str) -> bool:
     # class is no value, but C.k names none), and its class or function is compiled, not left out
     g = self.guess(e, f) if reads_only(self, e, f) else ""
     return g != "" and not g.startswith("!") and "?" not in g and (t == "" or g == t)
+
+def mixed_display(self, e: Node, f: FnInfo) -> bool:
+    # (guess of a constant) does e hold a list, set or dict display whose items (a dict's keys, or
+    # its values) guess types differently: one that a module opting in to dynamic Any compiles as
+    # a container of Any values, where guess would type it by its first item
+    if e.kind == "list" or e.kind == "set" or e.kind == "dict":
+        for i in range(len(e.kids)):
+            j = i % 2 if e.kind == "dict" else 0
+            if i > j and self.guess(e.kids[i], f) != self.guess(e.kids[j], f):
+                return True
+    for x in e.kids:
+        if mixed_display(self, x, f):
+            return True
+    return False
 
 def reads_only(self, e: Node, f: FnInfo) -> bool:
     # (class_reads) a constant but None, C.k of a class attribute k that class C's body or a

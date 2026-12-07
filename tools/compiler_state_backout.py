@@ -74,8 +74,11 @@ def carried():
             if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == "self"]
 
 
-def freeze(value, seen):
-    # a value's contents, without object identities, so that records rebuilt equal compare equal
+def freeze(value, seen, memo):
+    # a value's contents, without object identities, so that records rebuilt equal compare equal.
+    # Each container and compiler object is frozen once per state (memo, by identity: nothing
+    # changes while a state is read), so that the syntax trees many roots share cost one walk; a
+    # cycle is marked where it closes, and the object it returns to is frozen where it is first met
     if type(value) in (type(None), bool, int, str, bytes):
         return value
     if type(value) is float:
@@ -83,19 +86,24 @@ def freeze(value, seen):
     ident = id(value)
     if ident in seen:
         return ("<cycle>",)
+    if ident in memo:
+        return memo[ident]
     seen.add(ident)
     try:
         if type(value) in (list, tuple):
-            return (type(value).__name__,) + tuple(freeze(v, seen) for v in value)
-        if type(value) is dict:
-            return ("dict",) + tuple((freeze(k, seen), freeze(v, seen)) for k, v in value.items())
-        if type(value) in (set, frozenset):
-            return ("set",) + tuple(sorted(repr(v) for v in value))
-        if type(value).__module__.startswith("src.pystachy_compiler.") and hasattr(value, "__dict__"):
-            return ("obj", type(value).__name__) + tuple((k, freeze(v, seen)) for k, v in vars(value).items())
-        return ("opaque", type(value).__name__)
+            out = (type(value).__name__,) + tuple(freeze(v, seen, memo) for v in value)
+        elif type(value) is dict:
+            out = ("dict",) + tuple((freeze(k, seen, memo), freeze(v, seen, memo)) for k, v in value.items())
+        elif type(value) in (set, frozenset):
+            out = ("set",) + tuple(sorted(repr(v) for v in value))
+        elif type(value).__module__.startswith("src.pystachy_compiler.") and hasattr(value, "__dict__"):
+            out = ("obj", type(value).__name__) + tuple((k, freeze(v, seen, memo)) for k, v in vars(value).items())
+        else:
+            out = ("opaque", type(value).__name__)
     finally:
         seen.discard(ident)
+    memo[ident] = out
+    return out
 
 
 def roots(g):
@@ -115,7 +123,8 @@ def roots(g):
 
 
 def snapshot(g):
-    return {k: freeze(v, set()) for k, v in roots(g).items()}
+    memo = {}
+    return {k: freeze(v, set(), memo) for k, v in roots(g).items()}
 
 
 def first_difference(a, b, path):
