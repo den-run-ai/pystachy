@@ -133,6 +133,7 @@ def super_calls(n: Node, shadow: dict[str, bool]) -> bool:
 def gen_subclass_problem(self, st: Node) -> str:
     # why class statement st, which names bases, cannot be compiled, or "": one ordinary
     # class declared before it, or one of the supported exception bases
+    self.fact_read("hierarchies")
     if st.kids[1].kind == "typeparams":
         return self.class_params(st)
     if st.kids[1].kind == "call" and st.kids[1].kids[0].kind == "name" and st.kids[1].kids[0].s == "collections$namedtuple":
@@ -976,6 +977,7 @@ def gen_fixed_init(self, st: Node) -> bool:
     # An unused imported subclass stays excluded until a real use needs its hierarchy.
     # A retry admits only that class and its ancestors, keeping unused sibling overrides
     # out of closed-world dispatch. No constructor-dependent layout survives the retry.
+    self.fact_read("hierarchies")
     if st.s not in self.hierarchies:
         for n in self.cnodes.values():
             if n.kind == "subclass":
@@ -1014,6 +1016,7 @@ def sub_args_generic(self, st: Node) -> bool:
 def gen_fixed_hierarchy(self, name: str) -> bool:
     # An activated generic initializer anywhere in this primary chain changed the
     # formerly excluded descendants' admission. Other ordinary hierarchies stay unchanged.
+    self.fact_read("hierarchies")
     while name in self.classes:
         ci = self.classes[name]
         if name in self.hierarchies and self.init_generic(ci.node) and self.template_root(name) != name:
@@ -1074,6 +1077,7 @@ def gen_hierarchy_chain(self, name: str, chain: list[str], seen: list[str]) -> b
 
 
 def gen_request_hierarchy(self, name: str) -> None:
+    self.fact_read("hierarchies")
     if self.xtry != "":
         return  # a speculative adapter may decline without ever using this class
     if len(self.newhints) > 0 and not self.last_pass():
@@ -1183,6 +1187,8 @@ def gen_admit_named_hierarchies(self, mods: list[Mod]) -> None:
     # called), so a use only there still requests its hierarchy when compiled, as before. The
     # program is prepared again with them, before any function body is compiled, rather than
     # compiled again from its first use (#1804)
+    self.fact_read("noadmit")
+    self.fact_read("hierarchies")
     if self.xtry != "" or self.noadmit or len(self.deferred_hierarchies) == 0:
         return
     defs: dict[str, Node] = {}
@@ -1252,6 +1258,7 @@ def gen_request_fixed_params(self, name: str) -> None:
     # fixed layout, admit that class as request_hierarchy would have at its subclass's first use.
     # Its unused subclass stays deferred. Nothing is admitted for a class whose own parameters or
     # fields make it a template: the error stands
+    self.fact_read("hierarchies")
     if self.xtry != "":
         return
     named: dict[str, bool] = {}
@@ -1464,6 +1471,7 @@ def gen_template_subclass(self, st: Node, base: str, root: str) -> str:
     # why class statement st, whose base base is class template root or derives from it without
     # an __init__ of its own, cannot be compiled, or "": its class is a member of root's or
     # derives from one specialization (see template_bases)
+    self.fact_read("hierarchies")
     old = "inheritance with generic class templates is not supported: " + self.template_fix([self.classes[base].node, st.kids[0]])
     if owner(st.s) != "" and st.s not in self.hierarchies:
         # (an imported module's class: left out until the program uses it, which requests its
@@ -1519,6 +1527,7 @@ def gen_template_bases(self) -> None:
     # its base becomes the specialization its objects begin as, made now, before any code is
     # compiled (as its class tag is assigned), so that dispatch on that specialization's values
     # knows it. Its base's methods and fields are then inherited from that specialization
+    self.fact_read("tlate")
     for ci in list(self.classes.values()):
         if ci.base not in self.tmpl or ci.name in self.tmpl or ci.origin != "":
             continue
@@ -1628,6 +1637,7 @@ def gen_late_sub(self, c: str, ts: list[str], doing: str) -> None:
     # the declarations know, all of the same name in each pass: no specialization of a class
     # template, nor a lambda, nested function or bound method, which a pass makes as its code
     # needs them (late_type)
+    self.fact_read("tlate")
     if doing in self.tlate:
         self.err(f"internal error: the specialization {short(c)}({', '.join([typestr(x) for x in ts])}) made where the classes are declared is made again by compiled code")
     for x in ts:
@@ -1757,6 +1767,7 @@ def gen_class_problem(self, m: Mod, st: Node, exc: bool) -> str:
     # methods template_ok leaves out) needs annotated parameters, where another method's
     # unannotated ones make it a template, and its body may hold only fields, methods and a
     # docstring
+    self.fact_read("hierarchies")
     if len(st.kids) > 2 or (len(st.kids) > 1 and (dc_args(st.kids[1]).startswith("!") or self.imported(st.kids[1].s) != "dataclasses.dataclass")):
         return f"its decorator @{short(st.kids[1].s)} is not supported"
     props: dict[str, bool] = {}  # (its properties, and their setters and deleters: x.setter)
@@ -2349,9 +2360,16 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
     # (lib's modules of range objects, of object()'s and of complex numbers bind no global of another module: the
     # names they bind do not keep a global of the program from being constant)
     own = [m for m in mods if m.name != RANGES and m.name != OBJECTS and m.name != COMPLEXS]
+    self.normalizing = True
     tvdefs = gen_normalize_program(self, mods, own)
-    if WRITING[0] and not self.rtmode:
-        self.normal = gen_normalized(self, own, tvdefs)  # (only where the driver logs the tree's writes)
+    self.normalizing = False
+    # Mark A, only where the driver logs the tree's writes, and where normalizing read no fact
+    # but the identity choices (which the driver compares): no decline, narrowing, pass or
+    # hierarchy (fact_read), and no join's hint (as nothing reads one before normalizing, its log
+    # of first reads is empty). What it made of a fact would not change in a round, while the
+    # fact does: a recursive alias's members typed by a Callable's storage hint (#1908)
+    if WRITING[0] and not self.rtmode and self.normalfact == "" and len(self.hintread) == 0 and len(self.hintscan) == 0:
+        self.normal = gen_normalized(self, own, tvdefs)
     gen_admit_program(self, mods, own)
     tops = gen_prep_declare(self, mods, tvdefs)
     timing_end(phase + ".prepare", started)
@@ -2449,9 +2467,11 @@ def gen_normal_carry(self, n: NormalizedProgram) -> None:
 
 def gen_normalize_program(self, mods: list[Mod], own: list[Mod]) -> list[Node]:
     # Prepare's normalizing of mods, before any class is admitted: the program's imports, globals,
-    # typing forms and aliases, and the rewrites of its tree for them. It reads no hierarchy, join,
-    # decline or narrowing; of the facts only the identity choices (identity_modules). It gives
-    # back the TypeVar statements, which declarations check (gen_prep_declare)
+    # typing forms and aliases, and the rewrites of its tree for them. Of the facts it reads the
+    # identity choices (identity_modules), and seldom others: a join's hint where an alias's
+    # members are typed (builtin_bases.py's bstorage_callable). Then prepare takes no mark A
+    # (gen_prepare_program). It gives back the TypeVar statements, which declarations check
+    # (gen_prep_declare)
     self.opts = optimizations()
     self.identity_modules(mods)  # (which modules' code tracks numeric identity: dynamic.py)
     self.clsbodies = [m.body for m in mods]  # (class_values.py's class_value_annotated)
@@ -2588,14 +2608,16 @@ def gen_normalize_program(self, mods: list[Mod], own: list[Mod]) -> list[Node]:
 
 
 def gen_admit_program(self, mods: list[Mod], own: list[Mod]) -> None:
-    # Admission (gen_prep_admit) is the only code of prepare that reads Gen.hierarchies, and it
-    # reads no fact inferred from compiled code. Where it asks for more hierarchies (NeedHierarchy)
-    # in an attempt that started with no such fact (Gen.uninferred), the program's next pass would
-    # load and normalize it as this one did, and then admit with the larger set: admission runs
+    # Admission (gen_prep_admit) reads Gen.hierarchies, and no fact inferred from compiled code.
+    # Where it asks for more hierarchies (NeedHierarchy) in an attempt that started with no such
+    # fact (Gen.uninferred) and whose normalizing read no fact (Gen.normalfact, as it seldom does),
+    # the program's next pass would load and normalize it as this one did, and then admit with the
+    # larger set: admission runs
     # again here from its start instead (#1804), its syntax writes undone (so only where the
     # driver logs them: WRITING). The passes after admit_named_hierarchies' admissions are a
     # trial (the driver's admit_trial), and so is the rest of this one, as the driver's next pass
     # would be
+    self.fact_read("uninferred")
     line = self.line
     writes = len(WRITES)
     while True:
@@ -2603,7 +2625,7 @@ def gen_admit_program(self, mods: list[Mod], own: list[Mod]) -> None:
             gen_prep_admit(self, mods, own)
             return
         except NeedHierarchy:
-            if not self.uninferred or not WRITING[0] or len(self.newhints) > 0 or len(self.newx) > 0 or len(self.newwant) > 0:
+            if not self.uninferred or self.normalfact != "" or not WRITING[0] or len(self.newhints) > 0 or len(self.newx) > 0 or len(self.newwant) > 0:
                 raise
             gen_admission_back(self, line, writes)
             if self.admitted_named:
@@ -2640,6 +2662,7 @@ def gen_prep_admit(self, mods: list[Mod], own: list[Mod]) -> None:
     # ClassInfo, its problems and tag, the templates and the class hierarchies it admits
     # (admit_named_hierarchies), which it reads from Gen.hierarchies; it reads no join, decline
     # or narrowing, which declarations (gen_prep_declare) read first
+    self.fact_read("hierarchies")
     class_counts: dict[str, int] = {}
     for m in mods:
         for st in m.body.kids:

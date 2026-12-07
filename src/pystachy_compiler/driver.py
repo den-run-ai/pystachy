@@ -293,7 +293,8 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     admit_trial = False
     # Mark A of the attempt before (Gen.normal), where the next one is a round from it (#1804): a
     # restart that loads nothing again, changes no identity choice and came after normalizing
-    # compiles from what normalizing made, which no such restart's facts change. The round is a
+    # compiles from what normalizing made, which read no other fact (prepare takes no mark where
+    # it read one: program.py's gen_prepare_program), so no such restart's facts change. The round is a
     # new Gen with the facts as learned, on the tree as it was at the mark; it runs admission,
     # declarations and discover, and so every body, again
     around: NormalizedProgram | None = None

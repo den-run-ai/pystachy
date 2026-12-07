@@ -1196,17 +1196,30 @@ def gen_is_declined(self, attempt: str) -> bool:
     # whether an earlier pass declined optional attempt (Gen.xnot, a fact like a join's hint).
     # Facts are read only through hint, hint_has, hint_scan, local_hint and these three, so that
     # what reads a fact can be found (tools/test_compiler_state_decline.py holds it; #1804)
+    self.fact_read("xnot")
     return attempt in self.xnot
 
 
 def gen_is_wanted(self, attempt: str) -> bool:
     # whether an earlier pass found that a function needs the narrowing attempt (Gen.xwant)
+    self.fact_read("xwant")
     return attempt in self.xwant
 
 
 def gen_last_pass(self) -> bool:
     # whether this pass may widen no join (Gen.final): what does not fit is reported
+    self.fact_read("final")
     return self.final
+
+
+def gen_fact_read(self, fact: str) -> None:
+    # (code that reads or adds to a fact other than a join's hint, Gen field fact, says so here:
+    # one read while normalizing keeps prepare from taking mark A, where a round would start
+    # from what normalizing made of the facts as they were (program.py's gen_prepare_program).
+    # A join's hint read is in the log of first reads, hintread and hintscan, instead.
+    # tools/test_compiler_state_decline.py finds every such function)
+    if self.normalizing and self.normalfact == "":
+        self.normalfact = fact
 
 
 def gen_hint_has(self, key: str) -> bool:

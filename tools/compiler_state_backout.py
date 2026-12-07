@@ -257,8 +257,10 @@ def child(how, path, round_, state, control, admit=False, decl=False):
             if not self.rtmode and syntax.WRITING[0]:
                 new = vars(made["new"]())
                 memo = {}
+                # (only at a mark that a round may start from: none where normalizing read a fact)
                 for k, v in vars(self).items():
-                    if k not in ("pipeline", "normal") and k not in stats["nonfresh"] and digest(v, memo, set()) != digest(new[k], memo, set()):
+                    if (self.normal is not None and k not in ("pipeline", "normal") and k not in stats["nonfresh"]
+                            and digest(v, memo, set()) != digest(new[k], memo, set())):
                         stats["nonfresh"].append(k)
                 if state:
                     stats["marks"].append(digests(self, mods))
