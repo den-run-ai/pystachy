@@ -1,0 +1,3 @@
+True
+NotImplementedError: isinstance() of a tuple held as an Any value is not supported: pass the tuple of classes itself
+[exit 0]

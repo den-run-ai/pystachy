@@ -1,7 +1,7 @@
 """Variables component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
 from src.pystachy_compiler.builtin_bases import BDEL, BITEM, BITER, BSTORE, bborrow, bstorage_join
-from src.pystachy_compiler.utils import identity_default, is_union, umembers
+from src.pystachy_compiler.utils import identity_default, is_union, typed_choice, umembers
 import os
 from src.pystachy_compiler.analysis import (
     aliases,
@@ -1612,6 +1612,11 @@ def gen_retval(self, e: Node, want: str) -> Val:
         # Their items still infer normally when that layout does not fit.
         kind = self.empty_of(e)
         t = unopt(self.curfn.rctx)
+        if kind == "" and e.kind in ["list", "dict"] and self.dyn_policy(e.line) and typed_choice(t, e.kind):
+            # (a display of items, in a module that opts in to dynamic Any, where the caller
+            # expects one of several typed lists or dicts: the one its items make, as elsewhere,
+            # not one of Any values, which none of them takes: typed_choice)
+            want = t
         if is_union(t):
             matches = [m for m in umembers(t) if m.startswith((kind if kind != "" else e.kind) + "[")]
             t = matches[0] if len(matches) == 1 else ""

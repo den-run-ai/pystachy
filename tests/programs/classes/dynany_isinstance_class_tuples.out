@@ -1,0 +1,5 @@
+['a1', 'b2', 'a4']
+b2 - - -
+6 ['str', 'A', 'B', 'A'] True
+a1 True False
+[exit 0]
