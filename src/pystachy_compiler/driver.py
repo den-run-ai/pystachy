@@ -6,7 +6,7 @@ import tempfile
 import time
 from typing import Callable, TypeVar, overload
 from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_cache
-from src.pystachy_compiler.diagnostics import DYNPRAGMA, MAXNEST, RAW, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, Rejoin, Untried, fail
+from src.pystachy_compiler.diagnostics import DYNPRAGMA, FORCEDYN, MAXNEST, RAW, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, Rejoin, Untried, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text
 from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
@@ -279,7 +279,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # in, once per module, and a warning names it with the error (diagnostics.Fallback, #1529); a
     # program that compiles without it compiles as before.
     fallback = os.getenv("PYSTACHY_DYNAMIC_ANY_FALLBACK", "") == "1"
-    diagnostics.FORCEDYN.clear()
+    FORCEDYN.clear()
     facts = Facts()
     lambdas = LAMBDAS[0]
     libs = len(LIBS)
@@ -343,7 +343,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
         except Fallback as fell:
             # (compiled again from the start, as the first attempt was, with fell.file opted in)
             WRITES.clear()
-            diagnostics.FORCEDYN[fell.file] = True
+            FORCEDYN[fell.file] = True
             print(f"pystachy: warning: {fell.file} compiled with dynamic Any, as if it began with '{DYNPRAGMA}' ({fell.error})", file=sys.stderr)
             facts = Facts()
             reload = True
