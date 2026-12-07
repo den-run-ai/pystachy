@@ -20,7 +20,7 @@ from src.pystachy_compiler.analysis import bind_count, comp_vars, deleted, globa
 from src.pystachy_compiler.bigints import held
 from src.pystachy_compiler.builtin_bases import bstorage_join
 from src.pystachy_compiler.class_values import boxed_class_record
-from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, INTFILES, LINES, ClassBoxes, NeedHandlers, NeedHierarchy, Rejoin, dynamic_file, dynamic_program, int_lists, int_program, static_file
+from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, INTFILES, LINES, ClassBoxes, NeedHierarchy, Rejoin, dynamic_file, dynamic_program, int_lists, int_program, static_file
 from src.pystachy_compiler.frames import DMemo, Reduce, Round, Tried
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
@@ -7662,7 +7662,7 @@ def gen_discover_again(self, r: Round, retry: Rejoin) -> bool:
     # identity crossing, an attempt declined or a narrowing wanted: their next pass changes what
     # declarations make), where a join was first read while declaring, or in runtime mode
     t = r.t
-    if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes) or isinstance(retry, NeedHandlers):
+    if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes):
         return False
     if self.rtmode or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate or len(self.clsused) > 0:
         return False
