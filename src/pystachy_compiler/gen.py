@@ -1,6 +1,6 @@
 """Gen component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.diagnostics import STATICFILES
+from src.pystachy_compiler.diagnostics import STATICFILES, Rejoin
 from src.pystachy_compiler.source_lines import SourceLines, wanted
 from src.pystachy_compiler.lowering import gen_lower_scalar as scalar_ir_lower_scalar
 from src.pystachy_compiler.scalar_ir import (
@@ -166,6 +166,17 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_fn_type as dynamic_dyn_fn_type,
     gen_dyn_fresh as dynamic_dyn_fresh,
     gen_dyn_packed_fixed as dynamic_dyn_packed_fixed,
+    gen_declined_at as dynamic_declined_at,
+    gen_set_param as dynamic_set_param,
+    gen_set_fglob as dynamic_set_fglob,
+    gen_set_pending as dynamic_set_pending,
+    gen_set_ftype as dynamic_set_ftype,
+    gen_set_lastikey as dynamic_set_lastikey,
+    gen_set_refl as dynamic_set_refl,
+    gen_redeclined as dynamic_redeclined,
+    gen_refine_global as dynamic_refine_global,
+    gen_undo_hole as dynamic_undo_hole,
+    gen_tried as dynamic_tried,
     gen_dyn_packed_fixed_fn as dynamic_dyn_packed_fixed_fn,
     gen_dyn_attr_runtime as dynamic_dyn_attr_runtime,
     gen_dyn_fresh_items as dynamic_dyn_fresh_items,
@@ -1202,7 +1213,7 @@ from src.pystachy_compiler.functions import (
     gen_materialize as functions_materialize,
     gen_untold as functions_untold,
 )
-from src.pystachy_compiler.frames import Exit, FmtArgs, Frame, IterArg, Reduce, SeqStart, SetArg, StopCatch
+from src.pystachy_compiler.frames import DMemo, Exit, FmtArgs, Frame, IterArg, Reduce, SeqStart, SetArg, StopCatch, Tried
 from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, Loop, Val, Values
 from src.pystachy_compiler.symbols import ClassInfo, Closure, FnInfo
 from src.pystachy_compiler.ircheck import (
@@ -1768,6 +1779,31 @@ class Gen:
         # pass, as for every compilation but driver.compile_program's earlier ones)
         self.hints: dict[str, str] = {}
         self.newhints: dict[str, str] = {}
+        self.materialized: list[FnInfo] = []  # inherited methods given their own bodies (materialize), in order
+        self.dynwlog: list[str] = []  # the locals dyn_widen made dynamic, "function\0name", in order (tried_back)
+        # what set_param, set_fglob and set_pending wrote over, in order (tried_back)
+        self.reclog_f: list[FnInfo] = []
+        self.reclog_field: list[str] = []
+        self.reclog_j: list[int] = []
+        self.reclog_old: list[str] = []
+        self.clslog_ci: list[ClassInfo] = []
+        self.clslog_key: list[str] = []
+        self.clslog_old: list[str] = []
+        self.pendlog_key: list[str] = []
+        self.pendlog_old: list[str] = []
+        self.scalog_f: list[FnInfo] = []  # functions whose numeric proof changed, and what it was (numeric_proof)
+        self.scalog_old: list[int] = []
+        self.ftlog_ci: list[ClassInfo] = []  # fields typed where code first stores to them, and what they held (set_ftype)
+        self.ftlog_key: list[str] = []
+        self.ftlog_old: list[str] = []
+        self.lklog_f: list[FnInfo] = []  # templates whose last instance key changed, and what it was (set_lastikey)
+        self.lklog_old: list[str] = []
+        # reflection records whose name or field table was attached, with the slots it held (set_refl)
+        self.rflog_d: list[Data] = []
+        self.rflog_ref: list[int] = []
+        self.rflog_was: list[str] = []
+        self.rflog_item: list[int] = []
+        self.rflog_count: list[Val] = []
         self.final = True
         # comparison methods (Class.method) that @o.x.<class> does not call with an Any value, as
         # their call with one did not compile on an earlier pass (dyn_xbody); the ones this pass
@@ -1778,6 +1814,34 @@ class Gen:
         self.newwant: dict[str, bool] = {}  # and those this pass found it needs
         self.ncand: dict[str, bool] = {}  # the narrowings this pass did not make (narrows)
         self.xtry = ""
+        # the optional attempts this pass declined where they were made (redeclined), each one's
+        # function compiled again from where it started
+        self.declined_here = 0
+        # the global types this pass refined, what each held before and its keys' kinds (gkk;
+        # "\x00": none), and the holes it decided and what each held before, which compiling a
+        # function again gives back (tried_back)
+        self.undo_names: list[str] = []
+        self.undo_types: list[str] = []
+        self.undo_kinds: list[str] = []
+        self.undo_holes: list[int] = []
+        self.undo_holetypes: list[str] = []
+        self.undo_holeops: list[Ins | None] = []  # (and each one's op, its type and its read mark)
+        self.undo_optypes: list[str] = []
+        self.undo_closed: list[str] = []
+        # the specializations made so far (instance): each template, its key in the template's
+        # insts, the name messages give it and its signature's bytes
+        # the functions compiled so far and what each one's compile changes of it held before
+        # (gen_function), which tried_back gives back to those whose compile it takes back
+        self.compiled_fns: list[FnInfo] = []
+        self.compiled_ret: list[str] = []
+        self.compiled_noret: list[bool] = []
+        self.compiled_node: list[Node] = []
+        self.compiled_scalar: list[bool] = []
+        self.compiled_only: list[bool] = []
+        self.instfns: list[FnInfo] = []
+        self.instkeys: list[str] = []
+        self.instwho: list[str] = []
+        self.instsize: list[int] = []
         self.joinkind = ""  # the location being stored to, which a join may widen: "local", "global", "field"
         self.joinname = ""  # (its name: the variable's, or the field's key, see field_key)
         self.jointype = ""  # (and its type)
@@ -2034,14 +2098,6 @@ class Gen:
         self.rtdatas: dict[str, bool] = {}
         self.dyntypes: dict[str, str] = {}
         self.dynclasses: list[str] = []
-        # isinstance(x, tuple) of an Any value (dyn_isinst_types, #1581): ntboxes is the driver's,
-        # set where a NamedTuple's objects are boxed, which pass that test with a class's layout,
-        # so the test accepts them and x stays an Any value after it; nttests says that this pass
-        # compiled the test for a tuple's box alone, after which the first NamedTuple DynType
-        # starts the program again (TupleBoxes). nttests only grows within a pass, so speculative
-        # compilation (dry) may set it: that costs a pass, never a wrong read
-        self.ntboxes = False
-        self.nttests = False
         self.dynfns: dict[str, FnInfo] = {}
         self.dynkeys: dict[str, str] = {}
         self.dynlines: dict[str, int] = {}
@@ -2064,8 +2120,7 @@ class Gen:
         self.dynseen: dict[str, bool] = {}
         # and the items of displays whose dry-run types dyn_dry remembers for the statement being
         # compiled, with those types (each item's memo is its position)
-        self.dmemo: list[Node] = []
-        self.dmemot: list[str] = []
+        self.dmemo: list[DMemo] = []
 
     # ---- promoting ints (bigints.py)
     def int_policy(self, line: int) -> bool:
@@ -2653,6 +2708,39 @@ class Gen:
 
     def dyn_fresh(self, v: Val) -> Val:
         return dynamic_dyn_fresh(self, v)
+
+    def tried(self) -> Tried:
+        return dynamic_tried(self)
+
+    def redeclined(self, t: Tried, retry: Rejoin) -> bool:
+        return dynamic_redeclined(self, t, retry)
+
+    def declined_at(self, t: Tried, attempt: str, retry: Rejoin) -> bool:
+        return dynamic_declined_at(self, t, attempt, retry)
+
+    def set_param(self, f: FnInfo, field: str, j: int, t: str) -> None:
+        dynamic_set_param(self, f, field, j, t)
+
+    def set_fglob(self, ci: ClassInfo, fl: str, g: str) -> None:
+        dynamic_set_fglob(self, ci, fl, g)
+
+    def set_pending(self, key: str, on: bool) -> None:
+        dynamic_set_pending(self, key, on)
+
+    def set_ftype(self, ci: ClassInfo, name: str, t: str) -> None:
+        dynamic_set_ftype(self, ci, name, t)
+
+    def set_lastikey(self, f: FnInfo, key: str) -> None:
+        dynamic_set_lastikey(self, f, key)
+
+    def set_refl(self, d: Data, ref: int, name: str, item: int, count: Val) -> None:
+        dynamic_set_refl(self, d, ref, name, item, count)
+
+    def refine_global(self, name: str, t: str) -> None:
+        return dynamic_refine_global(self, name, t)
+
+    def undo_hole(self, k: int) -> None:
+        return dynamic_undo_hole(self, k)
 
     def dyn_packed_fixed(self, t: str) -> bool:
         return dynamic_dyn_packed_fixed(self, t)

@@ -229,6 +229,8 @@ RTRECORDS: dict[str, str] = {
     "ReflField": "name* desc* off flag",
     "ExcClass": "kind* disp* str* repr* exit*",
     "Big": "lo hi*",
+    "Mpz": "size",
+    "DynIter": "o* i used count step left reverse range done",
 }
 
 
@@ -381,11 +383,11 @@ FLOATINFO: dict[str, str] = {"sys.float_info.max": "1.7976931348623157e+308", "s
                              "sys.float_info.mant_dig": "53", "sys.float_info.epsilon": "2.220446049250313e-16",
                              "sys.float_info.radix": "2", "sys.float_info.rounds": "1"}
 # sys.platform as the runtime reports it (pys_platform() in runtime.c) on the system the compiler
-# runs on, which is the one it compiles for, and sys.implementation.name: tests of them, and of
-# os.name (OSCONST), in if statements and conditional expressions are decided at compile time
+# runs on, the default target (a Wasm frontend sets Loader.platform), and sys.implementation.name:
+# tests of them and of os.name (OSCONST), in if statements and conditional expressions, are decided at compile time
 # (Loader.platform_test())
 PLATFORM = "unknown"
-for _k in ("linux", "darwin", "freebsd"):
+for _k in ("linux", "darwin", "freebsd", "wasi"):
     if sys.platform.startswith(_k):
         PLATFORM = _k
 IMPLEMENTATION = "pystachy"
@@ -1322,7 +1324,7 @@ RUNTIME: dict[str, str] = {
     "set.int_find_any": "int:S,%ptr|R A I rD wD U|", "set.slot_del": "None:S,int|rD wD|",
     "set.update": "None:S,U|R? A rD wD U?|", "set.update_list": "None:S,list[T]|R? A rL rD wD U?|", "set.update_dict": "None:S,dict[T,V]|R? A rD wD U?|",
     "set.union_more": "None:S,S,U|R? A rD wD U?|", "set.or": "R:S,U|R? A rD U?|", "set.and": "R:S,U|R? A rD U?|", "set.and_list": "S:S,list[T]|R? A rL rD U?|",
-    "set.assign": "None:S,U|rD wD|", "set.isub": "None:S,U|R? A rD wD U?|", "set.isub_list": "None:S,list[T]|R? A rL rD wD U?|",
+    "set.assign": "None:S,U|rD wD|", "set.isub": "None:S,U|R? A rD wD U?|", "set.isub_list": "None:S,list[T]|R? A rL rD wD U?|", "set.shrink": "None:S|A rD wD|",
     "set.sub": "S:S,U|R? A rD U?|", "set.sub_list": "S:S,list[T]|R? A rL rD U?|", "set.sub_dict": "S:S,dict[T,V]|R? A rD U?|",
     "set.xor": "R:S,U|R? A rD U?|", "set.xor_list": "S:S,list[T]|R? A rL rD U?|", "set.xor_dict": "S:S,dict[T,V]|R? A rD U?|",
     "set.ixor": "None:S,U|R? A rD wD U?|", "set.ixor_list": "None:S,list[T]|R? A rL rD wD U?|", "set.ixor_dict": "None:S,dict[T,V]|R? A rD wD U?|",
@@ -1504,7 +1506,7 @@ RUNTIME: dict[str, str] = {
     # and copy, over the bytes of strs (a str that _rt.str_new made is written only before
     # _rt.str_done hands it out, so these need no letter either)
     "tool_call": "str:str,str|R A I|",
-    "alloc_atomic": "%ptr:int|A|", "init_lib": "None:%ptr,int|A I|", "cstr": "opt[str]:%ptr,int|R A|", "c_check": "int:int,int|R I|", "c_str": "None:str|R|", "c_at": "%ptr:%ptr,int|R|", "string_at": "str:int,int|R A|", "bytes_at": "bytes:int,int|R A|", "load_library": "int:str|R A I|", "track": "int:%ptr,int,int|A I|", "gc_collect": "None:|A I|", "c_bind": "None:%ptr,%ptr,%ptr|R A I|", "untrack": "None:int|I|", "collected": "int:|I|", "memchr": "%ptr:%ptr,%i32,int||memchr", "memcmp": "%i32:%ptr,%ptr,int||memcmp",
+    "alloc_atomic": "%ptr:int|A|", "init_lib": "None:%ptr,int|A I|", "cstr": "opt[str]:%ptr,int|R A|", "c_check": "int:int,int|R I|", "c_str": "None:str|R|", "c_at": "%ptr:%ptr,int|R|", "string_at": "str:int,int|R A|", "bytes_at": "bytes:int,int|R A|", "load_library": "int:str|R A I|", "track": "int:%ptr,int,int|A I|", "gc_collect": "None:|A I|", "gc_safepoint": "None:|A I|", "c_bind": "None:%ptr,%ptr,%ptr|R A I|", "untrack": "None:int|I|", "collected": "int:|I|", "memchr": "%ptr:%ptr,%i32,int||memchr", "memcmp": "%i32:%ptr,%ptr,int||memcmp",
     "memmem": "%ptr:%ptr,int,%ptr,int||memmem", "memmove": "None:%ptr,%ptr,int,%i1||llvm.memmove.p0.p0.i64",
     "memcpy": "None:%ptr,%ptr,int,%i1||llvm.memcpy.p0.p0.i64", "memset": "None:%ptr,%byte,int,%i1||llvm.memset.p0.i64",
 }

@@ -85,7 +85,13 @@ or create another specialization while resolving, retain the existing inference 
 Each specialization request owns its in-progress keys and borrows `selfcls`, source
 location, library mode and diagnostic context. These unwind on success, error and
 `Rejoin`. Completed semantic tables remain owned by the current `Gen`; an interrupted
-pass is discarded, not rolled back for reuse. Retries still create a fresh `Gen`, and
+pass is discarded, not rolled back for reuse, with one exception. Where an optional attempt
+(`Gen.xtry`) fails in a function body, the body is compiled again with that attempt declined,
+from the state its compile started from (`Gen.tried`): `Gen.tried_back` takes back what the
+body called, compiled, specialized, declared and decided, the global and placeholder types it
+gave and its syntax writes, and the pass goes on. A body that made a class or a function this
+cannot take back restarts the program as before. `tools/test_compiler_state_decline.py` checks
+that both compile the same IR. Retries still create a fresh `Gen`, and
 inspection still uses fresh workers. Retries reuse the loaded program, though: an attempt
 writes into its syntax tree only through `syntax`'s logged writers (`put_kids` and the others,
 enforced by `tools/check_node_writes.py`), and the driver undoes those writes and restores the
@@ -351,9 +357,10 @@ the method (`hook_prop`). Where the method's value is not of the field's type, t
 rejected if an object of the class or of a derived one may lack the field: `fl_fields` records
 those fields per class (`ClassInfo.funset`), with `super().__init__()` assigning what the
 base's `__init__` surely does. `getattr()` with a default and `hasattr()` wrap these lookups in
-the handler they already use for a getter. A program that reaches such a handler without
-exception handling is compiled again with it on, as a dynamic slice is (`NeedSliceEH`). A class
-without the method compiles to the IR it compiled to before.
+the handler they already use for a getter. A program that defines such a method, or reads
+`getattr()` or `hasattr()` and defines a property, has exception handling on from the start, as
+one whose dynamic slices may take a user object's `__iter__` does. A class without the method
+compiles to the IR it compiled to before.
 
 **Dynamic values.** Opt-in `Any` values use immutable `{DynType *, payload}` boxes.
 The `DynType` identifies the Python type and payload layout; compiler-generated helpers
