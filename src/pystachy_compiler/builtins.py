@@ -837,10 +837,13 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
                 # against it, a union's member's too; a value of another type is an instance
                 # of no class of the program: class_values.py)
                 clsv = self.expr(args[1], "")
-                if clsv.t == "dyn":
+                if clsv.t == "dyn" and args[1].kind != "name" and self.class_value_union_typeof(args[1]):
                     # (type(x) of a union's object in a module that opts in to dynamic Any: the
                     # class value of an ordinary class, as its class object)
                     clsv = self.class_value_unbox(clsv, "type[object]")
+                elif clsv.t == "dyn":
+                    # (another Any value: the class it holds, else None, see class_value_held)
+                    clsv = self.class_value_held(clsv)
                 if self.class_value_named(v.t) or v.t == "None" or is_union(unopt(v.t)) or clsof(unopt(clsv.t)) == "object":
                     # (any class's class object may be a builtin class's, which a value that is
                     # no object of the program is an instance of)
