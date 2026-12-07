@@ -1,24 +1,24 @@
 ## Native runtime coverage
 
-Commit `263ceccc362af9a39fb4106ffe6949aa5e4b2d95`: lines **91.9%** (5178 of 5635) and branches **77.0%** (4653 of 6042) of `runtime.c` (with the `ryu/` and `mpz/` files it includes), `pyembed.c` and `pyext.c`, as clang's source-based coverage counts them; functions 93.1%, regions 87.2%. `pys_init` ran 7258 times: the program runs whose profiles were written.
+Commit `f34758bd2345b05467308f7e74f6e807eda61163`: lines **91.8%** (5122 of 5579) and branches **76.8%** (4591 of 5978) of `runtime.c` (with the `ryu/` and `mpz/` files it includes), `pyembed.c` and `pyext.c`, as clang's source-based coverage counts them; functions 93.0%, regions 87.1%. `pys_init` ran 7260 times: the program runs whose profiles were written.
 Programs built by the native compiler against an instrumented runtime; `runtime.py`, compiled by Pystachy, is not measured, nor are the C probes. The compiler's own coverage is the [hosted compiler coverage](https://github.com/den-run-ai/pystachy/blob/badges/coverage.md).
 
 | Suite | Runs | Checks | Time |
 |---|---|---|---:|
-| corpus | `tests/run.sh`, JIT and AOT (6 shards) | 9842 passed, 0 failed | 2628 s |
-| ffi | `tests/ffi/run.sh`, AOT and extension modules | 149 passed, 0 failed | 126 s |
+| corpus | `tests/run.sh`, JIT and AOT (6 shards) | 9844 passed, 0 failed | 2673 s |
+| ffi | `tests/ffi/run.sh`, AOT and extension modules | 149 passed, 0 failed | 128 s |
 
 | File | Lines | Missed | Lines % | Branches | Missed | Branches % | Functions % | Regions % |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | `mpz/mpz.c` | 364 | 2 | 99.5% | 390 | 10 | 97.4% | 100.0% | 99.1% |
 | `pyembed.c` | 357 | 17 | 95.2% | 400 | 135 | 66.2% | 96.9% | 84.9% |
 | `pyext.c` | 128 | 10 | 92.2% | 142 | 41 | 71.1% | 100.0% | 83.9% |
-| `runtime.c` | 4314 | 328 | 92.4% | 4980 | 1195 | 76.0% | 93.9% | 86.2% |
+| `runtime.c` | 4258 | 328 | 92.3% | 4916 | 1193 | 75.7% | 93.8% | 86.0% |
 | `ryu/common.h` | 66 | 46 | 30.3% | 6 | 6 | 0.0% | 44.4% | 23.5% |
 | `ryu/d2s.c` | 284 | 13 | 95.4% | 118 | 2 | 98.3% | 71.4% | 98.3% |
 | `ryu/d2s_intrinsics.h` | 84 | 41 | 51.2% | 2 | 0 | 100.0% | 69.2% | 76.5% |
 | `ryu/d2s_small_table.h` | 38 | 0 | 100.0% | 4 | 0 | 100.0% | 100.0% | 100.0% |
-| **Total** | 5635 | 457 | **91.9%** | 6042 | 1389 | **77.0%** | 93.1% | 87.2% |
+| **Total** | 5579 | 457 | **91.8%** | 5978 | 1387 | **76.8%** | 93.0% | 87.1% |
 
 `runtime.c` by section (the comments that start them):
 
@@ -28,18 +28,18 @@ Programs built by the native compiler against an instrumented runtime; `runtime.
 | memory: conservative mark-and-sweep garbage collector | 174 | 86 | 100.0% | 72 | 93.1% | 8 | 100.0% |
 | the page heap | 462 | 448 | 94.4% | 382 | 81.4% | 48 | 97.9% |
 | strings | 1076 | 190 | 96.8% | 290 | 91.4% | 34 | 94.1% |
-| promoting ints (# pystachy: python-int, docs/python-int.md) | 1470 | 402 | 97.3% | 298 | 87.9% | 71 | 98.6% |
-| generic repr / equality / ordering driven by a type descriptor | 2155 | 111 | 97.3% | 118 | 71.2% | 34 | 94.1% |
-| lists | 2411 | 171 | 98.8% | 138 | 93.5% | 43 | 95.3% |
-| dicts: CPython's compact ordered layout | 2750 | 50 | 92.0% | 40 | 77.5% | 20 | 80.0% |
-| sets: CPython's setobject.c | 2904 | 1 | 100.0% | 0 | - | 0 | - |
-| dynamic values | 2938 | 356 | 96.9% | 414 | 86.0% | 70 | 98.6% |
-| formatting: f"{x:spec}" | 3481 | 66 | 95.5% | 158 | 90.5% | 5 | 100.0% |
-| I/O and process | 3560 | 773 | 93.4% | 1038 | 78.3% | 98 | 92.9% |
-| child processes (lib/subprocess.py) | 4517 | 467 | 71.1% | 542 | 47.4% | 53 | 77.4% |
-| exceptions: table-driven unwinding (the Itanium C++ ABI's) | 5143 | 667 | 94.8% | 842 | 74.0% | 84 | 98.8% |
-| the time module: clocks and sleep | 6073 | 51 | 98.0% | 50 | 48.0% | 11 | 90.9% |
-| select: a POSIX integer-descriptor subset | 6133 | 73 | 87.7% | 62 | 71.0% | 2 | 100.0% |
-| the errno module: the platform's error numbers | 6213 | 4 | 50.0% | 4 | 75.0% | 1 | 100.0% |
-| temporary directories: tempfile.mkdtemp, os.remove, os.rmdir | 6489 | 302 | 93.0% | 406 | 67.5% | 35 | 97.1% |
-| tables | 6832 | 122 | 95.9% | 124 | 79.0% | 24 | 91.7% |
+| promoting ints (# pystachy: python-int, docs/python-int.md) | 1470 | 401 | 97.3% | 296 | 87.8% | 70 | 98.6% |
+| generic repr / equality / ordering driven by a type descriptor | 2154 | 111 | 97.3% | 118 | 71.2% | 34 | 94.1% |
+| lists | 2410 | 116 | 98.3% | 76 | 90.8% | 36 | 94.4% |
+| dicts: CPython's compact ordered layout | 2689 | 50 | 92.0% | 40 | 77.5% | 20 | 80.0% |
+| sets: CPython's setobject.c | 2843 | 1 | 100.0% | 0 | - | 0 | - |
+| dynamic values | 2877 | 356 | 96.9% | 414 | 86.0% | 70 | 98.6% |
+| formatting: f"{x:spec}" | 3420 | 66 | 95.5% | 158 | 90.5% | 5 | 100.0% |
+| I/O and process | 3499 | 773 | 93.4% | 1038 | 78.3% | 98 | 92.9% |
+| child processes (lib/subprocess.py) | 4456 | 467 | 71.1% | 542 | 47.4% | 53 | 77.4% |
+| exceptions: table-driven unwinding (the Itanium C++ ABI's) | 5082 | 667 | 94.8% | 842 | 74.0% | 84 | 98.8% |
+| the time module: clocks and sleep | 6012 | 51 | 98.0% | 50 | 48.0% | 11 | 90.9% |
+| select: a POSIX integer-descriptor subset | 6072 | 73 | 87.7% | 62 | 71.0% | 2 | 100.0% |
+| the errno module: the platform's error numbers | 6152 | 4 | 50.0% | 4 | 75.0% | 1 | 100.0% |
+| temporary directories: tempfile.mkdtemp, os.remove, os.rmdir | 6428 | 302 | 93.0% | 406 | 67.5% | 35 | 97.1% |
+| tables | 6771 | 122 | 95.9% | 124 | 79.0% | 24 | 91.7% |
