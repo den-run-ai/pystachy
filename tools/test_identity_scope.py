@@ -435,6 +435,45 @@ def numeric(text: str) -> int:
 def same(text: str) -> str:
     return text
 """
+# Numbers in value position (a call's argument or result, a fixed tuple's item) and storage
+# that keeps their companions (a list, a runtime-length tuple, a dict).
+CROSSINGS = INERTLIB + """
+def scalar(text: str) -> int | str:
+    return int(text)
+
+def optional(x: int | None) -> int | None:
+    return x
+
+def pair(text: str) -> tuple[str, int]:
+    return text, int(text)
+
+def total(xs: list[int]) -> int:
+    return len(xs)
+
+def spread(text: str) -> tuple[int, ...]:
+    return tuple([int(text)])
+
+def table(text: str) -> dict[str, int]:
+    return {text: int(text)}
+"""
+# A hinted module passing an optional number to a tracking function whose parameter later
+# takes an Any value: that parameter's dynamic slot starts from the number (dyn_widen).
+TRACKDEP = """# pystachy: dynamic-any
+from typing import Any
+BOX: list[Any] = ["text"]
+
+def widen(x, replace: bool):
+    if replace:
+        x = BOX[0]
+    return x
+"""
+INERTCALLER = """# pystachy: identity-inert
+import trackdep
+
+def run(text: str) -> str:
+    n: int | None = int(text) if text.isdigit() else None
+    return str(trackdep.widen(n, False))
+"""
 
 
 class IdentityInertTests(unittest.TestCase):
@@ -478,7 +517,7 @@ print(p.step('def'), inertlib.decode('1000'))
         baseline, _ = self.compile(source, hints=False)
         self.assertIn("%C.inertlib$Cursor = type {i64, ptr}", baseline)
 
-    def test_arithmetic_arguments_keep_hinted_kernel(self):
+    def test_arithmetic_arguments_cross_by_value(self):
         source = "# pystachy: dynamic-any\nimport inertlib\nprint(inertlib.mandel(5, 3, 12))\n"
         helper = "# pystachy: identity-inert\n" + (ROOT / "bench/mandel.py").read_text().split("img = mandel")[0]
         ir, generations = self.compile(source, helper)
@@ -489,7 +528,9 @@ print(p.step('def'), inertlib.decode('1000'))
         baseline, _ = self.compile(source, helper, hints=False)
         self.assertIn("@pys_dyn_float_box(", functions(baseline)[kernel])
 
-    def test_observable_inputs_restore_unhinted_ir(self):
+    def test_observed_inputs_cross_by_value(self):
+        # (a hinted function may do anything with a number it was given: the number is a new
+        # object there, docs/dynamic-any.md#the-identity-inert-hint)
         source = "# pystachy: dynamic-any\nimport inertlib\nprint(inertlib.check(float('nan')))\n"
         prelude = "# pystachy: identity-inert\n"
         cases = [
@@ -500,15 +541,14 @@ print(p.step('def'), inertlib.decode('1000'))
             ("saved = 1.5\n", "global saved\n    saved = x\n    return True"),
             ("", "def capture() -> float:\n        return x\n    return capture() > 0"),
             ("class Peer:\n    def __eq__(self, y: float) -> bool:\n        return y > 0\n", "return Peer() == x"),
-            ("def range(a: float) -> list[int]:\n    return [int(a)]\n", "for i in range(x):\n        pass\n    return False"),
         ]
         for extra, body in cases:
             with self.subTest(body=body):
                 helper = prelude + extra + "def check(x: float) -> bool:\n    " + body + "\n"
                 ir, generations = self.compile(source, helper)
-                self.assertTrue(generations[0].idevent)
-                baseline, _ = self.compile(source, helper, hints=False)
-                self.assertEqual(ir, baseline)
+                self.assertEqual([g.idevent for g in generations], [""])
+                self.assertIn("inertlib", generations[-1].idhint)
+                self.assertIsNone(BOXING.search(functions(ir)["@f.inertlib$check"]))
 
     def test_json_keeps_typed_parser_without_numeric_companions(self):
         source = (ROOT / "bench/pyperformance/json_loads.py").read_text()
@@ -540,16 +580,35 @@ print(p.step('def'), inertlib.decode('1000'))
         for method in ["value", "array", "object"]:
             self.assertNotIn("@m.json$_Parser." + method, names)
 
-    def test_unsafe_boundaries_restore_the_unhinted_ir(self):
+    def test_numbers_cross_by_value_and_keep_the_hint(self):
         programs = [
             "print(inertlib.numeric('1000'))\n",
-            "print(inertlib.sequence('1000'))\n",
+            "print(inertlib.scalar('1000'), inertlib.optional(int('1000')), inertlib.pair('1000'))\n",
             "print(inertlib.LIMIT)\n",
             "inertlib.LIMIT = int('2000')\nprint(inertlib.LIMIT)\n",
             "p = inertlib.make('abc')\nprint(p.pos)\n",
             "p = inertlib.make('abc')\np.pos = int('2000')\nprint(p.step('x'))\n",
             "p = inertlib.make('abc')\nprint(getattr(p, 'pos'))\n",
             "p = inertlib.make('abc')\nprint(dict(vars(p)))\n",
+            "p = inertlib.make('abc')\nn = int('5')\nprint(p.step('x'), p.pos + n, inertlib.numeric(str(p.pos)))\n",
+        ]
+        for body in programs:
+            source = "# pystachy: dynamic-any\nfrom typing import Any\nimport inertlib\n" + body
+            with self.subTest(body=body):
+                ir, generations = self.compile(source, helper=CROSSINGS)
+                self.assertEqual([g.idevent for g in generations], [""])
+                self.assertEqual(generations[-1].idhint, {"inertlib": True})
+                self.assertIn("%C.inertlib$Cursor = type {i64}", ir)
+                for fn in generations[-1].fns:
+                    if generations[-1].fn_home(fn.f) == "inertlib":
+                        self.assertIsNone(BOXING.search(functions(ir)[fn.f.ll]), fn.f.ll)
+
+    def test_number_storage_restores_the_unhinted_ir(self):
+        programs = [
+            "print(inertlib.sequence('1000'))\n",
+            "print(inertlib.total([1, 2]))\n",
+            "print(inertlib.spread('1000'))\n",
+            "print(inertlib.table('1000'))\n",
             "p: Any = inertlib.make('abc')\nprint(p.pos)\n",
             "f: Any = inertlib.same\nprint(f('x'))\n",
             "class Child(inertlib.Cursor):\n    pass\np = Child('abc')\nprint(p.step('d'))\n",
@@ -557,21 +616,34 @@ print(p.step('def'), inertlib.decode('1000'))
         for body in programs:
             source = "# pystachy: dynamic-any\nfrom typing import Any\nimport inertlib\n" + body
             with self.subTest(body=body):
-                ir, generations = self.compile(source)
+                ir, generations = self.compile(source, helper=CROSSINGS)
                 self.assertTrue(generations[0].idevent)
                 self.assertFalse(generations[-1].idtry)
                 self.assertFalse(generations[-1].idfull)
                 self.assertEqual(generations[-1].idhint, {})
-                baseline, _ = self.compile(source, hints=False)
+                baseline, _ = self.compile(source, helper=CROSSINGS, hints=False)
                 self.assertEqual(ir, baseline)
 
-    def test_scalar_unions_are_not_identity_inert(self):
-        helper = INERTLIB + "\ndef scalar(text: str) -> int | str:\n    return int(text)\n"
-        source = "# pystachy: dynamic-any\nimport inertlib\nprint(inertlib.scalar('1000'))\n"
-        ir, generations = self.compile(source, helper=helper)
-        self.assertTrue(generations[0].idevent)
-        baseline, _ = self.compile(source, helper=helper, hints=False)
-        self.assertEqual(ir, baseline)
+    def test_json_numbers_keep_the_hint(self):
+        # (raw_decode's tuple[JSONValue, int] and JSONDecodeError's int fields cross by value)
+        source = ("# pystachy: dynamic-any\nimport json\nfrom typing import Any\n"
+                  "value, end = json.JSONDecoder().raw_decode('[1, 2] tail')\nprint(value, end)\n"
+                  "try:\n    json.loads('[1,')\nexcept json.JSONDecodeError as e:\n"
+                  "    pos: Any = e.pos\n    print(pos, e.lineno, e.colno)\n")
+        _, generations = self.compile(source)
+        self.assertEqual([g.idevent for g in generations], [""])
+        self.assertIn("json", generations[-1].idhint)
+
+    def test_hinted_callers_optional_number_gets_its_box_at_entry(self):
+        source = "# pystachy: dynamic-any\nimport inertlib\nprint(inertlib.run('1000'), inertlib.run(''))\n"
+        ir, generations = self.compile(source, helper=INERTCALLER, extra={"trackdep.py": TRACKDEP})
+        self.assertEqual([g.idevent for g in generations], [""])
+        self.assertIn("inertlib", generations[-1].idhint)
+        widened = [body for name, body in functions(ir).items() if name.startswith("@f.trackdep$widen")]
+        self.assertEqual(len(widened), 1)
+        # (the hinted caller passes no companion; the parameter's slot boxes the number instead)
+        self.assertRegex(widened[0], r"icmp eq ptr %aid0, null")
+        self.assertRegex(ir, r"call ptr @f\.trackdep\$widen[^(]*\(ptr %t\d+, i1 false, ptr null\)")
 
     def test_internal_numeric_lists_restore_identity_tracking(self):
         helper = INERTLIB + "\ndef observes() -> bool:\n    x = float('nan')\n    xs = [x]\n    return x in xs\n"
@@ -590,9 +662,14 @@ print(p.step('def'), inertlib.decode('1000'))
                 self.assertEqual(generations[-1].idhint, {})
 
     def test_crossing_guard_negative_control(self):
+        # (without identity_call, the caller's list of numbers would cross and keep the hint)
+        source = "# pystachy: dynamic-any\nimport inertlib\nprint(inertlib.total([1, 2]))\n"
+        _, generations = self.compile(source, helper=CROSSINGS)
+        self.assertEqual(generations[0].idevent, "hinted call of inertlib$total()")
         with patch.object(gen, "dynamic_identity_call", lambda self, f: None):
-            with self.assertRaises(AssertionError):
-                IdentityInertTests().test_scalar_unions_are_not_identity_inert()
+            _, generations = self.compile(source, helper=CROSSINGS)
+        self.assertEqual([g.idevent for g in generations], [""])
+        self.assertEqual(generations[-1].idhint, {"inertlib": True})
 
     def test_unhinted_crossings_skip_the_closure_without_hints(self):
         # A main program that does not opt in imports trackmod, which does and which imports the
@@ -601,10 +678,10 @@ print(p.step('def'), inertlib.decode('1000'))
         # once (#1804). trackmod's call that inertlib's hint rejects still tries that closure.
         trackmod = ("# pystachy: dynamic-any\nfrom typing import Any\nimport inertlib\nkept: list[Any] = []\n\n"
                     "def keep(x: Any) -> None:\n    kept.append(x)\n\n"
-                    "def number(text: str) -> int:\n    return inertlib.numeric(text)\n")
+                    "def number(text: str) -> int:\n    return inertlib.sequence(text)[0]\n")
         cases = [
             ("trackmod.keep(int('1000'))\n", "number as an Any value", [(True, False), (True, True)]),
-            ("print(trackmod.number('1000'))\n", "hinted call of inertlib$numeric()", [(True, False), (False, False)]),
+            ("print(trackmod.number('1000'))\n", "hinted call of inertlib$sequence()", [(True, False), (False, False)]),
         ]
         for body, why, tiers in cases:
             with self.subTest(body=body):

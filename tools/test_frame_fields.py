@@ -69,12 +69,14 @@ NOT_RESET = {
 # placeholder was left in, which gen_settle_program revisits once the program is built.
 # genreads is the generator types whose functions use a yield's value: what dry() adds is read from
 # a body's text, and an extra type only makes send() of a value through Any raise, never lose it.
+# uninferred says the attempt started with no fact inferred from code, and admitted_here that its
+# admission ran again in place (program.py's gen_admit_program): both are the attempt's (attempt_gen, prepare).
 PROGRAM = """
     pipeline classes tmpl compiling utags specdone funcs aliases imports fglobals mvars gtypes globs gcroots
     consts fieldnames bconsts tconsts tconstdata lconsts strs bstrs strvals vnodes cmexit rtfns opfxs out source_lines fns fll callsites summaries xcls xvals
     xmods xsigs xctors xtypes exctree eh opts reds lazy lazyat wake called gflag ocls ocmp hcls one
     xobj impg wide nokey nonereads noneglobalpending attrvals attrown hints newhints hintread hintscan hintn hintwhere joinspans joinreplays rounds passleft replaying materialized dynwlog reclog_f reclog_field reclog_j reclog_old clslog_ci clslog_key clslog_old pendlog_key pendlog_old scalog_f scalog_old ftlog_ci ftlog_key ftlog_old lklog_f lklog_old rflog_d rflog_ref rflog_was rflog_item rflog_count final xnot newx declined_here undo_names undo_types undo_kinds undo_holes undo_holetypes undo_holeops undo_optypes undo_closed compiled_fns compiled_ret compiled_noret compiled_node compiled_scalar compiled_only instfns instkeys instwho instsize xwant newwant ncand retseen
-    template_instances template_retained retainers unsupported hierarchies deferred_hierarchies noadmit admitted_named tlate newlate ntag cnodes hooks chooks flagged unraised
+    template_instances template_retained retainers unsupported hierarchies deferred_hierarchies noadmit admitted_named uninferred admitted_here tlate newlate ntag cnodes hooks chooks flagged unraised
     noneglobals intglobals rangeused objectused abcsets declflag complexused intat strglobals globanns strtuples abstracts abcmeta
     constflags late ext libdir prefix moddirs csyms csymline cdirect extvars rtmode rtdefs
     rtcache externs deps comp flowctx closures clokeys adapters adrets ncv dispatchers cacheforms decorated

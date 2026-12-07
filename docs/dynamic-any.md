@@ -1194,6 +1194,9 @@ copies retain the source global's object, including imports in non-opt-in functi
 Constant-folding forms beyond the
 [bounded integer arithmetic](#constant-folding-and-comprehensions) remain gaps.
 
+A number that crosses the boundary of an [`identity-inert`](#the-identity-inert-hint) module,
+such as `json`'s, may be a new object on the other side.
+
 Starred displays capture numeric objects when their dynamic result can be inferred
 before evaluation, or an already typed expansion supplies dynamic items. Displays
 whose element types depend on earlier first bindings within that same expression
@@ -1796,40 +1799,36 @@ that falls back compiles its modules twice, the first time up to the crossing
 
 ### The `identity-inert` hint
 
-A module that opts in to neither dynamic `Any` nor promoting ints may start with `# pystachy: identity-inert` to request checked removal of
-numeric identity bookkeeping even when tracking code imports it. This is an optimization hint,
-not a change in semantics or a promise the compiler trusts. The compiler keeps tracking the
-module's dependencies.
+A module that opts in to neither dynamic `Any` nor promoting ints may start with
+`# pystachy: identity-inert` to remove numeric identity bookkeeping from its code even when
+tracking code imports it. The compiler keeps tracking the module's dependencies.
 
-Calls may exchange strings, bytes, bools, `None`, boxed values and
-representations that already carry no numeric companion, including recursive `JSONValue`
-storage. A tracked caller can also pass plain `int` and `float` arguments to a
-hinted module's top-level, nongeneric function when it takes only numeric arguments
-(including bools) and returns an already eligible type. Each numeric argument must
-be used only directly in builtin range loops, primitive `+`, `-`, `*`, `/` or
-value comparisons. The compiler checks the operand types when emitting the body.
-Forwarding an argument, observing its identity, a shadowed range, or an unproved
-operation restores normal tracking. This check is available when the crossing is
-known before the callee body is built. Numeric scalar returns, scalar unions and
-numeric lists keep the usual fallback.
+The hint changes nothing inside the module. At its boundary a number crosses by value: an
+`int`, `float`, optional or scalar-union number that a call passes in or gives back, that a
+field, class attribute or module variable holds, or that a fixed tuple carries there, may be a
+new object on the other side, where CPython's names hold one object
+([deviation](../tests/deviations/dynany_identity_inert_value.py)). Its value is CPython's, and a
+number bound in tracking code is one object from then on. "May", because a crossing the hint
+does not admit discards it for the whole program and restores CPython's identities.
 
-A hinted class may
-cross directly as a typed handle; observing its numeric fields, boxing it, mixing tracked and
-hinted inheritance, or boxing a function makes the compiler discard the hint. Numeric list
-operations inside the module also discard it, because searches and equality can observe a
-shared NaN even when nothing numeric crosses a module boundary. Globals, fields and reflection
-use the same checked boundaries.
+Calls may also exchange strings, bytes, bools, `None`, boxed values and storage that carries no
+numeric companion in any module, including recursive `JSONValue` storage. A hinted class may
+cross directly as a typed handle. Numeric lists, runtime-length tuples, dicts and sets of
+numbers, a hinted object or function made an `Any` value, and mixed tracked and hinted
+inheritance discard the hint. Numeric list operations inside the module also discard it,
+because searches and equality can observe a shared NaN even when nothing numeric crosses a
+module boundary.
 
-The first unsafe operation restarts compilation with hints disabled and the ordinary dependency
-policy above. If that policy also finds an unsafe crossing, its existing full-tracking restart
-still applies. A first crossing between two modules that neither is hinted, such as a number of
-a main program that does not opt in reaching a module that does, restarts with full tracking
-directly: the ordinary policy splits those two modules the same way. No new runtime error or
-rejected program is introduced. The shipped `json`
-module uses this hint: the dynamic decoder calls scanner methods without borrowing its numeric
-cursor fields. Direct access to those fields remains accepted and restores tracking. The
-regressions in `tools/test_identity_scope.py` pin the parser layout, test independent synthetic
-modules and require unsafe cases to produce the same IR as compiling with hints disabled.
+The first crossing the hint does not admit restarts compilation with hints disabled and the
+ordinary dependency policy above. If that policy also finds an unsafe crossing, its existing
+full-tracking restart still applies. A first crossing between two modules that neither is
+hinted, such as a number of a main program that does not opt in reaching a module that does,
+restarts with full tracking directly: the ordinary policy splits those two modules the same way.
+No new runtime error or rejected program is introduced. The shipped `json` and
+`_pystachy_bytescan` modules use this hint: their positions, `JSONDecodeError`'s fields and
+`raw_decode`'s end index cross by value. The regressions in `tools/test_identity_scope.py` pin
+the parser layout, test independent synthetic modules and require crossings of storage to
+produce the same IR as compiling with hints disabled.
 
 ## Policy and programs that do not opt in
 

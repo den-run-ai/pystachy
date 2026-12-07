@@ -175,9 +175,11 @@ class InspectionTests(unittest.TestCase):
                     self.assertGreater(len(report["attempts"]), 1, "the fixture is no longer compiled again")
 
     def test_finalized_inspection_preserves_real_hierarchy_retry(self):
-        # The unannotated Base constructor has a fixed annotated field. Child's
-        # declaration activates that hierarchy through NeedHierarchy in prepare.
-        program = ROOT / "tests" / "programs" / "classes" / "constructor_fixed_hierarchy_base.py"
+        # Child's __init__ is a class template that derives from the specialization of Base its
+        # super().__init__ makes; code that makes one first activates that hierarchy through
+        # NeedHierarchy in discover. (A hierarchy that prepare's admission asks for is admitted
+        # in place: program.py's gen_admit_program.)
+        program = ROOT / "tests" / "programs" / "classes" / "template_subclass_template_init.py"
         options = ("--typed-after-only", "--guard-evidence")
         full, reference = self.inspect(program, "hierarchy-full", options)
         self.assertEqual(full.returncode, 0, full.stderr)
@@ -192,12 +194,12 @@ from unittest.mock import patch
 from src.pystachy_compiler.diagnostics import NeedHierarchy
 from src.pystachy_compiler.gen import Gen
 from tools.inspect_compiler import worker
-prepare = Gen.prepare_program
+discover = Gen.discover_program
 attempts, retries = [], []
-def observe_prepare(gen, *args, **kwargs):
+def observe_discover(gen, *args, **kwargs):
     attempts.append(gen)  # Retain each object so identity cannot be recycled.
     try:
-        return prepare(gen, *args, **kwargs)
+        return discover(gen, *args, **kwargs)
     except NeedHierarchy:
         retries.append({"index": len(attempts), "stage": gen.pipeline.stage,
                         "active_stage": gen.pipeline.active,
@@ -207,7 +209,7 @@ def forbidden(*args, **kwargs):
     raise AssertionError("backend executed during finalized hierarchy inspection")
 args = argparse.Namespace(source=sys.argv[1], output=sys.argv[2], function="",
                           typed_after_only=True, guard_evidence=True, stop_after="finalize")
-with (patch.object(Gen, "prepare_program", observe_prepare),
+with (patch.object(Gen, "discover_program", observe_discover),
       patch.object(Gen, "lower_program", forbidden), patch.object(Gen, "lower_module", forbidden)):
     result = worker(args)
 observed = {"attempts": len(attempts), "hierarchy_retries": retries,
@@ -227,11 +229,11 @@ raise SystemExit(result)
         self.assertEqual(len(report["attempts"]), observed["attempts"])
         for retry in observed["hierarchy_retries"]:
             self.assertEqual((retry["stage"], retry["active_stage"], retry["completed_stages"]),
-                             ("new", "prepare", []))
+                             ("prepare", "discover", ["prepare"]))
             attempt = report["attempts"][retry["index"] - 1]
             self.assertEqual(attempt["status"], "retry")
             self.assertEqual((attempt["pipeline"]["stage"], attempt["pipeline"]["active_stage"],
-                              attempt["pipeline"]["completed_stages"]), ("new", "prepare", []))
+                              attempt["pipeline"]["completed_stages"]), ("prepare", "discover", ["prepare"]))
             self.assertLess(retry["index"], report["attempts"][-1]["index"])
         successful = report["attempts"][-1]
         self.assertEqual(successful["status"], "completed")

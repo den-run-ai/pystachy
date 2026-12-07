@@ -215,28 +215,34 @@ def gen_identity_free(self, t: str) -> bool:
     return False
 
 
-def gen_identity_inert(self, t: str, seen: list[str], handle: bool = False) -> bool:
-    # Identity-preserving scalars/list elements cannot cross a hinted boundary. A recursive
+def gen_identity_inert(self, t: str, seen: list[str], handle: bool = False, value: bool = True) -> bool:
+    # May a value of type t cross a hinted boundary: what holds no number's identity crosses as
+    # it is, and a number where it is a value (value: a call's argument or result, a field's or a
+    # module variable's, an item of those that are fixed tuples, which hold no item's object in
+    # any module) crosses by value, as a new number: its companion is null on the tracking side
+    # and absent on the other (docs/dynamic-any.md#the-identity-inert-hint). Storage that keeps
+    # companions (a numeric list's, a runtime-length tuple's) does not cross. A recursive
     # tagged union such as JSONValue already erases its numeric member's companion; its
-    # containers share that same representation. This is a representation test, not a claim
-    # that arbitrary numeric containers cannot expose identity. Class handles are allowed
-    # only directly in calls: their scalar fields and dynamic boxing are checked separately.
+    # containers share that same representation. Class handles are allowed
+    # only directly in calls: their fields and dynamic boxing are checked separately.
     u = unopt(t)
     if u in seen:
         return True
     if u in ["str", "bytes", "bool", "None", DYN, DYNINT, NONEVAR]:
         return True
     if numeric_identity(u):
-        return False
+        return value
     if u in self.classes:
         return handle and self.classes[u].mod in self.idhint
     if u.startswith("rec["):
         expanded = self.rec_type(u)
-        return expanded != u and self.identity_inert(expanded, seen + [u])
+        return expanded != u and self.identity_inert(expanded, seen + [u], False, False)
     if is_union(u):
-        return all(m in ["int", "float"] or self.identity_inert(m, seen + [u]) for m in umembers(u))
-    if is_list(u) or is_dict(u) or is_set(u) or is_tuple(u) or is_vtuple(u):
-        return all(self.identity_inert(x, seen + [u]) for x in targs(u))
+        return all(m in ["int", "float"] or self.identity_inert(m, seen + [u], False, False) for m in umembers(u))
+    if is_tuple(u):
+        return all(self.identity_inert(x, seen + [u], False, value) for x in targs(u))
+    if is_list(u) or is_dict(u) or is_set(u) or is_vtuple(u):
+        return all(self.identity_inert(x, seen + [u], False, False) for x in targs(u))
     return False
 
 
@@ -251,16 +257,6 @@ def gen_identity_call(self, f: FnInfo) -> None:
     here = self.fn_home(self.curfn)
     if (home in self.idhint) != (here in self.idhint):
         if all(self.identity_inert(t, [], True) for t in f.ptypes) and self.identity_inert(f.ret, [], True):
-            return
-        # A tracked direct call may pass raw numbers to a hinted scalar kernel. Its body
-        # must prove every input read before this compilation can finish (function_body).
-        if (home in self.idhint and here != "?" and here not in self.idoff and
-                (f.inert_sites is not None or f.ll not in self.compiled) and f.node.kind == "def" and
-                not f.synthetic and f.cls == "" and f.clo < 0 and not f.gen and not f.generic and
-                not f.inst and not f.infer and f.vararg < 0 and f.kwarg < 0 and
-                all(t in ["int", "float", "bool"] for t in f.ptypes) and self.identity_inert(f.ret, [], True)):
-            if f.inert_sites is None:
-                f.inert_sites = {}
             return
         self.identity_event(f"hinted call of {f.name}()")
     if home == "?" or here == "?" or (home in self.idoff) == (here in self.idoff):

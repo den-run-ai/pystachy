@@ -3,6 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.reflection import refl_needs_eh, refl_props
 from src.pystachy_compiler.builtin_bases import builtin_base
 from src.pystachy_compiler.analysis import all_imports, chk_names, collect, defines, module_anns, module_ints, module_reads, module_strs, module_values, program_writes, name_nodes, needs_eh, none_assigns, reads_builtin
+from src.pystachy_compiler import diagnostics
 from src.pystachy_compiler.diagnostics import NeedHierarchy, Rejoin, dynamic_program, fail, shown
 from src.pystachy_compiler.dynamic import comparison_properties, comparison_storage
 from src.pystachy_compiler.generators import reads_cause, reads_handled, uses_protocol
@@ -36,7 +37,7 @@ from src.pystachy_compiler.specs import (
     TYPING,
     UNSUPPORTED,
 )
-from src.pystachy_compiler.syntax import NOKIDS, Node, dc_args, has_kind, mentions, mk, names_in, put_kid, put_kids
+from src.pystachy_compiler.syntax import NOKIDS, WRITES, WRITING, Node, dc_args, has_kind, mentions, mk, names_in, put_kid, put_kids, undo_writes_to
 from src.pystachy_compiler.utils import (
     RtFn,
     clone,
@@ -2471,6 +2472,66 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
         # an annotation that names a type alias is its value (unalias)
         for m in mods:
             self.unalias_all(m.body)
+    gen_admit_program(self, mods, own)
+    tops = gen_prep_declare(self, mods, tvdefs)
+    timing_end(phase + ".prepare", started)
+    self.pipeline.complete("prepare")
+    return PreparedProgram(self.pipeline, mods, tops)
+
+
+def gen_admit_program(self, mods: list[Mod], own: list[Mod]) -> None:
+    # Admission (gen_prep_admit) is the only code of prepare that reads Gen.hierarchies, and it
+    # reads no fact inferred from compiled code. Where it asks for more hierarchies (NeedHierarchy)
+    # in an attempt that started with no such fact (Gen.uninferred), the program's next pass would
+    # load and normalize it as this one did, and then admit with the larger set: admission runs
+    # again here from its start instead (#1804), its syntax writes undone (so only where the
+    # driver logs them: WRITING). The passes after admit_named_hierarchies' admissions are a
+    # trial (the driver's admit_trial), and so is the rest of this one, as the driver's next pass
+    # would be
+    line = self.line
+    writes = len(WRITES)
+    while True:
+        try:
+            gen_prep_admit(self, mods, own)
+            return
+        except NeedHierarchy:
+            if not self.uninferred or not WRITING[0] or len(self.newhints) > 0 or len(self.newx) > 0 or len(self.newwant) > 0:
+                raise
+            gen_admission_back(self, line, writes)
+            if self.admitted_named:
+                self.admitted_here = True
+                diagnostics.TRIAL = True
+
+
+def gen_admission_back(self, line: int, writes: int) -> None:
+    # what gen_prep_admit made, taken back to where it started (gen_admit_program): the syntax it
+    # rewrote (from writes, the length of the log there), and its fields as a new Gen has them, as
+    # nothing before admission writes these. It keeps hierarchies and admitted_named, which it
+    # added to. tools/compiler_state_backout.py --admit --state checks over the corpus that this
+    # is everything admission changes
+    undo_writes_to(writes)
+    self.line = line
+    self.classes = {}
+    self.cnodes = {}
+    self.hooks = {}
+    self.chooks = {}
+    self.cmexit = -1
+    self.cstores = {}
+    self.tmpl = {}
+    self.unsupported = {}
+    self.deferred_hierarchies = {}
+    self.bsubn = {}
+    self.genargs = {}
+    self.hasfrozen = False
+    self.ntag = 0
+    self.sentinelglobals = {}
+
+
+def gen_prep_admit(self, mods: list[Mod], own: list[Mod]) -> None:
+    # Prepare's admission of the program's classes, after its normalizing of mods: each class's
+    # ClassInfo, its problems and tag, the templates and the class hierarchies it admits
+    # (admit_named_hierarchies), which it reads from Gen.hierarchies; it reads no join, decline
+    # or narrowing, which declarations (gen_prep_declare) read first
     class_counts: dict[str, int] = {}
     for m in mods:
         for st in m.body.kids:
@@ -2657,6 +2718,13 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
                 self.line = ci.node.line
                 self.err(why)
     self.admit_named_hierarchies(mods)
+
+
+def gen_prep_declare(self, mods: list[Mod], tvdefs: list[Node]) -> list[list[Node]]:
+    # Prepare's declarations of the admitted classes and of mods: each function's FnInfo, the
+    # classes' fields and methods, and the statements of each module's code, which it gives
+    # back; the first reader of joins, declines and narrowings inferred in an attempt
+    tops: list[list[Node]] = []
     for m in mods:
         # (made now: a specialization that a declaration's annotation names may compile a
         # method whose call needs a default's type, which its module's frame gives, see modtype)
@@ -2851,9 +2919,7 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
                     grown = True
     for m in mods:
         self.mfile[m.name] = m.path[2:] if m.path.startswith("./") else m.path
-    timing_end(phase + ".prepare", started)
-    self.pipeline.complete("prepare")
-    return PreparedProgram(self.pipeline, mods, tops)
+    return tops
 
 
 def gen_discover_program(self, prepared: PreparedProgram) -> None:
