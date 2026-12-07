@@ -5,7 +5,9 @@ An imported subclass of a class template is deferred until the program uses it
 declarations are prepared again with its hierarchy before any function body is compiled
 (admit_named_hierarchies), instead of compiling the program again from that first use. A
 subclass that is only imported, named as a base or named in code nothing reaches stays
-deferred, so its members never become dispatch targets.
+deferred, so its members never become dispatch targets. Admission runs again in place, in
+the same attempt (gen_admit_program), unless the attempt started with facts inferred from code:
+then the program is compiled again, as before.
 """
 import sys
 import io
@@ -89,10 +91,32 @@ class HierarchyAdmissionTests(unittest.TestCase):
         source = ("from hierlib import Total, Bonus\n\n\ndef show(x: Total) -> int:\n    return x.score()\n\n\n"
                   "print(show(Total([1])), show(Bonus((2,), 3)))\n")
         _, generators = self.compile(source)
+        # (admission ran again in place, before any function was compiled: one attempt)
+        self.assertEqual(len(generators), 1)
+        self.assertTrue(generators[0].admitted_here)
+        self.assertEqual(generators[0].pipeline.history.count("discover"), 1)
+        self.assertIn("hierlib$Bonus", generators[-1].hierarchies)
+        self.assertNotIn("hierlib$Invalid", generators[-1].hierarchies)
+
+    def test_an_attempt_with_inferred_facts_admits_in_the_next_one(self):
+        # (where an attempt started with joins, declines or narrowings, which the next attempt
+        # forgets, admission does not run again in place: the program is compiled again)
+        source = ("from hierlib import Total, Bonus\n\n\ndef show(x: Total) -> int:\n    return x.score()\n\n\n"
+                  "print(show(Total([1])), show(Bonus((2,), 3)))\n")
+        original = driver.attempt_gen
+
+        def inferred(facts, dirs, ext):
+            g = original(facts, dirs, ext)
+            g.uninferred = False
+            return g
+
+        with patch.object(driver, "attempt_gen", inferred):
+            _, generators = self.compile(source)
         self.assertEqual(len(generators), 2)
         # (the first attempt ended while preparing declarations: no function was compiled)
         self.assertEqual(generators[0].pipeline.active, "prepare")
         self.assertNotIn("discover", generators[0].pipeline.history)
+        self.assertFalse(generators[-1].admitted_here)
         self.assertIn("hierlib$Bonus", generators[-1].hierarchies)
         self.assertNotIn("hierlib$Invalid", generators[-1].hierarchies)
 
@@ -143,8 +167,8 @@ class HierarchyAdmissionTests(unittest.TestCase):
         source = ("from hierlib import Total, Bonus\n\n\ndef make() -> int:\n    return Bonus([1], 2).score()\n\n\n"
                   "def run() -> int:\n    return make()\n\n\nprint(run(), Total([2]).score())\n")
         _, generators = self.compile(source)
-        self.assertEqual(len(generators), 2)
-        self.assertEqual(generators[0].pipeline.active, "prepare")
+        self.assertEqual(len(generators), 1)
+        self.assertTrue(generators[0].admitted_here)
         self.assertIn("hierlib$Bonus", generators[-1].hierarchies)
 
     def test_a_branch_the_static_types_may_decide_admits_nothing(self):
@@ -200,13 +224,35 @@ class HierarchyAdmissionTests(unittest.TestCase):
         self.assertEqual(stderr.getvalue().count("error:"), 1)
         self.assertIn("undefined_name", stderr.getvalue())
 
+    def test_a_declaration_error_after_admitting_in_place_ends_the_trial(self):
+        # (the error comes while declaring, after admission ran again in place in the same
+        # attempt: that attempt is the trial, and the attempt without admissions reports it)
+        source = ("from hierlib import Total, Bonus\n\n\nclass Holder:\n    def m() -> int:\n        return 1\n\n\n"
+                  "print(Bonus([1], 2).score(), Total([2]).score())\n")
+        generators = []
+        original = driver.Gen
+
+        def make_generator():
+            generator = original()
+            generators.append(generator)
+            return generator
+
+        stderr = io.StringIO()
+        with redirect_stderr(stderr), self.assertRaises(SystemExit), patch.object(driver, "Gen", make_generator):
+            self.compile(source)
+        self.assertEqual([(g.admitted_here, g.noadmit, g.pipeline.active) for g in generators],
+                         [(True, False, "prepare"), (False, True, "prepare")])
+        self.assertEqual(stderr.getvalue().count("error:"), 1)
+        self.assertIn("must take self as its first parameter", stderr.getvalue())
+
     def test_code_before_a_static_test_still_admits(self):
         source = ("from hierlib import Total, Bonus, Invalid\n\n\ndef run(x: int) -> int:\n"
                   "    b = Bonus([1], 2).score()\n    if isinstance(x, str):\n        return Invalid([1]).score()\n"
                   "    return b\n\n\nprint(run(1), Total([2]).score())\n")
         ir, generators = self.compile(source)
         self.assertTrue(ir)
-        self.assertEqual(len(generators), 2)
+        self.assertEqual(len(generators), 1)
+        self.assertTrue(generators[0].admitted_here)
         self.assertIn("hierlib$Bonus", generators[-1].hierarchies)
         self.assertNotIn("hierlib$Invalid", generators[-1].hierarchies)
 
