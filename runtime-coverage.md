@@ -1,20 +1,16 @@
 ## Native runtime coverage
 
-Commit `5f2e23ad51b484c6547c718ad3979c165e429919`: lines **91.8%** (5175 of 5635) and branches **76.9%** (4647 of 6042) of `runtime.c` (with the `ryu/` and `mpz/` files it includes), `pyembed.c` and `pyext.c`, as clang's source-based coverage counts them; functions 93.1%, regions 87.2%. `pys_init` ran 7230 times: the program runs whose profiles were written.
+Commit `61e48f74b44100a375f18647be9f078d699dadcf`: lines **91.8%** (5175 of 5635) and branches **76.9%** (4647 of 6042) of `runtime.c` (with the `ryu/` and `mpz/` files it includes), `pyembed.c` and `pyext.c`, as clang's source-based coverage counts them; functions 93.1%, regions 87.2%. `pys_init` ran 7240 times: the program runs whose profiles were written.
 Programs built by the native compiler against an instrumented runtime; `runtime.py`, compiled by Pystachy, is not measured, nor are the C probes. The compiler's own coverage is the [hosted compiler coverage](https://github.com/den-run-ai/pystachy/blob/badges/coverage.md).
 
 | Suite | Runs | Checks | Time |
 |---|---|---|---:|
-| corpus | `tests/run.sh`, JIT and AOT (6 shards) | 9814 passed, 0 failed | 2646 s |
-| ffi | `tests/ffi/run.sh`, AOT and extension modules | 149 passed, 0 failed | 126 s |
+| corpus | `tests/run.sh`, JIT and AOT (6 shards) | 9824 passed, 0 failed | 2883 s |
+| ffi | `tests/ffi/run.sh`, AOT and extension modules | 149 passed, 0 failed | 113 s |
 
-### Changed since 4799a9bc58657d1040b19718d04753620a4d6f73 (merge base `4799a9bc5865`)
+### Changed since 1d98076f8e6b5fa0a9e864714ed25099c6d1382a (merge base `1d98076f8e6b`)
 
-Changed lines of code: 178 of 190 run (93.7%); their branches: 149 of 202 taken (73.8%).
-
-| File | Lines not run | Branches not taken |
-|---|---|---|
-| `runtime.c` | 2357-2358, 2434, 2515, 2802-2803, 2808, 2867, 8174-8177 | 798 (1 of 6), 821 (1 of 4), 1058 (1 of 2), 2371 (2 of 6), 2856 (3 of 4), 2862 (3 of 4), 3060 (2 of 12), 3116 (1 of 2), 3118 (1 of 2), 3148 (4 of 12), 3422 (1 of 2), 3423 (1 of 6), 3464 (1 of 2), 4035 (1 of 8), 4040 (4 of 8), 4057 (1 of 4), 4305 (2 of 8), 4310 (4 of 8), 4322 (2 of 4), 5516 (1 of 2), 5517 (1 of 2), 5520 (1 of 2), 5521 (1 of 2), 5522 (1 of 2), 5530 (1 of 4), 8150 (1 of 4), 8175 (10 of 10) |
+Changed lines of code: 0 of 0 run (-); their branches: 0 of 0 taken (-).
 
 | File | Lines | Missed | Lines % | Branches | Missed | Branches % | Functions % | Regions % |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
