@@ -1,0 +1,11 @@
+arg 1
+TypeError: K.make() missing 1 required positional argument: 'b'
+arg 3
+TypeError: K.make() takes 3 positional arguments but 4 were given
+arg 4
+TypeError: K.one() got an unexpected keyword argument 'b'
+arg 6
+TypeError: K.make() got multiple values for argument 'a'
+arg 7
+7
+[exit 0]
