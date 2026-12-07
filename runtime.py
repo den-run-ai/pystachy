@@ -11025,6 +11025,218 @@ def pys_dyn_unpack(o: _rt.Ptr, n: int) -> _rt.Ptr:
     return t
 
 
+# ---- dynamic values: argument binding. A call with *args or **kwargs packs its arguments in a
+# fresh list and dict of boxes (the boxes themselves: no typed storage is reinterpreted), and an
+# adapter binds them to its function's parameters (pys_dyn_bind). An error that names the callee
+# or a key calls the program's functions for their text, which runtime.c's pys_rt_dyn_call_text
+# calls (user code: only once the error is known, after every argument is evaluated)
+
+
+def pys_rt_dyn_call_text(convert: _rt.Ptr, value: _rt.Ptr) -> str: ...
+
+
+@_rt.unchecked
+def pys_dyn_star_extend(dest: _rt.Ptr, source: _rt.Ptr, callee: _rt.Ptr, name: _rt.Ptr) -> None:
+    # f(*source): source's items appended to dest. A null name is a list display's *source
+    if not dyn_iterable(source):
+        if _rt.null(name):
+            raise TypeError("Value after * must be an iterable, not " + dname(source))
+        raise TypeError(pys_rt_dyn_call_text(name, callee) + " argument after * must be an iterable, not " + dname(source))
+    k = dkind(source)
+    if k == 5:
+        n = _rt.get(dlist(source), "List.len")
+        for i in range(n):
+            pys_list_append(dest, _rt.addr(pys_rt_dyn_list_at(source, i)))
+        return
+    if k == 7:
+        t = dlist(source)
+        for i in range(_rt.get(t, "VTuple.len")):
+            pys_list_append(dest, _rt.word(vtuple_items(t), i))
+        return
+    it = pys_dyn_iter(source)  # (__iter__ and its validation precede the length hint)
+    if not _rt.null(dyn_len_hook(source)) and pys_rt_dyn_user_len(source) > 1152921504606846975:
+        raise MemoryError
+    x = pys_dyn_next(it)
+    while not _rt.null(x):
+        pys_list_append(dest, _rt.addr(x))
+        x = pys_dyn_next(it)
+
+
+@_rt.unchecked
+def dyn_kw_duplicate(callee: _rt.Ptr, name: _rt.Ptr, key: _rt.Ptr, stringify: _rt.Ptr) -> None:
+    # CPython formats the callee before the key; either can raise
+    who = pys_rt_dyn_call_text(name, callee)
+    keyname = _rt.as_str(dlist(key)) if dkind(key) == 4 else pys_rt_dyn_call_text(stringify, key)
+    raise TypeError(who + " got multiple values for keyword argument '" + keyname + "'")
+
+
+@_rt.unchecked
+def pys_dyn_kw_merge(dest: _rt.Ptr, source: _rt.Ptr, callee: _rt.Ptr, name: _rt.Ptr, stringify: _rt.Ptr) -> None:
+    # f(**source): source's entries merged into dest. ** takes builtin dicts; another mapping is
+    # an explicit boundary. An entry merges with its stored hash (hashing it again would call
+    # __hash__), and keys that are not strs are rejected only once every mapping has merged
+    # (pys_dyn_bind), as CPython's CALL_FUNCTION_EX does
+    if dkind(source) != 6:
+        if dkind(source) == 8:
+            raise NotImplementedError("dynamic ** calls require builtin dict mappings")
+        raise TypeError(pys_rt_dyn_call_text(name, callee) + " argument after ** must be a mapping, not " + dname(source))
+    src = dlist(source)
+    if _rt.get(src, "Dict.len") == 0:
+        return
+    empty = _rt.get(dest, "Dict.len") == 0
+    if empty and pys_rt_dclean(src) != 0:
+        pys_rt_dretable(dest, src)
+        return
+    size = _rt.get(dest, "Dict.size")
+    if (size if size != 0 else 8) * 2 // 3 < _rt.get(src, "Dict.len"):
+        pys_rt_dbuild(dest, dest, pys_rt_keysize(((_rt.get(dest, "Dict.len") + _rt.get(src, "Dict.len")) * 3 + 1) // 2))
+    used = _rt.get(src, "Dict.len")
+    e = 0
+    while e < _rt.get(src, "Dict.n"):
+        if dict_live(src, e):
+            key = _rt.word(_rt.getp(src, "Dict.keys"), e)
+            value = _rt.word(_rt.getp(src, "Dict.vals"), e)
+            h = _rt.word(_rt.getp(src, "Dict.hs"), e)  # (comparisons can replace the source's table)
+            # CPython's _PyDict_MergeEx looks a key up in a destination that had entries, then
+            # insertdict looks it up again, and a second comparison can run code or answer
+            # otherwise. A destination empty at first is merged without the first look
+            if not empty and pys_rt_dfind(dest, key, h) >= 0:
+                dyn_kw_duplicate(callee, name, _rt.ptr(key), stringify)
+            pys_rt_dset(dest, key, h, value)
+            if _rt.get(src, "Dict.len") != used:
+                raise RuntimeError("dict mutated during update")
+        e += 1
+
+
+@_rt.unchecked
+def dyn_param_find(names: str, starts: _rt.Ptr, np: int, key: str) -> int:
+    # the index of the parameter named key, or -1
+    for j in range(np):
+        n = _rt.word(starts, j + 1) - _rt.word(starts, j) - (1 if j + 1 < np else 0)
+        if len(key) == n and _rt.cmp(str_bytes(key), _rt.offset(str_bytes(names), _rt.word(starts, j)), n) == 0:
+            return j
+    return -1
+
+
+@_rt.unchecked
+def dyn_param_name(names: str, starts: _rt.Ptr, np: int, j: int) -> str:
+    return pys_str(_rt.offset(str_bytes(names), _rt.word(starts, j)), _rt.word(starts, j + 1) - _rt.word(starts, j) - (1 if j + 1 < np else 0))
+
+
+@_rt.unchecked
+def dyn_kw_name(kw: _rt.Ptr, e: int) -> str:
+    # the str of keyword entry e, whose key is a str box
+    return _rt.as_str(dlist(_rt.ptr(_rt.word(_rt.getp(kw, "Dict.keys"), e))))
+
+
+@_rt.unchecked
+def dyn_kw_unexpected(kw: _rt.Ptr, fname: str, names: str, starts: _rt.Ptr, np: int, posonly: int, key: str) -> None:
+    # the TypeError for keyword key, which names no parameter or a positional-only one: if any
+    # keyword names a positional-only parameter, those, in the signature's order
+    po = 0
+    for e in range(_rt.get(kw, "Dict.n")):
+        if dict_live(kw, e):
+            index = dyn_param_find(names, starts, np, dyn_kw_name(kw, e))
+            if index >= 0 and index < posonly:
+                po += 1
+    if po == 0:
+        raise TypeError(fname + "() got an unexpected keyword argument '" + key + "'")
+    m = fname + "() got some positional-only arguments passed as keyword arguments: '"
+    added = 0
+    for index in range(posonly):
+        for e in range(_rt.get(kw, "Dict.n")):
+            if dict_live(kw, e) and dyn_param_find(names, starts, np, dyn_kw_name(kw, e)) == index:
+                if added != 0:
+                    m = m + ", "
+                added += 1
+                m = m + dyn_param_name(names, starts, np, index)
+                break
+    raise TypeError(m + "'")
+
+
+@_rt.unchecked
+def plural(n: int) -> str:
+    return "" if n == 1 else "s"
+
+
+@_rt.unchecked
+def pys_dyn_bind(pos: _rt.Ptr, kw: _rt.Ptr, fname: str, names: str, required: str, npos: int, posonly: int, own: int, off: int) -> _rt.Ptr:
+    # a fixed signature's arguments in slots, null where none was given. names has every
+    # parameter's name, each but the last followed by a 1 byte; required has 1 for a parameter
+    # that is required and 0 for one with a default. npos and posonly are parameter indices, the
+    # own slots (a receiver, an environment) are filled already, and off adjusts the counts in
+    # messages for a classmethod's omitted cls (+1) or a closure's environment (-1). The adapter
+    # supplies the defaults and calls its compiled function
+    np = len(required)
+    if np > 1152921504606846974:
+        pys_rt_oom()
+    starts = pys_alloc_atomic((np + 1) * 8)
+    count = 1
+    _rt.put(starts, 0, 0)
+    nb = str_bytes(names)
+    for i in range(len(names)):
+        if _rt.byte_at(nb, i) == 1 and count < np:
+            _rt.put(starts, count, i + 1)
+            count += 1
+    _rt.put(starts, np, len(names))
+    bound = pys_list_new(np)
+    _rt.set(bound, "List.len", np)
+    b = _rt.getp(bound, "List.a")
+    i = 0
+    while i < _rt.get(pos, "List.len") and i + own < npos:
+        _rt.put(b, i + own, _rt.word(_rt.getp(pos, "List.a"), i))
+        i += 1
+    # CPython checks that every keyword is a str before it matches any to a parameter
+    for e in range(_rt.get(kw, "Dict.n")):
+        if dict_live(kw, e) and dkind(_rt.ptr(_rt.word(_rt.getp(kw, "Dict.keys"), e))) != 4:
+            raise TypeError("keywords must be strings")
+    for e in range(_rt.get(kw, "Dict.n")):
+        if dict_live(kw, e):
+            key = dyn_kw_name(kw, e)
+            j = dyn_param_find(names, starts, np, key)
+            if j < 0 or j < posonly:
+                dyn_kw_unexpected(kw, fname, names, starts, np, posonly, key)
+            if j < own or _rt.word(b, j) != 0:
+                raise TypeError(fname + "() got multiple values for argument '" + key + "'")
+            _rt.put(b, j, _rt.word(_rt.getp(kw, "Dict.vals"), e))
+    rb = str_bytes(required)
+    given = _rt.get(pos, "List.len") + own
+    if given > npos:
+        defaults = 0
+        kwgiven = 0
+        for j in range(npos):
+            if _rt.byte_at(rb, j) != ord("1"):
+                defaults += 1
+        for j in range(npos, np):
+            if _rt.word(b, j) != 0:
+                kwgiven += 1
+        if defaults != 0:
+            m = fname + "() takes from " + str(npos + off - defaults) + " to " + str(npos + off) + " positional arguments but " + str(given + off)
+        else:
+            m = fname + "() takes " + str(npos + off) + " positional argument" + plural(npos + off) + " but " + str(given + off)
+        if kwgiven != 0:
+            m = m + " positional argument" + plural(given + off) + " (and " + str(kwgiven) + " keyword-only argument" + plural(kwgiven) + ")"
+        raise TypeError(m + (" was given" if given + off == 1 and kwgiven == 0 else " were given"))
+    for kind in range(2):
+        missing = 0
+        for j in range(own, np):
+            if _rt.word(b, j) == 0 and _rt.byte_at(rb, j) == ord("1") and (j < npos) == (kind == 0):
+                missing += 1
+        if missing != 0:
+            m = fname + "() missing " + str(missing) + " required " + ("keyword-only" if kind != 0 else "positional") + " argument" + plural(missing) + ": "
+            added = 0
+            for j in range(own, np):
+                if _rt.word(b, j) == 0 and _rt.byte_at(rb, j) == ord("1") and (j < npos) == (kind == 0):
+                    if added != 0 and added + 1 == missing:
+                        m = m + (" and " if missing == 2 else ", and ")
+                    elif added != 0:
+                        m = m + ", "
+                    m = m + "'" + dyn_param_name(names, starts, np, j) + "'"
+                    added += 1
+            raise TypeError(m)
+    return bound
+
+
 @_rt.unchecked
 def dyn_list_extend(a: _rt.Ptr, b: _rt.Ptr) -> None:
     # list box a's extend() by b: a list's items (as many as it had: even two wrappers of one list
