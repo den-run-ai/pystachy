@@ -1891,6 +1891,13 @@ class Gen:
         # as a trial)
         self.noadmit = False
         self.admitted_named = False
+        # whether this attempt started with no fact inferred from compiled code (no join, decline,
+        # narrowing or pass counted: Facts.inferred would change nothing), so that an admission that
+        # asks for more hierarchies runs again in place (program.py's gen_admit_program)
+        self.uninferred = False
+        # (admission admitted admit_named_hierarchies' hierarchies in place: the rest of this attempt
+        # is the trial that the driver's next pass would have been)
+        self.admitted_here = False
         # the specializations of subclasses whose own __init__ is a template that compiled code
         # made (program.py's late_sub), by specialize's key: the class and the argument types, made
         # where the classes are declared in each pass after (template_bases); retained by retries
@@ -2434,8 +2441,8 @@ class Gen:
     def identity_free(self, t: str) -> bool:
         return dynamic_identity_free(self, t)
 
-    def identity_inert(self, t: str, seen: list[str], handle: bool = False) -> bool:
-        return dynamic_identity_inert(self, t, seen, handle)
+    def identity_inert(self, t: str, seen: list[str], handle: bool = False, value: bool = True) -> bool:
+        return dynamic_identity_inert(self, t, seen, handle, value)
 
     def identity_call(self, f: FnInfo) -> None:
         dynamic_identity_call(self, f)
