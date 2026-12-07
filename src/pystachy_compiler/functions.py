@@ -1,8 +1,8 @@
 """Functions component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.analysis import globals_in, inert_input_sites, lambda_flags, local_names, nonlocal_decls, numeric_statement, numeric_return_names, str_appends, targets
+from src.pystachy_compiler.analysis import globals_in, lambda_flags, local_names, nonlocal_decls, numeric_statement, numeric_return_names, str_appends, targets
 from src.pystachy_compiler.diagnostics import Rejoin, int_program
-from src.pystachy_compiler.ir import IFn, Try, Val
+from src.pystachy_compiler.ir import IFn, Ins, Try, Val
 from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.local_versions import local_versions
 from src.pystachy_compiler.names import short
@@ -205,9 +205,6 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
     del self.building[f.ll]
     self.selfcls = sel
     self.xtry = tried
-    sites = f.inert_sites
-    if sites is not None and not all(sites.values()):
-        self.identity_event(f"hinted call of {f.name}()")
     self.number_casts()  # (after its last value: gen_cast)
     self.settle(self.fn, False)  # (the values of empty containers, which instantiate reads)
     self.instantiate(self.fn)
@@ -296,13 +293,6 @@ def gen_receiver_fields(self, c: str, me: str, body: list[Node], names: dict[str
 def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
     # one compilation of f's code into a new IFn (gen_function)
     self.enter(f, body)
-    sites = f.inert_sites
-    if sites is not None:
-        sites.clear()  # a replay must validate the body and operand types it actually emits
-        inputs = [f.params[j] for j in range(len(f.params)) if f.ptypes[j] in ["int", "float"]]
-        plain_range = "range" not in self.assigned and "range" not in f.params and "range" not in self.aliases and "range" not in self.gtypes and "range" not in self.fglobals and not self.bound("range")
-        if not all(inert_input_sites(n, inputs, sites, plain_range) for n in body):
-            self.identity_event(f"hinted call of {f.name}()")
     # (the joins of f's own locals, its return and its locals first assigned None: read from
     # here, as local_hint and none_resolve read them without logging each one, see hint)
     own = self.fnkey(f)
@@ -370,7 +360,22 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
                 incoming.idheld = f"%aid{i}"
                 incoming.idexact = True
             elif identity_abi(f) and numeric_identity(t):
-                incoming.idfrom = f"%aid{i}"
+                # (null where code that does not track identity passed the number by value,
+                # Gen.identity_inert: its object is made here, as a new number's is)
+                given = Val(f"%aid{i}", "dyn")
+                given_at = self.cur
+                make = self.label()
+                done = self.label()
+                self.cbr(self.ptr_cmp("==", given, Val("null", "dyn")).v, make, done)
+                self.place(make)
+                made = self.dyn_box(Val(f"%a{i}", t))
+                made_at = self.cur
+                self.br(done)
+                self.place(done)
+                ph = Ins("phi", "dyn", "")
+                self.incoming(ph, given.v, given_at)
+                self.incoming(ph, made.v, made_at)
+                incoming.idfrom = self.phi(ph)
             self.mem_store(Val(self.alloca("dyn", f.params[i]), "&dyn"), self.dyn_box(incoming))
         elif f.cmprebind != "" and i == 1:
             self.mem_store(Val(self.alloca(f.cmprebind, f.params[i]), "&" + f.cmprebind), self.coerce(Val(f"%a{i}", t), f.cmprebind))
