@@ -1097,6 +1097,151 @@ def gen_request_hierarchy(self, name: str) -> None:
         raise NeedHierarchy()
 
 
+def static_maybe(t: Node) -> bool:
+    # whether test t may be one that gen_static decides from the static types, so that only the
+    # branch it takes compiles: isinstance(x, T), hasattr(), x is None, a parameter that may be
+    # None or a *args tuple, len(args) == 2, "k" in kwargs, a library's static test, a match
+    # pattern, a constant, and not/and/or of those. Syntax alone cannot tell, so each such test
+    # counts. (Code the scan still reaches may not compile, as a loop over (): the driver then
+    # compiles the program again without the admissions, Facts.unadmitted)
+    k = t.kind
+    if k == "unary" and t.s == "not":
+        return static_maybe(t.kids[0])
+    if k == "boolop":
+        return static_maybe(t.kids[0]) or static_maybe(t.kids[1])
+    if k == "name" or k == "matchseq" or k == "matchclass" or k == "True" or k == "False" or k == "None" or k == "int" or k == "str":
+        return True
+    if k == "call" and len(t.kids) > 0 and t.kids[0].kind == "name":
+        f = t.kids[0].s
+        return f == "isinstance" or f == "hasattr" or f.startswith("__pys_")
+    if k == "cmp" and len(t.kids) == 2:
+        if t.s == "is" or t.s == "is not" or t.kids[0].kind == "None" or t.kids[1].kind == "None":
+            return True
+        if (t.s == "in" or t.s == "not in") and t.kids[0].kind == "str":
+            return True
+        for x in t.kids:
+            if x.kind == "call" and len(x.kids) > 0 and x.kids[0].kind == "name" and x.kids[0].s == "len":
+                return True
+    return False
+
+
+def ends_block(st: Node) -> bool:
+    # whether statement st leaves its block (return, raise, break, continue, or an if whose
+    # branches both do): code after it is not compiled in a template's function (gen_stmts)
+    if st.kind == "return" or st.kind == "raise" or st.kind == "break" or st.kind == "continue":
+        return True
+    if st.kind == "if" and len(st.kids) == 3 and len(st.kids[1].kids) > 0 and len(st.kids[2].kids) > 0:
+        return ends_block(st.kids[1].kids[-1]) and ends_block(st.kids[2].kids[-1])
+    return False
+
+
+def reached_in(n: Node, names: dict[str, bool], calls: dict[str, bool]) -> None:
+    # the names that code n reads (name nodes, which the loader qualifies) and those it calls
+    # directly (f(...)), in code that surely compiles when n does: not in the bodies of the
+    # functions, lambdas and classes it defines (their code runs only where called), not in the
+    # branches of a test the static types may decide (gen_stmt_main and gen_ifexp compile only
+    # the branch it takes), and not after a statement that leaves its block or such a test (whose
+    # branch may leave it). A function only named, as a callback or an Any value, may never run
+    # (a boxed function's adapter may decline without compiling its body); an import binds
+    # names without using them
+    k = n.kind
+    if k == "import":
+        return
+    if k == "name":
+        names[n.s] = True
+    if k == "call" and len(n.kids) > 0 and n.kids[0].kind == "name":
+        calls[n.kids[0].s] = True
+    if (k == "ifexp" or k == "boolop") and len(n.kids) > 0 and static_maybe(n.kids[0]):
+        reached_in(n.kids[0], names, calls)
+        return
+    for c in n.kids:
+        if c.kind == "def" or c.kind == "class" or c.kind == "subclass" or c.kind == "lambda":
+            continue
+        if (c.kind == "if" or c.kind == "while" or c.kind == "assert") and len(c.kids) > 0 and static_maybe(c.kids[0]):
+            reached_in(c.kids[0], names, calls)
+            break
+        if c.kind == "match" and len(c.kids) > 0:
+            reached_in(c.kids[0], names, calls)
+            break
+        reached_in(c, names, calls)
+        if ends_block(c):
+            break
+
+
+def gen_admit_named_hierarchies(self, mods: list[Mod]) -> None:
+    # Before any code is compiled, the hierarchies that a compiled use of a deferred class would
+    # request (request_hierarchy, at its first use: a name, isinstance(), a specialization, an
+    # error that names it): those of the deferred classes that code reachable by name from the
+    # program's module code names, where their chains are verified from syntax alone. Code is
+    # reachable where it runs at import (each module's code outside its functions' and methods'
+    # bodies) or where reachable code calls its function by name; a function only named (a
+    # callback, an Any value whose adapter may decline) is not. A class's methods are not: naming a
+    # class compiles none of them (an Any constructor adapter may decline, a method may never be
+    # called), so a use only there still requests its hierarchy when compiled, as before. The
+    # program is prepared again with them, before any function body is compiled, rather than
+    # compiled again from its first use (#1804)
+    if self.xtry != "" or self.noadmit or len(self.deferred_hierarchies) == 0:
+        return
+    defs: dict[str, Node] = {}
+    for m in mods:
+        for st in m.body.kids:
+            if st.kind == "def":
+                defs[st.s] = st
+    seen: dict[str, bool] = {}
+    names: dict[str, bool] = {}
+    work: list[str] = []
+    for m in mods:
+        here: dict[str, bool] = {}
+        work_names: dict[str, bool] = {}
+        reached_in(m.body, here, work_names)
+        for st in m.body.kids:
+            if st.kind == "class" or st.kind == "subclass":
+                # (its class body's own code; naming a class as a base uses no object of it)
+                reached_in(st.kids[0] if st.kind == "subclass" else st, here, work_names)
+        for x in here:
+            names[x] = True
+        for x in work_names:
+            work.append(x)
+    while len(work) > 0:
+        # (a function's body is reached where reachable code calls it by name; one that is only
+        # named, stored in an Any value or passed on, requests what it uses where compiled)
+        x = work.pop()
+        if x in seen or x not in defs:
+            continue
+        seen[x] = True
+        here_names: dict[str, bool] = {}
+        calls: dict[str, bool] = {}
+        # (its body, but not the bodies of the functions and classes it defines, which run only
+        # where called: a nested function nothing calls must not admit what it names)
+        reached_in(defs[x], here_names, calls)
+        for y in here_names:
+            names[y] = True
+        for y in calls:
+            if y not in seen:
+                work.append(y)
+    # (as request_hierarchy admits them: a chain's verified names, and then the main module's
+    # subclasses whose chains are verified)
+    admitted = False
+    for name in list(self.deferred_hierarchies.keys()):
+        if name not in names or name in self.hierarchies:
+            continue
+        chain: list[str] = []
+        self.hierarchy_chain(name, chain, [])
+        for c in chain:
+            if c not in self.hierarchies:
+                self.hierarchies[c] = True
+                admitted = True
+    if admitted:
+        for n in self.cnodes.values():
+            if n.kind == "subclass" and owner(n.s) == "" and n.s not in self.hierarchies:
+                local_chain: list[str] = []
+                if self.hierarchy_chain(n.s, local_chain, []):
+                    for c in local_chain:
+                        self.hierarchies[c] = True
+        self.admitted_named = True
+        raise NeedHierarchy()
+
+
 def gen_request_fixed_params(self, name: str) -> None:
     # A hierarchy's class, name, is a class template: where only because its __init__ takes an
     # object of a class whose own hierarchy no use has requested yet (_PurePathParents(path:
@@ -2511,6 +2656,7 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
             if why != "":
                 self.line = ci.node.line
                 self.err(why)
+    self.admit_named_hierarchies(mods)
     for m in mods:
         # (made now: a specialization that a declaration's annotation names may compile a
         # method whose call needs a default's type, which its module's frame gives, see modtype)
