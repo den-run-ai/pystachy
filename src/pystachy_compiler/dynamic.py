@@ -6826,6 +6826,33 @@ def dyn_packed_body(self, f: FnInfo, o: Val, pos: Val, kws: Val, method: str) ->
         dyn_packed_invoke(self, f, fm, [self.dyn_payload(o, c)] if fm.deco == "" else [], pos, kws)
         self.place(rest)
     if method != "":
+        # (a class held as an Any value: its static and class methods, called as C.m(*args) calls
+        # them, which bind as the class box's fixed-argument cases do: dyn_class_member; what else
+        # a class gives for the name is not unpacked)
+        kinds: dict[str, str] = {}
+        for c in self.classes:
+            if "@pys.refl.c." + c in self.reflrecs and dyn_class_plain(self, c):
+                kind = dyn_class_member(self, c, method)
+                if kind != "type" and kind != "":
+                    kinds[c] = kind
+        if len(kinds) > 0:
+            box = self.label()
+            other = self.label()
+            self.cbr(self.ptr_cmp("==", typ, Val(self.rtdata("pys_dyntype_type"), "dyntype")).v, box, other)
+            self.place(box)
+            rec = Val(boxed_class_record(self, o), "%ptr")
+            for c in kinds:
+                hit = self.label()
+                rest = self.label()
+                self.cbr(self.scalar_cmp("eq", rec, Val(self.refl_record(c), "%ptr")), hit, rest)
+                self.place(hit)
+                if kinds[c] == "method":
+                    dyn_packed_invoke(self, f, self.classes[c].methods[method], [], pos, kws)
+                else:
+                    self.raise_("NotImplementedError", self.sconst(f"{short(c)}.{method}() of a class held as an Any value is not supported through runtime unpacking: {kinds[c]}"))
+                self.place(rest)
+            self.raise_("NotImplementedError", self.sconst(f"runtime unpacking of {method}() of this class is not supported"))
+            self.place(other)
         self.raise_("NotImplementedError", self.sconst(f"runtime unpacking of builtin method {method}() is not supported"))
         return
     meta = self.label()
