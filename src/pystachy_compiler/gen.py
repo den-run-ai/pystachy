@@ -173,6 +173,12 @@ from src.pystachy_compiler.dynamic import (
     gen_set_ftype as dynamic_set_ftype,
     gen_set_lastikey as dynamic_set_lastikey,
     gen_set_refl as dynamic_set_refl,
+    gen_joins_again as dynamic_joins_again,
+    gen_round_mark as dynamic_round_mark,
+    gen_discover_again as dynamic_discover_again,
+    gen_round_back as dynamic_round_back,
+    gen_join_reads as dynamic_join_reads,
+    gen_joins_settled as dynamic_joins_settled,
     gen_redeclined as dynamic_redeclined,
     gen_refine_global as dynamic_refine_global,
     gen_undo_hole as dynamic_undo_hole,
@@ -230,12 +236,12 @@ from src.pystachy_compiler.dynamic import (
     gen_fn_identity as dynamic_fn_identity,
     gen_global_identity as dynamic_global_identity,
     gen_idhere as dynamic_idhere,
-    gen_identity_box as dynamic_identity_box,
     gen_identity_call as dynamic_identity_call,
     gen_identity_event as dynamic_identity_event,
     gen_identity_field as dynamic_identity_field,
     gen_identity_free as dynamic_identity_free,
     gen_identity_inert as dynamic_identity_inert,
+    gen_identity_crosses as dynamic_identity_crosses,
     gen_identity_global as dynamic_identity_global,
     gen_identity_modules as dynamic_identity_modules,
     gen_dyn_proven_int as dynamic_dyn_proven_int,
@@ -288,8 +294,16 @@ from src.pystachy_compiler.unions import (
     gen_join_type as unions_join_type,
     gen_joinable as unions_joinable,
     gen_local_hint as unions_local_hint,
-    gen_local_again as unions_local_again,
-    gen_replay_state as unions_replay_state,
+    gen_hint as unions_hint,
+    gen_hint_has as unions_hint_has,
+    gen_hint_scan as unions_hint_scan,
+    gen_hint_mark as unions_hint_mark,
+    gen_hint_first as unions_hint_first,
+    gen_hint_log as unions_hint_log,
+    gen_is_declined as unions_is_declined,
+    gen_is_wanted as unions_is_wanted,
+    gen_last_pass as unions_last_pass,
+    gen_join_span as unions_join_span,
     gen_stable as unions_stable,
     gen_ueq_type as unions_ueq_type,
     gen_object_union as unions_object_union,
@@ -1213,7 +1227,7 @@ from src.pystachy_compiler.functions import (
     gen_materialize as functions_materialize,
     gen_untold as functions_untold,
 )
-from src.pystachy_compiler.frames import DMemo, Exit, FmtArgs, Frame, IterArg, Reduce, SeqStart, SetArg, StopCatch, Tried
+from src.pystachy_compiler.frames import DMemo, Exit, FmtArgs, Frame, IterArg, Reduce, SeqStart, SetArg, Round, StopCatch, Tried
 from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, Loop, Val, Values
 from src.pystachy_compiler.symbols import ClassInfo, Closure, FnInfo
 from src.pystachy_compiler.ircheck import (
@@ -1306,6 +1320,7 @@ from src.pystachy_compiler.program import (
     gen_hierarchy_chain as program_hierarchy_chain,
     gen_request_fixed_params as program_request_fixed_params,
     gen_request_hierarchy as program_request_hierarchy,
+    gen_admit_named_hierarchies as program_admit_named_hierarchies,
     gen_retry_hierarchy as program_retry_hierarchy,
     gen_template_fix as program_template_fix,
     gen_template_root as program_template_root,
@@ -1331,6 +1346,7 @@ from src.pystachy_compiler.program import (
     gen_plain as program_plain,
     gen_prepare_program as program_prepare_program,
     gen_discover_program as program_discover_program,
+    gen_discover_code as program_discover_code,
     gen_pure as program_pure,
     gen_raisers as program_raisers,
     gen_subclass_problem as program_subclass_problem,
@@ -1684,8 +1700,7 @@ class Gen:
         self.gidbox: dict[str, str] = {}
         # the modules whose code does not track numeric identity (identity_modules): fixed for a
         # pass, as the program's modules are; idfull: the driver's, every module tracks it (a
-        # crossing found on an earlier pass, idevent: identity_event); idsplit: the classes that
-        # an object of a class whose code does not track it may be of (identity_box)
+        # crossing found on an earlier pass, idevent: identity_event)
         self.idoff: dict[str, bool] = {}
         self.idfull = False
         # (class_values.py) the files of modules that opt in to dynamic Any whose classes are
@@ -1704,7 +1719,6 @@ class Gen:
         self.idhint: dict[str, bool] = {}  # hinted modules excluded from tracking
         self.idevent = ""
         self.idhinted = True  # (whether idevent's crossing may involve a hinted module)
-        self.idsplit: dict[str, bool] = {}
         # the number of stores into each such slot (a new binding) that the compiler has emitted in
         # the function being compiled: a value read before one crosses with the box its slot held
         # at the read (dyn_id_held). It only grows there, and speculative compilation (dry) does not
@@ -1804,6 +1818,19 @@ class Gen:
         self.rflog_was: list[str] = []
         self.rflog_item: list[int] = []
         self.rflog_count: list[Val] = []
+        # when this pass first read each key of hints, and each prefix it scanned, in reads made
+        # (hint, hint_has, hint_scan; trimmed with the registries, tried_back); the joins each
+        # compiled function found, and whether that function held the first read of every one
+        # (function: for tools/inference_restarts.py, #1804)
+        self.hintread: dict[str, int] = {}
+        self.hintscan: dict[str, int] = {}
+        self.hintn = 0
+        self.hintwhere: dict[str, str] = {}
+        self.joinspans: list[str] = []
+        self.joinreplays = 0  # (function bodies compiled again with the joins they found: joins_again)
+        self.rounds = 0  # (discover's code compiled again with the joins it found: discover_again)
+        self.passleft = 0  # the passes after this one that may widen joins (the driver's JOINS less Facts.passes): final at 0
+        self.replaying: list[str] = []  # (the joins of the body being compiled again so, until it reads them)
         self.final = True
         # comparison methods (Class.method) that @o.x.<class> does not call with an Any value, as
         # their call with one did not compile on an earlier pass (dyn_xbody); the ones this pass
@@ -1857,6 +1884,18 @@ class Gen:
         # Program-wide names only: retained by fresh-Gen retries, never speculative layouts.
         self.hierarchies: dict[str, bool] = {}
         self.deferred_hierarchies: dict[str, bool] = {}
+        # admit_named_hierarchies: whether an earlier attempt's admissions failed (then it admits
+        # nothing), and whether this pass admitted (the driver then compiles the passes after it
+        # as a trial)
+        self.noadmit = False
+        self.admitted_named = False
+        # whether this attempt started with no fact inferred from compiled code (no join, decline,
+        # narrowing or pass counted: Facts.inferred would change nothing), so that an admission that
+        # asks for more hierarchies runs again in place (program.py's gen_admit_program)
+        self.uninferred = False
+        # (admission admitted admit_named_hierarchies' hierarchies in place: the rest of this attempt
+        # is the trial that the driver's next pass would have been)
+        self.admitted_here = False
         # the specializations of subclasses whose own __init__ is a template that compiled code
         # made (program.py's late_sub), by specialize's key: the class and the argument types, made
         # where the classes are declared in each pass after (template_bases); retained by retries
@@ -2400,8 +2439,11 @@ class Gen:
     def identity_free(self, t: str) -> bool:
         return dynamic_identity_free(self, t)
 
-    def identity_inert(self, t: str, seen: list[str], handle: bool = False) -> bool:
-        return dynamic_identity_inert(self, t, seen, handle)
+    def identity_inert(self, t: str, seen: list[str], handle: bool = False, value: bool = True, objects: bool = False) -> bool:
+        return dynamic_identity_inert(self, t, seen, handle, value, objects)
+
+    def identity_crosses(self, t: str, here: str) -> bool:
+        return dynamic_identity_crosses(self, t, here)
 
     def identity_call(self, f: FnInfo) -> None:
         dynamic_identity_call(self, f)
@@ -2411,9 +2453,6 @@ class Gen:
 
     def identity_field(self, ci: ClassInfo, t: str, store: bool) -> None:
         dynamic_identity_field(self, ci, t, store)
-
-    def identity_box(self, v: Val, t: str) -> None:
-        dynamic_identity_box(self, v, t)
 
     def rtdata(self, sym: str) -> str:
         return dynamic_rtdata(self, sym)
@@ -2718,15 +2757,6 @@ class Gen:
     def declined_at(self, t: Tried, attempt: str, retry: Rejoin) -> bool:
         return dynamic_declined_at(self, t, attempt, retry)
 
-    def set_param(self, f: FnInfo, field: str, j: int, t: str) -> None:
-        dynamic_set_param(self, f, field, j, t)
-
-    def set_fglob(self, ci: ClassInfo, fl: str, g: str) -> None:
-        dynamic_set_fglob(self, ci, fl, g)
-
-    def set_pending(self, key: str, on: bool) -> None:
-        dynamic_set_pending(self, key, on)
-
     def set_ftype(self, ci: ClassInfo, name: str, t: str) -> None:
         dynamic_set_ftype(self, ci, name, t)
 
@@ -2735,6 +2765,32 @@ class Gen:
 
     def set_refl(self, d: Data, ref: int, name: str, item: int, count: Val) -> None:
         dynamic_set_refl(self, d, ref, name, item, count)
+    def joins_again(self, f: FnInfo, t: Tried, retry: Rejoin | None) -> list[str]:
+        return dynamic_joins_again(self, f, t, retry)
+
+    def round_mark(self) -> Round:
+        return dynamic_round_mark(self)
+
+    def discover_again(self, r: Round, retry: Rejoin) -> bool:
+        return dynamic_discover_again(self, r, retry)
+
+    def round_back(self, r: Round) -> None:
+        dynamic_round_back(self, r)
+
+    def join_reads(self, keys: list[str]) -> None:
+        dynamic_join_reads(self, keys)
+
+    def joins_settled(self, keys: list[str]) -> None:
+        dynamic_joins_settled(self, keys)
+
+    def set_param(self, f: FnInfo, field: str, j: int, t: str) -> None:
+        dynamic_set_param(self, f, field, j, t)
+
+    def set_fglob(self, ci: ClassInfo, fl: str, g: str) -> None:
+        dynamic_set_fglob(self, ci, fl, g)
+
+    def set_pending(self, key: str, on: bool) -> None:
+        dynamic_set_pending(self, key, on)
 
     def refine_global(self, name: str, t: str) -> None:
         return dynamic_refine_global(self, name, t)
@@ -3880,12 +3936,6 @@ class Gen:
     def join_type(self, a: str, b: str) -> str:
         return unions_join_type(self, a, b)
 
-    def local_again(self, f: FnInfo, before: list[int]) -> bool:
-        return unions_local_again(self, f, before)
-
-    def replay_state(self) -> list[int]:
-        return unions_replay_state(self)
-
     def stable(self, s: str) -> str:
         return unions_stable(self, s)
 
@@ -3897,6 +3947,36 @@ class Gen:
 
     def local_hint(self, name: str) -> str:
         return unions_local_hint(self, name)
+
+    def hint(self, key: str, default: str = "") -> str:
+        return unions_hint(self, key, default)
+
+    def is_declined(self, attempt: str) -> bool:
+        return unions_is_declined(self, attempt)
+
+    def is_wanted(self, attempt: str) -> bool:
+        return unions_is_wanted(self, attempt)
+
+    def last_pass(self) -> bool:
+        return unions_last_pass(self)
+
+    def hint_has(self, key: str) -> bool:
+        return unions_hint_has(self, key)
+
+    def hint_scan(self, prefix: str) -> list[str]:
+        return unions_hint_scan(self, prefix)
+
+    def hint_mark(self, prefix: str) -> None:
+        unions_hint_mark(self, prefix)
+
+    def hint_first(self, key: str) -> int:
+        return unions_hint_first(self, key)
+
+    def hint_log(self, key: str) -> None:
+        unions_hint_log(self, key)
+
+    def join_span(self, f: FnInfo, start: Tried) -> None:
+        unions_join_span(self, f, start)
 
     def join_at(self, kind: str, name: str, t: str) -> list[str]:
         return unions_join_at(self, kind, name, t)
@@ -4509,6 +4589,9 @@ class Gen:
     def request_hierarchy(self, name: str) -> None:
         return program_request_hierarchy(self, name)
 
+    def admit_named_hierarchies(self, mods: list[Mod]) -> None:
+        program_admit_named_hierarchies(self, mods)
+
     def retry_hierarchy(self, msg: str) -> None:
         return program_retry_hierarchy(self, msg)
 
@@ -4631,6 +4714,9 @@ class Gen:
 
     def discover_program(self, prepared: PreparedProgram) -> None:
         return program_discover_program(self, prepared)
+
+    def discover_code(self, prepared: PreparedProgram) -> None:
+        program_discover_code(self, prepared)
 
     def analyze_program(self) -> None:
         return pipeline_analyze_program(self)

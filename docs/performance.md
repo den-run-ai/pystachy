@@ -8,8 +8,10 @@ the representation and operation determine their costs.
 ## Benchmarks
 
 Run `PYSTACHY_PROGRAM_CACHE=0 make bench` to compare CPython, uncached JIT and AOT on your build. Each invocation measures each
-mode once; repeat it to obtain a median. The benchmark gate in `make verify` checks output
-agreement, without imposing timing thresholds.
+mode once; repeat it to obtain a median. A row appears only after CPython, JIT and a fresh
+AOT executable succeed with identical stdout and stderr. A failed warm-up, command or
+comparison stops the script with a nonzero status. The benchmark gate in `make verify`
+also checks output agreement, without imposing timing thresholds.
 
 The table gives v0.4.0-alpha.3's whole-process times on 11 November 2026: medians of five runs
 per mode, in rotating order, with every process pinned to one CPU of a shared 4-vCPU Intel Xeon

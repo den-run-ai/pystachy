@@ -179,11 +179,11 @@ def gen_narrows(self, n: Node, truth: bool, out: dict[str, str]) -> None:
                 return
             u = self.union_type(ms)
             attempt = f"narrow:{self.fnkey(self.curfn)}:{n.line}:{nm}:{u}"
-            if u.startswith("!") or attempt in self.xnot or self.curfn.infer or self.curfn.ret == "" or self.modlevel or dynamic_program():
+            if u.startswith("!") or self.is_declined(attempt) or self.curfn.infer or self.curfn.ret == "" or self.modlevel or dynamic_program():
                 # (nor where a return it infers could take the union to code outside the attempt,
                 # nor where dynamic Any's attempts, which end by clearing xtry, may end this one)
                 return
-            if attempt not in self.xwant:
+            if not self.is_wanted(attempt):
                 # (only where the function does not compile without it, x as the classes' base:
                 # err asks for the union then, and the next pass narrows. A program that compiles
                 # without it keeps that code, whose reads box nothing, see #1379)
@@ -1100,12 +1100,6 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
         dried = dyn_dried(self, n, want)
         if dried != "":
             return Val("undef", dried)
-    sites = self.curfn.inert_sites
-    if sites is not None and (k == "binop" or k == "cmp") and n in sites:
-        if not self.scalar_read_value(n):
-            self.identity_event(f"hinted call of {self.curfn.name}()")
-        if self.drying == 0:
-            sites[n] = True
     if k == "superbound":
         # Bound arm of a nullable super call, already split from its own-object method.
         return self.super_call(n.kids[0], n.s, n.kids[2:], own_bound=True, captured=self.expr(n.kids[1], ""))
@@ -5316,7 +5310,7 @@ def gen_cmp_try(self, op: str, k: str, x: Val, y: Val, stage: int = 0, decl: lis
     # that does not take the operand does (cmp_arm): the search rejects no program it compiled
     # before it dispatched on classes (#409)
     attempt = "search " + " ".join(k.split(" ")[2:])  # (the instance: whichever operand it is called on)
-    if attempt in self.xnot:
+    if self.is_declined(attempt):
         return Val("false" if op == "==" else "true", "bool")
     previous = self.xtry
     self.xtry = attempt

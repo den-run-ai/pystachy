@@ -1003,7 +1003,9 @@ def block_local_tuples(fn: Func) -> bool:
     # every word of it first, and nothing else takes its address: then no tuple's contents outlive
     # a suspension, and each activation keeps its tuples on its own linear-memory stack. There
     # pys_on_stack sees them, so a callee that keeps one copies it (Gen.keep_stack), as it would
-    # not for a heap frame's tuple that the next resume overwrites.
+    # not for a heap frame's tuple that the next resume overwrites. A one-word tuple may also be
+    # stored and read whole (mem.store, mem.load): the hole that a call with a dynamic result
+    # writes an identity box to, which the block sets before the call and reads after it.
     for block in fn.blocks:
         stored: dict[str, dict[int, bool]] = {}
         for i in block.code:
@@ -1011,11 +1013,12 @@ def block_local_tuples(fn: Func) -> bool:
                 name = i.args[j].v
                 if name not in fn.tuple_offsets:
                     continue
-                if i.op == "tuple.store" and j == 0:
+                whole = fn.tuple_words[name] == 1
+                if j == 0 and (i.op == "tuple.store" or (i.op == "mem.store" and whole)):
                     if name not in stored:
                         stored[name] = {}
                     stored[name][int(i.fields.get("index", "0"))] = True
-                elif i.op not in ("tuple.load", "call", "icall", "rt"):
+                elif i.op not in ("tuple.load", "call", "icall", "rt") and not (i.op == "mem.load" and j == 0 and whole):
                     return False
                 elif name not in stored or len(stored[name]) < fn.tuple_words[name]:
                     return False

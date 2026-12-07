@@ -155,9 +155,12 @@ class CompilerStageAdmissionTests(unittest.TestCase):
                          (ordinary.returncode, ordinary.stderr))
 
     def test_extension_retry_retains_only_the_final_attempt(self):
-        path = self.source("from ffi import export\n_total = 0\n"
-                           "def _add(value: float) -> None:\n    global _total\n    _total += value\n"
-                           "_add(1.5)\n@export\ndef result() -> float:\n    return float(_total)\n")
+        # (_Total.value, typed int by __init__, is given a float by a method template: a join the
+        # module is still compiled again for, where a global's is joined in place)
+        path = self.source("from ffi import export\nclass _Total:\n"
+                           "    def __init__(self, value: int) -> None:\n        self.value = value\n"
+                           "    def add(self, value):\n        self.value = value\n"
+                           "_t = _Total(0)\n_t.add(1.5)\n@export\ndef result() -> float:\n    return float(_t.value)\n")
         ordinary = self.compile(path, "extension", "full")
         staged = self.compile(path, "extension", "staged")
         typed = self.compile(path, "extension", "typed")
@@ -165,7 +168,7 @@ class CompilerStageAdmissionTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((staged.stdout, staged.stderr), (ordinary.stdout, ordinary.stderr))
         attempts = json.loads(typed.stdout)
-        self.assertEqual(len(attempts), 2)
+        self.assertEqual(len(attempts), 2, "the fixture is no longer compiled again")
         self.assertEqual(attempts[0], {"stage": "prepare", "active": "discover", "history": ["prepare"]})
         self.assertEqual(attempts[1], {"stage": "finalize", "active": "", "history": STAGES[:-1]})
 
