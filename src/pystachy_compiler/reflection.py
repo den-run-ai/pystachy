@@ -15,7 +15,7 @@ from src.pystachy_compiler.bigints import converts
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, own_name, short
-from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, EMPTYFS, GLUE, HASATTR, ITERS, NONEVAR, OBJECTC, RANGEC, TYPEMODS, is_excname
+from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, EMPTYFS, GLUE, HASATTR, ITERS, NONEVAR, OBJECTC, RANGEC, STANDIN_TYPES, TYPEMODS, is_excname
 from src.pystachy_compiler.syntax import Node, mk
 from src.pystachy_compiler.utils import (
     elem,
@@ -371,7 +371,11 @@ def gen_refl_type_name(self, c: str, what: str) -> str:
     # what type(x).<what> is (__name__, __qualname__ or __module__) for a value of exact type c,
     # or "" where Pystachy does not know it
     if c.startswith("%class:"):
-        return "builtins" if what == "__module__" else c[7:]
+        n = c[7:]
+        if "." in n:
+            # (a type of a module other than builtins: STANDIN_TYPES')
+            return n[: n.rfind(".")] if what == "__module__" else n[n.rfind(".") + 1 :]
+        return "builtins" if what == "__module__" else n
     if self.refl_builtin_class(c) != "":
         return "builtins" if what == "__module__" else "type"  # (a builtin class named: its class is type)
     if dynamic_program() and (is_fn(c) or is_gen(c)):
@@ -415,7 +419,7 @@ def gen_refl_record(self, c: str) -> str:
     if c in self.classes and self.classes[c].origin != "":
         c = self.classes[c].origin
     builtin = c not in self.classes or (dynamic_program() and (c == OBJECTC or c == RANGEC or c == BYTEARRAYC or c == COMPLEXC or c.startswith(ITERS + "$")))
-    key = ("b." + self.refl_type_name(c, "__name__")) if builtin else ("c." + c)
+    key = ("b." + (c[7:] if c.startswith("%class:") else self.refl_type_name(c, "__name__"))) if builtin else ("c." + c)
     name = "@pys.refl." + key
     if name in self.reflrecs:
         return name
@@ -483,6 +487,51 @@ def gen_refl_class_value(self, c: str) -> Val:
     return Val(name, "dyn")
 
 
+def gen_refl_standin_of(self, v: Val) -> Val:
+    # the STANDIN_TYPES index of v's type where v is a generator that lib's stand-in for C code's
+    # iterators made (gen_standin_index), else 0: of an Any value, by its box (@dyn.standin)
+    if len(self.gen_standins()) == 0:
+        return Val("0", "int")
+    if v.t == "dyn":
+        return self.dyn_call(self.dyn_dispatcher("standin", ["dyn"], "int", ""), [v])
+    t = unopt(v.t)
+    if not is_gen(t):
+        return Val("0", "int")
+    if not is_opt(v.t):
+        return self.gen_standin_index(v)
+    e0 = self.cur
+    some = self.label()
+    end = self.label()
+    self.cbr(self.ptr_cmp("==", v, Val("null", "None")).v, end, some)
+    self.place(some)
+    k = self.gen_standin_index(Val(v.v, t))
+    e1 = self.cur
+    self.br(end)
+    self.place(end)
+    ph = Ins("phi", "int", "")
+    self.incoming(ph, "0", e0)
+    self.incoming(ph, k.v, e1)
+    return Val(self.phi(ph), "int")
+
+
+def gen_refl_standin_pick(self, k: Val, what: str, default: Val) -> Val:
+    # of a generator whose type has STANDIN_TYPES index k (refl_standin_of), what of its type
+    # CPython's type() gives: its reflection record ("record"), its class object ("value") or a
+    # name (__name__, __qualname__ or __module__); default where k is 0 (a generator's own type)
+    refs = self.gen_standins()
+    seen: dict[str, bool] = {}
+    r = default
+    for ref in refs:
+        c = refs[ref]
+        if c in seen:
+            continue
+        seen[c] = True
+        cls = "%class:" + c
+        x = Val(self.refl_record(cls), default.t) if what == "record" else self.refl_class_value(cls) if what == "value" else Val(self.sconst(self.refl_type_name(cls, what)), "str")
+        r = Val(self.select(self.num_cmp("==", k, Val(str(STANDIN_TYPES.index(c) + 1), "int")).v, x, r), default.t)
+    return r
+
+
 def gen_refl_type_value(self, v: Val) -> Val:
     # Stored type(v), with the same record for every physical layout of a
     # Python type. Taking a type never boxes or copies a typed container.
@@ -497,6 +546,9 @@ def gen_refl_type_value(self, v: Val) -> Val:
         return self.refl_class_value("%class:type")
     known = v.v in self.nn
     cs = self.refl_type_of(v, "__name__", known)
+    if len(cs) == 1 and is_gen(cs[0].c) and len(self.gen_standins()) > 0:
+        # (a stand-in's generator's type: CPython's, refl_standin_pick)
+        return self.refl_standin_pick(self.refl_standin_of(v), "value", self.refl_class_value(cs[0].c))
     if len(cs) == 1:
         return self.refl_class_value(cs[0].c)
     for leaf in cs:
@@ -550,6 +602,16 @@ def gen_refl_dynamic_type(self, v: Val) -> None:
         self.place(hit)
         self.raise_("NotImplementedError", self.sconst("type() of a Callable value is not supported: its Python callable identity was erased"))
         self.place(miss)
+    if len(self.gen_standins()) > 0:
+        # (a stand-in's generator's type: CPython's, refl_standin_pick)
+        for t in [x for x in self.dyntypes if is_gen(x)]:
+            hit = self.label()
+            miss = self.label()
+            self.cbr(self.ptr_cmp("==", typ, Val(self.dyntypes[t], "dyntype")).v, hit, miss)
+            self.place(hit)
+            k = self.gen_standin_index(self.dyn_payload(v, t))
+            self.ret_(self.refl_standin_pick(k, "value", self.refl_class_value("%class:generator")))
+            self.place(miss)
     # Function, generator and builtin iterator layouts have canonical Python
     # names. User classes were tested by their dense class IDs above, never name.
     names = "function method builtin_function_or_method generator list_iterator tuple_iterator dict_keyiterator str_ascii_iterator list_reverseiterator dict_reversekeyiterator reversed range_iterator set_iterator".split()
@@ -581,6 +643,10 @@ def gen_refl_class_of(self, v: Val, nonnull: bool = False, t: str = "%ptr") -> V
     # class object of type t (type[C]), which it is: one record where its static type decides,
     # else a phi over the dispatch's leaves (LLVM makes a switch, or a lookup table, of the chain)
     cs = self.refl_type_of(v, "__name__", nonnull)
+    standin = len(self.gen_standins()) > 0
+    if len(cs) == 1 and is_gen(cs[0].c) and standin:
+        # (a stand-in's generator's type: CPython's, refl_standin_pick)
+        return self.refl_standin_pick(self.refl_standin_of(Val(v.v, cs[0].c)), "record", Val(self.refl_record(cs[0].c), t))
     if len(cs) == 1:
         return Val(self.refl_record(cs[0].c), t)
     leaves = self.refl_split(v, nonnull)
@@ -588,7 +654,10 @@ def gen_refl_class_of(self, v: Val, nonnull: bool = False, t: str = "%ptr") -> V
     ph = Ins("phi", t, "")
     for lf in leaves:
         self.place(lf.label)
-        self.incoming(ph, self.refl_record(lf.c), self.cur)
+        rec = self.refl_record(lf.c)
+        if is_gen(lf.c) and standin:
+            rec = self.refl_standin_pick(self.refl_standin_of(Val(lf.v.v, lf.c)), "record", Val(rec, t)).v
+        self.incoming(ph, rec, self.cur)
         self.br(end)
     self.place(end)
     return Val(self.phi(ph), t)
@@ -599,12 +668,16 @@ def gen_refl_type_attr(self, x: Node, what: str) -> Val:
     # type decides it, else the name in the record of its exact class (refl_class_of)
     v = self.expr(x, "")
     known = self.knownobj(x)
-    if v.t == "dyn" and what == "__qualname__":
-        return self.dyn_call(self.dyn_dispatcher("qualname", ["dyn"], "str", "__qualname__"), [v])
-    if v.t == "dyn" and what == "__name__":
-        return self.dyn_type_name(v)  # (its box's DynType's, as refl_type_name gives a class's: dynamic.py)
     if v.t == "dyn":
-        return self.dyn_type_module(v)
+        if what == "__qualname__":
+            r = self.dyn_call(self.dyn_dispatcher("qualname", ["dyn"], "str", "__qualname__"), [v])
+        elif what == "__name__":
+            r = self.dyn_type_name(v)  # (its box's DynType's, as refl_type_name gives a class's: dynamic.py)
+        else:
+            r = self.dyn_type_module(v)
+        if len(self.gen_standins()) > 0:
+            r = self.refl_standin_pick(self.refl_standin_of(v), what, r)  # (a stand-in's generator's)
+        return r
     if v.t == "exc" or (v.t in self.classes and self.classes[v.t].exc != ""):
         if what == "__module__":
             # (its class's, which pys_exc_module reads in an exception as in a class object;
@@ -641,7 +714,8 @@ def gen_refl_type_attr(self, x: Node, what: str) -> Val:
         return Val(self.phi(ph), "str")
     cs = self.refl_type_of(v, what, known)
     names = [self.refl_type_name(c.c, what) for c in cs]
-    if len([s for s in names if s != names[0]]) == 0:
+    standin = len(self.gen_standins()) > 0 and len([c for c in cs if is_gen(c.c)]) > 0
+    if len([s for s in names if s != names[0]]) == 0 and not standin:
         return Val(self.sconst(names[0]), "str")
     rec = self.refl_class_of(v, known)
     word = 0 if what == "__name__" else 1 if what == "__qualname__" else 2
@@ -672,11 +746,16 @@ def gen_refl_dyn_type_cmp(self, n: Node) -> Val:
                 r = Val(self.dyn_test(self.dyn_box(v), [k.s]), "bool")
                 return Val(self.scalar("xor", [r, Val("true", "bool")]), "bool") if neg else r
     ts: list[str] = []
+    ks: list[Val] = []  # (each operand's STANDIN_TYPES index: refl_standin_of)
     for k in n.kids:
         x = self.refl_typeof(k)
         if x is not None:
-            ts.append(self.dyn_value_type(self.expr(x, "")))
-        elif k.kind == "name" and ((k.s in self.classes and k.s not in self.ltype and self.classes[k.s].exc != "") or (is_excname(k.s) and not self.bound(k.s))):
+            v = self.expr(x, "")
+            ks.append(self.refl_standin_of(v))
+            ts.append(self.dyn_value_type(v))
+            continue
+        ks.append(Val("0", "int"))
+        if k.kind == "name" and ((k.s in self.classes and k.s not in self.ltype and self.classes[k.s].exc != "") or (is_excname(k.s) and not self.bound(k.s))):
             ts.append("null")  # (an exception class: no Any value is an exception yet)
         elif (k.kind == "name" and k.s not in self.ltype and k.s not in self.gtypes) or (k.kind == "call" and len(k.kids) == 2 and k.kids[1].kind == "None"):
             c = self.refl_type_operand(k)
@@ -693,12 +772,21 @@ def gen_refl_dyn_type_cmp(self, n: Node) -> Val:
                 self.err("a comparison of type(x) is supported with type(y), y.__class__, a class or a builtin type's name (#486); class objects as values are not (#7)")
             ts.append("null")
     variants = "@pys_dyntype_list" in ts or (int_program() and "@pys_dyntype_int" in ts)
-    if not variants and (not ts[0].startswith("%") or not ts[1].startswith("%")):
+    standin = ks[0].v != "0" or ks[1].v != "0"
+    if not variants and (not ts[0].startswith("%") or not ts[1].startswith("%")) and not standin:
         # Most named Python types have one DynType. Lists and promoting integers have
         # several physical layouts, so their Python type identity uses same_type below.
         return self.ptr_cmp("!=" if neg else "==", Val(ts[0], "dyntype"), Val(ts[1], "dyntype"))
-    r = self.dyn_call(self.dyn_dispatcher("sametype", ["dyntype", "dyntype"], "bool", ""),
-                      [Val(ts[0], "dyntype"), Val(ts[1], "dyntype")])
+    if not variants and (not ts[0].startswith("%") or not ts[1].startswith("%")):
+        r = self.ptr_cmp("==", Val(ts[0], "dyntype"), Val(ts[1], "dyntype"))
+    else:
+        r = self.dyn_call(self.dyn_dispatcher("sametype", ["dyntype", "dyntype"], "bool", ""),
+                          [Val(ts[0], "dyntype"), Val(ts[1], "dyntype")])
+    if standin:
+        # (a stand-in's generator's type is the one STANDIN_TYPES names, no generator's: the
+        # same only as another's of that type, refl_standin_pick)
+        either = self.scalar("or", [self.num_cmp("!=", ks[0], Val("0", "int")), self.num_cmp("!=", ks[1], Val("0", "int"))])
+        r = Val(self.select(either, self.num_cmp("==", ks[0], ks[1]), r), "bool")
     return Val(self.scalar("xor", [r, Val("true", "bool")]), "bool") if neg else r
 
 

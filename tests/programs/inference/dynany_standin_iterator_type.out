@@ -1,0 +1,15 @@
+islice islice itertools
+True False False False
+<class 'itertools.chain'> chain chain itertools
+True False False
+count <class 'itertools.count'>
+bytearray_iterator dict_keyiterator dict_reversekeyiterator
+True
+chain zip_longest repeat product
+count count accumulate
+_grouper itertools
+generator True
+generator False True
+True False
+['a', 'b'] 1 0 [97, 98] ['k']
+[exit 0]
