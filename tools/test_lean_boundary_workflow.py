@@ -185,8 +185,9 @@ class LeanBoundaryWorkflowTests(unittest.TestCase):
                 selected = [(row["machine"], row["group"]) for row in matrix_rows(verification, event)
                             if self.selects_matrix_row(corpus["if"], row, event)]
                 self.assertEqual(set(selected), {("x86_64", "native-aot-1")} if event == "pull_request" else {("x86_64", "gc-jit-1"), ("x86_64", "scaling"), ("x86_64", "contracts")})
-        # (two workers, explicitly: the runner would otherwise start up to four)
-        self.assertIn("LEAN_CORPUS_FLAGS='--jobs 2 ", corpus["run"])
+        # (four workers, explicitly: the step follows the verify group on an idle four-CPU
+        # runner; locally 290 s against 410 s in two, peaking at 2.1 GB)
+        self.assertIn("LEAN_CORPUS_FLAGS='--jobs 4 ", corpus["run"])
         self.assertEqual(verification["timeout-minutes"], "15")
         self.assertNotIn("continue-on-error", corpus)
         self.assertNotIn("continue-on-error", verification)
