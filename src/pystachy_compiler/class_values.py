@@ -33,7 +33,7 @@ from src.pystachy_compiler.names import ENUMCLASSES, short
 from src.pystachy_compiler.reflection import RF_BUILTIN
 from src.pystachy_compiler.specs import COMPLEXC, ITERS, OBJECTC, RANGEC
 from src.pystachy_compiler.syntax import Node, mk
-from src.pystachy_compiler.utils import clsof, is_callable, is_clsval, is_fn, is_opt, is_union, pure_arg, typestr, umembers, unopt
+from src.pystachy_compiler.utils import clsof, is_callable, is_clsval, is_fn, is_gen, is_opt, is_union, pure_arg, typestr, umembers, unopt
 
 NONETYPE_ARGS = "NoneType takes no arguments"
 
@@ -390,7 +390,13 @@ def gen_class_value_isinst(self, v: Val, k: Val, known: bool) -> Val:
         self.place(leaf.label)
         if clsof(k.t) == "object" and leaf.c != "None" and leaf.c not in self.classes and self.refl_type_name(leaf.c, "__name__") == "":
             self.err(f"isinstance() of {typestr(leaf.c)} and a class object is not supported")
-        r = self.class_value_sub(leaf.c, k)
+        if is_gen(leaf.c) and clsof(k.t) == "object" and len(self.gen_standins()) > 0:
+            # (a stand-in's generator is an object of the type CPython gives it, and object's:
+            # refl_class_of)
+            own = self.ptr_cmp("==", k, self.refl_class_of(leaf.v, True, k.t))
+            r = Val(self.scalar("or", [own, self.ptr_cmp("==", k, Val(self.class_value_builtin_record("object"), k.t))]), "bool")
+        else:
+            r = self.class_value_sub(leaf.c, k)
         self.incoming(ph, r.v, self.cur)
         self.br(end)
     self.place(end)

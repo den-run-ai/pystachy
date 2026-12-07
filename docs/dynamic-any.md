@@ -691,6 +691,16 @@ a hint after its effects; negative lengths and other exceptions propagate. Infer
 length results are checked before allocation in a separate specialization, leaving
 ordinary typed `len()` rules unchanged.
 
+`lib/` implements `itertools`' iterators, and the iterators of a `bytearray` and a
+`MappingProxyType`, as generators. In a program that uses dynamic `Any`, `type()` of one,
+typed or held in `Any` and in any module, is the class CPython gives it (`itertools.islice`,
+`bytearray_iterator`, `dict_keyiterator`, ...). Its names, its comparisons with other types
+and `isinstance()` follow CPython
+(`tests/programs/inference/dynany_standin_iterator_type.py` and
+`standin_iterator_type_module.py`). A user generator function with the same name as one of
+these stays a `generator` (`tests/programs/generators/dynany_generator_standin_names.py`).
+In other programs, `type()` of one is `generator`.
+
 ### Unsupported protocols and errors
 
 Legacy iteration through `__getitem__` and the `__len__`/`__getitem__` reverse
