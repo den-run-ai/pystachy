@@ -41,8 +41,9 @@ class PythonIntRetryTests(unittest.TestCase):
                 stack.enter_context(patch.object(Gen, "program", observed_program))
                 stack.enter_context(patch.object(Gen, "function_body", observed_body))
                 if not enabled:
-                    # A negative control: run the same compiler with only local retry removed.
-                    stack.enter_context(patch.object(Gen, "local_again", return_value=False))
+                    # A negative control: run the same compiler with the in-place retries removed (joins_again, discover_again).
+                    stack.enter_context(patch.object(Gen, "joins_again", return_value=[]))
+                    stack.enter_context(patch.object(Gen, "discover_again", return_value=False))
                 ir = driver.compile_program(str(path), source,
                                             [str(path.parent), str(ROOT / "lib")], "")
         finally:
@@ -147,7 +148,7 @@ class PythonIntRetryTests(unittest.TestCase):
         self.assertEqual(with_retry[2]["target"], 2)
         self.assertEqual(without[0], with_retry[0])
 
-    def test_first_attempt_dependency_keeps_whole_program_retry(self):
+    def test_first_attempt_dependency_replays_in_place(self):
         without, with_retry = self.pair("""
             # pystachy: python-int
             def echo(x):
@@ -160,10 +161,11 @@ class PythonIntRetryTests(unittest.TestCase):
                 return total
             print(target(3))
         """)
-        self.assertEqual((without[1], with_retry[1]), (2, 2))
-        self.assertEqual(without, with_retry)
+        # (the body's compile again makes echo's specialization again: tried_back took it back)
+        self.assertEqual((without[1], with_retry[1]), (2, 1))
+        self.assertEqual(without[0], with_retry[0])
 
-    def test_retry_dependency_falls_back_with_its_hint(self):
+    def test_retry_dependency_replays_with_its_hint(self):
         without, with_retry = self.pair("""
             # pystachy: python-int
             def echo(x):
@@ -177,10 +179,10 @@ class PythonIntRetryTests(unittest.TestCase):
                 return total
             print(target(3))
         """)
-        # echo(int) already exists on the first attempt. Retrying target needs a new
-        # echo(BIG), so its inference must finish in a fresh program instead.
-        self.assertEqual((without[1], with_retry[1]), (2, 2))
-        self.assertEqual((without[2]["target"], with_retry[2]["target"]), (2, 3))
+        # echo(int) already exists on the first attempt; target's compile again makes echo(BIG)
+        # as the program's next pass would
+        self.assertEqual((without[1], with_retry[1]), (2, 1))
+        self.assertEqual((without[2]["target"], with_retry[2]["target"]), (2, 2))
         self.assertEqual(without[0], with_retry[0])
 
     def test_retry_error_keeps_the_hint_for_whole_program_fallback(self):
@@ -199,7 +201,7 @@ class PythonIntRetryTests(unittest.TestCase):
         self.assertEqual((without[2]["target"], with_retry[2]["target"]), (2, 3))
         self.assertEqual(without[0], with_retry[0])
 
-    def test_literal_set_root_keeps_whole_program_retry(self):
+    def test_literal_set_root_replays_in_place(self):
         without, with_retry = self.pair("""
             # pystachy: python-int
             def target(n: int) -> int:
@@ -210,12 +212,12 @@ class PythonIntRetryTests(unittest.TestCase):
                 return total + len(items)
             print(target(3))
         """)
-        # This three-item literal creates a cached frozenset and its GC root.
-        # Discarding only its function body would retain an unused extra cache.
-        self.assertEqual((without[1], with_retry[1]), (2, 2))
-        self.assertEqual(without, with_retry)
+        # This three-item literal creates a cached frozenset and its GC root, which the body's
+        # back-out takes back with the rest of what it made (tried_back)
+        self.assertEqual((without[1], with_retry[1]), (2, 1))
+        self.assertEqual(without[0], with_retry[0])
 
-    def test_indirect_capture_keeps_whole_program_retry(self):
+    def test_indirect_capture_replays_in_place(self):
         without, with_retry = self.pair("""
             # pystachy: python-int
             def target(n: int) -> int:
@@ -228,10 +230,10 @@ class PythonIntRetryTests(unittest.TestCase):
                 return total + read()
             print(target(3))
         """)
-        self.assertEqual((without[1], with_retry[1]), (2, 2))
-        self.assertEqual(without, with_retry)
+        self.assertEqual((without[1], with_retry[1]), (2, 1))
+        self.assertEqual(without[0], with_retry[0])
 
-    def test_global_and_generator_storage_keep_whole_program_retry(self):
+    def test_global_and_generator_storage_replay_in_place(self):
         programs = ["""
             # pystachy: python-int
             total = 0
@@ -251,10 +253,10 @@ class PythonIntRetryTests(unittest.TestCase):
         for source in programs:
             with self.subTest(source=source):
                 without, with_retry = self.pair(source)
-                self.assertEqual((without[1], with_retry[1]), (2, 2))
-                self.assertEqual(without, with_retry)
+                self.assertEqual((without[1], with_retry[1]), (2, 1))
+                self.assertEqual(without[0], with_retry[0])
 
-    def test_recursive_inferred_result_keeps_whole_program_retry(self):
+    def test_recursive_inferred_result_replays_in_place(self):
         without, with_retry = self.pair("""
             # pystachy: python-int
             def target(n: int):
@@ -265,8 +267,9 @@ class PythonIntRetryTests(unittest.TestCase):
                 return total
             print(target(3))
         """)
-        self.assertEqual((without[1], with_retry[1]), (3, 3))
-        self.assertEqual(without, with_retry)
+        # (its result's join and then its local's, each first read in target's own compile)
+        self.assertEqual((without[1], with_retry[1]), (3, 1))
+        self.assertEqual(without[0], with_retry[0])
 
     def test_captured_and_annotated_storage_stays_unchanged(self):
         programs = ["""

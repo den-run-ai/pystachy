@@ -66,14 +66,31 @@ def cause(gen, retry):
     return "other"
 
 
+def first_read(gen, key):
+    """Where GEN's pass first read join KEY, alone or by a prefix scan (Gen.hint): its stage and
+    the function being compiled, or "" where it never did."""
+    best, where = -1, ""
+    if key in gen.hintread:
+        best, where = gen.hintread[key], gen.hintwhere.get(key, "")
+    for prefix, at in gen.hintscan.items():
+        if key.startswith(prefix) and (best < 0 or at < best):
+            best, where = at, gen.hintwhere.get(prefix + "*", "")
+    return where
+
+
 def restart(gen, retry, error, admitted):
     """What GEN's attempt found before RETRY ended it (ERROR: the diagnostic's place and text;
     ADMITTED: the class hierarchies admitted before the attempt)."""
     return {
         "cause": cause(gen, retry),
         "kind": type(retry).__name__,
+        "stage": gen.pipeline.active,
         "error": f"{error[0]}: {error[1]}" if error else "",
         "joins": {key: gen.newhints[key] for key in sorted(gen.newhints)},
+        # (each join's first read, and each compiled function that found joins: "in" where it
+        # made the first read of every one, so that compiling it again with them would do)
+        "first_reads": {key: first_read(gen, key) for key in sorted(gen.newhints)},
+        "spans": list(gen.joinspans),
         "declines": sorted(gen.newx),
         "narrowings": sorted(gen.newwant),
         "identity": gen.idevent,
@@ -113,6 +130,10 @@ def describe(found):
     return lines
 
 
+REPLAYED: list[int] = []  # (each attempt's Gen.joinreplays, in order: observe)
+ROUNDED: list[int] = []  # (and its Gen.rounds: discover's code compiled again in place)
+
+
 def observe(compile_it):
     """Run COMPILE_IT (one compilation through driver.compile_program); return each restart, the
     state of its last attempt, the seconds each attempt took and the exit status."""
@@ -123,6 +144,7 @@ def observe(compile_it):
     last = {}
     loaders = []
     admitted = {}
+    named = []  # (an attempt admitted hierarchies before any body compiled: the passes after it are a trial)
     program = Gen.program
     err = Gen.err
     load = driver.Loader.program
@@ -147,16 +169,34 @@ def observe(compile_it):
             result = program(gen, mods)
         except diagnostics.Rejoin as retry:
             found.append(restart(gen, retry, error[1:] if error and error[0] is retry else [], admitted))
+            if gen.admitted_named:
+                named[:] = [True]
+            REPLAYED.append(gen.joinreplays)
+            ROUNDED.append(gen.rounds)
             raise
         except BaseException as failure:
-            if diagnostics.TRIAL and not isinstance(failure, SystemExit):
+            if diagnostics.TRIAL and not isinstance(failure, SystemExit) and named:
+                # (a pass with admit_named_hierarchies' hierarchies failed: the driver starts again
+                # without them, undoing them before any handlers trial)
+                named.clear()
+                found.append({"cause": "admission-failed",
+                              "trial": f"{type(failure).__name__} with hierarchies admitted before any body compiled"})
+            elif diagnostics.TRIAL and not isinstance(failure, SystemExit):
                 # (a pass that kept optional imports' handlers failed: the driver starts again without)
                 found.append({"cause": "handlers-failed",
                               "trial": f"{type(failure).__name__} while keeping optional-import handlers"})
             else:
                 last.update(final_state(gen, loaders[-1] if loaders else None))
             raise
-        last.update(final_state(gen, loaders[-1] if loaders else None))
+        if named and diagnostics.TRIAL and (gen.declined_here > 0 or len(gen.newx) > 0):
+            # (the attempt declined where admitted hierarchies may have made it fail: the driver
+            # starts again without them)
+            named.clear()
+            found.append({"cause": "admission-failed", "trial": "declined with hierarchies admitted before any body compiled"})
+        else:
+            last.update(final_state(gen, loaders[-1] if loaders else None))
+        REPLAYED.append(gen.joinreplays)
+        ROUNDED.append(gen.rounds)
         return result
 
     def observed_load(loader, filename, code):
@@ -204,7 +244,10 @@ def record_one(name):
             driver.main()
 
         found, last, seconds, status = observe(compile_it)
-    return {"status": status, "attempts": len(seconds), "seconds": seconds, "restarts": found, "final": last}
+    # (and the function bodies its attempts compiled again in place with the joins they found:
+    # Gen.joins_again, which a restart would otherwise have taken)
+    return {"status": status, "attempts": len(seconds), "seconds": seconds, "restarts": found, "final": last,
+            "replays": sum(REPLAYED), "rounds": sum(ROUNDED)}
 
 
 def corpus():

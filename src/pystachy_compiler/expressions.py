@@ -179,11 +179,11 @@ def gen_narrows(self, n: Node, truth: bool, out: dict[str, str]) -> None:
                 return
             u = self.union_type(ms)
             attempt = f"narrow:{self.fnkey(self.curfn)}:{n.line}:{nm}:{u}"
-            if u.startswith("!") or attempt in self.xnot or self.curfn.infer or self.curfn.ret == "" or self.modlevel or dynamic_program():
+            if u.startswith("!") or self.is_declined(attempt) or self.curfn.infer or self.curfn.ret == "" or self.modlevel or dynamic_program():
                 # (nor where a return it infers could take the union to code outside the attempt,
                 # nor where dynamic Any's attempts, which end by clearing xtry, may end this one)
                 return
-            if attempt not in self.xwant:
+            if not self.is_wanted(attempt):
                 # (only where the function does not compile without it, x as the classes' base:
                 # err asks for the union then, and the next pass narrows. A program that compiles
                 # without it keeps that code, whose reads box nothing, see #1379)
@@ -5316,7 +5316,7 @@ def gen_cmp_try(self, op: str, k: str, x: Val, y: Val, stage: int = 0, decl: lis
     # that does not take the operand does (cmp_arm): the search rejects no program it compiled
     # before it dispatched on classes (#409)
     attempt = "search " + " ".join(k.split(" ")[2:])  # (the instance: whichever operand it is called on)
-    if attempt in self.xnot:
+    if self.is_declined(attempt):
         return Val("false" if op == "==" else "true", "bool")
     previous = self.xtry
     self.xtry = attempt
