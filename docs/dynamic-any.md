@@ -282,7 +282,10 @@ order. These cases are covered by `dynany_display_empty.py`,
 displays. A variable or result receiving an `int` and a `float` is `int | float`;
 an additional `Any` value widens it to `Any`. Boxing a union selects the member
 named by its tag (`dynany_unions.py`). A mixed display such as `[1, 2.5]` still uses
-`Any` items, which permit later stores of other types.
+`Any` items, which permit later stores of other types. Where a union of typed lists or dicts
+is expected, by an annotation or a template's caller, the display is the member its items
+make instead, as without the opt-in
+(`tests/programs/generics/dynany_display_union_context.py`).
 
 Opting in can reject programs that compile with inference-only `Any`, including
 concrete-container return contexts and nested iterator/generator item types. The
@@ -479,6 +482,9 @@ raises CPython's `TypeError` where CPython reaches it
 `NoneType` where `type` is the builtin or a local that holds it, such as a parameter
 `type=type`; a test through another local `type` is rejected
 (`tests/errors/inference/dynany_isinstance_type_shadowed.py`).
+In a module that opts in, `isinstance()` with a tuple of program classes also narrows an
+object to their union where its function needs it, as it does elsewhere
+(`tests/programs/classes/dynany_isinstance_class_tuples.py`).
 `isinstance(x, int)` retains the box because a bool also passes that test, but
 proves an int or bool payload for arithmetic and comparisons. Bool `&`, `|` and
 `^` with another bool, and `**`, stay dynamic because their result rules differ
@@ -620,9 +626,12 @@ Outside these paths, an uncompiled initializer, a new nominal argument layout,
 or a default that cannot bind raises `NotImplementedError` if selected. Builtin
 classes, class templates, dataclasses, NamedTuples, decorated or variadic
 initializers, `__init__` stored as class data, and custom `__new__` remain outside
-this construction path. Runtime class creation, metaclasses, writable class
-dictionaries and classes held as the second argument of `isinstance` also remain
-unsupported. Overrides of `__module__` and `__qualname__` must be fixed literal
+this construction path. Runtime class creation, metaclasses and writable class
+dictionaries also remain unsupported. `isinstance()` takes as its second argument an
+`Any` value that holds a class: a variable, a parameter, an item of a `list[Any]` or
+`type(x)` of one (`tests/programs/classes/dynany_isinstance_any_class.py`). A value that
+holds no class raises CPython's `TypeError`, and a tuple of classes held as an `Any` value
+raises `NotImplementedError` (`tests/deviations/dynany_isinstance_any_tuple.py`). Overrides of `__module__` and `__qualname__` must be fixed literal
 strings. Computed overrides or later writes to `__name__`, `__qualname__` or
 `__module__` are rejected for a stored class value, or raise `NotImplementedError`
 when reached through a dynamic type query.
