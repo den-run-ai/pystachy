@@ -1784,7 +1784,9 @@ Values cross between that code and tracking code by value, as at an
 [`identity-inert`](#the-identity-inert-hint) boundary. A number that a call passes in or gives
 back, that a module variable, class attribute or field of the other side holds, or that that
 code makes an `Any` value, is a new object on the other side, where CPython's names hold one
-object ([deviation](../tests/deviations/dynany_identity_scope_numbers.py)). Its value is
+object ([deviation](../tests/deviations/dynany_identity_scope_numbers.py)), so a NaN, which
+equals nothing, is not found there in a container that holds it
+([deviation](../tests/deviations/dynany_identity_scope_nan.py)). Its value is
 CPython's, and a number bound in tracking code is one object from then on. An object of the
 program's classes crosses as itself: its class's layout, not the code that reads it, says which
 of its fields keep a companion box, so a number read through `Any` from a field of that code's

@@ -382,8 +382,9 @@ iteration, reflection and identity limits.
 A number that crosses between a module that tracks numeric identity and one that does not
 ([identity scope](../dynamic-any.md#identity-scope)), or the boundary of an
 [`identity-inert`](../dynamic-any.md#the-identity-inert-hint) module such as `json`'s, is a new
-object there, and so is an item of a generator that crosses the first
-([test](../../tests/deviations/dynany_identity_inert_value.py),
+object there, and so is an item of a generator that crosses the first; a NaN is then not found
+in a container that holds it ([test](../../tests/deviations/dynany_identity_inert_value.py),
+[NaN](../../tests/deviations/dynany_identity_scope_nan.py),
 [test](../../tests/deviations/dynany_identity_scope_numbers.py),
 [generator](../../tests/deviations/dynany_identity_generator_scope.py)).
 
