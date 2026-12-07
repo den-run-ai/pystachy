@@ -441,7 +441,7 @@ def gen_hoist_class(self, ci: ClassInfo) -> None:
             cv = cv or (syn and identity_default(st.kids[2]))
             if (cv or not is_const(st.kids[2])) and (fl not in ci.fglob or ci.fglob[fl] in self.pending):
                 value = self.expr(st.kids[2], t)
-                if "container-items:" + self.field_key(ci, fl) in self.hints and value.t != t and ((is_list(t) and is_list(value.t)) or (is_dict(t) and is_dict(value.t))):
+                if self.hint_has("container-items:" + self.field_key(ci, fl)) and value.t != t and ((is_list(t) and is_list(value.t)) or (is_dict(t) and is_dict(value.t))):
                     # A shared default may alias a module allocation. Rebuild that
                     # origin and all its aliases before storing the final layout.
                     item = elem(t) if is_list(t) else targs(t)[1]
@@ -836,13 +836,12 @@ def gen_stmt_main(self, n: Node) -> None:
                 alias_type = self.dry(n.kids[2])
                 if ((is_list(alias_type) and is_list(t)) or (is_dict(alias_type) and is_dict(t))) and bparameter_type(self, alias_type, t) == 1:
                     t = alias_type
-            if len(self.hints) > 0:
-                key = "global:" + n.kids[0].s if self.is_global(n.kids[0].s) else f"{self.fnkey(self.curfn)}|{n.kids[0].s}"
-                if t in ANNTYPES or "container-items:" + key in self.hints:
-                    # (a float variable that was given an int holds both, as an int or str one
-                    # given an enum member does; a fresh container may hold subclass items:
-                    # inferred_container_item. None reinterprets an existing allocation)
-                    t = self.hints.get(key, t)
+            key = "global:" + n.kids[0].s if self.is_global(n.kids[0].s) else f"{self.fnkey(self.curfn)}|{n.kids[0].s}"
+            if t in ANNTYPES or self.hint_has("container-items:" + key):
+                # (a float variable that was given an int holds both, as an int or str one
+                # given an enum member does; a fresh container may hold subclass items:
+                # inferred_container_item. None reinterprets an existing allocation)
+                t = self.hint(key, t)
             self.declare(n.kids[0].s, t)
         elif n.kids[0].kind == "attr":
             target = n.kids[0]
@@ -850,7 +849,7 @@ def gen_stmt_main(self, n: Node) -> None:
             cls = clsof(cls) if is_clsval(cls) else cls
             if cls in self.classes and target.s in self.classes[cls].ftypes:
                 ci = self.classes[cls]
-                if "container-items:" + self.field_key(ci, target.s) in self.hints:
+                if self.hint_has("container-items:" + self.field_key(ci, target.s)):
                     # Every writer uses this field's final item layout; an
                     # annotation must not first make an untagged container.
                     t = ci.ftypes[target.s]
