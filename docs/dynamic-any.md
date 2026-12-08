@@ -1882,6 +1882,12 @@ a function, method or `__iter__` called as an `Any` value
 [method](../tests/programs/inference/dynany_identity_scope_generator_method.py),
 [`__iter__`](../tests/programs/inference/dynany_identity_scope_generator_iter.py)).
 
+Crossing by value is a change from v0.8.0, which compiled such a program again with every
+module tracking and matched CPython in these cases. v0.9.0 keeps the crossing by value and
+does not compile again. Deciding tracking once for the whole program, after type inference,
+would restore CPython's results without another compile
+([#1942](https://github.com/den-run-ai/pystachy/issues/1942)).
+
 Without an identity-inert hint, a program whose main module opts in, or whose every
 module a module that opts in imports, is unaffected; one
 that falls back compiles its modules twice, the first time up to the crossing
