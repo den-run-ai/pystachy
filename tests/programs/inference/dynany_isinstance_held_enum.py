@@ -27,8 +27,8 @@ def f(v: Any) -> Any:
 
 
 def main() -> None:
-    xs: list[Any] = [Color.RED, Perm.R, Perm.R | Perm.W, Color, P(), P, 1, None]
-    ks: list[Any] = [Color, Perm, Enum, Flag, P, type, object, int, type(Color)]
+    xs: list[Any] = [Color.RED, Perm.R, Perm.R | Perm.W, Color, Perm, P(), P, 1, None]
+    ks: list[Any] = [Color, Perm, Enum, Flag, P, type, object, int, type(Color), type(Perm)]
     for x in xs:
         print("".join("T" if isinstance(x, k) else "." for k in ks), isinstance(x, type(x)))
     for x in xs:

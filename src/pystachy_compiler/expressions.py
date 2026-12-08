@@ -11,7 +11,7 @@ from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname, one_num
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, NESTED, own_name, short
 from src.pystachy_compiler.patterns import pattern_expr, pattern_static
-from src.pystachy_compiler.reflection import VARS_USES, has_hook, hook_missing, hook_of, hook_read, hook_reads, refl_annotated, refl_body, refl_fold, refl_reflective
+from src.pystachy_compiler.reflection import VARS_USES, enum_type_of, has_hook, hook_missing, hook_of, hook_read, hook_reads, refl_annotated, refl_body, refl_fold, refl_reflective
 from src.pystachy_compiler.specs import (
     ABC_BASES,
     ABC_METHODS,
@@ -574,6 +574,8 @@ def gen_isinst(self, t: str, c: Node) -> int:
             if len(mx) > 0:
                 what = f"a {short(t)} member" if t == mx[0] else f"a {short(t)} value, which may be a {short(mx[0])} member,"
                 self.err(f"isinstance() of {what} and {short(c.s)} is not supported: an enum class of {'int' if self.derives(mx[0], 'enum$_IntMixin') else 'str'} and Enum derives from {'IntEnum' if self.derives(mx[0], 'enum$_IntMixin') else 'StrEnum'} here, where CPython's derives from Enum only")
+        if c.s == "enum$EnumType" and t in self.classes and enum_type_of(self, t) != t:
+            return -2  # (a flag class's _FlagType object, which is CPython's EnumType too: #1974)
         if t in self.classes and self.classes[t].tag > 0:
             if self.derives(t, c.s) or self.tmpl_derives(t, c.s):
                 return -2

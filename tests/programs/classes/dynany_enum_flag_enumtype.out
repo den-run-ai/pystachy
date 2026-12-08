@@ -1,0 +1,25 @@
+EnumType EnumType EnumType EnumType
+<class 'enum.EnumType'> True True True True
+True True True True
+EnumType enum <flag 'Perm'> <flag 'IP'> <enum 'Color'>
+EnumType True True True True True True
+True True True True
+EnumType True True True True True True
+True True True True
+EnumType True True True True True True
+True True True True
+EnumType True True True True True True
+True True True True
+True True True EnumType <class 'enum.EnumType'>
+1 1 True <class 'enum.EnumType'>
+<enum 'Color'> 2 EnumType True
+<flag 'Perm'> 2 EnumType True
+<enum 'Color'> 2 ['RED', 'GREEN'] Color Color __main__
+Color.RED True True True EnumType
+<flag 'Perm'> 2 ['R', 'W'] Perm Perm __main__
+Perm.R True True True EnumType
+Perm.RW Perm(0) 5 8 True True
+ValueError <flag 'Perm'> invalid value 8
+    given 0b0 1000
+  allowed 0b0 0011
+[exit 0]
