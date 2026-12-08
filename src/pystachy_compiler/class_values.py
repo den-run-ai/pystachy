@@ -231,6 +231,15 @@ def gen_class_value_kinds(self, c: str) -> list[str]:
     return [k.name for k in self.classes.values() if k.exc == "" and not k.excluded and k.bad == "" and k.origin == "" and k.name not in self.tmpl and self.derives(k.name, c)]
 
 
+def gen_class_value_templates(self, top: str) -> list[str]:
+    # the class templates (and generic classes) whose class object a type[top] value may hold
+    # though no class value names them: an Any value's, type() of an object of one of their
+    # specializations, whose record is the template's (refl_record). Only type[object] holds them
+    if top != "object":
+        return []
+    return [k.name for k in self.classes.values() if k.exc == "" and not k.excluded and k.origin == "" and k.name in self.tmpl and k.node.line not in ENUMCLASSES]
+
+
 def gen_class_value_bases(self, c: str, top: str) -> list[str]:
     # c and the classes it derives from that are top or derive from it: the classes that
     # isinstance() of an object of c, and issubclass() of c's class object, are true of
@@ -505,8 +514,10 @@ def gen_class_value_issub(self, k: Val, t: Node) -> Val:
         if self.derives(base, t.s):
             return self.ptr_cmp("!=", k, Val(self.refl_record("None"), k.t))  # (every class k may be, but NoneType)
         out = Val("false", "bool")
-        for c in kinds:
-            if self.derives(c, t.s):
+        for c in kinds + self.class_value_templates(base):
+            # (a class deriving from a template's specialization derives from the template:
+            # tmpl_derives, as isinstance() of its objects says)
+            if self.derives(c, t.s) or self.tmpl_derives(c, t.s):
                 isk = self.class_value_is(k, c)
                 out = isk if out.v == "false" else Val(self.scalar('or', [out, isk]), "bool")
         return out
@@ -532,7 +543,7 @@ def gen_class_value_issub(self, k: Val, t: Node) -> Val:
     o = self.unwrap(o, "TypeError: issubclass() arg 2 must be a class, a tuple of classes, or a union")
     end = self.label()
     ph = Ins("phi", "bool", "")
-    for c in kinds:
+    for c in kinds + self.class_value_templates(base):
         hit = self.label()
         miss = self.label()
         self.cbr(self.class_value_is(k, c).v, hit, miss)

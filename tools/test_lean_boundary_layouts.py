@@ -304,8 +304,8 @@ class DynamicABI(unittest.TestCase):
         self.assertIn("%t2 = load i64, ptr %t1", "\n".join(generated.out))
 
     def test_dispatch_field_addresses_follow_target_abi(self):
-        fields = (("name", "dyntype", 2), ("cls", "dyntype", 3), ("flags", "dyntype", 5), ("refl", "dyntype", 7),
-                  ("type", "dyntype", 8), ("recflags", "classrec", 3))
+        fields = (("name", "dyntype", 2), ("cls", "dyntype", 3), ("base", "dyntype", 4), ("flags", "dyntype", 5),
+                  ("refl", "dyntype", 7), ("type", "dyntype", 8), ("recflags", "classrec", 3))
         module = []
         for name, record, index in fields:
             generated = SimpleNamespace(out=[])

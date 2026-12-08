@@ -1,0 +1,29 @@
+typed True True True True True True
+Box True False False False False False False
+Box tuple True False False False
+Box type True False False False False True True
+Sub True True False False False False False
+Sub tuple True True False False
+Sub type True True False False False True True
+SubSub True True True False False False False
+SubSub tuple True True False True
+SubSub type True True True False False True True
+GBox False False False True False False False
+GBox tuple False False True False
+GBox type False False False True False False True
+IntBox False False False True True False False
+IntBox tuple False False True True
+IntBox type False False False True False False True
+Plain False False False False False True False
+Plain tuple False False True False
+Plain type False False False False True False True
+PlainSub False False False False False True True
+PlainSub tuple False False True False
+PlainSub type False False False False True False True
+int False False False False False False False
+int tuple True False False False
+int type False False False False False True True
+None False False False False False False False
+None tuple False False False False
+None type False False False False False False True
+[exit 0]
