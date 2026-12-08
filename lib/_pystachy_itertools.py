@@ -43,8 +43,8 @@ combinations_with_replacement(p, r)
 from typing import Iterator as _Iterator, Self as _Self
 
 
-def _empty():
-    # a generator that yields nothing (chain() and zip_longest() of no iterables)
+def _chain_empty():
+    # a generator that yields nothing: chain() of no iterables (type() names chain: STANDIN_GENS)
     return
     yield None
 
@@ -282,7 +282,7 @@ class _chain_type:
 first iterable until it is exhausted, then elements from the next
 iterable, until all of the iterables are exhausted."""
         if len(iterables) == 0:
-            return _empty()
+            return _chain_empty()
         else:
             return _chain(*iterables)
 
@@ -704,7 +704,7 @@ are exhausted, the fillvalue is substituted in their place.  The fillvalue
 defaults to None or can be specified by a keyword argument.
 """
     if len(iterables) == 0:
-        return _empty()
+        return _zip_longest_empty()
     else:
         return _zip_longest(_ZipState(len(iterables)), fillvalue, *_iters(*iterables))
 
@@ -994,3 +994,10 @@ def _combinations_with_replacement(pool, r: int):
             indices[j] = index
             result[j] = elem
         yield tuple(result)
+
+
+def _zip_longest_empty():
+    # a generator that yields nothing: zip_longest() of no iterables (a function of its own, as
+    # chain()'s is: type() names zip_longest, the compiler's STANDIN_GENS)
+    return
+    yield None

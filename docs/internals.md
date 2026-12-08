@@ -118,8 +118,23 @@ corpus that a body's back-out, and with `--round` discover's rewind, compiles th
 Restarts still create a fresh `Gen`, and inspection still uses fresh workers. Retries reuse the loaded program, though: an attempt
 writes into its syntax tree only through `syntax`'s logged writers (`put_kids` and the others,
 enforced by `tools/check_node_writes.py`), and the driver undoes those writes and restores the
-load's file-index tables (`loader.restore_tables`) before the next attempt. A restart that changes
-what the loader reads (optional-import handlers) loads the program again. Captured
+load's file-index tables (`loader.restore_tables`) before the next attempt. A load that finds
+optional-import handlers to keep loads again before anything compiles (`driver.load_program`), so
+it restarts nothing; only the end of a failed trial, which keeps none, loads the program again
+after an attempt.
+A restart that loads nothing again and leaves the identity choices as they were is a round
+from mark A, the start of class admission, where prepare's normalizing before it (imports,
+globals, typing forms, aliases) read no other fact: no hierarchy, join, decline or narrowing
+(`Gen.fact_read` notes one; a join's hint is in the log of first reads). The new `Gen` takes
+what it made from the attempt before (`pipeline.NormalizedProgram`, `gen_normal_carry`), the
+driver undoes only the tree's writes after the mark, and admission, declarations and every body
+compile again with the facts learned as before. A round removes the normalizing alone: it is a
+restart from a later stage, not one avoided. Identity events, a failed trial, a normalizing
+that read another fact and anything normalizing raises still start from the load or from
+prepare's start.
+`tools/compiler_state_backout.py --decl --state` checks over the corpus that a round starts
+from the state a restart reaches there; its `--ungated` control takes the mark although
+normalizing read a fact, and must differ. Captured
 diagnostics belong to the observer and retain a copy of their context across internal retries.
 
 Ordinary single-inheritance hierarchies carry a class tag. Base-typed instance-method calls

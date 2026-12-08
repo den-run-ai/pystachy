@@ -4900,7 +4900,8 @@ class Loader:
         # by a call, if a function of the program may raise ImportError. The site (a pass statement
         # where the try was) becomes an error where it is compiled. A subclass of ImportError, which
         # these do not find, may be raised by the statements after the imports: keep_site() finds
-        # where they keep the except clauses at run time, which a new load does (NeedHandlers)
+        # where they keep the except clauses at run time, which the driver's next load does
+        # (NeedHandlers, driver.load_program)
         back: dict[str, str] = {}  # what failing() found, by the failing module and the importing one
         fam: dict[str, bool] = {}  # (import_family(), once a site may need it)
         for i in range(len(self.sites)):
@@ -6003,6 +6004,14 @@ class Loader:
         if k == "" and base + "." + n.s in self.mods:
             if base + "." + n.s in self.trysubs:
                 self.subchk.append(f"{base}.{n.s} {n.s} A")
+            sub = self.mods[base + "." + n.s]
+            if self.imports_mod(sub.body, m.name, {}, True):
+                # a submodule that imports this module, itself or through others: in that circular
+                # import this code may run while the submodule's code runs, before CPython's import
+                # attaches it to its package, where the read raises AttributeError (cannot access
+                # submodule); its code records where it has ended (Gen.modchk)
+                self.subchk.append(f"{sub.name} {n.s} C")
+                sub.endread = True
             return base + "." + n.s  # a submodule (unless the package binds the name itself)
         if k == "":
             n.kind = "badattr"

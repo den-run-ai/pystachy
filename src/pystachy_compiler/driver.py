@@ -14,9 +14,10 @@ from src.pystachy_compiler.lower_module import OBJHOOKS, OBJHOOKS_MAIN, address_
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import RENAMED
 from src.pystachy_compiler.parser import Parser
+from src.pystachy_compiler.pipeline import NormalizedProgram
 from src.pystachy_compiler.source_lines import PROGRAM, SourceLines, wanted
 from src.pystachy_compiler.specs import JIT_INLINE, LIBS, LINKDL, MODULES, OPTS, PLATFORM
-from src.pystachy_compiler.syntax import LAMBDAS, WRITES, WRITING, undo_writes
+from src.pystachy_compiler.syntax import LAMBDAS, WRITES, WRITING, undo_writes, undo_writes_to
 from src.pystachy_compiler.utils import optimizations, timing_end, timing_start
 try:
     # A native-only primitive; the CPython-hosted compiler asks its signal module.
@@ -156,13 +157,9 @@ class Facts:
         self.xwant = {}
         self.passes = 0
 
-    def learn(self, g: Gen, ld: Loader, retry: Rejoin) -> bool:
-        # what retry, which ended g's attempt (whose loader is ld), adds; whether the next attempt
-        # loads the program again
-        if isinstance(retry, NeedHandlers):
-            for k in ld.newkeeps:
-                self.keeps[k] = True
-            return True
+    def learn(self, g: Gen, retry: Rejoin) -> None:
+        # what retry, which ended g's attempt, adds (the next attempt reuses the load: what the
+        # loader reads changes only while loading, load_program, and where a trial ends)
         if isinstance(retry, NeedHierarchy):
             # Class-template instances may now be nominal classes. Recompute joins
             # and declined dynamic adapters against those layouts; only the monotone
@@ -192,7 +189,6 @@ class Facts:
                 self.xnot[k] = True
             for k in g.newwant:
                 self.xwant[k] = True
-        return False
 
     def unadmitted(self) -> None:
         # A failed attempt with admit_named_hierarchies' hierarchies: their methods compiled for
@@ -217,6 +213,42 @@ class Facts:
         self.hierarchies = {}
         self.tlate = {}
         self.clsany = {}
+
+
+def load_program(facts: Facts, dirs: list[str], ext: str, target: str, path: str, src: str) -> list[Mod]:
+    # path's modules (its text is src), loaded with what facts keep. Where a load finds optional
+    # imports whose statements after the imports may raise a subclass of ImportError
+    # (Loader.keep_site, #1504), facts keep their except clauses and the program is loaded again,
+    # before any of it compiles: that load and the passes after it are a trial (diagnostics.TRIAL),
+    # which the driver ends where one fails (Facts.untried)
+    lambdas = LAMBDAS[0]
+    libs = len(LIBS)
+    linkdl = len(LINKDL)
+    while True:
+        ld = Loader(dirs)
+        ld.platform = target if target != "" else PLATFORM
+        ld.ext = ext
+        ld.keeps = facts.keeps
+        ld.nokeep = facts.nokeep
+        WRITES.clear()
+        try:
+            return ld.program(path, src)
+        except NeedHandlers:
+            for k in ld.newkeeps:
+                facts.keeps[k] = True
+            diagnostics.TRIAL = True
+            rewind_globals(lambdas, libs, linkdl)
+
+
+def rewind_globals(lambdas: int, libs: int, linkdl: int) -> None:
+    # the module tables a load or an attempt adds to, as a load before any of them found them:
+    # lambdas numbered, class aliases and C libraries listed
+    LAMBDAS[0] = lambdas
+    RENAMED.clear()
+    while len(LIBS) > libs:
+        LIBS.pop()
+    while len(LINKDL) > linkdl:
+        LINKDL.pop()
 
 
 def attempt_gen(facts: Facts, dirs: list[str], ext: str) -> Gen:
@@ -264,9 +296,10 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # with those tests narrowing to the classes' union (Gen.xwant; these passes count toward no
     # limit either).
     # Where a load finds optional imports whose statements after the imports may raise a subclass
-    # of ImportError (Loader.keep_site, #1504), the passes after it keep their except clauses at
-    # run time (diagnostics.TRIAL); if one of those fails, the program is compiled from the start
-    # as before, keeping none, and that compilation reports what it finds.
+    # of ImportError (Loader.keep_site, #1504), the program is loaded again keeping their except
+    # clauses at run time (load_program), and the passes after it are a trial (diagnostics.TRIAL);
+    # if one of those fails, the program is compiled from the start as before, keeping none, and
+    # that compilation reports what it finds.
     # Where admit_named_hierarchies admits hierarchies before any body compiles, the passes after it
     # are a trial too: if one fails, the program is compiled from the start without them (Facts.
     # unadmitted), admitting each at its first use, and that compilation reports what it finds.
@@ -286,32 +319,32 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     linkdl = len(LINKDL)
     # The program as its loader built it, which an attempt after the first reuses rather than
     # parsing it again: syntax.WRITES logs what an attempt writes into its tree, and undo_writes
-    # restores the tree (see syntax.put_kids). A restart that changes what the loader reads (keeps,
-    # nokeep) loads the program again.
-    ld = Loader(dirs)
+    # restores the tree (see syntax.put_kids). The end of a trial, which changes what the loader
+    # reads (keeps, nokeep), loads the program again.
     mods: list[Mod] = []
     reload = True
-    fresh = True  # (ld has loaded nothing)
     parsed = lambdas  # (LAMBDAS[0] after the load)
     tables = LoadedTables()  # (and its file-index tables)
     handlers_trial = False
     admit_trial = False
+    # Mark A of the attempt before (Gen.normal), where the next one is a round from it (#1804): a
+    # restart that loads nothing again, changes no identity choice and came after normalizing
+    # compiles from what normalizing made, which read no other fact (prepare takes no mark where
+    # it read one: program.py's gen_prepare_program), so no such restart's facts change. The round is a
+    # new Gen with the facts as learned, on the tree as it was at the mark; it runs admission,
+    # declarations and discover, and so every body, again
+    around: NormalizedProgram | None = None
     while True:
         attempt = timing_start()
         g = attempt_gen(facts, dirs, ext)
-        if reload and not fresh:
-            ld = Loader(dirs)
-        if reload:
-            ld.platform = target if target != "" else PLATFORM
-            ld.ext = ext
-            ld.keeps = facts.keeps
-            ld.nokeep = facts.nokeep
-        fresh = False
+        g.normal = around
         try:
             if reload:
-                WRITES.clear()
                 loaded = timing_start()
-                mods = ld.program(path, src)
+                kept = len(facts.keeps)
+                mods = load_program(facts, dirs, ext, target, path, src)
+                if len(facts.keeps) > kept:
+                    handlers_trial = True  # (load_program loaded it again keeping handlers)
                 timing_end("program.load", loaded)
                 parsed = LAMBDAS[0]
                 tables = loaded_tables()
@@ -351,6 +384,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             admit_trial = False
             diagnostics.TRIAL = False
         except Rejoin as retry:
+            around = None
             facts.passes += g.rounds  # (discover's code compiled again in place: Gen.discover_again)
             admit_trial = admit_trial or g.admitted_here  # (the rest of an attempt that admitted in place)
             if admit_trial and (g.declined_here > 0 or isinstance(retry, ClassBoxes) or len([k for k in g.newx if k not in facts.xnot]) > 0 or len([k for k in g.newwant if k not in facts.xwant]) > 0):
@@ -362,14 +396,14 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                 facts.unadmitted()
                 reload = True
             else:
-                reload = facts.learn(g, ld, retry)
-                if isinstance(retry, NeedHandlers):
-                    handlers_trial = True
-                    diagnostics.TRIAL = True
+                facts.learn(g, retry)
+                reload = False
                 if g.admitted_named:
                     admit_trial = True
                     diagnostics.TRIAL = True
+                around = g.normal  # (None where normalizing raised it, or took no mark)
         except Exception:
+            around = None
             WRITES.clear()
             if not diagnostics.TRIAL:
                 raise
@@ -391,12 +425,17 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
         # (as parsing and lowering found them: the next pass numbers lambdas and
         # lists C libraries as the first did, or reuses the load and its count of lambdas;
         # Loader.program rebuilds its file-index space)
-        LAMBDAS[0] = lambdas if reload else parsed
-        RENAMED.clear()
-        while len(LIBS) > libs:
-            LIBS.pop()
-        while len(LINKDL) > linkdl:
-            LINKDL.pop()
+        if around is not None and (around.idfull != facts.idfull or around.idtry != facts.idtry):
+            around = None  # (normalizing read the identity choices: Gen.identity_modules)
+        if around is not None:
+            # a round from mark A: the tree, the lambdas' count, the class aliases and the C
+            # libraries as normalizing left them
+            rewind_globals(around.lambdas, around.libs, around.linkdl)
+            for k in around.renamed:
+                RENAMED[k] = around.renamed[k]
+            undo_writes_to(around.writes)
+            continue
+        rewind_globals(lambdas if reload else parsed, libs, linkdl)
         if not reload:
             undo_writes()
 
