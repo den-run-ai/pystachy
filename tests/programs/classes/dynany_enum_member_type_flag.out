@@ -1,0 +1,4 @@
+True True True True <flag 'Perm'> Perm.R|W
+True True
+True True True <flag 'Perm'> Perm.W Perm
+[exit 0]
