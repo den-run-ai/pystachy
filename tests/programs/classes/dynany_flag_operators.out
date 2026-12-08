@@ -1,0 +1,9 @@
+True False True True False True
+Perm.R|W Perm(0) Perm.R|W Perm.W|X Perm.W Perm.R|X
+[1, 2, 3] abcabc or LOW True False
+TypeError argument of type 'Shade' is not iterable
+TypeError unsupported operand type(s) for |: 'Shade' and 'Shade'
+TypeError unsupported operand type(s) for &: 'Shade' and 'Perm'
+TypeError unsupported operand type(s) for ^: 'int' and 'Shade'
+TypeError bad operand type for unary ~: 'Shade'
+[exit 0]
