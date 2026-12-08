@@ -5,6 +5,7 @@ from src.pystachy_compiler.builtin_bases import BITER, bfamily
 from src.pystachy_compiler.utils import clsof, is_union, umembers
 from src.pystachy_compiler.diagnostics import int_lists
 from src.pystachy_compiler.dynamic import enum_class_derives
+from src.pystachy_compiler.class_values import ISSUB_ARG1, ISSUB_ARG2, issub_nonnull, issub_nullable
 from src.pystachy_compiler.frames import IterArg, Reduce
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname
 from src.pystachy_compiler.lexer import Lexer, codepoint, utf8len
@@ -779,8 +780,10 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         if is_clsval(unopt(v.t)) or self.enum_view_class(unopt(v.t)) != "" or self.refl_builtin_class(unopt(v.t)) != "":
             # (an ordinary class's class object derives from no exception class, nor does an enum
             # class with members, its EnumType object, whose bases are enum classes, int or str,
-            # nor a builtin class such as int)
+            # nor a builtin class such as int; where it is None, the first class tested raises)
             self.isinst_reads(args[1])
+            if args[1].kind != "tuple" or len(args[1].kids) > 0:
+                issub_nonnull(self, args[0], v, ISSUB_ARG1)
             self.unwrap(v, "TypeError: issubclass() arg 1 must be a class")
             return Val("false", "bool")
         if unopt(v.t) != "exctype":
@@ -4081,26 +4084,35 @@ def issub_known(self, a: str, c: str) -> bool:
     return enum_class_derives(self, a, c)
 
 
-def issub_reads(self, c: Node) -> list[Node]:
+def issub_reads(self, c: Node) -> list[Val]:
     # evaluates issubclass()'s second argument c, each item of its tuple c in turn (a class named
-    # as isinstance() reads it), and returns those items
-    items = c.kids if c.kind == "tuple" else [c]
-    for item in items:
+    # as isinstance() reads it), and returns their values (a class named's: Val("", ""))
+    vals: list[Val] = []
+    for item in c.kids if c.kind == "tuple" else [c]:
         if issub_named(self, item) != "" or issub_exception(self, item) != "":
             self.isinst_reads(item)
+            vals.append(Val("", ""))
         else:
-            self.expr(item, "")
-    return items
+            vals.append(self.expr(item, ""))
+    return vals
 
 
 def issub_static(self, a: Node, c: Node) -> Val:
     # issubclass(a, c) of an enum class with members (its EnumType object) or a builtin class and
     # classes the names tell (issub_static_known): decided by the classes' bases (issub_known), once
-    # both arguments are evaluated in order
-    self.expr(a, "")
-    items = issub_reads(self, c)
+    # both arguments are evaluated in order. As CPython tests c's items in order, an a that is None
+    # raises at the first, and an item that is None where it is reached, unless an earlier one
+    # matched (issub_nonnull)
+    v = self.expr(a, "")
+    vals = issub_reads(self, c)
+    items = c.kids if c.kind == "tuple" else [c]
     first = issub_class(self, a)
-    return Val("true" if any(issub_known(self, first, issub_class(self, item)) for item in items) else "false", "bool")
+    issub_nonnull(self, a, v, ISSUB_ARG1)
+    for i in range(len(items)):
+        issub_nonnull(self, items[i], vals[i], ISSUB_ARG2)
+        if issub_known(self, first, issub_class(self, items[i])):
+            return Val("true", "bool")
+    return Val("false", "bool")
 
 
 def issub_static_known(self, a: Node, c: Node) -> bool:
@@ -4119,22 +4131,56 @@ def issub_static_known(self, a: Node, c: Node) -> bool:
 def issub_exception_first(self, a: Node, c: Node) -> Val:
     # issubclass(a, c) of an exception class's class object a (or NoneType's, which type() gives of
     # an exception that is None) and classes issub_class knows, not all exception classes
-    # (issub_exception_known): true where c holds object, which every class derives from; else as
-    # the exception classes of c decide it, at run time, since an exception class derives from no
-    # builtin, enum or ordinary class (a class of the program deriving from an exception class
-    # has no other base)
+    # (issub_exception_known). An exception class derives from object, from no builtin, enum or
+    # ordinary class (a class of the program deriving from an exception class has no other base),
+    # and from the exception classes of c as the exception-class branch tests them at run time.
+    # CPython tests c's items in order: object, or one of those, stops the test; an enum class
+    # value that is None raises where it is reached (issub_nonnull), so the exception classes
+    # before it are tested first
     v = self.expr(a, "")
-    items = issub_reads(self, c)
-    v = self.unwrap(v, "TypeError: issubclass() arg 1 must be a class")
-    if any(issub_class(self, x) == "builtins.object" for x in items):
-        return Val("true", "bool")
-    excs = [x for x in items if issub_exception(self, x) != ""]
+    vals = issub_reads(self, c)
+    items = c.kids if c.kind == "tuple" else [c]
+    v = self.unwrap(v, ISSUB_ARG1)
+    end = self.label()
+    found = Ins("phi", "bool", "")
+    excs: list[Node] = []
+    for i in range(len(items)):
+        k = issub_class(self, items[i])
+        if k.startswith("exc:"):
+            excs.append(items[i])
+            continue
+        if k == "builtins.object" or issub_nullable(self, items[i], vals[i]):
+            issub_exception_test(self, v, excs, found, end)
+            excs = []
+        issub_nonnull(self, items[i], vals[i], ISSUB_ARG2)
+        if k == "builtins.object":
+            self.incoming(found, "true", self.cur)
+            self.br(end)
+            self.place(end)
+            return Val(self.phi(found), "bool")
+    issub_exception_test(self, v, excs, found, end)
+    self.incoming(found, "false", self.cur)
+    self.br(end)
+    self.place(end)
+    return Val(self.phi(found), "bool")
+
+
+def issub_exception_test(self, v: Val, excs: list[Node], found: Ins, end: str) -> None:
+    # whether exception class object v derives from one of the exception classes excs names, at
+    # run time as the exception-class branch tests it: where it does, to end, phi found's true
     if len(excs) == 0:
-        return Val("false", "bool")
-    names = mk("tuple", "", c.line, excs)
+        return
+    names = mk("tuple", "", excs[0].line, excs)
     if self.catch_set(names) == "":
-        return self.ptr_cmp("!=", v, self.exc_none_class())  # (BaseException: as the exception-class branch)
-    return self.exc_isinst(Val(v.v, "exc"), names)
+        r = self.ptr_cmp("!=", v, self.exc_none_class())  # (BaseException: as the exception-class branch)
+    else:
+        r = self.exc_isinst(Val(v.v, "exc"), names)
+    if r.v == "false":
+        return
+    self.incoming(found, "true", self.cur)
+    rest = self.label()
+    self.cbr(r.v, end, rest)
+    self.place(rest)
 
 
 def issub_exception_known(self, a: Node, c: Node) -> bool:
