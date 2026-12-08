@@ -4,6 +4,7 @@
 # __len__, __iter__ or __getitem__ as no sequence, where CPython unpacks it through its iterator
 # after len(). Each such object below falls through to "other" here; CPython prints "two 7 8",
 # then "two 1 2", then "len" and "two 1 2". A subclass that keeps deque's own methods matches.
+# dynany_match_deque_template.py has a subclass of deque without its item type.
 from collections import deque
 from typing import Any, Iterator
 
@@ -37,8 +38,12 @@ def show(x: Any) -> None:
             print("other")
 
 
-show(Items([1, 2]))
-show(Index([1, 2]))
-show(Size([1, 2]))
-show(Kept([1, 2]))
-show(deque([3, 4]))
+def main() -> None:
+    show(Items([1, 2]))
+    show(Index([1, 2]))
+    show(Size([1, 2]))
+    show(Kept([1, 2]))
+    show(deque([3, 4]))
+
+
+main()

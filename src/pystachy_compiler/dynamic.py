@@ -2900,8 +2900,9 @@ def dyn_seq_irregular(self, c: str) -> bool:
     # CPython unpacks a sequence pattern's subject through its iterator after taking its len()
     # (UNPACK_SEQUENCE, UNPACK_EX), where a pattern of an Any subject reads items by index, which
     # lib's own methods alone keep the same. Such an object is no sequence to that pattern
-    # (dyn_seq_regular), as on a program that holds no deque
-    if c not in self.classes or c in self.tmpl or dyn_xdeque(self, c):
+    # (dyn_seq_regular), as on a program that holds no deque. A template of the program (class
+    # D(deque)) is such a class too: its specializations, made as later code is compiled, are
+    if c not in self.classes or dyn_xdeque(self, c):
         return False
     x = self.classes[c].base
     while x in self.classes and not dyn_xdeque(self, x):
@@ -2918,7 +2919,8 @@ def dyn_seq_irregular(self, c: str) -> bool:
 def gen_dyn_seq_regular(self, v: Val) -> str:
     # i1: is box v's object, where it derives from lib's deque, of a class whose items a sequence
     # pattern reads (dyn_seq_irregular), as dispatcher @dyn.seqread answers for each boxed class;
-    # "" where the program has no class that is not (its classes are known before any is compiled)
+    # "" where the program has no class that is not (its classes and templates are declared before
+    # any code is compiled; a template's specializations are what the dispatcher's cases test)
     for c in self.classes:
         if dyn_seq_irregular(self, c):
             return self.dyn_call(self.dyn_dispatcher("seqread", [DYN], "bool", ""), [v]).v

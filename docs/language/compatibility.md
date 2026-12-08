@@ -402,7 +402,8 @@ value raise `NotImplementedError`, where CPython gives its `__dict__`
 A sequence pattern of an `Any` subject does not match an object of a `deque` subclass whose class
 defines its own `__len__`, `__iter__` or `__getitem__`: CPython unpacks it through its iterator
 after `len()`, where items are read by index here, so it falls through to a later case
-([case](../../tests/deviations/dynany_match_deque_override.py)).
+([cases](../../tests/deviations/dynany_match_deque_override.py),
+[unparameterized subclass](../../tests/deviations/dynany_match_deque_template.py)).
 `isinstance(x, k)` where `Any` value `k` holds a tuple of classes raises `NotImplementedError`,
 where CPython tests each class; the tuple written as the argument is supported
 ([case](../../tests/deviations/dynany_isinstance_any_tuple.py)).
