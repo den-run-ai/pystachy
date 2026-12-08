@@ -223,9 +223,15 @@ class Backout(unittest.TestCase):
         try:
             tool.TIMEOUT = 0.001
             hung = tool.run("plain", DECLS[0], False, False)
+            # (every compile killed alike still differs, in each mode)
+            _, results, _ = tool.check_all(DECLS[0], False)
         finally:
             tool.TIMEOUT = saved
         self.assertEqual(hung["status"], "no report (killed after 0.001 s): ", hung["status"])
+        for (mode, _, _), (_, problems, _) in zip(tool.MODES, results):
+            self.assertIn("plain compile gave no report (killed after 0.001 s): ", problems, mode)
+            self.assertIn("backout compile gave no report (killed after 0.001 s): ", problems, mode)
+        self.assertIn("restart compile gave no report (killed after 0.001 s): ", results[-1][1])
         self.assertTrue(tool.run("plain", DECLS[0], False, False)["ir"])
         self.assertEqual(multiprocessing.forkserver._forkserver._forkserver_pid, server)
 

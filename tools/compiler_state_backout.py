@@ -464,17 +464,24 @@ def run(how, path, state, control, admit=False, decl=False, ungated=False, fresh
     lines = [ln for ln in stdout.splitlines() if ln.startswith("JSON ")]
     if len(lines) != 1:
         return {"status": f"no report ({ended}): {stderr[-300:]}", "ir": "", "backouts": 0, "state": [], "stderr": "",
-                "marks": [], "nonfresh": []}
+                "marks": [], "nonfresh": [], "reported": False}
     out = json.loads(lines[0][5:])
     out["stderr"] = stderr
+    out["reported"] = True
     return out
+
+
+def unreported(name, result):
+    # (a compile that crashed or was killed differs whatever the other compile did: two that
+    # time out alike are not the same compile)
+    return [] if result["reported"] else [f"{name} compile gave {result['status'][:200]}"]
 
 
 def check(path, state, control, admit=False, decl=False, ungated=False, plain=None):
     if plain is None:
         plain = run("plain", path, False, False)
     backout = run("backout", path, state, control, admit, decl, ungated)
-    problems = []
+    problems = unreported("plain", plain) + unreported("backout", backout)
     if (plain["status"], plain["ir"], plain["stderr"]) != (backout["status"], backout["ir"], backout["stderr"]):
         problems.append(f"compiles differ: {plain['status'][:100]} / {backout['status'][:100]}")
     problems += ["state " + s for s in backout["state"]]
@@ -483,6 +490,7 @@ def check(path, state, control, admit=False, decl=False, ungated=False, plain=No
     if decl and state:
         # (the same attempts, each compiled from the start of prepare, as before rounds)
         restart = run("restart", path, state, False, admit, decl)
+        problems += unreported("restart", restart)
         if (restart["status"], restart["ir"], restart["stderr"]) != (backout["status"], backout["ir"], backout["stderr"]):
             problems.append(f"compiles differ from restarts: {restart['status'][:100]} / {backout['status'][:100]}")
         if len(restart["marks"]) != len(backout["marks"]):
