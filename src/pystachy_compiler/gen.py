@@ -216,6 +216,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_isa as dynamic_dyn_isa,
     gen_dyn_isinst as dynamic_dyn_isinst,
     gen_dyn_seq_types as dynamic_dyn_seq_types,
+    gen_dyn_seq_regular as dynamic_dyn_seq_regular,
     gen_dyn_isinst_types as dynamic_dyn_isinst_types,
     gen_dyn_items_ahead as dynamic_dyn_items_ahead,
     gen_dyn_len as dynamic_dyn_len,
@@ -429,6 +430,8 @@ from src.pystachy_compiler.reflection import (
     gen_enum_new as reflection_enum_new,
     gen_enum_view as reflection_enum_view,
     gen_enum_view_class as reflection_enum_view_class,
+    gen_enum_viewed as reflection_enum_viewed,
+    gen_enum_typed as reflection_enum_typed,
     gen_refl_dir_names as reflection_refl_dir_names,
     gen_refl_dir as reflection_refl_dir,
     gen_refl_dir_of as reflection_refl_dir_of,
@@ -610,6 +613,7 @@ from src.pystachy_compiler.class_values import (
     gen_class_value_sub as class_values_class_value_sub,
     gen_class_value_isinst as class_values_class_value_isinst,
     gen_class_value_issub as class_values_class_value_issub,
+    gen_dyn_class_issub as class_values_dyn_class_issub,
     gen_dyn_class_object as class_values_dyn_class_object,
     gen_class_value_held as class_values_class_value_held,
     gen_class_value_union_typeof as class_values_class_value_union_typeof,
@@ -2609,6 +2613,9 @@ class Gen:
     def dyn_seq_types(self) -> list[str]:
         return dynamic_dyn_seq_types(self)
 
+    def dyn_seq_regular(self, v: Val) -> str:
+        return dynamic_dyn_seq_regular(self, v)
+
     def dyn_isinst(self, v: Val, c: Node) -> Val:
         return dynamic_dyn_isinst(self, v, c)
 
@@ -3148,6 +3155,12 @@ class Gen:
 
     def enum_view_class(self, t: str) -> str:
         return reflection_enum_view_class(self, t)
+
+    def enum_viewed(self, t: str) -> bool:
+        return reflection_enum_viewed(self, t)
+
+    def enum_typed(self, t: str) -> bool:
+        return reflection_enum_typed(self, t)
 
     def enum_member(self, n: Node, want: str) -> Val:
         return reflection_enum_member(self, n, want)
@@ -5957,6 +5970,9 @@ class Gen:
 
     def class_value_issub(self, k: Val, t: Node) -> Val:
         return class_values_class_value_issub(self, k, t)
+
+    def dyn_class_issub(self, klass: Val, t: Node) -> Val:
+        return class_values_dyn_class_issub(self, klass, t)
 
     def dyn_class_object(self, v: Val) -> Val:
         return class_values_dyn_class_object(self, v)

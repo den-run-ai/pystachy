@@ -1,0 +1,10 @@
+Shade Shade __main__ True True False True
+Color Color __main__ True True False True
+Perm Perm __main__ True True False True
+Inner Outer.Inner __main__ True True False True
+Color Color enum_palette True True False True
+Weight Weight enum_palette True True False True
+int int builtins True True False True
+Shade Shade __main__ True
+True True False
+[exit 0]

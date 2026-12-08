@@ -7,7 +7,7 @@ from src.pystachy_compiler.diagnostics import int_lists
 from src.pystachy_compiler.frames import IterArg, Reduce
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname
 from src.pystachy_compiler.lexer import Lexer, codepoint, utf8len
-from src.pystachy_compiler.names import short
+from src.pystachy_compiler.names import ENUMCLASSES, short
 from src.pystachy_compiler.parser import Parser
 from src.pystachy_compiler.reflection import VARS_USES, hook_of
 from src.pystachy_compiler.bigints import held, narrow_type, search_type
@@ -794,6 +794,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         # (class_values.py); of an Any t, the class object it holds, else None, which raises
         # CPython's TypeError once c is evaluated
         klass = self.expr(args[0], "")
+        if klass.t == "dyn" and any(ci.node.line in ENUMCLASSES for ci in self.classes.values()):
+            return self.dyn_class_issub(klass, args[1])  # (which may hold an enum class: class_values.py)
         return self.class_value_issub(self.dyn_class_object(klass) if klass.t == "dyn" else klass, args[1])
     if name == "isinstance" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw":
         # decided by the static types, or by whether it is None (an optional value, an object)

@@ -546,6 +546,30 @@ def gen_refl_type_value(self, v: Val) -> Val:
     # Python type. Taking a type never boxes or copies a typed container.
     if v.t == "dyn":
         return self.dyn_call(self.dyn_dispatcher("typevalue", ["dyn"], "dyn", ""), [v])
+    cs = self.refl_concrete(v.t) if self.enum_typed(v.t) and self.dyn_boxable(v.t) == "" else []
+    if len(cs) == 1 and self.enum_viewed(cs[0]):
+        # (a member of an enum class: the class as a value, its EnumType object (a _FlagType's),
+        # as Any holds it and the class's name gives it (#1932); NoneType's of None. Not of an
+        # IntEnum's, StrEnum's or IntFlag's, whose members, which its calls give, cannot be Any)
+        if v.v in self.nn or not self.refl_may_none(v):
+            return enum_type_value(self, cs[0])
+        member = self.label()
+        none = self.label()
+        end = self.label()
+        ph = Ins("phi", "dyn", "")
+        self.cbr(self.ptr_cmp("==", v, Val("null", "None")).v, none, member)
+        self.place(none)
+        self.incoming(ph, self.refl_class_value("None").v, self.cur)
+        self.br(end)
+        self.place(member)
+        self.incoming(ph, enum_type_value(self, cs[0]).v, self.cur)
+        self.br(end)
+        self.place(end)
+        return Val(self.phi(ph), "dyn")
+    if len(cs) > 0:
+        # (of a base class that its members' classes derive from, or of a union of them: by the
+        # member's box)
+        return self.dyn_call(self.dyn_dispatcher("typevalue", ["dyn"], "dyn", ""), [self.dyn_box(v)])
     if is_callable(unopt(v.t)):
         self.err("type() of a Callable value is not supported: its Python callable identity was erased")
     if self.refl_builtin_class(v.t) != "" or unopt(v.t) == "exctype":
@@ -649,6 +673,27 @@ def gen_refl_callable_type(self, v: Val) -> str:
     return self.dyn_value_type(v)
 
 
+def enum_type_value(self, c: str) -> Val:
+    # type() of a member of enum class c (enum_viewed): its EnumType object, which the module binds
+    # once it has made the class's members; before then, as a member's __init__ may take
+    # type(self), the class's record, as type() of another class's object gives it (its name and
+    # module CPython's class has: the names it binds, its members among them, are not yet bound)
+    g = self.expr(self.enum_view(c, self.line), "")
+    made = self.label()
+    early = self.label()
+    end = self.label()
+    ph = Ins("phi", "dyn", "")
+    self.cbr(self.ptr_cmp("==", g, Val("null", g.t)).v, early, made)
+    self.place(early)
+    self.incoming(ph, self.refl_class_value(c).v, self.cur)
+    self.br(end)
+    self.place(made)
+    self.incoming(ph, self.dyn_box(g).v, self.cur)
+    self.br(end)
+    self.place(end)
+    return Val(self.phi(ph), "dyn")
+
+
 def gen_refl_dynamic_type(self, v: Val) -> None:
     # Body of the typevalue dispatcher: a builtin type's class by its DynType's kind, a class's
     # the box its DynType holds (dynamic.py's dyn_type_words, which the dispatcher fixed point
@@ -671,6 +716,18 @@ def gen_refl_dynamic_type(self, v: Val) -> None:
     self.place(meta)
     self.ret_(self.refl_class_value("%class:type"))
     self.place(other)
+    for c in [x for x in self.dynclasses if self.enum_viewed(x)]:
+        # (a member of an enum class: the class as a value, its EnumType object (#1932))
+        hit = self.label()
+        miss = self.label()
+        self.cbr(self.ptr_cmp("==", typ, Val(self.dyntypes[c], "dyntype")).v, hit, miss)
+        self.place(hit)
+        g = self.expr(self.enum_view(c, self.line), "")
+        made = self.label()
+        self.cbr(self.ptr_cmp("==", g, Val("null", g.t)).v, miss, made)  # (as enum_type_value)
+        self.place(made)
+        self.ret_(self.dyn_box(g))
+        self.place(miss)
     box = Val(self.mload("dyn", self.maddr("dyntype", typ.v, "8")), "dyn")
     found = self.label()
     unboxed = self.label()
@@ -3681,6 +3738,21 @@ def gen_enum_view(self, c: str, line: int) -> Node:
     if g not in self.gtypes and g not in self.mvars:
         self.err(f"enum class {short(c)} without members cannot be used as a value (classes are not values: an enum class with members is its EnumType object)")
     return mk("name", g, line, [])
+
+
+def gen_enum_viewed(self, t: str) -> bool:
+    # is t an enum class whose objects are its members, the class as a value its EnumType object
+    # (enum_view): one with members, which no class derives from, and its module binds that object
+    if t not in self.classes or self.classes[t].node.line not in ENUMCLASSES or t in self.tmpl:
+        return False
+    g = t[: t.rfind("$") + 1] + "_pys_enum_" + t[t.rfind("$") + 1 :]
+    return (g in self.gtypes or g in self.mvars) and all(c.name == t or not self.derives(c.name, t) for c in self.classes.values())
+
+
+def gen_enum_typed(self, t: str) -> bool:
+    # is every class that an object of static type t may be an enum class (None aside)
+    cs = self.refl_concrete(t)
+    return len(cs) > 0 and all(c in self.classes and self.classes[c].node.line in ENUMCLASSES and c not in self.tmpl for c in cs)
 
 
 def gen_enum_view_class(self, t: str) -> str:
