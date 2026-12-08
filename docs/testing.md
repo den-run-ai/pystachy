@@ -237,6 +237,10 @@ class-box, exception-handling and optional-import settings. A single inference p
 reproduce that state ([#1804](https://github.com/den-run-ai/pystachy/issues/1804)).
 A restart that the next attempt took as a round from mark A
 ([frontend](internals.md#frontend-and-specialization)) is marked `round`; it is still an attempt.
+Restarts count attempts, not work: every pass after the first is one, including the pass a join
+takes when a module's code or a declaration first reads it, and a round repeats admission,
+declarations and discovery but not loading or normalizing. Across a change that turns in-place
+replays into rounds, compare passes and the discarded share of compile time, not restart counts alone.
 `--summary REC.json` counts restarts by cause, how many of them were such rounds, and the
 share of hosted compile time that discarded attempts took. `--compare BASE.json HEAD.json` names the programs whose attempts
 or final state differ and exits 1 if any needs more attempts. Record the base in a checkout

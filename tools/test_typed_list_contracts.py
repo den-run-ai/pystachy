@@ -257,7 +257,7 @@ class ListWriteContractTests(unittest.TestCase):
                 g = Gen()
                 g.runtime(rtsym(i.s))
                 g.lower_ins(function_with(i), i)
-                self.assertEqual(g.out, ["  call void @pys_list_append(ptr %a0, i64 %a1)"])
+                self.assertEqual(g.llvm.out, ["  call void @pys_list_append(ptr %a0, i64 %a1)"])
 
 
 def list_read(op="rt", element="float", identity=False):
@@ -368,12 +368,12 @@ class ListReadContractTests(unittest.TestCase):
             g = Gen()
             g.runtime(rtsym(i.s))
             g.lower_ins(function_with(i), i)
-            self.assertEqual(g.out, ["  %t1 = call i64 @pys_list_get(ptr %a0, i64 0)"])
+            self.assertEqual(g.llvm.out, ["  %t1 = call i64 @pys_list_get(ptr %a0, i64 0)"])
         i = list_read("list.len")
         g = Gen()
         for machine in machine_ops(i):
             g.lower_ins(function_with(i), machine)
-        self.assertEqual(g.out, ["  %t1 = load i64, ptr %a0"])
+        self.assertEqual(g.llvm.out, ["  %t1 = load i64, ptr %a0"])
 
     def test_result_count_registry_rejects_missing_semantic_result(self):
         for op in ("rt", "list.load", "list.len"):

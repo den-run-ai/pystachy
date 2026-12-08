@@ -1362,7 +1362,7 @@ function @f.fact(n: int) -> int effects="R I" name=fact rdepth=%t1 closed {
 | Closed recursion (`Gen.rdpass`, `IFn.rdepth`) and tuples returned by value (`vrets`, `vconst`, `vcalls`) | function attributes `closed`, `rdepth`, `tupleret`, `tupleconst`, `tuplecalls` |
 | A function's `FnInfo` (`name`, `cls`, `deco`, `nullable_self`, `mod`, `home`, `node.kind`, `export`, `pyexport`, `extern`, `gret`) and its casts' numbers (`IFn.casts`, which `erase_casts` renumbers by) | function attributes `name`, `class`, `decorator`, `nullable`, `module`, `home`, `kind`, `export`, `pyexport`, `extern`, `gret`, `casts` |
 | `IFn.ps`, `pads` and `n` | derived from the parameters not typed `None`, the landing ops and the largest number the function names (its casts' too); the printer names a function whose `ps` or `pads` differ `unsupported` |
-| Lowering's own state (`Gen.out`, `tbaa`, `ftags`, `coros`, `rangeused` and its other flags) | none: lowering starts it empty |
+| Lowering's own state (`Gen.llvm`: output, TBAA tags, helper flags and function scratch) | none: lowering starts it empty |
 
 The module also holds what the [verifier](#validation) reads beyond its functions, classes and
 holes:

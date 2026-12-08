@@ -544,7 +544,8 @@ Other rejections:
   fit and whose context supplies none. See [inference](typing.md#variables-and-empty-containers)
   and [contextual results](typing.md#contextual-template-results).
 - **Type joins:** incompatible storage/return types, a joined union used where it is not
-  accepted, or `None` joined with an unfilled empty container. Recursive calls must follow
+  accepted, `None` joined with an unfilled empty container, or a chain of joins longer than
+  the eight passes allow (the error names the union to annotate). Recursive calls must follow
   the returns establishing the complete return type, including optionality.
   See [inferred unions](typing.md#inferred-unions) and, for an `int` given where `float` is
   annotated, [`int` values in `float` locations](typing.md#int-values-in-float-locations).

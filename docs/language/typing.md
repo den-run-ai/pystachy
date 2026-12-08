@@ -608,14 +608,17 @@ needs a return annotation.
 
 The compiler finds a join where a value does not fit the type a location has so far, and
 then compiles the program again with the union as that location's annotation, up to eight
-times. A program without joins compiles once, as before. A template's function or class
-specialization joins its own locations: `mean([1, 2])` keeps an `int` total, and only the
-specialization for a `list[float]` holds a union. Annotated variables, parameters, constants
-and locations of other types do not join (but a location annotated `float` that is
-[given an `int`](#int-values-in-float-locations)): a value of a list type and a `str`, or
-objects of two classes, still need an annotation or are rejected. A joined union supports the
-operations of an annotated one, so narrow it before other operations; a global or a field
-is not narrowed by a test, as described above.
+times. A program without joins compiles once, as before. A chain that needs more passes, as
+[nine globals](../../tests/errors/inference/join_pass_limit.py) each bound from the one before
+and widened by its setter do ([eight fit](../../tests/programs/inference/join_pass_limit_fits.py)),
+is an error at the first store left unjoined; it names the limit and the union to annotate the
+location with. A template's function or class specialization joins its own locations:
+`mean([1, 2])` keeps an `int` total, and only the specialization for a `list[float]` holds a
+union. Annotated variables, parameters, constants and locations of other types do not join
+(but a location annotated `float` that is [given an `int`](#int-values-in-float-locations)): a
+value of a list type and a `str`, or objects of two classes, still need an annotation or are
+rejected. A joined union supports the operations of an annotated one, so narrow it before
+other operations; a global or a field is not narrowed by a test, as described above.
 
 Where the only joins a function's body finds are its own unannotated locals, as with
 `total` above or a local first assigned `None`, or its own inferred return, the compiler

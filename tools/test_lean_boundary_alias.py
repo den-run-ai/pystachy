@@ -17,6 +17,14 @@ if os.environ.get("LEAN_BOUNDARY_REQUIRED") == "1" and not alias.clang_path():
     raise RuntimeError("clang is required for the live reference alias correspondence")
 
 
+class PayloadLoweringTests(unittest.TestCase):
+    def test_payload_adapter_uses_lowering_state_without_native_tools(self):
+        # Exercise the adapter even when the C/Lean correspondence checks below
+        # are unavailable; it must follow the compiler's state ownership too.
+        with mock.patch.object(alias, "run_clang", side_effect=AssertionError("unexpected native command")):
+            self.assertEqual(alias.payload_word(), 1)
+
+
 @unittest.skipUnless(alias.clang_path(), "clang is required for runtime transfer correspondence")
 class RuntimeAliasTests(unittest.TestCase):
     @classmethod
@@ -100,7 +108,7 @@ class RuntimeAliasTests(unittest.TestCase):
 
         def wrong_word(target, context, instruction):
             original(target, context, instruction)
-            target.out[0] = target.out[0].replace("i64 1", "i64 0")
+            target.llvm.out[0] = target.llvm.out[0].replace("i64 1", "i64 0")
 
         with mock.patch.object(alias, "gen_lower_ins", wrong_word):
             self.assertFalse(alias.checked(alias.normalize_runtime(self.runtime)))

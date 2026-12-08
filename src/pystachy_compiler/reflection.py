@@ -568,6 +568,87 @@ def gen_refl_type_value(self, v: Val) -> Val:
     return Val(self.rt("pys_dyn_ref", "ptr", [f"ptr {self.rtdata('pys_dyntype_type')}", f"ptr {rec.v}"]), "dyn")
 
 
+# The Python types of the function values a Callable may be made from (calls.py's to_callable),
+# which its box's DynType does not tell apart (gen_dyn_fn_type). Its code does: an adapter made for
+# one function value type and one Callable type (gen_adapter)
+CALLABLE_KINDS = ["function", "method", "builtin_function_or_method", "type", "method_descriptor"]
+
+
+def gen_refl_callable_source(self, ft: str) -> int:
+    # the CALLABLE_KINDS index of the type of function value type ft's values: a def's, a lambda's,
+    # a closure's or a static method's function; a bound method, or a class method bound to its
+    # class; a builtin function, or a builtin type's method bound to a value ("".join); a builtin
+    # class (int); a builtin type's method read through it (str.lower)
+    if self.refl_builtin_class(ft) != "":
+        return 3
+    if ft.startswith("fn[u:"):
+        return 4
+    if ft.startswith("fn[m:") or ft.startswith("fn[k:"):
+        return 1
+    if ft.startswith("fn[b:") or ft.startswith("fn[d:"):
+        return 2
+    return 0
+
+
+def gen_refl_callable_kinds(self) -> dict[str, int]:
+    # the adapters of the program's Callables that were not made from a function, by code: their
+    # CALLABLE_KINDS indexes (a code is one function value type's, gen_adapter)
+    out: dict[str, int] = {}
+    for key in self.adapters:
+        k = self.refl_callable_source(key[: key.find(" ")])
+        if k != 0:
+            out[self.adapters[key]] = k
+    return out
+
+
+def refl_callable_present(self) -> list[int]:
+    # the CALLABLE_KINDS indexes, other than a function's, of what the program's Callables are made from
+    kinds = self.refl_callable_kinds()
+    found = [kinds[ll] for ll in kinds]
+    return [j for j in range(1, len(CALLABLE_KINDS)) if j in found]
+
+
+def gen_refl_callable_kind(self, c: Val) -> Val:
+    # the CALLABLE_KINDS index of the type of what Callable c (not None) was made from, by its code
+    # (its {code, env} object's first word); a function's where no other kind's adapter has it
+    code = Val(self.mload("%ptr", c.v), "%ptr")
+    r = Val("0", "int")
+    kinds = self.refl_callable_kinds()
+    for ll in kinds:
+        # (code addresses, compared as Callable identity compares them: expressions.py)
+        r = Val(self.select(self.scalar_cmp("eq", code, Val(ll, "%ptr")), Val(str(kinds[ll]), "int"), r), "int")
+    return r
+
+
+def gen_refl_callable_dyntype(self, v: Val) -> None:
+    # Body of the callabletype dispatcher: the DynType of Any value v's box, but for a Callable's,
+    # which names a function whatever it was made from (gen_dyn_fn_type), the DynType of the type of
+    # what it was made from (dyn_kind_type), which pys_dyn_same_type compares by name and
+    # type(v).__name__ reads
+    typ = Val(self.dyn_typeof(v), "dyntype")
+    present = refl_callable_present(self)
+    for ft in [t for t in self.dynfuncs if is_callable(t) and len(present) > 0]:
+        hit = self.label()
+        miss = self.label()
+        self.cbr(self.ptr_cmp("==", typ, Val(self.dynfnt[ft], "dyntype")).v, hit, miss)
+        self.place(hit)
+        k = self.refl_callable_kind(self.dyn_payload(v, ft))
+        r = typ
+        for j in present:
+            r = Val(self.select(self.num_cmp("==", k, Val(str(j), "int")).v, Val(self.dyn_kind_type(CALLABLE_KINDS[j]), "dyntype"), r), "dyntype")
+        self.ret_(r)
+        self.place(miss)
+    self.ret_(typ)
+
+
+def gen_refl_callable_type(self, v: Val) -> str:
+    # the DynType a comparison of type(v) takes for value v (refl_dyn_type_cmp): a Callable's, or an
+    # Any value's that may hold one, as the type of what it was made from (refl_callable_dyntype)
+    if v.t == "dyn" or is_callable(unopt(v.t)):
+        return self.dyn_call(self.dyn_dispatcher("callabletype", ["dyn"], "dyntype", ""), [self.dyn_box(v)]).v
+    return self.dyn_value_type(v)
+
+
 def gen_refl_dynamic_type(self, v: Val) -> None:
     # Body of the typevalue dispatcher: a builtin type's class by its DynType's kind, a class's
     # the box its DynType holds (dynamic.py's dyn_type_words, which the dispatcher fixed point
@@ -613,7 +694,19 @@ def gen_refl_dynamic_type(self, v: Val) -> None:
         miss = self.label()
         self.cbr(self.ptr_cmp("==", typ, Val(self.dynfnt[ft], "dyntype")).v, hit, miss)
         self.place(hit)
-        self.raise_("NotImplementedError", self.sconst("type() of a Callable value is not supported: its Python callable identity was erased"))
+        # (a Callable's: the type of what it was made from, refl_callable_kind)
+        present = refl_callable_present(self)
+        arms = [self.label() for _ in present]
+        function = self.label()
+        if len(present) > 0:
+            self.switch(self.refl_callable_kind(self.dyn_payload(v, ft)), [str(j) for j in present], arms, function)
+        else:
+            self.br(function)
+        for j in range(len(present)):
+            self.place(arms[j])
+            self.ret_(self.refl_class_value("%class:" + CALLABLE_KINDS[present[j]]))
+        self.place(function)
+        self.ret_(self.refl_class_value("%class:function"))
         self.place(miss)
     if len(self.gen_standins()) > 0:
         # (a stand-in's generator's type: CPython's, refl_standin_pick)
@@ -685,7 +778,9 @@ def gen_refl_type_attr(self, x: Node, what: str) -> Val:
         if what == "__qualname__":
             r = self.dyn_call(self.dyn_dispatcher("qualname", ["dyn"], "str", "__qualname__"), [v])
         elif what == "__name__":
-            r = self.dyn_type_name(v)  # (its box's DynType's, as refl_type_name gives a class's: dynamic.py)
+            # (its box's DynType's, as refl_type_name gives a class's: dynamic.py; a Callable's, the
+            # type's of what it was made from, refl_callable_type)
+            r = Val(self.mload("str", self.maddr("dyntype", self.refl_callable_type(v), "2", True)), "str")
         else:
             r = self.dyn_type_module(v)
         if len(self.gen_standins()) > 0:
@@ -765,7 +860,7 @@ def gen_refl_dyn_type_cmp(self, n: Node) -> Val:
         if x is not None:
             v = self.expr(x, "")
             ks.append(self.refl_standin_of(v))
-            ts.append(self.dyn_value_type(v))
+            ts.append(self.refl_callable_type(v))
             continue
         ks.append(Val("0", "int"))
         if k.kind == "name" and ((k.s in self.classes and k.s not in self.ltype and self.classes[k.s].exc != "") or (is_excname(k.s) and not self.bound(k.s))):
