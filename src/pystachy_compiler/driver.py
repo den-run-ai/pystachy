@@ -264,7 +264,6 @@ def attempt_gen(facts: Facts, dirs: list[str], ext: str) -> Gen:
     g.hierarchies = facts.hierarchies
     g.tlate = facts.tlate
     g.final = facts.passes >= JOINS
-    g.passleft = JOINS - facts.passes
     g.idfull = facts.idfull
     g.idtry = facts.idtry
     g.clsany = facts.clsany
@@ -389,7 +388,6 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             diagnostics.TRIAL = False
         except Rejoin as retry:
             around = None
-            facts.passes += g.rounds  # (discover's code compiled again in place: Gen.discover_again)
             admit_trial = admit_trial or g.admitted_here  # (the rest of an attempt that admitted in place)
             if admit_trial and (g.declined_here > 0 or g.wanted_here > 0 or isinstance(retry, ClassBoxes) or len([k for k in g.newx if k not in facts.xnot]) > 0 or len([k for k in g.newwant if k not in facts.xwant]) > 0):
                 # A trial with admit_named_hierarchies' hierarchies does not turn a failure into

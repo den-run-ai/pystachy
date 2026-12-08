@@ -109,14 +109,12 @@ stamps, the records, adapters and dispatchers it made, the dynamic storage it as
 the nodes compared by identity, and what def and class statements wrote into existing function
 and class records: their parameter, default and field globals go through `Gen.set_param`,
 `set_fglob` and `set_pending`, which log the old value (a test rejects other writes). The body's
-new compile then gives the IR of a pass compiled with those joins from the start. Where every
-join a pass found was first read while function bodies compiled (discover), a module
-variable's included, discover is compiled again in place instead: `Gen.round_back` rewinds the
-generator to where discover started (`Gen.round_mark`), the joins join the hints and the round
-counts as one of the driver's passes (`Gen.discover_again`). The load, the `Gen` and the
-declarations are kept; joins read while declarations are prepared, and declines, narrowings,
-identity and hierarchy events, still restart. `tools/compiler_state_backout.py` checks over the
-corpus that a body's back-out, and with `--round` discover's rewind, compiles the same IR.
+new compile then gives the IR of a pass compiled with those joins from the start. Joins first
+read elsewhere, by a module's code or while declarations are prepared, take the program's next
+pass, a round from mark A where it can be one (below), which starts from a new `Gen`: discover
+is not rewound in place, as restoring each field by hand missed state that code set.
+`tools/compiler_state_backout.py` checks over the corpus that a body's back-out compiles the
+same IR.
 Restarts still create a fresh `Gen`, and inspection still uses fresh workers. Retries reuse the loaded program, though: an attempt
 writes into its syntax tree only through `syntax`'s logged writers (`put_kids` and the others,
 enforced by `tools/check_node_writes.py`), and the driver undoes those writes and restores the
