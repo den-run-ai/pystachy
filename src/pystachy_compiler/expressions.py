@@ -358,6 +358,9 @@ def gen_static(self, n: Node) -> int:
         if n.kids[0].s != "__pys_copy_is_object":
             return 1 if self.copy_own(t, n.kids[0].s == "__pys_deepcopy_is_own") == 1 else -1
         return 1 if t == "dyn" or unopt(t) in self.classes else 0
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_is_any" and len(n.kids) == 2:
+        t = self.static_type(n.kids[1], True)
+        return -1 if t == "" else 1 if t == "dyn" else 0  # (lib's test of an Any value: builtins.py)
     if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "callable" and not self.bound("callable") and len(n.kids) == 2:
         t = self.static_type(n.kids[1], True)
         r = self.callable_type(t) if t != "" and t != "dyn" else -1

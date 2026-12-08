@@ -410,6 +410,11 @@ raises `NotImplementedError` where that object's case runs, where CPython gives 
 operation on every other `Any` value compiles
 ([case](../../tests/deviations/dynany_unboxable_result.py),
 [others](../../tests/programs/inference/dynany_unboxable_arm_others.py)).
+`|` of a typed dict such as a `dict[str, int]` and an object of a class held in `Any` raises
+`NotImplementedError`, where CPython passes the dict itself to the object's `__or__` or `__ror__`;
+with a dict, a mapping proxy or a value that is no mapping it is CPython's
+([case](../../tests/deviations/dynany_typed_dict_or_object.py),
+[others](../../tests/programs/inference/dynany_mappingproxy_or.py)).
 A sequence pattern of an `Any` subject does not match an object of a `deque` subclass whose class
 defines its own `__len__`, `__iter__` or `__getitem__`: CPython unpacks it through its iterator
 after `len()`, where items are read by index here, so it falls through to a later case

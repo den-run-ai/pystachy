@@ -519,6 +519,12 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         return self.copy_prim(name, args)  # (lib/copy.py's and lib/_pystachy_copy.py's: reflection.py)
     if name == "__pys_enum_is":
         return self.enum_is(args)  # (lib/enum.py's: reflection.py)
+    if name == "__pys_is_any":
+        # (lib/_pystachy_mappingproxy.py's: whether x is an Any value, which static() decides as the
+        # program compiles, so that a method compiles a branch for an Any argument alone)
+        if self.curfn.mod != "_pystachy_mappingproxy" or not lib_source(self.curfn.node.line, self.libdir, "_pystachy_mappingproxy.py") or len(args) != 1 or args[0].kind in ["kw", "starred", "dstar"]:
+            self.err("name '__pys_is_any' is not defined")
+        return Val("true" if self.expr(args[0], "").t == "dyn" else "false", "bool")
     if name == "__pys_enum_own":
         return self.enum_own_call(args)  # (lib/enum.py's: reflection.py)
     if name == "__pys_enum_missing":

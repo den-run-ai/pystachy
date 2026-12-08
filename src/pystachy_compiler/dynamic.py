@@ -31,7 +31,7 @@ from src.pystachy_compiler.reflection import RF_DATACLASS, comparison_dict_guard
 from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
 from src.pystachy_compiler.syntax import WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
 from src.pystachy_compiler.unions import LOGKEY
-from src.pystachy_compiler.utils import ListLayout, builtin_key, hpush, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, kw_types, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
+from src.pystachy_compiler.utils import ListLayout, builtin_key, hpush, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, kw_types, lib_source, numeric_identity, opaque_class, selem, takes_self, targs, tname, typestr, umembers, unopt
 
 DYN = "dyn"
 # what isinstance(x, int) narrows a dyn local to: still the box (a bool passes the test too),
@@ -3470,11 +3470,52 @@ def gen_dyn_arith(self, op: str, a: Val, b: Val, inplace: bool = False) -> Val:
         # a promoting accumulator stays typed even past int64. ** may give a float,
         # and & | ^ of two bools a bool)
         return self.arith(op, pa, pb)
+    if op == "|" and not inplace and (a.t == DYN) != (b.t == DYN):
+        # (a dict that no Any value holds: see dyn_dict_or)
+        if a.t == DYN:
+            b = dyn_dict_or(self, a, b)
+        else:
+            a = dyn_dict_or(self, b, a)
     x = self.dyn_box(a)
     y = self.dyn_box(b)
     suffix = ".promote" if self.int_policy(self.line) else ""
     f = self.dyn_dispatcher(("i" if inplace else "") + "op" + str(BINOPS[op]) + suffix, [DYN, DYN], DYN, BINDUNDERS[op])
     return self.dyn_call(f, [x, y])
+
+
+# the DynTypes of the builtin types whose | never keeps its other operand (dyn_dict_or)
+KEEPS_NO_OPERAND: list[str] = ["pys_dyntype_none", "pys_dyntype_bool", "pys_dyntype_int", "pys_dyntype_bigint", "pys_dyntype_float",
+                               "pys_dyntype_str", "pys_dyntype_list", "pys_dyntype_intlist", "pys_dyntype_biglist", "pys_dyntype_tuple",
+                               "pys_dyntype_set", "pys_dyntype_frozenset", "pys_dyntype_dict"]
+
+
+def dyn_dict_or(self, o: Val, d: Val) -> Val:
+    # dict d, the other operand of | to Any value o, as an Any value can hold it, where its layout
+    # is no Any value's (a dict[str, int], which typed code shares): CPython's dict | passes d
+    # itself only to o's own method (its __ror__, or its __or__ where d is on the right). Where o is
+    # of a builtin type, whose | keeps no operand (a dict's makes a new dict, the others raise
+    # TypeError), or of a builtin type that lib writes in Python (OPAQUE: a mapping proxy's | is
+    # its dict's), the operation runs on a new dict of d's items as Any values (dyn_items_dict),
+    # which gives the same result; an object of another class, whose method would get the copy and
+    # not d, raises NotImplementedError where it runs. So a boxed class's | that takes such a dict,
+    # as MappingProxyType's does, no longer rejects | on every Any value (#1945)
+    t = self.rec_type(d.t)
+    why = self.dyn_boxable(t)
+    if why == "" or not dyn_items_dict(self, t):
+        return d  # (it boxes as it is, or is rejected where it does)
+    if self.drying == 0:
+        ot = Val(self.dyn_typeof(o), "dyntype")
+        r = ""
+        for k in KEEPS_NO_OPERAND:
+            x = self.ptr_cmp("==", ot, Val(self.rtdata(k), "dyntype")).v
+            r = x if r == "" else self.scalar("or", [Val(r, "bool"), Val(x, "bool")])
+        # (a template's specializations by its predicate, which takes those boxed later too)
+        own = [c for c, ci in self.classes.items() if opaque_class(ci, self.libdir) and ci.origin == "" and (c in self.tmpl or c in self.dynclasses)]
+        if len(own) > 0:
+            r = self.scalar("or", [Val(r, "bool"), Val(self.dyn_test(o, own), "bool")])
+        self.guard(self.scalar("xor", [Val(r, "bool"), Val("true", "bool")]),
+                   f"NotImplementedError: | of a {typestr(t)} and an object held as an Any value is not supported here: {why}")
+    return boxed_dict_items(self, Val(d.v, t))
 
 
 def gen_dyn_unary(self, op: str, v: Val) -> Val:
@@ -5574,16 +5615,27 @@ def gen_dyn_fresh_items(self, v: Val) -> Val:
         return v
     if is_list(t) and self.dyn_boxable(self.rec_type(elem(t))) == "":
         return Val(v.v, "list[dyn]") if self.drying > 0 else boxed_list_items(self, [Val(v.v, t)])
-    if is_dict(t) and rehash_free(targs(t)[0]) and self.dyn_boxable(self.rec_type(targs(t)[1])) == "":
-        if self.drying > 0:
-            return Val(v.v, "dict[dyn,dyn]")
-        key = made_var("__pys_fresh_key", self.line)
-        val = made_var("__pys_fresh_value", self.line)
-        pair = mk("tuple", "", self.line, [key, val])
-        items = mk("call", "", self.line, [mk("attr", "items", self.line, [self.vnode(Val(v.v, t))])])
-        comp = mk("listcomp", "", self.line, [pair, pair, items])
-        return self.expr(mk("dictcomp", "", self.line, [comp]), "dict[dyn,dyn]")
+    if dyn_items_dict(self, t):
+        return boxed_dict_items(self, Val(v.v, t))
     return v
+
+
+def dyn_items_dict(self, t: str) -> bool:
+    # is t a dict whose items an Any value's dict can hold, inserted again in its order: keys that
+    # hash and compare without the program's code (rehash_free), values that box
+    return is_dict(t) and rehash_free(targs(t)[0]) and self.dyn_boxable(self.rec_type(targs(t)[1])) == ""
+
+
+def boxed_dict_items(self, v: Val) -> Val:
+    # a new dict of the boxes of dict v's keys and values, in its order (dyn_items_dict)
+    if self.drying > 0:
+        return Val(v.v, "dict[dyn,dyn]")
+    key = made_var("__pys_fresh_key", self.line)
+    val = made_var("__pys_fresh_value", self.line)
+    pair = mk("tuple", "", self.line, [key, val])
+    items = mk("call", "", self.line, [mk("attr", "items", self.line, [self.vnode(v)])])
+    comp = mk("listcomp", "", self.line, [pair, pair, items])
+    return self.expr(mk("dictcomp", "", self.line, [comp]), "dict[dyn,dyn]")
 
 
 def dyn_class_initializer(self, c: str) -> FnInfo | None:
