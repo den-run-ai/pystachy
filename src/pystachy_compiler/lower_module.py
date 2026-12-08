@@ -348,7 +348,7 @@ def lower_data(d: Data) -> str:
         return f"{d.name} = internal constant [{len(es)} x {name}] [{', '.join(es)}], align 8"
     if d.kind == "dyntype":
         # a class's DynType (dynamic.py): kind, descriptor, name, O<id>, base's DynType, flags,
-        # and optional iter/next/len callbacks, as
+        # and its optional DynOps (dynops), DynRefl (dynrefl) and class object's box, as
         # runtime.c's struct DynType lays them out. Internal, and its address is the class's
         # identity to a dynamic value's box: never merged
         r = d.refs
@@ -358,6 +358,15 @@ def lower_data(d: Data) -> str:
             # Only classes with a secondary role have this extra pointer.
             desc = f"{{{DYNTYPE_LL}, ptr}} {{{desc}, ptr {r[6]}}}"
         return f"{d.name} = internal constant {desc}, align 8"
+    if d.kind == "dynops":
+        # a class's protocol callbacks (dynamic.py's dyn_iteration_hooks): iter, next and len, each
+        # null where the class lacks it, as runtime.c's DynOps lays them out
+        return f"{d.name} = internal constant {rt_record_ll('DynOps')} {{{rt_record_values('DynOps', d.refs, [])}}}, align 8"
+    if d.kind == "dynrefl":
+        # a Python class's names (dynamic.py's dyn_refl): __qualname__ and __module__, as runtime.c's
+        # DynRefl lays them out (only compiled code reads them: test_lean_boundary_layouts checks the
+        # offsets). Internal, and its address is the class's identity: never merged
+        return f"{d.name} = internal constant {{ptr, ptr}} {{ptr {d.refs[0]}, ptr {d.refs[1]}}}, align 8"
     if d.kind == "dynbox":
         # a constant dynamic value (dynamic.py): its DynType and, as its payload, the address of its
         # last ref: a def's own DynType, or a str constant

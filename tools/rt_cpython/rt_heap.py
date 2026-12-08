@@ -726,7 +726,7 @@ class CSide:
             return k
         return self.heap.of(self.new_box("frozenset", self.heap.of(self.rt.pys_set_copy(self.heap.P(self.w(k + 8))))))
 
-    # ---- Any values: runtime.c's DynTypes (kind, desc, name, cls, base, flags, iter, next, len) and
+    # ---- Any values: runtime.c's DynTypes (kind, desc, name, cls, base, flags, ops, refl, type) and
     # boxes (t, v), of the types that rtcheck's dynamic tests make
     DTYPES = {"none": (0, "?s", "NoneType"), "bool": (1, "b", "bool"), "int": (2, "i", "int"), "bigint": (2, "j", "int"),
               "float": (3, "f", "float"), "str": (4, "s", "str"), "list": (5, "LA", "list"), "dict": (6, "DAA", "dict"),

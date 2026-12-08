@@ -1335,7 +1335,9 @@ for (const data of [64, 128]) {
   const @dbf kind=dynfloat refs=[@pys_dyntype_float] items=(float 2.5)
   const @dbs kind=dynbox refs=[@pys_dyntype_str @s.0]
   const @dt.P kind=dyntype refs=[@s.1 @s.0 null null null null] items=(int 8, int 0, int 37)
-  const @dt.G kind=dyntype refs=[@s.1 @s.0 null @it @it] items=(int 9, int -1, int 0)
+  const @dt.G kind=dyntype refs=[@s.1 @s.0 null @do.G @dr.G] items=(int 9, int -1, int 0)
+  const @do.G kind=dynops refs=[@it @it null]
+  const @dr.G kind=dynrefl refs=[@s.0 @s.1]
 }
 function @main.init() -> None kind=block {
 entry:
@@ -1350,7 +1352,8 @@ entry:
     def test_dynamic_constants_use_wasm32_records_and_the_runtime_s_data(self):
         # runtime.c's Dyn {DynType *t; I v;} and DynType at wasm32's offsets (RTRECORDS). A
         # reference to the runtime's data (rtdata) is the start function's to store, since that
-        # data is the reactor's; a DynType's iter and next are table indices, as callbacks are
+        # data is the reactor's; a DynType points to its DynOps, whose iter and next are table
+        # indices, as callbacks are, and to its DynRefl
         emitter = T.Emitter(T.parse(self.DYNAMIC))
         module = bytes(emitter.module())
         a = emitter.addr
@@ -1362,12 +1365,16 @@ entry:
         self.assertEqual(emitter.rtdata_refs, [(a["@dbi"], "@pys_dyntype_int"), (a["@dbf"], "@pys_dyntype_float"),
                                                (a["@dbs"], "@pys_dyntype_str")])
         self.assertIn(a["@dbs"] + 8, emitter.relocs)
-        self.assertEqual(emitter.callbacks["@it"], [a["@dt.G"] + 40, a["@dt.G"] + 44])
+        self.assertEqual(struct.unpack_from("<II", emitter.data, a["@dt.G"] + 40), (a["@do.G"], a["@dr.G"]))
+        self.assertIn(a["@dt.G"] + 40, emitter.relocs)
+        self.assertEqual(struct.unpack_from("<II", emitter.data, a["@dr.G"]), (a["@s.0"], a["@s.1"]))
+        self.assertEqual(emitter.callbacks["@it"], [a["@do.G"], a["@do.G"] + 4])
+        self.assertEqual(struct.unpack_from("<I", emitter.data, a["@do.G"] + 8), (0,))  # (no __len__)
         if shutil.which("node"):
             script = """
 const assert = require('node:assert/strict');
 const mod = new WebAssembly.Module(require('node:fs').readFileSync(process.argv[1]));
-const [dbi, dbs, dtg] = process.argv.slice(2).map(Number);
+const [dbi, dbs, dtg, dog] = process.argv.slice(2).map(Number);
 const memory = new WebAssembly.Memory({initial: 1});
 const words = new DataView(memory.buffer);
 const table = new WebAssembly.Table({element: 'anyfunc', initial: 1});
@@ -1378,17 +1385,18 @@ const instance = new WebAssembly.Instance(mod, {env: {memory, data: 1024}, rt: {
 assert.equal(words.getUint32(1024 + dbi, true), 400);
 assert.equal(words.getUint32(1024 + dbs, true), 600);
 assert.equal(words.getBigInt64(1024 + dbi + 8, true), 1000n);
-assert.equal(words.getUint32(1024 + dtg + 40, true), 1);
-assert.equal(words.getUint32(1024 + dtg + 44, true), 1);
+assert.equal(words.getUint32(1024 + dtg + 40, true), dog);  // (block-relative: the loader relocates it)
+assert.equal(words.getUint32(1024 + dog, true), 1);
+assert.equal(words.getUint32(1024 + dog + 4, true), 1);
 assert.equal(table.get(1)(123), 123);
 """
             with tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / "dynamic.wasm"
                 path.write_bytes(module)
-                subprocess.run(["node", "-e", script, str(path), str(a["@dbi"]), str(a["@dbs"]), str(a["@dt.G"])],
+                subprocess.run(["node", "-e", script, str(path), str(a["@dbi"]), str(a["@dbs"]), str(a["@dt.G"]), str(a["@do.G"])],
                                check=True, timeout=10)
         for before, after, reason in (
-            ("@it(a: dyn) -> dyn", "@it(a: dyn) -> int", "DynType callback @it must take"),
+            ("@it(a: dyn) -> dyn", "@it(a: dyn) -> int", "DynOps callback @it must take"),
             ("refs=[@pys_dyntype_int]", "refs=[@pys_dyntype_bool]", "reference to @pys_dyntype_bool"),
         ):
             with self.subTest(after=after), self.assertRaisesRegex(T.Refused, reason):
