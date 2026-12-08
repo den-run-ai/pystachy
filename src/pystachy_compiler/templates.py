@@ -1153,7 +1153,6 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
     g.sentann = f.sentann
     g.uflags = f.uflags
     g.mod = f.mod
-    g.home = f.home
     g.ret = want if yield_context else f.ret
     g.infer = f.ret == ""
     if f.tvret != "" and g.ret == "":

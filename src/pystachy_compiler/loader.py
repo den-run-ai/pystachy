@@ -57,7 +57,7 @@ from src.pystachy_compiler.analysis import (
 )
 from src.pystachy_compiler.argparse_schema import lower_argparse, parser_import
 from src.pystachy_compiler.ctypes_schema import ctypes_import, lower_ctypes
-from src.pystachy_compiler.diagnostics import DYNFILES, FILES, FORCEDYN, IDINERT, IDPRAGMA, INTFILES, INTSPANS, LINES, MODDUNDERS, RAW, STATICBOTH, STATICFILES, STATICPRAGMA, NeedHandlers, dynamic_pragma, fail, int_pragma, leading_pragma
+from src.pystachy_compiler.diagnostics import DYNFILES, FILES, FORCEDYN, INTFILES, INTSPANS, LINES, MODDUNDERS, RAW, STATICBOTH, STATICFILES, STATICPRAGMA, NeedHandlers, dynamic_pragma, fail, int_pragma, leading_pragma
 from src.pystachy_compiler.lexer import KEYWORDS, Lexer, host_text
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, LOCALS, LOCALWHY, NESTED, ORDERED, owner, short
@@ -2626,7 +2626,6 @@ class LoadedTables:
         self.localwhy: dict[int, str] = {}
         self.ordered: dict[int, str] = {}
         self.dynfiles: dict[int, bool] = {}
-        self.idinert: dict[int, bool] = {}
         self.staticfiles: dict[int, bool] = {}
         self.intfiles: dict[int, bool] = {}
         self.intspans: list[list[int]] = []
@@ -2640,7 +2639,6 @@ def loaded_tables() -> LoadedTables:
     t.localwhy = LOCALWHY.copy()
     t.ordered = ORDERED.copy()
     t.dynfiles = DYNFILES.copy()
-    t.idinert = IDINERT.copy()
     t.staticfiles = STATICFILES.copy()
     t.intfiles = INTFILES.copy()
     t.intspans = INTSPANS.copy()
@@ -2660,8 +2658,6 @@ def restore_tables(t: LoadedTables) -> None:
     ORDERED.update(t.ordered)
     DYNFILES.clear()
     DYNFILES.update(t.dynfiles)
-    IDINERT.clear()
-    IDINERT.update(t.idinert)
     STATICFILES.clear()
     STATICFILES.update(t.staticfiles)
     INTFILES.clear()
@@ -2809,7 +2805,6 @@ class Loader:
         LOCALWHY.clear()
         ORDERED.clear()
         DYNFILES.clear()
-        IDINERT.clear()
         STATICFILES.clear()
         INTFILES.clear()
         INTSPANS.clear()
@@ -3289,8 +3284,6 @@ class Loader:
     def pragmas(self, src: str, k: int, line: int, path: str) -> None:
         # the opt-ins of file k, whose source is src and FILES spelling path: dynamic Any (also where
         # a fallback made it opt in: FORCEDYN), and promoting ints
-        if leading_pragma(src, IDPRAGMA):
-            IDINERT[k] = True
         if dynamic_pragma(src) or path in FORCEDYN:
             DYNFILES[k] = True
         if leading_pragma(src, STATICPRAGMA):
@@ -5625,7 +5618,7 @@ class Loader:
                 if not mine:
                     names.append(a.s)
         for sub in inits.kids:
-            m.deps[sub.s] = True  # (whose code m's may read: Gen.identity_modules)
+            m.deps[sub.s] = True  # (whose code m's may read: tools/inspect_compiler.py)
         at.append(len(inits.kids))
         cat.append(len(copies))
         binds: list[Node] = []  # (a from-import's copies, and the bound nodes of its names that have flags, in order)

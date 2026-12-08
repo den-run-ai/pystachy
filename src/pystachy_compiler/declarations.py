@@ -3795,7 +3795,6 @@ def gen_getfield(self, o: Val, p: Val, name: str, plain: bool = False) -> Val:
     ci = self.classes[o.t]
     r = ""
     bad = ""
-    self.identity_field(ci, p.t, False)  # (dynamic.py)
     box = self.fgep(o, ci.fbox[name]) if name in ci.fbox and numeric_identity(p.t) and self.idhere() else ""
     if name == "__slots__" and name not in ci.fpos:
         if ci.exc != "":
@@ -3963,7 +3962,6 @@ def gen_setfield_store(self, o: Val, p: Val, name: str, v: Val) -> None:
     was = self.join_at("field" if name in self.field_root(ci, name).fguess else "ann:field" if ann_site(p.t) and name in field_home(self, ci, name).fann else "", self.field_key(ci, name), p.t)
     cv = self.coerce(v, p.t, what)
     self.join_at(was[0], was[1], was[2])
-    self.identity_field(ci, p.t, True)  # (dynamic.py)
     self.mem_store(Val(p.v, "&" + p.t), cv)
     if name in ci.fbox and (numeric_identity(p.t) or p.t == NONEVAR):
         box = self.fgep(o, ci.fbox[name])

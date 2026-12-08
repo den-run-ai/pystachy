@@ -99,7 +99,6 @@ class InspectionTests(unittest.TestCase):
         boundary = report["attempts"][-1]["dynamic_boundary"]
         self.assertFalse(boundary["dynamic_any_enabled"])
         self.assertEqual(boundary["tracked_modules"], [])
-        self.assertIsNone(boundary["fallback_reason"])
         for footprint in boundary["footprints"].values():
             self.assertEqual(footprint["status"], "completed")
             self.assertEqual(footprint["totals"]["dynamic_operations"], {})
@@ -302,11 +301,12 @@ with patch.object(Gen, 'lower_program', forbidden), patch.object(Gen, 'lower_mod
         self.assertEqual(boundary["policy_status"], "observed")
         self.assertTrue(modules["boundary_dynamic"]["dynamic_any"])
         self.assertFalse(modules[""]["dynamic_any"])
-        self.assertFalse(modules[""]["tracks_numeric_identity"])
         self.assertIn("boundary_middle", modules["boundary_dynamic"]["dependencies"])
         self.assertIn("boundary_leaf", modules["boundary_middle"]["dependencies"])
-        for name in ("boundary_dynamic", "boundary_middle", "boundary_leaf"):
+        # (every module of a program that uses dynamic Any tracks numeric identity: #1942)
+        for name in ("", "boundary_dynamic", "boundary_middle", "boundary_leaf"):
             self.assertTrue(modules[name]["tracks_numeric_identity"])
+        self.assertEqual(sorted(boundary["tracked_modules"]), sorted(modules))
         for stage in ("before", "after"):
             footprint = boundary["footprints"][stage]
             self.assertEqual(footprint["status"], "completed")
@@ -316,41 +316,37 @@ with patch.object(Gen, 'lower_program', forbidden), patch.object(Gen, 'lower_mod
             self.assertTrue(footprint["totals"]["dynamic_runtime_calls"])
             self.assertEqual(len(self.snapshot(destination, "typed-" + stage)["functions"]), 1)
 
-    def test_boundary_hints_record_active_discarded_and_overridden_policies(self):
+    def test_old_identity_inert_marker_compiles_once_and_tracks(self):
+        # The identity-inert marker is an ordinary comment (#1942): a marked module tracks numeric
+        # identity like every other module of the program, whatever its code observes
         safe = "def observe(text: str) -> str:\n    return text\n"
         unsafe = ("def observe(text: str) -> bool:\n    value = float(text)\n"
-                  "    values = [value]\n    return value in values\n")
+                  "    values = [value]\n    return value in values and values == [value]\n")
         program = self.source("# pystachy: dynamic-any\nimport boundary_inert\n"
                               "print(boundary_inert.observe('nan'))\n")
-        for label, source in (("active", safe), ("discarded", unsafe),
-                              ("overridden", "# pystachy: python-int\n" + safe)):
+        for label, source in (("safe", safe), ("numeric list", unsafe),
+                              ("python-int", "# pystachy: python-int\n" + safe)):
             with self.subTest(label=label):
                 self.source("# pystachy: identity-inert\n" + source, "boundary_inert.py")
                 ordinary = self.ordinary_ir(program)
                 self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
-                completed, destination = self.inspect(program, output=label)
+                completed, destination = self.inspect(program, output=label.replace(" ", "-"))
                 self.assertEqual(completed.returncode, 0, completed.stderr)
                 self.assertEqual((destination / "llvm.ll").read_bytes(), ordinary.stdout)
                 attempts = self.report(destination)["attempts"]
-                first, final = [attempt["dynamic_boundary"] for attempt in (attempts[0], attempts[-1])]
-                module = next(item for item in final["modules"] if item["name"] == "boundary_inert")
-                self.assertTrue(module["identity_inert_requested"])
-                self.assertEqual(module["identity_inert_active"], label == "active")
-                self.assertEqual(module["promoting_int"], label == "overridden")
-                self.assertFalse(final["full_graph_fallback"])
-                if label == "discarded":
-                    self.assertEqual(first["fallback_reason"], "numeric list in an identity-inert module")
-                    self.assertFalse(final["hints_enabled"])
-                    self.assertEqual(attempts[0]["status"], "retry")
-                    for footprint in first["footprints"].values():
-                        self.assertEqual(footprint["status"], "unavailable")
-                        self.assertIsNone(footprint["totals"])
-                else:
-                    self.assertIsNone(first["fallback_reason"])
+                self.assertEqual([attempt["status"] for attempt in attempts], ["completed"])
+                boundary = attempts[0]["dynamic_boundary"]
+                module = next(item for item in boundary["modules"] if item["name"] == "boundary_inert")
+                self.assertTrue(module["tracks_numeric_identity"])
+                self.assertEqual(module["promoting_int"], label == "python-int")
+                for footprint in boundary["footprints"].values():
+                    self.assertEqual(footprint["status"], "completed")
+                    # (the numeric list's float has a companion box)
+                    self.assertEqual(footprint["totals"]["numeric_companion_slots"] > 0, label == "numeric list")
 
-    def test_typed_toml_callback_crosses_identity_split_by_value(self):
-        # A float the typed callback returns to tomllib's dynamic Any code crosses by value:
-        # the program compiles once, and its main module tracks no numeric identity
+    def test_typed_toml_callback_tracks_every_module_in_one_attempt(self):
+        # Importing tomllib makes the program dynamic: its main module tracks numeric identity
+        # too, and the program compiles once
         program = self.source("import tomllib\ndef parse_float(text: str) -> float:\n"
                               "    value = float(text)\n    return value\n"
                               "print(tomllib.loads('value = 1.5', parse_float=parse_float))\n")
@@ -362,10 +358,8 @@ with patch.object(Gen, 'lower_program', forbidden), patch.object(Gen, 'lower_mod
         attempts = self.report(destination)["attempts"]
         self.assertEqual(len(attempts), 1)
         final = attempts[0]["dynamic_boundary"]
-        self.assertIsNone(final["fallback_reason"])
-        self.assertFalse(final["full_graph_fallback"])
         main = next(m for m in final["modules"] if m["name"] == "")
-        self.assertFalse(main["tracks_numeric_identity"])
+        self.assertTrue(main["tracks_numeric_identity"])
         self.assertFalse(main["dynamic_any"])
         self.assertTrue(any(m["dynamic_any"] and m["tracks_numeric_identity"] and m["name"].startswith("tomllib")
                             for m in final["modules"]))
@@ -373,9 +367,9 @@ with patch.object(Gen, 'lower_program', forbidden), patch.object(Gen, 'lower_mod
         for footprint in final["footprints"].values():
             self.assertEqual(footprint["status"], "completed")
 
-    def test_generator_holder_crosses_identity_split_by_value(self):
-        # An object holding a numeric generator crosses as itself: the generator's promise has
-        # room for an item's companion in every module, which the main module's code leaves null
+    def test_generator_holder_compiles_once(self):
+        # An object holding a numeric generator, made by the main module and resumed by a dynamic
+        # one: both track numeric identity, and the program compiles once
         self.source("# pystachy: dynamic-any\nfrom typing import Any\n\n\ndef first(x: Any) -> Any:\n"
                     "    a = next(x.it)\n    b = next(x.it)\n    return a + b\n", "genholder.py")
         program = self.source("from typing import Iterator\nfrom genholder import first\n\n\n"
@@ -391,38 +385,7 @@ with patch.object(Gen, 'lower_program', forbidden), patch.object(Gen, 'lower_mod
         attempts = self.report(destination)["attempts"]
         self.assertEqual(len(attempts), 1)
         boundary = attempts[0]["dynamic_boundary"]
-        self.assertIsNone(boundary["fallback_reason"])
-        self.assertFalse(boundary["full_graph_fallback"])
-        self.assertFalse(next(m for m in boundary["modules"] if m["name"] == "")["tracks_numeric_identity"])
-        self.assertTrue(next(m for m in boundary["modules"] if m["name"] == "genholder")["tracks_numeric_identity"])
-
-    def test_hinted_numeric_list_reports_actual_fallback(self):
-        # A numeric list in an identity-inert module's own code still discards the hint: the
-        # report names the reason, and the final attempt tracks the module
-        self.source("# pystachy: identity-inert\n\n\ndef observes() -> bool:\n"
-                    "    value = float(\"nan\")\n    items = [value]\n"
-                    "    return value in items and items == [value]\n", "inertlist.py")
-        program = self.source("# pystachy: dynamic-any\nimport inertlist\n\nprint(inertlist.observes())\n")
-        ordinary = self.ordinary_ir(program)
-        self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
-        completed, destination = self.inspect(program, args=("--function", "no_matching_function"))
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual((destination / "llvm.ll").read_bytes(), ordinary.stdout)
-        attempts = self.report(destination)["attempts"]
-        initial, final = [attempt["dynamic_boundary"] for attempt in (attempts[0], attempts[-1])]
-        self.assertEqual(initial["fallback_reason"], "numeric list in an identity-inert module")
-        self.assertEqual(attempts[0]["status"], "retry")
-        self.assertTrue(attempts[0]["identity_retry"])
-        self.assertTrue(next(m for m in initial["modules"] if m["name"] == "inertlist")["identity_inert_active"])
-        self.assertEqual(attempts[-1]["status"], "completed")
-        self.assertFalse(final["full_graph_fallback"])
-        module = next(m for m in final["modules"] if m["name"] == "inertlist")
-        self.assertTrue(module["identity_inert_requested"])
-        self.assertFalse(module["identity_inert_active"])
-        self.assertTrue(module["tracks_numeric_identity"])
-        for footprint in final["footprints"].values():
-            self.assertEqual(footprint["status"], "completed")
-            self.assertGreater(footprint["totals"]["numeric_companion_slots"], 0)
+        self.assertTrue(all(m["tracks_numeric_identity"] for m in boundary["modules"]))
 
     def test_library_intrinsics_keep_exact_llvm_when_observed(self):
         # The imported range adapter needs Loader's library-primitive parse context.

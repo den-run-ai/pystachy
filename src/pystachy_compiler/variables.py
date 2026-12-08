@@ -158,7 +158,6 @@ def gen_load_name(self, name: str) -> Val:
         if is_opt(t) or is_union(t):
             self.wide[self.curfn.ll + r] = True  # (not narrowed, see coerce)
         val = Val(r, t)
-        self.identity_global(name, t, False)  # (dynamic.py)
         if name in self.gidbox and numeric_identity(t) and self.idhere():
             self.dyn_id_read(val, self.gidbox[name])
         return val
@@ -477,7 +476,6 @@ def gen_new_closure(self, n: Node, key: str) -> Closure:
     f.ll = f"@c.{idx}"
     f.name = qual
     f.mod = outer.mod
-    f.home = self.fn_home(outer)  # (its cells' and env's identity policy is its maker's: dynamic.py)
     f.clo = idx
     f.generic = True
     f.ret = f.ret if d.kids[1].kind != "noann" else ""
@@ -784,7 +782,6 @@ def gen_read(self, n: Node) -> Val:
         # Keep a variable read dynamic for frontend rules (tuple index/length), while LLVM
         # folds the identity operation to a literal for opcode dispatch and other arithmetic.
         val = Val(self.scalar('add', [Val(self.intglobals[name], 'int'), Val('0', 'int')]), "int")
-        self.identity_global(name, "int", False)  # (dynamic.py)
         if name in self.gidbox and self.idhere():
             self.dyn_id_read(val, self.gidbox[name])  # (its binding's object, as an Any value: dyn_box)
         return val
@@ -2042,7 +2039,7 @@ def gen_new_global(self, name: str, t: str) -> None:
         self.global_var(f"@g.{name}.def", "bool")
     if numeric_identity(t) and self.global_identity(name):
         # (the box of its binding as an Any value, as a local's: alloca; a root, as a dyn global is.
-        # Every tracking module's, as a module that compiles Any as dyn may read it: identity_modules)
+        # Every module's in a program that uses dynamic Any: fn_identity)
         self.gidbox[name] = f"@g.{name}.box"
         self.global_var(self.gidbox[name], "dyn")
 
@@ -2108,7 +2105,6 @@ def gen_store_name(self, name: str, v: Val, retype: bool = False) -> None:
         was = self.join_at("global", name, t)  # (a value it does not take may widen it: join_hint)
         cv = self.coerce(v, t, self.assigned_to(v, t, name))
         self.join_at(was[0], was[1], was[2])
-        self.identity_global(name, t, True)  # (dynamic.py)
         self.mem_store(Val(f"@g.{name}", "&" + t), cv)
         if name in self.gflag:
             self.mem_store(Val(f"@g.{name}.def", "&bool"), Val("true", "bool"))

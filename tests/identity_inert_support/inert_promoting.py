@@ -1,6 +1,6 @@
 # pystachy: dynamic-any
 # pystachy: python-int
-"""A tracking module of promoting ints that an identity-inert module calls."""
+"""A tracking module of promoting ints that a marked module calls."""
 from typing import Any
 
 REPLACEMENT: list[Any] = ["text"]

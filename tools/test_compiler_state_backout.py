@@ -251,7 +251,7 @@ class Backout(unittest.TestCase):
         # pipeline.NormalizedProgram declares each)
         carried = assigned("gen_normal_carry", "self")
         self.assertEqual(len(carried), len(set(carried)))
-        other = ["writes", "lambdas", "libs", "linkdl", "renamed", "idfull", "idtry", "own", "tvdefs"]
+        other = ["writes", "lambdas", "libs", "linkdl", "renamed", "own", "tvdefs"]
         self.assertEqual(assigned("gen_normalized", "n"), other + carried)
         self.assertEqual(assigned("__init__", "self", "src/pystachy_compiler/pipeline.py", "NormalizedProgram"), other + carried)
         # (each as the mark has it; nts and recursive copied, as later stages add to them)

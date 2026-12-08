@@ -189,7 +189,6 @@ class CorpusRecord(unittest.TestCase):
         # (the last attempt compiled with the join it found as a hint, and nothing else)
         self.assertEqual(widened["final"]["joins"], {key: value})
         self.assertEqual(widened["final"]["declines"], [])
-        self.assertEqual(widened["final"]["identity"], "split")
         self.assertEqual(len(widened["seconds"]), 2)
         # (the attempt after it was a round from mark A: normalizing kept, the rest compiled again)
         self.assertEqual((widened["restarts"][0]["round"], widened["mark_rounds"]), (True, 1))

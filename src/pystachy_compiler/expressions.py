@@ -1842,7 +1842,6 @@ def gen_class_attr(self, cn: Node, a: str) -> Val:
         return self.nt_defaults(ci.name)
     t = ci.ftypes[a]
     identity = numeric_identity(t) and self.class_identity(ci)
-    self.identity_field(ci, t, False)  # (dynamic.py)
     if is_const(ci.fdefault[a]) and cn.s + "." + a not in self.cvars and not identity and self.class_shadow(ci, a) == "":
         return field_value(self, ci, a, self.expr(ci.fdefault[a], t))
     self.class_default(ci, a)
@@ -1929,7 +1928,6 @@ def gen_cvar(self, cn: Node, a: str) -> ClassInfo:
 def gen_class_store(self, ci: ClassInfo, a: str, v: Val) -> None:
     # C.a = v through the class: its class variable's global
     self.class_default(ci, a)
-    self.identity_field(ci, ci.ftypes[a], True)  # (dynamic.py)
     shadow = self.class_shadow(ci, a)
     slot = ci.fglob[a]
     if shadow != "":
