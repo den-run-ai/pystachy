@@ -85,7 +85,7 @@ class TypedComparisonTests(unittest.TestCase):
                 self.assertEqual(g.nums(i), 0)
                 self.assertEqual(g.opfx(i, {}), 0)
                 g.lower_ins(function_switching(i), i)
-                self.assertEqual(g.out, [f"  switch i64 %a0, label %L3 [{llvm}]"])
+                self.assertEqual(g.llvm.out, [f"  switch i64 %a0, label %L3 [{llvm}]"])
 
     def test_switch_verifier_rejects_other_operands_cases_and_labels(self):
         for t in ("", "bool", "float", "str", "opt[int]", "%ptr", "%slot", "union[int,str]"):
@@ -150,7 +150,7 @@ class TypedComparisonTests(unittest.TestCase):
                     self.assertEqual(g.opfx(i, {}), 0)
                     g.lower_ins(function_with(i), i)
                     llvm = "eq" if predicate == "==" else "ne"
-                    self.assertEqual(g.out, [f"  %t1 = icmp {llvm} ptr %a0, null"])
+                    self.assertEqual(g.llvm.out, [f"  %t1 = icmp {llvm} ptr %a0, null"])
 
     def test_reference_comparisons_reject_nonreferences_ordering_and_metadata(self):
         for t in ("", "int", "float", "bool", "%slot", "%ptr", "*str", "#", "T", "K", "V", "S"):
@@ -193,7 +193,7 @@ class TypedComparisonTests(unittest.TestCase):
                 self.assertEqual(g.nums(i), 1)
                 self.assertEqual(g.opfx(i, {}), 0)
                 g.lower_ins(function_with(i), i)
-                self.assertEqual(g.out, [f"  %t1 = icmp {llvm} i64 -1, 9223372036854775807"])
+                self.assertEqual(g.llvm.out, [f"  %t1 = icmp {llvm} i64 -1, 9223372036854775807"])
 
     def test_unsigned_verifier_rejects_other_types_shapes_and_predicates(self):
         for predicate in ("", "==", "!=", "ult", "is", "<= "):
