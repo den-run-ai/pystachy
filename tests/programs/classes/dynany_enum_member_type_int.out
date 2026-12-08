@@ -1,0 +1,7 @@
+True True True
+True True False
+Num Num True 2
+True True False
+True False
+['Num', 'Word', 'Perm'] True
+[exit 0]

@@ -1,0 +1,10 @@
+NotImplementedError __call__ of enum class Num through an Any value is not supported: a Num member cannot become an Any value: an IntEnum member is an object of its class, where CPython's is also an int, which isinstance() of the Any value would find (give its .value)
+NotImplementedError __call__ of enum class Word through an Any value is not supported: a Word member cannot become an Any value: a StrEnum member is an object of its class, where CPython's is also a str, which isinstance() of the Any value would find (give its .value)
+NotImplementedError __getitem__ of enum class Num through an Any value is not supported: a Num member cannot become an Any value: an IntEnum member is an object of its class, where CPython's is also an int, which isinstance() of the Any value would find (give its .value)
+NotImplementedError reading Num.__members__ through an Any value is not supported: read it from the class itself
+NotImplementedError reading Color.__members__ through an Any value is not supported: read it from the class itself
+NotImplementedError reading Perm.__members__ through an Any value is not supported: read it from the class itself
+NotImplementedError reading Color.__members__ through an Any value is not supported: read it from the class itself
+ValueError 9 is not a valid Num
+2 1 a 2 1
+[exit 0]

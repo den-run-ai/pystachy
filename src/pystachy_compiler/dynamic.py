@@ -3735,7 +3735,7 @@ def gen_dyn_body(self, key: str) -> None:
         self.place(miss)
         self.ret_(Val("false", "bool"))
         return
-    if key == "enumclass" or key == "enumsubv" or key.startswith("enumsub."):
+    if key == "enumclass" or key == "enumbox" or key == "enumsubv" or key.startswith("enumsub."):
         dyn_enum_class_issub(self, key, o, ps)
         return
     if key.startswith("isinstance."):
@@ -4126,7 +4126,8 @@ def dyn_bound_call(self, f: FnInfo, key: str, ft: str, o: Val, args: list[Val]) 
 def dyn_enum_class_issub(self, key: str, o: Val, ps: list[Val]) -> None:
     # An enum class held as an Any value is its EnumType object (a _FlagType's, of a flag class),
     # one specialization's for each enum class (#1927). enumclass: whether box o holds one;
-    # enumsub.<c>: whether its enum class derives from class c (builtins.<b>: builtin class b,
+    # enumbox: its enum class's class box, as isinstance()'s second argument reads it, else o
+    # itself (#1940); enumsub.<c>: whether its enum class derives from class c (builtins.<b>: builtin class b,
     # a name no class of the program has); enumsubv:
     # from the class object box a1 holds, a class's record or an enum class's EnumType object,
     # where another value is no class (CPython's TypeError)
@@ -4140,12 +4141,14 @@ def dyn_enum_class_issub(self, key: str, o: Val, ps: list[Val]) -> None:
         self.place(hit)
         if key == "enumclass":
             self.ret_(Val("true", "bool"))
+        elif key == "enumbox":
+            self.ret_(self.refl_class_value(e))
         elif key == "enumsubv":
             dyn_enum_class_issub_value(self, e, views, o, ps[1])
         else:
             self.ret_(Val("true" if enum_class_derives(self, e, key[len("enumsub."):]) else "false", "bool"))
         self.place(rest)
-    self.ret_(Val("false", "bool"))
+    self.ret_(o if key == "enumbox" else Val("false", "bool"))
 
 
 def enum_class_derives(self, e: str, target: str) -> bool:
@@ -4214,6 +4217,19 @@ def dyn_enum_class_members(self, key: str, o: Val) -> None:
     t = Val(self.dyn_typeof(o), "dyntype")
     for x in views:
         e = self.enum_view_class(x)
+        if name == "__members__":
+            # (C.__members__ raises NotImplementedError, where CPython gives a mappingproxy of C's
+            # members by name: a mappingproxy as an Any value would compile its items() for every
+            # .items() of an Any value, which cannot box the list of typed tuples it makes, and a
+            # dict in its place would be no read-only view. Not CPython's AttributeError either,
+            # which getattr()'s default would take for a missing name (#1940))
+            hit = self.label()
+            rest = self.label()
+            self.cbr(self.ptr_cmp("==", t, Val(self.dyntypes[x], "dyntype")).v, hit, rest)
+            self.place(hit)
+            self.raise_("NotImplementedError", self.sconst(f"reading {own_name(e)}.__members__ through an Any value is not supported: read it from the class itself"))
+            self.place(rest)
+            continue
         d = self.classes[e].fdefault.get(name)
         member = d is not None and d.kind in ["enummember", "enumalias"]
         # (a name neither C nor its EnumType object has: CPython's AttributeError of the class)
@@ -4833,6 +4849,14 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         r = Val(self.truth(self.expr(mk("call", "", line, [mk("attr", dunder, line, [xn])] + an), "")), "bool")
     else:
         r = self.expr(mk("call", "", line, [mk("attr", dunder, line, [xn])] + an), "")
+    e = self.enum_view_class(x.t)
+    if e != "" and f.ret == DYN and not self.term and self.dyn_boxable(self.rec_type(r.t)) != "":
+        # (a member that an IntEnum's, StrEnum's or IntFlag's EnumType object gives by a call or a
+        # subscript, which cannot become an Any value: NotImplementedError at run time, as reading
+        # one is (dyn_enum_class_members), not a compile-time error, which would reject every
+        # program that holds the class in Any and calls or subscripts any Any value (#1940))
+        self.raise_("NotImplementedError", self.sconst(f"{dunder} of enum class {own_name(e)} through an Any value is not supported: {self.dyn_boxable(self.rec_type(r.t))}"))
+        return
     self.dyn_return(f, r)
 
 
