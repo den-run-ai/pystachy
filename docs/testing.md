@@ -735,7 +735,7 @@ benchmark correctness, and Lint checks CPython port preservation. The full group
 | `contracts` | Runtime, IR, library and resource-bound checks, including 540 seeded dynamic-`Any` cases (90 typed/Any pairs) in JIT/AOT, normally and with program GC stress; independent steps run side by side. |
 | `benchmarks` | Benchmark correctness/timings, real example CLI parity, JSON repair process cases and agent loopback HTTP; extended correctness checks reuse the verified compiler. |
 | `scaling` | Every compiler-scaling shape, in two steps, shapes measured side by side. |
-| `backout-0` through `backout-5` | x86-64 only: six disjoint sixths of the corpus (positions modulo 6 in C order), each case checked by `tools/compiler_state_backout.py --all` against one hosted plain compile. Every outermost body backed out, every admission taken back and every discover sent back to mark A must give the same IR, messages, status and state. These compare the hosted frontend, which no target changes, so the ARM64 aggregate leaves them out. |
+| `backout-0` through `backout-5` | Each checks a sixth of the corpus with [`compiler_state_backout.py --all`](../tools/compiler_state_backout.py): backing out compiler state must leave every compile unchanged. x86-64 only, since they compare the hosted frontend, which no target changes. |
 
 GC identity and JIT execution have separate job budgets. The aggregate still requires
 all three identity thirds and every execution shard; case selection and stress intervals
