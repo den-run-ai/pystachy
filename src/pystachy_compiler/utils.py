@@ -555,8 +555,8 @@ def runtime_format(m: str) -> str:
     return f"{what} a format string computed at run time is not supported (only of a string literal, {how}, or of a module global that one module-level assignment binds to one, where nothing else in the program binds its name, not even as a local)"
 
 
-# Unicode 15.1's (CPython 3.13's) decimal digits: the first of each run of 0-9 (runtime.c's
-# decruns, with ASCII's)
+# Unicode 15.1's (CPython 3.13's) decimal digits: the first of each run of 0-9, ASCII's too
+# (runtime.py's decimal_value finds them in runtime.c's table of Unicode properties)
 DECRUNS: list[int] = [0x30, 0x660, 0x6F0, 0x7C0, 0x966, 0x9E6, 0xA66, 0xAE6, 0xB66, 0xBE6, 0xC66, 0xCE6, 0xD66,
                       0xDE6, 0xE50, 0xED0, 0xF20, 0x1040, 0x1090, 0x17E0, 0x1810, 0x1946, 0x19D0, 0x1A80, 0x1A90,
                       0x1B50, 0x1BB0, 0x1C40, 0x1C50, 0xA620, 0xA8D0, 0xA900, 0xA9D0, 0xA9F0, 0xAA50, 0xABF0, 0xFF10,
