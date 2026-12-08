@@ -62,6 +62,8 @@ DF_DATACLASS = 512
 DF_NAMEDTUPLE = 1024
 # the comparisons the program's @o.x.<class> runs with any value, by their op codes (+ 1: dyn_xhelper)
 XCMP: list[str] = ["__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__"]
+# each comparison method's reflected one, which CPython asks of the other operand
+XREFLECT: dict[str, str] = {"__eq__": "__eq__", "__ne__": "__ne__", "__lt__": "__gt__", "__le__": "__ge__", "__gt__": "__lt__", "__ge__": "__le__"}
 XOPS: list[str] = ["==", "!=", "<", "<=", ">", ">="]
 # the operator codes of pys_dyn_binop and pys_dyn_unary (divmod() runs as a binary operator does:
 # a's __divmod__, else b's __rdivmod__, else the numbers' own)
@@ -1463,9 +1465,63 @@ def dyn_xkind(self, c: str, m: str) -> bool:
     if m == "__eq__":
         return dyn_xdeque_lib(self, c, m) or dyn_xmap(self, c)
     if m == "__ne__":
-        # (a deque subclass's own __eq__ leaves lib's __ne__ comparing items, not inverting it)
-        return not dyn_xdeque_lib(self, c, "__eq__") and dyn_xdeque_lib(self, c, m)
+        # (a deque subclass's own __eq__ leaves lib's __ne__ comparing items, not inverting it;
+        # lib's deque has one of its own where a subclass defines == or != (dyn_xne))
+        return (not dyn_xdeque_lib(self, c, "__eq__") and dyn_xdeque_lib(self, c, m)) or dyn_xne(self, c)
     return m in XCMP[2:] and dyn_xdeque_lib(self, c, m)
+
+
+def dyn_xne(self, c: str) -> bool:
+    # does != of lib's deque c have its own dispatcher (@dyn.cmp.<c>.__ne__), not one that inverts
+    # the answer of ==: a program's subclass of a deque defines __eq__ or __ne__, which, on the
+    # right, answers that operator alone first (dyn_xreflect)
+    if not dyn_xdeque(self, c):
+        return False
+    return any(dyn_xdeque_base(self, k) and not dyn_xdeque(self, k) and not (dyn_xdeque_lib(self, k, "__eq__") and dyn_xdeque_lib(self, k, "__ne__")) for k in self.classes)
+
+
+def dyn_xreflect(self, x: Val, a: Val, m: str) -> None:
+    # comparison m of object x of a program's deque subclass, which defines m, with lib's deque a:
+    # x's method, as the runtime asks a reflected one (dobj: @o.x.<class>, its op + 10 that does not
+    # decline at once, dyn_xdefer), and its status where it answers (0 or 1) or cannot compile
+    # (3). Where it declines (2), the code that follows compares a's items with x's, as CPython's
+    # deque_richcompare does then
+    c = Ins("call", "int", f"@o.x.{x.t}")
+    c.a = [Val(str(XCMP.index(m) + 11), "int"), x, self.dyn_box(a)]
+    self.put(c, 1)
+    status = Val(tmpname(c.r[0]), "int")
+    answered = self.label()
+    declined = self.label()
+    self.cbr(self.num_cmp("==", status, Val("2", "int")).v, declined, answered)
+    self.place(answered)
+    self.ret_(status)
+    self.place(declined)
+
+
+def dyn_xdefers(self, c: str, m: str) -> bool:
+    # does program class c, a subclass of a deque, define comparison method m itself, which lib's
+    # deque asks first where c's object is on its right (dyn_xreflect)
+    return dyn_xdeque_base(self, c) and not dyn_xdeque(self, c) and self.dyn_xmethod(c, m) and not dyn_xdeque_lib(self, c, m)
+
+
+def dyn_xdefer(self, c: str, m: str, b: Val) -> None:
+    # @o.x.<c>'s method m (dyn_xdefers) where the runtime asks it first, its object on the left: for
+    # box b holding a deque of lib's own class, return 2 at once, so that the runtime asks that
+    # deque's reflected method, which asks this one and then compares items (dyn_xreflect), and
+    # this one runs once. A deque class boxed only after this helper is compiled has no test here:
+    # this method then runs again before the items, only where it declined
+    r = XREFLECT[m]
+    ls = [k for k in self.classes if dyn_xdeque(self, k) and k in self.dyntypes and not self.derives(c, k) and dyn_xkind(self, k, r) and dyn_xpeer(self, k, c, r)]
+    if len(ls) == 0:
+        return
+    t = Val(self.dyn_typeof(b), "dyntype")
+    for k in ls:
+        hit = self.label()
+        go = self.label()
+        self.cbr(self.ptr_cmp("==", t, Val(self.dyntypes[k], "dyntype")).v, hit, go)
+        self.place(hit)
+        self.ret_(Val("2", "int"))
+        self.place(go)
 
 
 def dyn_xitems(self, c: str, x: str) -> str:
@@ -1664,7 +1720,19 @@ def gen_dyn_xbody(self, c: str) -> None:
             continue
         hit = self.label()
         nxt = self.label()
-        self.cbr(self.num_cmp("==", op, Val(str(k + 1), "int")).v, hit, nxt)
+        if m == XCMP[k] and dyn_xdefers(self, c, m):
+            # (a deque subclass's own method, which lib's deque asks with op + 10 (dyn_xreflect),
+            # and which the runtime's op declines at once for such a deque, dyn_xdefer)
+            asked = self.label()
+            mine = self.label()
+            self.cbr(self.num_cmp("==", op, Val(str(k + 11), "int")).v, hit, asked)
+            self.place(asked)
+            self.cbr(self.num_cmp("==", op, Val(str(k + 1), "int")).v, mine, nxt)
+            self.place(mine)
+            dyn_xdefer(self, c, m, b)
+            self.br(hit)
+        else:
+            self.cbr(self.num_cmp("==", op, Val(str(k + 1), "int")).v, hit, nxt)
         self.place(hit)
         if self.dyn_xmethod(c, m):
             method = self.classes[c].methods[m]
@@ -1696,11 +1764,12 @@ def gen_dyn_xbody(self, c: str) -> None:
                         self.ret_(Val(self.select(r, Val("1", "int"), Val("0", "int")), "int"))
                 self.place(dynamic)
             key = f"{c}.{m}" + (":dynamic" if adapt else "")
-            if k < 2 and dyn_xkind(self, c, "__eq__") and (k == 0 or not dyn_xdeque_base(self, c) or dyn_xdeque_lib(self, c, "__ne__")):
+            if k < 2 and dyn_xkind(self, c, "__eq__") and (k == 0 or not dyn_xdeque_base(self, c) or dyn_xdeque_lib(self, c, "__ne__")) and not (k == 1 and dyn_xne(self, c)):
                 # (lib's deque or mapping and another of its kind, which the guard above let
                 # through: their items, by the cases of dyn_xpeer and dyn_xdict, and not the
                 # method's body for an Any operand, see dyn_xequal. Their != inverts ==, as their
-                # __ne__ methods do; a deque subclass's own __ne__ keeps its body)
+                # __ne__ methods do; a deque subclass's own __ne__ keeps its body, and lib's deque
+                # has its own case for != where a subclass's own method answers it, dyn_xne)
                 dyn_xpeers(self, c, "__eq__", a, b, k == 1)
                 self.place(nxt)
                 continue
@@ -4789,17 +4858,21 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         if dyn_xkind(self, receiver.t, dunder):
             # (lib's deque or mapping and another of its kind, dyn_xpeer: their items. CPython asks
             # a subclass on the right first, its reflected method: for lib's deque and a program's
-            # subclass of it, x's items come first, with the reflected operator)
+            # subclass of it that takes that method from lib, x's items come first, with the
+            # reflected operator; one that defines it answers first (dyn_xreflect), and where it
+            # declines, the deque's own method compares its items with x's)
             first = receiver
             second = x
             m = dunder
             if dyn_xdeque(self, receiver.t) and not dyn_xdeque(self, x.t):
-                first = x
-                second = receiver
-                m = {"__eq__": "__eq__", "__lt__": "__gt__", "__le__": "__ge__", "__gt__": "__lt__", "__ge__": "__le__"}[dunder]
-                if not dyn_xdeque_lib(self, x.t, m) or (m == "__eq__" and not dyn_xdeque_lib(self, x.t, "__ne__")):
-                    # (the subclass defines that method, or its own __ne__ where this answers
-                    # != too: it answers first, as the runtime asks it when this declines)
+                reflected = XREFLECT[dunder]
+                if dyn_xdeque_lib(self, x.t, reflected):
+                    first = x
+                    second = receiver
+                    m = reflected
+                elif x.t in self.xobj and dyn_xdefers(self, x.t, reflected):
+                    dyn_xreflect(self, x, receiver, reflected)
+                else:
                     dyn_xtry_end(self, xouter)
                     self.ret_(Val("2", "int"))
                     return
