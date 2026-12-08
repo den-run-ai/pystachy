@@ -915,7 +915,10 @@ class's class object. `type(e)` of an exception that is `None` is `NoneType`'s, 
   `io`, or the module of a class of the program). Ordering raises CPython's `TypeError`.
 - `issubclass(c, b)` and `isinstance(x, b)` take as `b` a class object (also one that an
   expression gives: `type(e)`, `kinds[0]`, a call, a conditional expression), a tuple of them
-  (nested ones too) or classes named. A tuple's classes are tested in turn, as CPython tests them: the first that matches
+  (nested ones too) or classes named. `issubclass(c, b)` also takes builtin, ordinary and enum
+  classes named in `b`, alone or beside exception classes: `c` derives from `object` and from
+  none of the others ([test](../../tests/programs/exceptions/exception_class_issubclass.py)).
+  A tuple's classes are tested in turn, as CPython tests them: the first that matches
   stops, and a `None` reached raises `TypeError`. `isinstance(c, type)` is true, and
   `isinstance(x, b)` of a value that is no exception (a `str`, a class object) is false, but
   `None` is an instance of `NoneType`'s class object, which derives from no exception class

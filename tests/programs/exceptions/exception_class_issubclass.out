@@ -1,0 +1,13 @@
+named True False False False True True False True
+computed True True False True False
+computed True False False True False
+computed True False True True False
+type True True False True
+type True True True True
+type True False False False
+item
+item
+order True
+True
+TypeError issubclass() arg 1 must be a class
+[exit 0]

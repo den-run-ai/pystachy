@@ -802,6 +802,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         return self.class_value_issub(self.dyn_class_object(klass) if klass.t == "dyn" else klass, args[1])
     if name == "issubclass" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw" and args[0].kind != "starred" and args[1].kind != "starred" and issub_static_known(self, args[0], args[1]):
         return issub_static(self, args[0], args[1])
+    if name == "issubclass" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw" and args[0].kind != "starred" and args[1].kind != "starred" and issub_exception_known(self, args[0], args[1]):
+        return issub_exception_first(self, args[0], args[1])
     if name == "issubclass" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw" and args[0].kind != "starred" and args[1].kind != "starred" and self.dyn_policy(self.line) and self.enum_view_class(self.dry(args[0])) != "" and any(self.dry(x) == "dyn" for x in (args[1].kids if args[1].kind == "tuple" else [args[1]])):
         # issubclass(C, k) of an enum class C, its EnumType object, and k an Any value or a tuple
         # holding one: as of an Any value holding C, which k is read after (#1959)
@@ -4079,17 +4081,24 @@ def issub_known(self, a: str, c: str) -> bool:
     return enum_class_derives(self, a, c)
 
 
-def issub_static(self, a: Node, c: Node) -> Val:
-    # issubclass(a, c) of an enum class with members (its EnumType object) or a builtin class and
-    # classes the names tell (issub_static_known): decided by the classes' bases (issub_known), once
-    # both arguments are evaluated in order
-    self.expr(a, "")
+def issub_reads(self, c: Node) -> list[Node]:
+    # evaluates issubclass()'s second argument c, each item of its tuple c in turn (a class named
+    # as isinstance() reads it), and returns those items
     items = c.kids if c.kind == "tuple" else [c]
     for item in items:
         if issub_named(self, item) != "" or issub_exception(self, item) != "":
             self.isinst_reads(item)
         else:
             self.expr(item, "")
+    return items
+
+
+def issub_static(self, a: Node, c: Node) -> Val:
+    # issubclass(a, c) of an enum class with members (its EnumType object) or a builtin class and
+    # classes the names tell (issub_static_known): decided by the classes' bases (issub_known), once
+    # both arguments are evaluated in order
+    self.expr(a, "")
+    items = issub_reads(self, c)
     first = issub_class(self, a)
     return Val("true" if any(issub_known(self, first, issub_class(self, item)) for item in items) else "false", "bool")
 
@@ -4103,5 +4112,37 @@ def issub_static_known(self, a: Node, c: Node) -> bool:
         return False
     t = self.dyn_dry(a)
     if self.enum_view_class(t) == "" and self.refl_builtin_class(t) == "":
+        return False
+    return all(issub_class(self, x) != "" for x in items)
+
+
+def issub_exception_first(self, a: Node, c: Node) -> Val:
+    # issubclass(a, c) of an exception class's class object a (or NoneType's, which type() gives of
+    # an exception that is None) and classes issub_class knows, not all exception classes
+    # (issub_exception_known): true where c holds object, which every class derives from; else as
+    # the exception classes of c decide it, at run time, since an exception class derives from no
+    # builtin, enum or ordinary class (a class of the program deriving from an exception class
+    # has no other base)
+    v = self.expr(a, "")
+    items = issub_reads(self, c)
+    v = self.unwrap(v, "TypeError: issubclass() arg 1 must be a class")
+    if any(issub_class(self, x) == "builtins.object" for x in items):
+        return Val("true", "bool")
+    excs = [x for x in items if issub_exception(self, x) != ""]
+    if len(excs) == 0:
+        return Val("false", "bool")
+    names = mk("tuple", "", c.line, excs)
+    if self.catch_set(names) == "":
+        return self.ptr_cmp("!=", v, self.exc_none_class())  # (BaseException: as the exception-class branch)
+    return self.exc_isinst(Val(v.v, "exc"), names)
+
+
+def issub_exception_known(self, a: Node, c: Node) -> bool:
+    # does issubclass(a, c) take an exception class's class object a (exctype) and classes
+    # issub_class knows, not all exception classes (those the exception-class branch takes)
+    items = c.kids if c.kind == "tuple" else [c]
+    if len(items) == 0 or any(x.kind == "starred" or x.kind == "tuple" for x in items):
+        return False
+    if unopt(self.dyn_dry(a)) != "exctype":
         return False
     return all(issub_class(self, x) != "" for x in items)
