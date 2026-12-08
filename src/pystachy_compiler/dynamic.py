@@ -3532,7 +3532,13 @@ def dyn_type_text(self, o: Val, key: str) -> None:
     self.place(cls)
     self.ret_(Val(self.mload("str", self.maddr("%ptr", rec.v, "1" if key == "module" else "0")), "str"))
     self.place(other)
-    self.ret_(Val(self.sconst("builtins"), "str") if key == "module" else self.dyn_type_name(o))
+    if key == "module":
+        self.ret_(Val(self.sconst("builtins"), "str"))
+    elif any(is_callable(t) for t in self.dynfuncs):
+        # (a Callable's, the type's of what it was made from: refl_callable_type)
+        self.ret_(Val(self.mload("str", self.maddr("dyntype", self.refl_callable_type(o), "2", True)), "str"))
+    else:
+        self.ret_(self.dyn_type_name(o))
 
 
 def dyn_refl_word(self, typ: str) -> Val:
@@ -3646,6 +3652,9 @@ def gen_dyn_body(self, key: str) -> None:
     if key == "typevalue":
         self.refl_dynamic_type(o)
         return
+    if key == "callabletype":
+        self.refl_callable_dyntype(o)
+        return
     if key == "standin":
         dyn_standin_index(self, o)
         return
@@ -3685,10 +3694,34 @@ def gen_dyn_body(self, key: str) -> None:
         return
     if key.startswith("isinstance."):
         # A template's specializations share its Python class but not its payload layout: the
-        # DynRefl their DynTypes hold (dyn_type_words). Only immutable descriptor
+        # DynRefl their DynTypes hold (dyn_type_words). An object of a class that derives from
+        # one (Sub(Box), IntBox(GBox[int])) is an instance of the template too, as typed code's
+        # tmpl_derives says: the box's DynType and its bases (DynType.base, which pys_dyn_isa's
+        # derives follows) are searched for the template's DynRefl. Only immutable descriptor
         # metadata is read here; in particular not typevalue() of an unrelated value.
-        rec = dyn_refl_word(self, self.dyn_typeof(o))
-        self.ret_(self.num_cmp("==", rec, Val(self.scalar_cast("ptrtoint", Val(dyn_refl(self, dunder), "%ptr"), "int"), "int")))
+        want = Val(self.scalar_cast("ptrtoint", Val(dyn_refl(self, dunder), "%ptr"), "int"), "int")
+        start = Val(self.dyn_typeof(o), "dyntype")
+        entry = self.cur
+        head = self.label()
+        step = self.label()
+        nxt = self.label()
+        hit = self.label()
+        miss = self.label()
+        self.br(head)
+        self.place(head)
+        walk = Ins("phi", "dyntype", "")
+        self.incoming(walk, start.v, entry)
+        t = Val(self.phi(walk), "dyntype")
+        self.cbr(self.ptr_cmp("==", t, Val("null", "dyntype")).v, miss, step)
+        self.place(step)
+        self.cbr(self.num_cmp("==", dyn_refl_word(self, t.v), want).v, hit, nxt)
+        self.place(nxt)
+        self.incoming(walk, self.mload("dyntype", self.maddr("dyntype", t.v, "4")), self.cur)
+        self.br(head)
+        self.place(hit)
+        self.ret_(Val("true", "bool"))
+        self.place(miss)
+        self.ret_(Val("false", "bool"))
         return
     if key == "module" or key == "qualname":
         dyn_type_text(self, o, key)
@@ -6001,7 +6034,7 @@ def gen_dyn_dispatchers(self) -> bool:
     # record, and a later ordinary call can compile an imported initializer.
     # Revisit construction arms for both changes without retaining new state.
     constructors = len([c for c in self.classes if "@pys.refl.c." + c in self.reflrecs and dyn_class_initializer(self, c) is not None])
-    sig = f"{len(self.dynclasses)} {len(self.dynfns)} {len(self.dynfuncs)} {len(self.dyntypes)} {len(self.reflrecs)} {constructors} {len(self.genreads)} {len([x for x in self.fns if x.coro])}"
+    sig = f"{len(self.dynclasses)} {len(self.dynfns)} {len(self.dynfuncs)} {len(self.dyntypes)} {len(self.reflrecs)} {constructors} {len(self.genreads)} {len([x for x in self.fns if x.coro])} {len(self.adapters)}"
     if sig == self.dynsig:
         return False
     self.dynsig = sig
@@ -6019,7 +6052,7 @@ def gen_dyn_dispatchers(self) -> bool:
         # Settle that universe before optional packed adapters introduce more
         # operations; their proof must not become stale on a subsequent pass.
         ready = len([c for c in self.classes if "@pys.refl.c." + c in self.reflrecs and dyn_class_initializer(self, c) is not None])
-        now = f"{len(self.dynclasses)} {len(self.dynfns)} {len(self.dynfuncs)} {len(self.dyntypes)} {len(self.reflrecs)} {ready} {len(self.genreads)} {len([x for x in self.fns if x.coro])}"
+        now = f"{len(self.dynclasses)} {len(self.dynfns)} {len(self.dynfuncs)} {len(self.dyntypes)} {len(self.reflrecs)} {ready} {len(self.genreads)} {len([x for x in self.fns if x.coro])} {len(self.adapters)}"
         if dyn_packed_work(self) != work or now != sig or any(g.ll in self.called and g.ll not in self.compiled and not g.generic for g in self.lazy.values()):
             self.dynsig = ""
             return True
@@ -6495,6 +6528,23 @@ def gen_dyn_fn_type(self, ft: str) -> str:
     dt.items = [Val(str(DK_FUNC), "int"), Val("-1", "int"), Val(str(DF_BOXID) if ft.startswith("fn[m:") or ft.startswith("fn[d:") or ft.startswith("fn[k:") else "0", "int")]
     self.consts.append(dt)
     return name
+
+
+def gen_dyn_kind_type(self, name: str) -> str:
+    # the DynType that a comparison of a Callable's type takes for a Callable made from a value of
+    # Python type name (a CALLABLE_KINDS' other than a function's: refl_callable_dyntype): type's for a
+    # class, else @dtk.<name>, which no box holds, DK_FUNC and named name, as pys_dyn_same_type
+    # compares a function's type's
+    if name == "type":
+        return self.rtdata("pys_dyntype_type")
+    g = "@dtk." + name
+    if g not in self.dynboxes:
+        self.dynboxes[g] = True
+        dt = Data("dyntype", g)
+        dt.refs = [self.sconst("Z"), self.sconst(name), "null"]
+        dt.items = [Val(str(DK_FUNC), "int"), Val("-1", "int"), Val("0", "int")]
+        self.consts.append(dt)
+    return g
 
 
 def gen_dyn_fn_box(self, v: Val) -> Val:

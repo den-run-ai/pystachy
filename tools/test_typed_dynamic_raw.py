@@ -50,12 +50,12 @@ class DynamicRawTests(unittest.TestCase):
         ins = c.b.code[0]
         for machine in machine_ops(ins):
             c.g.lower_ins(c.fn, machine)
-        raw = c.g.out[:]
-        c.g.out = []
+        raw = c.g.llvm.out[:]
+        c.g.llvm.out = []
         ins.op, ins.s = "dyn.payload", "int"
         for machine in machine_ops(ins):
             c.g.lower_ins(c.fn, machine)
-        self.assertEqual(raw, c.g.out)
+        self.assertEqual(raw, c.g.llvm.out)
         self.assertEqual(raw, ["  %t1 = getelementptr i64, ptr %a0, i64 1",
                                "  %t2 = load i64, ptr %t1"])
 

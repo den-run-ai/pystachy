@@ -1,0 +1,11 @@
+AttributeError: module 'subcyc' has no attribute 'za'
+AttributeError: module 'subcyc' has no attribute 'za'
+AttributeError: module 'subcyc' has no attribute 'za'
+[3]
+4
+[3]
+zu before: AttributeError: module 'subcyc' has no attribute 'zl'
+zl running: AttributeError: cannot access submodule 'zl' of module 'subcyc' (most likely due to a circular import)
+zu after: 7
+7
+[exit 0]

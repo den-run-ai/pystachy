@@ -24,7 +24,7 @@ default rejection 398
 482 tests/deviations/dynany_annotation_check.py
 581 tests/deviations/dynany_builtin_keywords.py
 508 tests/deviations/dynany_builtin_star_error.py
-597 tests/deviations/dynany_class_callable.py
+597 tests/programs/inference/dynany_class_callable.py
 150201 tests/deviations/dynany_class_construct_deferred.py
 571 tests/deviations/dynany_class_construct_field.py
 533 tests/deviations/dynany_class_factory_methods.py

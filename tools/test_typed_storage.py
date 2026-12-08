@@ -101,7 +101,7 @@ class TypedStorageTests(unittest.TestCase):
                 g = Gen()
                 g.lower_ins(function_with(memory_op("mem.load", t)), memory_op("mem.load", t))
                 g.lower_ins(function_with(memory_op("mem.store", t)), memory_op("mem.store", t))
-                self.assertEqual(g.out, [f"  %t1 = load {ll}, ptr %x.1",
+                self.assertEqual(g.llvm.out, [f"  %t1 = load {ll}, ptr %x.1",
                                          f"  store {ll} %a0, ptr %x.1"])
 
     def test_reaching_preserves_native_and_machine_load_store_combinations(self):

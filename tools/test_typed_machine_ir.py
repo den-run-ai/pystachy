@@ -96,7 +96,7 @@ class MachineOpsTests(unittest.TestCase):
                     fn = function([("entry", [])])
                     for machine in machine_ops(i):
                         g.lower_ins(fn, machine)
-                    self.assertEqual(g.out, legacy(i))
+                    self.assertEqual(g.llvm.out, legacy(i))
 
     def test_first_word_is_one_typed_load(self):
         for op in ("list.len", "union.tag", "dyn.type"):
@@ -172,7 +172,7 @@ class MachineStageTests(unittest.TestCase):
         fn = function([("entry", [i, Ins("ret.none", "", "")])])
         g = Gen()
         g.lower(fn)
-        text = "\n".join(g.out).split("\n")
+        text = "\n".join(g.llvm.out).split("\n")
         for line in legacy(i):
             self.assertIn(line, text)
         self.assertEqual([x.op for x in fn.blocks[0].code], ["mach.addr", "mach.load", "ret.none"])
@@ -210,7 +210,7 @@ class CastErasureTests(unittest.TestCase):
     def lowered(self, fn):
         g = Gen()
         g.lower(fn)
-        return "\n".join(g.out)
+        return "\n".join(g.llvm.out)
 
     def test_a_cast_and_its_number_go(self):
         fn = cast_function(True)

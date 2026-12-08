@@ -22,7 +22,7 @@ class TypedScalarTests(unittest.TestCase):
             self.assertEqual(g.opfx(i, {}), 0)
             self.assertEqual(g.nums(i), 1)
             g.lower_ins(g.fn, i)
-        return g.out
+        return g.llvm.out
 
     def bad(self, build, field, value):
         g = Gen()
@@ -99,7 +99,7 @@ class TypedScalarTests(unittest.TestCase):
             for i in body:
                 self.assertEqual(g.opfx(i, {}), 0)
                 g.lower_ins(g.fn, i)
-            self.assertEqual(g.out[-2:], [f"  %t9 = {op} i128 %t7, %t8", "  %t10 = trunc i128 %t9 to i64"])
+            self.assertEqual(g.llvm.out[-2:], [f"  %t9 = {op} i128 %t7, %t8", "  %t10 = trunc i128 %t9 to i64"])
         # a wide value is no storage, select or float-cast type
         for op, source, target in (("zext", "%i32", "%i128"), ("trunc", "%i128", "%i32"), ("sitofp", "%i128", "float"), ("bitcast", "float", "%i128"), ("bitcast", "int", "%ptr")):
             def cast(g, op=op, source=source, target=target):

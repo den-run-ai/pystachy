@@ -115,7 +115,7 @@ compiles the program again from the start with that module opted in, as if its s
 began with the comment, and prints a warning naming the module and the error:
 
 ```text
-pystachy: warning: helper.py compiled with dynamic Any, as if it began with '# pystachy: dynamic-any' (helper.py:3: expected str, got list[str] (...))
+pystachy: warning: retrying with helper.py compiled with dynamic Any, as if it began with '# pystachy: dynamic-any' (helper.py:3: expected str, got list[str] (...))
 ```
 
 Each module falls back at most once, so the compiler stops at the first error it cannot
@@ -342,16 +342,20 @@ Coverage: `dynany_native_int_list.py`, `dynany_native_int_list_callbacks.py`,
 ### Class templates and generics
 
 `isinstance(value, Box)` accepts every specialization of the class template
-`Box`, as typed code does. This includes generic classes, imported aliases,
-tuples of classes and class unions. Unrelated classes with the same name remain
-distinct; `None` does not pass a template test.
+`Box`, and every object of a class derived from one, as typed code does. This
+includes generic classes and their specializations' subclasses (`class
+IntBox(GBox[int])`), imported aliases, tuples of classes and class unions.
+`issubclass()` of such a class held as an `Any` value answers the same way.
+Unrelated classes with the same name remain distinct; `None` does not pass a
+template test.
 
 The test identifies the Python class, not a concrete field layout. The value
 stays dynamic after a successful test, and attribute access and methods dispatch
 using its actual specialization. One shared predicate per tested template is
 refreshed when dynamic dispatch discovers more boxed specializations. It reads
 descriptor metadata without unboxing the instance or instantiating an unused
-template. Concrete annotations still require their own compatible layout.
+template, and walks the box's DynType bases (`DynType.base`) for the template's
+`DynRefl`. Concrete annotations still require their own compatible layout.
 
 `type(value) is Box` and comparisons between two `type(value)` results use the
 same Python class identity in ordinary helpers receiving boxed arguments from
@@ -360,6 +364,7 @@ class with the same name does not. These exact-type tests preserve operand
 evaluation order and do not narrow a box to one specialization's field layout.
 
 Coverage: `tests/programs/generics/dynany_template_isinstance.py`,
+`dynany_template_subclass_isinstance.py`, `dynany_template_subclass_types.py`,
 `dynany_template_type_import.py` and `dynany_template_type_order.py`.
 
 ### Other containers and fresh results
@@ -783,7 +788,7 @@ boundaries documented below and under [Deviations](#deviations).
 | Containers | Indexing; str/list/tuple slicing; item assignment and deletion; unpacking; `len()`; `list()`; `tuple()`; `dict()`; `dict.update()`; [set and frozenset](#sets-and-frozensets) operators and methods |
 | Conversion and formatting | `str()`, `repr()`, `int()`, `float()`, `bool()`, `abs()`, `round()`, `divmod()`, `chr()`, `ord()`, `hex()`, `oct()`, `bin()`, `hash()`, `id()`, f-strings and `format()` |
 | Reductions and ordering | `sum()`, `sorted()`, `min()` and `max()`, including streamed generators |
-| Math | `math` functions of numbers, converting a float parameter's argument as `PyFloat_AsDouble()` does (`__float__()`, then `__index__()`) and an int parameter's by `__index__()`; `math.floor()`, `math.ceil()` and `math.trunc()` run an object's `__floor__()`, `__ceil__()` or `__trunc__()` (`floor()` and `ceil()` else its float); `math.isclose()` and the functions of an iterable of `Any` values (`fsum()`, `prod()`, `sumprod()`, `dist()`) are not supported |
+| Math | `math` functions of numbers, converting a float parameter's argument as `PyFloat_AsDouble()` does (`__float__()`, then `__index__()`) and an int parameter's by `__index__()`; `math.floor()`, `math.ceil()` and `math.trunc()` run an object's `__floor__()`, `__ceil__()` or `__trunc__()` (`floor()` and `ceil()` else its float); `math.fsum()`, `math.prod()`, `math.dist()` and `math.isclose()` take `Any` values as CPython's do (`tests/programs/inference/dynany_math_iterables.py`); `math.sumprod()` of `Any` values is not supported |
 | Iteration | `iter()`, `next()` with an optional default, and `reversed()`; see [Iteration](#iteration) |
 | Strings | `str.join()` and supported builtin methods |
 | Type queries | `type(x).__name__`, `__qualname__`, `__module__`, `type(x) is C` and `type(x) == type(y)` |
@@ -1338,9 +1343,18 @@ can still need an explicit `list[Any]` destination.
   dynamic lookup's `AttributeError`
   (`tests/deviations/dynany_class_member_unsupported.py`).
 
-- Stored `type()` of an erased `Callable` held in `Any` raises
-  `NotImplementedError`; its existing supported calls still work. Restoring the
-  original callable's identity remains tracked by #858.
+- `type()` of a `Callable` held in `Any` is the type of what the `Callable` was made
+  from: `function` for a def, lambda or closure, `method` for a bound method,
+  `builtin_function_or_method` for a builtin function or a builtin type's bound method
+  (`",".join`), `type` for a builtin class and `method_descriptor` for a builtin type's
+  method read through it (`str.lower`). The `Callable`'s code, an adapter made for one
+  kind of function value, tells them apart, so neither its box nor the typed `Callable`
+  records more. This holds for `type()` values, for comparisons in modules that opt in or
+  not, and for `__name__` and `__qualname__`
+  (`tests/programs/inference/dynany_callable_kind.py`,
+  `tests/programs/inference/dynany_callable_kind_unopted.py`, #1922). A `lib/` function
+  written in Python is a `function`, as when it is boxed directly, where CPython's may be
+  builtin. Restoring the original callable's identity remains tracked by #858.
 
 - printf-style `%` formats `Any` values as CPython does: an `Any` right operand is a tuple's
   items, a mapping's keys or one argument as the run time finds it, a number conversion takes an
