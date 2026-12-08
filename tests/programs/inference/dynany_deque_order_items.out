@@ -1,0 +1,7 @@
+True True True True True True
+TypeError '<' not supported between instances of 'int' and 'str'
+TypeError '>=' not supported between instances of 'str' and 'int'
+TypeError '>' not supported between instances of 'P' and 'int'
+P.lt
+True
+[exit 0]

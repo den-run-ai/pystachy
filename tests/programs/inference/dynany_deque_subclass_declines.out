@@ -1,0 +1,28 @@
+D.__eq__
+D.__ne__
+D.__gt__
+True False False False True
+D.__eq__
+D.__ne__
+D.__gt__
+True False False False
+D.__eq__
+D.__ne__
+D.__gt__
+False True False True
+E.__le__
+E.__le__
+True False True
+F.__eq__
+F.__eq__
+False False False
+G.__eq__
+G.__eq__
+G.__eq__
+True True False False True
+D.__eq__
+D.__ne__
+False True
+D.__gt__
+TypeError '<' not supported between instances of 'int' and 'D'
+[exit 0]
