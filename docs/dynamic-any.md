@@ -115,7 +115,7 @@ compiles the program again from the start with that module opted in, as if its s
 began with the comment, and prints a warning naming the module and the error:
 
 ```text
-pystachy: warning: helper.py compiled with dynamic Any, as if it began with '# pystachy: dynamic-any' (helper.py:3: expected str, got list[str] (...))
+pystachy: warning: retrying with helper.py compiled with dynamic Any, as if it began with '# pystachy: dynamic-any' (helper.py:3: expected str, got list[str] (...))
 ```
 
 Each module falls back at most once, so the compiler stops at the first error it cannot
