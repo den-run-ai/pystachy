@@ -5,6 +5,7 @@ from src.pystachy_compiler.builtin_bases import BITER, bfamily
 from src.pystachy_compiler.utils import clsof, is_union, umembers
 from src.pystachy_compiler.diagnostics import int_lists
 from src.pystachy_compiler.dynamic import enum_class_derives
+from src.pystachy_compiler.class_values import ISSUB_ARG1, ISSUB_ARG2, issub_nonnull
 from src.pystachy_compiler.frames import IterArg, Reduce
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname
 from src.pystachy_compiler.lexer import Lexer, codepoint, utf8len
@@ -778,8 +779,11 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         v = self.expr(args[0], "")
         if is_clsval(unopt(v.t)) or self.enum_view_class(unopt(v.t)) != "":
             # (an ordinary class's class object derives from no exception class, nor does an enum
-            # class with members, its EnumType object, whose bases are enum classes, int or str)
+            # class with members, its EnumType object, whose bases are enum classes, int or str;
+            # where it is None, the first class tested raises)
             self.isinst_reads(args[1])
+            if args[1].kind != "tuple" or len(args[1].kids) > 0:
+                issub_nonnull(self, args[0], v, ISSUB_ARG1)
             self.unwrap(v, "TypeError: issubclass() arg 1 must be a class")
             return Val("false", "bool")
         if unopt(v.t) != "exctype":
@@ -4070,16 +4074,25 @@ def issub_known(self, a: str, c: str) -> bool:
 def issub_enum(self, a: Node, c: Node) -> Val:
     # issubclass(a, c) of an enum class with members (its EnumType object) and classes the names
     # tell, on either side (issub_enum_known): decided by the classes' bases (issub_known), once
-    # both arguments are evaluated in order
-    self.expr(a, "")
+    # both arguments are evaluated in order. As CPython tests c's items in order, an a that is None
+    # raises at the first, and an item that is None where it is reached, unless an earlier one
+    # matched (issub_nonnull)
+    v = self.expr(a, "")
     items = c.kids if c.kind == "tuple" else [c]
+    vals: list[Val] = []
     for item in items:
         if issub_named(self, item) != "":
             self.isinst_reads(item)
+            vals.append(Val("", ""))
         else:
-            self.expr(item, "")
+            vals.append(self.expr(item, ""))
     first = issub_class(self, a)
-    return Val("true" if any(issub_known(self, first, issub_class(self, item)) for item in items) else "false", "bool")
+    issub_nonnull(self, a, v, ISSUB_ARG1)
+    for i in range(len(items)):
+        issub_nonnull(self, items[i], vals[i], ISSUB_ARG2)
+        if issub_known(self, first, issub_class(self, items[i])):
+            return Val("true", "bool")
+    return Val("false", "bool")
 
 
 def issub_enum_known(self, a: Node, c: Node) -> bool:
