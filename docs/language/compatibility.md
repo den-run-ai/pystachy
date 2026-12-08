@@ -144,6 +144,11 @@ applies. Bytes case methods remain ASCII-only.
   conversion (`"%d items"`), raises `TypeError`; CPython formats with it
   ([deviation](../../tests/deviations/union_percent_format.py)). A number there takes the
   remainder, and a str without a conversion raises CPython's own `TypeError`.
+- **`reversed()` of a NamedTuple calls `__len__` once.** Where its class defines `__len__`
+  but not `__reversed__`, `list()`, `tuple()` and `sorted()` of that `reversed()` take no
+  length hint from it, while CPython's ask the iterator for one, which calls `__len__` again.
+  The items are the same
+  ([deviation](../../tests/deviations/namedtuple_reversed_len_hint.py)).
 - **Hash callbacks can repeat.** `dict.fromkeys(set_of_objects)` recomputes user
   hashes; CPython reuses the set's hashes. `cache()`/`lru_cache()` may hash an
   argument more than once per call; CPython does so once.
@@ -399,6 +404,11 @@ names' limits on class objects and on new attributes stay
 typed `vars()` does not know, or of one holding a typed container that cannot become an `Any`
 value raise `NotImplementedError`, where CPython gives its `__dict__`
 ([cases](../../tests/deviations/dynany_vars_limits.py)).
+A sequence pattern of an `Any` subject does not match an object of a `deque` subclass whose class
+defines its own `__len__`, `__iter__` or `__getitem__`: CPython unpacks it through its iterator
+after `len()`, where items are read by index here, so it falls through to a later case
+([cases](../../tests/deviations/dynany_match_deque_override.py),
+[unparameterized subclass](../../tests/deviations/dynany_match_deque_template.py)).
 `isinstance(x, k)` where `Any` value `k` holds a tuple of classes raises `NotImplementedError`,
 where CPython tests each class; the tuple written as the argument is supported
 ([case](../../tests/deviations/dynany_isinstance_any_tuple.py)).

@@ -1,0 +1,17 @@
+True True True True True <enum 'Shade'>
+Shade.LIGHT Shade.LIGHT Shade.DARK [<Shade.DARK: 1>, <Shade.LIGHT: 2>] 2 True
+True True
+False True
+False True
+[<enum 'Shade'>, <enum 'Shade'>] <enum 'Shade'> <enum 'Color'>
+True Tone Tone.HIGH True
+<enum 'Shade'> <class 'NoneType'>
+<enum 'Shade'>
+<class 'int'>
+True True True <enum 'Shade'> Shade.LIGHT Shade.DARK 2
+<enum 'Shade'> Shade
+<enum 'Color'> Color
+<class 'int'> int
+<class 'str'> str
+Num True
+[exit 0]

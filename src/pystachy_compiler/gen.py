@@ -176,9 +176,6 @@ from src.pystachy_compiler.dynamic import (
     gen_set_lastikey as dynamic_set_lastikey,
     gen_set_refl as dynamic_set_refl,
     gen_joins_again as dynamic_joins_again,
-    gen_round_mark as dynamic_round_mark,
-    gen_discover_again as dynamic_discover_again,
-    gen_round_back as dynamic_round_back,
     gen_join_reads as dynamic_join_reads,
     gen_joins_settled as dynamic_joins_settled,
     gen_redeclined as dynamic_redeclined,
@@ -219,6 +216,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_isa as dynamic_dyn_isa,
     gen_dyn_isinst as dynamic_dyn_isinst,
     gen_dyn_seq_types as dynamic_dyn_seq_types,
+    gen_dyn_seq_regular as dynamic_dyn_seq_regular,
     gen_dyn_isinst_types as dynamic_dyn_isinst_types,
     gen_dyn_items_ahead as dynamic_dyn_items_ahead,
     gen_dyn_len as dynamic_dyn_len,
@@ -432,6 +430,8 @@ from src.pystachy_compiler.reflection import (
     gen_enum_new as reflection_enum_new,
     gen_enum_view as reflection_enum_view,
     gen_enum_view_class as reflection_enum_view_class,
+    gen_enum_viewed as reflection_enum_viewed,
+    gen_enum_typed as reflection_enum_typed,
     gen_refl_dir_names as reflection_refl_dir_names,
     gen_refl_dir as reflection_refl_dir,
     gen_refl_dir_of as reflection_refl_dir_of,
@@ -613,6 +613,7 @@ from src.pystachy_compiler.class_values import (
     gen_class_value_sub as class_values_class_value_sub,
     gen_class_value_isinst as class_values_class_value_isinst,
     gen_class_value_issub as class_values_class_value_issub,
+    gen_dyn_class_issub as class_values_dyn_class_issub,
     gen_dyn_class_object as class_values_dyn_class_object,
     gen_class_value_held as class_values_class_value_held,
     gen_class_value_union_typeof as class_values_class_value_union_typeof,
@@ -1245,7 +1246,7 @@ from src.pystachy_compiler.functions import (
     gen_materialize as functions_materialize,
     gen_untold as functions_untold,
 )
-from src.pystachy_compiler.frames import DMemo, Exit, FmtArgs, Frame, IterArg, Reduce, SeqStart, SetArg, Round, StopCatch, Tried
+from src.pystachy_compiler.frames import DMemo, Exit, FmtArgs, Frame, IterArg, Reduce, SeqStart, SetArg, StopCatch, Tried
 from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, Loop, Val, Values
 from src.pystachy_compiler.symbols import ClassInfo, Closure, FnInfo
 from src.pystachy_compiler.ircheck import (
@@ -1859,8 +1860,6 @@ class Gen:
         self.hintwhere: dict[str, str] = {}
         self.joinspans: list[str] = []
         self.joinreplays = 0  # (function bodies compiled again with the joins they found: joins_again)
-        self.rounds = 0  # (discover's code compiled again with the joins it found: discover_again)
-        self.passleft = 0  # the passes after this one that may widen joins (the driver's JOINS less Facts.passes): final at 0
         self.replaying: list[str] = []  # (the joins of the body being compiled again so, until it reads them)
         self.final = True
         # comparison methods (Class.method) that @o.x.<class> does not call with an Any value, as
@@ -2614,6 +2613,9 @@ class Gen:
     def dyn_seq_types(self) -> list[str]:
         return dynamic_dyn_seq_types(self)
 
+    def dyn_seq_regular(self, v: Val) -> str:
+        return dynamic_dyn_seq_regular(self, v)
+
     def dyn_isinst(self, v: Val, c: Node) -> Val:
         return dynamic_dyn_isinst(self, v, c)
 
@@ -2786,15 +2788,6 @@ class Gen:
         dynamic_set_refl(self, d, ref, name, item, count)
     def joins_again(self, f: FnInfo, t: Tried, retry: Rejoin | None) -> list[str]:
         return dynamic_joins_again(self, f, t, retry)
-
-    def round_mark(self) -> Round:
-        return dynamic_round_mark(self)
-
-    def discover_again(self, r: Round, retry: Rejoin) -> bool:
-        return dynamic_discover_again(self, r, retry)
-
-    def round_back(self, r: Round) -> None:
-        dynamic_round_back(self, r)
 
     def join_reads(self, keys: list[str]) -> None:
         dynamic_join_reads(self, keys)
@@ -3162,6 +3155,12 @@ class Gen:
 
     def enum_view_class(self, t: str) -> str:
         return reflection_enum_view_class(self, t)
+
+    def enum_viewed(self, t: str) -> bool:
+        return reflection_enum_viewed(self, t)
+
+    def enum_typed(self, t: str) -> bool:
+        return reflection_enum_typed(self, t)
 
     def enum_member(self, n: Node, want: str) -> Val:
         return reflection_enum_member(self, n, want)
@@ -5971,6 +5970,9 @@ class Gen:
 
     def class_value_issub(self, k: Val, t: Node) -> Val:
         return class_values_class_value_issub(self, k, t)
+
+    def dyn_class_issub(self, klass: Val, t: Node) -> Val:
+        return class_values_dyn_class_issub(self, klass, t)
 
     def dyn_class_object(self, v: Val) -> Val:
         return class_values_dyn_class_object(self, v)

@@ -3061,17 +3061,10 @@ def gen_discover_program(self, prepared: PreparedProgram) -> None:
     self.pipeline.begin("discover")
     started = timing_start()
     phase = "runtime" if self.rtmode else "program"
-    # Where the code ends with joins that only it read, it is compiled again here with them, from
-    # the state its compile started from, as the program's next pass would compile it (#1804)
-    r = self.round_mark()
+    # (joins the code found raise Rejoin: the program's next pass compiles with them, a round from
+    # mark A where prepare took one, which starts from a new Gen: driver.compile_program, #1804)
     try:
-        while True:
-            try:
-                self.discover_code(prepared)
-                break
-            except Rejoin as retry:
-                if not self.discover_again(r, retry):
-                    raise
+        self.discover_code(prepared)
     finally:
         timing_end(phase + ".discover", started)  # (also where the program's next pass follows)
     self.pipeline.complete("discover")

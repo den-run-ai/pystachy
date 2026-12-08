@@ -1,0 +1,13 @@
+reversed []
+reversed [1]
+reversed ['s', 2]
+reversed [1.5, 's', 3]
+reversed []
+ValueError __len__() should return >= 0
+reversed [2, 1]
+reversed [2, 1]
+list_reverseiterator [4, 3]
+item t
+item 2
+2 [2, 't', 2.5] 2.5 [6, 5]
+[exit 0]

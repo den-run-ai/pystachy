@@ -710,7 +710,7 @@ cleanup and yielded mutable values.
 | `for`, membership fallback, `any()`, `all()` and reductions | Consume items lazily. `__contains__` takes precedence over iteration. |
 | `zip()` | Takes one item of each argument in turn, as CPython does: a `__next__` cannot change an item already taken from an earlier argument. Stops at the first exhausted argument without advancing later ones. |
 | Builtin iterators | Retain their containers and observe mutations as they advance. They stay exhausted after first exhaustion; user iterators may resume after `StopIteration`. |
-| `reversed()` | Supports boxed lists, tuples, dicts, strings and ranges, and objects defining `__reversed__`. |
+| `reversed()` | Supports boxed lists, tuples, dicts, strings and ranges, and objects defining `__reversed__`. A NamedTuple whose class defines `__len__` but not `__reversed__` follows CPython's sequence protocol: that length, then its fields from the last of them ([test](../tests/programs/inference/dynany_namedtuple_reversed_len.py)). |
 | Range iteration | Uses constant storage even when the range is too large to materialize. |
 
 `list()` and list extension request the source's available `__len__` after obtaining
@@ -792,7 +792,7 @@ boundaries documented below and under [Deviations](#deviations).
 | Iteration | `iter()`, `next()` with an optional default, and `reversed()`; see [Iteration](#iteration) |
 | Strings | `str.join()` and supported builtin methods |
 | Type queries | `type(x).__name__`, `__qualname__`, `__module__`, `type(x) is C` and `type(x) == type(y)` |
-| `match` | Value, singleton and capture patterns; sequence patterns of a list, tuple or `range`, and dataclass patterns, as [structural patterns](language/semantics.md#structural-patterns) describe |
+| `match` | Value, singleton and capture patterns; sequence patterns of a list, tuple, `range` or `deque`, and dataclass patterns, as [structural patterns](language/semantics.md#structural-patterns) describe |
 
 For example, `int / int` and `2 ** -1` return floats, `True & False` returns a bool,
 and mixed int/float comparisons are exact. Errors retain Python wording, such as
@@ -1338,10 +1338,18 @@ can still need an explicit `list[Any]` destination.
   cannot be compiled raise `NotImplementedError`,
   where CPython gives a function, a property object or the value; they do not
   raise the `AttributeError` of a missing name. Assigning a class attribute
-  through a stored class, enum and NamedTuple classes' members, and the names
+  through a stored class, NamedTuple classes' members, and the names
   every class object has of `type` (`__doc__`, `__dict__`, `mro`) keep the
   dynamic lookup's `AttributeError`
-  (`tests/deviations/dynany_class_member_unsupported.py`).
+  (`tests/deviations/dynany_class_member_unsupported.py`). A stored enum class,
+  its `EnumType` object, gives its members and its names, and `issubclass()` of
+  it answers as CPython's; an `IntEnum`, `IntFlag`, `StrEnum` or `Flag` class's
+  member read so raises `NotImplementedError`
+  ([enum classes](../lib/compatibility.md#enum)). `type()` of an `Enum` or `Flag`
+  member, typed or held in `Any`, is that `EnumType` object
+  ([test](../tests/programs/classes/dynany_enum_member_type.py)); of an `IntEnum`,
+  `IntFlag` or `StrEnum` member, whose members cannot be `Any` values, it is still
+  a plain class object, which is not the enum class.
 
 - `type()` of a `Callable` held in `Any` is the type of what the `Callable` was made
   from: `function` for a def, lambda or closure, `method` for a bound method,
@@ -1873,6 +1881,12 @@ a function, method or `__iter__` called as an `Any` value
 ([function](../tests/programs/inference/dynany_identity_scope_generator_function.py),
 [method](../tests/programs/inference/dynany_identity_scope_generator_method.py),
 [`__iter__`](../tests/programs/inference/dynany_identity_scope_generator_iter.py)).
+
+Crossing by value is a change from v0.8.0, which compiled such a program again with every
+module tracking and matched CPython in these cases. v0.9.0 keeps the crossing by value and
+does not compile again. Deciding tracking once for the whole program, after type inference,
+would restore CPython's results without another compile
+([#1942](https://github.com/den-run-ai/pystachy/issues/1942)).
 
 Without an identity-inert hint, a program whose main module opts in, or whose every
 module a module that opts in imports, is unaffected; one

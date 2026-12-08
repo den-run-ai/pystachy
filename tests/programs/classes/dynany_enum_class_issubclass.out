@@ -1,0 +1,17 @@
+Shade True False False False False True True False False
+Shade tuple True False False
+Shade value True False False False False
+Color True True False True False True False True False
+Color tuple True False False
+Color value True True True True False
+Perm True False True False False True False False False
+Perm tuple True False False
+Perm value True False False False False
+Bits True False True True False True False False False
+Bits tuple True False False
+Bits value True True True True False
+Mode True False False False True True False False False
+Mode tuple True True False
+Mode value True False False False True
+True True False True
+[exit 0]
