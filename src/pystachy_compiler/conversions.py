@@ -470,7 +470,8 @@ def gen_plain_desc(self, t: str, use: str) -> str:
             for x in ks:
                 for y in ks:
                     p = self.cmp_pick(op, x, y) if x != t or y != t else []
-                    if len(p) > 0:
+                    # (two int-like or str-like enum members compare their payloads, no method's)
+                    if len(p) > 0 and p[1] != "@scalar":
                         lt = x if p[0] == "a" else y
                         rt = y if p[0] == "a" else x
                         g = self.classes[lt].methods[p[1]]
