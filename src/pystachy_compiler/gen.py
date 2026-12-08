@@ -292,6 +292,7 @@ from src.pystachy_compiler.unions import (
     gen_fnkey as unions_fnkey,
     gen_join_at as unions_join_at,
     gen_join_hint as unions_join_hint,
+    gen_join_spent as unions_join_spent,
     gen_join_type as unions_join_type,
     gen_joinable as unions_joinable,
     gen_local_hint as unions_local_hint,
@@ -3966,6 +3967,9 @@ class Gen:
 
     def join_hint(self, t: str, vt: str) -> bool:
         return unions_join_hint(self, t, vt)
+
+    def join_spent(self, t: str, vt: str) -> str:
+        return unions_join_spent(self, t, vt)
 
     def joinable(self, t: str) -> bool:
         return unions_joinable(self, t)
