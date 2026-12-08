@@ -177,11 +177,12 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
                 break
         except Rejoin as retry:
             # (an optional attempt in its body failed: the body again, with that attempt declined
-            # from where its compile started, see redeclined; not a module's code, whose
-            # declarations and global stores nothing takes back: the program's next pass instead;
-            # or the body found joins whose first reads it made, which an error after them may
-            # have ended: the body again with them, see joins_again)
-            if f.name == "<module>" or not self.redeclined(start, retry):
+            # from where its compile started, see redeclined, or its error asked for narrowings
+            # (wanted_at); not a module's code, whose declarations and global stores nothing
+            # takes back: the program's next pass instead; or the body found joins whose first
+            # reads it made, which an error after them may have ended: the body again with them,
+            # see joins_again)
+            if f.name == "<module>" or not (self.redeclined(start, retry) or self.wanted_at(start, retry)):
                 again = self.joins_again(f, start, retry) if self.dyn_asked(f) == asked else []
                 if len(again) == 0:
                     self.join_span(f, start)

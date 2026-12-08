@@ -167,6 +167,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_fresh as dynamic_dyn_fresh,
     gen_dyn_packed_fixed as dynamic_dyn_packed_fixed,
     gen_declined_at as dynamic_declined_at,
+    gen_wanted_at as dynamic_wanted_at,
     gen_set_param as dynamic_set_param,
     gen_set_fglob as dynamic_set_fglob,
     gen_set_pending as dynamic_set_pending,
@@ -1868,6 +1869,9 @@ class Gen:
         # the optional attempts this pass declined where they were made (redeclined), each one's
         # function compiled again from where it started
         self.declined_here = 0
+        # the bodies this pass compiled again from where they started with the narrowings that
+        # their errors asked for (wanted_at)
+        self.wanted_here = 0
         # the global types this pass refined, what each held before and its keys' kinds (gkk;
         # "\x00": none), and the holes it decided and what each held before, which compiling a
         # function again gives back (tried_back)
@@ -2783,6 +2787,9 @@ class Gen:
 
     def declined_at(self, t: Tried, attempt: str, retry: Rejoin) -> bool:
         return dynamic_declined_at(self, t, attempt, retry)
+
+    def wanted_at(self, t: Tried, retry: Rejoin) -> bool:
+        return dynamic_wanted_at(self, t, retry)
 
     def set_ftype(self, ci: ClassInfo, name: str, t: str) -> None:
         dynamic_set_ftype(self, ci, name, t)

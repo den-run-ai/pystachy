@@ -74,15 +74,18 @@ def gen_err(self, msg: str) -> None:
     self.retry_hierarchy(msg)
     if len(self.ncand) > 0 and self.curfn is not None:
         # (an error that no join or hierarchy explains, in a function whose isinstance() tests of
-        # class tuples narrowed nothing (see narrows): the next pass narrows them, as the error
-        # may come of x's base type there; an error in that pass declines them, above, and this
-        # pass's error is reported then)
+        # class tuples narrowed nothing (see narrows): the function is compiled again narrowing
+        # them, where it started (wanted_at), or else the program's next pass, as the error may
+        # come of x's base type there; an error then declines them, above, and this error is
+        # reported by a pass that compiled with them from its start)
         key = f"narrow:{self.fnkey(self.curfn)}:"
         want = [c for c in self.ncand if c.startswith(key) and not self.is_wanted(c) and not self.is_declined(c)]
         if len(want) > 0:
             for c in want:
                 self.newwant[c] = True
             raise Rejoin()
+    if self.wanted_here > 0:
+        raise Rejoin()  # (or of narrowings that a function's error asked for where it was compiled: wanted_at)
     if len(self.making) > 0:
         # an error in a template's function: say which call made it compile
         for i in range(len(self.making) - 1, -1, -1):

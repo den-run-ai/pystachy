@@ -58,9 +58,9 @@ ROOT = Path(__file__).resolve().parent.parent
 EXPECTED = {"hintwhere", "compiling", "modlevel"}
 # (facts that discover learns and keeps, as the program's next pass would have them: joins that a
 # function body's compile found and compiled it again with (joins_again), attempts declined where
-# they were made (redeclined) and narrowings wanted. Compiling discover again with them from its
-# start must give the same IR, which is checked)
-FACTS = {"hints", "joinreplays", "newx", "xnot", "declined_here", "newwant", "xwant"}
+# they were made (redeclined) and narrowings wanted, there too (wanted_at). Compiling discover
+# again with them from its start must give the same IR, which is checked)
+FACTS = {"hints", "joinreplays", "newx", "xnot", "declined_here", "newwant", "xwant", "wanted_here"}
 # (module-level caches: of pure functions, or display names by specialization, which the driver
 # keeps across a program's passes too)
 # (what admission adds to and keeps when it runs again in place: program.py's gen_admit_program)
