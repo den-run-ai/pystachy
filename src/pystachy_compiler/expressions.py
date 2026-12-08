@@ -11,7 +11,7 @@ from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname, one_num
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, NESTED, own_name, short
 from src.pystachy_compiler.patterns import pattern_expr, pattern_static
-from src.pystachy_compiler.reflection import VARS_USES, has_hook, hook_missing, hook_of, hook_read, hook_reads, refl_annotated, refl_body, refl_fold, refl_reflective
+from src.pystachy_compiler.reflection import VARS_USES, enum_type_of, has_hook, hook_missing, hook_of, hook_read, hook_reads, refl_annotated, refl_body, refl_fold, refl_reflective
 from src.pystachy_compiler.specs import (
     ABC_BASES,
     ABC_METHODS,
@@ -574,6 +574,8 @@ def gen_isinst(self, t: str, c: Node) -> int:
             if len(mx) > 0:
                 what = f"a {short(t)} member" if t == mx[0] else f"a {short(t)} value, which may be a {short(mx[0])} member,"
                 self.err(f"isinstance() of {what} and {short(c.s)} is not supported: an enum class of {'int' if self.derives(mx[0], 'enum$_IntMixin') else 'str'} and Enum derives from {'IntEnum' if self.derives(mx[0], 'enum$_IntMixin') else 'StrEnum'} here, where CPython's derives from Enum only")
+        if c.s == "enum$EnumType" and t in self.classes and enum_type_of(self, t) != t:
+            return -2  # (a flag class's _FlagType object, which is CPython's EnumType too: #1974)
         if t in self.classes and self.classes[t].tag > 0:
             if self.derives(t, c.s) or self.tmpl_derives(t, c.s):
                 return -2
@@ -6414,7 +6416,7 @@ def gen_titem_eq(self, item: Val, a: Val, hit: str, ph: Ins | None, value: str, 
         a = ab[1]
     paired = item.t != a.t and self.ueq_type(item.t) and self.ueq_type(a.t) and not (self.isnum(item.t) and self.isnum(a.t))
     setpair = is_set(item.t) and is_set(a.t) and self.wider(selem(item.t), selem(a.t)) != ""
-    nested = self.dyn_policy(self.line) and self.container_pair_type(item.t, a.t)
+    nested = self.dyn_pairs() and self.container_pair_type(item.t, a.t)
     if not paired and not nested and not setpair and not self.comparable(item.t, a.t) and self.boxwider(item.t, a.t) == "":
         # item == x of types whose values are never equal: CPython still calls the
         # item's __eq__(x), or where the item's class has none (a builtin type's
@@ -6713,7 +6715,7 @@ def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
         # generator are compared below, and __contains__ takes x as its parameter does, as an
         # object's comparison methods do: cmp_method)
         return self.big_compare(op, a, b)
-    if op in ["==", "!="] and a.t != b.t and self.dyn_policy(self.line) and self.wider(a.t, b.t) == "" and not (self.ueq_type(a.t) and self.ueq_type(b.t)) and self.container_pair_type(a.t, b.t):
+    if op in ["==", "!="] and a.t != b.t and self.dyn_pairs() and self.wider(a.t, b.t) == "" and not (self.ueq_type(a.t) and self.ueq_type(b.t)) and self.container_pair_type(a.t, b.t):
         return self.container_pair_eq(op, a, b)
     if (op == "==" or op == "!=") and (a.t == RANGEC) != (b.t == RANGEC):
         # a range and a value of a builtin type, which is never equal to a range (CPython compares

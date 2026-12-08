@@ -262,31 +262,90 @@ class deque(Generic[_T]):
         """Return a reverse iterator over the deque."""
         return iter(list(reversed(self._right)) + self._left)
 
-    def _others(self, other: Self, op: str) -> list[_T]:
-        # the items of the other operand of a comparison; None (an optional deque's) makes
-        # CPython's TypeError, as deque_richcompare returns NotImplemented
+    def _ordered(self, other: Self, op: str) -> None:
+        # the other operand of an ordering; None (an optional deque's) makes CPython's TypeError,
+        # as deque_richcompare returns NotImplemented
         if other is None:
             raise TypeError(f"'{op}' not supported between instances of 'collections.deque' and 'NoneType'")
-        return other._items()
+
+    def _differ(self, other: Self, pair: list[_T]) -> int:
+        # deque_richcompare's search: both deques are read through their iterators, so that an
+        # item's method that mutates either raises at the next read, up to the first pair of
+        # items that differ by == (with its identity shortcut), which pair takes: 0. Else 1 where
+        # only self ended, 2 where only other did, 3 where both did
+        xs = self._reader()
+        ys = other._reader()
+        while True:
+            x_more = xs._more()
+            y_more = ys._more()
+            if not x_more or not y_more:
+                return (0 if x_more else 1) + (0 if y_more else 2)
+            x = xs.__next__()
+            y = ys.__next__()
+            one = [x]
+            if y not in one:  # x == y, with CPython's identity shortcut
+                pair.append(x)
+                pair.append(y)
+                return 0
+
+    def _reader(self) -> "_deque_iterator[_T]":
+        # an iterator of the items, as deque_richcompare reads a deque (comparisons through Any:
+        # the compiler's dyn_xwalk)
+        source: deque[_T] = self
+        return _deque_iterator(source)
+
+    def _sized(self) -> int:
+        # the number of items, as deque_richcompare reads it (not an override of __len__)
+        return len(self._left) + len(self._right)
+
+    # Each comparison compares the first pair of items that differ (_differ) by itself, so that
+    # == and != call that pair's __eq__ a second time, as CPython does, and an ordering applies to
+    # it alone as a list's does (__pys_order: CPython's TypeError where the items have no such
+    # ordering); else the lengths decide. == and != of the same deque, or of deques of other
+    # lengths, compare no items
 
     def __eq__(self, other: Self) -> bool:
         # (None is not equal: NotImplemented, then an identity test)
-        return other is not None and self._items() == other._items()
+        if other is None or self._sized() != other._sized():
+            return False
+        if self is other:
+            return True
+        pair: list[_T] = []
+        r = self._differ(other, pair)
+        return pair[0] == pair[1] if r == 0 else r == 3
 
     def __ne__(self, other: Self) -> bool:
-        return other is None or self._items() != other._items()
+        if other is None or self._sized() != other._sized():
+            return True
+        if self is other:
+            return False
+        pair: list[_T] = []
+        r = self._differ(other, pair)
+        return pair[0] != pair[1] if r == 0 else r != 3
 
     def __lt__(self, other: Self) -> bool:
-        return self._items() < self._others(other, "<")
+        self._ordered(other, "<")
+        pair: list[_T] = []
+        r = self._differ(other, pair)
+        return __pys_order(pair[0], pair[1], "<") if r == 0 else r == 1
 
     def __le__(self, other: Self) -> bool:
-        return self._items() <= self._others(other, "<=")
+        self._ordered(other, "<=")
+        pair: list[_T] = []
+        r = self._differ(other, pair)
+        return __pys_order(pair[0], pair[1], "<=") if r == 0 else r != 2
 
     def __gt__(self, other: Self) -> bool:
-        return self._items() > self._others(other, ">")
+        self._ordered(other, ">")
+        pair: list[_T] = []
+        r = self._differ(other, pair)
+        return __pys_order(pair[0], pair[1], ">") if r == 0 else r == 2
 
     def __ge__(self, other: Self) -> bool:
-        return self._items() >= self._others(other, ">=")
+        self._ordered(other, ">=")
+        pair: list[_T] = []
+        r = self._differ(other, pair)
+        return __pys_order(pair[0], pair[1], ">=") if r == 0 else r != 1
 
     def __add__(self, other: Self) -> Self:
         d = self.copy()
@@ -1279,7 +1338,16 @@ class _deque_iterator(Generic[_T]):
     def __iter__(self):
         return self
 
+    def _more(self) -> bool:
+        # has __next__ an item to give: False at the end; where the deque was mutated, CPython's
+        # RuntimeError, as __next__ raises it (deque comparisons read each deque so: _differ)
+        if self._source._state != self._state:
+            self._remaining = 0
+            raise RuntimeError("deque mutated during iteration")
+        return self._remaining > 0
+
     def __next__(self) -> _T:
+        # (_more's tests, inline: iteration calls no method)
         if self._source._state != self._state:
             self._remaining = 0
             raise RuntimeError("deque mutated during iteration")

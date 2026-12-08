@@ -4,9 +4,11 @@ Hosted, outside the compiler subset. The compiler compiles work again in place, 
 started, instead of compiling the whole program again: Gen.declined_at and joins_again back out a
 function body (Gen.tried_back and the frame, building, making and specing), and program.py's
 gen_admit_program takes back an admission. That is only right if the back-out takes back all the
-work did. This tool compiles each program twice, in fresh processes: as the compiler does
-("plain"), and backing out each such piece of work once it has completed and compiling it again
-("backout"). Both compiles must print the same IR, messages and exit status.
+work did. This tool compiles each program twice, each in a process of its own: as the compiler
+does ("plain"), and backing out each such piece of work once it has completed and compiling it
+again ("backout"). Both compiles must print the same IR, messages and exit status. Each process is
+forked from a server that has imported the compiler and compiled nothing, so it starts as a new
+process would once it had imported the compiler; --fresh starts new processes instead.
 
 By default every outermost body that discover compiles is backed out (those that made a class
 or a function are left, as gen_function and declined_at refuse them).
@@ -33,12 +35,13 @@ With --all, each program is checked in every mode, as tests/verify.sh's backout-
 corpus: bodies, --admit --state and --decl --state, all against one plain compile. Each line that
 differs names its mode, a count follows for each mode, and --report writes those counts as JSON.
 
-usage: python3 -I tools/compiler_state_backout.py [--admit|--decl [--state]|--all [--report FILE]] [--jobs N] [--control|--ungated] PROGRAM...
+usage: python3 -I tools/compiler_state_backout.py [--admit|--decl [--state]|--all [--report FILE]] [--jobs N] [--control|--ungated] [--fresh] PROGRAM...
   --control  negative control: nothing is taken back but the frame (bodies) or nothing at all
              (--admit), or a round starts without one of normalizing's products, the
              optimizations on (--decl), so programs whose work makes anything must differ
   --ungated  negative control (--decl): prepare takes mark A where normalizing read a fact, so a
              program whose restart changes that fact must differ from restarts (--state)
+  --fresh    start each compile as a new process, not forked from the server
 Prints a line per program that differs and a count; exits 1 if any differs.
 """
 from __future__ import annotations
@@ -48,10 +51,14 @@ import ast
 import concurrent.futures
 import hashlib
 import json
+import multiprocessing
+import multiprocessing.forkserver
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -215,7 +222,8 @@ def digests(g, mods):
 
 
 def child(how, path, state, control, admit=False, decl=False, ungated=False):
-    # (in a fresh process: the compiler keeps module-level counters between compiles)
+    # (in a process of its own, which has compiled nothing: the compiler keeps module-level
+    # counters between compiles)
     sys.path.insert(0, str(ROOT))
     sys.setrecursionlimit(100000)
     from src.pystachy_compiler import diagnostics, driver, program, syntax
@@ -276,13 +284,16 @@ def child(how, path, state, control, admit=False, decl=False, ungated=False):
             if "read" in held:
                 self.hintread, self.hintscan, self.normalfact = held.pop("read")
             if not self.rtmode and syntax.WRITING[0]:
-                new = vars(made["new"]())
-                memo = {}
-                # (only at a mark that a round may start from: none where normalizing read a fact)
-                for k, v in vars(self).items():
-                    if (self.normal is not None and k not in ("pipeline", "normal") and k not in stats["nonfresh"]
-                            and digest(v, memo, set()) != digest(new[k], memo, set())):
-                        stats["nonfresh"].append(k)
+                if how != "restart":
+                    # (check reads these of the rounds alone: the restarts' compile is compared
+                    # with them at each arrival, below)
+                    new = vars(made["new"]())
+                    memo = {}
+                    # (only at a mark that a round may start from: none where normalizing read a fact)
+                    for k, v in vars(self).items():
+                        if (self.normal is not None and k not in ("pipeline", "normal") and k not in stats["nonfresh"]
+                                and digest(v, memo, set()) != digest(new[k], memo, set())):
+                            stats["nonfresh"].append(k)
                 if state:
                     stats["marks"].append(digests(self, mods))
             return admit_program(self, mods, own)
@@ -377,26 +388,100 @@ def child(how, path, state, control, admit=False, decl=False, ungated=False):
     print("JSON " + json.dumps(stats))
 
 
-def run(how, path, state, control, admit=False, decl=False, ungated=False):
+# (the main module, this one and the modules child imports: the fork server imports them once,
+# before any compile, and its children neither import nor run the main module again)
+PRELOAD = list(dict.fromkeys(["__main__", __name__])) + [
+    f"src.pystachy_compiler.{name}" for name in ("diagnostics", "driver", "program", "syntax", "dynamic", "gen")]
+TIMEOUT = 1800  # (seconds a compile may take: one that takes longer is killed, and its case differs)
+SERVER: dict[str, object] = {}
+SERVING = threading.Lock()
+FRESH = [False]  # (--fresh: a new process for each compile, as before the fork server)
+
+
+def child_env():
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYSTACHY_")}
     env["PYSTACHY_IRCHECK"] = "0"
+    return env
+
+
+def server():
+    # multiprocessing's fork server: a process started with the interpreter flags and environment
+    # of a new one, which imports PRELOAD and forks each compile from itself, so that each starts
+    # as a new process would once it had imported the compiler, without the start and imports of
+    # one for each of the five compiles a program takes in --all
+    with SERVING:
+        if "context" not in SERVER:
+            if str(ROOT) not in sys.path:
+                sys.path.insert(0, str(ROOT))
+            context = multiprocessing.get_context("forkserver")
+            context.set_forkserver_preload(PRELOAD)
+            saved = dict(os.environ)
+            env = child_env()
+            try:
+                os.environ.clear()
+                os.environ.update(env)
+                multiprocessing.forkserver.ensure_running()
+            finally:
+                os.environ.clear()
+                os.environ.update(saved)
+            SERVER["context"] = context
+        return SERVER["context"]
+
+
+def forked(argv, out, err):
+    # (in the fork server's child: the environment, directory, arguments and output files that
+    # --fresh gives a new process; the environment again, in case the server was started again)
+    env = child_env()
+    os.environ.clear()
+    os.environ.update(env)
+    os.chdir(ROOT)
+    for fd, name in ((1, out), (2, err)):
+        f = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.dup2(f, fd)
+        os.close(f)
+    sys.argv = argv
+    sys.exit(main())
+
+
+def run(how, path, state, control, admit=False, decl=False, ungated=False, fresh=None):
     flags = (["--admit"] if admit else []) + (["--decl"] if decl else []) + (["--state"] if state else []) + (["--control"] if control else []) + (["--ungated"] if ungated else [])
-    args = [sys.executable, "-I", __file__, "--child", how] + flags + [path]
-    done = subprocess.run(args, cwd=ROOT, env=env, capture_output=True, text=True, timeout=1800)
-    lines = [ln for ln in done.stdout.splitlines() if ln.startswith("JSON ")]
+    argv = [__file__, "--child", how] + flags + [path]
+    if FRESH[0] if fresh is None else fresh:
+        done = subprocess.run([sys.executable, "-I"] + argv, cwd=ROOT, env=child_env(), capture_output=True, text=True, timeout=TIMEOUT)
+        stdout, stderr, ended = done.stdout, done.stderr, f"exit {done.returncode}"
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            names = os.path.join(tmp, "out"), os.path.join(tmp, "err")
+            process = server().Process(target=forked, args=(argv, *names))
+            process.start()
+            process.join(TIMEOUT)
+            ended = f"exit {process.exitcode}"
+            if process.is_alive():
+                process.kill()
+                process.join()
+                ended = f"killed after {TIMEOUT} s"
+            stdout, stderr = (Path(name).read_text() if os.path.exists(name) else "" for name in names)
+    lines = [ln for ln in stdout.splitlines() if ln.startswith("JSON ")]
     if len(lines) != 1:
-        return {"status": f"no report (exit {done.returncode}): {done.stderr[-300:]}", "ir": "", "backouts": 0, "state": [], "stderr": "",
-                "marks": [], "nonfresh": []}
+        return {"status": f"no report ({ended}): {stderr[-300:]}", "ir": "", "backouts": 0, "state": [], "stderr": "",
+                "marks": [], "nonfresh": [], "reported": False}
     out = json.loads(lines[0][5:])
-    out["stderr"] = done.stderr
+    out["stderr"] = stderr
+    out["reported"] = True
     return out
+
+
+def unreported(name, result):
+    # (a compile that crashed or was killed differs whatever the other compile did: two that
+    # time out alike are not the same compile)
+    return [] if result["reported"] else [f"{name} compile gave {result['status'][:200]}"]
 
 
 def check(path, state, control, admit=False, decl=False, ungated=False, plain=None):
     if plain is None:
         plain = run("plain", path, False, False)
     backout = run("backout", path, state, control, admit, decl, ungated)
-    problems = []
+    problems = unreported("plain", plain) + unreported("backout", backout)
     if (plain["status"], plain["ir"], plain["stderr"]) != (backout["status"], backout["ir"], backout["stderr"]):
         problems.append(f"compiles differ: {plain['status'][:100]} / {backout['status'][:100]}")
     problems += ["state " + s for s in backout["state"]]
@@ -405,6 +490,7 @@ def check(path, state, control, admit=False, decl=False, ungated=False, plain=No
     if decl and state:
         # (the same attempts, each compiled from the start of prepare, as before rounds)
         restart = run("restart", path, state, False, admit, decl)
+        problems += unreported("restart", restart)
         if (restart["status"], restart["ir"], restart["stderr"]) != (backout["status"], backout["ir"], backout["stderr"]):
             problems.append(f"compiles differ from restarts: {restart['status'][:100]} / {backout['status'][:100]}")
         if len(restart["marks"]) != len(backout["marks"]):
@@ -472,13 +558,17 @@ def main():
     ap.add_argument("--decl", action="store_true")
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--report")
+    ap.add_argument("--fresh", action="store_true")
     ap.add_argument("programs", nargs="+")
     a = ap.parse_args()
+    FRESH[0] = a.fresh
     if a.all and (a.admit or a.decl or a.state or a.ungated or a.child is not None):
         ap.error("--all checks every mode, --admit and --decl with --state")
     if a.report is not None and not a.all:
         ap.error("--report needs --all")
     if a.all:
+        if not a.fresh:
+            server()
         return main_all(a.programs, a.jobs, a.control, a.report)
     if a.state and not (a.admit or a.decl):
         ap.error("--state needs --admit or --decl")
@@ -489,6 +579,8 @@ def main():
     if a.child is not None:
         child(a.child, a.programs[0], a.state, a.control, a.admit, a.decl, a.ungated)
         return 0
+    if not a.fresh:
+        server()
     what = "admissions taken back" if a.admit else "discovers sent back to mark A" if a.decl else "bodies backed out"
     differ = 0
     backouts = 0

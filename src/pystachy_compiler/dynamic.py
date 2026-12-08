@@ -27,7 +27,7 @@ from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, own_name, owner, retoken, short
 from src.pystachy_compiler.patterns import nt_unpack_misfits
-from src.pystachy_compiler.reflection import RF_DATACLASS, comparison_dict_guard, refl_record_key, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
+from src.pystachy_compiler.reflection import RF_DATACLASS, comparison_dict_guard, enum_type_of, refl_record_key, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
 from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
 from src.pystachy_compiler.syntax import WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
 from src.pystachy_compiler.unions import LOGKEY
@@ -87,6 +87,14 @@ def dyn_builtin_type(t: str) -> str:
 def gen_dyn_policy(self, line: int) -> bool:
     # does the module of source line line compile Any as dyn
     return dynamic_file(line // LINES)
+
+
+def gen_dyn_pairs(self) -> bool:
+    # do == and != of two containers with no common layout compare their items in their own
+    # layouts (container_pair_eq), as the code of a module that opts in to dynamic Any compares
+    # them: a dispatcher's code too, which is no module's, at every depth of the containers
+    # (dyn_xsame compares the outer ones), whichever line first asked for the dispatcher
+    return self.dyn_policy(self.line) or self.curfn.ll.startswith("@dyn.")
 
 
 STATICMOD = "this module is marked '# pystachy: static', which holds no Any value"
@@ -486,7 +494,7 @@ def gen_dyn_class_type(self, c: str) -> str:
     dt = Data("dyntype", name)
     # Hooks are attached once an operation needs them (dyn_dispatchers), so
     # merely boxing an object does not compile its unused protocol bodies.
-    dt.refs = [self.sconst(d), self.sconst(short(c)), base, "null", "null", "null"]
+    dt.refs = [self.sconst(d), self.sconst(short(enum_type_of(self, c))), base, "null", "null", "null"]  # (its class's name: EnumType for _FlagType)
     if len(ci.roles) > 1:
         # (pys_dyn_role_isa tests one secondary base: an Any box's isinstance() would miss the others)
         self.err(f"an object of class {short(c)}, with several secondary bases, as an Any value is not supported")
@@ -1460,25 +1468,13 @@ def dyn_xmap(self, c: str) -> bool:
 
 
 def dyn_xkind(self, c: str, m: str) -> bool:
-    # does dispatcher @dyn.cmp.<c>.<m> compare items: the == of lib's deque or one of its mappings
-    # (dyn_xequal), which dyn_xbody asks for == and for != alone, or a deque's ordering
-    # (dyn_xorder). A mapping's ordering keeps the cases of its own body
-    if m == "__eq__":
-        return dyn_xdeque_lib(self, c, m) or dyn_xmap(self, c)
-    if m == "__ne__":
-        # (a deque subclass's own __eq__ leaves lib's __ne__ comparing items, not inverting it;
-        # lib's deque has one of its own where a subclass defines == or != (dyn_xne))
-        return (not dyn_xdeque_lib(self, c, "__eq__") and dyn_xdeque_lib(self, c, m)) or dyn_xne(self, c)
-    return m in XCMP[2:] and dyn_xdeque_lib(self, c, m)
-
-
-def dyn_xne(self, c: str) -> bool:
-    # does != of lib's deque c have its own dispatcher (@dyn.cmp.<c>.__ne__), not one that inverts
-    # the answer of ==: a program's subclass of a deque defines __eq__ or __ne__, which, on the
-    # right, answers that operator alone first (dyn_xreflect)
-    if not dyn_xdeque(self, c):
-        return False
-    return any(dyn_xdeque_base(self, k) and not dyn_xdeque(self, k) and not (dyn_xdeque_lib(self, k, "__eq__") and dyn_xdeque_lib(self, k, "__ne__")) for k in self.classes)
+    # does dispatcher @dyn.cmp.<c>.<m> compare items: the == of lib's mappings, which dyn_xbody
+    # asks for == and for != alone (dyn_xequal), or a comparison of lib's deque, != and orderings
+    # included, which compares the first pair of items that differ by m itself (dyn_xwalk). A
+    # mapping's ordering keeps the cases of its own body
+    if m == "__eq__" and dyn_xmap(self, c):
+        return True
+    return m in XCMP and dyn_xdeque_lib(self, c, m)
 
 
 def dyn_xreflect(self, x: Val, a: Val, m: str) -> None:
@@ -1527,7 +1523,8 @@ def dyn_xdefer(self, c: str, m: str, b: Val) -> None:
 
 def dyn_xitems(self, c: str, x: str) -> str:
     # the method or field of lib container c that gives the items which == of it and an object of
-    # class x (or a dict, "") compares: a deque's list (_items()), a mapping's dict (_dict(), or
+    # class x (or a dict, "") compares: a deque's list (_items(), whose type dyn_xpeer reads; its
+    # items dyn_xwalk reads through the deque's iterator), a mapping's dict (_dict(), or
     # the field _mapping of a mappingproxy, which has no method that gives its dict: a program
     # holding the proxy must not reach it), or the counts of a Counter and another one that are
     # not zero (_counts()), else ""
@@ -1573,9 +1570,9 @@ def dyn_xsame(self, a: Val, b: Val) -> Val:
 
 def dyn_xpeer(self, c: str, x: str, m: str) -> bool:
     # does comparison m (dyn_xkind) of lib's deque or mapping c have a case for an object of boxed
-    # class x: another of its kind (dyn_xown) with another layout, a deque of other items or a
-    # mapping of another class or of other items, whose items dyn_xequal compares with c's, or
-    # whose items' boxes dyn_xorder orders against c's
+    # class x: another of its kind (dyn_xown) with another layout, a deque of other items, whose
+    # items dyn_xwalk compares with c's, or a mapping of another class or of other items, whose
+    # items dyn_xequal compares with c's
     if dyn_xdeque_base(self, c) != dyn_xdeque_base(self, x) or dyn_xmap(self, c) != dyn_xmap(self, x):
         return False
     a = dyn_xtype(self, c, x)
@@ -1583,28 +1580,83 @@ def dyn_xpeer(self, c: str, x: str, m: str) -> bool:
     return a != "" and b != "" and (m not in ["__eq__", "__ne__"] or dyn_xpair(self, a, b))
 
 
-def dyn_xorder(self, a: Val, b: Val, m: str) -> Val:
-    # ordering m of deque a and another deque b (dyn_xpeer): CPython's deque_richcompare orders
-    # their items as a list's do, each pair by its own methods. Each deque's items are a fresh
-    # list (deque._items()), whose items' boxes a new list holds (boxed_list_items): lists of any
-    # two layouts are ordered so
-    xs = [dyn_xread(self, a, b.t), dyn_xread(self, b, a.t)]
-    if self.drying == 0:
-        xs = [boxed_list_items(self, [v]) for v in xs]
-    return self.cmp2({"__lt__": "<", "__le__": "<=", "__gt__": ">", "__ge__": ">="}[m], Val(xs[0].v, "list[dyn]"), Val(xs[1].v, "list[dyn]"))
+def dyn_xcall(self, v: Val, name: str) -> Val:
+    # v.name() of lib's deque or its iterator, called as lib's module calls it
+    line = self.line
+    return self.expr(mk("call", "", line, [mk("attr", name, line, [self.vnode(v)])]), "")
+
+
+def dyn_xwalk(self, a: Val, b: Val, m: str) -> Val:
+    # comparison m of deque a and another deque b (dyn_xpeer), as CPython's deque_richcompare and
+    # lib's deque (deque._differ) make it: each deque is read through its iterator (deque._reader(),
+    # whose _more() raises RuntimeError where an item's method mutated it), up to the first pair of
+    # items that differ by == (identity first, as a list's search compares one item), which m then
+    # compares itself, each item's box as Any values compare (!= by the items' __ne__); else the
+    # lengths decide. == and != of deques of other lengths compare no items. Items that no box
+    # holds (a typed list of ints and one of floats, say) are compared in their own layouts
+    # instead: each pair as two lists of one item each (identity first), as dyn_xsame compares
+    # the lists dyn_xpair takes, and the pair that differs as a dispatcher's code compares two
+    # layouts (dyn_pairs). (Their orderings have no such case: a failed one stays unsupported)
+    ph = Ins("phi", "bool", "")
+    end = self.label()
+    its = [dyn_xcall(self, v, "_reader") for v in [a, b]]
+    if m in ["__eq__", "__ne__"]:
+        sizes = [dyn_xcall(self, v, "_sized") for v in [a, b]]
+        walk = self.label()
+        self.incoming(ph, "false" if m == "__eq__" else "true", self.cur)
+        self.cbr(self.num_cmp("==", sizes[0], sizes[1]).v, walk, end)
+        self.place(walk)
+    head = self.label()
+    body = self.label()
+    differ = self.label()
+    ended = self.label()
+    self.br(head)
+    self.place(head)
+    more = [dyn_xcall(self, it, "_more") for it in its]  # (a first, as CPython reads them)
+    self.cbr(self.scalar("and", [more[0], more[1]]), body, ended)
+    self.place(body)
+    items = [dyn_xcall(self, it, "__next__") for it in its]
+    boxed = self.dyn_boxable(items[0].t) == "" and self.dyn_boxable(items[1].t) == ""
+    if boxed:
+        items = [self.dyn_box(v) for v in items]
+        one = Val(self.rt("pys_list_new", "ptr", ["i64 0"], t="list[dyn]"), "list[dyn]")
+        self.list_store(one, items[0], "append")
+        self.cbr(self.cmp2("in", items[1], one).v, head, differ)
+    else:
+        ones: list[Val] = []
+        for v in items:
+            lt = f"list[{v.t}]"
+            ones.append(Val(self.rt("pys_list_new", "ptr", ["i64 0"], t=lt), lt))
+            self.list_store(ones[-1], v, "append")
+        self.cbr(dyn_xsame(self, ones[0], ones[1]).v, head, differ)
+    self.place(differ)
+    differs = self.cmp2(XOPS[XCMP.index(m)], items[0], items[1])
+    if not self.term:
+        # (an ordering of two items of classes that do not define it raises TypeError here)
+        self.incoming(ph, differs.v, self.cur)
+        self.br(end)
+    self.place(ended)
+    # (where a deque ended: <, a's ended and b's has more; <=, a's ended; >, a's has more; >=,
+    # b's ended; ==, both ended; !=, one has more)
+    less = [Val(self.scalar("xor", [v, Val("true", "bool")]), "bool") for v in more]
+    rest = {"__eq__": Val(self.scalar("and", [less[0], less[1]]), "bool"), "__ne__": Val(self.scalar("or", [more[0], more[1]]), "bool"),
+            "__lt__": more[1], "__le__": less[0], "__gt__": more[0], "__ge__": less[1]}[m]
+    self.incoming(ph, rest.v, self.cur)
+    self.br(end)
+    self.place(end)
+    return Val(self.phi(ph), "bool")
 
 
 def dyn_xequal(self, a: Val, b: Val) -> Val:
-    # a == b of lib's deque or mapping a and b, another of its kind (dyn_xpeer) or a dict's
-    # payload (dyn_xdict): CPython's deques are equal where their items are, and its dict
-    # subclasses, the mappings here, where their items are in any order, as dict's own method
-    # answers after theirs return NotImplemented. Two OrderedDicts also have their keys in one
-    # order, and two Counters the same counts, a missing one being zero. lib's methods say the
-    # same in typed code (deque.__eq__, _dict_eq, OrderedDict.__eq__ and Counter.__eq__), but are
-    # not compiled for an Any operand: they would call its _items() or _dict(), whose typed
-    # result no box holds, and a class that the program boxes later would add its case to that
-    # call's dispatcher. Here each object's items are read as they are, by the method or field
-    # its class has (dyn_xread)
+    # a == b of lib's mapping a and b, another of its kind (dyn_xpeer) or a dict's payload
+    # (dyn_xdict): CPython's dict subclasses, the mappings here, are equal where their items are,
+    # in any order, as dict's own method answers after theirs return NotImplemented. Two
+    # OrderedDicts also have their keys in one order, and two Counters the same counts, a missing
+    # one being zero. lib's methods say the same in typed code (_dict_eq, OrderedDict.__eq__ and
+    # Counter.__eq__), but are not compiled for an Any operand: they would call its _dict(), whose
+    # typed result no box holds, and a class that the program boxes later would add its case to
+    # that call's dispatcher. Here each object's items are read as they are, by the method or
+    # field its class has (dyn_xread). (Deques: dyn_xwalk)
     line = self.line
     x = dyn_xread(self, a, "" if is_dict(b.t) else b.t)
     y = b if is_dict(b.t) else dyn_xread(self, b, a.t)
@@ -1765,19 +1817,18 @@ def gen_dyn_xbody(self, c: str) -> None:
                         self.ret_(Val(self.select(r, Val("1", "int"), Val("0", "int")), "int"))
                 self.place(dynamic)
             key = f"{c}.{m}" + (":dynamic" if adapt else "")
-            if k < 2 and dyn_xkind(self, c, "__eq__") and (k == 0 or not dyn_xdeque_base(self, c) or dyn_xdeque_lib(self, c, "__ne__")) and not (k == 1 and dyn_xne(self, c)):
-                # (lib's deque or mapping and another of its kind, which the guard above let
-                # through: their items, by the cases of dyn_xpeer and dyn_xdict, and not the
-                # method's body for an Any operand, see dyn_xequal. Their != inverts ==, as their
-                # __ne__ methods do; a deque subclass's own __ne__ keeps its body, and lib's deque
-                # has its own case for != where a subclass's own method answers it, dyn_xne)
+            if k < 2 and dyn_xmap(self, c):
+                # (lib's mapping and another of its kind, which the guard above let through:
+                # their items, by the cases of dyn_xpeer and dyn_xdict, and not the method's body
+                # for an Any operand, see dyn_xequal. Their != inverts ==, as their __ne__
+                # methods do)
                 dyn_xpeers(self, c, "__eq__", a, b, k == 1)
                 self.place(nxt)
                 continue
             if dyn_xkind(self, c, m):
-                # (a deque's ordering with another deque, which the guard above let through:
-                # their items, by the cases of dyn_xpeer, see dyn_xorder; or the != of a deque
-                # subclass that defines its own == only, dyn_xkind)
+                # (a deque's comparison with another deque, which the guard above let through:
+                # their items, by the cases of dyn_xpeer, see dyn_xwalk. != compares them by !=,
+                # and a deque subclass's own method keeps its body)
                 dyn_xpeers(self, c, m, a, b, False)
                 self.place(nxt)
                 continue
@@ -3073,9 +3124,29 @@ def gen_dyn_seq_regular(self, v: Val) -> str:
     return ""
 
 
+def dyn_isinst_held(self, v: Val, c: Node) -> Val:
+    # isinstance(v, c) of a dyn v and a c that may hold a class as a value (an Any value, an item
+    # of a list[Any], type(y), a class object): whether v's class is c's or derives from it, as
+    # issubclass(type(v), c) answers (#1957). c is evaluated after v; a value that holds no class
+    # raises isinstance()'s TypeError, and a tuple held as an Any value its NotImplementedError
+    # (class_value_held)
+    o = self.expr(c, "")
+    if o.t != "dyn":
+        o = self.dyn_box(o)  # (a class value: as an Any value holds it)
+    self.unwrap(self.class_value_held(o), "TypeError: isinstance() arg 2 must be a type, a tuple of types, or a union")
+    klass = self.refl_type_value(v)
+    if any(ci.node.line in ENUMCLASSES for ci in self.classes.values()):
+        return self.dyn_class_issub(klass, self.vnode(o))  # (which may be an enum class: class_values.py)
+    return self.class_value_issub(self.dyn_class_object(klass), self.vnode(o))
+
+
 def gen_dyn_isinst(self, v: Val, c: Node) -> Val:
     # isinstance(v, c) for a dyn v
     ts = self.dyn_isinst_types(c)
+    if "" in ts and c.kind != "tuple" and not (c.kind == "binop" and c.s == "|") and self.dyn_policy(self.line):
+        ct = unopt(self.dry(c))
+        if ct == "dyn" or is_clsval(ct):
+            return dyn_isinst_held(self, v, c)
     if "" in ts:
         self.err("isinstance() of an Any value is only supported with builtin types, classes, None and tuples of them")
     if len(ts) > 0 and ts[-1] == NOTYPE:
@@ -3884,6 +3955,19 @@ def gen_dyn_body(self, key: str) -> None:
         # tmpl_derives says: the box's DynType and its bases (DynType.base, which pys_dyn_isa's
         # derives follows) are searched for the template's DynRefl. Only immutable descriptor
         # metadata is read here; in particular not typevalue() of an unrelated value.
+        if enum_type_of(self, dunder) != dunder:
+            # (lib's _FlagType, whose specializations' DynRefl is EnumType's (#1974): its objects
+            # are the boxes of its specializations' DynTypes, as no class derives from it)
+            ftype = Val(self.dyn_typeof(o), "dyntype")
+            for c in [x for x in self.dynclasses if x in self.classes and self.classes[x].origin == dunder]:
+                fhit = self.label()
+                fmiss = self.label()
+                self.cbr(self.ptr_cmp("==", ftype, Val(self.dyntypes[c], "dyntype")).v, fhit, fmiss)
+                self.place(fhit)
+                self.ret_(Val("true", "bool"))
+                self.place(fmiss)
+            self.ret_(Val("false", "bool"))
+            return
         want = Val(self.scalar_cast("ptrtoint", Val(dyn_refl(self, dunder), "%ptr"), "int"), "int")
         start = Val(self.dyn_typeof(o), "dyntype")
         entry = self.cur
@@ -4911,10 +4995,7 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
                     dyn_xtry_end(self, xouter)
                     self.ret_(Val("2", "int"))
                     return
-            if m == "__ne__":
-                same = Val(self.scalar("xor", [dyn_xequal(self, first, second), Val("true", "bool")]), "bool")
-            else:
-                same = dyn_xequal(self, first, second) if m == "__eq__" else dyn_xorder(self, first, second, m)
+            same = dyn_xwalk(self, first, second, m) if dyn_xdeque_base(self, first.t) else dyn_xequal(self, first, second)
             dyn_xtry_end(self, xouter)
             self.ret_(Val(self.select(same.v, Val("1", "int"), Val("0", "int")), "int"))
             return
@@ -6464,7 +6545,7 @@ def dyn_refl(self, c: str) -> str:
     # (refl_record_key), without making the record. (Not in dynboxes, whose size numbers str boxes)
     name = "@dtr." + refl_record_key(self, c)
     if len([d for d in self.consts if d.name == name]) == 0:
-        o = self.classes[c].origin if c in self.classes and self.classes[c].origin != "" else c
+        o = enum_type_of(self, self.classes[c].origin if c in self.classes and self.classes[c].origin != "" else c)
         d = Data("dynrefl", name)
         d.refs = [self.sconst(self.refl_type_name(o, "__qualname__")), self.sconst(self.refl_type_name(o, "__module__"))]
         self.consts.append(d)
