@@ -809,6 +809,15 @@ def gen_class_matches(self, c: str, t: Node) -> bool:
 def gen_obj_isinst(self, v: Val, t: Node) -> Val:
     if not self.puretype(t, False):
         self.err("isinstance() is only supported with the builtin types and classes as its second argument")
+    items = isinst_items(t)
+    for i in range(len(items)):
+        if is_const(items[i]):
+            # (an item that is no type, None or another constant: CPython raises TypeError where its
+            # test reaches it, past the items before it that v is no instance of, a nested tuple's
+            # in order too (#1956))
+            before = self.obj_isinst(v, mk("tuple", "", t.line, items[:i])) if i > 0 else Val("false", "bool")
+            self.guard(self.scalar("xor", [before, Val("true", "bool")]), "TypeError: isinstance() arg 2 must be a type, a tuple of types, or a union")
+            return Val("true", "bool")
     end = self.label()
     nonnull = self.label()
     start = self.cur
@@ -827,6 +836,16 @@ def gen_obj_isinst(self, v: Val, t: Node) -> Val:
     self.incoming(ph, "true" if self.isinst("None", t) == 1 else "false", start)
     self.incoming(ph, r, done)
     return Val(self.phi(ph), "bool")
+
+def isinst_items(t: Node) -> list[Node]:
+    # the types isinstance()'s second argument t names, in the order CPython tests them: a tuple's
+    # items, a nested tuple's in their place; t itself otherwise
+    if t.kind != "tuple" or t.s != "":
+        return [t]
+    out: list[Node] = []
+    for x in t.kids:
+        out.extend(isinst_items(x))
+    return out
 
 def gen_isinst_reads(self, c: Node) -> None:
     # c, isinstance's second argument, is built before the test, all of a tuple's or union's

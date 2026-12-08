@@ -1,0 +1,28 @@
+a3 TypeError isinstance() arg 2 must be a type, a tuple of types, or a union
+astr TypeError isinstance() arg 2 must be a type, a tuple of types, or a union
+aNone TypeError isinstance() arg 2 must be a type, a tuple of types, or a union
+afloat TypeError isinstance() arg 2 must be a type, a tuple of types, or a union
+aneg TypeError isinstance() arg 2 must be a type, a tuple of types, or a union
+aTrue TypeError isinstance() arg 2 must be a type, a tuple of types, or a union
+atN TypeError isinstance() arg 2 must be a type, a tuple of types, or a union
+atNh True
+at3 TypeError isinstance() arg 2 must be a type, a tuple of types, or a union
+at3h True
+a3t TypeError isinstance() arg 2 must be a type, a tuple of types, or a union
+aNt TypeError isinstance() arg 2 must be a type, a tuple of types, or a union
+anest True
+anest2 TypeError isinstance() arg 2 must be a type, a tuple of types, or a union
+anest3 True
+e3 TypeError isinstance() arg 2 must be a type, a tuple of types, or a union
+etN True
+eNt TypeError isinstance() arg 2 must be a type, a tuple of types, or a union
+n3 TypeError isinstance() arg 2 must be a type, a tuple of types, or a union
+nNone TypeError isinstance() arg 2 must be a type, a tuple of types, or a union
+ntNh True
+n3t TypeError isinstance() arg 2 must be a type, a tuple of types, or a union
+m3 TypeError isinstance() arg 2 must be a type, a tuple of types, or a union
+mtNh True
+ok True
+order TypeError isinstance() arg 2 must be a type, a tuple of types, or a union
+['x']
+[exit 0]
