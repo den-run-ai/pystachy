@@ -29,6 +29,8 @@ RUN = textwrap.dedent("""\
     Gen.program = counted
     if sys.argv[2] == "restart":
         Gen.declined_at = lambda self, t, attempt, retry: False
+    if sys.argv[2] == "unwanted":
+        Gen.wanted_at = lambda self, t, retry: False
     path = sys.argv[1]
     diagnostics.SRC = path
     ir = driver.compile_program(path, open(path).read(), driver.program_dirs(path, {root!r}), "")
@@ -265,7 +267,7 @@ class DeclinedHere(unittest.TestCase):
         # found: #1804. Their writers are named here too)
         import ast
         allowed = {"xnot": {"gen_is_declined", "gen_declined_at"},
-                   "xwant": {"gen_is_wanted"},
+                   "xwant": {"gen_is_wanted", "gen_wanted_at"},
                    "final": {"gen_last_pass", "gen_discover_again"}}
         found = []
         for path in sorted((ROOT / "src/pystachy_compiler").glob("*.py")):
@@ -357,6 +359,20 @@ class DeclinedHere(unittest.TestCase):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
                 here, ir = self.compile(ROOT / name, "here", directory)
                 restarts, legacy = self.compile(ROOT / name, "restart", directory)
+                self.assertEqual(here, 1)
+                self.assertGreater(restarts, 1)
+                self.assertEqual(ir, legacy)
+
+    def test_corpus_narrowings_match_restarts(self):
+        # (a function whose error asks for the narrowings of its isinstance() tests of class
+        # tuples is compiled again with them where it started, Gen.wanted_at: the IR of the
+        # passes it replaces, one per function, in one attempt)
+        for name in ["tests/programs/classes/isinstance_class_tuples.py",
+                     "tests/programs/classes/dynany_isinstance_class_tuples.py",
+                     "tests/programs/classes/isinstance_class_tuples_eq.py"]:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                here, ir = self.compile(ROOT / name, "here", directory)
+                restarts, legacy = self.compile(ROOT / name, "unwanted", directory)
                 self.assertEqual(here, 1)
                 self.assertGreater(restarts, 1)
                 self.assertEqual(ir, legacy)

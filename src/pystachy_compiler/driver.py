@@ -293,7 +293,8 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # toward no limit). Unsupported iteration protocol bodies use the same per-method retry
     # registry, but their replacement arms raise an explicit compatibility error. Where a
     # function with isinstance() tests of class tuples does not compile, it is compiled again
-    # with those tests narrowing to the classes' union (Gen.xwant; these passes count toward no
+    # with those tests narrowing to the classes' union (Gen.xwant): in the same pass, from where
+    # its compile started (Gen.wanted_at), or else the program (these passes count toward no
     # limit either).
     # Where a load finds optional imports whose statements after the imports may raise a subclass
     # of ImportError (Loader.keep_site, #1504), the program is loaded again keeping their except
@@ -358,7 +359,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                     # Other backends may return or decline without consuming anything.
                     RENAMED.clear()
             admit_trial = admit_trial or g.admitted_here
-            if admit_trial and (g.declined_here > 0 or len(g.newx) > 0):
+            if admit_trial and (g.declined_here > 0 or g.wanted_here > 0 or len(g.newx) > 0):
                 # (an adapter or attempt declined where the admissions may have made it fail)
                 raise Untried()
             diagnostics.TRIAL = False
@@ -368,7 +369,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             around = None
             facts.passes += g.rounds  # (discover's code compiled again in place: Gen.discover_again)
             admit_trial = admit_trial or g.admitted_here  # (the rest of an attempt that admitted in place)
-            if admit_trial and (g.declined_here > 0 or isinstance(retry, ClassBoxes) or len([k for k in g.newx if k not in facts.xnot]) > 0 or len([k for k in g.newwant if k not in facts.xwant]) > 0):
+            if admit_trial and (g.declined_here > 0 or g.wanted_here > 0 or isinstance(retry, ClassBoxes) or len([k for k in g.newx if k not in facts.xnot]) > 0 or len([k for k in g.newwant if k not in facts.xwant]) > 0):
                 # A trial with admit_named_hierarchies' hierarchies does not turn a failure into
                 # a declined adapter, a narrowing or class boxes, which main may never need: the
                 # program is compiled from the start without them

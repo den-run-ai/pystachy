@@ -7704,7 +7704,7 @@ def gen_discover_again(self, r: Round, retry: Rejoin) -> bool:
         return False
     if self.rtmode or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate or len(self.clsused) > 0:
         return False
-    if len(self.newhints) == 0 or len(t.joins) > 0 or len(self.replaying) > 0 or self.declined_here > 0:
+    if len(self.newhints) == 0 or len(t.joins) > 0 or len(self.replaying) > 0 or self.declined_here > 0 or self.wanted_here > 0:
         return False
     if len([k for k in self.newx if not self.is_declined(k)]) > 0 or len([k for k in self.newwant if not self.is_wanted(k)]) > 0:
         return False
@@ -7833,5 +7833,42 @@ def gen_declined_at(self, t: Tried, attempt: str, retry: Rejoin) -> bool:
     t.attempt = attempt
     self.xnot[t.attempt] = True
     self.declined_here += 1
+    self.xtry = t.previous
+    return True
+
+
+def gen_wanted_at(self, t: Tried, retry: Rejoin) -> bool:
+    # whether the function body t started, whose error retry asked for the narrowings of its
+    # isinstance() tests of class tuples (gen_err: newwant), is compiled again with them: the
+    # program's state goes back to t and they join xwant (Gen.wanted_here), as a pass that wanted
+    # them from its start would have them. Only where this body's compile made the first read of
+    # each (narrows notes in ncand, in order, each one it read and did not make), so that such a
+    # pass compiles as this one did up to t, and not where declined_at would refuse
+    self.fact_read("xwant")
+    new = [k for k in self.newwant if not self.is_wanted(k)]
+    if len(new) == 0 or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate:
+        return False
+    if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes):
+        return False
+    if len(self.newhints) > 0 or len(self.replaying) > 0 or len([k for k in self.newx if k not in t.declined]) > 0:
+        return False  # (a join, a replay or a decline pending: the program again, as gen_err asks)
+    z = t.sizes
+    if len(self.classes) != z[42] or len(self.specdone) != z[43] or len(self.nts) != z[44] or len(self.lazy) != z[45] or len(self.funcs) != z[46]:
+        return False  # (it made a class, or a function, that nothing here takes back: the program again)
+    read = list(self.ncand)
+    for k in new:
+        if k not in self.ncand or read.index(k) < z[48]:
+            return False  # (read before the body: the program's next pass narrows there too)
+    self.restore(t.fr)
+    for k in [k for k in self.building if k not in t.building]:
+        del self.building[k]
+    while len(self.making) > t.making:
+        self.making.pop()
+    for k in [k for k in self.specing if k not in t.specing]:
+        del self.specing[k]
+    gen_tried_back(self, t)
+    for k in new:
+        self.xwant[k] = True
+    self.wanted_here += 1
     self.xtry = t.previous
     return True
