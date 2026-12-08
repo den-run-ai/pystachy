@@ -86,7 +86,9 @@ object too), a `range` or a `collections.deque` (a subclass's object too, unless
 its own `__len__`, `__iter__` or `__getitem__`: a [deviation](compatibility.md#dynamic-any-opt-in-prototype));
 its items are read through `Any`, and since it may be a list, a nested sequence or class pattern
 needs `*_` there too ([test](../../tests/programs/inference/dynany_match_patterns.py),
-[deque](../../tests/programs/inference/dynany_match_deque.py)).
+[deque](../../tests/programs/inference/dynany_match_deque.py)). A NamedTuple whose class defines
+`__len__` matches by it; unless the pattern has `*_` or only wildcards, fields that do not then fit
+it raise CPython's `ValueError` before any subpattern runs ([test](../../tests/programs/inference/dynany_match_nt_len.py)).
 Literal and capture patterns can still consume dynamic `Any`. Boolean singleton patterns require concrete
 `bool` or dynamic `Any` when the subject could hold more than one scalar type. Existing
 equality and inference restrictions apply to value patterns and capture joins.
