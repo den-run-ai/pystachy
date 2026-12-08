@@ -3790,7 +3790,8 @@ def gen_dyn_body(self, key: str) -> None:
     # dense O<id>, which its DynType holds, or -1 for a builtin or function DynType, which takes
     # the rest), which LLVM can make a jump table, rather than a comparison with each class's
     # DynType in turn (#799). A subclass has a DynType of its own, so its case is exact too
-    arms = [x for x in self.dynclasses if self.dyn_supports(x, key, dunder, len(ps) - 1)]
+    own_classes = dyn_own_classes(self)
+    arms = [x for x in own_classes if self.dyn_supports(x, key, dunder, len(ps) - 1)]
     labels = [self.label() for x in arms]
     rest = self.label()
     if len(arms) > 0:
@@ -3804,7 +3805,7 @@ def gen_dyn_body(self, key: str) -> None:
             # (CPython's binary_op1 runs first the reflected method of a right operand of a strict
             # subclass, where it is that subclass's own and not c's)
             cm = self.classes[c].methods
-            for s in [x for x in self.dynclasses if x != c and self.derives(x, c) and r in self.classes[x].methods and (r not in cm or self.classes[x].methods[r] is not cm[r])]:
+            for s in [x for x in own_classes if x != c and self.derives(x, c) and r in self.classes[x].methods and (r not in cm or self.classes[x].methods[r] is not cm[r])]:
                 self.dyn_reflected(f, s, r, o, ps[1], "true")
             if c == COMPLEXC:
                 # (lib's complex takes numbers only: CPython's returns NotImplemented for an object of
@@ -3818,7 +3819,7 @@ def gen_dyn_body(self, key: str) -> None:
     if arith:
         # the reflected operation of the right operand's class (b.__radd__(a)), where a's has
         # none and is of another type (not of the same class, nor str for %, which formats b)
-        for c in [x for x in self.dynclasses]:
+        for c in own_classes:
             if r not in self.classes[c].methods:
                 continue
             ok = "true"
@@ -3849,6 +3850,21 @@ def gen_dyn_body(self, key: str) -> None:
     if ntarith:
         ps = dyn_nt_operands(self, key, own, ps)
     self.dyn_fallback(f, key, ps)
+
+
+def dyn_own_classes(self) -> list[str]:
+    # the boxed classes that a box's object may be an object of itself: not an enum class without
+    # members (lib's Enum and Flag among them), whose DynType is boxed only as the base of its
+    # members' classes', as neither CPython nor Pystachy makes an object of it. Its methods, which
+    # may read what only a class with members has (a flag's _flag_type_), are no case (#1939)
+    if "enum$Enum" not in self.classes:
+        return self.dynclasses
+    out: list[str] = []
+    for c in self.dynclasses:
+        g = c[: c.rfind("$") + 1] + "_pys_enum_" + c[c.rfind("$") + 1 :]
+        if not self.derives(c, "enum$Enum") or g in self.gtypes or g in self.mvars:
+            out.append(c)
+    return out
 
 
 def nt_operand(self, key: str) -> str:
