@@ -552,7 +552,7 @@ def gen_refl_type_value(self, v: Val) -> Val:
         # as Any holds it and the class's name gives it (#1932); NoneType's of None. Not of an
         # IntEnum's, StrEnum's or IntFlag's, whose members, which its calls give, cannot be Any)
         if v.v in self.nn or not self.refl_may_none(v):
-            return self.dyn_box(self.expr(self.enum_view(cs[0], self.line), ""))
+            return enum_type_value(self, cs[0])
         member = self.label()
         none = self.label()
         end = self.label()
@@ -562,7 +562,7 @@ def gen_refl_type_value(self, v: Val) -> Val:
         self.incoming(ph, self.refl_class_value("None").v, self.cur)
         self.br(end)
         self.place(member)
-        self.incoming(ph, self.dyn_box(self.expr(self.enum_view(cs[0], self.line), "")).v, self.cur)
+        self.incoming(ph, enum_type_value(self, cs[0]).v, self.cur)
         self.br(end)
         self.place(end)
         return Val(self.phi(ph), "dyn")
@@ -590,6 +590,27 @@ def gen_refl_type_value(self, v: Val) -> Val:
             self.err(problem)
     rec = self.refl_class_of(v, known)
     return Val(self.rt("pys_dyn_ref", "ptr", [f"ptr {self.rtdata('pys_dyntype_type')}", f"ptr {rec.v}"]), "dyn")
+
+
+def enum_type_value(self, c: str) -> Val:
+    # type() of a member of enum class c (enum_viewed): its EnumType object, which the module binds
+    # once it has made the class's members; before then, as a member's __init__ may take
+    # type(self), the class's record, as type() of another class's object gives it (its name and
+    # module CPython's class has: the names it binds, its members among them, are not yet bound)
+    g = self.expr(self.enum_view(c, self.line), "")
+    made = self.label()
+    early = self.label()
+    end = self.label()
+    ph = Ins("phi", "dyn", "")
+    self.cbr(self.ptr_cmp("==", g, Val("null", g.t)).v, early, made)
+    self.place(early)
+    self.incoming(ph, self.refl_class_value(c).v, self.cur)
+    self.br(end)
+    self.place(made)
+    self.incoming(ph, self.dyn_box(g).v, self.cur)
+    self.br(end)
+    self.place(end)
+    return Val(self.phi(ph), "dyn")
 
 
 def gen_refl_dynamic_type(self, v: Val) -> None:
@@ -620,7 +641,11 @@ def gen_refl_dynamic_type(self, v: Val) -> None:
         miss = self.label()
         self.cbr(self.ptr_cmp("==", typ, Val(self.dyntypes[c], "dyntype")).v, hit, miss)
         self.place(hit)
-        self.ret_(self.dyn_box(self.expr(self.enum_view(c, self.line), "")))
+        g = self.expr(self.enum_view(c, self.line), "")
+        made = self.label()
+        self.cbr(self.ptr_cmp("==", g, Val("null", g.t)).v, miss, made)  # (as enum_type_value)
+        self.place(made)
+        self.ret_(self.dyn_box(g))
         self.place(miss)
     box = Val(self.mload("dyn", self.maddr("dyntype", typ.v, "8")), "dyn")
     found = self.label()
