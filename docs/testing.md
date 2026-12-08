@@ -194,8 +194,8 @@ never substitute for gate evidence. `tools/python_int_optin.py --gate` invokes t
 
 `make dynany-graph` and `make python-int-graph` opt in whole import graphs rather than entry
 modules, with [`PYSTACHY_OPT_IN`](dynamic-any.md#opting-in-a-whole-program) and no source edits;
-`--graph lib` adds `lib/`. The dynamic `Any` sweep checks exact manifests
-(`tools/dynany_graph*_exceptions.json`). Both measure a possible default; neither is a
+`--graph lib` adds `lib/`. The dynamic `Any` sweep checks exact manifests of compiler
+diagnostics (`tools/dynany_graph*_exceptions.json`); a run-time failure always fails it. Both measure a possible default; neither is a
 verification stage.
 
 `build/verification.json` records each stage's result, duration and counts, plus the source

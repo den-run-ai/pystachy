@@ -20,7 +20,8 @@ every program still runs in the opted-in tree.
 
 --graph user opts in whole import graphs instead (#1208): no source changes, but PYSTACHY_OPT_IN=
 dynamic-any gives every module of each program the opt-in (docs/dynamic-any.md#opting-in-a-whole-program),
-against its own exact manifest; --graph lib gives it to Pystachy's lib/ modules too. A baseline rerun
+against its own exact manifest of compiler diagnostics (a run-time failure always fails); --graph lib
+gives it to Pystachy's lib/ modules too. A baseline rerun
 leaves the setting out. These sweeps measure what making dynamic Any the default would change; they
 are not verification steps.
 """

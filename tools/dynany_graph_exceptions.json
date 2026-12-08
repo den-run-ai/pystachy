@@ -1,4 +1,103 @@
 {
   "schema": 1,
-  "exceptions": []
+  "exceptions": [
+    {
+      "case": "tests/programs/apps/port_ordered_set_edges.py",
+      "mode": "jit",
+      "diagnostic": "tests/programs/apps/port_ordered_set_edges.py:103: error: a list[str] cannot become an Any value: its items are typed, and Any's containers hold Any items (make it a list[Any] from the start, or copy it)",
+      "reason": "OrderedSet.__eq__ takes Any, dynamic storage once ports/ordered_set opts in; the program's typed list[str] argument cannot cross into it.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/777"
+    },
+    {
+      "case": "tests/programs/apps/port_ordered_set_edges.py",
+      "mode": "aot",
+      "diagnostic": "tests/programs/apps/port_ordered_set_edges.py:103: error: a list[str] cannot become an Any value: its items are typed, and Any's containers hold Any items (make it a list[Any] from the start, or copy it)",
+      "reason": "OrderedSet.__eq__ takes Any, dynamic storage once ports/ordered_set opts in; the program's typed list[str] argument cannot cross into it.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/777"
+    },
+    {
+      "case": "tests/programs/apps/port_tomli_w_ini2toml.py",
+      "mode": "jit",
+      "diagnostic": "tests/programs/apps/port_tomli_w_ini2toml.py:16: error: expected dict[Any,Any], got dict[str,dict[str,str]]",
+      "reason": "tomli_w.dumps() takes Mapping[str, Any], dynamic storage once ports/tomli_w opts in; the program's typed dict[str, dict[str, str]] cannot cross into it.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/777"
+    },
+    {
+      "case": "tests/programs/apps/port_tomli_w_ini2toml.py",
+      "mode": "aot",
+      "diagnostic": "tests/programs/apps/port_tomli_w_ini2toml.py:16: error: expected dict[Any,Any], got dict[str,dict[str,str]]",
+      "reason": "tomli_w.dumps() takes Mapping[str, Any], dynamic storage once ports/tomli_w opts in; the program's typed dict[str, dict[str, str]] cannot cross into it.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/777"
+    },
+    {
+      "case": "tests/programs/apps/port_tomli_w_tables.py",
+      "mode": "jit",
+      "diagnostic": "tests/programs/apps/port_tomli_w_tables.py:9: error: expected dict[Any,Any], got dict[str,str]",
+      "reason": "tomli_w.dumps() takes Mapping[str, Any], dynamic storage once ports/tomli_w opts in; the program's typed dict[str, str] cannot cross into it.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/777"
+    },
+    {
+      "case": "tests/programs/apps/port_tomli_w_tables.py",
+      "mode": "aot",
+      "diagnostic": "tests/programs/apps/port_tomli_w_tables.py:9: error: expected dict[Any,Any], got dict[str,str]",
+      "reason": "tomli_w.dumps() takes Mapping[str, Any], dynamic storage once ports/tomli_w opts in; the program's typed dict[str, str] cannot cross into it.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/777"
+    },
+    {
+      "case": "tests/programs/apps/port_tomli_w_values.py",
+      "mode": "jit",
+      "diagnostic": "tests/programs/apps/port_tomli_w_values.py:42: error: expected dict[Any,Any], got dict[str,list[list[str]]]",
+      "reason": "tomli_w.dumps() takes Mapping[str, Any], dynamic storage once ports/tomli_w opts in; the program's typed dict[str, list[list[str]]] cannot cross into it.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/777"
+    },
+    {
+      "case": "tests/programs/apps/port_tomli_w_values.py",
+      "mode": "aot",
+      "diagnostic": "tests/programs/apps/port_tomli_w_values.py:42: error: expected dict[Any,Any], got dict[str,list[list[str]]]",
+      "reason": "tomli_w.dumps() takes Mapping[str, Any], dynamic storage once ports/tomli_w opts in; the program's typed dict[str, list[list[str]]] cannot cross into it.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/777"
+    },
+    {
+      "case": "tests/programs/generics/template_return_context_local.py",
+      "mode": "jit",
+      "diagnostic": "tests/programs/generics/template_return_context_local.py:9: error: expected list[float | int], got list[Any]",
+      "reason": "A mutated template-local heterogeneous list keeps dynamic storage instead of the concrete int-or-float list return context.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/782"
+    },
+    {
+      "case": "tests/programs/generics/template_return_context_local.py",
+      "mode": "aot",
+      "diagnostic": "tests/programs/generics/template_return_context_local.py:9: error: expected list[float | int], got list[Any]",
+      "reason": "A mutated template-local heterogeneous list keeps dynamic storage instead of the concrete int-or-float list return context.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/782"
+    },
+    {
+      "case": "tests/programs/inference/any_generator_variable.py",
+      "mode": "jit",
+      "diagnostic": "tests/programs/inference/any_generator_variable.py:11: error: expected Generator[Any], got Generator[int]",
+      "reason": "A typed Generator[int] value is assigned to a variable whose Generator[Any] annotation is dynamic storage; that typed-to-Any crossing is unsupported, as for the initialized form.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/777"
+    },
+    {
+      "case": "tests/programs/inference/any_generator_variable.py",
+      "mode": "aot",
+      "diagnostic": "tests/programs/inference/any_generator_variable.py:11: error: expected Generator[Any], got Generator[int]",
+      "reason": "A typed Generator[int] value is assigned to a variable whose Generator[Any] annotation is dynamic storage; that typed-to-Any crossing is unsupported, as for the initialized form.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/777"
+    },
+    {
+      "case": "tests/programs/inference/any_iterators.py",
+      "mode": "jit",
+      "diagnostic": "tests/programs/inference/any_iterators.py:59: error: expected list[Any], got list[int]",
+      "reason": "An iterator returns an existing typed list[int] through its now-dynamic list[Any] return annotation; that mutable layout crossing is unsupported.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/777"
+    },
+    {
+      "case": "tests/programs/inference/any_iterators.py",
+      "mode": "aot",
+      "diagnostic": "tests/programs/inference/any_iterators.py:59: error: expected list[Any], got list[int]",
+      "reason": "An iterator returns an existing typed list[int] through its now-dynamic list[Any] return annotation; that mutable layout crossing is unsupported.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/777"
+    }
+  ]
 }

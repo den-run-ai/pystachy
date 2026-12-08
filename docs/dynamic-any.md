@@ -142,8 +142,9 @@ would change across whole import graphs, which opting in entry modules undercoun
 is not a default either, and runs with it bypass the [program cache](program-cache.md).
 
 `make dynany-graph` runs the differential corpus this way in JIT and AOT, against the
-exact failures in `tools/dynany_graph_exceptions.json`; `DYNANY_GRAPH="--graph lib"`
-also opts in `lib/`, against `tools/dynany_graph_lib_exceptions.json`. `make
+exact compiler diagnostics in `tools/dynany_graph_exceptions.json`; `DYNANY_GRAPH="--graph lib"`
+also opts in `lib/`, against `tools/dynany_graph_lib_exceptions.json`. A program that
+fails when it runs has no exception row: it fails the sweep until it is fixed. `make
 python-int-graph` is the [promoting-int sweep](python-int.md) with the same scopes.
 Coverage: `tools/test_opt_in_setting.py`.
 
