@@ -588,6 +588,7 @@ from src.pystachy_compiler.class_values import (
     gen_class_value_unbox as class_values_class_value_unbox,
     gen_class_value_typed as class_values_class_value_typed,
     gen_class_value_kinds as class_values_class_value_kinds,
+    gen_class_value_templates as class_values_class_value_templates,
     gen_class_value_bases as class_values_class_value_bases,
     gen_class_value_builtin as class_values_class_value_builtin,
     gen_class_value_having as class_values_class_value_having,
@@ -5908,6 +5909,9 @@ class Gen:
 
     def class_value_kinds(self, c: str) -> list[str]:
         return class_values_class_value_kinds(self, c)
+
+    def class_value_templates(self, top: str) -> list[str]:
+        return class_values_class_value_templates(self, top)
 
     def class_value_bases(self, c: str, top: str) -> list[str]:
         return class_values_class_value_bases(self, c, top)

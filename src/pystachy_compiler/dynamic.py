@@ -3685,10 +3685,34 @@ def gen_dyn_body(self, key: str) -> None:
         return
     if key.startswith("isinstance."):
         # A template's specializations share its Python class but not its payload layout: the
-        # DynRefl their DynTypes hold (dyn_type_words). Only immutable descriptor
+        # DynRefl their DynTypes hold (dyn_type_words). An object of a class that derives from
+        # one (Sub(Box), IntBox(GBox[int])) is an instance of the template too, as typed code's
+        # tmpl_derives says: the box's DynType and its bases (DynType.base, which pys_dyn_isa's
+        # derives follows) are searched for the template's DynRefl. Only immutable descriptor
         # metadata is read here; in particular not typevalue() of an unrelated value.
-        rec = dyn_refl_word(self, self.dyn_typeof(o))
-        self.ret_(self.num_cmp("==", rec, Val(self.scalar_cast("ptrtoint", Val(dyn_refl(self, dunder), "%ptr"), "int"), "int")))
+        want = Val(self.scalar_cast("ptrtoint", Val(dyn_refl(self, dunder), "%ptr"), "int"), "int")
+        start = Val(self.dyn_typeof(o), "dyntype")
+        entry = self.cur
+        head = self.label()
+        step = self.label()
+        nxt = self.label()
+        hit = self.label()
+        miss = self.label()
+        self.br(head)
+        self.place(head)
+        walk = Ins("phi", "dyntype", "")
+        self.incoming(walk, start.v, entry)
+        t = Val(self.phi(walk), "dyntype")
+        self.cbr(self.ptr_cmp("==", t, Val("null", "dyntype")).v, miss, step)
+        self.place(step)
+        self.cbr(self.num_cmp("==", dyn_refl_word(self, t.v), want).v, hit, nxt)
+        self.place(nxt)
+        self.incoming(walk, self.mload("dyntype", self.maddr("dyntype", t.v, "4")), self.cur)
+        self.br(head)
+        self.place(hit)
+        self.ret_(Val("true", "bool"))
+        self.place(miss)
+        self.ret_(Val("false", "bool"))
         return
     if key == "module" or key == "qualname":
         dyn_type_text(self, o, key)
