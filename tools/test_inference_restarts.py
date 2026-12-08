@@ -204,6 +204,39 @@ class CorpusRecord(unittest.TestCase):
         self.assertIn("      1 join", summary)
         self.assertIn("of them 1 rounds from mark A, 0 from the start", summary)
 
+    def test_handlers_load_again_in_the_first_attempt(self):
+        # (a load that keeps optional imports' except clauses loads the program again before any of
+        # it compiles, driver.load_program: no restart. Where the program then does not compile, the
+        # trial ends and it compiles from the start keeping none, as before)
+        optional = ROOT / "tests/programs/optional"
+        rec, summary = self.record({name: (optional / name).read_text()
+                                    for name in ("optional_subclass_call.py", "optional_subclass_fallback.py")})
+        kept, fallback = rec["optional_subclass_call.py"], rec["optional_subclass_fallback.py"]
+        self.assertEqual((kept["status"], kept["attempts"], kept["restarts"]), (0, 1, []))
+        self.assertEqual(len(kept["final"]["handlers"]), 3)
+        self.assertEqual((fallback["status"], fallback["attempts"]), (0, 2))
+        self.assertEqual([found["cause"] for found in fallback["restarts"]], ["handlers-failed"])
+        self.assertEqual(fallback["final"]["handlers"], [])
+        self.assertIn("2 programs, 1 restarted, 1 restarts", summary)
+        self.assertIn("1 loaded again in their first attempt to keep optional-import handlers", summary)
+        # (and by the driver's own count, not the tool's: one Gen, two loads)
+        count = textwrap.dedent("""
+            import sys
+            sys.path.insert(0, sys.argv[1])
+            from src.pystachy_compiler import diagnostics, driver
+            made, loads = [], []
+            attempt_gen, program = driver.attempt_gen, driver.Loader.program
+            driver.attempt_gen = lambda *args: made.append(1) or attempt_gen(*args)
+            driver.Loader.program = lambda *args: loads.append(1) or program(*args)
+            path = sys.argv[2]
+            diagnostics.SRC = path
+            driver.compile_program(path, open(path).read(), driver.program_dirs(path, sys.argv[1]), "")
+            print(len(made), len(loads))
+        """)
+        result = subprocess.run([sys.executable, "-c", count, str(ROOT), str(optional / "optional_subclass_call.py")],
+                                cwd=ROOT, env=environment(), capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.stdout, "1 2\n", result.stdout + result.stderr)
+
     def test_oracle_compiles_once_from_the_final_facts(self):
         with tempfile.TemporaryDirectory() as directory:
             names = []

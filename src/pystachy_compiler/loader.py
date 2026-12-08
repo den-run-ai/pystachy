@@ -4899,7 +4899,8 @@ class Loader:
         # by a call, if a function of the program may raise ImportError. The site (a pass statement
         # where the try was) becomes an error where it is compiled. A subclass of ImportError, which
         # these do not find, may be raised by the statements after the imports: keep_site() finds
-        # where they keep the except clauses at run time, which a new load does (NeedHandlers)
+        # where they keep the except clauses at run time, which the driver's next load does
+        # (NeedHandlers, driver.load_program)
         back: dict[str, str] = {}  # what failing() found, by the failing module and the importing one
         fam: dict[str, bool] = {}  # (import_family(), once a site may need it)
         for i in range(len(self.sites)):
