@@ -780,14 +780,15 @@ def gen_raise_stmt(self, n: Node) -> None:
     if n.s == "init":
         # a module's raise of ImportError at its top level (Loader.init_raise()): under an optional
         # import (a "guard" in a uimport) the module returns, not imported, so that the importer's
-        # handler runs and a later import runs its code again
-        g = self.curfn.ll + ".guard"
+        # handler runs and a later import runs its code again (its guard flag, named apart from
+        # a submodule named guard as the done flag is: Gen.function_body)
+        g = self.curfn.ll + "$guard"
         self.global_var(g, "bool")
         l1 = self.label()
         l2 = self.label()
         self.cbr(self.mload('bool', g), l1, l2)
         self.place(l1)
-        self.mstore('bool', 'false', f'{self.curfn.ll}.done')
+        self.mstore('bool', 'false', f'{self.curfn.ll}$done')
         self.ret_(Val("null", "None"))
         self.place(l2)
     if name == "SystemExit":
