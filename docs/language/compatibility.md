@@ -411,10 +411,14 @@ operation on every other `Any` value compiles
 ([case](../../tests/deviations/dynany_unboxable_result.py),
 [others](../../tests/programs/inference/dynany_unboxable_arm_others.py)).
 `|` of a typed dict such as a `dict[str, int]` and an object of a class held in `Any` raises
-`NotImplementedError`, where CPython passes the dict itself to the object's `__or__` or `__ror__`;
-with a dict, a mapping proxy or a value that is no mapping it is CPython's
+`NotImplementedError`, where CPython passes the dict itself to the object's `__or__` or `__ror__`,
+as does `p | d` of a mapping proxy `p` held in `Any`, whose merge reads `d`'s items one by one;
+with a dict, a mapping proxy on the right or a value that is no mapping it is CPython's
 ([case](../../tests/deviations/dynany_typed_dict_or_object.py),
-[others](../../tests/programs/inference/dynany_mappingproxy_or.py)).
+[others](../../tests/programs/inference/dynany_mappingproxy_or.py)). In `x | d` of a dict `x`
+held in `Any`, a key's `__eq__` that adds a key to `d` mid-merge raises `RuntimeError` with
+CPython's message for iteration, not its "dict mutated during update"
+([case](../../tests/deviations/dynany_typed_dict_or_grow.py)).
 A sequence pattern of an `Any` subject does not match an object of a `deque` subclass whose class
 defines its own `__len__`, `__iter__` or `__getitem__`: CPython unpacks it through its iterator
 after `len()`, where items are read by index here, so it falls through to a later case

@@ -3472,10 +3472,12 @@ def gen_dyn_arith(self, op: str, a: Val, b: Val, inplace: bool = False) -> Val:
         return self.arith(op, pa, pb)
     if op == "|" and not inplace and (a.t == DYN) != (b.t == DYN):
         # (a dict that no Any value holds: see dyn_dict_or)
+        if a.t == DYN and self.drying == 0 and dyn_dict_converts(self, b):
+            return dyn_dict_or_right(self, a, b)
         if a.t == DYN:
-            b = dyn_dict_or(self, a, b)
+            b = dyn_dict_or(self, a, b, True)
         else:
-            a = dyn_dict_or(self, b, a)
+            a = dyn_dict_or(self, b, a, False)
     x = self.dyn_box(a)
     y = self.dyn_box(b)
     suffix = ".promote" if self.int_policy(self.line) else ""
@@ -3489,19 +3491,28 @@ KEEPS_NO_OPERAND: list[str] = ["pys_dyntype_none", "pys_dyntype_bool", "pys_dynt
                                "pys_dyntype_set", "pys_dyntype_frozenset", "pys_dyntype_dict"]
 
 
-def dyn_dict_or(self, o: Val, d: Val) -> Val:
-    # dict d, the other operand of | to Any value o, as an Any value can hold it, where its layout
-    # is no Any value's (a dict[str, int], which typed code shares): CPython's dict | passes d
-    # itself only to o's own method (its __ror__, or its __or__ where d is on the right). Where o is
-    # of a builtin type, whose | keeps no operand (a dict's makes a new dict, the others raise
-    # TypeError), or of a builtin type that lib writes in Python (OPAQUE: a mapping proxy's | is
-    # its dict's), the operation runs on a new dict of d's items as Any values (dyn_items_dict),
-    # which gives the same result; an object of another class, whose method would get the copy and
-    # not d, raises NotImplementedError where it runs. So a boxed class's | that takes such a dict,
-    # as MappingProxyType's does, no longer rejects | on every Any value (#1945)
+def dyn_dict_converts(self, d: Val) -> bool:
+    # is d a dict that no Any value holds, whose items | gives Any values (dyn_dict_or)
+    t = self.rec_type(d.t)
+    return self.dyn_boxable(t) != "" and dyn_items_dict(self, t)
+
+
+def dyn_dict_or(self, o: Val, d: Val, right: bool) -> Val:
+    # dict d, the other operand of | to Any value o (d on the right of it, or on the left), as an
+    # Any value can hold it, where its layout is no Any value's (a dict[str, int], which typed code
+    # shares): CPython's dict | passes d itself only to o's own method (its __ror__, or its __or__
+    # where d is on the right). Where o is of a builtin type whose | keeps no operand (a dict's
+    # makes a new dict, the others raise TypeError) or of a builtin type that lib writes in Python
+    # (OPAQUE), the operation runs on a new dict of d's items as Any values (dyn_items_dict),
+    # which gives the same result: on the left, d is copied before the merge reads o, as CPython's
+    # copies it, and a value that is no mapping reads no item. An object of another class, whose
+    # method would get the copy and not d, raises NotImplementedError where it runs; so does a
+    # mapping proxy with d on its right, whose merge reads d's items one by one (dyn_dict_or_right,
+    # where a key's __eq__ may change d), which the copy would not see. So a boxed class's | that
+    # takes such a dict, as MappingProxyType's does, no longer rejects | on every Any value (#1945)
     t = self.rec_type(d.t)
     why = self.dyn_boxable(t)
-    if why == "" or not dyn_items_dict(self, t):
+    if not dyn_dict_converts(self, d):
         return d  # (it boxes as it is, or is rejected where it does)
     if self.drying == 0:
         ot = Val(self.dyn_typeof(o), "dyntype")
@@ -3510,12 +3521,49 @@ def dyn_dict_or(self, o: Val, d: Val) -> Val:
             x = self.ptr_cmp("==", ot, Val(self.rtdata(k), "dyntype")).v
             r = x if r == "" else self.scalar("or", [Val(r, "bool"), Val(x, "bool")])
         # (a template's specializations by its predicate, which takes those boxed later too)
-        own = [c for c, ci in self.classes.items() if opaque_class(ci, self.libdir) and ci.origin == "" and (c in self.tmpl or c in self.dynclasses)]
+        own = [c for c, ci in self.classes.items() if opaque_class(ci, self.libdir) and ci.origin == "" and (c in self.tmpl or c in self.dynclasses) and not (right and ci.mod == "_pystachy_mappingproxy")]
         if len(own) > 0:
             r = self.scalar("or", [Val(r, "bool"), Val(self.dyn_test(o, own), "bool")])
         self.guard(self.scalar("xor", [Val(r, "bool"), Val("true", "bool")]),
                    f"NotImplementedError: | of a {typestr(t)} and an object held as an Any value is not supported here: {why}")
     return boxed_dict_items(self, Val(d.v, t))
+
+
+def dyn_dict_or_right(self, o: Val, d: Val) -> Val:
+    # o | d of Any value o and a dict d that no Any value holds (dyn_dict_converts) on its right.
+    # Where o holds a dict, CPython's dict | copies it and sets d's items in the copy one by one,
+    # each read where the merge reaches it (dict_merge), so that what a key's __eq__ changes in d
+    # during the merge is seen: so does the merge here, of d itself, its items boxed as they are
+    # set. Another o is dyn_dict_or's
+    t = self.rec_type(d.t)
+    line = self.line
+    live = self.label()
+    rest = self.label()
+    end = self.label()
+    ot = Val(self.dyn_typeof(o), "dyntype")
+    self.cbr(self.ptr_cmp("==", ot, Val(self.rtdata("pys_dyntype_dict"), "dyntype")).v, live, rest)
+    self.place(live)
+    u = self.dyn_payload(o, "dict[dyn,dyn]")
+    r = self.expr(mk("call", "", line, [mk("attr", "copy", line, [self.vnode(u)])]), "dict[dyn,dyn]")
+    key = made_var("__pys_or_key", line)
+    val = made_var("__pys_or_value", line)
+    pair = mk("tuple", "", line, [key, val])
+    items = mk("call", "", line, [mk("attr", "items", line, [self.vnode(Val(d.v, t))])])
+    self.listcomp(mk("listcomp", "", line, [pair, pair, items]), "dict[dyn,dyn]", "", r.v, None, "dict")
+    x = self.dyn_box(r)
+    done = self.cur
+    self.br(end)
+    self.place(rest)
+    suffix = ".promote" if self.int_policy(self.line) else ""
+    f = self.dyn_dispatcher("op" + str(BINOPS["|"]) + suffix, [DYN, DYN], DYN, BINDUNDERS["|"])
+    y = self.dyn_call(f, [o, self.dyn_box(dyn_dict_or(self, o, d, True))])
+    other = self.cur
+    self.br(end)
+    self.place(end)
+    ph = Ins("phi", DYN, "")
+    self.incoming(ph, x.v, done)
+    self.incoming(ph, y.v, other)
+    return Val(self.phi(ph), DYN)
 
 
 def gen_dyn_unary(self, op: str, v: Val) -> Val:

@@ -12,7 +12,6 @@ TypeError '|=' is not supported by mappingproxy; use '|' instead
 {'a': 1, 'b': 3, 'c': 4}
 {'b': 2, 'c': 4, 'a': 1}
 {'a': 1, 'b': 2, 'z': 9}
-{'z': 9, 'a': 1, 'b': 2}
 {'a': 1, 'b': 2, 1: 'one'}
 TypeError unsupported operand type(s) for |: 'dict' and 'int'
 TypeError unsupported operand type(s) for |: 'int' and 'dict'
