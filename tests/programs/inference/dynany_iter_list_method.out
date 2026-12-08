@@ -1,0 +1,10 @@
+['a', 'b'] [3, 1, 2] [Point(1, 2), Point(3, 4)]
+for a
+for b
+list_iterator a
+['b', 'c']
+StopIteration
+[1, 2, 3] 6 c abc [1, 3]
+[1, 2, 3] [(0, 'a'), (1, 'b'), (2, 'c')]
+list_iterator ['c', 'b', 'a'] ['c', 'b', 'a']
+[exit 0]

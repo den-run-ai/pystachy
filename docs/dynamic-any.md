@@ -759,7 +759,10 @@ instead of replacing its message as CPython does.
 Explicit special-method annotations follow typed declaration rules. If an iteration
 or length method cannot compile in the supported subset, calling it through `Any`
 raises an explicit unsupported-operation error. Boxing an unrelated instance does
-not invoke the body.
+not invoke the body. An `__iter__` or `__reversed__` annotated `-> Iterator[T]` that returns
+`iter()` of a list, as those of `lib/collections`' `Counter`, `OrderedDict`, `defaultdict` and
+`deque` do, runs through `Any` and gives a `list_iterator` over that list, as `iter()`,
+`reversed()` and `for` do in typed code (`dynany_iter_list_method.py`, `dynany_iter_list_lib.py`).
 
 Coverage: `dynany_iteration.py`, `dynany_iter_builtins.py`, `dynany_iter_range.py`,
 `dynany_iter_errors.py`, `dynany_iter_object.py`, `dynany_iter_sequence_fast.py`,
