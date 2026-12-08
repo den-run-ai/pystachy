@@ -945,6 +945,12 @@ lookup happens before argument evaluation, as CPython's `LOAD_ATTR` does. Each
 class's case binds arguments to its own parameters as a typed call would; a
 callable field is read first and passed to `callv.<shape>`.
 
+A class's case whose result cannot become an `Any` value (a typed container, an `IntEnum`
+member) raises `NotImplementedError` where it runs, naming the operation and the result, where
+CPython gives the result. The dispatcher's other cases compile, so the same operation on every
+other `Any` value runs (`tests/deviations/dynany_unboxable_result.py`,
+`tests/programs/inference/dynany_unboxable_arm_others.py`).
+
 Dispatch also covers supported methods of list, dict, str, tuple, int, bool and
 float. Their positional arity errors happen after argument evaluation. Keywords
 are accepted where typed code accepts them, including `list.sort()` and

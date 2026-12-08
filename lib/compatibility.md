@@ -2419,9 +2419,9 @@ others. A name the module lacks is a compile-time error
   compile-time error ([error test](../tests/errors/library/lib_inspect_empty_call.py)).
 - **A kind is a member, not an int.** `Parameter("x", 1)` is a compile-time error, where CPython
   looks the member up ([error test](../tests/errors/library/lib_inspect_kind_int.py)), and the
-  [limits of `IntEnum` members](#enum) apply: a parameter held as an `Any` value does not give
-  its `kind`, which `isinstance(value, inspect.Parameter)` or a typed variable does
-  ([error test](../tests/errors/library/lib_inspect_any_kind.py)).
+  [limits of `IntEnum` members](#enum) apply: reading the `kind` of a parameter held as an `Any`
+  value raises `NotImplementedError`, where `isinstance(value, inspect.Parameter)` or a typed
+  variable gives it ([deviation](../tests/deviations/dynany_unboxable_result.py)).
 - **Parameters are a list.** `Signature()` and `Signature.replace()` take a `list[Parameter]` or
   `None`, where CPython takes any iterable
   ([error test](../tests/errors/library/lib_inspect_parameters_tuple.py)). `parameters` is a
