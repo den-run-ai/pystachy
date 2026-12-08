@@ -445,6 +445,55 @@ def gen_dyn_class_object(self, v: Val) -> Val:
     return Val(self.phi(ph), "opt[type[object]]")
 
 
+def gen_dyn_class_issub(self, klass: Val, t: Node) -> Val:
+    # issubclass(klass, t) of Any value klass: the class object it holds (class_value_issub), or
+    # an enum class, its EnumType object (a _FlagType's), whose class derives from the classes
+    # and builtin classes CPython's does (#1927). t is evaluated once, before klass is checked,
+    # and a tuple's items are tested in order up to the first that klass derives from
+    items: list[Node] = []
+    for x in t.kids if t.kind == "tuple" else [t]:
+        named = x.kind == "name" and x.s not in self.ltype and (x.s in self.classes or (x.s == "object" and not self.bound("object")))
+        if t.kind == "tuple" and (x.kind == "tuple" or x.kind == "starred"):
+            self.err("issubclass() with a tuple inside its tuple of classes is not supported: list the classes in one tuple")
+        if named:
+            self.isinst_reads(x)
+        items.append(x if named else self.vnode(self.expr(x, "")))
+    held = mk("tuple", "", t.line, items) if t.kind == "tuple" else items[0]
+    end = self.label()
+    enum = self.label()
+    other = self.label()
+    found = Ins("phi", "bool", "")
+    self.cbr(self.dyn_call(self.dyn_dispatcher("enumclass", ["dyn"], "bool", ""), [klass]).v, enum, other)
+    self.place(other)
+    self.incoming(found, self.class_value_issub(self.dyn_class_object(klass), held).v, self.cur)
+    self.br(end)
+    self.place(enum)
+    for x in items:
+        if x.kind == "name":
+            target = "builtins.object" if x.s not in self.classes else x.s
+            one = self.dyn_call(self.dyn_dispatcher("enumsub." + target, ["dyn"], "bool", ""), [klass])
+        else:
+            o = self.expr(x, "")
+            if o.t.startswith("fn[b:"):
+                one = self.dyn_call(self.dyn_dispatcher("enumsub.builtins." + o.t[5:-1], ["dyn"], "bool", ""), [klass])
+            elif self.enum_view_class(o.t) != "":
+                one = self.dyn_call(self.dyn_dispatcher("enumsub." + self.enum_view_class(o.t), ["dyn"], "bool", ""), [klass])
+            elif o.t == "dyn" or is_clsval(unopt(o.t)) or o.t == "None":
+                one = self.dyn_call(self.dyn_dispatcher("enumsubv", ["dyn", "dyn"], "bool", ""), [klass, o])
+            else:
+                self.raise_("TypeError", self.sconst("issubclass() arg 2 must be a class, a tuple of classes, or a union"))
+                break
+        rest = self.label()
+        self.incoming(found, "true", self.cur)
+        self.cbr(one.v, end, rest)
+        self.place(rest)
+    else:
+        self.incoming(found, "false", self.cur)
+        self.br(end)
+    self.place(end)
+    return Val(self.phi(found), "bool")
+
+
 def gen_class_value_issub(self, k: Val, t: Node) -> Val:
     # issubclass(k, t) of class object k: t names an ordinary class, or is a class object, or a
     # tuple of them, one of which k derives from (every item is read before k is checked)

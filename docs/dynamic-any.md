@@ -1333,10 +1333,14 @@ can still need an explicit `list[Any]` destination.
   cannot be compiled raise `NotImplementedError`,
   where CPython gives a function, a property object or the value; they do not
   raise the `AttributeError` of a missing name. Assigning a class attribute
-  through a stored class, enum and NamedTuple classes' members, and the names
+  through a stored class, NamedTuple classes' members, and the names
   every class object has of `type` (`__doc__`, `__dict__`, `mro`) keep the
   dynamic lookup's `AttributeError`
-  (`tests/deviations/dynany_class_member_unsupported.py`).
+  (`tests/deviations/dynany_class_member_unsupported.py`). A stored enum class,
+  its `EnumType` object, gives its members and its names, and `issubclass()` of
+  it answers as CPython's; an `IntEnum`, `IntFlag`, `StrEnum` or `Flag` class's
+  member read so raises `NotImplementedError`
+  ([enum classes](../lib/compatibility.md#enum)).
 
 - Stored `type()` of an erased `Callable` held in `Any` raises
   `NotImplementedError`; its existing supported calls still work. Restoring the
