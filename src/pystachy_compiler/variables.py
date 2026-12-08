@@ -828,8 +828,9 @@ def gen_modchk(self, n: Node) -> None:
 
 def gen_ended_flag(self, mod: str) -> str:
     # the flag that module mod's code sets where it has run to its end (Gen.endread): False while
-    # it runs, and after it raised
-    g = f"@init.{mod}.ended"
+    # it runs, and after it raised. ($, which no module name holds, keeps it apart from the
+    # initializer of a submodule named ended, @init.<mod>.ended)
+    g = f"@init.{mod}$ended"
     if g not in self.impg:
         self.impg[g] = True
         self.global_var(g, "bool")

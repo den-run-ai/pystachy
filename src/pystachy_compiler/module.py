@@ -46,7 +46,7 @@ class Mod:
         self.done = False
         # whether code of a module that it imports, itself or through others, reads it as its
         # package's attribute (Loader.qmod): its code then records where it has run to its end
-        # (@init.<name>.ended), which CPython's import attaches it to its package at
+        # (@init.<name>$ended), which CPython's import attaches it to its package at
         self.endread = False
         self.at = 0  # (until done: the line of the top-level statement whose imports are being loaded)
         # the names only name = f(...) statements bind, with each f: a TypeVar if every f is typing's

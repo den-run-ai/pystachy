@@ -2066,7 +2066,7 @@ class Gen:
         # early, a function compiled early for a global's type: see ahead and early)
         self.inits: dict[str, FnInfo] = {}  # each module's top-level code, by module name
         self.mfile: dict[str, str] = {}  # each module's file, by module name
-        # the modules whose code records where it has ended (@init.<name>.ended), which code of a
+        # the modules whose code records where it has ended (@init.<name>$ended), which code of a
         # module they import reads as their package's attribute (Mod.endread, Gen.modchk)
         self.endread: dict[str, bool] = {}
         self.compiled: dict[str, bool] = {}  # the functions compiled so far, by their LLVM name
