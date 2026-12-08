@@ -5191,8 +5191,26 @@ def gen_dyn_return(self, f: FnInfo, r: Val) -> None:
         self.ret_(Val("null", "None"))
         return
     if f.ret == DYN and self.dyn_boxable(self.rec_type(r.t)) != "":
-        self.err(self.dyn_boxable(r.t))
+        # (a result that cannot become an Any value, of one case of a dispatcher that every Any
+        # value's operation of its kind calls: NotImplementedError where the case runs, rather than
+        # a compile-time error, which would reject the operation on lists, dicts and every other
+        # class's objects too (#1945))
+        why = self.dyn_boxable(r.t) if self.dyn_boxable(r.t) != "" else self.dyn_boxable(self.rec_type(r.t))
+        self.raise_("NotImplementedError", self.sconst(f"{dyn_op_name(self, f.name[4:])} through an Any value is not supported here: {why}"))
+        return
     self.ret_(self.dyn_box(r) if f.ret == DYN else self.coerce(r, f.ret))
+
+
+def dyn_op_name(self, key: str) -> str:
+    # the operation of dispatcher key, as NotImplementedError names it: an attribute read, a method
+    # call, or the special method or builtin it calls
+    if key.startswith("get."):
+        return f"reading .{key[4:]}"
+    if key.startswith("call."):
+        rest = key[5:]
+        return f"calling .{rest[: rest.find('.')] if '.' in rest else rest}()"
+    d = self.dynkeys[key] if key in self.dynkeys else ""
+    return d if d != "" else key
 
 
 def gen_dyn_builtin_methods(self, f: FnInfo, key: str, o: Val, args: list[Val]) -> None:
