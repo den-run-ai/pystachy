@@ -1,0 +1,19 @@
+False True True
+False True True
+False False False False
+False True False
+True True True True
+IntEnum False False True
+ReprEnum False False True
+StrEnum False False False
+Enum True True True
+Flag False False False
+IntFlag False False False
+int True False True
+str False True False
+object True True True
+Enum True True True
+Flag False True False
+IntEnum False False False
+True True False True False
+[exit 0]

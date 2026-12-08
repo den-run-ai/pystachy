@@ -962,7 +962,9 @@ as it makes dataclasses and `NamedTuple` classes ([test](../tests/programs/libra
   the class's, also held as an `Any` value
   ([test](../tests/programs/classes/dynany_enum_class_names.py)). There `issubclass()` finds
   the enum classes it derives from, `int` for an `IntEnum` or `IntFlag` and `str` for a
-  `StrEnum` ([test](../tests/programs/classes/dynany_enum_class_issubclass.py)), and `C.NAME`
+  `StrEnum` ([test](../tests/programs/classes/dynany_enum_class_issubclass.py)), but no
+  `IntEnum`, `StrEnum` or `ReprEnum` for a `C(int, Enum)` or `C(str, Enum)`, as in CPython
+  ([test](../tests/programs/classes/dynany_enum_mixin_issubclass.py)), and `C.NAME`
   gives a member ([test](../tests/programs/classes/dynany_enum_class_members.py)), but an
   `IntEnum`, `IntFlag`, `StrEnum` or `Flag` class's member read so raises
   `NotImplementedError` ([deviation](../tests/deviations/dynany_enum_class_member_unboxed.py)).
