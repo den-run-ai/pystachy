@@ -1088,7 +1088,7 @@ are required before promotion. `make verify` keeps the standard tier.
 | `PYSTACHY_GC` | `off` disables collection; `stats` prints a summary at exit |
 | `PYSTACHY_GC_MIN=N` | Make the allocation window between collections at least N MiB (1 to 2<sup>20</sup>) instead of 32: more memory for fewer collections, or the reverse ([#650](https://github.com/den-run-ai/pystachy/issues/650)). Pointer-free large objects can still start a collection sooner (see [start-up and memory](performance.md#start-up-and-memory)) |
 | `PYSTACHY_JOBS` | Parallelism for the test runner and IR tools |
-| `PYSTACHY_CASE_TIMES=FILE` | The test runner appends each case's milliseconds to `FILE`, from which `tools/case_weights.py` balances verification's shards; `tests/verify.sh` sets its own |
+| `PYSTACHY_CASE_TIMES=FILE` | The test runner appends each case's milliseconds to `FILE` as it finishes, from which `tools/case_weights.py` balances verification's shards; `tests/verify.sh` sets its own |
 
 For AddressSanitizer builds, set `ASAN_OPTIONS=detect_stack_use_after_return=0`: its fake stack
 is outside the collector's scanned stack. `PYSTACHY_CFLAGS=-fsanitize=address` instruments

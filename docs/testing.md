@@ -64,8 +64,9 @@ tests/run.sh ./pystachy jit tests/programs/library/lib_fnmatch.py
 
 `PYSTACHY_JOBS` controls test workers; the default is one per CPU. Full verification retains
 all coverage even when CI distributes the work across jobs. `PYSTACHY_CASE_TIMES=FILE` makes
-`tests/run.sh` append each case's wall-clock milliseconds to `FILE` (`MILLISECONDS CASE`, with GNU
-`date`), which [the shards' weights](#continuous-integration) are made from.
+`tests/run.sh` append each case's wall-clock milliseconds to `FILE` as the case finishes
+(`MILLISECONDS CASE`, with GNU `date`), so a run that is killed keeps the times of the cases it
+finished; [the shards' weights](#continuous-integration) are made from them.
 
 The ordinary corpus enables the IR checker and therefore exercises uncached JIT.
 `make test-program-cache` separately verifies default misses and hits, requiring

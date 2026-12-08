@@ -27,9 +27,9 @@
 # no other worker has claimed (mkdir is atomic); the report lists them in the same order whatever
 # the number of workers. Worker 0 runs in this shell and is the only one to take the cases about
 # SIGINT: the other workers are asynchronous jobs, which start with SIGINT ignored.
-# PYSTACHY_CASE_TIMES=FILE appends a line "MILLISECONDS CASE" for each case, in the report's order: the
-# wall-clock time its worker took (needs GNU date's %N; tools/case_weights.py turns such files into the
-# weights that balance tests/corpus.sh's shards).
+# PYSTACHY_CASE_TIMES=FILE appends a line "MILLISECONDS CASE" as each case finishes, so a run that is
+# killed keeps the times of the cases it finished: the wall-clock time its worker took (needs GNU date's
+# %N; tools/case_weights.py turns such files into the weights that balance tests/corpus.sh's shards).
 # Mode wasm (experimental, wasm/README.md) builds each program for wasm32-wasi through LLVM and runs it
 # under Node's WASI; mode wasm-tir emits it from its typed IR module without LLVM (wasm/tir_wasm.py),
 # through LLVM where the emitter refuses it (WASM_TIR_LOG names which).
@@ -197,7 +197,8 @@ worker() {
             *) program "$t" ;;
           esac
         } > "$T/$i.log" 2>&1
-        [ -z "$TIMES" ] || echo $((($(date +%s%N) - t0) / 1000000)) > "$T/$i.ms"
+        # one append per finished case (as tools/irsame.sh): no worker rewrites another's line
+        [ -z "$TIMES" ] || printf '%s %s\n' "$((($(date +%s%N) - t0) / 1000000))" "$t" >> "$TIMES"
         echo "$pass $fail" > "$T/$i.n"
       }
     fi
@@ -237,7 +238,6 @@ for t; do
     if [ ! -f "$T/$i.log" ] || [ -s "$T/$i.log" ]; then cat "$T/$i.log"; fi
     read -r p f < "$T/$i.n"
     pass=$((pass + p)); fail=$((fail + f))
-    if [ -n "$TIMES" ] && [ -f "$T/$i.ms" ] && read -r ms < "$T/$i.ms"; then printf '%s %s\n' "$ms" "$t" >> "$TIMES"; fi
   else
     fail=$((fail + 1)); echo "FAIL $t: no result (its worker died)"
   fi
