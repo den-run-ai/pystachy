@@ -4030,13 +4030,25 @@ def dyn_enum_class_issub(self, key: str, o: Val, ps: list[Val]) -> None:
 
 def enum_class_derives(self, e: str, target: str) -> bool:
     # does enum class e derive from class target (builtins.<b>: builtin class b), as CPython's
-    # does: an IntEnum's or IntFlag's from int, a StrEnum's from str (class_value_chain's records)
+    # does: an IntEnum's or IntFlag's from int, a StrEnum's from str (class_value_chain's records),
+    # and an enum class of int or str and Enum from neither IntEnum, StrEnum nor ReprEnum
     if target == "builtins.object":
         return True
     if target == "builtins.int" or target == "builtins.str":
         kinds = ["enum$IntEnum", "enum$IntFlag"] if target == "builtins.int" else ["enum$StrEnum"]
         return any(k in self.classes and self.derives(e, k) for k in kinds)
-    return not target.startswith("builtins.") and self.derives(e, target)
+    return not target.startswith("builtins.") and self.derives(e, target) and target not in enum_mixin_hidden(self, e)
+
+
+def enum_mixin_hidden(self, e: str) -> list[str]:
+    # the classes that the compiler puts between an enum class of int or str and Enum (class
+    # C(int, Enum) or C(str, Enum), which the loader derives from lib/enum.py's _IntMixin or
+    # _StrMixin): the mixin, IntEnum or StrEnum, and ReprEnum, none of which CPython's C derives
+    # from (typed isinstance() of a member and one of them is a compile-time error, expressions.py)
+    for m in ["enum$_IntMixin", "enum$_StrMixin"]:
+        if m in self.classes and self.derives(e, m):
+            return [k for k in self.classes if self.derives(m, k) and not self.derives("enum$Enum", k)]
+    return []
 
 
 def dyn_enum_class_issub_value(self, e: str, views: list[str], o: Val, a: Val) -> None:
@@ -4050,7 +4062,12 @@ def dyn_enum_class_issub_value(self, e: str, views: list[str], o: Val, a: Val) -
     self.place(rec)
     k = Val(boxed_class_record(self, a, "type[object]"), "type[object]")
     out = Val("false", "bool")
-    for r in self.class_value_chain(e, "object"):
+    # (and the records of the enum classes without members that e derives from, Enum's among
+    # them, whose class objects are records: not those an enum class of int or str and Enum
+    # derives from only here, enum_mixin_hidden)
+    hidden = enum_mixin_hidden(self, e)
+    bases = [self.refl_record(b) for b in self.class_value_bases(e, "enum$Enum") if b != e and b not in hidden]
+    for r in self.class_value_chain(e, "object") + bases:
         same = self.ptr_cmp("==", k, Val(r, k.t))
         out = same if out.v == "false" else Val(self.scalar("or", [out, same]), "bool")
     self.ret_(out)
