@@ -5,7 +5,7 @@ from src.pystachy_compiler.builtin_bases import BITER, bfamily
 from src.pystachy_compiler.utils import clsof, is_union, umembers
 from src.pystachy_compiler.diagnostics import int_lists
 from src.pystachy_compiler.dynamic import enum_class_derives
-from src.pystachy_compiler.class_values import ISSUB_ARG1, ISSUB_ARG2, issub_nonnull, issub_nullable
+from src.pystachy_compiler.class_values import ISSUB_ARG1, ISSUB_ARG2, enum_meta, enum_meta_value, issub_nonnull, issub_nullable
 from src.pystachy_compiler.frames import IterArg, Reduce
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname
 from src.pystachy_compiler.lexer import Lexer, codepoint, utf8len
@@ -694,6 +694,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             return self.refl_type_value(tv)
         if tv.t == "exc" or (tv.t in self.classes and self.classes[tv.t].exc != ""):
             self.err(f"unsupported call type({tv.t}): type(e) of an exception is supported as type(e).__name__ (and isinstance(e, C) tests its class)")
+        if enum_meta(self, unopt(tv.t)):
+            return enum_meta_value(self, tv, self.knownobj(args[0]))  # (an enum class's: CPython's EnumType)
         if self.class_value_named(tv.t) or (is_union(unopt(tv.t)) and self.class_value_objects(tv.t)):
             return self.class_value_of(tv, self.knownobj(args[0]))  # (an object's class: its class object, class_values.py)
         return self.class_value_type(tv, self.knownobj(args[0]))  # (another value's: its builtin class's)
