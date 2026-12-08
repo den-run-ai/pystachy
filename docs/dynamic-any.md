@@ -792,7 +792,7 @@ boundaries documented below and under [Deviations](#deviations).
 | Iteration | `iter()`, `next()` with an optional default, and `reversed()`; see [Iteration](#iteration) |
 | Strings | `str.join()` and supported builtin methods |
 | Type queries | `type(x).__name__`, `__qualname__`, `__module__`, `type(x) is C` and `type(x) == type(y)` |
-| `match` | Value, singleton and capture patterns; sequence patterns of a list, tuple or `range`, and dataclass patterns, as [structural patterns](language/semantics.md#structural-patterns) describe |
+| `match` | Value, singleton and capture patterns; sequence patterns of a list, tuple, `range` or `deque`, and dataclass patterns, as [structural patterns](language/semantics.md#structural-patterns) describe |
 
 For example, `int / int` and `2 ** -1` return floats, `True & False` returns a bool,
 and mixed int/float comparisons are exact. Errors retain Python wording, such as

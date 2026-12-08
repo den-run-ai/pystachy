@@ -1,0 +1,21 @@
+deque empty
+deque ends with 5
+deque 1 then 2
+deque pair 7 8
+deque first 1 rest [2, 3, 4, 5]
+deque from 2 to 9
+deque ends with 6
+deque pair a b
+deque ends with s
+deque pair 2 3
+str other 'ab'
+dict other {'k': 1}
+list 1 then 2
+tuple from 3 to 9
+int other 3
+NoneType other None
+10 20 [30] 40 list
+10 [20, 30, 40] list
+[10, 20, 30, 40] list
+five, last 50
+[exit 0]

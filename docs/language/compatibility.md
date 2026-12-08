@@ -404,6 +404,11 @@ names' limits on class objects and on new attributes stay
 typed `vars()` does not know, or of one holding a typed container that cannot become an `Any`
 value raise `NotImplementedError`, where CPython gives its `__dict__`
 ([cases](../../tests/deviations/dynany_vars_limits.py)).
+A sequence pattern of an `Any` subject does not match an object of a `deque` subclass whose class
+defines its own `__len__`, `__iter__` or `__getitem__`: CPython unpacks it through its iterator
+after `len()`, where items are read by index here, so it falls through to a later case
+([cases](../../tests/deviations/dynany_match_deque_override.py),
+[unparameterized subclass](../../tests/deviations/dynany_match_deque_template.py)).
 `isinstance(x, k)` where `Any` value `k` holds a tuple of classes raises `NotImplementedError`,
 where CPython tests each class; the tuple written as the argument is supported
 ([case](../../tests/deviations/dynany_isinstance_any_tuple.py)).
