@@ -451,6 +451,12 @@ frames below its handler. The runtime and the compiler's wrappers have no lines 
 frames. Chained exceptions' tracebacks, CPython's `~^` markers, JIT code, macOS and
 `PYSTACHY_DEBUG_LINES=0` print the last line alone.
 
+On 64-bit Linux, an exception's forced unwind that stops before the stack's end is reported
+before its last line, as `pystachy: internal error: an exception's unwinding stopped short`
+with where it stopped and where a second walk stops (#1924).
+libgcc ends a walk at a frame that no FDE covers as it ends one at the stack's end, so a `try`
+past that frame would not catch the exception; the program then ends as before.
+
 A directly emitted WebAssembly program has no return addresses or DWARF. Its Node host reads
 the engine's stack instead: a raise of a new exception asks it to keep the stack, and the
 report asks for the program's frames, each as the module offset of its call. The emitter's
