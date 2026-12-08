@@ -26,6 +26,7 @@ from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, own_name, owner, retoken, short
+from src.pystachy_compiler.patterns import nt_unpack_misfits
 from src.pystachy_compiler.reflection import RF_DATACLASS, comparison_dict_guard, refl_record_key, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
 from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
 from src.pystachy_compiler.syntax import WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
@@ -3803,6 +3804,24 @@ def gen_dyn_body(self, key: str) -> None:
             self.cbr(self.ptr_cmp("==", Val(self.dyn_typeof(o), "dyntype"), Val(self.dyntypes[c], "dyntype")).v, hit, nxt)
             self.place(hit)
             self.ret_(Val("false", "bool"))
+            self.place(nxt)
+        self.ret_(Val("true", "bool"))
+        return
+    if key.startswith("ntunpack."):
+        # (no class's own operation: CPython's ValueError where a sequence pattern of the key's
+        # items besides any star (".star") unpacks the fields of an object whose class's __len__
+        # let it match (nt_unpack_misfits); true else)
+        spec = key[len("ntunpack.") :]
+        star = spec.endswith(".star")
+        n = int(spec[: -len(".star")] if star else spec)
+        for c in nt_unpack_misfits(self, self.dynclasses, n, star):
+            hit = self.label()
+            nxt = self.label()
+            self.cbr(self.ptr_cmp("==", Val(self.dyn_typeof(o), "dyntype"), Val(self.dyntypes[c], "dyntype")).v, hit, nxt)
+            self.place(hit)
+            k = len(self.classes[c].fields)
+            more = f"at least {n}" if star else f"{n}"
+            self.raise_("ValueError", self.sconst(f"too many values to unpack (expected {n})" if k > n else f"not enough values to unpack (expected {more}, got {k})"))
             self.place(nxt)
         self.ret_(Val("true", "bool"))
         return
