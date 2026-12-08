@@ -201,6 +201,8 @@ def prepare(cmd: str, source: str, me: str, home: str, dirs: list[str], llvm: st
         reason = "custom CFLAGS"
     elif any(os.getenv(k, "") != "" for k in ["PYSTACHY_IRCHECK", "PYSTACHY_IRFX"]):
         reason = "compiler diagnostics requested"
+    elif os.getenv("PYSTACHY_DYNAMIC_ANY_FALLBACK", "") == "1":
+        reason = "dynamic Any fallback requested"  # (its warnings come from the frontend: diagnostics.Fallback)
     elif any(os.getenv(k, "") != "" for k in BUILD_ENV):
         reason = "custom build environment"
     elif not os.path.exists("/proc/cpuinfo") or not os.path.isfile("/usr/bin/ld"):

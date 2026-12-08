@@ -806,7 +806,7 @@ def gen_modchk(self, n: Node) -> None:
             # (a submodule that imports this code's module, read as its package's attribute while
             # its code has started and not ended, as in a circular import: CPython's import has not
             # attached it to its package yet)
-            started = Val(self.mem_load(Val(f"@init.{p[0]}.done", "&bool")).v, "bool")
+            started = Val(self.mem_load(Val(f"@init.{p[0]}$done", "&bool")).v, "bool")
             running = Val(self.scalar("xor", [Val(self.mem_load(Val(self.ended_flag(p[0]), "&bool")).v, "bool"), Val("true", "bool")]), "bool")
             self.guard(self.scalar("and", [started, running]), f"AttributeError: cannot access submodule '{p[1]}' of module '{p[0][: p[0].rfind('.')]}' (most likely due to a circular import)")
             continue
@@ -823,7 +823,7 @@ def gen_modchk(self, n: Node) -> None:
             un = f"NameError: cannot access free variable '{p[1]}' where it is not associated with a value in enclosing scope"
         elif p[2] == "L":
             un = f"UnboundLocalError: cannot access local variable '{p[1]}' where it is not associated with a value"
-        flag = f"@init.{p[0]}.done" if p[2] == "A" else self.imp_flag(p[0], p[2] == "G" or p[2] == "M" or p[2] == "I")
+        flag = f"@init.{p[0]}$done" if p[2] == "A" else self.imp_flag(p[0], p[2] == "G" or p[2] == "M" or p[2] == "I")
         self.guard(self.scalar('xor', [Val(self.mem_load(Val(flag, '&bool')).v, 'bool'), Val('true', 'bool')]), un)
 
 def gen_ended_flag(self, mod: str) -> str:

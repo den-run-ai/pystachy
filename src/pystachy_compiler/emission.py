@@ -2,6 +2,7 @@
 from __future__ import annotations
 from src.pystachy_compiler.utils import is_union, unionnames
 from src.pystachy_compiler.bigints import narrows
+from src.pystachy_compiler import diagnostics
 from src.pystachy_compiler.diagnostics import ClassBoxes, NeedHierarchy, Rejoin, fail, int_lists
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.ircheck import CONSTRAINT_PARTS, held_none, native_type, placeholder, ref_type, value_view
@@ -44,6 +45,7 @@ from src.pystachy_compiler.utils import (
 
 
 def gen_err(self, msg: str) -> None:
+    said = msg  # (as a declaration's deferred error spells it: bad_declaration)
     if self.xtry != "":
         # A comparison specialization may decline on the next pass. An unsupported
         # iteration protocol instead gets an explicit runtime-error arm; unused
@@ -104,7 +106,23 @@ def gen_err(self, msg: str) -> None:
         # (a recursive alias's edge is the alias, as typestr writes it; the message may quote the
         # program's text, getattr(o, "rec[1]"), which only an alias's own name could match)
         msg = msg.replace("rec[" + name + "]", short(name))
-    fail(msg, self.line, self.making)
+    fail(msg, self.line, self.making, bad_declaration(self, said) if diagnostics.FALLBACK else 0)
+
+
+def bad_declaration(self, msg: str) -> int:
+    # the line of the class, function or method of the program that was found unsupported where it
+    # was declared and whose error, msg, code reports where it uses it (a .bad); 0 if none is. A
+    # module falls back to dynamic Any for it (diagnostics.fail's cause, #1529)
+    for ci in self.classes.values():
+        if ci.bad == msg:
+            return ci.node.line
+        for m in ci.methods.values():
+            if m.bad == msg:
+                return m.node.line
+    for f in self.funcs.values():
+        if f.bad == msg:
+            return f.node.line
+    return 0
 
 def gen_save(self) -> Frame:
     fr = Frame(self.curfn, self.fn, self.blk)
