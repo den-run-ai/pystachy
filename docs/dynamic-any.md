@@ -1343,9 +1343,18 @@ can still need an explicit `list[Any]` destination.
   dynamic lookup's `AttributeError`
   (`tests/deviations/dynany_class_member_unsupported.py`).
 
-- Stored `type()` of an erased `Callable` held in `Any` raises
-  `NotImplementedError`; its existing supported calls still work. Restoring the
-  original callable's identity remains tracked by #858.
+- `type()` of a `Callable` held in `Any` is the type of what the `Callable` was made
+  from: `function` for a def, lambda or closure, `method` for a bound method,
+  `builtin_function_or_method` for a builtin function or a builtin type's bound method
+  (`",".join`), `type` for a builtin class and `method_descriptor` for a builtin type's
+  method read through it (`str.lower`). The `Callable`'s code, an adapter made for one
+  kind of function value, tells them apart, so neither its box nor the typed `Callable`
+  records more. This holds for `type()` values, for comparisons in modules that opt in or
+  not, and for `__name__` and `__qualname__`
+  (`tests/programs/inference/dynany_callable_kind.py`,
+  `tests/programs/inference/dynany_callable_kind_unopted.py`, #1922). A `lib/` function
+  written in Python is a `function`, as when it is boxed directly, where CPython's may be
+  builtin. Restoring the original callable's identity remains tracked by #858.
 
 - printf-style `%` formats `Any` values as CPython does: an `Any` right operand is a tuple's
   items, a mapping's keys or one argument as the run time finds it, a number conversion takes an

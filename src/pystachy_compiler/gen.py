@@ -164,6 +164,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_fn_box as dynamic_dyn_fn_box,
     gen_dyn_fn_takes as dynamic_dyn_fn_takes,
     gen_dyn_fn_type as dynamic_dyn_fn_type,
+    gen_dyn_kind_type as dynamic_dyn_kind_type,
     gen_dyn_fresh as dynamic_dyn_fresh,
     gen_dyn_packed_fixed as dynamic_dyn_packed_fixed,
     gen_declined_at as dynamic_declined_at,
@@ -382,6 +383,11 @@ from src.pystachy_compiler.reflection import (
     gen_refl_type_attr as reflection_refl_type_attr,
     gen_refl_type_operand as reflection_refl_type_operand,
     gen_refl_dyn_type_cmp as reflection_refl_dyn_type_cmp,
+    gen_refl_callable_source as reflection_refl_callable_source,
+    gen_refl_callable_kinds as reflection_refl_callable_kinds,
+    gen_refl_callable_kind as reflection_refl_callable_kind,
+    gen_refl_callable_dyntype as reflection_refl_callable_dyntype,
+    gen_refl_callable_type as reflection_refl_callable_type,
     gen_refl_type_cmp as reflection_refl_type_cmp,
     gen_refl_derived_only as reflection_refl_derived_only,
     gen_refl_replace_changes as reflection_refl_replace_changes,
@@ -2907,6 +2913,9 @@ class Gen:
     def dyn_fn_type(self, ft: str) -> str:
         return dynamic_dyn_fn_type(self, ft)
 
+    def dyn_kind_type(self, name: str) -> str:
+        return dynamic_dyn_kind_type(self, name)
+
     def dyn_fn_box(self, v: Val) -> Val:
         return dynamic_dyn_fn_box(self, v)
 
@@ -2992,6 +3001,21 @@ class Gen:
 
     def refl_dyn_type_cmp(self, n: Node) -> Val:
         return reflection_refl_dyn_type_cmp(self, n)
+
+    def refl_callable_source(self, ft: str) -> int:
+        return reflection_refl_callable_source(self, ft)
+
+    def refl_callable_kinds(self) -> dict[str, int]:
+        return reflection_refl_callable_kinds(self)
+
+    def refl_callable_kind(self, c: Val) -> Val:
+        return reflection_refl_callable_kind(self, c)
+
+    def refl_callable_dyntype(self, v: Val) -> None:
+        reflection_refl_callable_dyntype(self, v)
+
+    def refl_callable_type(self, v: Val) -> str:
+        return reflection_refl_callable_type(self, v)
 
     def refl_type_cmp(self, n: Node) -> Val | None:
         return reflection_refl_type_cmp(self, n)
