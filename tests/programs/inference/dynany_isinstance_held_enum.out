@@ -1,0 +1,21 @@
+T.T...T.. True
+.TTT..T.. True
+.TTT..T.. True
+.....TT.T True
+....T.T.. True
+.....TT.. True
+......TT. True
+......T.. True
+[False, True, False, False]
+[False, True, False, False]
+[False, True, False, False]
+[True, True, False, True]
+[False, True, False, False]
+[True, True, False, False]
+[False, True, True, False]
+[False, True, False, False]
+True True True True True
+TypeError isinstance() arg 2 must be a type, a tuple of types, or a union ['f Color', 'f int']
+TypeError isinstance() arg 2 must be a type, a tuple of types, or a union ['f Color', 'f NoneType']
+TypeError isinstance() arg 2 must be a type, a tuple of types, or a union ['f Color', 'f Color']
+[exit 0]

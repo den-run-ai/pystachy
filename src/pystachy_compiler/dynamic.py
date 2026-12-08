@@ -3073,9 +3073,29 @@ def gen_dyn_seq_regular(self, v: Val) -> str:
     return ""
 
 
+def dyn_isinst_held(self, v: Val, c: Node) -> Val:
+    # isinstance(v, c) of a dyn v and a c that may hold a class as a value (an Any value, an item
+    # of a list[Any], type(y), a class object): whether v's class is c's or derives from it, as
+    # issubclass(type(v), c) answers (#1957). c is evaluated after v; a value that holds no class
+    # raises isinstance()'s TypeError, and a tuple held as an Any value its NotImplementedError
+    # (class_value_held)
+    o = self.expr(c, "")
+    if o.t != "dyn":
+        o = self.dyn_box(o)  # (a class value: as an Any value holds it)
+    self.unwrap(self.class_value_held(o), "TypeError: isinstance() arg 2 must be a type, a tuple of types, or a union")
+    klass = self.refl_type_value(v)
+    if any(ci.node.line in ENUMCLASSES for ci in self.classes.values()):
+        return self.dyn_class_issub(klass, self.vnode(o))  # (which may be an enum class: class_values.py)
+    return self.class_value_issub(self.dyn_class_object(klass), self.vnode(o))
+
+
 def gen_dyn_isinst(self, v: Val, c: Node) -> Val:
     # isinstance(v, c) for a dyn v
     ts = self.dyn_isinst_types(c)
+    if "" in ts and c.kind != "tuple" and not (c.kind == "binop" and c.s == "|") and self.dyn_policy(self.line):
+        ct = unopt(self.dry(c))
+        if ct == "dyn" or is_clsval(ct):
+            return dyn_isinst_held(self, v, c)
     if "" in ts:
         self.err("isinstance() of an Any value is only supported with builtin types, classes, None and tuples of them")
     if len(ts) > 0 and ts[-1] == NOTYPE:
