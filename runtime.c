@@ -5667,22 +5667,25 @@ static _Noreturn NOMERGE void uncaught(Exc *e) {   /* as pys_raise, pys_exit and
 }
 /* An unwind that stops short (#1924). A forced unwind that no landing pad takes walks to the
    stack's end: the C library's first frame (_start, and a thread's start) leaves its return address
-   undefined, so libgcc's last frame has IP 0, and _Unwind_ForcedUnwind returns _URC_END_OF_STACK.
-   libgcc ends the walk the same way at a frame that no FDE covers, which it cannot unwind (its
-   FDEs come from __register_frame for JIT code, and from the loaded objects' PT_GNU_EH_FRAME for
-   the rest), and returns another code when a personality routine fails: a try in a frame past
-   that point would not catch the exception, and the program would end as though none did. So the
-   walk notes where it ends (only there: a raise that a handler takes pays nothing per frame), and
-   a walk that ends at another IP, or with another code, is reported on stderr before the
-   exception's own report: where it stopped, with the object it is in (dl_iterate_phdr) and its
-   offset there, and where a second walk from here (_Unwind_Backtrace, which finds FDEs as the
-   first did) stops, after how many frames and the frame it stops after, which tells a lookup
-   that fails each time from one that failed once. Then the program ends as it did. Elsewhere
-   (macOS's unwinder, WebAssembly) the end of a walk is not checked. */
-#if defined(__linux__) && defined(__LP64__)
-static struct { uintptr_t ip, cfa, inner; I n; } uw;   /* where a walk ended; the second's frame before, frames */
-static void uw_begin(void) { uw.ip = uw.cfa = 0; }
-__attribute__((noinline, cold)) static void uw_end(struct _Unwind_Context *ctx) { uw.ip = _Unwind_GetIP(ctx); uw.cfa = _Unwind_GetCFA(ctx); }
+   undefined, so the last frame has IP 0, and the unwinder calls the stop function there with
+   _UA_END_OF_STACK. libgcc ends the walk the same way at a frame that no FDE covers, which it cannot
+   unwind (its FDEs come from __register_frame for JIT code, and from the loaded objects'
+   PT_GNU_EH_FRAME for the rest), but with that frame's IP, and returns early when a personality
+   routine fails: a try in a frame past that point would not catch the exception, and the program
+   would end as though none did. So the walk notes where it ends (only there: a raise that a
+   handler takes pays nothing per frame), and a walk that ends at another IP, or that does not
+   reach an end, is reported on stderr before the exception's own report: where it stopped, with
+   the object it is in (dl_iterate_phdr) and its offset there, and where a second walk from here
+   (_Unwind_Backtrace, which finds FDEs as the first did) stops, after how many frames and the frame
+   it stops after, which tells a lookup that fails each time from one that failed once. Then the
+   program ends as it did. The code the walk returns is not read: libgcc's is _URC_END_OF_STACK at
+   either end, LLVM's libunwind's and the nongnu one's _URC_FATAL_PHASE2_ERROR at the stack's end
+   too. A walk is not checked with musl, whose C library has almost no FDEs (each walk would end in
+   its first frames), on macOS or in WebAssembly. */
+#if defined(__linux__) && defined(__LP64__) && defined(__GLIBC__)
+static struct { uintptr_t ip, cfa, inner; I n; int ended; } uw;   /* where a walk ended (if it did); the second's frame before, frames */
+static void uw_begin(void) { uw.ip = uw.cfa = 0; uw.ended = 0; }
+__attribute__((noinline, cold)) static void uw_end(struct _Unwind_Context *ctx) { uw.ip = _Unwind_GetIP(ctx); uw.cfa = _Unwind_GetCFA(ctx); uw.ended = 1; }
 static _Unwind_Reason_Code uw_walk(struct _Unwind_Context *ctx, void *arg) {   /* each frame of the second walk */
   (void)arg; uw.inner = uw.ip; uw.ip = _Unwind_GetIP(ctx); uw.n++;
   return _URC_NO_REASON;
@@ -5708,14 +5711,13 @@ static void uw_place(char *b, size_t n, uintptr_t ip) {   /* ip, and the object 
 }
 __attribute__((noinline, cold)) static void uw_stopped(_Unwind_Reason_Code r);   /* (apart: throw_'s frame stays as it was) */
 static void uw_check(_Unwind_Reason_Code r) {   /* after a forced unwind that came back */
-  if (r == _URC_END_OF_STACK && !uw.ip) return;   /* it reached the stack's end: nothing catches the exception */
-  uw_stopped(r);
+  if (!uw.ended || uw.ip) uw_stopped(r);   /* (at the stack's end, with IP 0, nothing catches the exception) */
 }
 static void uw_stopped(_Unwind_Reason_Code r) {
   char at[640], again[640], inner[640];
   unsigned long long cfa = uw.cfa;
   if (uw.ip) uw_place(at, sizeof at, uw.ip);
-  else snprintf(at, sizeof at, "a frame it did not note");   /* (a personality routine failed) */
+  else snprintf(at, sizeof at, "a frame it did not note");   /* (it did not reach an end: a personality routine failed) */
   uw.ip = uw.inner = 0; uw.n = 0;
   _Unwind_Reason_Code r2 = _Unwind_Backtrace(uw_walk, 0);
   uw_place(again, sizeof again, uw.ip);

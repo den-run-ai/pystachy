@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
@@ -49,7 +50,8 @@ STOPPED = re.compile(
     r"the caller of 0x[0-9a-f]+ \([^)]*\) \(#1924\)")
 
 
-@unittest.skipUnless(sys.platform.startswith('linux') and sys.maxsize > 2**32, 'checks libgcc\'s unwinder on 64-bit Linux')
+@unittest.skipUnless(sys.platform.startswith('linux') and sys.maxsize > 2**32 and platform.libc_ver()[0] == 'glibc',
+                     'checks libgcc\'s unwinder on 64-bit Linux with glibc')
 class UnwindStopTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -66,11 +68,23 @@ class UnwindStopTests(unittest.TestCase):
             self.skipTest(f'{name} is required to run programs')
         return found
 
-    def run_program(self, name, text, *args):
+    def run_program(self, name, text, *args, preload=None):
         source = self.directory / f'{name}.py'
         source.write_text(text)
+        env = dict(self.env, LD_PRELOAD=str(preload)) if preload else self.env
         return subprocess.run([sys.executable, '-m', 'pystachy', 'run', str(source), *args], cwd=ROOT,
-                              env=self.env, capture_output=True, text=True, timeout=300)
+                              env=env, capture_output=True, text=True, timeout=300)
+
+    def other_unwinders(self):
+        # LLVM's libunwind and the nongnu one, where installed: preloaded, each serves the runtime's
+        # _Unwind_* calls in place of libgcc's
+        llvm = self.env.get('PYSTACHY_LLVM')
+        directories = [Path(llvm).parent / 'lib'] if llvm else []
+        directories += [Path('/usr/lib') / f'{platform.machine()}-linux-gnu', Path('/usr/lib64'), Path('/usr/lib')]
+        found = []
+        for name in ('libunwind.so.1', 'libunwind.so.8'):
+            found += [directory / name for directory in directories if (directory / name).is_file()][:1]
+        return found
 
     def through(self, name, flags):
         library = self.directory / f'lib{name}.so'
@@ -104,6 +118,19 @@ class UnwindStopTests(unittest.TestCase):
         result = self.run_program('uncaught', UNCAUGHT, 'here')
         self.assertEqual((result.returncode, result.stdout, result.stderr),
                          (1, 'before\n', 'ValueError: nothing catches here\n'))
+
+    def test_the_stack_s_end_is_where_a_walk_ends_not_its_code(self):
+        # LLVM's libunwind and the nongnu one end a walk at the stack's end with IP 0, as libgcc does,
+        # but return _URC_FATAL_PHASE2_ERROR there, where libgcc returns _URC_END_OF_STACK
+        self.tool('lli')
+        unwinders = self.other_unwinders()
+        if not unwinders:
+            self.skipTest('neither LLVM\'s libunwind nor the nongnu one is installed')
+        for unwinder in unwinders:
+            with self.subTest(unwinder=str(unwinder)):
+                result = self.run_program('uncaught', UNCAUGHT, 'here', preload=unwinder)
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (1, 'before\n', 'ValueError: nothing catches here\n'))
 
 
 if __name__ == '__main__':
