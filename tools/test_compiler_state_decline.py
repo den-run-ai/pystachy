@@ -22,11 +22,17 @@ RUN = textwrap.dedent("""\
     from src.pystachy_compiler import diagnostics, driver
     from src.pystachy_compiler.gen import Gen
     attempts = [0]
+    bodies = [0]
     program = Gen.program
+    body = Gen.function_body
     def counted(self, mods):
         attempts[0] += 1
         return program(self, mods)
+    def compiled(self, f, nodes):
+        bodies[0] += 1
+        return body(self, f, nodes)
     Gen.program = counted
+    Gen.function_body = compiled
     if sys.argv[2] == "restart":
         Gen.declined_at = lambda self, t, attempt, retry: False
     if sys.argv[2] == "unwanted":
@@ -35,7 +41,7 @@ RUN = textwrap.dedent("""\
     diagnostics.SRC = path
     ir = driver.compile_program(path, open(path).read(), driver.program_dirs(path, {root!r}), "")
     open(sys.argv[3], "w").write(ir)
-    print(attempts[0])
+    print(attempts[0], bodies[0])
 """)
 
 # #816: the first comparison's attempt types the global xs before it is declined; B.__eq__,
@@ -112,6 +118,25 @@ f: Any = int
 print(a == 1, f("3"))
 """
 
+# classes whose isinstance() tests narrow to A | B: the method only A and B define needs it
+NESTED = """\
+class Base:
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+
+class A(Base):
+    def label(self) -> str:
+        return "a" + str(self.n)
+
+
+class B(Base):
+    def label(self) -> str:
+        return "b" + str(self.n)
+
+
+"""
+
 
 class DeclinedHere(unittest.TestCase):
     def compile(self, path, how, directory):
@@ -123,7 +148,8 @@ class DeclinedHere(unittest.TestCase):
         done = subprocess.run([sys.executable, "-I", str(script), str(path), how, str(out)], cwd=ROOT, env=env,
                               capture_output=True, text=True, timeout=600)
         self.assertEqual(done.returncode, 0, done.stderr[-2000:])
-        return int(done.stdout.strip()), out.read_text()
+        attempts, self.bodies = [int(n) for n in done.stdout.split()]
+        return attempts, out.read_text()
 
     def same(self, source):
         with tempfile.TemporaryDirectory() as directory:
@@ -375,6 +401,28 @@ class DeclinedHere(unittest.TestCase):
                 restarts, legacy = self.compile(ROOT / name, "unwanted", directory)
                 self.assertEqual(here, 1)
                 self.assertGreater(restarts, 1)
+                self.assertEqual(ir, legacy)
+
+
+    def test_narrowings_in_nested_functions_compile_no_more_bodies(self):
+        # (#767, #781: functions nested d deep, each of whose isinstance() tests of class tuples
+        # needs its narrowing, the innermost first. Each is compiled again where it started, and
+        # with it the functions it holds: no more function bodies than the d restarts it replaces)
+        for depth in [2, 4, 6]:
+            lines = ["if isinstance(x, (A, B)):", "    return x.label()", "return '-'"]
+            for i in range(depth - 1, -1, -1):
+                lines = [f"def f{i}(x: Base) -> str:"] + ["    " + line for line in lines]
+                if i > 0:
+                    lines += [f"s = f{i}(x)", "if isinstance(x, (A, B)):", "    return x.label() + s", "return s"]
+            source = NESTED + "\n".join(lines) + "\n\n\nprint(f0(A(1)), f0(B(2)), f0(Base(3)))\n"
+            with self.subTest(depth=depth), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "case.py"
+                path.write_text(source)
+                here, ir = self.compile(path, "here", directory)
+                bodies = self.bodies
+                restarts, legacy = self.compile(path, "unwanted", directory)
+                self.assertEqual((here, restarts), (1, depth + 1))
+                self.assertLessEqual(bodies, self.bodies)
                 self.assertEqual(ir, legacy)
 
 
