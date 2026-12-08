@@ -363,10 +363,10 @@ def gen_class_value_chain(self, c: str, top: str) -> list[str]:
             recs.append(self.class_value_builtin_record(self.bkind(c)))  # (C(list[int]): a list's too)
     elif top == "object" and c in self.classes and self.classes[c].node.line in ENUMCLASSES:
         # (an enum class's class object is its EnumType object, which isinstance()'s second
-        # argument reads as the class's own record (class_value_held, #1940), as type() gives it
-        # while its members are made; CPython's IntEnum and IntFlag members are ints, a
-        # StrEnum's strs)
-        recs = [self.refl_record(c)]
+        # argument, held as an Any value, reads as the class's own record (class_value_held,
+        # #1940), as type() gives it while its members are made: no typed class object holds it.
+        # CPython's IntEnum and IntFlag members are ints, a StrEnum's strs)
+        recs = [self.refl_record(c)] if dynamic_program() else []
         for kind in ["enum$IntEnum", "enum$IntFlag", "enum$StrEnum"]:
             name = "str" if kind == "enum$StrEnum" else "int"
             if kind in self.classes and self.derives(c, kind) and self.class_value_builtin_record(name) not in recs:
