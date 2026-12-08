@@ -275,7 +275,7 @@ system Python. CI's Python version is pinned in `.python-version`:
 ```sh
 uv venv --python "$(cat .python-version)"
 uv pip install --python .venv/bin/python -r tools/requirements-dev.txt
-tools/setup.sh --verify      # Ubuntu: also install the UBSan runtime for make verify
+tools/setup.sh --verify      # Ubuntu: also install the sanitizer runtime and make blas-check's BLAS
 PATH="$PWD/.venv/bin:$PATH" make lint   # ruff and shellcheck come from PATH
 PATH="$PWD/.venv/bin:$PATH" make typecheck  # mypy; no LLVM or compiler bootstrap needed
 make verify PY="$PWD/.venv/bin/python"
@@ -283,6 +283,8 @@ make verify PY="$PWD/.venv/bin/python"
 
 `make verify` uses Python 3.13 on Linux x86-64 and ARM64. The extra pip packages and sanitizer
 runtime are for development and verification, rather than ordinary installation.
+`tools/setup.sh --sanitizer` installs only the sanitizer runtime; each mode calls apt only
+for packages that are missing.
 
 ## Platform and deployment boundaries
 
