@@ -167,6 +167,8 @@ jobs:
           python3 -m unittest discover -s tools -p test_dynany_calls.py
           # Dynamic Any nested display compile work grows linearly with depth
           python3 -m unittest discover -s tools -p test_dynany_displays.py
+          # Nested issubclass() of enum classes: compile work grows linearly with depth
+          python3 -m unittest discover -s tools -p test_issubclass_depth.py
           # Dynamic Any corpus sweep controls
           python3 -m unittest discover -s tools -p test_dynany_optin.py
           # Promoting int tooling and retry controls

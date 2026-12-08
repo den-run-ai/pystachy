@@ -525,6 +525,26 @@ def gen_dyn_class_issub(self, klass: Val, t: Node) -> Val:
     return Val(self.phi(found), "bool")
 
 
+ISSUB_ARG1 = "TypeError: issubclass() arg 1 must be a class"
+ISSUB_ARG2 = "TypeError: issubclass() arg 2 must be a class, a tuple of classes, or a union"
+
+
+def issub_nullable(self, n: Node, v: Val) -> bool:
+    # may v, issubclass()'s argument n, be None though its type does not say so: an enum class's
+    # EnumType object, which a variable or a field may hold None in place of (an enum class named
+    # is never None)
+    if v.t == "" or self.enum_view_class(v.t) == "" or v.v in self.nn:
+        return False
+    return not (n.kind == "name" and n.s in self.classes and n.s not in self.ltype)
+
+
+def issub_nonnull(self, n: Node, v: Val, msg: str) -> None:
+    # where v, issubclass()'s argument n, may be None (issub_nullable), None raises msg
+    # (ISSUB_ARG1 or ISSUB_ARG2) here, where CPython's test reaches it
+    if issub_nullable(self, n, v):
+        self.guard(self.ptr_cmp("==", v, Val("null", "None")).v, msg)
+
+
 def gen_class_value_issub(self, k: Val, t: Node) -> Val:
     # issubclass(k, t) of class object k: t names an ordinary class, or is a class object, or a
     # tuple of them, one of which k derives from (every item is read before k is checked)
@@ -608,8 +628,11 @@ def gen_class_value_issub(self, k: Val, t: Node) -> Val:
             isk = self.ptr_cmp("==", k, Val(rec, k.t))
             out = isk if out.v == "false" else Val(self.scalar('or', [out, isk]), "bool")
         return out
-    if o.t == "exctype" or o.t.startswith("fn[b:"):
-        return Val("false", "bool")  # (an exception class, or a builtin type such as int: no class k may be derives from one)
+    if o.t == "exctype" or o.t.startswith("fn[b:") or self.enum_view_class(o.t) != "":
+        # (an exception class, a builtin type such as int, or an enum class with members, its
+        # EnumType object, which no class object k holds: no class k may be derives from one)
+        issub_nonnull(self, t, o, ISSUB_ARG2)
+        return Val("false", "bool")
     if not is_clsval(unopt(o.t)):
         self.err(f"issubclass() of a class takes a class or a class object as its second argument, not {typestr(o.t)}")
     o = self.unwrap(o, "TypeError: issubclass() arg 2 must be a class, a tuple of classes, or a union")

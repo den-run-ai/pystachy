@@ -667,7 +667,9 @@ and hash it by identity ([test](../../tests/programs/classes/class_values.py)).
   (`f = int; f("3")`), which prints, compares and hashes as its class object.
 - `isinstance(x, k)` and `issubclass(k, b)` take a class object `k`; `b` is a class object,
   names a class, or is a tuple of them ([test](../../tests/programs/classes/class_value_tests.py)).
-  A value of another type is an instance of no class of the program. Where `k` is any class's
+  A builtin class named as `k` (`issubclass(bool, int)`) derives from itself and `object`,
+  `bool` from `int` too, and from no class of the program or exception class
+  ([test](../../tests/programs/classes/builtin_class_issubclass.py)). A value of another type is an instance of no class of the program. Where `k` is any class's
   (`type[object]`), a value is an instance of its builtin class's class object, a `bool` of
   `int`'s too, `None` of `NoneType`'s and every value of `object`'s
   ([test](../../tests/programs/classes/class_value_builtin_isinstance.py)).
@@ -913,7 +915,10 @@ class's class object. `type(e)` of an exception that is `None` is `NoneType`'s, 
   `io`, or the module of a class of the program). Ordering raises CPython's `TypeError`.
 - `issubclass(c, b)` and `isinstance(x, b)` take as `b` a class object (also one that an
   expression gives: `type(e)`, `kinds[0]`, a call, a conditional expression), a tuple of them
-  (nested ones too) or classes named. A tuple's classes are tested in turn, as CPython tests them: the first that matches
+  (nested ones too) or classes named. `issubclass(c, b)` also takes builtin, ordinary and enum
+  classes named in `b`, alone or beside exception classes: `c` derives from `object` and from
+  none of the others ([test](../../tests/programs/exceptions/exception_class_issubclass.py)).
+  A tuple's classes are tested in turn, as CPython tests them: the first that matches
   stops, and a `None` reached raises `TypeError`. `isinstance(c, type)` is true, and
   `isinstance(x, b)` of a value that is no exception (a `str`, a class object) is false, but
   `None` is an instance of `NoneType`'s class object, which derives from no exception class
