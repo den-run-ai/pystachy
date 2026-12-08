@@ -39,6 +39,7 @@ from src.pystachy_compiler.specs import (
     OPTARG,
     OPTCALLS,
     OPTTYPES,
+    ORDOP,
     OSCONST,
     PROTOCOL_MATH,
     PYBUILTINS,
@@ -313,6 +314,24 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         dst = self.coerce(self.expr(args[1], "str"), "str")
         self.rt("pys_copyfile" if name == "__pys_copyfile" else "pys_copymode", "void", [f"ptr {path.v}", f"ptr {dst.v}"])
         return Val("null", "None")
+    if name == "__pys_order":
+        # lib/collections' deque: a OP b of two items of one type, as a list's ordering compares the
+        # first pair of its items that differ (the runtime's opv: an object's rich comparison,
+        # reflected, with CPython's TypeError where neither method takes the other), without
+        # testing them for equality again. A number, a str or bytes compares as typed code does
+        if (self.curfn.mod != "collections" or not lib_source(self.curfn.node.line, self.libdir, "collections/__init__.py") or
+                len(args) != 3 or args[2].kind != "str" or args[2].s not in ORDOP):
+            self.err(f"name '{name}' is not defined")
+        ordx = self.expr(args[0], "")
+        ordy = self.expr(args[1], "")
+        op = args[2].s
+        if ordx.t != ordy.t:
+            self.err(f"name '{name}' is not defined")
+        if ordx.t in ["int", "bool", "float", "str", "bytes"] or BIG in ordx.t:
+            return self.cmp2(op, ordx, ordy)
+        d = f"ptr {self.sconst(self.desc(ordx.t, op))}"
+        r = self.rt("pys_cmpop", "i64", [f"i64 {self.to_slot(ordx)}", f"i64 {self.to_slot(ordy)}", d, f"i64 {ORDOP[op]}"])
+        return self.num_cmp("!=", Val(r, "int"), Val("0", "int"))
     if name == "__pys_exc_repr":
         return self.exc_brepr(self.expr(args[0], ""))  # (exc_helpers)
     if name == "__pys_tool_call":

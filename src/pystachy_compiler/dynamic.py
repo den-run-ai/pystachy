@@ -1460,25 +1460,13 @@ def dyn_xmap(self, c: str) -> bool:
 
 
 def dyn_xkind(self, c: str, m: str) -> bool:
-    # does dispatcher @dyn.cmp.<c>.<m> compare items: the == of lib's deque or one of its mappings
-    # (dyn_xequal), which dyn_xbody asks for == and for != alone, or a deque's ordering
-    # (dyn_xorder). A mapping's ordering keeps the cases of its own body
-    if m == "__eq__":
-        return dyn_xdeque_lib(self, c, m) or dyn_xmap(self, c)
-    if m == "__ne__":
-        # (a deque subclass's own __eq__ leaves lib's __ne__ comparing items, not inverting it;
-        # lib's deque has one of its own where a subclass defines == or != (dyn_xne))
-        return (not dyn_xdeque_lib(self, c, "__eq__") and dyn_xdeque_lib(self, c, m)) or dyn_xne(self, c)
-    return m in XCMP[2:] and dyn_xdeque_lib(self, c, m)
-
-
-def dyn_xne(self, c: str) -> bool:
-    # does != of lib's deque c have its own dispatcher (@dyn.cmp.<c>.__ne__), not one that inverts
-    # the answer of ==: a program's subclass of a deque defines __eq__ or __ne__, which, on the
-    # right, answers that operator alone first (dyn_xreflect)
-    if not dyn_xdeque(self, c):
-        return False
-    return any(dyn_xdeque_base(self, k) and not dyn_xdeque(self, k) and not (dyn_xdeque_lib(self, k, "__eq__") and dyn_xdeque_lib(self, k, "__ne__")) for k in self.classes)
+    # does dispatcher @dyn.cmp.<c>.<m> compare items: the == of lib's mappings, which dyn_xbody
+    # asks for == and for != alone (dyn_xequal), or a comparison of lib's deque, != and orderings
+    # included, which compares the first pair of items that differ by m itself (dyn_xwalk). A
+    # mapping's ordering keeps the cases of its own body
+    if m == "__eq__" and dyn_xmap(self, c):
+        return True
+    return m in XCMP and dyn_xdeque_lib(self, c, m)
 
 
 def dyn_xreflect(self, x: Val, a: Val, m: str) -> None:
@@ -1527,7 +1515,8 @@ def dyn_xdefer(self, c: str, m: str, b: Val) -> None:
 
 def dyn_xitems(self, c: str, x: str) -> str:
     # the method or field of lib container c that gives the items which == of it and an object of
-    # class x (or a dict, "") compares: a deque's list (_items()), a mapping's dict (_dict(), or
+    # class x (or a dict, "") compares: a deque's list (_items(), whose type dyn_xpeer reads; its
+    # items dyn_xwalk reads through the deque's iterator), a mapping's dict (_dict(), or
     # the field _mapping of a mappingproxy, which has no method that gives its dict: a program
     # holding the proxy must not reach it), or the counts of a Counter and another one that are
     # not zero (_counts()), else ""
@@ -1573,9 +1562,9 @@ def dyn_xsame(self, a: Val, b: Val) -> Val:
 
 def dyn_xpeer(self, c: str, x: str, m: str) -> bool:
     # does comparison m (dyn_xkind) of lib's deque or mapping c have a case for an object of boxed
-    # class x: another of its kind (dyn_xown) with another layout, a deque of other items or a
-    # mapping of another class or of other items, whose items dyn_xequal compares with c's, or
-    # whose items' boxes dyn_xorder orders against c's
+    # class x: another of its kind (dyn_xown) with another layout, a deque of other items, whose
+    # items dyn_xwalk compares with c's, or a mapping of another class or of other items, whose
+    # items dyn_xequal compares with c's
     if dyn_xdeque_base(self, c) != dyn_xdeque_base(self, x) or dyn_xmap(self, c) != dyn_xmap(self, x):
         return False
     a = dyn_xtype(self, c, x)
@@ -1583,28 +1572,69 @@ def dyn_xpeer(self, c: str, x: str, m: str) -> bool:
     return a != "" and b != "" and (m not in ["__eq__", "__ne__"] or dyn_xpair(self, a, b))
 
 
-def dyn_xorder(self, a: Val, b: Val, m: str) -> Val:
-    # ordering m of deque a and another deque b (dyn_xpeer): CPython's deque_richcompare orders
-    # their items as a list's do, each pair by its own methods. Each deque's items are a fresh
-    # list (deque._items()), whose items' boxes a new list holds (boxed_list_items): lists of any
-    # two layouts are ordered so
-    xs = [dyn_xread(self, a, b.t), dyn_xread(self, b, a.t)]
-    if self.drying == 0:
-        xs = [boxed_list_items(self, [v]) for v in xs]
-    return self.cmp2({"__lt__": "<", "__le__": "<=", "__gt__": ">", "__ge__": ">="}[m], Val(xs[0].v, "list[dyn]"), Val(xs[1].v, "list[dyn]"))
+def dyn_xcall(self, v: Val, name: str) -> Val:
+    # v.name() of lib's deque or its iterator, called as lib's module calls it
+    line = self.line
+    return self.expr(mk("call", "", line, [mk("attr", name, line, [self.vnode(v)])]), "")
+
+
+def dyn_xwalk(self, a: Val, b: Val, m: str) -> Val:
+    # comparison m of deque a and another deque b (dyn_xpeer), as CPython's deque_richcompare and
+    # lib's deque (deque._differ) make it: each deque is read through its iterator (deque._reader(),
+    # whose _more() raises RuntimeError where an item's method mutated it), up to the first pair of
+    # items that differ by == (identity first, as a list's search compares one item), which m then
+    # compares itself, each item's box as Any values compare (!= by the items' __ne__); else the
+    # lengths decide. == and != of deques of other lengths compare no items
+    ph = Ins("phi", "bool", "")
+    end = self.label()
+    its = [dyn_xcall(self, v, "_reader") for v in [a, b]]
+    if m in ["__eq__", "__ne__"]:
+        sizes = [dyn_xcall(self, v, "_sized") for v in [a, b]]
+        walk = self.label()
+        self.incoming(ph, "false" if m == "__eq__" else "true", self.cur)
+        self.cbr(self.num_cmp("==", sizes[0], sizes[1]).v, walk, end)
+        self.place(walk)
+    head = self.label()
+    body = self.label()
+    differ = self.label()
+    ended = self.label()
+    self.br(head)
+    self.place(head)
+    more = [dyn_xcall(self, it, "_more") for it in its]  # (a first, as CPython reads them)
+    self.cbr(self.scalar("and", [more[0], more[1]]), body, ended)
+    self.place(body)
+    items = [self.dyn_box(dyn_xcall(self, it, "__next__")) for it in its]
+    one = Val(self.rt("pys_list_new", "ptr", ["i64 0"], t="list[dyn]"), "list[dyn]")
+    self.list_store(one, items[0], "append")
+    self.cbr(self.cmp2("in", items[1], one).v, head, differ)
+    self.place(differ)
+    self.incoming(ph, self.cmp2(DYN_XOPS[m], items[0], items[1]).v, self.cur)
+    self.br(end)
+    self.place(ended)
+    # (where a deque ended: <, a's ended and b's has more; <=, a's ended; >, a's has more; >=,
+    # b's ended; ==, both ended; !=, one has more)
+    less = [Val(self.scalar("xor", [v, Val("true", "bool")]), "bool") for v in more]
+    rest = {"__eq__": Val(self.scalar("and", [less[0], less[1]]), "bool"), "__ne__": Val(self.scalar("or", [more[0], more[1]]), "bool"),
+            "__lt__": more[1], "__le__": less[0], "__gt__": more[0], "__ge__": less[1]}[m]
+    self.incoming(ph, rest.v, self.cur)
+    self.br(end)
+    self.place(end)
+    return Val(self.phi(ph), "bool")
+
+
+DYN_XOPS: dict[str, str] = {"__eq__": "==", "__ne__": "!=", "__lt__": "<", "__le__": "<=", "__gt__": ">", "__ge__": ">="}
 
 
 def dyn_xequal(self, a: Val, b: Val) -> Val:
-    # a == b of lib's deque or mapping a and b, another of its kind (dyn_xpeer) or a dict's
-    # payload (dyn_xdict): CPython's deques are equal where their items are, and its dict
-    # subclasses, the mappings here, where their items are in any order, as dict's own method
-    # answers after theirs return NotImplemented. Two OrderedDicts also have their keys in one
-    # order, and two Counters the same counts, a missing one being zero. lib's methods say the
-    # same in typed code (deque.__eq__, _dict_eq, OrderedDict.__eq__ and Counter.__eq__), but are
-    # not compiled for an Any operand: they would call its _items() or _dict(), whose typed
-    # result no box holds, and a class that the program boxes later would add its case to that
-    # call's dispatcher. Here each object's items are read as they are, by the method or field
-    # its class has (dyn_xread)
+    # a == b of lib's mapping a and b, another of its kind (dyn_xpeer) or a dict's payload
+    # (dyn_xdict): CPython's dict subclasses, the mappings here, are equal where their items are,
+    # in any order, as dict's own method answers after theirs return NotImplemented. Two
+    # OrderedDicts also have their keys in one order, and two Counters the same counts, a missing
+    # one being zero. lib's methods say the same in typed code (_dict_eq, OrderedDict.__eq__ and
+    # Counter.__eq__), but are not compiled for an Any operand: they would call its _dict(), whose
+    # typed result no box holds, and a class that the program boxes later would add its case to
+    # that call's dispatcher. Here each object's items are read as they are, by the method or
+    # field its class has (dyn_xread). (Deques: dyn_xwalk)
     line = self.line
     x = dyn_xread(self, a, "" if is_dict(b.t) else b.t)
     y = b if is_dict(b.t) else dyn_xread(self, b, a.t)
@@ -1765,19 +1795,18 @@ def gen_dyn_xbody(self, c: str) -> None:
                         self.ret_(Val(self.select(r, Val("1", "int"), Val("0", "int")), "int"))
                 self.place(dynamic)
             key = f"{c}.{m}" + (":dynamic" if adapt else "")
-            if k < 2 and dyn_xkind(self, c, "__eq__") and (k == 0 or not dyn_xdeque_base(self, c) or dyn_xdeque_lib(self, c, "__ne__")) and not (k == 1 and dyn_xne(self, c)):
-                # (lib's deque or mapping and another of its kind, which the guard above let
-                # through: their items, by the cases of dyn_xpeer and dyn_xdict, and not the
-                # method's body for an Any operand, see dyn_xequal. Their != inverts ==, as their
-                # __ne__ methods do; a deque subclass's own __ne__ keeps its body, and lib's deque
-                # has its own case for != where a subclass's own method answers it, dyn_xne)
+            if k < 2 and dyn_xmap(self, c):
+                # (lib's mapping and another of its kind, which the guard above let through:
+                # their items, by the cases of dyn_xpeer and dyn_xdict, and not the method's body
+                # for an Any operand, see dyn_xequal. Their != inverts ==, as their __ne__
+                # methods do)
                 dyn_xpeers(self, c, "__eq__", a, b, k == 1)
                 self.place(nxt)
                 continue
             if dyn_xkind(self, c, m):
-                # (a deque's ordering with another deque, which the guard above let through:
-                # their items, by the cases of dyn_xpeer, see dyn_xorder; or the != of a deque
-                # subclass that defines its own == only, dyn_xkind)
+                # (a deque's comparison with another deque, which the guard above let through:
+                # their items, by the cases of dyn_xpeer, see dyn_xwalk. != compares them by !=,
+                # and a deque subclass's own method keeps its body)
                 dyn_xpeers(self, c, m, a, b, False)
                 self.place(nxt)
                 continue
@@ -4911,10 +4940,7 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
                     dyn_xtry_end(self, xouter)
                     self.ret_(Val("2", "int"))
                     return
-            if m == "__ne__":
-                same = Val(self.scalar("xor", [dyn_xequal(self, first, second), Val("true", "bool")]), "bool")
-            else:
-                same = dyn_xequal(self, first, second) if m == "__eq__" else dyn_xorder(self, first, second, m)
+            same = dyn_xwalk(self, first, second, m) if dyn_xdeque_base(self, first.t) else dyn_xequal(self, first, second)
             dyn_xtry_end(self, xouter)
             self.ret_(Val(self.select(same.v, Val("1", "int"), Val("0", "int")), "int"))
             return
