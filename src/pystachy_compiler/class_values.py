@@ -362,8 +362,11 @@ def gen_class_value_chain(self, c: str, top: str) -> list[str]:
         if top == "object" and self.bkind(c) != "":
             recs.append(self.class_value_builtin_record(self.bkind(c)))  # (C(list[int]): a list's too)
     elif top == "object" and c in self.classes and self.classes[c].node.line in ENUMCLASSES:
-        # (an enum class's class object is its EnumType object, no class object a type[object]
-        # value holds; CPython's IntEnum and IntFlag members are ints, a StrEnum's strs)
+        # (an enum class's class object is its EnumType object, which isinstance()'s second
+        # argument reads as the class's own record (class_value_held, #1940), as type() gives it
+        # while its members are made; CPython's IntEnum and IntFlag members are ints, a
+        # StrEnum's strs)
+        recs = [self.refl_record(c)]
         for kind in ["enum$IntEnum", "enum$IntFlag", "enum$StrEnum"]:
             name = "str" if kind == "enum$StrEnum" else "int"
             if kind in self.classes and self.derives(c, kind) and self.class_value_builtin_record(name) not in recs:
@@ -435,6 +438,16 @@ def gen_class_value_held(self, v: Val) -> Val:
     self.place(tup)
     self.raise_("NotImplementedError", self.sconst("isinstance() of a tuple held as an Any value is not supported: pass the tuple of classes itself"))
     self.place(other)
+    return held_class_object(self, v)
+
+
+def held_class_object(self, v: Val) -> Val:
+    # the class object (type[object]) that Any value v, isinstance()'s or issubclass()'s second
+    # argument, holds, else None (dyn_class_object). An enum class held as an Any value is its
+    # EnumType object (#1927): the class's own class box, whose record its members' classes are
+    # tested against and which no other class derives from (#1940), in a program with one
+    if any(self.enum_viewed(c) for c in self.classes):
+        v = self.dyn_call(self.dyn_dispatcher("enumbox", ["dyn"], "dyn", ""), [v])
     return self.dyn_class_object(v)
 
 
@@ -549,7 +562,7 @@ def gen_class_value_issub(self, k: Val, t: Node) -> Val:
     elif not anyclass:
         o = self.expr(t, "")
         if o.t == "dyn":
-            o = self.dyn_class_object(o)  # (the class object an Any value holds, else None: TypeError)
+            o = held_class_object(self, o)  # (the class object an Any value holds, else None: TypeError)
         if o.t.startswith("fn[b:") and o.t[5:-1] not in "int float bool str bytes bytearray list dict set frozenset tuple object type range complex memoryview slice".split():
             # (a builtin function, such as len, is no class: CPython's TypeError)
             self.err("issubclass() arg 2 must be a class, a tuple of classes, or a union")
@@ -643,6 +656,12 @@ def gen_class_value_dynamic(self, t: Node) -> bool:
             # (an object of a union of ordinary classes: type(x) is the class object of one of
             # them, or its class value in a module that opts in to dynamic Any, which
             # isinstance() takes as that class object)
+            return True
+        cs = self.refl_concrete(xt) if self.enum_typed(xt) and self.dyn_policy(self.line) else []
+        if (len(cs) == 1 and self.enum_viewed(cs[0])) or (len(cs) > 0 and self.dyn_boxable(xt) == ""):
+            # (type(x) of an enum class's member, where a module opts in to dynamic Any: the
+            # class's EnumType object as an Any value (refl_type_value), which class_value_held
+            # reads as the class's record (#1940))
             return True
         if not self.class_value_named(unopt(xt)):
             # (type(x) of another value: its builtin class's class object, class_value_type;

@@ -546,11 +546,12 @@ def gen_refl_type_value(self, v: Val) -> Val:
     # Python type. Taking a type never boxes or copies a typed container.
     if v.t == "dyn":
         return self.dyn_call(self.dyn_dispatcher("typevalue", ["dyn"], "dyn", ""), [v])
-    cs = self.refl_concrete(v.t) if self.enum_typed(v.t) and self.dyn_boxable(v.t) == "" else []
+    cs = self.refl_concrete(v.t) if self.enum_typed(v.t) else []
     if len(cs) == 1 and self.enum_viewed(cs[0]):
         # (a member of an enum class: the class as a value, its EnumType object (a _FlagType's),
-        # as Any holds it and the class's name gives it (#1932); NoneType's of None. Not of an
-        # IntEnum's, StrEnum's or IntFlag's, whose members, which its calls give, cannot be Any)
+        # as Any holds it and the class's name gives it (#1932); NoneType's of None. Also an
+        # IntEnum's, StrEnum's or IntFlag's, whose members, which calls and subscripts of that
+        # object give, cannot be Any: those raise NotImplementedError (dyn_arm, #1940))
         if v.v in self.nn or not self.refl_may_none(v):
             return enum_type_value(self, cs[0])
         member = self.label()
@@ -566,7 +567,7 @@ def gen_refl_type_value(self, v: Val) -> Val:
         self.br(end)
         self.place(end)
         return Val(self.phi(ph), "dyn")
-    if len(cs) > 0:
+    if len(cs) > 0 and self.dyn_boxable(v.t) == "":
         # (of a base class that its members' classes derive from, or of a union of them: by the
         # member's box)
         return self.dyn_call(self.dyn_dispatcher("typevalue", ["dyn"], "dyn", ""), [self.dyn_box(v)])
