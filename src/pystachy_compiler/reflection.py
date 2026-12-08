@@ -568,6 +568,87 @@ def gen_refl_type_value(self, v: Val) -> Val:
     return Val(self.rt("pys_dyn_ref", "ptr", [f"ptr {self.rtdata('pys_dyntype_type')}", f"ptr {rec.v}"]), "dyn")
 
 
+# The Python types of the function values a Callable may be made from (calls.py's to_callable),
+# which its box's DynType does not tell apart (gen_dyn_fn_type). Its code does: an adapter made for
+# one function value type and one Callable type (gen_adapter)
+CALLABLE_KINDS = ["function", "method", "builtin_function_or_method", "type", "method_descriptor"]
+
+
+def gen_refl_callable_source(self, ft: str) -> int:
+    # the CALLABLE_KINDS index of the type of function value type ft's values: a def's, a lambda's,
+    # a closure's or a static method's function; a bound method, or a class method bound to its
+    # class; a builtin function, or a builtin type's method bound to a value ("".join); a builtin
+    # class (int); a builtin type's method read through it (str.lower)
+    if self.refl_builtin_class(ft) != "":
+        return 3
+    if ft.startswith("fn[u:"):
+        return 4
+    if ft.startswith("fn[m:") or ft.startswith("fn[k:"):
+        return 1
+    if ft.startswith("fn[b:") or ft.startswith("fn[d:"):
+        return 2
+    return 0
+
+
+def gen_refl_callable_kinds(self) -> dict[str, int]:
+    # the adapters of the program's Callables that were not made from a function, by code: their
+    # CALLABLE_KINDS indexes (a code is one function value type's, gen_adapter)
+    out: dict[str, int] = {}
+    for key in self.adapters:
+        k = self.refl_callable_source(key[: key.find(" ")])
+        if k != 0:
+            out[self.adapters[key]] = k
+    return out
+
+
+def refl_callable_present(self) -> list[int]:
+    # the CALLABLE_KINDS indexes, other than a function's, of what the program's Callables are made from
+    kinds = self.refl_callable_kinds()
+    found = [kinds[ll] for ll in kinds]
+    return [j for j in range(1, len(CALLABLE_KINDS)) if j in found]
+
+
+def gen_refl_callable_kind(self, c: Val) -> Val:
+    # the CALLABLE_KINDS index of the type of what Callable c (not None) was made from, by its code
+    # (its {code, env} object's first word); a function's where no other kind's adapter has it
+    code = Val(self.mload("%ptr", c.v), "%ptr")
+    r = Val("0", "int")
+    kinds = self.refl_callable_kinds()
+    for ll in kinds:
+        # (code addresses, compared as Callable identity compares them: expressions.py)
+        r = Val(self.select(self.scalar_cmp("eq", code, Val(ll, "%ptr")), Val(str(kinds[ll]), "int"), r), "int")
+    return r
+
+
+def gen_refl_callable_dyntype(self, v: Val) -> None:
+    # Body of the callabletype dispatcher: the DynType of Any value v's box, but for a Callable's,
+    # which names a function whatever it was made from (gen_dyn_fn_type), the DynType of the type of
+    # what it was made from (dyn_kind_type), which pys_dyn_same_type compares by name and
+    # type(v).__name__ reads
+    typ = Val(self.dyn_typeof(v), "dyntype")
+    present = refl_callable_present(self)
+    for ft in [t for t in self.dynfuncs if is_callable(t) and len(present) > 0]:
+        hit = self.label()
+        miss = self.label()
+        self.cbr(self.ptr_cmp("==", typ, Val(self.dynfnt[ft], "dyntype")).v, hit, miss)
+        self.place(hit)
+        k = self.refl_callable_kind(self.dyn_payload(v, ft))
+        r = typ
+        for j in present:
+            r = Val(self.select(self.num_cmp("==", k, Val(str(j), "int")).v, Val(self.dyn_kind_type(CALLABLE_KINDS[j]), "dyntype"), r), "dyntype")
+        self.ret_(r)
+        self.place(miss)
+    self.ret_(typ)
+
+
+def gen_refl_callable_type(self, v: Val) -> str:
+    # the DynType a comparison of type(v) takes for value v (refl_dyn_type_cmp): a Callable's, or an
+    # Any value's that may hold one, as the type of what it was made from (refl_callable_dyntype)
+    if v.t == "dyn" or is_callable(unopt(v.t)):
+        return self.dyn_call(self.dyn_dispatcher("callabletype", ["dyn"], "dyntype", ""), [self.dyn_box(v)]).v
+    return self.dyn_value_type(v)
+
+
 def gen_refl_dynamic_type(self, v: Val) -> None:
     # Body of the typevalue dispatcher: a builtin type's class by its DynType's kind, a class's
     # the box its DynType holds (dynamic.py's dyn_type_words, which the dispatcher fixed point
@@ -613,7 +694,19 @@ def gen_refl_dynamic_type(self, v: Val) -> None:
         miss = self.label()
         self.cbr(self.ptr_cmp("==", typ, Val(self.dynfnt[ft], "dyntype")).v, hit, miss)
         self.place(hit)
-        self.raise_("NotImplementedError", self.sconst("type() of a Callable value is not supported: its Python callable identity was erased"))
+        # (a Callable's: the type of what it was made from, refl_callable_kind)
+        present = refl_callable_present(self)
+        arms = [self.label() for _ in present]
+        function = self.label()
+        if len(present) > 0:
+            self.switch(self.refl_callable_kind(self.dyn_payload(v, ft)), [str(j) for j in present], arms, function)
+        else:
+            self.br(function)
+        for j in range(len(present)):
+            self.place(arms[j])
+            self.ret_(self.refl_class_value("%class:" + CALLABLE_KINDS[present[j]]))
+        self.place(function)
+        self.ret_(self.refl_class_value("%class:function"))
         self.place(miss)
     if len(self.gen_standins()) > 0:
         # (a stand-in's generator's type: CPython's, refl_standin_pick)
@@ -685,7 +778,9 @@ def gen_refl_type_attr(self, x: Node, what: str) -> Val:
         if what == "__qualname__":
             r = self.dyn_call(self.dyn_dispatcher("qualname", ["dyn"], "str", "__qualname__"), [v])
         elif what == "__name__":
-            r = self.dyn_type_name(v)  # (its box's DynType's, as refl_type_name gives a class's: dynamic.py)
+            # (its box's DynType's, as refl_type_name gives a class's: dynamic.py; a Callable's, the
+            # type's of what it was made from, refl_callable_type)
+            r = Val(self.mload("str", self.maddr("dyntype", self.refl_callable_type(v), "2", True)), "str")
         else:
             r = self.dyn_type_module(v)
         if len(self.gen_standins()) > 0:
@@ -765,7 +860,7 @@ def gen_refl_dyn_type_cmp(self, n: Node) -> Val:
         if x is not None:
             v = self.expr(x, "")
             ks.append(self.refl_standin_of(v))
-            ts.append(self.dyn_value_type(v))
+            ts.append(self.refl_callable_type(v))
             continue
         ks.append(Val("0", "int"))
         if k.kind == "name" and ((k.s in self.classes and k.s not in self.ltype and self.classes[k.s].exc != "") or (is_excname(k.s) and not self.bound(k.s))):
@@ -828,135 +923,6 @@ def gen_refl_type_operand(self, n: Node) -> str:
     return ""
 
 
-# the classes a Callable's Python type may be, which its erased identity no longer tells apart
-# (gen_dyn_fn_type): a function's, a method's, a builtin's or a class's (Callable[[str], int] = int)
-ERASED_TYPES = ["%class:type", "%class:function", "%class:method", "%class:builtin_function_or_method"]
-ERASED_TYPE = "type() of a Callable value is not supported: its Python callable identity was erased"
-
-
-def gen_refl_erased_callable(self, v: Val) -> None:
-    # Body of the erasedcallable dispatcher: whether Any value v holds a Callable, whose type()
-    # raises (gen_refl_dynamic_type); the dispatcher fixed point adds those boxed later
-    typ = Val(self.dyn_typeof(v), "dyntype")
-    for ft in [t for t in self.dynfuncs if is_callable(t)]:
-        hit = self.label()
-        miss = self.label()
-        self.cbr(self.ptr_cmp("==", typ, Val(self.dynfnt[ft], "dyntype")).v, hit, miss)
-        self.place(hit)
-        self.ret_(Val("true", "bool"))
-        self.place(miss)
-    self.ret_(Val("false", "bool"))
-
-
-def gen_refl_erased_differs(self, c: Val, ident: bool) -> str:
-    # i1: whether c, compared by is (ident) or ==, is known not to be the type of a Callable whose
-    # identity was erased: a class object of a class ERASED_TYPES does not name, or by is any
-    # value but a class object; "false" where that is unknown
-    if c.t == "dyn":
-        isclass = self.ptr_cmp("==", Val(self.dyn_typeof(c), "dyntype"), Val(self.rtdata("pys_dyntype_type"), "dyntype"))
-        klass = self.label()
-        end = self.label()
-        e0 = self.cur
-        self.cbr(isclass.v, klass, end)
-        self.place(klass)
-        # (a class box holds its record in its second word: class_values.py's boxed_class_record)
-        rec = Val(self.mload("%ptr", self.maddr("int", c.v, "1")), "%ptr")
-        d = self.refl_erased_differs(rec, ident)
-        e1 = self.cur
-        self.br(end)
-        self.place(end)
-        ph = Ins("phi", "bool", "")
-        self.incoming(ph, "true" if ident else "false", e0)
-        self.incoming(ph, d, e1)
-        return self.phi(ph)
-    if c.t == "%ptr" or is_clsval(unopt(c.t)):
-        # (a class's record, null for None: the type of none of ERASED_TYPES' records)
-        r = "false"
-        for e in ERASED_TYPES:
-            hit = self.scalar_cmp("eq", Val(c.v, "%ptr"), Val(self.refl_record(e), "%ptr"))
-            r = hit if r == "false" else self.scalar("or", [Val(r, "bool"), Val(hit, "bool")])
-        return self.scalar("xor", [Val(r, "bool"), Val("true", "bool")])
-    if c.t == "fn[b:type]":
-        return "false"  # (type: a class's, as Callable[[str], int] = int holds one)
-    if unopt(c.t) == "exctype" or c.t == "None" or is_fn(c.t):
-        # (an exception class, None, or a function's value: a builtin class's name, such as int,
-        # is its class object, which is the type of no Callable)
-        return "true"
-    return "true" if ident else "false"
-
-
-def gen_refl_erased_type_cmp(self, n: Node) -> Val:
-    # type(x) is C, ==, is not or != (type() on either side, or both) in a module that opts in,
-    # where x is an Any value: the value comparison gen_compare makes, except where x holds a
-    # Callable, whose type() raises (its identity was erased: gen_dyn_fn_type). Such a type is
-    # one ERASED_TYPES names, so a class object of another class is not it, as CPython finds;
-    # other comparisons of it raise that error, after both sides have run (#858)
-    sides: list[Val] = []
-    lost: list[str] = []
-    for j in range(2):
-        k = n.kids[j]
-        x = self.refl_typeof(k)
-        if x is not None and self.dry(x, "") == "dyn":
-            o = self.expr(x, "")
-            e = self.dyn_call(self.dyn_dispatcher("erasedcallable", ["dyn"], "bool", ""), [o])
-            known = self.label()
-            join = self.label()
-            e0 = self.cur
-            self.cbr(e.v, join, known)
-            self.place(known)
-            t = self.refl_type_value(o)
-            e1 = self.cur
-            self.br(join)
-            self.place(join)
-            ph = Ins("phi", "dyn", "")
-            self.incoming(ph, "null", e0)
-            self.incoming(ph, t.v, e1)
-            sides.append(Val(self.phi(ph), "dyn"))
-            lost.append(e.v)
-        elif j == 0:
-            sides.append(self.expr(k, ""))
-            lost.append("false")
-        else:
-            self.soft = k  # (as gen_compare evaluates a right operand)
-            sides.append(self.expr(k, sides[0].t, resultsoft=True))
-            lost.append("false")
-    neg = n.s == "is not" or n.s == "!="
-    either = lost[0] if lost[1] == "false" else lost[1] if lost[0] == "false" else self.scalar("or", [Val(lost[0], "bool"), Val(lost[1], "bool")])
-    plain = self.label()
-    odd = self.label()
-    done = self.label()
-    ph = Ins("phi", "bool", "")
-    self.cbr(either, odd, plain)
-    self.place(plain)
-    r = self.cmp2(n.s, sides[0], sides[1])
-    if not self.term:
-        self.incoming(ph, r.v, self.cur)
-    self.br(done)
-    self.place(odd)
-    if lost[0] != "false" and lost[1] != "false":
-        # (two Callables' types: neither is known)
-        one = self.label()
-        both = self.label()
-        self.cbr(self.scalar("and", [Val(lost[0], "bool"), Val(lost[1], "bool")]), both, one)
-        self.place(both)
-        self.raise_("NotImplementedError", self.sconst(ERASED_TYPE))
-        self.place(one)
-        other = Val(self.select(lost[0], sides[1], sides[0]), "dyn")
-    else:
-        other = sides[1] if lost[0] != "false" else sides[0]
-    differs = self.refl_erased_differs(other, n.s == "is" or n.s == "is not")
-    fail = self.label()
-    keep = self.label()
-    self.cbr(differs, keep, fail)
-    self.place(fail)
-    self.raise_("NotImplementedError", self.sconst(ERASED_TYPE))
-    self.place(keep)
-    self.incoming(ph, "true" if neg else "false", self.cur)
-    self.br(done)
-    self.place(done)
-    return Val(self.phi(ph), "bool")
-
-
 def gen_refl_type_cmp(self, n: Node) -> Val | None:
     # type(a) is C, type(a) == type(b) and their negations (is not, !=), with type(x) or
     # x.__class__ on either side: a comparison of the records of the two exact types, which LLVM
@@ -971,17 +937,13 @@ def gen_refl_type_cmp(self, n: Node) -> Val | None:
         # Keep legacy exception-class comparisons on their established path:
         # exception class objects do not cross into Any in this prototype.
         legacy = False
-        anyside = False
         for k in n.kids:
             x = self.refl_typeof(k)
             t = self.dry(x if x is not None else k, "")
             if (x is not None and (t == "exc" or t == "opt[exc]" or (t in self.classes and self.classes[t].exc != ""))) or (x is None and unopt(t) == "exctype"):
                 legacy = True
-            anyside = anyside or (x is not None and t == "dyn")
         if not legacy:
-            # (type() of an Any value, which may hold a Callable: refl_erased_type_cmp)
-            plain = any(k.kind == "set" or k.kind == "setcomp" for k in n.kids)
-            return self.refl_erased_type_cmp(n) if anyside and not plain else None
+            return None
     for k in n.kids:
         x = self.refl_typeof(k)
         if x is not None and dynamic_program() and self.dry(x, "") == "dyn":
