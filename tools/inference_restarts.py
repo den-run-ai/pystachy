@@ -2,14 +2,17 @@
 """Name what made the compiler start a program's type inference again.
 
 Each restart (diagnostics.Rejoin or a subclass) runs every frontend phase on the
-whole program again (on the program as loaded, which the driver reuses unless the
-restart changes what the loader reads), so a variable that holds two types can
-double a program's compile time. Where the restart changes nothing that prepare's
-normalizing read, the next attempt is a round from mark A (driver.compile_program):
-it skips normalizing and runs admission, declarations and every body again. Both are
-attempts; a restart that the next attempt took as a round is marked "round". The bootstrap requires the compiler's own source
-to compile in one attempt (tools/self_compile_once.sh); run this under CPython to
-list each restart's kind, the error that raised it and the joins it found.
+whole program again (on the program as loaded, which the driver reuses unless a
+trial failed), so a variable that holds two types can double a program's compile
+time. Where the restart changes nothing that prepare's normalizing read, the next
+attempt is a round from mark A (driver.compile_program): it skips normalizing and
+runs admission, declarations and every body again. Both are attempts; a restart
+that the next attempt took as a round is marked "round". A load that keeps
+optional-import handlers (diagnostics.NeedHandlers) loads again within its attempt
+(driver.load_program): no restart, but the summary counts the programs that keep
+some. The bootstrap requires the compiler's own source to compile in one attempt
+(tools/self_compile_once.sh); run this under CPython to list each restart's kind,
+the error that raised it and the joins it found.
 
 usage: python3 tools/inference_restarts.py [PROGRAM.py]   (default: pystachy.py)
 Exits 0 when the program compiled in one attempt, 1 when it needed more.
@@ -48,7 +51,6 @@ from src.pystachy_compiler.gen import Gen  # noqa: E402
 
 # Each restart's cause, tested in the driver's order (driver.compile_program)
 CAUSES = [
-    (diagnostics.NeedHandlers, "handlers"),
     (diagnostics.NeedHierarchy, "hierarchy"),
     (diagnostics.ClassBoxes, "class-boxes"),
 ]
@@ -127,8 +129,6 @@ def describe(found):
     """The lines that name one restart, as the single-program report prints them."""
     if "trial" in found:
         return [found["trial"]]
-    if found["cause"] == "handlers":
-        return [found["kind"]] + [f"  keeps the handlers of {key}" for key in found["handlers"]]
     lines = [found["kind"] + (f" after {found['error']}" if found["error"] else "")]
     lines += [f"  join {key}: {value}" for key, value in found["joins"].items()]
     lines += [f"  without {key}" for key in found["declines"]]
@@ -212,14 +212,15 @@ def observe(compile_it):
         return result
 
     def observed_load(loader, filename, code):
-        loading[:] = [time.perf_counter()]
+        if not loading:
+            loading[:] = [time.perf_counter()]  # (an attempt starts at its first load: load_program)
         loaders.append(loader)
         try:
             return load(loader, filename, code)
-        except diagnostics.Rejoin as retry:
-            starts.append(loading[0])  # (an attempt that ends in the loader)
+        except diagnostics.NeedHandlers:
+            raise  # (loaded again keeping them, in the same attempt)
+        except BaseException:
             loading.clear()
-            found.append({"cause": "handlers", "kind": type(retry).__name__, "handlers": sorted(loader.newkeeps)})
             raise
 
     Gen.program, Gen.err, driver.Loader.program = observed_program, observed_err, observed_load
@@ -311,11 +312,13 @@ def summary(rec):
     total = 0.0
     discarded = 0.0
     missing = []
+    kept = 0  # (programs loaded again to keep optional-import handlers: driver.load_program)
     for name, result in rec.items():
         if not isinstance(result["status"], int):
             missing.append(f"{name}: {result['status']} {result.get('error', '')}".rstrip())
             continue
         restarted += result["attempts"] > 1
+        kept += len(result.get("final", {}).get("handlers", [])) > 0
         for found in result["restarts"]:
             causes[found["cause"]] = causes.get(found["cause"], 0) + 1
             if found.get("round", False):
@@ -328,6 +331,8 @@ def summary(rec):
         # (a round skips normalizing alone: it runs admission, declarations and every body again)
         lines.append(f"of them {sum(rounds.values())} rounds from mark A, {sum(causes.values()) - sum(rounds.values())} from the start")
         lines += [f"  {count:5} {name}" for name, count in sorted(rounds.items(), key=lambda item: (-item[1], item[0]))]
+    if kept > 0:
+        lines.append(f"{kept} loaded again in their first attempt to keep optional-import handlers")
     if total > 0:
         lines.append(f"discarded attempts: {discarded:.1f} s of {total:.1f} s ({100 * discarded / total:.1f}%)")
     lines += [f"not recorded: {line}" for line in missing]

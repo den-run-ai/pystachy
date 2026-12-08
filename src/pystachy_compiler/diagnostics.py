@@ -194,9 +194,10 @@ class NeedHierarchy(Rejoin):
     pass
 
 
-class NeedHandlers(Rejoin):
+class NeedHandlers(Exception):
     # The statements after an optional import's imports may raise a subclass of ImportError
-    # (Loader.keep_site, #1504): a fresh load keeps their except clauses at run time.
+    # (Loader.keep_site, #1504): the driver loads the program again keeping their except clauses
+    # at run time, before any of it compiles (driver.load_program).
     pass
 
 

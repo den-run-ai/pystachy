@@ -234,8 +234,9 @@ def child(how, path, round_, state, control, admit=False, decl=False, ungated=Fa
         forced = []
         made = {}
 
-        def learn_nothing(self, g, ld, retry):
-            return False if isinstance(retry, Forced) else learn(self, g, ld, retry)
+        def learn_nothing(self, g, retry):
+            if not isinstance(retry, Forced):
+                learn(self, g, retry)
 
         def attempt(facts, dirs, ext):
             made["new"] = lambda: attempt_gen(facts, dirs, ext)

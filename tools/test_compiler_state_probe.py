@@ -369,11 +369,11 @@ class StateProbeTests(unittest.TestCase):
                 self.ctypes_link_restart_contract(driver.compile_program, prefix)
 
     def test_missing_ctypes_link_rewind_is_detected(self):
-        source = inspect.getsource(driver.compile_program)
+        source = inspect.getsource(driver.rewind_globals)
         namespace = dict(vars(driver))
         exec(compile(source.replace("LINKDL.pop()", "break"), "<missing-ctypes-link-rewind>", "exec"), namespace)
-        with self.assertRaises(AssertionError):
-            self.ctypes_link_restart_contract(namespace["compile_program"], [])
+        with patch.object(driver, "rewind_globals", namespace["rewind_globals"]), self.assertRaises(AssertionError):
+            self.ctypes_link_restart_contract(driver.compile_program, [])
 
     def test_identity_restart_starts_over_tracking_everywhere(self):
         # A crossing into code that tracks numeric identity (Gen.identity_event) discards the
