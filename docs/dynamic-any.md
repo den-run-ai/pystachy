@@ -1010,12 +1010,11 @@ a missing count being zero (`dynany_deque_eq_items.py`, `dynany_deque_two_types.
 `dynany_mappingproxy_eq.py` in `tests/programs/inference/`). Two deques also order their items as
 lists of their boxes, so a deque of ints is less than one of larger floats, and one of ints and
 one of strs raise the `TypeError` of the first pair of items that differ
-(`dynany_deque_order_items.py`). A program's subclass of `deque` that defines none of the six
-comparison methods compares as a deque, and one on the right of a library deque is asked first,
-with the reflected operator, as CPython asks a subclass
-(`dynany_deque_subclass_compare.py`, `dynany_deque_subclass_priority.py`); a subclass that
-defines one keeps the library bodies' compilation for an `Any` operand, which other item types
-can reject (#1950). The compiler emits these cases
+(`dynany_deque_order_items.py`). A program's subclass of `deque` compares as a deque by each
+comparison method it takes from `deque`, its `!=` too beside its own `==`, and by its own methods
+otherwise; one on the right of a library deque is asked first, with the reflected operator, as
+CPython asks a subclass (`dynany_deque_subclass_compare.py`,
+`dynany_deque_subclass_priority.py`, `dynany_deque_subclass_own_methods.py`). The compiler emits these cases
 itself, behind exact `DynType` guards: it does not compile the library methods' bodies for an
 `Any` operand, which would call the operand's typed storage through a dispatcher. Item layouts
 that `==` does not pair in a module that opts in, such as a mapping of typed lists and a dict
