@@ -364,6 +364,43 @@ class LimitTests(unittest.TestCase):
         self.assertNotIn("pull_request", workflows()["performance.yml"]["on"])
         self.assertNotIn("distribution", jobs)
 
+    def test_only_intel_macos_selects_the_qualified_temporary_bootstrap_tier(self):
+        found = workflows()
+        for filename, name, smoke in (("install.yml", "smoke", "tools/install_smoke.py"),
+                                      ("release.yml", "binaries", "tools/release_smoke.py")):
+            with self.subTest(workflow=filename):
+                job = found[filename]["jobs"][name]
+                self.assertEqual(job["timeout-minutes"], "15")
+                if filename == "install.yml":
+                    # The Intel first stage runs in its own job (#1767); the smoke job
+                    # finishes that bootstrap and builds the others whole at the default tier.
+                    stage1 = found[filename]["jobs"]["stage1"]
+                    self.assertEqual(stage1["runs-on"], "macos-15-intel")
+                    self.assertEqual(stage1["timeout-minutes"], "15")
+                    self.assertNotIn("continue-on-error", stage1)
+                    self.assertEqual(job["needs"], "stage1")
+                    first = [step for step in stage1["steps"] if "BOOTSTRAP_AOT_OPT" in step.get("env", {})]
+                    self.assertEqual(len(first), 1)
+                    self.assertEqual(first[0]["env"]["BOOTSTRAP_AOT_OPT"], "0")
+                    self.assertIn("make stage1", first[0]["run"].splitlines())
+                    self.assertFalse([step for step in job["steps"] if "BOOTSTRAP_AOT_OPT" in step.get("env", {})])
+                    steps = [step for step in job["steps"] if "BOOTSTRAP_STAGE1" in step.get("env", {})]
+                    self.assertEqual(len(steps), 1)
+                    self.assertEqual(steps[0]["env"]["BOOTSTRAP_STAGE1"],
+                                     "${{ matrix.os == 'macos-15-intel' && 'reuse' || '' }}")
+                else:
+                    steps = [step for step in job["steps"] if "BOOTSTRAP_AOT_OPT" in step.get("env", {})]
+                    self.assertEqual(len(steps), 1)
+                    self.assertEqual(steps[0]["env"]["BOOTSTRAP_AOT_OPT"],
+                                     "${{ matrix.os == 'macos-15-intel' && '0' || '2' }}")
+                bootstrap = steps[0]
+                self.assertIn("make", bootstrap["run"].splitlines())
+                self.assertNotIn("continue-on-error", bootstrap)
+                self.assertNotIn("continue-on-error", job)
+                commands = "\n".join(step.get("run", "") for step in job["steps"])
+                self.assertIn(smoke, commands)
+                self.assertIn("make test-install", commands)
+
     def test_lint_overlaps_check_fast_lint_control_suites_and_queued_tasks_on_every_event(self):
         # The three longest suites start first; every other command queues behind them on the
         # runner's four CPUs, so Lint keeps headroom under 15 minutes (#1525).

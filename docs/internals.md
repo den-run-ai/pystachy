@@ -90,13 +90,53 @@ pass is discarded, not rolled back for reuse, with one exception. Where an optio
 from the state its compile started from (`Gen.tried`): `Gen.tried_back` takes back what the
 body called, compiled, specialized, declared and decided, the global and placeholder types it
 gave and its syntax writes, and the pass goes on. A body that made a class or a function this
-cannot take back restarts the program as before. `tools/test_compiler_state_decline.py` checks
-that both compile the same IR. Retries still create a fresh `Gen`, and
-inspection still uses fresh workers. Retries reuse the loaded program, though: an attempt
+cannot take back restarts the program as before. A body whose error asks for the narrowings of
+its `isinstance()` tests of class tuples (`Gen.xwant`) is compiled again the same way with them
+(`Gen.wanted_at`), where its compile made the first read of each. `tools/test_compiler_state_decline.py`
+checks that both compile the IR of the restarts they replace. A body is compiled again the same way with the joins it found
+(`Gen.joins_again`), where it made the first read of each: every read of `Gen.hints` goes
+through `hint`, `hint_has` and `hint_scan`, which log the first read of each key and prefix,
+and the program's next pass would compile as this one did up to that read. The log keeps at
+most 1,024 characters of a key (`unions.LOGKEY`; a template instance's hold its argument types):
+a longer one is logged as a scan of its start, which only makes first reads earlier. The joins stay
+pending until the body's new compile reads them again. Otherwise, or where a first read came
+before the body (a field's or a return's, while declaring classes and functions, or a module
+variable's that another function widens), for a module's code, which `Gen.declined_at` refuses
+too, and for a parameter's, a callable's or a container's items, whose widening changes which
+specializations calls make, the program restarts as before
+(`tools/test_local_join_retry.py`, #1804). The back-out also takes back the attribute paths'
+stamps, the records, adapters and dispatchers it made, the dynamic storage it asked for and
+the nodes compared by identity, and what def and class statements wrote into existing function
+and class records: their parameter, default and field globals go through `Gen.set_param`,
+`set_fglob` and `set_pending`, which log the old value (a test rejects other writes). The body's
+new compile then gives the IR of a pass compiled with those joins from the start. Where every
+join a pass found was first read while function bodies compiled (discover), a module
+variable's included, discover is compiled again in place instead: `Gen.round_back` rewinds the
+generator to where discover started (`Gen.round_mark`), the joins join the hints and the round
+counts as one of the driver's passes (`Gen.discover_again`). The load, the `Gen` and the
+declarations are kept; joins read while declarations are prepared, and declines, narrowings,
+identity and hierarchy events, still restart. `tools/compiler_state_backout.py` checks over the
+corpus that a body's back-out, and with `--round` discover's rewind, compiles the same IR.
+Restarts still create a fresh `Gen`, and inspection still uses fresh workers. Retries reuse the loaded program, though: an attempt
 writes into its syntax tree only through `syntax`'s logged writers (`put_kids` and the others,
 enforced by `tools/check_node_writes.py`), and the driver undoes those writes and restores the
-load's file-index tables (`loader.restore_tables`) before the next attempt. A restart that changes
-what the loader reads (optional-import handlers) loads the program again. Captured
+load's file-index tables (`loader.restore_tables`) before the next attempt. A load that finds
+optional-import handlers to keep loads again before anything compiles (`driver.load_program`), so
+it restarts nothing; only the end of a failed trial, which keeps none, loads the program again
+after an attempt.
+A restart that loads nothing again and leaves the identity choices as they were is a round
+from mark A, the start of class admission, where prepare's normalizing before it (imports,
+globals, typing forms, aliases) read no other fact: no hierarchy, join, decline or narrowing
+(`Gen.fact_read` notes one; a join's hint is in the log of first reads). The new `Gen` takes
+what it made from the attempt before (`pipeline.NormalizedProgram`, `gen_normal_carry`), the
+driver undoes only the tree's writes after the mark, and admission, declarations and every body
+compile again with the facts learned as before. A round removes the normalizing alone: it is a
+restart from a later stage, not one avoided. Identity events, a failed trial, a normalizing
+that read another fact and anything normalizing raises still start from the load or from
+prepare's start.
+`tools/compiler_state_backout.py --decl --state` checks over the corpus that a round starts
+from the state a restart reaches there; its `--ungated` control takes the mark although
+normalizing read a fact, and must differ. Captured
 diagnostics belong to the observer and retain a copy of their context across internal retries.
 
 Ordinary single-inheritance hierarchies carry a class tag. Base-typed instance-method calls
@@ -128,7 +168,24 @@ dependencies need no inheritance tag; unused imported descendants do not discove
 Discovery starts at a compiled hierarchy use or a failed standalone template
 construction whose required annotation dependencies can be verified by the same rule.
 A failure requests a fresh whole-program pass; previously valid specializations do not
-trigger discovery on their own.
+trigger discovery on their own. Before any function is compiled, a deferred class that code
+reachable by name from the modules' own code names (outside imports and base lists, and
+in the bodies of the functions that such code calls by name, but not in the branches of a
+test that the static types may decide, such as `isinstance()`, nor after it or a statement
+that leaves its block) is discovered so too:
+the declarations are prepared again with its hierarchy, and no function body is compiled
+twice for it (`admit_named_hierarchies`, `tools/test_hierarchy_admission.py`).
+Prepare's class admission is the only code before declarations that reads the hierarchies,
+and it reads no join, decline or narrowing: where it asks for more (this scan, a main-module
+class or a constructor parameter that needs a deferred one), it runs again in place with the
+larger set, in the same attempt, rather than the program being loaded and normalized again
+(`gen_admit_program`). It does so only in an attempt that started with no such fact, which the
+next attempt would forget; `tools/compiler_state_backout.py --admit --state` checks that
+`gen_admission_back` takes back everything admission made. The scan reads
+syntax, so it may still reach code that never compiles (a loop over `()`); the attempts after
+it are a trial, and if one fails, or turns a failure into a declined `Any` adapter, a
+narrowing or class boxes, the program is compiled from the start without its admissions,
+which that compilation reports as before.
 Unrelated imported descendants stay deferred. A speculative adapter can still decline
 without admitting any of its constructor dependencies.
 A self-reference names the prospective nominal layout, including a subclass not yet
@@ -1017,6 +1074,7 @@ are required before promotion. `make verify` keeps the standard tier.
 | `PYSTACHY_TIMING=1` | Print monotonic compiler [stage durations](#compiler-stage-timings) to stderr; nested totals overlap |
 | `PYSTACHY_IRCHECK=1` | Verify typed IR before lowering and after transforming passes |
 | `PYSTACHY_IRFX=1` | Print function effect summaries to stderr |
+| `PYSTACHY_DYNAMIC_ANY_FALLBACK=1` | Compile a module whose code is rejected again with [dynamic `Any`](dynamic-any.md#falling-back-to-dynamic-any), with a warning; bypasses the program cache |
 | `PYSTACHY_OPT` | Disable named optimizations with `-name`, comma-separated, or all with `-all`; see [IR passes](typed-ir.md#optimizations) |
 | `PYSTACHY_JIT_INLINE=N` | IR-line threshold for JIT user-function inlining, including the recursion entry helper; `0` disables it (the scalar recursion helpers remain inlined) |
 | `PYSTACHY_JIT_OPT=1\|2` | `1` (default) runs the JIT tier's cleanup over the program; `2` runs LLVM's `-O2` pipeline in its place, which takes longer at each launch (no `PYSTACHY_JIT_INLINE` budget applies) |
@@ -1030,7 +1088,7 @@ are required before promotion. `make verify` keeps the standard tier.
 | `PYSTACHY_GC` | `off` disables collection; `stats` prints a summary at exit |
 | `PYSTACHY_GC_MIN=N` | Make the allocation window between collections at least N MiB (1 to 2<sup>20</sup>) instead of 32: more memory for fewer collections, or the reverse ([#650](https://github.com/den-run-ai/pystachy/issues/650)). Pointer-free large objects can still start a collection sooner (see [start-up and memory](performance.md#start-up-and-memory)) |
 | `PYSTACHY_JOBS` | Parallelism for the test runner and IR tools |
-| `PYSTACHY_CASE_TIMES=FILE` | The test runner appends each case's milliseconds to `FILE`, from which `tools/case_weights.py` balances verification's shards; `tests/verify.sh` sets its own |
+| `PYSTACHY_CASE_TIMES=FILE` | The test runner appends each case's milliseconds to `FILE` as it finishes, from which `tools/case_weights.py` balances verification's shards; `tests/verify.sh` sets its own |
 
 For AddressSanitizer builds, set `ASAN_OPTIONS=detect_stack_use_after_return=0`: its fake stack
 is outside the collector's scanned stack. `PYSTACHY_CFLAGS=-fsanitize=address` instruments

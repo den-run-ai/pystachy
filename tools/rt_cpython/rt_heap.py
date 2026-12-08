@@ -726,7 +726,7 @@ class CSide:
             return k
         return self.heap.of(self.new_box("frozenset", self.heap.of(self.rt.pys_set_copy(self.heap.P(self.w(k + 8))))))
 
-    # ---- Any values: runtime.c's DynTypes (kind, desc, name, cls, base, flags, iter, next, len) and
+    # ---- Any values: runtime.c's DynTypes (kind, desc, name, cls, base, flags, ops, refl, type) and
     # boxes (t, v), of the types that rtcheck's dynamic tests make
     DTYPES = {"none": (0, "?s", "NoneType"), "bool": (1, "b", "bool"), "int": (2, "i", "int"), "bigint": (2, "j", "int"),
               "float": (3, "f", "float"), "str": (4, "s", "str"), "list": (5, "LA", "list"), "dict": (6, "DAA", "dict"),
@@ -960,6 +960,16 @@ class CSide:
     def pys_rt_dyn_user_len(self, o):
         raise Fault("the model has no classes")
 
+    # ---- argument binding's errors name the callee and a key through the program's functions:
+    # the model's are 1, whose callee is a str box of its name's text, and 2, a key's str()
+    def pys_rt_dyn_call_text(self, convert, value):
+        v = self.heap.of(value)
+        if self.heap.of(convert) == 1:
+            return self.heap.as_str(self.w(v + 8))
+        if self.heap.of(convert) != 2:
+            raise Fault("a call of no function the model has")
+        return self.heap_str("None" if self.w(v) == self.dyntype("none") else str(self.dyn_value(value)))
+
     # ---- the parsing of numbers that stays in runtime.c: a non-ASCII str's ASCII form for int()
     # (the model's strs are ASCII), int()'s invalid-literal error, and float() of a str (strtod)
     def pys_num_ascii(self, s):
@@ -1033,6 +1043,7 @@ class CSide:
              "pys_rt_dyntype_intlist pys_rt_dyn_none pys_rt_dyn_native pys_list_get_identity "
              "pys_list_set_identity pys_list_append_identity "
              "pys_rt_dyn_type_error pys_rt_dyniter_new pys_rt_dyntype_iter pys_rt_dyn_user_iter pys_rt_dyn_user_next pys_rt_dyn_user_len "
+             "pys_rt_dyn_call_text "
              "pys_num_ascii pys_int_badlit pys_float_str "
              "pys_dyn_float pys_rt_dyntype_dict pys_rt_dyn_bool pys_fpow pys_ffloordiv pys_fmod pys_round_n "
              "pys_mpz_binop pys_mpz_unary pys_mpz_shift pys_mpz_pow pys_mpz_bit_length pys_mpz_from_int "

@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from compiler_state_probe import ROOT, Snapshot
-from src.pystachy_compiler import driver
+from src.pystachy_compiler import driver, program
 from src.pystachy_compiler.diagnostics import NeedHierarchy, Rejoin
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.gen import Gen
@@ -67,6 +67,9 @@ class StateProbeTests(unittest.TestCase):
 
         class FakeGen:
             def __init__(self):
+                self.admitted_named = False
+                self.admitted_here = False
+                self.rounds = 0  # (discover's code compiled again in place: Gen.discover_again)
                 self.newhints = {}
                 self.newx = {}
                 self.newwant = {}
@@ -133,6 +136,9 @@ class StateProbeTests(unittest.TestCase):
 
         class FakeGen:
             def __init__(self):
+                self.admitted_named = False
+                self.admitted_here = False
+                self.rounds = 0  # (discover's code compiled again in place: Gen.discover_again)
                 self.gtypes = {}
                 generations.append(self)
 
@@ -187,26 +193,35 @@ class StateProbeTests(unittest.TestCase):
                 self.assertEqual(templates, {"Base": True, "Unrelated": True})
 
     def test_local_fixed_hierarchies_batch_declaration_retries(self):
+        # (25 subclasses of a fixed hierarchy are admitted in one more admission, which runs again
+        # in place in the same attempt: program.py's gen_admit_program)
         source = "class Base:\n    def __init__(self, values):\n        self.value: int = len(values)\n"
         source += "".join(f"class Child{i}(Base):\n    pass\n" for i in range(25))
         source += "print(Child0([1, 2]).value)\n"
-        original = Gen.program
-        attempts = []
+        original, admit = Gen.program, program.gen_prep_admit
+        attempts, admissions = [], []
 
         def counted(gen, mods):
             attempts.append(gen)
             return original(gen, mods)
 
-        with patch.object(Gen, "program", counted):
+        def admitted(gen, *args):
+            admissions.append(gen)
+            return admit(gen, *args)
+
+        with patch.object(Gen, "program", counted), patch.object(program, "gen_prep_admit", admitted):
             ir = driver.compile_program("hierarchy-batch.py", source, [], "")
         self.assertIn("@main", ir)
-        self.assertEqual(len(attempts), 2)
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual(admissions, [attempts[0]] * 2)
 
     def test_imported_hierarchy_discovers_only_used_constructor_dependencies(self):
+        # (each admission that asks for more runs again in place: three admissions, one attempt)
         path = ROOT / "tests/programs/classes/constructor_dependency_imported.py"
-        original = Gen.program
+        original, admit = Gen.program, program.gen_prep_admit
         attempts = []
         final = []
+        admissions = []
 
         def counted(gen, mods):
             attempts.append(tuple(gen.hierarchies))
@@ -214,11 +229,16 @@ class StateProbeTests(unittest.TestCase):
             final.append(gen)
             return result
 
-        with patch.object(Gen, "program", counted):
+        def admitted(gen, *args):
+            admissions.append(tuple(gen.hierarchies))
+            return admit(gen, *args)
+
+        with patch.object(Gen, "program", counted), patch.object(program, "gen_prep_admit", admitted):
             ir = driver.compile_program(str(path), path.read_text(),
                                         [str(ROOT / "tests"), str(ROOT / "lib")], "")
         self.assertIn("@main", ir)
-        self.assertEqual(len(attempts), 3)
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual(len(admissions), 3)
         generator = final[0]
         prefix = "mods$constructor_dependency$"
         self.assertEqual(set(generator.hierarchies),
@@ -349,11 +369,11 @@ class StateProbeTests(unittest.TestCase):
                 self.ctypes_link_restart_contract(driver.compile_program, prefix)
 
     def test_missing_ctypes_link_rewind_is_detected(self):
-        source = inspect.getsource(driver.compile_program)
+        source = inspect.getsource(driver.rewind_globals)
         namespace = dict(vars(driver))
         exec(compile(source.replace("LINKDL.pop()", "break"), "<missing-ctypes-link-rewind>", "exec"), namespace)
-        with self.assertRaises(AssertionError):
-            self.ctypes_link_restart_contract(namespace["compile_program"], [])
+        with patch.object(driver, "rewind_globals", namespace["rewind_globals"]), self.assertRaises(AssertionError):
+            self.ctypes_link_restart_contract(driver.compile_program, [])
 
     def test_identity_restart_starts_over_tracking_everywhere(self):
         # A crossing into code that tracks numeric identity (Gen.identity_event) discards the
@@ -373,6 +393,9 @@ class StateProbeTests(unittest.TestCase):
 
         class FakeGen:
             def __init__(self):
+                self.admitted_named = False
+                self.admitted_here = False
+                self.rounds = 0  # (discover's code compiled again in place: Gen.discover_again)
                 self.newhints = {}
                 self.newx = {}
                 self.newwant = {}
@@ -422,6 +445,9 @@ class StateProbeTests(unittest.TestCase):
 
         class FakeGen:
             def __init__(self):
+                self.admitted_named = False
+                self.admitted_here = False
+                self.rounds = 0  # (discover's code compiled again in place: Gen.discover_again)
                 self.newhints = {}
                 self.newx = {}
                 self.newwant = {}
@@ -465,6 +491,9 @@ class StateProbeTests(unittest.TestCase):
 
         class FakeGen:
             def __init__(self):
+                self.admitted_named = False
+                self.admitted_here = False
+                self.rounds = 0  # (discover's code compiled again in place: Gen.discover_again)
                 self.newhints = {}
                 self.newx = {}
                 self.newwant = {}

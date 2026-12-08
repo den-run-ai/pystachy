@@ -39,7 +39,7 @@ reflection.BUILTIN_TYPES reflection.CLASS_BUILTINS reflection.SLOT_WRAPPERS refl
 scalar_ir.SCALAR_INTS scalar_ir.SCALAR_BIN scalar_ir.SCALAR_FLOAT
 scalar_ir.SCALAR_ICMP scalar_ir.SCALAR_FCMP scalar_ir.SCALAR_CASTS scope.COMPNAMES
 specs.PYBUILTINS specs.MODNAMES specs.ANNKINDS specs.GENERICS specs.CBUILTIN
-specs.ABSTRACT_DECOS specs.STANDINS specs.OPAQUE specs.TYPEMODS specs.BOPENS specs.NOCALL
+specs.ABSTRACT_DECOS specs.STANDINS specs.STANDIN_GENS specs.STANDIN_TYPES specs.OPAQUE specs.TYPEMODS specs.BOPENS specs.NOCALL
 specs.IOPS specs.CHECKED specs.IRT specs.FOPS specs.FRT specs.ICMP specs.FCMP
 specs.SPECIAL specs.UNCALLED specs.REFL specs.ORDOP specs.DUNDER specs.UNARY
 specs.CALLS specs.RTL specs.RTRECORDS specs.RT_TBAA specs.TBAA_SIZES specs.TBAA_NAMES specs.ERRNO specs.MODFUNCS
@@ -61,12 +61,12 @@ unions.ANNTYPES utils.DECRUNS
 # These rewind boundaries have executable removal controls in
 # test_compiler_state_probe.py. This inventory does not substitute for them.
 REWOUND = {
-    "syntax.LAMBDAS": "restore the entry counter, or the load's when the next pass reuses the load",
-    "syntax.WRITES": "undo the pass's logged writes into the loaded tree, which the next pass reuses",
+    "syntax.LAMBDAS": "restore the entry counter, the load's when the next pass reuses the load, or mark A's for a round from it",
+    "syntax.WRITES": "undo the pass's logged writes into the loaded tree, which the next pass reuses (those after mark A, for a round from it)",
     "syntax.WRITING": "log writes only during a pass: off after each, so loading and other compilations do not",
-    "names.RENAMED": "clear class display-name discoveries",
-    "specs.LIBS": "truncate appended link libraries to the entry length",
-    "specs.LINKDL": "truncate appended dynamic-link requirements to the entry length",
+    "names.RENAMED": "clear class display-name discoveries, or keep mark A's for a round from it",
+    "specs.LIBS": "truncate appended link libraries to the entry length, or mark A's for a round from it",
+    "specs.LINKDL": "truncate appended dynamic-link requirements to the entry length, or mark A's for a round from it",
 }
 # The loader rebuilds these with each load; an inference attempt that reuses the load restores the
 # load's copies (loader.restore_tables), so each attempt starts from the tables of its load.
@@ -84,6 +84,7 @@ RESET = {
 }
 RETAINED = {
     "diagnostics.CAPTURED": "opt-in observer records; inspection worker clears before its request and exits after it, not compiler restart state",
+    "diagnostics.FORCEDYN": "fallback opt-ins (#1529): compile_program clears them as it starts and adds one per Fallback, kept across the attempts that follow",
     # CLI cache-attempt state survives inference retries. Only start begins a new
     # attempt; loader resets must not discard dependencies or an invalid snapshot.
     "program_cache.ACTIVE": "start enables tracking; stop disables it without discarding the attempt's snapshots",
@@ -124,18 +125,20 @@ WRITERS = {
     # Only fail appends terminal records inside the compiler. The hosted observer's
     # pre-request clear is outside this source inventory; see docs/testing.md.
     "diagnostics.CAPTURED": {"diagnostics.fail"},
+    "diagnostics.FORCEDYN": {"driver.compile_program"},
     "diagnostics.FILES": {"loader.Loader.program", "loader.Loader.parse", "loader.restore_tables"},
     "diagnostics.DYNFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
     "diagnostics.STATICFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
     "diagnostics.IDINERT": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
     "diagnostics.INTFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
     "diagnostics.INTSPANS": {"loader.Loader.program", "loader.Loader.int_spans", "loader.restore_tables"},
-    "syntax.LAMBDAS": {"parser.Parser.test1", "driver.compile_program"},
+    "syntax.LAMBDAS": {"parser.Parser.test1", "driver.rewind_globals"},
     "syntax.WRITES": {"syntax.put_kids", "syntax.put_kid", "syntax.add_kid", "syntax.put_kind", "syntax.put_s",
                       "syntax.put_chk", "syntax.put_mchk", "syntax.put_memo",
-                      "syntax.undo_writes_to", "driver.compile_program"},
+                      "syntax.undo_writes_to", "driver.compile_program", "driver.load_program"},
     "syntax.WRITING": {"driver.compile_program"},
-    "names.RENAMED": {"program.gen_prepare_program", "pipeline.gen_lower_program", "driver.compile_program"},
+    "names.RENAMED": {"program.gen_normalize_program", "pipeline.gen_lower_program", "driver.compile_program",
+                     "driver.rewind_globals"},
     "names.ENUMCLASSES": {"loader.Loader.program", "loader.enum_classes", "loader.restore_tables"},
     "names.NESTED": {"loader.Loader.program", "loader.hoist_nested", "loader.restore_tables"},
     "names.LOCALWHY": {"loader.Loader.program", "loader.local_classes", "loader.restore_tables"},
@@ -152,10 +155,10 @@ WRITERS = {
     "program_cache.LAYOUTS": {"program_cache.start"},
     "program_cache.STATIC_MEMO": {"program_cache.track_static", "program_cache._load_memo"},
     "program_cache.MEMO_ROOT": {"program_cache._load_memo"},
-    "specs.LIBS": {"lower_module.gen_cextern", "driver.compile_program", "driver.main", "dynamic.gen_tried_back"},
+    "specs.LIBS": {"lower_module.gen_cextern", "driver.rewind_globals", "driver.main", "dynamic.gen_tried_back"},
     # CDLL emits ffi.load_library even without foreign symbols. Its builtin
-    # appends the same per-pass requirement as @extern; compile_program rewinds it.
-    "specs.LINKDL": {"lower_module.gen_cextern", "builtins.gen_builtin", "driver.compile_program", "dynamic.gen_tried_back"},
+    # appends the same per-pass requirement as @extern; the driver rewinds it (rewind_globals).
+    "specs.LINKDL": {"lower_module.gen_cextern", "builtins.gen_builtin", "driver.rewind_globals", "dynamic.gen_tried_back"},
     "specs.GLUE": {"loader.Loader.load"},
     "specs.SPECSHOW": {"templates.gen_specialize", "templates.gen_member_spec"},
     "specs.MODULES": {"driver.runtime_ir", "driver.prefer_program_ffi"},

@@ -2,10 +2,13 @@
 (tools/case_weights.py) and the per-case times they come from (tests/run.sh's PYSTACHY_CASE_TIMES):
 whatever the weights, every case runs in exactly one shard, and the same one on every runner."""
 from pathlib import Path
+import os
 import random
+import signal
 import statistics
 import subprocess
 import tempfile
+import time
 import unittest
 
 import case_weights
@@ -266,17 +269,38 @@ class CaseTimesTests(unittest.TestCase):
                               capture_output=True, timeout=60,
                               env={"PATH": path or "/usr/bin:/bin", "LC_ALL": "C", "PYSTACHY_JOBS": "2", **env})
 
-    def test_each_case_has_its_time_in_the_reports_order(self):
+    def test_each_case_appends_its_time(self):
         times = self.root / "times.log"
         times.write_text("5 tests/programs/a/one.py\n")   # (appended to, as by opt-off's settings)
         result = self.run_suite(PYSTACHY_CASE_TIMES=str(times))
         self.assertIn("selected 4 cases", result.stdout)
         lines = times.read_text().splitlines()
         self.assertEqual(lines[0], "5 tests/programs/a/one.py")
-        self.assertEqual([line.split(" ", 1)[1] for line in lines[1:]], self.cases)
+        self.assertCountEqual([line.split(" ", 1)[1] for line in lines[1:]], self.cases)
         for line in lines[1:]:
             self.assertRegex(line, r"^[0-9]+ ")
         self.assertEqual(len(case_weights.read_times(times)), 5)
+
+    def test_a_killed_run_keeps_the_times_of_the_cases_it_finished(self):
+        # (as a CI job past its time limit: no signal reaches tests/run.sh before SIGKILL)
+        self.write("bin/pys", '#!/bin/sh\ncase "$*" in *slow*) exec sleep 60 ;; esac\n')
+        (self.root / "bin/pys").chmod(0o755)
+        self.write("tests/programs/c/slow.py", "pass\n")
+        self.write("tests/programs/c/slow.out", "[exit 0]\n")
+        cases = ["tests/programs/a/one.py", "tests/programs/b/two.py", "tests/programs/c/slow.py"]
+        times = self.root / "times.log"
+        run = subprocess.Popen(["sh", "tests/run.sh", str(self.root / "bin/pys"), "jit", *cases], cwd=self.root,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                               env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "PYSTACHY_JOBS": "1",
+                                    "TMPDIR": str(self.root), "PYSTACHY_CASE_TIMES": str(times)})
+        try:
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and len(times.read_text().splitlines() if times.exists() else []) < 2:
+                time.sleep(0.05)
+        finally:
+            os.killpg(run.pid, signal.SIGKILL)
+            run.wait()
+        self.assertEqual([case for case, _ in case_weights.read_times(times)], cases[:2])
 
     def test_no_times_without_the_setting_or_gnu_date(self):
         result = self.run_suite()

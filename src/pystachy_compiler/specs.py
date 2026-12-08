@@ -222,7 +222,8 @@ RTRECORDS: dict[str, str] = {
     "Set": "len kind fill mask finger keys* hs* kb*",
     "Buf": "p* n cap",
     "Dyn": "t* v",
-    "DynType": "kind desc* name* cls base* flags iter* next* len*",
+    "DynType": "kind desc* name* cls base* flags ops* refl* type*",
+    "DynOps": "iter* next* len*",
     "ReflRec": "name* qual* mod* flags nnames names* nfields fields*",
     "TextHint": "s* byte point",
     "ReflName": "name* kind",
@@ -1074,6 +1075,38 @@ GENRET = 1
 GENSTATE = 2
 GENCMD = 3
 GENNAME = 4
+
+# lib's generator functions whose objects stand in for those of CPython's C types: by lib file,
+# each function's name (gen_name) and the type of the objects CPython makes (as reflection names
+# a builtin type: its module first unless builtins). Pystachy's type() gives them (refl_class_of,
+# refl_type_value), told at run time by the generator's name (GENNAME, gen_name_ref)
+STANDIN_GENS: dict[str, dict[str, str]] = {
+    "_pystachy_itertools.py": {
+        "_chain_empty": "itertools.chain", "_chain": "itertools.chain", "_from_iterable": "itertools.chain",
+        "_zip_longest_empty": "itertools.zip_longest", "_zip_longest": "itertools.zip_longest",
+        "_count": "itertools.count", "_count_bool": "itertools.count", "_count_bool_float": "itertools.count",
+        "_count_int_float": "itertools.count", "_cycle": "itertools.cycle", "_repeat": "itertools.repeat",
+        "_repeat_times": "itertools.repeat", "_accumulate": "itertools.accumulate",
+        "_accumulate_initial": "itertools.accumulate", "_batched": "itertools.batched",
+        "_compress": "itertools.compress", "_dropwhile": "itertools.dropwhile",
+        "_filterfalse": "itertools.filterfalse", "_groupby": "itertools.groupby", "_grouper": "itertools._grouper",
+        "_islice": "itertools.islice", "_pairwise": "itertools.pairwise", "_starmap": "itertools.starmap",
+        "_takewhile": "itertools.takewhile", "_product0": "itertools.product", "_product": "itertools.product",
+        "_product_pools": "itertools.product", "_permutations": "itertools.permutations",
+        "_combinations": "itertools.combinations",
+        "_combinations_with_replacement": "itertools.combinations_with_replacement"},
+    "_pystachy_bytearray.py": {"bytearray.__iter__": "bytearray_iterator", "bytearray.__reversed__": "reversed"},
+    "_pystachy_mappingproxy.py": {"mappingproxy.__iter__": "dict_keyiterator", "mappingproxy.__reversed__": "dict_reversekeyiterator"},
+}
+# the types of STANDIN_GENS, in order: a generator's index (gen_standin_index) is its type's
+# position here, from 1 (0: a generator's own type)
+STANDIN_TYPES: list[str] = ["bytearray_iterator", "dict_keyiterator", "dict_reversekeyiterator", "itertools._grouper",
+                            "itertools.accumulate", "itertools.batched", "itertools.chain", "itertools.combinations",
+                            "itertools.combinations_with_replacement", "itertools.compress", "itertools.count",
+                            "itertools.cycle", "itertools.dropwhile", "itertools.filterfalse", "itertools.groupby",
+                            "itertools.islice", "itertools.pairwise", "itertools.permutations", "itertools.product",
+                            "itertools.repeat", "itertools.starmap", "itertools.takewhile", "itertools.zip_longest",
+                            "reversed"]
 GENSLOTS = 5
 GENSEND = 5
 GENEXC = 6
@@ -1204,8 +1237,8 @@ RUNTIME: dict[str, str] = {
     # __eq__, __lt__ or __hash__: U) and raise; boxing a number allocates (A), but the boxes of
     # -5..256 are constants
     "dyn.int": "dyn:int|A|", "dyn.float": "dyn:float|A|", "dyn.ref": "dyn:%ptr,%ptr|A rL wL|",
-    "dyn.int_box": "dyn:int,%ptr|A|", "dyn.float_box": "dyn:float,%ptr|A|",
-    "dyn.big": "dyn:int,%ptr|A|", "dyn.big_box": "dyn:int,%ptr,%ptr|A|",
+    "dyn.int_box": "dyn:int,dyn|A|", "dyn.float_box": "dyn:float,dyn|A|",
+    "dyn.big": "dyn:int,%ptr|A|", "dyn.big_box": "dyn:int,%ptr,dyn|A|",
     "dyn.big_unbox": "int+:%ptr|R|", "dyn.big_of": "int+:%ptr|R A|",
     "dyn.int_box_of": "dyn:%ptr|R A|",
     "dyn.index_bound": "int:%ptr,int|R|",
@@ -1324,7 +1357,7 @@ RUNTIME: dict[str, str] = {
     "set.int_find_any": "int:S,%ptr|R A I rD wD U|", "set.slot_del": "None:S,int|rD wD|",
     "set.update": "None:S,U|R? A rD wD U?|", "set.update_list": "None:S,list[T]|R? A rL rD wD U?|", "set.update_dict": "None:S,dict[T,V]|R? A rD wD U?|",
     "set.union_more": "None:S,S,U|R? A rD wD U?|", "set.or": "R:S,U|R? A rD U?|", "set.and": "R:S,U|R? A rD U?|", "set.and_list": "S:S,list[T]|R? A rL rD U?|",
-    "set.assign": "None:S,U|rD wD|", "set.isub": "None:S,U|R? A rD wD U?|", "set.isub_list": "None:S,list[T]|R? A rL rD wD U?|",
+    "set.assign": "None:S,U|rD wD|", "set.isub": "None:S,U|R? A rD wD U?|", "set.isub_list": "None:S,list[T]|R? A rL rD wD U?|", "set.shrink": "None:S|A rD wD|",
     "set.sub": "S:S,U|R? A rD U?|", "set.sub_list": "S:S,list[T]|R? A rL rD U?|", "set.sub_dict": "S:S,dict[T,V]|R? A rD U?|",
     "set.xor": "R:S,U|R? A rD U?|", "set.xor_list": "S:S,list[T]|R? A rL rD U?|", "set.xor_dict": "S:S,dict[T,V]|R? A rD U?|",
     "set.ixor": "None:S,U|R? A rD wD U?|", "set.ixor_list": "None:S,list[T]|R? A rL rD wD U?|", "set.ixor_dict": "None:S,dict[T,V]|R? A rD wD U?|",

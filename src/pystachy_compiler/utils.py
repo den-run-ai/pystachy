@@ -1296,6 +1296,20 @@ def holds_dyn(t: str) -> bool:
     return t == "dyn" or "[dyn" in t or ",dyn" in t
 
 
+def typed_choice(want: str, kind: str) -> bool:
+    # is want a union of typed lists (kind "list") or dicts ("dict"), and None, of which no member
+    # holds Any values: a display of mixed items there is one of them, as in a module that does
+    # not opt in, never a container of Any values, which no member takes
+    if not is_union(unopt(want)):
+        return False
+    for m in umembers(unopt(want)):
+        if m == "None":
+            continue
+        if not (is_list(m) if kind == "list" else is_dict(m)) or holds_dyn(m) or "?" in m:
+            return False
+    return True
+
+
 def contains_typed_vtuple(t: str) -> bool:
     # Boxing converts fixed tuple/union/optional leaves recursively, but a typed
     # variadic tuple has no box conversion yet (except the canonical Any tuple).

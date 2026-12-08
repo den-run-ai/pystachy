@@ -1003,7 +1003,9 @@ def block_local_tuples(fn: Func) -> bool:
     # every word of it first, and nothing else takes its address: then no tuple's contents outlive
     # a suspension, and each activation keeps its tuples on its own linear-memory stack. There
     # pys_on_stack sees them, so a callee that keeps one copies it (Gen.keep_stack), as it would
-    # not for a heap frame's tuple that the next resume overwrites.
+    # not for a heap frame's tuple that the next resume overwrites. A one-word tuple may also be
+    # stored and read whole (mem.store, mem.load): the hole that a call with a dynamic result
+    # writes an identity box to, which the block sets before the call and reads after it.
     for block in fn.blocks:
         stored: dict[str, dict[int, bool]] = {}
         for i in block.code:
@@ -1011,11 +1013,12 @@ def block_local_tuples(fn: Func) -> bool:
                 name = i.args[j].v
                 if name not in fn.tuple_offsets:
                     continue
-                if i.op == "tuple.store" and j == 0:
+                whole = fn.tuple_words[name] == 1
+                if j == 0 and (i.op == "tuple.store" or (i.op == "mem.store" and whole)):
                     if name not in stored:
                         stored[name] = {}
                     stored[name][int(i.fields.get("index", "0"))] = True
-                elif i.op not in ("tuple.load", "call", "icall", "rt"):
+                elif i.op not in ("tuple.load", "call", "icall", "rt") and not (i.op == "mem.load" and j == 0 and whole):
                     return False
                 elif name not in stored or len(stored[name]) < fn.tuple_words[name]:
                     return False
@@ -1469,6 +1472,22 @@ class Emitter:
                     functions = {fn.name: fn for fn in self.m.funcs}
                     strings = {data.name for data in self.m.consts if data.kind == "string"}
                 self.dyn_record(c, functions)
+            elif c.kind == "dynops" and len(c.refs) == len(RTRECORDS["DynOps"].split()) and len(c.items) == 0:
+                # runtime.c's DynOps, which a class's DynType points to: its __iter__, __next__ and
+                # __len__ callbacks, table indices as callbacks are (null where it lacks one)
+                if not functions:
+                    functions = {fn.name: fn for fn in self.m.funcs}
+                    strings = {data.name for data in self.m.consts if data.kind == "string"}
+                start = len(self.data)
+                fields = RTRECORDS["DynOps"].split()
+                for j in range(len(fields)):
+                    self.pad_to(start, rt_record_offset("DynOps", fields[j], PTR))
+                    self.function_ref(c.refs[j], ["dyn"], "int" if fields[j] == "len*" else "dyn", "DynOps callback", functions)
+                self.pad_to(start, rt_record_offset("DynOps", "", PTR))
+            elif c.kind == "dynrefl" and len(c.refs) == 2 and len(c.items) == 0:
+                # runtime.c's DynRefl: a class's __qualname__ and __module__ strings
+                self.ref(c.refs[0])
+                self.ref(c.refs[1])
             elif c.kind == "mpz" and c.text.lstrip("-").isdigit():
                 # mpz/mpz.c's magnitude: its signed limb count, then its base-2**30 limbs
                 self.word(int(c.text))
@@ -1616,10 +1635,7 @@ class Emitter:
             nword = 0
             for f in RTRECORDS["DynType"].split():
                 self.pad_to(start, rt_record_offset("DynType", f, PTR))
-                if f in ("iter*", "next*", "len*"):
-                    self.function_ref(refs[nref], ["dyn"], "int" if f == "len*" else "dyn", "DynType callback", functions)
-                    nref += 1
-                elif f.endswith("*"):
+                if f.endswith("*"):
                     self.ref(refs[nref])
                     nref += 1
                 else:
@@ -3655,6 +3671,10 @@ def const_size(c: Const) -> int:
         return rt_record_offset("ReflName", "", PTR) * len(c.refs)
     if c.kind == "classfields":
         return rt_record_offset("ReflField", "", PTR) * (len(c.refs) // 2)
+    if c.kind == "dynops":
+        return rt_record_offset("DynOps", "", PTR)
+    if c.kind == "dynrefl":
+        return 2 * PTR
     if dyn_const_shape(c):
         if c.kind == "dyntype":
             return rt_record_offset("DynType", "", PTR) + PTR * max(0, len(c.refs) - 6)

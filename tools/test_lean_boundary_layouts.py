@@ -273,13 +273,16 @@ class DynamicABI(unittest.TestCase):
     def setUpClass(cls):
         source = (ROOT / "runtime.c").read_text()
         cls.declarations = "\n".join(re.search(pattern, source)[0] for pattern in (
-            r"struct DynType \{[^\n]+\};", r"struct Dyn \{[^\n]+\};", r"typedef struct \{ Str \*name, \*qual,[^\n]+\} ReflRec;"))
+            r"typedef struct \{ Str \*qual, \*mod; \} DynRefl;", r"struct DynType \{[^\n]+\};", r"struct Dyn \{[^\n]+\};",
+            r"typedef struct \{ Str \*name, \*qual,[^\n]+\} ReflRec;"))
 
     def offsets(self, declarations, target=()):
-        declarations = "#include <stdint.h>\n#include <stddef.h>\ntypedef int64_t I;\ntypedef struct Dyn Dyn;\ntypedef struct DynType DynType;\ntypedef struct Str Str;\ntypedef struct ReflName ReflName;\ntypedef struct ReflField ReflField;\n" + declarations
+        declarations = "#include <stdint.h>\n#include <stddef.h>\ntypedef int64_t I;\ntypedef struct Dyn Dyn;\ntypedef struct DynType DynType;\ntypedef struct DynOps DynOps;\ntypedef struct Str Str;\ntypedef struct ReflName ReflName;\ntypedef struct ReflField ReflField;\n" + declarations
         fields = [("box_tag", "Dyn", "t"), ("box_payload", "Dyn", "v"),
                   ("kind", "DynType", "kind"), ("name", "DynType", "name"), ("cls", "DynType", "cls"),
-                  ("base", "DynType", "base"), ("flags", "DynType", "flags"), ("recflags", "ReflRec", "flags")]
+                  ("base", "DynType", "base"), ("flags", "DynType", "flags"), ("refl", "DynType", "refl"),
+                  ("type", "DynType", "type"), ("reflqual", "DynRefl", "qual"), ("reflmod", "DynRefl", "mod"),
+                  ("recflags", "ReflRec", "flags")]
         for name, struct, member in fields:
             declarations += f"\nconst uint64_t abi_{name} = offsetof({struct}, {member});"
         result = subprocess.run([CLANG, *target, "-ffreestanding", "-x", "c", "-S", "-emit-llvm", "-o", "-", "-"],
@@ -289,7 +292,7 @@ class DynamicABI(unittest.TestCase):
 
     def test_named_runtime_offsets_and_payload_lowering(self):
         offsets = self.offsets(self.declarations)
-        self.assertEqual(offsets, {"box_tag": 0, "box_payload": 8, "kind": 0, "name": 16, "cls": 24, "base": 32, "flags": 40, "recflags": 24})
+        self.assertEqual(offsets, {"box_tag": 0, "box_payload": 8, "kind": 0, "name": 16, "cls": 24, "base": 32, "flags": 40, "refl": 56, "type": 64, "reflqual": 0, "reflmod": 8, "recflags": 24})
         self.assertEqual(int(bridge.CLASS_FIELD) * 8, offsets["cls"])
         generated = SimpleNamespace(llvm=LLVMState())
         payload = Ins("dyn.payload", "%slot", "float")
@@ -302,7 +305,8 @@ class DynamicABI(unittest.TestCase):
         self.assertIn("%t2 = load i64, ptr %t1", "\n".join(generated.llvm.out))
 
     def test_dispatch_field_addresses_follow_target_abi(self):
-        fields = (("name", "dyntype", 2), ("cls", "dyntype", 3), ("flags", "dyntype", 5), ("recflags", "classrec", 3))
+        fields = (("name", "dyntype", 2), ("cls", "dyntype", 3), ("flags", "dyntype", 5), ("refl", "dyntype", 7),
+                  ("type", "dyntype", 8), ("recflags", "classrec", 3))
         module = []
         for name, record, index in fields:
             generated = SimpleNamespace(llvm=LLVMState())

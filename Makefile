@@ -8,10 +8,19 @@ export PYSTACHY_LLVM ?= $(shell $(PY) -c 'import pystachy; print(pystachy.llvm_d
 COMPILER_SOURCES := pystachy.py lib/_pystachy_cache.py $(wildcard src/*.py src/pystachy_compiler/*.py)
 # Experimental: lower only the temporary first-stage compiler's AOT tier.
 BOOTSTRAP_AOT_OPT ?= 2
+STAGE1_BUILD = PYSTACHY_AOT_OPT="$(BOOTSTRAP_AOT_OPT)" $(PY) pystachy.py build pystachy.py -o build/pystachy1 --emit-ir build/stage1.ll
+# `make stage1` builds only stage 1. BOOTSTRAP_STAGE1=reuse lets a later `make` start from that
+# build/pystachy1 and build/stage1.ll, copied from a job on the same commit and runner type
+# (#1767); every fixed-point check still compares them.
+ifeq ($(BOOTSTRAP_STAGE1),reuse)
+STAGE1_STEP = test -x build/pystachy1 && test -s build/stage1.ll
+else
+STAGE1_STEP = $(STAGE1_BUILD)
+endif
 
 pystachy: $(COMPILER_SOURCES) runtime.c runtime.py $(wildcard ryu/*.c ryu/*.h mpz/*.c)
 	mkdir -p build
-	PYSTACHY_AOT_OPT="$(BOOTSTRAP_AOT_OPT)" $(PY) pystachy.py build pystachy.py -o build/pystachy1 --emit-ir build/stage1.ll
+	$(STAGE1_STEP)
 	PYSTACHY_AOT_OPT=2 build/pystachy1 build pystachy.py -o build/pystachy2 --emit-ir build/stage2.ll
 	PYSTACHY_DEBUG_LINES=$${PYSTACHY_DEBUG_LINES:-1} tools/self_compile_once.sh build/pystachy2 build/stage3.ll
 	cmp build/stage1.ll build/stage2.ll && cmp build/stage2.ll build/stage3.ll
@@ -22,6 +31,11 @@ pystachy: $(COMPILER_SOURCES) runtime.c runtime.py $(wildcard ryu/*.c ryu/*.h mp
 	cmp build/rt1.ll build/rt2.ll && cmp build/rt2.ll build/rt3.ll
 	@echo "fixed point: runtime.py's IR, rt1 == rt2 == rt3 ($$(wc -l < build/rt1.ll) lines)"
 	cp build/pystachy2 pystachy
+
+.PHONY: stage1
+stage1:
+	mkdir -p build
+	$(STAGE1_BUILD)
 
 # FILES: only these cases, e.g. make test FILES="tests/programs/strings/str_*.py tests/errors/runtime/rtmode_*.py"
 test: pystachy
@@ -473,10 +487,12 @@ check-fast: lint-python typecheck check-repository
 	$(PY) -m unittest discover -s tools -p 'test_json*.py'
 	$(PY) -m unittest discover -s tools -p test_numeric_identity.py
 	$(PY) -m unittest discover -s tools -p test_identity_scope.py
+	$(PY) -m unittest discover -s tools -p test_dynany_fallback.py
 	$(PY) -m unittest discover -s tools -p test_toml_boundary.py
 	$(PY) -m unittest discover -s tools -p test_dynamic_any_inventory.py
 	$(PY) -m unittest discover -s tools -p test_dynany_comparisons.py
 	$(PY) -m unittest discover -s tools -p test_dynany_dict_kinds.py
+	$(PY) -m unittest discover -s tools -p test_standin_gens.py
 	$(PY) -m unittest discover -s tools -p test_diagnostic_capture.py
 	$(PY) -m unittest discover -s tools -p test_cli_usage.py
 	$(PY) -m unittest discover -s tools -p test_loader_preprocessing.py

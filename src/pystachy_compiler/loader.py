@@ -57,7 +57,7 @@ from src.pystachy_compiler.analysis import (
 )
 from src.pystachy_compiler.argparse_schema import lower_argparse, parser_import
 from src.pystachy_compiler.ctypes_schema import ctypes_import, lower_ctypes
-from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, IDPRAGMA, INTFILES, INTSPANS, LINES, MODDUNDERS, RAW, STATICBOTH, STATICFILES, STATICPRAGMA, NeedHandlers, dynamic_pragma, fail, int_pragma, leading_pragma
+from src.pystachy_compiler.diagnostics import DYNFILES, FILES, FORCEDYN, IDINERT, IDPRAGMA, INTFILES, INTSPANS, LINES, MODDUNDERS, RAW, STATICBOTH, STATICFILES, STATICPRAGMA, NeedHandlers, dynamic_pragma, fail, int_pragma, leading_pragma
 from src.pystachy_compiler.lexer import KEYWORDS, Lexer, host_text
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, LOCALS, LOCALWHY, NESTED, ORDERED, owner, short
@@ -2811,7 +2811,7 @@ class Loader:
         INTFILES.clear()
         INTSPANS.clear()
         m = Mod("", path, "")
-        self.pragmas(src, len(FILES), 1)
+        self.pragmas(src, len(FILES), 1, path)
         FILES.append(path)
         m.body = self.parse_source(src, 1)
         tb_import(m.body)
@@ -3220,7 +3220,7 @@ class Loader:
         program_cache.track_source(path, src)
         k = len(FILES)
         FILES.append(path[2:] if path.startswith("./") else path)
-        self.pragmas(src, k, k * LINES + 1)
+        self.pragmas(src, k, k * LINES + 1, FILES[k])
         self.parsed[key] = self.parse_source(src, k * LINES + 1, self.in_lib(path))
         self.trim_missing(self.parsed[key])
         if self.in_lib(path) and path.endswith("/contextlib.py"):
@@ -3281,11 +3281,12 @@ class Loader:
         if any([ctypes_import(st) for st in body.kids]) and len(self.dirs) > 0 and self.modpath("ctypes") == self.dirs[-1] + "/ctypes.py":
             lower_ctypes(body)
 
-    def pragmas(self, src: str, k: int, line: int) -> None:
-        # the opt-ins of file k, whose source is src: dynamic Any, and promoting ints
+    def pragmas(self, src: str, k: int, line: int, path: str) -> None:
+        # the opt-ins of file k, whose source is src and FILES spelling path: dynamic Any (also where
+        # a fallback made it opt in: FORCEDYN), and promoting ints
         if leading_pragma(src, IDPRAGMA):
             IDINERT[k] = True
-        if dynamic_pragma(src):
+        if dynamic_pragma(src) or path in FORCEDYN:
             DYNFILES[k] = True
         if leading_pragma(src, STATICPRAGMA):
             if dynamic_pragma(src):
@@ -4899,7 +4900,8 @@ class Loader:
         # by a call, if a function of the program may raise ImportError. The site (a pass statement
         # where the try was) becomes an error where it is compiled. A subclass of ImportError, which
         # these do not find, may be raised by the statements after the imports: keep_site() finds
-        # where they keep the except clauses at run time, which a new load does (NeedHandlers)
+        # where they keep the except clauses at run time, which the driver's next load does
+        # (NeedHandlers, driver.load_program)
         back: dict[str, str] = {}  # what failing() found, by the failing module and the importing one
         fam: dict[str, bool] = {}  # (import_family(), once a site may need it)
         for i in range(len(self.sites)):
@@ -6002,6 +6004,14 @@ class Loader:
         if k == "" and base + "." + n.s in self.mods:
             if base + "." + n.s in self.trysubs:
                 self.subchk.append(f"{base}.{n.s} {n.s} A")
+            sub = self.mods[base + "." + n.s]
+            if self.imports_mod(sub.body, m.name, {}, True):
+                # a submodule that imports this module, itself or through others: in that circular
+                # import this code may run while the submodule's code runs, before CPython's import
+                # attaches it to its package, where the read raises AttributeError (cannot access
+                # submodule); its code records where it has ended (Gen.modchk)
+                self.subchk.append(f"{sub.name} {n.s} C")
+                sub.endread = True
             return base + "." + n.s  # a submodule (unless the package binds the name itself)
         if k == "":
             n.kind = "badattr"

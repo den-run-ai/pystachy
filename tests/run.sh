@@ -27,9 +27,9 @@
 # no other worker has claimed (mkdir is atomic); the report lists them in the same order whatever
 # the number of workers. Worker 0 runs in this shell and is the only one to take the cases about
 # SIGINT: the other workers are asynchronous jobs, which start with SIGINT ignored.
-# PYSTACHY_CASE_TIMES=FILE appends a line "MILLISECONDS CASE" for each case, in the report's order: the
-# wall-clock time its worker took (needs GNU date's %N; tools/case_weights.py turns such files into the
-# weights that balance tests/corpus.sh's shards).
+# PYSTACHY_CASE_TIMES=FILE appends a line "MILLISECONDS CASE" as each case finishes, so a run that is
+# killed keeps the times of the cases it finished: the wall-clock time its worker took (needs GNU date's
+# %N; tools/case_weights.py turns such files into the weights that balance tests/corpus.sh's shards).
 # Mode wasm (experimental, wasm/README.md) builds each program for wasm32-wasi through LLVM and runs it
 # under Node's WASI; mode wasm-tir emits it from its typed IR module without LLVM (wasm/tir_wasm.py),
 # through LLVM where the emitter refuses it (WASM_TIR_LOG names which).
@@ -130,15 +130,21 @@ program() { # tests/programs/AREA/NAME.py, its sidecars B.in, B.out... (B: the p
 # executable's traceback, which names this checkout's files, goes before the comparison: .out
 # holds an uncaught error's last line, as JIT code reports it.
 untraced() { sed '/^Traceback (most recent call last):$/,/^[^ ]/{/^Traceback (most recent call last):$/d;/^  /d;}' "$1"; }
-deviation() { # tests/deviations/NAME.py
+deviation() { # tests/deviations/NAME.py, NAME.path beside it where it imports a helper package
   n=${1##*/}; n=${n%.py}; exp="tests/deviations/$n.out"
+  mp=$PYSTACHY_PATH
+  if [ -f "${1%.py}.path" ]; then
+    mp=$(sh tests/prepare_path.sh "$1" "$T") || {
+      fail=$((fail + 1)); echo "FAIL deviations/$n: cannot prepare import path"; return;
+    }
+  fi
   for mode in $MODES; do
     if [ $mode = jit ]; then
-      ($PYS run "$1" a1 a2 < /dev/null 2>&1; echo "[exit $?]") > "$T/dev.$n.$mode"
+      (PYSTACHY_PATH=$mp $PYS run "$1" a1 a2 < /dev/null 2>&1; echo "[exit $?]") > "$T/dev.$n.$mode"
     elif [ $mode = wasm ] || [ $mode = wasm-tir ]; then
-      { PYSTACHY=$PYS wasm/build.sh "$([ $mode = wasm ] && echo program || echo tir)" "$1" "$T/dev.$n.exe.wasm" 2>&1 && $XENV $WASMRUN "$T/dev.$n.exe.wasm" a1 a2 < /dev/null 2>&1; echo "[exit $?]"; } > "$T/dev.$n.$mode"
+      { PYSTACHY_PATH=$mp PYSTACHY=$PYS wasm/build.sh "$([ $mode = wasm ] && echo program || echo tir)" "$1" "$T/dev.$n.exe.wasm" 2>&1 && $XENV $WASMRUN "$T/dev.$n.exe.wasm" a1 a2 < /dev/null 2>&1; echo "[exit $?]"; } > "$T/dev.$n.$mode"
     else
-      { $PYS build "$1" -o "$T/dev.$n.exe" 2>&1 && $XENV "$T/dev.$n.exe" a1 a2 < /dev/null 2>&1; echo "[exit $?]"; } > "$T/dev.$n.$mode"
+      { PYSTACHY_PATH=$mp $PYS build "$1" -o "$T/dev.$n.exe" 2>&1 && $XENV "$T/dev.$n.exe" a1 a2 < /dev/null 2>&1; echo "[exit $?]"; } > "$T/dev.$n.$mode"
     fi
     untraced "$T/dev.$n.$mode" > "$T/dev.$n.$mode.untraced"
     if cmp -s "$T/dev.$n.$mode.untraced" "$exp"; then pass=$((pass + 1)); else
@@ -191,7 +197,8 @@ worker() {
             *) program "$t" ;;
           esac
         } > "$T/$i.log" 2>&1
-        [ -z "$TIMES" ] || echo $((($(date +%s%N) - t0) / 1000000)) > "$T/$i.ms"
+        # one append per finished case (as tools/irsame.sh): no worker rewrites another's line
+        [ -z "$TIMES" ] || printf '%s %s\n' "$((($(date +%s%N) - t0) / 1000000))" "$t" >> "$TIMES"
         echo "$pass $fail" > "$T/$i.n"
       }
     fi
@@ -231,7 +238,6 @@ for t; do
     if [ ! -f "$T/$i.log" ] || [ -s "$T/$i.log" ]; then cat "$T/$i.log"; fi
     read -r p f < "$T/$i.n"
     pass=$((pass + p)); fail=$((fail + f))
-    if [ -n "$TIMES" ] && [ -f "$T/$i.ms" ] && read -r ms < "$T/$i.ms"; then printf '%s %s\n' "$ms" "$t" >> "$TIMES"; fi
   else
     fail=$((fail + 1)); echo "FAIL $t: no result (its worker died)"
   fi

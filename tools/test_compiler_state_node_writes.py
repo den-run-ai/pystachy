@@ -1,9 +1,10 @@
 """The program a restarted inference attempt reuses is the program as its loader built it.
 
 The driver reuses the loaded program across attempts (driver.compile_program) and undoes what an
-attempt wrote into its syntax tree (syntax.undo_writes). These tests hold every compiler write into
+attempt wrote into its syntax tree (syntax.undo_writes), or, for a round from mark A, what it wrote
+after prepare's normalizing (syntax.undo_writes_to). These tests hold every compiler write into
 a tree to syntax's logged writers (check_node_writes), check the writers' undo, and compile programs
-that restart, comparing the tree after each undo with the load.
+that restart, comparing the tree after each undo with the load, or with the tree at the mark.
 """
 import json
 import os
@@ -19,9 +20,10 @@ sys.path.insert(0, str(ROOT))
 from src.pystachy_compiler import syntax
 from src.pystachy_compiler.syntax import Node, mk
 
-# Compile PROGRAM hosted, fingerprinting the loaded modules after each load and after each undo
-# (argv: ROOT PROGRAM OUT [unlogged]: with "unlogged", put_chk writes without logging, a negative
-# control); writes {"loads", "undos": [same?], "status"} to OUT.
+# Compile PROGRAM hosted, fingerprinting the loaded modules after each load, at each mark A (where
+# prepare's normalizing ends) and after each undo (argv: ROOT PROGRAM OUT [unlogged]: with "unlogged",
+# put_chk writes without logging, a negative control); writes {"loads", "undos": [the tree is the
+# load's?], "rounds": [the tree is mark A's?], "status"} to OUT.
 HARNESS = r'''
 import hashlib, json, os, sys
 root, program, out = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -29,7 +31,7 @@ sys.path.insert(0, root)
 os.chdir(root)
 os.environ["PYSTACHY_IRCHECK"] = "0"
 os.environ["PYSTACHY_PROGRAM_CACHE"] = "0"
-from src.pystachy_compiler import driver, loader, syntax, flow
+from src.pystachy_compiler import driver, loader, program as stages, syntax, flow
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.syntax import Node
 
@@ -61,8 +63,12 @@ def fingerprint(top):
             h.update(repr(o).encode() + b";")
     return h.hexdigest()
 
-state = {"loads": 0, "undos": []}
+state = {"loads": 0, "undos": [], "rounds": []}
 load = loader.Loader.program
+# (these programs' joins are read by their code alone, which Gen.discover_again would compile again
+# in place: this restart path is what is under test, so the program is compiled again instead)
+from src.pystachy_compiler.gen import Gen
+Gen.discover_again = lambda self, r, retry: False
 def observed_load(self, path, src):
     mods = load(self, path, src)
     state["loads"] += 1
@@ -75,6 +81,16 @@ def undone():
     undo()
     state["undos"].append(fingerprint(state["mods"]) == state["fp"])
 driver.undo_writes = undone
+marked = stages.gen_normalized
+def at_mark(self, own, tvdefs):
+    state["mark"] = fingerprint(state["mods"])
+    return marked(self, own, tvdefs)
+stages.gen_normalized = at_mark
+undo_to = driver.undo_writes_to
+def undone_to(mark):
+    undo_to(mark)
+    state["rounds"].append(fingerprint(state["mods"]) == state["mark"])
+driver.undo_writes_to = undone_to
 if len(sys.argv) > 4:
     def unlogged(n, chk):
         n.chk = chk
@@ -85,7 +101,7 @@ try:
     driver.main()
 except SystemExit as e:
     status = f"exit {e.code}"
-json.dump({"loads": state["loads"], "undos": state["undos"], "status": status}, open(out, "w"))
+json.dump({"loads": state["loads"], "undos": state["undos"], "rounds": state["rounds"], "status": status}, open(out, "w"))
 '''
 
 
@@ -96,6 +112,8 @@ def compile_restarted(program, unlogged=False):
         out = Path(tmp) / "out.json"
         args = [sys.executable, "-I", str(harness), str(ROOT), program, str(out)] + (["unlogged"] if unlogged else [])
         env = {k: v for k, v in os.environ.items() if not k.startswith("PYSTACHY_")}
+        if (ROOT / program).with_suffix(".path").exists():
+            env["PYSTACHY_PATH"] = (ROOT / program).with_suffix(".path").read_text().strip()  # (as tests/run.sh)
         subprocess.run(args, check=True, env=env, capture_output=True, timeout=600)
         return json.loads(out.read_text())
 
@@ -143,21 +161,25 @@ class NodeWriteTests(unittest.TestCase):
         self.assertEqual((n.s, syntax.WRITES), ("x", []))
 
     def test_a_restarted_compilation_reuses_its_load(self):
-        # (two programs whose first attempt widens a type: a builtin base's, a dataclass field's)
-        for program in ("tests/programs/classes/builtin_dict_basic.py", "tests/programs/classes/float_field_int.py"):
+        # (two programs whose first attempt widens a type, a builtin base's and a dataclass field's:
+        # a round from mark A, the tree as normalizing left it; and one that an identity crossing
+        # restarts from the start of prepare, the tree as loaded)
+        for program, how in (("tests/programs/classes/builtin_dict_basic.py", "rounds"),
+                             ("tests/programs/classes/float_field_int.py", "rounds"),
+                             ("tests/programs/inference/dynany_identity_inert_internal.py", "undos")):
             with self.subTest(program=program):
                 result = compile_restarted(program)
                 self.assertEqual(result["status"], "ok")
                 self.assertEqual(result["loads"], 1)
-                self.assertGreater(len(result["undos"]), 0)
-                self.assertTrue(all(result["undos"]), result)
+                self.assertGreater(len(result[how]), 0)
+                self.assertTrue(all(result["undos"] + result["rounds"]), result)
 
     def test_an_unlogged_write_reaches_the_next_attempt(self):
         # (the control: a chk mark flow writes past the log leaves the tree as the attempt left it;
         # this program's aborted attempt marks one, while float_field_int's writes equal kids lists)
         result = compile_restarted("tests/programs/classes/builtin_dict_basic.py", unlogged=True)
         self.assertEqual(result["loads"], 1)
-        self.assertFalse(all(result["undos"]), result)
+        self.assertFalse(all(result["rounds"]), result)
 
 
 if __name__ == "__main__":

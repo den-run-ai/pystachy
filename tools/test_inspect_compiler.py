@@ -144,7 +144,11 @@ class InspectionTests(unittest.TestCase):
         self.assertTrue(any(item["name"] == "nullcheck" for item in self.report(complete)["passes"]))
 
     def test_finalized_inspection_preserves_snapshots_and_driver_retries(self):
-        retry = "total = 0\ndef add(value: float) -> None:\n    global total\n    total += value\nadd(1.5)\nprint(total)\n"
+        # (a field that __init__ types int, which a method template then gives a float: a join
+        # that the program is still compiled again for, unlike a local's or a global's)
+        retry = ("class Total:\n    def __init__(self, value: int) -> None:\n        self.value = value\n"
+                 "    def add(self, value):\n        self.value = value\n"
+                 "t = Total(0)\nt.add(1.5)\nprint(t.value)\n")
         for label, source in (("ordinary", LOOP), ("retry", retry)):
             with self.subTest(source=label):
                 program = self.source(source)
@@ -168,12 +172,14 @@ class InspectionTests(unittest.TestCase):
                 self.assertEqual((pipeline["stage"], pipeline["active_stage"], pipeline["status"]), ("finalize", None, "completed"))
                 self.assertEqual(pipeline["stages"][-1], {"name": "lower", "status": "unavailable"})
                 if label == "retry":
-                    self.assertGreater(len(report["attempts"]), 1)
+                    self.assertGreater(len(report["attempts"]), 1, "the fixture is no longer compiled again")
 
     def test_finalized_inspection_preserves_real_hierarchy_retry(self):
-        # The unannotated Base constructor has a fixed annotated field. Child's
-        # declaration activates that hierarchy through NeedHierarchy in prepare.
-        program = ROOT / "tests" / "programs" / "classes" / "constructor_fixed_hierarchy_base.py"
+        # Child's __init__ is a class template that derives from the specialization of Base its
+        # super().__init__ makes; code that makes one first activates that hierarchy through
+        # NeedHierarchy in discover. (A hierarchy that prepare's admission asks for is admitted
+        # in place: program.py's gen_admit_program.)
+        program = ROOT / "tests" / "programs" / "classes" / "template_subclass_template_init.py"
         options = ("--typed-after-only", "--guard-evidence")
         full, reference = self.inspect(program, "hierarchy-full", options)
         self.assertEqual(full.returncode, 0, full.stderr)
@@ -188,12 +194,12 @@ from unittest.mock import patch
 from src.pystachy_compiler.diagnostics import NeedHierarchy
 from src.pystachy_compiler.gen import Gen
 from tools.inspect_compiler import worker
-prepare = Gen.prepare_program
+discover = Gen.discover_program
 attempts, retries = [], []
-def observe_prepare(gen, *args, **kwargs):
+def observe_discover(gen, *args, **kwargs):
     attempts.append(gen)  # Retain each object so identity cannot be recycled.
     try:
-        return prepare(gen, *args, **kwargs)
+        return discover(gen, *args, **kwargs)
     except NeedHierarchy:
         retries.append({"index": len(attempts), "stage": gen.pipeline.stage,
                         "active_stage": gen.pipeline.active,
@@ -203,7 +209,7 @@ def forbidden(*args, **kwargs):
     raise AssertionError("backend executed during finalized hierarchy inspection")
 args = argparse.Namespace(source=sys.argv[1], output=sys.argv[2], function="",
                           typed_after_only=True, guard_evidence=True, stop_after="finalize")
-with (patch.object(Gen, "prepare_program", observe_prepare),
+with (patch.object(Gen, "discover_program", observe_discover),
       patch.object(Gen, "lower_program", forbidden), patch.object(Gen, "lower_module", forbidden)):
     result = worker(args)
 observed = {"attempts": len(attempts), "hierarchy_retries": retries,
@@ -223,11 +229,11 @@ raise SystemExit(result)
         self.assertEqual(len(report["attempts"]), observed["attempts"])
         for retry in observed["hierarchy_retries"]:
             self.assertEqual((retry["stage"], retry["active_stage"], retry["completed_stages"]),
-                             ("new", "prepare", []))
+                             ("prepare", "discover", ["prepare"]))
             attempt = report["attempts"][retry["index"] - 1]
             self.assertEqual(attempt["status"], "retry")
             self.assertEqual((attempt["pipeline"]["stage"], attempt["pipeline"]["active_stage"],
-                              attempt["pipeline"]["completed_stages"]), ("new", "prepare", []))
+                              attempt["pipeline"]["completed_stages"]), ("prepare", "discover", ["prepare"]))
             self.assertLess(retry["index"], report["attempts"][-1]["index"])
         successful = report["attempts"][-1]
         self.assertEqual(successful["status"], "completed")
@@ -342,7 +348,9 @@ with patch.object(Gen, 'lower_program', forbidden), patch.object(Gen, 'lower_mod
                 else:
                     self.assertIsNone(first["fallback_reason"])
 
-    def test_typed_toml_callback_reports_actual_full_graph_fallback(self):
+    def test_typed_toml_callback_crosses_identity_split_by_value(self):
+        # A float the typed callback returns to tomllib's dynamic Any code crosses by value:
+        # the program compiles once, and its main module tracks no numeric identity
         program = self.source("import tomllib\ndef parse_float(text: str) -> float:\n"
                               "    value = float(text)\n    return value\n"
                               "print(tomllib.loads('value = 1.5', parse_float=parse_float))\n")
@@ -352,18 +360,68 @@ with patch.object(Gen, 'lower_program', forbidden), patch.object(Gen, 'lower_mod
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual((destination / "llvm.ll").read_bytes(), ordinary.stdout)
         attempts = self.report(destination)["attempts"]
-        self.assertTrue(any(attempt["dynamic_boundary"]["fallback_reason"] == "number as an Any value"
-                            for attempt in attempts))
-        initial, final = [attempt["dynamic_boundary"] for attempt in (attempts[0], attempts[-1])]
-        self.assertFalse(next(m for m in initial["modules"] if m["name"] == "")["tracks_numeric_identity"])
-        self.assertTrue(final["full_graph_fallback"])
-        self.assertTrue(all(module["tracks_numeric_identity"] for module in final["modules"]))
-        self.assertFalse(next(m for m in final["modules"] if m["name"] == "")["dynamic_any"])
-        self.assertTrue(any(m["dynamic_any"] and m["name"].startswith("tomllib") for m in final["modules"]))
-        self.assertEqual(attempts[-1]["selected_functions"], 0)
+        self.assertEqual(len(attempts), 1)
+        final = attempts[0]["dynamic_boundary"]
+        self.assertIsNone(final["fallback_reason"])
+        self.assertFalse(final["full_graph_fallback"])
+        main = next(m for m in final["modules"] if m["name"] == "")
+        self.assertFalse(main["tracks_numeric_identity"])
+        self.assertFalse(main["dynamic_any"])
+        self.assertTrue(any(m["dynamic_any"] and m["tracks_numeric_identity"] and m["name"].startswith("tomllib")
+                            for m in final["modules"]))
+        self.assertEqual(attempts[0]["selected_functions"], 0)
         for footprint in final["footprints"].values():
             self.assertEqual(footprint["status"], "completed")
-            self.assertGreater(footprint["totals"]["functions"], 0)
+
+    def test_generator_holder_crosses_identity_split_by_value(self):
+        # An object holding a numeric generator crosses as itself: the generator's promise has
+        # room for an item's companion in every module, which the main module's code leaves null
+        self.source("# pystachy: dynamic-any\nfrom typing import Any\n\n\ndef first(x: Any) -> Any:\n"
+                    "    a = next(x.it)\n    b = next(x.it)\n    return a + b\n", "genholder.py")
+        program = self.source("from typing import Iterator\nfrom genholder import first\n\n\n"
+                              "def count(n: int) -> Iterator[int]:\n    value = n + 1000\n"
+                              "    yield value\n    yield value\n\n\nclass Holder:\n"
+                              "    def __init__(self, n: int) -> None:\n        self.it = count(n)\n\n\n"
+                              "print(first(Holder(7)))\n")
+        ordinary = self.ordinary_ir(program)
+        self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
+        completed, destination = self.inspect(program, args=("--function", "no_matching_function"))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual((destination / "llvm.ll").read_bytes(), ordinary.stdout)
+        attempts = self.report(destination)["attempts"]
+        self.assertEqual(len(attempts), 1)
+        boundary = attempts[0]["dynamic_boundary"]
+        self.assertIsNone(boundary["fallback_reason"])
+        self.assertFalse(boundary["full_graph_fallback"])
+        self.assertFalse(next(m for m in boundary["modules"] if m["name"] == "")["tracks_numeric_identity"])
+        self.assertTrue(next(m for m in boundary["modules"] if m["name"] == "genholder")["tracks_numeric_identity"])
+
+    def test_hinted_numeric_list_reports_actual_fallback(self):
+        # A numeric list in an identity-inert module's own code still discards the hint: the
+        # report names the reason, and the final attempt tracks the module
+        self.source("# pystachy: identity-inert\n\n\ndef observes() -> bool:\n"
+                    "    value = float(\"nan\")\n    items = [value]\n"
+                    "    return value in items and items == [value]\n", "inertlist.py")
+        program = self.source("# pystachy: dynamic-any\nimport inertlist\n\nprint(inertlist.observes())\n")
+        ordinary = self.ordinary_ir(program)
+        self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
+        completed, destination = self.inspect(program, args=("--function", "no_matching_function"))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual((destination / "llvm.ll").read_bytes(), ordinary.stdout)
+        attempts = self.report(destination)["attempts"]
+        initial, final = [attempt["dynamic_boundary"] for attempt in (attempts[0], attempts[-1])]
+        self.assertEqual(initial["fallback_reason"], "numeric list in an identity-inert module")
+        self.assertEqual(attempts[0]["status"], "retry")
+        self.assertTrue(attempts[0]["identity_retry"])
+        self.assertTrue(next(m for m in initial["modules"] if m["name"] == "inertlist")["identity_inert_active"])
+        self.assertEqual(attempts[-1]["status"], "completed")
+        self.assertFalse(final["full_graph_fallback"])
+        module = next(m for m in final["modules"] if m["name"] == "inertlist")
+        self.assertTrue(module["identity_inert_requested"])
+        self.assertFalse(module["identity_inert_active"])
+        self.assertTrue(module["tracks_numeric_identity"])
+        for footprint in final["footprints"].values():
+            self.assertEqual(footprint["status"], "completed")
             self.assertGreater(footprint["totals"]["numeric_companion_slots"], 0)
 
     def test_library_intrinsics_keep_exact_llvm_when_observed(self):
@@ -651,16 +709,20 @@ print(kernel(3))
         self.assertFalse((destination / "llvm.ll").exists())
 
     def test_retries_are_observed_without_transient_diagnostics_or_duplicate_functions(self):
-        program = self.source("# pystachy: dynamic-any\nclass Box:\n"
-                              "    def __init__(self, payload):\n        self.payload = payload\n"
-                              "def pick(flag: bool):\n"
-                              "    value = 300\n    if flag:\n        value = 2.5\n"
-                              "    return Box(value)\nprint(pick(True).payload)\n")
+        # Box.payload, typed int by __init__, is given a float by a method template: a field join
+        # that the program is compiled again for (a template's field or a local is joined in place)
+        program = self.source("class Box:\n"
+                              "    def __init__(self, payload: int) -> None:\n        self.payload = payload\n"
+                              "    def put(self, value):\n        self.payload = value\n"
+                              "def pick(flag: bool) -> Box:\n"
+                              "    box = Box(300)\n    if flag:\n        box.put(2.5)\n"
+                              "    return box\nprint(pick(True).payload)\n")
         completed, destination = self.inspect(program, args=("--function", "pick"))
         self.assertEqual(completed.returncode, 0, completed.stderr)
         report = self.report(destination)
         self.assertEqual(report["diagnostics"], [])
-        self.assertGreaterEqual(len(report["attempts"]), 2)
+        self.assertGreaterEqual(len(report["attempts"]), 2, "the fixture is no longer compiled again")
+        self.assertGreater(report["attempts"][0]["new_type_hints"], 0)
         self.assertTrue(any(attempt["status"] == "retry" for attempt in report["attempts"]))
         self.assertEqual(report["attempts"][-1]["status"], "completed")
         self.assertEqual(report["attempts"][-1]["pipeline"]["completed_stages"], PIPELINE_STAGES)
@@ -669,12 +731,6 @@ print(kernel(3))
             self.assertEqual(pipeline["status"], "partial")
             self.assertNotIn("lower", pipeline["completed_stages"])
             self.assertTrue(all(stage["status"] != "completed" for stage in pipeline["stages"]))
-        earlier, final = (attempt["class_specializations"] for attempt in
-                          (report["attempts"][0], report["attempts"][-1]))
-        self.assertEqual(set(earlier), set(final))
-        identity, = earlier
-        self.assertEqual(earlier[identity]["fields"], {"payload": "int"})
-        self.assertEqual(final[identity]["fields"], {"payload": "union[float,int]"})
         self.named_function(self.snapshot(destination, "typed-before"), "pick")
         self.named_function(self.snapshot(destination, "typed-after"), "pick")
         ordinary = self.ordinary_ir(program)

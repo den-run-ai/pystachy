@@ -58,6 +58,10 @@ NOT_RESET = {
 # llvm owns lowering output and scratch, outside all frontend function/dry lifetimes.
 # source_lines accumulates metadata across module lowering, outside AST/dry traversal.
 # pipeline belongs to the compilation attempt; nested functions never advance or restore it.
+# normal is mark A of the attempt that normalized the load (pipeline.NormalizedProgram): prepare
+# makes or reads it once, before any function compiles; the driver hands it to the next attempt.
+# normalizing and normalfact say that normalizing runs and the fact it read (fact_read), set
+# before any function compiles: prepare takes no mark A where it read one.
 # tlate keeps the specializations that compiled code made of subclasses whose own __init__ is a
 # template, which each later pass makes before code compiles; newlate says this pass added one.
 # ntag is the greatest class tag: a template hierarchy's specialization that a nested compile or
@@ -70,22 +74,26 @@ NOT_RESET = {
 # placeholder was left in, which gen_settle_program revisits once the program is built.
 # genreads is the generator types whose functions use a yield's value: what dry() adds is read from
 # a body's text, and an extra type only makes send() of a value through Any raise, never lose it.
+# endread names the modules whose code records where it ends (a submodule its imports read through
+# the package), which program preparation fills from the load before any code compiles.
+# uninferred says the attempt started with no fact inferred from code, and admitted_here that its
+# admission ran again in place (program.py's gen_admit_program): both are the attempt's (attempt_gen, prepare).
 PROGRAM = """
-    pipeline llvm classes tmpl compiling utags specdone funcs aliases imports fglobals mvars gtypes globs gcroots
+    pipeline llvm normal normalizing normalfact classes tmpl compiling utags specdone funcs aliases imports fglobals mvars gtypes globs gcroots
     consts fieldnames bconsts tconsts tconstdata lconsts strs bstrs strvals vnodes cmexit rtfns opfxs source_lines fns fll callsites summaries xcls xvals
     xmods xsigs xctors xtypes exctree eh opts reds lazy lazyat wake called gflag ocls ocmp hcls one
-    xobj impg wide nokey nonereads noneglobalpending attrvals attrown hints newhints materialized dynwlog reclog_f reclog_field reclog_j reclog_old clslog_ci clslog_key clslog_old pendlog_key pendlog_old scalog_f scalog_old ftlog_ci ftlog_key ftlog_old lklog_f lklog_old rflog_d rflog_ref rflog_was rflog_item rflog_count final xnot newx declined_here undo_names undo_types undo_kinds undo_holes undo_holetypes undo_holeops undo_optypes undo_closed compiled_fns compiled_ret compiled_noret compiled_node compiled_scalar compiled_only instfns instkeys instwho instsize xwant newwant ncand retseen
-    template_instances template_retained retainers unsupported hierarchies deferred_hierarchies tlate newlate ntag cnodes hooks chooks flagged unraised
+    xobj impg wide nokey nonereads noneglobalpending attrvals attrown hints newhints hintread hintscan hintn hintwhere joinspans joinreplays rounds passleft replaying materialized dynwlog reclog_f reclog_field reclog_j reclog_old clslog_ci clslog_key clslog_old pendlog_key pendlog_old scalog_f scalog_old ftlog_ci ftlog_key ftlog_old lklog_f lklog_old rflog_d rflog_ref rflog_was rflog_item rflog_count final xnot newx declined_here wanted_here undo_names undo_types undo_kinds undo_holes undo_holetypes undo_holeops undo_optypes undo_closed compiled_fns compiled_ret compiled_noret compiled_node compiled_scalar compiled_only instfns instkeys instwho instsize xwant newwant ncand retseen
+    template_instances template_retained retainers unsupported hierarchies deferred_hierarchies noadmit admitted_named uninferred admitted_here tlate newlate ntag cnodes hooks chooks flagged unraised
     noneglobals intglobals abcsets declflag intat strglobals globanns strtuples abstracts abcmeta
     constflags late ext libdir prefix moddirs csyms csymline cdirect extvars rtmode rtdefs
     rtcache externs deps comp flowctx closures clokeys adapters adrets ncv dispatchers cacheforms decorated
     decoexprs cvos ngenexp vowned gproto excread causeread vrets vconst vcalls ncasts keykinds builtkinds
-    gkk holes holeops holefns openfns twin_of twin_set origin inits mfile compiled pending qret qholes qused qforward qroot
+    gkk holes holeops holefns openfns twin_of twin_set origin inits mfile endread compiled pending qret qholes qused qforward qroot
     inited guessed galias nts cnts ntdflts hasfrozen cvars cstores cshadowed typevars tvtuples tvdefaults
     tparams
     pep695 taliases recursive reflrecs reflstores refllate refltexts rtdatas dyntypes dynclasses
     dynfns dynkeys dynlines dynsig dynfuncs dynfnt dynboxes dynwide dynrets dynrline dynseen gidbox
-    idoff idfull idevent idsplit idtry idhint idhinted genplain rdpass
+    idoff idfull idevent idtry idhint idhinted genplain rdpass
     genargs genreads earlycopies sentinelglobals globvalues globowners globalts pseq pcall pstamps plogk plogv pdry
     implicitgen iterabc clsany clsused clsbodies clsannfiles clsann bsubn bsub
 """.split()

@@ -27,6 +27,18 @@ def run(names: list[str], ids: dict[int, bool]) -> None:
 run(["a"], {1: True})
 """
 RENAMED = REUSED.replace("for k in ids:\n        seen[k]", "for n in ids:\n        seen[n]")
+# A field that its class's declaration types int, given a str: declared before any body is
+# compiled, so no body holds its first read and the program is compiled again (#1804)
+WIDENED = """\
+class Box:
+    def __init__(self) -> None:
+        self.v = 0
+
+
+b = Box()
+b.v = "x"
+print(b.v)
+"""
 
 # A stand-in for a bootstrap stage: FAKE_ATTEMPTS attempt records, a message and FAKE_STATUS.
 FAKE = """#!/bin/sh
@@ -102,14 +114,31 @@ class InferenceRestarts(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(result.stdout, "1 inference attempt\n")
 
-    def test_names_the_join_and_the_error_that_restarted(self):
-        result = self.restarts(REUSED)
+    def test_names_the_join_that_restarted(self):
+        result = self.restarts(WIDENED)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         lines = result.stdout.splitlines()
         self.assertEqual(len([line for line in lines if line.startswith("restart ")]), 1, result.stdout)
-        self.assertRegex(lines[0], r"^restart 1: Rejoin after .*/program\.py:7: ")
-        self.assertRegex(lines[1], r"^  join \S*run\|k: union\[int,str\]$")
+        # (the join's first read is prepare's, in a declaration: the next attempt starts at mark A)
+        self.assertRegex(lines[0], r"^restart 1 \(a round from mark A\): Rejoin")
+        self.assertEqual(lines[1], "  join field:Box.v: union[int,str]")
         self.assertEqual(lines[-1], "2 inference attempts")
+
+    def test_a_join_normalizing_read_restarts_from_prepare(self):
+        # (prepare's normalizing reads the storage join of a recursive alias's Callable: the next
+        # attempt normalizes again, as it would make the alias's members otherwise, #1908)
+        program = ROOT / "tests/programs/classes/builtin_subclass_storage_callable_recursive_alias.py"
+        result = self.restarts(program.read_text())
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertRegex(lines[0], r"^restart 1: Rejoin")
+        self.assertEqual(lines[-1], "2 inference attempts")
+
+    def test_a_join_its_function_found_and_read_first_compiles_once(self):
+        # (run found k's join and made its first read: run alone is compiled again, joins_again)
+        result = self.restarts(REUSED)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, "1 inference attempt\n")
 
     def test_library_cursors_need_no_join(self):
         # (lib's decimal format spec and the json_repair port's number scan annotate the locals and
@@ -146,30 +175,72 @@ class CorpusRecord(unittest.TestCase):
             return {Path(name).name: rec[name] for name in names}, result.stdout
 
     def test_records_each_restart_and_the_final_state(self):
-        rec, summary = self.record({"reused.py": REUSED, "renamed.py": RENAMED,
+        rec, summary = self.record({"widened.py": WIDENED, "reused.py": REUSED, "renamed.py": RENAMED,
                                     "bad.py": "x: int = 'a'\n"})
-        reused, renamed, bad = rec["reused.py"], rec["renamed.py"], rec["bad.py"]
-        self.assertEqual((reused["status"], reused["attempts"]), (0, 2))
-        self.assertEqual([found["cause"] for found in reused["restarts"]], ["join"])
-        [(key, value)] = reused["restarts"][0]["joins"].items()
+        widened, reused, renamed, bad = rec["widened.py"], rec["reused.py"], rec["renamed.py"], rec["bad.py"]
+        self.assertEqual((widened["status"], widened["attempts"]), (0, 2))
+        self.assertEqual([found["cause"] for found in widened["restarts"]], ["join"])
+        [(key, value)] = widened["restarts"][0]["joins"].items()
+        self.assertEqual((key, value), ("field:Box.v", "union[int,str]"))
+        # (its first read was made while declaring Box, before any function: compiled again)
+        self.assertEqual(widened["restarts"][0]["first_reads"][key].split(" ")[0], "prepare")
+        # (the last attempt compiled with the join it found as a hint, and nothing else)
+        self.assertEqual(widened["final"]["joins"], {key: value})
+        self.assertEqual(widened["final"]["declines"], [])
+        self.assertEqual(widened["final"]["identity"], "split")
+        self.assertEqual(len(widened["seconds"]), 2)
+        # (the attempt after it was a round from mark A: normalizing kept, the rest compiled again)
+        self.assertEqual((widened["restarts"][0]["round"], widened["mark_rounds"]), (True, 1))
+        # (run found k's join and made its first read: compiled again in place, joins_again)
+        self.assertEqual((reused["status"], reused["attempts"], reused["restarts"]), (0, 1, []))
+        [(key, value)] = reused["final"]["joins"].items()
         self.assertRegex(key, r"run\|k$")
         self.assertEqual(value, "union[int,str]")
-        # (the last attempt compiled with the join it found as a hint, and nothing else)
-        self.assertEqual(reused["final"]["joins"], {key: value})
-        self.assertEqual(reused["final"]["declines"], [])
-        self.assertEqual(reused["final"]["identity"], "split")
-        self.assertEqual(len(reused["seconds"]), 2)
         self.assertEqual((renamed["status"], renamed["attempts"], renamed["restarts"]), (0, 1, []))
         self.assertEqual(renamed["final"]["joins"], {})
         self.assertEqual(bad["status"], 1)
         self.assertIn(": error: ", bad["error"])
-        self.assertIn("3 programs, 1 restarted, 1 restarts", summary)
+        self.assertIn("4 programs, 1 restarted, 1 restarts", summary)
         self.assertIn("      1 join", summary)
+        self.assertIn("of them 1 rounds from mark A, 0 from the start", summary)
+
+    def test_handlers_load_again_in_the_first_attempt(self):
+        # (a load that keeps optional imports' except clauses loads the program again before any of
+        # it compiles, driver.load_program: no restart. Where the program then does not compile, the
+        # trial ends and it compiles from the start keeping none, as before)
+        optional = ROOT / "tests/programs/optional"
+        rec, summary = self.record({name: (optional / name).read_text()
+                                    for name in ("optional_subclass_call.py", "optional_subclass_fallback.py")})
+        kept, fallback = rec["optional_subclass_call.py"], rec["optional_subclass_fallback.py"]
+        self.assertEqual((kept["status"], kept["attempts"], kept["restarts"]), (0, 1, []))
+        self.assertEqual(len(kept["final"]["handlers"]), 3)
+        self.assertEqual((fallback["status"], fallback["attempts"]), (0, 2))
+        self.assertEqual([found["cause"] for found in fallback["restarts"]], ["handlers-failed"])
+        self.assertEqual(fallback["final"]["handlers"], [])
+        self.assertIn("2 programs, 1 restarted, 1 restarts", summary)
+        self.assertIn("1 loaded again in their first attempt to keep optional-import handlers", summary)
+        # (and by the driver's own count, not the tool's: one Gen, two loads)
+        count = textwrap.dedent("""
+            import sys
+            sys.path.insert(0, sys.argv[1])
+            from src.pystachy_compiler import diagnostics, driver
+            made, loads = [], []
+            attempt_gen, program = driver.attempt_gen, driver.Loader.program
+            driver.attempt_gen = lambda *args: made.append(1) or attempt_gen(*args)
+            driver.Loader.program = lambda *args: loads.append(1) or program(*args)
+            path = sys.argv[2]
+            diagnostics.SRC = path
+            driver.compile_program(path, open(path).read(), driver.program_dirs(path, sys.argv[1]), "")
+            print(len(made), len(loads))
+        """)
+        result = subprocess.run([sys.executable, "-c", count, str(ROOT), str(optional / "optional_subclass_call.py")],
+                                cwd=ROOT, env=environment(), capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.stdout, "1 2\n", result.stdout + result.stderr)
 
     def test_oracle_compiles_once_from_the_final_facts(self):
         with tempfile.TemporaryDirectory() as directory:
             names = []
-            for name, text in (("reused.py", REUSED), ("renamed.py", RENAMED)):
+            for name, text in (("widened.py", WIDENED), ("renamed.py", RENAMED)):
                 (Path(directory) / name).write_text(text)
                 names.append(str(Path(directory) / name))
             out = Path(directory) / "oracle.json"
@@ -177,11 +248,10 @@ class CorpusRecord(unittest.TestCase):
                                     cwd=ROOT, env=environment(), capture_output=True, text=True, timeout=300)
             rec = json.loads(out.read_text())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        reused, renamed = rec[names[0]], rec[names[1]]
-        self.assertEqual((reused["attempts"], reused["seeded_attempts"], reused["same"]), (2, 1, True))
-        [(key, value)] = reused["facts"]["hints"].items()
-        self.assertRegex(key, r"run\|k$")
-        self.assertEqual(value, "union[int,str]")
+        widened, renamed = rec[names[0]], rec[names[1]]
+        self.assertEqual((widened["attempts"], widened["seeded_attempts"], widened["same"]), (2, 1, True))
+        [(key, value)] = widened["facts"]["hints"].items()
+        self.assertEqual((key, value), ("field:Box.v", "union[int,str]"))
         self.assertEqual(renamed, {"status": 0, "attempts": 1})
         self.assertEqual(result.stdout.splitlines()[:2], [
             "2 programs, 1 restarted",
@@ -211,13 +281,13 @@ class CorpusRecord(unittest.TestCase):
                 self.assertTrue(any("b.py" in line for line in lines), lines)
 
     def test_compare_fails_only_where_a_program_needs_more_attempts(self):
-        def run(attempts, joins):
-            restarts = [{"cause": "join"}] * (attempts - 1)
+        def run(attempts, joins, rounds=0):
+            restarts = [{"cause": "join", "round": i < rounds} for i in range(attempts - 1)]
             return {"status": 0, "attempts": attempts, "seconds": [0.1] * attempts, "restarts": restarts,
                     "final": {"joins": joins, "declines": []}}
 
         base = {"a.py": run(1, {}), "b.py": run(3, {"k": "union[int,str]"}), "c.py": run(2, {"k": "int+"})}
-        head = {"a.py": run(2, {"k": "int+"}), "b.py": run(1, {"k": "union[int,str]"}), "c.py": run(2, {"k": "int+"})}
+        head = {"a.py": run(2, {"k": "int+"}), "b.py": run(1, {"k": "union[int,str]"}), "c.py": run(2, {"k": "int+"}, 1)}
         with tempfile.TemporaryDirectory() as directory:
             paths = []
             for name, rec in (("base", base), ("head", head)):
@@ -232,6 +302,7 @@ class CorpusRecord(unittest.TestCase):
             "a.py: more attempts 1 -> 2 (join)",
             "a.py: final joins changed",
             "b.py: fewer attempts 3 -> 1",
+            "c.py: rounds from mark A 0 -> 1 of 1 restarts",
         ])
         self.assertEqual(same.returncode, 0, same.stdout + same.stderr)
         self.assertEqual(same.stdout, "no program's attempts or final state changed\n")

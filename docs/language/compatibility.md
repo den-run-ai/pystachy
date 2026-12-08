@@ -379,6 +379,14 @@ The prototype's [operation matrix](../dynamic-any.md#operations),
 [typed/dynamic boundary](../dynamic-any.md#the-typeddynamic-contract) and
 [deviations](../dynamic-any.md#deviations) define comparison adapters, field writes,
 iteration, reflection and identity limits.
+A number that crosses between a module that tracks numeric identity and one that does not
+([identity scope](../dynamic-any.md#identity-scope)), or the boundary of an
+[`identity-inert`](../dynamic-any.md#the-identity-inert-hint) module such as `json`'s, is a new
+object there, and so is an item of a generator that crosses the first; a NaN is then not found
+in a container that holds it ([test](../../tests/deviations/dynany_identity_inert_value.py),
+[NaN](../../tests/deviations/dynany_identity_scope_nan.py),
+[test](../../tests/deviations/dynany_identity_scope_numbers.py),
+[generator](../../tests/deviations/dynany_identity_generator_scope.py)).
 
 Attribute names known only at run time take an `Any` object's names as the literal names do.
 `dir()` of a class or function held in `Any` raises `NotImplementedError`, where CPython lists its
@@ -391,6 +399,9 @@ names' limits on class objects and on new attributes stay
 typed `vars()` does not know, or of one holding a typed container that cannot become an `Any`
 value raise `NotImplementedError`, where CPython gives its `__dict__`
 ([cases](../../tests/deviations/dynany_vars_limits.py)).
+`isinstance(x, k)` where `Any` value `k` holds a tuple of classes raises `NotImplementedError`,
+where CPython tests each class; the tuple written as the argument is supported
+([case](../../tests/deviations/dynany_isinstance_any_tuple.py)).
 
 `send()` through `Any` of a value other than `None` to a generator whose send type is `None` (no
 `Generator[Y, S, R]` annotation) raises `TypeError` where a generator function of its type uses a

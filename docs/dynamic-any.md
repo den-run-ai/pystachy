@@ -27,6 +27,7 @@ The example's typed and dynamic views share the same list; see the
 | --- | --- |
 | Decide whether a boundary needs dynamic storage | [Admission and containment](#admission-and-containment) and the [library inventory](dynamic-any-boundaries.md) |
 | Assert that a module holds no dynamic value | [Static modules](#static-modules) |
+| Compile a module that needs dynamic `Any` without editing it | [Falling back to dynamic `Any`](#falling-back-to-dynamic-any) |
 | Choose annotations and container layouts | [Selecting dynamic storage](#selecting-dynamic-storage) |
 | Pass values between typed and dynamic code | [The typed/dynamic contract](#the-typeddynamic-contract) |
 | Use classes, reducers and runtime argument packs | [Class values and type-keyed registries](#class-values-and-type-keyed-registries) |
@@ -104,6 +105,29 @@ results belongs in a module without the comment. It also does not see numeric id
 boxes, which a module inside an opt-in module's [import closure](#identity-scope)
 still allocates. Fixtures: `tests/programs/inference/static_module.py` and
 `tests/errors/inference/static_*.py`.
+
+## Falling back to dynamic `Any`
+
+Sources that cannot carry the comment, such as an unmodified third-party package, can
+fall back to dynamic `Any` with `PYSTACHY_DYNAMIC_ANY_FALLBACK=1`. Where the compiler
+rejects the code of a module that neither opts in nor is [static](#static-modules), it
+compiles the program again from the start with that module opted in, as if its source
+began with the comment, and prints a warning naming the module and the error:
+
+```text
+pystachy: warning: helper.py compiled with dynamic Any, as if it began with '# pystachy: dynamic-any' (helper.py:3: expected str, got list[str] (...))
+```
+
+Each module falls back at most once, so the compiler stops at the first error it cannot
+fix this way and reports it after the warnings. The retry begins only after a rejection:
+a program that compiles without the setting compiles to the same code with it. A module
+that falls back compiles as it would with the comment, including its
+[deviations](#deviations) and costs, which is why the warning is not optional. Errors
+while loading a module, such as syntax errors, do not fall back. The setting is not a
+default: [enabling dynamic `Any` by default](https://github.com/den-run-ai/pystachy/issues/108)
+remains a separate decision. Runs with the setting bypass the
+[program cache](program-cache.md), so every run reports its fallbacks. Coverage:
+`tools/test_dynany_fallback.py`.
 
 ## Promoting integers
 
@@ -258,7 +282,10 @@ order. These cases are covered by `dynany_display_empty.py`,
 displays. A variable or result receiving an `int` and a `float` is `int | float`;
 an additional `Any` value widens it to `Any`. Boxing a union selects the member
 named by its tag (`dynany_unions.py`). A mixed display such as `[1, 2.5]` still uses
-`Any` items, which permit later stores of other types.
+`Any` items, which permit later stores of other types. Where a union of typed lists or dicts
+is expected, by an annotation or a template's caller, the display is the member its items
+make instead, as without the opt-in
+(`tests/programs/generics/dynany_display_union_context.py`).
 
 Opting in can reject programs that compile with inference-only `Any`, including
 concrete-container return contexts and nested iterator/generator item types. The
@@ -401,18 +428,19 @@ unpacking remain conservative and may materialize boxes.
 Consumers copy the companion into their own result slot before another resume,
 so later yields or closing the generator cannot overwrite a previous result's
 identity. Promoting integers retain their existing raw high pointer alongside the
-companion. Isolated nontracking modules retain their old raw slots and frame size.
-A generator crossing into tracking code triggers the existing recompilation
-fallback before representations can mix, including erasure to `Any` and nested
-generators. `yield from` can widen a scalar numeric channel to its optional type,
+companion. In a program that uses dynamic `Any`, a numeric generator's promise has room
+for the companion in every module; code that does not track identity leaves it null, and
+tracking code that iterates such a generator, typed or as an `Any` value, boxes each item
+as a new object ([identity scope](#identity-scope)). `yield from` can widen a scalar numeric channel to its optional type,
 preserving the delegated object's identity. Optional integer channels retain their
 checked 64-bit boundary, including in promoting-int modules. Generator returns
 and general numeric union yield channels retain their existing identity limits.
 
 Coverage: `dynany_identity_generator.py`, `dynany_identity_generator_fresh.py`,
-`dynany_identity_generator_protocol.py`, `dynany_identity_generator_scope.py` and
-`python_int_generator_identity.py`, the `dynany_identity_generator_optional*`
-cases and `python_int_generator_optional_identity.py`. The [scoring workload](../bench/generator_identity/README.md)
+`dynany_identity_generator_protocol.py` and `python_int_generator_identity.py`, the
+`dynany_identity_generator_optional*` cases and `python_int_generator_optional_identity.py`;
+the deviations `dynany_identity_generator_scope.py` and
+`dynany_identity_generator_optional_scope.py` cross the identity split. The [scoring workload](../bench/generator_identity/README.md)
 separates typed consumption, actual dynamic observation and repeated aliases.
 
 `yield from` boxes compatible typed yields into an `Any` yield channel, and checks
@@ -454,6 +482,9 @@ raises CPython's `TypeError` where CPython reaches it
 `NoneType` where `type` is the builtin or a local that holds it, such as a parameter
 `type=type`; a test through another local `type` is rejected
 (`tests/errors/inference/dynany_isinstance_type_shadowed.py`).
+In a module that opts in, `isinstance()` with a tuple of program classes also narrows an
+object to their union where its function needs it, as it does elsewhere
+(`tests/programs/classes/dynany_isinstance_class_tuples.py`).
 `isinstance(x, int)` retains the box because a bool also passes that test, but
 proves an int or bool payload for arithmetic and comparisons. Bool `&`, `|` and
 `^` with another bool, and `**`, stay dynamic because their result rules differ
@@ -595,9 +626,12 @@ Outside these paths, an uncompiled initializer, a new nominal argument layout,
 or a default that cannot bind raises `NotImplementedError` if selected. Builtin
 classes, class templates, dataclasses, NamedTuples, decorated or variadic
 initializers, `__init__` stored as class data, and custom `__new__` remain outside
-this construction path. Runtime class creation, metaclasses, writable class
-dictionaries and classes held as the second argument of `isinstance` also remain
-unsupported. Overrides of `__module__` and `__qualname__` must be fixed literal
+this construction path. Runtime class creation, metaclasses and writable class
+dictionaries also remain unsupported. `isinstance()` takes as its second argument an
+`Any` value that holds a class: a variable, a parameter, an item of a `list[Any]` or
+`type(x)` of one (`tests/programs/classes/dynany_isinstance_any_class.py`). A value that
+holds no class raises CPython's `TypeError`, and a tuple of classes held as an `Any` value
+raises `NotImplementedError` (`tests/deviations/dynany_isinstance_any_tuple.py`). Overrides of `__module__` and `__qualname__` must be fixed literal
 strings. Computed overrides or later writes to `__name__`, `__qualname__` or
 `__module__` are rejected for a stored class value, or raise `NotImplementedError`
 when reached through a dynamic type query.
@@ -614,7 +648,9 @@ establish full `copyreg` or `pickle` support.
 
 A callable held in `Any` can receive `factory(*args, **kwargs)` with runtime-sized
 arguments. This supports fixed signatures of functions, closures, ordinary user
-methods and callable objects, plus the prepared class constructors above. Reducers
+methods and callable objects, static and class methods called on an ordinary class
+held in `Any` (`k.make(*args)`, as the class box's fixed-argument calls bind them),
+plus the prepared class constructors above. Reducers
 can therefore return `(type(value), args)` without a consumer indexing each argument.
 
 Positional packs accept supported dynamic iterables, including lists, tuples,
@@ -679,6 +715,16 @@ a hint after its effects; negative lengths and other exceptions propagate. Infer
 length results are checked before allocation in a separate specialization, leaving
 ordinary typed `len()` rules unchanged.
 
+`lib/` implements `itertools`' iterators, and the iterators of a `bytearray` and a
+`MappingProxyType`, as generators. In a program that uses dynamic `Any`, `type()` of one,
+typed or held in `Any` and in any module, is the class CPython gives it (`itertools.islice`,
+`bytearray_iterator`, `dict_keyiterator`, ...). Its names, its comparisons with other types
+and `isinstance()` follow CPython
+(`tests/programs/inference/dynany_standin_iterator_type.py` and
+`standin_iterator_type_module.py`). A user generator function with the same name as one of
+these stays a `generator` (`tests/programs/generators/dynany_generator_standin_names.py`).
+In other programs, `type()` of one is `generator`.
+
 ### Unsupported protocols and errors
 
 Legacy iteration through `__getitem__` and the `__len__`/`__getitem__` reverse
@@ -713,7 +759,10 @@ instead of replacing its message as CPython does.
 Explicit special-method annotations follow typed declaration rules. If an iteration
 or length method cannot compile in the supported subset, calling it through `Any`
 raises an explicit unsupported-operation error. Boxing an unrelated instance does
-not invoke the body.
+not invoke the body. An `__iter__` or `__reversed__` annotated `-> Iterator[T]` that returns
+`iter()` of a list, as those of `lib/collections`' `Counter`, `OrderedDict`, `defaultdict` and
+`deque` do, runs through `Any` and gives a `list_iterator` over that list, as `iter()`,
+`reversed()` and `for` do in typed code (`dynany_iter_list_method.py`, `dynany_iter_list_lib.py`).
 
 Coverage: `dynany_iteration.py`, `dynany_iter_builtins.py`, `dynany_iter_range.py`,
 `dynany_iter_errors.py`, `dynany_iter_object.py`, `dynany_iter_sequence_fast.py`,
@@ -872,7 +921,7 @@ or CPython's `AttributeError`/`TypeError`:
 | `op<k>`, `iop<k>`, `un<k>` | Binary, in-place and unary arithmetic, with Python's reflected-method order |
 | `truth`, `str`, `len` | `__bool__`/`__len__`, `__str__`/`__repr__`, and `__len__` |
 | `format` | `__format__`, including an empty spec; otherwise `str()` for an empty spec or a class-naming `TypeError` |
-| `slice`, `module` | Slice operations with dynamic bounds and step; `type(x).__module__` |
+| `slice` | Slice operations with dynamic bounds and step |
 | `getitem`, `setitem`, `delitem`, `contains` | Container protocols |
 | `get.<a>`, `set.<a>` | Named fields, properties and methods; an instance method reads as a bound method, a builtin value's method as its builtin method |
 | `has.<m>.<n>`, `call.<m>.<shape>` | Method lookup followed by argument binding and a call |
@@ -1192,6 +1241,11 @@ copies retain the source global's object, including imports in non-opt-in functi
 Constant-folding forms beyond the
 [bounded integer arithmetic](#constant-folding-and-comprehensions) remain gaps.
 
+A number that crosses between a module that [tracks identity](#identity-scope) and one that
+does not, or the boundary of an [`identity-inert`](#the-identity-inert-hint) module such as
+`json`'s, is a new object on the other side, and so is one read through `Any` from a field of a
+class of a module that does not track identity.
+
 Starred displays capture numeric objects when their dynamic result can be inferred
 before evaluation, or an already typed expansion supplies dynamic items. Displays
 whose element types depend on earlier first bindings within that same expression
@@ -1359,7 +1413,7 @@ A dynamic value points to an immutable 16-byte box, `{DynType *t, payload}`, in
 
 | Component | Contents |
 | --- | --- |
-| `DynType` | Python type identity (`kind`), `type(x).__name__` and the payload's physical descriptor (`desc`). Object types also record their `O<id>`, base DynType and method-dispatch flags (`DF_X`). |
+| `DynType` | Python type identity (`kind`), `type(x).__name__` and the payload's physical descriptor (`desc`). Object types also record their `O<id>`, base DynType, method-dispatch flags (`DF_X`) and facts of their class that compiled code reads as data instead of a dispatcher (`DF_DATACLASS`, `DF_NAMEDTUPLE`). Its last three words point to tables: `ops`, the class's `__iter__`, `__next__` and `__len__` callbacks, which `runtime.c` calls; `refl`, its Python class's `__qualname__` and `__module__` (`DynRefl`), one table that a template's specializations share; and `type`, its class object's box. The program fills `refl` and `type` only where a site reads them, and makes reflection records and class objects only for `type()`: `type()`, `__module__`, `__qualname__`, type identity and a class template's `isinstance()` (`dynany_type_words.py`). |
 | `payload` | Numeric bits for an in-range int, float or bool; the original pointer for a str, list, dict, tuple, set, frozenset or object. |
 | Wide integer payload | A pointer to immutable `Mpz` digits, with a second integer DynType using descriptor `j` and the same Python kind. |
 
@@ -1409,8 +1463,7 @@ Different function objects therefore have different IDs.
 Class objects use a distinct `DK_TYPE` and descriptor `Y`. Their payload is the
 existing immutable reflection record, shared by every representation of the same
 Python class. Their outer type is the metatype, never an instance layout. Class
-boxes and records reference only static constants; the runtime `DynType` layout is
-unchanged.
+boxes and records reference only static constants.
 
 Coverage: [dynany_fn_identity.py](../tests/programs/inference/dynany_fn_identity.py).
 
@@ -1774,60 +1827,76 @@ dynamic `Any`: its classes keep their layouts, with no companion slots, and its 
 no box slots, take no snapshots and allocate no boxes for their calls. Typically such a module
 is the main program that does not opt in but imports `tomllib` or the json_repair port.
 
-Values cross from that code into tracking code only where they cannot carry a number's
-identity: it may pass strings, bools, `None`, `Any` values (which keep their boxes), and
-containers and `Callable` values of these, make `Any` values of these and of numeric
-literals, receive these and plain numbers, and read numbers from the variables and objects
-of tracking modules.
+Values cross between that code and tracking code by value, as at an
+[`identity-inert`](#the-identity-inert-hint) boundary. A number that a call passes in or gives
+back, that a module variable, class attribute or field of the other side holds, or that that
+code makes an `Any` value, is a new object on the other side, where CPython's names hold one
+object ([deviation](../tests/deviations/dynany_identity_scope_numbers.py)), so a NaN, which
+equals nothing, is not found there in a container that holds it
+([deviation](../tests/deviations/dynany_identity_scope_nan.py)). Its value is
+CPython's, and a number bound in tracking code is one object from then on. An object of the
+program's classes crosses as itself: its class's layout, not the code that reads it, says which
+of its fields keep a companion box, so a number read through `Any` from a field of that code's
+class is a new object at each read ([deviation](../tests/deviations/dynany_identity_scope_fields.py)).
+Strings, bytes, bools, `None`, `Any` values, files and containers of these and of objects cross
+as they are, and so does a function value: every function keeps the program's calling
+convention, in which that code passes null companions and gives none back. A list, dict, set or
+runtime-length tuple of numbers crosses as itself too: plain container operations keep the
+companions they find consistent, and tracking code boxes an item that has none, a new object
+([test](../tests/programs/inference/dynany_identity_scope_lists.py)). A store into a tracking module's variable or field, from either side, leaves its
+companion null or the box of the stored object, so a later read never finds an older object
+([test](../tests/programs/inference/dynany_identity_scope_stores.py)).
 
-Any other crossing compiles the program again from the start with every module tracking identity, which
-gives the same IR as before this split: one of its numbers or objects made an `Any` value, a
-call of a tracking module's function, constructor or method that takes or gives back anything
-else, or a store into a tracking module's variable, class attribute or object.
+A generator that yields numbers crosses as itself and its items by value: in a program that
+uses dynamic `Any`, its promise has room for an item's companion in every module, which that
+code leaves null, so tracking code that iterates it boxes each item as a new object
+([deviation](../tests/deviations/dynany_identity_generator_scope.py)). That holds wherever it
+reaches tracking code: in an object's field, directly or through another object
+([test](../tests/programs/inference/dynany_identity_scope_generators.py),
+[nested](../tests/programs/inference/dynany_identity_scope_generators_nested.py),
+[subclass](../tests/programs/inference/dynany_identity_scope_generators_subclass.py)), or from
+a function, method or `__iter__` called as an `Any` value
+([function](../tests/programs/inference/dynany_identity_scope_generator_function.py),
+[method](../tests/programs/inference/dynany_identity_scope_generator_method.py),
+[`__iter__`](../tests/programs/inference/dynany_identity_scope_generator_iter.py)).
 
 Without an identity-inert hint, a program whose main module opts in, or whose every
 module a module that opts in imports, is unaffected; one
 that falls back compiles its modules twice, the first time up to the crossing
-(`tests/programs/inference/dynany_identity_scope.py`, `dynany_identity_scope_fields.py`,
-`dynany_identity_scope_numbers.py`, `tests/ir/dynany_identity_scope.py`,
+(`tests/programs/inference/dynany_identity_scope.py`, `tests/ir/dynany_identity_scope.py`,
 `tools/test_identity_scope.py`).
 
 ### The `identity-inert` hint
 
-A module that opts in to neither dynamic `Any` nor promoting ints may start with `# pystachy: identity-inert` to request checked removal of
-numeric identity bookkeeping even when tracking code imports it. This is an optimization hint,
-not a change in semantics or a promise the compiler trusts. The compiler keeps tracking the
-module's dependencies.
+A module that opts in to neither dynamic `Any` nor promoting ints may start with
+`# pystachy: identity-inert` to remove numeric identity bookkeeping from its code even when
+tracking code imports it. The compiler keeps tracking the module's dependencies.
 
-Calls may exchange strings, bytes, bools, `None`, boxed values and
-representations that already carry no numeric companion, including recursive `JSONValue`
-storage. A tracked caller can also pass plain `int` and `float` arguments to a
-hinted module's top-level, nongeneric function when it takes only numeric arguments
-(including bools) and returns an already eligible type. Each numeric argument must
-be used only directly in builtin range loops, primitive `+`, `-`, `*`, `/` or
-value comparisons. The compiler checks the operand types when emitting the body.
-Forwarding an argument, observing its identity, a shadowed range, or an unproved
-operation restores normal tracking. This check is available when the crossing is
-known before the callee body is built. Numeric scalar returns, scalar unions and
-numeric lists keep the usual fallback.
+The hint changes nothing inside the module. At its boundary a number crosses by value: an
+`int`, `float`, optional or scalar-union number that a call passes in or gives back, that a
+field, class attribute or module variable holds, or that a fixed tuple carries there, may be a
+new object on the other side, where CPython's names hold one object
+([deviation](../tests/deviations/dynany_identity_inert_value.py)). Its value is CPython's, and a
+number bound in tracking code is one object from then on.
 
-A hinted class may
-cross directly as a typed handle; observing its numeric fields, boxing it, mixing tracked and
-hinted inheritance, or boxing a function makes the compiler discard the hint. Numeric list
-operations inside the module also discard it, because searches and equality can observe a
-shared NaN even when nothing numeric crosses a module boundary. Globals, fields and reflection
-use the same checked boundaries.
+Calls may also exchange strings, bytes, bools, `None`, boxed values and storage that carries no
+numeric companion in any module, including recursive `JSONValue` storage. A hinted class may
+cross directly as a typed handle, and its object may become an `Any` value, whose fields' numbers
+are new objects at each read. Numeric lists, runtime-length tuples, dicts and sets of
+numbers and mixed tracked and hinted inheritance discard the hint. Numeric list operations inside the module also discard it,
+because searches and equality can observe a shared NaN even when nothing numeric crosses a
+module boundary.
 
-The first unsafe operation restarts compilation with hints disabled and the ordinary dependency
-policy above. If that policy also finds an unsafe crossing, its existing full-tracking restart
-still applies. A first crossing between two modules that neither is hinted, such as a number of
-a main program that does not opt in reaching a module that does, restarts with full tracking
-directly: the ordinary policy splits those two modules the same way. No new runtime error or
-rejected program is introduced. The shipped `json`
-module uses this hint: the dynamic decoder calls scanner methods without borrowing its numeric
-cursor fields. Direct access to those fields remains accepted and restores tracking. The
-regressions in `tools/test_identity_scope.py` pin the parser layout, test independent synthetic
-modules and require unsafe cases to produce the same IR as compiling with hints disabled.
+The first crossing the hint does not admit restarts compilation with hints disabled and the
+ordinary dependency policy above. If that policy also finds an unsafe crossing, its existing
+full-tracking restart still applies. A first crossing between two modules that neither is
+hinted, such as a number of a main program that does not opt in reaching a module that does,
+restarts with full tracking directly: the ordinary policy splits those two modules the same way.
+No new runtime error or rejected program is introduced. The shipped `json` and
+`_pystachy_bytescan` modules use this hint: their positions, `JSONDecodeError`'s fields and
+`raw_decode`'s end index cross by value. The regressions in `tools/test_identity_scope.py` pin
+the parser layout, test independent synthetic modules and require crossings of storage to
+produce the same IR as compiling with hints disabled.
 
 ## Policy and programs that do not opt in
 

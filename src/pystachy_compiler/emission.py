@@ -2,6 +2,7 @@
 from __future__ import annotations
 from src.pystachy_compiler.utils import is_union, unionnames
 from src.pystachy_compiler.bigints import narrows
+from src.pystachy_compiler import diagnostics
 from src.pystachy_compiler.diagnostics import ClassBoxes, NeedHierarchy, Rejoin, fail, int_lists
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.ircheck import CONSTRAINT_PARTS, held_none, native_type, placeholder, ref_type, value_view
@@ -44,6 +45,7 @@ from src.pystachy_compiler.utils import (
 
 
 def gen_err(self, msg: str) -> None:
+    said = msg  # (as a declaration's deferred error spells it: bad_declaration)
     if self.xtry != "":
         # A comparison specialization may decline on the next pass. An unsupported
         # iteration protocol instead gets an explicit runtime-error arm; unused
@@ -54,10 +56,12 @@ def gen_err(self, msg: str) -> None:
             # joins are found again where they are not its, see narrows)
             self.newhints = {}
         raise Rejoin()
-    if len(self.newhints) > 0 and not self.final:
+    if len(self.newhints) > 0 and not self.last_pass():
         raise Rejoin()  # (an error after a join may come of the narrower type it widens: see Rejoin)
     if self.declined_here > 0:
         raise Rejoin()  # (or of an attempt that a function declined where it was made: redeclined)
+    if len(self.replaying) > 0:
+        raise Rejoin()  # (or of joins a body is compiled again with, which the next pass compiles with too: joins_again)
     if self.newlate:
         # (or of a hierarchy that code made a specialization of a class in, late_sub: the next pass
         # makes it before code is compiled, and reports the error if it stays)
@@ -70,27 +74,30 @@ def gen_err(self, msg: str) -> None:
     self.retry_hierarchy(msg)
     if len(self.ncand) > 0 and self.curfn is not None:
         # (an error that no join or hierarchy explains, in a function whose isinstance() tests of
-        # class tuples narrowed nothing (see narrows): the next pass narrows them, as the error
-        # may come of x's base type there; an error in that pass declines them, above, and this
-        # pass's error is reported then)
+        # class tuples narrowed nothing (see narrows): the function is compiled again narrowing
+        # them, where it started (wanted_at), or else the program's next pass, as the error may
+        # come of x's base type there; an error then declines them, above, and this error is
+        # reported by a pass that compiled with them from its start)
         key = f"narrow:{self.fnkey(self.curfn)}:"
-        want = [c for c in self.ncand if c.startswith(key) and c not in self.xwant and c not in self.xnot]
+        want = [c for c in self.ncand if c.startswith(key) and not self.is_wanted(c) and not self.is_declined(c)]
         if len(want) > 0:
             for c in want:
                 self.newwant[c] = True
             raise Rejoin()
+    if self.wanted_here > 0:
+        raise Rejoin()  # (or of narrowings that a function's error asked for where it was compiled: wanted_at)
     if len(self.making) > 0:
         # an error in a template's function: say which call made it compile
         for i in range(len(self.making) - 1, -1, -1):
             msg += ("; " if i < len(self.making) - 1 else " (") + self.making[i]
         msg += ")"
-    if FLOATAT in self.hints:
+    if self.hint_has(FLOATAT):
         # (an error of a pass after a join of a location annotated float, which may come of the
         # union it holds now: float_takes)
-        msg += f" (note: what is annotated float and was given an int at {self.hints[FLOATAT]} holds an int | float; a float there, as in 1.0 or float(x), keeps it a float)"
-    if MEMBERAT in self.hints:
+        msg += f" (note: what is annotated float and was given an int at {self.hint(FLOATAT)} holds an int | float; a float there, as in 1.0 or float(x), keeps it a float)"
+    if self.hint_has(MEMBERAT):
         # (and of one annotated int or str, given an enum member: ann_takes)
-        at = self.hints[MEMBERAT].split("|")
+        at = self.hint(MEMBERAT).split("|")
         kept = "an int" if at[1] == "int" else "a str"
         msg += f" (note: what is annotated {at[1]} and was given a member of {short(at[2])} at {at[0]} holds {at[1]} | {short(at[2])}, as CPython's does; its .value there keeps it {kept})"
     if "opt[" in msg or "union[" in msg:
@@ -99,7 +106,23 @@ def gen_err(self, msg: str) -> None:
         # (a recursive alias's edge is the alias, as typestr writes it; the message may quote the
         # program's text, getattr(o, "rec[1]"), which only an alias's own name could match)
         msg = msg.replace("rec[" + name + "]", short(name))
-    fail(msg, self.line, self.making)
+    fail(msg, self.line, self.making, bad_declaration(self, said) if diagnostics.FALLBACK else 0)
+
+
+def bad_declaration(self, msg: str) -> int:
+    # the line of the class, function or method of the program that was found unsupported where it
+    # was declared and whose error, msg, code reports where it uses it (a .bad); 0 if none is. A
+    # module falls back to dynamic Any for it (diagnostics.fail's cause, #1529)
+    for ci in self.classes.values():
+        if ci.bad == msg:
+            return ci.node.line
+        for m in ci.methods.values():
+            if m.bad == msg:
+                return m.node.line
+    for f in self.funcs.values():
+        if f.bad == msg:
+            return f.node.line
+    return 0
 
 def gen_save(self) -> Frame:
     fr = Frame(self.curfn, self.fn, self.blk)

@@ -65,6 +65,12 @@ def dynamic_file(k: int) -> bool:
     return k in DYNFILES
 
 
+# PYSTACHY_DYNAMIC_ANY_FALLBACK=1 (docs/dynamic-any.md#falling-back-to-dynamic-any, #1529): the files
+# of the modules, as FILES spells them, that a compilation opts in to dynamic Any although their
+# source does not (Loader.pragmas), each after an attempt failed in its code (Fallback)
+FORCEDYN: dict[str, bool] = {}
+
+
 def static_file(k: int) -> bool:
     return k in STATICFILES
 
@@ -172,9 +178,40 @@ class Untried(Exception):
     pass
 
 
-def fail(msg: str, line: int, context: list[str] | None = None) -> None:
+# a compilation's code generation with PYSTACHY_DYNAMIC_ANY_FALLBACK=1 (driver.compile_program): an
+# error in the code of a module that has not opted in to dynamic Any, nor been made to (FORCEDYN),
+# and is not static, is no diagnostic but a Fallback, after which the program is compiled from the
+# start with that module opted in, which reports what it finds
+FALLBACK = False
+
+
+class Fallback(Exception):
+    # fail() while FALLBACK, in the code of file (as FILES spells it): where and what it would have
+    # reported (FILE:LINE: message)
+    def __init__(self, file: str, error: str):
+        super().__init__(error)
+        self.file = file
+        self.error = error
+
+
+def fallback_file(line: int) -> str:
+    # the file of the module whose code line is in, which a Fallback would opt in to dynamic Any;
+    # "" where none would (not FALLBACK, no line, or a module that opts in, or was made to, or is static)
+    k = line // LINES
+    if not FALLBACK or line % LINES == 0 or k >= len(FILES) or k in DYNFILES or k in STATICFILES:
+        return ""
+    return "" if FILES[k] in FORCEDYN else FILES[k]
+
+
+def fail(msg: str, line: int, context: list[str] | None = None, cause: int = 0) -> None:
+    # (cause: the line of the declaration whose error code reports at line, where it uses it: the
+    # module that would opt in is the declaration's, where it can, else line's)
     if TRIAL:
         raise Untried()
+    fell = fallback_file(cause) if cause > 0 else ""
+    fell = fell if fell != "" else fallback_file(line)
+    if fell != "":
+        raise Fallback(fell, f"{where(line)}: {shown(msg)}")
     if CAPTURE:
         CAPTURED.append(Diagnostic(msg, line, [] if context is None else context))
     print(f"{where(line)}: error: {shown(msg)}", file=sys.stderr)
@@ -194,9 +231,10 @@ class NeedHierarchy(Rejoin):
     pass
 
 
-class NeedHandlers(Rejoin):
+class NeedHandlers(Exception):
     # The statements after an optional import's imports may raise a subclass of ImportError
-    # (Loader.keep_site, #1504): a fresh load keeps their except clauses at run time.
+    # (Loader.keep_site, #1504): the driver loads the program again keeping their except clauses
+    # at run time, before any of it compiles (driver.load_program).
     pass
 
 

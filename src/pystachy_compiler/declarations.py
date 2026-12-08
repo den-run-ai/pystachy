@@ -408,7 +408,7 @@ def gen_ann_base(self, b: Node) -> str:
         # program gives one a frozenset: it is then compiled again with each an AbstractSet's
         # type (coerce's hint), which programs that compile without one never see
         self.abcsets = True
-        return "aset" if "abstract-sets" in self.hints else "set"
+        return "aset" if self.hint_has("abstract-sets") else "set"
     if base == "mapping" or base == "mutablemapping":
         return "dict"  # (collections.abc's and typing's: what a dict is)
     if base == "sequence" or base == "mutablesequence":
@@ -1842,8 +1842,8 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
         f.ret = ""  # (-> Box: decided by its first return, as an unannotated one is)
     elif d.kids[1].kind != "noann":
         f.ret = self.typeof(d.kids[1])
-        if f.ret in ANNTYPES and len(self.hints) > 0:
-            f.ret = self.hints.get(f"return:{d.line}", f.ret)  # (it returned an int or a member too: a join's type, see ann_returns)
+        if f.ret in ANNTYPES:
+            f.ret = self.hint(f"return:{d.line}", f.ret)  # (it returned an int or a member too: a join's type, see ann_returns)
     elif cls != "" and (d.s == "__len__" or d.s == "__hash__") and has_value_return(d.kids[2]):
         # bool is also a legal length or hash; infer it so an explicit obj.__len__()
         # keeps returning bool while len(obj) converts it to int (and so hash()).
@@ -2007,7 +2007,7 @@ def field_ann(self, ci: ClassInfo, name: str, a: Node) -> str:
     if t in ANNTYPES:
         ci.fann[name] = True
     key = self.field_key(ci, name)
-    return self.hints.get(key, t) if len(self.hints) > 0 and (t in ANNTYPES or "container-items:" + key in self.hints) else t
+    return self.hint(key, t) if t in ANNTYPES or self.hint_has("container-items:" + key) else t
 
 def gen_add_field(self, ci: ClassInfo, name: str, t: str) -> None:
     if name in ci.methods and ci.methods[name].prop:
@@ -2235,8 +2235,8 @@ def gen_class_fields(self, ci: ClassInfo) -> None:
                 ci.bad = ci.bad if ci.bad != "" else f"class {shown(ci.name)} is not supported: {why}"
             t = self.guess(st.kids[1], FnInfo("", "", ci.node, ""))
             key = self.field_key(ci, st.kids[0].s)
-            if "container-items:" + key in self.hints:
-                t = self.hints.get(key, t)
+            if self.hint_has("container-items:" + key):
+                t = self.hint(key, t)
             bt = self.classes[ci.base].ftypes.get(st.kids[0].s, "") if ci.base in self.classes else ""
             if t != "" and bt != "" and (self.widens(t, bt) or self.boxes(t, bt) or (t == "int" and bt == BIG)):
                 t = bt  # (a class attribute of the base bound again, with a value of its type)
@@ -2689,9 +2689,9 @@ def gen_scan_fields(self, ci: ClassInfo, f: FnInfo, body: list[Node], known: dic
                 if k == "annassign" and t in ANNTYPES:
                     ci.fann[name] = True  # (annotated float, int or str: what it is given may widen it too, see ann_takes)
                 key = self.field_key(ci, name)
-                kept_items = "container-items:" + key in self.hints
+                kept_items = self.hint_has("container-items:" + key)
                 key = key if kept_items else f"field:{self.stable(ci.name)}.{name}"
-                jh = self.hints.get(key, "") if len(self.hints) > 0 and (k == "assign" or name in ci.fann or kept_items) else ""
+                jh = self.hint(key) if k == "assign" or name in ci.fann or kept_items else ""
                 if jh != "":
                     t = jh  # (a join's type: as if annotated, see join_hint)
                     why = ""
@@ -2797,7 +2797,7 @@ def gen_scan_target(self, ci: ClassInfo, f: FnInfo, x: Node, t: str) -> None:
         # assigns the field alone, or the tuple target be in that setter, scan_fields)
         if g.node is not None and g.node.kind == "def" and len(g.params) > 0 and plain_binds(g.node.kids[2].kids, g.params[0], x.s):
             return
-    jh = self.hints.get(f"field:{self.stable(ci.name)}.{x.s}", "") if len(self.hints) > 0 else ""
+    jh = self.hint(f"field:{self.stable(ci.name)}.{x.s}")
     t = jh if jh != "" else t  # (a join's type: as if annotated, see join_hint)
     if t != "" and t != "None" and t != NONEVAR and not t.startswith("!") and "?" not in t and ci.origin not in self.cnts:
         ci.fguess[x.s] = True  # (inferred, as join_hint may widen it)
@@ -3026,7 +3026,7 @@ def gen_guess(self, e: Node, f: FnInfo) -> str:
         vs = [v]
         if e.s in self.globalts:
             vs = vs + self.globalts[e.s]
-        if e.s not in asg and len([x for x in vs if self.int_policy(x.line) or self.dyn_policy(x.line)]) == 0:
+        if e.s not in asg and len([x for x in vs if self.int_policy(x.line)]) == 0:
             if len(self.guessing) == 0:
                 self.globguess = {}  # (each guess of a constant's value starts afresh: see below)
             if e.s in self.globguess:
@@ -3044,6 +3044,8 @@ def gen_guess(self, e: Node, f: FnInfo) -> str:
                     # error of one that guess finds a call it cannot compile in)
                     tx = self.guess(x, init) if not t.startswith("!") else t
                     t = tx if tx.startswith("!") else t if tx == t else ""
+                if not t.startswith("!") and len([x for x in vs if self.dyn_policy(x.line) and mixed_display(self, x, init)]) > 0:
+                    t = ""  # (a display that a module opting in to dynamic Any holds as Any values: none)
             finally:
                 del self.guessing[e.s]  # (also where an error unwinds to the next pass: Rejoin)
             if self.guesscuts == cuts:
@@ -3344,6 +3346,20 @@ def gen_class_reads(self, e: Node, f: FnInfo, t: str) -> bool:
     # class is no value, but C.k names none), and its class or function is compiled, not left out
     g = self.guess(e, f) if reads_only(self, e, f) else ""
     return g != "" and not g.startswith("!") and "?" not in g and (t == "" or g == t)
+
+def mixed_display(self, e: Node, f: FnInfo) -> bool:
+    # (guess of a constant) does e hold a list, set or dict display whose items (a dict's keys, or
+    # its values) guess types differently: one that a module opting in to dynamic Any compiles as
+    # a container of Any values, where guess would type it by its first item
+    if e.kind == "list" or e.kind == "set" or e.kind == "dict":
+        for i in range(len(e.kids)):
+            j = i % 2 if e.kind == "dict" else 0
+            if i > j and self.guess(e.kids[i], f) != self.guess(e.kids[j], f):
+                return True
+    for x in e.kids:
+        if mixed_display(self, x, f):
+            return True
+    return False
 
 def reads_only(self, e: Node, f: FnInfo) -> bool:
     # (class_reads) a constant but None, C.k of a class attribute k that class C's body or a
@@ -3934,10 +3950,10 @@ def gen_setfield_store(self, o: Val, p: Val, name: str, v: Val) -> None:
         # that its storage should change to Any (numeric identity boxes depend on it).
         storage = self.field_root(ci, name)
         key = "cmpfield:" + comparison_storage_key(self, storage) + "." + name
-        inferred = self.hints.get(key, p.t)
+        inferred = self.hint(key, p.t)
         combined = self.union_type([inferred, v.t])
         if not combined.startswith("!") and combined != inferred and not (combined == "dyn" and self.dyn_boxable(p.t) != ""):
-            if self.hints.get(key, "") != combined:
+            if self.hint(key) != combined:
                 self.newhints[key] = combined
                 comparison_record_write(self, name, combined)
                 raise Rejoin()  # layout discovery is not a failed comparison body

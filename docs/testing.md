@@ -64,8 +64,9 @@ tests/run.sh ./pystachy jit tests/programs/library/lib_fnmatch.py
 
 `PYSTACHY_JOBS` controls test workers; the default is one per CPU. Full verification retains
 all coverage even when CI distributes the work across jobs. `PYSTACHY_CASE_TIMES=FILE` makes
-`tests/run.sh` append each case's wall-clock milliseconds to `FILE` (`MILLISECONDS CASE`, with GNU
-`date`), which [the shards' weights](#continuous-integration) are made from.
+`tests/run.sh` append each case's wall-clock milliseconds to `FILE` as the case finishes
+(`MILLISECONDS CASE`, with GNU `date`), so a run that is killed keeps the times of the cases it
+finished; [the shards' weights](#continuous-integration) are made from them.
 
 The ordinary corpus enables the IR checker and therefore exercises uncached JIT.
 `make test-program-cache` separately verifies default misses and hits, requiring
@@ -234,8 +235,10 @@ long each attempt took. It also records the choices the last attempt compiled wi
 hints, declined specializations, wanted narrowings, admitted hierarchies and the identity,
 class-box, exception-handling and optional-import settings. A single inference pass must
 reproduce that state ([#1804](https://github.com/den-run-ai/pystachy/issues/1804)).
-`--summary REC.json` counts restarts by cause and the share of hosted compile time that
-discarded attempts took. `--compare BASE.json HEAD.json` names the programs whose attempts
+A restart that the next attempt took as a round from mark A
+([frontend](internals.md#frontend-and-specialization)) is marked `round`; it is still an attempt.
+`--summary REC.json` counts restarts by cause, how many of them were such rounds, and the
+share of hosted compile time that discarded attempts took. `--compare BASE.json HEAD.json` names the programs whose attempts
 or final state differ and exits 1 if any needs more attempts. Record the base in a checkout
 of its own commit, as `irsame` builds its own reference compiler. `--oracle OUT.json [FILE.py
 ...]` compiles each file that restarts once more, in a fresh process and one attempt, from the
@@ -395,11 +398,15 @@ it lists more.
 The [Coverage workflow](../.github/workflows/coverage.yml) runs both measurements daily and on
 demand, and on pushes to `main` that change its setup or the suites' runners. PRs do not launch
 this exhaustive matrix; run it manually on a PR branch when coverage detail is needed.
-The compiler's coverage runs in twelve parallel jobs (the corpus in ten shards, the FFI and IR
+The compiler's coverage runs in eighteen parallel jobs (the corpus in sixteen shards, the FFI and IR
 suites in one, the runtime-cache and unit suites in another) and the runtime's in seven (the
 corpus in six shards and the FFI suite), following one verified compiler producer; a report job
 for each combines its parts. As for CI's groups, each job targets under ten minutes of work
-within a 15-minute limit. Job summaries show the summaries, and the reports are workflow
+within a 15-minute limit. A hosted shard's work varies about 1.7 times with the runner: at ten
+shards, one to three of them reached the limit in most runs, so the corpus has sixteen. Each corpus
+part keeps its cases' times as `corpus-N.times` in its artifact, written as each case finishes, so
+a shard that runs out of time still shows where its time went.
+Job summaries show the summaries, and the reports are workflow
 artifacts. After each run on `main`, a separate job, which runs no
 tests, commits the summaries and badges of the reports that passed to the `badges` branch, which
 the README's badges read:
@@ -658,7 +665,7 @@ from the budget. Each test runner uses at most four processes within its worker.
 | Contracts | 1 | Complete IR/runtime/FFI and behavioral contract checks. |
 | Compiler GC | 1 | Collector-stressed self-compilation, alone in its job within its own 10-minute bound. |
 | Benchmarks and scaling | 1 | Correctness, scaling's first half, BLAS and large upstream regex. |
-| Full-only qualification | 1 skipped | O1 bootstrap comparison and native archive smoke run on main/manual CI. |
+| Full-only qualification | 1 skipped | O0 bootstrap comparison and native archive smoke run on main/manual CI. |
 | `Verification` | 1 | Confirms the selected plan. For code PRs, checks reports, profiles, selection manifests, counts and job results. |
 | Lint, legacy check and submission format | 3 | Lint includes CPython port preservation and selected Lean kernel/checker controls. DCO always skips; submission format validates the title and description. |
 
@@ -675,7 +682,7 @@ workflow run and artifact hashes. Runtime caches stay private; Python-free and s
 remain independent. Pip downloads are cached by the pinned dependency files.
 The separate full-run qualification job reuses that run's x86-64 bundle and runs
 `python3 tools/check_bootstrap_tier.py build/ci-bootstrap`.
-It forces the production Make recipe to rebuild with an O1 temporary compiler and an O2 final
+It forces the production Make recipe to rebuild with an O0 temporary compiler and an O2 final
 compiler, using the same checkout and a private runtime cache, with `PYSTACHY_DEBUG_LINES=0` because
 the bundle's `ir` stages have no line tables. All three compiler and all three
 runtime witnesses must match the standard bundle byte for byte; no path normalization is used.
@@ -1113,7 +1120,7 @@ its SHA-256 on every restore, downloads a verified replacement for a missing or 
 archive, and extracts a fresh toolchain. Compiled checkers and proof results are not cached.
 
 Complete Lean corpus sweeps run on main and manual CI. The x86-64 `gc-jit-1` group runs
-`make check-lean-corpus`: the corpus tool's tests
+`make check-lean-corpus` in four workers after its verify group: the corpus tool's tests
 (`tools/test_lean_corpus.py`), then each dynamic-`Any` test program compiled by
 the hosted compiler, failing unless Lean proves every dynamic payload read guarded
 and every [unchecked list read and dict entry](../tools/lean_boundary/ACCESS.md) in
@@ -1163,7 +1170,10 @@ intrinsics. It does not replace bootstrap, IR parity or runtime verification.
 
 On `main` and manual dispatch, the [Installation workflow](../.github/workflows/install.yml)
 builds on Ubuntu x86-64/ARM64 and macOS ARM64/x86-64, then runs hosted/native JIT/AOT
-installation smoke (`tools/install_smoke.py`). Both Linux smoke jobs and the macOS
+installation smoke (`tools/install_smoke.py`). On macOS x86-64 a separate job runs the
+hosted first stage (`make stage1`), and the smoke job finishes that bootstrap with
+`BOOTSTRAP_STAGE1=reuse`, checking both fixed points, so each job fits its 15 minutes
+([#1767](https://github.com/den-run-ai/pystachy/issues/1767)). Both Linux smoke jobs and the macOS
 ARM64 smoke job also check the optional [netio bridge](../examples/netio/README.md)
 with the freshly built compiler. All twelve
 socket/readiness scenarios and the completion-order pipe drain run against
@@ -1179,7 +1189,7 @@ compiler with pip and uv from the exact GitHub commit and verify JIT/AOT outside
 (`tools/compiler_install_smoke.py`). The [Packages workflow](../.github/workflows/packages.yml)
 builds the example and ports source wheels and runs them under CPython, JIT and AOT
 (`tools/package_smoke.py`) on `main` and manual dispatch. Full CI's separate qualification
-job runs release unit tests and native archive smoke after the O1 bootstrap comparison,
+job runs release unit tests and native archive smoke after the O0 bootstrap comparison,
 using the original verified O2 compiler for the archive. Distribution checks stay outside
 PRs; both Linux architectures retain full FFI, stack, ABI, JIT-runner and cache coverage
 in the main/manual verification matrix. The
