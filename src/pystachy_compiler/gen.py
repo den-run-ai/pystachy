@@ -302,6 +302,7 @@ from src.pystachy_compiler.unions import (
     gen_hint_log as unions_hint_log,
     gen_is_declined as unions_is_declined,
     gen_is_wanted as unions_is_wanted,
+    gen_fact_read as unions_fact_read,
     gen_last_pass as unions_last_pass,
     gen_join_span as unions_join_span,
     gen_stable as unions_stable,
@@ -372,6 +373,8 @@ from src.pystachy_compiler.reflection import (
     gen_refl_class_problem as reflection_refl_class_problem,
     gen_refl_class_value as reflection_refl_class_value,
     gen_refl_type_value as reflection_refl_type_value,
+    gen_refl_standin_pick as reflection_refl_standin_pick,
+    gen_refl_standin_of as reflection_refl_standin_of,
     gen_refl_dynamic_type as reflection_refl_dynamic_type,
     gen_refl_type_of as reflection_refl_type_of,
     gen_refl_class_of as reflection_refl_class_of,
@@ -1182,6 +1185,10 @@ from src.pystachy_compiler.generators import (
     gen_gen_list as generators_gen_list,
     gen_hidden_loop as generators_hidden_loop,
     gen_gen_name as generators_gen_name,
+    gen_gen_name_ref as generators_gen_name_ref,
+    gen_gen_standin as generators_gen_standin,
+    gen_gen_standin_index as generators_gen_standin_index,
+    gen_gen_standins as generators_gen_standins,
     gen_gen_next as generators_gen_next,
     gen_gen_resume_enter as generators_gen_resume_enter,
     gen_gen_none_end as generators_gen_none_end,
@@ -1373,6 +1380,7 @@ from src.pystachy_compiler.program import (
     gen_tmpl_of as program_tmpl_of,
 )
 from src.pystachy_compiler.pipeline import (
+    NormalizedProgram,
     PipelineState,
     PreparedProgram,
     gen_analyze_program as pipeline_analyze_program,
@@ -1539,6 +1547,7 @@ from src.pystachy_compiler.variables import (
     gen_global_var as variables_global_var,
     gen_globread as variables_globread,
     gen_gtype as variables_gtype,
+    gen_ended_flag as variables_ended_flag,
     gen_imp_flag as variables_imp_flag,
     gen_is_global as variables_is_global,
     gen_live_blocks as variables_live_blocks,
@@ -1593,6 +1602,16 @@ from src.pystachy_compiler.variables import (
 class Gen:
     def __init__(self):
         self.pipeline = PipelineState()  # attempt-owned; never borrowed by a function Frame
+        # Mark A of the attempt that normalized this load (pipeline.NormalizedProgram): prepare
+        # makes it, and where the driver gives it to a new Gen, prepare starts from it instead of
+        # normalizing again. Attempt-owned, as pipeline: no Frame, dry() or round holds or restores it
+        self.normal: NormalizedProgram | None = None
+        # whether gen_normalize_program runs, and the first fact other than a join's hint that it
+        # read (fact_read: a decline, narrowing, pass, hierarchy, ...). Prepare takes no mark A
+        # where normalizing read a fact, as a round would keep what it made of the facts as they
+        # were. Attempt-owned, set before any function compiles: no Frame, dry() or round holds them
+        self.normalizing = False
+        self.normalfact = ""
         self.classes: dict[str, ClassInfo] = {}
         self.tmpl: dict[str, bool] = {}  # the class templates (an __init__ parameter without an annotation)
         self.compiling = False  # every declaration is made: code is being compiled (see guess)
@@ -2059,6 +2078,9 @@ class Gen:
         # early, a function compiled early for a global's type: see ahead and early)
         self.inits: dict[str, FnInfo] = {}  # each module's top-level code, by module name
         self.mfile: dict[str, str] = {}  # each module's file, by module name
+        # the modules whose code records where it has ended (@init.<name>$ended), which code of a
+        # module they import reads as their package's attribute (Mod.endread, Gen.modchk)
+        self.endread: dict[str, bool] = {}
         self.compiled: dict[str, bool] = {}  # the functions compiled so far, by their LLVM name
         self.busy: dict[str, bool] = {}  # the globals ahead() is typing
         self.pending: dict[str, bool] = {}  # default values' globals declared before their def or class statement
@@ -2938,6 +2960,12 @@ class Gen:
 
     def refl_type_value(self, v: Val) -> Val:
         return reflection_refl_type_value(self, v)
+
+    def refl_standin_pick(self, k: Val, what: str, default: Val) -> Val:
+        return reflection_refl_standin_pick(self, k, what, default)
+
+    def refl_standin_of(self, v: Val) -> Val:
+        return reflection_refl_standin_of(self, v)
 
     def refl_dynamic_type(self, v: Val) -> None:
         return reflection_refl_dynamic_type(self, v)
@@ -3962,6 +3990,9 @@ class Gen:
     def last_pass(self) -> bool:
         return unions_last_pass(self)
 
+    def fact_read(self, fact: str) -> None:
+        unions_fact_read(self, fact)
+
     def hint_has(self, key: str) -> bool:
         return unions_hint_has(self, key)
 
@@ -4012,6 +4043,9 @@ class Gen:
 
     def imp_flag(self, x: str, glob: bool) -> str:
         return variables_imp_flag(self, x, glob)
+
+    def ended_flag(self, mod: str) -> str:
+        return variables_ended_flag(self, mod)
 
     def foreign(self, name: str) -> bool:
         return variables_foreign(self, name)
@@ -4229,6 +4263,18 @@ class Gen:
 
     def gen_name(self, f: FnInfo) -> str:
         return generators_gen_name(self, f)
+
+    def gen_name_ref(self, f: FnInfo) -> str:
+        return generators_gen_name_ref(self, f)
+
+    def gen_standin(self, f: FnInfo) -> str:
+        return generators_gen_standin(self, f)
+
+    def gen_standin_index(self, h: Val) -> Val:
+        return generators_gen_standin_index(self, h)
+
+    def gen_standins(self) -> dict[str, str]:
+        return generators_gen_standins(self)
 
     def gen_next(self, h: Val, done: str) -> str:
         return generators_gen_next(self, h, done)

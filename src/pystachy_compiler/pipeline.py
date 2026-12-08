@@ -66,6 +66,61 @@ class PreparedProgram:
         self.tops = tops
 
 
+class NormalizedProgram:
+    # Mark A (#1804): what prepare's normalizing of a program made, up to where admission starts
+    # (program.py's gen_normalized takes it, gen_normal_carry gives it to another attempt's Gen).
+    # It is taken only where normalizing read no fact but the identity choices (idfull, idtry:
+    # Gen.identity_modules; Gen.normalfact and the log of joins' first reads are empty), so an
+    # attempt that compiles the same load with the same choices starts from these instead of
+    # normalizing again: a round from mark A (driver.compile_program). The Gen fields are the ones normalizing leaves other than a new
+    # Gen has them; tools/compiler_state_backout.py --decl --state checks that list, and that
+    # nothing after the mark changes them, over the corpus. nts and recursive are copies, as
+    # later stages add to them; the others are shared with the Gen that made them, and read only.
+    def __init__(self) -> None:
+        self.writes = 0  # len(syntax.WRITES): the tree's writes after it are undone for a round
+        self.lambdas = 0  # syntax.LAMBDAS[0]
+        self.libs = 0  # len(specs.LIBS), and len(specs.LINKDL)
+        self.linkdl = 0
+        self.renamed: dict[str, str] = {}  # names.RENAMED, which only normalizing writes
+        self.idfull = False  # the identity choices normalizing read
+        self.idtry = True
+        self.own: list[Mod] = []  # (gen_prepare_program's locals, which admission and declarations take)
+        self.tvdefs: list[Node] = []
+        self.line = 0
+        self.opts: dict[str, bool] = {}
+        self.eh = False
+        self.gproto = False
+        self.excread = False
+        self.causeread = False
+        self.idoff: dict[str, bool] = {}
+        self.idhint: dict[str, bool] = {}
+        self.clsbodies: list[Node] = []
+        self.imports: dict[str, str] = {}
+        self.intglobals: dict[str, str] = {}
+        self.intat: dict[str, int] = {}
+        self.strglobals: dict[str, str] = {}
+        self.strtuples: dict[str, list[str]] = {}
+        self.globanns: dict[str, Node] = {}
+        self.globvalues: dict[str, Node] = {}
+        self.globowners: dict[str, Mod] = {}
+        self.globalts: dict[str, list[Node]] = {}
+        self.abstracts: dict[str, list[str]] = {}
+        self.abcmeta: dict[str, bool] = {}
+        self.galias: dict[str, bool] = {}
+        self.nts: dict[str, bool] = {}
+        self.cnts: dict[str, Node] = {}
+        self.typevars: list[str] = []
+        self.tvtuples: dict[str, bool] = {}
+        self.tvdefaults: dict[str, bool] = {}
+        self.tparams: dict[str, list[str]] = {}
+        self.implicitgen: dict[str, bool] = {}
+        self.iterabc: dict[str, bool] = {}
+        self.pep695: dict[str, bool] = {}
+        self.taliases: dict[str, Node] = {}
+        self.recursive: dict[str, str] = {}
+        self.unaliased = 0
+
+
 def gen_typed_program(self, mods: list[Mod]) -> None:
     prepared = self.prepare_program(mods)
     self.discover_program(prepared)

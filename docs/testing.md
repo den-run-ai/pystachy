@@ -234,8 +234,10 @@ long each attempt took. It also records the choices the last attempt compiled wi
 hints, declined specializations, wanted narrowings, admitted hierarchies and the identity,
 class-box, exception-handling and optional-import settings. A single inference pass must
 reproduce that state ([#1804](https://github.com/den-run-ai/pystachy/issues/1804)).
-`--summary REC.json` counts restarts by cause and the share of hosted compile time that
-discarded attempts took. `--compare BASE.json HEAD.json` names the programs whose attempts
+A restart that the next attempt took as a round from mark A
+([frontend](internals.md#frontend-and-specialization)) is marked `round`; it is still an attempt.
+`--summary REC.json` counts restarts by cause, how many of them were such rounds, and the
+share of hosted compile time that discarded attempts took. `--compare BASE.json HEAD.json` names the programs whose attempts
 or final state differ and exits 1 if any needs more attempts. Record the base in a checkout
 of its own commit, as `irsame` builds its own reference compiler. `--oracle OUT.json [FILE.py
 ...]` compiles each file that restarts once more, in a fresh process and one attempt, from the

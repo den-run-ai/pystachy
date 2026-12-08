@@ -118,8 +118,23 @@ corpus that a body's back-out, and with `--round` discover's rewind, compiles th
 Restarts still create a fresh `Gen`, and inspection still uses fresh workers. Retries reuse the loaded program, though: an attempt
 writes into its syntax tree only through `syntax`'s logged writers (`put_kids` and the others,
 enforced by `tools/check_node_writes.py`), and the driver undoes those writes and restores the
-load's file-index tables (`loader.restore_tables`) before the next attempt. A restart that changes
-what the loader reads (optional-import handlers) loads the program again. Captured
+load's file-index tables (`loader.restore_tables`) before the next attempt. A load that finds
+optional-import handlers to keep loads again before anything compiles (`driver.load_program`), so
+it restarts nothing; only the end of a failed trial, which keeps none, loads the program again
+after an attempt.
+A restart that loads nothing again and leaves the identity choices as they were is a round
+from mark A, the start of class admission, where prepare's normalizing before it (imports,
+globals, typing forms, aliases) read no other fact: no hierarchy, join, decline or narrowing
+(`Gen.fact_read` notes one; a join's hint is in the log of first reads). The new `Gen` takes
+what it made from the attempt before (`pipeline.NormalizedProgram`, `gen_normal_carry`), the
+driver undoes only the tree's writes after the mark, and admission, declarations and every body
+compile again with the facts learned as before. A round removes the normalizing alone: it is a
+restart from a later stage, not one avoided. Identity events, a failed trial, a normalizing
+that read another fact and anything normalizing raises still start from the load or from
+prepare's start.
+`tools/compiler_state_backout.py --decl --state` checks over the corpus that a round starts
+from the state a restart reaches there; its `--ungated` control takes the mark although
+normalizing read a fact, and must differ. Captured
 diagnostics belong to the observer and retain a copy of their context across internal retries.
 
 Ordinary single-inheritance hierarchies carry a class tag. Base-typed instance-method calls
@@ -1057,6 +1072,7 @@ are required before promotion. `make verify` keeps the standard tier.
 | `PYSTACHY_TIMING=1` | Print monotonic compiler [stage durations](#compiler-stage-timings) to stderr; nested totals overlap |
 | `PYSTACHY_IRCHECK=1` | Verify typed IR before lowering and after transforming passes |
 | `PYSTACHY_IRFX=1` | Print function effect summaries to stderr |
+| `PYSTACHY_DYNAMIC_ANY_FALLBACK=1` | Compile a module whose code is rejected again with [dynamic `Any`](dynamic-any.md#falling-back-to-dynamic-any), with a warning; bypasses the program cache |
 | `PYSTACHY_OPT` | Disable named optimizations with `-name`, comma-separated, or all with `-all`; see [IR passes](typed-ir.md#optimizations) |
 | `PYSTACHY_JIT_INLINE=N` | IR-line threshold for JIT user-function inlining, including the recursion entry helper; `0` disables it (the scalar recursion helpers remain inlined) |
 | `PYSTACHY_JIT_OPT=1\|2` | `1` (default) runs the JIT tier's cleanup over the program; `2` runs LLVM's `-O2` pipeline in its place, which takes longer at each launch (no `PYSTACHY_JIT_INLINE` budget applies) |

@@ -20,7 +20,7 @@ from src.pystachy_compiler.analysis import bind_count, comp_vars, deleted, globa
 from src.pystachy_compiler.bigints import held
 from src.pystachy_compiler.builtin_bases import bstorage_join
 from src.pystachy_compiler.class_values import boxed_class_record
-from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, INTFILES, LINES, ClassBoxes, NeedHandlers, NeedHierarchy, Rejoin, dynamic_file, dynamic_program, int_lists, int_program, static_file
+from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, INTFILES, LINES, ClassBoxes, NeedHierarchy, Rejoin, dynamic_file, dynamic_program, int_lists, int_program, static_file
 from src.pystachy_compiler.frames import DMemo, Reduce, Round, Tried
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
@@ -3646,6 +3646,9 @@ def gen_dyn_body(self, key: str) -> None:
     if key == "typevalue":
         self.refl_dynamic_type(o)
         return
+    if key == "standin":
+        dyn_standin_index(self, o)
+        return
     if key.startswith("rtattr."):
         dyn_runtime_attr(self, key, o, ps)
         return
@@ -4103,6 +4106,20 @@ def dyn_generator_call(self, key: str, method: str, handle: Val, args: list[Val]
     self.ret_(self.dyn_box(self.gen_next_value(handle, Val("", ""))))
 
 
+def dyn_standin_index(self, o: Val) -> None:
+    # (body of @dyn.standin: reflection's refl_standin_of) the STANDIN_TYPES index of the
+    # generator that Any value o holds (gen_standin_index), 0 where o is no stand-in's generator
+    typ = Val(self.dyn_typeof(o), "dyntype")
+    for t in [x for x in self.dyntypes if is_gen(x)]:
+        hit = self.label()
+        miss = self.label()
+        self.cbr(self.ptr_cmp("==", typ, Val(self.dyntypes[t], "dyntype")).v, hit, miss)
+        self.place(hit)
+        self.ret_(self.gen_standin_index(self.dyn_payload(o, t)))
+        self.place(miss)
+    self.ret_(Val("0", "int"))
+
+
 def dyn_generator_close(self, handle: Val) -> None:
     # g.close() of a generator held in Any: typed code's close (gen_close), and its value, which
     # typed code does not take: as CPython 3.13 gives it, what the generator returns where close()
@@ -4116,7 +4133,7 @@ def dyn_generator_close(self, handle: Val) -> None:
     rets: dict[str, str] = {}
     mixed: list[str] = []
     for x in [fn for fn in self.fns if fn.coro and fn.f.ret == handle.t]:
-        nm = self.gen_name(x.f)
+        nm = self.gen_name_ref(x.f)  # (the constant whose object GENNAME holds: gen_gen_begin)
         if nm in rets and rets[nm] != x.f.gret:
             mixed.append(nm)
         rets[nm] = x.f.gret
@@ -4134,7 +4151,7 @@ def dyn_generator_close(self, handle: Val) -> None:
     for nm in names:
         arm = self.label()
         nxt = self.label()
-        self.cbr(self.ptr_cmp("==", name, Val(self.sconst(nm), "str")).v, arm, nxt)
+        self.cbr(self.ptr_cmp("==", name, Val(nm, "str")).v, arm, nxt)
         self.place(arm)
         self.ret_(self.dyn_box(self.gen_returned(handle, rets[nm])))
         self.place(nxt)
@@ -7726,8 +7743,9 @@ def gen_discover_again(self, r: Round, retry: Rejoin) -> bool:
     # (Gen.passleft). Not where the pass ends for another reason (a hierarchy, class boxes, an
     # identity crossing, an attempt declined or a narrowing wanted: their next pass changes what
     # declarations make), where a join was first read while declaring, or in runtime mode
+    self.fact_read("passleft")
     t = r.t
-    if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes) or isinstance(retry, NeedHandlers):
+    if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes):
         return False
     if self.rtmode or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate or len(self.clsused) > 0:
         return False
@@ -7841,6 +7859,7 @@ def gen_declined_at(self, t: Tried, attempt: str, retry: Rejoin) -> bool:
     # joins xnot (Gen.declined_here), as a pass that declined it from its start would have it.
     # Not while drying, in a pass that may widen no join, or where the pass ends for another
     # reason (an identity crossing, a hierarchy, class boxes)
+    self.fact_read("xnot")
     if self.is_declined(attempt) or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate:
         return False
     if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes):

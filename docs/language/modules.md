@@ -104,7 +104,12 @@ assigned only in a branch, or read during a circular import before its assignmen
 During a circular import, code may read only the constants of a module that is still being
 imported: its `NAME = literal` (also `Final`) assignments, and its copies of other modules'
 constants (`from m import K`, as mypy's `types.py` re-exports `type_visitor`'s `ANY_STRATEGY`).
-Reading another of its globals there is a compile-time error.
+Reading another of its globals there is a compile-time error. A submodule that is still being
+imported is not yet an attribute of its package: CPython attaches it once its code has run to
+its end. Reading it through the package there (`pkg.sub.K` after `import pkg.sub`) raises
+CPython's `AttributeError: cannot access submodule 'sub' of module 'pkg' (most likely due to a
+circular import)`, while a from-import (`from pkg import sub`) or `import pkg.sub as sub` finds
+it ([test](../../tests/programs/imports/import_submodule_cycle_read.py)).
 
 When a template is compiled before module code has assigned a global it reads, Pystachy
 infers the global's type from its first binding in the module-level branches retained by

@@ -27,6 +27,7 @@ The example's typed and dynamic views share the same list; see the
 | --- | --- |
 | Decide whether a boundary needs dynamic storage | [Admission and containment](#admission-and-containment) and the [library inventory](dynamic-any-boundaries.md) |
 | Assert that a module holds no dynamic value | [Static modules](#static-modules) |
+| Compile a module that needs dynamic `Any` without editing it | [Falling back to dynamic `Any`](#falling-back-to-dynamic-any) |
 | Choose annotations and container layouts | [Selecting dynamic storage](#selecting-dynamic-storage) |
 | Pass values between typed and dynamic code | [The typed/dynamic contract](#the-typeddynamic-contract) |
 | Use classes, reducers and runtime argument packs | [Class values and type-keyed registries](#class-values-and-type-keyed-registries) |
@@ -104,6 +105,29 @@ results belongs in a module without the comment. It also does not see numeric id
 boxes, which a module inside an opt-in module's [import closure](#identity-scope)
 still allocates. Fixtures: `tests/programs/inference/static_module.py` and
 `tests/errors/inference/static_*.py`.
+
+## Falling back to dynamic `Any`
+
+Sources that cannot carry the comment, such as an unmodified third-party package, can
+fall back to dynamic `Any` with `PYSTACHY_DYNAMIC_ANY_FALLBACK=1`. Where the compiler
+rejects the code of a module that neither opts in nor is [static](#static-modules), it
+compiles the program again from the start with that module opted in, as if its source
+began with the comment, and prints a warning naming the module and the error:
+
+```text
+pystachy: warning: helper.py compiled with dynamic Any, as if it began with '# pystachy: dynamic-any' (helper.py:3: expected str, got list[str] (...))
+```
+
+Each module falls back at most once, so the compiler stops at the first error it cannot
+fix this way and reports it after the warnings. The retry begins only after a rejection:
+a program that compiles without the setting compiles to the same code with it. A module
+that falls back compiles as it would with the comment, including its
+[deviations](#deviations) and costs, which is why the warning is not optional. Errors
+while loading a module, such as syntax errors, do not fall back. The setting is not a
+default: [enabling dynamic `Any` by default](https://github.com/den-run-ai/pystachy/issues/108)
+remains a separate decision. Runs with the setting bypass the
+[program cache](program-cache.md), so every run reports its fallbacks. Coverage:
+`tools/test_dynany_fallback.py`.
 
 ## Promoting integers
 
@@ -690,6 +714,16 @@ conversion, request the returned iterator's hint instead. A `TypeError` declines
 a hint after its effects; negative lengths and other exceptions propagate. Inferred
 length results are checked before allocation in a separate specialization, leaving
 ordinary typed `len()` rules unchanged.
+
+`lib/` implements `itertools`' iterators, and the iterators of a `bytearray` and a
+`MappingProxyType`, as generators. In a program that uses dynamic `Any`, `type()` of one,
+typed or held in `Any` and in any module, is the class CPython gives it (`itertools.islice`,
+`bytearray_iterator`, `dict_keyiterator`, ...). Its names, its comparisons with other types
+and `isinstance()` follow CPython
+(`tests/programs/inference/dynany_standin_iterator_type.py` and
+`standin_iterator_type_module.py`). A user generator function with the same name as one of
+these stays a `generator` (`tests/programs/generators/dynany_generator_standin_names.py`).
+In other programs, `type()` of one is `generator`.
 
 ### Unsupported protocols and errors
 
