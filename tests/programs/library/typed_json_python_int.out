@@ -1,0 +1,5 @@
+9223372036854775807 9223372036854775808
+OverflowError typed JSON integer exceeds signed 64-bit range
+OverflowError typed JSON integer exceeds signed 64-bit range
+OverflowError typed JSON integer exceeds signed 64-bit range
+[exit 0]

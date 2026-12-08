@@ -176,6 +176,8 @@ Check the [language guide](https://github.com/den-run-ai/pystachy/blob/main/docs
 features and APIs your code uses. Shipped modules include `re`, `json`,
 `collections`, `itertools`, `functools`, `datetime`, `random`, `argparse` and
 `pathlib`; the table gives each module's limits.
+The experimental [`pystachy_json.decode`](https://github.com/den-run-ai/pystachy/blob/main/docs/typed-json.md)
+API parses directly into required-field dataclasses and typed containers with an explicit schema.
 
 Some third-party packages compile from installed sources, and others need
 adaptations like the 14 [maintained ports](https://github.com/den-run-ai/pystachy/blob/main/ports/README.md). The optional

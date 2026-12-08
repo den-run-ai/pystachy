@@ -56,6 +56,7 @@ described [below](#unchanged-cpython-files).
 | Module | Origin | Supported APIs | Main limitation |
 |---|---|---|---|
 | 🧪 `json` | Native recursive-value prototype | `loads(str)`, `dumps(JSONValue)`, default `JSONDecoder.decode/raw_decode`, `JSONDecodeError`; Unicode, mixed arrays/objects, sorting and separators; in modules that opt in to dynamic `Any`, `loads()` into `Any` storage with promoting integer tokens and `dumps()` of `Any` values (tuples, non-`str` keys, `skipkeys`, `check_circular`, `default`) | Typed `JSONValue` integers remain signed 64-bit; nesting within the recursion limit and 2,000 containers, string keys for `JSONValue`; no hooks, indentation or file APIs; see [scope](../docs/json.md) |
+| 🧪 `pystachy_json` | Explicit schema prototype with an independent CPython twin | `decode(text, Schema)` constructs dataclasses, typed lists/dicts, scalars and optional values while parsing | Acyclic, same-module records with required fields; no defaults or arbitrary unions; strict duplicate/unknown keys and signed 64-bit integers. [Contract](../docs/typed-json.md) |
 | 🧪 `tomllib` | Adapted CPython: typed namespace state and [dynamic payloads/callbacks](../docs/dynamic-any.md#admission-and-containment) | `loads()` (also with `parse_float`) and `TOMLDecodeError`, with CPython's results and messages: tables, arrays, strings, numbers, booleans and datetimes, as dynamic values that a program narrows with `isinstance()` or annotations | No `load()`, which reads a binary file; see [limits](compatibility.md#tomllib) |
 | 🟡 `csv` | Subset implementation | Reader/writer, dict reader/writer, dialects and registry | Eager reading; reader fields are strings; no `Sniffer` |
 | 🟢 `html`, `html.entities` | Adapted CPython | `escape`, `unescape`, HTML4 and HTML5 entity tables | No configurable integer digit limit |
@@ -280,6 +281,11 @@ compiler loads it for a program that has `json` and a module that opts in to
 [dynamic `Any`](../docs/dynamic-any.md), and calls it in such a module where the document is `Any`
 values (#779); programs do not import it. Its `_pystachy_json_int.py` helper promotes
 overflowing integer tokens without promoting the shared scanner's indices.
+
+`_pystachy_json_schema.py` supplies scalar scanning and structural checks to the
+typed parser functions generated for `pystachy_json.decode`. Result containers
+and record field locals belong to those generated functions. The private helper
+reuses `json`'s scalar scanner without building a generic JSON tree.
 
 `_pystachy_percent.py` is printf-style formatting of a format string that only the run time
 knows, `fmt % args` as CPython's `PyUnicode_Format()` formats it, of `Any` values: `logging`

@@ -1,0 +1,809 @@
+{
+  "metadata": {
+    "created_utc": "2026-12-04T08:01:41Z",
+    "git_revision": "bb0a4a22b86111b5475d2cc3d8383e989804d34a",
+    "git_status": "",
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "machine": "x86_64",
+    "cpu_count": 9,
+    "cpu_affinity": [
+      0
+    ],
+    "host_python": "3.13.16 (main, Oct 14 2026, 01:04:01) [Clang 23.1.3 ]",
+    "compiler_command": [
+      "/workspace/scratch/2e0802c7357e/pystachy-pinned/bin/python",
+      "-m",
+      "pystachy"
+    ],
+    "llvm": {
+      "clang": "Ubuntu clang version 18.1.3 (1ubuntu1)\nTarget: x86_64-pc-linux-gnu\nThread model: posix\nInstalledDir: /workspace/scratch/ecca426189df/llvm18-local/payload/usr/lib/llvm-18/bin",
+      "opt": "Ubuntu LLVM version 18.1.3\n  Optimized build.\n  Default target: x86_64-pc-linux-gnu\n  Host CPU: sapphirerapids",
+      "lli": "Ubuntu LLVM version 18.1.3\n  Optimized build.",
+      "llvm-link": "Ubuntu LLVM version 18.1.3\n  Optimized build."
+    },
+    "environment": {
+      "PYSTACHY_HOME": "/workspace/scratch/473d17ce8fe3/pystachy-json",
+      "PYSTACHY_CACHE": "/workspace/scratch/473d17ce8fe3/pystachy-json/build/cache",
+      "LANG": "C.UTF-8",
+      "PYSTACHY_JOBS": "2",
+      "PYSTACHY_LLVM": "/workspace/scratch/ecca426189df/llvm18-local/payload/usr/lib/llvm-18/bin",
+      "LC_ALL": "C.UTF-8",
+      "PYTHONHASHSEED": "0"
+    },
+    "source_sha256": {
+      "pystachy.py": "a413782632f88d4746a81fd7cfb529d695ab36a35618522a83be1e25e1e31f29",
+      "runtime.c": "19f1d287b8cc3514413a0469bf6d94cc4e7285b920ecdfd9be6097e35fdaf813",
+      "runtime.py": "2efc55601232232b0487a89ed761939370d8ea805c104314660d724cd59a087a",
+      "bench/extended/kernels.py": "d60e216eb229fa7efcf69b244e88b3f082898b572b6604bfff925819afe54b56",
+      "tools/bench_extended.py": "dd43f2a3d84b1a6893e1d26385b5f0202f99bbc1cb623a020d649957bbba70df",
+      "src/__init__.py": "c443ed6062edae246598189fb20f12799a5e87a04049acb855894652e3875af7",
+      "src/pystachy_compiler/__init__.py": "f60cd281f8ed4fd35776c9f4d40d6a1313c49a3cae5df61841028f711b9f13c8",
+      "src/pystachy_compiler/analysis.py": "2d0546d04a74f8809aea8eada4b7ce7bc91ab4591a9e8392bd8971d4e8af2ca6",
+      "src/pystachy_compiler/aot_runtime.py": "ec2918c2e018cdeb82fc4898b28081f69cf40622daf0438f9a2f7ce37e06ba78",
+      "src/pystachy_compiler/argparse_schema.py": "8cfb408e9066ddb51d89be371cab2c4b769c1108da3d1554391bc799a83082a5",
+      "src/pystachy_compiler/bigints.py": "f06f9e8b9b968ed60d254a424a759884d3e8ff6a3dfa2b79cd4c67867013c41c",
+      "src/pystachy_compiler/builtin_bases.py": "c25f0c17af6187e305cfd38f26cb00b31b9e80db1d7d9149feb645a019b88230",
+      "src/pystachy_compiler/builtins.py": "083c0cab749540aa26278e407be71b7877a8af482ceb3c1cc5411bbe17ff02b4",
+      "src/pystachy_compiler/cache_toolchain.py": "2b179901cb2dafb543359828afe83c5b5f9b869a3ca0c7dfafc7f0306e0f03f7",
+      "src/pystachy_compiler/cached_run.py": "2093edc8b7938abb7c5f6652661e2da88eaa6e7fcad468b2439e1f0874da3b6c",
+      "src/pystachy_compiler/callbacks.py": "40524fa419345b1815cb5b309501686a710266d02247d25f44849678ad11fbd3",
+      "src/pystachy_compiler/calls.py": "617793493ab8510ef872f8b17bb8219521e303b74731b6486538fc19109d976b",
+      "src/pystachy_compiler/class_proof.py": "8e9cbf51caf2644676608638d431b92ceba3fc3c363209817fcfbcdd9331ca01",
+      "src/pystachy_compiler/class_values.py": "e24ed6782901ff8d608208d2b446095cb568b62f37760cd3eefe77b23f3495c2",
+      "src/pystachy_compiler/containers.py": "aaff97b09ac1accf4f0aaa004c0e28d7804cd1a59637e852beea878249cf2861",
+      "src/pystachy_compiler/conversions.py": "eacf5b572d992029b5ca4e27a4d577df29f8b58292f52ede4015d34a94f55e4c",
+      "src/pystachy_compiler/ctypes_schema.py": "9152db34ca5a236c5305938cf222e1a0d875948e64bfbdfb87c67939a51e3fe4",
+      "src/pystachy_compiler/dataflow.py": "6906178d7c76edc77e120eef254c8530e7054bdbed8789a4a91d820dd6b5aa83",
+      "src/pystachy_compiler/declarations.py": "a702fec9382663ba5cd29e0e131d7a87b0600230df97405865936376a7006d56",
+      "src/pystachy_compiler/diagnostics.py": "61fc11b01e83027f1c25e01c71f309fe6f6a33160a73249bed7498763a52f389",
+      "src/pystachy_compiler/driver.py": "7db232f40d4de237a35f7f188aa5d1a479bfcc6c5dccb982a457a941a269b5b2",
+      "src/pystachy_compiler/dynamic.py": "0131f6aee17cc48b0983543e009bb13892d42187cb958e6b98c9aa9f323170d8",
+      "src/pystachy_compiler/dynamic_proof.py": "c60b351c21f1d3a29b04b2b61008736828a0e62570115aadef1b9a35bc5a41cc",
+      "src/pystachy_compiler/emission.py": "8957b76e9abaa7ac430cb2dd4a675b6467f64ff56f73f96d9bdb0ec7516ec65e",
+      "src/pystachy_compiler/exceptions.py": "7a6485faf6cfb060265e6e0c51f97aa0a506f8828e4e6fde6824b79e2d2546df",
+      "src/pystachy_compiler/expressions.py": "09de870848b2b36fd093d87b4fc9c25fd6de1bd200ca30d90128fa1aa7413977",
+      "src/pystachy_compiler/flow.py": "cce2c661d0a6d2e2c81c08c865988fdcdb3b4732b36e8a8052b39e45cf6710ff",
+      "src/pystachy_compiler/frames.py": "da97c196a41a458533416eebe777480bd4e359553ec01b19c126d02945961924",
+      "src/pystachy_compiler/functions.py": "ec9ddc05c61dc0de2e1a78cebaf9aa8e331bc41d536a25026d858fe94a0b4e81",
+      "src/pystachy_compiler/gen.py": "90fa9dc5ad9a85c5c5cf841d59286b8c4f5bcf6ee92c515c29d4a2a37b88e07c",
+      "src/pystachy_compiler/generators.py": "c474957780fe593dc2514c9ddbd233257256358c1cace8e5bf8681b04180debc",
+      "src/pystachy_compiler/ir.py": "1b57b852ec2d2f9cbc21194b88d0627ecc827dab0b8a975f56bffba6f8cc0332",
+      "src/pystachy_compiler/ircheck.py": "477010986745b7e3ae9b2375f18c02de62129d8dae319b715edd6cf2c09a8481",
+      "src/pystachy_compiler/json_schema.py": "af2f41eb24bc680ddb6dfdd33cf839e5fcac0091256a53826b27ed4d9ec31250",
+      "src/pystachy_compiler/lexer.py": "1336b3d1493acdb66641da54e6ae3f3599b00e00f1dfe9c12693ffdcf10d2bbd",
+      "src/pystachy_compiler/llvm_abi.py": "7485f63097d4abac3de8b1fbfb782944ff7e3b68989d2fb266e40ebb8f8889ae",
+      "src/pystachy_compiler/loader.py": "e68f5b4536bad8206706ad0a519e138f0d98b06fb48c8782b4270bb8db1b5465",
+      "src/pystachy_compiler/local_versions.py": "043c16b160c4073529d3329a332cdffaa3bb4aee6ff947585bc46286f3452764",
+      "src/pystachy_compiler/lower_module.py": "435d3783ae507fae3890cfdade0f539a1ee3074e0d76d60b8a3c6c32e3e080f4",
+      "src/pystachy_compiler/lowering.py": "7256a945fa056c8cf1393121979c463fd43381fe3b6a27e9c005273c484e3378",
+      "src/pystachy_compiler/machine_ir.py": "b94d439386c1d75d66fb4efb96e2f57023b34d42e6ab154d9af8a4308840d034",
+      "src/pystachy_compiler/memory_ir.py": "7ff0cc28347188251d6b05800c4d4fac4cfc4a167d41213717e338c2316e80f5",
+      "src/pystachy_compiler/module.py": "f3a77eb81cdd29c57a144ff5ff63b90f5566627ab02c6fd4837117f54d6c0fe6",
+      "src/pystachy_compiler/names.py": "6c3a0cfb227cf3b1b16fbf8477c70683bb6ab543d9fc3bc7df23c3e736bf2574",
+      "src/pystachy_compiler/optimizations.py": "91c7099c6a9410b97f87af44df44fb7b2e16882301f1db8bb72037918165bff1",
+      "src/pystachy_compiler/parser.py": "e729eed0fe9865f9fba171591b9eb3a650900685b1472d6046129b3cdd9bba81",
+      "src/pystachy_compiler/patterns.py": "9eff2fb7aa810f0b4b13b0510676aeead6e999d0c5c9d883d58073a53db70ed4",
+      "src/pystachy_compiler/pipeline.py": "310d445bf4207a7dae9e20e8af5ac23595e01cb44aab6baf4ff8c9595d5d828b",
+      "src/pystachy_compiler/program.py": "8ebf39a0654b5edd42f5b98a023114fff0745577a2a8e0142c477b1bdba94117",
+      "src/pystachy_compiler/program_cache.py": "648f6d3733c8bffabb2bde7057db379185862ae23cbc5a9ae22a89f8e3568b25",
+      "src/pystachy_compiler/reflection.py": "aecaf478dced676cba832a3573276bcef1385c38f50db3d9099ae62d2940a960",
+      "src/pystachy_compiler/scalar_ir.py": "faa09a412730300cd3a6dc9365eb00a52dc6ccb17970fbac98a8b343b09ff0cb",
+      "src/pystachy_compiler/scope.py": "d9af25da84ba62a17a6a1a0b7d48d078977dd364528c8ec8e4135cc438f10a97",
+      "src/pystachy_compiler/source_lines.py": "2d2abd702dd94bc58a2c8c5c6a8252008dd12767cdfc07b22e7d39f43b46e2a8",
+      "src/pystachy_compiler/specs.py": "d3265ae719f54b93ebec0c7ed72e6357bc1d6bfda52d245bf3e94f1a2bbbbe2b",
+      "src/pystachy_compiler/statements.py": "85f5bb73416955e9a97143168c7fbafc4d9dbcca3c0c5803559a08de93194c66",
+      "src/pystachy_compiler/structs.py": "e873fd6a6aeaebf39f740de2859a5de9a2da316d7a8993c728889677125c3090",
+      "src/pystachy_compiler/structure.py": "b4f995a900f021897edd87e57bd01fde17c84806fb6ef097c2bc4fd95a533dd3",
+      "src/pystachy_compiler/symbols.py": "3d805b4a3b01ba2a5ab3f0a1cca0324c82e836089154171a823b0c2977bdfdbf",
+      "src/pystachy_compiler/syntax.py": "ebe9a3a11574eb220e537d8a5efef391e223bd36049752e7eabd71fc0f5be058",
+      "src/pystachy_compiler/templates.py": "ba24c3d2f691456677d7a2fb9243328fdb1bbefed4b5c545fab5a0ec3f38fb41",
+      "src/pystachy_compiler/union_arithmetic.py": "478f063c7c0717a5a2d1e636dab3c44951b92c12f34919545bad5014c708f033",
+      "src/pystachy_compiler/union_proof.py": "1f7f7f76fb7902f9c982cc516615640d254e92bc36855dfe19fa9e5044fe36f7",
+      "src/pystachy_compiler/union_state.py": "03f2fcb066b4584966b461c27bd24bd670d5b7a97b5aedee5089db69308c145d",
+      "src/pystachy_compiler/unions.py": "55b4be44e60672c37593be1ef05e8c4bf2032c17d1a0b7a62dfcb8518ad96841",
+      "src/pystachy_compiler/utils.py": "a8b87d88f30e4d017c533635ea7c52766bf8c8e1a02233575a7c35e376df1cc2",
+      "src/pystachy_compiler/variables.py": "380755eed43c1f5ef9a33e1ed26751d82d5d1342ae7176d4758c2923b3bb8397"
+    },
+    "compiler_binary_sha256": "6e9b7d27499f26dbec3c8687728f3a0500b9b61688664f03678242744567c461"
+  },
+  "records": 10000,
+  "python": {
+    "command": "/workspace/scratch/2e0802c7357e/pystachy-pinned/bin/python",
+    "version": "Python 3.13.16",
+    "PYTHONOPTIMIZE": "0"
+  },
+  "loops": 5,
+  "samples": 5,
+  "input_bytes": 1212915,
+  "input_sha256": "78c6203095904591506f157d0a9e19ca31722a347a06be1ea914422c049f7ea8",
+  "rss_supervisor": {
+    "command": [
+      "cc",
+      "-O2",
+      "-std=c11",
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "/workspace/scratch/473d17ce8fe3/pystachy-json/bench/typed_json/measure.c",
+      "-o",
+      "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/measure"
+    ],
+    "source_sha256": "688ee7040b23a424f6a062a11b4b52a544dc379a7f90e50a2066d3fc97ed0df9",
+    "binary_sha256": "c98c3a86fdcdcfe006160251b5b9677430f86245cc3aa65aa388b0b4867b1cba"
+  },
+  "source_sha256": {
+    "lib/_argparse_help.py": "71230160d94bdca256c1ec51df652634e56a663edb1934d8b15a3b45c8da0a42",
+    "lib/_markupbase.py": "6a294b294582f55905d310b8df054019e94f37b17eba3414be4e2cb61d5851d1",
+    "lib/_pyrandom.py": "5b37918369c0e4becdac2d012ffe9e40e314a330ee9f7b3fe2ce4cd3a926ff09",
+    "lib/_pystachy__io.py": "77ee03b3a67f79f49c3fe30666f4f5077bd41069797c727529a230c4caa0a117",
+    "lib/_pystachy_abc.py": "9f6f717c077b2dbac22e8dc9793373b939615a33f2698aaddd81ed905e5a48f8",
+    "lib/_pystachy_atexit.py": "a5ff97e421a4a8fd782e08a0124bac6a7b27486fc279cb4384655bc4b208d60c",
+    "lib/_pystachy_bfile.py": "3ae9d3ed7e23e4bd0712b097a73db93f14aa7321bf1e4c5585c8cd2774999826",
+    "lib/_pystachy_binascii.py": "c8ca70973dc409011ba89749878a2a205780fdc907437bc08521be0e3d07f848",
+    "lib/_pystachy_bytearray.py": "602ed045fa92493d455c14301e61039bf30c341232d857d81734127568afe69c",
+    "lib/_pystachy_bytescan.py": "9d67b07a3bbcdf944454abbf138f3c588ffba4a5787d43ba148e5f918a3c8f63",
+    "lib/_pystachy_cache.py": "884b77660eb425052dcce3a5fa622360e692b1469d395f84ecf457345fefa3d6",
+    "lib/_pystachy_codecs.py": "36df84703fdae4aff8733083f03dc634811f9bd3e670b2a2869d2a1af36ab4de",
+    "lib/_pystachy_collections_abc.py": "40f5fb99e45cc8feeac9d820d7a34e09d269a98f38f1b82427a6e626c6f39bec",
+    "lib/_pystachy_complex.py": "493b85ab4a5e73c25cb45d48bbb03dfdd5ecce22e129e9bb21892762999e49fa",
+    "lib/_pystachy_copy.py": "27d374af0fc595f85da5e4d19dd9f235b0ed3212dd926695ee4c696b0f5b4d3f",
+    "lib/_pystachy_ctypes.py": "2ec7e8b16ce0a2648b1ee1e343aa7ca0db8cee8d0d941a1bac7e26dba9a727f8",
+    "lib/_pystachy_enum.py": "8782bdd8dc4cd427dd8767c81d00fdb6da3a83133b9b73846f86d997f672dfda",
+    "lib/_pystachy_gc.py": "acd07529d4a0eaed1d70a6a8c6f5cb71a1aa4f218cd841ae96ff0aa1403abdcf",
+    "lib/_pystachy_iterators.py": "61894584c1fda85936a740d4dafa2c5d631f9b05f5022fca8913e4ad0a84b27e",
+    "lib/_pystachy_itertools.py": "14f451cf7647016ad8105aa988b9cbabe4fe3f5a08f2710f6ed2db5d81a00566",
+    "lib/_pystachy_json_any.py": "9d4bf30d0a11b50d013de9b62f7c9b75269a66c26cbce1dcc67b6504428ea7af",
+    "lib/_pystachy_json_int.py": "dde398779410ac2476e4205468df5477af8e56a59809e8c12068a1938a19adb0",
+    "lib/_pystachy_json_schema.py": "b4a81af41e306261d5df8d85287aae7c63327adc487f90f76743daade773cc8f",
+    "lib/_pystachy_mappingproxy.py": "e1d04e45f0b12e0e29fba497adf16f77864154c9e175a40065d2fd73654be70c",
+    "lib/_pystachy_object.py": "6a21df25fa11b3c80a70d95f310760d86adaeecd4a63e767bde5b9ecde63ca9c",
+    "lib/_pystachy_percent.py": "3d6c5a297c9faa6b5fd9f0c4e4b98ff797211c4f04ad513de794823fd6fe2d31",
+    "lib/_pystachy_range.py": "50df392f248e25a79896007a3b0a23741f8f5f56622e7c56060ba9612292f8b2",
+    "lib/_pystachy_re_specialized.py": "d09604c416700c3a7acd3a9f8c6f7536289c895b2e72393a9875e68ed92e45bf",
+    "lib/_pystachy_string.py": "2e87bb96489d12051446c1b59c2e4ee65543a14f15d8eff3465a43f2e1f51434",
+    "lib/_pystachy_struct.py": "2f224f07dd5a8db374dc2604257cc7c41a4caa7140c5d2ddf30a34bc8f88f1d6",
+    "lib/_pystachy_thread.py": "db3920b84b5b801ede68b2facab9ef2bc21f1f714dcc767625e66f1f4bf936cc",
+    "lib/_pystachy_time.py": "21470e0d9af8a1fb86b34f9977c4e5049a3b6785bb0db3f23198546665a9fa39",
+    "lib/_pystachy_types.py": "221d41e2f90c40493b3d712fb99cf39fb5a25c2306e63de7a89358e66cfcfe70",
+    "lib/_pystachy_unicodedata.py": "f1c877238f94279dfdb5a5f77396d9d25f504c409f34b78099613c6c3f71c7d0",
+    "lib/_pystachy_unicodedata_db.py": "d511e3c104f697e9e9ce150b97119ceb1fcaf00ebcdd3be21cf52c88337608b2",
+    "lib/_pystachy_unicodedata_names.py": "9b18f9e4aecb03f28672fdecce4fcf9d0ece0a1c565c7e9e0ce504fe4fc2bb28",
+    "lib/_pystachy_weakref.py": "961b272cf9e756d3829f57ad7325b123e5329a06dfb64519a50c8132728cb3cb",
+    "lib/_pystachy_zlib.py": "90da9138e3ba985fda70562848a3ce4b04a71b48c2470f1652f931a1f61af136",
+    "lib/_weakrefset.py": "91895a451d06e9f521a1171b31b9b19bc9740f35af00d4fa106338ab7167c9ac",
+    "lib/argparse.py": "7badc6e5fd7d0cd32884ee819a2c2875614ae49b0d17ccc46cf80a5910066936",
+    "lib/ast_serialize/__init__.py": "5fcbcf0567a0c7fbede9a7adbb82cbfe8f11e32ee1c1852e845464405ff66cca",
+    "lib/ast_serialize/_ast.py": "b7b02d7dc96fa418f4e8b5357bdaa755f7df125576eafd37571dd834dbf21bc8",
+    "lib/ast_serialize/_lexer.py": "919057e4967b5d014a1e2fad78e29e22998d2d1d8467d16eaf57156e00ed0571",
+    "lib/ast_serialize/_names16.py": "57b458480eb8a147ead79cffd86793c0484319d1f20b8d415a874884494f9c9f",
+    "lib/ast_serialize/_parser.py": "363e582c6097fd40541c0ae9a5a879370cbe382f2e2372a306e7b6c932776423",
+    "lib/ast_serialize/_serialize.py": "89ef9dd148edf20ffc96c3c8715c30dfc21e4a5cab1684e0bec0cfddadde54b7",
+    "lib/ast_serialize/_sha1.py": "38d82de738c2258658d9fbcda3bb71f9f52726c11d16b1b4ff63a62076d61ba1",
+    "lib/ast_serialize/_tokens.py": "eb56e93c78fa4990371e59b804bc8cd6fc42177b520f7a3399c7029dd89a6ae7",
+    "lib/ast_serialize/_unicode.py": "25facf8aef14b0ca3f3b648d4b29f08e5f619c8cbe47a3d722fc53bbcb3c0686",
+    "lib/base64.py": "1e6a02a9b796c2ec82523a93eb2bb95e217dc9bbd53c20d72c14a111321cd2ac",
+    "lib/bisect.py": "f1cf7b85fc36b5da249813fc5ab97d9464f8cc1bc817f7146206fa2713e35999",
+    "lib/codecs.py": "feafe30244cc2ac23a8f03ca6c8b106ef82dede1630aac103126767e123a3c42",
+    "lib/codemode.py": "cc06a1e30d125465ac8c5c0458e845c69d1c5c582640317e9183545f4eb14ea5",
+    "lib/collections/__init__.py": "54c5aaf1e9e012d985f8bf71c65ba96e6d6be321e9e55bdf6881535b3b9577a1",
+    "lib/colorsys.py": "65e3dfbf7bad61d4d7d7731a69dd7e75a347fd350d91327a51010a94e6fd2f1d",
+    "lib/concurrent/__init__.py": "87ad5c8954dd56fbbca04517bf87477ff4dce575170c7dd1281d7ef1f4214ac8",
+    "lib/concurrent/futures/__init__.py": "165b944279c5941aab7db75fed90eaff6275e1622ab89b9d4e103cf29a61372f",
+    "lib/concurrent/futures/_base.py": "876f8444fad1f7e509dcd48a1518ab6d0f4ca472fbc5a2e69f2c8261f3c698ed",
+    "lib/concurrent/futures/thread.py": "2f6031ace1984e0c272e64cf75fc4e3f4628cf7eb1b7d2af72d37aa1945f1071",
+    "lib/contextlib.py": "06c74708762db94dad0593f758eb2fb7645f986b2f3a9ef43307e17d4f5414ab",
+    "lib/copy.py": "b48c533a671c5942adf7d6a7cc8a35ce41443059035f46b76907fe6298ab1dbd",
+    "lib/csv.py": "29676a25a82679e93c6d0eb771a3f60890aedf49941206c0387ce59696b7c3c4",
+    "lib/ctypes.py": "a422b62cc141173af5a710817fa683f9b4810a7a0652694c0b43bc71b5649601",
+    "lib/curses/__init__.py": "91156d2c9afdc168cee4bb7085c8b16936ca7079fa4035ac4d7908712d86f394",
+    "lib/curses/ascii.py": "780dd8bbaf0ee7e832f164c1772953e694a9cd1031d1ab1471af65344d3645e6",
+    "lib/datetime.py": "cf59ff2cde58526765fe787bb9405b24cd4db8e4075d7ac41d947cb0d519778f",
+    "lib/decimal.py": "51d76226757b76a462db0af5a80e9c2a996780a09d0f651c13ca08c920fd8ffc",
+    "lib/difflib.py": "4d33db46d2f0748bd674b5ae2f52c59ab0cab0865c465a99ea9521d8751aea0f",
+    "lib/enum.py": "77d5b12c43389fd95ac29566622bc486007c5140ff6d684c012df05db4c3218a",
+    "lib/fnmatch.py": "fd1da199d0eeabc34ec9796d5a0790da6300fff4d15e16ee2d8ca26e6885eec5",
+    "lib/functools.py": "b89e1dc93ee389342dae79786df76b9b15f9d371a196e368c02502e24073b214",
+    "lib/genericpath.py": "cdac5a68dd738051e0d66fc81d5947d6a1776248fc6fe862253477608d870ec4",
+    "lib/getopt.py": "0d152bede49816f2924ffb944d86369099bea3b68ec1ee6f0c84c56251670241",
+    "lib/gettext.py": "97b7fa3d8112826dae4d021a6445fe791521524bd4b06e729d0497ed59a85e63",
+    "lib/glob.py": "3ff5a1497ed62460e45f6031f1c9b921849a5e73b8ff6ea35fe25635a4106b78",
+    "lib/hashlib.py": "ae07dc83bfa8b977971c78879237a4b1b187f57b57ef5462aa49c41aa15f7c02",
+    "lib/heapq.py": "bacf49f25d686ff915545a3ec4cce7bc9de20f268f7f82634404cd8eda3136a1",
+    "lib/hmac.py": "19633bc0d96f18b10c95fc09ec7519677909a58ee1007082fd19939442a74ae6",
+    "lib/html/__init__.py": "067cf63fe3eee1bece807caba82a83d0307010bf1c30d9974e56ea704ddea893",
+    "lib/html/entities.py": "6fbeb0318e22905269b414b7d045574b8a98767f194310071b9177fadc738a2f",
+    "lib/html/parser.py": "f3ab8871f5342562328cd3ff8e65d5667c79d27189c7a0401982a193de7b4e90",
+    "lib/importlib/__init__.py": "6a7f794f6dcd0ca5182fd96115d4cd94c211bbd19a498dbc5d1edf1d4812e7f5",
+    "lib/importlib/machinery.py": "c37c9c3497912a6338df89e0b2f430f5e84dce9afd4afc57cb36b48505a52149",
+    "lib/importlib/metadata.py": "56c1772f2778a30085224e6ab90f8fbcf3964ce54dfeaf441ae51f85e93f40ab",
+    "lib/importlib/resources.py": "64fadf76e87b12f960464bc6185c8be4308d6e443c3b759e3d58764471c0066c",
+    "lib/importlib/util.py": "ab8d42b759846de4c5e4f121b3d1c660f590ee6571e1e1bc3b1519bf4ef31c92",
+    "lib/inspect.py": "45475e7b78457bb241de71a63dc0a2be5642e3fde0a8c17edc4cba1d71fd5847",
+    "lib/io.py": "31f5102c549e7051190c81838928db3f5c21863ac9cf63e7a493352e767fa71f",
+    "lib/json.py": "b217485992131dd49d083a0fcff14fe56e6507933b4d7e3d5e09071be071dd39",
+    "lib/keyword.py": "833eb8e01577a8330f473ed49403fae4b5e6c95a66a81254405deb5c7ea7efb9",
+    "lib/librt/__init__.py": "8328a6de61caae14a05e85141375737e989ce8bfb93dae05f4f301be17076d7c",
+    "lib/librt/base64.py": "7609cd7602db7c9ed16cfd041e1a74a239d25bf99d397cccf62753573e5bc303",
+    "lib/librt/internal.py": "6988c0dceaf762611a17eb1211e0b984993e933b6cab1f4b68b313679dbc868f",
+    "lib/logging/__init__.py": "73ce5de4a0780ba93deb120274a7aebba5f629a6a0ee48b81757f0770b12d6e3",
+    "lib/mpz.py": "03446eef1f51aacb8ed978aea17db754ff1049ec2f1bab9eb15a9521d42c4434",
+    "lib/mypy_extensions.py": "87cf0a7dcca5bd4e42bb504899b1b2095be6c7b497008b28d642db6d95fc51ad",
+    "lib/operator.py": "7d42396ef02c03aa69eb86643769cdb889ab9fc66ffd140bc0efa0896fc94c99",
+    "lib/pathlib.py": "80048f45213381253e37524b6d659f32434a5a8fd54313c26589cb46b5916bf3",
+    "lib/platform.py": "2fcfa371df48af69962421129c3ef7b29934407ba354f0794a68e6a958aa0c73",
+    "lib/posixpath.py": "69acb9e294987cd6056a2237048373cf8d6201faf1e43a49c38889b47d2fb28e",
+    "lib/pprint.py": "bcf76f87c929a5a73892fe470865003037bc7ff252c89c27bf030d11b80e4f59",
+    "lib/pyobj.py": "7469a60287c88b96a812c29024edc2532dab06e29c32f856661527e498250b50",
+    "lib/pystachy_json.py": "b904a69d9ec2dac375e5906b901d26a3a4401dbf67d0d5b79827bfc40c59c53d",
+    "lib/random.py": "91e7fa770bfc1affb76a6441a10e1913af8993d8c657c12ffe6cbadc3e3add1e",
+    "lib/re/__init__.py": "62ebb86b1d7c3cabca75918d374c48eece358fd03bfe96f3ef486bb651b4c412",
+    "lib/re/_constants.py": "d8c63d4b91920ceb02d7c00073a062504c349b3e0de83ba480c3f4d1bca442fe",
+    "lib/re/_sre.py": "c7e98ec21fe209e8d3833516f408a5b219002e26a2f630cceb933b3e12cca3c5",
+    "lib/re/_unicode.py": "61f1343780ef2537ff83813b7a2097a55482a51a23b172a609a6836af4197ea2",
+    "lib/shlex.py": "7392b7c738fe818c43a8031820bef96db0b9f598d354a9fac0b771546a4fdba4",
+    "lib/shutil.py": "6f2ece466c6ebbd609758a22312842d61f8fba24bac5fefccbd9918a08d224c1",
+    "lib/stat.py": "07217986d9b2172b509dab3578d18ac05ba768b418e1f1e8c90e38a8f7c2b3c6",
+    "lib/statistics.py": "18a157695fd2b95ec62e13d439515e81f456ca6197ec5ac50b7e09fb879176fa",
+    "lib/string.py": "5a6ea720721a70a9d76d30135697ea612b9cb6610366b38d8c1d997043508b27",
+    "lib/struct.py": "9c231f9497caf513a22dee8f790b07f969b0e45854a0bdd6dd84b492e08c2856",
+    "lib/subprocess.py": "f423b0854beba24434efe54276f0ba52aef11dcb9c62c6e1dadc44d00b9b2d2c",
+    "lib/sysconfig.py": "11700f2277200f2f61c470bcf4064dbc33d5873932f783b0a2444667c1446b94",
+    "lib/textwrap.py": "5102b1deb8905ad1b31a2830f7ac5a980229e55f3bbce06fd64baa9930159c1b",
+    "lib/this.py": "481d0cb3de511eae0b5713dad18542b07eafd9c013bb7690f7497bad49923a71",
+    "lib/threading.py": "2adb0033519f38d06430abdbebe0a9630e46d83fe3d43af9365c414295870656",
+    "lib/token.py": "1d81391050d5389c41f319ba4d42159c6247777400e48c27f2d28cac8ca4e6e2",
+    "lib/tomllib/__init__.py": "71f67036895f4c5acab942618af0cbd3d814451ba61e967f358d0f341a5b8f51",
+    "lib/tomllib/_parser.py": "90eb6012af1c47527350e6bfae364eaafc1ad0bffaf89bd481471ac8406a6d8f",
+    "lib/tomllib/_re.py": "17ec24dabd4e7089df6f04acacb331c85c437addbd2ab98bdfefcb18671ba056",
+    "lib/tomllib/_types.py": "e018cf69245202408dd97664cf76618e8cbb5efb6f43b134d29efd1d9221a6c0",
+    "lib/traceback.py": "0019cd354b5261be3496db20445c3f36f2e642cdee711fc1af51c7650e1625c1",
+    "lib/types.py": "d4215ea3abc258bdde763cc21ec4b0759f0c44e874b2483851c5681ae93f45e2",
+    "lib/urllib/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "lib/urllib/parse.py": "f5914562f9903ab7dde287fcb8bc0b1667a812f82e7e7c4419fed0493bfd0148",
+    "lib/warnings.py": "be4467c02d67040c87e31ede6787740815085298a880f2aa126b02fbabc0f133",
+    "lib/weakref.py": "4a08091ebed64fcd1d2368e97381009eab49669e40cdbddaaefd64d525e46e7a",
+    "bench/typed_json/direct.py": "96ed5f28e30d2c3d7de5d47fca4d663c645696f4f01925edfb8950b9734ae36c",
+    "bench/typed_json/generic.py": "e76c9ac9d7a6b79fc0cdb554132463e0328d0d3697bd6c516bfeb2843c683684",
+    "bench/typed_json/workload.py": "c2c324cdaa626a0c6214a5e475c56f37d144dafe6fcec130baa1d1724a9cd1a7",
+    "tools/bench_typed_json.py": "31fabcd4baa599e5124e6b57272fc10aa810291e9178d8fb5aafc053a2d45d7c"
+  },
+  "variants": {
+    "generic": {
+      "compile": {
+        "command": [
+          "/workspace/scratch/2e0802c7357e/pystachy-pinned/bin/python",
+          "-m",
+          "pystachy",
+          "build",
+          "/workspace/scratch/473d17ce8fe3/pystachy-json/bench/typed_json/generic.py",
+          "-o",
+          "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/generic",
+          "--emit-ir",
+          "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/generic.ll"
+        ],
+        "wall_s": 1.388145336,
+        "user_s": 1.276036,
+        "system_s": 0.111876,
+        "peak_rss_bytes": 94244864,
+        "stdout": "",
+        "stderr": "",
+        "returncode": 0
+      },
+      "binary_bytes": 244240,
+      "binary_sha256": "d4397aba901a47b83df1f50964941f99ae15a23f391e3061b5ba017f8996607d",
+      "ir_bytes": 310798,
+      "ir_sha256": "3f82022e467c0606c2350ce79d2f9223ddf85f40071b95336e0c347943301619",
+      "schema_footprint": {
+        "original_ast_nodes": 344,
+        "expanded_ast_nodes": 344,
+        "generated_functions": 0,
+        "schema_expansion_s": 8.210500163841061e-05
+      },
+      "runs": {
+        "native": {
+          "validation": {
+            "command": [
+              "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/generic",
+              "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+              "10000",
+              "1",
+              "full"
+            ],
+            "wall_s": 0.039949341,
+            "user_s": 0.028056,
+            "system_s": 0.01141,
+            "peak_rss_bytes": 37756928,
+            "stderr": "seconds 0.015557562\n",
+            "returncode": 0,
+            "consumer_s": 0.015557562,
+            "stdout_sha256": "db3ad796da53e189ed199fedd00ad51b74cd31e251dd9dffee2a3d483a7e1fc9"
+          },
+          "samples": [
+            {
+              "command": [
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/generic",
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+                "10000",
+                "5"
+              ],
+              "wall_s": 0.099118402,
+              "user_s": 0.055567,
+              "system_s": 0.043337,
+              "peak_rss_bytes": 52559872,
+              "stdout": "typed_json 10000 5 65138890\n",
+              "stderr": "seconds 0.080405158\n",
+              "returncode": 0,
+              "consumer_s": 0.080405158
+            },
+            {
+              "command": [
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/generic",
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+                "10000",
+                "5"
+              ],
+              "wall_s": 0.107826892,
+              "user_s": 0.055755,
+              "system_s": 0.051874,
+              "peak_rss_bytes": 52559872,
+              "stdout": "typed_json 10000 5 65138890\n",
+              "stderr": "seconds 0.087859167\n",
+              "returncode": 0,
+              "consumer_s": 0.087859167
+            },
+            {
+              "command": [
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/generic",
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+                "10000",
+                "5"
+              ],
+              "wall_s": 0.096714916,
+              "user_s": 0.06017,
+              "system_s": 0.03634,
+              "peak_rss_bytes": 52559872,
+              "stdout": "typed_json 10000 5 65138890\n",
+              "stderr": "seconds 0.075947254\n",
+              "returncode": 0,
+              "consumer_s": 0.075947254
+            },
+            {
+              "command": [
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/generic",
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+                "10000",
+                "5"
+              ],
+              "wall_s": 0.102787267,
+              "user_s": 0.077562,
+              "system_s": 0.025022,
+              "peak_rss_bytes": 52559872,
+              "stdout": "typed_json 10000 5 65138890\n",
+              "stderr": "seconds 0.082488562\n",
+              "returncode": 0,
+              "consumer_s": 0.082488562
+            },
+            {
+              "command": [
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/generic",
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+                "10000",
+                "5"
+              ],
+              "wall_s": 0.08316404,
+              "user_s": 0.0711,
+              "system_s": 0.011893,
+              "peak_rss_bytes": 52559872,
+              "stdout": "typed_json 10000 5 65138890\n",
+              "stderr": "seconds 0.064890657\n",
+              "returncode": 0,
+              "consumer_s": 0.064890657
+            }
+          ],
+          "consumer": {
+            "median_s": 0.080405158,
+            "min_s": 0.064890657,
+            "max_s": 0.087859167,
+            "mad_s": 0.004457903999999999
+          },
+          "wall": {
+            "median_s": 0.099118402,
+            "min_s": 0.08316404,
+            "max_s": 0.107826892,
+            "mad_s": 0.0036688650000000073
+          },
+          "median_peak_rss_bytes": 52559872
+        },
+        "cpython": {
+          "validation": {
+            "command": [
+              "/workspace/scratch/2e0802c7357e/pystachy-pinned/bin/python",
+              "/workspace/scratch/473d17ce8fe3/pystachy-json/bench/typed_json/generic.py",
+              "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+              "10000",
+              "1",
+              "full"
+            ],
+            "wall_s": 0.138785911,
+            "user_s": 0.125965,
+            "system_s": 0.012282,
+            "peak_rss_bytes": 38359040,
+            "stderr": "seconds 0.04065225\n",
+            "returncode": 0,
+            "consumer_s": 0.04065225,
+            "stdout_sha256": "db3ad796da53e189ed199fedd00ad51b74cd31e251dd9dffee2a3d483a7e1fc9"
+          },
+          "samples": [
+            {
+              "command": [
+                "/workspace/scratch/2e0802c7357e/pystachy-pinned/bin/python",
+                "/workspace/scratch/473d17ce8fe3/pystachy-json/bench/typed_json/generic.py",
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+                "10000",
+                "5"
+              ],
+              "wall_s": 0.279648234,
+              "user_s": 0.267335,
+              "system_s": 0.012036,
+              "peak_rss_bytes": 34586624,
+              "stdout": "typed_json 10000 5 65138890\n",
+              "stderr": "seconds 0.198195855\n",
+              "returncode": 0,
+              "consumer_s": 0.198195855
+            },
+            {
+              "command": [
+                "/workspace/scratch/2e0802c7357e/pystachy-pinned/bin/python",
+                "/workspace/scratch/473d17ce8fe3/pystachy-json/bench/typed_json/generic.py",
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+                "10000",
+                "5"
+              ],
+              "wall_s": 0.297686841,
+              "user_s": 0.269027,
+              "system_s": 0.028405,
+              "peak_rss_bytes": 34590720,
+              "stdout": "typed_json 10000 5 65138890\n",
+              "stderr": "seconds 0.212125764\n",
+              "returncode": 0,
+              "consumer_s": 0.212125764
+            },
+            {
+              "command": [
+                "/workspace/scratch/2e0802c7357e/pystachy-pinned/bin/python",
+                "/workspace/scratch/473d17ce8fe3/pystachy-json/bench/typed_json/generic.py",
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+                "10000",
+                "5"
+              ],
+              "wall_s": 0.28512231,
+              "user_s": 0.276803,
+              "system_s": 0.008064,
+              "peak_rss_bytes": 34816000,
+              "stdout": "typed_json 10000 5 65138890\n",
+              "stderr": "seconds 0.196224246\n",
+              "returncode": 0,
+              "consumer_s": 0.196224246
+            },
+            {
+              "command": [
+                "/workspace/scratch/2e0802c7357e/pystachy-pinned/bin/python",
+                "/workspace/scratch/473d17ce8fe3/pystachy-json/bench/typed_json/generic.py",
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+                "10000",
+                "5"
+              ],
+              "wall_s": 0.28961786,
+              "user_s": 0.277401,
+              "system_s": 0.011964,
+              "peak_rss_bytes": 34582528,
+              "stdout": "typed_json 10000 5 65138890\n",
+              "stderr": "seconds 0.204012239\n",
+              "returncode": 0,
+              "consumer_s": 0.204012239
+            },
+            {
+              "command": [
+                "/workspace/scratch/2e0802c7357e/pystachy-pinned/bin/python",
+                "/workspace/scratch/473d17ce8fe3/pystachy-json/bench/typed_json/generic.py",
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+                "10000",
+                "5"
+              ],
+              "wall_s": 0.280717428,
+              "user_s": 0.268379,
+              "system_s": 0.012084,
+              "peak_rss_bytes": 34586624,
+              "stdout": "typed_json 10000 5 65138890\n",
+              "stderr": "seconds 0.199862034\n",
+              "returncode": 0,
+              "consumer_s": 0.199862034
+            }
+          ],
+          "consumer": {
+            "median_s": 0.199862034,
+            "min_s": 0.196224246,
+            "max_s": 0.212125764,
+            "mad_s": 0.003637788000000003
+          },
+          "wall": {
+            "median_s": 0.28512231,
+            "min_s": 0.279648234,
+            "max_s": 0.297686841,
+            "mad_s": 0.004495550000000015
+          },
+          "median_peak_rss_bytes": 34586624
+        }
+      }
+    },
+    "direct": {
+      "compile": {
+        "command": [
+          "/workspace/scratch/2e0802c7357e/pystachy-pinned/bin/python",
+          "-m",
+          "pystachy",
+          "build",
+          "/workspace/scratch/473d17ce8fe3/pystachy-json/bench/typed_json/direct.py",
+          "-o",
+          "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/direct",
+          "--emit-ir",
+          "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/direct.ll"
+        ],
+        "wall_s": 1.440794341,
+        "user_s": 1.332239,
+        "system_s": 0.093747,
+        "peak_rss_bytes": 93569024,
+        "stdout": "",
+        "stderr": "",
+        "returncode": 0
+      },
+      "binary_bytes": 243320,
+      "binary_sha256": "b94c47cfd4186502c84f569ae808aee0ee15bdb62580f092f6df518568ff6806",
+      "ir_bytes": 342404,
+      "ir_sha256": "0ecf6f4e5d1b20e7a012d6ce0a0c275ae7c6038b735be2234861c178893fc834",
+      "schema_footprint": {
+        "original_ast_nodes": 64,
+        "expanded_ast_nodes": 697,
+        "generated_functions": 10,
+        "schema_expansion_s": 0.011453643997811014
+      },
+      "runs": {
+        "native": {
+          "validation": {
+            "command": [
+              "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/direct",
+              "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+              "10000",
+              "1",
+              "full"
+            ],
+            "wall_s": 0.037312077,
+            "user_s": 0.024566,
+            "system_s": 0.012289,
+            "peak_rss_bytes": 35913728,
+            "stderr": "seconds 0.010565914\n",
+            "returncode": 0,
+            "consumer_s": 0.010565914,
+            "stdout_sha256": "db3ad796da53e189ed199fedd00ad51b74cd31e251dd9dffee2a3d483a7e1fc9"
+          },
+          "samples": [
+            {
+              "command": [
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/direct",
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+                "10000",
+                "5"
+              ],
+              "wall_s": 0.064055741,
+              "user_s": 0.035924,
+              "system_s": 0.027954,
+              "peak_rss_bytes": 37748736,
+              "stdout": "typed_json 10000 5 65138890\n",
+              "stderr": "seconds 0.048929605\n",
+              "returncode": 0,
+              "consumer_s": 0.048929605
+            },
+            {
+              "command": [
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/direct",
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+                "10000",
+                "5"
+              ],
+              "wall_s": 0.073529194,
+              "user_s": 0.05707,
+              "system_s": 0.01626,
+              "peak_rss_bytes": 37748736,
+              "stdout": "typed_json 10000 5 65138890\n",
+              "stderr": "seconds 0.057401678\n",
+              "returncode": 0,
+              "consumer_s": 0.057401678
+            },
+            {
+              "command": [
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/direct",
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+                "10000",
+                "5"
+              ],
+              "wall_s": 0.06565211,
+              "user_s": 0.057725,
+              "system_s": 0.007778,
+              "peak_rss_bytes": 37748736,
+              "stdout": "typed_json 10000 5 65138890\n",
+              "stderr": "seconds 0.050360583\n",
+              "returncode": 0,
+              "consumer_s": 0.050360583
+            },
+            {
+              "command": [
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/direct",
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+                "10000",
+                "5"
+              ],
+              "wall_s": 0.065987494,
+              "user_s": 0.04982,
+              "system_s": 0.015994,
+              "peak_rss_bytes": 37748736,
+              "stdout": "typed_json 10000 5 65138890\n",
+              "stderr": "seconds 0.049713901\n",
+              "returncode": 0,
+              "consumer_s": 0.049713901
+            },
+            {
+              "command": [
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/direct",
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+                "10000",
+                "5"
+              ],
+              "wall_s": 0.063930017,
+              "user_s": 0.063758,
+              "system_s": 0.0,
+              "peak_rss_bytes": 37748736,
+              "stdout": "typed_json 10000 5 65138890\n",
+              "stderr": "seconds 0.049216559\n",
+              "returncode": 0,
+              "consumer_s": 0.049216559
+            }
+          ],
+          "consumer": {
+            "median_s": 0.049713901,
+            "min_s": 0.048929605,
+            "max_s": 0.057401678,
+            "mad_s": 0.0006466820000000026
+          },
+          "wall": {
+            "median_s": 0.06565211,
+            "min_s": 0.063930017,
+            "max_s": 0.073529194,
+            "mad_s": 0.0015963690000000003
+          },
+          "median_peak_rss_bytes": 37748736
+        },
+        "cpython": {
+          "validation": {
+            "command": [
+              "/workspace/scratch/2e0802c7357e/pystachy-pinned/bin/python",
+              "/workspace/scratch/473d17ce8fe3/pystachy-json/bench/typed_json/direct.py",
+              "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+              "10000",
+              "1",
+              "full"
+            ],
+            "wall_s": 0.596721641,
+            "user_s": 0.591798,
+            "system_s": 0.003951,
+            "peak_rss_bytes": 30158848,
+            "stderr": "seconds 0.272330634\n",
+            "returncode": 0,
+            "consumer_s": 0.272330634,
+            "stdout_sha256": "db3ad796da53e189ed199fedd00ad51b74cd31e251dd9dffee2a3d483a7e1fc9"
+          },
+          "samples": [
+            {
+              "command": [
+                "/workspace/scratch/2e0802c7357e/pystachy-pinned/bin/python",
+                "/workspace/scratch/473d17ce8fe3/pystachy-json/bench/typed_json/direct.py",
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+                "10000",
+                "5"
+              ],
+              "wall_s": 1.728704275,
+              "user_s": 1.682009,
+              "system_s": 0.03027,
+              "peak_rss_bytes": 29376512,
+              "stdout": "typed_json 10000 5 65138890\n",
+              "stderr": "seconds 1.415982681\n",
+              "returncode": 0,
+              "consumer_s": 1.415982681
+            },
+            {
+              "command": [
+                "/workspace/scratch/2e0802c7357e/pystachy-pinned/bin/python",
+                "/workspace/scratch/473d17ce8fe3/pystachy-json/bench/typed_json/direct.py",
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+                "10000",
+                "5"
+              ],
+              "wall_s": 1.730816802,
+              "user_s": 1.697502,
+              "system_s": 0.014838,
+              "peak_rss_bytes": 29376512,
+              "stdout": "typed_json 10000 5 65138890\n",
+              "stderr": "seconds 1.408545173\n",
+              "returncode": 0,
+              "consumer_s": 1.408545173
+            },
+            {
+              "command": [
+                "/workspace/scratch/2e0802c7357e/pystachy-pinned/bin/python",
+                "/workspace/scratch/473d17ce8fe3/pystachy-json/bench/typed_json/direct.py",
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+                "10000",
+                "5"
+              ],
+              "wall_s": 1.718965275,
+              "user_s": 1.678387,
+              "system_s": 0.02146,
+              "peak_rss_bytes": 29376512,
+              "stdout": "typed_json 10000 5 65138890\n",
+              "stderr": "seconds 1.39474234\n",
+              "returncode": 0,
+              "consumer_s": 1.39474234
+            },
+            {
+              "command": [
+                "/workspace/scratch/2e0802c7357e/pystachy-pinned/bin/python",
+                "/workspace/scratch/473d17ce8fe3/pystachy-json/bench/typed_json/direct.py",
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+                "10000",
+                "5"
+              ],
+              "wall_s": 1.739697495,
+              "user_s": 1.684289,
+              "system_s": 0.03611,
+              "peak_rss_bytes": 29388800,
+              "stdout": "typed_json 10000 5 65138890\n",
+              "stderr": "seconds 1.417731408\n",
+              "returncode": 0,
+              "consumer_s": 1.417731408
+            },
+            {
+              "command": [
+                "/workspace/scratch/2e0802c7357e/pystachy-pinned/bin/python",
+                "/workspace/scratch/473d17ce8fe3/pystachy-json/bench/typed_json/direct.py",
+                "/workspace/scratch/473d17ce8fe3/json-work/paired-10k/events.json",
+                "10000",
+                "5"
+              ],
+              "wall_s": 1.726501927,
+              "user_s": 1.666177,
+              "system_s": 0.0441,
+              "peak_rss_bytes": 29368320,
+              "stdout": "typed_json 10000 5 65138890\n",
+              "stderr": "seconds 1.347972269\n",
+              "returncode": 0,
+              "consumer_s": 1.347972269
+            }
+          ],
+          "consumer": {
+            "median_s": 1.408545173,
+            "min_s": 1.347972269,
+            "max_s": 1.417731408,
+            "mad_s": 0.009186235000000043
+          },
+          "wall": {
+            "median_s": 1.728704275,
+            "min_s": 1.718965275,
+            "max_s": 1.739697495,
+            "mad_s": 0.002202347999999965
+          },
+          "median_peak_rss_bytes": 29376512
+        }
+      }
+    }
+  },
+  "full_output_sha256": "db3ad796da53e189ed199fedd00ad51b74cd31e251dd9dffee2a3d483a7e1fc9"
+}

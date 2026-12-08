@@ -30,6 +30,7 @@ These programs can compile and run with different results, errors or timing of e
 | NaN identity | Unboxed NaNs have no identity, including inside scalar union boxes: `nan in [nan]` is false. Container equality and sorting treat a shared NaN as distinct values. `hash(nan)` is 0, rather than an identity hash. |
 | Empty `list[float]` | `sum(xs)` returns `0.0`, `sum(xs, 1)` returns `1.0`, and `math.prod(xs)` returns `1.0`; CPython preserves the integer start. |
 | Native JSON | Typed `JSONValue` rejects integers outside 64 bits; dynamic `Any` decoding promotes them. Nesting is limited by recursion depth and a 2,000-container cap. See [JSON limits](../../lib/compatibility.md#json). |
+| Explicit typed JSON | Experimental [`pystachy_json.decode`](../typed-json.md) requires static acyclic schemas and required fields; rejects unknown/duplicate keys, nonfinite floats and integers outside 64 bits. |
 
 **Masked arithmetic:** in `x & y`, a tree of `+`, `-`, `*` and `<<` under either
 operand (including nested `&`, `|`, `^`) retains the low 64 bits at each step; shift
