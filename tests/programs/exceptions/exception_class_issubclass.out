@@ -10,4 +10,12 @@ item
 order True
 True
 TypeError issubclass() arg 1 must be a class
+held True False
+issubclass(ValueError, (h.k, Exception)) TypeError issubclass() arg 2 must be a class, a tuple of classes, or a union
+issubclass(ValueError, (Exception, h.k)) True
+issubclass(ValueError, (object, h.k)) True
+issubclass(ValueError, (int, h.k)) TypeError issubclass() arg 2 must be a class, a tuple of classes, or a union
+issubclass(ValueError, (KeyError, h.k, LookupError)) TypeError issubclass() arg 2 must be a class, a tuple of classes, or a union
+issubclass(KeyError, (LookupError, int, h.k)) True
+issubclass(KeyError, (int, h.k, LookupError)) TypeError issubclass() arg 2 must be a class, a tuple of classes, or a union
 [exit 0]
