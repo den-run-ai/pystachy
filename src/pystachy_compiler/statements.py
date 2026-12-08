@@ -1327,9 +1327,9 @@ def gen_stmt_main(self, n: Node) -> None:
         for x in n.kids:
             if x.kind == "guard":
                 # an optional import of a module whose code raises ImportError: it returns there
-                self.mstore('bool', 'true', f'@init.{x.s}.guard')
+                self.mstore('bool', 'true', f'@init.{x.s}$guard')
                 self.add(Ins("init", "", x.s))
-                self.mstore('bool', 'false', f'@init.{x.s}.guard')
+                self.mstore('bool', 'false', f'@init.{x.s}$guard')
             else:
                 self.add(Ins("init", "", x.s))
     elif k == "ready":

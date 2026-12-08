@@ -417,8 +417,9 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
     if f.gen:
         self.gen_begin(f)  # (a generator: a call makes it, and runs none of the code below)
     if f.ll.startswith("@init."):
-        # a module's code runs once, when the first import of it runs
-        done = f.ll + ".done"
+        # a module's code runs once, when the first import of it runs (its done flag: $, which no
+        # module name holds, keeps it apart from the initializer of a submodule named done)
+        done = f.ll + "$done"
         self.global_var(done, "bool")
         l1 = self.label()
         l2 = self.label()
@@ -483,7 +484,7 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
             self.ret_(Val("null", "None"))
         self.handler = ""
         e = self.landing(hm, slot, mark)
-        self.mem_store(Val(f"{f.ll}.done", "&bool"), Val("false", "bool"))
+        self.mem_store(Val(f"{f.ll}$done", "&bool"), Val("false", "bool"))
         self.throw(e)
     if not self.term and f.ret == "dyn":
         self.ret_(Val(self.rtdata("pys_dyn_none_box"), "dyn"))  # (None, as a dynamic value: dynamic.py)
