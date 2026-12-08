@@ -1,12 +1,12 @@
 ## Native runtime coverage
 
-Commit `d3f41fabaf935412c97db1482d1ee39a74d7d80a`: lines **91.6%** (4918 of 5370) and branches **76.5%** (4415 of 5774) of `runtime.c` (with the `ryu/` and `mpz/` files it includes), `pyembed.c` and `pyext.c`, as clang's source-based coverage counts them; functions 93.0%, regions 86.8%. `pys_init` ran 7302 times: the program runs whose profiles were written.
+Commit `b68e2698dbc5a612a2adbc4ea634e3861b4fe2eb`: lines **91.6%** (4918 of 5370) and branches **76.5%** (4415 of 5774) of `runtime.c` (with the `ryu/` and `mpz/` files it includes), `pyembed.c` and `pyext.c`, as clang's source-based coverage counts them; functions 93.0%, regions 86.8%. `pys_init` ran 7306 times: the program runs whose profiles were written.
 Programs built by the native compiler against an instrumented runtime; `runtime.py`, compiled by Pystachy, is not measured, nor are the C probes. The compiler's own coverage is the [hosted compiler coverage](https://github.com/den-run-ai/pystachy/blob/badges/coverage.md).
 
 | Suite | Runs | Checks | Time |
 |---|---|---|---:|
-| corpus | `tests/run.sh`, JIT and AOT (6 shards) | 9887 passed, 0 failed | 2397 s |
-| ffi | `tests/ffi/run.sh`, AOT and extension modules | 149 passed, 0 failed | 110 s |
+| corpus | `tests/run.sh`, JIT and AOT (6 shards) | 9892 passed, 0 failed | 2849 s |
+| ffi | `tests/ffi/run.sh`, AOT and extension modules | 149 passed, 0 failed | 136 s |
 
 | File | Lines | Missed | Lines % | Branches | Missed | Branches % | Functions % | Regions % |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -30,16 +30,16 @@ Programs built by the native compiler against an instrumented runtime; `runtime.
 | strings | 1076 | 190 | 96.8% | 290 | 91.4% | 34 | 94.1% |
 | promoting ints (# pystachy: python-int, docs/python-int.md) | 1469 | 401 | 97.3% | 296 | 87.8% | 70 | 98.6% |
 | generic repr / equality / ordering driven by a type descriptor | 2153 | 108 | 97.2% | 112 | 74.1% | 33 | 93.9% |
-| lists | 2402 | 116 | 98.3% | 76 | 90.8% | 36 | 94.4% |
-| dicts: CPython's compact ordered layout | 2681 | 46 | 93.5% | 40 | 77.5% | 16 | 81.2% |
-| sets: CPython's setobject.c | 2827 | 1 | 100.0% | 0 | - | 0 | - |
-| dynamic values | 2861 | 199 | 95.0% | 244 | 83.6% | 60 | 98.3% |
-| formatting: f"{x:spec}" | 3228 | 60 | 100.0% | 152 | 92.1% | 4 | 100.0% |
-| I/O and process | 3301 | 734 | 93.1% | 1016 | 78.0% | 96 | 92.7% |
-| child processes (lib/subprocess.py) | 4216 | 467 | 71.1% | 542 | 47.4% | 53 | 77.4% |
-| exceptions: table-driven unwinding (the Itanium C++ ABI's) | 4842 | 667 | 94.8% | 842 | 74.0% | 84 | 98.8% |
-| the time module: clocks and sleep | 5772 | 51 | 98.0% | 50 | 48.0% | 11 | 90.9% |
-| select: a POSIX integer-descriptor subset | 5832 | 73 | 87.7% | 62 | 71.0% | 2 | 100.0% |
-| the errno module: the platform's error numbers | 5912 | 4 | 50.0% | 4 | 75.0% | 1 | 100.0% |
-| temporary directories: tempfile.mkdtemp, os.remove, os.rmdir | 6188 | 302 | 93.0% | 406 | 67.5% | 35 | 97.1% |
-| tables | 6531 | 122 | 95.9% | 124 | 79.0% | 24 | 91.7% |
+| lists | 2409 | 116 | 98.3% | 76 | 90.8% | 36 | 94.4% |
+| dicts: CPython's compact ordered layout | 2688 | 46 | 93.5% | 40 | 77.5% | 16 | 81.2% |
+| sets: CPython's setobject.c | 2834 | 1 | 100.0% | 0 | - | 0 | - |
+| dynamic values | 2868 | 199 | 95.0% | 244 | 83.6% | 60 | 98.3% |
+| formatting: f"{x:spec}" | 3238 | 60 | 100.0% | 152 | 92.1% | 4 | 100.0% |
+| I/O and process | 3311 | 734 | 93.1% | 1016 | 78.0% | 96 | 92.7% |
+| child processes (lib/subprocess.py) | 4226 | 467 | 71.1% | 542 | 47.4% | 53 | 77.4% |
+| exceptions: table-driven unwinding (the Itanium C++ ABI's) | 4852 | 667 | 94.8% | 842 | 74.0% | 84 | 98.8% |
+| the time module: clocks and sleep | 5782 | 51 | 98.0% | 50 | 48.0% | 11 | 90.9% |
+| select: a POSIX integer-descriptor subset | 5842 | 73 | 87.7% | 62 | 71.0% | 2 | 100.0% |
+| the errno module: the platform's error numbers | 5922 | 4 | 50.0% | 4 | 75.0% | 1 | 100.0% |
+| temporary directories: tempfile.mkdtemp, os.remove, os.rmdir | 6198 | 302 | 93.0% | 406 | 67.5% | 35 | 97.1% |
+| tables | 6541 | 122 | 95.9% | 124 | 79.0% | 24 | 91.7% |
