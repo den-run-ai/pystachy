@@ -1,0 +1,25 @@
+T..........T.... int
+TT.........T.... bool
+..T........T.... str
+...T.......T.... float
+....T......T.... NoneType
+.....T.....T.... P
+.....TT....T.... Q
+.......T...T.... list
+........T..T.... dict
+.........T.T.... tuple
+.........TTT.... NT
+...........T.... function
+...........TT... type
+...........T.T.. range
+...........T..T. complex
+...........T...T deque
+False False False True False | False False False True False | False False False True False | False False False True False | False False False True False | False False False True True | True True True True True | False False False True False | False False False True False | False False False True False | False False False True False | False False False True False | False False False True False | False False False True False | False False False True False | False False False True False | 
+TypeError isinstance() arg 2 must be a type, a tuple of types, or a union ['f int', 'f int']
+TypeError isinstance() arg 2 must be a type, a tuple of types, or a union ['f int', 'f NoneType']
+TypeError isinstance() arg 2 must be a type, a tuple of types, or a union ['f int', 'f str']
+TypeError isinstance() arg 2 must be a type, a tuple of types, or a union ['f int', 'f function']
+TypeError isinstance() arg 2 must be a type, a tuple of types, or a union ['f int', 'f list']
+TypeError isinstance() arg 2 must be a type, a tuple of types, or a union ['f int', 'f P']
+True ['f Q', 'f type']
+[exit 0]

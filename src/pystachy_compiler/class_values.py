@@ -377,9 +377,18 @@ def gen_class_value_chain(self, c: str, top: str) -> list[str]:
         recs = [self.class_value_builtin_record(self.refl_type_name(c, "__name__"))]
         if c == "bool":
             recs.append(self.class_value_builtin_record("int"))
+    if top == "object" and enum_meta(self, c):
+        recs.append(self.class_value_builtin_record("type"))  # (CPython's EnumType derives from type)
     if top == "object" and self.class_value_builtin_record("object") not in recs:
         recs.append(self.class_value_builtin_record("object"))
     return recs
+
+
+def enum_meta(self, c: str) -> bool:
+    # is c lib's EnumType or _FlagType, or a specialization of one: the class of an enum class
+    # as a value (its EnumType object, a flag class's _FlagType object), which type() of the
+    # enum class gives and which CPython's EnumType, deriving from type, is a class of
+    return c in self.classes and (self.classes[c].origin if self.classes[c].origin != "" else c) in ["enum$EnumType", "enum$_FlagType"]
 
 
 def gen_class_value_sub(self, c: str, k: Val) -> Val:
@@ -613,6 +622,7 @@ def gen_class_value_issub(self, k: Val, t: Node) -> Val:
         name = o.t[5:-1]
         subs = [self.class_value_builtin_record(name)] + ([self.class_value_builtin_record("bool")] if name == "int" else [])
         subs += [self.refl_record(c) for c in kinds if name == "tuple" and c in self.nts]
+        subs += [self.refl_record(c) for c in kinds + self.class_value_templates(base) if name == "type" and enum_meta(self, c)]
         out = Val("false", "bool")
         for rec in subs:
             isk = self.ptr_cmp("==", k, Val(rec, k.t))

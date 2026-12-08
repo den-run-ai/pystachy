@@ -636,7 +636,11 @@ dictionaries also remain unsupported. `isinstance()` takes as its second argumen
 `Any` value that holds a class: a variable, a parameter, an item of a `list[Any]` or
 `type(x)` of one (`tests/programs/classes/dynany_isinstance_any_class.py`). A value that
 holds no class raises CPython's `TypeError`, and a tuple of classes held as an `Any` value
-raises `NotImplementedError` (`tests/deviations/dynany_isinstance_any_tuple.py`). Overrides of `__module__` and `__qualname__` must be fixed literal
+raises `NotImplementedError` (`tests/deviations/dynany_isinstance_any_tuple.py`). Its first
+argument may be an `Any` value too, tested as `issubclass(type(x), k)` answers
+(`tests/programs/inference/dynany_isinstance_held_class.py`, `dynany_isinstance_held_enum.py`).
+`type()` of an enum class derives from `type`, as CPython's `EnumType` does
+(`dynany_issubclass_enum_type.py`). Overrides of `__module__` and `__qualname__` must be fixed literal
 strings. Computed overrides or later writes to `__name__`, `__qualname__` or
 `__module__` are rejected for a stored class value, or raise `NotImplementedError`
 when reached through a dynamic type query.
