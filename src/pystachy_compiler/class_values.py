@@ -117,6 +117,7 @@ def gen_class_value_static(self, c: str, mod: str, line: int) -> bool:
     # does not compile with typed ones (ClassBoxes: the driver's clsany), so that the modules
     # compiled before class objects were typed are compiled as they were. A module that names
     # type[C] itself was not compiled then: its reads stay typed, and its errors are theirs
+    self.fact_read("clsany")
     if line // LINES in self.clsany or not self.class_value_named(c) or self.class_value_problem(c) != "":
         return False
     if builtin_backed(c):

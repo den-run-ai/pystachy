@@ -7698,6 +7698,7 @@ def gen_discover_again(self, r: Round, retry: Rejoin) -> bool:
     # (Gen.passleft). Not where the pass ends for another reason (a hierarchy, class boxes, an
     # identity crossing, an attempt declined or a narrowing wanted: their next pass changes what
     # declarations make), where a join was first read while declaring, or in runtime mode
+    self.fact_read("passleft")
     t = r.t
     if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes) or isinstance(retry, NeedHandlers):
         return False
@@ -7813,6 +7814,7 @@ def gen_declined_at(self, t: Tried, attempt: str, retry: Rejoin) -> bool:
     # joins xnot (Gen.declined_here), as a pass that declined it from its start would have it.
     # Not while drying, in a pass that may widen no join, or where the pass ends for another
     # reason (an identity crossing, a hierarchy, class boxes)
+    self.fact_read("xnot")
     if self.is_declined(attempt) or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate:
         return False
     if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes):

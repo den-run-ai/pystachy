@@ -19,14 +19,30 @@ it started (gen_admission_back, as gen_admit_program does where admission asks f
 and runs again; with --state the state is compared as with --round, apart from the hierarchies
 admission adds to (ADMITTED).
 
-usage: python3 -I tools/compiler_state_backout.py [--round|--admit [--state]] [--jobs N] [--control] PROGRAM...
+With --decl, every discover that completes goes back to mark A once: the driver takes it as a
+restart that needs no load (driver.compile_program), which learns nothing, and so compiles a round
+from mark A, a new Gen that starts from what normalizing made (program.py's gen_normal_carry) on
+the tree as it was there, and runs admission, declarations and discover again. The rounds the
+compiler takes itself are checked with it. Every field of a Gen at mark A that is not a new Gen's
+must be one that gen_normal_carry carries (CARRIED, read from its source). With --state, a third
+compile takes each of those attempts as the compiler did before rounds, normalizing again, and the
+state at every arrival at mark A (the Gen, the program's modules and the compiler's module tables)
+must be the same in both: so no product of normalizing is missing from a round, and nothing after
+the mark changed one. Prepare takes no mark where normalizing read a fact that a restart may change
+(program.py's gen_prepare_program); --ungated takes it there all the same, a negative control.
+
+usage: python3 -I tools/compiler_state_backout.py [--round|--admit|--decl [--state]] [--jobs N] [--control|--ungated] PROGRAM...
   --control  negative control: nothing is taken back but the frame (bodies) or nothing at all
-             (--round, --admit), so programs whose work makes anything must differ
+             (--round, --admit), or a round starts without one of normalizing's products, the
+             optimizations on (--decl), so programs whose work makes anything must differ
+  --ungated  negative control (--decl): prepare takes mark A where normalizing read a fact, so a
+             program whose restart changes that fact must differ from restarts (--state)
 Prints a line per program that differs and a count; exits 1 if any differs.
 """
 from __future__ import annotations
 
 import argparse
+import ast
 import concurrent.futures
 import hashlib
 import json
@@ -51,6 +67,14 @@ FACTS = {"hints", "joinreplays", "newx", "xnot", "declined_here", "newwant", "xw
 ADMITTED = {"g.hierarchies", "g.admitted_named", "g.admitted_here"}
 PURE = {"ir.SLOT_NAMES", "ir.SLOT_FLAGS", "ir.SLOT_STACK", "ir.ADDRESSES", "ir.ONENUMS", "ir.TMPNAMES", "ir.PARAMS", "ir.PARAM_IDS",
         "specs.SPECSHOW", "templates.SPECSHOW", "utils.SPECSHOW"}
+
+
+def carried():
+    # the Gen fields that a round from mark A starts with: those program.py's gen_normal_carry assigns
+    tree = ast.parse((ROOT / "src/pystachy_compiler/program.py").read_text())
+    [fn] = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "gen_normal_carry"]
+    return [t.attr for st in fn.body if isinstance(st, ast.Assign) for t in st.targets
+            if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == "self"]
 
 
 def freeze(value, seen, memo):
@@ -86,7 +110,10 @@ def freeze(value, seen, memo):
 
 
 def roots(g):
-    out = {"g." + k: v for k, v in vars(g).items() if k not in EXPECTED and k not in FACTS}
+    # (not g.normal, mark A's record: the same object on both sides of a comparison, whose shared
+    # fields are roots of their own and whose copies only mark A writes; freezing it would walk
+    # the program's trees again, through its modules, for every state)
+    out = {"g." + k: v for k, v in vars(g).items() if k not in EXPECTED and k not in FACTS and k != "normal"}
     # (a path's stamp of 0 is its absence: path_undo writes it back)
     out["g.pstamps"] = {k: v for k, v in g.pstamps.items() if v != 0}
     for name, mod in list(sys.modules.items()):
@@ -135,7 +162,57 @@ def first_difference(a, b, path):
     return f"{path}: {repr(a)[:120]} -> {repr(b)[:120]}"
 
 
-def child(how, path, round_, state, control, admit=False):
+def digest(value, memo, active):
+    # freeze(value)'s digest, without building it: each container and compiler object is read
+    # once (memo, by identity: nothing changes while a state is read), so that the syntax trees
+    # that many roots share cost one walk
+    if type(value) in (type(None), bool, int, str, bytes):
+        return repr(value)
+    if type(value) is float:
+        return "float " + value.hex()
+    ident = id(value)
+    if ident in active:
+        return "<cycle>"
+    if ident in memo:
+        return memo[ident]
+    active.add(ident)
+    try:
+        if type(value) in (list, tuple):
+            parts = [type(value).__name__] + [digest(v, memo, active) for v in value]
+        elif type(value) is dict:
+            parts = ["dict"] + [digest(k, memo, active) + ":" + digest(v, memo, active) for k, v in value.items()]
+        elif type(value) in (set, frozenset):
+            parts = ["set"] + sorted(repr(v) for v in value)
+        elif type(value).__module__.startswith("src.pystachy_compiler.") and hasattr(value, "__dict__"):
+            parts = ["obj", type(value).__name__] + [k + "=" + digest(v, memo, active) for k, v in vars(value).items()]
+        else:
+            parts = ["opaque", type(value).__name__]
+    finally:
+        active.discard(ident)
+    # (lengths keep the parts apart)
+    out = hashlib.blake2b("".join(f"{len(x)} {x}" for x in parts).encode("utf-8", "surrogatepass"), digest_size=12).hexdigest()
+    memo[ident] = out
+    return out
+
+
+def digests(g, mods):
+    # the state at mark A, a digest for each root: the Gen's fields (but the mark it carries), the
+    # program's modules and the compiler's module tables
+    out = {}
+    memo = {}
+    found = {"g." + k: v for k, v in vars(g).items() if k != "normal"}
+    found["mods"] = mods
+    for name, mod in list(sys.modules.items()):
+        if name.startswith("src.pystachy_compiler.") and mod is not None:
+            for k, v in vars(mod).items():
+                if type(v) in (list, dict, set) and not k.startswith("__"):
+                    found[name.rsplit(".", 1)[1] + "." + k] = v
+    for k, v in found.items():
+        out[k] = digest(v, memo, set())
+    return out
+
+
+def child(how, path, round_, state, control, admit=False, decl=False, ungated=False):
     # (in a fresh process: the compiler keeps module-level counters between compiles)
     sys.path.insert(0, str(ROOT))
     sys.setrecursionlimit(100000)
@@ -143,8 +220,80 @@ def child(how, path, round_, state, control, admit=False):
     from src.pystachy_compiler.dynamic import gen_tried_back
     from src.pystachy_compiler.gen import Gen
 
-    stats = {"backouts": 0, "state": []}
-    if how == "backout" and admit:
+    stats = {"backouts": 0, "state": [], "marks": [], "nonfresh": []}
+    if how != "plain" and decl:
+        from src.pystachy_compiler.diagnostics import Rejoin
+
+        class Forced(Rejoin):
+            # a completed discover, taken as a restart that learns nothing
+            pass
+
+        learn, attempt_gen = driver.Facts.learn, driver.attempt_gen
+        admit_program, carry = program.gen_admit_program, program.gen_normal_carry
+        discover, typed = Gen.discover_program, Gen.typed_program
+        forced = []
+        made = {}
+
+        def learn_nothing(self, g, ld, retry):
+            return False if isinstance(retry, Forced) else learn(self, g, ld, retry)
+
+        def attempt(facts, dirs, ext):
+            made["new"] = lambda: attempt_gen(facts, dirs, ext)
+            return attempt_gen(facts, dirs, ext)
+
+        def discover_program(self, prepared):
+            discover(self, prepared)
+            if not forced and not self.rtmode and self.normal is not None:
+                forced.append(True)
+                stats["backouts"] += 1
+                raise Forced()
+
+        def typed_program(self, mods):
+            try:
+                return typed(self, mods)
+            except Rejoin:
+                if how == "restart":
+                    self.normal = None  # (the driver then compiles from the start of prepare, as before rounds)
+                raise
+
+        held = {}
+        if ungated:
+            normalize = program.gen_normalize_program
+
+            def normalize_ungated(self, mods, own):
+                # (what normalizing read, hidden from prepare's gate until admission starts)
+                tvdefs = normalize(self, mods, own)
+                held["read"] = (self.hintread, self.hintscan, self.normalfact)
+                self.hintread, self.hintscan, self.normalfact = {}, {}, ""
+                return tvdefs
+
+            program.gen_normalize_program = normalize_ungated
+
+        def admit_at_mark(self, mods, own):
+            if "read" in held:
+                self.hintread, self.hintscan, self.normalfact = held.pop("read")
+            if not self.rtmode and syntax.WRITING[0]:
+                new = vars(made["new"]())
+                memo = {}
+                # (only at a mark that a round may start from: none where normalizing read a fact)
+                for k, v in vars(self).items():
+                    if (self.normal is not None and k not in ("pipeline", "normal") and k not in stats["nonfresh"]
+                            and digest(v, memo, set()) != digest(new[k], memo, set())):
+                        stats["nonfresh"].append(k)
+                if state:
+                    stats["marks"].append(digests(self, mods))
+            return admit_program(self, mods, own)
+
+        def carry_but_one(self, n):
+            carry(self, n)
+            self.opts = {}
+
+        driver.Facts.learn, driver.attempt_gen = learn_nothing, attempt
+        program.gen_admit_program = admit_at_mark
+        Gen.discover_program, Gen.typed_program = discover_program, typed_program
+        if control:
+            program.gen_normal_carry = carry_but_one
+    elif how == "backout" and admit:
         admit_once = program.gen_prep_admit
 
         def prep_admit(self, mods, own):
@@ -236,7 +385,10 @@ def child(how, path, round_, state, control, admit=False):
     status, ir = "ok", ""
     try:
         diagnostics.SRC = path
-        ir = driver.compile_program(path, Path(path).read_text(), dirs, "")
+        # (the source as the driver reads it: driver.main)
+        with open(path, "r", encoding=diagnostics.RAW, newline="") as f:
+            source = f.read()
+        ir = driver.compile_program(path, source, dirs, "")
     except SystemExit as e:
         status = f"exit {e.code}"
     except BaseException as e:
@@ -246,28 +398,40 @@ def child(how, path, round_, state, control, admit=False):
     print("JSON " + json.dumps(stats))
 
 
-def run(how, path, round_, state, control, admit=False):
+def run(how, path, round_, state, control, admit=False, decl=False, ungated=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYSTACHY_")}
     env["PYSTACHY_IRCHECK"] = "0"
-    flags = (["--round"] if round_ else []) + (["--admit"] if admit else []) + (["--state"] if state else []) + (["--control"] if control else [])
+    flags = (["--round"] if round_ else []) + (["--admit"] if admit else []) + (["--decl"] if decl else []) + (["--state"] if state else []) + (["--control"] if control else []) + (["--ungated"] if ungated else [])
     args = [sys.executable, "-I", __file__, "--child", how] + flags + [path]
     done = subprocess.run(args, cwd=ROOT, env=env, capture_output=True, text=True, timeout=1800)
     lines = [ln for ln in done.stdout.splitlines() if ln.startswith("JSON ")]
     if len(lines) != 1:
-        return {"status": f"no report (exit {done.returncode}): {done.stderr[-300:]}", "ir": "", "backouts": 0, "state": [], "stderr": ""}
+        return {"status": f"no report (exit {done.returncode}): {done.stderr[-300:]}", "ir": "", "backouts": 0, "state": [], "stderr": "",
+                "marks": [], "nonfresh": []}
     out = json.loads(lines[0][5:])
     out["stderr"] = done.stderr
     return out
 
 
-def check(path, round_, state, control, admit=False):
+def check(path, round_, state, control, admit=False, decl=False, ungated=False):
     plain = run("plain", path, False, False, False)
-    backout = run("backout", path, round_, state, control, admit)
+    backout = run("backout", path, round_, state, control, admit, decl, ungated)
     problems = []
     if (plain["status"], plain["ir"], plain["stderr"]) != (backout["status"], backout["ir"], backout["stderr"]):
         problems.append(f"compiles differ: {plain['status'][:100]} / {backout['status'][:100]}")
     problems += ["state " + s for s in backout["state"]]
-    return path, backout["backouts"], problems
+    if decl:
+        problems += [f"g.{k} is not a new Gen's at mark A and no round carries it" for k in backout["nonfresh"] if k not in carried()]
+    if decl and state:
+        # (the same attempts, each compiled from the start of prepare, as before rounds)
+        restart = run("restart", path, round_, state, False, admit, decl)
+        if (restart["status"], restart["ir"], restart["stderr"]) != (backout["status"], backout["ir"], backout["stderr"]):
+            problems.append(f"compiles differ from restarts: {restart['status'][:100]} / {backout['status'][:100]}")
+        if len(restart["marks"]) != len(backout["marks"]):
+            problems.append(f"arrivals at mark A: {len(restart['marks'])} with restarts, {len(backout['marks'])} with rounds")
+        for i, (a, b) in enumerate(zip(restart["marks"], backout["marks"])):
+            problems += [f"state {k} at arrival {i + 1} at mark A" for k in sorted(a.keys() | b.keys()) if a.get(k) != b.get(k)]
+    return path, backout["backouts"], problems, backout["nonfresh"]
 
 
 def main():
@@ -277,26 +441,37 @@ def main():
     ap.add_argument("--round", action="store_true")
     ap.add_argument("--state", action="store_true")
     ap.add_argument("--control", action="store_true")
+    ap.add_argument("--ungated", action="store_true")
     ap.add_argument("--admit", action="store_true")
+    ap.add_argument("--decl", action="store_true")
     ap.add_argument("programs", nargs="+")
     a = ap.parse_args()
-    if a.state and not (a.round or a.admit):
-        ap.error("--state needs --round or --admit")
-    if a.round and a.admit:
-        ap.error("--round and --admit are separate checks")
+    if a.state and not (a.round or a.admit or a.decl):
+        ap.error("--state needs --round, --admit or --decl")
+    if a.round + a.admit + a.decl > 1:
+        ap.error("--round, --admit and --decl are separate checks")
+    if a.ungated and not a.decl:
+        ap.error("--ungated needs --decl")
     if a.child is not None:
-        child(a.child, a.programs[0], a.round, a.state, a.control, a.admit)
+        child(a.child, a.programs[0], a.round, a.state, a.control, a.admit, a.decl, a.ungated)
         return 0
-    what = "discovers rewound" if a.round else "admissions taken back" if a.admit else "bodies backed out"
+    what = "discovers rewound" if a.round else "admissions taken back" if a.admit else "discovers sent back to mark A" if a.decl else "bodies backed out"
     differ = 0
     backouts = 0
+    seen = set()
     with concurrent.futures.ThreadPoolExecutor(max_workers=a.jobs) as pool:
-        for path, n, problems in pool.map(lambda p: check(p, a.round, a.state, a.control, a.admit), a.programs):
+        for path, n, problems, nonfresh in pool.map(lambda p: check(p, a.round, a.state, a.control, a.admit, a.decl, a.ungated), a.programs):
             backouts += n
+            seen |= set(nonfresh)
             if problems:
                 differ += 1
                 print(f"DIFF {path}: " + "; ".join(problems[:4]) + f" ({n} {what})", flush=True)
     print(f"{len(a.programs) - differ} of {len(a.programs)} programs compile the same ({backouts} {what})")
+    if a.decl:
+        # (what normalizing left other than a new Gen has it, in any of the programs, against the
+        # fields a round carries: tools/test_compiler_state_backout.py)
+        print("at mark A, not a new Gen's: " + " ".join(sorted(seen)))
+        print("carried and nowhere other than a new Gen's: " + " ".join(sorted(set(carried()) - seen)))
     return 1 if differ else 0
 
 

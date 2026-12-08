@@ -373,6 +373,7 @@ def gen_factory_types(self, ts: list[str]) -> list[str]:
     # Late factory requests cannot keep transient Item-1 names: the next pass
     # may instantiate Item's layouts in another order. Keep constructor recipes
     # in the same monotone registry and use opaque tokens in its argument types.
+    self.fact_read("tlate")
     out: list[str] = []
     for t in ts:
         for ci in list(self.classes.values()):
@@ -399,6 +400,7 @@ def gen_factory_types(self, ts: list[str]) -> list[str]:
 def gen_factory_resolve(self, ts: list[str]) -> list[str]:
     # Replay dependencies before factory layouts receive tags. The specialization
     # memo owns the current pass's token-to-class mapping; no stale layout is read.
+    self.fact_read("tlate")
     out: list[str] = []
     for t in ts:
         for row in list(self.tlate.values()):

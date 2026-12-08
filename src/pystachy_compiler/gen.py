@@ -302,6 +302,7 @@ from src.pystachy_compiler.unions import (
     gen_hint_log as unions_hint_log,
     gen_is_declined as unions_is_declined,
     gen_is_wanted as unions_is_wanted,
+    gen_fact_read as unions_fact_read,
     gen_last_pass as unions_last_pass,
     gen_join_span as unions_join_span,
     gen_stable as unions_stable,
@@ -1379,6 +1380,7 @@ from src.pystachy_compiler.program import (
     gen_tmpl_of as program_tmpl_of,
 )
 from src.pystachy_compiler.pipeline import (
+    NormalizedProgram,
     PipelineState,
     PreparedProgram,
     gen_analyze_program as pipeline_analyze_program,
@@ -1599,6 +1601,16 @@ from src.pystachy_compiler.variables import (
 class Gen:
     def __init__(self):
         self.pipeline = PipelineState()  # attempt-owned; never borrowed by a function Frame
+        # Mark A of the attempt that normalized this load (pipeline.NormalizedProgram): prepare
+        # makes it, and where the driver gives it to a new Gen, prepare starts from it instead of
+        # normalizing again. Attempt-owned, as pipeline: no Frame, dry() or round holds or restores it
+        self.normal: NormalizedProgram | None = None
+        # whether gen_normalize_program runs, and the first fact other than a join's hint that it
+        # read (fact_read: a decline, narrowing, pass, hierarchy, ...). Prepare takes no mark A
+        # where normalizing read a fact, as a round would keep what it made of the facts as they
+        # were. Attempt-owned, set before any function compiles: no Frame, dry() or round holds them
+        self.normalizing = False
+        self.normalfact = ""
         self.classes: dict[str, ClassInfo] = {}
         self.tmpl: dict[str, bool] = {}  # the class templates (an __init__ parameter without an annotation)
         self.compiling = False  # every declaration is made: code is being compiled (see guess)
@@ -3973,6 +3985,9 @@ class Gen:
 
     def last_pass(self) -> bool:
         return unions_last_pass(self)
+
+    def fact_read(self, fact: str) -> None:
+        unions_fact_read(self, fact)
 
     def hint_has(self, key: str) -> bool:
         return unions_hint_has(self, key)

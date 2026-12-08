@@ -31,6 +31,8 @@ KIDS_MUTATORS = {"append", "insert", "extend", "pop", "remove", "clear", "sort",
 WRITES = {
     # IR instructions: their line, not a node's
     ("expressions.gen_declining_call", "line"): "clear, an Ins it makes",
+    # mark A's record of Gen.line, not a node's
+    ("program.gen_normalized", "line"): "n, the pipeline.NormalizedProgram it makes",
     # nodes a function made by other means than a name bound to mk(), Node() or clone()
     ("calls.gen_adapter", "kids"): "f.node, the def node it made for the adapter",
     ("calls.gen_adapter_ret", "kids"): "f.node, the def node it made for the adapter",

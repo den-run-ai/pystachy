@@ -14,9 +14,10 @@ from src.pystachy_compiler.lower_module import OBJHOOKS, OBJHOOKS_MAIN, address_
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import RENAMED
 from src.pystachy_compiler.parser import Parser
+from src.pystachy_compiler.pipeline import NormalizedProgram
 from src.pystachy_compiler.source_lines import PROGRAM, SourceLines, wanted
 from src.pystachy_compiler.specs import JIT_INLINE, LIBS, LINKDL, MODULES, OPTS, PLATFORM
-from src.pystachy_compiler.syntax import LAMBDAS, WRITES, WRITING, undo_writes
+from src.pystachy_compiler.syntax import LAMBDAS, WRITES, WRITING, undo_writes, undo_writes_to
 from src.pystachy_compiler.utils import optimizations, timing_end, timing_start
 try:
     # A native-only primitive; the CPython-hosted compiler asks its signal module.
@@ -290,9 +291,17 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     tables = LoadedTables()  # (and its file-index tables)
     handlers_trial = False
     admit_trial = False
+    # Mark A of the attempt before (Gen.normal), where the next one is a round from it (#1804): a
+    # restart that loads nothing again, changes no identity choice and came after normalizing
+    # compiles from what normalizing made, which read no other fact (prepare takes no mark where
+    # it read one: program.py's gen_prepare_program), so no such restart's facts change. The round is a
+    # new Gen with the facts as learned, on the tree as it was at the mark; it runs admission,
+    # declarations and discover, and so every body, again
+    around: NormalizedProgram | None = None
     while True:
         attempt = timing_start()
         g = attempt_gen(facts, dirs, ext)
+        g.normal = around
         if reload and not fresh:
             ld = Loader(dirs)
         if reload:
@@ -332,6 +341,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             WRITES.clear()
             return result
         except Rejoin as retry:
+            around = None
             facts.passes += g.rounds  # (discover's code compiled again in place: Gen.discover_again)
             admit_trial = admit_trial or g.admitted_here  # (the rest of an attempt that admitted in place)
             if admit_trial and (g.declined_here > 0 or isinstance(retry, ClassBoxes) or len([k for k in g.newx if k not in facts.xnot]) > 0 or len([k for k in g.newwant if k not in facts.xwant]) > 0):
@@ -350,7 +360,10 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                 if g.admitted_named:
                     admit_trial = True
                     diagnostics.TRIAL = True
+                if not reload:
+                    around = g.normal  # (None where normalizing raised it)
         except Exception:
+            around = None
             WRITES.clear()
             if not diagnostics.TRIAL:
                 raise
@@ -371,6 +384,21 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
         # (as parsing and lowering found them: the next pass numbers lambdas and
         # lists C libraries as the first did, or reuses the load and its count of lambdas;
         # Loader.program rebuilds its file-index space)
+        if around is not None and (around.idfull != facts.idfull or around.idtry != facts.idtry):
+            around = None  # (normalizing read the identity choices: Gen.identity_modules)
+        if around is not None:
+            # a round from mark A: the tree, the lambdas' count, the class aliases and the C
+            # libraries as normalizing left them
+            LAMBDAS[0] = around.lambdas
+            RENAMED.clear()
+            for k in around.renamed:
+                RENAMED[k] = around.renamed[k]
+            while len(LIBS) > around.libs:
+                LIBS.pop()
+            while len(LINKDL) > around.linkdl:
+                LINKDL.pop()
+            undo_writes_to(around.writes)
+            continue
         LAMBDAS[0] = lambdas if reload else parsed
         RENAMED.clear()
         while len(LIBS) > libs:
