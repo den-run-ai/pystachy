@@ -2,7 +2,7 @@
 # A sequence pattern of an Any subject tests a NamedTuple's length with its class's __len__, then
 # unpacks its fields before any subpattern runs, as CPython's UNPACK_SEQUENCE and UNPACK_EX do:
 # fields that do not fit the pattern raise ValueError. *_ reads items by index and unpacks none
-# (an index past the fields raises IndexError)
+# (an index past the fields raises IndexError), and a pattern of only wildcards reads no item
 from typing import Any, NamedTuple
 
 
@@ -28,6 +28,13 @@ class Fits(NamedTuple):
 
     def __len__(self) -> int:
         return 2
+
+
+class Empty(NamedTuple):
+    x: int
+
+    def __len__(self) -> int:
+        return 0
 
 
 class Plain(NamedTuple):
@@ -79,6 +86,26 @@ def lazy(v: Any) -> str:
             return "other"
 
 
+def wild(v: Any) -> str:
+    match v:
+        case []:
+            return "empty"
+        case [_, _]:
+            return "wild two"
+        case [_, _, *_]:
+            return "wild star"
+        case _:
+            return "other"
+
+
+def named_rest(v: Any) -> str:
+    match v:
+        case [_, _, *rest]:
+            return f"rest {rest}"
+        case _:
+            return "other"
+
+
 def compared(v: Any, w: Any) -> str:
     match v:
         case [1, x] if x == w:
@@ -87,8 +114,8 @@ def compared(v: Any, w: Any) -> str:
             return "other"
 
 
-values: list[Any] = [Short(1, 2, 3), Long(7), Fits(4, 5), Plain(6, 8), [1, 2], (1, 2, 3), "ab"]
-for f in [two, three, starred, lazy]:
+values: list[Any] = [Short(1, 2, 3), Long(7), Fits(4, 5), Empty(9), Plain(6, 8), [1, 2], (1, 2, 3), "ab"]
+for f in [two, three, starred, lazy, wild, named_rest]:
     for v in values:
         try:
             print(f.__name__, repr(v), f(v))

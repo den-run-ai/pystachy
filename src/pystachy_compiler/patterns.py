@@ -120,10 +120,12 @@ def pattern_test(pattern: Node, subject: Node, counter: list[int], captures: dic
         # matchseq's s: how many items besides the star, "+" if a star takes the rest, and "!"
         # where a nested sequence or class pattern reads its item after earlier subpatterns ran,
         # which only an immutable subject (a tuple) keeps as CPython unpacked it (pattern_seq),
-        # or "_" where *_ leaves the subject unpacked
+        # or "_" where CPython leaves the subject unpacked: *_ reads items by index, and a pattern
+        # of only wildcards ([], [_, _], [_, *_]) drops the subject after its length test
         late = not lazy and len([p for p in pattern.kids if p.kind != "pstar" and not leaf_pattern(p) and not wildcard(p)]) > 0
         fixed = n - (1 if star >= 0 else 0)
-        parts = [mk("matchseq", str(fixed) + ("+" if star >= 0 else "") + ("!" if late else "_" if lazy else ""), line, [clone(subject)])]
+        bare = lazy or (star < 0 and all(wildcard(p) for p in pattern.kids))
+        parts = [mk("matchseq", str(fixed) + ("+" if star >= 0 else "") + ("!" if late else "_" if bare else ""), line, [clone(subject)])]
         if lazy:
             # *_: each other item is read once, just before its subpattern, and no item that a
             # wildcard matches (BINARY_SUBSCR, as CPython's compiler emits it): an as-pattern,

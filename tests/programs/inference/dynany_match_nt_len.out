@@ -1,6 +1,7 @@
 two Short(x=1, y=2, z=3) ValueError too many values to unpack (expected 2)
 two Long(x=7) other
 two Fits(x=4, y=5) two 4 5
+two Empty(x=9) other
 two Plain(x=6, y=8) two 6 8
 two [1, 2] two 1 2
 two (1, 2, 3) other
@@ -8,6 +9,7 @@ two 'ab' other
 three Short(x=1, y=2, z=3) any
 three Long(x=7) ValueError not enough values to unpack (expected 3, got 1)
 three Fits(x=4, y=5) any
+three Empty(x=9) any
 three Plain(x=6, y=8) any
 three [1, 2] any
 three (1, 2, 3) three 1 2 3
@@ -15,6 +17,7 @@ three 'ab' other
 starred Short(x=1, y=2, z=3) star 1 [2] 3
 starred Long(x=7) ValueError not enough values to unpack (expected at least 2, got 1)
 starred Fits(x=4, y=5) star 4 [] 5
+starred Empty(x=9) other
 starred Plain(x=6, y=8) star 6 [] 8
 starred [1, 2] star 1 [] 2
 starred (1, 2, 3) star 1 [2] 3
@@ -22,10 +25,27 @@ starred 'ab' other
 lazy Short(x=1, y=2, z=3) lazy 1 2
 lazy Long(x=7) IndexError tuple index out of range
 lazy Fits(x=4, y=5) lazy 4 5
+lazy Empty(x=9) other
 lazy Plain(x=6, y=8) lazy 6 8
 lazy [1, 2] lazy 1 2
 lazy (1, 2, 3) lazy 1 3
 lazy 'ab' other
+wild Short(x=1, y=2, z=3) wild two
+wild Long(x=7) wild star
+wild Fits(x=4, y=5) wild two
+wild Empty(x=9) empty
+wild Plain(x=6, y=8) wild two
+wild [1, 2] wild two
+wild (1, 2, 3) wild star
+wild 'ab' other
+named_rest Short(x=1, y=2, z=3) rest [3]
+named_rest Long(x=7) ValueError not enough values to unpack (expected at least 2, got 1)
+named_rest Fits(x=4, y=5) rest []
+named_rest Empty(x=9) other
+named_rest Plain(x=6, y=8) rest []
+named_rest [1, 2] rest []
+named_rest (1, 2, 3) rest [3]
+named_rest 'ab' other
 ValueError: too many values to unpack (expected 2)
 Loud.__eq__ 2
 compared
