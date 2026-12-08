@@ -2877,7 +2877,8 @@ def gen_dyn_seq_types(self) -> list[str]:
     # the boxes of an Any subject that a sequence pattern takes, as isinstance() of list, tuple
     # and range tests them (dyn_isinst_types): a list's, a tuple's, a NamedTuple's object (which
     # is a tuple), a range's and an object of lib's deque (whose CPython type is a sequence to a
-    # pattern too); a str, a dict, a number or another object is no sequence to it.
+    # pattern too, but for a subclass's that reads its items otherwise: dyn_seq_regular); a str, a
+    # dict, a number or another object is no sequence to it.
     # An object of a class deriving from collections.abc.Sequence would be: such a program's
     # sequence patterns of Any subjects are rejected
     for c in self.classes:
@@ -2892,6 +2893,36 @@ def gen_dyn_seq_types(self) -> list[str]:
     if dyn_xdeque(self, "collections$deque"):
         ts.append("collections$deque")  # (its specializations' objects, and its subclasses', as isinstance() tests them)
     return ts
+
+
+def dyn_seq_irregular(self, c: str) -> bool:
+    # is c a class deriving from lib's deque that defines its own __len__, __iter__ or __getitem__:
+    # CPython unpacks a sequence pattern's subject through its iterator after taking its len()
+    # (UNPACK_SEQUENCE, UNPACK_EX), where a pattern of an Any subject reads items by index, which
+    # lib's own methods alone keep the same. Such an object is no sequence to that pattern
+    # (dyn_seq_regular), as on a program that holds no deque
+    if c not in self.classes or c in self.tmpl or dyn_xdeque(self, c):
+        return False
+    x = self.classes[c].base
+    while x in self.classes and not dyn_xdeque(self, x):
+        x = self.classes[x].base
+    if x not in self.classes:
+        return False
+    ms = self.classes[c].methods
+    for k in ["__len__", "__iter__", "__getitem__"]:
+        if k in ms and not lib_source(ms[k].node.line, self.libdir, "collections/__init__.py"):
+            return True
+    return False
+
+
+def gen_dyn_seq_regular(self, v: Val) -> str:
+    # i1: is box v's object, where it derives from lib's deque, of a class whose items a sequence
+    # pattern reads (dyn_seq_irregular), as dispatcher @dyn.seqread answers for each boxed class;
+    # "" where the program has no class that is not (its classes are known before any is compiled)
+    for c in self.classes:
+        if dyn_seq_irregular(self, c):
+            return self.dyn_call(self.dyn_dispatcher("seqread", [DYN], "bool", ""), [v]).v
+    return ""
 
 
 def gen_dyn_isinst(self, v: Val, c: Node) -> Val:
@@ -3750,6 +3781,18 @@ def gen_dyn_body(self, key: str) -> None:
         self.ret_(Val("0", "int"))
         self.place(hit)
         self.ret_(Val("1", "int"))
+        return
+    if key == "seqread":
+        # (no class's own operation: false for each boxed class that a sequence pattern takes as
+        # no sequence (dyn_seq_irregular), whose own DynType a subclass's does not share; true else)
+        for c in [x for x in self.dynclasses if dyn_seq_irregular(self, x)]:
+            hit = self.label()
+            nxt = self.label()
+            self.cbr(self.ptr_cmp("==", Val(self.dyn_typeof(o), "dyntype"), Val(self.dyntypes[c], "dyntype")).v, hit, nxt)
+            self.place(hit)
+            self.ret_(Val("false", "bool"))
+            self.place(nxt)
+        self.ret_(Val("true", "bool"))
         return
     if key == "ntfields":
         # (no class's own operation: each NamedTuple class's case, then any other value itself)

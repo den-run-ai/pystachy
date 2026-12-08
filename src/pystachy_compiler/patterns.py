@@ -445,7 +445,13 @@ def pattern_seq_dyn(self, value: Val, node: Node) -> Val:
     end = self.label()
     ph = Ins("phi", "bool", "")
     self.incoming(ph, "false", self.cur)
-    self.cbr(self.dyn_test(value, ts), yes, end)
+    test = self.dyn_test(value, ts)
+    regular = self.dyn_seq_regular(value)
+    if regular != "":
+        # (an object of a deque subclass with its own __len__, __iter__ or __getitem__ is none:
+        # CPython unpacks it through its iterator, where the items are read by index here)
+        test = self.scalar("and", [Val(test, "bool"), Val(regular, "bool")])
+    self.cbr(test, yes, end)
     self.place(yes)
     length = self.dyn_len(value)
     r = self.expr(mk("cmp", ">=" if star else "==", node.line, [self.vnode(length), mk("int", str(n), node.line, [])]), "bool")
