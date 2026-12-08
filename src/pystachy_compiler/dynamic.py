@@ -4070,11 +4070,12 @@ def dyn_enum_class_members(self, key: str, o: Val) -> None:
     # member or alias of C, as C.<name> reads it in typed code (#1927), where the member can become
     # an Any value: an IntEnum's, IntFlag's or StrEnum's cannot (dyn_boxable), nor here a flag
     # class's, and reading one raises NotImplementedError, as boxing it here would reject programs
-    if not key.startswith("get."):
-        return
+    views = [c for c in self.dynclasses if self.enum_view_class(c) != ""]
+    if not key.startswith("get.") or len(views) == 0:
+        return  # (no code: a program without boxed enum classes keeps its dispatchers)
     name = key[4:]
     t = Val(self.dyn_typeof(o), "dyntype")
-    for x in [c for c in self.dynclasses if self.enum_view_class(c) != ""]:
+    for x in views:
         e = self.enum_view_class(x)
         d = self.classes[e].fdefault.get(name)
         member = d is not None and d.kind in ["enummember", "enumalias"]
