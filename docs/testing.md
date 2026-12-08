@@ -64,8 +64,9 @@ tests/run.sh ./pystachy jit tests/programs/library/lib_fnmatch.py
 
 `PYSTACHY_JOBS` controls test workers; the default is one per CPU. Full verification retains
 all coverage even when CI distributes the work across jobs. `PYSTACHY_CASE_TIMES=FILE` makes
-`tests/run.sh` append each case's wall-clock milliseconds to `FILE` (`MILLISECONDS CASE`, with GNU
-`date`), which [the shards' weights](#continuous-integration) are made from.
+`tests/run.sh` append each case's wall-clock milliseconds to `FILE` as the case finishes
+(`MILLISECONDS CASE`, with GNU `date`), so a run that is killed keeps the times of the cases it
+finished; [the shards' weights](#continuous-integration) are made from them.
 
 The ordinary corpus enables the IR checker and therefore exercises uncached JIT.
 `make test-program-cache` separately verifies default misses and hits, requiring
@@ -397,11 +398,15 @@ it lists more.
 The [Coverage workflow](../.github/workflows/coverage.yml) runs both measurements daily and on
 demand, and on pushes to `main` that change its setup or the suites' runners. PRs do not launch
 this exhaustive matrix; run it manually on a PR branch when coverage detail is needed.
-The compiler's coverage runs in twelve parallel jobs (the corpus in ten shards, the FFI and IR
+The compiler's coverage runs in eighteen parallel jobs (the corpus in sixteen shards, the FFI and IR
 suites in one, the runtime-cache and unit suites in another) and the runtime's in seven (the
 corpus in six shards and the FFI suite), following one verified compiler producer; a report job
 for each combines its parts. As for CI's groups, each job targets under ten minutes of work
-within a 15-minute limit. Job summaries show the summaries, and the reports are workflow
+within a 15-minute limit. A hosted shard's work varies about 1.7 times with the runner: at ten
+shards, one to three of them reached the limit in most runs, so the corpus has sixteen. Each corpus
+part keeps its cases' times as `corpus-N.times` in its artifact, written as each case finishes, so
+a shard that runs out of time still shows where its time went.
+Job summaries show the summaries, and the reports are workflow
 artifacts. After each run on `main`, a separate job, which runs no
 tests, commits the summaries and badges of the reports that passed to the `badges` branch, which
 the README's badges read:

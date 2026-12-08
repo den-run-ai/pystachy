@@ -1,6 +1,6 @@
 # Report-only coverage (docs/testing.md#compiler-coverage, #native-runtime-coverage). make coverage: the
 # CPython-hosted compiler's own source under coverage.py, while it runs the differential, rejection and
-# deviation suite (JIT and AOT, in ten shards), the FFI and runtime-cache suites, its unit tests and
+# deviation suite (JIT and AOT, in sixteen shards), the FFI and runtime-cache suites, its unit tests and
 # the IR checks of the programs the corpus does not compile (pystachy.py, runtime.py, bench/, tests/ir/).
 # make runtime-coverage: the native runtime's C code under clang's source-based coverage, while the
 # native compiler's programs run the corpus (in six shards) and the FFI suite. Each part runs in a job
@@ -79,22 +79,29 @@ jobs:
   hosted:
     name: hosted compiler coverage (${{ matrix.name }})
     runs-on: ubuntu-24.04
-    # Split the complete corpus ten ways to target headroom below the 15-minute limit.
+    # Split the complete corpus sixteen ways: a shard's work varies about 1.7 times with the runner,
+    # and at ten ways one to three shards a run reached the 15-minute limit (#1766).
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {name: corpus 0 of 10, suites: corpus, shard: 0/10}
-          - {name: corpus 1 of 10, suites: corpus, shard: 1/10}
-          - {name: corpus 2 of 10, suites: corpus, shard: 2/10}
-          - {name: corpus 3 of 10, suites: corpus, shard: 3/10}
-          - {name: corpus 4 of 10, suites: corpus, shard: 4/10}
-          - {name: corpus 5 of 10, suites: corpus, shard: 5/10}
-          - {name: corpus 6 of 10, suites: corpus, shard: 6/10}
-          - {name: corpus 7 of 10, suites: corpus, shard: 7/10}
-          - {name: corpus 8 of 10, suites: corpus, shard: 8/10}
-          - {name: corpus 9 of 10, suites: corpus, shard: 9/10}
+          - {name: corpus 0 of 16, suites: corpus, shard: 0/16}
+          - {name: corpus 1 of 16, suites: corpus, shard: 1/16}
+          - {name: corpus 2 of 16, suites: corpus, shard: 2/16}
+          - {name: corpus 3 of 16, suites: corpus, shard: 3/16}
+          - {name: corpus 4 of 16, suites: corpus, shard: 4/16}
+          - {name: corpus 5 of 16, suites: corpus, shard: 5/16}
+          - {name: corpus 6 of 16, suites: corpus, shard: 6/16}
+          - {name: corpus 7 of 16, suites: corpus, shard: 7/16}
+          - {name: corpus 8 of 16, suites: corpus, shard: 8/16}
+          - {name: corpus 9 of 16, suites: corpus, shard: 9/16}
+          - {name: corpus 10 of 16, suites: corpus, shard: 10/16}
+          - {name: corpus 11 of 16, suites: corpus, shard: 11/16}
+          - {name: corpus 12 of 16, suites: corpus, shard: 12/16}
+          - {name: corpus 13 of 16, suites: corpus, shard: 13/16}
+          - {name: corpus 14 of 16, suites: corpus, shard: 14/16}
+          - {name: corpus 15 of 16, suites: corpus, shard: 15/16}
           - {name: 'ffi, ir', suites: ffi ir, shard: ''}
           - {name: 'cache, unit', suites: cache unit, shard: ''}
     env:
