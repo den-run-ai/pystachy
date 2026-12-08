@@ -4612,6 +4612,10 @@ def dyn_iteration_arm(self, f: FnInfo, key: str, x: Val) -> None:
         caught = self.stop_catch()
         r = self.next_in(x, caught)
         self.place(self.label())
+    elif fm.iters and own:
+        # (an Iterator[T] method returns the list it steps through: call it as a for loop does,
+        # since calling it as a value is rejected, see iter_ret)
+        r = self.protocol(x, method, [])
     else:
         r = self.expr(mk("call", "", self.line, [mk("attr", method, self.line, [self.vnode(x)])]), "")
     if key in ["iter", "reversed"] and fm.iters:
