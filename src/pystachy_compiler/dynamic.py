@@ -2876,7 +2876,8 @@ def gen_dyn_isinst_types(self, c: Node) -> list[str]:
 def gen_dyn_seq_types(self) -> list[str]:
     # the boxes of an Any subject that a sequence pattern takes, as isinstance() of list, tuple
     # and range tests them (dyn_isinst_types): a list's, a tuple's, a NamedTuple's object (which
-    # is a tuple) and a range's; a str, a dict, a number or another object is no sequence to it.
+    # is a tuple), a range's and an object of lib's deque (whose CPython type is a sequence to a
+    # pattern too); a str, a dict, a number or another object is no sequence to it.
     # An object of a class deriving from collections.abc.Sequence would be: such a program's
     # sequence patterns of Any subjects are rejected
     for c in self.classes:
@@ -2888,6 +2889,8 @@ def gen_dyn_seq_types(self) -> list[str]:
     if RANGEC in self.classes:
         self.dyn_class_type(RANGEC)
         ts.append(RANGEC)
+    if dyn_xdeque(self, "collections$deque"):
+        ts.append("collections$deque")  # (its specializations' objects, and its subclasses', as isinstance() tests them)
     return ts
 
 

@@ -433,8 +433,8 @@ def pattern_expr(self, node: Node) -> Val:
 
 
 def pattern_seq_dyn(self, value: Val, node: Node) -> Val:
-    # a sequence pattern's test of an Any subject (matchseq): its box is a list's, a tuple's or a
-    # range's (dyn_seq_types), then its length (len(), as CPython's GET_LEN) is the items'
+    # a sequence pattern's test of an Any subject (matchseq): its box is a list's, a tuple's, a
+    # range's or a deque's (dyn_seq_types), then its length (len(), as CPython's GET_LEN) is the items'
     n, star, late = pattern_seq(node)
     if late:
         # (it may be a list, whose items CPython takes before matching any: see a list subject's)

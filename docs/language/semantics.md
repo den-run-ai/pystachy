@@ -82,9 +82,10 @@ of a fixed tuple is an empty list of the type its items have in common, or is re
 have none. Optional and union sequence subjects
 need explicit narrowing before matching ([#1305](https://github.com/den-run-ai/pystachy/issues/1305)).
 A dynamic `Any` subject matches a sequence pattern where it holds a list, a tuple (a NamedTuple's
-object too) or a `range`; its items are read through `Any`, and since it may be a list, a nested
-sequence or class pattern needs `*_` there too
-([test](../../tests/programs/inference/dynany_match_patterns.py)).
+object too), a `range` or a `collections.deque` (a subclass's object too); its items are read
+through `Any`, and since it may be a list, a nested sequence or class pattern needs `*_` there too
+([test](../../tests/programs/inference/dynany_match_patterns.py),
+[deque](../../tests/programs/inference/dynany_match_deque.py)).
 Literal and capture patterns can still consume dynamic `Any`. Boolean singleton patterns require concrete
 `bool` or dynamic `Any` when the subject could hold more than one scalar type. Existing
 equality and inference restrictions apply to value patterns and capture joins.
