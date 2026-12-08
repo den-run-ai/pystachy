@@ -337,11 +337,16 @@ class LimitTests(unittest.TestCase):
                               env={**os.environ, "VERIFY_PROFILE": "full"},
                               check=True, capture_output=True, text=True, timeout=10).stdout
         groups = {line.split()[0] for line in plan.splitlines()} - {"all", "bootstrap"}
+        # (but the back-out checks, which compare the hosted frontend's IR and state: x86-64 runs
+        # them alone, and the aarch64 merge leaves them out, merge_verification.X86_ONLY_GROUPS)
+        alone = {f"backout-{index}" for index in range(6)}
+        self.assertLessEqual(alone, groups)
         job = workflows()["ci.yml"]["jobs"]["verification"]
         for event in ("push", "workflow_dispatch"):
             with self.subTest(event=event):
                 self.assertCountEqual([(row["machine"], row["group"]) for row in matrix_rows(job, event)],
-                                      itertools.product(("x86_64", "aarch64"), groups))
+                                      [(machine, group) for machine, group in itertools.product(("x86_64", "aarch64"), groups)
+                                       if machine == "x86_64" or group not in alone])
         pr_groups = {row["group"] for row in matrix_rows(job, "pull_request")}
         self.assertFalse({"python-free-3", "ubsan-4"} & pr_groups)
 

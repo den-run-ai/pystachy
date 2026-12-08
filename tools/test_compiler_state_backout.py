@@ -20,11 +20,17 @@ fields gen_normal_carry carries must be the ones that normalizing leaves other t
 has them: none more over FIELDS, whose programs together make each, and none fewer in any.
 Where normalizing reads a fact (READS), prepare takes no mark: the restart normalizes again. Its
 negative control (--ungated) takes the mark there all the same, which must differ.
+
+With --all, as tests/verify.sh's backout-I groups run it, each program is checked in every mode
+(--admit and --decl with --state) against one plain compile, and the report counts each mode's
+programs; a mode that differs names itself.
 """
 import ast
+import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,15 +43,17 @@ PROGRAMS = ["tests/programs/classes/class_call_none_super_init_args.py",
             "tests/programs/exceptions/exit_enum_stored_reflection.py",
             "tests/programs/optional/none_field_relink.py"]
 # (admissions that ask for hierarchies, in place: by a main-module class, by a constructor's
-# parameter, and by admit_named_hierarchies for pathlib and a template subclass; and programs
+# parameter, and by admit_named_hierarchies for pathlib and a template subclass; programs
 # whose admission rewrites syntax, a generic base and a sentinel's annotated assignment, which
-# gen_admission_back undoes)
+# gen_admission_back undoes; and one whose admission logs a first read of joins' hints, difflib's
+# scan of callable items, which it takes back too)
 ADMITS = ["tests/programs/classes/constructor_dependency_alias.py",
           "tests/programs/classes/abc_set.py",
           "tests/programs/library/lib_pathlib_subclass.py",
           "tests/programs/classes/template_subclass_imported.py",
           "tests/programs/classes/generic_base_init.py",
-          "tests/programs/classes/object_sentinel_params.py"]
+          "tests/programs/classes/object_sentinel_params.py",
+          "tests/programs/upstream/upstream_difflib_context.py"]
 
 
 # (restarts that are rounds from mark A: a join first read while declaring, one first read by
@@ -146,6 +154,40 @@ class Backout(unittest.TestCase):
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr[-2000:])
         self.assertIn("DIFF " + READS, done.stdout)
         self.assertIn("compiles differ", done.stdout)
+
+    def test_all_modes_check_each_program_against_one_plain_compile(self):
+        programs = [PROGRAMS[0], ADMITS[0], DECLS[0]]
+        with tempfile.TemporaryDirectory() as temp:
+            report = Path(temp) / "backout.json"
+            done = backout("--all", "--jobs", "2", "--report", str(report), *programs)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr[-2000:])
+            data = json.loads(report.read_text())
+        self.assertEqual(data["programs"], len(programs))
+        self.assertEqual(list(data["modes"]), ["bodies", "admit", "decl"])
+        for mode, counts in data["modes"].items():
+            self.assertEqual((counts["programs"], counts["same"]), (len(programs), len(programs)), mode)
+            self.assertGreater(counts["backouts"], 0, mode)
+            self.assertIn(f"{mode}: {len(programs)} of {len(programs)} programs compile the same", done.stdout)
+
+    def test_all_control_names_each_mode_that_differs(self):
+        # (the controls of the three modes at once: each mode's DIFF line names it, and the report
+        # counts it as a program that differs)
+        with tempfile.TemporaryDirectory() as temp:
+            report = Path(temp) / "backout.json"
+            done = backout("--all", "--control", "--jobs", "2", "--report", str(report), PROGRAMS[0], ADMITS[0], DECLS[0])
+            self.assertEqual(done.returncode, 1, done.stdout + done.stderr[-2000:])
+            data = json.loads(report.read_text())
+        for mode, path in (("bodies", PROGRAMS[0]), ("admit", ADMITS[0]), ("decl", DECLS[0])):
+            self.assertIn(f"DIFF {mode} {path}: ", done.stdout)
+            self.assertLess(data["modes"][mode]["same"], data["modes"][mode]["programs"], mode)
+
+    def test_all_refuses_a_single_modes_flags(self):
+        for flags in (["--admit"], ["--decl"], ["--state"], ["--ungated"]):
+            done = backout("--all", *flags, PROGRAMS[0])
+            self.assertEqual(done.returncode, 2, flags)
+        done = backout("--report", "out.json", PROGRAMS[0])
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("--report needs --all", done.stderr)
 
     def test_carried_fields_are_the_ones_normalizing_leaves(self):
         # (a field that normalizing leaves and no round carries fails its program: "no round
