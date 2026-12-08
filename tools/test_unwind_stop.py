@@ -119,19 +119,29 @@ class UnwindStopTests(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout, result.stderr),
                          (1, 'before\n', 'ValueError: nothing catches here\n'))
 
-    def test_the_stack_s_end_is_where_a_walk_ends_not_its_code(self):
-        # LLVM's libunwind and the nongnu one end a walk at the stack's end with IP 0, as libgcc does,
-        # but return _URC_FATAL_PHASE2_ERROR there, where libgcc returns _URC_END_OF_STACK
+    def test_other_unwinders_leave_an_uncaught_exception_its_line(self):
+        # LLVM's libunwind and the nongnu one return _URC_FATAL_PHASE2_ERROR at the stack's end (the
+        # nongnu one, under lli, without telling the stop function that it ended there), so their walks
+        # are not checked. Preloaded, each serves the _Unwind_* calls of an AOT executable and of lli
+        # (where LLVM's cannot take JITLink's FDEs, and says so: a try in JIT code would not catch)
         self.tool('lli')
         unwinders = self.other_unwinders()
         if not unwinders:
             self.skipTest('neither LLVM\'s libunwind nor the nongnu one is installed')
+        source, executable = self.directory / 'uncaught.py', self.directory / 'uncaught'
+        source.write_text(UNCAUGHT)
+        build = subprocess.run([sys.executable, '-m', 'pystachy', 'build', str(source), '-o', str(executable)],
+                               cwd=ROOT, env=self.env, capture_output=True, text=True, timeout=600)
+        self.assertEqual(build.returncode, 0, build.stderr)
         for unwinder in unwinders:
-            with self.subTest(unwinder=str(unwinder)):
-                result = self.run_program('uncaught', UNCAUGHT, 'here', preload=unwinder)
-                self.assertEqual((result.returncode, result.stdout, result.stderr),
-                                 (1, 'before\n', 'ValueError: nothing catches here\n'))
-
+            aot = subprocess.run([str(executable), 'here'], env=dict(self.env, LD_PRELOAD=str(unwinder)),
+                                 capture_output=True, text=True, timeout=120)
+            jit = self.run_program('uncaught', UNCAUGHT, 'here', preload=unwinder)
+            for mode, result in (('aot', aot), ('jit', jit)):
+                with self.subTest(unwinder=str(unwinder), mode=mode):
+                    self.assertEqual((result.returncode, result.stdout), (1, 'before\n'), result.stderr)
+                    self.assertNotIn('unwinding stopped short', result.stderr)
+                    self.assertEqual(result.stderr.splitlines()[-1:], ['ValueError: nothing catches here'], result.stderr)
 
 if __name__ == '__main__':
     unittest.main()

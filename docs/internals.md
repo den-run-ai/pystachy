@@ -455,9 +455,9 @@ On 64-bit Linux with glibc, an exception's forced unwind that stops before the s
 reported before its last line, as `pystachy: internal error: an exception's unwinding stopped short`
 with where it stopped and where a second walk stops (#1924).
 libgcc ends a walk at a frame that no FDE covers as it ends one at the stack's end, so a `try`
-past that frame would not catch the exception; the program then ends as before. The check reads
-where the walk ended, not its reason code, which LLVM's libunwind and the nongnu one set otherwise
-at the stack's end. With musl, whose C library has almost no FDEs, the walk is not checked.
+past that frame would not catch the exception; the program then ends as before. Only libgcc's
+walks are checked: LLVM's libunwind and the nongnu one end the stack's walk with another reason
+code, and musl's C library has almost no FDEs, so its walks would stop in their first frames.
 
 A directly emitted WebAssembly program has no return addresses or DWARF. Its Node host reads
 the engine's stack instead: a raise of a new exception asks it to keep the stack, and the
