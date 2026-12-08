@@ -138,7 +138,7 @@ class FallbackTests(unittest.TestCase):
         status, ir, err = self.compile(MIXED, True)
         self.assertEqual(status, 0)
         self.assertEqual(err.count("warning:"), 1)
-        self.assertIn("fallback_probe.py compiled with dynamic Any", err)
+        self.assertIn("warning: retrying with fallback_probe.py compiled with dynamic Any", err)
         self.assertIn("(fallback_probe.py:2: ", err)
         self.assertNotIn("error:", err)
         self.assertEqual(ir, self.compile(opted(MIXED), False)[1])
@@ -196,6 +196,7 @@ class FallbackTests(unittest.TestCase):
         status, _, err = self.compile(UNHELPED, True)
         self.assertEqual(status, 1)
         self.assertEqual(err.count("warning:"), 1)
+        self.assertIn("warning: retrying with fallback_probe.py compiled with dynamic Any", err)  # (not compiled: it failed)
         self.assertEqual(err.count("error:"), 1)
         self.assertTrue(err.endswith(plain))
 

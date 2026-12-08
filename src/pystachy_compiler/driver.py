@@ -380,7 +380,8 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             around = None
             WRITES.clear()
             FORCEDYN[fell.file] = True
-            print(f"pystachy: warning: {fell.file} compiled with dynamic Any, as if it began with '{DYNPRAGMA}' ({fell.error})", file=sys.stderr)
+            # (printed before the retry, which may still fail: the error it reports then follows)
+            print(f"pystachy: warning: retrying with {fell.file} compiled with dynamic Any, as if it began with '{DYNPRAGMA}' ({fell.error})", file=sys.stderr)
             facts = Facts()
             reload = True
             handlers_trial = False
