@@ -1336,7 +1336,14 @@ can still need an explicit `list[Any]` destination.
   (`tests/deviations/dynany_class_member_unsupported.py`).
 
 - Stored `type()` of an erased `Callable` held in `Any` raises
-  `NotImplementedError`; its existing supported calls still work. Restoring the
+  `NotImplementedError`; its existing supported calls still work. In a module that opts
+  in, `type(x) is C` (`==`, `is not`, `!=`, either side) of such a value gives CPython's
+  result where `C` is a class object of a class other than `type`, `function`, `method` and
+  `builtin_function_or_method`, the classes a `Callable` may hold an object of, and for `is`
+  with any value that is no class object
+  (`tests/programs/inference/dynany_callable_type_cmp.py`). Comparing it with those classes,
+  with another such type, or by `==` with a value that is no class object raises after both
+  sides run ([deviation](../tests/deviations/dynany_callable_type_unknown.py)). Restoring the
   original callable's identity remains tracked by #858.
 
 - printf-style `%` formats `Any` values as CPython does: an `Any` right operand is a tuple's

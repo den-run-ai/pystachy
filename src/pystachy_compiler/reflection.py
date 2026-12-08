@@ -828,6 +828,135 @@ def gen_refl_type_operand(self, n: Node) -> str:
     return ""
 
 
+# the classes a Callable's Python type may be, which its erased identity no longer tells apart
+# (gen_dyn_fn_type): a function's, a method's, a builtin's or a class's (Callable[[str], int] = int)
+ERASED_TYPES = ["%class:type", "%class:function", "%class:method", "%class:builtin_function_or_method"]
+ERASED_TYPE = "type() of a Callable value is not supported: its Python callable identity was erased"
+
+
+def gen_refl_erased_callable(self, v: Val) -> None:
+    # Body of the erasedcallable dispatcher: whether Any value v holds a Callable, whose type()
+    # raises (gen_refl_dynamic_type); the dispatcher fixed point adds those boxed later
+    typ = Val(self.dyn_typeof(v), "dyntype")
+    for ft in [t for t in self.dynfuncs if is_callable(t)]:
+        hit = self.label()
+        miss = self.label()
+        self.cbr(self.ptr_cmp("==", typ, Val(self.dynfnt[ft], "dyntype")).v, hit, miss)
+        self.place(hit)
+        self.ret_(Val("true", "bool"))
+        self.place(miss)
+    self.ret_(Val("false", "bool"))
+
+
+def gen_refl_erased_differs(self, c: Val, ident: bool) -> str:
+    # i1: whether c, compared by is (ident) or ==, is known not to be the type of a Callable whose
+    # identity was erased: a class object of a class ERASED_TYPES does not name, or by is any
+    # value but a class object; "false" where that is unknown
+    if c.t == "dyn":
+        isclass = self.ptr_cmp("==", Val(self.dyn_typeof(c), "dyntype"), Val(self.rtdata("pys_dyntype_type"), "dyntype"))
+        klass = self.label()
+        end = self.label()
+        e0 = self.cur
+        self.cbr(isclass.v, klass, end)
+        self.place(klass)
+        # (a class box holds its record in its second word: class_values.py's boxed_class_record)
+        rec = Val(self.mload("%ptr", self.maddr("int", c.v, "1")), "%ptr")
+        d = self.refl_erased_differs(rec, ident)
+        e1 = self.cur
+        self.br(end)
+        self.place(end)
+        ph = Ins("phi", "bool", "")
+        self.incoming(ph, "true" if ident else "false", e0)
+        self.incoming(ph, d, e1)
+        return self.phi(ph)
+    if c.t == "%ptr" or is_clsval(unopt(c.t)):
+        # (a class's record, null for None: the type of none of ERASED_TYPES' records)
+        r = "false"
+        for e in ERASED_TYPES:
+            hit = self.scalar_cmp("eq", Val(c.v, "%ptr"), Val(self.refl_record(e), "%ptr"))
+            r = hit if r == "false" else self.scalar("or", [Val(r, "bool"), Val(hit, "bool")])
+        return self.scalar("xor", [Val(r, "bool"), Val("true", "bool")])
+    if c.t == "fn[b:type]":
+        return "false"  # (type: a class's, as Callable[[str], int] = int holds one)
+    if unopt(c.t) == "exctype" or c.t == "None" or is_fn(c.t):
+        # (an exception class, None, or a function's value: a builtin class's name, such as int,
+        # is its class object, which is the type of no Callable)
+        return "true"
+    return "true" if ident else "false"
+
+
+def gen_refl_erased_type_cmp(self, n: Node) -> Val:
+    # type(x) is C, ==, is not or != (type() on either side, or both) in a module that opts in,
+    # where x is an Any value: the value comparison gen_compare makes, except where x holds a
+    # Callable, whose type() raises (its identity was erased: gen_dyn_fn_type). Such a type is
+    # one ERASED_TYPES names, so a class object of another class is not it, as CPython finds;
+    # other comparisons of it raise that error, after both sides have run (#858)
+    sides: list[Val] = []
+    lost: list[str] = []
+    for j in range(2):
+        k = n.kids[j]
+        x = self.refl_typeof(k)
+        if x is not None and self.dry(x, "") == "dyn":
+            o = self.expr(x, "")
+            e = self.dyn_call(self.dyn_dispatcher("erasedcallable", ["dyn"], "bool", ""), [o])
+            known = self.label()
+            join = self.label()
+            e0 = self.cur
+            self.cbr(e.v, join, known)
+            self.place(known)
+            t = self.refl_type_value(o)
+            e1 = self.cur
+            self.br(join)
+            self.place(join)
+            ph = Ins("phi", "dyn", "")
+            self.incoming(ph, "null", e0)
+            self.incoming(ph, t.v, e1)
+            sides.append(Val(self.phi(ph), "dyn"))
+            lost.append(e.v)
+        elif j == 0:
+            sides.append(self.expr(k, ""))
+            lost.append("false")
+        else:
+            self.soft = k  # (as gen_compare evaluates a right operand)
+            sides.append(self.expr(k, sides[0].t, resultsoft=True))
+            lost.append("false")
+    neg = n.s == "is not" or n.s == "!="
+    either = lost[0] if lost[1] == "false" else lost[1] if lost[0] == "false" else self.scalar("or", [Val(lost[0], "bool"), Val(lost[1], "bool")])
+    plain = self.label()
+    odd = self.label()
+    done = self.label()
+    ph = Ins("phi", "bool", "")
+    self.cbr(either, odd, plain)
+    self.place(plain)
+    r = self.cmp2(n.s, sides[0], sides[1])
+    if not self.term:
+        self.incoming(ph, r.v, self.cur)
+    self.br(done)
+    self.place(odd)
+    if lost[0] != "false" and lost[1] != "false":
+        # (two Callables' types: neither is known)
+        one = self.label()
+        both = self.label()
+        self.cbr(self.scalar("and", [Val(lost[0], "bool"), Val(lost[1], "bool")]), both, one)
+        self.place(both)
+        self.raise_("NotImplementedError", self.sconst(ERASED_TYPE))
+        self.place(one)
+        other = Val(self.select(lost[0], sides[1], sides[0]), "dyn")
+    else:
+        other = sides[1] if lost[0] != "false" else sides[0]
+    differs = self.refl_erased_differs(other, n.s == "is" or n.s == "is not")
+    fail = self.label()
+    keep = self.label()
+    self.cbr(differs, keep, fail)
+    self.place(fail)
+    self.raise_("NotImplementedError", self.sconst(ERASED_TYPE))
+    self.place(keep)
+    self.incoming(ph, "true" if neg else "false", self.cur)
+    self.br(done)
+    self.place(done)
+    return Val(self.phi(ph), "bool")
+
+
 def gen_refl_type_cmp(self, n: Node) -> Val | None:
     # type(a) is C, type(a) == type(b) and their negations (is not, !=), with type(x) or
     # x.__class__ on either side: a comparison of the records of the two exact types, which LLVM
@@ -842,13 +971,17 @@ def gen_refl_type_cmp(self, n: Node) -> Val | None:
         # Keep legacy exception-class comparisons on their established path:
         # exception class objects do not cross into Any in this prototype.
         legacy = False
+        anyside = False
         for k in n.kids:
             x = self.refl_typeof(k)
             t = self.dry(x if x is not None else k, "")
             if (x is not None and (t == "exc" or t == "opt[exc]" or (t in self.classes and self.classes[t].exc != ""))) or (x is None and unopt(t) == "exctype"):
                 legacy = True
+            anyside = anyside or (x is not None and t == "dyn")
         if not legacy:
-            return None
+            # (type() of an Any value, which may hold a Callable: refl_erased_type_cmp)
+            plain = any(k.kind == "set" or k.kind == "setcomp" for k in n.kids)
+            return self.refl_erased_type_cmp(n) if anyside and not plain else None
     for k in n.kids:
         x = self.refl_typeof(k)
         if x is not None and dynamic_program() and self.dry(x, "") == "dyn":

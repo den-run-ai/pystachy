@@ -3646,6 +3646,9 @@ def gen_dyn_body(self, key: str) -> None:
     if key == "typevalue":
         self.refl_dynamic_type(o)
         return
+    if key == "erasedcallable":
+        self.refl_erased_callable(o)
+        return
     if key == "standin":
         dyn_standin_index(self, o)
         return

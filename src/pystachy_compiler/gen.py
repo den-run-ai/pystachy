@@ -381,6 +381,9 @@ from src.pystachy_compiler.reflection import (
     gen_refl_type_attr as reflection_refl_type_attr,
     gen_refl_type_operand as reflection_refl_type_operand,
     gen_refl_dyn_type_cmp as reflection_refl_dyn_type_cmp,
+    gen_refl_erased_callable as reflection_refl_erased_callable,
+    gen_refl_erased_differs as reflection_refl_erased_differs,
+    gen_refl_erased_type_cmp as reflection_refl_erased_type_cmp,
     gen_refl_type_cmp as reflection_refl_type_cmp,
     gen_refl_derived_only as reflection_refl_derived_only,
     gen_refl_replace_changes as reflection_refl_replace_changes,
@@ -2984,6 +2987,15 @@ class Gen:
 
     def refl_dyn_type_cmp(self, n: Node) -> Val:
         return reflection_refl_dyn_type_cmp(self, n)
+
+    def refl_erased_callable(self, v: Val) -> None:
+        return reflection_refl_erased_callable(self, v)
+
+    def refl_erased_differs(self, c: Val, ident: bool) -> str:
+        return reflection_refl_erased_differs(self, c, ident)
+
+    def refl_erased_type_cmp(self, n: Node) -> Val:
+        return reflection_refl_erased_type_cmp(self, n)
 
     def refl_type_cmp(self, n: Node) -> Val | None:
         return reflection_refl_type_cmp(self, n)
