@@ -8,7 +8,7 @@ from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.frames import Tried
 from src.pystachy_compiler.names import owner
 from src.pystachy_compiler.syntax import Node, mk
-from src.pystachy_compiler.specs import BIG, BIGOPT, COMPLEXC, FXBIT, NONEVAR, OPTTYPES, PYMETHODS
+from src.pystachy_compiler.specs import BIG, BIGOPT, COMPLEXC, FXBIT, JOINS, NONEVAR, OPTTYPES, PYMETHODS
 from src.pystachy_compiler.utils import elem, has_method, is_callable, is_clsval, is_dict, is_fn, is_list, is_opt, is_sopt, is_tuple, is_union, is_vtuple, targs, tname, typestr, umembers, unopt
 
 def gen_uboxes(self, a: str, b: str) -> bool:
@@ -540,7 +540,10 @@ def gen_to_union(self, v: Val, t: str, what: str) -> Val:
         if is_opt(v.t) and not none_ok:
             if self.join_hint(t, v.t):
                 return Val("undef", t)  # (see join_hint)
-            self.err(f"{what if what != '' else 'a value used as ' + typestr(t)} may be None ({typestr(v.t)}); test it with 'is not None' first")
+            advice = self.join_spent(t, v.t)  # (where a join would have held it, had the passes not run out)
+            if advice == "":
+                advice = "; test it with 'is not None' first"
+            self.err(f"{what if what != '' else 'a value used as ' + typestr(t)} may be None ({typestr(v.t)}){advice}")
         return Val(v.v, t).identity(v)
     calls = [m for m in ms if is_callable(m)]
     if src not in ms and len(calls) == 1 and (is_fn(src) or is_callable(src)):
@@ -559,7 +562,9 @@ def gen_to_union(self, v: Val, t: str, what: str) -> Val:
         if len(bases) != 1:
             if self.join_hint(t, v.t):
                 return Val("undef", t)  # (see join_hint)
-            hint = f" (perhaps because {self.guessed[self.curfn.ll]})" if self.curfn.ll in self.guessed else ""
+            hint = self.join_spent(t, v.t)
+            if hint == "" and self.curfn.ll in self.guessed:
+                hint = f" (perhaps because {self.guessed[self.curfn.ll]})"
             self.err(f"expected {typestr(t)}, got {typestr(v.t)}{hint}")
         src = bases[0]
         v = self.coerce(v, src)
@@ -1314,27 +1319,48 @@ def gen_join_hint(self, t: str, vt: str) -> bool:
     # str (a variable, a field: "ann:field", or a function's return: "ann:return") joins too, but
     # only with the values it also holds (ann_takes: the numbers a float does, the enum members an
     # int or a str does), from its annotation's type or from the join an earlier pass gave it
-    if self.last_pass() or self.joinkind == "" or t != self.jointype or self.drying > 0 or self.rtmode:
-        return False
+    return not self.last_pass() and join_wanted(self, t, vt, True) != ""
+
+
+def gen_join_spent(self, t: str, vt: str) -> str:
+    # on the last pass, where a join would have widened the location being stored to (join_hint,
+    # had a pass been left): the clause the store's error ends with, which names the limit and
+    # the type the location would have had. "" elsewhere, also where a call of a function without
+    # a return annotation would have returned the location's type (that check compiles code)
+    # and in an optional attempt, whose error declines it
+    key = join_wanted(self, t, vt, False) if self.last_pass() and self.xtry == "" else ""
+    if key == "":
+        return ""
+    j = self.join_type(self.newhints.get(key, t), vt)
+    return f" (a join would widen it to {typestr(j)}, but joins take at most {JOINS} passes after the first, and this program used them all: annotate it {typestr(j)})"
+
+
+def join_wanted(self, t: str, vt: str, add: bool) -> str:
+    # the key of the join that gives the location being stored to a type that holds values of
+    # type vt (join_hint), or "" where none does; with add, the join is added to Gen.newhints,
+    # and else nothing is (nor is a function without a return annotation given the location's
+    # type, which only add finds)
+    if self.joinkind == "" or t != self.jointype or self.drying > 0 or self.rtmode:
+        return ""
     key = ""
     ann = self.joinkind == "ann:field" or self.joinkind == "ann:return"
     if self.joinkind == "local":
         body = self.curfn.node.kids[2].kids if self.curfn.node.kind == "def" else self.curfn.node.kids
         if self.joinname in self.curfn.params or self.joinname in self.compvars:
-            return False
+            return ""
         ann = ann_target(body, self.joinname)
         key = f"{self.fnkey(self.curfn)}|{self.joinname}"
     elif self.joinkind == "global":
         if self.joinname in self.constflags or owner(self.joinname) not in self.inits:
-            return False
+            return ""
         ann = ann_target(self.inits[owner(self.joinname)].node.kids, self.joinname)
         key = f"global:{self.joinname}"
     elif self.joinkind == "field" or self.joinkind == "return" or ann:
         key = self.joinname
     if ann and not (ann_takes(self, t, vt) and (t in ANNTYPES or (ann_site(t) and self.hint(key) == t)) and ann_open(self)):
-        return False
+        return ""
     j = self.join_type(self.newhints.get(key, t), vt)
-    if key != "" and (j == "" or j == t or j == self.hint(key)) and (is_list(t) or is_dict(t)) and self.join_type(t, vt) == t:
+    if add and key != "" and (j == "" or j == t or j == self.hint(key)) and (is_list(t) or is_dict(t)) and self.join_type(t, vt) == t:
         # a list or dict of another item type, which the location's cannot be as it is: where a
         # call of a function or method without a return annotation made it, the function returns
         # the location's type, as if annotated, and makes a fresh result of it (see retval)
@@ -1353,9 +1379,11 @@ def gen_join_hint(self, t: str, vt: str) -> bool:
             rk = f"{self.fnkey(tf.insts[tf.lastikey] if tf.lastikey in tf.insts else tf)}|return"  # (the call's instance)
             if self.hint(rk) != t and self.newhints.get(rk, "") != t:
                 self.newhints[rk] = t
-                return True
+                return rk
     if key == "" or j == "" or j == t or j == self.hint(key):
-        return False
+        return ""
+    if not add:
+        return key
     self.newhints[key] = j
     at = FLOATAT if float_takes(vt) else MEMBERAT
     if ann and self.joinkind != "local" and not self.hint_has(at) and at not in self.newhints:
@@ -1363,7 +1391,7 @@ def gen_join_hint(self, t: str, vt: str) -> bool:
         # class)
         base = [m for m in umembers(t) if m in ANNTYPES and ann_takes(self, m, vt)][0] if is_union(t) else t
         self.newhints[at] = where(self.line) if at == FLOATAT else f"{where(self.line)}|{base}|{vt}"
-    return True
+    return key
 
 
 def gen_join_type(self, a: str, b: str) -> str:

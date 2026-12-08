@@ -64,10 +64,10 @@ def capture(source):
                        "slots": [typed_ir_text.instruction_text(s) for s in whole["slots"]],
                        "prologue": [], "code": [], "define": ""}
         state["blocks"] = {id(i): b.label for b in fn.blocks for i in b.code}
-        start = len(gen.out)
+        start = len(gen.llvm.out)
         lower(gen, fn)
-        if len(gen.out) > start:
-            state["fn"]["define"] = DBG.sub("", gen.out[-1].split("\n", 1)[0])
+        if len(gen.llvm.out) > start:
+            state["fn"]["define"] = DBG.sub("", gen.llvm.out[-1].split("\n", 1)[0])
         functions.append(state["fn"])
         state["fn"] = None
 

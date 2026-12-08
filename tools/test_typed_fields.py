@@ -53,7 +53,7 @@ class TypedFieldTests(unittest.TestCase):
                 self.assertEqual(g.nums(i), 1)
                 self.assertEqual(g.opfx(i, {}), 0)
                 g.lower_ins(function(i), i)
-                self.assertEqual(g.out, [f"  %t1 = getelementptr %C.Box, ptr %a0, i32 0, i32 {index}"])
+                self.assertEqual(g.llvm.out, [f"  %t1 = getelementptr %C.Box, ptr %a0, i32 0, i32 {index}"])
 
     def test_numeric_companion_boxes_are_scanned_pointer_members(self):
         g = fixture()

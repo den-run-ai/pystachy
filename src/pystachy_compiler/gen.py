@@ -164,6 +164,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_fn_box as dynamic_dyn_fn_box,
     gen_dyn_fn_takes as dynamic_dyn_fn_takes,
     gen_dyn_fn_type as dynamic_dyn_fn_type,
+    gen_dyn_kind_type as dynamic_dyn_kind_type,
     gen_dyn_fresh as dynamic_dyn_fresh,
     gen_dyn_packed_fixed as dynamic_dyn_packed_fixed,
     gen_declined_at as dynamic_declined_at,
@@ -289,6 +290,7 @@ from src.pystachy_compiler.unions import (
     gen_fnkey as unions_fnkey,
     gen_join_at as unions_join_at,
     gen_join_hint as unions_join_hint,
+    gen_join_spent as unions_join_spent,
     gen_join_type as unions_join_type,
     gen_joinable as unions_joinable,
     gen_local_hint as unions_local_hint,
@@ -379,6 +381,11 @@ from src.pystachy_compiler.reflection import (
     gen_refl_type_attr as reflection_refl_type_attr,
     gen_refl_type_operand as reflection_refl_type_operand,
     gen_refl_dyn_type_cmp as reflection_refl_dyn_type_cmp,
+    gen_refl_callable_source as reflection_refl_callable_source,
+    gen_refl_callable_kinds as reflection_refl_callable_kinds,
+    gen_refl_callable_kind as reflection_refl_callable_kind,
+    gen_refl_callable_dyntype as reflection_refl_callable_dyntype,
+    gen_refl_callable_type as reflection_refl_callable_type,
     gen_refl_type_cmp as reflection_refl_type_cmp,
     gen_refl_derived_only as reflection_refl_derived_only,
     gen_refl_replace_changes as reflection_refl_replace_changes,
@@ -585,6 +592,7 @@ from src.pystachy_compiler.class_values import (
     gen_class_value_unbox as class_values_class_value_unbox,
     gen_class_value_typed as class_values_class_value_typed,
     gen_class_value_kinds as class_values_class_value_kinds,
+    gen_class_value_templates as class_values_class_value_templates,
     gen_class_value_bases as class_values_class_value_bases,
     gen_class_value_builtin as class_values_class_value_builtin,
     gen_class_value_having as class_values_class_value_having,
@@ -1377,6 +1385,7 @@ from src.pystachy_compiler.program import (
     gen_tmpl_ann as program_tmpl_ann,
     gen_tmpl_of as program_tmpl_of,
 )
+from src.pystachy_compiler.llvm_state import LLVMState
 from src.pystachy_compiler.pipeline import (
     NormalizedProgram,
     PipelineState,
@@ -1599,6 +1608,7 @@ from src.pystachy_compiler.variables import (
 
 class Gen:
     def __init__(self):
+        self.llvm = LLVMState()
         self.pipeline = PipelineState()  # attempt-owned; never borrowed by a function Frame
         # Mark A of the attempt that normalized this load (pipeline.NormalizedProgram): prepare
         # makes it, and where the driver gives it to a new Gen, prepare starts from it instead of
@@ -1646,7 +1656,6 @@ class Gen:
         self.opfxs: dict[str, int] = {}  # the effects of each op of IROPS with fixed effects
         for op in IROPS:
             self.opfxs[op] = fxmask(IROPS[op].replace("T", "").replace("*", ""))
-        self.out: list[str] = []  # completed LLVM function chunks and the current function's lines
         self.source_lines = SourceLines(wanted(True))
         self.fns: list[IFn] = []  # the functions compiled, in the order they were completed
         self.fll: dict[str, int] = {}  # and their positions there by symbol, once the program is built
@@ -1932,10 +1941,7 @@ class Gen:
         self.unraised: dict[str, bool] = {}  # the modules where a class left out held an operation that may raise, not evaluated (left_out)
         self.noneglobals: dict[str, bool] = {}  # module globals of imported modules that are always None
         self.intglobals: dict[str, str] = {}  # single-binding module int literals, after normal read checks
-        self.rangeused = False  # code addresses an object of lib's range class (declared then: lower_module)
-        self.objectused = False  # and of lib's object class, which object() makes
         self.declflag = False  # a comparison method returns NotImplemented: its hidden variable is declared (decl_flag)
-        self.complexused = False  # and of lib's class of complex numbers
         self.abcsets = False  # an annotation names collections.abc.Set, which holds a frozenset once a pass is told so (ann_base, coerce)
         self.intat: dict[str, int] = {}  # the line of each constant's own binding (including from-imports)
         self.strglobals: dict[str, str] = {}  # single-binding module str literals: formats for str.format()
@@ -2003,15 +2009,10 @@ class Gen:
         self.gencallf: FnInfo | None = None
         self.ngenexp = 0  # the generator expressions made values (genexp_value): each a function of its own
         self.vowned: dict[str, FnInfo] = {}  # val nodes of such generators (owned_node), by the node's text
-        self.gendrops = False  # a gen.drop op was lowered: the module defines its helper (lower_module)
-        self.gendrops_counted = False  # one that counts its cleanup as a frame (pys.gen.drop.counted)
         self.genplain: dict[str, bool] = {}  # the generator types none of whose bodies can recur (Gen.recursionscope)
-        # the functions of closed recursion (Gen.recursionscope), whose depth lowering passes as an
-        # argument, and whether a lowered op calls pys.recursion.enter, or a generator resume's
-        # pys.recursion.resume (lower_module defines each)
+        # the functions of closed recursion (Gen.recursionscope), whose depth lowering passes as
+        # an argument
         self.rdpass: dict[str, bool] = {}
-        self.entries = False
-        self.resumes_counted = False
         # the program uses the generator protocol's send() or throw(), or the value of a yield
         # (generators.uses_protocol, closed world): its generators' promises hold what is sent and
         # thrown, and their yields take them (docs/internals.md#generators)
@@ -2024,25 +2025,12 @@ class Gen:
         self.causeread = False
         self.stmtexpr: Node | None = None  # the expression of the expression statement being compiled
         self.mcall: Node | None = None  # the call o.m(...) whose method Gen.method is compiling (close())
-        self.coros = False  # a generator function was lowered: the module declares LLVM's coroutine intrinsics
-        self.lowblk = ""  # the label of the block being lowered (gen.start's phi names it)
-        # fieldtbaa: the field addresses of the function being lowered, each with the TBAA access
-        # tag of its loads and stores, and the program's tags, by "<class> <index>" of the class
-        # that lays the field out: their numbers, from TBAA_FIELDS (Gen.field_tag); and the classes
-        # whose structs the tags can describe (each member of a known size)
-        self.ftags: dict[str, str] = {}
-        self.tbaa: dict[str, int] = {}
-        self.tbaacls: dict[str, bool] = {}
         # tupleret (Gen.tuple_rets): the functions lowered to return their tuple's slots by value,
         # by symbol, with how many slots, and the calls that take them so, by "<caller's symbol>
-        # %tN"; while a function is lowered, the tuples it returns so, the slots its tuple.stores
-        # give them (by "%tN k") and the results of its calls that take slots (their LLVM type)
+        # %tN". These ABI decisions belong to finalization; LLVMState keeps only lowering scratch.
         self.vrets: dict[str, int] = {}
         self.vconst: dict[str, bool] = {}  # (those of them that may return a constant tuple: vagg)
         self.vcalls: dict[str, bool] = {}
-        self.vtuples: dict[str, bool] = {}
-        self.vslots: dict[str, str] = {}
-        self.vaggs: dict[str, str] = {}
         self.elsekids: list[Node] = []  # the body of a for/while ... else loop being compiled
         self.elsebrk = ""  # and the label after its else block
         self.brks: list[list[dict[str, str]]] = []  # for each loop being compiled, what narrowed holds at its breaks
@@ -2892,6 +2880,9 @@ class Gen:
     def dyn_fn_type(self, ft: str) -> str:
         return dynamic_dyn_fn_type(self, ft)
 
+    def dyn_kind_type(self, name: str) -> str:
+        return dynamic_dyn_kind_type(self, name)
+
     def dyn_fn_box(self, v: Val) -> Val:
         return dynamic_dyn_fn_box(self, v)
 
@@ -2977,6 +2968,21 @@ class Gen:
 
     def refl_dyn_type_cmp(self, n: Node) -> Val:
         return reflection_refl_dyn_type_cmp(self, n)
+
+    def refl_callable_source(self, ft: str) -> int:
+        return reflection_refl_callable_source(self, ft)
+
+    def refl_callable_kinds(self) -> dict[str, int]:
+        return reflection_refl_callable_kinds(self)
+
+    def refl_callable_kind(self, c: Val) -> Val:
+        return reflection_refl_callable_kind(self, c)
+
+    def refl_callable_dyntype(self, v: Val) -> None:
+        reflection_refl_callable_dyntype(self, v)
+
+    def refl_callable_type(self, v: Val) -> str:
+        return reflection_refl_callable_type(self, v)
 
     def refl_type_cmp(self, n: Node) -> Val | None:
         return reflection_refl_type_cmp(self, n)
@@ -3952,6 +3958,9 @@ class Gen:
 
     def join_hint(self, t: str, vt: str) -> bool:
         return unions_join_hint(self, t, vt)
+
+    def join_spent(self, t: str, vt: str) -> str:
+        return unions_join_spent(self, t, vt)
 
     def joinable(self, t: str) -> bool:
         return unions_joinable(self, t)
@@ -5894,6 +5903,9 @@ class Gen:
 
     def class_value_kinds(self, c: str) -> list[str]:
         return class_values_class_value_kinds(self, c)
+
+    def class_value_templates(self, top: str) -> list[str]:
+        return class_values_class_value_templates(self, top)
 
     def class_value_bases(self, c: str, top: str) -> list[str]:
         return class_values_class_value_bases(self, c, top)

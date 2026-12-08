@@ -16,7 +16,7 @@ from src.pystachy_compiler.names import RENAMED
 from src.pystachy_compiler.parser import Parser
 from src.pystachy_compiler.pipeline import NormalizedProgram
 from src.pystachy_compiler.source_lines import PROGRAM, SourceLines, wanted
-from src.pystachy_compiler.specs import JIT_INLINE, LIBS, LINKDL, MODULES, OPTS, PLATFORM
+from src.pystachy_compiler.specs import JIT_INLINE, JOINS, LIBS, LINKDL, MODULES, OPTS, PLATFORM
 from src.pystachy_compiler.syntax import LAMBDAS, WRITES, WRITING, undo_writes, undo_writes_to
 from src.pystachy_compiler.utils import optimizations, timing_end, timing_start
 try:
@@ -27,7 +27,6 @@ except ImportError:
         return 0
 
 
-JOINS = 8  # the passes after the first that a program's joins may take (see compile_program)
 # allocelide's late step (#1017), for an AOT build or extension module whose IR calls pys_new: once
 # -O2 has deleted the allocations whose objects nothing keeps, opt's forceattrs makes runtime.c's
 # out-of-line pys_new always inline, and always-inline puts it, the allocator's fast path, into each
@@ -78,6 +77,7 @@ COMPILER_SOURCES: list[str] = [
     'src/pystachy_compiler/ircheck.py',
     'src/pystachy_compiler/lexer.py',
     'src/pystachy_compiler/llvm_abi.py',
+    'src/pystachy_compiler/llvm_state.py',
     'src/pystachy_compiler/loader.py',
     'src/pystachy_compiler/local_versions.py',
     'src/pystachy_compiler/lower_module.py',
@@ -379,7 +379,8 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             around = None
             WRITES.clear()
             FORCEDYN[fell.file] = True
-            print(f"pystachy: warning: {fell.file} compiled with dynamic Any, as if it began with '{DYNPRAGMA}' ({fell.error})", file=sys.stderr)
+            # (printed before the retry, which may still fail: the error it reports then follows)
+            print(f"pystachy: warning: retrying with {fell.file} compiled with dynamic Any, as if it began with '{DYNPRAGMA}' ({fell.error})", file=sys.stderr)
             facts = Facts()
             reload = True
             handlers_trial = False

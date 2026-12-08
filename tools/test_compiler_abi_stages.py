@@ -49,7 +49,7 @@ def staged(gen, modules):
     assert gen.pipeline.stage == 'finalize'
     assert gen.externs, 'the probe discovered no ABI adapters'
     assert all(isinstance(plan, ExternDecl) for plan in gen.externs.values())
-    assert not gen.out, 'frontend retained LLVM function bodies'
+    assert not gen.llvm.out, 'frontend retained LLVM function bodies'
     with patch.object(Gen, 'externtype', forbidden), \
          patch.object(Gen, 'cextern', forbidden), \
          patch.object(Gen, 'extern_decl', forbidden):

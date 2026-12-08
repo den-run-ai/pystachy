@@ -54,6 +54,14 @@ one-way: operation modules import shared records and helpers, while `gen.py`
 imports the operations. They do not import `Gen`. Explicit forwarding keeps this
 module boundary visible and requires neither mixins nor dynamic method installation.
 
+LLVM output has its own owner, [`LLVMState`](pystachy_compiler/llvm_state.py),
+held by `Gen.llvm`. Only function and module lowering consume it. Module output,
+TBAA numbers and helper flags accumulate for one compilation attempt; each
+`lower` call replaces its `LLVMFunctionState`, including field-address tags and
+tuple-return scratch. Frontend `Frame` save/restore and dry traversal leave this
+state alone. Finalized semantic and ABI decisions remain on `Gen` and in typed-IR
+snapshots, so a reader can lower a snapshot with fresh LLVM state.
+
 ## Entry points and bootstrap
 
 Run the same commands from the repository root: `python3 pystachy.py`,

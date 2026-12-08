@@ -319,6 +319,9 @@ def gen_coerce(self, v: Val, t: str, what: str = "") -> Val:
         # (CPython would pass the None on: there is nothing here that could hold it)
         if what == "":
             what = "a value used as " + typestr(t)
+        limit = self.join_spent(t, v.t)
+        if limit != "":
+            self.err(f"{what} may be None ({typestr(v.t)}){limit}")  # (no test would do: a join would have held it, had the passes not run out)
         if self.curfn.ll + v.v in self.wide:
             self.err(f"{what} may be None ({typestr(v.t)}), and a test does not narrow a global, nor a field past a call or a store that may change it: copy it to a local variable, and test that")
         self.err(f"{what} may be None ({typestr(v.t)}); test it with 'is not None' first")
@@ -343,6 +346,9 @@ def gen_coerce(self, v: Val, t: str, what: str = "") -> Val:
     if t == BIG and v.t in self.classes and self.enum_builtin(v.t) == "int":
         # (where ints promote, a member is held as no int: docs/python-int.md)
         hint = f" (a member of {short(v.t)} is no promoting int: use its .value)"
+    spent = self.join_spent(t, v.t)
+    if spent != "":
+        hint = spent  # (a join would have held it, had the passes not run out)
     if hint == "" and self.curfn.ll in self.guessed:
         hint = f" (perhaps because {self.guessed[self.curfn.ll]})"
     if self.bkind(unopt(v.t)) != "" and unopt(t).startswith(self.bkind(unopt(v.t)) + "["):
