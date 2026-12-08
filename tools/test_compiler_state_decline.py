@@ -294,7 +294,7 @@ class DeclinedHere(unittest.TestCase):
         import ast
         allowed = {"xnot": {"gen_is_declined", "gen_declined_at"},
                    "xwant": {"gen_is_wanted", "gen_wanted_at"},
-                   "final": {"gen_last_pass", "gen_discover_again"}}
+                   "final": {"gen_last_pass"}}
         found = []
         for path in sorted((ROOT / "src/pystachy_compiler").glob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"))
