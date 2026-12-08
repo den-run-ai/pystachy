@@ -41,9 +41,8 @@ class PythonIntRetryTests(unittest.TestCase):
                 stack.enter_context(patch.object(Gen, "program", observed_program))
                 stack.enter_context(patch.object(Gen, "function_body", observed_body))
                 if not enabled:
-                    # A negative control: run the same compiler with the in-place retries removed (joins_again, discover_again).
+                    # A negative control: run the same compiler with a body's in-place retry (joins_again) removed.
                     stack.enter_context(patch.object(Gen, "joins_again", return_value=[]))
-                    stack.enter_context(patch.object(Gen, "discover_again", return_value=False))
                 ir = driver.compile_program(str(path), source,
                                             [str(path.parent), str(ROOT / "lib")], "")
         finally:
@@ -233,14 +232,8 @@ class PythonIntRetryTests(unittest.TestCase):
         self.assertEqual((without[1], with_retry[1]), (2, 1))
         self.assertEqual(without[0], with_retry[0])
 
-    def test_global_and_generator_storage_replay_in_place(self):
-        programs = ["""
-            # pystachy: python-int
-            total = 0
-            for i in range(3):
-                total += i
-            print(total)
-        """, """
+    def test_generator_storage_replays_in_place(self):
+        without, with_retry = self.pair("""
             # pystachy: python-int
             from typing import Iterator
             def target(n: int) -> Iterator[int]:
@@ -249,12 +242,22 @@ class PythonIntRetryTests(unittest.TestCase):
                     total += i
                     yield total
             print(list(target(3)))
-        """]
-        for source in programs:
-            with self.subTest(source=source):
-                without, with_retry = self.pair(source)
-                self.assertEqual((without[1], with_retry[1]), (2, 1))
-                self.assertEqual(without[0], with_retry[0])
+        """)
+        self.assertEqual((without[1], with_retry[1]), (2, 1))
+        self.assertEqual(without[0], with_retry[0])
+
+    def test_global_storage_takes_the_programs_next_pass(self):
+        # (the module's code, not a body, made the global's first read: the program's next pass, a
+        # round from mark A, compiles with the join)
+        without, with_retry = self.pair("""
+            # pystachy: python-int
+            total = 0
+            for i in range(3):
+                total += i
+            print(total)
+        """)
+        self.assertEqual((without[1], with_retry[1]), (2, 2))
+        self.assertEqual(without[0], with_retry[0])
 
     def test_recursive_inferred_result_replays_in_place(self):
         without, with_retry = self.pair("""

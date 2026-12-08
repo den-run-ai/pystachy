@@ -1,0 +1,4 @@
+NotImplementedError reading Color.RED through an Any value is not supported: a Color member cannot become an Any value: an IntEnum member is an object of its class, where CPython's is also an int, which isinstance() of the Any value would find (give its .value)
+NotImplementedError reading Perm.R through an Any value is not supported: a flag class's members are not supported as Any values
+1 Perm.R
+[exit 0]

@@ -21,14 +21,14 @@ from src.pystachy_compiler.bigints import held
 from src.pystachy_compiler.builtin_bases import bstorage_join
 from src.pystachy_compiler.class_values import boxed_class_record
 from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, INTFILES, LINES, ClassBoxes, NeedHierarchy, Rejoin, dynamic_file, dynamic_program, int_lists, int_program, static_file
-from src.pystachy_compiler.frames import DMemo, Reduce, Round, Tried
+from src.pystachy_compiler.frames import DMemo, Reduce, Tried
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
-from src.pystachy_compiler.names import ENUMCLASSES, owner, retoken, short
+from src.pystachy_compiler.names import ENUMCLASSES, own_name, owner, retoken, short
 from src.pystachy_compiler.reflection import RF_DATACLASS, comparison_dict_guard, refl_record_key, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
 from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
-from src.pystachy_compiler.syntax import LAMBDAS, WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
+from src.pystachy_compiler.syntax import WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
 from src.pystachy_compiler.unions import LOGKEY
 from src.pystachy_compiler.utils import ListLayout, builtin_key, hpush, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, kw_types, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
 
@@ -2873,6 +2873,13 @@ def gen_dyn_test(self, v: Val, ts: list[str]) -> str:
         for d in self.dyn_types_of(m):
             x = self.ptr_cmp("==", t, Val(d, "dyntype")).v
             r = x if r == "" else self.scalar("or", [Val(r, "bool"), Val(x, "bool")])
+        if m == "%class:type" and any(ci.node.line in ENUMCLASSES for ci in self.classes.values()):
+            # (an enum class as a value, its EnumType object or a flag class's _FlagType object, is
+            # a class, as CPython's EnumType derives from type: the template's predicate, which
+            # takes the specializations boxed after this test too (#1927))
+            for k in [c for c in ["enum$EnumType", "enum$_FlagType"] if c in self.tmpl]:
+                x = self.dyn_call(self.dyn_dispatcher("isinstance." + k, [DYN], "bool", k), [v]).v
+                r = x if r == "" else self.scalar("or", [Val(r, "bool"), Val(x, "bool")])
     return r if r != "" else "false"
 
 
@@ -2945,7 +2952,9 @@ def gen_dyn_isinst_types(self, c: Node) -> list[str]:
 def gen_dyn_seq_types(self) -> list[str]:
     # the boxes of an Any subject that a sequence pattern takes, as isinstance() of list, tuple
     # and range tests them (dyn_isinst_types): a list's, a tuple's, a NamedTuple's object (which
-    # is a tuple) and a range's; a str, a dict, a number or another object is no sequence to it.
+    # is a tuple), a range's and an object of lib's deque (whose CPython type is a sequence to a
+    # pattern too, but for a subclass's that reads its items otherwise: dyn_seq_regular); a str, a
+    # dict, a number or another object is no sequence to it.
     # An object of a class deriving from collections.abc.Sequence would be: such a program's
     # sequence patterns of Any subjects are rejected
     for c in self.classes:
@@ -2957,7 +2966,41 @@ def gen_dyn_seq_types(self) -> list[str]:
     if RANGEC in self.classes:
         self.dyn_class_type(RANGEC)
         ts.append(RANGEC)
+    if dyn_xdeque(self, "collections$deque"):
+        ts.append("collections$deque")  # (its specializations' objects, and its subclasses', as isinstance() tests them)
     return ts
+
+
+def dyn_seq_irregular(self, c: str) -> bool:
+    # is c a class deriving from lib's deque that defines its own __len__, __iter__ or __getitem__:
+    # CPython unpacks a sequence pattern's subject through its iterator after taking its len()
+    # (UNPACK_SEQUENCE, UNPACK_EX), where a pattern of an Any subject reads items by index, which
+    # lib's own methods alone keep the same. Such an object is no sequence to that pattern
+    # (dyn_seq_regular), as on a program that holds no deque. A template of the program (class
+    # D(deque)) is such a class too: its specializations, made as later code is compiled, are
+    if c not in self.classes or dyn_xdeque(self, c):
+        return False
+    x = self.classes[c].base
+    while x in self.classes and not dyn_xdeque(self, x):
+        x = self.classes[x].base
+    if x not in self.classes:
+        return False
+    ms = self.classes[c].methods
+    for k in ["__len__", "__iter__", "__getitem__"]:
+        if k in ms and not lib_source(ms[k].node.line, self.libdir, "collections/__init__.py"):
+            return True
+    return False
+
+
+def gen_dyn_seq_regular(self, v: Val) -> str:
+    # i1: is box v's object, where it derives from lib's deque, of a class whose items a sequence
+    # pattern reads (dyn_seq_irregular), as dispatcher @dyn.seqread answers for each boxed class;
+    # "" where the program has no class that is not (its classes and templates are declared before
+    # any code is compiled; a template's specializations are what the dispatcher's cases test)
+    for c in self.classes:
+        if dyn_seq_irregular(self, c):
+            return self.dyn_call(self.dyn_dispatcher("seqread", [DYN], "bool", ""), [v]).v
+    return ""
 
 
 def gen_dyn_isinst(self, v: Val, c: Node) -> Val:
@@ -3761,6 +3804,9 @@ def gen_dyn_body(self, key: str) -> None:
         self.place(miss)
         self.ret_(Val("false", "bool"))
         return
+    if key == "enumclass" or key == "enumsubv" or key.startswith("enumsub."):
+        dyn_enum_class_issub(self, key, o, ps)
+        return
     if key.startswith("isinstance."):
         # A template's specializations share its Python class but not its payload layout: the
         # DynRefl their DynTypes hold (dyn_type_words). An object of a class that derives from
@@ -3817,6 +3863,18 @@ def gen_dyn_body(self, key: str) -> None:
         self.place(hit)
         self.ret_(Val("1", "int"))
         return
+    if key == "seqread":
+        # (no class's own operation: false for each boxed class that a sequence pattern takes as
+        # no sequence (dyn_seq_irregular), whose own DynType a subclass's does not share; true else)
+        for c in [x for x in self.dynclasses if dyn_seq_irregular(self, x)]:
+            hit = self.label()
+            nxt = self.label()
+            self.cbr(self.ptr_cmp("==", Val(self.dyn_typeof(o), "dyntype"), Val(self.dyntypes[c], "dyntype")).v, hit, nxt)
+            self.place(hit)
+            self.ret_(Val("false", "bool"))
+            self.place(nxt)
+        self.ret_(Val("true", "bool"))
+        return
     if key == "ntfields":
         # (no class's own operation: each NamedTuple class's case, then any other value itself)
         for c in [x for x in self.dynclasses if x in self.nts]:
@@ -3837,6 +3895,8 @@ def gen_dyn_body(self, key: str) -> None:
         # does not define, as CPython's tuple methods give them: such an operand runs as that tuple
         o = dyn_nt_tuple(self, o, own)
         ps[0] = o
+    if key == "reversed":
+        dyn_nt_len_reversed(self, f, o)
     t = Val(self.dyn_typeof(o), "dyntype")
     if key in ["get.__name__", "get.__qualname__", "get.__module__"]:
         hit = self.label()
@@ -3851,15 +3911,18 @@ def gen_dyn_body(self, key: str) -> None:
         self.ret_(self.dyn_box(Val(self.mload("str", self.maddr("%ptr", rec.v, word)), "str")))
         self.place(miss)
         dyn_function_names(self, key, o)
+        dyn_enum_class_names(self, key, t)
     if (key.startswith("get.") or key.startswith("has.") or key.startswith("call.")) and key not in ["get.__name__", "get.__qualname__", "get.__module__"]:
         dyn_class_members(self, f, key, o, ps[1:])
+        dyn_enum_class_members(self, key, o)
     arith = (key.startswith("op") or key.startswith("iop")) and dunder != ""
     r = "__r" + dunder[2:] if arith else ""
     # the case of the receiver's class, by one switch on its DynType's class id (field 3: a class's
     # dense O<id>, which its DynType holds, or -1 for a builtin or function DynType, which takes
     # the rest), which LLVM can make a jump table, rather than a comparison with each class's
     # DynType in turn (#799). A subclass has a DynType of its own, so its case is exact too
-    arms = [x for x in self.dynclasses if self.dyn_supports(x, key, dunder, len(ps) - 1)]
+    own_classes = dyn_own_classes(self)
+    arms = [x for x in own_classes if self.dyn_supports(x, key, dunder, len(ps) - 1)]
     labels = [self.label() for x in arms]
     rest = self.label()
     if len(arms) > 0:
@@ -3873,7 +3936,7 @@ def gen_dyn_body(self, key: str) -> None:
             # (CPython's binary_op1 runs first the reflected method of a right operand of a strict
             # subclass, where it is that subclass's own and not c's)
             cm = self.classes[c].methods
-            for s in [x for x in self.dynclasses if x != c and self.derives(x, c) and r in self.classes[x].methods and (r not in cm or self.classes[x].methods[r] is not cm[r])]:
+            for s in [x for x in own_classes if x != c and self.derives(x, c) and r in self.classes[x].methods and (r not in cm or self.classes[x].methods[r] is not cm[r])]:
                 self.dyn_reflected(f, s, r, o, ps[1], "true")
             if c == COMPLEXC:
                 # (lib's complex takes numbers only: CPython's returns NotImplemented for an object of
@@ -3887,7 +3950,7 @@ def gen_dyn_body(self, key: str) -> None:
     if arith:
         # the reflected operation of the right operand's class (b.__radd__(a)), where a's has
         # none and is of another type (not of the same class, nor str for %, which formats b)
-        for c in [x for x in self.dynclasses]:
+        for c in own_classes:
             if r not in self.classes[c].methods:
                 continue
             ok = "true"
@@ -3918,6 +3981,21 @@ def gen_dyn_body(self, key: str) -> None:
     if ntarith:
         ps = dyn_nt_operands(self, key, own, ps)
     self.dyn_fallback(f, key, ps)
+
+
+def dyn_own_classes(self) -> list[str]:
+    # the boxed classes that a box's object may be an object of itself: not an enum class without
+    # members (lib's Enum and Flag among them), whose DynType is boxed only as the base of its
+    # members' classes', as neither CPython nor Pystachy makes an object of it. Its methods, which
+    # may read what only a class with members has (a flag's _flag_type_), are no case (#1939)
+    if "enum$Enum" not in self.classes:
+        return self.dynclasses
+    out: list[str] = []
+    for c in self.dynclasses:
+        g = c[: c.rfind("$") + 1] + "_pys_enum_" + c[c.rfind("$") + 1 :]
+        if not self.derives(c, "enum$Enum") or g in self.gtypes or g in self.mvars:
+            out.append(c)
+    return out
 
 
 def nt_operand(self, key: str) -> str:
@@ -3992,6 +4070,27 @@ def dyn_nt_tuple(self, v: Val, own: str) -> Val:
     self.incoming(ph, fields.v, got)
     self.incoming(ph, v.v, kept)
     return Val(self.phi(ph), DYN)
+
+
+def dyn_nt_len_reversed(self, f: FnInfo, o: Val) -> None:
+    # reversed() of a boxed NamedTuple whose class defines __len__ but not __reversed__ (nor
+    # __getitem__, which a NamedTuple may not define here): CPython's sequence protocol, as tuple
+    # has no __reversed__. It takes that __len__ once (len()'s checks: a negative one raises), then
+    # reads the tuple's items from n - 1 down; where n is past the fields, the first read raises
+    # the IndexError that ends it, so it yields none
+    for c in [x for x in self.dynclasses if x in self.nts and "__len__" in self.classes[x].methods and "__reversed__" not in self.classes[x].methods and "__getitem__" not in self.classes[x].methods]:
+        hit = self.label()
+        nxt = self.label()
+        self.cbr(self.ptr_cmp("==", Val(self.dyn_typeof(o), "dyntype"), Val(self.dyntypes[c], "dyntype")).v, hit, nxt)
+        self.place(hit)
+        n = self.dyn_len(o)
+        fields = self.dyn_call(self.dyn_dispatcher("ntfields", [DYN], DYN, ""), [o])
+        within = self.num_cmp("<=", n, Val(str(len(self.classes[c].fields)), "int"))
+        m = Val(self.select(within.v, n, Val("0", "int")), "int")
+        line = self.line
+        head = self.expr(mk("slice", "", line, [self.vnode(fields), mk("int", "0", line, []), self.vnode(m)]), "")
+        self.dyn_return(f, self.dyn_call(self.dyn_dispatcher("reversed", [DYN], DYN, "__reversed__"), [head]))
+        self.place(nxt)
 
 
 def dyn_nt_fields_arm(self, f: FnInfo, c: str, x: Val) -> None:
@@ -4091,6 +4190,137 @@ def dyn_bound_call(self, f: FnInfo, key: str, ft: str, o: Val, args: list[Val]) 
     shape = key[len("callv.") :]
     call = self.dyn_dispatcher(f"call.{m}.{shape}", [DYN] * (len(args) + 1), DYN, m)
     self.dyn_return(f, self.dyn_call(call, [recv] + args))
+
+
+def dyn_enum_class_issub(self, key: str, o: Val, ps: list[Val]) -> None:
+    # An enum class held as an Any value is its EnumType object (a _FlagType's, of a flag class),
+    # one specialization's for each enum class (#1927). enumclass: whether box o holds one;
+    # enumsub.<c>: whether its enum class derives from class c (builtins.<b>: builtin class b,
+    # a name no class of the program has); enumsubv:
+    # from the class object box a1 holds, a class's record or an enum class's EnumType object,
+    # where another value is no class (CPython's TypeError)
+    t = Val(self.dyn_typeof(o), "dyntype")
+    views = [c for c in self.dynclasses if self.enum_view_class(c) != ""]
+    for x in views:
+        e = self.enum_view_class(x)
+        hit = self.label()
+        rest = self.label()
+        self.cbr(self.ptr_cmp("==", t, Val(self.dyntypes[x], "dyntype")).v, hit, rest)
+        self.place(hit)
+        if key == "enumclass":
+            self.ret_(Val("true", "bool"))
+        elif key == "enumsubv":
+            dyn_enum_class_issub_value(self, e, views, o, ps[1])
+        else:
+            self.ret_(Val("true" if enum_class_derives(self, e, key[len("enumsub."):]) else "false", "bool"))
+        self.place(rest)
+    self.ret_(Val("false", "bool"))
+
+
+def enum_class_derives(self, e: str, target: str) -> bool:
+    # does enum class e derive from class target (builtins.<b>: builtin class b), as CPython's
+    # does: an IntEnum's or IntFlag's from int, a StrEnum's from str (class_value_chain's records),
+    # and an enum class of int or str and Enum from neither IntEnum, StrEnum nor ReprEnum
+    if target == "builtins.object":
+        return True
+    if target == "builtins.int" or target == "builtins.str":
+        kinds = ["enum$IntEnum", "enum$IntFlag"] if target == "builtins.int" else ["enum$StrEnum"]
+        return any(k in self.classes and self.derives(e, k) for k in kinds)
+    return not target.startswith("builtins.") and self.derives(e, target) and target not in enum_mixin_hidden(self, e)
+
+
+def enum_mixin_hidden(self, e: str) -> list[str]:
+    # the classes that the compiler puts between an enum class of int or str and Enum (class
+    # C(int, Enum) or C(str, Enum), which the loader derives from lib/enum.py's _IntMixin or
+    # _StrMixin): the mixin, IntEnum or StrEnum, and ReprEnum, none of which CPython's C derives
+    # from (typed isinstance() of a member and one of them is a compile-time error, expressions.py)
+    for m in ["enum$_IntMixin", "enum$_StrMixin"]:
+        if m in self.classes and self.derives(e, m):
+            return [k for k in self.classes if self.derives(m, k) and not self.derives("enum$Enum", k)]
+    return []
+
+
+def dyn_enum_class_issub_value(self, e: str, views: list[str], o: Val, a: Val) -> None:
+    # issubclass() of enum class e, whose EnumType object box o holds, and the class object box
+    # a holds: a class's record (of e's builtin bases', int's, str's and object's), or an enum
+    # class's EnumType object (e's own: an enum class with members has no subclass)
+    at = Val(self.dyn_typeof(a), "dyntype")
+    rec = self.label()
+    other = self.label()
+    self.cbr(self.ptr_cmp("==", at, Val(self.rtdata("pys_dyntype_type"), "dyntype")).v, rec, other)
+    self.place(rec)
+    k = Val(boxed_class_record(self, a, "type[object]"), "type[object]")
+    out = Val("false", "bool")
+    # (and the records of the enum classes without members that e derives from, Enum's among
+    # them, whose class objects are records: not those an enum class of int or str and Enum
+    # derives from only here, enum_mixin_hidden)
+    hidden = enum_mixin_hidden(self, e)
+    bases = [self.refl_record(b) for b in self.class_value_bases(e, "enum$Enum") if b != e and b not in hidden]
+    for r in self.class_value_chain(e, "object") + bases:
+        same = self.ptr_cmp("==", k, Val(r, k.t))
+        out = same if out.v == "false" else Val(self.scalar("or", [out, same]), "bool")
+    self.ret_(out)
+    self.place(other)
+    for y in views:
+        hit = self.label()
+        rest = self.label()
+        self.cbr(self.ptr_cmp("==", at, Val(self.dyntypes[y], "dyntype")).v, hit, rest)
+        self.place(hit)
+        self.ret_(self.cmp2("is", o, a))
+        self.place(rest)
+    self.raise_("TypeError", self.sconst("issubclass() arg 2 must be a class, a tuple of classes, or a union"))
+
+
+def dyn_enum_class_members(self, key: str, o: Val) -> None:
+    # C.<name> (key get.<name>) of an enum class C held as an Any value, its EnumType object: a
+    # member or alias of C, as C.<name> reads it in typed code (#1927), where the member can become
+    # an Any value: an IntEnum's, IntFlag's or StrEnum's cannot (dyn_boxable), nor here a flag
+    # class's, and reading one raises NotImplementedError, as boxing it here would reject programs
+    views = [c for c in self.dynclasses if self.enum_view_class(c) != ""]
+    if not key.startswith("get.") or len(views) == 0:
+        return  # (no code: a program without boxed enum classes keeps its dispatchers)
+    name = key[4:]
+    t = Val(self.dyn_typeof(o), "dyntype")
+    for x in views:
+        e = self.enum_view_class(x)
+        d = self.classes[e].fdefault.get(name)
+        member = d is not None and d.kind in ["enummember", "enumalias"]
+        # (a name neither C nor its EnumType object has: CPython's AttributeError of the class)
+        missing = d is None and name not in self.classes[e].methods and name not in self.classes[x].ftypes and name not in self.classes[x].methods
+        if not member and not missing:
+            continue
+        hit = self.label()
+        rest = self.label()
+        self.cbr(self.ptr_cmp("==", t, Val(self.dyntypes[x], "dyntype")).v, hit, rest)
+        self.place(hit)
+        why = self.dyn_boxable(e) if member else ""
+        if member and why == "" and "enum$Flag" in self.classes and self.derives(e, "enum$Flag"):
+            # (a flag member as an Any value would compile Flag's operators for an Any operand,
+            # which they do not take: every | of Any values of the program would be rejected)
+            why = "a flag class's members are not supported as Any values"
+        if member and why == "":
+            self.ret_(self.dyn_box(self.class_attr(mk("name", e, self.line, []), name)))
+        elif member:
+            # (no AttributeError, which getattr()'s default would take for a missing name)
+            self.raise_("NotImplementedError", self.sconst(f"reading {own_name(e)}.{name} through an Any value is not supported: {why}"))
+        else:
+            self.raise_("AttributeError", self.sconst(f"type object '{own_name(e)}' has no attribute '{name}'"))
+        self.place(rest)
+
+
+def dyn_enum_class_names(self, key: str, t: Val) -> None:
+    # C.__name__, C.__qualname__ or C.__module__ (key get.<that>) of an enum class C held as an
+    # Any value, its EnumType object (a _FlagType's, of a flag class), whose box's DynType is that
+    # specialization's: C's own names, as C.<that> reads them in typed code (#1927)
+    for x in [c for c in self.dynclasses if self.enum_view_class(c) != ""]:
+        e = self.enum_view_class(x)
+        name = own_name(e) if key == "get.__name__" else self.refl_type_name(e, key[4:])
+        hit = self.label()
+        rest = self.label()
+        self.cbr(self.ptr_cmp("==", t, Val(self.dyntypes[x], "dyntype")).v, hit, rest)
+        self.place(hit)
+        self.ret_(self.dyn_box(Val(self.sconst(name), "str")))
+        self.place(rest)
 
 
 def dyn_function_names(self, key: str, o: Val) -> None:
@@ -7806,179 +8036,6 @@ def gen_joins_again(self, f: FnInfo, t: Tried, retry: Rejoin | None) -> list[str
     self.joinreplays += 1
     self.xtry = t.previous
     return found
-
-
-def round_fns(self) -> list[FnInfo]:
-    # the function records the program's declarations made (Gen.round_mark): its functions and
-    # methods, its modules' code, closures and the instances made of templates
-    fns: list[FnInfo] = []
-    for f in self.funcs.values():
-        fns.append(f)
-    for f in self.lazy.values():
-        fns.append(f)
-    for f in self.inits.values():
-        fns.append(f)
-    for ci in self.classes.values():
-        for f in ci.methods.values():
-            fns.append(f)
-    for c in self.closures:
-        fns.append(c.f)
-    i = 0
-    while i < len(fns):
-        for g in fns[i].insts.values():
-            fns.append(g)
-        i += 1
-    return fns
-
-
-def gen_round_mark(self) -> Round:
-    # what discover starts from (Round): where its code ends with joins that only it read, it is
-    # compiled again from here with them (discover_again)
-    r = Round(self.tried())
-    r.sizes = [len(self.inited), len(self.adrets), len(self.reds), len(self.refltexts), len(self.classes), len(self.specdone),
-               len(self.nts), len(self.lazy), len(self.funcs), len(self.lazyat)]
-    r.dynsig = self.dynsig
-    r.ntag = self.ntag
-    r.lambdas = LAMBDAS[0]
-    r.nonepending = dict(self.noneglobalpending)
-    r.elsebrks = [dict(b) for b in self.elsebrks]
-    r.gencallf = self.gencallf
-    r.gencall = self.gencall
-    r.declflag = self.declflag
-    r.exctree = self.exctree
-    r.ntdflts = dict(self.ntdflts)
-    r.clsann = self.clsann
-    r.clsused = dict(self.clsused)
-    r.qret = dict(self.qret)
-    for k in self.qholes:
-        r.qholes[k] = list(self.qholes[k])
-    r.qforward = dict(self.qforward)
-    r.qused = dict(self.qused)
-    r.qroot = dict(self.qroot)
-    r.guessed = dict(self.guessed)
-    r.gkk = dict(self.gkk)
-    r.origin = dict(self.origin)
-    r.twin_of = dict(self.twin_of)
-    for k in self.twin_set:
-        r.twin_set[k] = list(self.twin_set[k])
-    for f in round_fns(self):
-        r.fns.append(f)
-        r.lastikey.append(f.lastikey)
-        r.mayd.append(f.mayd)
-        r.keyread.append(f.keyread)
-        r.idnames.append(dict(f.idnames))
-        r.stk.append(f.stk)
-        r.stknames.append(dict(f.stknames))
-    for ci in self.classes.values():
-        r.cls.append(ci)
-        r.specs.append(dict(ci.specs))
-        r.nspec.append(ci.nspec)
-    return r
-
-
-def gen_discover_again(self, r: Round, retry: Rejoin) -> bool:
-    # whether discover, which retry ended, is compiled again from r with the joins it found
-    # (#1804): where every one was first read by discover's own code, the program's next pass would
-    # compile as this one did up to that read, after the same declarations, so the state goes back
-    # to r and they join hints, as Facts.learn installs them for a next pass, counting as one
-    # (Gen.passleft). Not where the pass ends for another reason (a hierarchy, class boxes, an
-    # identity crossing, an attempt declined or a narrowing wanted: their next pass changes what
-    # declarations make), where a join was first read while declaring, or in runtime mode
-    self.fact_read("passleft")
-    t = r.t
-    if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes):
-        return False
-    if self.rtmode or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate or len(self.clsused) > 0:
-        return False
-    if len(self.newhints) == 0 or len(t.joins) > 0 or len(self.replaying) > 0 or self.declined_here > 0 or self.wanted_here > 0:
-        return False
-    if len([k for k in self.newx if not self.is_declined(k)]) > 0 or len([k for k in self.newwant if not self.is_wanted(k)]) > 0:
-        return False
-    for k in self.newhints:
-        if self.hint_first(k) < t.hintmark:
-            return False
-    if LAMBDAS[0] != r.lambdas:
-        return False  # (code parsed a lambda, which the driver numbers again for the next pass)
-    joined = dict(self.newhints)
-    self.round_back(r)
-    self.newhints = {}
-    self.joinspans = []
-    self.joinreplays = 0
-    for k in joined:
-        self.hints[k] = joined[k]
-    self.passleft -= 1
-    self.final = self.passleft <= 0
-    self.rounds += 1
-    return True
-
-
-def gen_round_back(self, r: Round) -> None:
-    # the state back to where discover started, r (discover_again; tools/compiler_state_backout.py
-    # --round checks over the corpus that it is all of it: #1804)
-    t = r.t
-    self.restore(t.fr)
-    for k in [k for k in self.building if k not in t.building]:
-        del self.building[k]
-    while len(self.making) > t.making:
-        self.making.pop()
-    for k in [k for k in self.specing if k not in t.specing]:
-        del self.specing[k]
-    gen_tried_back(self, t)
-    self.xtry = t.previous
-    z = r.sizes
-    trim_dict_bool(self.inited, z[0])
-    trim_dict_str(self.adrets, z[1])
-    for k in list(self.reds)[z[2] :]:
-        del self.reds[k]
-    while len(self.refltexts) > z[3]:
-        self.refltexts.pop()
-    for k in list(self.classes)[z[4] :]:
-        del self.classes[k]
-    trim_dict_str(self.specdone, z[5])
-    trim_dict_bool(self.nts, z[6])
-    for k in list(self.lazy)[z[7] :]:
-        del self.lazy[k]
-    for k in list(self.funcs)[z[8] :]:
-        del self.funcs[k]
-    trim_dict_int(self.lazyat, z[9])
-    self.dynsig = r.dynsig
-    self.ntag = r.ntag
-    self.noneglobalpending = dict(r.nonepending)
-    self.elsebrks = [dict(b) for b in r.elsebrks]
-    self.gencallf = r.gencallf
-    self.gencall = r.gencall
-    self.declflag = r.declflag
-    self.exctree = r.exctree
-    self.ntdflts = dict(r.ntdflts)
-    self.clsann = r.clsann
-    if r.clsann < 0:
-        self.clsannfiles = {}  # (made with clsann: class_value_annotated)
-    self.clsused = dict(r.clsused)
-    self.qret = dict(r.qret)
-    self.qholes = {}
-    for k in r.qholes:
-        self.qholes[k] = list(r.qholes[k])
-    self.qforward = dict(r.qforward)
-    self.qused = dict(r.qused)
-    self.qroot = dict(r.qroot)
-    self.guessed = dict(r.guessed)
-    self.gkk = dict(r.gkk)
-    self.origin = dict(r.origin)
-    self.twin_of = dict(r.twin_of)
-    self.twin_set = {}
-    for k in r.twin_set:
-        self.twin_set[k] = list(r.twin_set[k])
-    for i in range(len(r.fns)):
-        f = r.fns[i]
-        f.lastikey = r.lastikey[i]
-        f.mayd = r.mayd[i]
-        f.keyread = r.keyread[i]
-        f.idnames = dict(r.idnames[i])
-        f.stk = r.stk[i]
-        f.stknames = dict(r.stknames[i])
-    for i in range(len(r.cls)):
-        r.cls[i].specs = dict(r.specs[i])
-        r.cls[i].nspec = r.nspec[i]
 
 
 def gen_join_reads(self, keys: list[str]) -> None:

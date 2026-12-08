@@ -620,6 +620,8 @@ def gen_isinst(self, t: str, c: Node) -> int:
         return 1 if t.startswith(c.s + "[") else 0
     if c.s == "type" and (t == "exctype" or is_clsval(t)):
         return 1  # (a class object is a type)
+    if c.s == "type" and self.enum_view_class(t) != "":
+        return 1  # (an enum class as a value, its EnumType object: CPython's EnumType derives from type, #1927)
     if is_excname(c.s) and t != "exc" and not (t in self.classes and self.classes[t].exc != ""):
         return 0  # (a value that is no exception, such as a class object, is no instance of one)
     if c.s == "type" and t.startswith("fn[b:"):
@@ -1446,6 +1448,10 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
             r = self.rt(f"pys_file_{n.s}", "i64" if n.s == "closed" else "ptr", [f"ptr {o.v}"])
             return self.num_cmp('!=', Val(r, "int"), Val('0', "int")) if n.s == "closed" else Val(r, "str")
         ev = self.enum_view_class(o.t)
+        if ev != "" and n.s in ["__name__", "__qualname__", "__module__"]:
+            # (an enum class as a value, its EnumType object: the class's own names, as C.<name>
+            # reads them, once the object has been evaluated)
+            return Val(self.sconst(own_name(ev) if n.s == "__name__" else self.refl_type_name(ev, n.s)), "str")
         if ev != "" and n.s not in self.classes[o.t].ftypes and n.s not in self.classes[o.t].methods and n.s in self.classes[ev].fdefault:
             # (an enum class as a value, its EnumType object, held by a variable, a field or a class
             # attribute: a member, an alias or another class attribute of the class its type names,

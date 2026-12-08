@@ -1957,9 +1957,22 @@ def gen_for_(self, n: Node, hide: list[str], arg: IterArg | None = None) -> None
                     self.notnone(v, "TypeError: 'NoneType' object is not reversible")
                     self.for_rrange(tgt, self.range_fields(v), body, hide, arg)
                     return
-                if fn == "reversed" and v.t in self.classes and v.t not in self.nts and "__reversed__" in self.classes[v.t].methods:
+                if fn == "reversed" and v.t in self.nts and "__len__" in self.classes[v.t].methods and "__reversed__" not in self.classes[v.t].methods:
+                    # (a NamedTuple whose class defines __len__: CPython's sequence protocol, as tuple
+                    # has no __reversed__. It takes that __len__ once, then the fields from n - 1
+                    # down; past the fields, the first IndexError ends it with none. The loop steps
+                    # back through the list of the first n fields, which share a type, as the
+                    # fields of a tuple it steps through must)
+                    self.notnone(v, "TypeError: 'NoneType' object is not reversible")
+                    size = self.objlen(Val(v.v, v.t))
+                    fields = self.as_list(v, "reversed")
+                    within = self.num_cmp("<=", size, Val(str(len(self.classes[v.t].fields)), "int"))
+                    cut = Val(self.select(within.v, size, Val("0", "int")), "int")
+                    v = self.expr(mk("slice", "", a.line, [self.vnode(fields), mk("int", "0", a.line, []), self.vnode(cut)]), "")
+                if fn == "reversed" and v.t in self.classes and "__reversed__" in self.classes[v.t].methods:
                     # (CPython calls __reversed__, whose iterator the loop steps through forwards;
-                    # a __reversed__ that yields makes a generator the loop owns)
+                    # a __reversed__ that yields makes a generator the loop owns; a NamedTuple's
+                    # class's too, as CPython's reversed() takes it before tuple's sequence protocol)
                     self.gencall = ""
                     seq = self.obj_iter(v, "TypeError: 'NoneType' object is not reversible", "", "__reversed__")
                     own = self.owned_gen(seq, a)
