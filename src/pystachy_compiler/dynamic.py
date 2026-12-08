@@ -1400,7 +1400,9 @@ def dyn_xown(self, c: str) -> list[str]:
     # do not compile for an Any value
     if c == BYTEARRAYC:
         return [BYTEARRAYC, "bytes"]
-    if dyn_xdeque(self, c) or dyn_xlib(self, c, "_weakref$ReferenceType", "_pystachy_weakref.py"):
+    if dyn_xdeque_kin(self, c):
+        return ["collections$deque"]
+    if dyn_xlib(self, c, "_weakref$ReferenceType", "_pystachy_weakref.py"):
         return [self.tmpl_of(c)]
     if dyn_xmap(self, c):
         return ["dict[dyn,dyn]", "collections$defaultdict", "collections$OrderedDict", "collections$Counter", "_pystachy_mappingproxy$mappingproxy"]
@@ -1420,6 +1422,26 @@ def dyn_xdeque(self, c: str) -> bool:
     return dyn_xlib(self, c, "collections$deque", "collections/__init__.py")
 
 
+def dyn_xdeque_kin(self, c: str) -> bool:
+    # does class c compare as lib's deque does (dyn_xdeque): it is that deque, or a program's
+    # subclass of it that takes every comparison method from lib, as CPython's deque_richcompare
+    # serves a subclass that defines none. A subclass that defines one keeps its own cases
+    if c not in self.classes:
+        return False
+    if dyn_xdeque(self, c):
+        return True
+    x = self.classes[c].base
+    while x in self.classes and not dyn_xdeque(self, x):
+        x = self.classes[x].base
+    if x not in self.classes:
+        return False
+    ms = self.classes[c].methods
+    for m in XCMP:
+        if m in ms and not lib_source(ms[m].node.line, self.libdir, "collections/__init__.py"):
+            return False
+    return True
+
+
 def dyn_xmap(self, c: str) -> bool:
     # is c one of lib's mappings, whose == compares a dict's items: lib/collections' (dict_class)
     # or mappingproxy (types.MappingProxyType), or a specialization of one
@@ -1427,10 +1449,12 @@ def dyn_xmap(self, c: str) -> bool:
 
 
 def dyn_xkind(self, c: str, m: str) -> bool:
-    # does dispatcher @dyn.cmp.<c>.<m> compare items (dyn_xequal): the == of lib's deque or one of
-    # its mappings, which dyn_xbody asks for == and for != alone. Any other method of theirs, an
-    # ordering, keeps the cases of its own body
-    return m == "__eq__" and (dyn_xdeque(self, c) or dyn_xmap(self, c))
+    # does dispatcher @dyn.cmp.<c>.<m> compare items: the == of lib's deque or one of its mappings
+    # (dyn_xequal), which dyn_xbody asks for == and for != alone, or a deque's ordering
+    # (dyn_xorder). A mapping's ordering keeps the cases of its own body
+    if m == "__eq__":
+        return dyn_xdeque_kin(self, c) or dyn_xmap(self, c)
+    return m in XCMP[2:] and dyn_xdeque_kin(self, c)
 
 
 def dyn_xitems(self, c: str, x: str) -> str:
@@ -1439,7 +1463,7 @@ def dyn_xitems(self, c: str, x: str) -> str:
     # the field _mapping of a mappingproxy, which has no method that gives its dict: a program
     # holding the proxy must not reach it), or the counts of a Counter and another one that are
     # not zero (_counts()), else ""
-    if dyn_xdeque(self, c):
+    if dyn_xdeque_kin(self, c):
         return "_items"
     if not dyn_xmap(self, c):
         return ""
@@ -1479,15 +1503,27 @@ def dyn_xsame(self, a: Val, b: Val) -> Val:
     return self.cmp2("==", a, b)
 
 
-def dyn_xpeer(self, c: str, x: str) -> bool:
-    # does == of lib's deque or mapping c have a case for an object of boxed class x: another of
-    # its kind (dyn_xown) with another layout, a deque of other items or a mapping of another
-    # class or of other items, whose items dyn_xequal compares with c's
-    if dyn_xdeque(self, c) != dyn_xdeque(self, x) or dyn_xmap(self, c) != dyn_xmap(self, x):
+def dyn_xpeer(self, c: str, x: str, m: str) -> bool:
+    # does comparison m (dyn_xkind) of lib's deque or mapping c have a case for an object of boxed
+    # class x: another of its kind (dyn_xown) with another layout, a deque of other items or a
+    # mapping of another class or of other items, whose items dyn_xequal compares with c's, or
+    # whose items' boxes dyn_xorder orders against c's
+    if dyn_xdeque_kin(self, c) != dyn_xdeque_kin(self, x) or dyn_xmap(self, c) != dyn_xmap(self, x):
         return False
     a = dyn_xtype(self, c, x)
     b = dyn_xtype(self, x, c)
-    return a != "" and b != "" and dyn_xpair(self, a, b)
+    return a != "" and b != "" and (m != "__eq__" or dyn_xpair(self, a, b))
+
+
+def dyn_xorder(self, a: Val, b: Val, m: str) -> Val:
+    # ordering m of deque a and another deque b (dyn_xpeer): CPython's deque_richcompare orders
+    # their items as a list's do, each pair by its own methods. Each deque's items are a fresh
+    # list (deque._items()), whose items' boxes a new list holds (boxed_list_items): lists of any
+    # two layouts are ordered so
+    xs = [dyn_xread(self, a, b.t), dyn_xread(self, b, a.t)]
+    if self.drying == 0:
+        xs = [boxed_list_items(self, [v]) for v in xs]
+    return self.cmp2({"__lt__": "<", "__le__": "<=", "__gt__": ">", "__ge__": ">="}[m], Val(xs[0].v, "list[dyn]"), Val(xs[1].v, "list[dyn]"))
 
 
 def dyn_xequal(self, a: Val, b: Val) -> Val:
@@ -1640,6 +1676,12 @@ def gen_dyn_xbody(self, c: str) -> None:
                 # method's body for an Any operand, see dyn_xequal. Their != inverts ==, as their
                 # __ne__ methods do)
                 dyn_xpeers(self, c, "__eq__", a, b, k == 1)
+                self.place(nxt)
+                continue
+            if dyn_xkind(self, c, m):
+                # (a deque's ordering with another deque, which the guard above let through:
+                # their items, by the cases of dyn_xpeer, see dyn_xorder)
+                dyn_xpeers(self, c, m, a, b, False)
                 self.place(nxt)
                 continue
             if self.is_declined(key):
@@ -4270,7 +4312,7 @@ def gen_dyn_supports(self, c: str, key: str, dunder: str, nargs: int) -> bool:
         if self.derives(c, own) or self.derives(own, c):
             return False
         if dyn_xkind(self, own, dunder):
-            return dyn_xpeer(self, own, c)
+            return dyn_xpeer(self, own, c, dunder)
         method = self.classes[own].methods[dunder]
         canonical = method.ptypes[1] if method.ptypes[1] in self.classes else own
         expected = comparison_layout(self.classes[canonical])
@@ -4488,8 +4530,17 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         xouter = self.xtry
         self.xtry = attempt
         if dyn_xkind(self, receiver.t, dunder):
-            # (lib's deque or mapping and another of its kind, dyn_xpeer: their items)
-            same = dyn_xequal(self, receiver, x)
+            # (lib's deque or mapping and another of its kind, dyn_xpeer: their items. CPython asks
+            # a subclass on the right first, its reflected method: for lib's deque and a program's
+            # subclass of it, x's items come first, with the reflected operator)
+            first = receiver
+            second = x
+            m = dunder
+            if dyn_xdeque(self, receiver.t) and not dyn_xdeque(self, x.t):
+                first = x
+                second = receiver
+                m = {"__eq__": "__eq__", "__lt__": "__gt__", "__le__": "__ge__", "__gt__": "__lt__", "__ge__": "__le__"}[dunder]
+            same = dyn_xequal(self, first, second) if m == "__eq__" else dyn_xorder(self, first, second, m)
             dyn_xtry_end(self, xouter)
             self.ret_(Val(self.select(same.v, Val("1", "int"), Val("0", "int")), "int"))
             return
