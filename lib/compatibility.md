@@ -960,7 +960,8 @@ as it makes dataclasses and `NamedTuple` classes ([test](../tests/programs/libra
   [class attributes](../tests/programs/library/lib_enum_class_attr_value.py)). An enum class
   is a class to `isinstance(C, type)`, and its `__name__`, `__qualname__` and `__module__` are
   the class's, also held as an `Any` value
-  ([test](../tests/programs/classes/dynany_enum_class_names.py)). There `issubclass()` finds
+  ([test](../tests/programs/classes/dynany_enum_class_names.py)). There, and named or held
+  typed ([test](../tests/programs/classes/enum_class_issubclass.py)), `issubclass()` finds
   the enum classes it derives from, `int` for an `IntEnum` or `IntFlag` and `str` for a
   `StrEnum` ([test](../tests/programs/classes/dynany_enum_class_issubclass.py)), but no
   `IntEnum`, `StrEnum` or `ReprEnum` for a `C(int, Enum)` or `C(str, Enum)`, as in CPython
