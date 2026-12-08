@@ -4043,8 +4043,10 @@ def issub_named(self, n: Node) -> str:
 def issub_class(self, n: Node) -> str:
     # the class that issubclass()'s argument n is, where its static type tells which: an enum class
     # with members (whose EnumType object a value of that type is: enum_view_class), a class
-    # named (issub_named) or a builtin class (builtins.<b>); "" else
-    t = self.dry(n)
+    # named (issub_named) or a builtin class (builtins.<b>); "" else. Its type is remembered for
+    # the statement (dyn_dry): the call is decided before it is compiled, and a dry run of a call
+    # holding it compiles it again, so that each level of nested calls multiplied the work
+    t = self.dyn_dry(n)
     if self.enum_view_class(t) != "":
         return self.enum_view_class(t)
     b = self.refl_builtin_class(t)
@@ -4081,8 +4083,11 @@ def issub_enum_known(self, a: Node, c: Node) -> bool:
     # class, and classes issub_class knows (c, or each item of its tuple c): issub_known decides
     # it. (The first argument a class named or held otherwise: class_value_issub)
     items = c.kids if c.kind == "tuple" else [c]
-    if len(items) == 0 or any(x.kind == "starred" or x.kind == "tuple" or issub_class(self, x) == "" for x in items):
+    if len(items) == 0 or any(x.kind == "starred" or x.kind == "tuple" for x in items):
         return False
-    first = issub_class(self, a)
-    views = [x for x in [a] + items if self.enum_view_class(self.dry(x)) != ""]
-    return (first.startswith("builtins.") or self.enum_view_class(self.dry(a)) != "") and len(views) > 0
+    t = self.dyn_dry(a)
+    if self.enum_view_class(t) == "" and self.refl_builtin_class(t) == "":
+        return False
+    if any(issub_class(self, x) == "" for x in items):
+        return False
+    return self.enum_view_class(t) != "" or any(self.enum_view_class(self.dyn_dry(x)) != "" for x in items)
