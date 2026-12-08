@@ -203,6 +203,8 @@ def prepare(cmd: str, source: str, me: str, home: str, dirs: list[str], llvm: st
         reason = "compiler diagnostics requested"
     elif os.getenv("PYSTACHY_DYNAMIC_ANY_FALLBACK", "") == "1":
         reason = "dynamic Any fallback requested"  # (its warnings come from the frontend: diagnostics.Fallback)
+    elif os.getenv("PYSTACHY_OPT_IN", "") != "":
+        reason = "whole-program opt-in requested"  # (the frontend checks its value: diagnostics.opt_in_setting)
     elif any(os.getenv(k, "") != "" for k in BUILD_ENV):
         reason = "custom build environment"
     elif not os.path.exists("/proc/cpuinfo") or not os.path.isfile("/usr/bin/ld"):

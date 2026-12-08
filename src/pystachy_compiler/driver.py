@@ -313,6 +313,11 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # program that compiles without it compiles as before.
     fallback = os.getenv("PYSTACHY_DYNAMIC_ANY_FALLBACK", "") == "1"
     FORCEDYN.clear()
+    # PYSTACHY_OPT_IN: opt-ins for every module of the program, as if its source began with their
+    # comments (diagnostics.OPTIN, Loader.pragmas, #1208)
+    bad = diagnostics.opt_in_setting(os.getenv("PYSTACHY_OPT_IN", ""))
+    if bad != "":
+        fail(bad, 0)
     facts = Facts()
     lambdas = LAMBDAS[0]
     libs = len(LIBS)

@@ -1073,6 +1073,7 @@ are required before promotion. `make verify` keeps the standard tier.
 | `PYSTACHY_IRCHECK=1` | Verify typed IR before lowering and after transforming passes |
 | `PYSTACHY_IRFX=1` | Print function effect summaries to stderr |
 | `PYSTACHY_DYNAMIC_ANY_FALLBACK=1` | Compile a module whose code is rejected again with [dynamic `Any`](dynamic-any.md#falling-back-to-dynamic-any), with a warning; bypasses the program cache |
+| `PYSTACHY_OPT_IN` | Opt every module of the program in, as if its source began with the comments: `dynamic-any`, `python-int` or both, comma-separated, adding `lib` for Pystachy's own `lib/` modules; see [opting in a whole program](dynamic-any.md#opting-in-a-whole-program). Bypasses the program cache |
 | `PYSTACHY_OPT` | Disable named optimizations with `-name`, comma-separated, or all with `-all`; see [IR passes](typed-ir.md#optimizations) |
 | `PYSTACHY_JIT_INLINE=N` | IR-line threshold for JIT user-function inlining, including the recursion entry helper; `0` disables it (the scalar recursion helpers remain inlined) |
 | `PYSTACHY_JIT_OPT=1\|2` | `1` (default) runs the JIT tier's cleanup over the program; `2` runs LLVM's `-O2` pipeline in its place, which takes longer at each launch (no `PYSTACHY_JIT_INLINE` budget applies) |
