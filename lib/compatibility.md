@@ -2432,9 +2432,8 @@ others. A name the module lacks is a compile-time error
   ([deviation](../tests/deviations/lib_inspect_name_not_ascii.py)).
 - **Annotations that are classes.** `formatannotation()` writes a builtin class as CPython does
   ([test](../tests/programs/library/lib_inspect_annotation.py)), and a class of the program where
-  it is a value, in a module that opts in. An enum class is an object of `EnumType` here, which
-  does not know its module: formatting it raises `NotImplementedError`
-  ([deviation](../tests/deviations/lib_inspect_enum_annotation.py)). Typing forms and generic
+  it is a value, in a module that opts in, and an enum class
+  ([test](../tests/programs/library/lib_inspect_enum_annotation.py)). Typing forms and generic
   aliases (`list[int]`) are no values, so CPython's formatting of them is left out, as is
   `formatannotationrelativeto()`.
 - **Copies are made by name.** A class of the program can derive from `Parameter` or `Signature`
