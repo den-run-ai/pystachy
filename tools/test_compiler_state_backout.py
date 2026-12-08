@@ -24,9 +24,13 @@ negative control (--ungated) takes the mark there all the same, which must diffe
 With --all, as tests/verify.sh's backout-I groups run it, each program is checked in every mode
 (--admit and --decl with --state) against one plain compile, and the report counts each mode's
 programs; a mode that differs names itself.
+
+Each compile is forked from a server that has imported the compiler and compiled nothing; it must
+report what a new process reports (--fresh).
 """
 import ast
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -188,6 +192,42 @@ class Backout(unittest.TestCase):
         done = backout("--report", "out.json", PROGRAMS[0])
         self.assertEqual(done.returncode, 2)
         self.assertIn("--report needs --all", done.stderr)
+
+    def test_forked_compile_reports_as_a_new_process(self):
+        # (status, IR, messages, back-outs, state, marks and fields at mark A: a plain compile, an
+        # admission taken back, and a round from mark A against a restart, with its control)
+        sys.path.insert(0, str(TOOL.parent))
+        import compiler_state_backout as tool
+        runs = [("plain", ADMITS[0], False, False, {}), ("backout", ADMITS[0], True, False, {"admit": True}),
+                ("backout", DECLS[0], True, False, {"decl": True}), ("restart", DECLS[0], True, False, {"decl": True}),
+                ("backout", DECLS[0], True, True, {"decl": True})]
+        for how, path, state, control, flags in runs:
+            forked = tool.run(how, path, state, control, fresh=False, **flags)
+            self.assertEqual(forked, tool.run(how, path, state, control, fresh=True, **flags), (how, path, control, flags))
+            self.assertTrue(forked["ir"], (how, path, forked["status"]))
+
+    def test_crashed_or_hung_compile_differs_alone(self):
+        # (a child that fails, or that the parent kills, reports nothing; the server, which runs no
+        # thread of its own, forks the next compile as before)
+        sys.path.insert(0, str(TOOL.parent))
+        import compiler_state_backout as tool
+        import multiprocessing.forkserver
+        tool.server()
+        server = multiprocessing.forkserver._forkserver._forkserver_pid
+        if os.path.isdir(f"/proc/{server}/task"):
+            self.assertEqual(len(os.listdir(f"/proc/{server}/task")), 1)
+        # (--state without --admit or --decl: the child exits at its arguments, before any report)
+        crashed = tool.run("plain", DECLS[0], True, False)
+        self.assertTrue(crashed["status"].startswith("no report (exit 2): "), crashed["status"])
+        saved = tool.TIMEOUT
+        try:
+            tool.TIMEOUT = 0.001
+            hung = tool.run("plain", DECLS[0], False, False)
+        finally:
+            tool.TIMEOUT = saved
+        self.assertEqual(hung["status"], "no report (killed after 0.001 s): ", hung["status"])
+        self.assertTrue(tool.run("plain", DECLS[0], False, False)["ir"])
+        self.assertEqual(multiprocessing.forkserver._forkserver._forkserver_pid, server)
 
     def test_carried_fields_are_the_ones_normalizing_leaves(self):
         # (a field that normalizing leaves and no round carries fails its program: "no round
