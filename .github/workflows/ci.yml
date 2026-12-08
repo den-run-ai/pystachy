@@ -138,12 +138,14 @@ jobs:
       - name: LLVM 18 toolchain
         env:
           VERIFY_GROUP: ${{ matrix.group }}
-        # Only the sanitizer and BLAS jobs need the extra verification packages.
+        # Only the sanitizer and BLAS jobs need the extra verification packages. The runner images
+        # ship the sanitizer runtime, so only benchmarks' BLAS check reaches apt and its mirror.
         # New groups keep the full setup until their dependencies have been checked.
         run: |
           case "$VERIFY_GROUP" in
             hosted|native-[012]|native-aot-[0123]|opt-off-[012]|python-free-[0123]|gc-self|gc-ir-[012]|gc-jit-[01]|gc-aot-[012]|runtime-cache|dynany-optin-[012]|python-int-optin-[012]|contracts|scaling|backout-[0-7]|safety-0|opt-in)
               tools/setup.sh --minimal ;;
+            ubsan-[0-4]|safety-1) tools/setup.sh --sanitizer ;;
             *) tools/setup.sh --verify ;;
           esac
 
@@ -285,8 +287,7 @@ jobs:
       - name: Runtime ABI and GC root checker controls
         if: matrix.group == 'gc-jit-0' && matrix.machine == 'x86_64'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libclang-rt-18-dev
+          tools/setup.sh --sanitizer
           # Generated-code ASan controls run in x86 gc-jit-0 (full) or safety-1 (PRs).
           PYSTACHY_CACHE_TEST_LLVM="$PYSTACHY_LLVM" python3 - <<'PY'
           from pathlib import Path
@@ -364,7 +365,7 @@ jobs:
       - name: Generated user and runtime ASan controls
         if: matrix.machine == 'x86_64' && ((github.event_name == 'pull_request' && matrix.group == 'safety-1') || (github.event_name != 'pull_request' && matrix.group == 'gc-jit-0'))
         run: |
-          sudo apt-get update && sudo apt-get install -y libclang-rt-18-dev
+          tools/setup.sh --sanitizer
           python3 -m unittest discover -s tools -p test_runtime_asan.py -v
 
       - name: Sanitized shared and object JIT linkage controls
@@ -523,8 +524,7 @@ jobs:
       - name: Runtime ABI and GC root checker controls
         if: matrix.worker == 1
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libclang-rt-18-dev
+          tools/setup.sh --sanitizer
           # Generated-code ASan controls run in x86 gc-jit-0 (full) or safety-1 (PRs).
           PYSTACHY_CACHE_TEST_LLVM="$PYSTACHY_LLVM" python3 - <<'PY'
           from pathlib import Path
