@@ -144,6 +144,11 @@ applies. Bytes case methods remain ASCII-only.
   conversion (`"%d items"`), raises `TypeError`; CPython formats with it
   ([deviation](../../tests/deviations/union_percent_format.py)). A number there takes the
   remainder, and a str without a conversion raises CPython's own `TypeError`.
+- **`reversed()` of a NamedTuple calls `__len__` once.** Where its class defines `__len__`
+  but not `__reversed__`, `list()`, `tuple()` and `sorted()` of that `reversed()` take no
+  length hint from it, while CPython's ask the iterator for one, which calls `__len__` again.
+  The items are the same
+  ([deviation](../../tests/deviations/namedtuple_reversed_len_hint.py)).
 - **Hash callbacks can repeat.** `dict.fromkeys(set_of_objects)` recomputes user
   hashes; CPython reuses the set's hashes. `cache()`/`lru_cache()` may hash an
   argument more than once per call; CPython does so once.

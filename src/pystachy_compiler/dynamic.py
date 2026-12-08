@@ -3778,6 +3778,8 @@ def gen_dyn_body(self, key: str) -> None:
         # does not define, as CPython's tuple methods give them: such an operand runs as that tuple
         o = dyn_nt_tuple(self, o, own)
         ps[0] = o
+    if key == "reversed":
+        dyn_nt_len_reversed(self, f, o)
     t = Val(self.dyn_typeof(o), "dyntype")
     if key in ["get.__name__", "get.__qualname__", "get.__module__"]:
         hit = self.label()
@@ -3951,6 +3953,27 @@ def dyn_nt_tuple(self, v: Val, own: str) -> Val:
     self.incoming(ph, fields.v, got)
     self.incoming(ph, v.v, kept)
     return Val(self.phi(ph), DYN)
+
+
+def dyn_nt_len_reversed(self, f: FnInfo, o: Val) -> None:
+    # reversed() of a boxed NamedTuple whose class defines __len__ but not __reversed__ (nor
+    # __getitem__, which a NamedTuple may not define here): CPython's sequence protocol, as tuple
+    # has no __reversed__. It takes that __len__ once (len()'s checks: a negative one raises), then
+    # reads the tuple's items from n - 1 down; where n is past the fields, the first read raises
+    # the IndexError that ends it, so it yields none
+    for c in [x for x in self.dynclasses if x in self.nts and "__len__" in self.classes[x].methods and "__reversed__" not in self.classes[x].methods and "__getitem__" not in self.classes[x].methods]:
+        hit = self.label()
+        nxt = self.label()
+        self.cbr(self.ptr_cmp("==", Val(self.dyn_typeof(o), "dyntype"), Val(self.dyntypes[c], "dyntype")).v, hit, nxt)
+        self.place(hit)
+        n = self.dyn_len(o)
+        fields = self.dyn_call(self.dyn_dispatcher("ntfields", [DYN], DYN, ""), [o])
+        within = self.num_cmp("<=", n, Val(str(len(self.classes[c].fields)), "int"))
+        m = Val(self.select(within.v, n, Val("0", "int")), "int")
+        line = self.line
+        head = self.expr(mk("slice", "", line, [self.vnode(fields), mk("int", "0", line, []), self.vnode(m)]), "")
+        self.dyn_return(f, self.dyn_call(self.dyn_dispatcher("reversed", [DYN], DYN, "__reversed__"), [head]))
+        self.place(nxt)
 
 
 def dyn_nt_fields_arm(self, f: FnInfo, c: str, x: Val) -> None:

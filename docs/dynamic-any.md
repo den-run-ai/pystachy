@@ -710,7 +710,7 @@ cleanup and yielded mutable values.
 | `for`, membership fallback, `any()`, `all()` and reductions | Consume items lazily. `__contains__` takes precedence over iteration. |
 | `zip()` | Takes one item of each argument in turn, as CPython does: a `__next__` cannot change an item already taken from an earlier argument. Stops at the first exhausted argument without advancing later ones. |
 | Builtin iterators | Retain their containers and observe mutations as they advance. They stay exhausted after first exhaustion; user iterators may resume after `StopIteration`. |
-| `reversed()` | Supports boxed lists, tuples, dicts, strings and ranges, and objects defining `__reversed__`. |
+| `reversed()` | Supports boxed lists, tuples, dicts, strings and ranges, and objects defining `__reversed__`. A NamedTuple whose class defines `__len__` but not `__reversed__` follows CPython's sequence protocol: that length, then its fields from the last of them ([test](../tests/programs/inference/dynany_namedtuple_reversed_len.py)). |
 | Range iteration | Uses constant storage even when the range is too large to materialize. |
 
 `list()` and list extension request the source's available `__len__` after obtaining
