@@ -639,8 +639,8 @@ holds no class raises CPython's `TypeError`, and a tuple of classes held as an `
 raises `NotImplementedError` (`tests/deviations/dynany_isinstance_any_tuple.py`). Its first
 argument may be an `Any` value too, tested as `issubclass(type(x), k)` answers
 (`tests/programs/inference/dynany_isinstance_held_class.py`, `dynany_isinstance_held_enum.py`).
-`type()` of an enum class derives from `type`, as CPython's `EnumType` does
-(`dynany_issubclass_enum_type.py`). Overrides of `__module__` and `__qualname__` must be fixed literal
+`type()` of every enum class, a flag class's too, is `EnumType`, which derives from `type`
+(`dynany_issubclass_enum_type.py`, `tests/programs/classes/dynany_enum_flag_enumtype.py`). Overrides of `__module__` and `__qualname__` must be fixed literal
 strings. Computed overrides or later writes to `__name__`, `__qualname__` or
 `__module__` are rejected for a stored class value, or raise `NotImplementedError`
 when reached through a dynamic type query.

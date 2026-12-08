@@ -392,6 +392,7 @@ def gen_refl_type_name(self, c: str, what: str) -> str:
         b = "NoneType" if c == "None" else "list" if is_list(c) else "dict" if is_dict(c) or is_kw(c) else "tuple" if is_tuple(c) or is_vtuple(c) else c[: c.find("[")] if is_set(c) else c
         return "builtins" if what == "__module__" else b
     if c in self.classes and self.classes[c].exc == "":
+        c = enum_type_of(self, c)
         ci = self.classes[c]
         q = shown(ci.origin if ci.origin != "" else c)
         if c.startswith("_pystachy_iterators$") or c == RANGEC or c == OBJECTC or c == BYTEARRAYC or c == COMPLEXC:
@@ -418,6 +419,7 @@ def gen_refl_record(self, c: str) -> str:
     # the field table (names in __dict__ order, descriptors, offsets: null until needed)
     if c in self.classes and self.classes[c].origin != "":
         c = self.classes[c].origin
+    c = enum_type_of(self, c)
     key = refl_record_key(self, c)
     name = "@pys.refl." + key
     if name in self.reflrecs:
@@ -442,9 +444,18 @@ def refl_record_key(self, c: str) -> str:
     # its Python class, a template's for its specializations, a builtin type's by its name
     if c in self.classes and self.classes[c].origin != "":
         c = self.classes[c].origin
+    c = enum_type_of(self, c)
     builtin = c not in self.classes or (dynamic_program() and (c == OBJECTC or c == RANGEC or c == BYTEARRAYC or c == COMPLEXC or c.startswith(ITERS + "$")))
     # (a stand-in's type, "%class:" with its module: by its dotted name, apart from a builtin's)
     return ("b." + (c[7:] if c.startswith("%class:") else self.refl_type_name(c, "__name__"))) if builtin else ("c." + c)
+
+
+def enum_type_of(self, c: str) -> str:
+    # the class whose reflection record names class c: lib's EnumType for its _FlagType, the class
+    # of a flag class as a value, since CPython has one EnumType, the class of every enum class
+    # (#1974). _FlagType and its specializations keep their own layouts (refl_layout_record)
+    o = self.classes[c].origin if c in self.classes and self.classes[c].origin != "" else c
+    return "enum$EnumType" if o == "enum$_FlagType" and "enum$EnumType" in self.classes else c
 
 
 def gen_refl_builtin_class(self, t: str) -> str:
@@ -1944,12 +1955,11 @@ def gen_refl_fields_table(self, c: str) -> str:
 
 def gen_refl_layout_record(self, c: str) -> str:
     # the record of exact class c itself (refl_record names a specialization by its template's,
-    # the class CPython has; a field table belongs to the specialization's own layout)
-    if c in self.classes and self.classes[c].origin != "":
+    # the class CPython has, and _FlagType by EnumType; a field table belongs to c's own layout)
+    if c in self.classes and (self.classes[c].origin != "" or enum_type_of(self, c) != c):
         name = "@pys.refl.c." + c
         if name not in self.reflrecs:
-            self.refl_record(self.classes[c].origin)
-            base = self.reflrecs["@pys.refl.c." + self.classes[c].origin]
+            base = self.reflrecs[self.refl_record(c)]
             d = Data("classrec", name)
             d.refs = [base.refs[0], base.refs[1], base.refs[2], "null", "null"]
             d.items = [base.items[0], Val("0", "int"), Val("0", "int")]

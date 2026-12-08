@@ -27,7 +27,7 @@ from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, own_name, owner, retoken, short
 from src.pystachy_compiler.patterns import nt_unpack_misfits
-from src.pystachy_compiler.reflection import RF_DATACLASS, comparison_dict_guard, refl_record_key, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
+from src.pystachy_compiler.reflection import RF_DATACLASS, comparison_dict_guard, enum_type_of, refl_record_key, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
 from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
 from src.pystachy_compiler.syntax import WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
 from src.pystachy_compiler.unions import LOGKEY
@@ -494,7 +494,7 @@ def gen_dyn_class_type(self, c: str) -> str:
     dt = Data("dyntype", name)
     # Hooks are attached once an operation needs them (dyn_dispatchers), so
     # merely boxing an object does not compile its unused protocol bodies.
-    dt.refs = [self.sconst(d), self.sconst(short(c)), base, "null", "null", "null"]
+    dt.refs = [self.sconst(d), self.sconst(short(enum_type_of(self, c))), base, "null", "null", "null"]  # (its class's name: EnumType for _FlagType)
     if len(ci.roles) > 1:
         # (pys_dyn_role_isa tests one secondary base: an Any box's isinstance() would miss the others)
         self.err(f"an object of class {short(c)}, with several secondary bases, as an Any value is not supported")
@@ -3955,6 +3955,19 @@ def gen_dyn_body(self, key: str) -> None:
         # tmpl_derives says: the box's DynType and its bases (DynType.base, which pys_dyn_isa's
         # derives follows) are searched for the template's DynRefl. Only immutable descriptor
         # metadata is read here; in particular not typevalue() of an unrelated value.
+        if enum_type_of(self, dunder) != dunder:
+            # (lib's _FlagType, whose specializations' DynRefl is EnumType's (#1974): its objects
+            # are the boxes of its specializations' DynTypes, as no class derives from it)
+            ftype = Val(self.dyn_typeof(o), "dyntype")
+            for c in [x for x in self.dynclasses if x in self.classes and self.classes[x].origin == dunder]:
+                fhit = self.label()
+                fmiss = self.label()
+                self.cbr(self.ptr_cmp("==", ftype, Val(self.dyntypes[c], "dyntype")).v, fhit, fmiss)
+                self.place(fhit)
+                self.ret_(Val("true", "bool"))
+                self.place(fmiss)
+            self.ret_(Val("false", "bool"))
+            return
         want = Val(self.scalar_cast("ptrtoint", Val(dyn_refl(self, dunder), "%ptr"), "int"), "int")
         start = Val(self.dyn_typeof(o), "dyntype")
         entry = self.cur
@@ -6532,7 +6545,7 @@ def dyn_refl(self, c: str) -> str:
     # (refl_record_key), without making the record. (Not in dynboxes, whose size numbers str boxes)
     name = "@dtr." + refl_record_key(self, c)
     if len([d for d in self.consts if d.name == name]) == 0:
-        o = self.classes[c].origin if c in self.classes and self.classes[c].origin != "" else c
+        o = enum_type_of(self, self.classes[c].origin if c in self.classes and self.classes[c].origin != "" else c)
         d = Data("dynrefl", name)
         d.refs = [self.sconst(self.refl_type_name(o, "__qualname__")), self.sconst(self.refl_type_name(o, "__module__"))]
         self.consts.append(d)
