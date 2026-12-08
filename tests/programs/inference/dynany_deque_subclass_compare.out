@@ -1,0 +1,17 @@
+< TypeError('<' not supported between instances of 'int' and 'str'); <= TypeError('<=' not supported between instances of 'int' and 'str'); > TypeError('>' not supported between instances of 'int' and 'str'); >= TypeError('>=' not supported between instances of 'int' and 'str'); == False; != True
+< TypeError('>' not supported between instances of 'int' and 'str'); <= TypeError('>=' not supported between instances of 'int' and 'str'); > TypeError('<' not supported between instances of 'int' and 'str'); >= TypeError('<=' not supported between instances of 'int' and 'str'); == False; != True
+< TypeError('<' not supported between instances of 'int' and 'str'); <= TypeError('<=' not supported between instances of 'int' and 'str'); > TypeError('>' not supported between instances of 'int' and 'str'); >= TypeError('>=' not supported between instances of 'int' and 'str'); == False; != True
+< TypeError('>' not supported between instances of 'int' and 'str'); <= TypeError('>=' not supported between instances of 'int' and 'str'); > TypeError('<' not supported between instances of 'int' and 'str'); >= TypeError('<=' not supported between instances of 'int' and 'str'); == False; != True
+< False; <= True; > False; >= True; == True; != False
+< False; <= True; > False; >= True; == True; != False
+< True; <= True; > False; >= False; == False; != True
+< True; <= True; > False; >= False; == False; != True
+< False; <= False; > True; >= True; == False; != True
+< True; <= True; > False; >= False; == False; != True
+< False; <= True; > False; >= True; == True; != False
+< False; <= True; > False; >= True; == True; != False
+< True; <= True; > False; >= False; == False; != True
+< TypeError('<' not supported between instances of 'D' and 'list'); <= TypeError('<=' not supported between instances of 'D' and 'list'); > TypeError('>' not supported between instances of 'D' and 'list'); >= TypeError('>=' not supported between instances of 'D' and 'list'); == False; != True
+< TypeError('<' not supported between instances of 'list' and 'D2'); <= TypeError('<=' not supported between instances of 'list' and 'D2'); > TypeError('>' not supported between instances of 'list' and 'D2'); >= TypeError('>=' not supported between instances of 'list' and 'D2'); == False; != True
+3 2
+[exit 0]

@@ -964,10 +964,20 @@ as it makes dataclasses and `NamedTuple` classes ([test](../tests/programs/libra
   the enum classes it derives from, `int` for an `IntEnum` or `IntFlag` and `str` for a
   `StrEnum` ([test](../tests/programs/classes/dynany_enum_class_issubclass.py)), but no
   `IntEnum`, `StrEnum` or `ReprEnum` for a `C(int, Enum)` or `C(str, Enum)`, as in CPython
-  ([test](../tests/programs/classes/dynany_enum_mixin_issubclass.py)), and `C.NAME`
+  ([test](../tests/programs/classes/dynany_enum_mixin_issubclass.py)); `issubclass(C, k)` of an
+  enum class named and a class `k` held as an `Any` value, or a tuple holding one, answers so
+  too ([test](../tests/programs/classes/dynany_enum_class_issubclass_value.py)), and `C.NAME`
   gives a member ([test](../tests/programs/classes/dynany_enum_class_members.py)), but an
   `IntEnum`, `IntFlag`, `StrEnum` or `Flag` class's member read so raises
   `NotImplementedError` ([deviation](../tests/deviations/dynany_enum_class_member_unboxed.py)).
+  So do calls and subscripts of an `IntEnum`, `IntFlag` or `StrEnum` class held so, and
+  `C.__members__` read so, where CPython gives a mappingproxy
+  ([deviation](../tests/deviations/dynany_enum_class_call_unboxed.py)); the program's other
+  calls and subscripts of `Any` values compile
+  ([test](../tests/programs/classes/dynany_enum_class_int_calls.py)). `type()` of a member is
+  its class, an `IntEnum`'s too ([test](../tests/programs/classes/dynany_enum_member_type_int.py)),
+  and `isinstance()` of a typed value and an enum class held as an `Any` value answers as
+  CPython's ([test](../tests/programs/classes/dynany_enum_class_isinstance.py)).
   `type[Color]` annotations and joining different enum class objects in one return remain
   unsupported.
 - An `IntEnum` member is no `int` here, nor a `StrEnum` member a `str`: each is an object of its
@@ -2419,9 +2429,9 @@ others. A name the module lacks is a compile-time error
   compile-time error ([error test](../tests/errors/library/lib_inspect_empty_call.py)).
 - **A kind is a member, not an int.** `Parameter("x", 1)` is a compile-time error, where CPython
   looks the member up ([error test](../tests/errors/library/lib_inspect_kind_int.py)), and the
-  [limits of `IntEnum` members](#enum) apply: a parameter held as an `Any` value does not give
-  its `kind`, which `isinstance(value, inspect.Parameter)` or a typed variable does
-  ([error test](../tests/errors/library/lib_inspect_any_kind.py)).
+  [limits of `IntEnum` members](#enum) apply: reading the `kind` of a parameter held as an `Any`
+  value raises `NotImplementedError`, where `isinstance(value, inspect.Parameter)` or a typed
+  variable gives it ([deviation](../tests/deviations/dynany_unboxable_result.py)).
 - **Parameters are a list.** `Signature()` and `Signature.replace()` take a `list[Parameter]` or
   `None`, where CPython takes any iterable
   ([error test](../tests/errors/library/lib_inspect_parameters_tuple.py)). `parameters` is a

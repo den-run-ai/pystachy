@@ -1,0 +1,11 @@
+False False True
+True True True
+True False False True
+read k
+read e
+read n
+False True
+True True
+TypeError issubclass() arg 2 must be a class, a tuple of classes, or a union
+TypeError issubclass() arg 2 must be a class, a tuple of classes, or a union
+[exit 0]

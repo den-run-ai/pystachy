@@ -404,6 +404,12 @@ names' limits on class objects and on new attributes stay
 typed `vars()` does not know, or of one holding a typed container that cannot become an `Any`
 value raise `NotImplementedError`, where CPython gives its `__dict__`
 ([cases](../../tests/deviations/dynany_vars_limits.py)).
+An operation through `Any` whose object's class gives a result that cannot become an `Any` value,
+such as a `__getitem__` returning a `dict[str, int]`, a typed list field or an `IntEnum` member,
+raises `NotImplementedError` where that object's case runs, where CPython gives the result; the
+operation on every other `Any` value compiles
+([case](../../tests/deviations/dynany_unboxable_result.py),
+[others](../../tests/programs/inference/dynany_unboxable_arm_others.py)).
 A sequence pattern of an `Any` subject does not match an object of a `deque` subclass whose class
 defines its own `__len__`, `__iter__` or `__getitem__`: CPython unpacks it through its iterator
 after `len()`, where items are read by index here, so it falls through to a later case

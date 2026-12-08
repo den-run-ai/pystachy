@@ -945,6 +945,12 @@ lookup happens before argument evaluation, as CPython's `LOAD_ATTR` does. Each
 class's case binds arguments to its own parameters as a typed call would; a
 callable field is read first and passed to `callv.<shape>`.
 
+A class's case whose result cannot become an `Any` value (a typed container, an `IntEnum`
+member) raises `NotImplementedError` where it runs, naming the operation and the result, where
+CPython gives the result. The dispatcher's other cases compile, so the same operation on every
+other `Any` value runs (`tests/deviations/dynany_unboxable_result.py`,
+`tests/programs/inference/dynany_unboxable_arm_others.py`).
+
 Dispatch also covers supported methods of list, dict, str, tuple, int, bool and
 float. Their positional arity errors happen after argument evaluation. Keywords
 are accepted where typed code accepts them, including `list.sort()` and
@@ -1007,7 +1013,16 @@ of different item types, and a mapping with a dict or with a mapping of another 
 type. Two `OrderedDict`s also compare the order of their keys, and two `Counter`s their counts,
 a missing count being zero (`dynany_deque_eq_items.py`, `dynany_deque_two_types.py`,
 `dynany_mapping_eq_dict.py`, `dynany_mapping_eq_mixed.py`, `dynany_mapping_any_items.py` and
-`dynany_mappingproxy_eq.py` in `tests/programs/inference/`). The compiler emits these cases
+`dynany_mappingproxy_eq.py` in `tests/programs/inference/`). Two deques also order their items as
+lists of their boxes, so a deque of ints is less than one of larger floats, and one of ints and
+one of strs raise the `TypeError` of the first pair of items that differ
+(`dynany_deque_order_items.py`). A program's subclass of `deque` compares as a deque by each
+comparison method it takes from `deque`, its `!=` too beside its own `==`, and by its own methods
+otherwise; one on the right of a library deque is asked first, with the reflected operator, as
+CPython asks a subclass. Where its own method returns `NotImplemented`, on either side, the
+deque's comparison then compares the items, and the method runs once
+(`dynany_deque_subclass_compare.py`, `dynany_deque_subclass_priority.py`,
+`dynany_deque_subclass_own_methods.py`, `dynany_deque_subclass_declines.py`). The compiler emits these cases
 itself, behind exact `DynType` guards: it does not compile the library methods' bodies for an
 `Any` operand, which would call the operand's typed storage through a dispatcher. Item layouts
 that `==` does not pair in a module that opts in, such as a mapping of typed lists and a dict
@@ -1345,11 +1360,17 @@ can still need an explicit `list[Any]` destination.
   its `EnumType` object, gives its members and its names, and `issubclass()` of
   it answers as CPython's; an `IntEnum`, `IntFlag`, `StrEnum` or `Flag` class's
   member read so raises `NotImplementedError`
-  ([enum classes](../lib/compatibility.md#enum)). `type()` of an `Enum` or `Flag`
-  member, typed or held in `Any`, is that `EnumType` object
-  ([test](../tests/programs/classes/dynany_enum_member_type.py)); of an `IntEnum`,
-  `IntFlag` or `StrEnum` member, whose members cannot be `Any` values, it is still
-  a plain class object, which is not the enum class.
+  ([enum classes](../lib/compatibility.md#enum)). `type()` of an enum member, typed
+  or held in `Any`, is that `EnumType` object
+  ([test](../tests/programs/classes/dynany_enum_member_type.py), [`IntEnum`](../tests/programs/classes/dynany_enum_member_type_int.py)),
+  and `isinstance()` of a typed value and that object answers as CPython's
+  ([test](../tests/programs/classes/dynany_enum_class_isinstance.py)). Calling or
+  subscripting an `IntEnum`, `IntFlag` or `StrEnum` class's object, whose members
+  cannot be `Any` values, and reading any enum class's `__members__` through it
+  raise `NotImplementedError`
+  ([deviation](../tests/deviations/dynany_enum_class_call_unboxed.py)); the
+  program's other calls and subscripts of `Any` values compile
+  ([test](../tests/programs/classes/dynany_enum_class_int_calls.py)).
 
 - `type()` of a `Callable` held in `Any` is the type of what the `Callable` was made
   from: `function` for a def, lambda or closure, `method` for a bound method,
