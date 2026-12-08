@@ -921,7 +921,7 @@ or CPython's `AttributeError`/`TypeError`:
 | `op<k>`, `iop<k>`, `un<k>` | Binary, in-place and unary arithmetic, with Python's reflected-method order |
 | `truth`, `str`, `len` | `__bool__`/`__len__`, `__str__`/`__repr__`, and `__len__` |
 | `format` | `__format__`, including an empty spec; otherwise `str()` for an empty spec or a class-naming `TypeError` |
-| `slice`, `module` | Slice operations with dynamic bounds and step; `type(x).__module__` |
+| `slice` | Slice operations with dynamic bounds and step |
 | `getitem`, `setitem`, `delitem`, `contains` | Container protocols |
 | `get.<a>`, `set.<a>` | Named fields, properties and methods; an instance method reads as a bound method, a builtin value's method as its builtin method |
 | `has.<m>.<n>`, `call.<m>.<shape>` | Method lookup followed by argument binding and a call |
@@ -1413,7 +1413,7 @@ A dynamic value points to an immutable 16-byte box, `{DynType *t, payload}`, in
 
 | Component | Contents |
 | --- | --- |
-| `DynType` | Python type identity (`kind`), `type(x).__name__` and the payload's physical descriptor (`desc`). Object types also record their `O<id>`, base DynType and method-dispatch flags (`DF_X`). |
+| `DynType` | Python type identity (`kind`), `type(x).__name__` and the payload's physical descriptor (`desc`). Object types also record their `O<id>`, base DynType, method-dispatch flags (`DF_X`) and facts of their class that compiled code reads as data instead of a dispatcher (`DF_DATACLASS`, `DF_NAMEDTUPLE`). Its last three words point to tables: `ops`, the class's `__iter__`, `__next__` and `__len__` callbacks, which `runtime.c` calls; `refl`, its Python class's `__qualname__` and `__module__` (`DynRefl`), one table that a template's specializations share; and `type`, its class object's box. The program fills `refl` and `type` only where a site reads them, and makes reflection records and class objects only for `type()`: `type()`, `__module__`, `__qualname__`, type identity and a class template's `isinstance()` (`dynany_type_words.py`). |
 | `payload` | Numeric bits for an in-range int, float or bool; the original pointer for a str, list, dict, tuple, set, frozenset or object. |
 | Wide integer payload | A pointer to immutable `Mpz` digits, with a second integer DynType using descriptor `j` and the same Python kind. |
 
@@ -1463,8 +1463,7 @@ Different function objects therefore have different IDs.
 Class objects use a distinct `DK_TYPE` and descriptor `Y`. Their payload is the
 existing immutable reflection record, shared by every representation of the same
 Python class. Their outer type is the metatype, never an instance layout. Class
-boxes and records reference only static constants; the runtime `DynType` layout is
-unchanged.
+boxes and records reference only static constants.
 
 Coverage: [dynany_fn_identity.py](../tests/programs/inference/dynany_fn_identity.py).
 

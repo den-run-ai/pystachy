@@ -10048,23 +10048,33 @@ def dhi(x: _rt.Ptr) -> _rt.Ptr:
 
 @_rt.inline
 @_rt.unchecked
+def dyn_ops(o: _rt.Ptr) -> _rt.Ptr:
+    # the DynOps of box o's class (its DynType's protocol callbacks), or null where it has none
+    return _rt.getp(dtype(o), "DynType.ops")
+
+
+@_rt.inline
+@_rt.unchecked
 def dyn_iter_hook(o: _rt.Ptr) -> _rt.Ptr:
-    # the compiled __iter__ of box o's class (its DynType's), or null: one place that reads it
-    return _rt.getp(dtype(o), "DynType.iter")
+    # the compiled __iter__ of box o's class (its DynOps'), or null: one place that reads it
+    ops = dyn_ops(o)
+    return _rt.nil() if _rt.null(ops) else _rt.getp(ops, "DynOps.iter")
 
 
 @_rt.inline
 @_rt.unchecked
 def dyn_next_hook(o: _rt.Ptr) -> _rt.Ptr:
     # the compiled __next__ of box o's class, or null
-    return _rt.getp(dtype(o), "DynType.next")
+    ops = dyn_ops(o)
+    return _rt.nil() if _rt.null(ops) else _rt.getp(ops, "DynOps.next")
 
 
 @_rt.inline
 @_rt.unchecked
 def dyn_len_hook(o: _rt.Ptr) -> _rt.Ptr:
     # the compiled __len__ of box o's class, or null
-    return _rt.getp(dtype(o), "DynType.len")
+    ops = dyn_ops(o)
+    return _rt.nil() if _rt.null(ops) else _rt.getp(ops, "DynOps.len")
 
 
 @_rt.unchecked

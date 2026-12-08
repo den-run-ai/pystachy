@@ -2175,7 +2175,14 @@ I pys_ceil(double d);
 I pys_obj_eq(I c, I a, I b);
 I pys_obj_cmp(I c, I op, I a, I b);   /* (and pys_obj_repr, which runtime.py's repr calls) */
 typedef struct DynType DynType;   /* (see dynamic values) */
-struct DynType { I kind; Str *desc; Str *name; I cls; const DynType *base; I flags; Dyn *(*iter)(Dyn *); Dyn *(*next)(Dyn *); I (*len)(Dyn *); };
+/* A class's protocol callbacks (null where its class lacks the operation), which a DynType's ops
+   points to; refl points to its Python class's names, one table that a template's specializations
+   share, and type to its class object's constant box. Compiled code reads refl and type, which are
+   null in runtime.c's own DynTypes and until a site needs them */
+typedef struct { Dyn *(*iter)(Dyn *); Dyn *(*next)(Dyn *); I (*len)(Dyn *); } DynOps;
+typedef struct { Str *qual, *mod; } DynRefl;
+struct DynType { I kind; Str *desc; Str *name; I cls; const DynType *base; I flags; const DynOps *ops; const DynRefl *refl; const Dyn *type; };
+#define DOP(o, f) ((o)->t->ops ? (o)->t->ops->f : 0)   /* o's class's callback f, or null */
 struct Dyn { const DynType *t; I v; };
 _Static_assert(sizeof(Dyn) == 16, "a dynamic value's box is gc_box's 16 bytes");
 typedef struct DynIter DynIter;
@@ -2882,9 +2889,12 @@ I pys_rt_htuple(I *t, I n, const char *e, I each);   /* tuplehash */
    payload descriptor. An int's, a float's and a bound method's box is its
    identity for `is` and id() (pys_dyn_id), other values' their payload's (#797). */
 enum { DK_NONE, DK_BOOL, DK_INT, DK_FLOAT, DK_STR, DK_LIST, DK_DICT, DK_TUPLE, DK_OBJ, DK_FUNC, DK_ITER, DK_GEN, DK_TYPE, DK_SET, DK_FSET };
-enum { DF_EQ = 1, DF_CMP = 2, DF_HASH = 4, DF_BOXID = 8, DF_NE = 16, DF_X = 32, DF_ITER = 64, DF_BIG = 128, DF_ROLE = 256 };   /* a class's ==, ordering, hash and != run the program's
+enum { DF_EQ = 1, DF_CMP = 2, DF_HASH = 4, DF_BOXID = 8, DF_NE = 16, DF_X = 32, DF_ITER = 64, DF_BIG = 128, DF_ROLE = 256,
+       DF_DATACLASS = 512, DF_NAMEDTUPLE = 1024 };   /* a class's ==, ordering, hash and != run the program's
                                                                      helpers; a box of this type is its own identity (a bound method's);
-                                                                     the class's comparison methods take a value of any type (dobj) */
+                                                                     the class's comparison methods take a value of any type (dobj);
+                                                                     DF_DATACLASS and DF_NAMEDTUPLE are facts of the class that compiled
+                                                                     code reads (dynamic.py's dyn_type_flag) */
 #define DSTR(id, lit) static struct { I len; uint64_t h; I c1; char s[sizeof lit]; } id = {sizeof lit - 1, 0, sizeof lit, lit}
 DSTR(dd_none, "?s"); DSTR(dd_bool, "b"); DSTR(dd_int, "i"); DSTR(dd_bigint, "j"); DSTR(dd_float, "f"); DSTR(dd_str, "s");
 DSTR(dd_list, "LA"); DSTR(dd_intlist, "Li"); DSTR(dd_dict, "DAA"); DSTR(dd_tuple, "VA");
@@ -3061,9 +3071,9 @@ DTYPE(dt_listrev, DK_ITER, dd_iter, dn_listrev); DTYPE(dt_dictrev, DK_ITER, dd_i
 DTYPE(dt_reverse, DK_ITER, dd_iter, dn_reverse); DTYPE(dt_rangeiter, DK_ITER, dd_iter, dn_rangeiter);
 DTYPE(dt_setiter, DK_ITER, dd_iter, dn_setiter);
 /* These wrappers are user-code boundaries, also tracked by check_runtime.py. */
-static Dyn *dyn_user_iter(Dyn *o) { return o->t->iter(o); }
-static Dyn *dyn_user_next(Dyn *o) { return o->t->next(o); }
-static I dyn_user_len(Dyn *o) { return o->t->len(o); }
+static Dyn *dyn_user_iter(Dyn *o) { return o->t->ops->iter(o); }
+static Dyn *dyn_user_next(Dyn *o) { return o->t->ops->next(o); }
+static I dyn_user_len(Dyn *o) { return o->t->ops->len(o); }
 /* runtime.py's: a new iterator of o (zeroed: from the first item, or the last where reverse), the
    iterators' DynTypes by number, and the calls of a class's __iter__ and __next__ */
 DynIter *pys_rt_dyniter_new(Dyn *o, I reverse) { DynIter *it = pys_alloc(sizeof(DynIter)); it->o = o; it->reverse = reverse; return it; }

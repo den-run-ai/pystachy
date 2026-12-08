@@ -65,7 +65,7 @@ def cause(gen, retry):
         return "identity"
     if any(key not in gen.xnot for key in gen.newx) or gen.declined_here > 0:
         return "decline"
-    if any(key not in gen.xwant for key in gen.newwant):
+    if any(key not in gen.xwant for key in gen.newwant) or gen.wanted_here > 0:
         return "narrowing"
     if len(gen.newhints) > 0:
         return "join"
@@ -200,7 +200,7 @@ def observe(compile_it):
             else:
                 last.update(final_state(gen, loaders[-1] if loaders else None))
             raise
-        if named and diagnostics.TRIAL and (gen.declined_here > 0 or len(gen.newx) > 0):
+        if named and diagnostics.TRIAL and (gen.declined_here > 0 or gen.wanted_here > 0 or len(gen.newx) > 0):
             # (the attempt declined where admitted hierarchies may have made it fail: the driver
             # starts again without them)
             named.clear()

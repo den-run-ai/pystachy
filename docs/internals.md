@@ -90,8 +90,10 @@ pass is discarded, not rolled back for reuse, with one exception. Where an optio
 from the state its compile started from (`Gen.tried`): `Gen.tried_back` takes back what the
 body called, compiled, specialized, declared and decided, the global and placeholder types it
 gave and its syntax writes, and the pass goes on. A body that made a class or a function this
-cannot take back restarts the program as before. `tools/test_compiler_state_decline.py` checks
-that both compile the same IR. A body is compiled again the same way with the joins it found
+cannot take back restarts the program as before. A body whose error asks for the narrowings of
+its `isinstance()` tests of class tuples (`Gen.xwant`) is compiled again the same way with them
+(`Gen.wanted_at`), where its compile made the first read of each. `tools/test_compiler_state_decline.py`
+checks that both compile the IR of the restarts they replace. A body is compiled again the same way with the joins it found
 (`Gen.joins_again`), where it made the first read of each: every read of `Gen.hints` goes
 through `hint`, `hint_has` and `hint_scan`, which log the first read of each key and prefix,
 and the program's next pass would compile as this one did up to that read. The log keeps at

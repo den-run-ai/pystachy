@@ -85,7 +85,7 @@ class DiagnosticCaptureTests(unittest.TestCase):
 
     def generator(self, **changes):
         values = dict(retry_hierarchy=lambda msg: None, xtry="", newx={}, hints={}, newhints={}, final=False, making=[], recursive=[], line=4,
-                      ncand={}, xwant={}, xnot={}, newwant={}, curfn=None, fnkey=lambda f: f, clsused={}, newlate=False, declined_here=0,
+                      ncand={}, xwant={}, xnot={}, newwant={}, curfn=None, fnkey=lambda f: f, clsused={}, newlate=False, declined_here=0, wanted_here=0,
                       replaying=[])
         values.update(changes)
         generator = SimpleNamespace(**values)
