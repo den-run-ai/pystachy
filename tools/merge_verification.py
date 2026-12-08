@@ -61,6 +61,40 @@ HOSTED_SAMPLE_OF = 64
 HOSTED_IR_SHARDS = 2
 
 
+# The backout-I groups (tests/verify.sh) run tools/compiler_state_backout.py --all on the cases at
+# positions I modulo BACKOUT_SHARDS of the corpus in C order: in each mode of BACKOUT_MODES, every
+# case must compile the same. The tool is hosted and compares frontend IR, messages, status and state,
+# which no target changes (the compiler's PLATFORM is the system, and both are little-endian Linux):
+# the groups run on x86-64 alone, and an aarch64 merge requires the rest (X86_ONLY_GROUPS)
+BACKOUT_SHARDS = 8
+BACKOUT_STEPS = tuple(f"backout-{index}" for index in range(BACKOUT_SHARDS))
+BACKOUT_MODES = ("bodies", "admit", "decl")
+X86_ONLY_GROUPS = frozenset(BACKOUT_STEPS)
+
+
+def backout_cases(corpus_cases, index):
+    """How many of CORPUS_CASES cases shard INDEX of BACKOUT_SHARDS holds (tests/verify.sh's sample_cases)."""
+    return len(range(index, corpus_cases, BACKOUT_SHARDS))
+
+
+def validate_backout_step(step, sources, label):
+    """A backout-I step checked its whole shard, in every mode, and found every case the same."""
+    index = BACKOUT_STEPS.index(step["name"])
+    cases = backout_cases(integer(sources.get("corpus_cases"), f"{label}.sources.corpus_cases", 1), index)
+    report = step.get("backout")
+    if (integer(step.get("shard_index"), f"{label}.shard_index") != index or
+            integer(step.get("shard_count"), f"{label}.shard_count", 1) != BACKOUT_SHARDS or
+            integer(step.get("cases"), f"{label}.cases") != cases or cases < 1 or
+            not isinstance(report, dict) or integer(report.get("programs"), f"{label}.backout.programs") != cases or
+            not isinstance(report.get("modes"), dict) or tuple(report["modes"]) != BACKOUT_MODES):
+        raise ValueError(f"{label}: expected shard {index} of {BACKOUT_SHARDS}, its {cases} corpus cases, in modes {list(BACKOUT_MODES)}")
+    for mode, counts in report["modes"].items():
+        if (not isinstance(counts, dict) or integer(counts.get("programs"), f"{label}.{mode}.programs") != cases or
+                integer(counts.get("same"), f"{label}.{mode}.same") != cases):
+            raise ValueError(f"{label}: {mode}: every one of the shard's {cases} cases must compile the same")
+        integer(counts.get("backouts"), f"{label}.{mode}.backouts")
+
+
 def hosted_ir_cases(corpus_cases, index):
     """How many of CORPUS_CASES cases shard INDEX of HOSTED_IR_SHARDS holds (tests/verify.sh's sample_cases)."""
     return len(range(index, corpus_cases, HOSTED_IR_SHARDS))
@@ -445,6 +479,8 @@ def validate_report(report, group, expected, profile="full", selection=None):
                 raise ValueError(f"{label}: failed checks")
         if profile == "pr" and step["name"] in PR_SHARDED_STEPS:
             validate_pr_case_step(step, selection, label)
+        if step["name"] in BACKOUT_STEPS:
+            validate_backout_step(step, report.get("sources") if isinstance(report.get("sources"), dict) else {}, label)
     bootstrap = steps[0]
     if bootstrap.get("ir_identical") is not True or not re.fullmatch(
             r"[0-9a-f]{64}", str(bootstrap.get("ir_sha256", ""))):
@@ -491,8 +527,10 @@ def merge_reports(directory, groups, expected_commit=None, machine=None, subset=
         if machine and report.get("platform", {}).get("machine") != machine:
             raise ValueError(f"{group}: expected {machine} platform evidence")
         reports[group], paths[group] = report, path
+    # (an aarch64 merge leaves out the groups that x86-64 runs alone, and their steps)
+    alone = X86_ONLY_GROUPS & set(groups) if machine == "aarch64" else frozenset()
     wanted = [name for name in groups
-              if name != "all" and (subset is None or name in subset or name == "bootstrap")]
+              if name != "all" and name not in alone and (subset is None or name in subset or name == "bootstrap")]
     if set(reports) != set(wanted):
         if set(wanted) - set(reports):
             raise ValueError(f"missing report groups: {sorted(set(wanted) - set(reports))}")
@@ -638,7 +676,8 @@ def merge_reports(directory, groups, expected_commit=None, machine=None, subset=
     result["group"] = "pr" if profile == "pr" else "all" if subset is None else "subset"
     if profile == "pr":
         result["selection"] = selection
-    result["steps"] = [steps[name] for name in groups["all"] if subset is None or name in steps]
+    left = {step for name in alone for step in groups[name] if step != "bootstrap"}
+    result["steps"] = [steps[name] for name in groups["all"] if (subset is None and name not in left) or name in steps]
     maximum = round(max(timing["seconds"] for timing in timings), 3)
     critical_path = maximum
     if shared_bootstrap:
@@ -656,6 +695,8 @@ def merge_reports(directory, groups, expected_commit=None, machine=None, subset=
                                     "excludes queue, setup and artifact transfer"}
     if subset is not None:
         result["ci"]["subset"] = wanted
+    if alone:
+        result["ci"]["x86_64_only"] = sorted(alone)  # (run, and merged, with x86-64's report)
     return result
 
 

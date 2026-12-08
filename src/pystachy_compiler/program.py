@@ -2620,6 +2620,7 @@ def gen_admit_program(self, mods: list[Mod], own: list[Mod]) -> None:
     self.fact_read("uninferred")
     line = self.line
     writes = len(WRITES)
+    reads = [len(self.hintread), len(self.hintscan), self.hintn]
     while True:
         try:
             gen_prep_admit(self, mods, own)
@@ -2627,19 +2628,26 @@ def gen_admit_program(self, mods: list[Mod], own: list[Mod]) -> None:
         except NeedHierarchy:
             if not self.uninferred or self.normalfact != "" or not WRITING[0] or len(self.newhints) > 0 or len(self.newx) > 0 or len(self.newwant) > 0:
                 raise
-            gen_admission_back(self, line, writes)
+            gen_admission_back(self, line, writes, reads)
             if self.admitted_named:
                 self.admitted_here = True
                 diagnostics.TRIAL = True
 
 
-def gen_admission_back(self, line: int, writes: int) -> None:
+def gen_admission_back(self, line: int, writes: int, reads: list[int]) -> None:
     # what gen_prep_admit made, taken back to where it started (gen_admit_program): the syntax it
-    # rewrote (from writes, the length of the log there), and its fields as a new Gen has them, as
-    # nothing before admission writes these. It keeps hierarchies and admitted_named, which it
-    # added to. tools/compiler_state_backout.py --admit --state checks over the corpus that this
-    # is everything admission changes
+    # rewrote (from writes, the length of the log there), the first reads of joins' hints it
+    # logged (from reads: hintread's and hintscan's lengths and hintn there; bstorage_callable
+    # scans for callable items' joins, none in an attempt that started with no inferred fact), and
+    # its fields as a new Gen has them, as nothing before admission writes these. It keeps
+    # hierarchies and admitted_named, which it added to. tools/compiler_state_backout.py --admit
+    # --state checks over the corpus that this is everything admission changes
     undo_writes_to(writes)
+    for key in list(self.hintread)[reads[0]:]:
+        del self.hintread[key]
+    for prefix in list(self.hintscan)[reads[1]:]:
+        del self.hintscan[prefix]
+    self.hintn = reads[2]
     self.line = line
     self.classes = {}
     self.cnodes = {}
@@ -2660,8 +2668,9 @@ def gen_admission_back(self, line: int, writes: int) -> None:
 def gen_prep_admit(self, mods: list[Mod], own: list[Mod]) -> None:
     # Prepare's admission of the program's classes, after its normalizing of mods: each class's
     # ClassInfo, its problems and tag, the templates and the class hierarchies it admits
-    # (admit_named_hierarchies), which it reads from Gen.hierarchies; it reads no join, decline
-    # or narrowing, which declarations (gen_prep_declare) read first
+    # (admit_named_hierarchies), which it reads from Gen.hierarchies; it reads no decline or
+    # narrowing, which declarations (gen_prep_declare) read first, and no join but callable
+    # items' (bstorage_callable), whose first read the log keeps (gen_admission_back)
     self.fact_read("hierarchies")
     class_counts: dict[str, int] = {}
     for m in mods:

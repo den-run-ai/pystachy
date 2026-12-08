@@ -801,6 +801,10 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         return self.class_value_issub(self.dyn_class_object(klass) if klass.t == "dyn" else klass, args[1])
     if name == "issubclass" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw" and args[0].kind != "starred" and args[1].kind != "starred" and issub_enum_known(self, args[0], args[1]):
         return issub_enum(self, args[0], args[1])
+    if name == "issubclass" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw" and args[0].kind != "starred" and args[1].kind != "starred" and self.dyn_policy(self.line) and self.enum_view_class(self.dry(args[0])) != "" and any(self.dry(x) == "dyn" for x in (args[1].kids if args[1].kind == "tuple" else [args[1]])):
+        # issubclass(C, k) of an enum class C, its EnumType object, and k an Any value or a tuple
+        # holding one: as of an Any value holding C, which k is read after (#1959)
+        return self.dyn_class_issub(self.dyn_box(self.expr(args[0], "")), args[1])
     if name == "isinstance" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw":
         # decided by the static types, or by whether it is None (an optional value, an object)
         v = self.expr(args[0], "")

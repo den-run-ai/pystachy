@@ -26,6 +26,7 @@ from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, own_name, owner, retoken, short
+from src.pystachy_compiler.patterns import nt_unpack_misfits
 from src.pystachy_compiler.reflection import RF_DATACLASS, comparison_dict_guard, refl_record_key, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
 from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
 from src.pystachy_compiler.syntax import WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
@@ -62,6 +63,8 @@ DF_DATACLASS = 512
 DF_NAMEDTUPLE = 1024
 # the comparisons the program's @o.x.<class> runs with any value, by their op codes (+ 1: dyn_xhelper)
 XCMP: list[str] = ["__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__"]
+# each comparison method's reflected one, which CPython asks of the other operand
+XREFLECT: dict[str, str] = {"__eq__": "__eq__", "__ne__": "__ne__", "__lt__": "__gt__", "__le__": "__ge__", "__gt__": "__lt__", "__ge__": "__le__"}
 XOPS: list[str] = ["==", "!=", "<", "<=", ">", ">="]
 # the operator codes of pys_dyn_binop and pys_dyn_unary (divmod() runs as a binary operator does:
 # a's __divmod__, else b's __rdivmod__, else the numbers' own)
@@ -1400,7 +1403,9 @@ def dyn_xown(self, c: str) -> list[str]:
     # do not compile for an Any value
     if c == BYTEARRAYC:
         return [BYTEARRAYC, "bytes"]
-    if dyn_xdeque(self, c) or dyn_xlib(self, c, "_weakref$ReferenceType", "_pystachy_weakref.py"):
+    if dyn_xdeque_kin(self, c):
+        return ["collections$deque"]
+    if dyn_xlib(self, c, "_weakref$ReferenceType", "_pystachy_weakref.py"):
         return [self.tmpl_of(c)]
     if dyn_xmap(self, c):
         return ["dict[dyn,dyn]", "collections$defaultdict", "collections$OrderedDict", "collections$Counter", "_pystachy_mappingproxy$mappingproxy"]
@@ -1420,6 +1425,34 @@ def dyn_xdeque(self, c: str) -> bool:
     return dyn_xlib(self, c, "collections$deque", "collections/__init__.py")
 
 
+def dyn_xdeque_base(self, c: str) -> bool:
+    # does class c hold a deque's items: lib's deque (dyn_xdeque), or a program's subclass of it
+    if c not in self.classes:
+        return False
+    x = c
+    while x in self.classes and not dyn_xdeque(self, x):
+        x = self.classes[x].base
+    return x in self.classes
+
+
+def dyn_xdeque_lib(self, c: str, m: str) -> bool:
+    # does comparison method m of class c compare as lib's deque does: c holds a deque's items
+    # (dyn_xdeque_base) and takes m from lib, as CPython's deque_richcompare serves a subclass
+    # that does not define m. A method the program defines keeps its own cases
+    if not dyn_xdeque_base(self, c):
+        return False
+    if dyn_xdeque(self, c):
+        return True
+    ms = self.classes[c].methods
+    return m in ms and lib_source(ms[m].node.line, self.libdir, "collections/__init__.py")
+
+
+def dyn_xdeque_kin(self, c: str) -> bool:
+    # does class c take all six comparison methods from lib's deque (dyn_xdeque_lib), so that
+    # each of them declines a value that is no deque (dyn_xown)
+    return all(dyn_xdeque_lib(self, c, m) for m in XCMP)
+
+
 def dyn_xmap(self, c: str) -> bool:
     # is c one of lib's mappings, whose == compares a dict's items: lib/collections' (dict_class)
     # or mappingproxy (types.MappingProxyType), or a specialization of one
@@ -1427,10 +1460,69 @@ def dyn_xmap(self, c: str) -> bool:
 
 
 def dyn_xkind(self, c: str, m: str) -> bool:
-    # does dispatcher @dyn.cmp.<c>.<m> compare items (dyn_xequal): the == of lib's deque or one of
-    # its mappings, which dyn_xbody asks for == and for != alone. Any other method of theirs, an
-    # ordering, keeps the cases of its own body
-    return m == "__eq__" and (dyn_xdeque(self, c) or dyn_xmap(self, c))
+    # does dispatcher @dyn.cmp.<c>.<m> compare items: the == of lib's deque or one of its mappings
+    # (dyn_xequal), which dyn_xbody asks for == and for != alone, or a deque's ordering
+    # (dyn_xorder). A mapping's ordering keeps the cases of its own body
+    if m == "__eq__":
+        return dyn_xdeque_lib(self, c, m) or dyn_xmap(self, c)
+    if m == "__ne__":
+        # (a deque subclass's own __eq__ leaves lib's __ne__ comparing items, not inverting it;
+        # lib's deque has one of its own where a subclass defines == or != (dyn_xne))
+        return (not dyn_xdeque_lib(self, c, "__eq__") and dyn_xdeque_lib(self, c, m)) or dyn_xne(self, c)
+    return m in XCMP[2:] and dyn_xdeque_lib(self, c, m)
+
+
+def dyn_xne(self, c: str) -> bool:
+    # does != of lib's deque c have its own dispatcher (@dyn.cmp.<c>.__ne__), not one that inverts
+    # the answer of ==: a program's subclass of a deque defines __eq__ or __ne__, which, on the
+    # right, answers that operator alone first (dyn_xreflect)
+    if not dyn_xdeque(self, c):
+        return False
+    return any(dyn_xdeque_base(self, k) and not dyn_xdeque(self, k) and not (dyn_xdeque_lib(self, k, "__eq__") and dyn_xdeque_lib(self, k, "__ne__")) for k in self.classes)
+
+
+def dyn_xreflect(self, x: Val, a: Val, m: str) -> None:
+    # comparison m of object x of a program's deque subclass, which defines m, with lib's deque a:
+    # x's method, as the runtime asks a reflected one (dobj: @o.x.<class>, its op + 10 that does not
+    # decline at once, dyn_xdefer), and its status where it answers (0 or 1) or cannot compile
+    # (3). Where it declines (2), the code that follows compares a's items with x's, as CPython's
+    # deque_richcompare does then
+    c = Ins("call", "int", f"@o.x.{x.t}")
+    c.a = [Val(str(XCMP.index(m) + 11), "int"), x, self.dyn_box(a)]
+    self.put(c, 1)
+    status = Val(tmpname(c.r[0]), "int")
+    answered = self.label()
+    declined = self.label()
+    self.cbr(self.num_cmp("==", status, Val("2", "int")).v, declined, answered)
+    self.place(answered)
+    self.ret_(status)
+    self.place(declined)
+
+
+def dyn_xdefers(self, c: str, m: str) -> bool:
+    # does program class c, a subclass of a deque, define comparison method m itself, which lib's
+    # deque asks first where c's object is on its right (dyn_xreflect)
+    return dyn_xdeque_base(self, c) and not dyn_xdeque(self, c) and self.dyn_xmethod(c, m) and not dyn_xdeque_lib(self, c, m)
+
+
+def dyn_xdefer(self, c: str, m: str, b: Val) -> None:
+    # @o.x.<c>'s method m (dyn_xdefers) where the runtime asks it first, its object on the left: for
+    # box b holding a deque of lib's own class, return 2 at once, so that the runtime asks that
+    # deque's reflected method, which asks this one and then compares items (dyn_xreflect), and
+    # this one runs once. A deque class boxed only after this helper is compiled has no test here:
+    # this method then runs again before the items, only where it declined
+    r = XREFLECT[m]
+    ls = [k for k in self.classes if dyn_xdeque(self, k) and k in self.dyntypes and not self.derives(c, k) and dyn_xkind(self, k, r) and dyn_xpeer(self, k, c, r)]
+    if len(ls) == 0:
+        return
+    t = Val(self.dyn_typeof(b), "dyntype")
+    for k in ls:
+        hit = self.label()
+        go = self.label()
+        self.cbr(self.ptr_cmp("==", t, Val(self.dyntypes[k], "dyntype")).v, hit, go)
+        self.place(hit)
+        self.ret_(Val("2", "int"))
+        self.place(go)
 
 
 def dyn_xitems(self, c: str, x: str) -> str:
@@ -1439,7 +1531,7 @@ def dyn_xitems(self, c: str, x: str) -> str:
     # the field _mapping of a mappingproxy, which has no method that gives its dict: a program
     # holding the proxy must not reach it), or the counts of a Counter and another one that are
     # not zero (_counts()), else ""
-    if dyn_xdeque(self, c):
+    if dyn_xdeque_base(self, c):
         return "_items"
     if not dyn_xmap(self, c):
         return ""
@@ -1479,15 +1571,27 @@ def dyn_xsame(self, a: Val, b: Val) -> Val:
     return self.cmp2("==", a, b)
 
 
-def dyn_xpeer(self, c: str, x: str) -> bool:
-    # does == of lib's deque or mapping c have a case for an object of boxed class x: another of
-    # its kind (dyn_xown) with another layout, a deque of other items or a mapping of another
-    # class or of other items, whose items dyn_xequal compares with c's
-    if dyn_xdeque(self, c) != dyn_xdeque(self, x) or dyn_xmap(self, c) != dyn_xmap(self, x):
+def dyn_xpeer(self, c: str, x: str, m: str) -> bool:
+    # does comparison m (dyn_xkind) of lib's deque or mapping c have a case for an object of boxed
+    # class x: another of its kind (dyn_xown) with another layout, a deque of other items or a
+    # mapping of another class or of other items, whose items dyn_xequal compares with c's, or
+    # whose items' boxes dyn_xorder orders against c's
+    if dyn_xdeque_base(self, c) != dyn_xdeque_base(self, x) or dyn_xmap(self, c) != dyn_xmap(self, x):
         return False
     a = dyn_xtype(self, c, x)
     b = dyn_xtype(self, x, c)
-    return a != "" and b != "" and dyn_xpair(self, a, b)
+    return a != "" and b != "" and (m not in ["__eq__", "__ne__"] or dyn_xpair(self, a, b))
+
+
+def dyn_xorder(self, a: Val, b: Val, m: str) -> Val:
+    # ordering m of deque a and another deque b (dyn_xpeer): CPython's deque_richcompare orders
+    # their items as a list's do, each pair by its own methods. Each deque's items are a fresh
+    # list (deque._items()), whose items' boxes a new list holds (boxed_list_items): lists of any
+    # two layouts are ordered so
+    xs = [dyn_xread(self, a, b.t), dyn_xread(self, b, a.t)]
+    if self.drying == 0:
+        xs = [boxed_list_items(self, [v]) for v in xs]
+    return self.cmp2({"__lt__": "<", "__le__": "<=", "__gt__": ">", "__ge__": ">="}[m], Val(xs[0].v, "list[dyn]"), Val(xs[1].v, "list[dyn]"))
 
 
 def dyn_xequal(self, a: Val, b: Val) -> Val:
@@ -1530,6 +1634,20 @@ def dyn_xpeers(self, c: str, m: str, a: Val, b: Val, inv: bool) -> None:
         flip = Val(self.scalar("xor", [result, Val("1", "int")]), "int")
         result = Val(self.select(self.num_cmp("<", result, Val("2", "int")).v, flip, result), "int")
     self.ret_(result)
+
+
+def dyn_xdeque_guard(self, c: str, own: list[str], m: str, b: Val) -> None:
+    # where deque subclass c defines some comparison methods (no dyn_xown guard for its class),
+    # method m that it takes from lib still declines box b that holds no deque, None included,
+    # before anything calls it: CPython's deque_richcompare returns NotImplemented for it
+    if len(own) > 0 or not dyn_xdeque_lib(self, c, m) or dyn_xdeque(self, c):
+        return
+    go = self.label()
+    decline = self.label()
+    self.cbr(self.dyn_test(b, ["collections$deque"]), go, decline)
+    self.place(decline)
+    self.ret_(Val("2", "int"))
+    self.place(go)
 
 
 def dyn_xdict(self, a: Val, b: Val) -> None:
@@ -1603,7 +1721,19 @@ def gen_dyn_xbody(self, c: str) -> None:
             continue
         hit = self.label()
         nxt = self.label()
-        self.cbr(self.num_cmp("==", op, Val(str(k + 1), "int")).v, hit, nxt)
+        if m == XCMP[k] and dyn_xdefers(self, c, m):
+            # (a deque subclass's own method, which lib's deque asks with op + 10 (dyn_xreflect),
+            # and which the runtime's op declines at once for such a deque, dyn_xdefer)
+            asked = self.label()
+            mine = self.label()
+            self.cbr(self.num_cmp("==", op, Val(str(k + 11), "int")).v, hit, asked)
+            self.place(asked)
+            self.cbr(self.num_cmp("==", op, Val(str(k + 1), "int")).v, mine, nxt)
+            self.place(mine)
+            dyn_xdefer(self, c, m, b)
+            self.br(hit)
+        else:
+            self.cbr(self.num_cmp("==", op, Val(str(k + 1), "int")).v, hit, nxt)
         self.place(hit)
         if self.dyn_xmethod(c, m):
             method = self.classes[c].methods[m]
@@ -1611,6 +1741,7 @@ def gen_dyn_xbody(self, c: str) -> None:
                 self.ret_(Val("3", "int"))
                 self.place(nxt)
                 continue
+            dyn_xdeque_guard(self, c, own, m, b)
             ps = method.ptypes
             adapt = len(ps) == 2 and ps[1] != "" and ps[1] != DYN and method.deco == ""
             takes = self.dyn_isa(b, ps[1]) if adapt else ""
@@ -1634,12 +1765,20 @@ def gen_dyn_xbody(self, c: str) -> None:
                         self.ret_(Val(self.select(r, Val("1", "int"), Val("0", "int")), "int"))
                 self.place(dynamic)
             key = f"{c}.{m}" + (":dynamic" if adapt else "")
-            if k < 2 and dyn_xkind(self, c, "__eq__"):
+            if k < 2 and dyn_xkind(self, c, "__eq__") and (k == 0 or not dyn_xdeque_base(self, c) or dyn_xdeque_lib(self, c, "__ne__")) and not (k == 1 and dyn_xne(self, c)):
                 # (lib's deque or mapping and another of its kind, which the guard above let
                 # through: their items, by the cases of dyn_xpeer and dyn_xdict, and not the
                 # method's body for an Any operand, see dyn_xequal. Their != inverts ==, as their
-                # __ne__ methods do)
+                # __ne__ methods do; a deque subclass's own __ne__ keeps its body, and lib's deque
+                # has its own case for != where a subclass's own method answers it, dyn_xne)
                 dyn_xpeers(self, c, "__eq__", a, b, k == 1)
+                self.place(nxt)
+                continue
+            if dyn_xkind(self, c, m):
+                # (a deque's ordering with another deque, which the guard above let through:
+                # their items, by the cases of dyn_xpeer, see dyn_xorder; or the != of a deque
+                # subclass that defines its own == only, dyn_xkind)
+                dyn_xpeers(self, c, m, a, b, False)
                 self.place(nxt)
                 continue
             if self.is_declined(key):
@@ -3735,7 +3874,7 @@ def gen_dyn_body(self, key: str) -> None:
         self.place(miss)
         self.ret_(Val("false", "bool"))
         return
-    if key == "enumclass" or key == "enumsubv" or key.startswith("enumsub."):
+    if key == "enumclass" or key == "enumbox" or key == "enumsubv" or key.startswith("enumsub."):
         dyn_enum_class_issub(self, key, o, ps)
         return
     if key.startswith("isinstance."):
@@ -3803,6 +3942,24 @@ def gen_dyn_body(self, key: str) -> None:
             self.cbr(self.ptr_cmp("==", Val(self.dyn_typeof(o), "dyntype"), Val(self.dyntypes[c], "dyntype")).v, hit, nxt)
             self.place(hit)
             self.ret_(Val("false", "bool"))
+            self.place(nxt)
+        self.ret_(Val("true", "bool"))
+        return
+    if key.startswith("ntunpack."):
+        # (no class's own operation: CPython's ValueError where a sequence pattern of the key's
+        # items besides any star (".star") unpacks the fields of an object whose class's __len__
+        # let it match (nt_unpack_misfits); true else)
+        spec = key[len("ntunpack.") :]
+        star = spec.endswith(".star")
+        n = int(spec[: -len(".star")] if star else spec)
+        for c in nt_unpack_misfits(self, self.dynclasses, n, star):
+            hit = self.label()
+            nxt = self.label()
+            self.cbr(self.ptr_cmp("==", Val(self.dyn_typeof(o), "dyntype"), Val(self.dyntypes[c], "dyntype")).v, hit, nxt)
+            self.place(hit)
+            k = len(self.classes[c].fields)
+            more = f"at least {n}" if star else f"{n}"
+            self.raise_("ValueError", self.sconst(f"too many values to unpack (expected {n})" if k > n else f"not enough values to unpack (expected {more}, got {k})"))
             self.place(nxt)
         self.ret_(Val("true", "bool"))
         return
@@ -4126,7 +4283,8 @@ def dyn_bound_call(self, f: FnInfo, key: str, ft: str, o: Val, args: list[Val]) 
 def dyn_enum_class_issub(self, key: str, o: Val, ps: list[Val]) -> None:
     # An enum class held as an Any value is its EnumType object (a _FlagType's, of a flag class),
     # one specialization's for each enum class (#1927). enumclass: whether box o holds one;
-    # enumsub.<c>: whether its enum class derives from class c (builtins.<b>: builtin class b,
+    # enumbox: its enum class's class box, as isinstance()'s second argument reads it, else o
+    # itself (#1940); enumsub.<c>: whether its enum class derives from class c (builtins.<b>: builtin class b,
     # a name no class of the program has); enumsubv:
     # from the class object box a1 holds, a class's record or an enum class's EnumType object,
     # where another value is no class (CPython's TypeError)
@@ -4140,12 +4298,14 @@ def dyn_enum_class_issub(self, key: str, o: Val, ps: list[Val]) -> None:
         self.place(hit)
         if key == "enumclass":
             self.ret_(Val("true", "bool"))
+        elif key == "enumbox":
+            self.ret_(self.refl_class_value(e))
         elif key == "enumsubv":
             dyn_enum_class_issub_value(self, e, views, o, ps[1])
         else:
             self.ret_(Val("true" if enum_class_derives(self, e, key[len("enumsub."):]) else "false", "bool"))
         self.place(rest)
-    self.ret_(Val("false", "bool"))
+    self.ret_(o if key == "enumbox" else Val("false", "bool"))
 
 
 def enum_class_derives(self, e: str, target: str) -> bool:
@@ -4214,6 +4374,19 @@ def dyn_enum_class_members(self, key: str, o: Val) -> None:
     t = Val(self.dyn_typeof(o), "dyntype")
     for x in views:
         e = self.enum_view_class(x)
+        if name == "__members__":
+            # (C.__members__ raises NotImplementedError, where CPython gives a mappingproxy of C's
+            # members by name: a mappingproxy as an Any value would compile its items() for every
+            # .items() of an Any value, which cannot box the list of typed tuples it makes, and a
+            # dict in its place would be no read-only view. Not CPython's AttributeError either,
+            # which getattr()'s default would take for a missing name (#1940))
+            hit = self.label()
+            rest = self.label()
+            self.cbr(self.ptr_cmp("==", t, Val(self.dyntypes[x], "dyntype")).v, hit, rest)
+            self.place(hit)
+            self.raise_("NotImplementedError", self.sconst(f"reading {own_name(e)}.__members__ through an Any value is not supported: read it from the class itself"))
+            self.place(rest)
+            continue
         d = self.classes[e].fdefault.get(name)
         member = d is not None and d.kind in ["enummember", "enumalias"]
         # (a name neither C nor its EnumType object has: CPython's AttributeError of the class)
@@ -4500,7 +4673,7 @@ def gen_dyn_supports(self, c: str, key: str, dunder: str, nargs: int) -> bool:
         if self.derives(c, own) or self.derives(own, c):
             return False
         if dyn_xkind(self, own, dunder):
-            return dyn_xpeer(self, own, c)
+            return dyn_xpeer(self, own, c, dunder)
         method = self.classes[own].methods[dunder]
         canonical = method.ptypes[1] if method.ptypes[1] in self.classes else own
         expected = comparison_layout(self.classes[canonical])
@@ -4718,8 +4891,30 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         xouter = self.xtry
         self.xtry = attempt
         if dyn_xkind(self, receiver.t, dunder):
-            # (lib's deque or mapping and another of its kind, dyn_xpeer: their items)
-            same = dyn_xequal(self, receiver, x)
+            # (lib's deque or mapping and another of its kind, dyn_xpeer: their items. CPython asks
+            # a subclass on the right first, its reflected method: for lib's deque and a program's
+            # subclass of it that takes that method from lib, x's items come first, with the
+            # reflected operator; one that defines it answers first (dyn_xreflect), and where it
+            # declines, the deque's own method compares its items with x's)
+            first = receiver
+            second = x
+            m = dunder
+            if dyn_xdeque(self, receiver.t) and not dyn_xdeque(self, x.t):
+                reflected = XREFLECT[dunder]
+                if dyn_xdeque_lib(self, x.t, reflected):
+                    first = x
+                    second = receiver
+                    m = reflected
+                elif x.t in self.xobj and dyn_xdefers(self, x.t, reflected):
+                    dyn_xreflect(self, x, receiver, reflected)
+                else:
+                    dyn_xtry_end(self, xouter)
+                    self.ret_(Val("2", "int"))
+                    return
+            if m == "__ne__":
+                same = Val(self.scalar("xor", [dyn_xequal(self, first, second), Val("true", "bool")]), "bool")
+            else:
+                same = dyn_xequal(self, first, second) if m == "__eq__" else dyn_xorder(self, first, second, m)
             dyn_xtry_end(self, xouter)
             self.ret_(Val(self.select(same.v, Val("1", "int"), Val("0", "int")), "int"))
             return
@@ -4833,6 +5028,14 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         r = Val(self.truth(self.expr(mk("call", "", line, [mk("attr", dunder, line, [xn])] + an), "")), "bool")
     else:
         r = self.expr(mk("call", "", line, [mk("attr", dunder, line, [xn])] + an), "")
+    e = self.enum_view_class(x.t)
+    if e != "" and f.ret == DYN and not self.term and self.dyn_boxable(self.rec_type(r.t)) != "":
+        # (a member that an IntEnum's, StrEnum's or IntFlag's EnumType object gives by a call or a
+        # subscript, which cannot become an Any value: NotImplementedError at run time, as reading
+        # one is (dyn_enum_class_members), not a compile-time error, which would reject every
+        # program that holds the class in Any and calls or subscripts any Any value (#1940))
+        self.raise_("NotImplementedError", self.sconst(f"{dunder} of enum class {own_name(e)} through an Any value is not supported: {self.dyn_boxable(self.rec_type(r.t))}"))
+        return
     self.dyn_return(f, r)
 
 
@@ -5007,8 +5210,26 @@ def gen_dyn_return(self, f: FnInfo, r: Val) -> None:
         self.ret_(Val("null", "None"))
         return
     if f.ret == DYN and self.dyn_boxable(self.rec_type(r.t)) != "":
-        self.err(self.dyn_boxable(r.t))
+        # (a result that cannot become an Any value, of one case of a dispatcher that every Any
+        # value's operation of its kind calls: NotImplementedError where the case runs, rather than
+        # a compile-time error, which would reject the operation on lists, dicts and every other
+        # class's objects too (#1945))
+        why = self.dyn_boxable(r.t) if self.dyn_boxable(r.t) != "" else self.dyn_boxable(self.rec_type(r.t))
+        self.raise_("NotImplementedError", self.sconst(f"{dyn_op_name(self, f.name[4:])} through an Any value is not supported here: {why}"))
+        return
     self.ret_(self.dyn_box(r) if f.ret == DYN else self.coerce(r, f.ret))
+
+
+def dyn_op_name(self, key: str) -> str:
+    # the operation of dispatcher key, as NotImplementedError names it: an attribute read, a method
+    # call, or the special method or builtin it calls
+    if key.startswith("get."):
+        return f"reading .{key[4:]}"
+    if key.startswith("call."):
+        rest = key[5:]
+        return f"calling .{rest[: rest.find('.')] if '.' in rest else rest}()"
+    d = self.dynkeys[key] if key in self.dynkeys else ""
+    return d if d != "" else key
 
 
 def gen_dyn_builtin_methods(self, f: FnInfo, key: str, o: Val, args: list[Val]) -> None:
