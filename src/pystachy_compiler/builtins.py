@@ -776,9 +776,10 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
     if name == "issubclass" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw" and self.exc_classes(args[1]):
         # issubclass(t, C) of an exception class's class object t
         v = self.expr(args[0], "")
-        if is_clsval(unopt(v.t)) or self.enum_view_class(unopt(v.t)) != "":
+        if is_clsval(unopt(v.t)) or self.enum_view_class(unopt(v.t)) != "" or self.refl_builtin_class(unopt(v.t)) != "":
             # (an ordinary class's class object derives from no exception class, nor does an enum
-            # class with members, its EnumType object, whose bases are enum classes, int or str)
+            # class with members, its EnumType object, whose bases are enum classes, int or str,
+            # nor a builtin class such as int)
             self.isinst_reads(args[1])
             self.unwrap(v, "TypeError: issubclass() arg 1 must be a class")
             return Val("false", "bool")
@@ -799,8 +800,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         if klass.t == "dyn" and any(ci.node.line in ENUMCLASSES for ci in self.classes.values()):
             return self.dyn_class_issub(klass, args[1])  # (which may hold an enum class: class_values.py)
         return self.class_value_issub(self.dyn_class_object(klass) if klass.t == "dyn" else klass, args[1])
-    if name == "issubclass" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw" and args[0].kind != "starred" and args[1].kind != "starred" and issub_enum_known(self, args[0], args[1]):
-        return issub_enum(self, args[0], args[1])
+    if name == "issubclass" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw" and args[0].kind != "starred" and args[1].kind != "starred" and issub_static_known(self, args[0], args[1]):
+        return issub_static(self, args[0], args[1])
     if name == "issubclass" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw" and args[0].kind != "starred" and args[1].kind != "starred" and self.dyn_policy(self.line) and self.enum_view_class(self.dry(args[0])) != "" and any(self.dry(x) == "dyn" for x in (args[1].kids if args[1].kind == "tuple" else [args[1]])):
         # issubclass(C, k) of an enum class C, its EnumType object, and k an Any value or a tuple
         # holding one: as of an Any value holding C, which k is read after (#1959)
@@ -4044,37 +4045,48 @@ def issub_named(self, n: Node) -> str:
     return n.s if n.kind == "name" and n.s in self.classes and n.s not in self.ltype and is_clsval(self.dry(n)) else ""
 
 
+def issub_exception(self, n: Node) -> str:
+    # the exception class that name n names (exc:<name>), else ""
+    return "exc:" + n.s if n.kind == "name" and self.exc_classes(n) else ""
+
+
 def issub_class(self, n: Node) -> str:
     # the class that issubclass()'s argument n is, where its static type tells which: an enum class
     # with members (whose EnumType object a value of that type is: enum_view_class), a class
-    # named (issub_named) or a builtin class (builtins.<b>); "" else. Its type is remembered for
-    # the statement (dyn_dry): the call is decided before it is compiled, and a dry run of a call
-    # holding it compiles it again, so that each level of nested calls multiplied the work
+    # named (issub_named, issub_exception) or a builtin class (builtins.<b>); "" else. Its type is
+    # remembered for the statement (dyn_dry): the call is decided before it is compiled, and a dry
+    # run of a call holding it compiles it again, so that each level of nested calls multiplied the
+    # work
     t = self.dyn_dry(n)
     if self.enum_view_class(t) != "":
         return self.enum_view_class(t)
     b = self.refl_builtin_class(t)
     if b != "":
         return "builtins." + b[len("%class:") :]
+    if issub_exception(self, n) != "":
+        return issub_exception(self, n)
     return issub_named(self, n)
 
 
 def issub_known(self, a: str, c: str) -> bool:
     # does class a (issub_class's: an enum class with members or a builtin class) derive from
-    # class c: a builtin class from itself, object and (bool) int only
+    # class c: a builtin class from itself, object and (bool) int only, neither from an exception
+    # class
+    if c.startswith("exc:"):
+        return False
     if a.startswith("builtins."):
         return c == a or c == "builtins.object" or (a == "builtins.bool" and c == "builtins.int")
     return enum_class_derives(self, a, c)
 
 
-def issub_enum(self, a: Node, c: Node) -> Val:
-    # issubclass(a, c) of an enum class with members (its EnumType object) and classes the names
-    # tell, on either side (issub_enum_known): decided by the classes' bases (issub_known), once
+def issub_static(self, a: Node, c: Node) -> Val:
+    # issubclass(a, c) of an enum class with members (its EnumType object) or a builtin class and
+    # classes the names tell (issub_static_known): decided by the classes' bases (issub_known), once
     # both arguments are evaluated in order
     self.expr(a, "")
     items = c.kids if c.kind == "tuple" else [c]
     for item in items:
-        if issub_named(self, item) != "":
+        if issub_named(self, item) != "" or issub_exception(self, item) != "":
             self.isinst_reads(item)
         else:
             self.expr(item, "")
@@ -4082,16 +4094,14 @@ def issub_enum(self, a: Node, c: Node) -> Val:
     return Val("true" if any(issub_known(self, first, issub_class(self, item)) for item in items) else "false", "bool")
 
 
-def issub_enum_known(self, a: Node, c: Node) -> bool:
-    # does issubclass(a, c) take an enum class with members, its first argument one or a builtin
-    # class, and classes issub_class knows (c, or each item of its tuple c): issub_known decides
-    # it. (The first argument a class named or held otherwise: class_value_issub)
+def issub_static_known(self, a: Node, c: Node) -> bool:
+    # does issubclass(a, c) take an enum class with members or a builtin class, and classes
+    # issub_class knows (c, or each item of its tuple c): issub_known decides it. (The first
+    # argument a class named or held otherwise: class_value_issub)
     items = c.kids if c.kind == "tuple" else [c]
     if len(items) == 0 or any(x.kind == "starred" or x.kind == "tuple" for x in items):
         return False
     t = self.dyn_dry(a)
     if self.enum_view_class(t) == "" and self.refl_builtin_class(t) == "":
         return False
-    if any(issub_class(self, x) == "" for x in items):
-        return False
-    return self.enum_view_class(t) != "" or any(self.enum_view_class(self.dyn_dry(x)) != "" for x in items)
+    return all(issub_class(self, x) != "" for x in items)

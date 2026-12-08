@@ -667,7 +667,9 @@ and hash it by identity ([test](../../tests/programs/classes/class_values.py)).
   (`f = int; f("3")`), which prints, compares and hashes as its class object.
 - `isinstance(x, k)` and `issubclass(k, b)` take a class object `k`; `b` is a class object,
   names a class, or is a tuple of them ([test](../../tests/programs/classes/class_value_tests.py)).
-  A value of another type is an instance of no class of the program. Where `k` is any class's
+  A builtin class named as `k` (`issubclass(bool, int)`) derives from itself and `object`,
+  `bool` from `int` too, and from no class of the program or exception class
+  ([test](../../tests/programs/classes/builtin_class_issubclass.py)). A value of another type is an instance of no class of the program. Where `k` is any class's
   (`type[object]`), a value is an instance of its builtin class's class object, a `bool` of
   `int`'s too, `None` of `NoneType`'s and every value of `object`'s
   ([test](../../tests/programs/classes/class_value_builtin_isinstance.py)).
