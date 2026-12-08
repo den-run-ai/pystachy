@@ -276,7 +276,7 @@ def report(group, steps):
             step.update(shard_index=int(name[-1]), shard_count=merge.SHARDED_STEPS[name])
         if name in merge.SCALING_STEPS:
             step.update(shapes=merge.scaling_shapes()[int(name[-1])::2])
-        if name in merge.BACKOUT_STEPS:   # its sixth of the corpus, every case the same in each mode
+        if name in merge.BACKOUT_STEPS:   # its eighth of the corpus, every case the same in each mode
             cases = merge.backout_cases(CORPUS_CASES, int(name[-1]))
             step.update(shard_index=int(name[-1]), shard_count=merge.BACKOUT_SHARDS, cases=cases, backout={
                 "programs": cases, "modes": {mode: {"programs": cases, "same": cases, "backouts": 3}
@@ -592,7 +592,7 @@ class ContractTests(unittest.TestCase):
                 with self.subTest(shapes=wrong), self.assertRaisesRegex(ValueError, "every shape of tools/scaling.py"):
                     merge.merge_reports(directory, groups, COMMIT)
             path.write_text(original)
-            # each back-out shard checks its sixth of the corpus in every mode, and every case compiles the same
+            # each back-out shard checks its eighth of the corpus in every mode, and every case compiles the same
             path = directory / "verification-backout-1" / "verification.json"
             original = path.read_text()
             cases = merge.backout_cases(CORPUS_CASES, 1)

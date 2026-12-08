@@ -339,7 +339,7 @@ class LimitTests(unittest.TestCase):
         groups = {line.split()[0] for line in plan.splitlines()} - {"all", "bootstrap"}
         # (but the back-out checks, which compare the hosted frontend's IR and state: x86-64 runs
         # them alone, and the aarch64 merge leaves them out, merge_verification.X86_ONLY_GROUPS)
-        alone = {f"backout-{index}" for index in range(6)}
+        alone = {f"backout-{index}" for index in range(8)}
         self.assertLessEqual(alone, groups)
         job = workflows()["ci.yml"]["jobs"]["verification"]
         for event in ("push", "workflow_dispatch"):

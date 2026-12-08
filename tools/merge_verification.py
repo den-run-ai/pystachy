@@ -66,7 +66,7 @@ HOSTED_IR_SHARDS = 2
 # case must compile the same. The tool is hosted and compares frontend IR, messages, status and state,
 # which no target changes (the compiler's PLATFORM is the system, and both are little-endian Linux):
 # the groups run on x86-64 alone, and an aarch64 merge requires the rest (X86_ONLY_GROUPS)
-BACKOUT_SHARDS = 6
+BACKOUT_SHARDS = 8
 BACKOUT_STEPS = tuple(f"backout-{index}" for index in range(BACKOUT_SHARDS))
 BACKOUT_MODES = ("bodies", "admit", "decl")
 X86_ONLY_GROUPS = frozenset(BACKOUT_STEPS)

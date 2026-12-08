@@ -127,7 +127,7 @@
 #                  unicodeprobe checks code-point cache/locality, mutation and GC invalidation
 #                  bytescanprobe checks bounded delimiter scans, guard pages and bulk-work counts
 #                  floatprobe checks float-parser allocations and exact-terminator guard pages
-#   backout-0..5   tools/compiler_state_backout.py --all, on the cases at positions I modulo
+#   backout-0..7   tools/compiler_state_backout.py --all, on the cases at positions I modulo
 #                  BACKOUT_SHARDS of the corpus (sample_cases): a function body backed out, an admission
 #                  taken back and a round from mark A each compile as the compiler does, with the same
 #                  IR, messages, status and state (full profile only; hosted, so one architecture's)
@@ -154,7 +154,7 @@ ROOT=$(pwd)
 # this explicit profile and the independently reproduced sample; a PR report is never full evidence.
 PROFILE=${VERIFY_PROFILE:-full}
 case $PROFILE in
-  full) NATIVE_SHARDS=3; CONFIG_SHARDS=3; PYTHON_FREE_SHARDS=4; UBSAN_SHARDS=5; OPTIN_SHARDS=3; BACKOUT_SHARDS=6 ;;
+  full) NATIVE_SHARDS=3; CONFIG_SHARDS=3; PYTHON_FREE_SHARDS=4; UBSAN_SHARDS=5; OPTIN_SHARDS=3; BACKOUT_SHARDS=8 ;;
   pr) NATIVE_SHARDS=2; CONFIG_SHARDS=1; PYTHON_FREE_SHARDS=1; UBSAN_SHARDS=1; OPTIN_SHARDS=1; BACKOUT_SHARDS=0 ;;
   *) echo "verify: unknown profile: $PROFILE" >&2; exit 2 ;;
 esac
@@ -183,7 +183,7 @@ plan() {
     bootstrap) echo 'bootstrap' ;;
     # (in the order a run of all records them: the contracts' steps, as their lanes report them, after
     # the opt-in sweeps)
-    all) echo 'bootstrap tests-cpython tests-cpython-1 tests-native-0 tests-native-1 tests-native-2 tests-opt-off-0 tests-opt-off-1 tests-opt-off-2 runtime-cache python-free-0 python-free-1 python-free-2 python-free-3 ubsan-0 ubsan-1 ubsan-2 ubsan-3 ubsan-4 gc-self gc-ir-0 gc-ir-1 gc-ir-2 gc-jit-0 gc-jit-1 gc-aot-0 gc-aot-1 gc-aot-2 benchmarks example-cli dynany-optin-0 dynany-optin-1 dynany-optin-2 python-int-optin-0 python-int-optin-1 python-int-optin-2 annotation-widening check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit scaling-0 scaling-1 backout-0 backout-1 backout-2 backout-3 backout-4 backout-5' ;;
+    all) echo 'bootstrap tests-cpython tests-cpython-1 tests-native-0 tests-native-1 tests-native-2 tests-opt-off-0 tests-opt-off-1 tests-opt-off-2 runtime-cache python-free-0 python-free-1 python-free-2 python-free-3 ubsan-0 ubsan-1 ubsan-2 ubsan-3 ubsan-4 gc-self gc-ir-0 gc-ir-1 gc-ir-2 gc-jit-0 gc-jit-1 gc-aot-0 gc-aot-1 gc-aot-2 benchmarks example-cli dynany-optin-0 dynany-optin-1 dynany-optin-2 python-int-optin-0 python-int-optin-1 python-int-optin-2 annotation-widening check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit scaling-0 scaling-1 backout-0 backout-1 backout-2 backout-3 backout-4 backout-5 backout-6 backout-7' ;;
     hosted) echo 'bootstrap tests-cpython tests-cpython-1' ;;
     native-0) echo 'bootstrap tests-native-0' ;;
     native-1) echo 'bootstrap tests-native-1' ;;
@@ -225,15 +225,15 @@ plan() {
     contracts) echo 'bootstrap check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit' ;;
     benchmarks) echo 'bootstrap benchmarks example-cli' ;;
     scaling) echo 'bootstrap scaling-0 scaling-1' ;;
-    backout-[0-5]) echo "bootstrap $1" ;;
-    backout) echo 'bootstrap backout-0 backout-1 backout-2 backout-3 backout-4 backout-5' ;; # local alias
+    backout-[0-7]) echo "bootstrap $1" ;;
+    backout) echo 'bootstrap backout-0 backout-1 backout-2 backout-3 backout-4 backout-5 backout-6 backout-7' ;; # local alias
     *) echo "verify: unknown group: $1" >&2; return 2 ;;
   esac
 }
-[ $# -le 1 ] || { echo 'usage: tests/verify.sh [all|hosted|native-0|native-1|native-2|native|opt-off-0|opt-off-1|opt-off-2|opt-off|python-free-0|python-free-1|python-free-2|python-free-3|python-free|ubsan-0|ubsan-1|ubsan-2|ubsan-3|ubsan-4|ubsan|gc-self|gc-ir-0|gc-ir-1|gc-ir-2|gc-ir|gc-jit-0|gc-jit-1|gc-jit|gc-aot-0|gc-aot-1|gc-aot-2|gc-aot|gc-stress|runtime-cache|dynany-optin-0|dynany-optin-1|dynany-optin-2|dynany-optin|python-int-optin-0|python-int-optin-1|python-int-optin-2|python-int-optin|contracts|benchmarks|scaling|backout-0|backout-1|backout-2|backout-3|backout-4|backout-5|backout|--list]' >&2; exit 2; }
+[ $# -le 1 ] || { echo 'usage: tests/verify.sh [all|hosted|native-0|native-1|native-2|native|opt-off-0|opt-off-1|opt-off-2|opt-off|python-free-0|python-free-1|python-free-2|python-free-3|python-free|ubsan-0|ubsan-1|ubsan-2|ubsan-3|ubsan-4|ubsan|gc-self|gc-ir-0|gc-ir-1|gc-ir-2|gc-ir|gc-jit-0|gc-jit-1|gc-jit|gc-aot-0|gc-aot-1|gc-aot-2|gc-aot|gc-stress|runtime-cache|dynany-optin-0|dynany-optin-1|dynany-optin-2|dynany-optin|python-int-optin-0|python-int-optin-1|python-int-optin-2|python-int-optin|contracts|benchmarks|scaling|backout-0|backout-1|backout-2|backout-3|backout-4|backout-5|backout-6|backout-7|backout|--list]' >&2; exit 2; }
 GROUP=${1:-all}
 if [ "$GROUP" = --list ]; then
-  groups='all bootstrap hosted native-0 native-1 native-2 opt-off-0 opt-off-1 opt-off-2 python-free-0 python-free-1 python-free-2 python-free-3 ubsan-0 ubsan-1 ubsan-2 ubsan-3 ubsan-4 gc-self gc-ir-0 gc-ir-1 gc-ir-2 gc-jit-0 gc-jit-1 gc-aot-0 gc-aot-1 gc-aot-2 runtime-cache dynany-optin-0 dynany-optin-1 dynany-optin-2 python-int-optin-0 python-int-optin-1 python-int-optin-2 contracts benchmarks scaling backout-0 backout-1 backout-2 backout-3 backout-4 backout-5'
+  groups='all bootstrap hosted native-0 native-1 native-2 opt-off-0 opt-off-1 opt-off-2 python-free-0 python-free-1 python-free-2 python-free-3 ubsan-0 ubsan-1 ubsan-2 ubsan-3 ubsan-4 gc-self gc-ir-0 gc-ir-1 gc-ir-2 gc-jit-0 gc-jit-1 gc-aot-0 gc-aot-1 gc-aot-2 runtime-cache dynany-optin-0 dynany-optin-1 dynany-optin-2 python-int-optin-0 python-int-optin-1 python-int-optin-2 contracts benchmarks scaling backout-0 backout-1 backout-2 backout-3 backout-4 backout-5 backout-6 backout-7'
   [ "$PROFILE" != pr ] || groups='all bootstrap hosted native-jit-0 native-jit-1 native-aot-0 native-aot-1 native-aot-2 native-aot-3 safety-0 safety-1 opt-in contracts gc-self benchmarks'
   for g in $groups; do
     printf '%s %s\n' "$g" "$(plan "$g")"
