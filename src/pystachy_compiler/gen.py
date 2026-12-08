@@ -613,6 +613,7 @@ from src.pystachy_compiler.class_values import (
     gen_class_value_sub as class_values_class_value_sub,
     gen_class_value_isinst as class_values_class_value_isinst,
     gen_class_value_issub as class_values_class_value_issub,
+    gen_dyn_class_issub as class_values_dyn_class_issub,
     gen_dyn_class_object as class_values_dyn_class_object,
     gen_class_value_held as class_values_class_value_held,
     gen_class_value_union_typeof as class_values_class_value_union_typeof,
@@ -5971,6 +5972,9 @@ class Gen:
 
     def class_value_issub(self, k: Val, t: Node) -> Val:
         return class_values_class_value_issub(self, k, t)
+
+    def dyn_class_issub(self, klass: Val, t: Node) -> Val:
+        return class_values_dyn_class_issub(self, klass, t)
 
     def dyn_class_object(self, v: Val) -> Val:
         return class_values_dyn_class_object(self, v)

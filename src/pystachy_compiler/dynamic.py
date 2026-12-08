@@ -25,7 +25,7 @@ from src.pystachy_compiler.frames import DMemo, Reduce, Round, Tried
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
-from src.pystachy_compiler.names import ENUMCLASSES, owner, retoken, short
+from src.pystachy_compiler.names import ENUMCLASSES, own_name, owner, retoken, short
 from src.pystachy_compiler.reflection import RF_DATACLASS, comparison_dict_guard, refl_record_key, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
 from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
 from src.pystachy_compiler.syntax import LAMBDAS, WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
@@ -2804,6 +2804,13 @@ def gen_dyn_test(self, v: Val, ts: list[str]) -> str:
         for d in self.dyn_types_of(m):
             x = self.ptr_cmp("==", t, Val(d, "dyntype")).v
             r = x if r == "" else self.scalar("or", [Val(r, "bool"), Val(x, "bool")])
+        if m == "%class:type" and any(ci.node.line in ENUMCLASSES for ci in self.classes.values()):
+            # (an enum class as a value, its EnumType object or a flag class's _FlagType object, is
+            # a class, as CPython's EnumType derives from type: the template's predicate, which
+            # takes the specializations boxed after this test too (#1927))
+            for k in [c for c in ["enum$EnumType", "enum$_FlagType"] if c in self.tmpl]:
+                x = self.dyn_call(self.dyn_dispatcher("isinstance." + k, [DYN], "bool", k), [v]).v
+                r = x if r == "" else self.scalar("or", [Val(r, "bool"), Val(x, "bool")])
     return r if r != "" else "false"
 
 
@@ -3692,6 +3699,9 @@ def gen_dyn_body(self, key: str) -> None:
         self.place(miss)
         self.ret_(Val("false", "bool"))
         return
+    if key == "enumclass" or key == "enumsubv" or key.startswith("enumsub."):
+        dyn_enum_class_issub(self, key, o, ps)
+        return
     if key.startswith("isinstance."):
         # A template's specializations share its Python class but not its payload layout: the
         # DynRefl their DynTypes hold (dyn_type_words). An object of a class that derives from
@@ -3782,8 +3792,10 @@ def gen_dyn_body(self, key: str) -> None:
         self.ret_(self.dyn_box(Val(self.mload("str", self.maddr("%ptr", rec.v, word)), "str")))
         self.place(miss)
         dyn_function_names(self, key, o)
+        dyn_enum_class_names(self, key, t)
     if (key.startswith("get.") or key.startswith("has.") or key.startswith("call.")) and key not in ["get.__name__", "get.__qualname__", "get.__module__"]:
         dyn_class_members(self, f, key, o, ps[1:])
+        dyn_enum_class_members(self, key, o)
     arith = (key.startswith("op") or key.startswith("iop")) and dunder != ""
     r = "__r" + dunder[2:] if arith else ""
     # the case of the receiver's class, by one switch on its DynType's class id (field 3: a class's
@@ -4038,6 +4050,137 @@ def dyn_bound_call(self, f: FnInfo, key: str, ft: str, o: Val, args: list[Val]) 
     shape = key[len("callv.") :]
     call = self.dyn_dispatcher(f"call.{m}.{shape}", [DYN] * (len(args) + 1), DYN, m)
     self.dyn_return(f, self.dyn_call(call, [recv] + args))
+
+
+def dyn_enum_class_issub(self, key: str, o: Val, ps: list[Val]) -> None:
+    # An enum class held as an Any value is its EnumType object (a _FlagType's, of a flag class),
+    # one specialization's for each enum class (#1927). enumclass: whether box o holds one;
+    # enumsub.<c>: whether its enum class derives from class c (builtins.<b>: builtin class b,
+    # a name no class of the program has); enumsubv:
+    # from the class object box a1 holds, a class's record or an enum class's EnumType object,
+    # where another value is no class (CPython's TypeError)
+    t = Val(self.dyn_typeof(o), "dyntype")
+    views = [c for c in self.dynclasses if self.enum_view_class(c) != ""]
+    for x in views:
+        e = self.enum_view_class(x)
+        hit = self.label()
+        rest = self.label()
+        self.cbr(self.ptr_cmp("==", t, Val(self.dyntypes[x], "dyntype")).v, hit, rest)
+        self.place(hit)
+        if key == "enumclass":
+            self.ret_(Val("true", "bool"))
+        elif key == "enumsubv":
+            dyn_enum_class_issub_value(self, e, views, o, ps[1])
+        else:
+            self.ret_(Val("true" if enum_class_derives(self, e, key[len("enumsub."):]) else "false", "bool"))
+        self.place(rest)
+    self.ret_(Val("false", "bool"))
+
+
+def enum_class_derives(self, e: str, target: str) -> bool:
+    # does enum class e derive from class target (builtins.<b>: builtin class b), as CPython's
+    # does: an IntEnum's or IntFlag's from int, a StrEnum's from str (class_value_chain's records),
+    # and an enum class of int or str and Enum from neither IntEnum, StrEnum nor ReprEnum
+    if target == "builtins.object":
+        return True
+    if target == "builtins.int" or target == "builtins.str":
+        kinds = ["enum$IntEnum", "enum$IntFlag"] if target == "builtins.int" else ["enum$StrEnum"]
+        return any(k in self.classes and self.derives(e, k) for k in kinds)
+    return not target.startswith("builtins.") and self.derives(e, target) and target not in enum_mixin_hidden(self, e)
+
+
+def enum_mixin_hidden(self, e: str) -> list[str]:
+    # the classes that the compiler puts between an enum class of int or str and Enum (class
+    # C(int, Enum) or C(str, Enum), which the loader derives from lib/enum.py's _IntMixin or
+    # _StrMixin): the mixin, IntEnum or StrEnum, and ReprEnum, none of which CPython's C derives
+    # from (typed isinstance() of a member and one of them is a compile-time error, expressions.py)
+    for m in ["enum$_IntMixin", "enum$_StrMixin"]:
+        if m in self.classes and self.derives(e, m):
+            return [k for k in self.classes if self.derives(m, k) and not self.derives("enum$Enum", k)]
+    return []
+
+
+def dyn_enum_class_issub_value(self, e: str, views: list[str], o: Val, a: Val) -> None:
+    # issubclass() of enum class e, whose EnumType object box o holds, and the class object box
+    # a holds: a class's record (of e's builtin bases', int's, str's and object's), or an enum
+    # class's EnumType object (e's own: an enum class with members has no subclass)
+    at = Val(self.dyn_typeof(a), "dyntype")
+    rec = self.label()
+    other = self.label()
+    self.cbr(self.ptr_cmp("==", at, Val(self.rtdata("pys_dyntype_type"), "dyntype")).v, rec, other)
+    self.place(rec)
+    k = Val(boxed_class_record(self, a, "type[object]"), "type[object]")
+    out = Val("false", "bool")
+    # (and the records of the enum classes without members that e derives from, Enum's among
+    # them, whose class objects are records: not those an enum class of int or str and Enum
+    # derives from only here, enum_mixin_hidden)
+    hidden = enum_mixin_hidden(self, e)
+    bases = [self.refl_record(b) for b in self.class_value_bases(e, "enum$Enum") if b != e and b not in hidden]
+    for r in self.class_value_chain(e, "object") + bases:
+        same = self.ptr_cmp("==", k, Val(r, k.t))
+        out = same if out.v == "false" else Val(self.scalar("or", [out, same]), "bool")
+    self.ret_(out)
+    self.place(other)
+    for y in views:
+        hit = self.label()
+        rest = self.label()
+        self.cbr(self.ptr_cmp("==", at, Val(self.dyntypes[y], "dyntype")).v, hit, rest)
+        self.place(hit)
+        self.ret_(self.cmp2("is", o, a))
+        self.place(rest)
+    self.raise_("TypeError", self.sconst("issubclass() arg 2 must be a class, a tuple of classes, or a union"))
+
+
+def dyn_enum_class_members(self, key: str, o: Val) -> None:
+    # C.<name> (key get.<name>) of an enum class C held as an Any value, its EnumType object: a
+    # member or alias of C, as C.<name> reads it in typed code (#1927), where the member can become
+    # an Any value: an IntEnum's, IntFlag's or StrEnum's cannot (dyn_boxable), nor here a flag
+    # class's, and reading one raises NotImplementedError, as boxing it here would reject programs
+    views = [c for c in self.dynclasses if self.enum_view_class(c) != ""]
+    if not key.startswith("get.") or len(views) == 0:
+        return  # (no code: a program without boxed enum classes keeps its dispatchers)
+    name = key[4:]
+    t = Val(self.dyn_typeof(o), "dyntype")
+    for x in views:
+        e = self.enum_view_class(x)
+        d = self.classes[e].fdefault.get(name)
+        member = d is not None and d.kind in ["enummember", "enumalias"]
+        # (a name neither C nor its EnumType object has: CPython's AttributeError of the class)
+        missing = d is None and name not in self.classes[e].methods and name not in self.classes[x].ftypes and name not in self.classes[x].methods
+        if not member and not missing:
+            continue
+        hit = self.label()
+        rest = self.label()
+        self.cbr(self.ptr_cmp("==", t, Val(self.dyntypes[x], "dyntype")).v, hit, rest)
+        self.place(hit)
+        why = self.dyn_boxable(e) if member else ""
+        if member and why == "" and "enum$Flag" in self.classes and self.derives(e, "enum$Flag"):
+            # (a flag member as an Any value would compile Flag's operators for an Any operand,
+            # which they do not take: every | of Any values of the program would be rejected)
+            why = "a flag class's members are not supported as Any values"
+        if member and why == "":
+            self.ret_(self.dyn_box(self.class_attr(mk("name", e, self.line, []), name)))
+        elif member:
+            # (no AttributeError, which getattr()'s default would take for a missing name)
+            self.raise_("NotImplementedError", self.sconst(f"reading {own_name(e)}.{name} through an Any value is not supported: {why}"))
+        else:
+            self.raise_("AttributeError", self.sconst(f"type object '{own_name(e)}' has no attribute '{name}'"))
+        self.place(rest)
+
+
+def dyn_enum_class_names(self, key: str, t: Val) -> None:
+    # C.__name__, C.__qualname__ or C.__module__ (key get.<that>) of an enum class C held as an
+    # Any value, its EnumType object (a _FlagType's, of a flag class), whose box's DynType is that
+    # specialization's: C's own names, as C.<that> reads them in typed code (#1927)
+    for x in [c for c in self.dynclasses if self.enum_view_class(c) != ""]:
+        e = self.enum_view_class(x)
+        name = own_name(e) if key == "get.__name__" else self.refl_type_name(e, key[4:])
+        hit = self.label()
+        rest = self.label()
+        self.cbr(self.ptr_cmp("==", t, Val(self.dyntypes[x], "dyntype")).v, hit, rest)
+        self.place(hit)
+        self.ret_(self.dyn_box(Val(self.sconst(name), "str")))
+        self.place(rest)
 
 
 def dyn_function_names(self, key: str, o: Val) -> None:
