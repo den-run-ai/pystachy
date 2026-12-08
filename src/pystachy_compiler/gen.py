@@ -425,6 +425,8 @@ from src.pystachy_compiler.reflection import (
     gen_enum_new as reflection_enum_new,
     gen_enum_view as reflection_enum_view,
     gen_enum_view_class as reflection_enum_view_class,
+    gen_enum_viewed as reflection_enum_viewed,
+    gen_enum_typed as reflection_enum_typed,
     gen_refl_dir_names as reflection_refl_dir_names,
     gen_refl_dir as reflection_refl_dir,
     gen_refl_dir_of as reflection_refl_dir_of,
@@ -3157,6 +3159,12 @@ class Gen:
 
     def enum_view_class(self, t: str) -> str:
         return reflection_enum_view_class(self, t)
+
+    def enum_viewed(self, t: str) -> bool:
+        return reflection_enum_viewed(self, t)
+
+    def enum_typed(self, t: str) -> bool:
+        return reflection_enum_typed(self, t)
 
     def enum_member(self, n: Node, want: str) -> Val:
         return reflection_enum_member(self, n, want)

@@ -1340,7 +1340,11 @@ can still need an explicit `list[Any]` destination.
   its `EnumType` object, gives its members and its names, and `issubclass()` of
   it answers as CPython's; an `IntEnum`, `IntFlag`, `StrEnum` or `Flag` class's
   member read so raises `NotImplementedError`
-  ([enum classes](../lib/compatibility.md#enum)).
+  ([enum classes](../lib/compatibility.md#enum)). `type()` of an `Enum` or `Flag`
+  member, typed or held in `Any`, is that `EnumType` object
+  ([test](../tests/programs/classes/dynany_enum_member_type.py)); of an `IntEnum`,
+  `IntFlag` or `StrEnum` member, whose members cannot be `Any` values, it is still
+  a plain class object, which is not the enum class.
 
 - Stored `type()` of an erased `Callable` held in `Any` raises
   `NotImplementedError`; its existing supported calls still work. Restoring the
