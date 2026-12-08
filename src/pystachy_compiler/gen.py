@@ -230,6 +230,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_payload as dynamic_dyn_payload,
     gen_dyn_raw as dynamic_dyn_raw,
     gen_dyn_policy as dynamic_dyn_policy,
+    gen_dyn_pairs as dynamic_dyn_pairs,
     gen_static_value as dynamic_static_value,
     gen_class_identity as dynamic_class_identity,
     gen_fn_home as dynamic_fn_home,
@@ -2429,6 +2430,9 @@ class Gen:
     # ---- dynamic values (dynamic.py)
     def dyn_policy(self, line: int) -> bool:
         return dynamic_dyn_policy(self, line)
+
+    def dyn_pairs(self) -> bool:
+        return dynamic_dyn_pairs(self)
 
     def identity_modules(self, mods: list[Mod]) -> None:
         dynamic_identity_modules(self, mods)

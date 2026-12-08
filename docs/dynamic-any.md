@@ -1019,7 +1019,9 @@ iterator, so an item's method that mutates either deque raises `RuntimeError`, a
 of items that differ by `==` is compared again by the operator itself, `!=` by the items'
 `__ne__`, each item's box as `Any` values compare. A deque of ints is less than one of larger
 floats, and one of ints and one of strs raise the `TypeError` of the first pair of items that
-differ (`dynany_deque_order_items.py`, `dynany_deque_richcompare.py`). A program's subclass of `deque` compares as a deque by each
+differ (`dynany_deque_order_items.py`, `dynany_deque_richcompare.py`). Items that no box holds,
+such as typed lists or dicts of other item types, are compared in their own layouts at every
+depth, as a module that opts in compares them (`dynany_deque_eq_typed_items.py`). A program's subclass of `deque` compares as a deque by each
 comparison method it takes from `deque`, its `!=` too beside its own `==`, and by its own methods
 otherwise; one on the right of a library deque is asked first, with the reflected operator, as
 CPython asks a subclass. Where its own method returns `NotImplemented`, on either side, the

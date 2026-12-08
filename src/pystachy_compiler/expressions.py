@@ -6414,7 +6414,7 @@ def gen_titem_eq(self, item: Val, a: Val, hit: str, ph: Ins | None, value: str, 
         a = ab[1]
     paired = item.t != a.t and self.ueq_type(item.t) and self.ueq_type(a.t) and not (self.isnum(item.t) and self.isnum(a.t))
     setpair = is_set(item.t) and is_set(a.t) and self.wider(selem(item.t), selem(a.t)) != ""
-    nested = self.dyn_policy(self.line) and self.container_pair_type(item.t, a.t)
+    nested = self.dyn_pairs() and self.container_pair_type(item.t, a.t)
     if not paired and not nested and not setpair and not self.comparable(item.t, a.t) and self.boxwider(item.t, a.t) == "":
         # item == x of types whose values are never equal: CPython still calls the
         # item's __eq__(x), or where the item's class has none (a builtin type's
@@ -6713,7 +6713,7 @@ def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
         # generator are compared below, and __contains__ takes x as its parameter does, as an
         # object's comparison methods do: cmp_method)
         return self.big_compare(op, a, b)
-    if op in ["==", "!="] and a.t != b.t and self.dyn_policy(self.line) and self.wider(a.t, b.t) == "" and not (self.ueq_type(a.t) and self.ueq_type(b.t)) and self.container_pair_type(a.t, b.t):
+    if op in ["==", "!="] and a.t != b.t and self.dyn_pairs() and self.wider(a.t, b.t) == "" and not (self.ueq_type(a.t) and self.ueq_type(b.t)) and self.container_pair_type(a.t, b.t):
         return self.container_pair_eq(op, a, b)
     if (op == "==" or op == "!=") and (a.t == RANGEC) != (b.t == RANGEC):
         # a range and a value of a builtin type, which is never equal to a range (CPython compares

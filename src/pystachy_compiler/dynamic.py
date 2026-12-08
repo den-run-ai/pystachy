@@ -89,6 +89,14 @@ def gen_dyn_policy(self, line: int) -> bool:
     return dynamic_file(line // LINES)
 
 
+def gen_dyn_pairs(self) -> bool:
+    # do == and != of two containers with no common layout compare their items in their own
+    # layouts (container_pair_eq), as the code of a module that opts in to dynamic Any compares
+    # them: a dispatcher's code too, which is no module's, at every depth of the containers
+    # (dyn_xsame compares the outer ones), whichever line first asked for the dispatcher
+    return self.dyn_policy(self.line) or self.curfn.ll.startswith("@dyn.")
+
+
 STATICMOD = "this module is marked '# pystachy: static', which holds no Any value"
 
 
@@ -1584,7 +1592,11 @@ def dyn_xwalk(self, a: Val, b: Val, m: str) -> Val:
     # whose _more() raises RuntimeError where an item's method mutated it), up to the first pair of
     # items that differ by == (identity first, as a list's search compares one item), which m then
     # compares itself, each item's box as Any values compare (!= by the items' __ne__); else the
-    # lengths decide. == and != of deques of other lengths compare no items
+    # lengths decide. == and != of deques of other lengths compare no items. Items that no box
+    # holds (a typed list of ints and one of floats, say) are compared in their own layouts
+    # instead: each pair as two lists of one item each (identity first), as dyn_xsame compares
+    # the lists dyn_xpair takes, and the pair that differs as a dispatcher's code compares two
+    # layouts (dyn_pairs). (Their orderings have no such case: a failed one stays unsupported)
     ph = Ins("phi", "bool", "")
     end = self.label()
     its = [dyn_xcall(self, v, "_reader") for v in [a, b]]
@@ -1603,13 +1615,26 @@ def dyn_xwalk(self, a: Val, b: Val, m: str) -> Val:
     more = [dyn_xcall(self, it, "_more") for it in its]  # (a first, as CPython reads them)
     self.cbr(self.scalar("and", [more[0], more[1]]), body, ended)
     self.place(body)
-    items = [self.dyn_box(dyn_xcall(self, it, "__next__")) for it in its]
-    one = Val(self.rt("pys_list_new", "ptr", ["i64 0"], t="list[dyn]"), "list[dyn]")
-    self.list_store(one, items[0], "append")
-    self.cbr(self.cmp2("in", items[1], one).v, head, differ)
+    items = [dyn_xcall(self, it, "__next__") for it in its]
+    boxed = self.dyn_boxable(items[0].t) == "" and self.dyn_boxable(items[1].t) == ""
+    if boxed:
+        items = [self.dyn_box(v) for v in items]
+        one = Val(self.rt("pys_list_new", "ptr", ["i64 0"], t="list[dyn]"), "list[dyn]")
+        self.list_store(one, items[0], "append")
+        self.cbr(self.cmp2("in", items[1], one).v, head, differ)
+    else:
+        ones: list[Val] = []
+        for v in items:
+            lt = f"list[{v.t}]"
+            ones.append(Val(self.rt("pys_list_new", "ptr", ["i64 0"], t=lt), lt))
+            self.list_store(ones[-1], v, "append")
+        self.cbr(dyn_xsame(self, ones[0], ones[1]).v, head, differ)
     self.place(differ)
-    self.incoming(ph, self.cmp2(DYN_XOPS[m], items[0], items[1]).v, self.cur)
-    self.br(end)
+    differs = self.cmp2(XOPS[XCMP.index(m)], items[0], items[1])
+    if not self.term:
+        # (an ordering of two items of classes that do not define it raises TypeError here)
+        self.incoming(ph, differs.v, self.cur)
+        self.br(end)
     self.place(ended)
     # (where a deque ended: <, a's ended and b's has more; <=, a's ended; >, a's has more; >=,
     # b's ended; ==, both ended; !=, one has more)
@@ -1620,9 +1645,6 @@ def dyn_xwalk(self, a: Val, b: Val, m: str) -> Val:
     self.br(end)
     self.place(end)
     return Val(self.phi(ph), "bool")
-
-
-DYN_XOPS: dict[str, str] = {"__eq__": "==", "__ne__": "!=", "__lt__": "<", "__le__": "<=", "__gt__": ">", "__ge__": ">="}
 
 
 def dyn_xequal(self, a: Val, b: Val) -> Val:

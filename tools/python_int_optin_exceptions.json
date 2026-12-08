@@ -562,6 +562,22 @@
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     },
     {
+      "case": "tests/programs/library/lib_collections_deque_order_kinds.py",
+      "mode": "jit",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/library/lib_collections_deque_order_kinds.py:56: error: expected deque[tuple[int,str]], got deque[tuple[int,str]]",
+      "reason": "A deque of (int, str) tuples of promoting ints, also one built as deque[tuple[int, str]](...), gets a layout other than a deque[tuple[int, str]] parameter's; passing it is rejected.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/library/lib_collections_deque_order_kinds.py",
+      "mode": "aot",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/library/lib_collections_deque_order_kinds.py:56: error: expected deque[tuple[int,str]], got deque[tuple[int,str]]",
+      "reason": "A deque of (int, str) tuples of promoting ints, also one built as deque[tuple[int, str]](...), gets a layout other than a deque[tuple[int, str]] parameter's; passing it is rejected.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
       "case": "tests/programs/library/lib_decimal_sums.py",
       "mode": "jit",
       "category": "unsupported-storage",
