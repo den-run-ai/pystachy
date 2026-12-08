@@ -282,6 +282,44 @@ class DeclinedHere(unittest.TestCase):
                         found.append(f"{path.name}:{node.lineno} {node.attr} in {fn.name}")
         self.assertEqual(found, [])
 
+    def test_fact_reads_are_noted_while_normalizing(self):
+        # (code that reads or adds to a fact other than a join's hint calls Gen.fact_read with its
+        # field: one read while normalizing keeps prepare from taking mark A, which would start
+        # rounds from what normalizing made of the fact as it was (#1908). A join's hint is read
+        # through hint and the others, whose log of first reads prepare checks instead)
+        import ast
+        # (the facts: what driver.attempt_gen gives a Gen from the record of facts, so that a new
+        # one is held to this too, but a join's hint and the identity choices, which the driver
+        # compares with those at the mark)
+        driver = (ROOT / "src/pystachy_compiler/driver.py").read_text(encoding="utf-8")
+        [given] = [fn for fn in ast.parse(driver).body if isinstance(fn, ast.FunctionDef) and fn.name == "attempt_gen"]
+        facts = {t.attr for st in given.body if isinstance(st, ast.Assign) for t in st.targets
+                 if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == "g"
+                 and any(isinstance(n, ast.Name) and n.id == "facts" for n in ast.walk(st.value))}
+        for compared in ("idfull", "idtry"):
+            self.assertIn(f"around.{compared} != facts.{compared}", driver)
+        facts -= {"hints", "idfull", "idtry"}
+        self.assertLessEqual({"xnot", "xwant", "final", "hierarchies", "tlate", "clsany"}, facts)
+        found = []
+        readers = 0
+        for path in sorted((ROOT / "src/pystachy_compiler").glob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            fns = [fn for fn in tree.body if isinstance(fn, ast.FunctionDef) and len(fn.args.args) > 0 and fn.args.args[0].arg == "self"]
+            for cls in tree.body:
+                if isinstance(cls, ast.ClassDef) and cls.name == "Gen":
+                    fns += [fn for fn in cls.body if isinstance(fn, ast.FunctionDef) and fn.name != "__init__"]
+            for fn in fns:
+                read = {node.attr for node in ast.walk(fn) if isinstance(node, ast.Attribute) and node.attr in facts
+                        and isinstance(node.value, ast.Name) and node.value.id == "self" and not isinstance(node.ctx, ast.Store)}
+                noted = {call.args[0].value for call in ast.walk(fn) if isinstance(call, ast.Call)
+                         and isinstance(call.func, ast.Attribute) and call.func.attr == "fact_read"
+                         and isinstance(call.func.value, ast.Name) and call.func.value.id == "self"
+                         and len(call.args) == 1 and isinstance(call.args[0], ast.Constant)}
+                readers += 1 if len(read) > 0 else 0
+                found += [f"{path.name}:{fn.lineno} {fn.name} reads {f}" for f in sorted(read - noted)]
+        self.assertEqual(found, [])
+        self.assertGreater(readers, 15)
+
     def test_records_are_written_through_logged_setters(self):
         # (an element of a function's ptypes, dtypes or dglob, a class's fglob or Gen.pending that
         # code changes in place, outside the declarations that build the record fresh, must be

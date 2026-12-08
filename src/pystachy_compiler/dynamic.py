@@ -1538,9 +1538,10 @@ def dyn_xdict(self, a: Val, b: Val) -> None:
     if self.is_declined(attempt) or items == "" or not dyn_xpair(self, items, "dict[dyn,dyn]"):
         self.ret_(Val("3", "int"))
     else:
+        xouter = self.xtry
         self.xtry = attempt
         same = dyn_xequal(self, a, self.dyn_payload(b, "dict[dyn,dyn]"))
-        self.xtry = ""
+        dyn_xtry_end(self, xouter)
         self.ret_(Val(self.select(same.v, Val("1", "int"), Val("0", "int")), "int"))
     self.place(miss)
 
@@ -1611,10 +1612,11 @@ def gen_dyn_xbody(self, c: str) -> None:
                 if self.is_declined(f"{c}.{m}"):
                     self.ret_(Val("3", "int"))
                 else:
+                    xouter = self.xtry
                     self.xtry = f"{c}.{m}"
                     self.xdecline(method, False)
                     r = self.truth(self.expr(mk("call", "", line, [mk("attr", m, line, [self.vnode(a)]), self.vnode(b)]), ""))
-                    self.xtry = ""
+                    dyn_xtry_end(self, xouter)
                     self.xdecline(method, True)
                     if inv:
                         r = self.scalar("xor", [Val(r, "bool"), Val("true", "bool")])
@@ -1633,10 +1635,11 @@ def gen_dyn_xbody(self, c: str) -> None:
             if self.is_declined(key):
                 rebound = f"{c}.{m}:discarded-operand"
                 if len(ps) == 2 and method.deco == "" and not self.is_declined(rebound) and comparison_discards_operand(method.node.kids[2], method.params[0], method.params[1]):
+                    xouter = self.xtry
                     self.xtry = rebound
                     concrete = self.instance(method, [c, c], [])
                     condition = self.truth(self.call_fn(concrete, [a, a], [], direct=True))
-                    self.xtry = ""
+                    dyn_xtry_end(self, xouter)
                     if inv:
                         condition = self.scalar("xor", [Val(condition, "bool"), Val("true", "bool")])
                     self.ret_(Val(self.select(condition, Val("1", "int"), Val("0", "int")), "int"))
@@ -1662,14 +1665,16 @@ def gen_dyn_xbody(self, c: str) -> None:
                     # the original body against the guarded concrete class instead of
                     # losing its effects. Establish the canonical field-typed body once;
                     # unsupported field types never trigger whole-program retries.
+                    xouter = self.xtry
                     self.xtry = shape
                     self.instance(method, [c, canonical], [])
-                    self.xtry = ""
+                    dyn_xtry_end(self, xouter)
                     dyn_xpeers(self, c, m, a, b, inv)
                 else:
                     self.ret_(Val("3", "int"))
                 self.place(nxt)
                 continue
+            xouter = self.xtry
             self.xtry = key
             declining = method
             self.xdecline(declining, False)
@@ -1678,7 +1683,7 @@ def gen_dyn_xbody(self, c: str) -> None:
                 r = self.truth(self.call_fn(method, [a, b], [], direct=True))
             else:
                 r = self.truth(self.expr(mk("call", "", line, [mk("attr", m, line, [self.vnode(a)]), self.vnode(b)]), ""))
-            self.xtry = ""
+            dyn_xtry_end(self, xouter)
             self.xdecline(declining, True)
             if inv:
                 r = self.scalar("xor", [Val(r, "bool"), Val("true", "bool")])
@@ -3609,6 +3614,9 @@ def gen_dyn_body(self, key: str) -> None:
     if key == "typevalue":
         self.refl_dynamic_type(o)
         return
+    if key == "standin":
+        dyn_standin_index(self, o)
+        return
     if key.startswith("rtattr."):
         dyn_runtime_attr(self, key, o, ps)
         return
@@ -3875,9 +3883,18 @@ def dyn_nt_fields_arm(self, f: FnInfo, c: str, x: Val) -> None:
     if self.is_declined(attempt):
         self.raise_("TypeError", self.sconst(f"a {short(c)} held as an Any value is not supported as a tuple: its fields have no layout as Any values"))
         return
+    xouter = self.xtry
     self.xtry = attempt
     self.dyn_return(f, self.ntup(x, True))
-    self.xtry = ""
+    dyn_xtry_end(self, xouter)
+
+
+
+def dyn_xtry_end(self, outer: str) -> None:
+    # end an attempt of dynamic Any's that began where xtry was outer: in a program that opts in to
+    # dynamic Any, back to a class tuple's narrowing attempt it was made in, which lasts to its
+    # function's end (narrows); else to none, as these attempts end in a program that does not
+    self.xtry = outer if dynamic_program() and outer.startswith("narrow:") else ""
 
 
 def dyn_builtin_method_values(self, key: str, o: Val) -> None:
@@ -4072,6 +4089,20 @@ def dyn_generator_call(self, key: str, method: str, handle: Val, args: list[Val]
     self.ret_(self.dyn_box(self.gen_next_value(handle, Val("", ""))))
 
 
+def dyn_standin_index(self, o: Val) -> None:
+    # (body of @dyn.standin: reflection's refl_standin_of) the STANDIN_TYPES index of the
+    # generator that Any value o holds (gen_standin_index), 0 where o is no stand-in's generator
+    typ = Val(self.dyn_typeof(o), "dyntype")
+    for t in [x for x in self.dyntypes if is_gen(x)]:
+        hit = self.label()
+        miss = self.label()
+        self.cbr(self.ptr_cmp("==", typ, Val(self.dyntypes[t], "dyntype")).v, hit, miss)
+        self.place(hit)
+        self.ret_(self.gen_standin_index(self.dyn_payload(o, t)))
+        self.place(miss)
+    self.ret_(Val("0", "int"))
+
+
 def dyn_generator_close(self, handle: Val) -> None:
     # g.close() of a generator held in Any: typed code's close (gen_close), and its value, which
     # typed code does not take: as CPython 3.13 gives it, what the generator returns where close()
@@ -4085,7 +4116,7 @@ def dyn_generator_close(self, handle: Val) -> None:
     rets: dict[str, str] = {}
     mixed: list[str] = []
     for x in [fn for fn in self.fns if fn.coro and fn.f.ret == handle.t]:
-        nm = self.gen_name(x.f)
+        nm = self.gen_name_ref(x.f)  # (the constant whose object GENNAME holds: gen_gen_begin)
         if nm in rets and rets[nm] != x.f.gret:
             mixed.append(nm)
         rets[nm] = x.f.gret
@@ -4103,7 +4134,7 @@ def dyn_generator_close(self, handle: Val) -> None:
     for nm in names:
         arm = self.label()
         nxt = self.label()
-        self.cbr(self.ptr_cmp("==", name, Val(self.sconst(nm), "str")).v, arm, nxt)
+        self.cbr(self.ptr_cmp("==", name, Val(nm, "str")).v, arm, nxt)
         self.place(arm)
         self.ret_(self.dyn_box(self.gen_returned(handle, rets[nm])))
         self.place(nxt)
@@ -4358,9 +4389,10 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         if self.is_declined(attempt):
             self.raise_("NotImplementedError", self.sconst(f"hasattr() of '{dunder}' on a {short(x.t)} through Any is not supported: it cannot be compiled for its class"))
             return
+        xouter = self.xtry
         self.xtry = attempt
         self.dyn_return(f, self.refl_hasattr_lit(x, dunder, True))
-        self.xtry = ""
+        dyn_xtry_end(self, xouter)
         return
     if key == "update":
         # (optional, as an iteration protocol's case is: a class whose keys() and [] do not compile
@@ -4369,9 +4401,10 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         if self.is_declined(attempt):
             self.raise_("TypeError", self.sconst(f"dict.update() of a {short(x.t)} through Any is not supported: its keys() and [] cannot be compiled for it"))
             return
+        xouter = self.xtry
         self.xtry = attempt
         dyn_merge_arm(self, f, x, args[0])
-        self.xtry = ""
+        dyn_xtry_end(self, xouter)
         return
     if key in ["iter", "next", "nextvalue", "reversed"]:
         protocol_method = "__iter__" if key == "iter" else "__reversed__" if key == "reversed" else "__next__"
@@ -4379,9 +4412,10 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         if self.is_declined(attempt):
             self.raise_("TypeError", self.sconst(f"{short(x.t)}.{protocol_method} through Any is not supported: its body cannot be compiled"))
             return
+        xouter = self.xtry
         self.xtry = attempt
         dyn_iteration_arm(self, f, key, x)
-        self.xtry = ""
+        dyn_xtry_end(self, xouter)
         return
     line = self.line
     xn = self.vnode(x)
@@ -4403,11 +4437,12 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         if self.is_declined(attempt):
             self.ret_(Val("3", "int"))
             return
+        xouter = self.xtry
         self.xtry = attempt
         if dyn_xkind(self, receiver.t, dunder):
             # (lib's deque or mapping and another of its kind, dyn_xpeer: their items)
             same = dyn_xequal(self, receiver, x)
-            self.xtry = ""
+            dyn_xtry_end(self, xouter)
             self.ret_(Val(self.select(same.v, Val("1", "int"), Val("0", "int")), "int"))
             return
         # Preserve typed storage and aliasing; no field is copied or reboxed. Keep
@@ -4418,7 +4453,7 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         comparison_fields(original.node.kids[2], original.params[1], fields)
         method = self.instance(original, [receiver.t, x.t], [], cmpfields=canonical)
         condition = self.truth(self.call_fn(method, [receiver, x], [], direct=True))
-        self.xtry = ""
+        dyn_xtry_end(self, xouter)
         self.ret_(Val(self.select(condition, Val("1", "int"), Val("0", "int")), "int"))
         return
     if key.split(".")[0] in ["floor", "ceil", "trunc"]:
@@ -4512,9 +4547,10 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         if self.is_declined(attempt):
             self.raise_("TypeError", self.sconst(f"{short(x.t)}.__len__ through Any is not supported: its body cannot be compiled"))
             return
+        xouter = self.xtry
         self.xtry = attempt
         r = self.objlen(x)
-        self.xtry = ""
+        dyn_xtry_end(self, xouter)
     elif key.startswith("iop") and ("__i" + dunder[2:]) in self.classes[x.t].methods:
         r = self.expr(mk("call", "", line, [mk("attr", "__i" + dunder[2:], line, [xn])] + an), "")
     elif key == "contains":
@@ -4586,6 +4622,7 @@ def dyn_length_hint(self, x: Val) -> None:
         if self.is_declined(attempt):
             self.raise_("TypeError", self.sconst(f"{short(x.t)}.{method} through Any is not supported: its body cannot be compiled"))
             return
+        xouter = self.xtry
         self.xtry = attempt
         caught = self.stop_catch()
         outer = self.handler
@@ -4614,7 +4651,7 @@ def dyn_length_hint(self, x: Val) -> None:
         self.place(yes)
         self.rt("pys_exc_restore", "void", [f"ptr {caught.old}"])
         caught.tr.exit = yes
-        self.xtry = ""
+        dyn_xtry_end(self, xouter)
     self.ret_(Val("-1", "int"))
 
 
@@ -7661,6 +7698,7 @@ def gen_discover_again(self, r: Round, retry: Rejoin) -> bool:
     # (Gen.passleft). Not where the pass ends for another reason (a hierarchy, class boxes, an
     # identity crossing, an attempt declined or a narrowing wanted: their next pass changes what
     # declarations make), where a join was first read while declaring, or in runtime mode
+    self.fact_read("passleft")
     t = r.t
     if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes):
         return False
@@ -7776,6 +7814,7 @@ def gen_declined_at(self, t: Tried, attempt: str, retry: Rejoin) -> bool:
     # joins xnot (Gen.declined_here), as a pass that declined it from its start would have it.
     # Not while drying, in a pass that may widen no join, or where the pass ends for another
     # reason (an identity crossing, a hierarchy, class boxes)
+    self.fact_read("xnot")
     if self.is_declined(attempt) or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate:
         return False
     if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes):

@@ -119,8 +119,19 @@ class InferenceRestarts(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         lines = result.stdout.splitlines()
         self.assertEqual(len([line for line in lines if line.startswith("restart ")]), 1, result.stdout)
-        self.assertRegex(lines[0], r"^restart 1: Rejoin")
+        # (the join's first read is prepare's, in a declaration: the next attempt starts at mark A)
+        self.assertRegex(lines[0], r"^restart 1 \(a round from mark A\): Rejoin")
         self.assertEqual(lines[1], "  join field:Box.v: union[int,str]")
+        self.assertEqual(lines[-1], "2 inference attempts")
+
+    def test_a_join_normalizing_read_restarts_from_prepare(self):
+        # (prepare's normalizing reads the storage join of a recursive alias's Callable: the next
+        # attempt normalizes again, as it would make the alias's members otherwise, #1908)
+        program = ROOT / "tests/programs/classes/builtin_subclass_storage_callable_recursive_alias.py"
+        result = self.restarts(program.read_text())
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertRegex(lines[0], r"^restart 1: Rejoin")
         self.assertEqual(lines[-1], "2 inference attempts")
 
     def test_a_join_its_function_found_and_read_first_compiles_once(self):
@@ -178,6 +189,8 @@ class CorpusRecord(unittest.TestCase):
         self.assertEqual(widened["final"]["declines"], [])
         self.assertEqual(widened["final"]["identity"], "split")
         self.assertEqual(len(widened["seconds"]), 2)
+        # (the attempt after it was a round from mark A: normalizing kept, the rest compiled again)
+        self.assertEqual((widened["restarts"][0]["round"], widened["mark_rounds"]), (True, 1))
         # (run found k's join and made its first read: compiled again in place, joins_again)
         self.assertEqual((reused["status"], reused["attempts"], reused["restarts"]), (0, 1, []))
         [(key, value)] = reused["final"]["joins"].items()
@@ -189,6 +202,7 @@ class CorpusRecord(unittest.TestCase):
         self.assertIn(": error: ", bad["error"])
         self.assertIn("4 programs, 1 restarted, 1 restarts", summary)
         self.assertIn("      1 join", summary)
+        self.assertIn("of them 1 rounds from mark A, 0 from the start", summary)
 
     def test_handlers_load_again_in_the_first_attempt(self):
         # (a load that keeps optional imports' except clauses loads the program again before any of
@@ -267,13 +281,13 @@ class CorpusRecord(unittest.TestCase):
                 self.assertTrue(any("b.py" in line for line in lines), lines)
 
     def test_compare_fails_only_where_a_program_needs_more_attempts(self):
-        def run(attempts, joins):
-            restarts = [{"cause": "join"}] * (attempts - 1)
+        def run(attempts, joins, rounds=0):
+            restarts = [{"cause": "join", "round": i < rounds} for i in range(attempts - 1)]
             return {"status": 0, "attempts": attempts, "seconds": [0.1] * attempts, "restarts": restarts,
                     "final": {"joins": joins, "declines": []}}
 
         base = {"a.py": run(1, {}), "b.py": run(3, {"k": "union[int,str]"}), "c.py": run(2, {"k": "int+"})}
-        head = {"a.py": run(2, {"k": "int+"}), "b.py": run(1, {"k": "union[int,str]"}), "c.py": run(2, {"k": "int+"})}
+        head = {"a.py": run(2, {"k": "int+"}), "b.py": run(1, {"k": "union[int,str]"}), "c.py": run(2, {"k": "int+"}, 1)}
         with tempfile.TemporaryDirectory() as directory:
             paths = []
             for name, rec in (("base", base), ("head", head)):
@@ -288,6 +302,7 @@ class CorpusRecord(unittest.TestCase):
             "a.py: more attempts 1 -> 2 (join)",
             "a.py: final joins changed",
             "b.py: fewer attempts 3 -> 1",
+            "c.py: rounds from mark A 0 -> 1 of 1 restarts",
         ])
         self.assertEqual(same.returncode, 0, same.stdout + same.stderr)
         self.assertEqual(same.stdout, "no program's attempts or final state changed\n")

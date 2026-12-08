@@ -39,7 +39,7 @@ reflection.BUILTIN_TYPES reflection.CLASS_BUILTINS reflection.SLOT_WRAPPERS refl
 scalar_ir.SCALAR_INTS scalar_ir.SCALAR_BIN scalar_ir.SCALAR_FLOAT
 scalar_ir.SCALAR_ICMP scalar_ir.SCALAR_FCMP scalar_ir.SCALAR_CASTS scope.COMPNAMES
 specs.PYBUILTINS specs.MODNAMES specs.ANNKINDS specs.GENERICS specs.CBUILTIN
-specs.ABSTRACT_DECOS specs.STANDINS specs.OPAQUE specs.TYPEMODS specs.BOPENS specs.NOCALL
+specs.ABSTRACT_DECOS specs.STANDINS specs.STANDIN_GENS specs.STANDIN_TYPES specs.OPAQUE specs.TYPEMODS specs.BOPENS specs.NOCALL
 specs.IOPS specs.CHECKED specs.IRT specs.FOPS specs.FRT specs.ICMP specs.FCMP
 specs.SPECIAL specs.UNCALLED specs.REFL specs.ORDOP specs.DUNDER specs.UNARY
 specs.CALLS specs.RTL specs.RTRECORDS specs.RT_TBAA specs.TBAA_SIZES specs.TBAA_NAMES specs.ERRNO specs.MODFUNCS
@@ -61,12 +61,12 @@ unions.ANNTYPES utils.DECRUNS
 # These rewind boundaries have executable removal controls in
 # test_compiler_state_probe.py. This inventory does not substitute for them.
 REWOUND = {
-    "syntax.LAMBDAS": "restore the entry counter, or the load's when the next pass reuses the load",
-    "syntax.WRITES": "undo the pass's logged writes into the loaded tree, which the next pass reuses",
+    "syntax.LAMBDAS": "restore the entry counter, the load's when the next pass reuses the load, or mark A's for a round from it",
+    "syntax.WRITES": "undo the pass's logged writes into the loaded tree, which the next pass reuses (those after mark A, for a round from it)",
     "syntax.WRITING": "log writes only during a pass: off after each, so loading and other compilations do not",
-    "names.RENAMED": "clear class display-name discoveries",
-    "specs.LIBS": "truncate appended link libraries to the entry length",
-    "specs.LINKDL": "truncate appended dynamic-link requirements to the entry length",
+    "names.RENAMED": "clear class display-name discoveries, or keep mark A's for a round from it",
+    "specs.LIBS": "truncate appended link libraries to the entry length, or mark A's for a round from it",
+    "specs.LINKDL": "truncate appended dynamic-link requirements to the entry length, or mark A's for a round from it",
 }
 # The loader rebuilds these with each load; an inference attempt that reuses the load restores the
 # load's copies (loader.restore_tables), so each attempt starts from the tables of its load.
@@ -135,7 +135,7 @@ WRITERS = {
                       "syntax.put_chk", "syntax.put_mchk", "syntax.put_memo",
                       "syntax.undo_writes_to", "driver.compile_program", "driver.load_program"},
     "syntax.WRITING": {"driver.compile_program"},
-    "names.RENAMED": {"program.gen_prepare_program", "pipeline.gen_lower_program", "driver.compile_program",
+    "names.RENAMED": {"program.gen_normalize_program", "pipeline.gen_lower_program", "driver.compile_program",
                      "driver.rewind_globals"},
     "names.ENUMCLASSES": {"loader.Loader.program", "loader.enum_classes", "loader.restore_tables"},
     "names.NESTED": {"loader.Loader.program", "loader.hoist_nested", "loader.restore_tables"},

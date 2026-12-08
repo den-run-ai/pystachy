@@ -1687,7 +1687,11 @@ such a name), whose value types it as that value types it in its own module
 several module-level assignments bind, also in the branches of `if` statements, to values of
 one type ([test](../../tests/programs/inference/field_global_branches.py)). A global that
 values of different types or another kind of statement bind, or a constant of a module whose
-ints promote or that opts in to dynamic `Any`, still needs the field annotated.
+ints promote, still needs the field annotated. A constant of a module that opts in to dynamic
+`Any` types the field too, as `Any` where it holds an `Any` value
+([test](../../tests/programs/inference/dynany_field_constants.py)), unless its value reads a
+list, set or dict display whose items differ in type, which that module holds as `Any` values
+([rejection](../../tests/errors/inference/dynany_field_constant_mixed.py)).
 
 Construction requires `__init__` to return `None`. A different result raises a catchable
 `TypeError` after the initializer runs, including for inherited initializers, exception
