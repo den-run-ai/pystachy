@@ -18,7 +18,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from src.pystachy_compiler import diagnostics, driver  # noqa: E402
+from src.pystachy_compiler import diagnostics, driver, gen  # noqa: E402
 
 PRAGMA = "# pystachy: dynamic-any"
 
@@ -74,6 +74,22 @@ print(total([1, 2, 3]))
 STATIC = """# pystachy: static
 doc = {"name": "x", "tags": ["a", "b"]}
 print(doc)
+"""
+
+# a restart whose next attempt is a round from mark A (a join prepare reads: driver.compile_program),
+# before the code that falls back
+ROUNDED = """# A field joined after prepare read it, then a display of values that no one type holds.
+class Box:
+    def __init__(self) -> None:
+        self.v = 0
+
+
+b = Box()
+b.v = "x"
+print(b.v)
+doc = {"name": "x", "tags": ["a", "b"], "size": 3}
+for k in doc:
+    print(k, doc[k])
 """
 
 # rejected with dynamic Any too: the fallback retries once and reports the error it finds
@@ -149,6 +165,25 @@ class FallbackTests(unittest.TestCase):
         self.assertIn("helper.py compiled with dynamic Any", err)
         self.assertIn("(fallback_probe.py:4: class helper.Holder is not supported", err)
         self.assertEqual(ir, self.compile(USES_HOLDER, False, opted(HOLDER))[1])
+
+    def test_fallback_after_a_round_compiles_from_the_start(self):
+        # (the attempt after a Fallback is not a round from the mark of the one before it, which
+        # had not opted the module in: it loads and normalizes the program again)
+        rounds = []
+        program = gen.Gen.program
+
+        def observed(g, mods):
+            rounds.append((g.normal is not None, dict(diagnostics.FORCEDYN)))
+            return program(g, mods)
+
+        with patch.object(gen.Gen, "program", observed):
+            status, ir, err = self.compile(ROUNDED, True)
+        self.assertEqual(status, 0, err)
+        fell = [k for k in range(1, len(rounds)) if rounds[k][1] != rounds[k - 1][1]]
+        self.assertEqual(len(fell), 1, rounds)
+        self.assertTrue(rounds[fell[0] - 1][0], rounds)  # (the Fallback came in a round)
+        self.assertFalse(rounds[fell[0]][0], rounds)
+        self.assertEqual(ir, self.compile(opted(ROUNDED), False)[1])
 
     def test_static_module_keeps_its_error(self):
         plain = self.compile(STATIC, False)

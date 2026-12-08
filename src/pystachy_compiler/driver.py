@@ -374,7 +374,9 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             WRITES.clear()
             return result
         except Fallback as fell:
-            # (compiled again from the start, as the first attempt was, with fell.file opted in)
+            # (compiled again from the start, as the first attempt was, with fell.file opted in: not
+            # a round from mark A)
+            around = None
             WRITES.clear()
             FORCEDYN[fell.file] = True
             print(f"pystachy: warning: {fell.file} compiled with dynamic Any, as if it began with '{DYNPRAGMA}' ({fell.error})", file=sys.stderr)
