@@ -29,7 +29,11 @@ must be the same in both: so no product of normalizing is missing from a round, 
 the mark changed one. Prepare takes no mark where normalizing read a fact that a restart may change
 (program.py's gen_prepare_program); --ungated takes it there all the same, a negative control.
 
-usage: python3 -I tools/compiler_state_backout.py [--admit|--decl [--state]] [--jobs N] [--control|--ungated] PROGRAM...
+With --all, each program is checked in every mode, as tests/verify.sh's backout-I groups check the
+corpus: bodies, --admit --state and --decl --state, all against one plain compile. Each line that
+differs names its mode, a count follows for each mode, and --report writes those counts as JSON.
+
+usage: python3 -I tools/compiler_state_backout.py [--admit|--decl [--state]|--all [--report FILE]] [--jobs N] [--control|--ungated] PROGRAM...
   --control  negative control: nothing is taken back but the frame (bodies) or nothing at all
              (--admit), or a round starts without one of normalizing's products, the
              optimizations on (--decl), so programs whose work makes anything must differ
@@ -48,6 +52,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -387,8 +392,9 @@ def run(how, path, state, control, admit=False, decl=False, ungated=False):
     return out
 
 
-def check(path, state, control, admit=False, decl=False, ungated=False):
-    plain = run("plain", path, False, False)
+def check(path, state, control, admit=False, decl=False, ungated=False, plain=None):
+    if plain is None:
+        plain = run("plain", path, False, False)
     backout = run("backout", path, state, control, admit, decl, ungated)
     problems = []
     if (plain["status"], plain["ir"], plain["stderr"]) != (backout["status"], backout["ir"], backout["stderr"]):
@@ -408,6 +414,53 @@ def check(path, state, control, admit=False, decl=False, ungated=False):
     return path, backout["backouts"], problems, backout["nonfresh"]
 
 
+# (the modes --all checks, as their own options check them: name, options, what each backs out)
+MODES = (("bodies", {}, "bodies backed out"), ("admit", {"admit": True}, "admissions taken back"),
+         ("decl", {"decl": True}, "discovers sent back to mark A"))
+
+
+def check_all(path, control):
+    # (every mode, against one plain compile; --admit and --decl compare state too), and the seconds
+    # of the plain compile and of each mode
+    started = time.monotonic()
+    plain = run("plain", path, False, False)
+    results, seconds = [], [time.monotonic() - started]
+    for name, flags, _ in MODES:
+        started = time.monotonic()
+        results.append(check(path, name != "bodies", control, plain=plain, **flags)[1:])
+        seconds.append(time.monotonic() - started)
+    return path, results, seconds
+
+
+def main_all(programs, jobs, control, report):
+    counts = {name: {"programs": len(programs), "same": len(programs), "backouts": 0, "seconds": 0.0} for name, _, _ in MODES}
+    plain_seconds = 0.0
+    seen = set()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        for path, results, seconds in pool.map(lambda p: check_all(p, control), programs):
+            plain_seconds += seconds[0]
+            for (name, _, what), (n, problems, nonfresh), spent in zip(MODES, results, seconds[1:]):
+                counts[name]["backouts"] += n
+                counts[name]["seconds"] += spent
+                if name == "decl":
+                    seen |= set(nonfresh)
+                if problems:
+                    counts[name]["same"] -= 1
+                    print(f"DIFF {name} {path}: " + "; ".join(problems[:4]) + f" ({n} {what})", flush=True)
+    # (seconds summed over the programs, which JOBS check at once)
+    for name, _, what in MODES:
+        c = counts[name]
+        c["seconds"] = round(c["seconds"], 1)
+        print(f"{name}: {c['same']} of {c['programs']} programs compile the same ({c['backouts']} {what}; {c['seconds']} s)")
+    print(f"plain compiles: {round(plain_seconds, 1)} s, over {jobs} jobs")
+    print("at mark A, not a new Gen's: " + " ".join(sorted(seen)))
+    print("carried and nowhere other than a new Gen's: " + " ".join(sorted(set(carried()) - seen)))
+    if report is not None:
+        Path(report).write_text(json.dumps({"programs": len(programs), "jobs": jobs, "plain_seconds": round(plain_seconds, 1),
+                                            "modes": counts}) + "\n")
+    return 1 if any(c["same"] != c["programs"] for c in counts.values()) else 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--child")
@@ -417,8 +470,16 @@ def main():
     ap.add_argument("--ungated", action="store_true")
     ap.add_argument("--admit", action="store_true")
     ap.add_argument("--decl", action="store_true")
+    ap.add_argument("--all", action="store_true")
+    ap.add_argument("--report")
     ap.add_argument("programs", nargs="+")
     a = ap.parse_args()
+    if a.all and (a.admit or a.decl or a.state or a.ungated or a.child is not None):
+        ap.error("--all checks every mode, --admit and --decl with --state")
+    if a.report is not None and not a.all:
+        ap.error("--report needs --all")
+    if a.all:
+        return main_all(a.programs, a.jobs, a.control, a.report)
     if a.state and not (a.admit or a.decl):
         ap.error("--state needs --admit or --decl")
     if a.admit and a.decl:

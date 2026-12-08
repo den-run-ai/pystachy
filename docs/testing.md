@@ -731,6 +731,7 @@ benchmark correctness, and Lint checks CPython port preservation. The full group
 | `contracts` | Runtime, IR, library and resource-bound checks, including 540 seeded dynamic-`Any` cases (90 typed/Any pairs) in JIT/AOT, normally and with program GC stress; independent steps run side by side. |
 | `benchmarks` | Benchmark correctness/timings, real example CLI parity, JSON repair process cases and agent loopback HTTP; extended correctness checks reuse the verified compiler. |
 | `scaling` | Every compiler-scaling shape, in two steps, shapes measured side by side. |
+| `backout-0` through `backout-5` | x86-64 only: six disjoint sixths of the corpus (positions modulo 6 in C order), each case checked by `tools/compiler_state_backout.py --all` against one hosted plain compile. Every outermost body backed out, every admission taken back and every discover sent back to mark A must give the same IR, messages, status and state. These compare the hosted frontend, which no target changes, so the ARM64 aggregate leaves them out. |
 
 GC identity and JIT execution have separate job budgets. The aggregate still requires
 all three identity thirds and every execution shard; case selection and stress intervals
@@ -753,7 +754,8 @@ merger checks that every input names the expected native machine. An x86 report 
 to look like an ARM artifact is rejected. Combined reports are `x86_64-verification` and
 `aarch64-verification`; download the corresponding `MACHINE-verification-*` artifacts
 and use `tools/merge_verification.py DIRECTORY --machine MACHINE -o REPORT.json` to
-reproduce either full gate. Main and manual runs require both architectures. PRs run the
+reproduce either full gate. Main and manual runs require both architectures, except for the
+x86-64-only `backout-*` groups (`merge_verification.X86_ONLY_GROUPS`). PRs run the
 x86-64 aggregate; full CI and Installation retain ARM64 coverage. To reproduce
 the PR aggregate, use `--profile pr --machine x86_64` and the same `CI_BASE_SHA` as the
 workflow run. Its combined report is labelled `pr` and requires every compact group. Lint

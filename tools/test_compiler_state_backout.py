@@ -20,11 +20,17 @@ fields gen_normal_carry carries must be the ones that normalizing leaves other t
 has them: none more over FIELDS, whose programs together make each, and none fewer in any.
 Where normalizing reads a fact (READS), prepare takes no mark: the restart normalizes again. Its
 negative control (--ungated) takes the mark there all the same, which must differ.
+
+With --all, as tests/verify.sh's backout-I groups run it, each program is checked in every mode
+(--admit and --decl with --state) against one plain compile, and the report counts each mode's
+programs; a mode that differs names itself.
 """
 import ast
+import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -148,6 +154,40 @@ class Backout(unittest.TestCase):
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr[-2000:])
         self.assertIn("DIFF " + READS, done.stdout)
         self.assertIn("compiles differ", done.stdout)
+
+    def test_all_modes_check_each_program_against_one_plain_compile(self):
+        programs = [PROGRAMS[0], ADMITS[0], DECLS[0]]
+        with tempfile.TemporaryDirectory() as temp:
+            report = Path(temp) / "backout.json"
+            done = backout("--all", "--jobs", "2", "--report", str(report), *programs)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr[-2000:])
+            data = json.loads(report.read_text())
+        self.assertEqual(data["programs"], len(programs))
+        self.assertEqual(list(data["modes"]), ["bodies", "admit", "decl"])
+        for mode, counts in data["modes"].items():
+            self.assertEqual((counts["programs"], counts["same"]), (len(programs), len(programs)), mode)
+            self.assertGreater(counts["backouts"], 0, mode)
+            self.assertIn(f"{mode}: {len(programs)} of {len(programs)} programs compile the same", done.stdout)
+
+    def test_all_control_names_each_mode_that_differs(self):
+        # (the controls of the three modes at once: each mode's DIFF line names it, and the report
+        # counts it as a program that differs)
+        with tempfile.TemporaryDirectory() as temp:
+            report = Path(temp) / "backout.json"
+            done = backout("--all", "--control", "--jobs", "2", "--report", str(report), PROGRAMS[0], ADMITS[0], DECLS[0])
+            self.assertEqual(done.returncode, 1, done.stdout + done.stderr[-2000:])
+            data = json.loads(report.read_text())
+        for mode, path in (("bodies", PROGRAMS[0]), ("admit", ADMITS[0]), ("decl", DECLS[0])):
+            self.assertIn(f"DIFF {mode} {path}: ", done.stdout)
+            self.assertLess(data["modes"][mode]["same"], data["modes"][mode]["programs"], mode)
+
+    def test_all_refuses_a_single_modes_flags(self):
+        for flags in (["--admit"], ["--decl"], ["--state"], ["--ungated"]):
+            done = backout("--all", *flags, PROGRAMS[0])
+            self.assertEqual(done.returncode, 2, flags)
+        done = backout("--report", "out.json", PROGRAMS[0])
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("--report needs --all", done.stderr)
 
     def test_carried_fields_are_the_ones_normalizing_leaves(self):
         # (a field that normalizing leaves and no round carries fails its program: "no round
