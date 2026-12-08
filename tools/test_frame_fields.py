@@ -73,6 +73,8 @@ NOT_RESET = {
 # placeholder was left in, which gen_settle_program revisits once the program is built.
 # genreads is the generator types whose functions use a yield's value: what dry() adds is read from
 # a body's text, and an extra type only makes send() of a value through Any raise, never lose it.
+# endread names the modules whose code records where it ends (a submodule its imports read through
+# the package), which program preparation fills from the load before any code compiles.
 # uninferred says the attempt started with no fact inferred from code, and admitted_here that its
 # admission ran again in place (program.py's gen_admit_program): both are the attempt's (attempt_gen, prepare).
 PROGRAM = """
@@ -85,7 +87,7 @@ PROGRAM = """
     constflags late ext libdir prefix moddirs csyms csymline cdirect extvars rtmode rtdefs
     rtcache externs deps comp flowctx closures clokeys adapters adrets ncv dispatchers cacheforms decorated
     decoexprs cvos ngenexp vowned gendrops gproto excread causeread coros tbaa tbaacls vrets vconst vcalls ncasts keykinds builtkinds
-    gkk holes holeops holefns openfns twin_of twin_set origin inits mfile compiled pending qret qholes qused qforward qroot
+    gkk holes holeops holefns openfns twin_of twin_set origin inits mfile endread compiled pending qret qholes qused qforward qroot
     inited guessed galias nts cnts ntdflts hasfrozen cvars cstores cshadowed typevars tvtuples tvdefaults
     tparams
     pep695 taliases recursive reflrecs reflstores refllate refltexts rtdatas dyntypes dynclasses

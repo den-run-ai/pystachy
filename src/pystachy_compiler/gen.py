@@ -1547,6 +1547,7 @@ from src.pystachy_compiler.variables import (
     gen_global_var as variables_global_var,
     gen_globread as variables_globread,
     gen_gtype as variables_gtype,
+    gen_ended_flag as variables_ended_flag,
     gen_imp_flag as variables_imp_flag,
     gen_is_global as variables_is_global,
     gen_live_blocks as variables_live_blocks,
@@ -2077,6 +2078,9 @@ class Gen:
         # early, a function compiled early for a global's type: see ahead and early)
         self.inits: dict[str, FnInfo] = {}  # each module's top-level code, by module name
         self.mfile: dict[str, str] = {}  # each module's file, by module name
+        # the modules whose code records where it has ended (@init.<name>$ended), which code of a
+        # module they import reads as their package's attribute (Mod.endread, Gen.modchk)
+        self.endread: dict[str, bool] = {}
         self.compiled: dict[str, bool] = {}  # the functions compiled so far, by their LLVM name
         self.busy: dict[str, bool] = {}  # the globals ahead() is typing
         self.pending: dict[str, bool] = {}  # default values' globals declared before their def or class statement
@@ -4039,6 +4043,9 @@ class Gen:
 
     def imp_flag(self, x: str, glob: bool) -> str:
         return variables_imp_flag(self, x, glob)
+
+    def ended_flag(self, mod: str) -> str:
+        return variables_ended_flag(self, mod)
 
     def foreign(self, name: str) -> bool:
         return variables_foreign(self, name)

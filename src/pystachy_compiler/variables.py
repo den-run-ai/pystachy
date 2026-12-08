@@ -802,6 +802,14 @@ def gen_modchk(self, n: Node) -> None:
         self.modchk(n.kids[0])  # builtin attributes and calls bypass expr() of their module
     for c in n.mchk.split(";") if n.mchk != "" else []:
         p = c.split(" ")
+        if p[2] == "C":
+            # (a submodule that imports this code's module, read as its package's attribute while
+            # its code has started and not ended, as in a circular import: CPython's import has not
+            # attached it to its package yet)
+            started = Val(self.mem_load(Val(f"@init.{p[0]}.done", "&bool")).v, "bool")
+            running = Val(self.scalar("xor", [Val(self.mem_load(Val(self.ended_flag(p[0]), "&bool")).v, "bool"), Val("true", "bool")]), "bool")
+            self.guard(self.scalar("and", [started, running]), f"AttributeError: cannot access submodule '{p[1]}' of module '{p[0][: p[0].rfind('.')]}' (most likely due to a circular import)")
+            continue
         un = f"NameError: name '{p[1]}' is not defined"
         if p[2] == "A":
             un = f"AttributeError: module '{p[0][: p[0].rfind('.')]}' has no attribute '{p[1]}'"
@@ -817,6 +825,16 @@ def gen_modchk(self, n: Node) -> None:
             un = f"UnboundLocalError: cannot access local variable '{p[1]}' where it is not associated with a value"
         flag = f"@init.{p[0]}.done" if p[2] == "A" else self.imp_flag(p[0], p[2] == "G" or p[2] == "M" or p[2] == "I")
         self.guard(self.scalar('xor', [Val(self.mem_load(Val(flag, '&bool')).v, 'bool'), Val('true', 'bool')]), un)
+
+def gen_ended_flag(self, mod: str) -> str:
+    # the flag that module mod's code sets where it has run to its end (Gen.endread): False while
+    # it runs, and after it raised. ($, which no module name holds, keeps it apart from the
+    # initializer of a submodule named ended, @init.<mod>.ended)
+    g = f"@init.{mod}$ended"
+    if g not in self.impg:
+        self.impg[g] = True
+        self.global_var(g, "bool")
+    return g
 
 def gen_imp_flag(self, x: str, glob: bool) -> str:
     # the flag of name x, which an import in a try statement binds (Loader.import_binds()), set
