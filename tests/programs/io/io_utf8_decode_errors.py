@@ -123,6 +123,28 @@ with open(p) as f:
     print(len(f.readlines()))
     print(repr(f.read()))
 
+# a file that ends within a character at the first chunk's end: the second chunk, empty, ends the
+# file, where the bytes that waited raise; a read(n) that the first chunk satisfies does not
+for k in [1, 2, 3]:
+    make(b"a" * (8192 - k) + "😀".encode()[:k])
+    lines(None)
+    read_all(None)
+    with open(p) as f:
+        print(len(f.read(8192 - k)))
+        try:
+            print(len(f.read(10)))
+        except UnicodeDecodeError as e:
+            print(e)
+    with open(p) as f:
+        print(len(f.read(4000)))
+        try:
+            print(len(f.read()))
+        except UnicodeDecodeError as e:
+            print(e)
+make(b"a" * 8190 + "é".encode() + b"\xe2\x82")
+lines(None)
+read_all(None)
+
 # valid characters of every length, across chunks, read every way
 make(("é€😀x\r\n" * 3000).encode())
 with open(p) as f:

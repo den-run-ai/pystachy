@@ -54,6 +54,34 @@ lines 1 then 'utf-8' codec can't decode byte 0xff in position 1: invalid start b
 22 yyy
 36
 ''
+lines 0 then 'utf-8' codec can't decode byte 0xf0 in position 0: unexpected end of data
+68
+'utf-8' codec can't decode byte 0xf0 in position 8191: unexpected end of data
+8265
+8191
+'utf-8' codec can't decode byte 0xf0 in position 0: unexpected end of data
+4000
+'utf-8' codec can't decode byte 0xf0 in position 0: unexpected end of data
+lines 0 then 'utf-8' codec can't decode bytes in position 0-1: unexpected end of data
+72
+'utf-8' codec can't decode bytes in position 8190-8191: unexpected end of data
+8268
+8190
+'utf-8' codec can't decode bytes in position 0-1: unexpected end of data
+4000
+'utf-8' codec can't decode bytes in position 0-1: unexpected end of data
+lines 0 then 'utf-8' codec can't decode bytes in position 0-2: unexpected end of data
+76
+'utf-8' codec can't decode bytes in position 8189-8191: unexpected end of data
+8271
+8189
+'utf-8' codec can't decode bytes in position 0-2: unexpected end of data
+4000
+'utf-8' codec can't decode bytes in position 0-2: unexpected end of data
+lines 0 then 'utf-8' codec can't decode bytes in position 0-1: unexpected end of data
+72
+'utf-8' codec can't decode bytes in position 8192-8193: unexpected end of data
+8276
 15000
 15000
 18000 0
