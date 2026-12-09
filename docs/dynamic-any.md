@@ -1838,7 +1838,8 @@ companion. Returning an item, directly or through a loop variable, fails the pro
 
 A store into a `dict` of `int` or `float` values boxes no value, since such a dict
 keeps numbers rather than objects ([Deviations](#deviations)); a dict of `Any` values
-keeps the object read before its index runs.
+keeps the object read before its index runs, as does a later target of the same
+assignment (`d[k] = x = v`).
 
 Other fresh numeric results are boxed when first observed by a crossing, copy,
 global read or cell read. A float narrowed from `Any` by `isinstance()` retains its
