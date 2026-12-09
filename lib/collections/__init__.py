@@ -501,9 +501,10 @@ class defaultdict(Generic[_KT, _VT]):
         self._merge(other)
 
     def _merge(self, other) -> None:
-        # (dict_merge's: the items of a dict of this one's type, or of a defaultdict whose dict has
-        # it, go in with the hashes that it stores, so that no key's __hash__ runs again. Others go
-        # in key by key, each item stored as this dict's types: a dict of other types, such as int
+        # (dict_merge's: the items of a dict of this one's type, or of a defaultdict (not of a
+        # subclass, whose __iter__, keys() and __getitem__ may differ) whose dict has it, go in
+        # with the hashes that it stores, so that no key's __hash__ runs again. Others go in key
+        # by key, each item stored as this dict's types: a dict of other types, such as int
         # values for Optional[int] ones, other mappings and pairs, and an Any value's items)
         data = self._data
         if __pys_is_any(other):
@@ -513,7 +514,10 @@ class defaultdict(Generic[_KT, _VT]):
         elif isinstance(other, defaultdict):
             theirs = other._data
             if __pys_same_type(theirs, data):
-                data.update(theirs)
+                if type(other) is defaultdict:
+                    data.update(theirs)
+                else:
+                    _update(self, other)
             else:
                 _update(self, other)
         else:

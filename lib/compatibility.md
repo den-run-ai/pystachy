@@ -713,7 +713,8 @@ the counts; a `defaultdict`'s also replaces `default_factory`).
   as CPython's reflected method does
   ([test](../tests/programs/library/lib_collections_dict_or.py)). The constructor,
   `update()`, `copy()`, `|` and `|=` take the items of a dict of the defaultdict's key
-  and value types, or of another defaultdict's of them, with the hashes that it stores,
+  and value types, or of another defaultdict's of them (not a subclass's, which go in
+  through its `keys()` and `__getitem__`), with the hashes that it stores,
   as CPython's `dict_merge` does, so that no key's `__hash__` runs again
   ([test](../tests/programs/library/lib_collections_defaultdict_hashes.py)); the items
   of a dict of other types (`int` values for `Optional[int]` ones) and of an `Any`
