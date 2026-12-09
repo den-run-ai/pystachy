@@ -473,6 +473,7 @@ from src.pystachy_compiler.reflection import (
 from src.pystachy_compiler.builtins import (
     gen_anyall as builtins_anyall,
     gen_as_list as builtins_as_list,
+    gen_obj_into as builtins_obj_into,
     gen_typed_list as builtins_typed_list,
     gen_bmethod as builtins_bmethod,
     gen_tmethod as builtins_tmethod,
@@ -1452,6 +1453,7 @@ from src.pystachy_compiler.statements import (
     gen_stop_landing as statements_stop_landing,
     gen_stop_classes as statements_stop_classes,
     gen_drain as statements_drain,
+    gen_drain_into as statements_drain_into,
     gen_stmt as statements_stmt,
     gen_stmt_main as statements_stmt_main,
     gen_stmts as statements_stmts,
@@ -5223,6 +5225,9 @@ class Gen:
     def drain(self, it: Val) -> Val:
         return statements_drain(self, it)
 
+    def drain_into(self, it: Val, o: Val, kind: str) -> None:
+        return statements_drain_into(self, it, o, kind)
+
     def narrows(self, n: Node, truth: bool, out: dict[str, str]) -> None:
         return expressions_narrows(self, n, truth, out)
 
@@ -6287,8 +6292,11 @@ class Gen:
     def consume(self, n: Node, want: str, arg: IterArg | None=None, resultsoft: bool = False) -> Val:
         return builtins_consume(self, n, want, arg, resultsoft)
 
-    def as_list(self, v: Val, name: str) -> Val:
-        return self.list_identity(builtins_as_list(self, v, name))
+    def as_list(self, v: Val, name: str, into: Val | None = None, kind: str = "", fill: str = "") -> Val:
+        return self.list_identity(builtins_as_list(self, v, name, into, kind, fill))
+
+    def obj_into(self, items: Val, o: Val, kind: str, fill: str) -> bool:
+        return builtins_obj_into(self, items, o, kind, fill)
 
     def typed_list(self, v: Val, want: str) -> Val:
         return self.list_identity(builtins_typed_list(self, v, want))

@@ -1942,8 +1942,13 @@ def gen_fill(self, n: Node, m: str, args: list[Node], want: str = "") -> Val:
             it = mk("name", "__item", self.line, [])
             self.refine(name, self.listcomp(mk("listcomp", "gen", self.line, [it, made_var("__item", self.line), self.owned_node(v)]), "", "", o.v).t)
             return Val("null", "None")
+        if m == "extend" and is_gen(v.t) and self.obj_into(v, o, "list", name):
+            return Val("null", "None")  # (into a list of None so far: its items as it yields them, obj_into)
         if m == "extend":
-            v = self.as_list(v, "extend")
+            obj = v.t in self.classes  # (an object's items as it gives them where it can: obj_into)
+            v = self.as_list(v, "extend", o if obj else None, "list", name)
+            if obj and v.t == "None":
+                return v
         if m == "extend" and not is_list(v.t):
             self.err(f"cannot extend a list with {v.t}")
         nones = NONE_ITEM in o.t
@@ -1985,6 +1990,11 @@ def gen_fill(self, n: Node, m: str, args: list[Node], want: str = "") -> Val:
                 it = mk("name", "__item", self.line, [])
                 self.refine(name, self.listcomp(mk("listcomp", "gen", self.line, [it, made_var("__item", self.line), self.owned_node(v)]), "", "", o.v, None, "set").t)
                 return Val("null", "None")
+            if unopt(v.t) in self.classes and unopt(v.t) not in self.nts:
+                # (an object's items as it gives them where it can: obj_into)
+                v = self.as_list(self.unwrap(v, "TypeError: 'NoneType' object is not iterable"), "set", o, "set", name)
+                if v.t == "None":
+                    return v
             v = self.sitems(v, "", "set.update()", "")
         self.refine(name, self.ctype("set", [self.iter_elem(v.t)]))
         self.supdate(o.v, v, selem(self.qtype(name)))
