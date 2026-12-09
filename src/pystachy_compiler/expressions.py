@@ -5,7 +5,7 @@ from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
 from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, deleted, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_names
 from src.pystachy_compiler.diagnostics import DYNPRAGMA, LINES, dynamic_program, int_lists, shown, where
-from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, comparison_container_pair, comparison_invalid, comparison_property_type
+from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
 from src.pystachy_compiler.frames import FmtArgs, IterArg
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname, one_num
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
@@ -4615,6 +4615,15 @@ def gen_dunder(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
         if shown == "" or shown == op or self.dry(mk("call", "", self.line, [mk("attr", rm, self.line, [self.vnode(b)]), self.vnode(a)]), "") == a.t:
             self.notnone(b, f"TypeError: unsupported operand type(s) for {sh}: '{tname(a.t)}' and 'NoneType'")
             return self.call_fn(self.classes[b.t].methods[rm], [b, a], [])
+    if op == "|" and (shown == "" or shown == op) and is_dict(a.t) and b.t in self.classes and rm in self.classes[b.t].methods and dyn_xmap(self, b.t):
+        # A dict on the left of | and one of lib's mappings on the right (an OrderedDict, Counter,
+        # defaultdict or mapping proxy, as dyn_xmap names them): CPython asks the mapping's
+        # reflected method first where its class overrides dict's (odict_or, defdict_or), and
+        # after dict's |, which declines what is no dict, for a proxy (mappingproxy_or). A Counter's
+        # is dict's own, whose new dict of both operands' items its __ror__ makes the same. The
+        # operands are evaluated left to right, as here; a None mapping raises CPython's TypeError
+        self.notnone(b, "TypeError: unsupported operand type(s) for |: 'dict' and 'NoneType'")
+        return self.call_fn(self.classes[b.t].methods[rm], [b, a], [])
     if m != "" and op != "==" and op != "!=" and b.t in self.classes and not (op == "%" and a.t == "str"):
         # A base-typed value may hold a subclass on either side. Python gives a strict
         # subclass's distinct reflected method priority over the left forward method,

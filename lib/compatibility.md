@@ -709,19 +709,26 @@ the counts; a `defaultdict`'s also replaces `default_factory`).
   key. `__missing__`, a writable `default_factory`, `copy`, `|` and `|=` follow
   the C type: `|` takes a dict or another of these mappings, raising CPython's
   `TypeError` for `None` and builtin values that are not, and `|=` also pairs.
+  A dict on the left of `|` makes a defaultdict of the right operand's factory,
+  as CPython's reflected method does
+  ([test](../tests/programs/library/lib_collections_dict_or.py)).
   The repr names a builtin class given to the constructor as CPython does, and
   other factories, and a class assigned to `default_factory` later, as
   `<function>`.
 - `OrderedDict` supports `move_to_end(key, last=True)`, `popitem(last=True)`,
   `fromkeys(iterable, value)` with a value that types the items, `|` and `|=` (as
-  defaultdict's), and order-sensitive equality between OrderedDicts. Two dicts
+  defaultdict's, with a dict on either side of `|` an OrderedDict), and
+  order-sensitive equality between OrderedDicts. Two dicts
   hold its items, the first ones in reverse order, so that operations at either
   end take amortized constant time, as with CPython's linked list. Moving a key
   reinserts the key object given.
 - `Counter` counts with ints. It supports missing counts of zero, `update` and
   `subtract` from iterables and mappings, `most_common(n)`, `elements()`,
   `total()`, `+ - | &`, unary `+` and `-`, their in-place forms, and the 3.10
-  comparisons, which raise CPython's `TypeError` for a `None` operand.
+  comparisons, which raise CPython's `TypeError` for a `None` operand. `|` of a
+  Counter and a dict, on either side, is a new dict, and with an `OrderedDict` or
+  `defaultdict` one of that class, as CPython's
+  ([test](../tests/programs/library/lib_collections_counter_or_mapping.py)).
   `elements()` returns a list rather than an iterator, and an empty `Counter()`
   operand on the left of an operator needs its type.
 
@@ -2312,7 +2319,8 @@ reading or assigning a field is a compile-time error, where CPython raises `Attr
 
 - It takes a dict, whose key and value types are the view's (`MappingProxyType[str, int]`);
   CPython's takes any mapping. `keys()`, `values()` and `items()` give lists, as a dict's do, and
-  `dict(view)` and `dict | view` are compile-time errors, as for other mapping objects.
+  `dict(view)` is a compile-time error, as for other mapping objects. `dict | view` is a new dict,
+  as CPython's ([test](../tests/programs/library/lib_types_mappingproxy_dict_or.py)).
 - A view is equal only to a dict or a view of an equal dict: compared with an object of another
   class it is unequal, where CPython compares its dict with the object, whose own `__eq__`, given
   the dict, may decide ([deviation](../tests/deviations/lib_types_mappingproxy_eq_other.py)).
