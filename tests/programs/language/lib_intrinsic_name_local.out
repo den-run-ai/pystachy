@@ -1,0 +1,17 @@
+own ran with 3
+own: true
+deep ran with 3
+deep: true
+object ran with 3
+object: true
+member ran with 3 [3]
+member: true
+own ran with -3
+own: false
+deep ran with -3
+deep: false
+object ran with -3
+object: false
+member ran with -3 [3]
+member: false
+[exit 0]
