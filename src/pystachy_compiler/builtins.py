@@ -37,6 +37,7 @@ from src.pystachy_compiler.specs import (
     MODFUNCS,
     NONEARG,
     NONERET,
+    NONE_ITEM,
     NONEVAR,
     OPTARG,
     OPTCALLS,
@@ -2531,10 +2532,12 @@ def gen_typed_list(self, v: Val, want: str) -> Val:
         return self.listcomp(mk("listcomp", "", line, [mk("tuple", "", line, [mk("name", x, line, []) for x in names]), target, self.vnode(v)]), w)
     return v
 
-def gen_as_list(self, v: Val, name: str) -> Val:
+def gen_as_list(self, v: Val, name: str, into: Val | None = None, kind: str = "", fill: str = "") -> Val:
     # sorted(d), max(t), ...: a dict's keys, or the items of a tuple (or NamedTuple) of one item
     # type, as a list, or the list an object's __iter__ steps through (which list() copies);
-    # name "slice": the value assigned to a list slice, with its errors
+    # name "slice": the value assigned to a list slice, with its errors. With into, an object's
+    # items go into it as they come where they can (obj_into: kind and fill are its), and the
+    # result is then None
     if is_kw(v.t):
         return self.kw_list(v)  # (the names of **kwargs)
     if v.t == "dyn":
@@ -2562,6 +2565,9 @@ def gen_as_list(self, v: Val, name: str) -> Val:
     if v.t in self.classes:
         items = self.obj_iterator(v, "TypeError: can only join an iterable" if name == "join" else "TypeError: 'NoneType' object is not iterable",
                                   "can only join an iterable" if name == "join" else f"'{tname(v.t)}' object is not iterable")
+        # (the generator its __iter__ just made, which a loop over it owns, as the call that made
+        # it is the last: closed where an exception leaves the loop, owned_node)
+        node = self.owned_node(items) if into is not None and is_gen(items.t) else None
         if (name == "list" or name == "sorted" or name == "extend" or name == "tuple") and "__len__" in self.classes[v.t].methods:
             # A length hint follows __iter__, but its TypeError means that the size
             # is unknown. Catch only the hint; iterator errors must still propagate.
@@ -2587,6 +2593,8 @@ def gen_as_list(self, v: Val, name: str) -> Val:
             self.br(done)
             c.tr.exit = done
             self.place(done)
+        if into is not None and self.obj_into(items, into, kind, fill, node):
+            return Val("null", "None")
         if is_gen(items.t):
             return self.gen_list(items, "")  # (an __iter__ that yields: its generator's items)
         if name == "join" and not is_list(items.t):
@@ -2630,6 +2638,42 @@ def gen_as_list(self, v: Val, name: str) -> Val:
     if is_gen(v.t):
         return self.gen_list(v, "")  # (its items, as CPython's list(), sorted(), join() take them)
     return v
+
+
+def gen_obj_into(self, items: Val, o: Val, kind: str, fill: str, node: Node | None = None) -> bool:
+    # o.extend(x), o.update(x) or o.difference_update(x) (kind "list", "set" or "discard") of an
+    # object x whose __iter__ made items (as_list): its items go into (or out of) o as they come,
+    # as CPython's methods take them, so those before a raise stay (#1841). Only a generator's
+    # (an __iter__ that yields) or an iterator object's, of the very type o holds; where o has no
+    # type yet (gen_fill), that of variable fill, which they decide as their list would (a list of
+    # None so far: of T | None, none_extend). False where they cannot: the caller takes the list
+    # of them first, as before. A generator's loop owns it (node, or owned_node now): an exception
+    # that leaves the loop, as a set element's __hash__ may raise, closes it, as CPython does
+    t = gelem(items.t) if is_gen(items.t) else self.next_type(items.t) if self.is_iterator(items.t) else ""
+    if t == "" or t == "None" or "?" in t:
+        return False
+    lt = self.ctype("list", [t])
+    want = lt if kind == "list" else self.ctype("set", [self.iter_elem(lt)])
+    if fill != "":
+        nones = NONE_ITEM in o.t
+        if "?" not in o.t or (kind != "list" and (nones or self.elem_problem(self.iter_elem(lt)) != "")):
+            return False
+        self.refine(fill, want)
+        if nones:
+            self.none_extend(fill)
+            want = self.qtype(fill)
+        o = Val(o.v, self.qtype(fill))
+    if o.t != want:
+        return False
+    if is_gen(items.t):
+        it = mk("name", "__item", self.line, [])
+        self.listcomp(mk("listcomp", "", self.line, [it, made_var("__item", self.line), node if node is not None else self.owned_node(items)]), o.t, "", o.v, None, kind)
+    else:
+        self.drain_into(items, o, kind)
+    if kind == "discard":
+        self.rt("pys_set_shrink", "void", [f"ptr {o.v}"])
+    return True
+
 
 def gen_bytes_(self, args: list[Node]) -> Val:
     # bytes(), bytes(n) (n zero bytes), bytes(b) (b itself), bytes(xs) of ints (a list, tuple,
@@ -3406,6 +3450,11 @@ def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> 
                 it = mk("name", "__item", self.line, [])
                 self.listcomp(mk("listcomp", "gen", self.line, [it, made_var("__item", self.line), self.owned_node(v)]), o.t, "", o.v)
                 return Val("null", "None")
+            if key == "list.extend" and v.t in self.classes and len(args) == 1:
+                # (an object's items as it gives them, where they are the list's: obj_into)
+                v = self.as_list(v, "extend", o, "list")
+                if v.t == "None":
+                    return v
             if join or (key == "list.extend" and (v.t in self.classes or is_gen(v.t))):
                 v = self.as_list(v, "join" if join else "extend")
             if (key == "str.join" or key == "file.writelines") and v.t == "list[opt[str]]":
