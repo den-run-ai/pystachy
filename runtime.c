@@ -3867,9 +3867,9 @@ static Str *read1(File *f, I n) {      /* n < 0: to the end; else n characters (
       I off = f->dend - f->dtail - from;
       if (off > b.n) off = b.n;          /* (the file shrank) */
       f->dend = f->rcons;
-      checked(f, b.p + off, b.n - off);
+      if (off < b.n) checked(f, b.p + off, b.n - off);   /* (b.p is null when nothing was read) */
       f->dtail = f->dcr = 0; f->dfire = f->dend;
-    } else if (f->u8) checked(f, b.p, b.n);
+    } else if (f->u8 && b.n) checked(f, b.p, b.n);
     I j = 0;
     if (!f->nl) for (I i = 0; i < b.n; i++) { char c = b.p[i]; if (c == '\r') { c = '\n'; i += i + 1 < b.n && b.p[i + 1] == '\n'; } b.p[j++] = c; }
     if (!f->nl) b.n = j;
