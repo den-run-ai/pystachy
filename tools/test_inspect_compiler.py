@@ -22,6 +22,22 @@ LOOP = """def total(values: list[int]) -> int:
 
 print(total([1, 2, 3]))
 """
+ALLOCATIONS = """class Scalar:
+    def __init__(self, value: int):
+        self.value = value
+
+class Reference:
+    def __init__(self, value: Scalar):
+        self.value = value
+
+def cost(value: int) -> int:
+    scalar = Scalar(value)
+    reference = Reference(scalar)
+    values = [reference.value.value]
+    return values[0] ** 2
+
+print(cost(3))
+"""
 
 
 class InspectionTests(unittest.TestCase):
@@ -127,6 +143,153 @@ class InspectionTests(unittest.TestCase):
         self.assertEqual([stage["status"] for stage in report["stages"]], ["skipped", "completed", "completed"])
         self.assertEqual(report["attempts"][-1]["dynamic_boundary"], reference["attempts"][-1]["dynamic_boundary"])
         self.assertEqual(report["attempts"][-1]["pipeline"], reference["attempts"][-1]["pipeline"])
+
+    def test_allocation_reasons_keep_source_evidence_and_exact_llvm(self):
+        program = self.source(ALLOCATIONS)
+        ordinary = self.ordinary_ir(program)
+        self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
+        plain, reference = self.inspect(program, "plain", ("--typed-after-only", "--function", "cost"))
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+        self.assertNotIn("allocations", self.report(reference)["attempts"][-1])
+        completed, destination = self.inspect(program, args=("--allocation-reasons", "--function", "cost", "--typed-after-only"))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual((destination / "llvm.ll").read_bytes(), ordinary.stdout)
+        report = self.report(destination)
+        observed = report["attempts"][-1]["allocations"]
+        self.assertEqual((observed["status"], observed["stage"]), ("completed", "finalize"))
+        fixed = {site["location"]["line"]: site for site in observed["sites"] if site["operation"] == "alloc.fixed"}
+        scalar_line = ALLOCATIONS.splitlines().index("    scalar = Scalar(value)") + 1
+        reference_line = ALLOCATIONS.splitlines().index("    reference = Reference(scalar)") + 1
+        self.assertEqual(fixed[scalar_line]["code"], "PYSALLOC001")
+        self.assertEqual(fixed[scalar_line]["evidence"]["reference_free"], True)
+        self.assertEqual(fixed[scalar_line]["allocator"], "pys_new")
+        self.assertEqual(fixed[reference_line]["code"], "PYSALLOC002")
+        self.assertEqual(fixed[reference_line]["evidence"]["reference_free"], False)
+        self.assertEqual(fixed[reference_line]["allocator"], "pys_alloc")
+        self.assertEqual([item["name"] for item in fixed[reference_line]["evidence"]["non_scalar_fields"]], ["value"])
+        self.assertTrue(all(site["function"] == "cost" and site["location"]["file"] == str(program) for site in observed["sites"]))
+        runtime = [site for site in observed["sites"] if site["operation"] == "rt"]
+        self.assertTrue(any(site["evidence"]["runtime_key"].startswith("list.new") for site in runtime))
+        self.assertFalse(any(site["evidence"]["runtime_key"] == "pow" for site in runtime), "pow's declared R effect is not an A effect")
+        self.assertTrue(all(site["code"] == "PYSALLOC006" and "A" in site["evidence"]["declared_effects"].split() for site in runtime))
+        self.assertIn(f"{program}:{scalar_line}: PYSALLOC001", completed.stdout)
+        self.assertIn("not measured", observed["scope"])
+        self.assertNotIn("allocations", self.snapshot(destination, "typed-after"))
+        self.assertEqual(self.snapshot(destination, "typed-after"), self.snapshot(reference, "typed-after"))
+
+    def test_allocation_reasons_follow_disabled_elision_and_function_filter(self):
+        program = self.source(ALLOCATIONS)
+        env = self.env | {"PYSTACHY_OPT": "-allocelide"}
+        completed, destination = self.inspect(program, args=("--allocation-reasons", "--function", "cost"), env=env)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        sites = self.report(destination)["attempts"][-1]["allocations"]["sites"]
+        fixed = [site for site in sites if site["operation"] == "alloc.fixed"]
+        self.assertEqual(len(fixed), 2)
+        self.assertTrue(all(site["code"] == "PYSALLOC003" and site["allocator"] == "pys_alloc" for site in fixed))
+        self.assertTrue(all(site["evidence"]["allocelide_enabled"] is False for site in fixed))
+        ordinary = self.ordinary_ir(program, env)
+        self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
+        self.assertEqual((destination / "llvm.ll").read_bytes(), ordinary.stdout)
+        empty, filtered = self.inspect(program, "filtered", ("--allocation-reasons", "--function", "no_matching_function"))
+        self.assertEqual(empty.returncode, 0, empty.stderr)
+        observation = self.report(filtered)["attempts"][-1]["allocations"]
+        self.assertEqual((observation["status"], observation["sites"]), ("completed", []))
+        self.assertNotIn("PYSALLOC", empty.stdout)
+
+    def test_allocation_reasons_distinguish_aggregate_tuple_returns(self):
+        program = self.source("def pair(value: int) -> tuple[int, int]:\n    return value, value + 1\n\na, b = pair(2)\nprint(a + b)\n")
+        completed, destination = self.inspect(program, args=("--allocation-reasons", "--function", "pair", "--stop-after", "finalize"))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        observed = self.report(destination)["attempts"][-1]["allocations"]
+        fixed = [site for site in observed["sites"] if site["operation"] == "alloc.fixed"]
+        self.assertEqual(len(fixed), 1)
+        self.assertEqual((fixed[0]["code"], fixed[0]["allocator"]), ("PYSALLOC005", None))
+        self.assertEqual(fixed[0]["location"]["line"], 2)
+        self.assertTrue(fixed[0]["evidence"]["tuple_return_body"])
+        self.assertFalse(fixed[0]["evidence"]["runtime_two_word_result"])
+        self.assertIn("wrapper", fixed[0]["message"])
+        disabled, fallback = self.inspect(program, "disabled", ("--allocation-reasons", "--function", "pair", "--stop-after", "finalize"),
+                                          env=self.env | {"PYSTACHY_OPT": "-tupleret"})
+        self.assertEqual(disabled.returncode, 0, disabled.stderr)
+        sites = self.report(fallback)["attempts"][-1]["allocations"]["sites"]
+        self.assertEqual([site["code"] for site in sites if site["operation"] == "alloc.fixed"], ["PYSALLOC001"])
+
+    def test_allocation_reasons_belong_only_to_finalized_retry(self):
+        program = self.source(ALLOCATIONS + "total = 0\ndef add(value: float) -> None:\n    global total\n    total += value\nadd(1.5)\nprint(total)\n")
+        completed, destination = self.inspect(program, args=("--allocation-reasons", "--stop-after", "finalize"))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        attempts = self.report(destination)["attempts"]
+        self.assertGreater(len(attempts), 1)
+        for attempt in attempts[:-1]:
+            self.assertEqual(attempt["status"], "retry")
+            self.assertEqual((attempt["allocations"]["status"], attempt["allocations"]["sites"]), ("unavailable", []))
+        self.assertEqual(attempts[-1]["allocations"]["status"], "completed")
+        fixed = [site for site in attempts[-1]["allocations"]["sites"] if site["operation"] == "alloc.fixed"]
+        self.assertEqual(len(fixed), 2)
+
+    def test_allocation_reasons_include_hidden_identity_storage(self):
+        program = self.source("# pystachy: dynamic-any\n" + ALLOCATIONS)
+        completed, destination = self.inspect(program, args=("--allocation-reasons", "--function", "cost"))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        sites = self.report(destination)["attempts"][-1]["allocations"]["sites"]
+        scalar = next(site for site in sites if site["operation"] == "alloc.fixed" and site["evidence"]["representation"] == "Scalar")
+        self.assertEqual(scalar["code"], "PYSALLOC002")
+        self.assertFalse(scalar["evidence"]["reference_free"])
+        self.assertGreater(scalar["evidence"]["numeric_identity_slots"], 0)
+        self.assertEqual(scalar["evidence"]["non_scalar_fields"], [])
+        ordinary = self.ordinary_ir(program)
+        self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
+        self.assertEqual((destination / "llvm.ll").read_bytes(), ordinary.stdout)
+
+    def test_allocation_reasons_keep_runtime_mode_policy(self):
+        program = self.source("def pys_probe(value: int) -> str:\n    return str((value, value + 1))\n")
+        completed, destination = self.inspect(program, args=("--allocation-reasons", "--runtime"))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        sites = self.report(destination)["attempts"][-1]["allocations"]["sites"]
+        fixed = [site for site in sites if site["operation"] == "alloc.fixed"]
+        self.assertEqual(len(fixed), 1)
+        self.assertEqual((fixed[0]["code"], fixed[0]["allocator"]), ("PYSALLOC004", "pys_alloc"))
+        self.assertTrue(fixed[0]["evidence"]["reference_free"])
+        self.assertTrue(fixed[0]["evidence"]["runtime_mode"])
+        ordinary = subprocess.run([sys.executable, str(ROOT / "pystachy.py"), "rt", str(program)],
+                                  cwd=ROOT, env=self.env, capture_output=True, timeout=40)
+        self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
+        self.assertEqual((destination / "llvm.ll").read_bytes(), ordinary.stdout)
+
+    def test_allocation_reasons_distinguish_runtime_two_word_abi_returns(self):
+        program = self.source("import _rt\n\ndef pys_big_from_float(d: float) -> tuple[int, _rt.Ptr]:\n    return 0, _rt.nil()\n")
+        for option in ("", "-tupleret"):
+            with self.subTest(optimization=option):
+                env = self.env | {"PYSTACHY_OPT": option}
+                completed, destination = self.inspect(program, "runtime-two-words" + option,
+                                                      ("--allocation-reasons", "--runtime"), env=env)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                sites = self.report(destination)["attempts"][-1]["allocations"]["sites"]
+                fixed = [site for site in sites if site["operation"] == "alloc.fixed"]
+                self.assertEqual(len(fixed), 1)
+                self.assertEqual((fixed[0]["code"], fixed[0]["allocator"]), ("PYSALLOC005", None))
+                self.assertIn("runtime ABI returns its two words directly", fixed[0]["message"])
+                self.assertTrue(fixed[0]["evidence"]["runtime_two_word_result"])
+                ordinary = subprocess.run([sys.executable, str(ROOT / "pystachy.py"), "rt", str(program)],
+                                          cwd=ROOT, env=env, capture_output=True, timeout=40)
+                self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
+                llvm = (destination / "llvm.ll").read_bytes()
+                self.assertEqual(llvm, ordinary.stdout)
+                bodies = re.findall(r"(?ms)^define [^\n]+@(?:v\.)?pys_big_from_float\([^\n]*\) \{\n.*?^\}", llvm.decode())
+                self.assertEqual(len(bodies), 2)
+                for body in bodies:
+                    self.assertNotRegex(body, r"\b(?:call|invoke)\b[^\n]*@pys_(?:alloc|new)\(")
+
+    def test_allocation_reasons_keep_imported_instruction_locations(self):
+        support = self.source(ALLOCATIONS, "allocation_support.py")
+        program = self.source("from allocation_support import cost\nprint(cost(4))\n")
+        completed, destination = self.inspect(program, args=("--allocation-reasons", "--function", "cost"))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        sites = self.report(destination)["attempts"][-1]["allocations"]["sites"]
+        self.assertTrue(sites)
+        self.assertTrue(all(site["location"]["file"] == str(support) for site in sites))
+        fixed = [site for site in sites if site["operation"] == "alloc.fixed"]
+        self.assertEqual([site["location"]["line"] for site in fixed], [10, 11])
 
     def test_guard_evidence_keeps_nullcheck_inputs_but_typed_after_only_records_no_passes(self):
         # (the Lean report's mode: each nullcheck's input and output are in the snapshot)
@@ -437,7 +600,7 @@ raise SystemExit(inspect_compiler.worker(argparse.Namespace(
                               "class Box:\n    def __init__(self, value: int):\n        self.value = value\n"
                               "def name(value: Any) -> str:\n    return type(value).__name__\n"
                               + LOOP + "print(Box(5).value, name(Box(5)))\n")
-        completed, reference = self.inspect(program, "reference", ("--guard-evidence",))
+        completed, reference = self.inspect(program, "reference", ("--guard-evidence", "--allocation-reasons"))
         self.assertEqual(completed.returncode, 0, completed.stderr)
         destination = self.directory / "mutated"
         destination.mkdir()
@@ -456,7 +619,7 @@ def mutate_backend(gen, fn):
     raise RuntimeError("test destroys backend inputs after finalization")
 Gen.lower = mutate_backend
 raise SystemExit(inspect_compiler.worker(argparse.Namespace(
-    source=sys.argv[1], output=sys.argv[2], function="", guard_evidence=True)))
+    source=sys.argv[1], output=sys.argv[2], function="", guard_evidence=True, allocation_reasons=True)))
 '''
         stopped = subprocess.run([sys.executable, "-c", script, str(program), str(destination)],
                                  cwd=ROOT, env=self.env, capture_output=True, text=True, timeout=40)
@@ -469,6 +632,12 @@ raise SystemExit(inspect_compiler.worker(argparse.Namespace(
         self.assertGreater(len(snapshot["functions"]), 1)
         self.assertTrue(snapshot["class_layouts"])
         self.assertTrue(snapshot["dynamic_layouts"])
+        observed = self.report(destination)["attempts"][-1]["allocations"]
+        expected = self.report(reference)["attempts"][-1]["allocations"]
+        self.assertEqual(observed.pop("status"), "partial")
+        self.assertEqual(expected.pop("status"), "completed")
+        self.assertEqual(observed, expected)
+        self.assertTrue(observed["sites"])
 
     def test_same_operation_count_rewrite_has_immutable_snapshots_and_real_diff(self):
         program = self.source(LOOP)
@@ -611,7 +780,7 @@ print(kernel(3))
                               "class Broken:\n    def __init__(self, value):\n        self.value = missing\n"
                               "x = Kept('yes')\ny = Broken(1)\n")
         ordinary = self.ordinary_ir(program)
-        completed, destination = self.inspect(program)
+        completed, destination = self.inspect(program, args=("--allocation-reasons",))
         self.assertEqual((ordinary.returncode, completed.returncode), (1, 1))
         self.assertEqual((destination / "compiler.stderr").read_bytes(), ordinary.stderr)
         report = self.report(destination)
@@ -619,6 +788,7 @@ print(kernel(3))
         attempt = report["attempts"][-1]
         self.assertEqual(attempt["status"], "failed")
         self.assertEqual([cls["template"] for cls in attempt["class_specializations"].values()], ["Kept"])
+        self.assertEqual((attempt["allocations"]["status"], attempt["allocations"]["sites"]), ("unavailable", []))
 
     def test_semantic_rejection_links_imported_specialization_without_parsing_paths(self):
         support = self.source("def add(value):\n    return value + 'x'\n", "folder:é/worker_support.py")
@@ -860,7 +1030,7 @@ def change_loaded_input(gen, modules):
     return original_program(gen, modules)
 Gen.program = change_loaded_input
 raise SystemExit(inspect_compiler.worker(argparse.Namespace(
-    source=source, output=output, function="")))
+    source=source, output=output, function="", allocation_reasons=True)))
 '''
         completed = subprocess.run(
             [sys.executable, "-c", script, str(program), str(destination), str(support)],
@@ -885,6 +1055,8 @@ raise SystemExit(inspect_compiler.worker(argparse.Namespace(
             boundary = attempt["dynamic_boundary"]
             self.assertEqual(boundary["source_provenance"], "inconsistent")
             self.assertTrue(all(footprint["status"] != "completed" for footprint in boundary["footprints"].values()))
+            self.assertEqual(attempt["allocations"]["source_provenance"], "inconsistent")
+            self.assertNotEqual(attempt["allocations"]["status"], "completed")
 
     def test_crlf_source_hashes_distinguish_raw_bytes_from_consumed_text(self):
         program = self.source(LOOP)
