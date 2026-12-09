@@ -1,0 +1,39 @@
+'utf.8' LookupError: unknown encoding: utf.8
+'utf.8' LookupError: unknown encoding: utf.8
+'UTF.8' LookupError: unknown encoding: UTF.8
+'UTF.8' LookupError: unknown encoding: UTF.8
+'latin.1' LookupError: unknown encoding: latin.1
+'latin.1' LookupError: unknown encoding: latin.1
+'Latin.1' LookupError: unknown encoding: Latin.1
+'Latin.1' LookupError: unknown encoding: Latin.1
+'utf_8' b'ab'
+'utf_8' 'ab'
+'UTF-8' b'ab'
+'UTF-8' 'ab'
+'latin_1' b'ab'
+'latin_1' 'ab'
+'Latin 1' b'ab'
+'Latin 1' 'ab'
+'ascii' b'ab'
+'ascii' 'ab'
+'ASCII' b'ab'
+'ASCII' 'ab'
+'iso.8859.1' b'ab'
+'iso.8859.1' 'ab'
+'iso8859.1' b'ab'
+'iso8859.1' 'ab'
+'us.ascii' b'ab'
+'us.ascii' 'ab'
+'ansi_x3.4-1968' b'ab'
+'ansi_x3.4-1968' 'ab'
+'iso_646.irv:1991' b'ab'
+'iso_646.irv:1991' 'ab'
+'u.8' LookupError: unknown encoding: u.8
+'u.8' LookupError: unknown encoding: u.8
+'utf8.' LookupError: unknown encoding: utf8.
+'utf8.' LookupError: unknown encoding: utf8.
+'.ascii' LookupError: unknown encoding: .ascii
+'.ascii' LookupError: unknown encoding: .ascii
+'iso.8859.1' b'\xe9'
+'iso.8859.1' 'é'
+[exit 0]
