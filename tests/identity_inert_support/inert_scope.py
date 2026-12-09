@@ -1,5 +1,5 @@
 # pystachy: identity-inert
-"""Checked hint exercised independently from the JSON library."""
+"""A marked module exercised independently from the JSON library."""
 type Value = None | bool | int | str | list[Value] | dict[str, Value]
 
 

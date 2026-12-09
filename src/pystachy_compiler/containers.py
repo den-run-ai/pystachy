@@ -51,12 +51,6 @@ from src.pystachy_compiler.utils import (
 def gen_list_id_kind(self, t: str) -> int:
     # A program graph opting into dynamic values preserves typed numeric item objects.
     # The payload keeps its existing scalar or nullable layout; identity lives in scanned storage.
-    # Code that does not track identity (Gen.identity_modules) uses the plain operations, which
-    # keep a list's companion consistent (runtime.c): such a list never reaches tracking code.
-    if list_identity_kind(t) != 0 and self.fn_home(self.curfn) in self.idhint:
-        # Internal searches/equality can observe shared NaNs even when no numeric
-        # value leaves the module. A hint cannot suppress these companions.
-        self.identity_event("numeric list in an identity-inert module")
     if self.rtmode or not self.idhere():
         return 0
     return list_identity_kind(t)

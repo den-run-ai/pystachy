@@ -361,8 +361,8 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
                 incoming.idheld = f"%aid{i}"
                 incoming.idexact = True
             elif identity_abi(f) and numeric_identity(t):
-                # (null where code that does not track identity passed the number by value,
-                # Gen.identity_inert: its object is made here, as a new number's is)
+                # (null where the caller passed a new number, dyn_id_arg: its object is made
+                # here, as a new number's is)
                 given = Val(f"%aid{i}", "dyn")
                 given_at = self.cur
                 make = self.label()

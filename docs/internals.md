@@ -588,10 +588,9 @@ supply their canonical box; fresh computed yields supply null, as scalar calls d
 Consumers copy that companion into a private result slot before any later resume.
 They can transfer a fresh result into a lone loop local without boxing, while
 observable aliases materialize normally. No pointer into a generator's local
-identity slot escapes. Code that does not track identity leaves the companion null,
-so tracking code that consumes such a generator boxes each item as a new object
-([identity scope](dynamic-any.md#identity-scope)). Generator return channels keep
-their prior layout.
+identity slot escapes. Every module of a program that uses dynamic `Any` tracks
+these companions ([identity scope](dynamic-any.md#identity-scope)). Generator return
+channels keep their prior layout.
 
 A generator expression that no consumer takes directly becomes an anonymous generator
 function, called with its first iterable (evaluated where it is written) and the values of

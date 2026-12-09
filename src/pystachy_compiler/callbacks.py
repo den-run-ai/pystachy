@@ -95,7 +95,7 @@ def callback_clone(fn: IFn, param: int, target: str, code: str, ft: str, codes: 
     f = fn.f
     g = FnInfo(f.name, f"{f.ll}.callback{ordinal}", f.node, "")
     g.params, g.ptypes = [p for p in f.params], [t for t in f.ptypes]
-    g.ret, g.mod, g.home = f.ret, f.mod, f.home
+    g.ret, g.mod = f.ret, f.mod
     g.synthetic, g.noret = True, f.noret
     g.cmpops = f.cmpops
     out = IFn(g)

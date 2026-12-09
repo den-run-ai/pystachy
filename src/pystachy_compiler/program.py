@@ -2363,9 +2363,8 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
     self.normalizing = True
     tvdefs = gen_normalize_program(self, mods, own)
     self.normalizing = False
-    # Mark A, only where the driver logs the tree's writes, and where normalizing read no fact
-    # but the identity choices (which the driver compares): no decline, narrowing, pass or
-    # hierarchy (fact_read), and no join's hint (as nothing reads one before normalizing, its log
+    # Mark A, only where the driver logs the tree's writes, and where normalizing read no fact:
+    # no decline, narrowing, pass or hierarchy (fact_read), and no join's hint (as nothing reads one before normalizing, its log
     # of first reads is empty). What it made of a fact would not change in a round, while the
     # fact does: a recursive alias's members typed by a Callable's storage hint (#1908)
     if WRITING[0] and not self.rtmode and self.normalfact == "" and len(self.hintread) == 0 and len(self.hintscan) == 0:
@@ -2386,8 +2385,6 @@ def gen_normalized(self, own: list[Mod], tvdefs: list[Node]) -> NormalizedProgra
     n.libs = len(LIBS)
     n.linkdl = len(LINKDL)
     n.renamed = RENAMED.copy()
-    n.idfull = self.idfull
-    n.idtry = self.idtry
     n.own = own
     n.tvdefs = tvdefs
     n.line = self.line
@@ -2396,8 +2393,6 @@ def gen_normalized(self, own: list[Mod], tvdefs: list[Node]) -> NormalizedProgra
     n.gproto = self.gproto
     n.excread = self.excread
     n.causeread = self.causeread
-    n.idoff = self.idoff
-    n.idhint = self.idhint
     n.clsbodies = self.clsbodies
     n.imports = self.imports
     n.intglobals = self.intglobals
@@ -2436,8 +2431,6 @@ def gen_normal_carry(self, n: NormalizedProgram) -> None:
     self.gproto = n.gproto
     self.excread = n.excread
     self.causeread = n.causeread
-    self.idoff = n.idoff
-    self.idhint = n.idhint
     self.clsbodies = n.clsbodies
     self.imports = n.imports
     self.intglobals = n.intglobals
@@ -2467,13 +2460,12 @@ def gen_normal_carry(self, n: NormalizedProgram) -> None:
 
 def gen_normalize_program(self, mods: list[Mod], own: list[Mod]) -> list[Node]:
     # Prepare's normalizing of mods, before any class is admitted: the program's imports, globals,
-    # typing forms and aliases, and the rewrites of its tree for them. Of the facts it reads the
-    # identity choices (identity_modules), and seldom others: a join's hint where an alias's
-    # members are typed (builtin_bases.py's bstorage_callable). Then prepare takes no mark A
+    # typing forms and aliases, and the rewrites of its tree for them. Of the facts it seldom
+    # reads one: a join's hint where an alias's members are typed (builtin_bases.py's
+    # bstorage_callable). Then prepare takes no mark A
     # (gen_prepare_program). It gives back the TypeVar statements, which declarations check
     # (gen_prep_declare)
     self.opts = optimizations()
-    self.identity_modules(mods)  # (which modules' code tracks numeric identity: dynamic.py)
     self.clsbodies = [m.body for m in mods]  # (class_values.py's class_value_annotated)
     if "moduleints" in self.opts:
         self.intglobals = module_ints(own, self.intat)

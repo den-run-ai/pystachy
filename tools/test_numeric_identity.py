@@ -675,8 +675,8 @@ print(outer())
 
 class PromotingIntegerIdentityTests(unittest.TestCase):
     def compile(self, source, tracking=False):
-        # tracking: the program opts in to dynamic Any too, so its own code tracks numeric identity;
-        # otherwise only observer's does, and numbers cross between them by value
+        # tracking: the main module opts in to dynamic Any too. Either way the program uses it,
+        # through observer, so every module's code tracks numeric identity
         # (docs/dynamic-any.md#identity-scope)
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "observer.py").write_text(
@@ -709,13 +709,14 @@ class PromotingIntegerIdentityTests(unittest.TestCase):
 
     def test_chained_assignment_shares_one_companion(self):
         source = "first = second = int('1000')\nprint(observer.same(first, second))\n"
-        ir = self.compile(source, tracking=True)
-        boxes = [re.search(r"store ptr ([^,]+), ptr @g\." + name + r"\.box", ir).group(1)
-                 for name in ("first", "second")]
-        self.assertEqual(boxes[0], boxes[1])
-        self.assertNotEqual(boxes[0], "null")
-        # (code that does not track identity keeps no companion: each number crosses as a new object)
-        self.assertNotIn("@g.first.box", self.compile(source))
+        # (a main module that does not opt in tracks too: #1942)
+        for tracking in (True, False):
+            with self.subTest(tracking=tracking):
+                ir = self.compile(source, tracking=tracking)
+                boxes = [re.search(r"store ptr ([^,]+), ptr @g\." + name + r"\.box", ir).group(1)
+                         for name in ("first", "second")]
+                self.assertEqual(boxes[0], boxes[1])
+                self.assertNotEqual(boxes[0], "null")
 
     def test_actual_any_crossing_preserves_wide_value(self):
         ir = self.compile("large = int('1180591620717411303424')\nobserver.observe(large)\n")

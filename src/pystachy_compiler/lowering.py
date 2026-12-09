@@ -662,10 +662,9 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
 def promise_slots(gproto: bool, identity: bool = False) -> int:
     # the i64 slots of a generator's promise (specs.GENSLOTS): seven in a program that uses send()
     # or throw(), nine where a module opts in to promoting ints; numeric yields of a program that
-    # uses dynamic Any append one nullable scanned identity box after those words, in code that
-    # tracks identity or not (identity_modules): such code leaves it null, so that tracking code
-    # that iterates its generator (@dyn.next, a yield from) reads an item without one, which it
-    # boxes as a new object, as a number that crosses by value (docs/dynamic-any.md#identity-scope)
+    # uses dynamic Any append one nullable scanned identity box after those words: null for a
+    # yielded number that has no object yet, which code that iterates the generator (@dyn.next,
+    # a yield from) boxes as a new object (docs/dynamic-any.md#identity-scope)
     return generator_slots(gproto, int_program(), identity)
 
 def gen_invoke(self, c: str, i: Ins) -> str:

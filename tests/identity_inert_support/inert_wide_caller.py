@@ -1,5 +1,5 @@
 # pystachy: identity-inert
-"""An identity-inert module that passes its numbers to a tracking module of promoting ints."""
+"""A marked module that passes its numbers to a tracking module of promoting ints."""
 import inert_promoting
 
 

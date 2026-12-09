@@ -1817,8 +1817,6 @@ def gen_exc_call(self, c: Val, args: list[Node], how: int = 0) -> Val:
     i = Ins("icall", "exc", "")
     i.a = [Val(fp, "%ptr")] + [v for v in vals if v.t != "None"]  # (its code; an argument that is None is not passed)
     if dynamic_program():
-        if not self.idhere() and any(numeric_identity(v.t) for v in vals):
-            self.identity_event("call of an exception class value", self.fn_home(self.curfn) in self.idhint)  # (it may be one of tracking code: dynamic.py)
         i.a.extend([self.dyn_id_box(v) for v in vals if numeric_identity(v.t)])
     self.put(i, 1)
     e1 = self.cur

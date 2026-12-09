@@ -64,7 +64,7 @@ class Mod:
         self.tkinds: dict[str, str] = {}
         self.lazyann = False  # does it import annotations from __future__ (Loader.deftime)
         # the user modules its imports (also its functions') initialize, packages included
-        # (Gen.identity_modules: the modules whose code tracks numeric identity)
+        # (tools/inspect_compiler.py reports them)
         self.deps: dict[str, bool] = {}
 
 

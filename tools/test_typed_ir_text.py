@@ -234,7 +234,7 @@ class TextTests(unittest.TestCase):
                 ('effects="R A" {', 'effects="R A" name=a name=b {', "line 1: function field name is repeated"),
                 ('effects="R A" {', 'effects="R A" tupleret=2 name=a {', "line 1: function field name must come before tupleret"),
                 ('effects="R A" {', 'effects="R A" closed=1 {', "line 1: function field closed is a flag, written bare"),
-                ('effects="R A" {', 'effects="R A" home=- {', "line 1: function field home is omitted where it holds its default"),
+                ('effects="R A" {', 'effects="R A" kind=def {', "line 1: function field kind is omitted where it holds its default"),
                 ('effects="R A" {', 'effects="R A" casts=[3 x] {', "line 1: casts=[ needs integers"),
                 ("(left: int,", "(left int,", "line 1: expected ': '")):
             with self.subTest(expected=expected):

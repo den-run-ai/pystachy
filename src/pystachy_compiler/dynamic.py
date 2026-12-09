@@ -20,18 +20,17 @@ from src.pystachy_compiler.analysis import bind_count, comp_vars, deleted, globa
 from src.pystachy_compiler.bigints import held
 from src.pystachy_compiler.builtin_bases import bstorage_join
 from src.pystachy_compiler.class_values import boxed_class_record
-from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, INTFILES, LINES, ClassBoxes, NeedHierarchy, Rejoin, dynamic_file, dynamic_program, int_lists, int_program, static_file
+from src.pystachy_compiler.diagnostics import LINES, ClassBoxes, NeedHierarchy, Rejoin, dynamic_file, dynamic_program, int_lists, int_program, static_file
 from src.pystachy_compiler.frames import DMemo, Reduce, Tried
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
-from src.pystachy_compiler.module import Mod
-from src.pystachy_compiler.names import ENUMCLASSES, own_name, owner, retoken, short
+from src.pystachy_compiler.names import ENUMCLASSES, own_name, retoken, short
 from src.pystachy_compiler.patterns import nt_unpack_misfits
 from src.pystachy_compiler.reflection import RF_DATACLASS, comparison_dict_guard, enum_type_of, refl_record_key, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
 from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
 from src.pystachy_compiler.syntax import WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
 from src.pystachy_compiler.unions import LOGKEY
-from src.pystachy_compiler.utils import ListLayout, builtin_key, hpush, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, kw_types, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
+from src.pystachy_compiler.utils import ListLayout, builtin_key, hpush, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
 
 DYN = "dyn"
 # what isinstance(x, int) narrows a dyn local to: still the box (a bool passes the test too),
@@ -110,83 +109,12 @@ def gen_static_value(self, v: Val) -> Val:
     return v
 
 
-def gen_identity_modules(self, mods: list[Mod]) -> None:
-    # The modules whose code tracks numeric identity in a program that uses dynamic Any
-    # (docs/dynamic-any.md#identity-scope): those that opt in, lib's dynamic json module, and
-    # each module they import (their code may hold its numbers), except checked identity-inert
-    # hints (identity_inert and the crossing checks below), lib's range, object and
-    # iterator modules included where they use them (Mod.deps). The others (idoff) keep their
-    # classes' layouts and their functions' code: no box slots, companions or snapshots. Their
-    # values reach tracking code only through the crossings identity_call, identity_global
-    # and identity_field check (an Any value they make holds a number by value, as a new
-    # object, and an object's numeric generator's items cross so too); one that could carry a
-    # number's identity makes the driver compile the program again with every module tracking
-    # (idfull), as before.
-    self.idoff = {}
-    self.idhint = {}
-    if self.rtmode or self.idfull or not dynamic_program():
-        return
-    dyn: dict[str, bool] = {}
-    for k in DYNFILES:
-        dyn[FILES[k][2:] if FILES[k].startswith("./") else FILES[k]] = True
-    hinted: dict[str, bool] = {}
-    if self.idtry:
-        paths: dict[str, bool] = {}
-        for k in IDINERT:
-            if k not in DYNFILES and k not in INTFILES:
-                paths[FILES[k][2:] if FILES[k].startswith("./") else FILES[k]] = True
-        for m in mods:
-            p = m.path[2:] if m.path.startswith("./") else m.path
-            if p in paths:
-                hinted[m.name] = True
-    on: dict[str, bool] = {}
-    work: list[Mod] = []
-    for m in mods:
-        p = m.path[2:] if m.path.startswith("./") else m.path
-        if (m.name == "" and 0 in DYNFILES) or (m.name != "" and p in dyn) or m.name == JSONANY:
-            on[m.name] = True
-            work.append(m)
-    byname: dict[str, Mod] = {}
-    for m in mods:
-        byname[m.name] = m
-    visited: dict[str, bool] = {}
-    while len(work) > 0:
-        m = work.pop()
-        if m.name in visited:
-            continue
-        visited[m.name] = True
-        for d in m.deps:
-            if d in byname:
-                if d in hinted:
-                    self.idhint[d] = True
-                else:
-                    on[d] = True
-                if d not in visited:
-                    work.append(byname[d])
-    for m in mods:
-        if m.name not in on:
-            self.idoff[m.name] = True
-
-
-def gen_fn_home(self, f: FnInfo) -> str:
-    # the module whose identity policy f's code follows (identity_modules): its class's, else that
-    # of the code that made a closure, generator expression or Callable adapter (FnInfo.home), else
-    # its own; "?" for the compiler's shared helpers (comparison, hash, exception-making and
-    # dynamic dispatchers), which track identity in every program that uses dynamic Any, as all
-    # code did before identity_modules
-    if f.cls in self.classes:
-        return self.classes[f.cls].mod
-    if f.home != "-":
-        return f.home
-    if f.ll.startswith("@o.") or f.ll.startswith("@x.") or f.ll.startswith("@dyn."):
-        return "?"
-    return f.mod
-
-
 def gen_fn_identity(self, f: FnInfo) -> bool:
     # does f's code track numeric identity: box slots of its numeric bindings, the boxes of its
-    # arguments and result, its defaults' (the ABI, identity_abi, is the whole program's)
-    return dynamic_program() and (len(self.idoff) == 0 or self.fn_home(f) not in self.idoff)
+    # arguments and result, its defaults' (the ABI, identity_abi, is the whole program's). Every
+    # module of a program that uses dynamic Any does, so that one number is one object wherever
+    # it goes (docs/dynamic-any.md#identity-scope, #1942)
+    return dynamic_program()
 
 
 def gen_idhere(self) -> bool:
@@ -196,148 +124,12 @@ def gen_idhere(self) -> bool:
 
 def gen_class_identity(self, ci: ClassInfo) -> bool:
     # do class ci's numeric fields and class attributes have companion boxes
-    if ci.base in self.classes:
-        base = self.classes[ci.base]
-        if (ci.mod in self.idhint or base.mod in self.idhint) and (ci.mod in self.idoff) != (base.mod in self.idoff):
-            self.identity_event(f"inheritance of {ci.name}")
-    return dynamic_program() and ci.mod not in self.idoff
+    return dynamic_program()
 
 
 def gen_global_identity(self, name: str) -> bool:
     # does module variable name have a companion box
-    return dynamic_program() and owner(name) not in self.idoff
-
-
-def gen_identity_event(self, why: str, hinted: bool = True) -> None:
-    # a crossing between code that tracks numeric identity and code that does not, which could
-    # carry a number's identity (identity_modules): retry without hints first, then
-    # with every module tracking if the ordinary split also finds such a crossing. hinted: whether
-    # an identity-inert module may be on either side; a crossing between two modules that neither
-    # is hinted crosses the same way in the closure without hints, so the driver goes straight to
-    # every module tracking (idhinted)
-    self.idevent = why
-    self.idhinted = hinted
-    raise Rejoin()
-
-
-def gen_identity_free(self, t: str) -> bool:
-    # do values of type t hold no number and no object of the program's classes (Any values
-    # keep their own boxes), so that they cross between tracking code and other code as they are
-    u = unopt(t)
-    if u in ["str", "bytes", "bool", "None", DYN, DYNINT, NONEVAR]:
-        return True
-    if is_union(u):
-        return all(self.identity_free(m) for m in umembers(u))
-    if is_list(u) or is_dict(u) or is_set(u) or is_tuple(u) or is_vtuple(u) or is_callable(u):
-        return all(self.identity_free(x) for x in targs(u))
-    return False
-
-
-def gen_identity_inert(self, t: str, seen: list[str], handle: bool = False, value: bool = True, objects: bool = False) -> bool:
-    # May a value of type t cross a hinted boundary: what holds no number's identity crosses as
-    # it is, and a number where it is a value (value: a call's argument or result, a field's or a
-    # module variable's, an item of those that are fixed tuples, which hold no item's object in
-    # any module) crosses by value, as a new number: its companion is null on the tracking side
-    # and absent on the other (docs/dynamic-any.md#the-identity-inert-hint). Storage that keeps
-    # companions (a numeric list's, a runtime-length tuple's) does not cross. A recursive
-    # tagged union such as JSONValue already erases its numeric member's companion; its
-    # containers share that same representation. Class handles are allowed
-    # only directly in calls (anywhere with objects): their fields and dynamic boxing are checked
-    # separately.
-    u = unopt(t)
-    if u in seen:
-        return True
-    if u in ["str", "bytes", "bool", "None", DYN, DYNINT, NONEVAR]:
-        return True
-    if numeric_identity(u):
-        return value
-    if u in self.classes:
-        return objects or (handle and self.classes[u].mod in self.idhint)
-    if objects and (u in ["file", "exc", "exctype", "env"] or is_clsval(u) or is_fn(u) or is_callable(u)):
-        return True  # (other handles: a function keeps the program's calling convention, identity_abi)
-    if objects and is_gen(u):
-        # (a numeric generator's promise has room for an item's companion in every module of a
-        # program that uses dynamic Any, which code that does not track identity leaves null:
-        # lowering's promise_slots; so its items cross by value, as a list's do)
-        return self.identity_inert(gelem(u), seen + [u], False, objects, objects)
-    if u.startswith("rec["):
-        expanded = self.rec_type(u)
-        return expanded != u and self.identity_inert(expanded, seen + [u], False, False, objects)
-    if is_union(u):
-        return all(m in ["int", "float"] or self.identity_inert(m, seen + [u], False, False, objects) for m in umembers(u))
-    if is_tuple(u):
-        return all(self.identity_inert(x, seen + [u], False, value, objects) for x in targs(u))
-    if is_list(u) or is_dict(u) or is_set(u) or is_vtuple(u):
-        # (with objects, numbers too: plain container operations keep a companion array they find
-        # consistent, and tracking code boxes an item that has none: pys_list_identity)
-        return all(self.identity_inert(x, seen + [u], False, objects, objects) for x in targs(u))
-    if is_kw(u):
-        return all(self.identity_inert(x, seen + [u], False, value, objects) for x in kw_types(u))
-    return False
-
-
-def gen_identity_crosses(self, t: str, here: str) -> bool:
-    # may a value of type t cross between code that tracks identity and code that does not, at a
-    # call, module variable or field of the other side: what identity_inert lets cross a hinted
-    # boundary crosses here too, a number by value, as a new object, and an object of the
-    # program's classes as its handle, wherever it is: its class's layout, not the code that
-    # reads it, says which of its fields keep a companion (ClassInfo.fbox), and each read of one
-    # is a crossing of its own (identity_field) (docs/dynamic-any.md#identity-scope); and from
-    # code that does not track identity, what holds no number at all (identity_free)
-    return self.identity_inert(t, [], False, True, True) or (here in self.idoff and self.identity_free(t))
-
-
-def gen_identity_call(self, f: FnInfo) -> None:
-    # a call of f from code of the other side of identity_modules' split: from code that does
-    # not track identity, f may take only what holds no number (identity_free) and give back that
-    # or a number (whose object the caller drops); code that tracks identity calls none of the
-    # other's functions (it imports none of their modules: a function value would have crossed)
-    if len(self.idoff) == 0 or f.extern or f.export or f.pyexport:
-        return
-    home = self.fn_home(f)
-    here = self.fn_home(self.curfn)
-    if (home in self.idhint) != (here in self.idhint):
-        if all(self.identity_inert(t, [], True) for t in f.ptypes) and self.identity_inert(f.ret, [], True):
-            return
-        self.identity_event(f"hinted call of {f.name}()")
-    if home == "?" or here == "?" or (home in self.idoff) == (here in self.idoff):
-        return
-    if all(self.identity_crosses(t, here) for t in f.ptypes) and self.identity_crosses(f.ret, here):
-        return
-    self.identity_event(f"call of {f.name}()", False)  # (neither side is hinted: see above)
-
-
-def gen_identity_global(self, name: str, t: str, store: bool) -> None:
-    # a module variable's read or store across identity_modules' split: code that does not track
-    # identity may read a number of a module that does, or store what holds none
-    if len(self.idoff) == 0:
-        return
-    here = self.fn_home(self.curfn)
-    if (owner(name) in self.idhint) != (here in self.idhint):
-        if self.identity_inert(t, []):
-            return
-        self.identity_event(f"hinted module variable {name}")
-    if here == "?" or (owner(name) in self.idoff) == (here in self.idoff):
-        return
-    if self.identity_crosses(t, here):
-        return
-    self.identity_event(f"module variable {name}", False)
-
-
-def gen_identity_field(self, ci: ClassInfo, t: str, store: bool) -> None:
-    # a field's or class attribute's read or store across identity_modules' split, as identity_global's
-    if len(self.idoff) == 0:
-        return
-    here = self.fn_home(self.curfn)
-    if (ci.mod in self.idhint) != (here in self.idhint):
-        if self.identity_inert(t, []):
-            return
-        self.identity_event(f"hinted attribute of {ci.name}")
-    if here == "?" or (ci.mod in self.idoff) == (here in self.idoff):
-        return
-    if self.identity_crosses(t, here):
-        return
-    self.identity_event(f"attribute of {ci.name}", False)
+    return dynamic_program()
 
 
 def gen_rtdata(self, sym: str) -> str:
@@ -5717,8 +5509,7 @@ def dyn_prepare_factory(self, c: str) -> None:
         # including a first inference-only retry before a later body error.
         self.newhints = hints
         self.newx = declined
-        if self.idevent == "":
-            self.newx[attempt] = True
+        self.newx[attempt] = True
         if self.declined_at(start, attempt, retry):
             return  # (declined where it was made: the class stays unprepared, as the attempt found it)
         raise
@@ -5940,12 +5731,11 @@ def dyn_class_arm(self, f: FnInfo, key: str, c: str, name: str, kind: str, args:
         self.newhints = hints
         failed = attempt in self.newx
         self.newx = declined
-        if self.idevent == "":
-            if len(nested) > 0 and not failed:
-                for k in nested:
-                    self.newx[k] = True
-            else:
-                self.newx[attempt] = True
+        if len(nested) > 0 and not failed:
+            for k in nested:
+                self.newx[k] = True
+        else:
+            self.newx[attempt] = True
         raise
     finally:
         self.xtry = previous
@@ -7430,14 +7220,13 @@ def dyn_packed_invoke(self, f: FnInfo, fm: FnInfo, pre: list[Val], pos: Val, kws
         self.newhints = hints
         failed = attempt in self.newx
         self.newx = declined
-        if self.idevent == "":
-            if len(nested) > 0 and not failed:
-                # A nested protocol may install its own unsupported arm and
-                # leave this otherwise usable adapter intact on the next pass.
-                for key in nested:
-                    self.newx[key] = True
-            else:
-                self.newx[attempt] = True
+        if len(nested) > 0 and not failed:
+            # A nested protocol may install its own unsupported arm and
+            # leave this otherwise usable adapter intact on the next pass.
+            for key in nested:
+                self.newx[key] = True
+        else:
+            self.newx[attempt] = True
         raise
     finally:
         self.xtry = previous
@@ -8204,7 +7993,7 @@ def gen_joins_again(self, f: FnInfo, t: Tried, retry: Rejoin | None) -> list[str
     found = [k for k in self.newhints if k not in t.joins]
     if len(found) == 0 or len(self.replaying) > 0 or any(k not in self.newhints or self.newhints[k] != t.joins[k] for k in t.joins):
         return []
-    if f.name == "<module>" or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate or self.joinreplays >= REPLAYS:
+    if f.name == "<module>" or self.drying > 0 or self.last_pass() or self.newlate or self.joinreplays >= REPLAYS:
         return []
     if retry is not None and (isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes)):
         return []
@@ -8273,7 +8062,7 @@ def gen_declined_at(self, t: Tried, attempt: str, retry: Rejoin) -> bool:
     # Not while drying, in a pass that may widen no join, or where the pass ends for another
     # reason (an identity crossing, a hierarchy, class boxes)
     self.fact_read("xnot")
-    if self.is_declined(attempt) or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate:
+    if self.is_declined(attempt) or self.drying > 0 or self.last_pass() or self.newlate:
         return False
     if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes):
         return False
@@ -8304,7 +8093,7 @@ def gen_wanted_at(self, t: Tried, retry: Rejoin) -> bool:
     # pass compiles as this one did up to t, and not where declined_at would refuse
     self.fact_read("xwant")
     new = [k for k in self.newwant if not self.is_wanted(k)]
-    if len(new) == 0 or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate:
+    if len(new) == 0 or self.drying > 0 or self.last_pass() or self.newlate:
         return False
     if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes):
         return False

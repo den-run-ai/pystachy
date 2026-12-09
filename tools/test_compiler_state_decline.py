@@ -317,16 +317,13 @@ class DeclinedHere(unittest.TestCase):
         # through hint and the others, whose log of first reads prepare checks instead)
         import ast
         # (the facts: what driver.attempt_gen gives a Gen from the record of facts, so that a new
-        # one is held to this too, but a join's hint and the identity choices, which the driver
-        # compares with those at the mark)
+        # one is held to this too, but a join's hint)
         driver = (ROOT / "src/pystachy_compiler/driver.py").read_text(encoding="utf-8")
         [given] = [fn for fn in ast.parse(driver).body if isinstance(fn, ast.FunctionDef) and fn.name == "attempt_gen"]
         facts = {t.attr for st in given.body if isinstance(st, ast.Assign) for t in st.targets
                  if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == "g"
                  and any(isinstance(n, ast.Name) and n.id == "facts" for n in ast.walk(st.value))}
-        for compared in ("idfull", "idtry"):
-            self.assertIn(f"around.{compared} != facts.{compared}", driver)
-        facts -= {"hints", "idfull", "idtry"}
+        facts -= {"hints"}
         self.assertLessEqual({"xnot", "xwant", "final", "hierarchies", "tlate", "clsany"}, facts)
         found = []
         readers = 0

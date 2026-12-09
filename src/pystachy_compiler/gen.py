@@ -233,18 +233,9 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_pairs as dynamic_dyn_pairs,
     gen_static_value as dynamic_static_value,
     gen_class_identity as dynamic_class_identity,
-    gen_fn_home as dynamic_fn_home,
     gen_fn_identity as dynamic_fn_identity,
     gen_global_identity as dynamic_global_identity,
     gen_idhere as dynamic_idhere,
-    gen_identity_call as dynamic_identity_call,
-    gen_identity_event as dynamic_identity_event,
-    gen_identity_field as dynamic_identity_field,
-    gen_identity_free as dynamic_identity_free,
-    gen_identity_inert as dynamic_identity_inert,
-    gen_identity_crosses as dynamic_identity_crosses,
-    gen_identity_global as dynamic_identity_global,
-    gen_identity_modules as dynamic_identity_modules,
     gen_dyn_proven_int as dynamic_dyn_proven_int,
     gen_dyn_reflected as dynamic_dyn_reflected,
     gen_dyn_repr as dynamic_dyn_repr,
@@ -1731,11 +1722,6 @@ class Gen:
         # object (dyn_box, #797)
         self.idbox: dict[str, str] = {}
         self.gidbox: dict[str, str] = {}
-        # the modules whose code does not track numeric identity (identity_modules): fixed for a
-        # pass, as the program's modules are; idfull: the driver's, every module tracks it (a
-        # crossing found on an earlier pass, idevent: identity_event)
-        self.idoff: dict[str, bool] = {}
-        self.idfull = False
         # (class_values.py) the files of modules that opt in to dynamic Any whose classes are
         # read as class boxes (the driver's, kept across passes); those that read one as a typed
         # class object in this pass, but those that name type[C] of an ordinary class themselves;
@@ -1746,12 +1732,6 @@ class Gen:
         self.clsbodies: list[Node] = []
         self.clsannfiles: dict[int, bool] = {}
         self.clsann = -1
-        # Fixed for a compilation pass; dry traversal retains these program policies,
-        # and a restart makes a fresh Gen before disabling hints or tracking everything.
-        self.idtry = True  # try checked identity-inert module hints on this pass
-        self.idhint: dict[str, bool] = {}  # hinted modules excluded from tracking
-        self.idevent = ""
-        self.idhinted = True  # (whether idevent's crossing may involve a hinted module)
         # the number of stores into each such slot (a new binding) that the compiler has emitted in
         # the function being compiled: a value read before one crosses with the box its slot held
         # at the read (dyn_id_held). It only grows there, and speculative compilation (dry) does not
@@ -2434,12 +2414,6 @@ class Gen:
     def dyn_pairs(self) -> bool:
         return dynamic_dyn_pairs(self)
 
-    def identity_modules(self, mods: list[Mod]) -> None:
-        dynamic_identity_modules(self, mods)
-
-    def fn_home(self, f: FnInfo) -> str:
-        return dynamic_fn_home(self, f)
-
     def fn_identity(self, f: FnInfo) -> bool:
         return dynamic_fn_identity(self, f)
 
@@ -2451,27 +2425,6 @@ class Gen:
 
     def global_identity(self, name: str) -> bool:
         return dynamic_global_identity(self, name)
-
-    def identity_event(self, why: str, hinted: bool = True) -> None:
-        dynamic_identity_event(self, why, hinted)
-
-    def identity_free(self, t: str) -> bool:
-        return dynamic_identity_free(self, t)
-
-    def identity_inert(self, t: str, seen: list[str], handle: bool = False, value: bool = True, objects: bool = False) -> bool:
-        return dynamic_identity_inert(self, t, seen, handle, value, objects)
-
-    def identity_crosses(self, t: str, here: str) -> bool:
-        return dynamic_identity_crosses(self, t, here)
-
-    def identity_call(self, f: FnInfo) -> None:
-        dynamic_identity_call(self, f)
-
-    def identity_global(self, name: str, t: str, store: bool) -> None:
-        dynamic_identity_global(self, name, t, store)
-
-    def identity_field(self, ci: ClassInfo, t: str, store: bool) -> None:
-        dynamic_identity_field(self, ci, t, store)
 
     def rtdata(self, sym: str) -> str:
         return dynamic_rtdata(self, sym)
