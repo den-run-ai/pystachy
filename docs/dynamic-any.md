@@ -1699,8 +1699,8 @@ and `float | None` retain their
 item objects through direct construction, typed-list construction, indexing,
 iteration, unpacking, slicing, concatenation and conversion back to a list.
 Source lists and tuples own separate companion arrays; mutating the list cannot
-change the tuple. Count/index searches and supported tuple comparisons test shared
-numeric identity before equality, including NaNs. Checked/promoting callers keep
+change the tuple. Membership, count/index searches and supported tuple comparisons
+test shared numeric identity before equality, including NaNs. Checked/promoting callers keep
 fitting integers' boxes; runtime-length integer tuples still reject values beyond
 their signed 64-bit storage range.
 
@@ -1725,7 +1725,7 @@ as Any remains rejected. Fixed-length tuple sources and numeric union item stora
 remain separate identity gaps. In
 particular, converting an imported fixed tuple does not recover its item objects;
 annotated runtime-length tuple constants preserve them.
-Runtime-length tuple repetition and membership remain unsupported operations.
+Runtime-length tuple repetition remains an unsupported operation.
 
 Coverage: [dynany_identity_vtuples.py](../tests/programs/inference/dynany_identity_vtuples.py),
 [dynany_identity_vtuple_effects.py](../tests/programs/inference/dynany_identity_vtuple_effects.py),
