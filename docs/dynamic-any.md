@@ -1008,7 +1008,17 @@ one of these mappings: CPython's compares its dict with the other value, so it i
 dict or a mapping of equal items and declines a value that is no mapping
 (`tests/programs/inference/dynany_mappingproxy_eq.py`). An object of another class then answers
 with its own `__eq__`, which is given the view where CPython gives it the dict
-(`tests/deviations/dynany_mappingproxy_eq_object.py`).
+(`tests/deviations/dynany_mappingproxy_eq_object.py`). `|` of a proxy and an `Any` value merges
+the proxies' dicts into a new dict in either operand order, whatever their items' static types
+(`tests/programs/inference/dynany_mappingproxy_or.py`). A typed dict's `|` with an `Any` value
+takes a new dict of its items as `Any` values where the other operand is a builtin value or a
+proxy, which keeps neither operand; a dict on its left merges the typed dict itself, reading each
+item where the merge reaches it, as CPython does (`dynany_typed_dict_or_live.py`); a key added to
+the typed dict mid-merge raises `RuntimeError` with another message
+(`tests/deviations/dynany_typed_dict_or_grow.py`). An object of
+another class raises `NotImplementedError`, as CPython would give it the typed dict itself, and
+so does a proxy with the typed dict on its right, whose merge reads that dict's items one by one
+(`tests/deviations/dynany_typed_dict_or_object.py`).
 
 Two of these containers of one kind compare their items, each read in its own layout: deques
 of different item types, and a mapping with a dict or with a mapping of another class or item
