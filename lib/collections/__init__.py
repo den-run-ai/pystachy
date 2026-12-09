@@ -104,14 +104,22 @@ class deque(Generic[_T]):
 
     def extend(self, iterable) -> None:
         """Extend the right side of the deque with elements from the iterable."""
-        items = list(iterable)  # (also of the deque itself: d.extend(d))
-        for x in items:
+        if iterable is self:
+            # (d.extend(d): a list of its items first, as CPython's; any other iterable's items
+            # are appended as it yields them, so those before a raise stay, #1841)
+            for x in list(iterable):
+                self.append(x)
+            return
+        for x in iterable:
             self.append(x)
 
     def extendleft(self, iterable) -> None:
         """Extend the left side of the deque with elements from the iterable."""
-        items = list(iterable)
-        for x in items:
+        if iterable is self:
+            for x in list(iterable):
+                self.appendleft(x)
+            return
+        for x in iterable:
             self.appendleft(x)
 
     def clear(self) -> None:
