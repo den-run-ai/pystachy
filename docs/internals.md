@@ -169,8 +169,8 @@ A failure requests a fresh whole-program pass; previously valid specializations 
 trigger discovery on their own. Before any function is compiled, a deferred class that code
 reachable by name from the modules' own code names (outside imports and base lists, and
 in the bodies of the functions that such code calls by name, but not in the branches of a
-test that the static types may decide, such as `isinstance()`, nor after it or a statement
-that leaves its block) is discovered so too:
+test that the static types may decide, such as `isinstance()`, nor after a statement that
+leaves its block or such a test whose branch may leave it) is discovered so too:
 the declarations are prepared again with its hierarchy, and no function body is compiled
 twice for it (`admit_named_hierarchies`, `tools/test_hierarchy_admission.py`).
 Prepare's class admission is the only code before declarations that reads the hierarchies,
