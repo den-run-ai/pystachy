@@ -23,12 +23,13 @@ def numeric_value(n: Node, names: dict[str, bool], blocked: dict[str, bool], own
     if k == "attr":
         return len(n.kids) == 1 and n.kids[0].kind == "name" and "@" in own and n.kids[0].s == own["@"] and own.get("." + n.s, "") in ["int", "float", "bool"]
     if k == "index":
-        return len(n.kids) == 2 and n.kids[0].kind == "name" and own.get("#" + n.kids[0].s, "") == "bytes" and numeric_value(n.kids[1], names, blocked, own)
+        # (an item of a numeric list, numeric_lists: read as a number, without its object)
+        return len(n.kids) == 2 and n.kids[0].kind == "name" and (own.get("#" + n.kids[0].s, "") == "bytes" or ("[" + n.kids[0].s) in own) and numeric_value(n.kids[1], names, blocked, own)
     if k == "call":
         if len(n.kids) != 2 or n.kids[0].kind != "name":
             return False
         callee = n.kids[0].s
-        if callee == "len" and n.kids[1].kind == "name" and ("#" + n.kids[1].s) in own:
+        if callee == "len" and n.kids[1].kind == "name" and (("#" + n.kids[1].s) in own or ("[" + n.kids[1].s) in own):
             return callee not in names and callee not in blocked
         return callee in ["int", "float", "bool"] and callee not in names and callee not in blocked and numeric_value(n.kids[1], names, blocked, own)
     allowed = (k == "binop" and n.s in ["+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^"]) or (k == "unary" and n.s in ["+", "-", "~", "not"]) or k == "ifexp" or (k == "boolop" and n.s in ["and", "or"])
@@ -50,6 +51,18 @@ def numeric_statement(n: Node, names: dict[str, bool], blocked: dict[str, bool],
     if k == "assign" and len(n.kids) == 2 and n.kids[0].kind == "name" and ("#" + n.kids[0].s) in own:
         v = n.kids[1]
         return v.kind == "attr" and len(v.kids) == 1 and v.kids[0].kind == "name" and v.kids[0].s == own["@"] and own.get("." + v.s, "") == own["#" + n.kids[0].s]
+    if (k == "assign" and len(n.kids) == 2) or (k == "annassign" and len(n.kids) == 3):
+        t = n.kids[0]
+        if t.kind == "name" and own.get("[" + t.s, "") == "local":
+            # (a closed list, numeric_lists: bound to a display of numbers)
+            v = n.kids[-1]
+            return v.kind == "list" and all(numeric_value(x, names, blocked, own) for x in v.kids)
+        if k == "assign" and t.kind == "index" and len(t.kids) == 2 and t.kids[0].kind == "name" and own.get("[" + t.kids[0].s, "") == "local":
+            return numeric_value(t.kids[1], names, blocked, own) and numeric_value(n.kids[1], names, blocked, own)
+    if k == "expr" and len(n.kids) == 1 and n.kids[0].kind == "call" and len(n.kids[0].kids) == 2:
+        c = n.kids[0].kids[0]
+        if c.kind == "attr" and c.s == "append" and len(c.kids) == 1 and c.kids[0].kind == "name" and own.get("[" + c.kids[0].s, "") == "local":
+            return numeric_value(n.kids[0].kids[1], names, blocked, own)
     if noresult and k == "return":
         return len(n.kids) == 0 or (len(n.kids) == 1 and n.kids[0].kind == "None")
     if noresult and k == "expr" and len(n.kids) == 1:
@@ -79,6 +92,8 @@ def numeric_statement(n: Node, names: dict[str, bool], blocked: dict[str, bool],
         return numeric_value(n.kids[0], names, blocked, own) and all(numeric_statement(x, names, blocked, own, noresult, annotations) for x in n.kids[1:])
     if k == "for":
         it = n.kids[1]
+        if n.kids[0].kind == "name" and n.kids[0].s in names and it.kind == "name" and ("[" + it.s) in own:
+            return all(numeric_statement(x, names, blocked, own, noresult, annotations) for x in n.kids[2:])
         if n.kids[0].kind != "name" or n.kids[0].s not in names or it.kind != "call" or it.kids[0].kind != "name" or it.kids[0].s != "range":
             return False
         return "range" not in names and "range" not in blocked and 2 <= len(it.kids) <= 4 and all(numeric_value(x, names, blocked, own) for x in it.kids[1:]) and all(numeric_statement(x, names, blocked, own, noresult, annotations) for x in n.kids[2:])
@@ -99,6 +114,37 @@ def numeric_aliases(n: Node, out: dict[str, bool]) -> None:
             numeric_aliases(k, out)
     elif n.kind == "call" and len(n.kids) == 2 and n.kids[0].kind == "name" and n.kids[0].s in ["int", "float"]:
         numeric_aliases(n.kids[1], out)
+    elif n.kind == "index":
+        out["[]"] = True  # (an item of a list: numeric_lists, which a function may not return)
+
+
+def numeric_lists(body: list[Node], params: list[str], names: dict[str, bool], own: dict[str, str]) -> None:
+    # The function's closed numeric lists, own["[" + name] = "local": locals that each binding
+    # binds to a list display (annotated list[int] or list[float], if at all), which leave names.
+    # numeric_statement then lets the body append and store numbers to them, loop over them and
+    # read their items as numbers: none of their objects can be observed, nor can the lists
+    # leave the function, so they keep no identity companion (gen_list_id_kind)
+    seen: dict[str, bool] = {}
+    other: dict[str, bool] = {}
+    pending = list(body)
+    while len(pending) > 0:
+        st = pending.pop()
+        k = st.kind
+        bound = (k == "assign" and len(st.kids) == 2) or (k == "annassign" and len(st.kids) == 3)
+        if bound and st.kids[0].kind == "name" and st.kids[-1].kind == "list":
+            ann = st.kids[1] if k == "annassign" else None
+            if ann is None or (ann.kind == "index" and len(ann.kids) == 2 and ann.kids[0].kind == "name" and ann.kids[0].s == "list" and ann.kids[1].kind == "name" and ann.kids[1].s in ["int", "float"]):
+                seen[st.kids[0].s] = True
+            else:
+                other[st.kids[0].s] = True
+        else:
+            targets(st, other, True)
+        if k != "def" and k != "lambda" and k != "class" and k != "subclass":
+            pending.extend(st.kids)
+    for x in seen:
+        if x not in other and x in names and x not in params:
+            names.pop(x, False)
+            own["[" + x] = "local"
 
 
 def numeric_return_names(body: list[Node]) -> dict[str, bool]:

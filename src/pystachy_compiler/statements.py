@@ -811,7 +811,7 @@ def gen_stmt_main(self, n: Node) -> None:
                     for i in range(len(n.kids) - 1):
                         tgt = n.kids[i]
                         self.joinsrc = val if tgt.kind == "name" or tgt.kind == "attr" else self.nokey  # (each target's: box[0] = u = f(u))
-                        self.assign(tgt, v)
+                        self.assign(tgt, v, i < len(n.kids) - 2)
             finally:
                 self.fn.build.idmove = moving
                 self.fn.build.idpass = passing
