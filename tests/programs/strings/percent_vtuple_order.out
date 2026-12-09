@@ -1,0 +1,8 @@
+str 1
+TypeError: not enough arguments for format string
+str 1
+str 2
+TypeError: not all arguments converted during string formatting
+50% of 7 TypeError: not enough arguments for format string TypeError: not all arguments converted during string formatting
+plain TypeError: not all arguments converted during string formatting
+[exit 0]
