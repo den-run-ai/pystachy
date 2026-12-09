@@ -1,6 +1,6 @@
 """Functions component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.analysis import globals_in, lambda_flags, local_names, nonlocal_decls, numeric_statement, numeric_return_names, str_appends, targets
+from src.pystachy_compiler.analysis import globals_in, lambda_flags, local_names, nonlocal_decls, numeric_lists, numeric_statement, numeric_return_names, str_appends, targets
 from src.pystachy_compiler.diagnostics import Rejoin, int_program
 from src.pystachy_compiler.ir import IFn, Ins, Try, Val
 from src.pystachy_compiler.symbols import FnInfo
@@ -232,7 +232,7 @@ def gen_numeric_flags(self, f: FnInfo, body: list[Node]) -> None:
     # A method's receiver (own: numeric_value) may read its plain fields; its numeric
     # parameters' proof is the same. The receiver itself is no numeric name.
     first = 1 if takes_self(f) and len(f.ptypes) > 0 and f.ptypes[0] in self.classes and not f.generic else 0
-    if not self.rtmode and identity_abi(f) and (scalar_none or scalar_return or (not f.infer and numeric_identity(f.ret))) and f.node.kind == "def" and len(f.node.kids) == 3 and f.clo < 0 and not f.gen and f.vararg < 0 and f.kwarg < 0 and all(t in ["int", "float", "bool"] for t in f.ptypes[first:]):
+    if not self.rtmode and identity_abi(f) and (scalar_none or scalar_return or (not f.infer and numeric_identity(f.ret))) and f.node.kind == "def" and len(f.node.kids) == 3 and f.clo < 0 and not f.gen and f.vararg < 0 and f.kwarg < 0 and all(t in ["int", "float", "bool", "list[int]", "list[float]"] for t in f.ptypes[first:]):
         names: dict[str, bool] = {}
         local_names(body, names)
         own: dict[str, str] = {}
@@ -246,8 +246,19 @@ def gen_numeric_flags(self, f: FnInfo, body: list[Node]) -> None:
         for global_name in self.gtypes:
             if self.gtypes[global_name] in ["int", "float", "bool"]:
                 names[global_name] = True
-        for p in f.params[first:]:
-            names[p] = True
+        lists: list[str] = []
+        for j in range(first, len(f.params)):
+            if f.ptypes[j].startswith("list["):
+                # (a list parameter: its items are read as numbers, never stored to)
+                own["[" + f.params[j]] = "param"
+                lists.append(f.params[j])
+                names.pop(f.params[j], False)
+            else:
+                names[f.params[j]] = True
+        numeric_lists(body, f.params, names, own)
+        for x in own:
+            if x.startswith("["):
+                lists.append(x[1:])
         blocked: dict[str, bool] = {}
         for nm in ["int", "float", "bool", "range", "print", "len"]:
             if nm in self.mvars or nm in self.gtypes or nm in self.funcs or nm in self.classes or nm in self.aliases or nm in self.fglobals:
@@ -256,8 +267,29 @@ def gen_numeric_flags(self, f: FnInfo, body: list[Node]) -> None:
         # nested function compilation saves/restores it with the existing Frame.
         f.scalar_only = (scalar_none or scalar_return) and all(numeric_statement(n, names, blocked, own, scalar_none) for n in body)
         f.scalar_args = f.scalar_only or all(numeric_statement(n, names, blocked, own, scalar_none, True) for n in body)
+        if len(lists) > 0 and not scalar_none and (f.scalar_only or f.scalar_args):
+            # (a list's item may be the object the function returns: the proof fails, as no box
+            # of it is kept; an item read only as a number, or a loop's variable that is never
+            # returned, keeps none)
+            gone = numeric_return_names(body)
+            loops: dict[str, bool] = {}
+            list_loop_names(body, lists, loops)
+            if "[]" in gone or any(x in gone for x in loops):
+                f.scalar_only = False
+                f.scalar_args = False
     if f.scalar_args and not scalar_none:
         f.idnames = numeric_return_names(body)
+
+
+def list_loop_names(body: list[Node], lists: list[str], out: dict[str, bool]) -> None:
+    # the names that loops over the lists named lists bind, for x in xs (gen_numeric_flags)
+    pending = list(body)
+    while len(pending) > 0:
+        st = pending.pop()
+        if st.kind == "for" and st.kids[0].kind == "name" and st.kids[1].kind == "name" and st.kids[1].s in lists:
+            out[st.kids[0].s] = True
+        if st.kind != "def" and st.kind != "lambda" and st.kind != "class" and st.kind != "subclass":
+            pending.extend(st.kids)
 
 
 def gen_receiver_fields(self, c: str, me: str, body: list[Node], names: dict[str, bool]) -> dict[str, str]:

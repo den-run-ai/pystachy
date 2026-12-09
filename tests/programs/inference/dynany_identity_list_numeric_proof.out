@@ -1,0 +1,13 @@
+1068 4 5.25
+item 1000
+item 1001
+item 1002
+item 1000
+first 1000 last 1000
+returned item True
+returned loop variable True
+kept True False
+after calls True
+IndexError list index out of range
+3
+[exit 0]
