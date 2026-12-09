@@ -109,7 +109,7 @@ A traceback containing that message does not pass. Syntax cases also exercise th
 
 `tests/deviations/*.py` use hand-written expectations for the
 [documented differences](language/compatibility.md#deviations-from-cpython). They are kept apart
-from CPython-recorded outputs. An executable's traceback, which names the checkout's files, is
+from CPython-recorded outputs; a `NAME.in` beside one is its stdin. An executable's traceback, which names the checkout's files, is
 removed before the comparison, so an uncaught error's expectation is its last line. The suite
 covers language behavior, compiler diagnostics,
 library APIs, upstream-derived cases, files, exceptions and collector stress. Exact current
