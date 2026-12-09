@@ -414,6 +414,13 @@ with a dict, a mapping proxy on the right or a value that is no mapping it is CP
 held in `Any`, a key's `__eq__` that adds a key to `d` mid-merge raises `RuntimeError` with
 CPython's message for iteration, not its "dict mutated during update"
 ([case](../../tests/deviations/dynany_typed_dict_or_grow.py)).
+`==` and `!=` of a typed dict such as a `dict[str, int]` and an object held in `Any` whose class
+has a comparison method of the program's own raise `NotImplementedError`, where CPython passes
+the dict itself to that method. With one of lib's mappings (`OrderedDict`, `Counter`,
+`defaultdict`, a mapping proxy) the comparison reads a new dict of the typed dict's items, so a
+value's `__eq__` that changes the typed dict during it is not seen; with a dict or any other value
+it is CPython's ([case](../../tests/deviations/dynany_typed_dict_eq_object.py),
+[others](../../tests/programs/inference/dynany_typed_dict_eq.py)).
 A sequence pattern of an `Any` subject does not match an object of a `deque` subclass whose class
 defines its own `__len__`, `__iter__` or `__getitem__`: CPython unpacks it through its iterator
 after `len()`, where items are read by index here, so it falls through to a later case

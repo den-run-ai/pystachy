@@ -1,0 +1,21 @@
+Mut.__eq__ Val
+x == d True
+Mut.__eq__ Val
+d == x True
+Mut.__eq__ Val
+d != x False
+Mut.__eq__ Val
+xd == d True
+Mut.__eq__ Val
+d == xd True
+Mut.__eq__ int
+n == y True
+Mut.__eq__ int
+y == n True
+Clear.__eq__ Val
+d == z True {}
+Clear.__eq__ Val
+z == d False {}
+d == w True
+w == d True 0
+[exit 0]

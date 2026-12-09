@@ -30,7 +30,7 @@ from src.pystachy_compiler.reflection import RF_DATACLASS, comparison_dict_guard
 from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
 from src.pystachy_compiler.syntax import WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
 from src.pystachy_compiler.unions import LOGKEY
-from src.pystachy_compiler.utils import ListLayout, builtin_key, hpush, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_source, numeric_identity, opaque_class, selem, takes_self, targs, tname, typestr, umembers, unopt
+from src.pystachy_compiler.utils import ListLayout, builtin_key, hpush, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_file, lib_source, numeric_identity, opaque_class, selem, takes_self, targs, tname, typestr, umembers, unopt
 
 DYN = "dyn"
 # what isinstance(x, int) narrows a dyn local to: still the box (a bool passes the test too),
@@ -1348,7 +1348,16 @@ def dyn_xread(self, v: Val, x: str) -> Val:
 
 def dyn_xpair(self, a: str, b: str) -> bool:
     # does dyn_xsame compare values of static types a and b
-    return a == b or self.wider(a, b) != "" or (self.ueq_type(a) and self.ueq_type(b)) or self.container_pair_type(a, b)
+    return a == b or self.wider(a, b) != "" or (self.ueq_type(a) and self.ueq_type(b)) or self.container_pair_type(a, b) or dyn_dict_pair(self, a, b)
+
+
+def dyn_dict_pair(self, a: str, b: str) -> bool:
+    # are a and b a dict of Any items and a typed dict whose items an Any value's dict can hold
+    # (dyn_items_dict), a dict[str, C] of a class's objects: compared in place, item by item, each
+    # in its own layout (dict_pair_eq)
+    if (a == "dict[dyn,dyn]") == (b == "dict[dyn,dyn]"):
+        return False
+    return dyn_items_dict(self, self.rec_type(b if a == "dict[dyn,dyn]" else a))
 
 
 def dyn_xsame(self, a: Val, b: Val) -> Val:
@@ -3374,6 +3383,8 @@ def gen_dyn_compare(self, op: str, a: Val, b: Val) -> Val:
     pb = self.dyn_proven_int(b)
     if pa.t != "" and pb.t != "":
         return self.num_cmp(op, pa, pb)  # (ints, or a bool and an int: compared as ints)
+    if (op == "==" or op == "!=") and (a.t == DYN) != (b.t == DYN) and dyn_dict_converts(self, b if a.t == DYN else a):
+        return dyn_dict_compare(self, op, a, b)  # (a dict that no Any value holds)
     x = self.dyn_box(a)
     y = self.dyn_box(b)
     if op == "==" or op == "!=":
@@ -3381,6 +3392,87 @@ def gen_dyn_compare(self, op: str, a: Val, b: Val) -> Val:
         return self.num_cmp("!=", r, Val("0", "int"))
     r = Val(self.rt("pys_dyn_cmp", "i64", [f"ptr {x.v}", f"ptr {y.v}", f"i64 {CMPOPS[op]}"]), "int")
     return self.num_cmp("!=", r, Val("0", "int"))
+
+
+def dyn_dict_compare(self, op: str, a: Val, b: Val) -> Val:
+    # a == b (or !=) of an Any value and a dict d whose layout is no Any value's (a dict[str, int],
+    # which typed code shares) but whose items an Any value's dict can hold (dyn_dict_converts).
+    # Where the Any value is a dict, the two are compared in place, item by item, each in its own
+    # layout (dict_pair_eq), as CPython's dict_equal compares them: what a value's __eq__ changes
+    # in either during the comparison is seen. Else a new dict of d's items as Any values is
+    # compared in d's place: a builtin value's comparison with a dict reads neither, and one of
+    # lib's classes' comparison methods (an OrderedDict's, a Counter's) reads the new dict as it
+    # reads d, but what a value's __eq__ changes in d during that comparison is not seen. An
+    # object whose class has a comparison method of the program's own, which would get the new
+    # dict and not d itself, raises NotImplementedError where it runs (dyn_lib_compared)
+    if self.drying > 0:
+        return Val("false", "bool")
+    left = a.t != DYN
+    o = b if left else a
+    d = a if left else b
+    t = self.rec_type(d.t)
+    d = Val(d.v, t)
+    ot = Val(self.dyn_typeof(o), "dyntype")
+    here = self.label()
+    other = self.label()
+    end = self.label()
+    ph = Ins("phi", "bool", "")
+    self.cbr(self.ptr_cmp("==", ot, Val(self.dyn_type("dict[dyn,dyn]"), "dyntype")).v, here, other)
+    self.place(here)
+    od = self.dyn_payload(o, "dict[dyn,dyn]")
+    r = self.dict_pair_eq(op, d, od) if left else self.dict_pair_eq(op, od, d)
+    self.incoming(ph, r.v, self.cur)
+    self.br(end)
+    self.place(other)
+    check = self.label()
+    copy = self.label()
+    self.cbr(dyn_type_flag(self, ot, DF_X), check, copy)  # (an object whose class has comparison methods: only a class's DynType has DF_X)
+    self.place(check)
+    roots, over = dyn_lib_compared(self)
+    ok = self.dyn_test(o, roots)
+    if len(over) > 0:
+        ok = self.scalar("and", [Val(ok, "bool"), Val(self.scalar("xor", [Val(self.dyn_test(o, over), "bool"), Val("true", "bool")]), "bool")])
+    self.guard(self.scalar("xor", [Val(ok, "bool"), Val("true", "bool")]),
+               f"NotImplementedError: {op} of a {typestr(t)} and an object held as an Any value whose class has a comparison method of its own is not supported: {self.dyn_boxable(t)}")
+    self.br(copy)
+    self.place(copy)
+    c = boxed_dict_items(self, d)
+    r = self.dyn_compare(op, c, b) if left else self.dyn_compare(op, a, c)
+    self.incoming(ph, r.v, self.cur)
+    self.br(end)
+    self.place(end)
+    return Val(self.phi(ph), "bool")
+
+
+def dyn_lib_compared(self) -> tuple[list[str], list[str]]:
+    # the classes whose every comparison method for a value of another type (dyn_xmethod) is one
+    # of lib's own (or a NamedTuple's, which has none), the first of each line of bases, which
+    # reads its other operand and keeps no reference to it; and those of their subclasses with a
+    # comparison method of the program's own, the first of each line too (dyn_dict_compare): a
+    # template's classes are its specializations' and their subclasses' (dyn_under)
+    safe: list[str] = []
+    mine: list[str] = []
+    for c, ci in self.classes.items():
+        if ci.origin != "" or ci.exc != "":
+            continue
+        ms = [m for m in XCMP if self.dyn_xmethod(c, m)]
+        if len(ms) == 0:
+            if c in self.nts:
+                safe.append(c)  # (a NamedTuple's objects compare as tuples, which no dict equals)
+            continue
+        if all(lib_file(ci.methods[m].node.line, self.libdir) for m in ms):
+            safe.append(c)
+        else:
+            mine.append(c)
+    roots = [c for c in safe if not any(s != c and dyn_under(self, c, s) for s in safe)]
+    over = [c for c in mine if any(dyn_under(self, c, s) for s in roots)]
+    over = [c for c in over if not any(s != c and dyn_under(self, c, s) for s in over)]
+    return roots, over
+
+
+def dyn_under(self, c: str, base: str) -> bool:
+    # is class c base or derived from it, where base may be a class template (isinstance)
+    return self.derives(c, base) or self.tmpl_derives(c, base)
 
 
 def gen_dyn_cmp2(self, op: str, a: Val, b: Val) -> Val:

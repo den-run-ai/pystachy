@@ -5,7 +5,7 @@ from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
 from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, deleted, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_names
 from src.pystachy_compiler.diagnostics import DYNPRAGMA, LINES, dynamic_program, int_lists, shown, where
-from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dried, comparison_container_pair, comparison_invalid, comparison_property_type
+from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, comparison_container_pair, comparison_invalid, comparison_property_type
 from src.pystachy_compiler.frames import FmtArgs, IterArg
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname, one_num
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
@@ -7172,6 +7172,11 @@ def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
         # unused ordering callback must compile; an actual ordering raises Python's error.
         self.raise_("TypeError", self.sconst(f"'{op}' not supported between instances of 'dict' and 'dict'"))
         return Val("false", "bool")
+    if eq and is_dict(a.t) and is_dict(b.t) and dyn_dict_pair(self, a.t, b.t):
+        # (a dict of Any items and a typed dict whose items an Any value's dict can hold, a
+        # dict[str, C] of a class's objects, which no rule above compares: item by item, each in
+        # its own layout, as CPython's dict_equal compares them, and as dyn_dict_compare does)
+        return self.dict_pair_eq(op, Val(a.v, self.rec_type(a.t)), Val(b.v, self.rec_type(b.t)))
     x = "an exception" if a.t == "exc" else "object" if a.t == OBJECTC else "int" if a.t == BIG else "bytearray" if a.t == BYTEARRAYC else a.t
     y = "an exception" if b.t == "exc" else "object" if b.t == OBJECTC else "int" if b.t == BIG else "bytearray" if b.t == BYTEARRAYC else b.t
     self.err(f"cannot compare {x} {op} {y}")

@@ -1,0 +1,32 @@
+n True True False False False False True False
+c True True True True
+Val.__eq__ Val
+v True
+Val.__eq__ Val
+v-r True
+Val.__eq__ Val
+v-ne True
+v-same True
+t True True False
+k True True
+empty True True False
+typed True True False
+NoneType False False True True
+int False False True True
+float False False True True
+str False False True True
+list False False True True
+tuple False False True True
+set False False True True
+frozenset False False True True
+od True True False False
+od-ne False False True True
+counter True True False False
+defaultdict True True False False
+proxy True True False False
+plain False False True True
+rec False False True True
+member False False True True
+pt False False True True
+p True True True
+[exit 0]
