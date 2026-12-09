@@ -66,21 +66,22 @@ fi
 # the runs start in $T: a runtime.c that took its includes from there would not compile
 printf '#error "ryu/d2s.c of the current directory"\n' > "$T/ryu/d2s.c" || exit 1
 printf '#error "mpz/mpz.c of the current directory"\n' > "$T/mpz/mpz.c" || exit 1
-# The runtime.py sentinel uses bytes.index: public str.index has its error in runtime.c.
+# The runtime.py sentinel uses bytes.index's error; the runtime.c one, float %'s by zero (int()'s
+# and str.index's errors are runtime.py's).
 # Keep the two messages in distinct source files so each edit proves independent invalidation.
 # the edits: the same size, other messages
 sed 's/subsection not found/subsection NOT found/g' runtime.py > "$T/NOT.py"
-sed 's/invalid literal for int()/INVALID literal for int()/g' runtime.c > "$T/INVALID.c"
+sed 's/float modulo by zero/float MODULO by zero/g' runtime.c > "$T/MODULO.c"
 cp runtime.py "$T/orig.py" && cp runtime.c "$T/orig.c" || exit 1
 for f in py c; do
-  e=NOT.py; [ $f = c ] && e=INVALID.c
+  e=NOT.py; [ $f = c ] && e=MODULO.c
   if cmp -s "$T/orig.$f" "$T/$e" || [ "$(wc -c < "$T/orig.$f")" != "$(wc -c < "$T/$e")" ]; then
     echo "tests/cache.sh: cannot make a same-size edit of runtime.$f"; exit 1
   fi
 done
-printf 'try:\n    print(b"abc".index(b"z"))\nexcept ValueError as e:\n    print(e)\ntry:\n    print(int("x"))\nexcept ValueError as e:\n    print(e)\n' > "$T/prog.py"
+printf 'try:\n    print(b"abc".index(b"z"))\nexcept ValueError as e:\n    print(e)\ntry:\n    print(1.0 %% float(len("x") - 1))\nexcept ZeroDivisionError as e:\n    print(e)\n' > "$T/prog.py"
 P0="subsection not found"; P1="subsection NOT found"
-C0="invalid literal for int() with base 10: 'x'"; C1="INVALID literal for int() with base 10: 'x'"
+C0="float modulo by zero"; C1="float MODULO by zero"
 : > "$T/built"
 : > "$T/aotbuilt"
 : > "$T/loaded"
@@ -226,7 +227,7 @@ if [ "$(nprecompiled)" = 0 ]; then ok "and removes the old runtime's precompiled
 if pys build prog.py -o "$T/prog" && [ "$("$T/prog")" = "$out" ] && [ "$(nprecompiled)" = 3 ]; then ok "the next AOT build builds the new runtime's"
 else bad "the new runtime's precompiled runtime: $(precompiled)"; fi
 [ "$(uname)" != Linux ] || { if [ "$(libs)" = 1 ]; then ok "and its shared library the old one's"; else bad "$(libs) shared libraries in the cache, not 1"; fi; }
-cat "$T/INVALID.c" > "$H/runtime.c"
+cat "$T/MODULO.c" > "$H/runtime.c"
 check "an edit of runtime.c: built again" "$(printf '%s\n%s' "$P1" "$C1")" 1
 printf '/* an edit */\n' >> "$H/ryu/common.h"
 check "an edit of ryu/common.h, which runtime.c includes: built again, from the home's ryu/" "$(printf '%s\n%s' "$P1" "$C1")" 1

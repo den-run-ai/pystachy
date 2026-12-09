@@ -2492,9 +2492,10 @@ def pys_hash_int(k: int) -> int:
 
 
 # ---------- int and its text: str(i) and int(s, base) ----------
-# The digits are written and read here. runtime.c keeps the two steps that need its tables and
-# its repr: what a str that is not ASCII becomes first (pys_num_ascii), and the error for a str
-# that is no int (pys_int_badlit, which does not return).
+# The digits are written and read here, and so are the two steps that int() and float() of a str
+# share: what a str that is not ASCII becomes first (pys_num_ascii), and the error for a str that
+# is no number (pys_int_badlit and pys_float_badlit, which do not return). runtime.c's float()
+# and mpz/'s int() past 64 bits call them too.
 
 
 def pys_str_int(v: int) -> str:
@@ -2534,8 +2535,82 @@ def digitv(c: int) -> int:
     return d if d >= 0 and d < 10 else a
 
 
-def pys_num_ascii(s: str) -> str: ...
-def pys_int_badlit(s: str, base: int) -> None: ...
+def decimal_value(cp: int) -> int:
+    # the value of code point cp as a decimal digit (str.isdecimal(): runtime.c's
+    # pys_unicode_flags's 4), else -1. Unicode assigns decimal digits only in runs of ten, 0 to 9,
+    # in order (a stability policy), and a run may follow another: a digit's value is its
+    # distance, modulo ten, from the first of the digits that lead up to it
+    if pys_unicode_flags(cp) & 4 == 0:
+        return -1
+    k = cp
+    while pys_unicode_flags(k - 1) & 4 != 0:
+        k -= 1
+    return _rt.urem(cp - k, 10)
+
+
+def pys_num_ascii(s: str) -> str:
+    # CPython's first step for int() and float() of a str (_PyUnicode_TransformDecimalAndSpaceToASCII):
+    # an ASCII str is itself; else a Unicode space becomes " ", a decimal digit its ASCII digit,
+    # and any other character "?", where the text then ends. The characters are uchar's: a byte
+    # that begins no UTF-8 sequence is chr() of it, as in CPython
+    n = len(s)
+    i = 0
+    while i < n and _rt.byte(s, i) < 128:
+        i += 1
+    if i == n:
+        return s
+    b = _rt.local("Buf")
+    buf_open(b)
+    pys_rt_put(b, str_bytes(s), i)
+    while i < n:
+        c = _rt.byte(s, i)
+        if c < 128:
+            put_char(b, c)
+            i += 1
+            continue
+        ch = uchar(s, i, n)
+        cp = _rt.lshr(ch, 3)
+        o = 63
+        if uspace(cp):
+            o = 32
+        else:
+            d = decimal_value(cp)
+            if d >= 0:
+                o = 48 + d
+        put_char(b, o)
+        if o == 63:
+            break
+        i += ch & 7
+    return buf_done(b)
+
+
+@_rt.cold
+def badlit(what: str, base: int, s: str) -> None:
+    # raise ValueError(what: repr(s)): int()'s (base >= 0) names the base and shows 200
+    # characters of the repr at most (CPython's %.200R), float()'s all of it
+    b = _rt.local("Buf")
+    buf_open(b)
+    pys_rt_repr_str(b, s)
+    r = buf_done(b)
+    if base < 0:
+        raise ValueError(what + ": " + r)
+    n = len(r)
+    i = 0
+    k = 0
+    while i < n and k < 200:
+        i += uchar(r, i, n) & 7
+        k += 1
+    if i < n:
+        r = pys_str(str_bytes(r), i)
+    raise ValueError(what + " with base " + str(base) + ": " + r)
+
+
+def pys_int_badlit(s: str, base: int) -> None:
+    badlit("invalid literal for int()", base, s)
+
+
+def pys_float_badlit(s: str) -> None:
+    badlit("could not convert string to float", -1, s)
 
 
 def pys_int_str(s: str, base: int) -> int:

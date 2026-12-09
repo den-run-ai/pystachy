@@ -3181,23 +3181,23 @@ def fuzz_path():
 def fuzz_int_text():
     # str(int) against CPython's, and int(str, base) against CPython's where its result fits in
     # 64 bits: past them runtime.py raises OverflowError, once the str is found to be an int.
-    # The two steps that runtime.c keeps are CPython's here: the ASCII form of a str with other
-    # characters (a space for each Unicode space, a decimal digit's ASCII digit, and "?" for
-    # another character, where the text ends) and the ValueError, with 200 characters of the repr
+    # The ASCII form of a str with other characters (pys_num_ascii: a space for each Unicode
+    # space, a decimal digit's ASCII digit, and "?" for another character, where the text ends)
+    # against CPython's _PyUnicode_TransformDecimalAndSpaceToASCII as unicodedata gives it, and
+    # float()'s error (pys_float_badlit, which runtime.c's float() calls) against CPython's
     def num_ascii(s):
         out = ""
-        for ch in u(s):
+        for ch in s:
             d = unicodedata.decimal(ch, -1)
             out += ch if ord(ch) < 128 else " " if ch.isspace() else str(d) if d >= 0 else "?"
             if out[-1] == "?" and ch != "?":
                 break
         return out
 
-    def badlit(s, base):
-        raise ValueError(b("invalid literal for int() with base %d: %.200s" % (base, repr(u(s)))))
-
-    rt.pys_num_ascii = num_ascii
-    rt.pys_int_badlit = badlit
+    def float_error(t):
+        # CPython's ValueError for float(t), and the same text where t is a float
+        r = ref(lambda: float(t))
+        return r if r[0] != "ok" else ("ValueError", b("could not convert string to float: " + repr(t)))
 
     def want(s, base):
         r = outcome(int, u(s), base)
@@ -3238,6 +3238,22 @@ def fuzz_int_text():
         t = b("".join(R.choice(alphas[i % 4]) for _ in range(R.randrange(9 if i % 3 else 24))))
         base = R.choice([10, 10, 10, 0, 0, 2, 8, 16, 36, 1, -1, 37, 3, 11, 35, R.randrange(-3, 40)])
         same("int-str", outcome(rt.pys_int_str, t, base), want(t, base), (t, base))
+    # every decimal digit and space that is not ASCII, the digits of runs that follow another
+    # (U+1D7CE on), digits that are not decimal (superscripts) and other characters
+    wide = [chr(c) for c in range(128, 0x110000) if chr(c).isdecimal() or chr(c).isspace()]
+    wide += ["\u00b2", "\u00bd", "\u2460", "\u00e9", "\u20ac", "\U0001d7cd", "\U00010000", "?", "'", '"', "\\"]
+    for ch in wide:
+        t = b("1" + ch + "2")
+        same("num-ascii", wout(rt.pys_num_ascii, t), ("ok", b(num_ascii(u(t)))), (u(t),))
+        same("int-str", outcome(rt.pys_int_str, t, 10), want(t, 10), (u(t), 10))
+    for i in range(4 * N):
+        t = "".join(R.choice(wide + list("0123456789 _+-.e")) for _ in range(R.randrange(12)))
+        same("num-ascii", wout(rt.pys_num_ascii, b(t)), ("ok", b(num_ascii(t))), (t,))
+        same("float-badlit", outcome(rt.pys_float_badlit, b(t)), float_error(t), (t,))
+    for t in ["x" * 199, "x" * 200, "x" * 201, "\u00e9" * 300, "\u00e9" * 199 + "\u20ac", "x" * 198 + "\U0001d7ce", "\x00" * 300, "'\"" * 150]:
+        for base in [0, 10, 16]:
+            same("int-str", outcome(rt.pys_int_str, b(t), base), want(b(t), base), (t[:20], len(t), base))
+        same("float-badlit", outcome(rt.pys_float_badlit, b(t)), float_error(t), (t[:20], len(t)))
     # CPython's limit of 4300 digits: it counts digits alone, in a base that is no power of two,
     # after the syntax is checked, but before a NUL ends the text
     z = "0" * 4300
