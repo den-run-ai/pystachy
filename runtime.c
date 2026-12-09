@@ -3248,10 +3248,10 @@ typedef struct {
   FILE *f; Str *name, *mode, *enc;   /* enc: encoding= as given, NULL when not given */
   I rd, wr, closed, nl, last, std;   /* nl: newline None 0, "" 1, "\n" 2, "\r" 3, "\r\n" 4; last: 1 wrote, 2 read */
   I rstart, rcons;                   /* where the current run of reads began; raw bytes it consumed */
-  I u8, dend, dtail, dcr, dfire, dwant;   /* a UTF-8 file's check (see feed): 1 by CPython's chunks (a regular
+  I u8, dend, dtail, dcr, dfire;     /* a UTF-8 file's check (see feed): 1 by CPython's chunks (a regular
                                         file), 2 each read's bytes whole, 0 none; where the last chunk ended,
-                                        the bytes and \r its decoding left waiting, the byte whose read decodes
-                                        the next chunk (from rstart, as rcons) and what a read(n) still wants */
+                                        the bytes and \r its decoding left waiting, and the byte whose read
+                                        decodes the next chunk (from rstart, as rcons) */
   double b2c;                          /* the last chunk's bytes per character (CPython's b2cratio) */
   I lat, emu, lb, pn, bn, bs, kept;  /* Latin-1; CPython's write layers emulated: line buffered, bytes pending
                                         (in pb) and buffered (in stdio's buffer, of bs bytes); errno of a failed
@@ -3776,17 +3776,20 @@ static int again(File *f) {
 }
 /* Every byte of readline and bounded read passes through get and getnl. Keep both buffered paths
    inline even when the EOF/error retry path grows; a call per byte regressed streaming examples
-   (fileprobe's IR guard). Inlining get alone can push getnl past the compiler's inline budget. */
-static void feed(File *f);
-static inline __attribute__((always_inline)) int get(File *f) {
+   (fileprobe's IR guard). Inlining get alone can push getnl past the compiler's inline budget.
+   A read keeps in *left the bytes it may take before CPython's decoder has the next chunk (f->dfire -
+   f->rcons: a register, where two loads a byte made reading lines a third slower); want is what a
+   read(n) still wants, which sizes that chunk (feed). */
+static void feed(File *f, I want);
+static inline __attribute__((always_inline)) int get(File *f, I *left, I want) {
   int c;
-  if (__builtin_expect(f->rcons >= f->dfire, 0)) feed(f);   /* a byte CPython's decoder has not had yet */
+  if (__builtin_expect(*left <= 0, 0)) { feed(f, want); *left = f->dfire - f->rcons; }   /* (a byte not yet decoded) */
   while ((c = getc_unlocked(f->f)) == EOF && again(f)) {}
-  f->rcons += c != EOF; return c;
+  f->rcons += c != EOF; *left -= c != EOF; return c;
 }
-static void unget(File *f, int c) { ungetc(c, f->f); f->rcons--; }
-static inline __attribute__((always_inline)) int getnl(File *f, int c) { /* newline=None reads "\r\n" and "\r" as "\n" */
-  if (c == '\r' && !f->nl) { int d = get(f); if (d != '\n' && d != EOF) unget(f, d); c = '\n'; }
+static inline __attribute__((always_inline)) void unget(File *f, int c, I *left) { ungetc(c, f->f); f->rcons--; ++*left; }
+static inline __attribute__((always_inline)) int getnl(File *f, int c, I *left, I want) { /* newline=None reads "\r\n" and "\r" as "\n" */
+  if (c == '\r' && !f->nl) { int d = get(f, left, want); if (d != '\n' && d != EOF) unget(f, d, left); c = '\n'; }
   return c;
 }
 Str *pys_rt_latin1_decode_at(const char *p, I n);   /* runtime.py's: n bytes as Latin-1 decodes them, each a character */
@@ -3807,16 +3810,22 @@ static Str *decode(File *f, Buf *b) {  /* the str of the bytes a read got: in a 
    chunks to read again: each read's bytes are checked whole (u8 2). */
 I pys_rt_utf8_chunk(const char *p, I n, I final, I nl);   /* runtime.py's: -1 - where an error begins, or */
 _Noreturn void pys_rt_utf8_fail(const char *p, I n, I i);   /* chars << 3 | cr << 2 | tail; and that error */
+I pys_rt_utf8_row(I b);                /* runtime.py's: a byte's row in its decoder's table */
+const I *pys_rt_utf8_rows(void) {      /* that table, made at its first use (a row is never 0) */
+  static I rows[256];
+  if (!rows[255]) for (I b = 0; b < 256; b++) rows[b] = pys_rt_utf8_row(b);
+  return rows;
+}
 static _Noreturn NOMERGE __attribute__((noinline, cold)) void undecodable(File *f, const char *p, I n, I i) {
   f->rcons = f->dend; f->dtail = f->dcr = 0; f->dfire = f->dend;   /* reads go on after the chunk */
   fseek(f->f, f->rstart + f->dend, SEEK_SET);
   pys_rt_utf8_fail(p, n, i);
 }
-static NOMERGE __attribute__((noinline)) void feed(File *f) {   /* CPython's textiowrapper_read_chunk */
+static NOMERGE __attribute__((noinline)) void feed(File *f, I want) {   /* CPython's textiowrapper_read_chunk */
   if (f->u8 != 1) { f->dfire = INT64_MAX; return; }   /* (a file never checked by chunks: the standard streams) */
   I have = f->dtail, size = 8192, k = 0;
-  if (f->dwant > 0) {                  /* read(n): the characters it still wants */
-    double h = (f->b2c > 1 ? f->b2c : 1.0) * (double)f->dwant;
+  if (want > 0) {                      /* read(n): the characters it still wants */
+    double h = (f->b2c > 1 ? f->b2c : 1.0) * (double)want;
     if (h < 9.2233720368547758e18 && (I)h > size) size = (I)h;
   }
   off_t at = f->rstart + f->dend - have;
@@ -3868,27 +3877,25 @@ static Str *read1(File *f, I n) {      /* n < 0: to the end; else n characters (
   }
   /* n characters: their bytes gather in t, and go to b only when t is full, as readline's do (a
      put() per byte took most of the time); a read that fits in t becomes its str without b */
-  char t[4096]; I m = 0; int trailing = 0;
+  char t[4096]; I m = 0, left = f->dfire - f->rcons; int trailing = 0;
   for (I k = 0; k < n || trailing;) {
-    f->dwant = n - k;                  /* (feed's read(n) chunk) */
-    int c = get(f);
+    int c = get(f, &left, n - k);
     if (c == EOF) break;
     if (f->lat || (c & 0xC0) != 0x80) {
-      if (k == n) { unget(f, c); break; }   /* malformed UTF-8 ended before its expected continuation */
+      if (k == n) { unget(f, c, &left); break; }   /* malformed UTF-8 ended before its expected continuation */
       k++;
       trailing = !f->lat && c >= 0xC2 && c <= 0xF4 ? c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1 : 0;
     } else if (trailing) trailing--;
-    t[m++] = (char)getnl(f, c);
+    t[m++] = (char)getnl(f, c, &left, n - k);
     if (m == (I)sizeof t) { put(&b, t, m); m = 0; }
     /* A completed character satisfies read(n) without probing the next one:
        that probe blocks on live pipes, even for read(0). Universal newline=""
        still needs to resolve a final CR, like getnl does for newline=None. */
     if (k == n && !trailing && c == '\r' && f->nl == 1) {
-      int d = get(f);
-      if (d != EOF) unget(f, d);
+      int d = get(f, &left, 0);
+      if (d != EOF) unget(f, d, &left);
     }
   }
-  f->dwant = 0;
   if (b.n) put(&b, t, m);
   else b = (Buf){t, m, m};
   if (f->u8 == 2) checked(f, b.p, b.n);
@@ -3903,17 +3910,16 @@ Str *pys_file_readline(File *f) {      /* a line ends as newline= says: None "\n
   if (in_hook && f == &std_in && !f->closed) return in_hook(1, 0, 0);
   /* the bytes gather in t, and go to b only when t is full: a put() per byte took most of a
      line's time. A line that fits in t becomes its str without b */
-  io_in(); use(f, 1); Buf b = {0}; int c; char t[256]; I k = 0;
-  f->dwant = 0;
-  while ((c = get(f)) != EOF) {
-    char ch = getnl(f, c); t[k++] = ch;
+  io_in(); use(f, 1); Buf b = {0}; int c; char t[256]; I k = 0, left = f->dfire - f->rcons;
+  while ((c = get(f, &left, 0)) != EOF) {
+    char ch = getnl(f, c, &left, 0); t[k++] = ch;
     if (k == (I)sizeof t) { put(&b, t, k); k = 0; }
     if (ch == '\n' && f->nl != 3 && f->nl != 4) break;
     if (ch == '\r' && f->nl == 3) break;
     if (ch == '\r' && (f->nl == 1 || f->nl == 4)) {
-      int d = get(f);
+      int d = get(f, &left, 0);
       if (d == '\n') { t[k++] = '\n'; break; }   /* (t has room: a full t went to b above) */
-      if (d != EOF) unget(f, d);
+      if (d != EOF) unget(f, d, &left);
       if (f->nl == 1) break;
     }
   }

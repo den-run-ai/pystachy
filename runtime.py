@@ -3867,6 +3867,44 @@ def decode_error(b: str, start: int, end: int, k: int, errors: str, why: str, fi
 # with the bytes it continues, and its position counts the bytes before newline translation.
 
 
+def pys_rt_utf8_rows() -> _rt.Ptr: ...
+
+
+def pys_rt_utf8_row(b: int) -> int:
+    # the row of byte b in the table runtime.c's pys_rt_utf8_rows makes of them: for each state of
+    # a UTF-8 decoder, a shift s, the state b leads to, at bits s to s + 5. The states: 0 between
+    # characters; 6 an error, which stays; 12, 18 and 36 with one, two and three continuation bytes
+    # to come; 24 and 30 after E0 and ED, and 42 and 48 after F0 and F4, whose next byte is narrower
+    # (no overlong form, surrogate or code point past U+10FFFF), as CPython's decoder reads them
+    first = 6
+    if b < 0x80:
+        first = 0
+    elif b >= 0xC2 and b < 0xE0:
+        first = 12
+    elif b == 0xE0:
+        first = 24
+    elif b == 0xED:
+        first = 30
+    elif b >= 0xE1 and b < 0xF0:
+        first = 18
+    elif b == 0xF0:
+        first = 42
+    elif b >= 0xF1 and b < 0xF4:
+        first = 36
+    elif b == 0xF4:
+        first = 48
+    cont = b >= 0x80 and b < 0xC0
+    r = first | 6 << 6
+    r |= (0 if cont else 6) << 12
+    r |= (12 if cont else 6) << 18
+    r |= (12 if b >= 0xA0 and b < 0xC0 else 6) << 24
+    r |= (12 if b >= 0x80 and b < 0xA0 else 6) << 30
+    r |= (18 if cont else 6) << 36
+    r |= (18 if b >= 0x90 and b < 0xC0 else 6) << 42
+    r |= (18 if b >= 0x80 and b < 0x90 else 6) << 48
+    return r
+
+
 @_rt.unchecked
 def pys_rt_utf8_chunk(p: _rt.Ptr, n: int, final: int, nl: int) -> int:
     # the n bytes at p, which a chunk's decoding is given (final: the file's end, where none
@@ -3875,30 +3913,70 @@ def pys_rt_utf8_chunk(p: _rt.Ptr, n: int, final: int, nl: int) -> int:
     # text the decoding gives, whether a \r it ends with waits for the next chunk, and the
     # bytes at the end, a character they begin, that wait with it. nl: bit 0, a \r waits from
     # the last chunk; bit 1, newline None or "" (the newline decoder); bit 2, newline None,
-    # whose \r\n is one \n
+    # whose \r\n is one \n. A word at a time: eight ASCII bytes between characters (none a \r,
+    # where newline None reads \r\n as one) go by at once; another word's go through the rows of
+    # pys_rt_utf8_row, a byte each, with no branch on them, which mixed text mispredicts. Only after
+    # an error does the code go back, to find where it begins, from where a word began between
+    # characters (good)
+    ones = 72340172838076673  # (0x0101010101010101)
+    highs = -9187201950435737472  # (0x8080808080808080: a byte past ASCII)
+    crs = 940422246894996749  # (0x0D0D0D0D0D0D0D0D)
+    tr = nl & 4
+    rows = pys_rt_utf8_rows()
     w = _rt.words(1)
     i = 0
-    chars = 0
-    while i < n:
-        if n - i >= 8:
-            _rt.cpy(w, _rt.offset(p, i), 8)
-            if _rt.word(w, 0) & -9187201950435737472 == 0:  # (0x8080808080808080: 8 ASCII bytes)
+    chars = 0  # (the bytes that begin a character: no continuation byte, 10xxxxxx)
+    pairs = 0  # (\r\n, for newline None, each counted at its \r)
+    s = 0  # (the rows' state, a shift, in its low six bits: 0 between characters, 6 an error)
+    good = 0
+    while n - i >= 8:
+        _rt.cpy(w, _rt.offset(p, i), 8)
+        v = _rt.word(w, 0)
+        c = 0
+        if tr != 0:
+            x = v ^ crs
+            c = _rt.wrap_sub(x, ones) & (x ^ -1) & highs  # (not 0 where a byte is \r)
+        if s & 63 == 0:
+            if (v | c) & highs == 0:
                 i += 8
                 chars += 8
                 continue
+            good = i
+        for k in range(8):
+            s = _rt.lshr(_rt.word(rows, _rt.byte_at(p, i + k)), s & 63)
+        if s & 63 == 6:
+            break
+        chars += 8 - _rt.lshr(_rt.wrap_mul(_rt.lshr(v & _rt.shl(v ^ -1, 1) & highs, 7), ones), 56)
+        if c != 0:
+            for k in range(8):
+                if _rt.byte_at(p, i + k) == 13 and i + k + 1 < n and _rt.byte_at(p, i + k + 1) == 10:
+                    pairs += 1
+        i += 8
+    if s & 63 == 0:
+        good = i
+    while i < n and s & 63 != 6:  # (the last bytes)
         c = _rt.byte_at(p, i)
-        if c < 0x80:
-            i += 1
+        s = _rt.lshr(_rt.word(rows, c), s & 63)
+        if c & 0xC0 != 0x80:
             chars += 1
-            continue
-        m = u8char(p, i, n)
-        if m > 0:
+        if c == 13 and tr != 0 and i + 1 < n and _rt.byte_at(p, i + 1) == 10:
+            pairs += 1
+        i += 1
+    if s & 63 == 6:  # (bytes that are no character: the first ones, as CPython's decoder finds them)
+        i = good
+        while i < n:
+            m = 1 if _rt.byte_at(p, i) < 0x80 else u8char(p, i, n)
+            if m == 0:
+                break
             i += m
-            chars += 1
-            continue
-        if final == 0 and u8bad(p, i, n) < 0:
-            break  # (a character the next chunk may complete)
         return -1 - i
+    if s & 63 != 0:  # (a character the bytes end in: it waits for the next chunk, or ends the file)
+        i = n - 1
+        while _rt.byte_at(p, i) & 0xC0 == 0x80:
+            i -= 1
+        if final == 1:
+            return -1 - i
+        chars -= 1
     tail = n - i
     if nl & 2 == 0:
         return chars << 3 | tail
@@ -3911,13 +3989,12 @@ def pys_rt_utf8_chunk(p: _rt.Ptr, n: int, final: int, nl: int) -> int:
     if final == 0 and i > 0 and _rt.byte_at(p, i - 1) == 13:
         cr = 1  # (the \r, held back so that a \n the next chunk begins with joins it)
         chars -= 1
-    if nl & 4 != 0:
-        last = i - cr  # (the bytes of the text, but a \r held back)
-        if lead == 1 and last > 0 and _rt.byte_at(p, 0) == 10:
+    if tr != 0:
+        # each \r\n is one \n, as is a \r that waited before a \n this chunk begins with (the
+        # \r\n counted all end before i: past it come only a waiting character's bytes)
+        if lead == 1 and i - cr > 0 and _rt.byte_at(p, 0) == 10:
             chars -= 1
-        for j in range(1, last):
-            if _rt.byte_at(p, j) == 10 and _rt.byte_at(p, j - 1) == 13:
-                chars -= 1
+        chars -= pairs
     return chars << 3 | cr << 2 | tail
 
 

@@ -2736,17 +2736,13 @@ def utf8_chunk_ref(data, final, nl):
 def fuzz_utf8_chunk():
     # runtime.c's feed checks a UTF-8 file's chunks with runtime.py's pys_rt_utf8_chunk, and a
     # failed one raises pys_rt_utf8_fail's error: against CPython's decoders, bytes of characters
-    # of every length, cut and broken ones, runs of ASCII for the word-at-a-time test, \r and \n
-    parts = [b"a", b"z", b"\r", b"\n", b"\r\n", b"abcdefghij", b"\xc3\xa9", b"\xe2\x82\xac", b"\xf0\x9d\x84\x9e", b"\xc3", b"\xe2\x82",
-             b"\xf0\x9d\x84", b"\xf0", b"\x80", b"\xbf", b"\xc0\x80", b"\xc1", b"\xf5", b"\xff", b"\xed\xa0\x80", b"\xe0\x80",
-             b"\xf4\x90\x80\x80", b"\xf0\x8f", b"\xef\xbf\xbf", b"\xf4\x8f\xbf\xbf", b"\xc2\x80"]
-    for _ in range(4 * N):
-        k = R.randrange(12)
-        data = b"".join(R.choice(parts[:10] if R.randrange(3) else parts) for _ in range(k))
-        if R.randrange(4) == 0:
-            data = b"x" * R.randrange(20) + data
-        final = R.randrange(2)
-        nl = R.choice([0, 2, 3, 6, 7])
+    # of every length, cut and broken ones, runs of ASCII for the word-at-a-time test, \r and \n,
+    # also within a word and across words
+    parts = [b"a", b"z", b"\r", b"\n", b"\r\n", b"abcdefghij", b"\xc3\xa9", b"\xe2\x82\xac", b"abcdefg\r\nhi", b"0123456\xc3\xa9",
+             b"\xf0\x9d\x84\x9e", b"\xc3", b"\xe2\x82", b"\xf0\x9d\x84", b"\xf0", b"\x80", b"\xbf", b"\xc0\x80", b"\xc1", b"\xf5",
+             b"\xff", b"\xed\xa0\x80", b"\xe0\x80", b"\xf4\x90\x80\x80", b"\xf0\x8f", b"\xef\xbf\xbf", b"\xf4\x8f\xbf\xbf",
+             b"\xc2\x80", b"\xdf\xbf", b"\xc2\xc0"]
+    def check(data, final, nl):
         r = outcome(rt.pys_rt_utf8_chunk, rt.str_bytes(bt(data)), len(data), final, nl)
         if r[0] == "ok" and r[1] < 0:
             got = ("error", erepr(rt.pys_rt_utf8_fail, rt.str_bytes(bt(data)), len(data), -1 - r[1]))
@@ -2755,6 +2751,22 @@ def fuzz_utf8_chunk():
         else:
             got = r
         same("utf8 chunk", got, utf8_chunk_ref(data, final, nl), (data, final, nl))
+
+    for _ in range(4 * N):
+        k = R.randrange(60) if R.randrange(4) == 0 else R.randrange(12)  # (long ones: errors and cut characters many words in)
+        data = b"".join(R.choice(parts[:12] if R.randrange(3) else parts) for _ in range(k))
+        if R.randrange(4) == 0:
+            data = b"x" * R.randrange(20) + data
+        check(data, R.randrange(2), R.choice([0, 2, 3, 6, 7]))
+    # every pair of bytes, and every lead byte past ASCII with every second byte and a third, in a word
+    # that the table reads, at the end of the bytes or before more
+    for b0 in range(256):
+        for b1 in range(256):
+            check(bytes([b0, b1]) + b"abcdefg", 1, 0)
+            if b0 >= 0xE0 and b0 < 0xF5 and b1 & 0xC0 == 0x80 and R.randrange(4) == 0:
+                for b2 in (0x41, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0):
+                    check(b"xyz" + bytes([b0, b1, b2]) + b"\x80\x80abc", 1, 0)
+                    check(b"xyzabcd" + bytes([b0, b1, b2]), 0, 0)
 
 
 def num():
