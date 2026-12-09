@@ -390,8 +390,9 @@ are compared in the probe's loop; another item, which may run the program's `__e
 function of its own, after which the lookup starts again where the table or the entry
 changed. Each probe calls `pys_rt_probe`, which is empty in the runtime and counts slots in
 `tools/dictprobe.c`; `pys_rt_keyeq_probe` and `pys_rt_hash_generic_probe` count the keys it
-compares and hashes by their class. `runtime.c` keeps a dynamic value's hash and equality
-and the `KeyError`s.
+compares and hashes by their class. An `Any` value's lookup in a dict of int keys or a set of
+ints is `runtime.py`'s too: it compares a number with the key as it is, and gives an object's
+`__eq__` a box of the key. `runtime.c` keeps the `KeyError`s.
 
 Dict value arrays follow the same rule. The compiler makes a dict whose values are ints,
 floats or bools with `pys_dict_new_atomic`, which sets the dict's `vatomic` word. Every value

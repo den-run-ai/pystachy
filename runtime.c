@@ -139,7 +139,7 @@ typedef struct { I len; I *ids; I a[]; } VTuple; /* immutable raw slots and opti
 _Static_assert(offsetof(VTuple, len) == 0 && offsetof(VTuple, ids) == 8 &&
                offsetof(VTuple, a) == 16 && sizeof(VTuple) == 16, "VTuple ABI: length, identities, raw items");
 typedef struct { I len, kind, n, size; I *keys, *vals; uint64_t *hs; int32_t *idx; I cut, vatomic; I *vb, *kb; } Dict; /* kind 0: int keys, 1: str, else a Str *: the descriptor of tuple or object keys; vatomic: the values are ints, floats or bools, whose arrays are atomic; vb: the Mpz of each value past 64 bits of a dict of ints, or null (dbig); kb: of each key past 64 bits of int keys, or null (kbig); see dicts */
-typedef struct { I len, kind, fill, mask, finger; I *keys, *hs, *kb; } Set; /* a set or frozenset, kind as Dict's; kb: the Mpz of each element past 64 bits of a set of ints, or null (sbig); see sets */
+typedef struct { I len, kind, fill, mask, finger; I *keys, *hs, *kb; } Set; /* a set or frozenset, kind as Dict's; kb: the Mpz of each element past 64 bits of a set of ints, or null (pys_rt_sbig); see sets */
 typedef struct { char *p; I n, cap; } Buf;
 typedef struct Exc Exc;                                /* a raised exception (see exceptions) */
 #define NONE INT64_MIN                                 /* omitted slice bound */
@@ -1473,7 +1473,6 @@ static I titem(const I *t, I n, I i, const char *e, I *w) {   /* item i of tuple
 /* and a set of ints holds an element past 64 bits as -2**63 or -2**63 + 1 in its slot, and its Mpz
    in that slot's word of kb (see sets) */
 Mpz *pys_rt_sbig(Set *s, I j);   /* runtime.py's */
-static inline Mpz *sbig(Set *s, I j) { return pys_rt_sbig(s, j); }
 static int list_has_big(List *l) {   /* does l hold an item past 64 bits */
   if (l->ids && opt_in()) for (I i = 0; i < l->len; i++) if (lbig(l, i)) return 1;
   return 0;
@@ -2207,7 +2206,7 @@ _Noreturn NOMERGE __attribute__((noinline, cold)) void pys_rt_rec_deep(I cmp) {
   pys_fail(cmp ? "RecursionError: maximum recursion depth exceeded in comparison"
                : "RecursionError: maximum recursion depth exceeded while getting the repr of an object");
 }
-/* a list's int past 64 bits (BIGIDS), a set's (sbig) or a dict's (dbig), with more digits than
+/* a list's int past 64 bits (BIGIDS), a set's (pys_rt_sbig) or a dict's (dbig), with more digits than
    CPython's limit for an int's text, in repr_walk: its ValueError, which the compiler's RUNTIME
    counts as pys_rt_rec_deep's (R?: Gen.opfx makes it R where a descriptor holds a list, set or dict
    of ints, in a program whose lists, sets and dicts hold promoting ints) */
@@ -2819,9 +2818,8 @@ static _Noreturn NOMERGE void bkeyerr(Mpz *m) {   /* the KeyError of a dict's ke
    no such element has a null word there (a new table has no kb, a removal clears its word). Its
    slot holds a sentinel (ssent): -2**63, or -2**63 + 1 where its hash is -2**63's (-4), so that no
    64-bit element of its hash is its sentinel: the lookups of 64-bit elements never meet it, and
-   only sbfind compares Mpz. The operations that move elements from a table carry their Mpz (sbig),
+   only sbfind compares Mpz. The operations that move elements from a table carry their Mpz (pys_rt_sbig),
    those of 64-bit elements (pys_set_add, ...) none. */
-#define LINEAR_PROBES 9
 I pys_rt_hash_long(I v);                             /* long_hash, which is runtime.py's */
 I pys_hash_id(void *p);                               /* runtime.py's: _Py_HashPointer, object.__hash__ */
 I pys_rt_hash_float(double v);                       /* _Py_HashDouble */
@@ -3093,29 +3091,6 @@ Str *pys_rt_dyn_call_text(Str *(*convert)(Dyn *), Dyn *value) { return convert(v
 /* id(x): a reference's own address, as the identity of the object it is; a number's box's (the
    collector moves nothing, so neither changes while the value lives) */
 I pys_dyn_id(Dyn *x) { return DKIND(x) >= DK_STR && !(x->t->flags & DF_BOXID) ? x->v : (I)x; }
-/* An Any query does not have to have the integer table's storage type. Numeric
-   comparisons need no allocation; a user's comparison may retain its argument,
-   so that path receives a heap box, never the address of this temporary. */
-static int int_query_eq(I lo, Mpz *m, Dyn *query) {
-  Dyn key = {m ? &pys_dyntype_bigint : &pys_dyntype_int, m ? (I)m : lo};
-  return pys_dyn_eq(DKIND(query) == DK_OBJ ? pys_dyn_big(lo, m) : &key, query);
-}
-LOOKUP I pys_dict_int_find_any(Dict *d, Dyn *query) {
-  uint64_t h = (uint64_t)pys_rt_hdyn(query);                         /* hash once, even when empty */
-restart:;
-  if (!d->size) return -1;
-  for (uint64_t mask = dmask(d), i = h & mask, p = h;; p >>= 5, i = (i * 5 + p + 1) & mask) {
-    DICT_PROBE();
-    int32_t e = d->idx[i];
-    if (!e) return -1;
-    if (e > 0 && d->hs[e - 1] == h) {
-      I value = d->keys[e - 1]; Mpz *m = kbig(d, e - 1); int32_t *table = d->idx;
-      int equal = int_query_eq(value, m, query);
-      if (d->idx != table || d->idx[i] != e || d->keys[e - 1] != value || kbig(d, e - 1) != m) goto restart;
-      if (equal) return e - 1;
-    }
-  }
-}
 void pys_dict_entry_del(Dict *d, I e);   /* runtime.py's */
 /* The set's table is runtime.py's (sets): its probes, insertions, resizes, merges and the entry
    points the compiler calls, s.pop() of a promoting int too. What it asks of this file follows:
@@ -3147,25 +3122,6 @@ _Noreturn NOMERGE void pys_rt_set_keyerr(Set *s, I k) {   /* s.remove(k) of an e
 _Noreturn NOMERGE void pys_rt_bkeyerr(Mpz *m) { bkeyerr(m); }
 /* has dict d no key k of the set's hash h (m: its Mpz past 64 bits; c: d keeps CPython's hashes) */
 I pys_rt_dict_lacks(Dict *d, I k, I h, Mpz *m, I c) { return (m ? dbfind(d, m, hbig(d, m), 0) : c ? dfind(d, k, (uint64_t)h, 0) : entry(d, k)) < 0; }
-LOOKUP I pys_set_int_find_any(Set *s, Dyn *query) {
-  if (DKIND(query) == DK_SET) return -1;            /* (a set, which CPython looks up as the frozenset of its elements: no int) */
-  I h = pys_rt_hdyn(query);                                           /* preserve __hash__ side effects */
-restart:;
-  uint64_t mask = s->mask, i = (uint64_t)h & mask, perturb = (uint64_t)h;
-  for (;; perturb >>= 5, i = (i * 5 + 1 + perturb) & mask) {
-    I probes = i + LINEAR_PROBES <= mask ? LINEAR_PROBES : 0;
-    for (uint64_t j = i;; j++) {
-      DICT_PROBE();
-      if (s->hs[j] == h) {
-        I value = s->keys[j], *table = s->keys; Mpz *m = sbig(s, j);
-        int equal = int_query_eq(value, m, query);
-        if ((s->keys != table && (mask != 7 || s->mask != 7)) || s->hs[j] != h || s->keys[j] != value || sbig(s, j) != m) goto restart;
-        if (equal) return (I)j;
-      } else if (s->hs[j] == -1 && !s->keys[j]) return -1;
-      if (!probes--) break;
-    }
-  }
-}
 /* frozenset o of Any values as a frozenset of t's, which a frozenset[T] or an AbstractSet[T] takes
    (Gen.coerce): a new set of kind kind, whose elements are o's payloads. Each is checked as a typed
    variable's is (pys_dyn_unbox: TypeError), all of them before the set is made. They keep o's
