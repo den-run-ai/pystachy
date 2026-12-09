@@ -1142,15 +1142,33 @@ def ends_block(st: Node) -> bool:
     return False
 
 
+def may_leave(n: Node) -> bool:
+    # whether code n, a branch of a test the static types may decide, may end the block around
+    # it where that branch is the one compiled (gen_stmts): a return, raise, break or continue in
+    # it, or an assertion or loop whose test they may decide (assert False, while True), not in
+    # the bodies of the functions, lambdas and classes it defines
+    for c in n.kids:
+        k = c.kind
+        if k == "def" or k == "class" or k == "subclass" or k == "lambda":
+            continue
+        if k == "return" or k == "raise" or k == "break" or k == "continue":
+            return True
+        if (k == "assert" or k == "while") and len(c.kids) > 0 and static_maybe(c.kids[0]):
+            return True
+        if may_leave(c):
+            return True
+    return False
+
+
 def reached_in(n: Node, names: dict[str, bool], calls: dict[str, bool]) -> None:
     # the names that code n reads (name nodes, which the loader qualifies) and those it calls
     # directly (f(...)), in code that surely compiles when n does: not in the bodies of the
     # functions, lambdas and classes it defines (their code runs only where called), not in the
     # branches of a test the static types may decide (gen_stmt_main and gen_ifexp compile only
-    # the branch it takes), and not after a statement that leaves its block or such a test (whose
-    # branch may leave it). A function only named, as a callback or an Any value, may never run
-    # (a boxed function's adapter may decline without compiling its body); an import binds
-    # names without using them
+    # the branch it takes), and not after a statement that leaves its block or such a test whose
+    # branch may leave it (may_leave). A function only named, as a callback or an Any value, may
+    # never run (a boxed function's adapter may decline without compiling its body); an import
+    # binds names without using them
     k = n.kind
     if k == "import":
         return
@@ -1166,6 +1184,8 @@ def reached_in(n: Node, names: dict[str, bool], calls: dict[str, bool]) -> None:
             continue
         if (c.kind == "if" or c.kind == "while" or c.kind == "assert") and len(c.kids) > 0 and static_maybe(c.kids[0]):
             reached_in(c.kids[0], names, calls)
+            if c.kind == "if" and not may_leave(c):
+                continue  # (code after it compiles whichever branch does)
             break
         if c.kind == "match" and len(c.kids) > 0:
             reached_in(c.kids[0], names, calls)

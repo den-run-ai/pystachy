@@ -256,6 +256,22 @@ class HierarchyAdmissionTests(unittest.TestCase):
         self.assertIn("hierlib$Bonus", generators[-1].hierarchies)
         self.assertNotIn("hierlib$Invalid", generators[-1].hierarchies)
 
+    def test_code_after_a_static_test_that_stays_in_its_block_admits(self):
+        # (bm_pathlib's main tests len(sys.argv) > 2 before its call: only the branch the static
+        # types take compiles, but where neither branch leaves the block, code after it compiles
+        # either way. Where one may leave it, that code is not read and is admitted at its use)
+        for main, stays in (("if len(sys.argv) > 2:\n    print(1)\nprint(run())\n", True),
+                            ("def go(n):\n    if len(sys.argv) > 2:\n        print(n)\n    return run()\n\n\n"
+                             "print(go(1))\n", True),
+                            ("if len(sys.argv) > 2:\n    raise SystemExit(2)\nprint(run())\n", False)):
+            with self.subTest(main=main):
+                source = ("import sys\nfrom hierlib import Total, Bonus\n\n\ndef run() -> int:\n"
+                          "    return Bonus([1], 2).score()\n\n\n" + main + "print(Total([2]).score())\n")
+                ir, generators = self.compile(source)
+                self.assertTrue(ir)
+                self.assertEqual((len(generators), generators[0].admitted_here), (1, True) if stays else (2, False))
+                self.assertIn("hierlib$Bonus", generators[-1].hierarchies)
+
     def test_a_called_nested_function_still_admits_at_its_use(self):
         # (the scan skips nested bodies; the first use requests the hierarchy as before)
         source = ("from hierlib import Total, Bonus\n\n\ndef run() -> int:\n    def inner() -> int:\n"
