@@ -4,7 +4,8 @@
 # compared item by item, each in its own layout, as CPython's dict_equal compares them; a value
 # that is no dict, a builtin one or an object whose class has no comparison method of the
 # program's own, compares as CPython compares it with a dict. So does a typed dict with a
-# dict[Any, Any], and a mapping proxy of a dict[str, C] with a dict
+# dict[Any, Any], and a mapping proxy of a dict[str, C] with a dict. Each part is a function, so
+# that the module's own code stays within the Lean corpus check's bound on a function's size
 from collections import Counter, OrderedDict, defaultdict
 from dataclasses import dataclass
 from enum import Enum
@@ -51,46 +52,66 @@ def both(label: str, o: Any) -> None:
 
 
 # dicts held as Any values
-same: Any = {"b": 2, "a": 1}
-other: Any = {"a": 1, "b": 3}
-short: Any = {"a": 1}
-print("n", n == same, same == n, n != same, same != n, n == other, other == n, n != other, n == short)
-red: Any = {"r": Color.RED}
-blue: Any = {"r": Color.BLUE}
-print("c", c == red, red == c, c != blue, blue != c)
-one: Any = {"k": Val(1)}
-two: Any = {"k": Val(2)}
-print("v", v == one)
-print("v-r", one == v)
-print("v-ne", v != two)
-print("v-same", v == {"k": v["k"]})
-tk: Any = {("a", 1): 1}
-print("t", t == tk, tk == t, t != tk)
-bk: Any = {True: "one"}
-print("k", k == bk, bk == k)
-empty: dict[str, int] = {}
-nothing: Any = {}
-print("empty", empty == nothing, nothing == empty, n == nothing)
-# a dict[Any, Any]
-typed: dict[Any, Any] = {"r": Color.RED}
-print("typed", c == typed, typed == c, c != typed)
+def held() -> None:
+    same: Any = {"b": 2, "a": 1}
+    other: Any = {"a": 1, "b": 3}
+    short: Any = {"a": 1}
+    print("n", n == same, same == n, n != same, same != n, n == other, other == n, n != other, n == short)
+    red: Any = {"r": Color.RED}
+    blue: Any = {"r": Color.BLUE}
+    print("c", c == red, red == c, c != blue, blue != c)
+    one: Any = {"k": Val(1)}
+    two: Any = {"k": Val(2)}
+    print("v", v == one)
+    print("v-r", one == v)
+    print("v-ne", v != two)
+    print("v-same", v == {"k": v["k"]})
+    tk: Any = {("a", 1): 1}
+    print("t", t == tk, tk == t, t != tk)
+    bk: Any = {True: "one"}
+    print("k", k == bk, bk == k)
+    empty: dict[str, int] = {}
+    nothing: Any = {}
+    print("empty", empty == nothing, nothing == empty, n == nothing)
+    # a dict[Any, Any]
+    typed: dict[Any, Any] = {"r": Color.RED}
+    print("typed", c == typed, typed == c, c != typed)
+
+
 # values that are no dict
-for x in [None, 2, 2.5, "ab", [("a", 1), ("b", 2)], ("a", "b"), {"a", "b"}, frozenset({"a"})]:
-    print(type(x).__name__, n == x, x == n, n != x, x != n)
+def not_dicts() -> None:
+    for x in [None, 2, 2.5, "ab", [("a", 1), ("b", 2)], ("a", "b"), {"a", "b"}, frozenset({"a"})]:
+        print(type(x).__name__, n == x, x == n, n != x, x != n)
+
+
 # lib's mappings
-both("od", OrderedDict([("a", 1), ("b", 2)]))
-both("od-ne", OrderedDict([("a", 1)]))
-both("counter", Counter({"a": 1, "b": 2}))
-dd: defaultdict[str, int] = defaultdict(int)
-dd["a"] = 1
-dd["b"] = 2
-both("defaultdict", dd)
-both("proxy", MappingProxyType({"a": 1, "b": 2}))
+def mappings() -> None:
+    both("od", OrderedDict([("a", 1), ("b", 2)]))
+    both("od-ne", OrderedDict([("a", 1)]))
+    both("counter", Counter({"a": 1, "b": 2}))
+    dd: defaultdict[str, int] = defaultdict(int)
+    dd["a"] = 1
+    dd["b"] = 2
+    both("defaultdict", dd)
+    both("proxy", MappingProxyType({"a": 1, "b": 2}))
+
+
 # objects of classes with no comparison method of the program's own
-both("plain", Plain())
-both("rec", Rec(1))
-both("member", Color.RED)
-both("pt", Pt(1))
+def objects() -> None:
+    both("plain", Plain())
+    both("rec", Rec(1))
+    both("member", Color.RED)
+    both("pt", Pt(1))
+
+
 # a mapping proxy of a dict[str, C]
-p: Any = MappingProxyType(c)
-print("p", p == {"r": Color.RED}, {"r": Color.RED} == p, p != {"r": Color.BLUE})
+def proxy() -> None:
+    p: Any = MappingProxyType(c)
+    print("p", p == {"r": Color.RED}, {"r": Color.RED} == p, p != {"r": Color.BLUE})
+
+
+held()
+not_dicts()
+mappings()
+objects()
+proxy()
