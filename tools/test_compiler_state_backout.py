@@ -11,8 +11,7 @@ program.py's gen_admit_program runs admission again in place where it asks for m
 after gen_admission_back takes back what it made. With --admit, every completed admission is
 taken back and run again: state and IR must match. Its negative control takes nothing back.
 
-driver.compile_program takes a restart that needs no load and changes no identity choice as a
-round from mark A, where admission starts: a new Gen that starts from what prepare's normalizing
+driver.compile_program takes a restart that needs no load as a round from mark A, where admission starts: a new Gen that starts from what prepare's normalizing
 made (program.py's gen_normal_carry). With --decl, every completed discover goes back to mark A
 once: IR and messages must match, and with --state the state at each arrival at mark A must be
 the one a restart reaches there. Its negative control starts a round without one product. The
@@ -62,7 +61,7 @@ ADMITS = ["tests/programs/classes/constructor_dependency_alias.py",
 
 # (restarts that are rounds from mark A: a join first read while declaring, one first read by
 # the code alone, a hierarchy that a compiled use asks for, a decline, a narrowing, class boxes,
-# and a rejection after a join; and one whose identity restart is none)
+# and a rejection after a join; and one, carrying the old identity-inert marker, that needs none)
 DECLS = ["tests/programs/classes/builtin_subclass_storage_callable_contextmanager_int.py",
          "tests/programs/classes/builtin_dict_basic.py",
          "tests/programs/classes/constructor_dependency_preuse_alias.py",
@@ -76,8 +75,8 @@ DECLS = ["tests/programs/classes/builtin_subclass_storage_callable_contextmanage
 READS = "tests/programs/classes/builtin_subclass_storage_callable_recursive_alias.py"
 # (programs that together make every product of normalizing: an Iterator[T] base and abstract
 # methods, PEP 695 parameters with defaults and aliases, a generator that reads the handled
-# exception, namedtuple(), a GenericAlias class, __cause__, functools.wraps's tuples, identity
-# hints with a recursive alias, a class generic by its bases alone, and globals bound in branches)
+# exception, namedtuple(), a GenericAlias class, __cause__, functools.wraps's tuples, an imported
+# recursive alias, a class generic by its bases alone, and globals bound in branches)
 FIELDS = ["tests/programs/classes/iterator_base.py",
           "tests/programs/syntax/syntax_type_params_defaults.py",
           "tests/programs/upstream/upstream_generators_protocol.py",
