@@ -1058,7 +1058,7 @@ def fuzz_int_find_any():
             return (C.mpz_value(m) if m else rt.pys_dict_key(d, e), rt.pys_dict_val(d, e))
 
         for _ in range(40):
-            x = R.choice(pool)
+            x = R.choice(keys) if keys and R.randrange(2) else R.choice(pool)  # (half of them hit)
             q = R.choice([x, x, float(x), True, False, None, "1", 0.5, -0.0, float("nan"), float("inf"), frozenset([x]), {x}])
             box = any_box(q, any_desc)
             k = next((k for k in keys if k == q), None)  # (the key CPython's lookup finds)

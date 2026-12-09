@@ -10556,7 +10556,7 @@ def pys_set_int_find_any(s: _rt.Ptr, q: _rt.Ptr) -> int:
     while True:
         mask = _rt.get(s, "Set.mask")
         i = h & mask
-        perturb = h
+        p = h
         again = False
         while not again:
             probes = 9 if i + 9 <= mask else 0
@@ -10586,8 +10586,8 @@ def pys_set_int_find_any(s: _rt.Ptr, q: _rt.Ptr) -> int:
                 probes -= 1
                 j += 1
             if not again:
-                perturb = _rt.lshr(perturb, 5)
-                i = probe_next(i, perturb, mask)
+                p = _rt.lshr(p, 5)
+                i = probe_next(i, p, mask)
     return -1  # (not reached)
 
 
