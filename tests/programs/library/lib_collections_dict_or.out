@@ -1,0 +1,13 @@
+OrderedDict OrderedDict({'b': 1, 'a': 2, 'c': 3}) ['b', 'a', 'c']
+OrderedDict OrderedDict({'a': 0, 'c': 3, 'b': 1}) ['a', 'c', 'b']
+dict {'b': 1, 'a': 5, 'd': 1} ['b', 'a', 'd']
+dict {'a': 0, 'd': 1, 'b': 1} ['a', 'd', 'b']
+defaultdict defaultdict(<class 'int'>, {'b': 1, 'a': 4, 'e': 6}) ['b', 'a', 'e']
+defaultdict defaultdict(<class 'int'>, {'a': 0, 'e': 6, 'b': 1}) ['a', 'e', 'b']
+0 0 2
+{'b': 1, 'a': 0} OrderedDict({'a': 2, 'c': 3}) Counter({'a': 5, 'd': 1}) defaultdict(<class 'int'>, {'a': 4, 'e': 6})
+left
+right
+OrderedDict({'x': 1, 'y': 2})
+unsupported operand type(s) for |: 'dict' and 'NoneType'
+[exit 0]

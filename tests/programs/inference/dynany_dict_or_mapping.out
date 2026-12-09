@@ -1,0 +1,8 @@
+dict OrderedDict OrderedDict OrderedDict({'a': 1, 'b': 2})
+OrderedDict dict OrderedDict OrderedDict({'b': 0, 'a': 1})
+dict Counter dict {'a': 1, 'b': 3, 'c': 1}
+Counter dict dict {'b': 0, 'c': 1, 'a': 1}
+dict defaultdict defaultdict defaultdict(<class 'int'>, {'a': 1, 'b': 4})
+defaultdict dict defaultdict defaultdict(<class 'int'>, {'b': 0, 'a': 1})
+{'a': 1, 'b': 0} OrderedDict({'b': 2}) Counter({'b': 3, 'c': 1}) defaultdict(<class 'int'>, {'b': 4})
+[exit 0]

@@ -1,0 +1,6 @@
+OrderedDict OrderedDict({'b': 3, 'c': 1})
+OrderedDict OrderedDict({'b': 2, 'c': 1})
+defaultdict defaultdict(<class 'int'>, {'d': 4, 'b': 3, 'c': 1})
+defaultdict defaultdict(<class 'int'>, {'b': 3, 'c': 1, 'd': 4, 'new': 0}) 0
+Counter Counter({'b': 3, 'e': 2, 'c': 1})
+[exit 0]

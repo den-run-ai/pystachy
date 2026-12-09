@@ -81,6 +81,12 @@ SET_MUTANTS = [
     ("a merge into a table with elements skips the last slot",
      '    while i <= _rt.get(o, "Set.mask"):  # (an __eq__ may change o: its table is read again)',
      '    while i < _rt.get(o, "Set.mask"):  # (an __eq__ may change o: its table is read again)'),
+    ("an Any query of an int table finds no int equal to a float",
+     '    if k == 3:\n        return 1 if pys_big_cmp_float(a, m, _rt.bits_float(dval(q)))',
+     '    if k == 3 and False:\n        return 1 if pys_big_cmp_float(a, m, _rt.bits_float(dval(q)))'),
+    ("an Any query of an int table reads a key past 64 bits as its sentinel",
+     'pys_big_cmp(a, m, dlo(q), dhi(q))',
+     'pys_big_cmp(lo, _rt.nil(), dlo(q), dhi(q))'),
 ]
 DICT_MUTANTS = [
     ("a lookup goes on after an __eq__ changed the dict",

@@ -10490,6 +10490,107 @@ def pys_dict_find_int_nobox(d: _rt.Ptr, value: int) -> int:
     return -1  # (not reached)
 
 
+# An Any query of a dict of int keys or a set of ints (Gen.gen_int_key_entry's), which need not be
+# an int: the entry of the key equal to it, or the set's slot, else -1. The query is hashed once,
+# even where the table is empty, as CPython hashes a key before it looks (its __hash__ runs). An
+# __eq__ that changes the table, or the entry or slot it compared, starts the lookup again, as
+# CPython's lookdict and set_lookkey do; a set's table of 8 slots is CPython's smalltable, which
+# stays the same table when it is rebuilt at that size (set_elem_eq's).
+
+
+@_rt.unchecked
+def int_query_eq(lo: int, m: _rt.Ptr, q: _rt.Ptr) -> int:
+    # Is the int key lo (m: its Mpz past 64 bits, whose slot holds a sentinel) equal to q, as
+    # pys_dyn_eq says of the key's box and q? A number is compared as it is, which boxes nothing;
+    # an object's __eq__ may keep its argument, so it gets a box of the key on the heap
+    k = dkind(q)
+    if k == 8:
+        return pys_dyn_eq(pys_dyn_big(lo, m), q)
+    a = lo if _rt.null(m) else 0
+    if k == 1 or k == 2:
+        return 1 if pys_big_cmp(a, m, dlo(q), dhi(q)) == 0 else 0
+    if k == 3:
+        return 1 if pys_big_cmp_float(a, m, _rt.bits_float(dval(q))) == 0 else 0
+    return 0  # (no other kind of value equals an int)
+
+
+@_rt.noinline
+@_rt.unchecked
+def pys_dict_int_find_any(d: _rt.Ptr, q: _rt.Ptr) -> int:
+    h = pys_rt_hdyn(q)
+    while True:
+        if _rt.get(d, "Dict.size") == 0:
+            return -1
+        m = dict_mask(d)
+        i = h & m
+        p = h
+        again = False
+        while not again:
+            pys_rt_probe()
+            idx = _rt.getp(d, "Dict.idx")
+            e = _rt.i32_at(idx, i)
+            if e == 0:
+                return -1
+            if e > 0 and _rt.word(_rt.getp(d, "Dict.hs"), e - 1) == h:
+                x = _rt.word(_rt.getp(d, "Dict.keys"), e - 1)
+                xm = dict_key_big(d, e - 1)
+                eq = int_query_eq(x, xm, q)
+                if _rt.addr(_rt.getp(d, "Dict.idx")) != _rt.addr(idx) or _rt.i32_at(_rt.getp(d, "Dict.idx"), i) != e:
+                    again = True
+                elif _rt.word(_rt.getp(d, "Dict.keys"), e - 1) != x or _rt.addr(dict_key_big(d, e - 1)) != _rt.addr(xm):
+                    again = True
+                elif eq != 0:
+                    return e - 1
+            if not again:
+                p = _rt.lshr(p, 5)
+                i = dict_step(i, p, m)
+    return -1  # (not reached)
+
+
+@_rt.noinline
+@_rt.unchecked
+def pys_set_int_find_any(s: _rt.Ptr, q: _rt.Ptr) -> int:
+    if dkind(q) == 13:
+        return -1  # (a set, which CPython looks up as the frozenset of its elements: no int)
+    h = pys_rt_hdyn(q)
+    while True:
+        mask = _rt.get(s, "Set.mask")
+        i = h & mask
+        p = h
+        again = False
+        while not again:
+            probes = 9 if i + 9 <= mask else 0
+            j = i
+            while True:
+                pys_rt_probe()
+                hj = _rt.word(_rt.getp(s, "Set.hs"), j)
+                if hj == h:
+                    keys = _rt.getp(s, "Set.keys")
+                    x = _rt.word(keys, j)
+                    xm = pys_rt_sbig(s, j)
+                    eq = int_query_eq(x, xm, q)
+                    if _rt.addr(_rt.getp(s, "Set.keys")) != _rt.addr(keys) and (mask != 7 or _rt.get(s, "Set.mask") != 7):
+                        again = True
+                    elif _rt.word(_rt.getp(s, "Set.hs"), j) != h or _rt.word(_rt.getp(s, "Set.keys"), j) != x:
+                        again = True
+                    elif _rt.addr(pys_rt_sbig(s, j)) != _rt.addr(xm):
+                        again = True
+                    elif eq != 0:
+                        return j
+                    if again:
+                        break
+                elif hj == -1 and _rt.word(_rt.getp(s, "Set.keys"), j) == 0:
+                    return -1
+                if probes == 0:
+                    break
+                probes -= 1
+                j += 1
+            if not again:
+                p = _rt.lshr(p, 5)
+                i = probe_next(i, p, mask)
+    return -1  # (not reached)
+
+
 # ---------- dynamic values: len(), items, membership, slices and list methods ----------
 # A list box's list holds boxes, but a native list[int]'s box (pys_dyntype_intlist's or
 # pys_dyntype_biglist's, in a program that opts in to one) holds int slots, with each item's box

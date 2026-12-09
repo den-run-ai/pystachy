@@ -610,6 +610,17 @@ class defaultdict(Generic[_KT, _VT]):
         _update(new, other)
         return new
 
+    def __ror__(self, other) -> Self:
+        # (defdict_or with the defaultdict on the right: a new one of its factory with a dict's
+        # items, then its own)
+        if not isinstance(other, dict):
+            raise TypeError(f"unsupported operand type(s) for |: '{_typename(other)}' and 'collections.defaultdict'")
+        new = self.copy()
+        new.clear()
+        _update(new, other)
+        _update(new, self)
+        return new
+
     def __ior__(self, other):
         _update(self, other)
         return self
@@ -822,6 +833,15 @@ class OrderedDict(Generic[_KT, _VT]):
             raise TypeError(_or_error('collections.OrderedDict', other))
         new = OrderedDict(self)
         new.update(other)
+        return new
+
+    def __ror__(self, other) -> Self:
+        # (odict_or with the OrderedDict on the right: a dict's items, then its own)
+        if not isinstance(other, dict):
+            raise TypeError(f"unsupported operand type(s) for |: '{_typename(other)}' and 'collections.OrderedDict'")
+        new: OrderedDict[_KT, _VT] = OrderedDict()
+        new.update(other)
+        new.update(self)
         return new
 
 
@@ -1211,7 +1231,7 @@ class Counter(Generic[_T]):
                 result[elem] = 0 - count
         return result
 
-    def __or__(self, other: Self) -> Self:
+    def __or__(self, other):
         '''Union is the maximum of value in either of the input counters.
 
         >>> Counter('abbb') | Counter('bcc')
@@ -1219,8 +1239,13 @@ class Counter(Generic[_T]):
 
         '''
         if not isinstance(other, Counter):
-            # Pystachy port: NotImplemented, which makes CPython's TypeError (other is None)
-            raise TypeError("unsupported operand type(s) for |: 'Counter' and 'NoneType'")
+            # Pystachy port: NotImplemented, after which CPython's dict | of the two (dict_or), or
+            # another mapping's __ror__, makes a new one of the counts, then other's items: else
+            # its TypeError. (The test of a tuple narrows no Any value to a dict: its | is the Any
+            # value's, which dispatches on the mapping it holds)
+            if not isinstance(other, (dict, OrderedDict, defaultdict)):
+                raise TypeError(f"unsupported operand type(s) for |: 'Counter' and '{_typename(other)}'")
+            return dict(self._data) | other
         result: Counter[_T] = Counter()
         for elem, count in self.items():
             other_count = other[elem]
@@ -1231,6 +1256,14 @@ class Counter(Generic[_T]):
             if elem not in self and count > 0:
                 result[elem] = count
         return result
+
+    def __ror__(self, other):
+        # (dict_or with the Counter on the right, as dict's own __ror__: a new dict of other's
+        # items, then the counts; a mapping's own | runs before this one. The tuple narrows no Any
+        # value, as in __or__)
+        if not isinstance(other, (dict, OrderedDict, defaultdict)):
+            raise TypeError(f"unsupported operand type(s) for |: '{_typename(other)}' and 'Counter'")
+        return other | dict(self._data)
 
     def __and__(self, other: Self) -> Self:
         ''' Intersection is the minimum of corresponding counts.
