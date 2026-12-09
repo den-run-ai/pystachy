@@ -713,14 +713,14 @@ limits alone do not establish current run times.
 
 ### Full verification
 
-Pushes to `main` and manual runs execute all thirty-four verification groups on both Linux
-architectures. They provide the exact-commit evidence required for releases. Local groups build
+Pushes to `main` and manual runs execute all forty-four verification groups on both Linux
+architectures, except the back-out checks, which run on x86-64 only. They provide the exact-commit evidence required for releases. Local groups build
 their own bootstrap; CI builds it once per architecture. Large upstream regex runs alongside
 benchmark correctness, and Lint checks CPython port preservation. The full groups are:
 
 | Group | Work after bootstrap |
 |---|---|
-| `hosted` | The CPython-hosted compiler against stage 2 on every corpus case, in two halves (`tests-cpython` and `tests-cpython-1`): identical IR, messages and exit status (`tools/irsame.sh`) and `check` results (`tools/irsame.sh --check`); one case in 64 and a program of each hosted-driver path after the IR also run end to end, JIT and AOT. |
+| `hosted`, `hosted-1` | The CPython-hosted compiler against stage 2 on every corpus case, a half each (`tests-cpython` and `tests-cpython-1`): identical IR, messages and exit status (`tools/irsame.sh`). `hosted` also compares `check` results (`tools/irsame.sh --check`) and runs one case in 64 and a program of each hosted-driver path after the IR end to end, JIT and AOT. |
 | `native-0`, `native-1`, `native-2` | Three disjoint thirds of the native differential suite, JIT and AOT. |
 | `opt-off-0`, `opt-off-1`, `opt-off-2` | Three disjoint thirds of the native suite with IR optimizations disabled. |
 | `python-free-0`, `python-free-1`, `python-free-2`, `python-free-3` | Rebuild with no Python on `PATH`; four disjoint quarters of the suite with that compiler. |
@@ -938,8 +938,9 @@ The CPython-hosted compiler is checked by identity rather than by executing its 
 `hosted` requires its IR (`rt` for `rtmode_*` cases, with the IR check on), every message and the
 exit status to equal stage 2's for every case (`sources.corpus_cases`): `tests-cpython` compares the
 cases at even positions of the corpus in C order and `tests-cpython-1` the others, and the gate
-requires each half's count (`HOSTED_IR_SHARDS`). A PR runs `tests-cpython-1` first in `safety-0`,
-because the whole comparison took 9.5 to 15.3 minutes of one 15-minute job. It requires its `check` results
+requires each half's count (`HOSTED_IR_SHARDS`). A PR runs `tests-cpython-1` first in `safety-0`
+and a full run gives it a job of its own (`hosted-1`), because the whole comparison took 9.5 to
+15.3 minutes of one 15-minute job. It requires its `check` results
 for every `syntax_*` case (`sources.syntax_cases`; both counted in `tests/corpus.sh`'s corpus), each
 comparison in a worker per CPU. The LLVM tools build the same program from the
 same IR, and the `native-*` groups run every case's stage-2 output in JIT and AOT, so executing
