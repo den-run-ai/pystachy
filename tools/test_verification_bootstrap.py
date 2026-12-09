@@ -122,6 +122,11 @@ class BootstrapBundleTests(unittest.TestCase):
         (self.root / "test-input.txt").write_text("edited\n")
         self.assert_rejected_without_restore(ValueError, "identity differs")
 
+    def test_source_identity_does_not_require_an_installed_toolchain(self):
+        with mock.patch.dict(os.environ, {"PYSTACHY_LLVM": "/missing-toolchain"}):
+            source = bundle.source_identity(self.root)
+        self.assertEqual(source, {key: self.current[key] for key in ("commit", "tracked_sources_sha256")})
+
     def test_same_size_same_timestamp_source_change_is_rejected(self):
         self.export()
         path = self.root / "test-input.txt"

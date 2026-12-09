@@ -116,12 +116,12 @@ class PlanTests(unittest.TestCase):
 class GateTests(unittest.TestCase):
     def test_expected_job_results(self):
         require_jobs("pull_request", "docs", "", ["success", "skipped", "skipped", "skipped"])
-        require_jobs("pull_request", "code", "", ["success", "success", "success", "skipped"])
+        require_jobs("pull_request", "code", "", ["success", "success", "success", "success"])
         require_jobs("push", "code", "code", ["success", "success", "skipped", "success"])
 
     def test_code_rejects_any_unexpected_job_result(self):
         for event, arm, expected in (
-            ("pull_request", "", ["success", "success", "success", "skipped"]),
+            ("pull_request", "", ["success", "success", "success", "success"]),
             ("push", "code", ["success", "success", "skipped", "success"]),
             ("workflow_dispatch", "code", ["success", "success", "skipped", "success"]),
         ):

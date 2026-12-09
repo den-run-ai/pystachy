@@ -198,13 +198,14 @@ def one(case, root, overlay, temp, compiler, modes, timeout, allowed, gc_stress=
     return result
 
 
-def validate_report(report, root=ROOT, *, expected_cases=None):
-    """Independently validate a normal-GC JIT+AOT shard or an explicit exact PR sample.
+def validate_report(report, root=ROOT, *, expected_cases=None, expected_gc_stress=False):
+    """Independently validate a JIT+AOT shard or an explicit exact PR sample.
 
     Development subsets are rejected unless the caller supplies an independently selected
-    expected_cases list. Alternate Python versions and GC-focused runs cannot stand in
-    for this gate. The outer verification harness binds compiler_sha256 to its verified
-    bootstrap binary; it must also check all shard indexes, not just each shard alone.
+    expected_cases list. The default gate requires normal GC; a caller qualifying a separate
+    GC-focused run must explicitly require stress, which cannot defer to tests-native.
+    Alternate Python versions cannot stand in for this gate. The outer verification harness
+    binds compiler_sha256 to its verified bootstrap binary and checks all shard indexes.
     """
     if not isinstance(report, dict) or report.get("kind") != "python-int-gate":
         raise ValueError("not a python-int gate report")
@@ -228,11 +229,12 @@ def validate_report(report, root=ROOT, *, expected_cases=None):
     if (not selected or report.get("cases") != selected or
             report.get("subset") is not (expected_cases is not None)):
         raise ValueError("python-int report does not cover exactly its expected corpus selection")
-    if report.get("modes") != list(MODES) or report.get("gc_stress") is not False:
-        raise ValueError("python-int report must execute normal-GC JIT and AOT")
+    if (type(expected_gc_stress) is not bool or report.get("modes") != list(MODES) or
+            report.get("gc_stress") is not expected_gc_stress):
+        raise ValueError("python-int report must execute JIT and AOT with the required GC setting")
     native = report.get("native_suite")
-    if type(native) is not bool:
-        raise ValueError("python-int report must state whether it defers to tests-native")
+    if type(native) is not bool or (expected_gc_stress and native):
+        raise ValueError("python-int report cannot omit or defer GC-stressed checks to tests-native")
     if report.get("python") != (root / ".python-version").read_text().strip():
         raise ValueError("python-int oracle version differs from pinned CPython")
     if not isinstance(report.get("compiler_sha256"), str) or not SHA256.fullmatch(report["compiler_sha256"]):
