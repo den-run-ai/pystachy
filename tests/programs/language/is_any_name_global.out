@@ -1,0 +1,5 @@
+global ran with 3
+odd
+global ran with 4
+even
+[exit 0]
