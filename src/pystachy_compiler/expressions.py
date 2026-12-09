@@ -358,10 +358,15 @@ def gen_static(self, n: Node) -> int:
         if n.kids[0].s != "__pys_copy_is_object":
             return 1 if self.copy_own(t, n.kids[0].s == "__pys_deepcopy_is_own") == 1 else -1
         return 1 if t == "dyn" or unopt(t) in self.classes else 0
-    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_is_any" and len(n.kids) == 2 and lib_prim(self, n, "_pystachy_mappingproxy"):
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_is_any" and len(n.kids) == 2 and (lib_prim(self, n, "_pystachy_mappingproxy") or lib_prim(self, n, "collections", "collections/__init__.py")):
         # (lib's test of an Any value: builtins.py)
         t = self.static_type(n.kids[1], True)
         return -1 if t == "" else 1 if t == "dyn" else 0
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_same_type" and len(n.kids) == 3 and lib_prim(self, n, "collections", "collections/__init__.py"):
+        # (lib's test of two values of the same type, not Any: builtins.py)
+        t = self.static_type(n.kids[1], True)
+        u = self.static_type(n.kids[2], True)
+        return -1 if t == "" or u == "" else 1 if t == u and t != "dyn" else 0
     if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "callable" and not self.bound("callable") and len(n.kids) == 2:
         t = self.static_type(n.kids[1], True)
         r = self.callable_type(t) if t != "" and t != "dyn" else -1
@@ -397,11 +402,12 @@ def gen_knownobj(self, n: Node) -> bool:
     return n.kind == "name" and n.s in self.curfn.nnp and self.static_type(n) in self.classes
 
 
-def lib_prim(self, n: Node, mod: str) -> bool:
+def lib_prim(self, n: Node, mod: str, filename: str = "") -> bool:
     # whether call n is of lib's intrinsic that its callee names, as builtins.py accepts one: in
-    # lib's module mod, with the name unbound and positional arguments (any other call of the name
-    # is an ordinary call, of the function the program binds to it or of an undefined name)
-    return self.curfn.mod == mod and lib_source(self.curfn.node.line, self.libdir, mod + ".py") and not self.bound(n.kids[0].s) and all([a.kind not in ["kw", "starred", "dstar"] for a in n.kids[1:]])
+    # lib's module mod (whose file is mod.py, or the package's filename), with the name unbound and
+    # positional arguments (any other call of the name is an ordinary call, of the function the
+    # program binds to it or of an undefined name)
+    return self.curfn.mod == mod and lib_source(self.curfn.node.line, self.libdir, filename if filename != "" else mod + ".py") and not self.bound(n.kids[0].s) and all([a.kind not in ["kw", "starred", "dstar"] for a in n.kids[1:]])
 
 
 def nested_owner(self, t: str, a: str) -> str:

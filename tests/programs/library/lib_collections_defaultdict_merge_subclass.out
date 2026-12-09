@@ -1,0 +1,3 @@
+update [('visible', 99)]
+|= [('visible', 99)]
+[exit 0]
