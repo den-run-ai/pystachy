@@ -6295,8 +6295,8 @@ class Gen:
     def as_list(self, v: Val, name: str, into: Val | None = None, kind: str = "", fill: str = "") -> Val:
         return self.list_identity(builtins_as_list(self, v, name, into, kind, fill))
 
-    def obj_into(self, items: Val, o: Val, kind: str, fill: str) -> bool:
-        return builtins_obj_into(self, items, o, kind, fill)
+    def obj_into(self, items: Val, o: Val, kind: str, fill: str, node: Node | None = None) -> bool:
+        return builtins_obj_into(self, items, o, kind, fill, node)
 
     def typed_list(self, v: Val, want: str) -> Val:
         return self.list_identity(builtins_typed_list(self, v, want))

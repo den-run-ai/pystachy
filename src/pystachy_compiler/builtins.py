@@ -2557,6 +2557,9 @@ def gen_as_list(self, v: Val, name: str, into: Val | None = None, kind: str = ""
     if v.t in self.classes:
         items = self.obj_iterator(v, "TypeError: can only join an iterable" if name == "join" else "TypeError: 'NoneType' object is not iterable",
                                   "can only join an iterable" if name == "join" else f"'{tname(v.t)}' object is not iterable")
+        # (the generator its __iter__ just made, which a loop over it owns, as the call that made
+        # it is the last: closed where an exception leaves the loop, owned_node)
+        node = self.owned_node(items) if into is not None and is_gen(items.t) else None
         if (name == "list" or name == "sorted" or name == "extend" or name == "tuple") and "__len__" in self.classes[v.t].methods:
             # A length hint follows __iter__, but its TypeError means that the size
             # is unknown. Catch only the hint; iterator errors must still propagate.
@@ -2582,7 +2585,7 @@ def gen_as_list(self, v: Val, name: str, into: Val | None = None, kind: str = ""
             self.br(done)
             c.tr.exit = done
             self.place(done)
-        if into is not None and self.obj_into(items, into, kind, fill):
+        if into is not None and self.obj_into(items, into, kind, fill, node):
             return Val("null", "None")
         if is_gen(items.t):
             return self.gen_list(items, "")  # (an __iter__ that yields: its generator's items)
@@ -2629,14 +2632,15 @@ def gen_as_list(self, v: Val, name: str, into: Val | None = None, kind: str = ""
     return v
 
 
-def gen_obj_into(self, items: Val, o: Val, kind: str, fill: str) -> bool:
+def gen_obj_into(self, items: Val, o: Val, kind: str, fill: str, node: Node | None = None) -> bool:
     # o.extend(x), o.update(x) or o.difference_update(x) (kind "list", "set" or "discard") of an
     # object x whose __iter__ made items (as_list): its items go into (or out of) o as they come,
     # as CPython's methods take them, so those before a raise stay (#1841). Only a generator's
     # (an __iter__ that yields) or an iterator object's, of the very type o holds; where o has no
     # type yet (gen_fill), that of variable fill, which they decide as their list would (a list of
     # None so far: of T | None, none_extend). False where they cannot: the caller takes the list
-    # of them first, as before
+    # of them first, as before. A generator's loop owns it (node, or owned_node now): an exception
+    # that leaves the loop, as a set element's __hash__ may raise, closes it, as CPython does
     t = gelem(items.t) if is_gen(items.t) else self.next_type(items.t) if self.is_iterator(items.t) else ""
     if t == "" or t == "None" or "?" in t:
         return False
@@ -2655,7 +2659,7 @@ def gen_obj_into(self, items: Val, o: Val, kind: str, fill: str) -> bool:
         return False
     if is_gen(items.t):
         it = mk("name", "__item", self.line, [])
-        self.listcomp(mk("listcomp", "", self.line, [it, made_var("__item", self.line), self.vnode(items)]), o.t, "", o.v, None, kind)
+        self.listcomp(mk("listcomp", "", self.line, [it, made_var("__item", self.line), node if node is not None else self.owned_node(items)]), o.t, "", o.v, None, kind)
     else:
         self.drain_into(items, o, kind)
     if kind == "discard":
