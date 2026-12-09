@@ -4068,7 +4068,7 @@ def gen_tmethod(self, o: Val, m: str, args: list[Node]) -> Val:
 def issub_named(self, n: Node) -> str:
     # the class that name n names, an ordinary class or an enum class without members (not a
     # variable holding a class object, which may be a subclass's), else ""
-    return n.s if n.kind == "name" and n.s in self.classes and n.s not in self.ltype and is_clsval(self.dry(n)) else ""
+    return n.s if n.kind == "name" and n.s in self.classes and n.s not in self.ltype and (is_clsval(self.dry(n)) or enum_meta(self, n.s)) else ""
 
 
 def issub_exception(self, n: Node) -> str:

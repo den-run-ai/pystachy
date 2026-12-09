@@ -204,9 +204,12 @@ def gen_class_value_isa(self, v: Val, t: str) -> str:
         # (any class's: a builtin class's record too, which its flags tell)
         flags = Val(self.mload("int", self.maddr("classrec", rec.v, "3")), "int")
         r = self.num_cmp("!=", Val(self.scalar("and", [flags, Val(str(RF_BUILTIN), "int")]), "int"), Val("0", "int")).v
-    for k in self.class_value_kinds(clsof(t)) + ["None"]:
+    kinds = self.class_value_kinds(clsof(t)) + ["None"]
+    if clsof(t) == "object" and "enum$EnumType" in self.classes and "enum$EnumType" not in kinds:
+        kinds.append("enum$EnumType")  # (the class of every enum class, which type() of one gives: enum_meta_value)
+    for k in kinds:
         # (NoneType's too, which type(x) of an x that is None gives a typed location)
-        if k == "None" or self.class_value_problem(k) == "":
+        if k == "None" or k == "enum$EnumType" or self.class_value_problem(k) == "":
             x = self.scalar_cmp("eq", rec, Val(self.refl_record(k), "%ptr"))
             r = x if r == "false" else self.scalar("or", [Val(r, "bool"), Val(x, "bool")])
     self.incoming(ph, r, self.cur)
