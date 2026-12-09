@@ -1,6 +1,6 @@
 # pystachy: dynamic-any
 import inert_scope
 
-# No numeric value crosses the module boundary, but list search/equality still
-# observes the shared NaN and must make the compiler discard the hint.
+# No numeric value crosses the module boundary; list search/equality in the marked
+# module observes the shared NaN, as in CPython.
 print(inert_scope.observes())

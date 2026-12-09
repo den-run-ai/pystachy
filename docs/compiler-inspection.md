@@ -52,6 +52,13 @@ it does not depend on observing each function as LLVM lowering consumes it.
 Failed compilations may stop before any typed IR or LLVM output is available;
 read `report.json` first.
 
+`--extension` compiles the program as `pystachy ext` does: the CPython extension module named
+after its file, whose LLVM module `llvm.ll` holds, without building the shared library. The
+report's `settings.extension` names the module.
+
+`--runtime` compiles the file as `pystachy rt` compiles `runtime.py`: its `pys_*` functions under
+their C names, with runtime.c's types. The report's `settings.command` is then `rt`.
+
 To inspect retained typed IR without serializing LLVM, add `--stop-after finalize`.
 This still prepares, discovers, analyzes, optimizes and finalizes the whole
 reachable program, including inference retries and module admission checks.
@@ -223,7 +230,8 @@ the recorded completion sequence.
 For example, a failure in LLVM lowering can leave `stage: "finalize"`,
 `active_stage: "lower"` and a complete inventory of finalization-time functions.
 The retained snapshot is still marked `partial`; it is not accepted as a completed
-Lean-checker input. A retry owns a fresh loader, generator and pipeline state.
+Lean-checker input. A retry owns a fresh generator and pipeline state, and reuses
+the loaded program only after the driver has undone the earlier attempt's writes to it.
 Earlier attempts' completion sequences cannot certify a later attempt.
 
 The [typed-IR pipeline](typed-ir.md#pipeline) documents the internal staged API
@@ -268,33 +276,26 @@ invent explanations. LLVM helper attributes remain available in `llvm.ll`.
 
 ### Dynamic boundaries and numeric identity
 
-Each `attempts[].dynamic_boundary` observes the actual `identity_modules` policy
-selection. Its `modules` records module names, paths and dependency edges;
-dynamic-Any and promoting-int opt-ins; requested and active identity-inert hints;
-and whether each module's code tracks numeric identity. `tracked_modules` lists
-that selected scope. `hints_enabled` and `full_graph_fallback` retain the driver's
-actual retry settings. The latter means that a previous crossing requested full
-tracking; it is distinct from a dependency closure that already includes every
-module. `fallback_reason` is the compiler's exact crossing event for that attempt,
-or `null` if there was none. No event is inferred from the final module graph.
-
-For example, an ordinary typed `tomllib.loads` consumer with a typed `parse_float`
-callback can first exclude its own module, then retry after `number as an Any
-value` with full-graph tracking. Removing an opt-in does not establish that its
-numeric identity costs disappeared. Inspect every attempt, not just the final
-one, to distinguish a discarded hint from full tracking.
+Each `attempts[].dynamic_boundary` records the modules that attempt compiled: their names,
+paths and dependency edges, their dynamic-Any and promoting-int opt-ins, and whether each
+module's code tracks numeric identity. Every module of a program that uses dynamic Any tracks
+it and no module of any other program does
+([identity scope](dynamic-any.md#identity-scope)), so `tracked_modules` lists either every
+module or none. For example, an ordinary typed `tomllib.loads` consumer with a typed
+`parse_float` callback tracks numeric identity in its own module as well as in tomllib's, and
+compiles in one attempt.
 
 `footprints.before` and `footprints.after` summarize all generated typed-IR
 functions at the same boundaries as the selected before/after snapshots. The
 function filter does not narrow these maps or totals. Per-function entries give
-the owning identity-policy module, tracking choice, counts of `dyn.*` operations
+the function's module, whether it tracks numeric identity, counts of `dyn.*` operations
 and `rt` calls named `dyn.*`, and named local numeric companion (`.box`) and
-generation (`.boxgen`) slots. Shared compiler helpers can have module `?`.
+generation (`.boxgen`) slots.
 
 These counts are static observations, not allocation frequency, memory use or
 runtime cost. They exclude global/field companions, unnamed identity temporaries,
 other runtime operations and helpers emitted only during LLVM lowering. They do
-not prove that the selected scope is minimal or justify removing identity checks.
+not justify removing identity checks.
 Before a stage is reached its footprint is `unavailable`, with `totals: null`;
 retained stages of failed attempts are `partial`. A source-provenance failure
 marks every attempt inconsistent and downgrades completed footprints to partial.

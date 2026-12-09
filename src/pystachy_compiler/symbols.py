@@ -29,6 +29,18 @@ class FnBuild:
         self.idpass = False  # a copy or argument moves a local (Gen.id_move)
         self.movebit: dict[str, int] = {}  # locals a read may move: their bits in lazymasks
         self.idstmt: Node | None = None  # the statement being compiled, where movebit has any
+        # the type the frontend decided for each slot or value it first typed with a placeholder,
+        # by the slot's register or the value's name: an empty container's local and a [None]
+        # list's (Gen.refine), a first None's (Gen.none_resolve), a template's empty result where
+        # a call takes it (Gen.typed_empty). Gen.settle gives them, and the values that flow
+        # from them, those types
+        self.decided: dict[str, str] = {}
+        self.settle = False  # it decided one of those, or a hole's (Gen.decide_hole): Gen.settle runs
+        # the values and module globals whose type the frontend decided after ops of this function
+        # read them at a placeholder: a hole's op (Gen.decide_hole), a global that only an empty
+        # container or None had given a type (gen_mem_load, gen_mem_store)
+        self.closed: dict[str, bool] = {}
+        self.reopened = False  # and once the program is built, as another function decided one (Gen.reopen)
 
 
 class FnInfo:
@@ -37,20 +49,17 @@ class FnInfo:
         self.ll = ll
         self.node = node
         self.cls = cls
-        self.inert_sites: dict[Node, bool] | None = None  # raw argument uses to check when a tracked caller requests the hint
         self.scalar_args = False  # closed body permits eliding unreturned parameter boxes
         self.scalar_only = False  # numeric_proof: no identity observations except returned aliases
         self.idnames: dict[str, bool] = {}  # numeric locals/parameters whose objects can leave
         self.params: list[str] = []
         self.ptypes: list[str] = []
+        self.storage_callable = ""  # an adapter's whole Callable signature, or its result-inference key; layout requirements rebuild the entire callable type
         self.defaults: list[Node] = []
         self.dglob: list[str] = []  # global holding a default evaluated at def time, or ""
         self.uflags: dict[str, bool] = {}  # locals some read may find unassigned
         self.ret = "None"  # "" while a template's function is being compiled, before its first return
         self.mod = ""  # the dotted name of its module ("" for the main program)
-        # the identity policy of a closure, generator expression or Callable adapter: that of the
-        # code that made it ("-": its module's or its class's, Gen.fn_home)
-        self.home = "-"
         self.npos = -1  # how many parameters may be passed by position (-1: all; the rest are keyword-only)
         self.posonly = 0  # how many may only be passed by position
         # templates: a module-level function with an unannotated parameter, compiled per call for
@@ -70,6 +79,9 @@ class FnInfo:
         self.inst = False  # a template's function, compiled for one list of argument types
         self.cmprebind = ""  # native reference union for a comparison operand rebound across control flow
         self.cmpops = False  # isolated comparison helpers raise guaranteed builtin TypeErrors at runtime
+        self.unchecked = False  # runtime mode's @_rt.unchecked: + - * are C's signed ones (no overflow check) and << >> take their count modulo 64
+        self.cold = False  # runtime mode's @_rt.cold: a slow path, which LLVM keeps out of its callers (noinline cold)
+        self.inlining = ""  # runtime mode's @_rt.noinline (a call of its own, as runtime.c's LOOKUP entry points) or @_rt.inline (alwaysinline: each caller's copy takes its constant arguments)
         self.cmptypes: dict[str, str] = {}  # guarded comparison missing-read layouts, inherited by isolated helper specializations
         self.cmpfields = ""  # a structural comparison adapter's canonical field types; missing reads raise at their source position
         self.ikey = ""  # (an instance: its key in its template's insts, which joins' keys name it by: Gen.fnkey)
@@ -107,6 +119,10 @@ class FnInfo:
         self.clsuse = False  # a class method that uses cls, which names the class that defines it (see cls_bound)
         self.orig = node  # and then its immutable def before cls was renamed (shared by inherited methods)
         self.pending = False  # inherited class method: node shares orig's body until materialize()
+        # an inherited class method's copy for a class under a class template (inherit): the
+        # template that defines the method, which cls named in it before those classes had copies
+        # of their own. Its calls through an object are accepted as they were then (cls_bound)
+        self.clsdef = ""
         # a template's function: the parameters whose arguments are objects known not to be None
         # (a new object, self), which its isinstance(), hasattr() and "is None" tests read as such
         self.nnp: dict[str, bool] = {}
@@ -218,6 +234,11 @@ class ClassInfo:
         self.nspec = 0  # (the names it has given: one each, also to those found to be one already made)
         self.origin = ""
         self.speckey = ""  # (a specialization: the types of the call that made it, see Gen.stable)
+        # Constructor recipe for replaying a template object used as a factory
+        # argument before the next pass compiles dispatch on that factory's base.
+        self.specargs: list[str] = []
+        self.specgiven: dict[str, str] = {}
+        self.specnamed = False
         # a specialization of a generic class (Gen.tparams): the types its type variables are bound
         # to, by the call that made it (Gen.bind); a TypeVarTuple's is a tuple type of its types
         self.tvars: dict[str, str] = {}

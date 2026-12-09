@@ -184,9 +184,14 @@ python3 tools/compare_cpython_methods.py build/baseline-triage.json build/candid
 ```
 
 The comparison reports matches, promoting-integer matches, rejects, differences and
-timeouts. It names each method that started or stopped matching. Both reports must
-qualify every method selected by the file. Without `--qualification`, the two reports
-must qualify exactly the same method identities.
+timeouts. It names each method that started or stopped matching. `newly_differing`
+also names methods that now run differently, including those previously rejected or
+timed out. `no_longer_differing` names methods that left that status; its `after`
+value distinguishes a match from a rejection or timeout, which is not a fix. Both
+lists retain each method's `before` and `after` outcomes. A newly observed difference
+needs triage against documented deviations; it does not by itself establish a new
+compiler bug. Both reports must qualify every method selected by the file. Without
+`--qualification`, the two reports must qualify exactly the same method identities.
 
 ### v0.6.0-alpha.2 to v0.7.0-alpha.1
 
@@ -237,6 +242,98 @@ out=$(mktemp -d)
   --selection "$repo/tests/upstream/core-differences-v0.7.0-alpha.1.txt" \
   "$out/triage.json" "$out/methods")
 ```
+
+### v0.6.1 to v0.7.0-rc.2
+
+The checksum-verified Linux x86-64 release binaries at `37512410` (v0.6.1) and
+`a130cf51` (v0.7.0-rc.2), each with its shipped library, ran in JIT mode with
+LLVM 18.1.3. The pinned extractor at `b2182a4f` reproduced all 9,855 identities
+from the checked sources. Under CPython 3.13.18, the same 5,905 methods qualified
+for both, as the qualification file above selects.
+
+| JIT outcome on the same 5,905 methods | v0.6.1 | v0.7.0-rc.2 |
+| --- | ---: | ---: |
+| Matching, including promoting integers | 655 | 686 |
+| Matching only with promoting integers | 7 | 7 |
+| Compile rejection | 5,226 | 5,192 |
+| Runtime difference | 24 | 27 |
+| Timeout | 0 | 0 |
+
+All 655 previous matches still matched, and every previous runtime difference
+still differed. The 31 gains comprise 10 language and built-in methods and 21 library methods:
+
+- `test_bool`: `BoolTest.test_bool_called_at_least_once`
+- `test_copy`: `TestCopy.test_copy_inst_vanilla`, `test_deepcopy_deepcopy`,
+  `test_deepcopy_inst_deepcopy`, `test_deepcopy_inst_vanilla`
+- `test_dataclasses`: `TestEq.test_eq_field_by_field`, `test_eq_nan_field`, `test_eq_type_check`
+- `test_deque`: `TestSubclass.test_basics`, `test_strange_subclass`
+- `test_enum`: `TestHelpers.test_dunder`, `test_is_private`, `test_iter_bits_lsb`,
+  `test_sunder`; `TestInternals.test_dunder`, `test_is_private`, `test_sunder`
+- `test_functools`: `TestTotalOrdering.test_total_ordering_ge`, `_gt`, `_le`, `_lt`
+- `test_list`: `ListTest.test_list_index_modifing_operand`
+- `test_named_expressions`: `NamedExpressionScopeTest.test_named_expression_scope_mangled_names`
+- `test_patma`: `TestPatma.test_patma_111`, `test_patma_232`
+- `test_raise`: `TestCause.test_erroneous_cause`, `TestRaise.test_erroneous_exception`
+- `test_string`: `ModuleTest.test_override_convert_field`
+- `test_type_params`: `TypeParamsAccessTest.test_super`
+- `test_with`: `ExitSwallowsExceptionTestCase.testExitFalseDoesntSwallowException`,
+  `testExitTrueSwallowsException`
+
+Three previously rejected methods now compile and differ. `TestPatma.test_patma_198`
+and `test_patma_199` raise `RuntimeError` where their nested function falls through,
+as in alpha.1 ([#1689](https://github.com/den-run-ai/pystachy/pull/1689)).
+`TestCounter.test_copy_subclass` fails an assertion because `copy()` of a `Counter`
+subclass returns a `Counter`, a silent wrong result since alpha.3
+([#1741](https://github.com/den-run-ai/pystachy/issues/1741)).
+
+### v0.7.0 to v0.8.0-rc.1
+
+The checksum-verified Linux x86-64 release binaries at `4799a9bc` (v0.7.0) and
+`a9c71d60` (v0.8.0-rc.1), each with its shipped library, ran in JIT mode with
+LLVM 18.1.3. The extractor at `a9c71d60` ran only the 5,905 methods of the
+qualification file, through `--selection`, and reproduced every one of them; it
+did not extract the other 3,950. All 5,905 still passed CPython 3.13.18.
+
+| JIT outcome on the same 5,905 methods | v0.7.0 | v0.8.0-rc.1 |
+| --- | ---: | ---: |
+| Matching, including promoting integers | 687 | 688 |
+| Matching only with promoting integers | 7 | 8 |
+| Compile rejection | 5,192 | 5,191 |
+| Runtime difference | 26 | 26 |
+| Timeout | 0 | 0 |
+
+No method stopped matching or started to differ, and the 26 runtime differences
+are those of the [v0.7.0-alpha.1 list](core-differences-v0.7.0-alpha.1.txt). The
+one gain, `MersenneTwister_TestBasicOps.test_randrange_bug_1590891`, is the
+unseeded method described above. Its promoting-integer retry matched in 3 of 12
+runs on v0.7.0 and 2 of 12 on rc.1, so it is not a change. Without it, both
+releases match 687 of 5,904 methods.
+
+### v0.8.0 to v0.9.0-rc.2
+
+The checksum-verified Linux x86-64 release binaries at `1d98076f` (v0.8.0) and
+`323ec3f1` (v0.9.0-rc.2), each with its shipped library, ran in JIT mode with
+LLVM 18.1.3. The extractor at `323ec3f1` ran only the 5,905 methods of the
+qualification file, through `--selection`, and reproduced every one of them. All
+5,905 still passed CPython 3.13.18.
+
+| JIT outcome on the same 5,905 methods | v0.8.0 | v0.9.0-rc.2 |
+| --- | ---: | ---: |
+| Matching, including promoting integers | 687 | 689 |
+| Matching only with promoting integers | 7 | 7 |
+| Compile rejection | 5,192 | 5,190 |
+| Runtime difference | 26 | 26 |
+| Timeout | 0 | 0 |
+
+No method stopped matching or started to differ, and the 26 runtime differences
+are those of the [v0.7.0-alpha.1 list](core-differences-v0.7.0-alpha.1.txt). The
+two gains are `issubclass()` tests that failed to compile before
+[#1968](https://github.com/den-run-ai/pystachy/pull/1968) and
+[#1971](https://github.com/den-run-ai/pystachy/pull/1971):
+`BoolTest.test_issubclass` in `test_bool.py` and
+`ExceptionClassTests.test_builtins_new_style` in `test_baseexception.py`. The
+unseeded `MersenneTwister_TestBasicOps.test_randrange_bug_1590891` was rejected in
+both runs, and its promoting-integer retry differed in both.
 
 ### Delivered programs
 

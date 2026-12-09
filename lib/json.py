@@ -1,4 +1,3 @@
-# pystachy: identity-inert
 """Native recursive JSON values and a bounded JSON text codec.
 
 This prototype implements loads(str), dumps(JSONValue) and the default JSONDecoder.
@@ -176,9 +175,8 @@ class _Parser:
             i += 1
         self.pos = i
 
-    # The dynamic decoder uses the scanner through typed, identity-inert boundaries.
-    # Keep numeric cursor fields private to these methods; direct external observations
-    # are still accepted and make the compiler restore identity tracking for the module.
+    # The dynamic decoder reads tokens through these typed methods, which keep the numeric
+    # cursor fields private.
     def next_token(self) -> bytes:
         if self.pos == self.n:
             raise self.error("Expecting value", self.pos)

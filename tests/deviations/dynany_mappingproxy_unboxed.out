@@ -1,0 +1,14 @@
+[1, 2, 3] {'k': 1, 'j': 2} ['a'] 1 True
+or NotImplementedError | of a mapping proxy and an Any value is not supported here: a dict[str,list[str]] cannot become an Any value: its items are typed, and Any's containers hold Any items (make it a dict[Any, Any] from the start, or copy it)
+ror NotImplementedError | of a mapping proxy and an Any value is not supported here: a dict[str,list[str]] cannot become an Any value: its items are typed, and Any's containers hold Any items (make it a dict[Any, Any] from the start, or copy it)
+values NotImplementedError calling .values() through an Any value is not supported here: a list[list[str]] cannot become an Any value: its items are typed, and Any's containers hold Any items (make it a list[Any] from the start, or copy it)
+items NotImplementedError calling .items() through an Any value is not supported here: a list[tuple[str,list[str]]] cannot become an Any value: its items are typed, and Any's containers hold Any items (make it a list[Any] from the start, or copy it)
+copy NotImplementedError calling .copy() through an Any value is not supported here: a dict[str,list[str]] cannot become an Any value: its items are typed, and Any's containers hold Any items (make it a dict[Any, Any] from the start, or copy it)
+member NotImplementedError __getitem__ through an Any value is not supported here: a Num member cannot become an Any value: an IntEnum member is an object of its class, where CPython's is also an int, which isinstance() of the Any value would find (give its .value)
+members NotImplementedError calling .items() through an Any value is not supported here: a list[tuple[str,Num]] cannot become an Any value: its items are typed, and Any's containers hold Any items (make it a list[Any] from the start, or copy it)
+item NotImplementedError __getitem__ through an Any value is not supported here: a list[str] cannot become an Any value: its items are typed, and Any's containers hold Any items (make it a list[Any] from the start, or copy it)
+get NotImplementedError calling .get() through an Any value is not supported here: a list[str] cannot become an Any value: its items are typed, and Any's containers hold Any items (make it a list[Any] from the start, or copy it)
+shelf keys NotImplementedError calling .keys() through an Any value is not supported here: a list[str] cannot become an Any value: its items are typed, and Any's containers hold Any items (make it a list[Any] from the start, or copy it)
+shelf copy NotImplementedError calling .copy() through an Any value is not supported here: a dict[str,int] cannot become an Any value: its items are typed, and Any's containers hold Any items (make it a dict[Any, Any] from the start, or copy it)
+{'a': ['x'], 'j': ['y']} [('ONE', <Num.ONE: 1>)] ['a'] {'a': 1}
+[exit 0]

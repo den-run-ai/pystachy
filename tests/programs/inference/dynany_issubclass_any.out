@@ -1,0 +1,12 @@
+True False True True
+True True False
+True False True
+True
+TypeError issubclass() arg 1 must be a class
+True
+False
+TypeError issubclass() arg 2 must be a class, a tuple of classes, or a union
+False
+False
+True
+[exit 0]

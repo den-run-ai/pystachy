@@ -640,7 +640,7 @@ class TypedIRTests(unittest.TestCase):
         fn = function_with(tuple_op("tuple.load"))
         g.lower_ins(fn, tuple_op("tuple.load"))
         g.lower_ins(fn, tuple_op("tuple.store"))
-        self.assertEqual(g.out, [
+        self.assertEqual(g.llvm.out, [
             "  %t1 = getelementptr i64, ptr %a0, i64 1",
             "  %t2 = load i64, ptr %t1",
             "  %t1 = getelementptr i64, ptr %a0, i64 1",

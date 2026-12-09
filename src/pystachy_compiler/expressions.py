@@ -1,17 +1,17 @@
 """Expressions component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER, BREV, BTRUTH
+from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER, BREV, BTRUTH, bborrow, bparameter
 from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
 from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, deleted, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_names
 from src.pystachy_compiler.diagnostics import DYNPRAGMA, LINES, dynamic_program, int_lists, shown, where
-from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, comparison_container_pair, comparison_invalid, comparison_property_type
+from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
 from src.pystachy_compiler.frames import FmtArgs, IterArg
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname, one_num
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, NESTED, own_name, short
 from src.pystachy_compiler.patterns import pattern_expr, pattern_static
-from src.pystachy_compiler.reflection import VARS_USES, has_hook, hook_missing, hook_of, hook_read, hook_reads, refl_annotated, refl_body, refl_fold, refl_reflective
+from src.pystachy_compiler.reflection import VARS_USES, enum_type_of, has_hook, hook_missing, hook_of, hook_read, hook_reads, refl_annotated, refl_body, refl_fold, refl_reflective
 from src.pystachy_compiler.specs import (
     ABC_BASES,
     ABC_METHODS,
@@ -19,6 +19,7 @@ from src.pystachy_compiler.specs import (
     ABC_TYPING,
     BIG,
     BIGOPT,
+    PERCENT,
     STR_HEADER_SIZE,
     CHECKED,
     DUNDER,
@@ -66,6 +67,7 @@ from src.pystachy_compiler.utils import (
     clone,
     contains_typed_vtuple,
     disjoint_sets,
+    typed_choice,
     elem,
     fbits,
     fconst,
@@ -178,11 +180,12 @@ def gen_narrows(self, n: Node, truth: bool, out: dict[str, str]) -> None:
                 return
             u = self.union_type(ms)
             attempt = f"narrow:{self.fnkey(self.curfn)}:{n.line}:{nm}:{u}"
-            if u.startswith("!") or attempt in self.xnot or self.curfn.infer or self.curfn.ret == "" or self.modlevel or dynamic_program():
+            if u.startswith("!") or self.is_declined(attempt) or self.curfn.infer or self.curfn.ret == "" or self.modlevel or (dynamic_program() and self.xtry != "" and not self.xtry.startswith("narrow:")):
                 # (nor where a return it infers could take the union to code outside the attempt,
-                # nor where dynamic Any's attempts, which end by clearing xtry, may end this one)
+                # nor, in a program that opts in to dynamic Any, inside another attempt, whose
+                # error must decline that attempt)
                 return
-            if attempt not in self.xwant:
+            if not self.is_wanted(attempt):
                 # (only where the function does not compile without it, x as the classes' base:
                 # err asks for the union then, and the next pass narrows. A program that compiles
                 # without it keeps that code, whose reads box nothing, see #1379)
@@ -338,13 +341,13 @@ def gen_static(self, n: Node) -> int:
         t = self.static_type(n.kids[1], True)
         r = self.isinst(t, n.kids[2]) if t != "" else -1
         return r if r >= 0 else (1 if r == -2 else 0) if r < -1 and self.knownobj(n.kids[1]) else -1
-    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_enum_is" and len(n.kids) == 3:
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_enum_is" and len(n.kids) == 3 and lib_prim(self, n, "enum"):
         # (lib/enum.py's test of an enum class's member, decided by the static types but for an
         # optional or Any value: enum_is_static)
         t = self.static_type(n.kids[1], True)
         ms = self.static_type(n.kids[2], True)
         return self.enum_is_static(t, ms) if t != "" and ms != "" else -1
-    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s in ["__pys_copy_is_object", "__pys_copy_is_own", "__pys_deepcopy_is_own"] and len(n.kids) == 2:
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s in ["__pys_copy_is_object", "__pys_copy_is_own", "__pys_deepcopy_is_own"] and len(n.kids) == 2 and lib_prim(self, n, "copy"):
         # (lib/copy.py's tests of x's static type, so that copy() and _deepcopy() compile only the
         # copy of x's kind of value: whether x is its own copy, which only None and Any values
         # test at run time (copy_own), and whether it is an object of a class or an Any value
@@ -355,6 +358,15 @@ def gen_static(self, n: Node) -> int:
         if n.kids[0].s != "__pys_copy_is_object":
             return 1 if self.copy_own(t, n.kids[0].s == "__pys_deepcopy_is_own") == 1 else -1
         return 1 if t == "dyn" or unopt(t) in self.classes else 0
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_is_any" and len(n.kids) == 2 and (lib_prim(self, n, "_pystachy_mappingproxy") or lib_prim(self, n, "collections", "collections/__init__.py")):
+        # (lib's test of an Any value: builtins.py)
+        t = self.static_type(n.kids[1], True)
+        return -1 if t == "" else 1 if t == "dyn" else 0
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_same_type" and len(n.kids) == 3 and lib_prim(self, n, "collections", "collections/__init__.py"):
+        # (lib's test of two values of the same type, not Any: builtins.py)
+        t = self.static_type(n.kids[1], True)
+        u = self.static_type(n.kids[2], True)
+        return -1 if t == "" or u == "" else 1 if t == u and t != "dyn" else 0
     if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "callable" and not self.bound("callable") and len(n.kids) == 2:
         t = self.static_type(n.kids[1], True)
         r = self.callable_type(t) if t != "" and t != "dyn" else -1
@@ -388,6 +400,15 @@ def gen_static_reads(self, n: Node) -> None:
 def gen_knownobj(self, n: Node) -> bool:
     # is n a template's parameter whose argument is an object known not to be None (see nnp)
     return n.kind == "name" and n.s in self.curfn.nnp and self.static_type(n) in self.classes
+
+
+def lib_prim(self, n: Node, mod: str, filename: str = "") -> bool:
+    # whether call n is of lib's intrinsic that its callee names, as builtins.py accepts one: in
+    # lib's module mod (whose file is mod.py, or the package's filename), with the name unbound and
+    # positional arguments (any other call of the name is an ordinary call, of the function the
+    # program binds to it or of an undefined name)
+    return self.curfn.mod == mod and lib_source(self.curfn.node.line, self.libdir, filename if filename != "" else mod + ".py") and not self.bound(n.kids[0].s) and all([a.kind not in ["kw", "starred", "dstar"] for a in n.kids[1:]])
+
 
 def nested_owner(self, t: str, a: str) -> str:
     # class t, or the base of it, whose body nests a class named a that no class attribute of
@@ -571,10 +592,12 @@ def gen_isinst(self, t: str, c: Node) -> int:
             if len(mx) > 0:
                 what = f"a {short(t)} member" if t == mx[0] else f"a {short(t)} value, which may be a {short(mx[0])} member,"
                 self.err(f"isinstance() of {what} and {short(c.s)} is not supported: an enum class of {'int' if self.derives(mx[0], 'enum$_IntMixin') else 'str'} and Enum derives from {'IntEnum' if self.derives(mx[0], 'enum$_IntMixin') else 'StrEnum'} here, where CPython's derives from Enum only")
+        if c.s == "enum$EnumType" and t in self.classes and enum_type_of(self, t) != t:
+            return -2  # (a flag class's _FlagType object, which is CPython's EnumType too: #1974)
         if t in self.classes and self.classes[t].tag > 0:
-            if self.derives(t, c.s):
+            if self.derives(t, c.s) or self.tmpl_derives(t, c.s):
                 return -2
-            if c.s in self.tmpl:
+            if c.s in self.tmpl or len([x for x in self.classes.values() if x.origin == c.s]) > 0:
                 # (a class template's: an object of a template hierarchy's class, template_bases, is
                 # one where its chain holds a specialization of it)
                 if self.tmpl_derives(t, c.s):
@@ -622,6 +645,8 @@ def gen_isinst(self, t: str, c: Node) -> int:
         return 1 if t.startswith(c.s + "[") else 0
     if c.s == "type" and (t == "exctype" or is_clsval(t)):
         return 1  # (a class object is a type)
+    if c.s == "type" and self.enum_view_class(t) != "":
+        return 1  # (an enum class as a value, its EnumType object: CPython's EnumType derives from type, #1927)
     if is_excname(c.s) and t != "exc" and not (t in self.classes and self.classes[t].exc != ""):
         return 0  # (a value that is no exception, such as a class object, is no instance of one)
     if c.s == "type" and t.startswith("fn[b:"):
@@ -803,12 +828,21 @@ def gen_class_matches(self, c: str, t: Node) -> bool:
     if self.cabc_ref(t) != "":
         return self.cabc_exact(c, self.cabc_ref(t)) == 1  # (an object of exactly c: not its subclasses')
     if t.kind == "name" and t.s in self.classes:
-        return self.derives(c, t.s) or (t.s in self.tmpl and self.tmpl_derives(c, t.s))
+        return self.derives(c, t.s) or self.tmpl_derives(c, t.s)
     return self.isinst(c, t) in [1, -2]
 
 def gen_obj_isinst(self, v: Val, t: Node) -> Val:
     if not self.puretype(t, False):
         self.err("isinstance() is only supported with the builtin types and classes as its second argument")
+    items = isinst_items(t)
+    for i in range(len(items)):
+        if is_const(items[i]):
+            # (an item that is no type, None or another constant: CPython raises TypeError where its
+            # test reaches it, past the items before it that v is no instance of, a nested tuple's
+            # in order too (#1956))
+            before = self.obj_isinst(v, mk("tuple", "", t.line, items[:i])) if i > 0 else Val("false", "bool")
+            self.guard(self.scalar("xor", [before, Val("true", "bool")]), "TypeError: isinstance() arg 2 must be a type, a tuple of types, or a union")
+            return Val("true", "bool")
     end = self.label()
     nonnull = self.label()
     start = self.cur
@@ -827,6 +861,16 @@ def gen_obj_isinst(self, v: Val, t: Node) -> Val:
     self.incoming(ph, "true" if self.isinst("None", t) == 1 else "false", start)
     self.incoming(ph, r, done)
     return Val(self.phi(ph), "bool")
+
+def isinst_items(t: Node) -> list[Node]:
+    # the types isinstance()'s second argument t names, in the order CPython tests them: a tuple's
+    # items, a nested tuple's in their place; t itself otherwise
+    if t.kind != "tuple" or t.s != "":
+        return [t]
+    out: list[Node] = []
+    for x in t.kids:
+        out.extend(isinst_items(x))
+    return out
 
 def gen_isinst_reads(self, c: Node) -> None:
     # c, isinstance's second argument, is built before the test, all of a tuple's or union's
@@ -1096,12 +1140,14 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
     self.line = n.line
     want = self.rec_type(want)
     k = n.kind
-    sites = self.curfn.inert_sites
-    if sites is not None and (k == "binop" or k == "cmp") and n in sites:
-        if not self.scalar_read_value(n):
-            self.identity_event(f"hinted call of {self.curfn.name}()")
-        if self.drying == 0:
-            sites[n] = True
+    if self.drying > 0 and n.memo > 0:
+        # In a dry run, an item whose dry-run type this statement has (dyn_dry) is that type
+        # again, where nothing narrows differently: a display nested n deep dry-runs each level,
+        # and each run compiling the levels inside took time cubic in n (#781). The run's blocks
+        # are dropped, so the value is never read
+        dried = dyn_dried(self, n, want)
+        if dried != "":
+            return Val("undef", dried)
     if k == "superbound":
         # Bound arm of a nullable super call, already split from its own-object method.
         return self.super_call(n.kids[0], n.s, n.kids[2:], own_bound=True, captured=self.expr(n.kids[1], ""))
@@ -1183,10 +1229,10 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
         self.none_resolve(n.s, t0 if t0 != "" else want)
     if is_opt(want) and k != "ifexp" and k != "boolop":
         want = unopt(want)  # (what types an empty display is the type a value would hold)
-    if want == "dyn" and (k == "list" or (k == "listcomp" and n.s != "gen") or k == "dict" or k == "dictcomp"):
+    if want == "dyn" and (k == "list" or (k == "listcomp" and n.s != "gen") or k == "dict" or k == "dictcomp" or k == "set" or k == "setcomp"):
         # a display that flows into dynamic storage holds dynamic values from the start, so that
         # every alias of it may store any value into it (dynamic.py)
-        want = "list[dyn]" if k == "list" or k == "listcomp" else "dict[dyn,dyn]"
+        want = "list[dyn]" if k == "list" or k == "listcomp" else "set[dyn]" if k == "set" or k == "setcomp" else "dict[dyn,dyn]"
     if is_union(want) and (k == "list" or k == "listcomp" or k == "dict" or k == "dictcomp"):
         # A fresh display can use its one declared container member's element
         # storage. Existing mutable containers are never widened or copied.
@@ -1233,7 +1279,7 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
     if k == "binop" and n.s == "|" and n.kids[0].kind == "dict" and len(n.kids[0].kids) == 0 and not is_dict(unopt(want)):
         # {} | d: the empty display takes d's type (it has nothing to evaluate first)
         b = self.expr(n.kids[1], "", resultsoft=resultsoft)
-        return self.arith(n.s, self.expr(n.kids[0], unopt(b.t) if is_dict(unopt(b.t)) else ""), b)
+        return fresh_arith(self, n.s, want, resultsoft, self.expr(n.kids[0], unopt(b.t) if is_dict(unopt(b.t)) else ""), b)
     if k == "binop":
         scalar_fn = self.fn
         scalar_held = scalar_fn.build.scalar_reads
@@ -1243,18 +1289,18 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
             if n.s == "&" and (wraps(n.kids[0]) or wraps(n.kids[1])) and not self.int_policy(n.line):
                 return self.masked(n, want, resultsoft)
             if not operand_held(self, n.s, want):
-                a = self.expr(n.kids[0], want, resultsoft=resultsoft)
+                a = self.expr(n.kids[0], want if want != "" else set_beside_any(self, n.kids[0], n.kids[1]), resultsoft=resultsoft)
                 # ({None} | {x}: a set of None alone does not type the display beside it)
                 bw = "" if is_set(a.t) and selem(a.t) == "None" and n.kids[1].kind == "set" else a.t
-                return self.arith(n.s, a, self.expr(n.kids[1], bw, resultsoft=resultsoft))
+                return fresh_arith(self, n.s, want, resultsoft, a, self.expr(n.kids[1], bw, resultsoft=resultsoft))
             ka: list[str] = []
             a = left_operand(self, n.kids[0], want, resultsoft, ka)  # (an operand is not the result)
             if len(ka) == 0:
-                return self.arith(n.s, a, self.expr(n.kids[1], a.t, resultsoft=resultsoft))
+                return fresh_arith(self, n.s, want, resultsoft, a, self.expr(n.kids[1], a.t, resultsoft=resultsoft))
             kb: list[str] = []
             b = left_operand(self, n.kids[1], ka[0], resultsoft, kb)
             ab = operand_pair(self, n.s, a, ka[0], b, kb[0] if len(kb) > 0 else "")
-            return self.arith(n.s, ab[0], ab[1])
+            return fresh_arith(self, n.s, want, resultsoft, ab[0], ab[1])
         finally:
             scalar_fn.build.scalar_reads = scalar_held
     if k == "unary":
@@ -1446,6 +1492,10 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
             r = self.rt(f"pys_file_{n.s}", "i64" if n.s == "closed" else "ptr", [f"ptr {o.v}"])
             return self.num_cmp('!=', Val(r, "int"), Val('0', "int")) if n.s == "closed" else Val(r, "str")
         ev = self.enum_view_class(o.t)
+        if ev != "" and n.s in ["__name__", "__qualname__", "__module__"]:
+            # (an enum class as a value, its EnumType object: the class's own names, as C.<name>
+            # reads them, once the object has been evaluated)
+            return Val(self.sconst(own_name(ev) if n.s == "__name__" else self.refl_type_name(ev, n.s)), "str")
         if ev != "" and n.s not in self.classes[o.t].ftypes and n.s not in self.classes[o.t].methods and n.s in self.classes[ev].fdefault:
             # (an enum class as a value, its EnumType object, held by a variable, a field or a class
             # attribute: a member, an alias or another class attribute of the class its type names,
@@ -1519,9 +1569,12 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
             self.err(f"'{o.t}' cannot be sliced")
         if step == "1":
             fn = "pys_str_slice" if o.t == "str" else "pys_bytes_slice" if o.t == "bytes" else "pys_list_slice"
-            return Val(self.rt(fn, "ptr", [f"ptr {o.v}", f"i64 {bnd[0]}", f"i64 {bnd[1]}"]), o.t)
-        fn = "pys_str_slice_step" if o.t == "str" else "pys_bytes_slice_step" if o.t == "bytes" else "pys_list_slice_step"
-        return Val(self.rt(fn, "ptr", [f"ptr {o.v}", f"i64 {bnd[0]}", f"i64 {bnd[1]}", f"i64 {step}"]), o.t)
+            sliced = Val(self.rt(fn, "ptr", [f"ptr {o.v}", f"i64 {bnd[0]}", f"i64 {bnd[1]}"]), o.t)
+        else:
+            fn = "pys_str_slice_step" if o.t == "str" else "pys_bytes_slice_step" if o.t == "bytes" else "pys_list_slice_step"
+            sliced = Val(self.rt(fn, "ptr", [f"ptr {o.v}", f"i64 {bnd[0]}", f"i64 {bnd[1]}", f"i64 {step}"]), o.t)
+        # (a list's slice is a new list: where it flows into Any storage, of its items' boxes)
+        return self.dyn_fresh_items(sliced) if want == "dyn" and not resultsoft and is_list(o.t) else sliced
     if (k == "list" or k == "tuple") and len([x for x in n.kids if x.kind == "starred"]) > 0:
         return self.star_display(n, want)  # ([a, *xs], (a, *xs))
     if k == "list":
@@ -1529,7 +1582,7 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
             want = self.bbase(unopt(want))  # (a display is a list, typed as the list that the class expected there derives from: builtin_bases.py)
         et = elem(want) if is_list(want) and "?" not in want else ""
         soft = n is self.soft  # (an operand of ==: as its items are, see compare)
-        if et == "" and not soft and self.dyn_policy(n.line) and self.dyn_mixed(n.kids, n.kids):
+        if et == "" and not soft and self.dyn_policy(n.line) and not typed_choice(want, "list") and self.dyn_mixed(n.kids, n.kids):
             et = "dyn"  # (items of no one type: dynamic values, and the displays among them hold them too)
         items: list[Val] = []
         kept: dict[int, Val] = {}  # (tuples of promoting ints, which the list holds as they are: held)
@@ -1562,7 +1615,7 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
             et = jt  # None among strings (or T | None among T): T | None (also as tuple items); class objects: of a base class in common
         if not given and self.class_join(et, jt, "") != "":
             et = jt  # (objects of classes of one hierarchy: of their nearest common base)
-        if not given and jt == "-" and self.dyn_policy(n.line) and not self.dyn_callables([v.t for v in items]):
+        if not given and jt == "-" and self.dyn_policy(n.line) and not typed_choice(want, "list") and not self.dyn_callables([v.t for v in items]):
             et = "dyn"  # (items of no one type, in a module that compiles Any so: dynamic values)
         if given and soft:
             for v in items:
@@ -1612,7 +1665,7 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
             want = self.bbase(unopt(want))  # (a display is a dict, typed as the dict that the class expected there derives from: builtin_bases.py)
         kv = targs(want) if is_dict(want) and "?" not in want else ["", ""]
         soft = n is self.soft
-        if kv[1] == "" and not soft and self.dyn_policy(n.line) and (self.dyn_mixed([n.kids[i] for i in range(0, len(n.kids), 2)], n.kids) or self.dyn_mixed([n.kids[i] for i in range(1, len(n.kids), 2)], n.kids)):
+        if kv[1] == "" and not soft and self.dyn_policy(n.line) and not typed_choice(want, "dict") and (self.dyn_mixed([n.kids[i] for i in range(0, len(n.kids), 2)], n.kids) or self.dyn_mixed([n.kids[i] for i in range(1, len(n.kids), 2)], n.kids)):
             kv = ["dyn", "dyn"]  # (keys or values of no one type: dynamic.py)
         ks: list[Val] = []
         vs: list[Val] = []
@@ -1672,7 +1725,7 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
                 kv[1] = vh  # (values of mixed scalar types: of their union, as if annotated)
         if not kgiven and is_tuple(kj):
             kv[0] = self.none_items(kj)
-        if self.dyn_policy(n.line) and ((not given and jt == "-" and not self.dyn_callables([b.t for b in vs])) or (not kgiven and kj == "-")):
+        if self.dyn_policy(n.line) and not typed_choice(want, "dict") and ((not given and jt == "-" and not self.dyn_callables([b.t for b in vs])) or (not kgiven and kj == "-")):
             kv = ["dyn", "dyn"]  # (keys or values of no one type, in a module that compiles Any so: dynamic.py)
         if given and soft:
             for b in vs:
@@ -1756,6 +1809,52 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
     self.err(f"unsupported expression '{k}'")
     return Val("", "")
 
+def gen_class_shadow(self, ci: ClassInfo, a: str) -> str:
+    # A class under a template may acquire an inherited attribute through cls. Its
+    # specializations share one shadow slot, which is absent until the first store.
+    c = ci.origin if ci.origin in self.classes and a in self.classes[ci.origin].fdefault and self.classes[ci.origin].fdefault[a] is ci.fdefault.get(a, None) else ci.name
+    h = self.classes[c]
+    if c + "." + a not in self.cstores or h.base not in self.classes or a not in h.fdefault or self.classes[h.base].fdefault.get(a, None) is not h.fdefault[a]:
+        return ""
+    b = h.base
+    while b in self.classes:
+        if self.tmpl_of(b) != "":
+            return f"@d.s.{c}.{a}"
+        b = self.classes[b].base
+    return ""
+
+
+def gen_class_slot(self, ci: ClassInfo, a: str, box: bool = False) -> Val:
+    # Resolve the inherited default at runtime: before a shadow's first store a
+    # later base-class assignment remains visible, afterwards only that shadow is.
+    self.class_default(ci, a)
+    if box and not numeric_identity(self.default_home(ci, a).ftypes[a]):
+        # A factory's instance field may hold a number while its shared class
+        # default remains a string or bool. That default has no numeric companion.
+        # Give this read an empty local slot, never a fictitious class global.
+        absent = self.alloca("dyn", "")
+        self.mem_store(Val(absent, "&dyn"), Val("null", "dyn"))
+        return Val(absent, "&dyn")
+    suffix = ".box" if box else ""
+    c = ci.origin if ci.origin in self.classes and a in self.classes[ci.origin].fdefault and self.classes[ci.origin].fdefault[a] is ci.fdefault[a] else ci.name
+    h = self.classes[c]
+    t = "dyn" if box else self.default_home(ci, a).ftypes[a] if "<factory>(" in ci.speckey else ci.ftypes[a]
+    slot = Val(ci.fglob[a] + suffix, "&" + t)
+    if h.base in self.classes and a in self.classes[h.base].fdefault and self.classes[h.base].fdefault[a] is h.fdefault[a]:
+        slot = self.class_slot(self.classes[h.base], a, box)
+    shadow = self.class_shadow(h, a)
+    if shadow != "":
+        if shadow not in self.cshadowed:
+            self.cshadowed[shadow] = True
+            self.global_var(shadow, h.ftypes[a])
+            self.global_var(shadow + ".set", "bool")
+            if numeric_identity(h.ftypes[a]) and self.class_identity(h):
+                self.global_var(shadow + ".box", "dyn")
+        chosen = self.select(self.mload("bool", shadow + ".set"), Val(shadow + suffix, "%ptr"), Val(slot.v, "%ptr"))
+        return self.cast(Val(chosen, "%ptr"), "&" + t, "bits")
+    return slot
+
+
 def gen_class_attr(self, cn: Node, a: str) -> Val:
     # C.a through the class: a NamedTuple's _fields, or the value a class-body default binds
     # (instances read it until they assign the field; C.a = v is not supported)
@@ -1766,13 +1865,12 @@ def gen_class_attr(self, cn: Node, a: str) -> Val:
         return self.nt_defaults(ci.name)
     t = ci.ftypes[a]
     identity = numeric_identity(t) and self.class_identity(ci)
-    self.identity_field(ci, t, False)  # (dynamic.py)
-    if is_const(ci.fdefault[a]) and cn.s + "." + a not in self.cvars and not identity:
+    if is_const(ci.fdefault[a]) and cn.s + "." + a not in self.cvars and not identity and self.class_shadow(ci, a) == "":
         return field_value(self, ci, a, self.expr(ci.fdefault[a], t))
     self.class_default(ci, a)
-    v = Val(self.mload(t, ci.fglob[a]), t)
+    v = self.mem_load(self.class_slot(ci, a))
     if identity and self.idhere():
-        self.dyn_id_read(v, ci.fglob[a] + ".box")
+        self.dyn_id_read(v, self.class_slot(ci, a, True).v)
     return v
 
 def gen_class_stores(self, ns: list[Node], cls: str, c: str) -> None:
@@ -1849,7 +1947,7 @@ def gen_cvar(self, cn: Node, a: str) -> ClassInfo:
     # one global each, which the objects of both read
     ci = self.classes[c]
     h = self.default_home(ci, a)
-    if h is not ci:
+    if h is not ci and self.class_shadow(ci, a) == "":
         how = f" (cls in class method {self.curfn.name}(), which {short(c)} inherits)" if self.curfn.deco == "classmethod" and self.curfn.cls == c and self.curfn.name not in self.body_names(ci.node) else ""
         self.err(f"assigning class attribute '{a}' through {short(c)}{how}, which inherits it from {short(h.name)}, is not supported (CPython would give {short(c)} an attribute of its own; {short(h.name)}.{a} = ... changes the one they share)")
     for x in self.classes.values():
@@ -1860,10 +1958,16 @@ def gen_cvar(self, cn: Node, a: str) -> ClassInfo:
 def gen_class_store(self, ci: ClassInfo, a: str, v: Val) -> None:
     # C.a = v through the class: its class variable's global
     self.class_default(ci, a)
-    self.identity_field(ci, ci.ftypes[a], True)  # (dynamic.py)
-    self.mstore(ci.ftypes[a], field_value(self, ci, a, v).v, ci.fglob[a])
+    shadow = self.class_shadow(ci, a)
+    slot = ci.fglob[a]
+    if shadow != "":
+        self.class_slot(ci, a)  # declares the slot and its absent/present flag
+        slot = shadow
+    self.mstore(ci.ftypes[a], field_value(self, ci, a, v).v, slot)
     if numeric_identity(ci.ftypes[a]) and self.class_identity(ci):
-        self.dyn_id_store(ci.fglob[a] + ".box", v, ci.ftypes[a])
+        self.dyn_id_store(slot + ".box", v, ci.ftypes[a])
+    if shadow != "":
+        self.mstore("bool", "true", shadow + ".set")
 
 def gen_no_class_attr(self, c: str, a: str) -> None:
     # C.a where class C binds no class attribute a: CPython's AttributeError, or why it is not supported
@@ -1935,6 +2039,62 @@ def gen_class_call(self, cn: Node, m: str, args: list[Node], want: str, resultso
     self.cls_bound(f, cn.s, False)
     return self.call_fn(f, [], args, want, resultsoft=resultsoft)
 
+def gen_template_class_call(self, o: Val, m: str) -> bool:
+    if o.t not in self.classes or self.classes[o.t].tag == 0 or self.classes[o.t].methods[m].deco != "classmethod":
+        return False
+    ci = self.classes[o.t]
+    f = ci.methods[m]
+    if f.clsdef != "":
+        return True
+    # A specialization of the defining template keeps that declaration's cls.
+    # Its subclass-specific copies still need selection for a base-typed receiver.
+    return ci.origin in self.classes and m in self.classes[ci.origin].methods and self.classes[ci.origin].methods[m].clsuse and self.classes[ci.origin].methods[m].node is f.node
+
+
+def gen_cls_dispatch(self, o: Val, m: str, args: list[Node], want: str, resultsoft: bool = False) -> Val:
+    # Like instance-method dispatch, but the selected class method takes no self.
+    # Capture arguments once; each concrete class owns its inherited cls binding.
+    cs = [c for c in self.classes.values() if c.tag > 0 and not c.excluded and self.derives(c.name, o.t)]
+    f = self.classes[o.t].methods[m]
+    bound: list[Node] = []
+    pos = 0
+    for a in args:
+        j = f.params.index(a.s) if a.kind == "kw" and a.s in f.params else pos
+        t = f.ptypes[j] if j < len(f.ptypes) and j != f.vararg and j != f.kwarg else ""
+        value = self.expr(a.kids[0] if a.kind == "kw" else a, t)
+        if self.idhere() and numeric_identity(value.t):
+            captured = Val(value.v, value.t).identity(value)
+            captured.idfrom = self.dyn_id_box(value).v
+            value = captured
+        arg = self.vnode(value)
+        bound.append(mk("kw", a.s, a.line, [arg]) if a.kind == "kw" else arg)
+        if a.kind != "kw":
+            pos += 1
+    tag = self.mload("int", o.v)
+    end = self.label()
+    vals: list[Val] = []
+    edges: list[str] = []
+    narrow = dict(self.narrowed)
+    for i in range(len(cs)):
+        c = cs[i]
+        nxt = self.label() if i + 1 < len(cs) else ""
+        if nxt != "":
+            arm = self.label()
+            self.cbr(self.num_cmp("==", Val(tag, "int"), Val(str(c.tag), "int")).v, arm, nxt)
+            self.place(arm)
+        self.narrowed = dict(narrow)
+        self.cls_bound(c.methods[m], c.name, False)
+        v = self.call_fn(c.methods[m], [], bound, want, direct=True, resultsoft=resultsoft)
+        if not self.term:
+            vals.append(v)
+            edges.append(self.cur)
+            self.br(end)
+        if nxt != "":
+            self.place(nxt)
+    self.narrowed = narrow
+    return self.refl_phi(vals, edges, end, f"class method {short(o.t)}.{m}()")
+
+
 def gen_cls_bound(self, f: FnInfo, c: str, obj: bool) -> None:
     # a class method that uses cls, called through class c (obj: through an object of c, which
     # may be of a class deriving from c): it is compiled for each class that has it, whose
@@ -1947,7 +2107,16 @@ def gen_cls_bound(self, f: FnInfo, c: str, obj: bool) -> None:
                 self.err(f"calling {'static' if f.deco == 'staticmethod' else 'class'} method {f.name}() on an object of {short(c)}, which may be one of {short(x.name)}, is not supported: {short(x.name)} overrides it (calls are not dispatched on the object's class; call {short(c)}.{f.name}() or {short(x.name)}.{f.name}())")
     if f.deco != "classmethod" or not f.clsuse:
         return
-    subs = [x.name for x in self.classes.values() if obj and x.name != c and self.derives(x.name, c)]
+    k = c
+    if f.clsdef != "" and c in self.classes and self.classes[c].origin in self.classes:
+        # (the copy that a class under a class template has of the template's class method,
+        # #1744, is called as any class's class method is: through an object only of a class
+        # that no class derives from, and that has the copy. Elsewhere cls would name
+        # another class, so the unsupported call must report that binding mismatch.
+        # The classes that derive from a specialization's class are its template's,
+        # which the source names: a specialization of one may be made after this call)
+        k = self.classes[c].origin
+    subs = [x.name for x in self.classes.values() if obj and x.name != k and self.derives(x.name, k)]
     if f.cls != c:
         self.err(f"calling class method {short(c)}.{f.name}() is not supported: it uses cls, and is compiled only for {short(f.cls)}, which defines it (a class that inherits it has its own only where no default value of it is evaluated when its def runs, and in the same module)")
     if len(subs) > 0:
@@ -2003,6 +2172,10 @@ def gen_percent(self, fmt: str, rhs: Node, lit: bool) -> Val:
             items.append(self.expr(x, ""))
     else:
         v = self.expr(rhs, "")
+        if v.t == "dyn" and PERCENT + "$percent_format" in self.funcs:
+            # (an Any value: a tuple's items, a mapping's keys or one argument, as the run time
+            # finds it, so lib's formatting of the whole format: dyn_percent)
+            return self.dyn_percent(Val(self.sconst(fmt), "str"), v)
         if self.nt_wide(v):
             return self.percent_opt(fmt, v)  # (None, or its fields as they are: nt_wide)
         v = self.ntup(v)  # (a NamedTuple is a tuple: its fields are the arguments)
@@ -2140,6 +2313,11 @@ def gen_pformat(self, fmt: str, items: list[Val], rtnone: bool, lazy: list[Node]
             return self.fmt_error(self.nonefmt(t))
         if is_sopt(v.t) and t not in "sra":
             v = self.unwrap(v, "TypeError: " + self.nonefmt(t))
+        if v.t == "dyn" and t not in "sra" and PERCENT + "$percent_format" in self.funcs:
+            # (a number conversion of an Any value: lib's, of this conversion alone, as its value's
+            # type is known only at run time; str(), repr() and ascii() take any value here)
+            parts.append(self.dyn_percent(Val(self.sconst("%" + flags + width + prec + t), "str"), self.tuple_([v])))
+            continue
         parts.append(self.conversion(v, flags, width, prec, t))
     if used < count:
         return self.fmt_error("not all arguments converted during string formatting")
@@ -3032,6 +3210,11 @@ def gen_dict_merge(self, n: Node, want: str) -> Val:
             continue
         v = self.bdecay(self.expr(x.kids[0], want if is_dict(want) and r.t == "" else r.t), BITER)  # ({**o}: a dict subclass's items, builtin_bases.py)
         self.line = x.line
+        if not kw and (want == "dyn" or want == "dict[dyn,dyn]") and is_dict(unopt(v.t)) and unopt(v.t) != "dict[dyn,dyn]" and (r.t == "" or r.t == "dict[dyn,dyn]"):
+            # (a display that flows into Any storage holds Any items: a typed dict's entries are
+            # merged as their boxes, from a new dict of them, where its keys hash without the
+            # program's code; the dict itself is unchanged)
+            v = self.dyn_fresh_items(self.unwrap(v, "TypeError: 'NoneType' object is not a mapping"))
         if is_kw(v.t) and r.t == "" and len([k for k in keys if k.kind != "str"]) == 0:
             if not kw:
                 kw = True
@@ -3181,7 +3364,8 @@ def gen_tuple_const(self, n: Node, vals: list[Val]) -> Val:
 
 def gen_stack_tuple(self, vals: list[Val]) -> Val:
     # tuple_, in this function's frame (a slot of its items, lowered to an array): the *args of
-    # a call of a function that copies them to the heap before it could keep them (stack_ok)
+    # a call of a function that copies them to the heap before it could keep them (stack_ok),
+    # made outside a coroutine, whose slots need not be on the stack where pys_on_stack looks
     t = self.ctype("tuple", [v.t for v in vals])
     self.n += 1
     i = Ins("slot", t, "")
@@ -3549,6 +3733,7 @@ def gen_index(self, n: Node, want: str = "") -> Val:
 
 def gen_subscript(self, n: Node, o: Val, want: str = "") -> Val:
     # o[i], where o is the value of n.kids[0] and n.kids[1] the index
+    o = bborrow(self, o, BITEM)
     if self.curfn.cmpops:
         if self.term and o.v == "undef":
             return Val("undef", "int")
@@ -3966,7 +4151,7 @@ def gen_listcomp(self, n: Node, want: str, mode: str = "", into: str = "", arg: 
         self.err("cannot infer the element type of this comprehension")
     t = et if kind == "dict" else self.ctype("list" if kind == "list" else "set", [et])
     if into == "":
-        self.holes[h.k] = t
+        self.decide_hole(h.k, t, False)
         if kind != "list":
             self.key_kind(targs(et)[0] if kind == "dict" else et, kind == "dict")  # (a tuple key's descriptor, a string constant, which lowering prints)
     return Val(res, t)
@@ -4033,6 +4218,20 @@ def gen_numeric_phi(self, result: Val, values: list[Val], edges: list[str]) -> V
     result.idversion = self.phi(version)
     result.idgen = -1  # a selected slot requires the runtime generation check
     return result
+
+
+def set_beside_any(self, left: Node, right: Node) -> str:
+    # what the left operand of an operator or a comparison is wanted as: a set of Any values where it
+    # is a set display or comprehension and the right operand an Any value, in a module that opts in
+    # to dynamic Any ({1} | x, {1} < x, {1} in xs), as it is where it flows into Any storage: a set
+    # of typed elements could not become the Any value the operation takes (dynamic.py); else ""
+    if (left.kind != "set" and left.kind != "setcomp") or not self.dyn_policy(left.line):
+        return ""
+    rebound: dict[str, bool] = {}
+    walrus_names(left, rebound)
+    if len(rebound) > 0:
+        return ""  # (the right operand's dry run would read a name before the left one binds it)
+    return "set[dyn]" if self.dyn_dry(right) == "dyn" else ""
 
 
 def operand_held(self, op: str, want: str) -> bool:
@@ -4373,7 +4572,7 @@ def gen_dunder(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
         bm = self.classes[b.t].methods
         if m in bm and self.cmp_method(b.t, m, "None") != "":
             return self.eqcall(bm[m], op == "==", b, a)
-        if op == "!=" and b.t not in self.nts and self.cmp_method(b.t, "__eq__", "None") != "":
+        if op == "!=" and b.t not in self.nts and self.bkind(b.t) == "" and self.cmp_method(b.t, "__eq__", "None") != "":
             # (not a NamedTuple's: its __ne__ is tuple's, which never calls its __eq__)
             return Val(self.scalar('xor', [Val(self.eqcall(bm['__eq__'], True, b, a).v, 'bool'), Val('true', 'bool')]), "bool")
         return Val("", "")
@@ -4384,7 +4583,7 @@ def gen_dunder(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
         bm = self.classes[b.t].methods
         if m in bm and self.cmp_method(b.t, m, a.t) != "":
             return self.eqcall(bm[m], op == "==", b, a)
-        if op == "!=" and m not in bm and b.t not in self.nts and self.cmp_method(b.t, "__eq__", a.t) != "":
+        if op == "!=" and m not in bm and b.t not in self.nts and self.bkind(b.t) == "" and self.cmp_method(b.t, "__eq__", a.t) != "":
             return Val(self.scalar('xor', [Val(self.eqcall(bm['__eq__'], True, b, a).v, 'bool'), Val('true', 'bool')]), "bool")
         return Val("", "")
     # (two specializations of one class template are one class to CPython)
@@ -4434,6 +4633,15 @@ def gen_dunder(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
         if shown == "" or shown == op or self.dry(mk("call", "", self.line, [mk("attr", rm, self.line, [self.vnode(b)]), self.vnode(a)]), "") == a.t:
             self.notnone(b, f"TypeError: unsupported operand type(s) for {sh}: '{tname(a.t)}' and 'NoneType'")
             return self.call_fn(self.classes[b.t].methods[rm], [b, a], [])
+    if op == "|" and (shown == "" or shown == op) and is_dict(a.t) and b.t in self.classes and rm in self.classes[b.t].methods and dyn_xmap(self, b.t):
+        # A dict on the left of | and one of lib's mappings on the right (an OrderedDict, Counter,
+        # defaultdict or mapping proxy, as dyn_xmap names them): CPython asks the mapping's
+        # reflected method first where its class overrides dict's (odict_or, defdict_or), and
+        # after dict's |, which declines what is no dict, for a proxy (mappingproxy_or). A Counter's
+        # is dict's own, whose new dict of both operands' items its __ror__ makes the same. The
+        # operands are evaluated left to right, as here; a None mapping raises CPython's TypeError
+        self.notnone(b, "TypeError: unsupported operand type(s) for |: 'dict' and 'NoneType'")
+        return self.call_fn(self.classes[b.t].methods[rm], [b, a], [])
     if m != "" and op != "==" and op != "!=" and b.t in self.classes and not (op == "%" and a.t == "str"):
         # A base-typed value may hold a subclass on either side. Python gives a strict
         # subclass's distinct reflected method priority over the left forward method,
@@ -4474,7 +4682,7 @@ def gen_dunder(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
     if m in ms:
         self.none_operand(shown if shown != "" else op, a, b)
         return self.call_fn(ms[m], [a, b], [])
-    if op == "!=" and "__eq__" in ms and a.t not in self.nts:
+    if op == "!=" and "__eq__" in ms and a.t not in self.nts and self.bkind(a.t) == "":
         # (object's __ne__, which inverts __eq__; a NamedTuple's is tuple's, which declines what
         # is no tuple, and cmp2 goes on to the other operand's method, else to identity)
         return Val(self.scalar('xor', [Val(self.dunder('==', a, b).v, 'bool'), Val('true', 'bool')]), "bool")
@@ -4582,6 +4790,8 @@ def gen_cmp_method(self, t: str, m: str, other: str) -> str:
         return m  # (a parameter that is a union of objects and scalars takes a member, boxed as a call boxes it)
     if f.bad == "" and len(f.params) == 2 and f.ptypes[1] == "dyn" and self.dyn_boxable(other) == "":
         return m  # (an Any parameter, in a module that compiles Any so: the operand boxed, dynamic.py)
+    if f.bad == "" and len(f.params) == 2 and bparameter(self, f, 1, other):
+        return m  # (the subclass itself, with a list/dict annotation: call_fn specializes it)
     if f.bad == "" and len(f.params) == 2 and ((other == "int" and (f.ptypes[1] == BIG or f.ptypes[1] == BIGOPT)) or (other == BIG and self.widens("int", f.ptypes[1]))):
         return m  # (an int as a promoting int, and a promoting int as a 64-bit int, NARROW past 64 bits: as a call converts them, bigints.py)
     return ""
@@ -4756,7 +4966,7 @@ def gen_cmp_cands(self, op: str, at: str, bt: str) -> list[list[str]]:
             continue
         if lt in self.classes:
             ms = self.classes[lt].methods
-            if op == "!=" and m not in ms and "__eq__" in ms and lt not in self.nts:
+            if op == "!=" and m not in ms and "__eq__" in ms and lt not in self.nts and self.bkind(lt) == "":
                 m = "__eq__"
                 inv = "!"
             if m in ms and ms[m].synthetic and self.is_dc(ms[m].cls) and lt != rt:
@@ -4781,7 +4991,7 @@ def gen_cmp_declining(self, op: str, at: str, bt: str) -> bool:
         m = DUNDER[op] if side == 0 or op not in REFL else DUNDER[REFL[op]]
         if t in self.classes:
             ms = self.classes[t].methods
-            if op == "!=" and m not in ms and "__eq__" in ms and t not in self.nts:
+            if op == "!=" and m not in ms and "__eq__" in ms and t not in self.nts and self.bkind(t) == "":
                 m = "__eq__"
             if m in ms and self.may_decline(ms[m]):
                 return True
@@ -4833,7 +5043,7 @@ def gen_cmp_pick(self, op: str, at: str, bt: str) -> list[str]:
             return [sides[i], "@scalar", ""]
         if lt in self.classes:
             ms = self.classes[lt].methods
-            if op == "!=" and m not in ms and "__eq__" in ms and lt not in self.nts:
+            if op == "!=" and m not in ms and "__eq__" in ms and lt not in self.nts and self.bkind(lt) == "":
                 # (object's __ne__ inverts __eq__; a NamedTuple's is tuple's, which declines what
                 # is no tuple)
                 m = "__eq__"
@@ -4893,6 +5103,12 @@ def gen_inherit_cmp(self, op: str, a: Val, b: Val, lenient: bool = False, stage:
         row: list[int] = []
         for y in ys:
             w = self.cmp_widen(op, x, y, a.t, b.t, stage)
+            # A nullable container-subclass specialization shares the actual operand
+            # across its None and object alternatives, not the None alternative's literal.
+            if x.t == "None" and w[0].t != "None":
+                w[0] = Val(a.v, w[0].t)
+            if y.t == "None" and w[1].t != "None":
+                w[1] = Val(b.v, w[1].t)
             k = self.cmp_key(op, w[0], w[1], stage)
             if k not in arm_of:
                 arm_of[k] = len(keys)
@@ -5072,6 +5288,13 @@ def gen_cmp_widen(self, op: str, x: Val, y: Val, at: str, bt: str, stage: int = 
     lhs = x if p[0] == "a" else y
     rhs = y if p[0] == "a" else x
     st = bt if p[0] == "a" else at
+    if rhs.t == "None" and self.bkind(st) != "" and self.cmp_method(lhs.t, p[1], st) != "":
+        f = self.classes[lhs.t].methods[p[1]]
+        q = self.cmp_stage(op, x.t, st, stage) if p[0] == "a" else self.cmp_stage(op, st, y.t, stage)
+        if len(f.ptypes) == 2 and (f.ptypes[1] == "" or bparameter(self, f, 1, st)) and q == p:
+            # The same method handles both None and an object of this class. A nullable
+            # class parameter preserves both, including the TypeError from list(None).
+            return [x, Val(rhs.v, st)] if p[0] == "a" else [Val(rhs.v, st), y]
     if rhs.t == st or rhs.t not in self.classes or st not in self.classes or not self.derives(rhs.t, st) or self.cmp_method(lhs.t, p[1], st) == "":
         return [x, y]
     f = self.classes[lhs.t].methods[p[1]]
@@ -5153,7 +5376,7 @@ def gen_cmp_try(self, op: str, k: str, x: Val, y: Val, stage: int = 0, decl: lis
     # that does not take the operand does (cmp_arm): the search rejects no program it compiled
     # before it dispatched on classes (#409)
     attempt = "search " + " ".join(k.split(" ")[2:])  # (the instance: whichever operand it is called on)
-    if attempt in self.xnot:
+    if self.is_declined(attempt):
         return Val("false" if op == "==" else "true", "bool")
     previous = self.xtry
     self.xtry = attempt
@@ -5669,6 +5892,14 @@ def gen_wexpr(self, e: Node, want: str, resultsoft: bool, op: str = "", kept: li
     return [Val(self.scalar(IOPS[e.s], [x, y]), "int"), flag]
 
 
+def fresh_arith(self, op: str, want: str, resultsoft: bool, a: Val, b: Val) -> Val:
+    # a op b, where a new list (two lists' concatenation, a list's repetition) or dict (two dicts'
+    # union) that flows into Any storage holds the boxes of its items, as a display there does
+    r = self.arith(op, a, b)
+    if want == "dyn" and not resultsoft and ((op == "+" and is_list(a.t) and is_list(b.t)) or (op == "*" and (is_list(a.t) or is_list(b.t))) or (op == "|" and is_dict(a.t) and is_dict(b.t))):
+        return self.dyn_fresh_items(r)
+    return r
+
 def gen_arith(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
     if a.t == EMPTYFS or b.t == EMPTYFS:
         ab = self.emptyfs_pair(a, b)
@@ -5724,6 +5955,9 @@ def gen_arith(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
             return Val(self.iop(op, a.v, b.v), "int")
         if op in IOPS:
             return Val(self.scalar(IOPS[op], [Val(a.v, 'int'), Val(b.v, 'int')]), "int")
+        if self.rtmode and self.curfn.unchecked and (op == "<<" or op == ">>"):
+            # (runtime mode's @_rt.unchecked: by the count modulo 64, the right shift an arithmetic one)
+            return Val(self.scalar("shl" if op == "<<" else "ashr", [Val(a.v, "int"), Val(self.scalar("and", [Val(b.v, "int"), Val("63", "int")]), "int")]), "int")
         if op in IRT:
             return Val(self.rt(IRT[op], "i64", [f"i64 {a.v}", f"i64 {b.v}"]), "int")
     if (a.t == "int" or a.t == "float") and (b.t == "int" or b.t == "float"):
@@ -6006,7 +6240,7 @@ def gen_compare(self, n: Node) -> Val:
         t = unopt(self.probe_type(n.kids[1]))
         if is_dict(t) or is_set(t):
             self.stkkey = n.kids[0]  # ((i, j) in memo)
-    a = self.expr(n.kids[0], "")
+    a = self.expr(n.kids[0], set_beside_any(self, n.kids[0], n.kids[1]))
     self.stkkey = self.nokey
     self.nonecmp = False
     self.cmpnode = self.nokey
@@ -6211,9 +6445,15 @@ def gen_titem_eq(self, item: Val, a: Val, hit: str, ph: Ins | None, value: str, 
         a = self.ntup(a)
     if (item.t == BIG) != (a.t == BIG) and self.big_union(a if item.t == BIG else item):
         return self.titem_big(item, a, item.t == BIG, hit, ph, value, lenient) or identity
+    if len(self.bsubn) > 0:
+        # (an object of a class deriving from a builtin container beside one whose __eq__ takes
+        # only the container: that, as == hands it over, builtin_bases.py)
+        ab = self.bsearched(item, a)
+        item = ab[0]
+        a = ab[1]
     paired = item.t != a.t and self.ueq_type(item.t) and self.ueq_type(a.t) and not (self.isnum(item.t) and self.isnum(a.t))
     setpair = is_set(item.t) and is_set(a.t) and self.wider(selem(item.t), selem(a.t)) != ""
-    nested = self.dyn_policy(self.line) and self.container_pair_type(item.t, a.t)
+    nested = self.dyn_pairs() and self.container_pair_type(item.t, a.t)
     if not paired and not nested and not setpair and not self.comparable(item.t, a.t) and self.boxwider(item.t, a.t) == "":
         # item == x of types whose values are never equal: CPython still calls the
         # item's __eq__(x), or where the item's class has none (a builtin type's
@@ -6409,9 +6649,19 @@ def gen_cmp2(self, op: str, a: Val, b: Val) -> Val:
         if op == "in" or op == "not in":
             b = self.bdecay(b, BIN)
         else:
+            if self.bkeeps(op, a, b):
+                # (the program's method takes such an object as itself, in a program whose
+                # every such comparison compiles so)
+                return self.bkept(op, a, b)
             ab = self.bcompared(op, a, b)
             a = ab[0]
             b = ab[1]
+    return self.cmp3(op, a, b)
+
+
+def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
+    # a op b, cmp2's comparison of the operands it prepared (an object of a class deriving from
+    # a builtin container as that container, or as it is: builtin_bases.py)
     if a.t == "dyn" or b.t == "dyn":
         dc = self.dyn_cmp2(op, a, b)  # (a dynamic value's: dynamic.py)
         if dc.t != "":
@@ -6502,7 +6752,7 @@ def gen_cmp2(self, op: str, a: Val, b: Val) -> Val:
         # generator are compared below, and __contains__ takes x as its parameter does, as an
         # object's comparison methods do: cmp_method)
         return self.big_compare(op, a, b)
-    if op in ["==", "!="] and a.t != b.t and self.dyn_policy(self.line) and self.wider(a.t, b.t) == "" and not (self.ueq_type(a.t) and self.ueq_type(b.t)) and self.container_pair_type(a.t, b.t):
+    if op in ["==", "!="] and a.t != b.t and self.dyn_pairs() and self.wider(a.t, b.t) == "" and not (self.ueq_type(a.t) and self.ueq_type(b.t)) and self.container_pair_type(a.t, b.t):
         return self.container_pair_eq(op, a, b)
     if (op == "==" or op == "!=") and (a.t == RANGEC) != (b.t == RANGEC):
         # a range and a value of a builtin type, which is never equal to a range (CPython compares
@@ -6944,6 +7194,16 @@ def gen_cmp2(self, op: str, a: Val, b: Val) -> Val:
         # (an object of a class of the program and another such object or a value of a builtin
         # type, which no rule above compares: as an object of a class with subclasses is compared)
         return self.inherit_cmp(op, a, b)
+    if op in ORDOP and is_dict(a.t) and is_dict(b.t) and self.lenient and self.curfn.ll.startswith("@o."):
+        # A descriptor registers ordering beside equality, even for a dict family. Its
+        # unused ordering callback must compile; an actual ordering raises Python's error.
+        self.raise_("TypeError", self.sconst(f"'{op}' not supported between instances of 'dict' and 'dict'"))
+        return Val("false", "bool")
+    if eq and is_dict(a.t) and is_dict(b.t) and dyn_dict_pair(self, a.t, b.t):
+        # (a dict of Any items and a typed dict whose items an Any value's dict can hold, a
+        # dict[str, C] of a class's objects, which no rule above compares: item by item, each in
+        # its own layout, as CPython's dict_equal compares them, and as dyn_dict_compare does)
+        return self.dict_pair_eq(op, Val(a.v, self.rec_type(a.t)), Val(b.v, self.rec_type(b.t)))
     x = "an exception" if a.t == "exc" else "object" if a.t == OBJECTC else "int" if a.t == BIG else "bytearray" if a.t == BYTEARRAYC else a.t
     y = "an exception" if b.t == "exc" else "object" if b.t == OBJECTC else "int" if b.t == BIG else "bytearray" if b.t == BYTEARRAYC else b.t
     self.err(f"cannot compare {x} {op} {y}")

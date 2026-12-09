@@ -1,0 +1,22 @@
+len of -1
+ValueError __len__() should return >= 0
+len of 0
+[]
+len of 2
+[7, 2]
+len of 3
+[8, 7, 3]
+len of 5
+[]
+TypeError 'NoneType' object is not reversible
+len of 2
+item 5
+item 2
+len of 2
+len of 2
+7 5
+[4, 5] (5, 4) [5, 4] 2
+[200, 100] [12, 11] [2, 1]
+gen 14
+gen 13
+[exit 0]

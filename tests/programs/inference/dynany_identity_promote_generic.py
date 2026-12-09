@@ -1,3 +1,5 @@
+# Every module of a program that uses dynamic Any tracks numeric identity
+# (docs/dynamic-any.md#identity-scope): a number keeps its object across modules, as in CPython.
 # No opt-in here: the python-int gate promotes only this caller, not plaincells.
 import intidentity
 import plaincells

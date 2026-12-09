@@ -1,6 +1,6 @@
 # actionlint validates workflows and embedded shell; make check-fast runs ruff, mypy and hosted unit
 # tests; make lint adds shellcheck of the scripts as POSIX sh and clang's warnings on
-# runtime.c and tools/dictprobe.c, with the versions of tools/requirements-dev.txt; then make
+# runtime.c and tools/dictprobe.c, with the versions of tools/requirements-dev.txt; and make
 # check-recordings (tests/record.sh --check): the CPython of .python-version, which recorded the
 # tests' expected output (with the typing_extensions, mypy_extensions, librt and ast-serialize of tools/requirements-dev.txt), still prints
 # every recording, every deviation still deviates from it, lib/'s copies are its files, and no
@@ -94,139 +94,116 @@ jobs:
           command -v shellcheck >/dev/null
           "$actionlint_dir/actionlint" -pyflakes=
 
-      - name: Fast hosted checks and full lint beside verification harness and compiler state controls
+      - name: Fast hosted checks, full lint, recordings and tool controls on four CPUs
         # check-fast runs every boundary test once against the checker built above.
         # A missing selector output must require the checker, not silently skip it.
-        # The three suites overlap, mostly one CPU each, so Lint fits its 15 minutes (#1525).
+        # check-fast lint and the two control suites start first, mostly one CPU each; each
+        # remaining line is a task that fills a CPU as one frees, so Lint fits its 15 minutes
+        # (#1525). Every task runs, its log prints in this order, and any failure fails the step.
         env:
           LEAN_BOUNDARY_REQUIRED: ${{ steps.lean-boundary.outputs.run != 'false' && '1' || '' }}
         run: |
           python3 -m unittest discover -s tools -p test_lint_controls.py
-          python3 tools/lint_controls.py --make 'check-fast lint' 'test_*verif*.py' 'test_compiler_state*.py'
-
-      - name: Retained IR and failed native build controls
-        run: |
+          tasks=()
+          while IFS= read -r task; do
+            case "$task" in ''|'#'*) ;; *) tasks+=(--task "$task") ;; esac
+          done <<'TASKS'
+          # Recordings, deviations, lib copies and stray files
+          make check-recordings
+          # Retained IR and failed native build controls
           PYSTACHY_TEST_LLVM="$PYSTACHY_LLVM" python3 -m unittest discover -s tools -p test_runtime_fastpaths.py
           PYSTACHY_TEST_LLVM="$PYSTACHY_LLVM" python3 -m unittest discover -s tools -p test_retained_ir.py
           PYSTACHY_TEST_LLVM="$PYSTACHY_LLVM" python3 -m unittest discover -s tools -p test_runtime_rounding.py
+          python3 -m unittest discover -s tools -p test_rtcheck_memory.py
+          python3 -m unittest discover -s tools -p test_runtime_decorators.py
           PYSTACHY_TEST_LLVM="$PYSTACHY_LLVM" python3 -m unittest discover -s tools -p test_bootstrap_tier.py
           PYSTACHY_TEST_LLVM="$PYSTACHY_LLVM" python3 -m unittest discover -s tools -p test_profile_build.py
-
-      - name: Compact CI sampling and variant controls
-        run: |
-          python3 -m unittest discover -s tools -p 'test_ci_*.py'
-          python3 -m unittest discover -s tools -p 'test_pr_*.py'
-
-      - name: Upstream port preservation (CPython)
-        run: make port-check
-
-      - name: Router benchmark validation tests
-        run: python3 -m unittest discover -s tools -p test_route_bench.py
-
-      - name: WebAssembly IR rewrite and typed IR emitter tests
-        run: |
-          python3 -m unittest discover -s tools -p test_wasm32_ir.py
-          python3 -m unittest discover -s tools -p test_tir_wasm.py
-          python3 -m unittest discover -s tools -p test_wasm_from_source.py
-          python3 -m unittest discover -s tools -p test_wasm_check_corpus.py
-          node --no-warnings --test wasm/test_runner.mjs wasm/test_tools.mjs
-
-      - name: Example benchmark validation tests
-        run: python3 -m unittest discover -s tools -p test_example_bench.py
-
-      - name: Example CLI smoke contract tests
-        run: python3 -m unittest discover -s tools -p test_check_example_cli.py
-
-      - name: Native text reads on open pipes
-        run: PYSTACHY_TEXT_READ_COMPILER='python3 -m pystachy' python3 -m unittest discover -s tools -p test_text_read_progress.py
-      - name: Owned communication buffer and completion checks
-        run: |
+          # Owned communication buffer and completion checks
           python3 -m unittest discover -s tools -p 'test_comm_*.py'
           python3 examples/comm/check.py --compiler 'python3 -m pystachy' --cc "$PYSTACHY_LLVM/clang" --sanitizers --leak-check
-
-      - name: pyperformance runner and port record tests
-        run: python3 -m unittest discover -s tools -p test_bench_pyperformance.py
-
-      - name: Performance smoke comparison tests
-        run: python3 -m unittest discover -s tools -p test_perf_smoke.py
-
-      - name: nanoGPT parity checker contract tests
-        run: python3 -m unittest discover -s tools -p test_check_nanogpt.py
-
-      - name: Import sweep and PyPI probe tests
-        run: |
-          python3 -m unittest discover -s tools -p test_import_sweep.py
-          python3 -m unittest discover -s tools -p 'test_pypi_*.py'
-
-      - name: CPython test-method extraction tests
-        run: python3 -m unittest discover -s tools -p test_cpython_test_methods.py
-
-      - name: Dynamic Any fuzzer generator and comparison tests
-        run: python3 -m unittest discover -s tools -p test_dynany_fuzz.py
-
-      - name: Dynamic Any builtin call binding tests
-        run: python3 -m unittest discover -s tools -p test_dynany_calls.py
-
-      - name: Dynamic Any corpus sweep controls
-        run: python3 -m unittest discover -s tools -p test_dynany_optin.py
-
-      - name: Promoting int tooling and retry controls
-        run: python3 -m unittest discover -s tools -p 'test_python_int*.py'
-
-      - name: Function-local join retry controls
-        run: python3 -m unittest discover -s tools -p test_local_join_retry.py
-
-      - name: One-attempt self-compilation check and restart report
-        run: python3 -m unittest discover -s tools -p test_inference_restarts.py
-
-      - name: microGPT graph parity and benchmark contract tests
-        run: python3 -m unittest discover -s tools -p test_bench_microgpt.py
-
-      - name: Integer benchmark checksum agreement tests
-        run: python3 -m unittest discover -s tools -p test_bench_integers.py
-
-      - name: Compiler function-state lists (Gen, Frame, gen_save, gen_restore, gen_enter)
-        run: python3 -m unittest discover -s tools -p test_frame_fields.py
-
-      - name: JSON benchmark evidence tests
-        run: python3 -m unittest discover -s tools -p test_bench_json.py
-
-      - name: LLVM IR diagnostic inventory tests
-        run: python3 -m unittest discover -s tools -p test_ir_cost_report.py
-
-      - name: Issue and PR reading budgets and metadata checks
-        run: python3 -m unittest discover -s tools -p test_submission.py
-
-      - name: Release notes rendering and the current version's notes
-        run: python3 -m unittest discover -s tools -p test_release_notes.py
-
-      - name: Coverage report checks tests
-        run: python3 -m unittest discover -s tools -p test_coverage_report.py
-
-      - name: PR job budget (20 jobs, two workers per group, 15 minutes each)
-        run: python3 -m unittest discover -s tools -p test_workflow_limits.py
-
-      - name: Linux ELF compatibility audit controls
-        run: python3 -m unittest discover -s tools -p test_linux_abi.py
-
-      - name: Minimal LLVM toolchain recipe and check controls
-        run: python3 -m unittest discover -s tools -p test_llvm_toolchain.py
-
-      - name: Installed JSON repair wheel validation controls
-        run: python3 -m unittest discover -s tools -p test_json_repair_wheel.py
-
-      - name: Generated regex matcher tests
-        run: python3 -m unittest discover -s tools -p test_re_specialize.py
-
-      - name: Concurrency contract and local process ownership controls
-        run: |
-          python3 -m unittest discover -s tools -p test_concurrency_contract.py
-          python3 -m unittest discover -s tools -p 'test_process_worker*.py'
-
-      - name: Native program cache manifests and tool inputs
-        run: |
+          # Native program cache manifests and tool inputs
           python3 -m unittest discover -s tools -p 'test_program_cache*.py'
           python3 -m unittest discover -s tools -p 'test_cached_run*.py'
           python3 -m unittest discover -s tools -p test_cache_toolchain.py
-
-      - run: make check-recordings
+          # Concurrency contract and local process ownership controls
+          python3 -m unittest discover -s tools -p test_concurrency_contract.py
+          python3 -m unittest discover -s tools -p 'test_process_worker*.py'
+          # pyperformance runner and port record tests
+          python3 -m unittest discover -s tools -p test_bench_pyperformance.py
+          # Quick benchmark command failures and separate output streams
+          python3 -m unittest discover -s tools -p test_bench_run.py
+          # Native text reads on open pipes
+          PYSTACHY_TEXT_READ_COMPILER='python3 -m pystachy' python3 -m unittest discover -s tools -p test_text_read_progress.py
+          # Compact CI sampling and variant controls
+          python3 -m unittest discover -s tools -p 'test_ci_*.py'
+          python3 -m unittest discover -s tools -p 'test_pr_*.py'
+          # Upstream port preservation (CPython)
+          make port-check
+          # Router benchmark validation tests
+          python3 -m unittest discover -s tools -p test_route_bench.py
+          # WebAssembly IR rewrite and typed IR emitter tests
+          python3 -m unittest discover -s tools -p test_wasm32_ir.py
+          python3 -m unittest discover -s tools -p test_tir_wasm.py
+          python3 -m unittest discover -s tools -p test_wasm_from_source.py
+          python3 -m unittest discover -s tools -p test_wasm_spill_roots.py
+          python3 -m unittest discover -s tools -p test_wasm_check_corpus.py
+          node --no-warnings --test wasm/test_runner.mjs wasm/test_tools.mjs
+          # Example benchmark validation tests
+          python3 -m unittest discover -s tools -p test_example_bench.py
+          # Example CLI smoke contract tests
+          python3 -m unittest discover -s tools -p test_check_example_cli.py
+          # Performance smoke comparison tests
+          python3 -m unittest discover -s tools -p test_perf_smoke.py
+          # nanoGPT parity checker contract tests
+          python3 -m unittest discover -s tools -p test_check_nanogpt.py
+          # Import sweep and PyPI probe tests
+          python3 -m unittest discover -s tools -p test_import_sweep.py
+          python3 -m unittest discover -s tools -p 'test_pypi_*.py'
+          # CPython test-method extraction tests
+          python3 -m unittest discover -s tools -p test_cpython_test_methods.py
+          # Dynamic Any fuzzer generator and comparison tests
+          python3 -m unittest discover -s tools -p test_dynany_fuzz.py
+          # Dynamic Any builtin call binding tests
+          python3 -m unittest discover -s tools -p test_dynany_calls.py
+          # Dynamic Any nested display compile work grows linearly with depth
+          python3 -m unittest discover -s tools -p test_dynany_displays.py
+          # Nested issubclass() of enum classes: compile work grows linearly with depth
+          python3 -m unittest discover -s tools -p test_issubclass_depth.py
+          # Dynamic Any corpus sweep controls
+          python3 -m unittest discover -s tools -p test_dynany_optin.py
+          # Promoting int tooling and retry controls
+          python3 -m unittest discover -s tools -p 'test_python_int*.py'
+          # Function-local join retry controls
+          python3 -m unittest discover -s tools -p test_local_join_retry.py
+          # One-attempt self-compilation check and restart report
+          python3 -m unittest discover -s tools -p test_inference_restarts.py
+          # Class hierarchies admitted before any function compiles
+          python3 -m unittest discover -s tools -p test_hierarchy_admission.py
+          # microGPT graph parity and benchmark contract tests
+          python3 -m unittest discover -s tools -p test_bench_microgpt.py
+          # Integer benchmark checksum agreement tests
+          python3 -m unittest discover -s tools -p test_bench_integers.py
+          # Compiler function-state lists (Gen, Frame, gen_save, gen_restore, gen_enter)
+          python3 -m unittest discover -s tools -p test_frame_fields.py
+          # JSON benchmark evidence tests
+          python3 -m unittest discover -s tools -p test_bench_json.py
+          # LLVM IR diagnostic inventory tests
+          python3 -m unittest discover -s tools -p test_ir_cost_report.py
+          # Issue and PR reading budgets and metadata checks
+          python3 -m unittest discover -s tools -p test_submission.py
+          # Release notes rendering and the current version's notes
+          python3 -m unittest discover -s tools -p test_release_notes.py
+          # Coverage report checks tests
+          python3 -m unittest discover -s tools -p test_coverage_report.py
+          # PR job budget (20 jobs, two workers per group, 15 minutes each)
+          python3 -m unittest discover -s tools -p test_workflow_limits.py
+          # Linux ELF compatibility audit controls
+          python3 -m unittest discover -s tools -p test_linux_abi.py
+          # Minimal LLVM toolchain recipe and check controls
+          python3 -m unittest discover -s tools -p test_llvm_toolchain.py
+          # Installed JSON repair wheel validation controls
+          python3 -m unittest discover -s tools -p test_json_repair_wheel.py
+          # Generated regex matcher tests
+          python3 -m unittest discover -s tools -p test_re_specialize.py
+          TASKS
+          python3 tools/lint_controls.py --make 'check-fast lint' --jobs 4 "${tasks[@]}" 'test_*verif*.py' 'test_compiler_state*.py'

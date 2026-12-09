@@ -1,6 +1,6 @@
 """Bounded structural patterns lowered to ordinary typed branches."""
 from __future__ import annotations
-from src.pystachy_compiler.ir import Val
+from src.pystachy_compiler.ir import Ins, Val
 from src.pystachy_compiler.specs import RANGEC
 from src.pystachy_compiler.syntax import Node, made_var, mk
 from src.pystachy_compiler.utils import clone, elem, is_dict, is_list, is_set, is_tuple, is_union, is_vtuple, targs, typestr, unopt
@@ -119,10 +119,13 @@ def pattern_test(pattern: Node, subject: Node, counter: list[int], captures: dic
         lazy = star >= 0 and pattern.kids[star].s == ""
         # matchseq's s: how many items besides the star, "+" if a star takes the rest, and "!"
         # where a nested sequence or class pattern reads its item after earlier subpatterns ran,
-        # which only an immutable subject (a tuple) keeps as CPython unpacked it (pattern_seq)
+        # which only an immutable subject (a tuple) keeps as CPython unpacked it (pattern_seq),
+        # or "_" where CPython leaves the subject unpacked: *_ reads items by index, and a pattern
+        # of only wildcards ([], [_, _], [_, *_]) drops the subject after its length test
         late = not lazy and len([p for p in pattern.kids if p.kind != "pstar" and not leaf_pattern(p) and not wildcard(p)]) > 0
         fixed = n - (1 if star >= 0 else 0)
-        parts = [mk("matchseq", str(fixed) + ("+" if star >= 0 else "") + ("!" if late else ""), line, [clone(subject)])]
+        bare = lazy or (star < 0 and all(wildcard(p) for p in pattern.kids))
+        parts = [mk("matchseq", str(fixed) + ("+" if star >= 0 else "") + ("!" if late else "_" if bare else ""), line, [clone(subject)])]
         if lazy:
             # *_: each other item is read once, just before its subpattern, and no item that a
             # wildcard matches (BINARY_SUBSCR, as CPython's compiler emits it): an as-pattern,
@@ -261,11 +264,11 @@ def pattern_field(self, cls: str, label: str) -> str:
 
 
 def pattern_class_subject(self, t: str) -> None:
-    # A boxed/tagged value can contain the requested class even when its storage
-    # type has another name. This bounded matcher cannot fold that possibility
-    # away, and currently has no runtime dispatch/narrowing for those subjects.
-    if t == "dyn" or is_union(unopt(t)):
-        self.err("class patterns require a concrete subject type; dynamic Any and union subjects are not supported")
+    # A tagged value can contain the requested class even when its storage type has another
+    # name. This bounded matcher cannot fold that possibility away, and has no runtime
+    # dispatch/narrowing for those subjects. An Any value's is isinstance() (pattern_expr).
+    if is_union(unopt(t)):
+        self.err("class patterns require a concrete subject type; union subjects are not supported")
 
 
 def pattern_seq(node: Node) -> tuple[int, bool, bool]:
@@ -273,9 +276,24 @@ def pattern_seq(node: Node) -> tuple[int, bool, bool]:
     # pattern reads its item after earlier subpatterns ran (pattern_test)
     s = node.s
     late = s.endswith("!")
-    s = s[:-1] if late else s
+    s = s[:-1] if late or s.endswith("_") else s
     star = s.endswith("+")
     return (int(s[:-1] if star else s), star, late)
+
+
+def nt_unpack_misfits(self, classes: list[str], n: int, star: bool) -> list[str]:
+    # those of classes that are NamedTuple classes defining __len__ and have fields that a
+    # sequence pattern of n items besides any star (star) does not unpack: a pattern of an Any
+    # subject matches such an object by its __len__, and CPython's UNPACK_SEQUENCE or UNPACK_EX
+    # then raises ValueError on the fields (#1953). (Reading the fields by index gives what
+    # unpacking them would: a NamedTuple defining __iter__ or __getitem__ is not supported.)
+    out: list[str] = []
+    for c in classes:
+        if c in self.nts and "__len__" in self.classes[c].methods:
+            k = len(self.classes[c].fields)
+            if k < n or (k > n and not star):
+                out.append(c)
+    return out
 
 
 def never_sequence(t: str) -> bool:
@@ -295,9 +313,9 @@ def pattern_static(self, node: Node) -> int:
     if node.kind == "matchclass":
         cls = pattern_class(self, node)
         pattern_class_subject(self, t)
-        return 0 if t != "" and t != cls else -1
-    if t == "":
-        return -1
+        return 0 if t != "" and t != cls and t != "dyn" else -1
+    if t == "" or t == "dyn":
+        return -1  # (an Any subject's: its box and length, where it runs)
     if is_tuple(t):
         return 1 if seq_fits(t, node) else 0
     if never_sequence(t):
@@ -353,6 +371,8 @@ def pattern_expr(self, node: Node) -> Val:
         return self.expr(mk("cmp", "==", node.line, [self.vnode(left), self.vnode(right)]), "bool")
     if k == "matchseq":
         value = self.expr(node.kids[0], "")
+        if value.t == "dyn":
+            return pattern_seq_dyn(self, value, node)
         if never_sequence(value.t):
             return Val("false", "bool")  # (as pattern_static decides where it knows the type)
         if is_tuple(value.t):
@@ -375,7 +395,9 @@ def pattern_expr(self, node: Node) -> Val:
         # immutable sequence's at -k
         value = self.expr(node.kids[0], "")
         back = mk("int", node.s, node.line, [])
-        at = mk("binop", "-", node.line, [self.vnode(Val(self.list_len(value), "int")), back]) if is_list(value.t) else mk("unary", "-", node.line, [back])
+        # (an Any subject's at its length as the item is read, as CPython's GET_LEN gives it)
+        size = Val(self.list_len(value), "int") if is_list(value.t) else self.dyn_len(value) if value.t == "dyn" else None
+        at = mk("binop", "-", node.line, [self.vnode(size), back]) if size is not None else mk("unary", "-", node.line, [back])
         return self.expr(mk("index", "", node.line, [self.vnode(value), at]), "")
     if k == "matchstar":
         # *rest's new list: the subject's items between the before items before it and the after
@@ -398,6 +420,10 @@ def pattern_expr(self, node: Node) -> Val:
                 self.err("a starred capture of no items of a fixed tuple whose items have no common type has no item type; use *_ there")
             return self.expr(mk("list", "", line, []), self.ctype("list", [common]))
         hi = mk("omit", "", line, []) if after == 0 else mk("unary", "-", line, [mk("int", str(after), line, [])])
+        if value.t == "dyn":
+            # (an Any subject's items, all taken as UNPACK_EX iterates it: a range's too, which
+            # no slice through Any takes)
+            value = self.as_list(value, "unpack")
         rest = self.expr(mk("slice", "", line, [self.vnode(value), mk("int", str(before), line, []), hi]), "")
         return rest if is_list(rest.t) else self.as_list(rest, "unpack")
     cls = pattern_class(self, node)
@@ -411,8 +437,55 @@ def pattern_expr(self, node: Node) -> Val:
             if name in names:
                 self.err(f"{cls}() got multiple sub-patterns for attribute '{name}'")
             names.append(name)
+        if value.t == "dyn":
+            return self.dyn_isinst(value, node.kids[1])  # (its subclasses' objects too: none, pattern_class)
         return self.ptr_cmp("!=", value, Val("null", "None")) if value.t == cls else Val("false", "bool")
+    if value.t == "dyn":
+        # (a field of the Any subject that the class test found an object of cls, which reads it
+        # as a typed subject's: its value keeps the field's type)
+        value = Val(self.dyn_payload(value, cls).v, cls)
     if value.t != cls:
         self.err("a dataclass pattern field requires a subject of that dataclass's concrete type")
     name = pattern_field(self, cls, node.s)
     return self.getfield(value, self.field(value, name), name)
+
+
+def pattern_seq_dyn(self, value: Val, node: Node) -> Val:
+    # a sequence pattern's test of an Any subject (matchseq): its box is a list's, a tuple's, a
+    # range's or a deque's (dyn_seq_types), then its length (len(), as CPython's GET_LEN) is the items'
+    n, star, late = pattern_seq(node)
+    if late:
+        # (it may be a list, whose items CPython takes before matching any: see a list subject's)
+        self.err("a nested sequence or class pattern in a pattern of an Any subject is not supported: "
+                 "it may be a list, whose items CPython takes before matching any; capture the item and match it in a nested match, or use *_")
+    ts = self.dyn_seq_types()
+    yes = self.label()
+    end = self.label()
+    ph = Ins("phi", "bool", "")
+    self.incoming(ph, "false", self.cur)
+    test = self.dyn_test(value, ts)
+    regular = self.dyn_seq_regular(value)
+    if regular != "":
+        # (an object of a deque subclass with its own __len__, __iter__ or __getitem__ is none:
+        # CPython unpacks it through its iterator, where the items are read by index here)
+        test = self.scalar("and", [Val(test, "bool"), Val(regular, "bool")])
+    self.cbr(test, yes, end)
+    self.place(yes)
+    length = self.dyn_len(value)
+    r = self.expr(mk("cmp", ">=" if star else "==", node.line, [self.vnode(length), mk("int", str(n), node.line, [])]), "bool")
+    if not node.s.endswith("_") and len(nt_unpack_misfits(self, list(self.classes), n, star)) > 0:
+        # (CPython unpacks the items of a subject whose length fits, before any subpattern runs:
+        # an object of a NamedTuple class whose __len__ fits but whose fields do not raises
+        # ValueError there, as dispatcher @dyn.ntunpack.<n> does. Its classes are declared before
+        # any code is compiled; the dispatcher's cases are those of its objects boxed as Any)
+        unpack = self.label()
+        tested = self.label()
+        self.cbr(r.v, unpack, tested)
+        self.place(unpack)
+        self.dyn_call(self.dyn_dispatcher(f"ntunpack.{n}{'.star' if star else ''}", ["dyn"], "bool", ""), [value])
+        self.br(tested)
+        self.place(tested)
+    self.incoming(ph, r.v, self.cur)
+    self.br(end)
+    self.place(end)
+    return Val(self.phi(ph), "bool")

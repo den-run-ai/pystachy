@@ -1,4 +1,3 @@
-# pystachy: identity-inert
 """Internal bounded byte scanning shared by native text parsers.
 
 This scalar implementation also runs under CPython. The compiler lowers direct

@@ -1,0 +1,30 @@
+int True True False False False True
+int True True False False False True
+int False False True True False True
+int False True False True True False
+str True True False False False True
+float False False False False False True
+float True True False False False True
+tuple True True False False False True
+nested False False True True False True
+list True True False False False True
+sub True False False True
+eq 1
+eq 2
+lt 2
+True
+eq 1
+eq 2
+lt 3
+False
+eq 1
+eq 2
+TypeError '<=' not supported between instances of 'OnlyLt' and 'OnlyLt'
+eq 1
+eq 2
+TypeError '>=' not supported between instances of 'OnlyLt' and 'OnlyLt'
+TypeError '<' not supported between instances of 'NoneType' and 'int'
+== False
+False True
+TypeError '<' not supported between instances of 'dict' and 'dict'
+[exit 0]

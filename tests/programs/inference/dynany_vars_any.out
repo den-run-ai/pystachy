@@ -1,0 +1,31 @@
+{'x': 1, 'y': 2, 'label': 'p'}
+{'x': 1, 'y': 2, 'label': 'p'}
+{'x': 1, 'y': 2, 'label': 'p'} {'x': 1, 'y': 2, 'label': 'p'} {'x': 1, 'y': 2, 'label': 'p'}
+{'x': 99, 'y': 2, 'label': 'p'} moved
+{'x': 5, 'y': 2, 'label': 'p'} 99
+{'x': 99, 'y': 2, 'label': 'p', 'new': True} ['label', 'x', 'y']
+x 99
+y 2
+label p
+{'x': 1, 'y': 2, 'label': 'p', 'z': 3}
+{'name': 'pen', 'price': 1.5, 'tags': ['a', 'b']}
+['a', 'b', 'c']
+TypeError vars() argument must have __dict__ attribute
+AttributeError 'int' object has no attribute '__dict__'
+TypeError vars() argument must have __dict__ attribute
+AttributeError 'str' object has no attribute '__dict__'
+TypeError vars() argument must have __dict__ attribute
+AttributeError 'NoneType' object has no attribute '__dict__'
+TypeError vars() argument must have __dict__ attribute
+AttributeError 'list' object has no attribute '__dict__'
+TypeError vars() argument must have __dict__ attribute
+AttributeError 'dict' object has no attribute '__dict__'
+TypeError vars() argument must have __dict__ attribute
+AttributeError 'tuple' object has no attribute '__dict__'
+TypeError vars() argument must have __dict__ attribute
+AttributeError 'float' object has no attribute '__dict__'
+TypeError vars() argument must have __dict__ attribute
+AttributeError 'bool' object has no attribute '__dict__'
+TypeError vars() argument must have __dict__ attribute
+AttributeError 'Slotted' object has no attribute '__dict__'
+[exit 0]

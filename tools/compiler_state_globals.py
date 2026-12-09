@@ -24,23 +24,25 @@ builtin_bases.BREPR builtin_bases.BARITH builtin_bases.BCMP builtin_bases.BITERA
 cached_run.BUILD_ENV cached_run.CPU_FIELDS cached_run.KEYED_ENV
 cache_toolchain.SYSTEM_INPUTS
 driver.COMPILER_SOURCES driver.CPUID driver.LLJIT_LLVM driver.RTPARTS
-dynamic.XCMP dynamic.XOPS dynamic.BINOPS dynamic.UNOPS dynamic.CMPOPS
-dynamic.BINDUNDERS dynamic.BUILTIN dynamic_proof.BUILTIN_KINDS dynamic_proof.BUILTIN_PAYLOADS
+dynamic.XCMP dynamic.XOPS dynamic.XREFLECT dynamic.BINOPS dynamic.UNOPS dynamic.CMPOPS
+dynamic.BINDUNDERS dynamic.BUILTIN dynamic.BUILTIN_BOXES dynamic.CALLABLE_BUILTIN_CLASSES dynamic.KEEPS_NO_OPERAND dynamic.ROUNDINGS dynamic.RUNTIME_ATTR_EXTRA dynamic.RUNTIME_ATTR_TYPES dynamic_proof.BUILTIN_KINDS dynamic_proof.BUILTIN_PAYLOADS
 dynamic_proof.BOX_TAGS expressions.ORDERS expressions.CMPDUNDERS
 ir.NONUMS ir.NOVALS ir.NOLABELS ir.OPERAND_KINDS
+dynamic_proof.NO_TYPES union_state.NO_DOMAINS union_state.NO_NAMES union_state.NO_IMPLICATIONS
+union_state.NO_TRUTHS union_state.NO_FACTS union_state.NO_TAGS union_state.ABSENT union_state.NO_INDEX
 lexer.KEYWORDS lexer.OPS lexer.ESCAPES lexer.PREFIXES lexer.NONPRINT lexer.NOTID
 loader.ENUM_NAMES loader.ENUM_BASES loader.ENUM_HOOKS loader.FUNCTOOLS_NAMES loader.ORDERINGS loader.QUIET_CALLS loader.ONCE_DYNAMIC loader.LOCAL_CLASS_DECOS loader.LOCAL_METHOD_DECOS
 loader.ENUM_BOUNDARIES loader.ENUM_CHECKS loader.ENUM_ELSEWHERE loader.ENUM_UNCALLED
 local_versions.UNVERSIONED machine_ir.WORD_READS optimizations.PASS_CONTRACTS parser.ATOMS patterns.SEQ_SCALARS program.BOUND_FORMS program.ORDER_OPS program.TV_TYPES
 pipeline.STAGE_PREDECESSORS
-reflection.BUILTIN_TYPES reflection.CLASS_BUILTINS reflection.SLOT_WRAPPERS reflection.OBJ_BUILTINS reflection.TYPE_BUILTINS reflection.PICKLING
+reflection.BUILTIN_TYPES reflection.CALLABLE_KINDS reflection.CLASS_BUILTINS reflection.SLOT_WRAPPERS reflection.OBJ_BUILTINS reflection.TYPE_BUILTINS reflection.PICKLING
 scalar_ir.SCALAR_INTS scalar_ir.SCALAR_BIN scalar_ir.SCALAR_FLOAT
 scalar_ir.SCALAR_ICMP scalar_ir.SCALAR_FCMP scalar_ir.SCALAR_CASTS scope.COMPNAMES
 specs.PYBUILTINS specs.MODNAMES specs.ANNKINDS specs.GENERICS specs.CBUILTIN
-specs.ABSTRACT_DECOS specs.STANDINS specs.OPAQUE specs.TYPEMODS specs.BOPENS specs.NOCALL
+specs.ABSTRACT_DECOS specs.STANDINS specs.STANDIN_GENS specs.STANDIN_TYPES specs.OPAQUE specs.TYPEMODS specs.BOPENS specs.NOCALL
 specs.IOPS specs.CHECKED specs.IRT specs.FOPS specs.FRT specs.ICMP specs.FCMP
 specs.SPECIAL specs.UNCALLED specs.REFL specs.ORDOP specs.DUNDER specs.UNARY
-specs.CALLS specs.RTL specs.TBAA_SIZES specs.TBAA_NAMES specs.ERRNO specs.MODFUNCS
+specs.CALLS specs.RTL specs.RTRECORDS specs.RT_TBAA specs.TBAA_SIZES specs.TBAA_NAMES specs.ERRNO specs.MODFUNCS
 specs.CTYPES specs.MODATTRS specs.OSCONST specs.FLOATINFO specs.VERSIONINFO
 specs.TYPING specs.TYPEARGS specs.ABCS specs.ABCSMORE specs.ABC_BASES specs.ABC_TYPING specs.ABC_METHODS specs.ABC_NOMINAL specs.RANGE_TAKERS specs.RANGE_METHODS
 specs.FUTURE specs.DEFAULTS specs.EXCEPTIONS specs.EXCBASES specs.PLAIN_EXC_BASES specs.EXCATTRS specs.EXCINIT
@@ -50,25 +52,28 @@ specs.CODECS specs.ARITY specs.METHODS specs.TEXT_OPS specs.PYMETHODS specs.UCAL
 specs.FSETMETHODS specs.SETMETHODS specs.OPS specs.IROPS specs.RESULT_NUMBERS specs.OPTS specs.VALUE_AT specs.FX specs.LIST_READS specs.LIST_WRITES
 specs.OP_ENTRY specs.OP_MIN specs.OP_MAX specs.OP_LABELS specs.OP_FIELDS specs.OP_TEMPS
 specs.OP_OPERAND_TYPES specs.OP_RESULT_TYPE specs.TYPE_CLASSES specs.TYPE_VIEWS specs.CAST_KINDS ircheck.VTUPLE_ELEMS utils.RT_VARS ircheck.CONSTRAINT_PARTS ircheck.OP_KINDS
-specs.FXBIT specs.RUNTIME specs.NARROWED specs.PATH_OPS specs.READ_HELPERS specs.INT_HELPERS specs.RTDATA specs.RTSYM
+specs.FXBIT specs.RUNTIME specs.NARROWED specs.PATH_OPS specs.READ_HELPERS specs.INT_HELPERS specs.RTDATA specs.RTRECORDS specs.RTSYM
 structs.STRUCT_FNS structs.NATIVE_SIZES structs.STANDARD_SIZES
 syntax.DCOPTS syntax.EXPRNAMES syntax.STARTS syntax.CMPOPS syntax.AUGOPS syntax.BINOPS syntax.NOKIDS
 unions.ANNTYPES utils.DECRUNS
 """.split())
 
-# These four rewind boundaries have executable removal controls in
+# These rewind boundaries have executable removal controls in
 # test_compiler_state_probe.py. This inventory does not substitute for them.
 REWOUND = {
-    "syntax.LAMBDAS": "restore the entry counter",
-    "names.RENAMED": "clear class display-name discoveries",
-    "specs.LIBS": "truncate appended link libraries to the entry length",
-    "specs.LINKDL": "truncate appended dynamic-link requirements to the entry length",
+    "syntax.LAMBDAS": "restore the entry counter, the load's when the next pass reuses the load, or mark A's for a round from it",
+    "syntax.WRITES": "undo the pass's logged writes into the loaded tree, which the next pass reuses (those after mark A, for a round from it)",
+    "syntax.WRITING": "log writes only during a pass: off after each, so loading and other compilations do not",
+    "names.RENAMED": "clear class display-name discoveries, or keep mark A's for a round from it",
+    "specs.LIBS": "truncate appended link libraries to the entry length, or mark A's for a round from it",
+    "specs.LINKDL": "truncate appended dynamic-link requirements to the entry length, or mark A's for a round from it",
 }
+# The loader rebuilds these with each load; an inference attempt that reuses the load restores the
+# load's copies (loader.restore_tables), so each attempt starts from the tables of its load.
 RESET = {
     "diagnostics.FILES": "loader rebuilds the program file-index space before parsing",
     "diagnostics.DYNFILES": "loader resets file-index opt-ins with the file table",
     "diagnostics.STATICFILES": "loader rebuilds static markers with the file table on each load and retry",
-    "diagnostics.IDINERT": "loader rebuilds checked identity-inert hints with the file table on each load and retry",
     "diagnostics.INTFILES": "loader resets file-index python-int opt-ins with the file table",
     "diagnostics.INTSPANS": "loader resets the line spans of lib's promoting definitions with the file table",
     "names.ENUMCLASSES": "loader resets the enum classes it makes, by their statements' lines, with the file table",
@@ -78,6 +83,7 @@ RESET = {
 }
 RETAINED = {
     "diagnostics.CAPTURED": "opt-in observer records; inspection worker clears before its request and exits after it, not compiler restart state",
+    "diagnostics.FORCEDYN": "fallback opt-ins (#1529): compile_program clears them as it starts and adds one per Fallback, kept across the attempts that follow",
     # CLI cache-attempt state survives inference retries. Only start begins a new
     # attempt; loader resets must not discard dependencies or an invalid snapshot.
     "program_cache.ACTIVE": "start enables tracking; stop disables it without discarding the attempt's snapshots",
@@ -101,6 +107,16 @@ RETAINED = {
     "union_state.KEY_VALUES": "process-lifetime memo of proof keys' values; entry k is always k[k.find(':') + 1:]",
     "union_state.CONSTANT_REPS": "process-lifetime memo of a join's constant representatives; entry n is always 'c:' + n",
     "union_state.VALUE_REPS": "process-lifetime memo of a join's variable representatives; entry n is always 'v:' + n",
+    "union_state.PREFIXED": "process-lifetime memo of proof keys; entry [p][n] is always p + n",
+    # Names the verifier makes again in every proof and pass (#1644), each a pure function of its key.
+    "ir.SLOT_FLAGS": "process-lifetime memo of flag slots' registers; entry [s][n] is always '%' + s + '.def.' + str(n)",
+    "ir.SLOT_STACK": "process-lifetime memo of stack tuples' registers; entry n is always '%stk.' + str(n)",
+    "ir.SLOT_NAMES": "process-lifetime memo of other slots' registers; entry [s][n] is always '%' + s + '.' + str(n)",
+    "ir.PARAMS": "process-lifetime memo of parameter names; entry j is always '%a' + str(j)",
+    "ir.PARAM_IDS": "process-lifetime memo of identity companions' names; entry j is always '%aid' + str(j)",
+    "ir.ADDRESSES": "process-lifetime memo of address types; entry t is always '&' + t",
+    "ircheck.INNERS": "process-lifetime memo of the types-column constraints' inner parts of types, a pure function of both",
+    "ircheck.FIXED_TUPLES": "process-lifetime memo of fixed tuple types; entry t is always whether t is one, a pure function of t",
 }
 # Retained means observed policy, not proof that retaining semantic state is safe.
 # Keep #767 open for those contracts and for indirect mutation/alias effects.
@@ -108,18 +124,23 @@ WRITERS = {
     # Only fail appends terminal records inside the compiler. The hosted observer's
     # pre-request clear is outside this source inventory; see docs/testing.md.
     "diagnostics.CAPTURED": {"diagnostics.fail"},
-    "diagnostics.FILES": {"loader.Loader.program", "loader.Loader.parse"},
-    "diagnostics.DYNFILES": {"loader.Loader.program", "loader.Loader.pragmas"},
-    "diagnostics.STATICFILES": {"loader.Loader.program", "loader.Loader.pragmas"},
-    "diagnostics.IDINERT": {"loader.Loader.program", "loader.Loader.pragmas"},
-    "diagnostics.INTFILES": {"loader.Loader.program", "loader.Loader.pragmas"},
-    "diagnostics.INTSPANS": {"loader.Loader.program", "loader.Loader.int_spans"},
-    "syntax.LAMBDAS": {"parser.Parser.test1", "driver.compile_program"},
-    "names.RENAMED": {"program.gen_prepare_program", "pipeline.gen_lower_program", "driver.compile_program"},
-    "names.ENUMCLASSES": {"loader.Loader.program", "loader.enum_classes"},
-    "names.NESTED": {"loader.Loader.program", "loader.hoist_nested"},
-    "names.LOCALWHY": {"loader.Loader.program", "loader.local_classes"},
-    "names.ORDERED": {"loader.Loader.program", "loader.functools_classes"},
+    "diagnostics.FORCEDYN": {"driver.compile_program"},
+    "diagnostics.FILES": {"loader.Loader.program", "loader.Loader.parse", "loader.restore_tables"},
+    "diagnostics.DYNFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
+    "diagnostics.STATICFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
+    "diagnostics.INTFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
+    "diagnostics.INTSPANS": {"loader.Loader.program", "loader.Loader.int_spans", "loader.restore_tables"},
+    "syntax.LAMBDAS": {"parser.Parser.test1", "driver.rewind_globals"},
+    "syntax.WRITES": {"syntax.put_kids", "syntax.put_kid", "syntax.add_kid", "syntax.put_kind", "syntax.put_s",
+                      "syntax.put_chk", "syntax.put_mchk", "syntax.put_memo",
+                      "syntax.undo_writes_to", "driver.compile_program", "driver.load_program"},
+    "syntax.WRITING": {"driver.compile_program"},
+    "names.RENAMED": {"program.gen_normalize_program", "pipeline.gen_lower_program", "driver.compile_program",
+                     "driver.rewind_globals"},
+    "names.ENUMCLASSES": {"loader.Loader.program", "loader.enum_classes", "loader.restore_tables"},
+    "names.NESTED": {"loader.Loader.program", "loader.hoist_nested", "loader.restore_tables"},
+    "names.LOCALWHY": {"loader.Loader.program", "loader.local_classes", "loader.restore_tables"},
+    "names.ORDERED": {"loader.Loader.program", "loader.functools_classes", "loader.restore_tables"},
     "program_cache.ACTIVE": {"program_cache.start", "program_cache.stop"},
     "program_cache.VALID": {"program_cache.start", "program_cache._record", "program_cache.tracked_kind",
                             "program_cache.track_source", "program_cache.track_static", "program_cache.track_layout"},
@@ -132,10 +153,10 @@ WRITERS = {
     "program_cache.LAYOUTS": {"program_cache.start"},
     "program_cache.STATIC_MEMO": {"program_cache.track_static", "program_cache._load_memo"},
     "program_cache.MEMO_ROOT": {"program_cache._load_memo"},
-    "specs.LIBS": {"lower_module.gen_cextern", "driver.compile_program", "driver.main"},
+    "specs.LIBS": {"lower_module.gen_cextern", "driver.rewind_globals", "driver.main", "dynamic.gen_tried_back"},
     # CDLL emits ffi.load_library even without foreign symbols. Its builtin
-    # appends the same per-pass requirement as @extern; compile_program rewinds it.
-    "specs.LINKDL": {"lower_module.gen_cextern", "builtins.gen_builtin", "driver.compile_program"},
+    # appends the same per-pass requirement as @extern; the driver rewinds it (rewind_globals).
+    "specs.LINKDL": {"lower_module.gen_cextern", "builtins.gen_builtin", "driver.rewind_globals", "dynamic.gen_tried_back"},
     "specs.GLUE": {"loader.Loader.load"},
     "specs.SPECSHOW": {"templates.gen_specialize", "templates.gen_member_spec"},
     "specs.MODULES": {"driver.runtime_ir", "driver.prefer_program_ffi"},
@@ -145,11 +166,19 @@ WRITERS = {
     "union_state.KEY_VALUES": {"union_state.key_value"},
     "union_state.CONSTANT_REPS": {"union_state.join_rep"},
     "union_state.VALUE_REPS": {"union_state.join_rep"},
+    "union_state.PREFIXED": {"union_state.pkey"},
+    "ir.SLOT_FLAGS": {"ir.slot_register"},
+    "ir.SLOT_STACK": {"ir.slot_register"},
+    "ir.SLOT_NAMES": {"ir.slot_register"},
+    "ir.PARAMS": {"ir.param_name"},
+    "ir.PARAM_IDS": {"ir.param_name"},
+    "ir.ADDRESSES": {"ir.address_type"},
+    "ircheck.INNERS": {"ircheck.constraint_inner"},
+    "ircheck.FIXED_TUPLES": {"ircheck.fixed_tuple"},
 }
-# gen_verify borrows NOLABELS as out, then copies before append/extend.
-# The conservative alias scan cannot prove that control flow; this local is a
-# reviewed exception, not permission for a direct write to the shared sentinel.
-ALIASES = {("ir.NOLABELS", "ircheck.gen_verify", "out")}
+# Reviewed locals that alias a shared sentinel the conservative alias scan cannot prove
+# unwritten: none now (gen_verify collects successors in a list of its own, #1644).
+ALIASES: set[tuple[str, str, str]] = set()
 MUTATORS = {"append", "extend", "insert", "pop", "remove", "clear", "update", "setdefault",
             "sort", "reverse", "add", "discard", "popitem", "difference_update",
             "intersection_update", "symmetric_difference_update", "__setitem__", "__delitem__",

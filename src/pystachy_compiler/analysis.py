@@ -1,7 +1,7 @@
 """Analysis component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
 from src.pystachy_compiler.module import Mod
-from src.pystachy_compiler.specs import ABCS, ABCSMORE, CALLS, CTYPES, ERRNO, FUTURE, MODATTRS, MODFUNCS, MODULES, NOREF, RANGE_METHODS, RANGE_TAKERS, TYPING
+from src.pystachy_compiler.specs import ABCS, ABCSMORE, CALLS, CTYPES, ERRNO, FUTURE, MODATTRS, MODFUNCS, MODULES, NOREF, PERCENT, RANGE_METHODS, RANGE_TAKERS, TYPING
 from src.pystachy_compiler.syntax import NOKIDS, Node, comp_names, has_kind, mentions, mk, names_in, starred_target
 from src.pystachy_compiler.utils import int_fits
 
@@ -23,12 +23,13 @@ def numeric_value(n: Node, names: dict[str, bool], blocked: dict[str, bool], own
     if k == "attr":
         return len(n.kids) == 1 and n.kids[0].kind == "name" and "@" in own and n.kids[0].s == own["@"] and own.get("." + n.s, "") in ["int", "float", "bool"]
     if k == "index":
-        return len(n.kids) == 2 and n.kids[0].kind == "name" and own.get("#" + n.kids[0].s, "") == "bytes" and numeric_value(n.kids[1], names, blocked, own)
+        # (an item of a numeric list, numeric_lists: read as a number, without its object)
+        return len(n.kids) == 2 and n.kids[0].kind == "name" and (own.get("#" + n.kids[0].s, "") == "bytes" or ("[" + n.kids[0].s) in own) and numeric_value(n.kids[1], names, blocked, own)
     if k == "call":
         if len(n.kids) != 2 or n.kids[0].kind != "name":
             return False
         callee = n.kids[0].s
-        if callee == "len" and n.kids[1].kind == "name" and ("#" + n.kids[1].s) in own:
+        if callee == "len" and n.kids[1].kind == "name" and (("#" + n.kids[1].s) in own or ("[" + n.kids[1].s) in own):
             return callee not in names and callee not in blocked
         return callee in ["int", "float", "bool"] and callee not in names and callee not in blocked and numeric_value(n.kids[1], names, blocked, own)
     allowed = (k == "binop" and n.s in ["+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^"]) or (k == "unary" and n.s in ["+", "-", "~", "not"]) or k == "ifexp" or (k == "boolop" and n.s in ["and", "or"])
@@ -50,6 +51,18 @@ def numeric_statement(n: Node, names: dict[str, bool], blocked: dict[str, bool],
     if k == "assign" and len(n.kids) == 2 and n.kids[0].kind == "name" and ("#" + n.kids[0].s) in own:
         v = n.kids[1]
         return v.kind == "attr" and len(v.kids) == 1 and v.kids[0].kind == "name" and v.kids[0].s == own["@"] and own.get("." + v.s, "") == own["#" + n.kids[0].s]
+    if (k == "assign" and len(n.kids) == 2) or (k == "annassign" and len(n.kids) == 3):
+        t = n.kids[0]
+        if t.kind == "name" and own.get("[" + t.s, "") == "local":
+            # (a closed list, numeric_lists: bound to a display of numbers)
+            v = n.kids[-1]
+            return v.kind == "list" and all(numeric_value(x, names, blocked, own) for x in v.kids)
+        if k == "assign" and t.kind == "index" and len(t.kids) == 2 and t.kids[0].kind == "name" and own.get("[" + t.kids[0].s, "") == "local":
+            return numeric_value(t.kids[1], names, blocked, own) and numeric_value(n.kids[1], names, blocked, own)
+    if k == "expr" and len(n.kids) == 1 and n.kids[0].kind == "call" and len(n.kids[0].kids) == 2:
+        c = n.kids[0].kids[0]
+        if c.kind == "attr" and c.s == "append" and len(c.kids) == 1 and c.kids[0].kind == "name" and own.get("[" + c.kids[0].s, "") == "local":
+            return numeric_value(n.kids[0].kids[1], names, blocked, own)
     if noresult and k == "return":
         return len(n.kids) == 0 or (len(n.kids) == 1 and n.kids[0].kind == "None")
     if noresult and k == "expr" and len(n.kids) == 1:
@@ -79,29 +92,12 @@ def numeric_statement(n: Node, names: dict[str, bool], blocked: dict[str, bool],
         return numeric_value(n.kids[0], names, blocked, own) and all(numeric_statement(x, names, blocked, own, noresult, annotations) for x in n.kids[1:])
     if k == "for":
         it = n.kids[1]
+        if n.kids[0].kind == "name" and n.kids[0].s in names and it.kind == "name" and ("[" + it.s) in own:
+            return all(numeric_statement(x, names, blocked, own, noresult, annotations) for x in n.kids[2:])
         if n.kids[0].kind != "name" or n.kids[0].s not in names or it.kind != "call" or it.kids[0].kind != "name" or it.kids[0].s != "range":
             return False
         return "range" not in names and "range" not in blocked and 2 <= len(it.kids) <= 4 and all(numeric_value(x, names, blocked, own) for x in it.kids[1:]) and all(numeric_statement(x, names, blocked, own, noresult, annotations) for x in n.kids[2:])
     return False
-
-
-def inert_input_sites(n: Node, inputs: list[str], sites: dict[Node, bool], builtin_range: bool) -> bool:
-    # Every explicit read must be an immediate operand of a primitive calculation, comparison
-    # or a builtin range loop. Callee emission validates the chosen operations at these sites.
-    if n.kind == "name":
-        return n.s not in inputs and n.s not in ["locals", "vars", "eval", "exec", "dir"]
-    if n.kind in ["def", "lambda", "class", "subclass", "genexpr", "listcomp", "setcomp", "dictcomp", "asynccomp"]:
-        return False
-    if n.kind == "for" and builtin_range:
-        it = n.kids[1]
-        if it.kind == "call" and it.kids[0].kind == "name" and it.kids[0].s == "range" and any(a.kind == "name" and a.s in inputs for a in it.kids[1:]):
-            sites[n] = False
-            return all(inert_input_sites(a, inputs, sites, builtin_range) for a in it.kids[1:] if a.kind != "name" or a.s not in inputs) and all(inert_input_sites(k, inputs, sites, builtin_range) for k in n.kids if k is not it)
-    direct = (n.kind == "binop" and n.s in ["+", "-", "*", "/"]) or (n.kind == "cmp" and all(op in ["==", "!=", "<", "<=", ">", ">="] for op in n.s.split(",")))
-    if direct and any(a.kind == "name" and a.s in inputs for a in n.kids):
-        sites[n] = False
-        return all(inert_input_sites(a, inputs, sites, builtin_range) for a in n.kids if a.kind != "name" or a.s not in inputs)
-    return all(inert_input_sites(a, inputs, sites, builtin_range) for a in n.kids)
 
 
 def numeric_aliases(n: Node, out: dict[str, bool]) -> None:
@@ -118,6 +114,37 @@ def numeric_aliases(n: Node, out: dict[str, bool]) -> None:
             numeric_aliases(k, out)
     elif n.kind == "call" and len(n.kids) == 2 and n.kids[0].kind == "name" and n.kids[0].s in ["int", "float"]:
         numeric_aliases(n.kids[1], out)
+    elif n.kind == "index":
+        out["[]"] = True  # (an item of a list: numeric_lists, which a function may not return)
+
+
+def numeric_lists(body: list[Node], params: list[str], names: dict[str, bool], own: dict[str, str]) -> None:
+    # The function's closed numeric lists, own["[" + name] = "local": locals that each binding
+    # binds to a list display (annotated list[int] or list[float], if at all), which leave names.
+    # numeric_statement then lets the body append and store numbers to them, loop over them and
+    # read their items as numbers: none of their objects can be observed, nor can the lists
+    # leave the function, so they keep no identity companion (gen_list_id_kind)
+    seen: dict[str, bool] = {}
+    other: dict[str, bool] = {}
+    pending = list(body)
+    while len(pending) > 0:
+        st = pending.pop()
+        k = st.kind
+        bound = (k == "assign" and len(st.kids) == 2) or (k == "annassign" and len(st.kids) == 3)
+        if bound and st.kids[0].kind == "name" and st.kids[-1].kind == "list":
+            ann = st.kids[1] if k == "annassign" else None
+            if ann is None or (ann.kind == "index" and len(ann.kids) == 2 and ann.kids[0].kind == "name" and ann.kids[0].s == "list" and ann.kids[1].kind == "name" and ann.kids[1].s in ["int", "float"]):
+                seen[st.kids[0].s] = True
+            else:
+                other[st.kids[0].s] = True
+        else:
+            targets(st, other, True)
+        if k != "def" and k != "lambda" and k != "class" and k != "subclass":
+            pending.extend(st.kids)
+    for x in seen:
+        if x not in other and x in names and x not in params:
+            names.pop(x, False)
+            own["[" + x] = "local"
 
 
 def numeric_return_names(body: list[Node]) -> dict[str, bool]:
@@ -953,10 +980,17 @@ BINDERS: dict[str, bool] = {"assign": True, "annassign": True, "augassign": True
                             "global": True, "import": True, "del": True}
 
 
-def constant_writes(n: Node, count: dict[str, int]) -> None:
+def constant_writes(n: Node, count: dict[str, int], local: bool = True) -> None:
     # Count every binding in the qualified program, including module-attribute stores in other
     # modules. Local bindings with the same spelling as a main-module name conservatively count
-    # too. A global declaration or deletion excludes a name even without an accompanying store.
+    # too, except where local is False (program_writes): there a def's or class's own body counts
+    # only its global declarations. A global declaration or deletion excludes a name even without
+    # an accompanying store.
+    if not local and (n.kind == "def" or n.kind == "class" or n.kind == "subclass"):
+        if n.s != "":
+            count[n.s] = count.get(n.s, 0) + 1
+        global_decls(n, count)
+        return
     if n.kind in BINDERS:  # (no dict made at the other nodes, which bind none)
         names: dict[str, bool] = {}
         targets(n, names, False)  # (this traversal counts each walrus node itself, once)
@@ -975,7 +1009,28 @@ def constant_writes(n: Node, count: dict[str, int]) -> None:
         for nm in names:
             count[nm] = count.get(nm, 0) + 1
     for k in n.kids:
-        constant_writes(k, count)
+        constant_writes(k, count, local)
+
+
+def global_decls(n: Node, count: dict[str, int]) -> None:
+    # count each name that a global declaration in n declares, once per declaration
+    if n.kind == "global":
+        for k in n.kids:
+            count[k.s] = count.get(k.s, 0) + 1
+    for k in n.kids:
+        global_decls(k, count)
+
+
+def program_writes(mods: list[Mod]) -> dict[str, int]:
+    # constant_writes of modules mods: the bindings that keep a module global from being a
+    # constant. Lib's _pystachy_percent (PERCENT), which the loader adds where a module formats
+    # with % at run time, binds no other module's global, and no default or decorator of its
+    # binds a name: its functions' locals (fmt, key) must not keep a program's global of their
+    # spelling from being one (a format module_strs gives, fmt % vars(x) in Gen.refl_percent)
+    count: dict[str, int] = {}
+    for m in mods:
+        constant_writes(m.body, count, m.name != PERCENT)
+    return count
 
 
 def module_assigns(body: list[Node], found: dict[str, list[Node]], copies: list[Node], top: bool) -> None:
@@ -1002,9 +1057,7 @@ def module_values(mods: list[Mod], values: dict[str, Node], owners: dict[str, Mo
     # the branches of module-level if statements bind (as mypyc's rtypes.py binds
     # c_pyssize_t_rprimitive under if IS_32_BIT_PLATFORM: and else:), each binding a direct
     # assignment: its first value, and its others (alts), which guess types alike
-    count: dict[str, int] = {}
-    for m in mods:
-        constant_writes(m.body, count)
+    count = program_writes(mods)
     copies: list[Node] = []
     for m in mods:
         found: dict[str, list[Node]] = {}
@@ -1033,9 +1086,7 @@ def module_ints(mods: list[Mod], at: dict[str, int]) -> dict[str, str]:
     # Only a single, direct module-level assignment of an int literal, or a from-import of
     # another such name, qualifies. Keep the stores and all flow checks: the literal replaces
     # the value load only, so a read before initialization still raises the usual error.
-    count: dict[str, int] = {}
-    for m in mods:
-        constant_writes(m.body, count)
+    count = program_writes(mods)
     out: dict[str, str] = {}
     copies: list[Node] = []
     for m in mods:
@@ -1068,9 +1119,7 @@ def module_anns(mods: list[Mod], out: dict[str, Node]) -> None:
     # x: Final[T] = v), which nothing else binds: their annotations, by which field inference
     # types a read of the global (Gen.guess). As for module_strs, a name that any other binding
     # writes is not one.
-    count: dict[str, int] = {}
-    for m in mods:
-        constant_writes(m.body, count)
+    count = program_writes(mods)
     for m in mods:
         for st in m.body.kids:
             if st.kind == "annassign" and len(st.kids) == 3 and st.kids[0].kind == "name" and count.get(st.kids[0].s, 0) == 1:
@@ -1083,9 +1132,7 @@ def module_strs(mods: list[Mod], tuples: dict[str, list[str]]) -> dict[str, str]
     # a literal format (Gen.str_format). The name is still read, with its usual checks. Those
     # bound so to a tuple of str literals go to tuples, with its items: the attribute names
     # functools.wraps()'s assigned gives (Gen.wrap_names: WRAPPER_ASSIGNMENTS)
-    count: dict[str, int] = {}
-    for m in mods:
-        constant_writes(m.body, count)
+    count = program_writes(mods)
     out: dict[str, str] = {}
     copies: list[Node] = []
     for m in mods:
@@ -1242,6 +1289,24 @@ def complex_values(n: Node, ann: bool) -> bool:
         if complex_values(n.kids[i], a):
             return True
     return False
+
+
+def percent_values(n: Node) -> bool:
+    # may code n %-format a value that only the run time knows (Loader.program)? A % of a str
+    # literal may, and a % or %= of operands that are no number literals; not i % 2, which is
+    # arithmetic. Only reading the tree (a false True only loads the module)
+    if (n.kind == "binop" or n.kind == "augassign") and n.s == "%" and len(n.kids) == 2:
+        if n.kids[0].kind == "str" or not (number_literal(n.kids[0]) or number_literal(n.kids[1])):
+            return True
+    for k in n.kids:
+        if percent_values(k):
+            return True
+    return False
+
+
+def number_literal(n: Node) -> bool:
+    # is n an int or float literal, or one negated
+    return n.kind == "int" or n.kind == "float" or (n.kind == "unary" and n.s == "-" and len(n.kids) == 1 and number_literal(n.kids[0]))
 
 
 def object_values(n: Node) -> bool:

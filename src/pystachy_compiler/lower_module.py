@@ -9,7 +9,7 @@ from src.pystachy_compiler.ir import Data, Val
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.llvm_abi import llstr
 from src.pystachy_compiler.names import short
-from src.pystachy_compiler.specs import CLASSREC_LL, COMPLEXC, CTYPES, DYNTYPE_LL, GENCLEAN, GENCMD, GENDONE, GENNAME, GENRUN, GENSTATE, GLUE, LIBS, LINKDL, OBJECTC, RANGEC, RECURSION_BRANCH, RTDATA, RTSYM, STR_HEADER_SIZE, STRLEN_RANGE, TBAA_BYTES, TBAA_DEPTH, TBAA_DEPTH_TYPE, TBAA_FIELDS, TBAA_FLOOR, TBAA_FLOOR_TYPE, TBAA_LEN, TBAA_LIMIT, TBAA_LIMIT_TYPE, TBAA_NAMES, TBAA_SIZES
+from src.pystachy_compiler.specs import CLASSREC_LL, COMPLEXC, CTYPES, DYNTYPE_LL, GENCLEAN, GENCMD, GENDONE, GENNAME, GENRUN, GENSTATE, GLUE, LIBS, LINKDL, OBJECTC, RANGEC, RECURSION_BRANCH, RTDATA, RTSYM, RT_TBAA, RT_TBAA_TYPES, STR_HEADER_SIZE, STRLEN_RANGE, TBAA_BYTES, TBAA_DEPTH, TBAA_DEPTH_TYPE, TBAA_FIELDS, TBAA_FLOOR, TBAA_FLOOR_TYPE, TBAA_LEN, TBAA_LIMIT, TBAA_LIMIT_TYPE, TBAA_NAMES, TBAA_SIZES, rt_record_ll, rt_record_values
 from src.pystachy_compiler.utils import RtFn, float_slot, lt, runtime_decl, typestr
 
 # pystachy run on Linux, which loads the runtime as a shared library (the driver's RTSO, #704): a
@@ -217,15 +217,15 @@ def gen_tbaa_nodes(self) -> list[str]:
     # its own, a scalar type of each LLVM type of the members of the structs tagged, and the struct
     # type of each class that lays out a field tagged, with all of its struct's members at their
     # offsets (each aligned to its size, as the targets' data layouts do), after the tags
-    if len(self.tbaa) == 0:
+    if len(self.llvm.tbaa) == 0:
         return []
-    root = TBAA_FIELDS + len(self.tbaa)
+    root = TBAA_FIELDS + len(self.llvm.tbaa)
     md = [f'!{root} = !{{!"pystachy fields"}}']
     scalar: dict[str, int] = {}  # LLVM type -> its node
     node: dict[str, int] = {}  # class -> its struct's node, numbered after the scalar types
     tys: dict[str, list[str]] = {}  # and its members' types
     offs: dict[str, list[int]] = {}  # and offsets
-    for key in self.tbaa:
+    for key in self.llvm.tbaa:
         c = key[: key.rfind(" ")]
         if c not in node:
             node[c] = len(node)
@@ -243,10 +243,10 @@ def gen_tbaa_nodes(self) -> list[str]:
     for c in node:
         ms = ", ".join([f"!{scalar[tys[c][j]]}, i64 {offs[c][j]}" for j in range(len(tys[c]))])
         md.append(f'!{first + node[c]} = !{{!"{c}", {ms}}}')
-    for key in self.tbaa:
+    for key in self.llvm.tbaa:
         c = key[: key.rfind(" ")]
         k = int(key[key.rfind(" ") + 1 :])
-        md.append(f"!{self.tbaa[key]} = !{{!{first + node[c]}, !{scalar[tys[c][k]]}, i64 {offs[c][k]}}}")
+        md.append(f"!{self.llvm.tbaa[key]} = !{{!{first + node[c]}, !{scalar[tys[c][k]]}, i64 {offs[c][k]}}}")
     return md
 
 
@@ -339,32 +339,38 @@ def lower_data(d: Data) -> str:
         # a class's reflection record (reflection.py): name, qualified name and module, flags,
         # the sorted name table and the field table with their lengths (null and 0 until a site
         # needs them). Internal, and its address is the class's identity: never merged
-        r = d.refs
-        return (f"{d.name} = internal constant {CLASSREC_LL} {{ptr {r[0]}, ptr {r[1]}, ptr {r[2]}, "
-                f"i64 {d.items[0].v}, i64 {d.items[1].v}, ptr {r[3]}, i64 {d.items[2].v}, ptr {r[4]}}}, align 8")
+        words = [x.v for x in d.items]
+        return f"{d.name} = internal constant {CLASSREC_LL} {{{rt_record_values('ReflRec', d.refs, words)}}}, align 8"
     if d.kind == "classnames":
         # the names a class's objects answer to, sorted by their bytes, each with its kind
-        es: list[str] = ["{ptr, i64} {ptr " + d.refs[j] + ", i64 " + d.items[j].v + "}" for j in range(len(d.refs))]
-        return f"{d.name} = internal constant [{len(es)} x {{ptr, i64}}] [{', '.join(es)}], align 8"
+        name = rt_record_ll("ReflName")
+        es: list[str] = [name + " {ptr " + d.refs[j] + ", i64 " + d.items[j].v + "}" for j in range(len(d.refs))]
+        return f"{d.name} = internal constant [{len(es)} x {name}] [{', '.join(es)}], align 8"
     if d.kind == "dyntype":
         # a class's DynType (dynamic.py): kind, descriptor, name, O<id>, base's DynType, flags,
-        # and optional iter/next/len callbacks, as
+        # and its optional DynOps (dynops), DynRefl (dynrefl) and class object's box, as
         # runtime.c's struct DynType lays them out. Internal, and its address is the class's
         # identity to a dynamic value's box: never merged
         r = d.refs
-        it = r[3] if len(r) > 3 else "null"
-        nxt = r[4] if len(r) > 4 else "null"
-        length = r[5] if len(r) > 5 else "null"
-        desc = (f"{DYNTYPE_LL} {{i64 {d.items[0].v}, ptr {r[0]}, ptr {r[1]}, "
-                f"i64 {d.items[1].v}, ptr {r[2]}, i64 {d.items[2].v}, ptr {it}, ptr {nxt}, ptr {length}}}")
+        words = [x.v for x in d.items]
+        desc = f"{DYNTYPE_LL} {{{rt_record_values('DynType', r[:6], words)}}}"
         if len(r) == 7:
             # Only classes with a secondary role have this extra pointer.
             desc = f"{{{DYNTYPE_LL}, ptr}} {{{desc}, ptr {r[6]}}}"
         return f"{d.name} = internal constant {desc}, align 8"
+    if d.kind == "dynops":
+        # a class's protocol callbacks (dynamic.py's dyn_iteration_hooks): iter, next and len, each
+        # null where the class lacks it, as runtime.c's DynOps lays them out
+        return f"{d.name} = internal constant {rt_record_ll('DynOps')} {{{rt_record_values('DynOps', d.refs, [])}}}, align 8"
+    if d.kind == "dynrefl":
+        # a Python class's names (dynamic.py's dyn_refl): __qualname__ and __module__, as runtime.c's
+        # DynRefl lays them out (only compiled code reads them: test_lean_boundary_layouts checks the
+        # offsets). Internal, and its address is the class's identity: never merged
+        return f"{d.name} = internal constant {{ptr, ptr}} {{ptr {d.refs[0]}, ptr {d.refs[1]}}}, align 8"
     if d.kind == "dynbox":
         # a constant dynamic value (dynamic.py): its DynType and, as its payload, the address of its
         # last ref: a def's own DynType, or a str constant
-        return f"{d.name} = internal constant {{ptr, i64}} {{ptr {d.refs[0]}, i64 ptrtoint (ptr {d.refs[-1]} to i64)}}, align 8"
+        return f"{d.name} = internal constant {rt_record_ll('Dyn')} {{ptr {d.refs[0]}, i64 ptrtoint (ptr {d.refs[-1]} to i64)}}, align 8"
     if d.kind == "mpz":
         # A wide integer literal's immutable magnitude, matching mpz/mpz.c: signed
         # limb count followed by base-2**30 uint32_t digits, least significant first.
@@ -374,21 +380,22 @@ def lower_data(d: Data) -> str:
     if d.kind == "dynint":
         # an int literal's dynamic value (dynamic.py): int's DynType and the value. Internal, and
         # its address is the value's identity: never merged
-        return f"{d.name} = internal constant {{ptr, i64}} {{ptr {d.refs[0]}, i64 {d.items[0].v}}}, align 8"
+        return f"{d.name} = internal constant {rt_record_ll('Dyn')} {{ptr {d.refs[0]}, i64 {d.items[0].v}}}, align 8"
     if d.kind == "dynfloat":
         # A float literal's dynamic value: preserve the exact bits in its i64 payload and
         # retain its address as object identity, including separate positive/negative zero.
-        return f"{d.name} = internal constant {{ptr, i64}} {{ptr {d.refs[0]}, i64 {float_slot(d.items[0].v)}}}, align 8"
+        return f"{d.name} = internal constant {rt_record_ll('Dyn')} {{ptr {d.refs[0]}, i64 {float_slot(d.items[0].v)}}}, align 8"
     if d.kind == "classfields":
         # the fields of an object's __dict__ in their order: name, type descriptor, byte offset in
         # the class's layout (d.text) and that of its "is assigned" flag (-1: always assigned)
         es = []
+        field = rt_record_ll("ReflField")
         for j in range(len(d.refs) // 2):
             off = f"ptrtoint (ptr getelementptr ({d.text}, ptr null, i32 0, i32 {d.items[2 * j].v}) to i64)"
             fl = d.items[2 * j + 1].v
             flo = "-1" if fl == "-1" else f"ptrtoint (ptr getelementptr ({d.text}, ptr null, i32 0, i32 {fl}) to i64)"
-            es.append("{ptr, ptr, i64, i64} {ptr " + d.refs[2 * j] + ", ptr " + d.refs[2 * j + 1] + ", i64 " + off + ", i64 " + flo + "}")
-        return f"{d.name} = internal constant [{len(es)} x {{ptr, ptr, i64, i64}}] [{', '.join(es)}], align 8"
+            es.append(field + " {ptr " + d.refs[2 * j] + ", ptr " + d.refs[2 * j + 1] + ", i64 " + off + ", i64 " + flo + "}")
+        return f"{d.name} = internal constant [{len(es)} x {field}] [{', '.join(es)}], align 8"
     fail(f"internal error: no LLVM lowering for module data {d.kind}", 0)
     return ""
 
@@ -546,6 +553,12 @@ def lower_extern(plan: ExternDecl) -> str:
         decl = f"@ffi.fp.{x} = internal global ptr null\n@ffi.lib.{x} = private unnamed_addr constant [{len(plan.library) + 1} x i8] c\"{llstr(plan.library)}\\00\"\n@ffi.sym.{x} = private unnamed_addr constant [{len(sym) + 1} x i8] c\"{llstr(sym)}\\00\""
     return (decl + "\n" if decl != "" else "") + f"define internal {lt(plan.result)} {plan.symbol}({', '.join(ps)}) {{\n" + "\n".join(code) + "\n}"
 
+def extension_entries(funcs: dict[str, FnInfo]) -> list[FnInfo]:
+    # pystachy ext: the functions CPython sees, in the order of pyx_exports (gen_pyext): the main
+    # module's public functions, which gen_validate_module admits (tools/typed_ir_text.py's
+    # module text declares them as entries)
+    return [f for f in funcs.values() if f.mod == "" and f.cls == "" and not f.name.startswith("_") and not f.extern]
+
 def gen_validate_module(self) -> None:
     # Admit the module before the finalized typed program is exposed. These
     # source restrictions do not depend on LLVM function bodies or wrappers.
@@ -556,9 +569,7 @@ def gen_validate_module(self) -> None:
     if self.ext == "":
         return
     letter = {"int": "i", "float": "f", "bool": "b", "str": "s", "None": "n"}
-    for f in self.funcs.values():
-        if f.mod != "" or f.cls != "" or f.name.startswith("_") or f.extern:
-            continue
+    for f in extension_entries(self.funcs):
         self.line = f.node.line
         if not f.pyexport:
             self.err(f"{f.name}() is public in extension module '{self.ext}' but not @export: CPython would not see it; export it or name it _{f.name}")
@@ -598,9 +609,7 @@ def gen_pyext(self) -> list[str]:
               "  invoke void @main.init() to label %ok unwind label %lp", "ok:", "  ret ptr null"] + pad + ["  ret ptr %e", "}"])
     tab: list[str] = []
     letter = {"int": "i", "float": "f", "bool": "b", "str": "s", "None": "n"}
-    for f in self.funcs.values():
-        if f.mod != "" or f.cls != "" or f.name.startswith("_") or f.extern:
-            continue
+    for f in extension_entries(self.funcs):
         sig = "".join([letter[t] for t in [f.ret] + f.ptypes])
         o.extend([f"define internal i64 @pyx.f.{f.name}(ptr %a, ptr %err) personality ptr @pys_personality {{", "entry:",
                   "  %mark = call i64 @pys_try_mark()", "  %prev = call ptr @pys_exc_handled()", "  %depth = call i64 @pys.recursion.depth()"])
@@ -646,47 +655,48 @@ def gen_dispatch(self, op: str) -> None:
     hs = [c for c in self.hcls] if op == "eq" else []
     ns = [c for c in self.one] + [c for c in self.xobj if c not in self.one] if op == "cmp" else []
     cs = [c for c in self.ocls if op == "repr" or c in self.ocmp]
-    self.out.append(f"define {r} @pys_obj_{op}(i64 %c, {'i64 %op, ' if op == 'cmp' else ''}i64 %a, i64 %b) {{")
-    self.out.append("entry:")
-    self.out.append("  %pa = inttoptr i64 %a to ptr")
-    self.out.append("  %pb = inttoptr i64 %b to ptr")
+    self.llvm.out.append(f"define {r} @pys_obj_{op}(i64 %c, {'i64 %op, ' if op == 'cmp' else ''}i64 %a, i64 %b) {{")
+    self.llvm.out.append("entry:")
+    self.llvm.out.append("  %pa = inttoptr i64 %a to ptr")
+    self.llvm.out.append("  %pb = inttoptr i64 %b to ptr")
     cases = [f"i64 {self.ocls[c]}, label %k{self.ocls[c]}" for c in cs] + [f"i64 {-1 - self.ocls[c]}, label %h{self.ocls[c]}" for c in hs]
     cases += [f"i64 {-1 - self.ocls[c]}, label %n{self.ocls[c]}" for c in ns]
-    self.out.append(f"  switch i64 %c, label %none [{' '.join(cases)}]")
+    self.llvm.out.append(f"  switch i64 %c, label %none [{' '.join(cases)}]")
     for c in cs:
         i = self.ocls[c]
-        self.out.append(f"k{i}:")
+        symbol = c if c in self.classes else "union." + str(i)
+        self.llvm.out.append(f"k{i}:")
         if op == "repr":
-            self.out.append(f"  %r{i} = call ptr @o.repr.{c}(ptr %pa, ptr %pb)")
-            self.out.append(f"  ret ptr %r{i}")
+            self.llvm.out.append(f"  %r{i} = call ptr @o.repr.{symbol}(ptr %pa, ptr %pb)")
+            self.llvm.out.append(f"  ret ptr %r{i}")
         else:
-            self.out.append(f"  %r{i} = call i1 @o.{op}.{c}({'i64 %op, ' if op == 'cmp' else ''}ptr %pa, ptr %pb)")
-            self.out.append(f"  %z{i} = zext i1 %r{i} to i64")
-            self.out.append(f"  ret i64 %z{i}")
+            self.llvm.out.append(f"  %r{i} = call i1 @o.{op}.{symbol}({'i64 %op, ' if op == 'cmp' else ''}ptr %pa, ptr %pb)")
+            self.llvm.out.append(f"  %z{i} = zext i1 %r{i} to i64")
+            self.llvm.out.append(f"  ret i64 %z{i}")
     for c in hs:
         i = self.ocls[c]
-        self.out.append(f"h{i}:")
-        self.out.append(f"  %x{i} = call i64 @o.hash.{c}(ptr %pa)")
-        self.out.append(f"  ret i64 %x{i}")
+        self.llvm.out.append(f"h{i}:")
+        self.llvm.out.append(f"  %x{i} = call i64 @o.hash.{c}(ptr %pa)")
+        self.llvm.out.append(f"  ret i64 %x{i}")
     for c in ns:
         i = self.ocls[c]
-        self.out.append(f"n{i}:")
+        self.llvm.out.append(f"n{i}:")
         if c in self.one and c in self.xobj:
-            self.out.append(f"  %q{i} = icmp eq i64 %op, 0")
-            self.out.append(f"  br i1 %q{i}, label %ne{i}, label %xc{i}")
-            self.out.append(f"ne{i}:")
+            self.llvm.out.append(f"  %q{i} = icmp eq i64 %op, 0")
+            self.llvm.out.append(f"  br i1 %q{i}, label %ne{i}, label %xc{i}")
+            self.llvm.out.append(f"ne{i}:")
         if c in self.one:
-            self.out.append(f"  %y{i} = call i1 @o.ne.{c}(ptr %pa, ptr %pb)")
-            self.out.append(f"  %w{i} = zext i1 %y{i} to i64")
-            self.out.append(f"  ret i64 %w{i}")
+            self.llvm.out.append(f"  %y{i} = call i1 @o.ne.{c}(ptr %pa, ptr %pb)")
+            self.llvm.out.append(f"  %w{i} = zext i1 %y{i} to i64")
+            self.llvm.out.append(f"  ret i64 %w{i}")
         if c in self.one and c in self.xobj:
-            self.out.append(f"xc{i}:")
+            self.llvm.out.append(f"xc{i}:")
         if c in self.xobj:
-            self.out.append(f"  %u{i} = call i64 @o.x.{c}(i64 %op, ptr %pa, ptr %pb)")
-            self.out.append(f"  ret i64 %u{i}")
-    self.out.append("none:")
-    self.out.append("  unreachable")
-    self.out.append("}")
+            self.llvm.out.append(f"  %u{i} = call i64 @o.x.{c}(i64 %op, ptr %pa, ptr %pb)")
+            self.llvm.out.append(f"  ret i64 %u{i}")
+    self.llvm.out.append("none:")
+    self.llvm.out.append("  unreachable")
+    self.llvm.out.append("}")
 
 def gen_gen_module(self) -> list[str]:
     # what generators need of the module (docs/internals.md#generators): LLVM's coroutine
@@ -700,7 +710,7 @@ def gen_gen_module(self) -> list[str]:
         "declare i8 @llvm.coro.suspend(token, i1)", "declare ptr @llvm.coro.free(token, ptr)",
         "declare i1 @llvm.coro.end(ptr, i1)", "declare void @llvm.coro.resume(ptr)",  # (lowering's coro.ret)
         "declare void @llvm.coro.destroy(ptr)", "declare ptr @llvm.coro.promise(ptr, i32, i1)"]
-    if self.gendrops:
+    if self.llvm.gendrops:
         o.extend([
             "define internal void @pys.gen.drop(ptr %h) {",
             "entry:",
@@ -729,7 +739,7 @@ def gen_gen_module(self) -> list[str]:
             "  call void @llvm.coro.destroy(ptr %h)",
             "  ret void",
             "}"])
-    if self.gendrops_counted:
+    if self.llvm.gendrops_counted:
         # The same for a generator whose body can recur (Gen.recursionscope): its cleanup runs as
         # an active frame. An entry that fails, like an exception the cleanup lets out, is
         # reported as one raised by closing it, and the depth restored
@@ -787,11 +797,11 @@ def gen_lower_module(self) -> str:
     for ci in self.classes.values():
         if ci.name in self.tmpl:
             continue  # (a class template's objects are its specializations')
-        if ci.name == RANGEC and not self.rangeused:
+        if ci.name == RANGEC and not self.llvm.rangeused:
             continue  # (lib's class of range objects, which a program that may make one loads: of no code here)
-        if ci.name == OBJECTC and not self.objectused:
+        if ci.name == OBJECTC and not self.llvm.objectused:
             continue  # (and of object()'s objects)
-        if ci.name == COMPLEXC and not self.complexused:
+        if ci.name == COMPLEXC and not self.llvm.complexused:
             continue  # (and of complex numbers)
         hdr.append(f"%C.{ci.name} = type {{{', '.join(struct_types(ci))}}}")
     for g in self.globs:
@@ -801,7 +811,7 @@ def gen_lower_module(self) -> str:
         hdr.append(f"@pys.roots = private constant [{len(self.gcroots)} x ptr] [{roots}]")
     for d in self.consts:
         hdr.append(lower_data(d))
-    hdr.extend(self.out)
+    hdr.extend(self.llvm.out)
     hdr.extend(self.tbaa_nodes())  # (what the functions' loads and stores of fields name)
     for k in self.rtfns:
         if not (self.rtmode and self.rtfns[k].sym in self.rtdefs):
@@ -812,7 +822,7 @@ def gen_lower_module(self) -> str:
         text = lower_extern(plan)
         if text != "":
             hdr.append(text)
-    if self.coros or self.gendrops or self.gendrops_counted:
+    if self.llvm.coros or self.llvm.gendrops or self.llvm.gendrops_counted:
         hdr.extend(self.gen_module())
     if self.rtmode:
         # TBAA: a str's length and its bytes never alias (see RTL); other accesses carry no tag
@@ -822,17 +832,25 @@ def gen_lower_module(self) -> str:
         hdr.append(f"!{TBAA_LEN} = !{{!{TBAA_LEN - 2}, !{TBAA_LEN - 2}, i64 0}}")
         hdr.append(f"!{TBAA_BYTES} = !{{!{TBAA_LEN - 1}, !{TBAA_LEN - 1}, i64 0}}")
         hdr.append(f"!{STRLEN_RANGE} = !{{i64 0, i64 9223372036854775791}}")
+        # and of machine memory, an item array's word, a record's word and a record's address
+        # (RT_TBAA): a store to one changes neither of the others
+        names = ["word", "record word", "record address"]
+        tags = [RT_TBAA["rt.word"], RT_TBAA["rt.int"], RT_TBAA["rt.ptr"]]
+        for j in range(3):
+            hdr.append(f'!{RT_TBAA_TYPES + j} = !{{!"{names[j]}", !{TBAA_LEN - 3}, i64 0}}')
+        for j in range(3):
+            hdr.append(f"!{tags[j]} = !{{!{RT_TBAA_TYPES + j}, !{RT_TBAA_TYPES + j}, i64 0}}")
         return self.source_lines.finish(hdr)
     recursion = [key for key in self.rtfns if key.startswith("recursion.")]
     # (lowering stores and loads the depth itself: only the extension's entries and pys.gen.drop.counted
     # call those helpers by name)
     # (the entry helper, where an op or pys.gen.drop.counted calls it: closed recursion's checks do not;
     # a generator resume's, where a resume counts)
-    named = (["recursion.enter"] if self.entries or self.gendrops_counted else []) + (["recursion.resume"] if self.resumes_counted else []) + ["recursion.leave"] + (["recursion.depth", "recursion.restore"] if self.ext != "" or self.gendrops_counted else [])
+    named = (["recursion.enter"] if self.llvm.entries or self.llvm.gendrops_counted else []) + (["recursion.resume"] if self.llvm.resumes_counted else []) + ["recursion.leave"] + (["recursion.depth", "recursion.restore"] if self.ext != "" or self.llvm.gendrops_counted else [])
     for key in ["recursion.depth", "recursion.restore"] if self.ext != "" else []:
         if key not in recursion:
             recursion.append(key)
-    hdr.extend(recursion_ir([key for key in recursion if key in named], len(recursion) > 0, TBAA_FIELDS + len(self.tbaa), len(self.tbaa) > 0, len(self.rdpass) > 0))
+    hdr.extend(recursion_ir([key for key in recursion if key in named], len(recursion) > 0, TBAA_FIELDS + len(self.llvm.tbaa), len(self.llvm.tbaa) > 0, len(self.rdpass) > 0))
     if self.ext != "":
         return self.source_lines.finish(hdr + self.pyext())
     # pys_init gets the GC roots: main's frame address bounds the stack scan (it also

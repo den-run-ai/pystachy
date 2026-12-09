@@ -17,6 +17,7 @@ class SharedCompilerWorkflowTests(unittest.TestCase):
             ('variants.yml', 'variant', 'tools/variants.sh'),
             ('coverage.yml', 'runtime', 'tools/runtime_coverage.sh'),
             ('python-versions.yml', 'python', 'tools/python_versions.sh "$TARGET" "$COMPILER" build/verify'),
+            ('wasm-corpus.yml', 'corpus', 'python3 wasm/check_corpus.py --compiler "$COMPILER" --shard "$SHARD"'),
         ):
             with self.subTest(workflow=filename):
                 jobs = workflow(filename)['jobs']
@@ -63,13 +64,15 @@ class SharedCompilerWorkflowTests(unittest.TestCase):
         variant = workflow('variants.yml')['jobs']['variant']['strategy']['matrix']
         self.assertEqual(variant['variant'], ['opt-1 cflags-O0', 'opt-2', 'opt-3', 'opt-4', 'opt-5', 'opt-6'])
         self.assertEqual(variant['shard'], ['0/4', '1/4', '2/4', '3/4'])
+        wasm = workflow('wasm-corpus.yml')['jobs']['corpus']['strategy']['matrix']
+        self.assertEqual(wasm['shard'], [f'{index}/6' for index in range(6)])
         coverage = workflow('coverage.yml')['jobs']
         rows = coverage['runtime']['strategy']['matrix']['include']
         self.assertEqual([(row['suites'], row['shard']) for row in rows],
                          [('corpus', f'{index}/6') for index in range(6)] + [('ffi', '')])
         hosted = coverage['hosted']['strategy']['matrix']['include']
         self.assertEqual([(row['suites'], row['shard']) for row in hosted],
-                         [('corpus', f'{index}/10') for index in range(10)] + [('ffi ir', ''), ('cache unit', '')])
+                         [('corpus', f'{index}/16') for index in range(16)] + [('ffi ir', ''), ('cache unit', '')])
         self.assertNotIn('needs', coverage['hosted'])  # Hosted instrumentation stays independent.
         self.assertEqual(coverage['runtime-report']['needs'], 'runtime')
         self.assertEqual(coverage['hosted-report']['needs'], 'hosted')
@@ -92,6 +95,29 @@ class SharedCompilerWorkflowTests(unittest.TestCase):
         self.assertNotIn(pinned.rsplit('.', 1)[0], minors)
         # Every free-threaded build has its GIL build beside it.
         self.assertTrue(all(version[:-1] in versions for version in versions if version.endswith('t')))
+
+    def test_coverage_reruns_replace_parts_and_reports(self):
+        jobs = workflow('coverage.yml')['jobs']
+        for part, report, prefix in (
+            ('hosted', 'hosted-report', 'coverage'),
+            ('runtime', 'runtime-report', 'runtime-coverage'),
+        ):
+            with self.subTest(coverage=part):
+                self.assertEqual(jobs[report]['needs'], part)
+                self.assertNotIn('if', jobs[report])  # Failed parts must not produce a report.
+                for name, artifact in ((part, prefix + '-part-${{ strategy.job-index }}'),
+                                       (report, prefix)):
+                    uploads = [step['with'] for step in jobs[name]['steps']
+                               if step.get('uses', '').startswith('actions/upload-artifact@')]
+                    self.assertEqual(len(uploads), 1)
+                    self.assertEqual(uploads[0]['name'], artifact)
+                    self.assertEqual(uploads[0]['overwrite'], 'true')
+                    self.assertEqual(uploads[0]['if-no-files-found'], 'error')
+                downloads = [step['with'] for step in jobs[report]['steps']
+                             if step.get('uses', '').startswith('actions/download-artifact@')]
+                self.assertEqual(downloads, [{'pattern': prefix + '-part-*',
+                                             'path': 'build/' + prefix + '/parts',
+                                             'merge-multiple': 'true'}])
 
     def test_scripts_continue_to_build_private_configuration_specific_runtimes(self):
         variant = (ROOT / 'tools/variants.sh').read_text()

@@ -1,4 +1,6 @@
 # pystachy: python-int
+# Every module of a program that uses dynamic Any tracks numeric identity
+# (docs/dynamic-any.md#identity-scope): a number keeps its object across modules, as in CPython.
 # The inverse module arrangement: promoting entry code calls a dynamic helper.
 from any_wide_bridge import box, describe, same
 

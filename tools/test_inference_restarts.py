@@ -1,4 +1,5 @@
-"""The bootstrap's one-attempt check and the tool that names inference restarts."""
+"""The bootstrap's one-attempt check and the tool that names and records inference restarts."""
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -26,6 +27,18 @@ def run(names: list[str], ids: dict[int, bool]) -> None:
 run(["a"], {1: True})
 """
 RENAMED = REUSED.replace("for k in ids:\n        seen[k]", "for n in ids:\n        seen[n]")
+# A field that its class's declaration types int, given a str: declared before any body is
+# compiled, so no body holds its first read and the program is compiled again (#1804)
+WIDENED = """\
+class Box:
+    def __init__(self) -> None:
+        self.v = 0
+
+
+b = Box()
+b.v = "x"
+print(b.v)
+"""
 
 # A stand-in for a bootstrap stage: FAKE_ATTEMPTS attempt records, a message and FAKE_STATUS.
 FAKE = """#!/bin/sh
@@ -92,20 +105,209 @@ class InferenceRestarts(unittest.TestCase):
             return subprocess.run([sys.executable, str(TOOL), str(program)], cwd=ROOT, env=environment(),
                                   capture_output=True, text=True, timeout=120)
 
-    def test_names_the_join_and_the_error_that_restarted(self):
-        result = self.restarts(REUSED)
+    def test_library_imports_need_one_attempt(self):
+        # (a restart in lib/ compiles every program that imports it twice: threading's _RLock.acquire
+        # returned 1 and then a bool, a join each program found again, #1804)
+        for module in ("threading", "logging"):
+            with self.subTest(module=module):
+                result = self.restarts(f"import {module}\n")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, "1 inference attempt\n")
+
+    def test_names_the_join_that_restarted(self):
+        result = self.restarts(WIDENED)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         lines = result.stdout.splitlines()
         self.assertEqual(len([line for line in lines if line.startswith("restart ")]), 1, result.stdout)
-        self.assertRegex(lines[0], r"^restart 1: Rejoin after .*/program\.py:7: ")
-        self.assertRegex(lines[1], r"^  join \S*run\|k: union\[int,str\]$")
+        # (the join's first read is prepare's, in a declaration: the next attempt starts at mark A)
+        self.assertRegex(lines[0], r"^restart 1 \(a round from mark A\): Rejoin")
+        self.assertEqual(lines[1], "  join field:Box.v: union[int,str]")
         self.assertEqual(lines[-1], "2 inference attempts")
+
+    def test_a_join_normalizing_read_restarts_from_prepare(self):
+        # (prepare's normalizing reads the storage join of a recursive alias's Callable: each next
+        # attempt normalizes again, as it would make the alias's members otherwise, #1908; the
+        # joins its code finds take four)
+        program = ROOT / "tests/programs/classes/builtin_subclass_storage_callable_recursive_alias.py"
+        result = self.restarts(program.read_text())
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual([line for line in lines if line.startswith("restart ")],
+                         [f"restart {i}: Rejoin" for i in range(1, 5)], result.stdout)
+        self.assertEqual(lines[-1], "5 inference attempts")
+
+    def test_a_join_its_function_found_and_read_first_compiles_once(self):
+        # (run found k's join and made its first read: run alone is compiled again, joins_again)
+        result = self.restarts(REUSED)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, "1 inference attempt\n")
+
+    def test_library_cursors_need_no_join(self):
+        # (lib's decimal format spec and the json_repair port's number scan annotate the locals and
+        # field that their promoting modules widen to a promoting int: inference found each only by
+        # compiling every program that reaches them a second time, #1804)
+        result = self.restarts('from decimal import Decimal\nprint(format(Decimal("1.25"), ">8.1f"))\n')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, "1 inference attempt\n")
+        repair = subprocess.run([sys.executable, str(TOOL), "tests/programs/apps/port_json_repair_depth.py"], cwd=ROOT,
+                                env=environment(PYSTACHY_PATH=str(ROOT / "ports")), capture_output=True, text=True,
+                                timeout=300)
+        self.assertRegex(repair.stdout, r"\d+ inference attempts?\n$", repair.stdout + repair.stderr)
+        self.assertNotIn(" join ", repair.stdout)
 
     def test_distinct_names_need_one_attempt(self):
         # (the negative control: the same program with the second loop's variable renamed)
         result = self.restarts(RENAMED)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout, "1 inference attempt\n")
+
+
+class CorpusRecord(unittest.TestCase):
+    def record(self, sources):
+        with tempfile.TemporaryDirectory() as directory:
+            names = []
+            for name, source in sources.items():
+                (Path(directory) / name).write_text(textwrap.dedent(source))
+                names.append(str(Path(directory) / name))
+            out = Path(directory) / "rec.json"
+            result = subprocess.run([sys.executable, str(TOOL), "--record", str(out), "--jobs", "2"] + names,
+                                    cwd=ROOT, env=environment(), capture_output=True, text=True, timeout=300)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            rec = json.loads(out.read_text())
+            return {Path(name).name: rec[name] for name in names}, result.stdout
+
+    def test_records_each_restart_and_the_final_state(self):
+        rec, summary = self.record({"widened.py": WIDENED, "reused.py": REUSED, "renamed.py": RENAMED,
+                                    "bad.py": "x: int = 'a'\n"})
+        widened, reused, renamed, bad = rec["widened.py"], rec["reused.py"], rec["renamed.py"], rec["bad.py"]
+        self.assertEqual((widened["status"], widened["attempts"]), (0, 2))
+        self.assertEqual([found["cause"] for found in widened["restarts"]], ["join"])
+        [(key, value)] = widened["restarts"][0]["joins"].items()
+        self.assertEqual((key, value), ("field:Box.v", "union[int,str]"))
+        # (its first read was made while declaring Box, before any function: compiled again)
+        self.assertEqual(widened["restarts"][0]["first_reads"][key].split(" ")[0], "prepare")
+        # (the last attempt compiled with the join it found as a hint, and nothing else)
+        self.assertEqual(widened["final"]["joins"], {key: value})
+        self.assertEqual(widened["final"]["declines"], [])
+        self.assertEqual(len(widened["seconds"]), 2)
+        # (the attempt after it was a round from mark A: normalizing kept, the rest compiled again)
+        self.assertEqual((widened["restarts"][0]["round"], widened["mark_rounds"]), (True, 1))
+        # (run found k's join and made its first read: compiled again in place, joins_again)
+        self.assertEqual((reused["status"], reused["attempts"], reused["restarts"]), (0, 1, []))
+        [(key, value)] = reused["final"]["joins"].items()
+        self.assertRegex(key, r"run\|k$")
+        self.assertEqual(value, "union[int,str]")
+        self.assertEqual((renamed["status"], renamed["attempts"], renamed["restarts"]), (0, 1, []))
+        self.assertEqual(renamed["final"]["joins"], {})
+        self.assertEqual(bad["status"], 1)
+        self.assertIn(": error: ", bad["error"])
+        self.assertIn("4 programs, 1 restarted, 1 restarts", summary)
+        self.assertIn("      1 join", summary)
+        self.assertIn("of them 1 rounds from mark A, 0 from the start", summary)
+
+    def test_handlers_load_again_in_the_first_attempt(self):
+        # (a load that keeps optional imports' except clauses loads the program again before any of
+        # it compiles, driver.load_program: no restart. Where the program then does not compile, the
+        # trial ends and it compiles from the start keeping none, as before; here after a round
+        # from mark A for a join its code found)
+        optional = ROOT / "tests/programs/optional"
+        rec, summary = self.record({name: (optional / name).read_text()
+                                    for name in ("optional_subclass_call.py", "optional_subclass_fallback.py")})
+        kept, fallback = rec["optional_subclass_call.py"], rec["optional_subclass_fallback.py"]
+        self.assertEqual((kept["status"], kept["attempts"], kept["restarts"]), (0, 1, []))
+        self.assertEqual(len(kept["final"]["handlers"]), 3)
+        self.assertEqual((fallback["status"], fallback["attempts"]), (0, 3))
+        self.assertEqual([found["cause"] for found in fallback["restarts"]], ["join", "handlers-failed"])
+        self.assertEqual(fallback["final"]["handlers"], [])
+        self.assertIn("2 programs, 1 restarted, 2 restarts", summary)
+        self.assertIn("1 loaded again in their first attempt to keep optional-import handlers", summary)
+        # (and by the driver's own count, not the tool's: one Gen, two loads)
+        count = textwrap.dedent("""
+            import sys
+            sys.path.insert(0, sys.argv[1])
+            from src.pystachy_compiler import diagnostics, driver
+            made, loads = [], []
+            attempt_gen, program = driver.attempt_gen, driver.Loader.program
+            driver.attempt_gen = lambda *args: made.append(1) or attempt_gen(*args)
+            driver.Loader.program = lambda *args: loads.append(1) or program(*args)
+            path = sys.argv[2]
+            diagnostics.SRC = path
+            driver.compile_program(path, open(path).read(), driver.program_dirs(path, sys.argv[1]), "")
+            print(len(made), len(loads))
+        """)
+        result = subprocess.run([sys.executable, "-c", count, str(ROOT), str(optional / "optional_subclass_call.py")],
+                                cwd=ROOT, env=environment(), capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.stdout, "1 2\n", result.stdout + result.stderr)
+
+    def test_oracle_compiles_once_from_the_final_facts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            names = []
+            for name, text in (("widened.py", WIDENED), ("renamed.py", RENAMED)):
+                (Path(directory) / name).write_text(text)
+                names.append(str(Path(directory) / name))
+            out = Path(directory) / "oracle.json"
+            result = subprocess.run([sys.executable, str(TOOL), "--oracle", str(out), "--jobs", "2"] + names,
+                                    cwd=ROOT, env=environment(), capture_output=True, text=True, timeout=300)
+            rec = json.loads(out.read_text())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        widened, renamed = rec[names[0]], rec[names[1]]
+        self.assertEqual((widened["attempts"], widened["seeded_attempts"], widened["same"]), (2, 1, True))
+        [(key, value)] = widened["facts"]["hints"].items()
+        self.assertEqual((key, value), ("field:Box.v", "union[int,str]"))
+        self.assertEqual(renamed, {"status": 0, "attempts": 1})
+        self.assertEqual(result.stdout.splitlines()[:2], [
+            "2 programs, 1 restarted",
+            "1 of 1 compile once from their final facts to the same IR",
+        ])
+
+    def test_oracle_reports_a_failed_restart_and_fails_an_unfinished_comparison(self):
+        import importlib.util
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("inference_restarts_tool", TOOL)
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        same = {"status": 0, "attempts": 2, "seeded_attempts": 1, "same": True}
+        cases = {
+            # (a program rejected after a restart has nothing to compare: reported, not a crash)
+            "failed": ({"a.py": same, "b.py": {"status": 1, "attempts": 2}}, False),
+            # (a comparison that timed out or crashed is no evidence: the oracle fails)
+            "timeout": ({"a.py": same, "b.py": {"status": "timeout"}}, True),
+            "crashed": ({"a.py": same, "b.py": {"status": "crashed", "error": "boom"}}, True),
+        }
+        for label, (results, wrong) in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as directory:
+                with patch.object(tool, "oracle_file", lambda name, timeout, results=results: results[name]):
+                    lines, failed = tool.oracle(str(Path(directory) / "oracle.json"), list(results), 1, 60)
+                self.assertEqual(failed, wrong, lines)
+                self.assertIn("1 of 1 compile once from their final facts to the same IR", lines)
+                self.assertTrue(any("b.py" in line for line in lines), lines)
+
+    def test_compare_fails_only_where_a_program_needs_more_attempts(self):
+        def run(attempts, joins, rounds=0):
+            restarts = [{"cause": "join", "round": i < rounds} for i in range(attempts - 1)]
+            return {"status": 0, "attempts": attempts, "seconds": [0.1] * attempts, "restarts": restarts,
+                    "final": {"joins": joins, "declines": []}}
+
+        base = {"a.py": run(1, {}), "b.py": run(3, {"k": "union[int,str]"}), "c.py": run(2, {"k": "int+"})}
+        head = {"a.py": run(2, {"k": "int+"}), "b.py": run(1, {"k": "union[int,str]"}), "c.py": run(2, {"k": "int+"}, 1)}
+        with tempfile.TemporaryDirectory() as directory:
+            paths = []
+            for name, rec in (("base", base), ("head", head)):
+                paths.append(Path(directory) / f"{name}.json")
+                paths[-1].write_text(json.dumps(rec))
+            worse = subprocess.run([sys.executable, str(TOOL), "--compare", str(paths[0]), str(paths[1])],
+                                   cwd=ROOT, env=environment(), capture_output=True, text=True, timeout=60)
+            same = subprocess.run([sys.executable, str(TOOL), "--compare", str(paths[1]), str(paths[1])],
+                                  cwd=ROOT, env=environment(), capture_output=True, text=True, timeout=60)
+        self.assertEqual(worse.returncode, 1, worse.stdout + worse.stderr)
+        self.assertEqual(worse.stdout.splitlines(), [
+            "a.py: more attempts 1 -> 2 (join)",
+            "a.py: final joins changed",
+            "b.py: fewer attempts 3 -> 1",
+            "c.py: rounds from mark A 0 -> 1 of 1 restarts",
+        ])
+        self.assertEqual(same.returncode, 0, same.stdout + same.stderr)
+        self.assertEqual(same.stdout, "no program's attempts or final state changed\n")
 
 
 if __name__ == "__main__":

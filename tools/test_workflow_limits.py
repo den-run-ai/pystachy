@@ -1,4 +1,8 @@
-"""Cap PRs below 20 jobs, AOT at four shards, other groups at two, and jobs at 15 minutes."""
+"""Cap PRs below 20 jobs, AOT at four shards, other groups at two, and jobs at 15 minutes.
+
+Also keep pull_request_target out of every workflow: GitHub blocks it by default in public
+repositories from 2 December 2026, so a check that such a workflow reports never arrives.
+"""
 
 import ast
 from collections import Counter
@@ -216,7 +220,7 @@ class BudgetTests(unittest.TestCase):
 
     def test_budget_sums_workflows_and_both_pr_event_types(self):
         found = self.workflow()
-        found["target.yml"] = {"on": "pull_request_target", "jobs": {"dco": {}}}
+        found["target.yml"] = {"on": "pull_request_target", "jobs": {"metadata": {}}}
         self.assertEqual(sum(require_pr_budget(found).values()), 2)
         found["target.yml"]["on"] = list(PR_EVENTS)
         self.assertEqual(sum(require_pr_budget(found).values()), 3)
@@ -299,6 +303,23 @@ class LimitTests(unittest.TestCase):
     def test_worst_case_pr_job_and_worker_budget(self):
         self.assertTrue(require_pr_budget(workflows()))
 
+    def test_no_workflow_uses_pull_request_target(self):
+        # Brownout runs of the trigger ended in startup_failure without running a job (#1190).
+        found = workflows()
+        self.assertIn("submissions.yml", found)
+        self.assertEqual(sorted(name for name, workflow in found.items()
+                                if "pull_request_target" in workflow.get("on", [])), [])
+
+    def test_retired_dco_keeps_its_skipped_compatibility_check(self):
+        workflow = workflows()["dco.yml"]
+        self.assertEqual(workflow["on"], {"pull_request": {"types": ["opened", "synchronize", "reopened"]}})
+        self.assertEqual(workflow["permissions"], {"contents": "read"})
+        self.assertEqual(list(workflow["jobs"]), ["dco"])
+        job = workflow["jobs"]["dco"]
+        self.assertEqual(job["name"], "DCO certified (fork pull requests)")
+        self.assertEqual(selected_rows(job, job["if"], "pull_request"), [])
+        self.assertEqual(require_pr_budget({"dco.yml": workflow}), {"dco.yml/pull_request/dco": 1})
+
     def test_gc_identity_and_jit_jobs_are_separate_only_in_full_verification(self):
         job = workflows()["ci.yml"]["jobs"]["verification"]
         groups = {f"gc-{kind}-{shard}" for kind in ("ir", "jit") for shard in (0, 1)}
@@ -316,11 +337,16 @@ class LimitTests(unittest.TestCase):
                               env={**os.environ, "VERIFY_PROFILE": "full"},
                               check=True, capture_output=True, text=True, timeout=10).stdout
         groups = {line.split()[0] for line in plan.splitlines()} - {"all", "bootstrap"}
+        # (but the back-out checks, which compare the hosted frontend's IR and state: x86-64 runs
+        # them alone, and the aarch64 merge leaves them out, merge_verification.X86_ONLY_GROUPS)
+        alone = {f"backout-{index}" for index in range(8)}
+        self.assertLessEqual(alone, groups)
         job = workflows()["ci.yml"]["jobs"]["verification"]
         for event in ("push", "workflow_dispatch"):
             with self.subTest(event=event):
                 self.assertCountEqual([(row["machine"], row["group"]) for row in matrix_rows(job, event)],
-                                      itertools.product(("x86_64", "aarch64"), groups))
+                                      [(machine, group) for machine, group in itertools.product(("x86_64", "aarch64"), groups)
+                                       if machine == "x86_64" or group not in alone])
         pr_groups = {row["group"] for row in matrix_rows(job, "pull_request")}
         self.assertFalse({"python-free-3", "ubsan-4"} & pr_groups)
 
@@ -343,8 +369,46 @@ class LimitTests(unittest.TestCase):
         self.assertNotIn("pull_request", workflows()["performance.yml"]["on"])
         self.assertNotIn("distribution", jobs)
 
-    def test_lint_overlaps_check_fast_lint_and_both_control_suites_on_every_event(self):
-        # The three longest suites run at once, so Lint keeps headroom under 15 minutes (#1525).
+    def test_only_intel_macos_selects_the_qualified_temporary_bootstrap_tier(self):
+        found = workflows()
+        for filename, name, smoke in (("install.yml", "smoke", "tools/install_smoke.py"),
+                                      ("release.yml", "binaries", "tools/release_smoke.py")):
+            with self.subTest(workflow=filename):
+                job = found[filename]["jobs"][name]
+                self.assertEqual(job["timeout-minutes"], "15")
+                if filename == "install.yml":
+                    # The Intel first stage runs in its own job (#1767); the smoke job
+                    # finishes that bootstrap and builds the others whole at the default tier.
+                    stage1 = found[filename]["jobs"]["stage1"]
+                    self.assertEqual(stage1["runs-on"], "macos-15-intel")
+                    self.assertEqual(stage1["timeout-minutes"], "15")
+                    self.assertNotIn("continue-on-error", stage1)
+                    self.assertEqual(job["needs"], "stage1")
+                    first = [step for step in stage1["steps"] if "BOOTSTRAP_AOT_OPT" in step.get("env", {})]
+                    self.assertEqual(len(first), 1)
+                    self.assertEqual(first[0]["env"]["BOOTSTRAP_AOT_OPT"], "0")
+                    self.assertIn("make stage1", first[0]["run"].splitlines())
+                    self.assertFalse([step for step in job["steps"] if "BOOTSTRAP_AOT_OPT" in step.get("env", {})])
+                    steps = [step for step in job["steps"] if "BOOTSTRAP_STAGE1" in step.get("env", {})]
+                    self.assertEqual(len(steps), 1)
+                    self.assertEqual(steps[0]["env"]["BOOTSTRAP_STAGE1"],
+                                     "${{ matrix.os == 'macos-15-intel' && 'reuse' || '' }}")
+                else:
+                    steps = [step for step in job["steps"] if "BOOTSTRAP_AOT_OPT" in step.get("env", {})]
+                    self.assertEqual(len(steps), 1)
+                    self.assertEqual(steps[0]["env"]["BOOTSTRAP_AOT_OPT"],
+                                     "${{ matrix.os == 'macos-15-intel' && '0' || '2' }}")
+                bootstrap = steps[0]
+                self.assertIn("make", bootstrap["run"].splitlines())
+                self.assertNotIn("continue-on-error", bootstrap)
+                self.assertNotIn("continue-on-error", job)
+                commands = "\n".join(step.get("run", "") for step in job["steps"])
+                self.assertIn(smoke, commands)
+                self.assertIn("make test-install", commands)
+
+    def test_lint_overlaps_check_fast_lint_control_suites_and_queued_tasks_on_every_event(self):
+        # The three longest suites start first; every other command queues behind them on the
+        # runner's four CPUs, so Lint keeps headroom under 15 minutes (#1525).
         steps = workflows()["lint.yml"]["jobs"]["lint"]["steps"]
         controls = [step for step in steps if "test_*verif*.py" in step.get("run", "")]
         self.assertEqual(len(controls), 1)
@@ -354,9 +418,24 @@ class LimitTests(unittest.TestCase):
         commands = "\n".join(step.get("run", "") for step in steps)
         for pattern in ("test_*verif*.py", "test_compiler_state*.py", "check-fast", "check-recordings"):
             self.assertEqual(commands.count(pattern), 1, pattern)
-        self.assertEqual(control["run"].splitlines(), [
-            "python3 -m unittest discover -s tools -p test_lint_controls.py",
-            "python3 tools/lint_controls.py --make 'check-fast lint' 'test_*verif*.py' 'test_compiler_state*.py'",
+        lines = control["run"].splitlines()
+        self.assertEqual(lines[0], "python3 -m unittest discover -s tools -p test_lint_controls.py")
+        self.assertEqual(lines[-1], "python3 tools/lint_controls.py --make 'check-fast lint' --jobs 4 "
+                                    "\"${tasks[@]}\" 'test_*verif*.py' 'test_compiler_state*.py'")
+        # Nothing runs after the queue, so no command escapes its overlap or its failure.
+        self.assertIs(steps[-1], control)
+        queued = lines[lines.index("done <<'TASKS'") + 1:lines.index("TASKS")]
+        expected = [line for line in queued if line and not line.startswith("#")]
+        self.assertEqual(expected[0], "make check-recordings")
+        self.assertEqual(len(expected), len(set(expected)))
+        # Run the step's own reader with a stand-in python3: each queued line is one --task.
+        script = "python3() { printf '%s\\n' \"$@\"; }\n" + "\n".join(lines[1:]) + "\n"
+        result = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True,
+                                check=True, timeout=10)
+        self.assertEqual(result.stdout.splitlines(), [
+            "tools/lint_controls.py", "--make", "check-fast lint", "--jobs", "4",
+            *(arg for task in expected for arg in ("--task", task)),
+            "test_*verif*.py", "test_compiler_state*.py",
         ])
         # check-fast's Lean boundary tests still require the checker that Lint built first.
         self.assertEqual(control["env"]["LEAN_BOUNDARY_REQUIRED"],
@@ -372,7 +451,7 @@ class LimitTests(unittest.TestCase):
         control = controls[0]
         self.assertEqual(job["env"]["PYSTACHY_LLVM"], "/usr/lib/llvm-18/bin")
         self.assertEqual(control["run"].splitlines(), [
-            "sudo apt-get update && sudo apt-get install -y libclang-rt-18-dev",
+            "tools/setup.sh --sanitizer",
             "python3 -m unittest discover -s tools -p test_runtime_asan.py -v",
         ])
         for event in ("pull_request", "push", "workflow_dispatch"):
@@ -429,7 +508,7 @@ class LimitTests(unittest.TestCase):
         self.assertEqual(len(controls), 2)
         self.assertEqual(controls[0]["run"], controls[1]["run"])
         command = controls[0]["run"]
-        self.assertTrue(command.startswith("sudo apt-get update\nsudo apt-get install -y libclang-rt-18-dev\n"))
+        self.assertTrue(command.startswith("tools/setup.sh --sanitizer\n"))
         self.assertIn('PYSTACHY_CACHE_TEST_LLVM="$PYSTACHY_LLVM" python3 -', command)
         self.assertIn("<<'PY'\n", command)
         script, native = command.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)
@@ -454,30 +533,79 @@ class LimitTests(unittest.TestCase):
                                       [unittest.mock.call("tools", pattern=name) for name in expected])
 
     def test_runtime_setup_failures_stop_before_controls(self):
-        job = workflows()["ci.yml"]["jobs"]["verification"]
-        control = next(step for step in job["steps"] if "test_runtime_*.py" in step.get("run", ""))
-        setup = control["run"].split("PYSTACHY_CACHE_TEST_LLVM=", 1)[0]
+        found = workflows()
+        steps = [step for workflow in ("ci.yml", "install.yml") for job in found[workflow]["jobs"].values()
+                 for step in job["steps"] if step.get("run", "").startswith("tools/setup.sh --sanitizer\n")
+                 or step.get("run") == "tools/setup.sh --sanitizer"]
+        # Runtime controls in verification and pr-variants, generated ASan, and the netio smoke.
+        self.assertEqual(len(steps), 4)
+        for workflow in found.values():
+            for job in workflow["jobs"].values():
+                for step in job.get("steps", []):
+                    self.assertNotIn("install -y libclang-rt-18-dev", step.get("run", ""))
+        for step in steps:
+            setup = step["run"].split("PYSTACHY_CACHE_TEST_LLVM=", 1)[0].split("python3 -m", 1)[0]
+            self.assertEqual(setup.splitlines()[0], "tools/setup.sh --sanitizer")
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "tools").mkdir()
+                fake = root / "tools" / "setup.sh"
+                fake.write_text('#!/bin/sh\nprintf "setup %s\\n" "$*" >> calls\nexit "$SETUP_STATUS"\n')
+                fake.chmod(0o755)
+                for status in (23, 0):
+                    with self.subTest(step=step.get("name"), status=status):
+                        (root / "calls").write_text("")
+                        completed = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c",
+                                                    setup.rstrip("\n") + '\nprintf "controls\\n" >> calls\n'],
+                                                   cwd=root, env=dict(os.environ, SETUP_STATUS=str(status)),
+                                                   capture_output=True, text=True, timeout=10)
+                        self.assertEqual(completed.returncode, status, completed.stderr)
+                        expected = ["setup --sanitizer"] + ([] if status else ["controls"])
+                        self.assertEqual((root / "calls").read_text().splitlines(), expected)
+
+    @unittest.skipUnless(os.uname().sysname == "Linux", "tools/setup.sh uses apt on Linux")
+    def test_setup_reaches_apt_only_for_missing_packages_of_its_mode(self):
+        # Sanitizer groups must not wait on an apt mirror for BLAS packages or a runtime the image has.
+        verification = workflows()["ci.yml"]["jobs"]["verification"]
+        toolchain = next(step for step in verification["steps"] if step.get("name") == "LLVM 18 toolchain")
+        self.assertIn("ubsan-[0-4]|safety-1) tools/setup.sh --sanitizer ;;", toolchain["run"])
+        base = ["git", "make", "python3"]
+        runtime = ["libclang-rt-18-dev"]
+        blas = ["libblas3", "libopenblas0-pthread"]
+
+        def apt(packages):
+            return ["update", "install -y --no-install-recommends " + " ".join(packages)]
+        cases = [
+            ("--minimal", base, 0, []),
+            ("--sanitizer", base + runtime, 0, []),
+            ("--sanitizer", base, 0, apt(runtime)),
+            ("--verify", base + runtime, 0, apt(blas)),
+            ("--verify", base, 0, apt(runtime + blas)),
+            ("--verify", base + runtime + blas, 0, []),
+            ("--sanitizer", base, 1, ["update"] * 3),
+        ]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            log = root / "calls"
-            sudo = root / "sudo"
-            sudo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$SETUP_LOG"\n'
-                            'if [ "$2" = "$FAIL_STAGE" ]; then exit 23; fi\nexit 0\n')
-            sudo.chmod(0o755)
-            for stage in ("update", "install", ""):
-                with self.subTest(stage=stage):
+            fakes = {
+                "dpkg-query": 'case " $INSTALLED " in *" $4 "*) printf "install ok installed" ;; *) exit 1 ;; esac\n',
+                "apt-get": 'printf "%s\\n" "$*" >> "$APT_LOG"\n[ "$1" != update ] || [ -z "$APT_FAIL" ]\n',
+                "sudo": 'exec "$@"\n',
+                "sleep": "exit 0\n",
+            }
+            for tool in ("clang", "opt", "lli", "llvm-link", "llvm-as"):
+                fakes[tool] = 'echo "LLVM version 18.1.3"\n'
+            for name, body in fakes.items():
+                (root / name).write_text("#!/bin/sh\n" + body)
+                (root / name).chmod(0o755)
+            log = root / "apt"
+            for mode, installed, status, expected in cases:
+                with self.subTest(mode=mode, installed=installed, status=status):
                     log.write_text("")
-                    env = dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"],
-                               SETUP_LOG=str(log), FAIL_STAGE=stage)
-                    completed = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c",
-                                                setup + 'printf "controls\\n" >> "$SETUP_LOG"\n'],
-                                               env=env, capture_output=True, text=True, timeout=10)
-                    self.assertEqual(completed.returncode, 23 if stage else 0, completed.stderr)
-                    expected = ["apt-get update"]
-                    if stage != "update":
-                        expected.append("apt-get install -y libclang-rt-18-dev")
-                    if not stage:
-                        expected.append("controls")
+                    env = dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"], PYSTACHY_LLVM=directory,
+                               INSTALLED=" ".join(installed), APT_LOG=str(log), APT_FAIL="1" if status else "")
+                    completed = subprocess.run(["sh", str(ROOT / "tools" / "setup.sh"), mode], env=env,
+                                               capture_output=True, text=True, timeout=30)
+                    self.assertEqual(completed.returncode, status, completed.stderr)
                     self.assertEqual(log.read_text().splitlines(), expected)
 
     def test_pinned_typing_dependency_follows_full_widening_owner(self):

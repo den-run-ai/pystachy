@@ -1,0 +1,21 @@
+{1, 2, 3} frozenset({2, 3, 4}) set() frozenset() {1, 2, 3}|frozenset({2, 3, 4}) {1, 2, 3} 35
+True True True False
+True True False False
+True False True True
+set frozenset frozenset True True False
+True True True False set builtins
+set_iterator 1 2 3 done set_iterator
+TypeError: unhashable type: 'set'
+TypeError: unsupported format string passed to set.__format__
+TypeError: 'set' object is not subscriptable
+TypeError: 'set' object does not support item assignment
+TypeError: 'set' object doesn't support item deletion
+TypeError: 'set' object is not reversible
+TypeError: bad operand type for unary -: 'set'
+TypeError: bad operand type for abs(): 'frozenset'
+TypeError: int() argument must be a string, a bytes-like object or a real number, not 'set'
+TypeError: float() argument must be a string or a real number, not 'frozenset'
+TypeError: 'set' object is not subscriptable
+TypeError: unsupported format string passed to frozenset.__format__
+True False True yes 3 0 True
+[exit 0]

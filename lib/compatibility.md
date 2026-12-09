@@ -676,6 +676,10 @@ and `reversed()`. Iteration reads live items and rejects endpoint mutations, whi
 snapshots when item comparison callbacks mutate a queue. Searches (`count`, `index`,
 containment and `remove`) read live items and detect structural mutations with
 CPython's operation-specific errors; same-size replacements are preserved.
+`deque.copy()` and `Counter.copy()` construct the object's exact subclass and retain
+shallow element aliases; their inherited representations name that subclass. A deque's
+iterator reads its stored items even when a subclass overrides `__len__` or `__getitem__`
+([copy tests](../tests/programs/library/lib_collections_copy_subclass_deque.py)).
 
 The mappings hold dicts rather than derive from `dict`; `isinstance(x, dict)` and
 `isinstance(x, collections.abc.Mapping)` are true all the same, as CPython's are. They support indexing,
@@ -705,19 +709,37 @@ the counts; a `defaultdict`'s also replaces `default_factory`).
   key. `__missing__`, a writable `default_factory`, `copy`, `|` and `|=` follow
   the C type: `|` takes a dict or another of these mappings, raising CPython's
   `TypeError` for `None` and builtin values that are not, and `|=` also pairs.
+  A dict on the left of `|` makes a defaultdict of the right operand's factory,
+  as CPython's reflected method does
+  ([test](../tests/programs/library/lib_collections_dict_or.py)). The constructor,
+  `update()`, `copy()`, `|` and `|=` take the items of a dict of the defaultdict's key
+  and value types, or of another defaultdict's of them (not a subclass's, which go in
+  through its `keys()` and `__getitem__`), with the hashes that it stores,
+  as CPython's `dict_merge` does, so that no key's `__hash__` runs again
+  ([test](../tests/programs/library/lib_collections_defaultdict_hashes.py)); the items
+  of a dict of other types (`int` values for `Optional[int]` ones) and of an `Any`
+  value go in key by key, each hashed
+  ([deviation](../tests/deviations/lib_collections_mapping_hashes.py)).
   The repr names a builtin class given to the constructor as CPython does, and
   other factories, and a class assigned to `default_factory` later, as
   `<function>`.
 - `OrderedDict` supports `move_to_end(key, last=True)`, `popitem(last=True)`,
   `fromkeys(iterable, value)` with a value that types the items, `|` and `|=` (as
-  defaultdict's), and order-sensitive equality between OrderedDicts. Two dicts
+  defaultdict's, with a dict on either side of `|` an OrderedDict), and
+  order-sensitive equality between OrderedDicts. Two dicts
   hold its items, the first ones in reverse order, so that operations at either
   end take amortized constant time, as with CPython's linked list. Moving a key
-  reinserts the key object given.
+  reinserts the key object given. A key is looked up in both dicts, so that its
+  `__hash__` runs more often than with CPython's: twice for a lookup, as where a
+  defaultdict is indexed, and four times for each key of a copy
+  ([deviation](../tests/deviations/lib_collections_mapping_hashes.py)).
 - `Counter` counts with ints. It supports missing counts of zero, `update` and
   `subtract` from iterables and mappings, `most_common(n)`, `elements()`,
   `total()`, `+ - | &`, unary `+` and `-`, their in-place forms, and the 3.10
-  comparisons, which raise CPython's `TypeError` for a `None` operand.
+  comparisons, which raise CPython's `TypeError` for a `None` operand. `|` of a
+  Counter and a dict, on either side, is a new dict, and with an `OrderedDict` or
+  `defaultdict` one of that class, as CPython's
+  ([test](../tests/programs/library/lib_collections_counter_or_mapping.py)).
   `elements()` returns a list rather than an iterator, and an empty `Counter()`
   operand on the left of an operator needs its type.
 
@@ -824,8 +846,9 @@ static type of the value selects its copy as the program compiles, with CPython'
   an opaque object that it can pass to `deepcopy()`. A dict cannot be given as `deepcopy()`'s
   memo.
 - In a module compiled with [dynamic `Any`](../docs/dynamic-any.md), an `Any` value that holds a
-  number, a str, `None`, a list, a dict or a tuple is copied as above
-  ([test](../tests/programs/library/lib_copy_any.py)); one that holds an object, an iterator or
+  number, a str, `None`, a list, a dict, a tuple, a set or a frozenset is copied as above
+  ([test](../tests/programs/library/lib_copy_any.py),
+  [sets](../tests/programs/inference/dynany_set_copy.py)); one that holds an object, an iterator or
   (for `deepcopy()`) a function raises `TypeError`, where CPython copies it
   ([deviation](../tests/deviations/lib_copy_any_object.py)).
 - These are compile-time errors: copies of exceptions, of objects of the library's classes
@@ -952,7 +975,33 @@ as it makes dataclasses and `NamedTuple` classes ([test](../tests/programs/libra
   field (`self.kind = Color`), or a class attribute (`class Palette: kind = Color`) holds
   that same enum class. Access through the instance or class supports member lookup,
   iteration and class identity ([fields](../tests/programs/library/lib_enum_class_fields.py),
-  [class attributes](../tests/programs/library/lib_enum_class_attr_value.py)).
+  [class attributes](../tests/programs/library/lib_enum_class_attr_value.py)). An enum class
+  is a class to `isinstance(C, type)`, and its `__name__`, `__qualname__` and `__module__` are
+  the class's, also held as an `Any` value
+  ([test](../tests/programs/classes/dynany_enum_class_names.py)). `type(C)` is `EnumType`
+  (`EnumMeta`), the class of every enum class, as is `EnumType` read as a value: it prints,
+  compares, hashes and answers `issubclass()` as CPython's
+  ([test](../tests/programs/classes/enum_type_value.py)); a call of it, or a read of an
+  attribute other than its names, is a compile-time error
+  ([test](../tests/errors/classes/enum_type_value_call.py)). There, and named or held
+  typed ([test](../tests/programs/classes/enum_class_issubclass.py)), `issubclass()` finds
+  the enum classes it derives from, `int` for an `IntEnum` or `IntFlag` and `str` for a
+  `StrEnum` ([test](../tests/programs/classes/dynany_enum_class_issubclass.py)), but no
+  `IntEnum`, `StrEnum` or `ReprEnum` for a `C(int, Enum)` or `C(str, Enum)`, as in CPython
+  ([test](../tests/programs/classes/dynany_enum_mixin_issubclass.py)); `issubclass(C, k)` of an
+  enum class named and a class `k` held as an `Any` value, or a tuple holding one, answers so
+  too ([test](../tests/programs/classes/dynany_enum_class_issubclass_value.py)), and `C.NAME`
+  gives a member ([test](../tests/programs/classes/dynany_enum_class_members.py)), but an
+  `IntEnum`, `IntFlag`, `StrEnum` or `Flag` class's member read so raises
+  `NotImplementedError` ([deviation](../tests/deviations/dynany_enum_class_member_unboxed.py)).
+  So do calls and subscripts of an `IntEnum`, `IntFlag` or `StrEnum` class held so, and
+  `C.__members__` read so, where CPython gives a mappingproxy
+  ([deviation](../tests/deviations/dynany_enum_class_call_unboxed.py)); the program's other
+  calls and subscripts of `Any` values compile
+  ([test](../tests/programs/classes/dynany_enum_class_int_calls.py)). `type()` of a member is
+  its class, an `IntEnum`'s too ([test](../tests/programs/classes/dynany_enum_member_type_int.py)),
+  and `isinstance()` of a typed value and an enum class held as an `Any` value answers as
+  CPython's ([test](../tests/programs/classes/dynany_enum_class_isinstance.py)).
   `type[Color]` annotations and joining different enum class objects in one return remain
   unsupported.
 - An `IntEnum` member is no `int` here, nor a `StrEnum` member a `str`: each is an object of its
@@ -986,7 +1035,12 @@ as it makes dataclasses and `NamedTuple` classes ([test](../tests/programs/libra
   [strings](../tests/programs/classes/cmp_notimplemented_strenum_scalar.py)). The builtin
   fallback uses the member's original scalar value. Reassigning `_value_` is qualified only
   for these comparison paths; inherited hashing and other methods still use the changed
-  attribute and can differ from CPython after such a reassignment.
+  attribute and can differ from CPython after such a reassignment. An ordering with a value that
+  int or str has none with (a list, an object of a class deriving from list, a str beside an
+  `IntEnum`) raises CPython's `TypeError`, naming the operator as written and the operands in
+  source order, in either operand order
+  ([test](../tests/programs/library/lib_enum_ordering_other.py),
+  [list and dict subclasses](../tests/programs/library/lib_enum_ordering_subclass.py)).
 - `sys.exit()` and `SystemExit` take the member of an `IntEnum` or `IntFlag` class, or of a class
   of `int` and `Enum`, as CPython takes its `int`: the value is the exit status, and nothing is
   written to stderr ([test](../tests/programs/exceptions/exit_enum_member_caught.py)).
@@ -2276,7 +2330,8 @@ reading or assigning a field is a compile-time error, where CPython raises `Attr
 
 - It takes a dict, whose key and value types are the view's (`MappingProxyType[str, int]`);
   CPython's takes any mapping. `keys()`, `values()` and `items()` give lists, as a dict's do, and
-  `dict(view)` and `dict | view` are compile-time errors, as for other mapping objects.
+  `dict(view)` is a compile-time error, as for other mapping objects. `dict | view` is a new dict,
+  as CPython's ([test](../tests/programs/library/lib_types_mappingproxy_dict_or.py)).
 - A view is equal only to a dict or a view of an equal dict: compared with an object of another
   class it is unequal, where CPython compares its dict with the object, whose own `__eq__`, given
   the dict, may decide ([deviation](../tests/deviations/lib_types_mappingproxy_eq_other.py)).
@@ -2399,9 +2454,9 @@ others. A name the module lacks is a compile-time error
   compile-time error ([error test](../tests/errors/library/lib_inspect_empty_call.py)).
 - **A kind is a member, not an int.** `Parameter("x", 1)` is a compile-time error, where CPython
   looks the member up ([error test](../tests/errors/library/lib_inspect_kind_int.py)), and the
-  [limits of `IntEnum` members](#enum) apply: a parameter held as an `Any` value does not give
-  its `kind`, which `isinstance(value, inspect.Parameter)` or a typed variable does
-  ([error test](../tests/errors/library/lib_inspect_any_kind.py)).
+  [limits of `IntEnum` members](#enum) apply: reading the `kind` of a parameter held as an `Any`
+  value raises `NotImplementedError`, where `isinstance(value, inspect.Parameter)` or a typed
+  variable gives it ([deviation](../tests/deviations/dynany_unboxable_result.py)).
 - **Parameters are a list.** `Signature()` and `Signature.replace()` take a `list[Parameter]` or
   `None`, where CPython takes any iterable
   ([error test](../tests/errors/library/lib_inspect_parameters_tuple.py)). `parameters` is a
@@ -2414,9 +2469,8 @@ others. A name the module lacks is a compile-time error
   ([deviation](../tests/deviations/lib_inspect_name_not_ascii.py)).
 - **Annotations that are classes.** `formatannotation()` writes a builtin class as CPython does
   ([test](../tests/programs/library/lib_inspect_annotation.py)), and a class of the program where
-  it is a value, in a module that opts in. An enum class is an object of `EnumType` here, which
-  does not know its module: formatting it raises `NotImplementedError`
-  ([deviation](../tests/deviations/lib_inspect_enum_annotation.py)). Typing forms and generic
+  it is a value, in a module that opts in, and an enum class
+  ([test](../tests/programs/library/lib_inspect_enum_annotation.py)). Typing forms and generic
   aliases (`list[int]`) are no values, so CPython's formatting of them is left out, as is
   `formatannotationrelativeto()`.
 - **Copies are made by name.** A class of the program can derive from `Parameter` or `Signature`

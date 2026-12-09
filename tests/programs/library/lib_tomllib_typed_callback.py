@@ -1,3 +1,5 @@
+# Every module of a program that uses dynamic Any tracks numeric identity
+# (docs/dynamic-any.md#identity-scope): a number keeps its object across modules, as in CPython.
 # No dynamic-any opt-in: the imported helper's open result is observable here.
 # Replacing its return with int | T must preserve this accepted identity consumer.
 from tomllib._re import RE_NUMBER, match_to_number

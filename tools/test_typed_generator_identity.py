@@ -47,9 +47,9 @@ def compile_generator(source, inspect=None):
             if inspect is not None:
                 inspect(gen, fn, yields)
             captured["yields"] = [item for _, item, _ in yields]
-            begin = len(gen.out)
+            begin = len(gen.llvm.out)
             lower(gen, fn)
-            captured["llvm"] = "\n".join(gen.out[begin:])
+            captured["llvm"] = "\n".join(gen.llvm.out[begin:])
         else:
             lower(gen, fn)
 

@@ -1,0 +1,13 @@
+ValueError stop
+[1, 2]
+[2, 1, 1, 2]
+KeyError 'k'
+[20, 10, 10, 20]
+[0, 1, 2]
+[1, 2]
+drained
+[]
+[2, 1, 2, 1, 1, 2, 1, 2]
+RuntimeError deque mutated during iteration
+[1, 2, 1]
+[exit 0]

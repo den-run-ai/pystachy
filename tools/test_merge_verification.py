@@ -224,11 +224,15 @@ def report(group, steps):
             step.update(passed=share, expected=share)
         if name.startswith("tests-native"):
             step.update(compiler="stage2", modes=["jit", "aot"])
-        if name == "tests-cpython":   # every case's IR identical, its sample run end to end
-            step.update(reference="stage2", ir_identical=True, ir_cases=CORPUS_CASES, check_cases=SYNTAX_CASES,
+        if name == "tests-cpython":   # its half's IR identical, its sample run end to end
+            step.update(reference="stage2", ir_identical=True, ir_shard_index=0, ir_shard_count=merge.HOSTED_IR_SHARDS,
+                        ir_cases=merge.hosted_ir_cases(CORPUS_CASES, 0), check_cases=SYNTAX_CASES,
                         check_identical=True, modes=["jit", "aot"], sample_index=0,
                         sample_count=merge.HOSTED_SAMPLE_OF)
             hosted_sample(step, *hosted_cases(), strata=dict(hosted_strata()))
+        if name == "tests-cpython-1":   # the other half's IR identical
+            step.update(compiler="CPython-hosted", reference="stage2", ir_identical=True, ir_shard_index=1,
+                        ir_shard_count=merge.HOSTED_IR_SHARDS, ir_cases=merge.hosted_ir_cases(CORPUS_CASES, 1))
         if name.startswith("python-free-"):
             shards = merge.SHARDED_STEPS[name]
             count = 10 // shards + (int(name[-1]) < 10 % shards)
@@ -272,6 +276,11 @@ def report(group, steps):
             step.update(shard_index=int(name[-1]), shard_count=merge.SHARDED_STEPS[name])
         if name in merge.SCALING_STEPS:
             step.update(shapes=merge.scaling_shapes()[int(name[-1])::2])
+        if name in merge.BACKOUT_STEPS:   # its eighth of the corpus, every case the same in each mode
+            cases = merge.backout_cases(CORPUS_CASES, int(name[-1]))
+            step.update(shard_index=int(name[-1]), shard_count=merge.BACKOUT_SHARDS, cases=cases, backout={
+                "programs": cases, "modes": {mode: {"programs": cases, "same": cases, "backouts": 3}
+                                             for mode in merge.BACKOUT_MODES}})
         checks.append(step)
     return {"project": "Pystachy", "group": group, "result": "pass",
             "summary": {"steps": len(steps), "passed": len(steps), "failed": 0, "seconds": 6.0},
@@ -446,7 +455,8 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(groups[group], ["bootstrap", group])
         self.assertEqual(groups["runtime-cache"], ["bootstrap", "runtime-cache", "annotation-widening"])
         self.assertNotIn("gc-aot-3", groups)
-        self.assertEqual(groups["hosted"], ["bootstrap", "tests-cpython"])  # one job: the IR oracle and its sample
+        # one job: both halves of the IR oracle and its sample
+        self.assertEqual(groups["hosted"], ["bootstrap", "tests-cpython", "tests-cpython-1"])
         for shard in ("0", "1", "2"):
             self.assertNotIn("hosted-" + shard, groups)
         for shard in ("0", "1"):
@@ -454,13 +464,16 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(groups["opt-off-" + shard], ["bootstrap", "tests-opt-off-" + shard])
         self.assertEqual(groups["benchmarks"], ["bootstrap", "benchmarks", "example-cli"])
         self.assertEqual(groups["scaling"], ["bootstrap", "scaling-0", "scaling-1"])
+        for index in range(merge.BACKOUT_SHARDS):
+            self.assertEqual(groups[f"backout-{index}"], ["bootstrap", f"backout-{index}"])
         # (all lists the steps in the order a run of all records them: the contracts' steps in their
-        # group's order, as the lanes report them, after the opt-in sweeps and before scaling)
+        # group's order, as the lanes report them, after the opt-in sweeps and before scaling, and the
+        # back-out shards last)
         contracts = groups["contracts"][1:]
         at = groups["all"].index(contracts[0])
         self.assertEqual(groups["all"][at:at + len(contracts)], contracts)
         self.assertEqual(groups["all"][at - 1], "annotation-widening")
-        self.assertEqual(groups["all"][at + len(contracts):], groups["scaling"][1:])
+        self.assertEqual(groups["all"][at + len(contracts):], groups["scaling"][1:] + list(merge.BACKOUT_STEPS))
         for group in ("all", "contracts"):
             self.assertIn("select-io", groups[group])
             self.assertIn("weakrefs", groups[group])
@@ -480,7 +493,8 @@ class ContractTests(unittest.TestCase):
                           "hosted", "native-0", "native-1", "native-2", "python-free-0", "python-free-1",
                           "python-free-2", "python-free-3", "ubsan-0", "ubsan-1", "ubsan-2", "ubsan-3", "ubsan-4", "runtime-cache", "contracts", "benchmarks",
                           "scaling", "dynany-optin-0", "dynany-optin-1", "dynany-optin-2",
-                          *(f"python-int-optin-{index}" for index in range(merge.PYTHON_INT_SHARDS))):
+                          *(f"python-int-optin-{index}" for index in range(merge.PYTHON_INT_SHARDS)),
+                          *merge.BACKOUT_STEPS):
                 path = directory / f"verification-{group}" / "verification.json"
                 original = path.read_text()
                 path.unlink()
@@ -578,6 +592,55 @@ class ContractTests(unittest.TestCase):
                 with self.subTest(shapes=wrong), self.assertRaisesRegex(ValueError, "every shape of tools/scaling.py"):
                     merge.merge_reports(directory, groups, COMMIT)
             path.write_text(original)
+            # each back-out shard checks its eighth of the corpus in every mode, and every case compiles the same
+            path = directory / "verification-backout-1" / "verification.json"
+            original = path.read_text()
+            cases = merge.backout_cases(CORPUS_CASES, 1)
+            for mutate in (lambda step: step.update(cases=0, backout={"programs": 0, "modes": {
+                               mode: {"programs": 0, "same": 0, "backouts": 0} for mode in merge.BACKOUT_MODES}}),
+                           lambda step: step.update(cases=cases - 1),
+                           lambda step: step.update(shard_index=2),
+                           lambda step: step.update(shard_count=merge.BACKOUT_SHARDS - 1),
+                           lambda step: step.pop("shard_count"),
+                           lambda step: step.pop("backout"),
+                           lambda step: step["backout"].update(programs=cases + 1),
+                           lambda step: step["backout"]["modes"].pop("decl"),
+                           lambda step: step["backout"].update(modes=dict(reversed(step["backout"]["modes"].items()))),
+                           lambda step: step["backout"]["modes"]["admit"].update(same=cases - 1),
+                           lambda step: step["backout"]["modes"]["bodies"].update(programs=cases - 1, same=cases - 1),
+                           lambda step: step["backout"]["modes"]["decl"].pop("backouts")):
+                data = report("backout-1", groups["backout-1"])
+                mutate(data["steps"][-1])
+                path.write_text(json.dumps(data))
+                with self.subTest(backout=data["steps"][-1]), self.assertRaisesRegex(ValueError, "backout-1"):
+                    merge.merge_reports(directory, groups, COMMIT)
+            path.write_text(original)
+            # an aarch64 merge requires every group but the back-out shards, which x86-64 runs alone
+            self.assertEqual(merge.X86_ONLY_GROUPS, set(merge.BACKOUT_STEPS))
+            arm_temp = tempfile.TemporaryDirectory()
+            self.addCleanup(arm_temp.cleanup)
+            arm = Path(arm_temp.name)
+            for group, steps in groups.items():
+                if group == "all" or group in merge.X86_ONLY_GROUPS:
+                    continue
+                data = report(group, steps)
+                data["platform"] = {"machine": "aarch64"}
+                path = arm / f"aarch64-verification-{group}" / "verification.json"
+                path.parent.mkdir(parents=True)
+                path.write_text(json.dumps(data))
+            result = merge.merge_reports(arm, groups, COMMIT, "aarch64")
+            self.assertEqual([step["name"] for step in result["steps"]],
+                             [name for name in groups["all"] if name not in merge.BACKOUT_STEPS])
+            self.assertEqual(result["ci"]["x86_64_only"], sorted(merge.BACKOUT_STEPS))
+            # (and an x86-64 merge requires them)
+            self.assertNotIn("x86_64_only", merge.merge_reports(directory, groups, COMMIT)["ci"])
+            data = report("backout-0", groups["backout-0"])
+            data["platform"] = {"machine": "aarch64"}
+            path = arm / "aarch64-verification-backout-0" / "verification.json"
+            path.parent.mkdir()
+            path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "unexpected report groups"):
+                merge.merge_reports(arm, groups, COMMIT, "aarch64")
 
     def test_full_partitions_preserve_every_corpus_case_and_check(self):
         corpus = hosted_corpus()
@@ -627,14 +690,19 @@ class ContractTests(unittest.TestCase):
             mutations[group] = shard_mutations + [lambda step: step.update(passed=step["expected"] - 1),
                                                   lambda step: step.update(failed=1),
                                                   lambda step: step.pop("expected")]
-        # the CPython-hosted compiler: identical on every case and syntax check, its sample run end to end
-        mutations["hosted"] = [lambda step: step.update(ir_identical=False),
+        # the CPython-hosted compiler: identical on every case of its half and syntax check, its sample
+        # run end to end (tests-cpython, the hosted group's first step, below)
+        cpython_mutations = [lambda step: step.update(ir_identical=False),
                                lambda step: step.pop("ir_identical"),
                                lambda step: step.update(ir_identical="true"),
                                lambda step: step.update(reference="stage1"),
-                               lambda step: step.update(ir_cases=CORPUS_CASES - 1),
-                               lambda step: step.update(ir_cases=CORPUS_CASES + 1),
+                               lambda step: step.update(ir_cases=step["ir_cases"] - 1),
+                               lambda step: step.update(ir_cases=step["ir_cases"] + 1),
+                               lambda step: step.update(ir_cases=CORPUS_CASES),   # no longer the whole corpus
                                lambda step: step.pop("ir_cases"),
+                               lambda step: step.update(ir_shard_index=1),
+                               lambda step: step.update(ir_shard_count=1),
+                               lambda step: step.pop("ir_shard_count"),
                                lambda step: step.update(check_cases=1),
                                lambda step: step.update(check_cases=0),
                                lambda step: step.update(modes=["jit"]),
@@ -692,6 +760,18 @@ class ContractTests(unittest.TestCase):
                                 lambda step: step.update(shard_count=str(step["shard_count"])),
                                 lambda step: step.pop("shard_count"),
                                 *SAMPLE_MUTATIONS]
+        # and on every case of the other half (tests-cpython-1, the hosted group's last step)
+        mutations["hosted"] = [lambda step: step.update(ir_identical=False),
+                               lambda step: step.pop("ir_identical"),
+                               lambda step: step.update(reference="stage1"),
+                               lambda step: step.update(compiler="stage2"),
+                               lambda step: step.update(ir_cases=step["ir_cases"] - 1),
+                               lambda step: step.update(ir_cases=step["ir_cases"] + 1),
+                               lambda step: step.update(ir_cases=CORPUS_CASES),
+                               lambda step: step.pop("ir_cases"),
+                               lambda step: step.update(ir_shard_index=0),
+                               lambda step: step.pop("ir_shard_index"),
+                               lambda step: step.update(ir_shard_count=3)]
         for group in ("scaling",):
             mutations[group] = [lambda step: step.pop("shapes"),
                                 lambda step: step.update(shapes=[]),
@@ -705,6 +785,13 @@ class ContractTests(unittest.TestCase):
                 mutate(data["steps"][-1])
                 with self.subTest(group=group, mutation=index), self.assertRaises(ValueError):
                     merge.validate_report(data, group, groups[group])
+        valid = report("hosted", groups["hosted"])
+        self.assertEqual([step["name"] for step in valid["steps"]], ["bootstrap", "tests-cpython", "tests-cpython-1"])
+        for index, mutate in enumerate(cpython_mutations):
+            data = copy.deepcopy(valid)
+            mutate(data["steps"][1])
+            with self.subTest(step="tests-cpython", mutation=index), self.assertRaises(ValueError):
+                merge.validate_report(data, "hosted", groups["hosted"])
         # (scaling-0, the scaling group's first step, too)
         valid = report("scaling", groups["scaling"])
         self.assertEqual(valid["steps"][1]["name"], "scaling-0")
@@ -1276,7 +1363,10 @@ class PullRequestProfileTests(unittest.TestCase):
             for step in data["steps"]:
                 name = step["name"]
                 if name == "tests-cpython":
-                    step.update(ir_cases=data["sources"]["corpus_cases"], check_cases=data["sources"]["syntax_cases"])
+                    step.update(ir_cases=merge.hosted_ir_cases(data["sources"]["corpus_cases"], 0),
+                                check_cases=data["sources"]["syntax_cases"])
+                if name == "tests-cpython-1":
+                    step.update(ir_cases=merge.hosted_ir_cases(data["sources"]["corpus_cases"], 1))
                 if name in merge.PR_SHARDED_STEPS:
                     cases = (self.native[merge.PR_NATIVE_STEPS[name]][int(name[-1])] if name.startswith("tests-native-")
                              else self.selection["cases"])
@@ -1394,9 +1484,10 @@ class PullRequestProfileTests(unittest.TestCase):
                 ("native-aot-0", lambda data: data["steps"][1].update(modes=["jit", "aot"])),
                 ("native-aot-1", lambda data: data["steps"][1].update(compiler="CPython-hosted")),
                 ("native-aot-1", lambda data: data["steps"][0].update(bootstrap_bundle_id="f" * 64)),
-                ("safety-0", lambda data: data["steps"][1]["selected_cases"].reverse()),
-                ("safety-0", lambda data: data["steps"][1].update(expected=1, passed=1)),
-                ("safety-0", lambda data: data["steps"][2].update(python_on_path=True)),
+                ("safety-0", lambda data: data["steps"][1].update(ir_cases=data["steps"][1]["ir_cases"] + 1)),
+                ("safety-0", lambda data: data["steps"][2]["selected_cases"].reverse()),
+                ("safety-0", lambda data: data["steps"][2].update(expected=1, passed=1)),
+                ("safety-0", lambda data: data["steps"][3].update(python_on_path=True)),
                 ("safety-1", lambda data: data["steps"][1].update(cflags="")),
                 ("safety-1", lambda data: data["steps"][2]["stressed_sample"].update(expected=1, passed=1)),
                 ("opt-in", lambda data: data["steps"][1]["optin"].update(subset=False)),

@@ -44,6 +44,10 @@ class Mod:
         self.sure: dict[str, bool] = {}
         self.maybe: dict[str, bool] = {}
         self.done = False
+        # whether code of a module that it imports, itself or through others, reads it as its
+        # package's attribute (Loader.qmod): its code then records where it has run to its end
+        # (@init.<name>$ended), which CPython's import attaches it to its package at
+        self.endread = False
         self.at = 0  # (until done: the line of the top-level statement whose imports are being loaded)
         # the names only name = f(...) statements bind, with each f: a TypeVar if every f is typing's
         self.tvars: dict[str, list[Node]] = {}
@@ -60,7 +64,7 @@ class Mod:
         self.tkinds: dict[str, str] = {}
         self.lazyann = False  # does it import annotations from __future__ (Loader.deftime)
         # the user modules its imports (also its functions') initialize, packages included
-        # (Gen.identity_modules: the modules whose code tracks numeric identity)
+        # (tools/inspect_compiler.py reports them)
         self.deps: dict[str, bool] = {}
 
 

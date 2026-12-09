@@ -290,6 +290,22 @@
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     },
     {
+      "case": "tests/programs/inference/dynany_field_constants.py",
+      "mode": "jit",
+      "category": "unsupported-inference",
+      "diagnostic": "tests/programs/inference/dynany_field_constants.py:37: error: cannot infer the type of class attribute 'width'; annotate it (width: T = ...)",
+      "reason": "With the pragma the entry module's ints promote, so its constant (WIDTH = 8) is a promoting int whose spelling does not give its type: it types no field or class attribute; the unchanged program passes.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/inference/dynany_field_constants.py",
+      "mode": "aot",
+      "category": "unsupported-inference",
+      "diagnostic": "tests/programs/inference/dynany_field_constants.py:37: error: cannot infer the type of class attribute 'width'; annotate it (width: T = ...)",
+      "reason": "With the pragma the entry module's ints promote, so its constant (WIDTH = 8) is a promoting int whose spelling does not give its type: it types no field or class attribute; the unchanged program passes.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
       "case": "tests/programs/inference/dynany_forward_cycle_dict.py",
       "mode": "jit",
       "category": "unsupported-inference",
@@ -543,6 +559,22 @@
       "category": "unsupported-inference",
       "diagnostic": "tests/programs/language/flow_locals_deferred_read.py:9: error: expected int, got int | str",
       "reason": "A captured local rebound from str to promoting int keeps an int-or-str join that cannot satisfy the promoting-int return contract.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/library/lib_collections_deque_order_kinds.py",
+      "mode": "jit",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/library/lib_collections_deque_order_kinds.py:56: error: expected deque[tuple[int,str]], got deque[tuple[int,str]]",
+      "reason": "A deque of (int, str) tuples of promoting ints, also one built as deque[tuple[int, str]](...), gets a layout other than a deque[tuple[int, str]] parameter's; passing it is rejected.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/library/lib_collections_deque_order_kinds.py",
+      "mode": "aot",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/library/lib_collections_deque_order_kinds.py:56: error: expected deque[tuple[int,str]], got deque[tuple[int,str]]",
+      "reason": "A deque of (int, str) tuples of promoting ints, also one built as deque[tuple[int, str]](...), gets a layout other than a deque[tuple[int, str]] parameter's; passing it is rejected.",
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     },
     {

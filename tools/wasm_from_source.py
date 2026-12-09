@@ -13,15 +13,20 @@ from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.ir import IFn, Ins, slot_register
 from src.pystachy_compiler.lexer import host_text
 from src.pystachy_compiler.specs import OPS
+from src.pystachy_compiler.syntax import NOKIDS, Node
+from src.pystachy_compiler.utils import safepoint
 from wasm.tir_wasm import Block, ClassDecl, Const, Emitter, Func, Inst, Module, Operand, Refused, standard_eh
 
 
 def instruction(i: Ins) -> Inst:
     out = Inst(i.op)
-    out.res = [f"%t{n}" for n in i.r]
-    out.args = [Operand(v.t, v.v) for v in i.a]
+    if len(i.r) > 0:
+        out.res = [f"%t{n}" for n in i.r]
+    if len(i.a) > 0:
+        out.args = [Operand(v.t, v.v) for v in i.a]
     out.targets = i.b
     out.t = i.t
+    out.line = i.line
     # OPS is also the text printer's schema for Ins.s, .k and .x. Emitter
     # operands never refer to its private lowering temporaries by name.
     for field in OPS[i.op].split("|")[4].split():
@@ -32,12 +37,21 @@ def instruction(i: Ins) -> Inst:
             if key == "operator":
                 out.operator = i.s
             else:
-                out.fields[key] = i.s
+                out.own_fields()[key] = i.s
         elif field[0] == "k" and i.k != 0:
-            out.fields[key] = str(i.k)
+            out.own_fields()[key] = str(i.k)
         elif field[0] == "x" and i.x != "":
-            out.fields[key] = i.x
+            out.own_fields()[key] = i.x
     return out
+
+
+def source_path(path: str) -> str:
+    # as a traceback names a file: its directory joined to it (runtime.c's dw_path), unless it
+    # names no file (source from stdin)
+    if path.startswith("<"):
+        return path
+    path = os.path.normpath(path)
+    return path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
 
 
 def function(fn: IFn, closed: bool, exceptions: bool) -> Func:
@@ -45,6 +59,8 @@ def function(fn: IFn, closed: bool, exceptions: bool) -> Func:
     if fn.ps != [j for j in range(len(f.ptypes)) if f.ptypes[j] != "None"]:
         raise Refused(f"parameter ABI of {f.ll}")
     out = Func(f.ll)
+    out.line = f.node.line
+    out.pyname = diagnostics.shown(f.name)
     out.coroutine = fn.coro
     out.ptypes = f.ptypes
     out.ret = f.ret
@@ -55,6 +71,8 @@ def function(fn: IFn, closed: bool, exceptions: bool) -> Func:
         out.attrs["extern"] = ""
     if closed:
         out.attrs["closed"] = ""
+    if f.gret != "":
+        out.attrs["gret"] = f.gret  # (a generator's return value's type, as typed_ir_text prints it)
     out.cold = fn.cold
     for slot in fn.slots:
         out.add_slot(slot_register(slot), slot.t, slot.k)
@@ -68,24 +86,48 @@ def function(fn: IFn, closed: bool, exceptions: bool) -> Func:
     return out
 
 
-def wasm_module(gen: Gen) -> Module:
+def release_tree(n: Node) -> None:
+    # unlink a syntax tree's nodes from one another: whatever still holds one of them (a FnInfo
+    # its def, whose line and kind function() reads) then holds that node alone
+    for k in n.kids:
+        release_tree(k)
+    n.kids = NOKIDS
+
+
+def wasm_module(gen: Gen, consume: bool) -> Module:
+    # consume: nothing lowers this program after the emitter (no LLVM fallback), so the frontend's
+    # syntax trees go before the conversion, and each function's typed IR once it is converted, as
+    # Gen.lower_program leaves a function it has lowered. A compile that imports logging holds 32 MiB
+    # of them, of 50 MiB in all, when the backend starts, and the emitter's module takes 36 MiB more
     if gen.pipeline.stage != "finalize" or gen.pipeline.active != "":
         raise Refused("typed IR is not finalized")
-    # Tables which require hooks that the shared runtime cannot supply.
-    if diagnostics.dynamic_program():
-        raise Refused("module attribute dynamic")
-    if diagnostics.int_program():
-        raise Refused("module attribute promoting")
+    # (for tests of the LLVM route, which no Python construct is sure to take: refuse every module)
+    if os.getenv("WASM_DIRECT") == "0":
+        raise Refused("WASM_DIRECT=0")
     if gen.ext != "" or gen.rtmode:
         raise Refused("module requires extension exports or runtime mode")
-    if gen.one or gen.xobj:
-        raise Refused("module requires dynamic object comparisons")
-    if len(gen.rtdatas) != 0:
-        raise Refused("module declaration rtdata")
     if len(gen.externs) != 0:
         raise Refused("module declaration extern")
+    if consume:
+        for body in gen.clsbodies:
+            release_tree(body)
+        for name in gen.funcs:
+            release_tree(gen.funcs[name].node)  # (a template's instance has a tree of its own)
+        for fn in gen.fns:
+            release_tree(fn.f.node)
     m = Module()
     m.attrs["complete"] = ""
+    # (as typed_ir_text prints them: dynamic gives defs the identity ABI, tir_wasm.identity_params)
+    if diagnostics.dynamic_program():
+        m.attrs["dynamic"] = ""
+    if diagnostics.int_program():
+        m.attrs["promoting"] = ""
+    # each line's file, as LLVM line tables name it (source_lines.SourceLines.file): an index past
+    # the files' is the main program's. WASM_LINES=0: none, so no pystachy.lines section, and an
+    # uncaught error's last line alone, without the cost of keeping each raise's stack
+    if os.getenv("WASM_LINES") != "0":
+        m.files = [source_path(f) for f in diagnostics.FILES] + [source_path(diagnostics.SRC)]
+    m.rtdatas = [sym for sym in gen.rtdatas]
     if gen.gproto:
         m.attrs["protocol"] = ""
     if gen.eh:
@@ -100,6 +142,7 @@ def wasm_module(gen: Gen) -> Module:
         cd.nbox = ci.nbox
         m.classes[name] = cd
     m.set_object_tables(gen.ocls, gen.ocmp, gen.hcls)
+    m.set_dynamic_tables(gen.one, gen.xobj)
     m.plain_generators = {t: 1 for t in gen.genplain}
     for k in range(1, len(gen.holes)):
         m.holes[k] = gen.holes[k]
@@ -117,6 +160,13 @@ def wasm_module(gen: Gen) -> Module:
     m.builtkinds = gen.builtkinds
     for fn in gen.fns:
         m.funcs.append(function(fn, fn.f.ll in gen.rdpass, gen.eh))
+        if consume:
+            fn.blocks = []
+            fn.slots = []
+            fn.loops = []
+            fn.cold = {}
+            fn.fa = {}
+        safepoint()
     return m
 
 
@@ -130,13 +180,22 @@ class WasmBackend:
     def __init__(self, fallback: bool):
         self.fallback = fallback
         self.standard_exceptions = standard_eh()
-        self.guest_roots = os.getenv("WASM_GUEST_ROOTS") == "1"
+        self.guest_roots = os.getenv("WASM_GUEST_ROOTS") != "0"
 
     def lower(self, gen: Gen) -> bytearray | WasmRefusal:
+        # (compile_program calls this inside its attempt loop, and a Rejoin restarts the compile on the
+        # trees as loaded: without a fallback, wasm_module releases them, past any write log, so a
+        # restart after that point would compile damaged trees. Nothing past typed_program raises one
+        # without a fallback, which alone may lower; were that to change, this fails the compile)
+        consume = not self.fallback
         try:
-            return Emitter(wasm_module(gen), self.standard_exceptions, self.guest_roots).module()
+            return Emitter(wasm_module(gen, consume), self.standard_exceptions, self.guest_roots, consume).module()
         except Refused as exc:
             return WasmRefusal(exc.what, gen.lower_program() if self.fallback else "")
+        except diagnostics.Rejoin as exc:
+            if consume:
+                raise RuntimeError("internal error: a compile restarted after the Wasm backend released its syntax trees") from exc
+            raise
 
 
 def write_stdout(data: bytes) -> None:
@@ -163,7 +222,7 @@ def main() -> None:
         with open(sys.argv[1], encoding=diagnostics.RAW) as f:
             source = f.read()
     backend = WasmBackend(len(sys.argv) == 4)
-    result = compile_program(diagnostics.SRC, source, dirs, "", backend.lower)
+    result = compile_program(diagnostics.SRC, source, dirs, "", backend.lower, "wasi")
     if isinstance(result, WasmRefusal):
         sys.stderr.write(f"tir_wasm: refused: {result.reason}\n")
         if backend.fallback:

@@ -15,10 +15,14 @@ not the table.
 """
 from __future__ import annotations
 
-from src.pystachy_compiler.dataflow import forward_fixpoint, live_values
-from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, slot_register
+from src.pystachy_compiler.dataflow import forward_fixpoint, live_values, truth_read
+from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, slot_register, tmpname
 from src.pystachy_compiler.union_proof import proof_number
-from src.pystachy_compiler.union_state import UnionState, union_join
+from src.pystachy_compiler.union_state import LiveAt, UnionState, pkey, union_join
+
+# (the types an op names that DynamicProof's domains hold, where it names none: a list each op
+# would make otherwise, which none writes, #1644)
+NO_TYPES: list[str] = []
 
 
 # runtime.c's DynType kinds (DK_*, as dynamic.py names them) and its role flag
@@ -32,14 +36,16 @@ CLASS_FIELD = "3"
 BUILTIN_KINDS: dict[str, int] = {
     "@pys_dyntype_none": 0, "@pys_dyntype_bool": 1, "@pys_dyntype_int": 2, "@pys_dyntype_bigint": 2,
     "@pys_dyntype_float": 3, "@pys_dyntype_str": 4, "@pys_dyntype_list": 5, "@pys_dyntype_intlist": 5,
-    "@pys_dyntype_biglist": 5, "@pys_dyntype_dict": 6, "@pys_dyntype_tuple": 7, "@pys_dyntype_type": 12}
+    "@pys_dyntype_biglist": 5, "@pys_dyntype_dict": 6, "@pys_dyntype_tuple": 7, "@pys_dyntype_type": 12,
+    "@pys_dyntype_set": 13, "@pys_dyntype_frozenset": 14}
 # Builtin payload types and the DynTypes whose boxes have that payload layout, sorted: a
 # bool's payload is its int value, and checked and promoting int lists share one layout.
 BUILTIN_PAYLOADS: dict[str, list[str]] = {
     "bool": ["@pys_dyntype_bool"], "int": ["@pys_dyntype_bool", "@pys_dyntype_int"],
     "float": ["@pys_dyntype_float"], "str": ["@pys_dyntype_str"],
     "dict[dyn,dyn]": ["@pys_dyntype_dict"], "vtuple[dyn]": ["@pys_dyntype_tuple"],
-    "list[dyn]": ["@pys_dyntype_list"], "list[int]": ["@pys_dyntype_biglist", "@pys_dyntype_intlist"]}
+    "list[dyn]": ["@pys_dyntype_list"], "list[int]": ["@pys_dyntype_biglist", "@pys_dyntype_intlist"],
+    "set[dyn]": ["@pys_dyntype_set"], "frozenset[dyn]": ["@pys_dyntype_frozenset"]}
 # runtime.c's constant boxes and their DynTypes
 BOX_TAGS: dict[str, str] = {"@pys_dyn_true_box": "@pys_dyntype_bool", "@pys_dyn_false_box": "@pys_dyntype_bool",
                             "@pys_dyn_none_box": "@pys_dyntype_none"}
@@ -64,7 +70,7 @@ class DynTypes:
         for d in consts:
             if d.kind == "dyntype" and len(d.items) == 3 and len(d.refs) >= 3:
                 # words kind, class number and flags; references descriptor, name, base,
-                # three hooks and, with DF_ROLE, its role's DynType
+                # its DynOps, DynRefl and class object's box and, with DF_ROLE, its role's DynType
                 flags = int(d.items[2].v)
                 self.kind[d.name] = int(d.items[0].v)
                 self.cls[d.name] = int(d.items[1].v)
@@ -110,11 +116,12 @@ class DynTypes:
 
 
 class DynamicProof:
-    def __init__(self, fn: IFn, types: DynTypes):
+    def __init__(self, fn: IFn, types: DynTypes, live: dict[str, LiveAt] | None = None, blocks: dict[str, int] | None = None):
         self.fn = fn
         self.types = types
         self.base: dict[str, list[str]] = {}
-        self.blocks: dict[str, int] = {}
+        # (each label's block's position: gen_verify's, where it gives it, #1644)
+        self.blocks: dict[str, int] = {} if blocks is None else blocks
         self.private: dict[str, str] = {}
         self.bad: list[str] = []
         self.badblocks: list[str] = []
@@ -136,19 +143,19 @@ class DynamicProof:
         for b in fn.blocks:
             for i in b.code:
                 if i.op == "dyn.type" and len(i.r) == 1:
-                    tags["%t" + str(i.r[0])] = True
+                    tags[tmpname(i.r[0])] = True
         # (each in a pass of its own: a block can be listed before one that runs first)
         for b in fn.blocks:
             for i in b.code:
                 if i.op == "mach.addr" and i.s == "dyntype" and len(i.r) == 1 and len(i.a) == 2 and i.a[0].v in tags and i.a[1].v == CLASS_FIELD:
-                    self.addresses["%t" + str(i.r[0])] = True
+                    self.addresses[tmpname(i.r[0])] = True
         for b in fn.blocks:
             for i in b.code:
                 if i.op == "mach.load" and i.t == "int" and len(i.r) == 1 and len(i.a) == 1 and i.a[0].v in self.addresses:
-                    self.numbers["%t" + str(i.r[0])] = True
+                    self.numbers[tmpname(i.r[0])] = True
         for b in fn.blocks:
             for i in b.code:
-                found: list[str] = []
+                found = NO_TYPES
                 if i.op == "dyn.payload":
                     self.payloads += 1
                     if i.s not in self.accepts:
@@ -162,10 +169,12 @@ class DynamicProof:
                 elif i.op == "ptr.cmp":
                     found = [a.v for a in i.a if a.t == "dyntype" and a.v in types.kind]
                 elif i.op == "switch" and len(i.a) > 0 and i.a[0].v in self.numbers:
+                    cases: list[str] = []
                     for j in range(1, len(i.a)):
                         if i.a[j].v not in self.cases:
                             self.cases[i.a[j].v] = types.numbered(i.a[j].v)
-                            found.extend(self.cases[i.a[j].v])
+                            cases.extend(self.cases[i.a[j].v])
+                    found = cases
                 for t in found:
                     self.named[t] = True
         self.full: list[str] = ["?"] + sorted([t for t in self.named])
@@ -179,7 +188,8 @@ class DynamicProof:
                 self.private[slot_register(i)] = i.t
         for bn in range(len(fn.blocks)):
             b = fn.blocks[bn]
-            self.blocks[b.label] = bn
+            if blocks is None:
+                self.blocks[b.label] = bn
             for i in b.code:
                 # An address is private only if EVERY use is a direct load/store.
                 # Passing it to a callee, aliasing it or using machine addressing
@@ -189,7 +199,8 @@ class DynamicProof:
                     v = i.a[j].v
                     if v in self.private and (j != 0 or (i.op != "mem.load" and i.op != "mem.store")):
                         del self.private[v]
-        self.livevalues: dict[str, dict[str, bool]] = live_values(fn, self.blocks)
+        # (gen_verify gives each proof of a function the same liveness, #1644)
+        self.livevalues: dict[str, LiveAt] = live_values(fn, self.blocks) if live is None else live
 
     def key(self, s: UnionState, v: str, tag: bool = False) -> str:
         # the state's key of value v, a box or (tag) a DynType; a constant's key gets its tag
@@ -205,12 +216,7 @@ class DynamicProof:
         return "/".join(tags[:4]) + ("/..." if len(tags) > 4 else "") if len(tags) > 0 else "none (no DynType holds it)"
 
     def forget_bool(self, s: UnionState, v: str) -> None:
-        if v in s.truth:
-            del s.truth[v]
-        if v in s.bt:
-            del s.bt[v]
-        if v in s.bf:
-            del s.bf[v]
+        s.drop_bool(v)
 
     def compare(self, s: UnionState, result: str, value: str, member: str, equal: bool) -> None:
         yes = s.clone()
@@ -220,24 +226,24 @@ class DynamicProof:
         s.boolean(result, yes if equal else no, no if equal else yes)
 
     def transfer(self, s: UnionState, i: Ins, block: str, checking: bool) -> None:
-        r = "%t" + str(i.r[0]) if len(i.r) > 0 else ""
+        r = tmpname(i.r[0]) if len(i.r) > 0 else ""
         for n in i.r:
-            v = "%t" + str(n)
-            s.forget("D:" + v)
-            s.forget("T:" + v)
+            v = tmpname(n)
+            s.forget(pkey("D:", v))
+            s.forget(pkey("T:", v))
             self.forget_bool(s, v)
             if v in self.addresses:
                 s.forget("A:" + v)
             if v in self.numbers:
                 s.forget("C:" + v)
         if i.op == "dyn.type":
-            s.copy("T:" + r, self.key(s, i.a[0].v))
+            s.copy(pkey("T:", r), self.key(s, i.a[0].v))
         elif i.op == "dyn.payload":
             accepted = self.accepts[i.s]
             if checking and s.live and (len(accepted) == 0 or len([t for t in s.dom(self.key(s, i.a[0].v)) if t not in accepted]) > 0):
                 self.bad.append("dyn.payload of " + i.s + " needs tag " + self.accepted(i.s) + " for " + i.a[0].v)
                 self.badblocks.append(block)
-        elif i.op == "rt" and r != "" and len(i.a) == 2 and i.s + "|" + i.a[1].v in self.tests:
+        elif i.op == "rt" and r != "" and len(i.a) == 2 and (i.s == "dyn.isa" or i.s == "dyn.role_isa") and i.s + "|" + i.a[1].v in self.tests:
             # pys_dyn_isa or pys_dyn_role_isa of a box and a DynType: nonzero for its tests' tags
             test = i.s + "|" + i.a[1].v
             box = self.key(s, i.a[0].v)
@@ -250,7 +256,7 @@ class DynamicProof:
             # a test's integer result compared with zero
             for j in range(2):
                 v = i.a[j].v
-                if i.a[1 - j].v == "0" and v in s.truth:
+                if i.a[1 - j].v == "0" and s.tmask(v, -1) >= 0:
                     s.boolean(r, s.conditional(v, i.s == "!="), s.conditional(v, i.s == "=="))
                     break
         elif i.op == "mach.addr" and r in self.addresses:
@@ -318,11 +324,7 @@ class DynamicProof:
                 yes.copy(key, self.key(yes, i.a[1].v, i.t == "dyntype"))
                 no.copy(key, self.key(no, i.a[2].v, i.t == "dyntype"))
             merged = union_join(yes, no)
-            s.d = merged.d
-            s.eq = merged.eq
-            s.bt = merged.bt
-            s.bf = merged.bf
-            s.truth = merged.truth
+            s.adopt(merged)
             s.live = merged.live
         # Other instructions produce unknown values. Calls cannot change an
         # existing immutable box's tag or a nonescaping private binding. Loads
@@ -331,6 +333,11 @@ class DynamicProof:
     def edge(self, state: UnionState, source: str, target: str) -> UnionState:
         # (state is this edge's own facts, which become the target's: dataflow.forward_fixpoint)
         s = state
+        code = self.fn.blocks[self.blocks[target]].code
+        if len(code) == 0 or code[0].op != "phi":
+            # (no phi to assign: the tables below would stay empty, #1644)
+            s.retain(self.livevalues[target])
+            return s
         dests: list[str] = []
         sources: list[str] = []
         bools: list[str] = []
@@ -338,12 +345,12 @@ class DynamicProof:
         for i in self.fn.blocks[self.blocks[target]].code:
             if i.op != "phi":
                 break
-            r = "%t" + str(i.r[0])
+            r = tmpname(i.r[0])
             if source not in i.b:
                 # The shape verifier checks named edges. Missing incoming values
                 # cannot establish a proof if malformed IR reaches this solver.
-                s.forget("D:" + r)
-                s.forget("T:" + r)
+                s.forget(pkey("D:", r))
+                s.forget(pkey("T:", r))
                 self.forget_bool(s, r)
                 continue
             a = i.a[i.b.index(source)]
@@ -356,7 +363,7 @@ class DynamicProof:
         # Phi assignments are simultaneous, including swapping loop-carried
         # values. Keep old sources until every temporary has been captured.
         for j in range(len(dests)):
-            s.copy("phi:" + dests[j], sources[j])
+            s.copy(pkey("phi:", dests[j]), sources[j])
         bs: list[UnionState] = []
         for j in range(len(bools)):
             q = s.clone()
@@ -365,23 +372,21 @@ class DynamicProof:
             # those names must not resurrect their old implications. Facts on
             # the captured source temporaries can instead describe the new
             # destinations (and preserve a paired value/condition phi).
-            for facts in [q.bt[bools[j]], q.bf[bools[j]]]:
+            for facts in [q.yes_of(bools[j]), q.no_of(bools[j])]:
                 for k in dests:
                     if k in facts:
                         del facts[k]
-                    if "phi:" + k in facts:
-                        facts[k] = facts["phi:" + k]
-                        del facts["phi:" + k]
+                    if pkey("phi:", k) in facts:
+                        facts[k] = facts[pkey("phi:", k)]
+                        del facts[pkey("phi:", k)]
             bs.append(q)
         for k in dests:
-            s.copy(k, "phi:" + k)
+            s.copy(k, pkey("phi:", k))
         for k in dests:
-            s.forget("phi:" + k)
+            s.forget(pkey("phi:", k))
         for j in range(len(bools)):
             k = bools[j]
-            s.truth[k] = bs[j].truth[k]
-            s.bt[k] = bs[j].bt[k]
-            s.bf[k] = bs[j].bf[k]
+            s.put_bool(k, bs[j].tmask(k, -1), bs[j].yes_of(k), bs[j].no_of(k))
         s.retain(self.livevalues[target])
         return s
 
@@ -402,19 +407,21 @@ class DynamicProof:
             self.transfer(s, i, label, False)
         last = b.code[-1]
         if last.op == "cbr":
+            v = last.a[0].v
             targets.extend(last.b)
-            edges.append(s.conditional(last.a[0].v, True))
-            s.cond(last.a[0].v, False)
+            edges.append(s.conditional(v, True, truth_read(self.fn, self.blocks, self.livevalues, v, b.label, last.b[0])))
+            s.cond(v, False, truth_read(self.fn, self.blocks, self.livevalues, v, b.label, last.b[1]))
             edges.append(s)
         elif last.op == "check":
+            v = last.a[0].v
             targets.append(last.b[0])
             key = last.x if last.x != "" else last.s
             if key in self.fn.cold:
-                edges.append(s.conditional(last.a[0].v, False))
+                edges.append(s.conditional(v, False, truth_read(self.fn, self.blocks, self.livevalues, v, b.label, self.fn.cold[key])))
                 targets.append(self.fn.cold[key])
-                s.cond(last.a[0].v, True)
+                s.cond(v, True, truth_read(self.fn, self.blocks, self.livevalues, v, b.label, last.b[0]))
             else:
-                s.cond(last.a[0].v, False)
+                s.cond(v, False, truth_read(self.fn, self.blocks, self.livevalues, v, b.label, last.b[0]))
             edges.append(s)
         elif last.op == "switch" and len(last.a) > 0 and last.a[0].v in self.numbers and len(last.a) == len(last.b):
             # A class dispatcher: each case takes the tags of its class number, and the

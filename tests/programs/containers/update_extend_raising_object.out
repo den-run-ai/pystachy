@@ -1,0 +1,44 @@
+KeyError
+extend [1, 10, 20] ['iter', 'next 1', 'next 2', 'next 3']
+KeyError
+sized '' [1, 10, 20] ['Sized.iter', 'len', 'next 1', 'next 2', 'next 3']
+KeyError
+sized 'type' [1, 10, 20] ['Sized.iter', 'len', 'next 1', 'next 2', 'next 3']
+ValueError bad size
+sized 'value' [1] ['Sized.iter', 'len']
+KeyError
+yields [1, 10, 20]
+KeyError
+optional [1, 10, 20]
+KeyError
+strs ['w', 'w1', 'w22', 'w333']
+watch [1, 2, 1, 2, 3] [2, 3, 4, 5]
+KeyError
+update [1, 10, 20] ['iter', 'next 1', 'next 2', 'next 3']
+KeyError
+update yields [1, 10, 20]
+KeyError
+update first of two [1, 10, 20]
+KeyError
+update second of two [1, 5, 10, 20]
+KeyError
+difference_update [30]
+KeyError
+difference_update yields [30]
+KeyError
+intersection_update [10, 20, 30]
+KeyError
+symmetric_difference_update [10, 30]
+KeyError
+inferred extend [10, 20]
+KeyError
+inferred extend yields [10, 20]
+KeyError
+inferred update [10, 20]
+KeyError
+inferred update strs ['w1', 'w22', 'w333']
+KeyError
+none-filled extend [None, 'w1', 'w22', 'w333']
+KeyError
+none-filled extend gen [None, None, 'a', 'b']
+[exit 0]

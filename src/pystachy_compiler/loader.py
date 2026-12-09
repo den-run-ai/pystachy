@@ -41,6 +41,7 @@ from src.pystachy_compiler.analysis import (
     own_specials,
     complex_values,
     object_values,
+    percent_values,
     range_values,
     read_names,
     rebound,
@@ -56,7 +57,7 @@ from src.pystachy_compiler.analysis import (
 )
 from src.pystachy_compiler.argparse_schema import lower_argparse, parser_import
 from src.pystachy_compiler.ctypes_schema import ctypes_import, lower_ctypes
-from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, IDPRAGMA, INTFILES, INTSPANS, LINES, MODDUNDERS, RAW, STATICBOTH, STATICFILES, STATICPRAGMA, NeedHandlers, dynamic_pragma, fail, int_pragma, leading_pragma
+from src.pystachy_compiler.diagnostics import DYNFILES, FILES, FORCEDYN, INTFILES, INTSPANS, LINES, MODDUNDERS, RAW, STATICBOTH, STATICFILES, STATICPRAGMA, NeedHandlers, dynamic_pragma, fail, int_pragma, leading_pragma
 from src.pystachy_compiler.lexer import KEYWORDS, Lexer, host_text
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, LOCALS, LOCALWHY, NESTED, ORDERED, owner, short
@@ -78,6 +79,7 @@ from src.pystachy_compiler.specs import (
     ITERS,
     JSONANY,
     MODNAMES,
+    PERCENT,
     MODULES,
     NOCALL,
     IMPLEMENTATION,
@@ -96,7 +98,7 @@ from src.pystachy_compiler.specs import (
     is_excname,
 )
 from src.pystachy_compiler.syntax import NOKIDS, Node, comp_names, has_kind, mentions, mk, names_in
-from src.pystachy_compiler.utils import clone, int_fits, is_const
+from src.pystachy_compiler.utils import clone, int_fits, is_const, safepoint
 
 
 
@@ -2614,9 +2616,60 @@ def ascii_ident(s: str) -> bool:
     return s != ""
 
 
+class LoadedTables:
+    # the file-index tables Loader.program builds with a program: an inference attempt that reuses
+    # the load starts from them again (driver.compile_program), as one that loads again would
+    def __init__(self) -> None:
+        self.files: list[str] = []
+        self.enums: dict[int, str] = {}
+        self.nested: dict[int, list[str]] = {}
+        self.localwhy: dict[int, str] = {}
+        self.ordered: dict[int, str] = {}
+        self.dynfiles: dict[int, bool] = {}
+        self.staticfiles: dict[int, bool] = {}
+        self.intfiles: dict[int, bool] = {}
+        self.intspans: list[list[int]] = []
+
+
+def loaded_tables() -> LoadedTables:
+    t = LoadedTables()
+    t.files = FILES.copy()
+    t.enums = ENUMCLASSES.copy()
+    t.nested = NESTED.copy()
+    t.localwhy = LOCALWHY.copy()
+    t.ordered = ORDERED.copy()
+    t.dynfiles = DYNFILES.copy()
+    t.staticfiles = STATICFILES.copy()
+    t.intfiles = INTFILES.copy()
+    t.intspans = INTSPANS.copy()
+    return t
+
+
+def restore_tables(t: LoadedTables) -> None:
+    FILES.clear()
+    FILES.extend(t.files)
+    ENUMCLASSES.clear()
+    ENUMCLASSES.update(t.enums)
+    NESTED.clear()
+    NESTED.update(t.nested)
+    LOCALWHY.clear()
+    LOCALWHY.update(t.localwhy)
+    ORDERED.clear()
+    ORDERED.update(t.ordered)
+    DYNFILES.clear()
+    DYNFILES.update(t.dynfiles)
+    STATICFILES.clear()
+    STATICFILES.update(t.staticfiles)
+    INTFILES.clear()
+    INTFILES.update(t.intfiles)
+    INTSPANS.clear()
+    INTSPANS.extend(t.intspans)
+
+
 class Loader:
     def __init__(self, dirs: list[str]):
         self.dirs = dirs  # the module search path
+        self.platform: str = PLATFORM  # the program's target; a Wasm frontend sets wasi before loading
         self.ext = ""  # pystachy ext: the main program is the extension module of this name (its __name__)
         self.rtmode = False  # runtime.py's module imports are declarations; no module code runs
         self.mods: dict[str, Mod] = {}
@@ -2650,6 +2703,9 @@ class Loader:
         # attribute that qmod() found in the expression being qualified (Node.mchk)
         self.trysubs: dict[str, bool] = {}
         self.subchk: list[str] = []
+        # the submodules that the imports at the top level of the module being qualified, before
+        # the statement being qualified, have run to their end (qstmts(), surely_ended())
+        self.qended: dict[str, bool] = {}
         self.parsed: dict[str, Node] = {}  # each module file, parsed once (by "<its package>:<path>")
         # and what its code binds, surely and maybe, as scan() finds it before it is loaded
         self.rawbound: dict[str, dict[str, bool]] = {}
@@ -2749,12 +2805,11 @@ class Loader:
         LOCALWHY.clear()
         ORDERED.clear()
         DYNFILES.clear()
-        IDINERT.clear()
         STATICFILES.clear()
         INTFILES.clear()
         INTSPANS.clear()
         m = Mod("", path, "")
-        self.pragmas(src, len(FILES), 1)
+        self.pragmas(src, len(FILES), 1, path)
         FILES.append(path)
         m.body = self.parse_source(src, 1)
         tb_import(m.body)
@@ -2845,6 +2900,16 @@ class Loader:
             self.order = [self.order[-1]] + self.order[:-1]
             for x in users:
                 x.deps[ITERS] = True
+        dyn = [FILES[k][2:] if FILES[k].startswith("./") else FILES[k] for k in DYNFILES if k < len(FILES)]
+        users = [x for x in self.order if (x.path[2:] if x.path.startswith("./") else x.path) in dyn and percent_values(x.body)] if not self.rtmode and len(self.dirs) > 0 and PERCENT not in self.mods else []
+        if len(users) > 0:
+            # % of an Any value, or of a format only the run time knows, in a module that compiles
+            # Any as dynamic values: lib's printf-style formatting (dyn_percent), whose module
+            # nothing imports where logging does not (as range's)
+            self.load(PERCENT, self.dirs[-1] + "/" + PERCENT + ".py", "")
+            self.order = [self.order[-1]] + self.order[:-1]
+            for x in users:
+                x.deps[PERCENT] = True
         if not self.rtmode and len(self.dirs) > 0 and JSONANY not in self.mods and "json" in self.mods and self.mods["json"].path == self.dirs[-1] + "/json.py" and len(DYNFILES) > 0:
             # json.loads() and json.dumps() of Any values (#779), which the compiler calls in the
             # modules that compile Any as dynamic values (Gen.json_any): lib's, whose module nothing
@@ -2897,7 +2962,9 @@ class Loader:
                 fail(f"assigning the __doc__ of module '{k[2:]}' is not supported", self.docsets[i].line)
         for x in self.order:
             self.singletons(x)
+            self.qended = {}
             self.qstmts(x, x.body.kids, {}, False)
+        self.qended = {}
         return self.order
 
     def singletons(self, m: Mod) -> None:
@@ -3153,7 +3220,7 @@ class Loader:
         program_cache.track_source(path, src)
         k = len(FILES)
         FILES.append(path[2:] if path.startswith("./") else path)
-        self.pragmas(src, k, k * LINES + 1)
+        self.pragmas(src, k, k * LINES + 1, FILES[k])
         self.parsed[key] = self.parse_source(src, k * LINES + 1, self.in_lib(path))
         self.trim_missing(self.parsed[key])
         if self.in_lib(path) and path.endswith("/contextlib.py"):
@@ -3161,6 +3228,7 @@ class Loader:
                 if st.kind == "subclass" and st.s == "_GeneratorContextManager":
                     cm_private_fields(st)
         tb_import(self.parsed[key])
+        safepoint()
         binary_opens(self.parsed[key])
         if not self.rtmode and len(self.dirs) > 0:
             bytearray_import(self.parsed[key])
@@ -3213,11 +3281,10 @@ class Loader:
         if any([ctypes_import(st) for st in body.kids]) and len(self.dirs) > 0 and self.modpath("ctypes") == self.dirs[-1] + "/ctypes.py":
             lower_ctypes(body)
 
-    def pragmas(self, src: str, k: int, line: int) -> None:
-        # the opt-ins of file k, whose source is src: dynamic Any, and promoting ints
-        if leading_pragma(src, IDPRAGMA):
-            IDINERT[k] = True
-        if dynamic_pragma(src):
+    def pragmas(self, src: str, k: int, line: int, path: str) -> None:
+        # the opt-ins of file k, whose source is src and FILES spelling path: dynamic Any (also where
+        # a fallback made it opt in: FORCEDYN), and promoting ints
+        if dynamic_pragma(src) or path in FORCEDYN:
             DYNFILES[k] = True
         if leading_pragma(src, STATICPRAGMA):
             if dynamic_pragma(src):
@@ -3939,6 +4006,8 @@ class Loader:
         p = self.bpath(e) if k == "attr" else ""
         if p.startswith("ffi.") and (p[4:] in CTYPES or p[4:] in ("c_buf", "c_float")):
             return False  # (the same C type as a from-ffi import, including module aliases)
+        if self.rtmode and p == "_rt.Ptr":
+            return False  # (runtime mode's raw address type)
         if p != "" and not p.startswith("typing.") and p != "os.PathLike" and p != "collections.abc" and not (p.startswith("collections.abc.") and p[16:] in ABCS) and p != "dataclasses.KW_ONLY":
             return True  # (a builtin module may lack the attribute)
         return k not in ANNKINDS or (self.kind_of(b) == "v" and not (top and k == "name") and not (k == "name" and self.typevar(e))) or (k == "index" and self.kind_of(b) == "" and b.s in PYBUILTINS and b.kind == "name" and b.s not in GENERICS)
@@ -4829,7 +4898,8 @@ class Loader:
         # by a call, if a function of the program may raise ImportError. The site (a pass statement
         # where the try was) becomes an error where it is compiled. A subclass of ImportError, which
         # these do not find, may be raised by the statements after the imports: keep_site() finds
-        # where they keep the except clauses at run time, which a new load does (NeedHandlers)
+        # where they keep the except clauses at run time, which the driver's next load does
+        # (NeedHandlers, driver.load_program)
         back: dict[str, str] = {}  # what failing() found, by the failing module and the importing one
         fam: dict[str, bool] = {}  # (import_family(), once a site may need it)
         for i in range(len(self.sites)):
@@ -5147,7 +5217,7 @@ class Loader:
 
     def platform_test(self, m: Mod, e: Node, scope: dict[str, bool]) -> int:
         # a test of the system Pystachy compiles for, which CPython makes as the code runs, with what
-        # the runtime reports: sys.platform == or != a literal str (PLATFORM), in or not in a tuple
+        # the runtime reports: sys.platform == or != a literal str (self.platform), in or not in a tuple
         # or list of those, sys.platform.startswith() of one or a tuple of those, os.name == or != a
         # literal str ("posix") and sys.implementation.name == or != one ("pystachy"): 1 or 0; -1
         # for anything else
@@ -5156,14 +5226,14 @@ class Loader:
             for x in e.kids[1].kids:
                 if x.kind != "str":
                     return -1
-                if x.s == PLATFORM:
+                if x.s == self.platform:
                     r = 1
             return r if e.s == "in" else 1 - r
         if e.kind == "cmp" and (e.s == "==" or e.s == "!=") and e.kids[1].kind == "str" and e.kids[0].kind == "attr":
             a = e.kids[0]
             r = -1
             if self.is_platform(m, a, scope):
-                r = 1 if e.kids[1].s == PLATFORM else 0
+                r = 1 if e.kids[1].s == self.platform else 0
             elif a.s == "name" and a.kids[0].kind == "name" and self.special(m, a.kids[0].s, scope) == "os":
                 r = 1 if e.kids[1].s == OSCONST["os.name"] else 0
             elif a.s == "name" and a.kids[0].kind == "attr" and a.kids[0].s == "implementation" and a.kids[0].kids[0].kind == "name" and self.special(m, a.kids[0].kids[0].s, scope) == "sys":
@@ -5174,7 +5244,7 @@ class Loader:
             for x in e.kids[1].kids if e.kids[1].kind == "tuple" else [e.kids[1]]:
                 if x.kind != "str":
                     return -1
-                if PLATFORM.startswith(x.s):
+                if self.platform.startswith(x.s):
                     r = 1
             return r
         return -1
@@ -5548,7 +5618,7 @@ class Loader:
                 if not mine:
                     names.append(a.s)
         for sub in inits.kids:
-            m.deps[sub.s] = True  # (whose code m's may read: Gen.identity_modules)
+            m.deps[sub.s] = True  # (whose code m's may read: tools/inspect_compiler.py)
         at.append(len(inits.kids))
         cat.append(len(copies))
         binds: list[Node] = []  # (a from-import's copies, and the bound nodes of its names that have flags, in order)
@@ -5930,8 +6000,18 @@ class Loader:
         if k.startswith("m:"):
             return k[2:]
         if k == "" and base + "." + n.s in self.mods:
-            if base + "." + n.s in self.trysubs:
+            if base + "." + n.s in self.trysubs or not self.surely_ended(m, t, base + "." + n.s):
+                # (CPython's import attaches a submodule to its package once its code has run to
+                # its end: before that, or after it raised, the package has no such attribute)
                 self.subchk.append(f"{base}.{n.s} {n.s} A")
+            sub = self.mods[base + "." + n.s]
+            if self.imports_mod(sub.body, m.name, {}, True):
+                # a submodule that imports this module, itself or through others: in that circular
+                # import this code may run while the submodule's code runs, before CPython's import
+                # attaches it to its package, where the read raises AttributeError (cannot access
+                # submodule); its code records where it has ended (Gen.modchk)
+                self.subchk.append(f"{sub.name} {n.s} C")
+                sub.endread = True
             return base + "." + n.s  # a submodule (unless the package binds the name itself)
         if k == "":
             n.kind = "badattr"
@@ -5945,6 +6025,23 @@ class Loader:
             n.s = self.qbound(t, n.s, k, False)
         n.kids = []
         return ""
+
+    def surely_ended(self, m: Mod, t: Mod, sub: str) -> bool:
+        # has an import of submodule sub of package t surely run to its end, attaching it to t,
+        # wherever module m's code being qualified reads it? An import at m's top level has, before
+        # the statement being qualified and the functions it defines (qended); and one at t's own
+        # top level has, as the import that bound t in m ran t's code to its end, unless t's code
+        # imports m (m may then run first). Reads while the submodule's code runs, in a circular
+        # import, have their own check (qmod(), Gen.modchk)
+        if sub in self.qended:
+            return True
+        if t is m or self.imports_mod(t.body, m.name, {}, True):
+            return False
+        for st in t.body.kids:
+            for y in st.kids if st.kind == "uimport" else NOKIDS:
+                if y.s == sub:
+                    return True
+        return False
 
     def qexpr(self, m: Mod, n: Node, loc: dict[str, bool]) -> None:
         k = n.kind
@@ -6296,8 +6393,11 @@ class Loader:
                 self.qexpr(m, a, loc)
 
     def qstmts(self, m: Mod, body: list[Node], loc: dict[str, bool], cls: bool) -> None:
+        top = body is m.body.kids and not cls and not self.qdef
         for st in body:
             k = st.kind
+            for y in st.kids if top and k == "uimport" else NOKIDS:
+                self.qended[y.s] = True  # (its modules' code has run to its end by the next statement)
             nm = st.kids[0].s if len(st.kids) > 1 and st.kids[0].kind == "name" else ""
             if not self.qdef and not cls and not self.rtmode and nm != "" and m.kinds.get(nm, "").startswith("a:") and self.aliased.get(m.name + " " + nm, None) is st:
                 # Assignment aliases still bind at their statement. Check the RHS before

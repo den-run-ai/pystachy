@@ -7,11 +7,11 @@ import unittest
 from unittest.mock import patch
 
 from compiler_state_probe import ROOT, Snapshot
-from src.pystachy_compiler import driver
+from src.pystachy_compiler import driver, program
 from src.pystachy_compiler.diagnostics import NeedHierarchy, Rejoin
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.gen import Gen
-from src.pystachy_compiler.syntax import Node
+from src.pystachy_compiler.syntax import Node, put_s
 
 
 class StateProbeTests(unittest.TestCase):
@@ -46,28 +46,33 @@ class StateProbeTests(unittest.TestCase):
 
     def restart_contract(self, compile_fn):
         # Exercise the real driver's catch/rewind path. Synthetic loader/program
-        # effects make each expected rewind necessary, including link-prefix retention.
-        names = ("LAMBDAS", "RENAMED", "LIBS", "LINKDL")
+        # effects make each expected rewind necessary, including link-prefix retention
+        # and the undo of a pass's writes into the load the next pass reuses.
+        names = ("LAMBDAS", "RENAMED", "LIBS", "LINKDL", "WRITES", "WRITING")
         saved = {name: getattr(driver, name).copy() for name in names}
         generations = []
+        loads = []
+        loaded = Node("pass", "loaded", 1)
 
         class FakeLoader:
             def __init__(self, dirs):
                 pass
 
             def program(self, path, source):
+                test.assertEqual(driver.WRITING, [False])
+                loads.append(path)
                 return source
 
         test = self
 
         class FakeGen:
             def __init__(self):
+                self.admitted_named = False
+                self.admitted_here = False
                 self.newhints = {}
                 self.newx = {}
                 self.newwant = {}
                 self.gtypes = {}
-                self.idevent = ""
-                self.idhint = {}
                 generations.append(self)
 
             def program(self, source):
@@ -75,9 +80,12 @@ class StateProbeTests(unittest.TestCase):
                 test.assertEqual(driver.RENAMED, {})
                 test.assertEqual(driver.LIBS, ["prefix-lib"])
                 test.assertEqual(driver.LINKDL, ["prefix-dl"])
+                test.assertEqual((driver.WRITES, driver.WRITING), ([], [True]))
+                test.assertEqual(loaded.s, "loaded")
                 test.assertEqual(self.gtypes, {})
                 if len(generations) == 1:
                     driver.LAMBDAS[0] += 5
+                    put_s(loaded, "aborted")
                     driver.RENAMED["tmp"] = "aborted"
                     driver.LIBS.append("aborted-lib")
                     driver.LINKDL.append("aborted-dl")
@@ -100,6 +108,8 @@ class StateProbeTests(unittest.TestCase):
                 self.assertEqual(compile_fn("probe.py", "", [], ""), "clean pass")
             self.assertEqual(len(generations), 2)
             self.assertIsNot(generations[0], generations[1])
+            self.assertEqual(loads, ["probe.py"])
+            self.assertEqual((driver.WRITES, driver.WRITING), ([], [False]))
         finally:
             for name, value in saved.items():
                 target = getattr(driver, name)
@@ -122,6 +132,8 @@ class StateProbeTests(unittest.TestCase):
 
         class FakeGen:
             def __init__(self):
+                self.admitted_named = False
+                self.admitted_here = False
                 self.gtypes = {}
                 generations.append(self)
 
@@ -176,26 +188,35 @@ class StateProbeTests(unittest.TestCase):
                 self.assertEqual(templates, {"Base": True, "Unrelated": True})
 
     def test_local_fixed_hierarchies_batch_declaration_retries(self):
+        # (25 subclasses of a fixed hierarchy are admitted in one more admission, which runs again
+        # in place in the same attempt: program.py's gen_admit_program)
         source = "class Base:\n    def __init__(self, values):\n        self.value: int = len(values)\n"
         source += "".join(f"class Child{i}(Base):\n    pass\n" for i in range(25))
         source += "print(Child0([1, 2]).value)\n"
-        original = Gen.program
-        attempts = []
+        original, admit = Gen.program, program.gen_prep_admit
+        attempts, admissions = [], []
 
         def counted(gen, mods):
             attempts.append(gen)
             return original(gen, mods)
 
-        with patch.object(Gen, "program", counted):
+        def admitted(gen, *args):
+            admissions.append(gen)
+            return admit(gen, *args)
+
+        with patch.object(Gen, "program", counted), patch.object(program, "gen_prep_admit", admitted):
             ir = driver.compile_program("hierarchy-batch.py", source, [], "")
         self.assertIn("@main", ir)
-        self.assertEqual(len(attempts), 2)
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual(admissions, [attempts[0]] * 2)
 
     def test_imported_hierarchy_discovers_only_used_constructor_dependencies(self):
+        # (each admission that asks for more runs again in place: three admissions, one attempt)
         path = ROOT / "tests/programs/classes/constructor_dependency_imported.py"
-        original = Gen.program
+        original, admit = Gen.program, program.gen_prep_admit
         attempts = []
         final = []
+        admissions = []
 
         def counted(gen, mods):
             attempts.append(tuple(gen.hierarchies))
@@ -203,11 +224,16 @@ class StateProbeTests(unittest.TestCase):
             final.append(gen)
             return result
 
-        with patch.object(Gen, "program", counted):
+        def admitted(gen, *args):
+            admissions.append(tuple(gen.hierarchies))
+            return admit(gen, *args)
+
+        with patch.object(Gen, "program", counted), patch.object(program, "gen_prep_admit", admitted):
             ir = driver.compile_program(str(path), path.read_text(),
                                         [str(ROOT / "tests"), str(ROOT / "lib")], "")
         self.assertIn("@main", ir)
-        self.assertEqual(len(attempts), 3)
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual(len(admissions), 3)
         generator = final[0]
         prefix = "mods$constructor_dependency$"
         self.assertEqual(set(generator.hierarchies),
@@ -338,109 +364,16 @@ class StateProbeTests(unittest.TestCase):
                 self.ctypes_link_restart_contract(driver.compile_program, prefix)
 
     def test_missing_ctypes_link_rewind_is_detected(self):
-        source = inspect.getsource(driver.compile_program)
+        source = inspect.getsource(driver.rewind_globals)
         namespace = dict(vars(driver))
         exec(compile(source.replace("LINKDL.pop()", "break"), "<missing-ctypes-link-rewind>", "exec"), namespace)
-        with self.assertRaises(AssertionError):
-            self.ctypes_link_restart_contract(namespace["compile_program"], [])
-
-    def test_identity_restart_starts_over_tracking_everywhere(self):
-        # A crossing into code that tracks numeric identity (Gen.identity_event) discards the
-        # aborted pass's joins and comparison retries: the next pass is the first of a program
-        # whose every module tracks identity (idfull).
-        names = ("LAMBDAS", "RENAMED", "LIBS", "LINKDL")
-        saved = {name: getattr(driver, name).copy() for name in names}
-        generations = []
-        test = self
-
-        class FakeLoader:
-            def __init__(self, dirs):
-                pass
-
-            def program(self, path, source):
-                return source
-
-        class FakeGen:
-            def __init__(self):
-                self.newhints = {}
-                self.newx = {}
-                self.newwant = {}
-                self.idevent = ""
-                self.idhint = {}
-                generations.append(self)
-
-            def program(self, source):
-                if len(generations) == 1:
-                    test.assertFalse(self.idfull)
-                    self.newhints["join"] = "union[int,str]"
-                    self.newx["A.__eq__"] = True
-                    self.newwant["narrow:f:1:x:union[A,B]"] = True
-                    self.idevent = "number as an Any value"
-                    raise Rejoin()
-                test.assertTrue(self.idfull)
-                test.assertEqual(self.hints, {})
-                test.assertEqual(self.xnot, {})
-                test.assertEqual(self.xwant, {})
-                test.assertFalse(self.final)
-                return "tracking pass"
-
-        try:
-            with patch.dict(driver.compile_program.__globals__, Gen=FakeGen, Loader=FakeLoader):
-                self.assertEqual(driver.compile_program("probe.py", "", [], ""), "tracking pass")
-            self.assertEqual(len(generations), 2)
-        finally:
-            for name, value in saved.items():
-                target = getattr(driver, name)
-                if isinstance(target, list):
-                    target[:] = value
-                else:
-                    target.clear()
-                    target.update(value)
-
-    def test_identity_hint_retry_precedes_full_tracking(self):
-        generations = []
-        test = self
-
-        class FakeLoader:
-            def __init__(self, dirs):
-                pass
-
-            def program(self, path, source):
-                return source
-
-        class FakeGen:
-            def __init__(self):
-                self.newhints = {}
-                self.newx = {}
-                self.newwant = {}
-                self.idevent = ""
-                self.idhint = {}
-                generations.append(self)
-
-            def program(self, source):
-                test.assertEqual(self.hints, {})
-                test.assertEqual(self.xnot, {})
-                test.assertFalse(self.final)
-                if len(generations) < 3:
-                    test.assertFalse(self.idfull)
-                    test.assertEqual(self.idtry, len(generations) == 1)
-                    self.idhint = {"hinted": True} if self.idtry else {}
-                    self.newhints["dirty"] = "int"
-                    self.newx["dirty"] = True
-                    self.idevent = "unsafe crossing"
-                    raise Rejoin()
-                test.assertFalse(self.idtry)
-                test.assertTrue(self.idfull)
-                return "full tracking"
-
-        with patch.dict(driver.compile_program.__globals__, Gen=FakeGen, Loader=FakeLoader):
-            self.assertEqual(driver.compile_program("probe.py", "", [], ""), "full tracking")
-        self.assertEqual(len(generations), 3)
+        with patch.object(driver, "rewind_globals", namespace["rewind_globals"]), self.assertRaises(AssertionError):
+            self.ctypes_link_restart_contract(driver.compile_program, [])
 
     def test_each_missing_rewind_is_detected(self):
         source = inspect.getsource(driver.compile_program)
-        for reset in ("LAMBDAS[0] = lambdas", "RENAMED.clear()",
-                      "LIBS.pop()", "LINKDL.pop()"):
+        for reset in ("LAMBDAS[0] = lambdas if reload else parsed", "RENAMED.clear()",
+                      "LIBS.pop()", "LINKDL.pop()", "undo_writes()", "WRITING[0] = False"):
             with self.subTest(reset=reset):
                 # break exits a truncation loop without rewinding; removing pop
                 # alone would make the negative control loop forever.
@@ -490,12 +423,14 @@ probe("tools/fixtures/compiler_state_dry_template.py")
         case = "tests/programs/inference/dynany_eq_restart_global.py"
         observed = self.run_probe(case)
         self.assertEqual(observed["ir_sha256"], self.run_probe(case, True)["ir_sha256"])
-        self.assertGreater(len(observed["passes"]), 1)
-        last = observed["passes"][-1]
-        self.assertEqual(last["outcome"], "returned")
-        self.assertEqual(last["declined_in"], ["A.__eq__"])
-        self.assertEqual(observed["passes"][0]["global_types"]["xs"], "list[int]")
-        self.assertEqual(last["global_types"]["xs"], "list[str]")
+        # A.__eq__'s attempt types xs as list[int] before it is declined. Its function is compiled
+        # again in the same pass (Gen.redeclined), with that type taken back (Gen.tried_back), so
+        # B.__eq__ still types xs as list[str]
+        [only] = observed["passes"]
+        self.assertEqual(only["outcome"], "returned")
+        self.assertEqual(only["declined_in"], [])
+        self.assertEqual(only["new_declines"], ["A.__eq__"])
+        self.assertEqual(only["global_types"]["xs"], "list[str]")
         result = subprocess.run([sys.executable, str(ROOT / case)], text=True,
                                 capture_output=True, timeout=10, check=True)
         self.assertEqual(result.stdout, "True\n")

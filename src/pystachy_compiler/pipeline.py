@@ -14,7 +14,7 @@ from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import RENAMED
 from src.pystachy_compiler.optimizations import call_counts
 from src.pystachy_compiler.syntax import Node
-from src.pystachy_compiler.utils import fxs, timing_end, timing_start
+from src.pystachy_compiler.utils import fxs, safepoint, timing_end, timing_start
 
 
 STAGE_PREDECESSORS: dict[str, str] = {
@@ -66,6 +66,56 @@ class PreparedProgram:
         self.tops = tops
 
 
+class NormalizedProgram:
+    # Mark A (#1804): what prepare's normalizing of a program made, up to where admission starts
+    # (program.py's gen_normalized takes it, gen_normal_carry gives it to another attempt's Gen).
+    # It is taken only where normalizing read no fact (Gen.normalfact and the log of joins' first
+    # reads are empty), so an attempt that compiles the same load starts from these instead of
+    # normalizing again: a round from mark A (driver.compile_program). The Gen fields are the ones normalizing leaves other than a new
+    # Gen has them; tools/compiler_state_backout.py --decl --state checks that list, and that
+    # nothing after the mark changes them, over the corpus. nts and recursive are copies, as
+    # later stages add to them; the others are shared with the Gen that made them, and read only.
+    def __init__(self) -> None:
+        self.writes = 0  # len(syntax.WRITES): the tree's writes after it are undone for a round
+        self.lambdas = 0  # syntax.LAMBDAS[0]
+        self.libs = 0  # len(specs.LIBS), and len(specs.LINKDL)
+        self.linkdl = 0
+        self.renamed: dict[str, str] = {}  # names.RENAMED, which only normalizing writes
+        self.own: list[Mod] = []  # (gen_prepare_program's locals, which admission and declarations take)
+        self.tvdefs: list[Node] = []
+        self.line = 0
+        self.opts: dict[str, bool] = {}
+        self.eh = False
+        self.gproto = False
+        self.excread = False
+        self.causeread = False
+        self.clsbodies: list[Node] = []
+        self.imports: dict[str, str] = {}
+        self.intglobals: dict[str, str] = {}
+        self.intat: dict[str, int] = {}
+        self.strglobals: dict[str, str] = {}
+        self.strtuples: dict[str, list[str]] = {}
+        self.globanns: dict[str, Node] = {}
+        self.globvalues: dict[str, Node] = {}
+        self.globowners: dict[str, Mod] = {}
+        self.globalts: dict[str, list[Node]] = {}
+        self.abstracts: dict[str, list[str]] = {}
+        self.abcmeta: dict[str, bool] = {}
+        self.galias: dict[str, bool] = {}
+        self.nts: dict[str, bool] = {}
+        self.cnts: dict[str, Node] = {}
+        self.typevars: list[str] = []
+        self.tvtuples: dict[str, bool] = {}
+        self.tvdefaults: dict[str, bool] = {}
+        self.tparams: dict[str, list[str]] = {}
+        self.implicitgen: dict[str, bool] = {}
+        self.iterabc: dict[str, bool] = {}
+        self.pep695: dict[str, bool] = {}
+        self.taliases: dict[str, Node] = {}
+        self.recursive: dict[str, str] = {}
+        self.unaliased = 0
+
+
 def gen_typed_program(self, mods: list[Mod]) -> None:
     prepared = self.prepare_program(mods)
     self.discover_program(prepared)
@@ -83,6 +133,7 @@ def gen_analyze_program(self) -> None:
     self.pipeline.begin("analyze")
     phase = "runtime" if self.rtmode else "program"
     started = timing_start()
+    self.settle_program()  # (before any copy of a function: what was decided after it was built)
     # The completed adapter set makes candidate discovery independent of which
     # caller first compiled a kernel. Versions add no frontend inference state.
     if not self.rtmode and "callbacks" in self.opts:
@@ -130,6 +181,7 @@ def gen_optimize_program(self) -> None:
         for fn in self.fns:
             if self.optimize(fn, on) > 0:
                 changed = True  # optimize verifies each changed pass when checks are enabled
+            safepoint()  # (the passes' tables for one function go before the next one's are made)
         if changed and dump:
             self.effects()  # (what the passes left: tests/ir/*.fx pin them)
     timing_end(phase + ".optimize", started)
@@ -148,11 +200,13 @@ def gen_finalize_program(self) -> None:
             self.eh_ir(fn)
             if chk:
                 self.verify(fn, True)
+            safepoint()
     if dump:
         for fn in self.fns:
             print(f"{fn.f.ll}: {fxs(fn.fx)}".rstrip(), file=sys.stderr)
-    if "tupleret" in on:
-        self.tuple_rets()  # (which functions return their tuples' slots by value: lowering reads it)
+    # (which functions return their tuples' slots by value: lowering reads it. Without the
+    # optimization, runtime mode's results of two words still are, as the runtime's ABI has them)
+    self.tuple_rets("tupleret" in on)
     # Admission belongs to the retained program boundary. The backend may consume
     # bodies only after runtime/extension export contracts have been checked.
     self.validate_module()

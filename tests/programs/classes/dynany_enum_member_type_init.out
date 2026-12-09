@@ -1,0 +1,5 @@
+Color __main__ Color Color 1
+Color __main__ Color Color 2
+Color.RED Color1 Color True 2
+True Color [<Color.RED: 1>, <Color.BLUE: 2>] Perm.R|W True
+[exit 0]

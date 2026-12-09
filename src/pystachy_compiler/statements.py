@@ -1,9 +1,9 @@
 """Statements component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.builtin_bases import BDEL, BITEM, BITER, BREV, BSTORE
-from src.pystachy_compiler.utils import identity_abi, identity_default, is_union, umembers
+from src.pystachy_compiler.builtin_bases import BDEL, BITEM, BITER, BREV, BSTORE, bborrow, bparameter_type, bstorage_join
+from src.pystachy_compiler.utils import identity_abi, identity_default, is_union, safepoint, umembers
 from src.pystachy_compiler.analysis import appends_to, builtin_has, local_names, none_display
-from src.pystachy_compiler.diagnostics import shown
+from src.pystachy_compiler.diagnostics import Rejoin, shown
 from src.pystachy_compiler.frames import Exit, IterArg, SeqStart, StopCatch
 from src.pystachy_compiler.ir import Blk, Ins, Loop, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
@@ -38,7 +38,9 @@ from src.pystachy_compiler.specs import (
 from src.pystachy_compiler.patterns import unsupported_match, unsupported_reason
 from src.pystachy_compiler.syntax import Node, mk, names_in, starred_target
 from src.pystachy_compiler.unions import ANNTYPES, ann_returns, ann_site, ann_takes
+from src.pystachy_compiler.variables import inferred_container_assignment, inferred_container_default_type, inferred_container_item, inferred_container_signature
 from src.pystachy_compiler.utils import (
+    clsof,
     is_clsval,
     bool_for_int,
     elem,
@@ -104,7 +106,9 @@ def gen_obj_helpers(self, c: str, which: list[int]) -> None:
     # compiles no comparison, and @o.ne for one whose != pys_dyn_ne runs (one). They are
     # compiled leniently: an operation the class does not support raises TypeError when it
     # runs rather than failing the compilation.
-    line = self.classes[c].node.line
+    node = self.classes[c].node if c in self.classes else self.classes[[m for m in umembers(c) if m in self.classes][0]].node
+    line = node.line
+    symbol = c if c in self.classes else "union." + str(self.ocls[c])
     a = mk("name", "a", line, [])
     b = mk("name", "b", line, [])
     op = mk("name", "op", line, [])
@@ -116,10 +120,15 @@ def gen_obj_helpers(self, c: str, which: list[int]) -> None:
     bodies = [[mk("return", "", line, [mk("cmp", "==", line, [a, b])])], cmp,
               [mk("return", "", line, [mk("call", "", line, [mk("name", "__pys_repr", line, []), a])])],
               [mk("return", "", line, [mk("cmp", "!=", line, [a, b])])]]
+    if c not in self.classes:
+        # A container's item comparison first tests the Python objects' identity. Separate
+        # union boxes can hold the same object, so the runtime's box-pointer shortcut alone
+        # cannot make that test. Direct union == still dispatches __eq__ without a shortcut.
+        bodies[0] = [mk("return", "", line, [mk("boolop", "or", line, [mk("cmp", "is", line, [a, b]), mk("cmp", "==", line, [a, b])])])]
     ops = ["eq", "cmp", "repr", "ne"]
     self.lenient = True
     for i in which:
-        f = FnInfo(ops[i], f"@o.{ops[i]}.{c}", self.classes[c].node, "")
+        f = FnInfo(ops[i], f"@o.{ops[i]}.{symbol}", node, "")
         f.params = ["op", "a", "b"] if i == 1 else ["a", "b"]
         f.ptypes = ["int", c, c] if i == 1 else [c, c]
         f.ret = "str" if i == 2 else "bool"
@@ -228,42 +237,47 @@ def gen_dflt_fn(self, f: FnInfo) -> FnInfo:
     # of a class template's specialization, the template's method, as each specialization's is
     # the same def, whose defaults CPython evaluates once, when the class statement runs
     o = self.classes[f.cls].origin if f.cls in self.classes else ""
-    if o != "" and f.name in self.classes[o].methods and self.classes[o].methods[f.name].node is f.node:
+    if o != "" and f.name in self.classes[o].methods and (self.classes[o].methods[f.name].node is f.node or (f.name == "__init__" and "<factory>(" in self.classes[f.cls].speckey)):
         return self.classes[o].methods[f.name]
     if f.clsuse and f.cls in self.classes:
         # a class method that names cls is a function of its own in each class that inherits it
         # (program.py's inherited methods), of the one def: that of the class that defines it,
         # whose def statement stores the default values (no statement stores the others')
+        copy = f
         c = self.classes[f.cls].base
         while c in self.classes and f.name in self.classes[c].methods and self.classes[c].methods[f.name].orig is f.orig:
             f = self.classes[c].methods[f.name]
             c = self.classes[c].base
+        if f is not copy:
+            return self.dflt_fn(f)  # the defining specialization shares its template's def
     return f
 
 def gen_early_default(self, f: FnInfo, j: int) -> None:
     # a call that leaves out parameter j of f, compiled before f's def statement (in a
     # template's function, or a function compiled early): the global that is to hold the
     # default value is declared now, and the def statement stores the value into it (hoist)
+    inferred_container_signature(self, f)
     if f.cls != "" and f.name == "__init__" and f.node.kids[0].kind == "noann":
         # a dataclass's __init__: the class statement evaluates the field's default
         self.class_default(self.classes[f.cls], f.params[j])
-        f.dglob[j] = self.classes[f.cls].fglob[f.params[j]]
+        self.set_param(f, "dglob", j, self.classes[f.cls].fglob[f.params[j]])
         return
     t = f.ptypes[j]
     bad = self.default_problem(f.defaults[j], t) if f.mod != "" and not self.class_reads(f.defaults[j], FnInfo("", "", f.node, ""), t) else ""
     if bad != "":
-        f.dglob[j] = "!" + bad
+        self.set_param(f, "dglob", j, "!" + bad)
         return
     if t == "":
         t = self.modtype(f.defaults[j], f.mod)
         if t == "" or "?" in t:
             self.err(f"the default value of parameter '{f.params[j]}' of {f.name}() cannot be typed here, before its def statement runs; annotate the parameter")
-    self.pending[f"{f.ll}.{j}"] = True
+    t = inferred_container_default_type(self, f, j, t)
+    self.set_pending(f"{f.ll}.{j}", True)
     if t == "None":
-        f.dglob[j] = "=None"
+        self.set_param(f, "dglob", j, "=None")
         return
-    f.dtypes[j] = t
-    f.dglob[j] = f"@d.{f.ll[1:]}.{f.params[j]}"
+    self.set_param(f, "dtypes", j, t)
+    self.set_param(f, "dglob", j, f"@d.{f.ll[1:]}.{f.params[j]}")
     self.global_var(f.dglob[j], t)
     if self.fn_identity(f) and numeric_identity(t):
         self.global_var(f.dglob[j] + ".box", "dyn")
@@ -274,29 +288,35 @@ def gen_class_default(self, ci: ClassInfo, fl: str) -> None:
     # exception class deriving from it shares
     h = self.default_home(ci, fl)
     if fl not in h.fglob:
-        h.fglob[fl] = f"@d.c.{h.name}.{fl}"
+        self.set_fglob(h, fl, f"@d.c.{h.name}.{fl}")
         self.global_var(h.fglob[fl], h.ftypes[fl])
         if numeric_identity(h.ftypes[fl]) and self.class_identity(h):
             self.global_var(h.fglob[fl] + ".box", "dyn")
-        self.pending[h.fglob[fl]] = True
-    ci.fglob[fl] = h.fglob[fl]
+        self.set_pending(h.fglob[fl], True)
+    self.set_fglob(ci, fl, h.fglob[fl])
 
 def gen_hoist(self, f: FnInfo) -> None:
     # Python evaluates default values once, when the def statement runs
+    inferred_container_signature(self, f)
     for j in range(len(f.params)):
         d = f.defaults[j]
         early = f"{f.ll}.{j}" in self.pending
         if (f.dglob[j] == "" or early) and (not is_const(d) or (identity_default(d) and self.fn_identity(f))):
-            t = f.ptypes[j] if f.bad == "" else ""  # (an unsupported annotation is no type)
+            t = inferred_container_default_type(self, f, j, f.ptypes[j]) if f.bad == "" else ""  # (an unsupported annotation is no type)
             self.line = d.line
             bad = self.default_problem(d, t) if f.mod != "" and not self.class_reads(d, FnInfo("", "", f.node, ""), t) else ""
             if bad != "":
                 # a function of an imported module: the default is an error only where a call
                 # needs it, if evaluating it when the def runs does nothing
                 self.eager(self.partly(d, 0), bad, "evaluates this default value")
-                f.dglob[j] = "!" + bad
+                self.set_param(f, "dglob", j, "!" + bad)
                 continue
             v = self.expr(d, t)
+            if t != "" and v.t != t and bstorage_join(self, v.t, t) == t:
+                # A default may share a module allocation. Rebuild the origin
+                # before declaring/storing the one default object all calls share.
+                if inferred_container_item(self, d, v.t, elem(t) if is_list(t) else targs(t)[1]):
+                    raise Rejoin()
             if t == COMPLEXC and (f.mod != "" or is_const(d)) and not early and v.t in ["int", "float", "bool", BIG]:
                 # a function of an imported module whose complex parameter defaults to a real
                 # number, which CPython keeps as it is: the default ran, and is an error only
@@ -304,11 +324,11 @@ def gen_hoist(self, f: FnInfo) -> None:
                 # also the program's own constant default (z: complex = 0), which a program that
                 # tracks numeric identity (dynamic Any) evaluates here only for its identity
                 # (after claude/blissful-hawking-ve4fwg-complex, 8e338e03)
-                f.dglob[j] = f"!expected complex, got {typestr(v.t)} as the default value of parameter '{f.params[j]}' of {short(f.name)}() (write a complex literal like 2+0j, or use complex())"
+                self.set_param(f, "dglob", j, f"!expected complex, got {typestr(v.t)} as the default value of parameter '{f.params[j]}' of {short(f.name)}() (write a complex literal like 2+0j, or use complex())")
                 continue
             if early:
                 # a call compiled before this statement declared its global (early_default)
-                del self.pending[f"{f.ll}.{j}"]
+                self.set_pending(f"{f.ll}.{j}", False)
                 if f.dglob[j] != "=None":
                     value = self.coerce(v, f.dtypes[j])
                     self.mstore(f.dtypes[j], value.v, f.dglob[j])
@@ -316,11 +336,11 @@ def gen_hoist(self, f: FnInfo) -> None:
                         self.mstore("dyn", self.dyn_id_box(value).v, f.dglob[j] + ".box")
                 continue
             if v.t == "None" and t == "":
-                f.dglob[j] = "=None"  # a None value is no global: calls pass None
+                self.set_param(f, "dglob", j, "=None")  # a None value is no global: calls pass None
                 continue
-            f.dtypes[j] = v.t
+            self.set_param(f, "dtypes", j, v.t)
             value = self.coerce(v, t) if t != "" else v
-            f.dglob[j] = self.hidden(f"@d.{f.ll[1:]}.{f.params[j]}", value)
+            self.set_param(f, "dglob", j, self.hidden(f"@d.{f.ll[1:]}.{f.params[j]}", value))
             if self.fn_identity(f) and numeric_identity(value.t):
                 self.hidden(f.dglob[j] + ".box", self.dyn_id_box(value))
 
@@ -379,6 +399,11 @@ def gen_hoist_class(self, ci: ClassInfo) -> None:
         # an imported module's class Pystachy cannot compile: an error only where used
         self.left_out(self.cnodes[ci.node.line], ci.bad)
         return
+    for a in ci.fdefault:
+        shadow = self.class_shadow(ci, a)
+        if shadow != "":
+            self.class_slot(ci, a)
+            self.mstore("bool", "false", shadow + ".set")
     if ci.name in self.cnts and self.nt_dflt_type(ci.name) != "":
         # namedtuple()'s class: the dict of its defaults, its _field_defaults (nt_defaults)
         t = self.nt_dflt_type(ci.name)
@@ -415,8 +440,15 @@ def gen_hoist_class(self, ci: ClassInfo) -> None:
             # early_default, as calls.py decides from the default, int | C's too)
             cv = cv or (syn and identity_default(st.kids[2]))
             if (cv or not is_const(st.kids[2])) and (fl not in ci.fglob or ci.fglob[fl] in self.pending):
-                self.class_store(ci, fl, self.expr(st.kids[2], t))
-                self.pending.pop(ci.fglob[fl], False)
+                value = self.expr(st.kids[2], t)
+                if self.hint_has("container-items:" + self.field_key(ci, fl)) and value.t != t and ((is_list(t) and is_list(value.t)) or (is_dict(t) and is_dict(value.t))):
+                    # A shared default may alias a module allocation. Rebuild that
+                    # origin and all its aliases before storing the final layout.
+                    item = elem(t) if is_list(t) else targs(t)[1]
+                    if inferred_container_item(self, st.kids[2], value.t, item):
+                        raise Rejoin()
+                self.class_store(ci, fl, value)
+                self.set_pending(ci.fglob[fl], False)
             self.ann_reads(st.kids[1])  # (CPython evaluates the annotation after the value)
         elif st.kind == "annassign":
             self.ann_reads(st.kids[1])
@@ -434,7 +466,7 @@ def gen_hoist_class(self, ci: ClassInfo) -> None:
         init = ci.methods["__init__"]
         for j in range(1, len(init.params)):
             h = self.default_home(ci, init.params[j])  # (a base dataclass's field: the global of its class's default)
-            init.dglob[j] = h.fglob.get(init.params[j], "") if init.dglob[j] != "()" else "()"
+            self.set_param(init, "dglob", j, h.fglob.get(init.params[j], "") if init.dglob[j] != "()" else "()")
     ci.bad = later if later != "" else ci.hook  # (an imported module's class: an error where the program uses it)
 
 def gen_no_class_names(self, e: Node, bound: dict[str, bool], ci: ClassInfo) -> None:
@@ -663,6 +695,7 @@ def gen_with_cm(self, m: Val, it: Node, body: list[Node]) -> None:
     self.exits = self.exits[:n0]
 
 def gen_stmt(self, n: Node) -> None:
+    safepoint()
     if len(self.fn.build.lazyobj) > 0 or len(self.fn.build.movebit) > 0:
         self.id_stmt(n)  # (lazy field locals and moves: dynamic.py)
     else:
@@ -678,9 +711,8 @@ def gen_stmt_main(self, n: Node) -> None:
         self.preads = []
         self.preadb = []
     if len(self.dmemo) > 0:
-        # (the dry-run types of the display items of the statement before, see dyn_dry)
+        # (what dyn_memo remembered of the nodes of the statement before)
         self.dmemo = []
-        self.dmemot = []
     if self.curfn.vararg >= 0 and self.stack_ok(self.curfn):
         self.keep_stack(n)
     if k == "expr":
@@ -754,7 +786,15 @@ def gen_stmt_main(self, n: Node) -> None:
             if len(n.kids) == 2 and starred_target(t0) and (self.iterator_call(val) or self.is_mapcall(val) or (val.kind == "listcomp" and val.s == "gen")):
                 v = self.consume(val, "")  # (a, *b = range(n): UNPACK_EX takes every item first)
             else:
-                v = self.expr(val, self.target_type(t0))
+                storage_want = self.target_type(t0)
+                for target in n.kids[1:-1]:
+                    target_want = self.target_type(target)
+                    shared = bstorage_join(self, storage_want, target_want)
+                    if storage_want == "" and bstorage_join(self, target_want, target_want) != "":
+                        shared = target_want
+                    if shared != "":
+                        storage_want = shared
+                v = self.expr(val, storage_want)
             src = self.joinsrc
             moving = self.fn.build.idmove
             passing = self.fn.build.idpass
@@ -771,7 +811,7 @@ def gen_stmt_main(self, n: Node) -> None:
                     for i in range(len(n.kids) - 1):
                         tgt = n.kids[i]
                         self.joinsrc = val if tgt.kind == "name" or tgt.kind == "attr" else self.nokey  # (each target's: box[0] = u = f(u))
-                        self.assign(tgt, v)
+                        self.assign(tgt, v, i < len(n.kids) - 2)
             finally:
                 self.fn.build.idmove = moving
                 self.fn.build.idpass = passing
@@ -790,13 +830,33 @@ def gen_stmt_main(self, n: Node) -> None:
         if len(n.kids) == 3:
             t = self.mapping_ann(t, n.kids[2])  # (x: dict[K, V] = defaultdict(...): the defaultdict's)
         if n.kids[0].kind == "name":
-            if t in ANNTYPES and len(self.hints) > 0:
-                # (a float variable that was given an int holds both, as an int or str one that
-                # was given an enum member does: a join's type, see ann_takes)
-                t = self.hints.get("global:" + n.kids[0].s if self.is_global(n.kids[0].s) else f"{self.fnkey(self.curfn)}|{n.kids[0].s}", t)
+            if len(n.kids) == 3 and n.kids[2].kind in ["name", "attr"] and self.typed_now(n.kids[2]):
+                # An alias uses its source's slots, including subclass tags. A base
+                # container annotation must not reinterpret those existing slots.
+                alias_type = self.dry(n.kids[2])
+                if ((is_list(alias_type) and is_list(t)) or (is_dict(alias_type) and is_dict(t))) and bparameter_type(self, alias_type, t) == 1:
+                    t = alias_type
+            key = "global:" + n.kids[0].s if self.is_global(n.kids[0].s) else f"{self.fnkey(self.curfn)}|{n.kids[0].s}"
+            if t in ANNTYPES or self.hint_has("container-items:" + key):
+                # (a float variable that was given an int holds both, as an int or str one
+                # given an enum member does; a fresh container may hold subclass items:
+                # inferred_container_item. None reinterprets an existing allocation)
+                t = self.hint(key, t)
             self.declare(n.kids[0].s, t)
+        elif n.kids[0].kind == "attr":
+            target = n.kids[0]
+            cls = unopt(self.dry(target.kids[0]))
+            cls = clsof(cls) if is_clsval(cls) else cls
+            if cls in self.classes and target.s in self.classes[cls].ftypes:
+                ci = self.classes[cls]
+                if self.hint_has("container-items:" + self.field_key(ci, target.s)):
+                    # Every writer uses this field's final item layout; an
+                    # annotation must not first make an untagged container.
+                    t = ci.ftypes[target.s]
         if len(n.kids) == 3:
             v = self.expr(n.kids[2], t)
+            if inferred_container_assignment(self, n.kids[0], n.kids[2], t, v.t):
+                return
             # (x: T | None = <a T> knows x holds a T, see narrowed. An int for a float variable or
             # field, an enum member for an int or str one, is the store's to take or reject: its
             # join, see join_hint)
@@ -1267,9 +1327,9 @@ def gen_stmt_main(self, n: Node) -> None:
         for x in n.kids:
             if x.kind == "guard":
                 # an optional import of a module whose code raises ImportError: it returns there
-                self.mstore('bool', 'true', f'@init.{x.s}.guard')
+                self.mstore('bool', 'true', f'@init.{x.s}$guard')
                 self.add(Ins("init", "", x.s))
-                self.mstore('bool', 'false', f'@init.{x.s}.guard')
+                self.mstore('bool', 'false', f'@init.{x.s}$guard')
             else:
                 self.add(Ins("init", "", x.s))
     elif k == "ready":
@@ -1469,6 +1529,7 @@ def gen_augassign(self, n: Node) -> None:
         self.slice_store(o, again, value)
     elif t.kind == "index":
         o = self.expr(t.kids[0], "")
+        o = bborrow(self, o, BITEM + BSTORE)
         sub = "TypeError: 'NoneType' object is not subscriptable"
         if self.bkind(o.t) == "dict" and "__missing__" in self.classes[o.t].methods and self.bdecays(o.t, BITEM + BSTORE):
             # o[k] op= v where o's class derives from dict and defines __missing__: o[k] as
@@ -1649,6 +1710,10 @@ def gen_inplace(self, op: str, cur: Val, rhs: Node) -> Val:
         # s |= t, s &= t, s -= t, s ^= t of a set t: s changes in place (a frozenset s is
         # rebound to s op t, as CPython's has no in-place operators)
         b = self.expr(rhs, unopt(cur.t))
+        if b.t == "dyn" and cur.t == "set[dyn]":
+            # (an Any value: the in-place operator of the set's box, which changes this set where b
+            # holds a set or a frozenset, and raises CPython's TypeError for any other value)
+            return self.coerce(self.dyn_arith(op, cur, b, True), cur.t)
         if b.t == EMPTYFS:
             b = self.coerce(b, self.ctype("frozenset", [selem(unopt(cur.t))]))  # (frozenset() that nothing typed)
         if is_opt(cur.t) or is_opt(b.t):
@@ -1865,9 +1930,6 @@ def gen_for_(self, n: Node, hide: list[str], arg: IterArg | None = None) -> None
         fn = it.kids[0].s
         args = it.kids[1:]
         if fn == "range":
-            sites = self.curfn.inert_sites
-            if sites is not None and self.drying == 0 and n in sites:
-                sites[n] = True
             vs = self.range_args(args)
             self.for_range(tgt, vs[0], vs[1], vs[2], body, hide, arg)
             return
@@ -1895,9 +1957,22 @@ def gen_for_(self, n: Node, hide: list[str], arg: IterArg | None = None) -> None
                     self.notnone(v, "TypeError: 'NoneType' object is not reversible")
                     self.for_rrange(tgt, self.range_fields(v), body, hide, arg)
                     return
-                if fn == "reversed" and v.t in self.classes and v.t not in self.nts and "__reversed__" in self.classes[v.t].methods:
+                if fn == "reversed" and v.t in self.nts and "__len__" in self.classes[v.t].methods and "__reversed__" not in self.classes[v.t].methods:
+                    # (a NamedTuple whose class defines __len__: CPython's sequence protocol, as tuple
+                    # has no __reversed__. It takes that __len__ once, then the fields from n - 1
+                    # down; past the fields, the first IndexError ends it with none. The loop steps
+                    # back through the list of the first n fields, which share a type, as the
+                    # fields of a tuple it steps through must)
+                    self.notnone(v, "TypeError: 'NoneType' object is not reversible")
+                    size = self.objlen(Val(v.v, v.t))
+                    fields = self.as_list(v, "reversed")
+                    within = self.num_cmp("<=", size, Val(str(len(self.classes[v.t].fields)), "int"))
+                    cut = Val(self.select(within.v, size, Val("0", "int")), "int")
+                    v = self.expr(mk("slice", "", a.line, [self.vnode(fields), mk("int", "0", a.line, []), self.vnode(cut)]), "")
+                if fn == "reversed" and v.t in self.classes and "__reversed__" in self.classes[v.t].methods:
                     # (CPython calls __reversed__, whose iterator the loop steps through forwards;
-                    # a __reversed__ that yields makes a generator the loop owns)
+                    # a __reversed__ that yields makes a generator the loop owns; a NamedTuple's
+                    # class's too, as CPython's reversed() takes it before tuple's sequence protocol)
                     self.gencall = ""
                     seq = self.obj_iter(v, "TypeError: 'NoneType' object is not reversible", "", "__reversed__")
                     own = self.owned_gen(seq, a)
@@ -2494,7 +2569,36 @@ def gen_drain(self, it: Val) -> Val:
     self.br(lc)
     self.stop_landing(c, le)
     self.place(le)
-    self.holes[h.k] = lt
+    self.decide_hole(h.k, lt, False)
     return Val(res, lt)
+
+def gen_drain_into(self, it: Val, o: Val, kind: str) -> None:
+    # the items of iterator object it, as drain takes them, each appended to list o (kind "list"),
+    # added to set o ("set") or discarded from it ("discard") as __next__ returns it, as CPython's
+    # list.extend(), set.update() and set.difference_update() take them: those before a raise
+    # stay (#1841). They are what o holds, or T | None of them (obj_into)
+    c = self.stop_catch()
+    lc = self.label()
+    le = self.label()
+    self.fn.loops.append(Loop("while", lc, lc, lc, le))
+    self.place(lc)
+    v = self.next_in(it, c)
+    self.place(self.label())
+    if kind == "list":
+        lt = self.ctype("list", [v.t])
+        if lt != o.t and (not is_opt(elem(o.t)) or self.ctype("list", [unopt(elem(o.t))]) != lt):
+            self.err(f"expected {typestr(o.t)}, got {typestr(lt)}")  # (as the list of them would be: obj_into)
+        if lt != o.t:
+            v = self.coerce(v, elem(o.t))  # (into a list of None so far, of T | None: obj_into)
+        elif lt == "list[dyn]":
+            v = self.coerce(v, "dyn")  # (an Any container's box, which a list of them holds: ctype)
+        self.list_store(o, self.list_hold(v, v.t), "append")  # (a tuple of ints: held, bigints.py)
+    elif kind == "set":
+        self.set_store(o.v, self.set_coerce(v, selem(o.t)), selem(o.t))
+    else:
+        self.sdiscard(f"ptr {o.v}", v, selem(o.t))
+    self.br(lc)
+    self.stop_landing(c, le)
+    self.place(le)
 
 # ---- narrowing: optional locals known not to be None

@@ -72,15 +72,16 @@ class LeanBoundaryWorkflowTests(unittest.TestCase):
         self.assertIn(result, ("run=true\n", "run=false\n"))
         return result == "run=true\n"
 
-    def selects_matrix_row(self, condition, row):
+    def selects_matrix_row(self, condition, row, event="pull_request"):
         # Evaluate only the literal comparisons, startsWith and Boolean operators in these guards.
         condition = re.sub(r"startsWith\(matrix.group, '([^']*)'\)",
                            lambda match: str(row["group"].startswith(match[1])), condition)
         for key in ("group", "machine"):
             condition = condition.replace("matrix." + key, repr(row[key]))
+        condition = condition.replace("github.event_name", repr(event))
         condition = condition.replace("&&", " and ").replace("||", " or ")
         expression = ast.parse(condition, mode="eval")
-        allowed = (ast.Expression, ast.BoolOp, ast.Compare, ast.Constant, ast.And, ast.Or, ast.Eq)
+        allowed = (ast.Expression, ast.BoolOp, ast.Compare, ast.Constant, ast.And, ast.Or, ast.Eq, ast.NotEq)
         self.assertTrue(all(isinstance(node, allowed) for node in ast.walk(expression)), condition)
         return eval(compile(expression, "<Lean workflow condition>", "eval"), {"__builtins__": {}}, {})
 
@@ -176,14 +177,17 @@ class LeanBoundaryWorkflowTests(unittest.TestCase):
             self.assertIn('python3 tools/setup_lean.py --output "$lean_boundary_dir"', step["run"])
             self.assertIn('PATH="$lean_bin:$PATH"', step["run"])
         self.assertEqual(corpus["if"], "matrix.machine == 'x86_64' && "
-                                       "(matrix.group == 'gc-jit-1' || matrix.group == 'scaling' || matrix.group == 'contracts')")
+                                       "(matrix.group == 'gc-jit-1' || matrix.group == 'scaling' || matrix.group == 'native-aot-1' || "
+                                       "(github.event_name != 'pull_request' && matrix.group == 'contracts'))")
+        # (a PR's bounded proofs run in its lightest AOT quarter, which full runs do not have)
         for event in ("pull_request", "push", "workflow_dispatch"):
             with self.subTest(event=event):
                 selected = [(row["machine"], row["group"]) for row in matrix_rows(verification, event)
-                            if self.selects_matrix_row(corpus["if"], row)]
-                self.assertEqual(set(selected), {("x86_64", "contracts")} if event == "pull_request" else {("x86_64", "gc-jit-1"), ("x86_64", "scaling"), ("x86_64", "contracts")})
-        # (two workers, explicitly: the runner would otherwise start up to four)
-        self.assertIn("LEAN_CORPUS_FLAGS='--jobs 2 ", corpus["run"])
+                            if self.selects_matrix_row(corpus["if"], row, event)]
+                self.assertEqual(set(selected), {("x86_64", "native-aot-1")} if event == "pull_request" else {("x86_64", "gc-jit-1"), ("x86_64", "scaling"), ("x86_64", "contracts")})
+        # (four workers, explicitly: the step follows the verify group on an idle four-CPU
+        # runner; locally 290 s against 410 s in two, peaking at 2.1 GB)
+        self.assertIn("LEAN_CORPUS_FLAGS='--jobs 4 ", corpus["run"])
         self.assertEqual(verification["timeout-minutes"], "15")
         self.assertNotIn("continue-on-error", corpus)
         self.assertNotIn("continue-on-error", verification)
@@ -206,7 +210,8 @@ class LeanBoundaryWorkflowTests(unittest.TestCase):
         for group, expected in (("opt-in", []),
                                 ("gc-jit-1", ["check-lean-corpus", "check-lean-int"]),
                                 ("gc-jit-0", []), ("runtime-cache", []),
-                                ("scaling", ["check-lean-storage"]), ("contracts", ["check-lean-guards"]), ("hosted", [])):
+                                ("scaling", ["check-lean-storage"]), ("contracts", ["check-lean-guards"]),
+                                ("native-aot-1", ["check-lean-guards"]), ("native-aot-0", []), ("hosted", [])):
             with self.subTest(group=group):
                 env = dict(os.environ, VERIFY_GROUP=group, lean_bin=str(self.directory / "lean-bin"),
                            PATH=str(bin_dir) + os.pathsep + os.environ["PATH"])
@@ -214,7 +219,7 @@ class LeanBoundaryWorkflowTests(unittest.TestCase):
                                            env=env, capture_output=True, text=True, timeout=10)
                 self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
                 lines = completed.stdout.splitlines()
-                if group == "contracts":
+                if group in ("contracts", "native-aot-1"):
                     flags = lines.pop()
                     self.assertTrue(flags.startswith("LEAN_GUARD_FLAGS="))
                     args = shlex.split(flags.removeprefix("LEAN_GUARD_FLAGS="))
@@ -244,7 +249,7 @@ class LeanBoundaryWorkflowTests(unittest.TestCase):
                         ("dynany-optin-", "python-int-optin-"))
                     lean_full = row["machine"] == "x86_64" and row["group"] == "gc-jit-1"
                     widening_full = event != "pull_request" and row["group"] == "runtime-cache"
-                    self.assertEqual(self.selects_matrix_row(dependency["if"], row), opted or lean_full or widening_full)
+                    self.assertEqual(self.selects_matrix_row(dependency["if"], row, event), opted or lean_full or widening_full)
 
     def test_missing_merge_parent_runs_lean(self):
         self.merge_pr("docs/typed-ir.md")

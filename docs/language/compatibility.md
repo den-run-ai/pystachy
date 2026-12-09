@@ -144,6 +144,11 @@ applies. Bytes case methods remain ASCII-only.
   conversion (`"%d items"`), raises `TypeError`; CPython formats with it
   ([deviation](../../tests/deviations/union_percent_format.py)). A number there takes the
   remainder, and a str without a conversion raises CPython's own `TypeError`.
+- **`reversed()` of a NamedTuple calls `__len__` once.** Where its class defines `__len__`
+  but not `__reversed__`, `list()`, `tuple()` and `sorted()` of that `reversed()` take no
+  length hint from it, while CPython's ask the iterator for one, which calls `__len__` again.
+  The items are the same
+  ([deviation](../../tests/deviations/namedtuple_reversed_len_hint.py)).
 - **Hash callbacks can repeat.** `dict.fromkeys(set_of_objects)` recomputes user
   hashes; CPython reuses the set's hashes. `cache()`/`lru_cache()` may hash an
   argument more than once per call; CPython does so once.
@@ -206,9 +211,10 @@ applies. Bytes case methods remain ASCII-only.
 - **Earlier errors:** statically invalid operations (such as ordering dicts or a
   constant tuple index out of range) fail compilation, before any program output.
 - **Uncaught errors:** an executable (`build`, or `run` with the program cache)
-  prints CPython's traceback, without its `~^` markers, name suggestions or the
-  tracebacks of chained exceptions; JIT-run programs and `PYSTACHY_DEBUG_LINES=0`
-  print only its final line. stdout is flushed and exit status is 1. Compile-time
+  and a directly emitted WebAssembly program under Node print CPython's traceback,
+  without its `~^` markers, name suggestions or the tracebacks of chained exceptions;
+  JIT-run programs, LLVM-built WebAssembly and `PYSTACHY_DEBUG_LINES=0` print only
+  its final line. stdout is flushed and exit status is 1. Compile-time
   `SyntaxWarning`s are omitted.
 - **Process failures:** out-of-memory, Ctrl-C and unguarded stack exhaustion end
   execution without `except`/`finally` cleanup. Explicitly raised `MemoryError`
@@ -378,6 +384,60 @@ The prototype's [operation matrix](../dynamic-any.md#operations),
 [typed/dynamic boundary](../dynamic-any.md#the-typeddynamic-contract) and
 [deviations](../dynamic-any.md#deviations) define comparison adapters, field writes,
 iteration, reflection and identity limits.
+Every module of a program that uses dynamic `Any` tracks numeric identity
+([identity scope](../dynamic-any.md#identity-scope)), so a number keeps its object across
+modules, as in CPython.
+
+Attribute names known only at run time take an `Any` object's names as the literal names do.
+`dir()` of a class or function held in `Any` raises `NotImplementedError`, where CPython lists its
+namespace ([case](../../tests/deviations/dynany_dir_class_any.py)), and so does a call through
+`Any` of a `str`'s `encode` method held in `Any`, where CPython returns its `bytes`, which no
+`Any` value holds ([case](../../tests/deviations/dynany_bound_encode_call.py)). The literal
+names' limits on class objects and on new attributes stay
+([cases](../../tests/deviations/dynany_attr_runtime_limits.py)).
+`vars()` and `__dict__` of a class or function held in `Any`, of an object whose attribute order
+typed `vars()` does not know, or of one holding a typed container that cannot become an `Any`
+value raise `NotImplementedError`, where CPython gives its `__dict__`
+([cases](../../tests/deviations/dynany_vars_limits.py)).
+An operation through `Any` whose object's class gives a result that cannot become an `Any` value,
+such as a `__getitem__` returning a `dict[str, int]`, a typed list field or an `IntEnum` member,
+raises `NotImplementedError` where that object's case runs, where CPython gives the result; the
+operation on every other `Any` value compiles
+([case](../../tests/deviations/dynany_unboxable_result.py),
+[others](../../tests/programs/inference/dynany_unboxable_arm_others.py)).
+`|` of a typed dict such as a `dict[str, int]` and an object of a class held in `Any` raises
+`NotImplementedError`, where CPython passes the dict itself to the object's `__or__` or `__ror__`,
+as does `p | d` of a mapping proxy `p` held in `Any`, whose merge reads `d`'s items one by one;
+with a dict, a mapping proxy on the right or a value that is no mapping it is CPython's
+([case](../../tests/deviations/dynany_typed_dict_or_object.py),
+[others](../../tests/programs/inference/dynany_mappingproxy_or.py)). A mapping proxy held in
+`Any` whose dict's items no `Any` value can hold, such as a `dict[str, list[str]]`, raises
+`NotImplementedError` where its `|` with an `Any` value runs
+([case](../../tests/deviations/dynany_mappingproxy_unboxed.py)). In `x | d` of a dict `x`
+held in `Any`, a key's `__eq__` that adds a key to `d` mid-merge raises `RuntimeError` with
+CPython's message for iteration, not its "dict mutated during update"
+([case](../../tests/deviations/dynany_typed_dict_or_grow.py)).
+`==` and `!=` of a typed dict such as a `dict[str, int]` and an object held in `Any` whose class
+has a comparison method of the program's own raise `NotImplementedError`, where CPython passes
+the dict itself to that method. With one of lib's mappings (`OrderedDict`, `Counter`,
+`defaultdict`, a mapping proxy) the comparison reads a new dict of the typed dict's items, so a
+value's `__eq__` that changes the typed dict during it is not seen; with a dict or any other value
+it is CPython's ([case](../../tests/deviations/dynany_typed_dict_eq_object.py),
+[others](../../tests/programs/inference/dynany_typed_dict_eq.py)).
+A sequence pattern of an `Any` subject does not match an object of a `deque` subclass whose class
+defines its own `__len__`, `__iter__` or `__getitem__`: CPython unpacks it through its iterator
+after `len()`, where items are read by index here, so it falls through to a later case
+([cases](../../tests/deviations/dynany_match_deque_override.py),
+[unparameterized subclass](../../tests/deviations/dynany_match_deque_template.py)).
+`isinstance(x, k)` where `Any` value `k` holds a tuple of classes raises `NotImplementedError`,
+where CPython tests each class; the tuple written as the argument is supported
+([case](../../tests/deviations/dynany_isinstance_any_tuple.py)).
+
+`send()` through `Any` of a value other than `None` to a generator whose send type is `None` (no
+`Generator[Y, S, R]` annotation) raises `TypeError` where a generator function of its type uses a
+yield's value or yields from another; CPython delivers the value. See the
+[direct](../../tests/deviations/dynany_generator_send_lost.py) and
+[`yield from`](../../tests/deviations/dynany_generator_send_lost_from.py) cases.
 
 ### Promoting ints (opt-in prototype)
 
@@ -514,7 +574,8 @@ Other rejections:
   fit and whose context supplies none. See [inference](typing.md#variables-and-empty-containers)
   and [contextual results](typing.md#contextual-template-results).
 - **Type joins:** incompatible storage/return types, a joined union used where it is not
-  accepted, or `None` joined with an unfilled empty container. Recursive calls must follow
+  accepted, `None` joined with an unfilled empty container, or a chain of joins longer than
+  the eight passes allow (the error names the union to annotate). Recursive calls must follow
   the returns establishing the complete return type, including optionality.
   See [inferred unions](typing.md#inferred-unions) and, for an `int` given where `float` is
   annotated, [`int` values in `float` locations](typing.md#int-values-in-float-locations).
@@ -611,7 +672,7 @@ See [fields and records](typing.md#fields-dataclasses-and-namedtuples) and
 - **Builtin bases:** a base other than `list`, `list[T]`, `dict` or `dict[K, V]` (`set`,
   `str`, `int`, `tuple`, ...); for a [list or dict
   subclass](typing.md#subclasses-of-list-and-dict), storing or passing its object where a
-  `list[T]`, a `dict[K, V]` or a dynamic `Any` value is expected, `copy.copy()` and
+  dynamic `Any` value is expected, `copy.copy()` and
   `copy.deepcopy()` of it, a class deriving from it, multiple inheritance or a decorator with
   it, a `TypeVar` item type, `__new__`, special methods other than `__init__`, `__getitem__`,
   `__setitem__`, `__delitem__`, `__contains__`, `__len__`, `__repr__` and `__str__` through
@@ -619,11 +680,11 @@ See [fields and records](typing.md#fields-dataclasses-and-namedtuples) and
   sequence patterns, a key that `__missing__` would see converted (a `bool` among `int` keys),
   and a bare base whose objects receive no item, or items of different types (name the types
   in the base).
-- **Inherited members:** assigning inherited class attributes through subclasses without their
-  own defaults; changing field types; derived-only fields without supported narrowing;
+- **Inherited members:** outside the [template-class method support](typing.md#subclasses-of-class-templates),
+  assigning inherited class attributes through subclasses without their own defaults, or
   inherited `cls`-using classmethods through base-typed objects, across modules or with
-  nonconstant defaults; `super` outside supported instance-method contexts, with an unrelated
-  class or a different receiver.
+  nonconstant defaults; changing field types; derived-only fields without supported narrowing;
+  `super` outside supported instance-method contexts, with an unrelated class or a different receiver.
 - **Methods and hooks:** assigning `cls`; static/class decorators on special
   methods; `C.__init__(o)` outside ordinary inheritance; decorators beyond staticmethod, classmethod,
   property/setter/deleter, abstractmethod, contextmanager, functools.cached_property,
@@ -818,9 +879,9 @@ See [reflection rules](semantics.md#reflection).
   (`k.m`), an assignment through one (`k.x = v`) and other attributes than its names and its
   class's attributes; a call with `*` / `**` arguments, or with arguments that the constructor of a class it
   may be does not take; `isinstance()` / `issubclass()` with a tuple holding one; `k == o`
-  where the class of object `o` defines `__eq__` outside a hierarchy; `isinstance()` of an
-  `Any` value with one. A class whose body assigns `__module__` or `__qualname__`,
-  and one read from a module in a circular import with the reader, are not values.
+  where the class of object `o` defines `__eq__` outside a hierarchy. A class whose body assigns
+  `__module__` or `__qualname__`, and one read from a module in a circular import with the reader,
+  are not values.
 - **Runtime names:** retaining, passing, calling, comparing or sorting by a `getattr` result;
   formatting its text with a spec, or obtaining that text for dataclasses, generics, classes
   with annotated class attributes or builtins; `setattr` without slots, with values incompatible with any

@@ -1,0 +1,59 @@
+'\x00'
+'A'
+'\x7f'
+'\x80'
+'é'
+'ÿ'
+'Ā'
+'€'
+'😀'
+'\U0010ffff'
+ValueError chr() arg not in range(0x110000)
+ValueError chr() arg not in range(0x110000)
+97
+0
+233
+8364
+128512
+1114111
+TypeError ord() expected a character, but string of length 0 found
+TypeError ord() expected a character, but string of length 2 found
+TypeError ord() expected a character, but string of length 2 found
+TypeError ord() expected a character, but string of length 3 found
+'a'
+'é'
+'€'
+'😀'
+TypeError %c requires int or char
+TypeError %c requires int or char
+TypeError %c requires int or char
+'A'
+'\x7f'
+'\x80'
+'é'
+'€'
+'😀'
+'\U0010ffff'
+OverflowError %c arg not in range(0x110000)
+OverflowError %c arg not in range(0x110000)
+0
+255
+100
+0
+IndexError index out of range
+IndexError index out of range
+b'\x00ab\xffcd'
+b'ab'
+b''
+b'\x00bc'
+b'dc\xffba\x00'
+b'cb'
+b'b'
+ValueError slice step cannot be zero
+b'\x00ab\xffcd' b'\xffcd' b'\x00ab\xff' b'dc\xffba\x00' b'\x00ab\xffcd'
+True True True True dlrow ,olleh
+hlo ol eowl drw  hel
+éll hlowrd dlröw olléh rld True
+['', 'a', 'a\x00', 'aa', 'ab', 'b', 'e', 'z', 'é', '€']  €
+['€', 'é', 'z', 'e', 'b', 'ab', 'aa', 'a\x00', 'a', '']
+[exit 0]
