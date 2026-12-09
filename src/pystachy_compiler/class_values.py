@@ -77,6 +77,8 @@ def gen_class_value_problem(self, c: str) -> str:
 
 def gen_class_value(self, c: str) -> Val:
     # class c of the program as a value: its class object, the reflection record of the class
+    if enum_meta(self, c):
+        return Val(self.refl_record(c), "type[object]")  # (lib's EnumType named: enum_meta_value)
     problem = self.class_value_problem(c)
     if problem != "":
         self.err(problem)
@@ -202,9 +204,12 @@ def gen_class_value_isa(self, v: Val, t: str) -> str:
         # (any class's: a builtin class's record too, which its flags tell)
         flags = Val(self.mload("int", self.maddr("classrec", rec.v, "3")), "int")
         r = self.num_cmp("!=", Val(self.scalar("and", [flags, Val(str(RF_BUILTIN), "int")]), "int"), Val("0", "int")).v
-    for k in self.class_value_kinds(clsof(t)) + ["None"]:
+    kinds = self.class_value_kinds(clsof(t)) + ["None"]
+    if clsof(t) == "object" and "enum$EnumType" in self.classes and "enum$EnumType" not in kinds:
+        kinds.append("enum$EnumType")  # (the class of every enum class, which type() of one gives: enum_meta_value)
+    for k in kinds:
         # (NoneType's too, which type(x) of an x that is None gives a typed location)
-        if k == "None" or self.class_value_problem(k) == "":
+        if k == "None" or k == "enum$EnumType" or self.class_value_problem(k) == "":
             x = self.scalar_cmp("eq", rec, Val(self.refl_record(k), "%ptr"))
             r = x if r == "false" else self.scalar("or", [Val(r, "bool"), Val(x, "bool")])
     self.incoming(ph, r, self.cur)
@@ -389,6 +394,17 @@ def enum_meta(self, c: str) -> bool:
     # as a value (its EnumType object, a flag class's _FlagType object), which type() of the
     # enum class gives and which CPython's EnumType, deriving from type, is a class of
     return c in self.classes and (self.classes[c].origin if self.classes[c].origin != "" else c) in ["enum$EnumType", "enum$_FlagType"]
+
+
+def enum_meta_value(self, v: Val, known: bool) -> Val:
+    # type(v) of an enum class v as a value, its EnumType object (a flag class's _FlagType object),
+    # or lib's EnumType named: the class object of CPython's one EnumType, whose record they all
+    # share (refl_record), as a value that may be any class's (type[object]), which holds a class
+    # template's (class_value_templates) and which no call takes; NoneType's where v is None
+    k = Val(self.refl_record(unopt(v.t)), "type[object]")
+    if not self.refl_may_none(v) or known:
+        return k
+    return Val(self.select(self.ptr_cmp("==", v, Val("null", "None")).v, Val(self.refl_record("None"), "type[object]"), k), "type[object]")
 
 
 def gen_class_value_sub(self, c: str, k: Val) -> Val:
