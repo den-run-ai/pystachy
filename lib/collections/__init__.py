@@ -414,6 +414,11 @@ def _update(self, other) -> None:
             self[key] = other[key]
 
 
+def _is_dict(x) -> bool:
+    # isinstance(x, dict), which narrows no variable of the caller
+    return isinstance(x, dict)
+
+
 def _typename(x) -> str:
     # type(x).__name__ (Pystachy has it for exceptions): the types an operand may have
     if isinstance(x, bool):
@@ -493,7 +498,30 @@ class defaultdict(Generic[_KT, _VT]):
         # (made once, as by dict.__new__: calling __init__ again updates the items)
         if not hasattr(self, "_data"):
             self._data: dict[_KT, _VT] = {}
-        _update(self, other)
+        self._merge(other)
+
+    def _merge(self, other) -> None:
+        # (dict_merge's: the items of a dict of this one's type, or of a defaultdict (not of a
+        # subclass, whose __iter__, keys() and __getitem__ may differ) whose dict has it, go in
+        # with the hashes that it stores, so that no key's __hash__ runs again. Others go in key
+        # by key, each item stored as this dict's types: a dict of other types, such as int
+        # values for Optional[int] ones, other mappings and pairs, and an Any value's items)
+        data = self._data
+        if __pys_is_any(other):
+            _update(self, other)
+        elif __pys_same_type(other, data):
+            data.update(other)
+        elif isinstance(other, defaultdict):
+            theirs = other._data
+            if __pys_same_type(theirs, data):
+                if type(other) is defaultdict:
+                    data.update(theirs)
+                else:
+                    _update(self, other)
+            else:
+                _update(self, other)
+        else:
+            _update(self, other)
 
     def __missing__(self, key: _KT) -> _VT:
         """__missing__(key) # Called by __getitem__ for missing key; pseudo-code:
@@ -581,7 +609,7 @@ class defaultdict(Generic[_KT, _VT]):
 
     def update(self, other=(), /, **kwds) -> None:
         """D.update([E, ]**F) -> None.  Update D from mapping/iterable E and F."""
-        _update(self, other)
+        self._merge(other)
         if kwds:
             _update(self, dict(kwds))
 
@@ -607,22 +635,23 @@ class defaultdict(Generic[_KT, _VT]):
         if other is None or isinstance(other, (bool, int, float, str, list, tuple, set, frozenset)):
             raise TypeError(_or_error('collections.defaultdict', other))
         new = self.copy()
-        _update(new, other)
+        new._merge(other)
         return new
 
     def __ror__(self, other) -> Self:
         # (defdict_or with the defaultdict on the right: a new one of its factory with a dict's
-        # items, then its own)
-        if not isinstance(other, dict):
+        # items, then its own. The test of a dict is _is_dict's, which leaves an Any value one for
+        # _merge, as an isinstance() test here would make it a dict of Any values)
+        if not _is_dict(other):
             raise TypeError(f"unsupported operand type(s) for |: '{_typename(other)}' and 'collections.defaultdict'")
         new = self.copy()
         new.clear()
-        _update(new, other)
-        _update(new, self)
+        new._merge(other)
+        new._merge(self)
         return new
 
     def __ior__(self, other):
-        _update(self, other)
+        self._merge(other)
         return self
 
     def __repr__(self) -> str:
