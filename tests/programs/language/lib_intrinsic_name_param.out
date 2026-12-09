@@ -1,0 +1,17 @@
+positive() ran with 3
+own: true
+positive() ran with 3
+deep: true
+positive() ran with 3
+object: true
+contains() ran with 3 [3]
+member: true
+positive() ran with -3
+own: false
+positive() ran with -3
+deep: false
+positive() ran with -3
+object: false
+contains() ran with -3 [3]
+member: false
+[exit 0]

@@ -4156,8 +4156,8 @@ class Gen:
     def target_type(self, n: Node, base: bool=False) -> str:
         return variables_target_type(self, n, base)
 
-    def assign(self, t: Node, v: Val) -> None:
-        return variables_assign(self, t, v)
+    def assign(self, t: Node, v: Val, more: bool = False) -> None:
+        return variables_assign(self, t, v, more)
 
     def ustore(self, o: Val, t: Node, v: Val) -> None:
         return variables_ustore(self, o, t, v)

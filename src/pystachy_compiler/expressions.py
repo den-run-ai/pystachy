@@ -341,13 +341,13 @@ def gen_static(self, n: Node) -> int:
         t = self.static_type(n.kids[1], True)
         r = self.isinst(t, n.kids[2]) if t != "" else -1
         return r if r >= 0 else (1 if r == -2 else 0) if r < -1 and self.knownobj(n.kids[1]) else -1
-    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_enum_is" and len(n.kids) == 3:
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_enum_is" and len(n.kids) == 3 and lib_prim(self, n, "enum"):
         # (lib/enum.py's test of an enum class's member, decided by the static types but for an
         # optional or Any value: enum_is_static)
         t = self.static_type(n.kids[1], True)
         ms = self.static_type(n.kids[2], True)
         return self.enum_is_static(t, ms) if t != "" and ms != "" else -1
-    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s in ["__pys_copy_is_object", "__pys_copy_is_own", "__pys_deepcopy_is_own"] and len(n.kids) == 2:
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s in ["__pys_copy_is_object", "__pys_copy_is_own", "__pys_deepcopy_is_own"] and len(n.kids) == 2 and lib_prim(self, n, "copy"):
         # (lib/copy.py's tests of x's static type, so that copy() and _deepcopy() compile only the
         # copy of x's kind of value: whether x is its own copy, which only None and Any values
         # test at run time (copy_own), and whether it is an object of a class or an Any value
@@ -358,9 +358,8 @@ def gen_static(self, n: Node) -> int:
         if n.kids[0].s != "__pys_copy_is_object":
             return 1 if self.copy_own(t, n.kids[0].s == "__pys_deepcopy_is_own") == 1 else -1
         return 1 if t == "dyn" or unopt(t) in self.classes else 0
-    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_is_any" and len(n.kids) == 2 and n.kids[1].kind not in ["kw", "starred", "dstar"] and self.curfn.mod == "_pystachy_mappingproxy" and lib_source(self.curfn.node.line, self.libdir, "_pystachy_mappingproxy.py") and not self.bound("__pys_is_any"):
-        # (lib's test of an Any value, where builtins.py accepts it: in lib's proxy, with the name
-        # unbound and one positional argument; any other call of the name is an ordinary call)
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_is_any" and len(n.kids) == 2 and lib_prim(self, n, "_pystachy_mappingproxy"):
+        # (lib's test of an Any value: builtins.py)
         t = self.static_type(n.kids[1], True)
         return -1 if t == "" else 1 if t == "dyn" else 0
     if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "callable" and not self.bound("callable") and len(n.kids) == 2:
@@ -396,6 +395,14 @@ def gen_static_reads(self, n: Node) -> None:
 def gen_knownobj(self, n: Node) -> bool:
     # is n a template's parameter whose argument is an object known not to be None (see nnp)
     return n.kind == "name" and n.s in self.curfn.nnp and self.static_type(n) in self.classes
+
+
+def lib_prim(self, n: Node, mod: str) -> bool:
+    # whether call n is of lib's intrinsic that its callee names, as builtins.py accepts one: in
+    # lib's module mod, with the name unbound and positional arguments (any other call of the name
+    # is an ordinary call, of the function the program binds to it or of an undefined name)
+    return self.curfn.mod == mod and lib_source(self.curfn.node.line, self.libdir, mod + ".py") and not self.bound(n.kids[0].s) and all([a.kind not in ["kw", "starred", "dstar"] for a in n.kids[1:]])
+
 
 def nested_owner(self, t: str, a: str) -> str:
     # class t, or the base of it, whose body nests a class named a that no class attribute of
