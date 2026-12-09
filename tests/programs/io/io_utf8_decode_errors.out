@@ -1,0 +1,61 @@
+UnicodeDecodeError('utf-8', b'ab\xffcd\n', 2, 3, 'invalid start byte')
+'utf-8' codec can't decode byte 0xff in position 2: invalid start byte
+70
+lines 0 then 'utf-8' codec can't decode byte 0xff in position 2: invalid start byte
+70
+lines 1 then 'utf-8' codec can't decode bytes in position 0-1: unexpected end of data
+72
+'utf-8' codec can't decode bytes in position 4-5: unexpected end of data
+77
+UnicodeDecodeError('utf-8', b'abc\xe2\x82def\n', 3, 5, 'invalid continuation byte')
+'utf-8' codec can't decode byte 0xff in position 6: invalid start byte
+74
+'utf-8' codec can't decode byte 0xff in position 6: invalid start byte
+74
+'utf-8' codec can't decode byte 0xff in position 6: invalid start byte
+74
+lines 81 then 'utf-8' codec can't decode byte 0xff in position 1810: invalid start byte
+1909
+lines 81 then 'utf-8' codec can't decode byte 0xff in position 1810: invalid start byte
+1909
+'utf-8' codec can't decode byte 0xff in position 10002: invalid start byte
+10184
+100
+'utf-8' codec can't decode byte 0xff in position 1810: invalid start byte
+5000
+'utf-8' codec can't decode byte 0xff in position 1810: invalid start byte
+lines 0 then 'utf-8' codec can't decode byte 0xff in position 3: invalid start byte
+76
+'utf-8' codec can't decode byte 0xff in position 8194: invalid start byte
+8273
+lines 1 then 'utf-8' codec can't decode bytes in position 0-1: unexpected end of data
+72
+lines 0 then 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte
+64
+lines 0 then 'utf-8' codec can't decode byte 0xff in position 1: invalid start byte
+66
+lines 0 then 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte
+64
+lines 0 then 'utf-8' codec can't decode byte 0xff in position 1: invalid start byte
+66
+lines 0 then 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte
+64
+lines 0 then 'utf-8' codec can't decode byte 0xff in position 1: invalid start byte
+66
+lines 1 then 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte
+64
+lines 1 then 'utf-8' codec can't decode byte 0xff in position 1: invalid start byte
+66
+'utf-8' codec can't decode byte 0xff in position 8810: invalid start byte
+2000
+2000
+'utf-8' codec can't decode byte 0xff in position 617: invalid start byte
+81 'utf-8' codec can't decode byte 0xff in position 1810: invalid start byte
+22 yyy
+36
+''
+15000
+15000
+18000 0
+10000 5 4995
+[exit 0]

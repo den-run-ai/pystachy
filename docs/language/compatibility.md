@@ -75,11 +75,19 @@ characters (`"ß".upper()` is `"SS"`), titlecase letters keep their own form
 letter where none follows (`"ΟΔΟΣ".lower()` is `"οδος"`). As in CPython, no locale
 applies. Bytes case methods remain ASCII-only.
 
-- **Invalid UTF-8:** builtin text files read/write unchecked bytes, where CPython
-  decodes or raises `UnicodeDecodeError`. Each invalid byte counts as one character
+- **Invalid UTF-8:** a builtin UTF-8 text file's reads raise CPython's
+  `UnicodeDecodeError`. A regular file raises where CPython does: when a read
+  first reaches the 8 KiB chunk that holds the bytes, with CPython's position in
+  that chunk ([test](../../tests/programs/io/io_utf8_decode_errors.py)). A pipe,
+  terminal or device file raises at the read that returns the bytes, with their
+  position in that read's text. After the error, reads go on after the chunk, as
+  in CPython, but without a partial character or `\r` that CPython keeps from the
+  chunk before. `sys.stdin` reads unchecked bytes, since CPython's handling there
+  depends on the locale, and writes are unchecked. In a string holding such a
+  byte, each invalid byte counts as one character
   for length, widths, padding, precision and `expandtabs()`, and in encodes: ASCII
   rejects it and Latin-1 writes the byte. Case methods keep such
-  a byte and give it no case. `read(n)` counts
+  a byte and give it no case. `sys.stdin.read(n)` counts
   non-continuation bytes instead, so malformed input can return `len(text) > n`.
 - **Surrogates:** U+D800–U+DFFF retain their three-byte encoding and can be printed
   or written to UTF-8 files; CPython normally raises `UnicodeEncodeError`.
@@ -97,11 +105,12 @@ applies. Bytes case methods remain ASCII-only.
   raises `UnicodeEncodeError` before any text is written. `write()` returns the
   character count for both encodings. [`TextIOWrapper`](../../lib/compatibility.md#io)
   has its own codec and buffering contract.
-- **Text update modes (`+`):** writes after reads approximate CPython's read-ahead
-  in 8 KiB chunks. CPython reads ahead by roughly `n` characters for larger
-  `read(n)` calls. After early exit from file iteration, CPython 3.13 retains
-  read-ahead across a write, so its next read can return pre-write text
-  ([large read](../../tests/deviations/io_rplus_big_read.py),
+- **Text update modes (`+`):** in a UTF-8 file, a write after reads goes where
+  CPython's read-ahead ended, including the longer chunks of a large `read(n)`. A
+  Latin-1 file approximates it in 8 KiB chunks. After early exit from file iteration,
+  CPython 3.13 retains read-ahead across a write, so its next read can return
+  pre-write text
+  ([Latin-1 large read](../../tests/deviations/io_rplus_big_read_latin1.py),
   [iteration](../../tests/deviations/io_iter_write_read.py)).
 
 - **Binary files:** `open()` supports literal binary modes. A computed binary mode

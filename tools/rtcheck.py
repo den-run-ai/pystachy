@@ -19,7 +19,9 @@ usage: python3 tools/rtcheck.py [N] [SEED] [--runtime FILE] [--only memory|lists
 (N rounds of cases, default 5000; FILE in place of runtime.py; the memory code's checks alone, or
 a part of them; --stop: end at the first failure)
 """
+import codecs
 import copy
+import io
 import itertools
 import math
 import operator
@@ -2714,6 +2716,47 @@ def fuzz_bytes():
         same("latin-1 encode error", erepr(rt.pys_rt_latin1_encode, p), erepr(lambda: w.encode("latin-1")), (w,))
 
 
+def utf8_chunk_ref(data, final, nl):
+    # CPython's decoding of a UTF-8 file's chunk (runtime.py's pys_rt_utf8_chunk): its incremental
+    # decoder, within IncrementalNewlineDecoder where nl's bit 1 says (bit 2: translated), a \r
+    # waiting from the chunk before where bit 0 says; the text's length, the \r it keeps waiting
+    # and the bytes it keeps, or repr() of its UnicodeDecodeError
+    dec = codecs.getincrementaldecoder("utf-8")()
+    if nl & 2:
+        dec = io.IncrementalNewlineDecoder(dec, bool(nl & 4))
+        dec.setstate((b"", nl & 1))
+    try:
+        text = dec.decode(data, bool(final))
+    except UnicodeDecodeError as e:
+        return ("error", repr(e))
+    state = dec.getstate()
+    return (len(text), state[1] & 1 if nl & 2 else 0, len(state[0]))
+
+
+def fuzz_utf8_chunk():
+    # runtime.c's feed checks a UTF-8 file's chunks with runtime.py's pys_rt_utf8_chunk, and a
+    # failed one raises pys_rt_utf8_fail's error: against CPython's decoders, bytes of characters
+    # of every length, cut and broken ones, runs of ASCII for the word-at-a-time test, \r and \n
+    parts = [b"a", b"z", b"\r", b"\n", b"\r\n", b"abcdefghij", b"\xc3\xa9", b"\xe2\x82\xac", b"\xf0\x9d\x84\x9e", b"\xc3", b"\xe2\x82",
+             b"\xf0\x9d\x84", b"\xf0", b"\x80", b"\xbf", b"\xc0\x80", b"\xc1", b"\xf5", b"\xff", b"\xed\xa0\x80", b"\xe0\x80",
+             b"\xf4\x90\x80\x80", b"\xf0\x8f", b"\xef\xbf\xbf", b"\xf4\x8f\xbf\xbf", b"\xc2\x80"]
+    for _ in range(4 * N):
+        k = R.randrange(12)
+        data = b"".join(R.choice(parts[:10] if R.randrange(3) else parts) for _ in range(k))
+        if R.randrange(4) == 0:
+            data = b"x" * R.randrange(20) + data
+        final = R.randrange(2)
+        nl = R.choice([0, 2, 3, 6, 7])
+        r = outcome(rt.pys_rt_utf8_chunk, rt.str_bytes(bt(data)), len(data), final, nl)
+        if r[0] == "ok" and r[1] < 0:
+            got = ("error", erepr(rt.pys_rt_utf8_fail, rt.str_bytes(bt(data)), len(data), -1 - r[1]))
+        elif r[0] == "ok":
+            got = (r[1] >> 3, r[1] >> 2 & 1, r[1] & 3)
+        else:
+            got = r
+        same("utf8 chunk", got, utf8_chunk_ref(data, final, nl), (data, final, nl))
+
+
 def num():
     k = R.randrange(4)
     if k == 0:
@@ -3349,6 +3392,7 @@ fuzz_unicode_classification()
 fuzz_unicode_case()
 fuzz_replace()
 fuzz_bytes()
+fuzz_utf8_chunk()
 fuzz_search()
 fuzz_math()
 fuzz_numeric()
