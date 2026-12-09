@@ -2307,6 +2307,14 @@ def gen_ustore(self, o: Val, t: Node, v: Val) -> None:
             self.place(nxt)
     self.place(end)
 
+def plain_value_dict(self, o: Node, t: str) -> bool:
+    # whether o, the object of an index store o[k] = v of a v of type t, is statically a dict whose
+    # values are of t (probe_type): such a dict stores v's number without its object, so the store
+    # needs no box of it (gen_assign), unlike a list's identity companion or a dict of Any values
+    d = unopt(self.probe_type(o))
+    return is_dict(d) and targs(d)[1] == t
+
+
 def gen_assign(self, t: Node, v: Val) -> None:
     k = t.kind
     if k in ["name", "attr"] and inferred_container_assignment(self, t, self.joinsrc, self.target_type(t), v.t):
@@ -2320,7 +2328,7 @@ def gen_assign(self, t: Node, v: Val) -> None:
         name = self.coerce(self.expr(t.kids[1], "str"), "str", "the name in os.environ[...]")
         self.rt("pys_environ_set", "void", [f"ptr {name.v}", f"ptr {self.coerce(v, 'str', 'the value of os.environ[...]').v}"])
         return
-    if k == "index" and self.list_id_kind(self.ctype("list", [v.t])) != 0 and v.idslot != "":
+    if k == "index" and self.list_id_kind(self.ctype("list", [v.t])) != 0 and v.idslot != "" and not plain_value_dict(self, t.kids[0], v.t):
         # The target and index can run callbacks after the RHS was read.
         v.idfrom = self.dyn_id_box(v).v
     if k == "badattr":

@@ -1,0 +1,6 @@
+binding True {1: 5000}
+numbers after rebind {1: 5000} 7
+values after rebind True 7
+floats {'x': 2.5}
+counter 4 3 3
+[exit 0]

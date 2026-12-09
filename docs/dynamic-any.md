@@ -1826,6 +1826,10 @@ locals bound only to list displays that it also appends and stores numbers to.
 Such a function reads and stores plain slots, and its own lists keep no
 companion. Returning an item, directly or through a loop variable, fails the proof.
 
+A store into a `dict` of `int` or `float` values boxes no value, since such a dict
+keeps numbers rather than objects ([Deviations](#deviations)); a dict of `Any` values
+keeps the object read before its index runs.
+
 Other fresh numeric results are boxed when first observed by a crossing, copy,
 global read or cell read. A float narrowed from `Any` by `isinstance()` retains its
 original box when boxed again. Remaining identity gaps are listed under
@@ -1835,6 +1839,8 @@ Coverage: [dynany_identity_scalar_expressions.py](../tests/ir/dynany_identity_sc
 [dynany_numeric_locals.py](../tests/ir/dynany_numeric_locals.py),
 [dynany_numeric_lists.py](../tests/ir/dynany_numeric_lists.py),
 [dynany_identity_list_numeric_proof.py](../tests/programs/inference/dynany_identity_list_numeric_proof.py),
+[dynany_dict_store_values.py](../tests/ir/dynany_dict_store_values.py),
+[dynany_identity_dict_store_values.py](../tests/programs/inference/dynany_identity_dict_store_values.py),
 [dynany_identity_typed.py](../tests/programs/inference/dynany_identity_typed.py).
 
 ### IR reads and effects
