@@ -1,0 +1,12 @@
+enum True True True True True True True False
+builtin True True True True False False False True False
+mixin True False False
+self True False False
+names True True False
+tuple True True False False False
+second False False False False True False True
+ordinary False False
+exception False False
+local True False False True
+objects False True False
+[exit 0]

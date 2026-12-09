@@ -1,0 +1,5 @@
+set of 3 frozenset of 2 sequence int {0, 1, 2}
+2 {0, 2} True
+3 True True
+True False True True True
+[exit 0]

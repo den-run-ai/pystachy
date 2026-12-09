@@ -8,8 +8,10 @@ the representation and operation determine their costs.
 ## Benchmarks
 
 Run `PYSTACHY_PROGRAM_CACHE=0 make bench` to compare CPython, uncached JIT and AOT on your build. Each invocation measures each
-mode once; repeat it to obtain a median. The benchmark gate in `make verify` checks output
-agreement, without imposing timing thresholds.
+mode once; repeat it to obtain a median. A row appears only after CPython, JIT and a fresh
+AOT executable succeed with identical stdout and stderr. A failed warm-up, command or
+comparison stops the script with a nonzero status. The benchmark gate in `make verify`
+also checks output agreement, without imposing timing thresholds.
 
 The table gives v0.4.0-alpha.3's whole-process times on 11 November 2026: medians of five runs
 per mode, in rotating order, with every process pinned to one CPU of a shared 4-vCPU Intel Xeon
@@ -103,7 +105,7 @@ generators and exceptions remain useful; measure the paths the application actua
 |---|---|---|
 | Concrete scalars and homogeneous containers | Native storage avoids dynamic boxes; allocation, hashing and string scans still cost work. | [Types and inference](language/typing.md) |
 | Closed unions and recursive JSON | Numeric locals can use split tag/payload slots; union-valued container items can allocate boxes. Narrowing preserves the original container and its aliases. | [Mixed unions](language/typing.md#mixed-scalar-and-container-unions), [JSON ownership](json.md#values-and-ownership) |
-| Dynamic `Any` | Boxing, runtime dispatch and identity tracking; supported identity observations can also affect typed code in the same program. | [Typed/dynamic boundaries](dynamic-any.md#the-typeddynamic-contract), [identity scope](dynamic-any.md#identity-scope) |
+| Dynamic `Any` | Boxing, runtime dispatch and identity tracking, which covers the typed code of every module of the program. | [Typed/dynamic boundaries](dynamic-any.md#the-typeddynamic-contract), [identity scope](dynamic-any.md#identity-scope) |
 | Promoting integers | Inline arithmetic while values fit, then runtime calls and immutable digit storage; check conversions at 64-bit boundaries. | [Representation](python-int.md#representation), [boundaries](python-int.md#64-bit-boundaries) |
 | Generators and exceptions | Direct iteration can avoid suspended frames; stored generators need state. Local handlers use branches, while cross-function exceptions unwind. | [Generators](internals.md#generators), [extended benchmarks](extended-performance.md) |
 | Specialization and compilation | Frontend work, LLVM time and generated code size are separate from execution and heap costs. | [Compile time](#compile-time), [compiler inspection](compiler-inspection.md) |

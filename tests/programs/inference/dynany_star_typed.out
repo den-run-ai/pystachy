@@ -1,0 +1,12 @@
+abab --- zz q
+(3, 3) (2, 'ab')
+ABAB 4
+17
+16
+6 19
+18
+5 ['callee', 'callee', 'args']
+TypeError: repeat() takes from 1 to 2 positional arguments but 4 were given
+TypeError: repeat() missing 1 required positional argument: 'n'
+TypeError: repeat() got an unexpected keyword argument 't'
+[exit 0]

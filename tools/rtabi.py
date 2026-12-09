@@ -29,9 +29,25 @@ CLANG = os.path.join(LLVM, "clang") if LLVM else "clang"
 SIG = re.compile(r"^(define|declare)\s+(.*?)\s*@([\w.]+)\((.*?)\)")
 
 
+def ret_type(pre):
+    # the return type at the end of what precedes a function's name: its last word, after linkage
+    # and return attributes (zeroext, noalias, ...), or a literal struct or array whole, its spaces
+    # dropped: a promoting int's two words, which runtime.py returns as {i64, ptr} and clang writes
+    # { i64, ptr } on x86-64 and [2 x i64] on AArch64 (AAPCS64 coerces a 16-byte struct)
+    for close, open_ in (("}", "{"), ("]", "[")):
+        if pre.endswith(close):
+            return re.sub(r"\s+", "", pre[pre.rfind(open_):])
+    return pre.split()[-1]
+
+
+def same_abi(want, got):
+    # runtime.py's signature against clang's of runtime.c: equal, or AArch64's [2 x i64] for a
+    # returned {i64, ptr}, which travels in the same two registers (x0 and x1) as LLVM returns it
+    return got == want or (want.startswith("{i64,ptr}(") and got == "[2xi64](" + want[len("{i64,ptr}("):])
+
+
 def sigs(ir):
-    # name -> "ret(params)" for each function defined or declared in an IR text. The return type
-    # is the last word before the name: linkage and return attributes (zeroext, noalias, ...) come first
+    # name -> "ret(params)" for each function defined or declared in an IR text
     out = {}
     for line in ir.splitlines():
         m = SIG.match(line)
@@ -41,7 +57,7 @@ def sigs(ir):
                 p = p.strip()
                 if p and p != "...":
                     params.append(p.split()[0])  # the type; attributes and %names follow it
-            out[m.group(3)] = f"{m.group(2).split()[-1]}({', '.join(params)})"
+            out[m.group(3)] = f"{ret_type(m.group(2))}({', '.join(params)})"
     return out
 
 
@@ -57,6 +73,10 @@ def literal_str_layouts(ir):
 
 # what clang writes for a C bool or char return, and for an allocator's
 assert sigs("declare zeroext i1 @f(i64 noundef)\ndefine dso_local noalias nonnull ptr @g(i64 noundef %0) #0 {") == {"f": "i1(i64)", "g": "ptr(i64)"}
+# and for a promoting int's two words, on x86-64 and on AArch64
+assert sigs("define dso_local { i64, ptr } @f(double noundef %0) #0 {\ndeclare [2 x i64] @g(ptr noundef, i64 noundef)") == {"f": "{i64,ptr}(double)", "g": "[2xi64](ptr, i64)"}
+assert same_abi("{i64,ptr}(ptr, i64)", "[2xi64](ptr, i64)") and not same_abi("{i64,ptr}(ptr, i64)", "[2xi64](ptr)")
+assert not same_abi("i64(double)", "[2xi64](double)")
 assert str_layout("%struct.Str = type { i64, i64, i64, [0 x i8] }") == "i64,i64,i64,[0xi8]"
 assert literal_str_layouts('@s.0 = private unnamed_addr global {i64, i64, i64, [2 x i8]} {i64 1}') == {"i64,i64,i64,[0xi8]"}
 
@@ -106,6 +126,10 @@ for error in str_offset_errors(str_offsets(c_ir), STR_HEADER_SIZE) + str_literal
     bad += 1
     print(f"MISMATCH {error}")
 for name in externs:
+    # (the program defines pys_obj_eq, pys_obj_cmp and pys_obj_repr, which runtime.py's walks call
+    # for an object of its classes: their signatures are checked against the programs' below)
+    if name.startswith("pys_obj_"):
+        continue
     if not re.search(rf"^define .*@{name}\(", c_ir, re.M):
         bad += 1
         print(f"MISSING {name}: runtime.py declares it, runtime.c does not define it")
@@ -113,7 +137,7 @@ for name, want in sorted(mine.items()):
     for where, s in seen.items():
         if name in s:
             uses += 1
-            if s[name] != want:
+            if not (same_abi(want, s[name]) if where == "runtime.c" else s[name] == want):
                 bad += 1
                 print(f"MISMATCH {name}: runtime.py {want}, {where} {s[name]}")
 # the FFI's C glue (pyext.c, both ABIs; pyembed.c) declares the runtime.c functions it calls by hand

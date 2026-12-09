@@ -59,7 +59,31 @@ I pys_obj_eq(I c, I a, I b) {
   return row->eq((void *)(uintptr_t)a, (void *)(uintptr_t)b);
 }
 
+/* Dynamic Any's comparisons by a class's own methods, as lower_module.gen_dispatch's
+   pys_obj_cmp makes them: pys_obj_cmp(-1 - id, 0, a, b) is a != b where the class defines
+   __ne__ (DF_NE: @o.ne.<class>), and pys_obj_cmp(-1 - id, op, a, b) with op 1 to 6 a's
+   comparison with b, an Any value of another type (DF_X: @o.x.<class>). */
+typedef struct {
+  _Bool (*ne)(void *, void *);
+  I (*x)(I, void *, void *);
+} DynamicDispatch;
+_Static_assert(sizeof(DynamicDispatch) == 8, "wasm32 dynamic dispatch row");
+
+static const DynamicDispatch *dynamic_dispatch;
+
+void pys_wasi_set_dynamic_dispatch(const DynamicDispatch *rows, uint32_t count) {
+  if (count != object_classes) __builtin_trap();   /* (one row a class ID, as object_dispatch's) */
+  dynamic_dispatch = rows;
+}
+
 I pys_obj_cmp(I c, I op, I a, I b) {
+  if (c < 0) {
+    if (!dynamic_dispatch) __builtin_trap();
+    const DynamicDispatch *dyn = &dynamic_dispatch[object_row(-1 - c) - object_dispatch];
+    if (op == 0 && dyn->ne) return dyn->ne((void *)(uintptr_t)a, (void *)(uintptr_t)b);
+    if (!dyn->x) __builtin_trap();
+    return dyn->x(op, (void *)(uintptr_t)a, (void *)(uintptr_t)b);
+  }
   const ObjectDispatch *row = object_row(c);
   if (!row->cmp) __builtin_trap();
   return row->cmp(op, (void *)(uintptr_t)a, (void *)(uintptr_t)b);
@@ -85,11 +109,19 @@ void pys_wasi_set_global_roots(I **roots, uint32_t count) {
   program_nroots = count;
 }
 
+/* The guest's start function calls this when the program keeps its reference locals where the
+   collector's stack scan reads them (tir_wasm.py's guest roots). Without it, collection stays off. */
+extern int wasi_guest_unrooted;
+static int guest_rooted;
+__attribute__((export_name("pys_wasi_set_guest_roots")))
+void pys_wasi_set_guest_roots(void) { guest_rooted = 1; }
+
 __attribute__((export_name("pys_wasi_run"))) int pys_wasi_run(void) {
   __wasi_size_t argc, size;
   if (__wasi_args_sizes_get(&argc, &size)) abort();
   char **argv = calloc(argc + 1, sizeof *argv), *buf = malloc(size);
   if (!argv || !buf || __wasi_args_get((uint8_t **)argv, (uint8_t *)buf)) abort();
+  wasi_guest_unrooted = !guest_rooted;
   pys_init((int)argc, argv, __builtin_frame_address(0), program_roots, program_nroots);
   program_init();
   pys_finish();

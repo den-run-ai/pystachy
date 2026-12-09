@@ -1,0 +1,7 @@
+2 ['RED', 'GREEN'] True Color.GREEN
+[('RED', <Color.RED: 1>), ('GREEN', <Color.GREEN: 2>)] [<Color.RED: 1>, <Color.GREEN: 2>] {'RED': <Color.RED: 1>, 'GREEN': <Color.GREEN: 2>}
+False True
+Perm.R|W Perm(0) Perm.R|W True True
+2 ['ONE', 'TWO'] True
+[1, 2, 3] 20 7 True
+[exit 0]

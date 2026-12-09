@@ -79,7 +79,8 @@ where CPython returns a float.
 | `float()` and `math.isclose()` | Correctly rounded conversion; `OverflowError` outside the float range. `math.isclose()` compares the converted floats. |
 | `str()`, `repr()`, `bin()`, `hex()`, `oct()` | Format large values. Decimal conversion retains the native 4,300-digit limit. |
 | F-strings, `format()` and `%` formatting | Integer format specifications accept large values; float specifications convert to a float, as CPython does. |
-| `hash()`, `bool()`, `round(x)`, `bit_length()`, `bit_count()` | Accept large values; integer hashing matches CPython. |
+| `hash()`, `bool()`, `bit_length()`, `bit_count()` | Accept large values; integer hashing matches CPython. |
+| `round()` | `round(x)` of a float returns its nearest int, halfway cases to even, also past 64 bits. `round(x, n)` of an int is exact for large values and results; `n` may be `None` or `int \| None`. A module without the opt-in keeps 64-bit results ([deviation](../tests/deviations/python_int_round_fixed.py)). |
 
 ### Booleans
 
@@ -253,6 +254,7 @@ these closed-union limits do not apply to them.
 | Nested `Callable` types | Ints inside types other than scalar `int`/`int \| None`, such as a tuple parameter or result. |
 | Container/generator reads in fixed-width modules | Ordinary list, dict, set and generator reads, including tuple-contained ints; examples include `random.shuffle()` and generic functions. The iterator/library exceptions above still apply. |
 | Library and builtin inputs | `range()`, indexes, slices and integer-taking methods/math/library calls outside the supported APIs above; list ints consumed by `tuple()`, `math.prod()`, `math.fsum()` and FFI. |
+| `round()` | An `ndigits` past 64 bits raises `OverflowError`; CPython returns `x` for a positive one and rounds a float to zero for a negative one. With `ndigits`, a closed union of an int and a float rounds its int to a 64-bit result. |
 | Mixed numeric `sum()` | Ints in an `int \| float` list, ints added to a float start, or a large integer start with float items. |
 | Tuple consumers | `sum()`, `min()`, `max()`, `any()`, `all()`, `sorted()` and `list()` use the corresponding list-item representation and its limits. |
 | Fixed-width `Any` unboxing | Assigning to an explicit fixed-width `int` or `int \| None` in a module without the opt-in. Passing the value through `Any` itself preserves it. |
@@ -389,8 +391,9 @@ result in a fixed-width module. This follows the
 unrelated code.
 
 Other pending joins, captured locals, generators, recursive return inference and
-new dependencies retain whole-program retries. Dynamic `Any` programs also retain
-that retry and its dispatcher/identity state. Retrying changes neither the
+new dependencies retain whole-program retries. In dynamic `Any` programs, so does
+a body that made a dispatcher or another dynamic helper or stored an `Any` value
+in inferred storage. Retrying changes neither the
 module's integer policy nor an annotated boundary. The
 [integer retry](../tools/test_python_int_retry.py) and
 [local-join retry](../tools/test_local_join_retry.py) tests check pass counts.
@@ -455,7 +458,7 @@ test family. Use these entry points for specific contracts:
 
 | Contract | Tests and provenance |
 |---|---|
-| Arithmetic, boundaries, conversions and formatting | [Arithmetic](../tests/programs/numbers/python_int_arith.py), [bounds](../tests/programs/numbers/python_int_bounds.py), [true division](../tests/programs/numbers/python_int_truediv.py), [builtins](../tests/programs/numbers/python_int_builtins.py), [CPython adaptations](../tests/upstream/python-int.md) |
+| Arithmetic, boundaries, conversions and formatting | [Arithmetic](../tests/programs/numbers/python_int_arith.py), [bounds](../tests/programs/numbers/python_int_bounds.py), [true division](../tests/programs/numbers/python_int_truediv.py), [builtins](../tests/programs/numbers/python_int_builtins.py), [rounding](../tests/programs/numbers/python_int_round_ndigits.py), [CPython adaptations](../tests/upstream/python-int.md) |
 | Containers, comparisons and hashing | [Lists](../tests/programs/numbers/python_int_lists.py), [dict values](../tests/programs/numbers/python_int_dicts.py), [dict keys](../tests/programs/numbers/python_int_dict_keys.py), [tuple keys](../tests/programs/numbers/python_int_tuple_keys.py), [sets](../tests/programs/numbers/python_int_sets.py), [collisions](../tests/programs/numbers/python_int_hash_collisions.py) |
 | Calls, classes, libraries and module boundaries | [Calls](../tests/programs/numbers/python_int_calls.py), [callables](../tests/programs/numbers/python_int_callables.py), [generics](../tests/programs/numbers/python_int_generics.py), [library generics](../tests/programs/numbers/python_int_generic_lib.py), [helper modules](../tests/python_int_modules/) |
 | Iteration and suspended values | [Generators](../tests/programs/numbers/python_int_generators.py), [iterators](../tests/programs/numbers/python_int_iterators.py), [heapq](../tests/programs/numbers/python_int_heapq.py), [Counter](../tests/programs/numbers/python_int_counter.py) |

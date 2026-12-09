@@ -1,0 +1,5 @@
+c Color.RED True
+__main__.Color Color
+__main__.Perm
+c: __main__.Color = <Color.RED: 1>
+[exit 0]

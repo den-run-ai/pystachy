@@ -1,0 +1,6 @@
+NotImplementedError == of a dict[str,int] and an object held as an Any value whose class has a comparison method of its own is not supported: a dict[str,int] cannot become an Any value: its items are typed, and Any's containers hold Any items (make it a dict[Any, Any] from the start, or copy it)
+NotImplementedError == of a dict[str,int] and an object held as an Any value whose class has a comparison method of its own is not supported: a dict[str,int] cannot become an Any value: its items are typed, and Any's containers hold Any items (make it a dict[Any, Any] from the start, or copy it)
+NotImplementedError != of a dict[str,int] and an object held as an Any value whose class has a comparison method of its own is not supported: a dict[str,int] cannot become an Any value: its items are typed, and Any's containers hold Any items (make it a dict[Any, Any] from the start, or copy it)
+NotImplementedError == of a dict[str,int] and an object held as an Any value whose class has a comparison method of its own is not supported: a dict[str,int] cannot become an Any value: its items are typed, and Any's containers hold Any items (make it a dict[Any, Any] from the start, or copy it)
+False {'a': 1, 'b': 3}
+[exit 0]

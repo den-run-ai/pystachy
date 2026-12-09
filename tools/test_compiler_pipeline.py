@@ -24,12 +24,19 @@ def first(values: list[int]) -> int:
 
 print(total([1, 2, 3]), first([]))
 """
-RETRY = """total = 0
-def add(value: float) -> None:
-    global total
-    total += value
-add(1.5)
-print(total)
+# (a field that __init__ types int, which a method template then gives a float: a join the
+# program is still compiled again for, where a local's or a global's is joined in place)
+RETRY = """class Total:
+    def __init__(self, value: int) -> None:
+        self.value = value
+
+    def add(self, value):
+        self.value = value
+
+
+t = Total(0)
+t.add(1.5)
+print(t.value)
 """
 
 # All real compiles run in fresh interpreters. Neither the stage API nor these
@@ -224,7 +231,7 @@ for name, hook in [('analyze_program', 'effects'), ('optimize_program', 'optimiz
     def test_each_completed_stage_rejects_repetition(self):
         # A separate child per boundary avoids carrying an intentionally poisoned
         # attempt or its process-global declarations into the next control.
-        hooks = ["identity_modules", "function", "effects", "optimize", "tuple_rets"]
+        hooks = ["scan_imports", "function", "effects", "optimize", "tuple_rets"]
         for index, hook in enumerate(hooks):
             with self.subTest(stage=STAGES[index]):
                 result = self.run_stage(self.source(), f"""
@@ -296,7 +303,7 @@ try:
 except diagnostics.Rejoin:
     pass
 else:
-    raise AssertionError('global type widening did not request its fresh attempt')
+    raise AssertionError("a field's type widening did not request its fresh attempt")
 assert g.pipeline.stage == 'prepare'
 assert g.pipeline.active == 'discover'
 assert g.pipeline.history == ['prepare']
@@ -368,8 +375,10 @@ with patch.object(Gen, 'lower_program', forbidden):
         self.succeeded(actual)
 
     def test_fallback_consumes_the_attempt_that_declined(self):
-        path = self.source('def values():\n    try:\n        yield 42\n    finally:\n        print("closed")\n'
-                           'print(next(values()))\n')
+        # (WASM_DIRECT=0 makes the emitter refuse every module: it now emits each construct this
+        # module uses, dynamic Any since #1746 and generator cleanup before it)
+        path = self.source('# pystachy: dynamic-any\ndef values():\n    try:\n        yield 42\n    finally:\n'
+                           '        print("closed")\nprint(next(values()))\n')
         actual = self.run_stage(path, """
 from tools.wasm_from_source import WasmBackend, WasmRefusal
 finalized = []
@@ -386,7 +395,7 @@ with patch.object(Gen, 'finalize_program', record_finalize), patch.object(Gen, '
 assert isinstance(result, WasmRefusal) and result.reason
 assert len(finalized) == 1 and finalized == consumed
 print(result.llvm, end='')
-""")
+""", env=dict(self.env, WASM_DIRECT="0"))
         self.succeeded(actual)
         expected = self.ordinary(path)
         self.succeeded(expected)

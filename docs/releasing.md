@@ -59,6 +59,27 @@ attestations. Native archives and Docker publication do not run in this mode.
 The workflow retains the source SHA and distribution checksums with its artifact.
 Changed package contents require a new version; existing PyPI files are not replaced.
 
+### Publish code mode to npm
+
+The `pystachy` npm package is [code mode](../wasm/package/README.md): the source compiler and
+runtime as WebAssembly. CI on a `main` push builds and tests it as the `pystachy-npm` artifact.
+Publishing needs a granular npm access token that can publish `pystachy` with **Bypass
+two-factor authentication** enabled, stored as the `NPM_TOKEN` Actions secret, preferably on
+the GitHub environment named `npm`. Keep that environment's deployment restrictions; only
+the publish job reads the token. A token without this publishing permission fails with npm's `E403`.
+
+Run **Release** manually with a published tag and set `npm` to `verify` or `publish`. As on
+the PyPI path, the tag, `VERSION`, release commit and successful main CI must agree. The
+workflow downloads the package that CI built at that commit, checks its checksums and its
+version against the tag, packs it, installs the tarball offline into an empty project and runs
+the package README's example and each export by name. The publish job checks that tarball's
+hash, publishes it with provenance and confirms that the registry serves it. A prerelease
+publishes under its stage's dist-tag (`alpha`, `beta`, `rc`) without advancing `latest`.
+Check `npm dist-tag ls pystachy` when choosing an installation: before the first stable npm
+release, `latest` can still name the initial prerelease. Use `pystachy@alpha` or an explicit
+version to select a prerelease. A published version cannot be replaced. The current job requires
+`NPM_TOKEN`; switching to npm's trusted publishing (OIDC) also needs a reviewed workflow change.
+
 ## Release stages
 
 A minor version reaches its stable release through at most three alphas and two release
@@ -79,6 +100,7 @@ same gates. New features wait for the next minor version's alphas.
 For release-candidate compatibility evidence, compare the previous release and candidate
 using the [pinned CPython method census](../tests/upstream/core-sweep.md#repeat-the-144-file-census).
 Record the common denominator, outcome counts and the names of methods that gained or lost a match.
+Review the census's newly differing methods too, including previously rejected or timed-out cases.
 
 ## Publish a version
 
@@ -148,6 +170,11 @@ beta and release-candidate builds. A plain pre-1.0 version publishes as a normal
 
 Every platform rebuilds the compiler to its bootstrap fixed point. Archives include a
 relative launcher, runtime sources, libraries, licenses, source metadata and checksums.
+The macOS Intel installation and archive jobs use `BOOTSTRAP_AOT_OPT=0` for the
+temporary first-stage compiler to reduce runner load; Installation also builds that
+stage in a job of its own ([#1767](https://github.com/den-run-ai/pystachy/issues/1767)). The installed compiler still
+uses `-O2`; both compiler and runtime fixed-point checks remain required. Other
+platforms retain the default bootstrap tier, and all jobs keep their time limits.
 Smoke tests extract and move the archive, then compare JIT/AOT output with CPython using
 a compiler PATH without Python and a cache outside the installation. GC stress is tested
 as well, the programs include a JSON round trip and code-point string indexing, and a warm

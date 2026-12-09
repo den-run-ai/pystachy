@@ -1,11 +1,12 @@
 #!/bin/sh
-# Package-manager setup; --check never installs. No arguments retain CI's UBSan and BLAS dependencies:
-# make blas-check calls Ubuntu's LP64 libblas.so.3 of the reference BLAS and of OpenBLAS, which once
-# installed is also that name's default provider.
+# Package-manager setup; --check never installs. --sanitizer adds Ubuntu's sanitizer runtime to
+# --minimal. No arguments (--verify) also retain CI's BLAS dependencies: make blas-check calls Ubuntu's
+# LP64 libblas.so.3 of the reference BLAS and of OpenBLAS, which once installed is also that name's
+# default provider. apt runs only when a package is missing.
 set -eu
 mode=${1:---verify}
-case $mode in --check | --minimal | --verify) ;; *)
-  echo "usage: tools/setup.sh [--minimal | --verify | --check]" >&2; exit 2 ;;
+case $mode in --check | --minimal | --sanitizer | --verify) ;; *)
+  echo "usage: tools/setup.sh [--minimal | --sanitizer | --verify | --check]" >&2; exit 2 ;;
 esac
 [ $# -le 1 ] || { echo "tools/setup.sh: too many arguments" >&2; exit 2; }
 cd "$(dirname "$0")/.."
@@ -46,7 +47,8 @@ if [ "$mode" != --check ]; then
       }
       PKGS="git make python3"
       if [ "$valid" = false ]; then PKGS="$PKGS clang-18 llvm-18 llvm-18-runtime"; fi
-      if [ "$mode" = --verify ]; then PKGS="$PKGS libclang-rt-$major-dev libblas3 libopenblas0-pthread"; fi
+      if [ "$mode" != --minimal ]; then PKGS="$PKGS libclang-rt-$major-dev"; fi
+      if [ "$mode" = --verify ]; then PKGS="$PKGS libblas3 libopenblas0-pthread"; fi
       miss=
       for p in $PKGS; do
         dpkg-query -W -f '${Status}' "$p" 2> /dev/null | grep -q 'install ok installed' || miss="$miss $p"

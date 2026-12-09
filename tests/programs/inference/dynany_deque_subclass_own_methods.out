@@ -1,0 +1,23 @@
+F.gt
+d f < True; > TypeError('<' not supported between instances of 'int' and 'str'); == False; != True
+F.gt
+f d < TypeError('<' not supported between instances of 'int' and 'str'); > True; == False; != True
+F.gt
+e f < True; > False; == True; != False
+F.gt
+f e < False; > True; == True; != False
+G.eq
+d g < TypeError('>' not supported between instances of 'int' and 'str'); > TypeError('<' not supported between instances of 'int' and 'str'); == True; != True
+G.eq
+g d < TypeError('<' not supported between instances of 'int' and 'str'); > TypeError('>' not supported between instances of 'int' and 'str'); == True; != True
+H.ne
+e h < False; > False; == True; != False
+H.ne
+h e < False; > False; == True; != False
+F.gt
+f 1 < TypeError('<' not supported between instances of 'F' and 'int'); > True; == False; != True
+G.eq
+g None < TypeError('<' not supported between instances of 'G' and 'NoneType'); > TypeError('>' not supported between instances of 'G' and 'NoneType'); == True; != True
+H.ne
+h list < TypeError('<' not supported between instances of 'H' and 'list'); > TypeError('>' not supported between instances of 'H' and 'list'); == False; != False
+[exit 0]

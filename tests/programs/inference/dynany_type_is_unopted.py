@@ -1,6 +1,6 @@
 # Deliberately no dynamic-any directive: dyntypevalues opts in and gives this module Any values.
 # A module that opts in compares type() results as class values; this one compares the exact
-# types of their boxes (reflection.py's refl_dyn_type_cmp, runtime.c's pys_dyn_same_type), as
+# types of their boxes (reflection.py's refl_dyn_type_cmp, runtime.py's pys_dyn_same_type), as
 # CPython does: a bool is no int, both list layouts are list, functions are one type. Typed
 # operands give the type of the value they hold (dynamic.py's dyn_value_type): None's for an
 # optional that is None, a union member's by its tag.

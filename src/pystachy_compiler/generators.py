@@ -12,7 +12,7 @@ docs/internals.md#generators.
 """
 from __future__ import annotations
 from src.pystachy_compiler.analysis import closure_free, comp_shared, comp_unbound
-from src.pystachy_compiler.diagnostics import int_program
+from src.pystachy_compiler.diagnostics import FILES, dynamic_program, int_program
 from src.pystachy_compiler.frames import Exit, IterArg, SeqStart
 from src.pystachy_compiler.ir import Ins, Try, Val, tmpname
 from src.pystachy_compiler.symbols import FnInfo
@@ -34,10 +34,12 @@ from src.pystachy_compiler.specs import (
     GENSTATE,
     GENTHROWC,
     GENVALP,
+    STANDIN_GENS,
+    STANDIN_TYPES,
     exc_derives,
 )
-from src.pystachy_compiler.syntax import Node, comp_names, has_kind, made_var, mk, names_in
-from src.pystachy_compiler.utils import gelem, generator_identity, generator_slots, gsend, is_gen, is_list, numeric_identity, typestr
+from src.pystachy_compiler.syntax import Node, add_kid, comp_names, has_kind, made_var, mk, names_in
+from src.pystachy_compiler.utils import gelem, generator_identity, generator_slots, gsend, is_gen, is_list, lib_source, numeric_identity, typestr
 
 
 def with_yield(body: list[Node]) -> bool:
@@ -271,6 +273,51 @@ def gen_gen_name(self, f: FnInfo) -> str:
     return q[: q.find("@")] if "@" in q else q
 
 
+def gen_gen_standin(self, f: FnInfo) -> str:
+    # the type (STANDIN_TYPES') of the objects of generator function f, where it is one of
+    # STANDIN_GENS', else ""
+    for file in STANDIN_GENS:
+        if lib_source(f.node.line, self.libdir, file):
+            fns = STANDIN_GENS[file]
+            q = self.gen_name(f)
+            return fns[q] if q in fns else ""
+    return ""
+
+
+def gen_gen_standins(self) -> dict[str, str]:
+    # the type of each STANDIN_GENS function of a file the program has loaded, by the constant
+    # that is its generators' name (gen_name_ref): none in a program without them, whose type()
+    # of a generator is a generator's
+    refs: dict[str, str] = {}
+    lib = self.libdir[2:] if self.libdir.startswith("./") else self.libdir
+    if lib == "" or not dynamic_program():
+        return refs
+    for file in STANDIN_GENS:
+        if lib + "/" + file in FILES:
+            for q in STANDIN_GENS[file]:
+                refs[self.bconst(q)] = STANDIN_GENS[file][q]
+    return refs
+
+
+def gen_gen_name_ref(self, f: FnInfo) -> str:
+    # the constant gen.start stores as generator function f's objects' name (GENNAME): its name,
+    # a bytes constant's object for one of STANDIN_GENS' (gen_standins), which no str constant, so
+    # no other generator's name, is
+    return self.bconst(self.gen_name(f)) if dynamic_program() and self.gen_standin(f) != "" else self.sconst(self.gen_name(f))
+
+
+def gen_gen_standin_index(self, h: Val) -> Val:
+    # the position in STANDIN_TYPES (from 1) of the type of generator h, as its name tells, where
+    # one of STANDIN_GENS made it; 0 for any other generator
+    refs = self.gen_standins()
+    name = Val(self.mload("str", self.maddr("int", self.gen_promise(h), str(GENNAME))), "str")
+    r = Val("0", "int")
+    for ref in refs:
+        k = Val(str(STANDIN_TYPES.index(refs[ref]) + 1), "int")
+        r = Val(self.select(self.ptr_cmp("==", name, Val(ref, "str")).v, k, r), "int")
+    return r
+
+
 def gen_gen_begin(self, f: FnInfo) -> None:
     # the start of generator function f's code, its parameters stored: gen.start makes the
     # generator object (its frame, from pys_alloc) and suspends it before the first statement
@@ -281,7 +328,7 @@ def gen_gen_begin(self, f: FnInfo) -> None:
     if self.eh and not self.rtmode:
         fn.gdepth = self.alloca("int", "")
     i = Ins("gen.start", "", "")
-    i.a = [Val(self.sconst(self.gen_name(f)), "str")]
+    i.a = [Val(self.gen_name_ref(f), "str")]
     first = self.label()
     i.b = [first]
     self.runtime("pys_alloc")
@@ -361,6 +408,9 @@ def gen_gen_end(self, f: FnInfo) -> None:
         self.rt("pys_gen_unraisable", "void", [f"ptr {e.v}", f"ptr {name}", f"ptr {p}"])
         self.br(lf)
         self.place(lf)
+        # (the command is done once an exception ends the generator, as throw()'s is once raised:
+        # close() through Any tells so a generator that returns as it closes, dyn_generator_close)
+        self.mstore("int", "0", self.maddr("int", p, str(GENCMD)))
         self.gen_ret(Val("null", "None"))
         self.place(lp)
         ls = self.label()
@@ -543,6 +593,7 @@ def gen_yield_value(self, n: Node) -> Val:
         self.err("the value of yield from is supported assigned to a variable (r = yield from g()); a yield from elsewhere in an expression is not")
     self.yield_stmt(n)
     if f.gsend == "None":
+        self.genreads[f.ret] = True
         return Val("null", "None")
     t = self.optional(f.gsend)
     if self.term:
@@ -593,6 +644,8 @@ def gen_yield_from(self, x: Node) -> Val:
     f = self.curfn
     if not f.gen:
         self.err("'yield' outside function")
+    if f.gsend == "None":
+        self.genreads[f.ret] = True  # (CPython sends a sent value on: genreads)
     y = gelem(f.ret) if f.ret != "" else ""
     if self.is_mapcall(x):
         x = self.mapgen(x)  # (map(f, xs) or filter(f, xs): the generator expression it is)
@@ -1394,7 +1447,7 @@ def gen_genexp_value(self, n: Node) -> Val:
         caps.append(x)
     caps.sort()
     for x in caps:
-        d.kids[0].kids.append(mk("param", x, line, [noann, noann]))
+        add_kid(d.kids[0], mk("param", x, line, [noann, noann]))
     firsts: list[Node] = []
     own: FnInfo | None = None
     if self.iterator_call(first):
@@ -1410,6 +1463,5 @@ def gen_genexp_value(self, n: Node) -> Val:
     self.ngenexp += 1
     g.ll = f"@f.genexpr.{self.ngenexp}"
     g.mod = f.mod
-    g.home = self.fn_home(f)  # (the identity policy of the code around it: dynamic.py)
     g.gfirst = own
     return self.call_fn(g, [], firsts + [mk("name", x, line, []) for x in caps])

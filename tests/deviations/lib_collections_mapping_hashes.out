@@ -1,0 +1,7 @@
+defaultdict[key] 1 2
+update(dict[Key, int]) 2 2
+OrderedDict(d) 2 4
+copy() 2 8
+od[key] = value 3 2
+od[key] 1 2
+[exit 0]

@@ -69,9 +69,9 @@ unbound-local check.
 Mapping patterns, complex literals, arbitrary class patterns, dataclass hierarchies, custom
 `__match_args__` and classes with attribute hooks (also `__getattr__`) remain unsupported; the
 error names the statement's first such pattern.
-A class body rejects a `match` statement as it rejects an `if` statement there. Dataclass
-patterns require a concrete subject type; dynamic `Any` and union subjects are rejected
-rather than treated as mismatches.
+A class body rejects a `match` statement as it rejects an `if` statement there. A dataclass
+pattern of a dynamic `Any` subject tests `isinstance()` and reads the fields of the object it
+finds, which keep their types; a union subject is rejected rather than treated as a mismatch.
 A sequence pattern decides a fixed tuple's length during compilation and tests a list's, a
 runtime-length tuple's or a `range`'s where the match runs. `*rest` captures a new list of the items between
 those before and after it, and `*_` captures nothing. A dict, set, string, bytes or scalar subject,
@@ -79,8 +79,16 @@ including a promoting integer, matches no sequence pattern. As in CPython, a lis
 taken before any subpattern runs, or each just before its subpattern after a `*_`; a nested
 sequence or class pattern of a list subject therefore needs `*_`. A starred capture of no items
 of a fixed tuple is an empty list of the type its items have in common, or is rejected if they
-have none. Optional, union and dynamic sequence subjects
+have none. Optional and union sequence subjects
 need explicit narrowing before matching ([#1305](https://github.com/den-run-ai/pystachy/issues/1305)).
+A dynamic `Any` subject matches a sequence pattern where it holds a list, a tuple (a NamedTuple's
+object too), a `range` or a `collections.deque` (a subclass's object too, unless its class defines
+its own `__len__`, `__iter__` or `__getitem__`: a [deviation](compatibility.md#dynamic-any-opt-in-prototype));
+its items are read through `Any`, and since it may be a list, a nested sequence or class pattern
+needs `*_` there too ([test](../../tests/programs/inference/dynany_match_patterns.py),
+[deque](../../tests/programs/inference/dynany_match_deque.py)). A NamedTuple whose class defines
+`__len__` matches by it; unless the pattern has `*_` or only wildcards, fields that do not then fit
+it raise CPython's `ValueError` before any subpattern runs ([test](../../tests/programs/inference/dynany_match_nt_len.py)).
 Literal and capture patterns can still consume dynamic `Any`. Boolean singleton patterns require concrete
 `bool` or dynamic `Any` when the subject could hold more than one scalar type. Existing
 equality and inference restrictions apply to value patterns and capture joins.
@@ -659,7 +667,9 @@ and hash it by identity ([test](../../tests/programs/classes/class_values.py)).
   (`f = int; f("3")`), which prints, compares and hashes as its class object.
 - `isinstance(x, k)` and `issubclass(k, b)` take a class object `k`; `b` is a class object,
   names a class, or is a tuple of them ([test](../../tests/programs/classes/class_value_tests.py)).
-  A value of another type is an instance of no class of the program. Where `k` is any class's
+  A builtin class named as `k` (`issubclass(bool, int)`) derives from itself and `object`,
+  `bool` from `int` too, and from no class of the program or exception class
+  ([test](../../tests/programs/classes/builtin_class_issubclass.py)). A value of another type is an instance of no class of the program. Where `k` is any class's
   (`type[object]`), a value is an instance of its builtin class's class object, a `bool` of
   `int`'s too, `None` of `NoneType`'s and every value of `object`'s
   ([test](../../tests/programs/classes/class_value_builtin_isinstance.py)).
@@ -905,7 +915,10 @@ class's class object. `type(e)` of an exception that is `None` is `NoneType`'s, 
   `io`, or the module of a class of the program). Ordering raises CPython's `TypeError`.
 - `issubclass(c, b)` and `isinstance(x, b)` take as `b` a class object (also one that an
   expression gives: `type(e)`, `kinds[0]`, a call, a conditional expression), a tuple of them
-  (nested ones too) or classes named. A tuple's classes are tested in turn, as CPython tests them: the first that matches
+  (nested ones too) or classes named. `issubclass(c, b)` also takes builtin, ordinary and enum
+  classes named in `b`, alone or beside exception classes: `c` derives from `object` and from
+  none of the others ([test](../../tests/programs/exceptions/exception_class_issubclass.py)).
+  A tuple's classes are tested in turn, as CPython tests them: the first that matches
   stops, and a `None` reached raises `TypeError`. `isinstance(c, type)` is true, and
   `isinstance(x, b)` of a value that is no exception (a `str`, a class object) is false, but
   `None` is an instance of `NoneType`'s class object, which derives from no exception class

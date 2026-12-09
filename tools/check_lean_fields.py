@@ -42,6 +42,7 @@ import check_lean_boundary as boundary  # noqa: E402
 
 SET, UNSET, OTHER, STALE = "set", "unset", "other", "stale"
 EXCEPTION_HIDDEN = (" cls", " str", " args")  # (exc_object's ExcClass, str(e) and repr(e) text)
+HEADER = (" list.", " dict.")  # (a list or dict subclass's hidden header words)
 CALLS = {"call", "invoke", "icall", "rt", "init"}
 KINDS = ("reads", "escapes", "calls", "returns", "flags")
 LIMITATIONS = ("Proves, in a finite-tag model, that each field a class's code reads without a flag "
@@ -49,9 +50,10 @@ LIMITATIONS = ("Proves, in a finite-tag model, that each field a class's code re
                "inspection's class layouts and classes table, that only compiled allocations make "
                "objects of the program's classes, that complete objects' flags are set only after their "
                "fields, the closure layout (cells, environments and Callables), the IR's operand views and "
-               "typed memory; a Callable that escapes lets its environment's objects escape, and other raw "
-               "accesses to an object under construction count as escapes except single-use writes to its "
-               "hidden list/dict header words")
+               "typed memory, and that the words stored into a list or dict subclass's hidden header "
+               "form a valid header (each is a field its code reads unflagged). A "
+               "Callable that escapes lets its environment's objects escape, and raw addresses into "
+               "an object under construction count as escapes")
 
 
 def unchecked(layout):
@@ -62,8 +64,18 @@ def unchecked(layout):
             and (field not in layout["flags"] or field in layout["sure"])}
 
 
+def header_words(layout):
+    """The struct indexes of a list or dict subclass's hidden header (" list.0", ...): the
+    built-in container's words, which a compiled base cannot declare (flow.py's fl_fields names
+    a compiled base's flag places the same way, so only a class with no compiled base has them).
+    Its runtime and the inherited methods read them unflagged."""
+    return {k for k, field in enumerate(layout["fields"])
+            if field.startswith(HEADER) and field.split(".", 1)[1].isdigit()}
+
+
 def class_tables(snapshot):
-    """Each class's layout, and its view: what its code and its bases' code read unflagged."""
+    """Each class's layout, and its view: what its code and its bases' code read unflagged,
+    with a built-in container base's header words."""
     layouts = snapshot.get("class_layouts")
     classes = snapshot.get("classes")
     boundary.require(isinstance(layouts, dict) and isinstance(classes, dict),
@@ -75,47 +87,11 @@ def class_tables(snapshot):
         while line in layouts and line not in seen:
             seen.add(line)
             view[name] |= unchecked(layouts[line])
-            line = classes.get(line, {}).get("base", "")
+            base = classes.get(line, {}).get("base", "")
+            if base not in layouts:
+                view[name] |= header_words(layouts[line])
+            line = base
     return layouts, view
-
-
-def header_store_addresses(fn, layouts):
-    """Addresses used only to write a hidden list/dict header word of a fresh subclass.
-    These stores neither expose the object nor assign a Python-visible field (Gen.binit)."""
-    allocations = {f"%t{op['results'][0]}": layouts[op["type"]]["fields"]
-                   for block in fn["blocks"] for op in block["operations"]
-                   if op["op"] == "alloc.fixed" and len(op["results"]) == 1 and op["type"] in layouts
-                   and layouts[op["type"]]["fields"][:1] in ([" list.0"], [" dict.0"])}
-    if not allocations:
-        return set()
-    stores = {}
-    for block in fn["blocks"]:
-        ops = block["operations"]
-        for addr, store in zip(ops, ops[1:]):
-            if (addr["op"] != "mach.addr" or addr["text"] != "int"
-                    or len(addr["results"]) != 1 or len(addr["operands"]) != 2):
-                continue
-            base, index = addr["operands"]
-            fields = allocations.get(base["value"])
-            if not fields or index["type"] != "int":
-                continue
-            # Compare canonical index strings against the actual exported word and its position.
-            if not any(index["value"] == str(k) and field in (f" list.{k}", f" dict.{k}")
-                       for k, field in enumerate(fields)):
-                continue
-            value = f"%t{addr['results'][0]}"
-            if (store["op"] == "mach.store" and len(store["operands"]) == 2
-                    and store["operands"][0] == {"value": value, "type": "%ptr"}
-                    and store["operands"][1]["type"] == "int"):
-                stores[value] = store
-    if stores:
-        for block in fn["blocks"]:
-            for op in block["operations"]:
-                for pos, arg in enumerate(op["operands"]):
-                    value = arg["value"]
-                    if value in stores and (pos != 0 or op is not stores[value]):
-                        del stores[value]
-    return set(stores)
 
 
 def init_class(fn, layouts):
@@ -575,7 +551,6 @@ class Context:
         self.functions = {f["symbol"]: f for f in snapshot["functions"]}
         self.validated, self.loops, self.graphs, self.callees, self.closures = {}, {}, {}, {}, {}
         self.states = {}
-        self.header_stores = {}
         self.adapters = adapter_targets(self.functions)
 
     def shapes(self, fn):
@@ -600,7 +575,6 @@ class Context:
             try:
                 boundary.normalize_snapshot(dict(self.snapshot, functions=[boundary.word_validation(fn)]), symbol,
                                             certify=False)
-                self.header_stores[symbol] = header_store_addresses(fn, self.layouts)
                 self.validated[symbol] = None
             except boundary.Unsupported as error:
                 self.validated[symbol] = error
@@ -996,14 +970,12 @@ def emit(ctx, fn, contracts, known):
                     g.follow({"op": "copy", "dst": field(o, k), "src": const(UNSET)})
                 g.follow({"op": "copy", "dst": results[0], "src": const("obj:" + o)})
                 continue
-            if kind == "mach.addr" and results and results[0] in ctx.header_stores[symbol]:
-                continue
             if kind == "field.addr" and results and results[0] in addresses:
                 continue
             if kind == "mem.load" and args[0] in addresses:
                 obj, k, cls = addresses[args[0]]
                 boundary.require(cls in layouts, "field read through an unknown class view")
-                if k in unchecked(layouts[cls]):
+                if k in unchecked(layouts[cls]) or (k in view[cls] and layouts[cls]["fields"][k].startswith(HEADER)):
                     require(obj, lambda o, k=k: {k}, site, "reads")
                 uses = [u for u in uses if u[0] != 0]
             elif kind == "mem.load" and args[0] in slot_of:

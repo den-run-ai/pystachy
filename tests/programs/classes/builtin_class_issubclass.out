@@ -1,0 +1,12 @@
+builtin True False False True True True False False
+tuple False True False True
+ordinary False True False
+exception False False False True False
+enum False True False
+first
+second
+first
+second
+order True False
+local True False False
+[exit 0]

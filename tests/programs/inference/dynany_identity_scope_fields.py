@@ -1,6 +1,7 @@
-# Deliberately no dynamic-any directive: an object of this module's class crosses into scopelib,
-# which opts in and reads its fields through Any, both operand orders: they keep their objects
-# (docs/dynamic-any.md#identity-scope).
+# Every module of a program that uses dynamic Any tracks numeric identity
+# (docs/dynamic-any.md#identity-scope): a number keeps its object across modules, as in CPython.
+# No dynamic-any directive: an object of this module's class reaches scopelib, which opts in
+# and reads its fields through Any, both operand orders: they keep their objects.
 import scopelib
 
 

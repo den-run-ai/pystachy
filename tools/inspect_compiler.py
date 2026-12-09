@@ -92,7 +92,13 @@ def compiler_identity() -> dict:
             "python": platform.python_version(), "platform": platform.platform()}
 
 
-def base_report(source: str, function: str, typed_after_only: bool = False, stop_after: str = "lower") -> dict:
+def extension_name(source: str) -> str:
+    """The extension module that pystachy ext makes of a program (driver.main): its file's name."""
+    return source[source.rfind("/") + 1 : -3] if source.endswith(".py") else ""
+
+
+def base_report(source: str, function: str, typed_after_only: bool = False, stop_after: str = "lower",
+                extension: bool = False, runtime: bool = False) -> dict:
     return {
         "schema_version": SCHEMA_VERSION, "status": "error",
         "compiler": compiler_identity(),
@@ -101,7 +107,8 @@ def base_report(source: str, function: str, typed_after_only: bool = False, stop
                   "changed_during_compilation": False},
         "settings": {"environment": {k: os.environ[k] for k in ENV_KEYS if k in os.environ}
                      | {"PYSTACHY_IRCHECK": "1"},
-                     "function_filter": function, "command": "ir", "executes_program": False,
+                     "function_filter": function, "command": "rt" if runtime else "ir", "executes_program": False,
+                     "extension": extension_name(source) if extension else "",
                      "forced_environment": {"PYSTACHY_IRCHECK": "1"},
                      "stop_after": stop_after,
                      "captures": "typed-after" if typed_after_only else "all"},
@@ -515,7 +522,7 @@ class Observer:
                     operations[ins.op] += 1
                 if ins.op == "rt" and ins.s.startswith("dyn."):
                     calls[ins.s] += 1
-        return {"name": fn.f.name, "module": gen.fn_home(fn.f),
+        return {"name": fn.f.name, "module": fn.f.mod,
                 "tracks_numeric_identity": gen.fn_identity(fn.f),
                 "dynamic_operations": dict(sorted(operations.items())),
                 "dynamic_runtime_calls": dict(sorted(calls.items())),
@@ -534,29 +541,22 @@ class Observer:
                 "numeric_companion_slots": sum(fn["numeric_companion_slots"] for fn in functions.values()),
                 "numeric_generation_slots": sum(fn["numeric_generation_slots"] for fn in functions.values())}
 
-    def identity_wrapper(self, original):
-        def wrapped(gen, modules, *args, **kwargs):
-            result = original(gen, modules, *args, **kwargs)
-            if self.attempt is not None:
-                d = self.diagnostics
-                paths = [{d.FILES[k].removeprefix("./") for k in flags}
-                         for flags in (d.DYNFILES, d.INTFILES, d.IDINERT)]
-                enabled = d.dynamic_program()
-                observed = []
-                for module in modules:
-                    path = module.path.removeprefix("./")
-                    observed.append({"name": module.name, "path": module.path,
-                        "dependencies": sorted(module.deps),
-                        "dynamic_any": path in paths[0], "promoting_int": path in paths[1],
-                        "identity_inert_requested": path in paths[2],
-                        "identity_inert_active": module.name in gen.idhint,
-                        "tracks_numeric_identity": enabled and module.name not in gen.idoff})
-                self.attempt["dynamic_boundary"].update(
-                    policy_status="observed", modules=observed, dynamic_any_enabled=enabled,
-                    full_graph_fallback=gen.idfull, hints_enabled=gen.idtry,
-                    tracked_modules=[m["name"] for m in observed if m["tracks_numeric_identity"]])
-            return result
-        return wrapped
+    def observe_modules(self, modules) -> None:
+        # The modules an attempt compiles and their opt-ins. Every module of a program that uses
+        # dynamic Any tracks numeric identity, and none of any other program's does (#1942)
+        d = self.diagnostics
+        paths = [{d.FILES[k].removeprefix("./") for k in flags} for flags in (d.DYNFILES, d.INTFILES)]
+        enabled = d.dynamic_program()
+        observed = []
+        for module in modules:
+            path = module.path.removeprefix("./")
+            observed.append({"name": module.name, "path": module.path,
+                             "dependencies": sorted(module.deps),
+                             "dynamic_any": path in paths[0], "promoting_int": path in paths[1],
+                             "tracks_numeric_identity": enabled})
+        self.attempt["dynamic_boundary"].update(
+            policy_status="observed", modules=observed, dynamic_any_enabled=enabled,
+            tracked_modules=[m["name"] for m in observed if m["tracks_numeric_identity"]])
 
     def wrap(self, cls, name: str, wrapper) -> None:
         original = getattr(cls, name)
@@ -601,7 +601,7 @@ class Observer:
 
     def program_wrapper(self, original):
         def wrapped(gen, *args, **kwargs):
-            from src.pystachy_compiler.diagnostics import NeedSliceEH, Rejoin
+            from src.pystachy_compiler.diagnostics import Rejoin
             self.before, self.after = [], []
             self.gen = gen
             self.captured_before = False
@@ -609,10 +609,11 @@ class Observer:
             self.after_metadata = {}
             self.attempt = {"index": len(self.report["attempts"]) + 1, "status": "failed",
                             "dynamic_boundary": {"policy_status": "unavailable", "modules": [],
-                                "fallback_reason": None, "source_provenance": "consistent",
+                                "source_provenance": "consistent",
                                 "footprints": {stage: {"status": "unavailable", "functions": {}, "totals": None}
                                                for stage in ("before", "after")}}}
             self.report["attempts"].append(self.attempt)
+            self.observe_modules(args[0] if args else kwargs["mods"])
             self.diagnostics.PHASE = "semantic"
             try:
                 if self.report["settings"]["stop_after"] == "finalize":
@@ -623,12 +624,10 @@ class Observer:
                     result = ""
                 else:
                     result = original(gen, *args, **kwargs)
-            except Rejoin as retry:
-                reason = ("dynamic slice iterator acquisition requires exception handling" if isinstance(retry, NeedSliceEH)
-                          else "compiler requested a fresh semantic attempt")
+            except Rejoin:
+                reason = "compiler requested a fresh semantic attempt"
                 self.attempt.update(status="retry", reason=reason,
-                                    new_type_hints=len(gen.newhints), declined_methods=len(gen.newx),
-                                    identity_retry=bool(gen.idevent))
+                                    new_type_hints=len(gen.newhints), declined_methods=len(gen.newx))
                 raise
             else:
                 self.attempt["status"] = "completed"
@@ -636,7 +635,6 @@ class Observer:
             finally:
                 self.attempt["pipeline"] = self.pipeline_state(gen)
                 boundary = self.attempt["dynamic_boundary"]
-                boundary["fallback_reason"] = gen.idevent or None
                 for footprint in boundary["footprints"].values():
                     if footprint["status"] != "unavailable":
                         footprint["totals"] = self.boundary_totals(footprint["functions"])
@@ -851,7 +849,6 @@ class Observer:
         self.wrap(Lexer, "file", self.phase_wrapper("lex"))
         self.wrap(Parser, "module", self.phase_wrapper("parse"))
         self.wrap(Gen, "program", self.program_wrapper)
-        self.wrap(Gen, "identity_modules", self.identity_wrapper)
         for name in ("held_value", "held_read", "held_pair"):
             self.wrap(Gen, name, self.held_representation_wrapper(name))
         self.wrap(Gen, "big_popitem", self.big_popitem_wrapper)
@@ -917,7 +914,9 @@ def worker(args) -> int:
     output = Path(args.output)
     typed_after_only = getattr(args, "typed_after_only", False)
     stop_after = getattr(args, "stop_after", "lower")
-    report = base_report(args.source, args.function, typed_after_only, stop_after)
+    extension = getattr(args, "extension", False)
+    runtime = getattr(args, "runtime", False)
+    report = base_report(args.source, args.function, typed_after_only, stop_after, extension, runtime)
     if typed_after_only:
         report["stages"][0]["status"] = "skipped"
     if stop_after == "finalize":
@@ -928,11 +927,20 @@ def worker(args) -> int:
     diagnostics.CAPTURED.clear()
     diagnostics.PHASE = "input"
     observer.install()
+    if extension:
+        # (pystachy ext: the program is the extension module named after its file, whose LLVM
+        # module ir prints, as ext compiles it before building the shared library)
+        def as_extension(original):
+            def compile_program(path, src, dirs, ext, backend=None, target=""):
+                return original(path, src, dirs, extension_name(path), backend, target)
+            return compile_program
+        observer.wrap(driver, "compile_program", as_extension)
     start = time.monotonic()
     old_argv = sys.argv
     exitcode = 2
     try:
-        sys.argv = [str(ROOT / "pystachy.py"), "ir", args.source]
+        # (pystachy rt: runtime.py's module, which rt compiles as a program of runtime functions)
+        sys.argv = [str(ROOT / "pystachy.py"), "rt" if runtime else "ir", args.source]
         if stop_after == "lower":
             sys.argv.extend(["-o", str(output / "llvm.ll")])
         with (output / "compiler.stderr").open("w", encoding="utf-8") as stderr, \
@@ -1005,15 +1013,17 @@ def run_worker(args, output: Path) -> int:
     env["PYSTACHY_IRCHECK"] = "1"
     typed_after_only = getattr(args, "typed_after_only", False)
     stop_after = getattr(args, "stop_after", "lower")
+    extension = getattr(args, "extension", False)
+    runtime = getattr(args, "runtime", False)
     command = [sys.executable, str(Path(__file__).resolve()), args.source, "--output", str(output),
-               "--function", args.function, "--stop-after", stop_after, "--_worker"] + (["--typed-after-only"] if typed_after_only else []) + (["--guard-evidence"] if getattr(args, "guard_evidence", False) else [])
+               "--function", args.function, "--stop-after", stop_after, "--_worker"] + (["--typed-after-only"] if typed_after_only else []) + (["--guard-evidence"] if getattr(args, "guard_evidence", False) else []) + (["--extension"] if extension else []) + (["--runtime"] if runtime else [])
     start = time.monotonic()
     try:
         with (output / "worker.stderr").open("w", encoding="utf-8") as errors:
             run = subprocess.run(command, env=env, stdout=subprocess.DEVNULL, stderr=errors, timeout=args.timeout)
         exitcode = run.returncode
     except (subprocess.TimeoutExpired, OSError) as error:
-        report = base_report(args.source, args.function, typed_after_only, stop_after)
+        report = base_report(args.source, args.function, typed_after_only, stop_after, extension, runtime)
         timeout = isinstance(error, subprocess.TimeoutExpired)
         report["status"] = "timeout" if timeout else "error"
         report["diagnostics"].append(tool_diagnostic("PYS9002" if timeout else "PYS9001", "worker",
@@ -1022,7 +1032,7 @@ def run_worker(args, output: Path) -> int:
         write_json(output / "report.json", report)
         exitcode = 124 if timeout else 2
     if not (output / "report.json").exists():
-        report = base_report(args.source, args.function, typed_after_only, stop_after)
+        report = base_report(args.source, args.function, typed_after_only, stop_after, extension, runtime)
         report["diagnostics"].append(tool_diagnostic("PYS9001", "worker",
             f"Compilation worker exited {exitcode} without a report; see worker.stderr", args.source))
         report["elapsed_seconds"] = time.monotonic() - start
@@ -1043,6 +1053,10 @@ def main() -> int:
                         help="stop with retained typed IR, or include LLVM serialization (default: lower)")
     parser.add_argument("--guard-evidence", action="store_true",
                         help="retain union tags and nullcheck pass inputs/outputs for independent checking")
+    parser.add_argument("--extension", action="store_true",
+                        help="compile the program as pystachy ext does: the extension module named after its file")
+    parser.add_argument("--runtime", action="store_true",
+                        help="compile the file as pystachy rt compiles runtime.py: its runtime functions under their C names")
     parser.add_argument("--_worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     args.source = str(Path(args.source).absolute())

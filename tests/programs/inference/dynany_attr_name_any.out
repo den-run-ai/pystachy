@@ -1,0 +1,9 @@
+1 True False d
+b
+arg default
+getattr TypeError: attribute name must be string, not 'int'
+hasattr TypeError: attribute name must be string, not 'int'
+sarg c
+setattr TypeError: attribute name must be string, not 'int'
+missing AttributeError: 'C' object has no attribute 'y'
+[exit 0]

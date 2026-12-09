@@ -1,0 +1,179 @@
+// Code mode without Node: compile Python source with the source compiler built as Wasm (wasm/build.sh
+// compiler-wasm) and run the result on the runtime reactor, in this thread, with host tools. A browser
+// page or Web Worker, Deno or Node can import it; it needs WebAssembly, fetch for URLs, and crypto.
+// Programs that the direct emitter refuses need the LLVM fallback, which has no Wasm build: compile
+// rejects them with code 3.
+import { checkMemoryLimit, runProgramAsync } from "./link.mjs";
+import { checkTools } from "./tools.mjs";
+import { MemoryWasi } from "./wasi.mjs";
+
+const HOME = "/pystachy";
+const MAGIC = "PYSTACHY-LIB 1\n";
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+const NODE = typeof process !== "undefined" && typeof process.versions?.node === "string";
+
+// The response at a URL, or in Node, whose fetch reads no file, the bytes of a file: URL or path.
+async function fetched(source) {
+  let url;
+  try {
+    url = new URL(source, globalThis.location?.href);
+  } catch {
+    if (!NODE) throw new TypeError(`not a URL: ${source}`);
+  }
+  if (NODE && (url === undefined || url.protocol === "file:")) {
+    const { readFile } = await import("node:fs/promises");
+    return readFile(url ?? source);
+  }
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`cannot fetch ${source}: ${response.status}`);
+  return response;
+}
+
+// A compiled module, given compiled, as its bytes or as its URL (read as fetched() reads it)
+export async function load(source) {
+  if (source instanceof WebAssembly.Module) return source;
+  if (typeof source === "string" || source instanceof URL) {
+    const got = await fetched(source);
+    if (!(got instanceof Response)) return WebAssembly.compile(got);
+    // (a server's application/wasm response compiles as it downloads, and browsers cache the code)
+    if (typeof WebAssembly.compileStreaming === "function" && got.headers.get("content-type")?.startsWith("application/wasm")) {
+      return WebAssembly.compileStreaming(got);
+    }
+    return WebAssembly.compile(await got.arrayBuffer());
+  }
+  return WebAssembly.compile(source);
+}
+
+function joined(chunks) {
+  const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+  let at = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, at);
+    at += chunk.length;
+  }
+  return out;
+}
+
+// A bundle of lib/'s files (wasm/bundle.mjs): the magic line, then for each file its UTF-8 path
+// relative to lib/, a newline, its byte length in decimal, a newline and its bytes.
+export function unbundle(bytes) {
+  const data = new Uint8Array(bytes);
+  if (decoder.decode(data.subarray(0, MAGIC.length)) !== MAGIC) throw new Error("not a Pystachy library bundle");
+  const files = new Map();
+  let at = MAGIC.length;
+  const line = () => {
+    const end = data.indexOf(10, at);
+    if (end < 0) throw new Error("truncated Pystachy library bundle");
+    const text = decoder.decode(data.subarray(at, end));
+    at = end + 1;
+    return text;
+  };
+  while (at < data.length) {
+    const path = line();
+    const size = Number(line());
+    if (!Number.isSafeInteger(size) || at + size > data.length) throw new Error(`invalid size for ${path} in library bundle`);
+    files.set(path, data.slice(at, at + size));
+    at += size;
+  }
+  return files;
+}
+
+// The compiled runtime and compiler modules and lib/'s files that createWebCodeMode takes
+// (web_worker.mjs loads them once for its workers).
+export function loadArtifacts({ runtime, compiler, library }) {
+  return Promise.all([
+    load(runtime), load(compiler),
+    library instanceof Map ? library
+      : typeof library === "string" || library instanceof URL
+        ? fetched(library).then((got) => (got instanceof Response ? got.arrayBuffer() : got)).then(unbundle)
+        : unbundle(library),
+  ]);
+}
+
+// runtime and compiler: runtime.wasm and wasm_from_source.wasm, as URLs, bytes or compiled
+// modules; library: lib/'s files, a Map of relative paths to bytes, a bundle's bytes or its URL.
+// compile(source) resolves to a WebAssembly.Module; run(module, options) to the exit status,
+// where options are args (with argv[0]), env, stdin (a string or bytes), stdout and stderr
+// (functions given each chunk of bytes written), tools (a Map of synchronous functions from a
+// string to a string), files (a Map of absolute paths to bytes, which the program reads and
+// may change) and memoryLimit (a cap on the program's memory in bytes). Each call has fresh
+// memory, and no files but those. compilerEnv: variables for the compiler (WASM_LINES=0 omits
+// the lines section that tracebacks read). warm() compiles and runs a small program, so that the
+// next call skips the first call's costs.
+// compileMemoryLimit caps the compiler's memory in each compile (default 256 MiB: every compile of
+// the test corpus but two nesting stress tests fits): past it the compile fails with MemoryError
+// rather than grow toward the engine's 4 GiB.
+export const COMPILE_MEMORY_LIMIT = 256 * 2 ** 20;
+export function createWebCodeMode({ runtime, compiler, library, compilerEnv = {}, compileMemoryLimit = COMPILE_MEMORY_LIMIT }) {
+  checkMemoryLimit(compileMemoryLimit);
+  let ready;
+  const prepare = () => {
+    ready ??= loadArtifacts({ runtime, compiler, library }).catch((error) => {
+      ready = undefined;
+      throw error;
+    });
+    return ready;
+  };
+
+  async function compile(source) {
+    if (typeof source !== "string") throw new TypeError("expected Python source text");
+    const [, compilerModule, lib] = await prepare();
+    const files = new Map();
+    for (const [path, bytes] of lib) files.set(`${HOME}/lib/${path}`, bytes);
+    const output = [], diagnostics = [];
+    const wasi = new MemoryWasi({
+      args: ["wasm_from_source", "-", "-"], env: { ...compilerEnv, PYSTACHY_HOME: HOME, PWD: "/" }, files,
+      stdin: encoder.encode(source), stdout: (b) => output.push(b), stderr: (b) => diagnostics.push(b),
+    });
+    const status = await runProgramAsync(compilerModule, undefined, {
+      wasi, io: wasi.getImportObject().wasi_snapshot_preview1, writeError: (text) => diagnostics.push(encoder.encode(text)),
+      memoryLimit: compileMemoryLimit,
+    });
+    if (status !== 0) {
+      const message = decoder.decode(joined(diagnostics)).trimEnd();
+      throw Object.assign(new Error(message || `Wasm compilation exited with ${status}`), { code: status });
+    }
+    return WebAssembly.compile(joined(output));
+  }
+
+  async function run(module, {
+    args = ["program"], env = {}, stdin = "", stdout = () => {}, stderr = () => {}, tools, files = new Map(), memoryLimit,
+  } = {}) {
+    checkTools(tools);
+    checkMemoryLimit(memoryLimit);
+    if (!(files instanceof Map)) throw new TypeError("files must be a Map of absolute paths to bytes");
+    const [runtimeModule] = await prepare();
+    const wasi = new MemoryWasi({ args, env, files, stdin: typeof stdin === "string" ? encoder.encode(stdin) : stdin, stdout, stderr });
+    return runProgramAsync(await load(module), runtimeModule, {
+      wasi, io: wasi.getImportObject().wasi_snapshot_preview1, tools, memoryLimit, writeError: (text) => stderr(encoder.encode(text)),
+    });
+  }
+
+  // Compile and run WARMUP, so later calls skip V8's first compile of the functions they share
+  // with it (V8 compiles a Wasm function when it first runs) and, on this thread, its optimization
+  // of the compiler's longest functions, which an import makes it start; rejects if WARMUP fails.
+  async function warm() {
+    const status = await run(await compile(WARMUP), { tools: new Map([["warm", () => "a\nb,c"]]) });
+    if (status !== 0) throw new Error(`the code mode warmup exited with ${status}`);
+  }
+
+  return { compile, run, warm, codeMode: async (source, options) => run(await compile(source), options) };
+}
+
+// A snippet with a tool call, a class, a typed function, a dict, a comprehension and str methods
+const WARMUP = `from codemode import call
+import json
+class Item:
+    def __init__(self, name: str, count: int) -> None:
+        self.name = name
+        self.count = count
+def tally(names: list[str]) -> dict[str, int]:
+    seen: dict[str, int] = {}
+    for name in names:
+        seen[name] = seen.get(name, 0) + len(name.strip().split(","))
+    return seen
+items = [Item(name, i) for i, name in enumerate(call("warm", "").split("\\n"))]
+print(tally([item.name for item in items]), sum(item.count for item in items), f"{len(items)}", json.loads("[1, 2.5]"))
+`;

@@ -1,0 +1,30 @@
+function function function builtins
+closure function function builtins
+lambda function function builtins
+method method method builtins
+inherited method method builtins
+len builtin_function_or_method builtin_function_or_method builtins
+join builtin_function_or_method builtin_function_or_method builtins
+int type type builtins
+lower method_descriptor method_descriptor builtins
+direct function function function builtins
+direct method method method builtins
+direct len builtin_function_or_method builtin_function_or_method builtins
+direct str type type builtins
+three int int builtins
+function ['function', 'closure', 'lambda', 'direct function'] ['method', 'inherited']
+closure ['function', 'closure', 'lambda', 'direct function'] ['method', 'inherited']
+lambda ['function', 'closure', 'lambda', 'direct function'] ['method', 'inherited']
+method ['method', 'inherited', 'direct method'] ['function', 'closure']
+inherited ['method', 'inherited', 'direct method'] ['function', 'closure']
+len ['len', 'join', 'direct len'] ['function', 'closure']
+join ['len', 'join', 'direct len'] ['function', 'closure']
+int ['int', 'direct str'] ['function', 'closure']
+lower ['lower'] ['function', 'closure']
+direct function ['function', 'closure', 'lambda', 'direct function'] ['method', 'inherited']
+direct method ['method', 'inherited', 'direct method'] ['function', 'closure']
+direct len ['len', 'join', 'direct len'] ['function', 'closure']
+direct str ['int', 'direct str'] ['function', 'closure']
+three ['three'] ['function', 'closure']
+False False False True
+[exit 0]

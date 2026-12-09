@@ -1,0 +1,13 @@
+point True False
+plain False False
+pair False True
+tuple False True
+int False False
+point3 True False
+class Point True False
+class Plain False False
+class Pair False False
+late True False
+late pair False True
+class Late True False
+[exit 0]

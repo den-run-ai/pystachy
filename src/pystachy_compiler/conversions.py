@@ -2,6 +2,7 @@
 from __future__ import annotations
 from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.diagnostics import shown
+from src.pystachy_compiler.builtin_bases import bfamily
 from src.pystachy_compiler.ir import Ins, Val, tmpname
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.syntax import made_var, mk
@@ -217,6 +218,8 @@ def gen_coerce(self, v: Val, t: str, what: str = "") -> Val:
         return Val("undef", t)
     if v.t == t:
         return v
+    if "?" in v.t:
+        self.decide_value(v, t)  # (an empty container that a typed location takes)
     if t == "dyn":
         # Any has its own integer representation. Preserve the promoting value
         # before the checked conversions into fixed-width storage below.
@@ -316,10 +319,13 @@ def gen_coerce(self, v: Val, t: str, what: str = "") -> Val:
         # (CPython would pass the None on: there is nothing here that could hold it)
         if what == "":
             what = "a value used as " + typestr(t)
+        limit = self.join_spent(t, v.t)
+        if limit != "":
+            self.err(f"{what} may be None ({typestr(v.t)}){limit}")  # (no test would do: a join would have held it, had the passes not run out)
         if self.curfn.ll + v.v in self.wide:
             self.err(f"{what} may be None ({typestr(v.t)}), and a test does not narrow a global, nor a field past a call or a store that may change it: copy it to a local variable, and test that")
         self.err(f"{what} may be None ({typestr(v.t)}); test it with 'is not None' first")
-    if (is_fset(unopt(v.t)) or v.t == EMPTYFS or (is_tuple(v.t) and ("frozenset[" in v.t or EMPTYFS in v.t))) and self.abcsets and "abstract-sets" not in self.hints and not self.final and not self.rtmode and len(self.newhints) == 0 and self.xtry == "" and self.drying == 0:
+    if (is_fset(unopt(v.t)) or v.t == EMPTYFS or (is_tuple(v.t) and ("frozenset[" in v.t or EMPTYFS in v.t))) and self.abcsets and not self.hint_has("abstract-sets") and not self.last_pass() and not self.rtmode and len(self.newhints) == 0 and self.xtry == "" and self.drying == 0:
         # a frozenset where a set is expected, in a program that annotates collections.abc.Set,
         # a set until now: the next pass compiles each as an AbstractSet's type, which takes a
         # frozenset (ann_base); if that is not what expects a set here, this error is its too.
@@ -340,6 +346,9 @@ def gen_coerce(self, v: Val, t: str, what: str = "") -> Val:
     if t == BIG and v.t in self.classes and self.enum_builtin(v.t) == "int":
         # (where ints promote, a member is held as no int: docs/python-int.md)
         hint = f" (a member of {short(v.t)} is no promoting int: use its .value)"
+    spent = self.join_spent(t, v.t)
+    if spent != "":
+        hint = spent  # (a join would have held it, had the passes not run out)
     if hint == "" and self.curfn.ll in self.guessed:
         hint = f" (perhaps because {self.guessed[self.curfn.ll]})"
     if self.bkind(unopt(v.t)) != "" and unopt(t).startswith(self.bkind(unopt(v.t)) + "["):
@@ -377,8 +386,18 @@ def ends_in_id(d: str) -> bool:
 
 def gen_plain_desc(self, t: str, use: str) -> str:
     # (t's own constructor is no recursive alias's, though its parts may hold one: see gen_rec_desc)
+    if bfamily(self, t) != "":
+        # A stored subclass and the plain builtin can compare equal and can define their
+        # own repr/comparison. Dispatch on the payload's tag in a typed helper, as the
+        # runtime's descriptor callback does for an ordinary class's object.
+        t = unopt(t)
+        if t not in self.ocls:
+            self.ocls[t] = len(self.ocls)
+        if use != "repr":
+            self.ocmp[t] = True
+        return f"O{self.ocls[t]:03d}"
     if is_union(unopt(t)):
-        # (a union of numbers also orders, as runtime.c's opv compares its members' values)
+        # (a union of numbers also orders, as runtime.py's opv compares its members' values)
         if not ((use == "repr" and (self.value_union(t) or self.tuple_union(t))) or (use == "==" and self.ueq_type(t)) or (self.num_union(unopt(t)) and all([op in ORDOP or op == "==" for op in use.split()]))):
             self.err("closed union operations require narrowing with isinstance() first")
         members = umembers(unopt(t))
@@ -457,7 +476,8 @@ def gen_plain_desc(self, t: str, use: str) -> str:
             for x in ks:
                 for y in ks:
                     p = self.cmp_pick(op, x, y) if x != t or y != t else []
-                    if len(p) > 0:
+                    # (two int-like or str-like enum members compare their payloads, no method's)
+                    if len(p) > 0 and p[1] != "@scalar":
                         lt = x if p[0] == "a" else y
                         rt = y if p[0] == "a" else x
                         g = self.classes[lt].methods[p[1]]

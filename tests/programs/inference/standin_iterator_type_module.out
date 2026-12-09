@@ -1,0 +1,6 @@
+islice itertools
+False True False False
+False True False
+chain
+['a', 'b']
+[exit 0]

@@ -3,6 +3,8 @@ from __future__ import annotations
 from src.pystachy_compiler.utils import is_union, nullable_union_members, umembers
 from src.pystachy_compiler.analysis import READS_ONLY_FNS, attr_fills, attr_values, called_only, calls_init, local_names, nonexpr, only_reads_items, stmt_walrus
 from src.pystachy_compiler.bigints import PROMOTES, callable_ints, narrow_type, narrowed
+from src.pystachy_compiler.builtin_bases import bstorage_callable
+from src.pystachy_compiler.class_values import enum_meta
 from src.pystachy_compiler.diagnostics import Rejoin, int_lists, shown, where
 from src.pystachy_compiler.dynamic import comparison_record_write, comparison_storage_key
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
@@ -18,6 +20,8 @@ from src.pystachy_compiler.specs import (
     BYTEARRAYC,
     BYTEARRAYS,
     CLASSVAR,
+    COMPLEXC,
+    COMPLEXS,
     CTYPES,
     EXCATTRS,
     EXCFIELDS,
@@ -32,14 +36,13 @@ from src.pystachy_compiler.specs import (
     METHODS,
     MODFUNCS,
     NONEVAR,
+    OBJECTC,
     OPTTYPES,
     PATHLIKE,
     PYBUILTINS,
-    COMPLEXC,
-    COMPLEXS,
-    OBJECTC,
     RANGEC,
     RANGES,
+    RTPTR,
     SPECIAL,
     STANDINS,
     STUB,
@@ -50,11 +53,11 @@ from src.pystachy_compiler.specs import (
     TYPING,
     UNARY,
     UNCALLED,
+    VTUPLE_ITEMS,
     exc_derives,
     is_excname,
-    VTUPLE_ITEMS,
 )
-from src.pystachy_compiler.syntax import Node, has_kind, has_value_return, mentions, mk, other_return
+from src.pystachy_compiler.syntax import Node, has_kind, has_value_return, mentions, mk, other_return, put_kid, put_kids, put_kind, put_s
 from src.pystachy_compiler.unions import ANNTYPES, ann_site, field_home
 from src.pystachy_compiler.utils import (
     holds_no_object,
@@ -136,6 +139,11 @@ def gen_ctype(self, base: str, ts: list[str], canon: bool = True) -> str:
     # Reject a broken serialization before either can use a different item count.
     if base == "tuple" and targs(t) != ts:
         self.err("internal error: tuple item types do not round-trip")
+    if base == "callable":
+        # Every value, adapter and indirect call of this declared signature uses
+        # the same item layout. A later requirement may extend an earlier one;
+        # replay the monotone chain instead of changing one adapter's parameters.
+        t = bstorage_callable(self, t)
     return t
 
 def gen_none_items(self, t: str) -> str:
@@ -177,6 +185,8 @@ def gen_ann(self, n: Node) -> str:
     s = n.s
     if k == "attr":
         c = self.imported_ref(n)
+        if self.rtmode and c == "_rt.Ptr":
+            return RTPTR  # (runtime mode's raw address: docs/runtime-in-subset.md)
         if c.startswith("ffi.") and c[4:] in CTYPES:
             return "int"
         if c == "ffi.c_buf" or c == "ffi.c_float":
@@ -399,7 +409,7 @@ def gen_ann_base(self, b: Node) -> str:
         # program gives one a frozenset: it is then compiled again with each an AbstractSet's
         # type (coerce's hint), which programs that compile without one never see
         self.abcsets = True
-        return "aset" if "abstract-sets" in self.hints else "set"
+        return "aset" if self.hint_has("abstract-sets") else "set"
     if base == "mapping" or base == "mutablemapping":
         return "dict"  # (collections.abc's and typing's: what a dict is)
     if base == "sequence" or base == "mutablesequence":
@@ -620,11 +630,11 @@ def gen_any_variables(self, n: Node, classbody: bool, local: bool = False) -> No
     # specialization is its constructor call's, #782)
     generic = n.kind == "annassign" and len(n.kids) == 3 and n.kids[1].kind == "index" and n.kids[1].kids[0].kind == "name" and n.kids[1].kids[0].s in self.classes
     if not classbody and n.kind == "annassign" and len(n.kids) == 3 and n.kids[0].kind == "name" and self.any_in([n.kids[1]]) and (not self.dyn_policy(n.line) or generic):
-        n.kind = "assign"
-        n.kids = [n.kids[0], n.kids[2]]
+        put_kind(n, "assign")
+        put_kids(n, [n.kids[0], n.kids[2]])
     elif not classbody and not local and n.kind == "annassign" and len(n.kids) == 2 and n.kids[0].kind == "name" and self.any_in([n.kids[1]]) and not self.dyn_policy(n.line):
-        n.kind = "pass"
-        n.kids = []
+        put_kind(n, "pass")
+        put_kids(n, [])
     for k in n.kids:
         self.any_variables(k, classbody, local)
 
@@ -998,14 +1008,14 @@ def gen_unalias(self, a: Node, seen: list[str]) -> Node:
             return a  # (left for alias_ann's error)
         if self.rec_generic(name):
             # (a recursive alias's graph for these type arguments, which alias_ann names: rec_instance)
-            a.kids[1] = self.unalias(a.kids[1], seen)
+            put_kid(a, 1, self.unalias(a.kids[1], seen))
             return a
         # (the type arguments replace the type parameters first: in type Pair[Row] = ..., Row is
         # the parameter, not the module's alias Row)
         v = self.subst_ann(clone(self.alias_value(name)), tps, [self.unalias(x, seen) for x in xs])
         return self.unalias(flexible_value(v), seen + [name])
     for i in range(len(a.kids)):
-        a.kids[i] = self.unalias(a.kids[i], seen)
+        put_kid(a, i, self.unalias(a.kids[i], seen))
     return a
 
 def flexible_value(v: Node) -> Node:
@@ -1021,7 +1031,7 @@ def gen_subst_ann(self, n: Node, tps: list[str], args: list[Node]) -> Node:
     if n.kind == "name" and n.s in tps:
         return clone(args[tps.index(n.s)])
     for i in range(len(n.kids)):
-        n.kids[i] = self.subst_ann(n.kids[i], tps, args)
+        put_kid(n, i, self.subst_ann(n.kids[i], tps, args))
     return n
 
 def gen_alias_ann(self, n: Node) -> str:
@@ -1059,12 +1069,12 @@ def gen_unalias_all(self, n: Node) -> None:
     if n.kind == "def":
         for p in n.kids[0].kids:
             self.unaliased = 0
-            p.kids[0] = self.unalias(p.kids[0], [])
+            put_kid(p, 0, self.unalias(p.kids[0], []))
         self.unaliased = 0
-        n.kids[1] = self.unalias(n.kids[1], [])
+        put_kid(n, 1, self.unalias(n.kids[1], []))
     elif n.kind == "annassign":
         self.unaliased = 0
-        n.kids[1] = self.unalias(n.kids[1], [])
+        put_kid(n, 1, self.unalias(n.kids[1], []))
     for k in n.kids:
         self.unalias_all(k)
 
@@ -1142,10 +1152,10 @@ def class_consts(e: Node, consts: dict[str, Node]) -> Node:
     if e.kind == "lambda":
         return e
     if e.kind == "listcomp" or e.kind == "asynccomp":
-        e.kids[2] = class_consts(e.kids[2], consts)
+        put_kid(e, 2, class_consts(e.kids[2], consts))
         return e
     for i in range(len(e.kids)):
-        e.kids[i] = class_consts(e.kids[i], consts)
+        put_kid(e, i, class_consts(e.kids[i], consts))
     return e
 
 
@@ -1168,11 +1178,11 @@ def gen_typing_forms(self, m: Mod, body: list[Node], cls: bool, attrs: bool = Fa
     for i in range(len(body)):
         st = body[i]
         if len(consts) > 0 and (st.kind == "assign" or st.kind == "annassign"):
-            st.kids[-1] = class_consts(st.kids[-1], consts) if st.kind == "assign" or len(st.kids) == 3 else st.kids[-1]
+            put_kid(st, -1, class_consts(st.kids[-1], consts) if st.kind == "assign" or len(st.kids) == 3 else st.kids[-1])
         elif len(consts) > 0 and st.kind == "def":
             for p in st.kids[0].kids:
                 if p.kind == "param":
-                    p.kids[1] = class_consts(p.kids[1], consts)  # (a default: evaluated where the def runs)
+                    put_kid(p, 1, class_consts(p.kids[1], consts))  # (a default: evaluated where the def runs)
         stub = self.stub(m, st)
         self.line = st.line
         if stub and st.s in defs:
@@ -1199,42 +1209,42 @@ def gen_typing_forms(self, m: Mod, body: list[Node], cls: bool, attrs: bool = Fa
             defs[st.s] = True
         a = st.kids[1] if st.kind == "annassign" else st
         if a.kind == "index" and self.typing_ref(a.kids[0]) == "Final":
-            st.kids[1] = a.kids[1]
+            put_kid(st, 1, a.kids[1])
         elif a.kind == "index" and attrs and len(st.kids) == 3 and st.kids[0].kind == "name" and a.kids[1].kind != "tuple" and self.typing_ref(a.kids[0]) == "ClassVar":
-            st.kids[1] = a.kids[1]  # (x: ClassVar[T] = v: the class attribute x: T = v, as a class-body default is)
+            put_kid(st, 1, a.kids[1])  # (x: ClassVar[T] = v: the class attribute x: T = v, as a class-body default is)
         elif a is not st and len(st.kids) == 3 and not cls and self.typing_ref(a) == "Final":
-            st.kind = "assign"
-            st.kids = [st.kids[0], st.kids[2]]
+            put_kind(st, "assign")
+            put_kids(st, [st.kids[0], st.kids[2]])
         elif a is not st and len(st.kids) == 3 and self.typing_ref(a) == "Final":
             # (a field, typed by its constant)
             v = st.kids[2]
             if v.kind == "int" or v.kind == "float" or v.kind == "str" or v.kind == "bytes":
-                st.kids[1] = mk("name", v.kind, v.line, [])
+                put_kid(st, 1, mk("name", v.kind, v.line, []))
             elif v.kind == "True" or v.kind == "False":
-                st.kids[1] = mk("name", "bool", v.line, [])
+                put_kid(st, 1, mk("name", "bool", v.line, []))
             elif attrs and st.kids[0].kind == "name":
                 # (a class attribute typed by its value, as x = v is: see class_fields; where its
                 # class is not compiled, the program's class loop rejects it as before)
-                st.kind = "assign"
-                st.s = "Final"
-                st.kids = [st.kids[0], v]
+                put_kind(st, "assign")
+                put_s(st, "Final")
+                put_kids(st, [st.kids[0], v])
             else:
                 self.err(FINAL_FIELD)
         elif a is not st and self.typing_ref(a) == "Final":
-            st.kind = "pass"  # (x: Final alone binds nothing)
-            st.kids = []
+            put_kind(st, "pass")  # (x: Final alone binds nothing)
+            put_kids(st, [])
         v = st.kids[-1] if (st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3) else None
         if v is not None and st.kids[0].kind == "name" and binds.get(st.kids[0].s, 0) == 1 and is_const(v) and v.kind != "noann":
             consts[st.kids[0].s] = v
         for k in st.kids:
             if k.kind == "block":
-                k.kids = self.typing_forms(m, k.kids, st.kind == "class", top and st.kind == "class" and len(st.kids) == 1)
+                put_kids(k, self.typing_forms(m, k.kids, st.kind == "class", top and st.kind == "class" and len(st.kids) == 1))
             elif k.kind == "class":
                 # (a subclass's: decorators follow its block, and its bases it)
                 plain = top and len(k.kids) == 1 and len([b for b in st.kids[1:] if self.nt_base(b)]) == 0
-                k.kids[0].kids = self.typing_forms(m, k.kids[0].kids, True, plain)
+                put_kids(k.kids[0], self.typing_forms(m, k.kids[0].kids, True, plain))
             elif k.kind == "except":
-                k.kids[1].kids = self.typing_forms(m, k.kids[1].kids, False)
+                put_kids(k.kids[1], self.typing_forms(m, k.kids[1].kids, False))
         out.append(st)
     return out if len(out) < len(body) else body
 
@@ -1526,9 +1536,9 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
             held.append(x)
             anns.append(a)
             if x.kind == "def":
-                x.kids[1] = mk("noann", "", d.line, [])
+                put_kid(x, 1, mk("noann", "", d.line, []))
             else:
-                x.kids[0] = mk("noann", "", d.line, [])
+                put_kid(x, 0, mk("noann", "", d.line, []))
     f = FnInfo(d.s, f"@f.{d.s}" if cls == "" else f"@m.{cls}.{d.s}", d, cls)
     body = d.kids[2].kids
     if self.rtmode and cls == "" and len(body) == 1 and body[0].kind == "expr" and body[0].kids[0].kind == "ellipsis":
@@ -1577,6 +1587,23 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
         f.name = d.s + "." + acc
         f.ll = f"@m.{cls}.{f.name}"
     deco = short(deco)
+    own = 0
+    for x in d.kids[3:] if self.rtmode and cls == "" else []:
+        # runtime mode's own decorators. @_rt.unchecked: the function's + - * are unchecked, as
+        # runtime.c's signed arithmetic on sizes and indexes is (an overflow is undefined), and
+        # its << and >> shift by their count modulo 64. @_rt.cold: a slow path, which stays out of line.
+        # @_rt.noinline: a call of its own that is not cold, and @_rt.inline: a copy in each caller
+        if len(x.kids) == 0 and self.imported(x.s) == "_rt.unchecked":
+            f.unchecked = True
+            own += 1
+        elif len(x.kids) == 0 and self.imported(x.s) == "_rt.cold":
+            f.cold = True
+            own += 1
+        elif len(x.kids) == 0 and (self.imported(x.s) == "_rt.noinline" or self.imported(x.s) == "_rt.inline"):
+            f.inlining = self.imported(x.s)[4:]
+            own += 1
+    if own > 0 and own == len(d.kids) - 3:
+        deco = ""
     if deco != "" and f.deco == "" and not f.prop and f.acc == "" and not self.lib and not f.extern and not f.pyexport:
         # (CPython applies a decorator when the def runs, called or not: see decorators())
         if deco in TYPING and self.imported(deco) == "" and not self.bound(deco):
@@ -1591,15 +1618,15 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
         self.tv_plan(f, ps, d.kids[1], tvs)
         for p in ps:
             if self.typevar_in([p.kids[0]], tvs) != "":
-                p.kids[0] = mk("noann", "", d.line, [])
+                put_kid(p, 0, mk("noann", "", d.line, []))
         if self.typevar_in([d.kids[1]], tvs) != "":
-            d.kids[1] = mk("noann", "", d.line, [])
+            put_kid(d, 1, mk("noann", "", d.line, []))
     init = d.s == "__init__" and (self.tmpl_of(cls) != "" or (cls in self.classes and self.classes[cls].init_only))
     for i in range(len(ps)):
         # x: object, as in __eq__(self, other: object): a template's parameter, which each call
         # types (any argument: isinstance() narrows it), where a template may be
         if ps[i].kind == "param" and ps[i].kids[0].kind == "name" and ps[i].kids[0].s == "object" and not (cls != "" and i == 0 and f.deco != "staticmethod") and (cls == "" or tok or init):
-            ps[i].kids[0] = mk("noann", "", d.line, [])
+            put_kid(ps[i], 0, mk("noann", "", d.line, []))
     if (cls == "" or tok or init) and not f.prop and f.acc == "" and not f.extern and not f.export and not f.pyexport and not self.dyn_policy(d.line):
         # typing.Any, also in list[Any] or Mapping[str, Any]: what it annotates is left to each
         # call, as a TypeVar's is. A parameter takes its argument's type (*args and **kwargs
@@ -1607,7 +1634,7 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
         # fields that would hold arbitrary types still need a dynamic representation
         for i in range(len(ps)):
             if not (cls != "" and i == 0 and f.deco != "staticmethod") and self.any_in([ps[i].kids[0]]):
-                ps[i].kids[0] = mk("noann", "", d.line, [])
+                put_kid(ps[i], 0, mk("noann", "", d.line, []))
                 f.anys.append(ps[i].s)
         if not init and self.any_in([d.kids[1]]):
             a = self.parse_expr(d.kids[1].s) if d.kids[1].kind == "str" else d.kids[1]
@@ -1615,7 +1642,7 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
             # annotated Any, retaining the concrete send and return types of the others.
             genann = has_kind(d.kids[2], "yield") and a.kind == "index" and self.typing_ref(a.kids[0]) in ["Generator", "Iterator", "Iterable"]
             if not genann:
-                d.kids[1] = mk("noann", "", d.line, [])
+                put_kid(d, 1, mk("noann", "", d.line, []))
                 f.anys.append("")
     elif (cls == "" or tok or init) and not f.prop and f.acc == "" and not f.extern and not f.export and not f.pyexport:
         # in a module that compiles Any as dyn: an annotation that mentions Any where no Any value
@@ -1626,7 +1653,7 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
         for i in range(len(ps)):
             pa = ps[i].kids[0]
             if not (cls != "" and i == 0 and f.deco != "staticmethod") and self.any_in([pa]) and (d.s == "__exit__" or self.ann(pa).startswith("!")):
-                ps[i].kids[0] = mk("noann", "", d.line, [])
+                put_kid(ps[i], 0, mk("noann", "", d.line, []))
                 f.anys.append(ps[i].s)
         if not init and self.any_in([d.kids[1]]):
             # (a generator's -> Any too, but Generator[...] and Iterator[...], whose Any items are
@@ -1635,14 +1662,14 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
             gen = has_kind(d.kids[2], "yield")
             genann = gen and ra.kind == "index" and self.typing_ref(ra.kids[0]) in ["Generator", "Iterator", "Iterable"]
             if (gen and not genann) or (not gen and self.ann(d.kids[1]).startswith("!")):
-                d.kids[1] = mk("noann", "", d.line, [])
+                put_kid(d, 1, mk("noann", "", d.line, []))
                 f.anys.append("")
     if cls != "" and (d.s == "__iter__" or d.s == "__next__") and not has_kind(d.kids[2], "yield") and self.any_in([d.kids[1]]) and (not self.dyn_policy(d.line) or d.s == "__iter__"):
         # These protocols already infer an omitted return from their body. An Any return
         # (also Iterator[Any]) uses that path, without making their parameters templates.
         # Generator annotations retain their separate yield, send and return channels. (So does
         # __iter__'s in a module that compiles Any as dyn: iter() takes no Any value yet, #773)
-        d.kids[1] = mk("noann", "", d.line, [])
+        put_kid(d, 1, mk("noann", "", d.line, []))
         f.anys.append("")
     tvbad = f"method '{d.s}' of class '{short(cls)}' mentions TypeVar '{short(tv)}', which is not supported: {d.s}() is not a template (another method whose parameters mention a TypeVar is, compiled for each call's argument types)"
     if tv != "" and cls != "" and not tok and not self.lib:
@@ -1717,7 +1744,7 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
             continue
         f.params.append(p.s)
         if self.seq_default(p, d):
-            p.kids[1] = mk("list", "", p.kids[1].line, [])  # (see seq_default)
+            put_kid(p, 1, mk("list", "", p.kids[1].line, []))  # (see seq_default)
         f.defaults.append(p.kids[1])
         f.dglob.append("")
         f.dtypes.append("")
@@ -1757,7 +1784,7 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
         f.npos = len(f.params) if f.kwarg < 0 else f.kwarg
     if f.vararg >= 0:
         f.npos = f.vararg
-    if len(d.kids) > 3 and f.deco == "" and not f.prop and f.acc == "" and not f.extern and not f.pyexport:
+    if len(d.kids) > 3 and f.deco == "" and not f.prop and f.acc == "" and not f.extern and not f.pyexport and not (deco == "" and (f.unchecked or f.cold or f.inlining != "")):
         bad = f"unsupported decorator @{deco}" if deco != "" else "async functions are not supported"
         bad = STUB.replace("NAME", short(d.s)) if stub else bad
     if f.deco != "" and d.s.startswith("__") and d.s.endswith("__"):
@@ -1816,8 +1843,8 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
         f.ret = ""  # (-> Box: decided by its first return, as an unannotated one is)
     elif d.kids[1].kind != "noann":
         f.ret = self.typeof(d.kids[1])
-        if f.ret in ANNTYPES and len(self.hints) > 0:
-            f.ret = self.hints.get(f"return:{d.line}", f.ret)  # (it returned an int or a member too: a join's type, see ann_returns)
+        if f.ret in ANNTYPES:
+            f.ret = self.hint(f"return:{d.line}", f.ret)  # (it returned an int or a member too: a join's type, see ann_returns)
     elif cls != "" and (d.s == "__len__" or d.s == "__hash__") and has_value_return(d.kids[2]):
         # bool is also a legal length or hash; infer it so an explicit obj.__len__()
         # keeps returning bool while len(obj) converts it to int (and so hash()).
@@ -1833,9 +1860,9 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
         f.ret = ""
     for i in range(len(held)):
         if held[i].kind == "def":
-            held[i].kids[1] = anns[i]
+            put_kid(held[i], 1, anns[i])
         else:
-            held[i].kids[0] = anns[i]
+            put_kid(held[i], 0, anns[i])
     return f
 
 def gen_tv_plan(self, f: FnInfo, ps: list[Node], ret: Node, tvs: list[str]) -> None:
@@ -1980,7 +2007,8 @@ def field_ann(self, ci: ClassInfo, name: str, a: Node) -> str:
     t = self.vtype(a)
     if t in ANNTYPES:
         ci.fann[name] = True
-    return self.hints.get(self.field_key(ci, name), t) if t in ANNTYPES and len(self.hints) > 0 else t
+    key = self.field_key(ci, name)
+    return self.hint(key, t) if t in ANNTYPES or self.hint_has("container-items:" + key) else t
 
 def gen_add_field(self, ci: ClassInfo, name: str, t: str) -> None:
     if name in ci.methods and ci.methods[name].prop:
@@ -2080,8 +2108,8 @@ def gen_class_fields(self, ci: ClassInfo) -> None:
         ci.ftypes["__slots__"] = t
         ci.fdefault["__slots__"] = slot_node
         if st.kind == "assign":
-            st.kind = "annassign"
-            st.kids = [st.kids[0], noann, slot_node]
+            put_kind(st, "annassign")
+            put_kids(st, [st.kids[0], noann, slot_node])
         ci.slotlimit = ci.exc == "" and (ci.base not in self.classes or self.classes[ci.base].slotlimit)
         # A slot's descriptor cannot coexist with a class variable or method of
         # that name. Reject shadowing inherited descriptors too.
@@ -2207,6 +2235,9 @@ def gen_class_fields(self, ci: ClassInfo) -> None:
                     self.err(why)
                 ci.bad = ci.bad if ci.bad != "" else f"class {shown(ci.name)} is not supported: {why}"
             t = self.guess(st.kids[1], FnInfo("", "", ci.node, ""))
+            key = self.field_key(ci, st.kids[0].s)
+            if self.hint_has("container-items:" + key):
+                t = self.hint(key, t)
             bt = self.classes[ci.base].ftypes.get(st.kids[0].s, "") if ci.base in self.classes else ""
             if t != "" and bt != "" and (self.widens(t, bt) or self.boxes(t, bt) or (t == "int" and bt == BIG)):
                 t = bt  # (a class attribute of the base bound again, with a value of its type)
@@ -2217,8 +2248,8 @@ def gen_class_fields(self, ci: ClassInfo) -> None:
                 t = "int"
             self.add_field(ci, st.kids[0].s, t)
             ci.fdefault[st.kids[0].s] = st.kids[1]
-            st.kind = "annassign"  # (its s stays "Final" where typing_forms made it of x: Final = v)
-            st.kids = [st.kids[0], mk("noann", "", st.line, []), st.kids[1]]
+            put_kind(st, "annassign")  # (its s stays "Final" where typing_forms made it of x: Final = v)
+            put_kids(st, [st.kids[0], mk("noann", "", st.line, []), st.kids[1]])
         elif st.kind == "class" or st.kind == "subclass":
             # (Loader's nested_classes made the others classes of the module)
             self.err(f"class {short(ci.name)}.{st.s} is not supported: a class nests classes in the body of a class statement of a module's body (not of an if or try statement), but not of an enum class or a generic class of PEP 695")
@@ -2488,7 +2519,7 @@ def gen_dc_field(self, ci: ClassInfo, st: Node) -> None:
     if len(dflt) > 0 and name in ci.factory:
         self.err("cannot specify both default and default_factory")  # (CPython's ValueError)
     ci.fopts[name] = o
-    st.kids = st.kids[:2] + dflt
+    put_kids(st, st.kids[:2] + dflt)
 
 def gen_dc_factory(self, ci: ClassInfo, fl: str) -> None:
     # field fl's default_factory: a static method of the class, fl.factory, compiled if called,
@@ -2658,7 +2689,10 @@ def gen_scan_fields(self, ci: ClassInfo, f: FnInfo, body: list[Node], known: dic
                     why = f"field '{name}' of namedtuple {short(ci.name)} given {'None' if given == 'None' else 'a value whose type cannot be inferred'} is not supported (the call that makes an object types its fields)"
                 if k == "annassign" and t in ANNTYPES:
                     ci.fann[name] = True  # (annotated float, int or str: what it is given may widen it too, see ann_takes)
-                jh = self.hints.get(f"field:{self.stable(ci.name)}.{name}", "") if (k == "assign" or name in ci.fann) and len(self.hints) > 0 else ""
+                key = self.field_key(ci, name)
+                kept_items = self.hint_has("container-items:" + key)
+                key = key if kept_items else f"field:{self.stable(ci.name)}.{name}"
+                jh = self.hint(key) if k == "assign" or name in ci.fann or kept_items else ""
                 if jh != "":
                     t = jh  # (a join's type: as if annotated, see join_hint)
                     why = ""
@@ -2764,7 +2798,7 @@ def gen_scan_target(self, ci: ClassInfo, f: FnInfo, x: Node, t: str) -> None:
         # assigns the field alone, or the tuple target be in that setter, scan_fields)
         if g.node is not None and g.node.kind == "def" and len(g.params) > 0 and plain_binds(g.node.kids[2].kids, g.params[0], x.s):
             return
-    jh = self.hints.get(f"field:{self.stable(ci.name)}.{x.s}", "") if len(self.hints) > 0 else ""
+    jh = self.hint(f"field:{self.stable(ci.name)}.{x.s}")
     t = jh if jh != "" else t  # (a join's type: as if annotated, see join_hint)
     if t != "" and t != "None" and t != NONEVAR and not t.startswith("!") and "?" not in t and ci.origin not in self.cnts:
         ci.fguess[x.s] = True  # (inferred, as join_hint may widen it)
@@ -2947,7 +2981,7 @@ def gen_guess(self, e: Node, f: FnInfo) -> str:
         asg = {}
         local_names(guess_scope(f), asg)
         if e.s not in asg:
-            return "type[" + e.s + "]"
+            return "type[object]" if enum_meta(self, e.s) else "type[" + e.s + "]"  # (lib's EnumType: class_value)
     if k == "name" and e.s in self.classes and self.classes[e.s].node.line in ENUMCLASSES and (self.compiling or f.node.kind == "class"):
         # an enum class: its EnumType object (a _FlagType's, of a flag class), which its module
         # binds after the class statement (Loader's enum_classes), of the specialization of
@@ -2993,7 +3027,7 @@ def gen_guess(self, e: Node, f: FnInfo) -> str:
         vs = [v]
         if e.s in self.globalts:
             vs = vs + self.globalts[e.s]
-        if e.s not in asg and len([x for x in vs if self.int_policy(x.line) or self.dyn_policy(x.line)]) == 0:
+        if e.s not in asg and len([x for x in vs if self.int_policy(x.line)]) == 0:
             if len(self.guessing) == 0:
                 self.globguess = {}  # (each guess of a constant's value starts afresh: see below)
             if e.s in self.globguess:
@@ -3011,6 +3045,8 @@ def gen_guess(self, e: Node, f: FnInfo) -> str:
                     # error of one that guess finds a call it cannot compile in)
                     tx = self.guess(x, init) if not t.startswith("!") else t
                     t = tx if tx.startswith("!") else t if tx == t else ""
+                if not t.startswith("!") and len([x for x in vs if self.dyn_policy(x.line) and mixed_display(self, x, init)]) > 0:
+                    t = ""  # (a display that a module opting in to dynamic Any holds as Any values: none)
             finally:
                 del self.guessing[e.s]  # (also where an error unwinds to the next pass: Rejoin)
             if self.guesscuts == cuts:
@@ -3312,6 +3348,20 @@ def gen_class_reads(self, e: Node, f: FnInfo, t: str) -> bool:
     g = self.guess(e, f) if reads_only(self, e, f) else ""
     return g != "" and not g.startswith("!") and "?" not in g and (t == "" or g == t)
 
+def mixed_display(self, e: Node, f: FnInfo) -> bool:
+    # (guess of a constant) does e hold a list, set or dict display whose items (a dict's keys, or
+    # its values) guess types differently: one that a module opting in to dynamic Any compiles as
+    # a container of Any values, where guess would type it by its first item
+    if e.kind == "list" or e.kind == "set" or e.kind == "dict":
+        for i in range(len(e.kids)):
+            j = i % 2 if e.kind == "dict" else 0
+            if i > j and self.guess(e.kids[i], f) != self.guess(e.kids[j], f):
+                return True
+    for x in e.kids:
+        if mixed_display(self, x, f):
+            return True
+    return False
+
 def reads_only(self, e: Node, f: FnInfo) -> bool:
     # (class_reads) a constant but None, C.k of a class attribute k that class C's body or a
     # base's binds, a tuple of such values, or a list, set or dict display of them whose items
@@ -3423,7 +3473,7 @@ def gen_refine_field(self, ci: ClassInfo, name: str, t: str) -> None:
     root = self.field_root(ci, name)
     for c in self.classes.values():
         if c.ftypes.get(name, "") == NONEVAR and (c is root or self.derives(c.name, root.name)):
-            c.ftypes[name] = t
+            self.set_ftype(c, name, t)
 
 def gen_none_field(self, cls: str, name: str, cmp: bool) -> str:
     # the type of field name of class cls, which only None has been given so far, read here:
@@ -3734,6 +3784,8 @@ def gen_fgep(self, o: Val, i: int) -> str:
     op.k = i
     op.a = [o]
     self.put(op, 1)
+    if t == NONEVAR:
+        self.fn.build.settle = True  # (a field that only None was given yet: Gen.settle, gen_settle_program)
     r = tmpname(op.r[0])
     self.fn.fa[r] = True
     return r
@@ -3744,7 +3796,6 @@ def gen_getfield(self, o: Val, p: Val, name: str, plain: bool = False) -> Val:
     ci = self.classes[o.t]
     r = ""
     bad = ""
-    self.identity_field(ci, p.t, False)  # (dynamic.py)
     box = self.fgep(o, ci.fbox[name]) if name in ci.fbox and numeric_identity(p.t) and self.idhere() else ""
     if name == "__slots__" and name not in ci.fpos:
         if ci.exc != "":
@@ -3761,7 +3812,7 @@ def gen_getfield(self, o: Val, p: Val, name: str, plain: bool = False) -> Val:
                     if sub.ftypes[name] != p.t:
                         self.err(f"reading __slots__ through {short(ci.name)} is not supported when subclasses use different declaration types; read it through the concrete class")
                     self.class_default(sub, name)
-                    dv = self.mem_load(Val(sub.fglob[name], "&" + p.t))
+                    dv = self.mem_load(self.class_slot(sub, name))
                     r = self.select(self.num_cmp("==", Val(tag, "int"), Val(str(sub.tag), "int")).v, dv, Val(r, p.t))
         return Val(r, p.t)
     if o.t + "." + name in self.cvars:
@@ -3781,12 +3832,12 @@ def gen_getfield(self, o: Val, p: Val, name: str, plain: bool = False) -> Val:
                     match = self.num_cmp('==', Val(tag, "int"), Val(str(sub.tag), "int")).v
                     if sub.name + "." + name in self.cvars or not is_const(sub.fdefault[name]) or box != "":
                         self.class_default(sub, name)
-                        dv = self.mem_load(Val(sub.fglob[name], "&" + p.t))
+                        dv = self.coerce(self.mem_load(self.class_slot(sub, name)), p.t)
                     else:
                         dv = self.coerce(self.expr(sub.fdefault[name], p.t), p.t)
                     cv = Val(self.select(match, dv, cv), p.t)
                     if box != "":
-                        cb = self.select(match, Val(sub.fglob[name] + ".box", "%ptr"), Val(cb, "%ptr"))
+                        cb = self.select(match, Val(self.class_slot(sub, name, True).v, "%ptr"), Val(cb, "%ptr"))
                     assigned = self.scalar('or', [Val(assigned, 'bool'), Val(match, 'bool')])
             bad = self.scalar('xor', [Val(assigned, 'bool'), Val('true', 'bool')])
             r = self.select(own, fv, cv)
@@ -3794,12 +3845,12 @@ def gen_getfield(self, o: Val, p: Val, name: str, plain: bool = False) -> Val:
                 box = self.cast(Val(self.select(own, Val(box, "%ptr"), Val(cb, "%ptr")), "%ptr"), "&dyn", "bits").v  # (the identity box's address)
         else:
             self.class_default(ci, name)
-            r = self.select(own, fv, self.mem_load(Val(ci.fglob[name], "&" + p.t)))
+            r = self.select(own, fv, self.coerce(self.mem_load(self.class_slot(ci, name)), p.t))
             if is_opt(p.t) or is_union(p.t):
                 self.wide[self.curfn.ll + r] = True  # (not narrowed, see coerce)
             v = Val(r, p.t)
             if box != "":
-                box = self.cast(Val(self.select(own, Val(box, "%ptr"), Val(ci.fglob[name] + ".box", "%ptr")), "%ptr"), "&dyn", "bits").v  # (the identity box's address)
+                box = self.cast(Val(self.select(own, Val(box, "%ptr"), Val(self.class_slot(ci, name, True).v, "%ptr")), "%ptr"), "&dyn", "bits").v  # (the identity box's address)
                 self.dyn_id_read(v, box)
             return v
     shadows = self.exc_shadows(ci, name) if name in ci.fflag and name not in ci.fsure else []
@@ -3899,10 +3950,10 @@ def gen_setfield_store(self, o: Val, p: Val, name: str, v: Val) -> None:
         # that its storage should change to Any (numeric identity boxes depend on it).
         storage = self.field_root(ci, name)
         key = "cmpfield:" + comparison_storage_key(self, storage) + "." + name
-        inferred = self.hints.get(key, p.t)
+        inferred = self.hint(key, p.t)
         combined = self.union_type([inferred, v.t])
         if not combined.startswith("!") and combined != inferred and not (combined == "dyn" and self.dyn_boxable(p.t) != ""):
-            if self.hints.get(key, "") != combined:
+            if self.hint(key) != combined:
                 self.newhints[key] = combined
                 comparison_record_write(self, name, combined)
                 raise Rejoin()  # layout discovery is not a failed comparison body
@@ -3912,7 +3963,6 @@ def gen_setfield_store(self, o: Val, p: Val, name: str, v: Val) -> None:
     was = self.join_at("field" if name in self.field_root(ci, name).fguess else "ann:field" if ann_site(p.t) and name in field_home(self, ci, name).fann else "", self.field_key(ci, name), p.t)
     cv = self.coerce(v, p.t, what)
     self.join_at(was[0], was[1], was[2])
-    self.identity_field(ci, p.t, True)  # (dynamic.py)
     self.mem_store(Val(p.v, "&" + p.t), cv)
     if name in ci.fbox and (numeric_identity(p.t) or p.t == NONEVAR):
         box = self.fgep(o, ci.fbox[name])

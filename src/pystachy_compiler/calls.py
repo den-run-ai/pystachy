@@ -2,7 +2,8 @@
 from __future__ import annotations
 from src.pystachy_compiler.analysis import local_names, numeric_statement
 from src.pystachy_compiler.bigints import converts
-from src.pystachy_compiler.builtin_bases import has_def
+from src.pystachy_compiler.builtin_bases import bparameter, bstorage_callable, bstorage_join, has_def
+from src.pystachy_compiler.class_values import template_constructor
 from src.pystachy_compiler.diagnostics import dynamic_program, shown, where
 from src.pystachy_compiler.generators import fresh_yield_context
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
@@ -13,6 +14,7 @@ from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMP
 from src.pystachy_compiler.structs import STRUCT_FNS
 from src.pystachy_compiler.syntax import Node, made_var, mk
 from src.pystachy_compiler.unions import ANNTYPES, ann_open, ann_returns, ann_site, ann_takes, field_value
+from src.pystachy_compiler.variables import inferred_container_arguments, inferred_container_default_type, inferred_container_item, inferred_container_signature
 from src.pystachy_compiler.utils import (
     is_clsval,
     clsof,
@@ -184,6 +186,9 @@ def gen_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str =
         if f.s == "__class__" and receiver.kind == "call" and receiver.kids[0].kind == "attr":
             f = mk("attr", f.s, f.line, [self.vnode(self.expr(receiver, ""))])
             self.line = f.line
+        copied = template_constructor(self, f, args, want, resultsoft) if f.s == "__class__" else None
+        if copied is not None:
+            return copied
         if f.s == "__class__" and self.refl_typeof(f) is not None and self.class_value_named(unopt(self.dry(f.kids[0]))) and (not self.dyn_policy(self.line) or is_clsval(self.dry(f))):
             return self.obj_call(self.expr(f, ""), args, want, resultsoft)
         c = self.curfn.cls
@@ -229,6 +234,10 @@ def gen_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str =
         if f.s != "close" and r.t != BFILE:  # (__enter__() and __iter__() return the file: it stays open)
             self.close_temp(receiver, o)
         return r
+    if f.kind == "call":
+        copied = template_constructor(self, f, args, want, resultsoft)
+        if copied is not None:
+            return copied
     if f.kind == "name":
         # (a union's value that a test narrowed to its Callable member is that Callable here)
         self.not_callable(f.s, self.now_type(f.s) if is_union(unopt(self.ltype[f.s])) else self.ltype[f.s])
@@ -316,7 +325,9 @@ def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: 
     who = self.star_who(f)
     pos: list[Node] = []
     kws: list[Node] = []
-    for a in args:
+    ka = [a for a in args if a.kind == "kw" or a.kind == "dstar"]
+    for ap in range(len(args)):
+        a = args[ap]
         if a.kind == "kw" or a.kind == "dstar":
             continue
         if a.kind == "starred" and (a.kids[0].kind == "list" or a.kids[0].kind == "tuple") and len([x for x in a.kids[0].kids if x.kind == "starred"]) == 0:
@@ -338,10 +349,14 @@ def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: 
                 item = made_var("__pys_item", a.line)
                 pos.append(mk("starred", "", a.line, [mk("listcomp", "", a.line, [mk("call", "", a.line, [mk("name", "str", a.line, []), item]), item, self.vnode(xs)])]))
             else:
+                if v.t == "dyn":
+                    later = [x for x in args[ap + 1 :] if x.kind != "kw" and x.kind != "dstar"]
+                    late = typed_star_call(self, f, receiver, pos + [mk("starred", "", a.line, [self.vnode(v)])] + later + ka)
+                    if late.t != "":
+                        return late
                 self.err(f"unpacking a {typestr(v.t)} into the arguments of {who if who != '' else 'a function'} is not supported (a tuple's items are)")
         else:
             pos.append(a if pure_arg(a) else self.vnode(self.expr(a, aw)))
-    ka = [a for a in args if a.kind == "kw" or a.kind == "dstar"]
     for ai in range(len(ka)):
         a = ka[ai]
         if a.kind == "kw":
@@ -363,6 +378,10 @@ def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: 
             v = self.expr(a.kids[0], "")
             if not is_kw(v.t) and is_dict(v.t) and targs(v.t)[0] == "str" and n.kids[0].kind == "name" and self.aliases.get(n.kids[0].s, "") == "dataclasses.replace" and len(pos) == 1:
                 self.refl_replace_changes(pos[0], v)  # (#489's named rejection: reflection.py)
+            if v.t == "dyn":
+                late = typed_star_call(self, f, receiver, pos + kws + [mk("dstar", "", a.line, [self.vnode(v)])] + ka[ai + 1 :])
+                if late.t != "":
+                    return late
             if not is_kw(v.t):
                 self.err(f"** of a {typestr(v.t)} is not supported: of a function's **kwargs, or a dict display with str keys, it is")
             names = kw_names(v.t)
@@ -405,6 +424,27 @@ def gen_class_new(self, c: str, args: list[Node], want: str, resultsoft: bool = 
         self.place(self.label())
         self.blk.dead = True
         return Val("null", c)
+    if self.curfn.clsdef != "" and self.curfn.cls in self.classes and c == (self.classes[self.curfn.cls].origin if self.classes[self.curfn.cls].origin != "" else self.curfn.cls):
+        # An inherited cls(...) may be valid for its defining class but not for
+        # this subclass. Keep untaken paths compilable and raise at the call, as
+        # CPython does, instead of abandoning every class-method copy.
+        problem = self.arity_error(self.classes[c].methods["__init__"], 1, args)
+        if problem != "":
+            for a in args:
+                self.expr(a.kids[0] if a.kind in ["kw", "starred", "dstar"] else a, "")
+            self.raise_("TypeError", self.sconst(problem))
+            self.place(self.label())
+            self.blk.dead = True
+            return Val("null", self.curfn.cls)
+        ci = self.classes[c]
+        base = ci.base
+        while base in self.classes and self.classes[base].origin == "":
+            base = self.classes[base].base
+        if c not in self.tmpl and ci.origin == "" and base in self.classes and self.classes[base].origin in self.tmpl:
+            init = ci.methods["__init__"]
+            ts = self.super_arg_types(init, args, self.curfn)
+            if "!" not in ts and len(ts) == len(init.ptypes) - 1 and ts != init.ptypes[1:]:
+                return self.class_new(self.specialize(c, ts, {}, False, {}, True), args, want, resultsoft)
     if c in self.tmpl:
         # a class template: the types of the arguments pick the specialization, whose
         # object call_fn makes once it has them (in made[0])
@@ -437,6 +477,36 @@ def gen_static_callee(self, f: Node) -> bool:
     if f.kind != "name":
         return False
     return ((f.s in self.funcs or f.s in self.classes) and f.s not in self.ltype) or not self.bound(f.s) or (f.s in self.aliases and f.s not in self.gtypes)
+
+def typed_star_call(self, f: Node, receiver: Val, out: list[Node]) -> Val:
+    # f(*xs) or f(**kw) of a typed callable f, where the pack just evaluated is an Any value
+    # whose length or keys only run time knows: f as an Any value, bound to the arguments out
+    # (those evaluated so far, then the pack, then the rest as written) as a callable held in Any
+    # is (dyn_star_call), where runtime unpacking binds it (dyn_packed_fixed): the program's
+    # function, a lambda's or closure's, or a method of an object of the program's class; else
+    # nothing, and the call is rejected as before (a builtin, a class, whose initializer only a
+    # static call prepares, or a function with *args or **kwargs)
+    if not self.dyn_policy(self.line):
+        return Val("", "")
+    if f.kind == "name" and f.s not in self.ltype and f.s in self.funcs and f.s not in self.classes:
+        ok = self.dyn_packed_fixed(f"fn[f:{f.s}]")
+    elif f.kind == "val":
+        t = self.vnodes[int(f.s)].t
+        ok = t[:5] in ["fn[f:", "fn[c:", "fn[m:"] and self.dyn_packed_fixed(t)
+    elif f.kind == "attr" and receiver.t in self.classes and receiver.t not in self.nts and f.s in self.classes[receiver.t].methods:
+        fm = self.classes[receiver.t].methods[f.s]
+        ok = not fm.prop and fm.deco == "" and self.dyn_packed_fixed_fn(fm)
+    else:
+        ok = False
+    if not ok:
+        return Val("", "")
+    # (a def's function or an object's method, read now: the arguments evaluated first change
+    # neither, as a static callee's)
+    v = self.vnodes[int(f.s)] if f.kind == "val" else self.expr(f, "")
+    if not is_fn(v.t):
+        return Val("", "")
+    return self.dyn_star_call(self.dyn_box(v), out)
+
 
 def gen_star_who(self, f: Node) -> str:
     # the function f(...) calls, as CPython's messages name it (module.qualname(), a builtin's
@@ -538,6 +608,7 @@ def gen_to_callable(self, v: Val, t: str) -> Val:
     # that calls v's function with the env (a closure's, or a bound method's object) and t's
     # parameters. A function of a module or a builtin has no env: one constant object serves for
     # each Callable type
+    t = bstorage_callable(self, t)
     code = self.adapter(v.t, t)
     if v.t.startswith("fn[f:") or v.t.startswith("fn[b:") or v.t.startswith("fn[u:"):
         g = f"@cvo.{code[4:]}"
@@ -608,6 +679,7 @@ def gen_adapter(self, ft: str, t: str) -> str:
     self.adapters[key] = ll
     line = self.line
     f = FnInfo("<callable>", ll, mk("def", "<callable>", line, []), "")
+    f.storage_callable = t
     f.params = ["_f"] + [f"_a{j}" for j in range(len(ts) - 1)]
     f.ptypes = [ft] + ts[1:]
     for _ in f.params:
@@ -616,7 +688,6 @@ def gen_adapter(self, ft: str, t: str) -> str:
         f.dtypes.append("")
     f.ret = ts[0]
     f.mod = self.curfn.mod
-    f.home = self.fn_home(self.curfn)  # (the identity policy of the code that makes it: dynamic.py)
     call = mk("call", "", line, [mk("name", p, line, []) for p in f.params])
     body = [mk("return", "", line, [call]) if ts[0] != "None" else mk("expr", "", line, [call])]
     f.node.kids = [mk("params", "-1,-1", line, []), mk("noann", "", line, []), mk("block", "", line, body)]
@@ -677,12 +748,22 @@ def gen_adapter_ret(self, ft: str, ps: list[str]) -> str:
     key = ft + " " + ",".join(ps)
     if key in self.adrets:
         return self.adrets[key]
+    target = ft
+    if ft.startswith("fn[c:"):
+        closure = self.closures[int(ft[5:ft.find(":", 5)])]
+        target = "closure:" + self.fnkey(closure.f) + "(" + ",".join(closure.ctypes) + ")"
+    storage_key = "callable-infer:" + self.stable(target + " " + ",".join(ps))
+    parameters = targs(self.hint(storage_key))[1:] if self.hint_has(storage_key) else ps
     line = self.line
     ll = f"@cv.{self.ncv}"  # (its key needs what it returns: it is registered once compiled)
     self.ncv += 1
     f = FnInfo("<callable>", ll, mk("def", "<callable>", line, []), "")
+    # The return type is not known yet. These argument requirements belong only
+    # to this exact function and original parameter vector, until its body gives
+    # a complete Callable signature that all aliases and calls can share.
+    f.storage_callable = storage_key
     f.params = ["_f"] + [f"_a{j}" for j in range(len(ps))]
-    f.ptypes = [ft] + ps
+    f.ptypes = [ft] + parameters
     for _ in f.params:
         f.defaults.append(mk("noann", "", line, []))
         f.dglob.append("")
@@ -691,7 +772,6 @@ def gen_adapter_ret(self, ft: str, ps: list[str]) -> str:
     f.infer = True
     f.inst = True
     f.mod = self.curfn.mod
-    f.home = self.fn_home(self.curfn)  # (the identity policy of the code that makes it: dynamic.py)
     call = mk("call", "", line, [mk("name", p, line, []) for p in f.params])
     body = [mk("return", "", line, [call])]
     f.node.kids = [mk("params", "-1,-1", line, []), mk("noann", "", line, []), mk("block", "", line, body)]
@@ -703,8 +783,24 @@ def gen_adapter_ret(self, ft: str, ps: list[str]) -> str:
     self.restore(fr)
     self.making.pop()
     self.adrets[key] = f.ret
-    t = self.ctype("callable", [f.ret] + ps)
-    if targs(t) == [f.ret] + ps:
+    t = self.ctype("callable", [f.ret] + parameters)
+    original = "callable[" + ",".join([f.ret] + ps) + "]"
+    canonical = self.ctype("callable", [f.ret] + ps)
+    if canonical != t:
+        hint = "callable-items:" + self.stable(original)
+        previous = targs(self.newhints.get(hint, canonical))
+        required = targs(t)
+        for j in range(1, len(required)):
+            if previous[j] != required[j]:
+                required[j] = bstorage_join(self, previous[j], required[j])
+                if required[j] == "":
+                    self.err("incompatible shared container storage for this Callable signature")
+        combined = self.ctype("callable", required)
+        if combined != canonical:
+            if self.last_pass() or self.rtmode:
+                self.err("cannot infer shared container storage for this Callable signature")
+            self.newhints[hint] = combined
+    if targs(t) == [f.ret] + parameters:
         # (the adapter of that Callable, where it takes and returns what this one does: not where
         # it returns a promoting int for this one's 64-bit int, ctype, which adapter compiles)
         self.adapters[ft + " " + t] = ll
@@ -722,8 +818,14 @@ def gen_call_callable(self, o: Val, args: list[Node]) -> Val:
     if len(args) != len(ts) - 1:
         self.err(f"a {typestr(ct)} takes {len(ts) - 1} argument{'s' if len(ts) != 2 else ''}, but {len(args)} {'were' if len(args) != 1 else 'was'} given")
     vals: list[Val] = []
+    storage_retry = False
     for j in range(len(args)):
-        value = self.coerce(self.expr(args[j], ts[j + 1]), ts[j + 1], f"argument {j + 1} of a {typestr(ct)}")
+        actual = self.expr(args[j], ts[j + 1])
+        if ts[j + 1] != "" and actual.t != ts[j + 1] and bstorage_join(self, actual.t, ts[j + 1]) == ts[j + 1] and inferred_container_item(self, args[j], actual.t, targs(ts[j + 1])[0] if is_list(ts[j + 1]) else targs(ts[j + 1])[1]):
+            value = actual
+            storage_retry = True
+        else:
+            value = self.coerce(actual, ts[j + 1], f"argument {j + 1} of a {typestr(ct)}")
         if self.idhere() and numeric_identity(value.t) and not self.dyn_id_fresh(value):
             # A pre-evaluated vnode can also feed a sibling branch. Keep this call's
             # snapshot on its own Val, rather than publishing branch-local SSA there.
@@ -731,6 +833,8 @@ def gen_call_callable(self, o: Val, args: list[Node]) -> Val:
             captured.idfrom = self.dyn_id_box(value).v
             value = captured
         vals.append(value)
+    if storage_retry:
+        return Val("undef", ts[0])
     o = self.unwrap(o, "TypeError: 'NoneType' object is not callable")
     code = self.mload('%ptr', o.v)
     env = self.mload('env', self.maddr('%ptr', f'{o.v}', '1', True))
@@ -738,7 +842,7 @@ def gen_call_callable(self, o: Val, args: list[Node]) -> Val:
     c.a = [Val(code, "%ptr"), Val(env, "env")] + vals  # (its code: a machine pointer, as lowering calls it)
     idresult = ""
     if dynamic_program():
-        # (the whole program's ABI: code that does not track identity passes no objects, Gen.idhere)
+        # (the whole program's ABI: Gen.identity_abi)
         c.a.extend([self.dyn_id_arg(v) if self.idhere() else Val("null", "dyn") for v in vals if numeric_identity(v.t)])
         if numeric_identity(ts[0]):
             idresult = self.alloca("dyn", "")
@@ -1003,11 +1107,24 @@ def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsof
             self.err(f"calling {short(o.t)}.{m}() is not supported (its iterator is the list it steps through here): iterate over the object")
         if ci.methods[m].prop:
             return self.obj_call(hook_prop(self, ci.methods[m], o, m), args, "")
+        if self.template_class_call(o, m):
+            return self.cls_dispatch(o, m, args, want, resultsoft)
         self.cls_bound(ci.methods[m], o.t, True)
         # Only user calls consume the result context; builtin methods retain their
         # normal argument contexts, including when forwarding an open empty result.
         return self.call_fn(ci.methods[m], [o] if ci.methods[m].deco == "" else [], args, want, resultsoft=resultsoft)  # (a static or class method gets no o)
-    return self.bmethod(o, m, args)
+    if self.curfn.cls in self.classes and "<factory>(" in self.classes[self.curfn.cls].speckey:
+        base = "list" if is_list(o.t) else "dict" if is_dict(o.t) else "tuple" if is_tuple(o.t) else "int" if o.t in ["bool", BIG] else o.t
+        if base in HASATTR and m not in HASATTR["any"].split() + HASATTR[base].split():
+            # A constructor specialized for the factory's real arguments may
+            # reach an attribute its annotation's type had. Fail at that lookup,
+            # before evaluating call arguments, as CPython does.
+            self.raise_("AttributeError", self.sconst(f"'{tname(o.t)}' object has no attribute '{m}'"))
+            return Val("undef", want if want not in ["", "?"] else "None")
+    r = self.bmethod(o, m, args)
+    if want == "dyn" and not resultsoft and ((o.t == "str" and m in ["split", "rsplit", "splitlines"]) or ((is_list(o.t) or is_dict(o.t)) and m == "copy")):
+        return self.dyn_fresh_items(r)  # (a new list or dict, where it flows into Any storage)
+    return r
 
 def gen_unbound_call(self, tn: str, m: str, args: list[Node], want: str = "") -> Val:
     # T.m(o, args) of builtin type T (str.lower(s), list.append(xs, x)): o.m(args), where o must
@@ -1024,6 +1141,22 @@ def gen_unbound_call(self, tn: str, m: str, args: list[Node], want: str = "") ->
             v = self.vnode(self.dyn_box(self.expr(a.kids[0] if a.kind == "kw" else a, "dyn")))
             captured.append(mk("kw", a.s, a.line, [v]) if a.kind == "kw" else v)
         self.rt("pys_dyn_list_descriptor", "void", [f"ptr {o.v}", f"ptr {self.sconst(m)}"])
+        return self.method(o, m, captured)
+    if (tn == "str" or tn == "dict") and o.t == "dyn":
+        # (str's and dict's descriptors likewise, key=str.lower of Any items: the arguments
+        # evaluated and kept, then the receiver checked to be a str (a dict), CPython's TypeError
+        # otherwise, then its method through its box, whose case is the str's (the dict's) own)
+        captured = []
+        for a in args[1:]:
+            v = self.vnode(self.dyn_box(self.expr(a.kids[0] if a.kind == "kw" else a, "dyn")))
+            captured.append(mk("kw", a.s, a.line, [v]) if a.kind == "kw" else v)
+        hit = self.label()
+        bad = self.label()
+        self.cbr(self.dyn_test(o, ["str" if tn == "str" else "dict[dyn,dyn]"]), hit, bad)
+        self.place(bad)
+        msg = self.concat([Val(self.sconst(f"descriptor '{m}' for '{tn}' objects doesn't apply to a '"), "str"), self.dyn_type_name(o), Val(self.sconst("' object"), "str")])
+        self.raise_("TypeError", msg.v)
+        self.place(hit)
         return self.method(o, m, captured)
     t = unopt(o.t)
     if ("list" if is_list(t) else "dict" if is_dict(t) else t) != tn:
@@ -1208,6 +1341,8 @@ def gen_dc_replace(self, args: list[Node]) -> Val:
     if npos != 1 or args[0].kind == "kw":
         self.err("replace() missing 1 required positional argument: 'obj'" if npos == 0 else f"replace() takes 1 positional argument but {npos} were given")
     o = self.expr(args[0], "")
+    if o.t == "dyn":
+        self.err("replace() of an Any value is not supported: narrow it to its dataclass with isinstance() first (#486)")
     if not self.is_dc(o.t) or o.t in self.nts:
         self.err(f"replace() should be called on dataclass instances, not {tname(o.t)}")
     ci = self.classes[o.t]
@@ -1308,8 +1443,6 @@ def gen_init_result(self, v: Val) -> None:
 def gen_new_obj(self, c: str) -> Val:
     # a new object of class c, which its __init__ initializes: it holds its class-body defaults
     # (but where @dataclass wrote __init__, which assigns every field itself)
-    if self.classes[c].mod not in self.idhint:
-        self.identity_field(self.classes[c], c, True)  # (made by code of the other side of dynamic.py's identity split)
     o = self.alloc_fixed(c)
     self.nn[o.v] = True
     if self.classes[c].tag > 0:
@@ -1408,13 +1541,13 @@ def gen_virtual_call(self, f: FnInfo, pre: list[Val], args: list[Node], want: st
         t = self.join(t, v.t)
         if t == "":
             both = self.union_type([u.t for u in vals]) if all([ann_site(u.t) for u in vals]) else ""
-            if both != "" and not both.startswith("!") and not self.final and ann_open(self):
+            if both != "" and not both.startswith("!") and not self.last_pass() and ann_open(self):
                 # (-> float overrides, one of which returns an int, or -> int or -> str ones, one
                 # of which returns an enum member: all return what it does, the join of their
                 # returns, see ann_returns)
                 for c in cs:
                     m = c.methods[f.name]
-                    if m.ret in ANNTYPES and ann_takes(self, m.ret, both) and ann_returns(m) and self.hints.get(f"return:{m.node.line}", "") != both:
+                    if m.ret in ANNTYPES and ann_takes(self, m.ret, both) and ann_returns(m) and self.hint(f"return:{m.node.line}") != both:
                         self.newhints[f"return:{m.node.line}"] = both
             self.err(f"overrides of {short(o.t)}.{f.name}() return incompatible types; use a common return type")
     ph = Ins("phi", t, "")
@@ -1482,7 +1615,6 @@ def gen_dispatch_call(self, f: FnInfo, o: Val, values: list[Val], names: list[st
             g.dtypes.append("")
         g.ret = ret  # (known before its body compiles: an override's own call of m through it, recursion, reads it)
         g.mod = self.curfn.mod
-        g.home = self.fn_home(self.curfn)
         argnodes = [mk("kw", names[j], line, [mk("name", f"_a{j}", line, [])]) if names[j] != "" else mk("name", f"_a{j}", line, []) for j in range(len(values))]
         call = mk("call", "", line, [mk("attr", f.name, line, [mk("name", "_o", line, [])])] + argnodes)
         body = [mk("return", "", line, [call])] if ret != "None" else [mk("expr", "", line, [call])]
@@ -1540,7 +1672,10 @@ def ann_param(self, f: FnInfo, j: int, t: str) -> bool:
     # does an argument of type t compile f again, for a parameter j annotated float, int or str
     # that takes it as it is (ann_takes): an int (a promoting one too) or a bool for a float, the
     # member of an IntEnum, IntFlag or StrEnum class for an int or a str; a function's or an
-    # ordinary method's, whose body then reads the argument, as CPython's does
+    # ordinary method's, whose body then reads the argument, as CPython's does. A list/dict
+    # subclass likewise retains its class for a compatible container annotation.
+    if bparameter(self, f, j, t):
+        return True
     if f.ptypes[j] not in ANNTYPES or not ann_takes(self, f.ptypes[j], t) or j == f.vararg or j == f.kwarg or len(f.node.kids) < 3:
         return False
     if f.gen or f.extern or f.export or f.pyexport or f.clo >= 0 or f.prop or f.acc != "" or f.deco != "":
@@ -1557,6 +1692,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
     # which may return NotImplemented to it is rejected (here, or by decline where compiled later)
     if f.pyexport:
         self.err(f"{f.name}() is @export, so Pystachy code may not call it (under CPython each call goes through the export's checks and conversions): call a private function that both use")
+    inferred_container_signature(self, f)
     if f.bad != "":
         self.err(f.bad)  # (before its arguments, whose types may be placeholders')
     if f.name == "importlib$import_module" and lib_source(f.node.line, self.libdir, "importlib/__init__.py"):
@@ -1580,6 +1716,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
     lits: dict[str, Node] | None = None
     fwd: dict[str, str] | None = None
     frm = ""
+    self.fact_read("selectors")
     if len(self.selectors) > 0 and self.selector_key(f) in self.selectors:
         given: dict[str, Node] = {}
         passed: dict[str, str] = {}
@@ -1593,6 +1730,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
     line = self.line
     np = len(f.params)
     vals: list[Val] = []
+    sources: list[Node] = []
     # A surrounding annotation is a storage contract; C[T](...) alone only hints
     # at unbound or conflicting arguments. Keep both through unpacked calls.
     # C(...) of a generic class that a lambda returns is a forwarding call: the Callable's
@@ -1601,14 +1739,21 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
     contract = f.cls in self.tparams and len(self.want_tvars(f.cls, ctx)) > 0
     context = ctx if contract or typeargs == "" else typeargs
     hint = self.want_params(f.cls, context) if f.name == "__init__" and len(pre) > 0 and pre[0].v == "" and f.cls in self.tparams else []
+    late = False  # (an argument that compiles f for its own type: see ann_param)
+    storage_retry = False
     for i in range(np):
-        vals.append(self.pcoerce(pre[i], f.ptypes[i], f, i) if i < len(pre) else Val("", ""))
+        own = i < len(pre) and not self.rtmode and bparameter(self, f, i, pre[i].t)
+        v = pre[i] if i < len(pre) else Val("", "")
+        if own and v.t == "None":
+            v = Val(v.v, self.optional(f.ptypes[i]))  # comparison's None arm (bparameter)
+        vals.append(self.pcoerce(v, "" if own else f.ptypes[i], f, i) if i < len(pre) else v)
+        sources.append(self.nokey)
+        late = late or own
     pos = len(pre)
     extra: list[Val] = []
     kwn: list[str] = []
     kwv: list[Val] = []
     offs: dict[int, Val] = {}  # (the index of each list that an @extern call takes as ffi.at(xs, k))
-    late = False  # (an argument that compiles f for its own type: see ann_param)
     for a in args:
         j = pos
         e = a
@@ -1631,6 +1776,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
             e = a.kids[0]
         else:
             pos += 1
+        sources[j] = e
         if f.extern and self.ffi_at(e):
             vals[j] = self.at_arg(e, f, j, offs)
             continue
@@ -1656,7 +1802,10 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         passing = self.fn.build.idpass
         self.fn.build.idpass = self.id_move(e)
         try:
-            if cache is None and not self.rtmode and ann_param(self, f, j, arg.t) and (f.cls == "" or (f.cls in self.classes and (self.classes[f.cls].tag == 0 or f.name == "__init__") and self.classes[f.cls].origin == "" and f.cls not in self.tmpl)):
+            if pt != "" and arg.t != pt and bstorage_join(self, arg.t, pt) == pt and inferred_container_item(self, e, arg.t, targs(pt)[0] if is_list(pt) else targs(pt)[1]):
+                vals[j] = arg
+                storage_retry = True
+            elif cache is None and not self.rtmode and ann_param(self, f, j, arg.t) and (f.cls == "" or (f.cls in self.classes and (self.classes[f.cls].tag == 0 or f.name == "__init__") and self.classes[f.cls].origin == "" and f.cls not in self.tmpl)):
                 # an int for a float parameter, or an enum member for an int or str one (PEP 484
                 # accepts it, and CPython passes it on as it is): the function compiles for it,
                 # as a template's does (see instance)
@@ -1671,7 +1820,10 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         if j in f.pats:
             vals[j] = self.pat_arg(vals[j], f.pats[j])
     if f.vararg >= 0:
-        vals[f.vararg] = self.stack_tuple(extra) if len(extra) > 0 and self.stack_ok(f) else self.tuple_(extra)
+        # (in this function's frame only outside a coroutine: a generator's slots may be in its heap
+        # frame, where pys_on_stack finds none, so f would keep the slot itself and the next call
+        # would overwrite what it kept)
+        vals[f.vararg] = self.stack_tuple(extra) if len(extra) > 0 and self.stack_ok(f) and not self.fn.coro else self.tuple_(extra)
     if f.kwarg >= 0:
         vals[f.kwarg] = self.kw_record(kwn, kwv)
     if none != "":
@@ -1697,6 +1849,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
             elif df.dglob[j].startswith("&"):
                 # a closure's default: in its env (pre[0]), evaluated where it was defined
                 t = t if t != "" else df.dtypes[j]
+                t = inferred_container_default_type(self, df, j, t)
                 da = self.maddr('int', pre[0].v, f'{df.dglob[j][1:]}', True)
                 vals[j] = Val(self.mload(t, da), t)
                 if self.fn_identity(f) and numeric_identity(t):
@@ -1705,6 +1858,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
                     vals[j].idfrom = self.mload('dyn', ba)
             elif df.dglob[j] != "":
                 t = t if t != "" else df.dtypes[j]
+                t = inferred_container_default_type(self, df, j, t)
                 vals[j] = Val(self.mload(t, df.dglob[j]), t)
                 if self.fn_identity(df) and numeric_identity(t):
                     vals[j].idfrom = self.mload('dyn', df.dglob[j] + '.box')
@@ -1712,6 +1866,8 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
                 if lits is not None and f.params[j] in lits:
                     t = self.selector_type(t, lits[f.params[j]])
                 vals[j] = self.pcoerce(self.expr(f.defaults[j], t), t, f, j)
+            if vals[j].t != f.ptypes[j] and bparameter(self, f, j, vals[j].t):
+                late = True  # (a shared default keeps its actual tagged item layout)
     for fl in self.dc_fields(self.classes[f.cls]) if len(facs) > 0 else []:
         # a dataclass field's default_factory, called for each object (see dc_factory), after
         # the other defaults, which only read globals, in field order (see declare_fields)
@@ -1719,6 +1875,8 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
             if f.params[j] == fl or f.params[j] == fl + ".factory":
                 vals[j] = self.call_fn(self.classes[f.cls].methods[fl + ".factory"], [], [])
     self.line = line
+    if storage_retry:
+        return Val("undef", f.ret if f.ret != "" else "None")
     if cache is not None:
         # Evaluate and bind as an ordinary call, including def-time closure defaults,
         # but look up a key before invoking the function. The shape is a static tag:
@@ -1778,6 +1936,8 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         # A direct return-call keeps the open-result marker for an empty callee,
         # while forwarding the caller's separate fresh-display context.
         f = self.instance(f, [v.t for v in vals], nnp, self.curfn.rctx if want == "?" else want, self.curfn.rsoft if want == "?" else resultsoft, nullable_self=nullable_self, lits=lits, fwd=fwd, frm=frm)
+    if (len(self.newhints) > 0 or len(self.hint_scan("parameter-items:" + self.fnkey(f) + "|")) > 0) and inferred_container_arguments(self, f, sources, vals, df):
+        return Val("undef", f.ret if f.ret != "" else "None")
     if got is not None or self.curfn.ll.startswith("@o.x."):
         if got is not None:
             got.append(f)  # (and a class's helper for Any operands reads it too: xdecline)
@@ -1788,7 +1948,6 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
     c = Ins("call", f.ret, f.ll)
     c.a = [v for v in vals if v.t != "None"]  # (an argument that is None is not passed)
     idresult = ""
-    self.identity_call(f)  # (between code that tracks numeric identity and code that does not: dynamic.py)
     if identity_abi(f):
         c.a.extend([self.dyn_id_arg(vals[j]) if self.idhere() and self.fn_identity(f) and (not f.scalar_args or f.params[j] in f.idnames) else Val("null", "dyn") for j in range(np) if numeric_identity(f.ptypes[j])])
         if numeric_identity(f.ret):
@@ -1845,7 +2004,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
                     self.qused[g.ll] = v.t if old == v.t else "?"
         return v
     result = Val(tmpname(c.r[0]), f.ret)
-    if idresult != "" and numeric_identity(f.ret) and self.fn_identity(f):  # (code that does not track identity gives none)
+    if idresult != "" and numeric_identity(f.ret) and self.fn_identity(f):
         result.idexact = result.t == "int" or result.t == BIG or result.t == "float"
         result.idslot = idresult
         result.idheld = self.mem_load(Val(idresult, "&dyn")).v

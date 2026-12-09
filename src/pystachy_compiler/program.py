@@ -2,7 +2,8 @@
 from __future__ import annotations
 from src.pystachy_compiler.reflection import refl_needs_eh, refl_props
 from src.pystachy_compiler.builtin_bases import builtin_base
-from src.pystachy_compiler.analysis import all_imports, chk_names, collect, constant_writes, defines, module_anns, module_ints, module_reads, module_strs, module_values, name_nodes, needs_eh, none_assigns, reads_builtin
+from src.pystachy_compiler.analysis import all_imports, chk_names, collect, defines, module_anns, module_ints, module_reads, module_strs, module_values, program_writes, name_nodes, needs_eh, none_assigns, reads_builtin
+from src.pystachy_compiler import diagnostics
 from src.pystachy_compiler.diagnostics import NeedHierarchy, Rejoin, dynamic_program, fail, shown
 from src.pystachy_compiler.dynamic import comparison_properties, comparison_storage
 from src.pystachy_compiler.generators import reads_cause, reads_handled, uses_protocol
@@ -10,7 +11,7 @@ from src.pystachy_compiler.ir import Val
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, LOCALS, ORDERED, RENAMED, local_class, owner, short
-from src.pystachy_compiler.pipeline import PreparedProgram
+from src.pystachy_compiler.pipeline import NormalizedProgram, PreparedProgram
 from src.pystachy_compiler.specs import (
     ABSTRACT_DECOS,
     CABCS,
@@ -25,6 +26,8 @@ from src.pystachy_compiler.specs import (
     INERT_DECOS,
     is_excname,
     ITERS,
+    LIBS,
+    LINKDL,
     MODATTRS,
     OBJECTS,
     PURE,
@@ -36,7 +39,7 @@ from src.pystachy_compiler.specs import (
     TYPING,
     UNSUPPORTED,
 )
-from src.pystachy_compiler.syntax import NOKIDS, Node, dc_args, has_kind, mentions, mk, names_in
+from src.pystachy_compiler.syntax import LAMBDAS, NOKIDS, WRITES, WRITING, Node, dc_args, has_kind, mentions, mk, names_in, put_kid, put_kids, undo_writes_to
 from src.pystachy_compiler.utils import (
     RtFn,
     clone,
@@ -130,6 +133,7 @@ def super_calls(n: Node, shadow: dict[str, bool]) -> bool:
 def gen_subclass_problem(self, st: Node) -> str:
     # why class statement st, which names bases, cannot be compiled, or "": one ordinary
     # class declared before it, or one of the supported exception bases
+    self.fact_read("hierarchies")
     if st.kids[1].kind == "typeparams":
         return self.class_params(st)
     if st.kids[1].kind == "call" and st.kids[1].kids[0].kind == "name" and st.kids[1].kids[0].s == "collections$namedtuple":
@@ -344,7 +348,7 @@ def gen_generic_subclass(self, st: Node) -> str:
         if st.s not in self.genargs:
             self.genargs[st.s] = {}
         self.genargs[st.s][g] = args
-        st.kids[j] = b.kids[0]
+        put_kid(st, j, b.kids[0])
     return ""
 
 def gen_iter_abc(self, st: Node) -> str:
@@ -464,30 +468,45 @@ def gen_inherit(self, ci: ClassInfo) -> None:
         f = b.methods[m]
         if f.acc != "" and m not in ci.methods and f.node.s in ci.methods and ci.methods[f.node.s].cls == ci.name:
             continue  # (its own @property def makes a new property, without the base's setter and deleter)
-        if m not in ci.methods and f.clsuse and f.mod == ci.mod and len([x for x in f.defaults if not is_const(x) and x.kind != "noann"]) == 0:
-            self.line = f.node.line
-            self.lib = f.mod != ""
+        src = f
+        defined = f.clsdef
+        if m not in ci.methods and not f.clsuse and f.deco == "classmethod" and b.origin in self.classes and m in self.classes[b.origin].methods:
+            # (a specialization's class method is declared again from its template's def, in
+            # which cls already reads the template's name: the template's is the one that uses
+            # cls, and a class deriving from the specialization gets its own copy of it, as
+            # from any other base. Its cls names the class, or its template: materialize, #1744)
+            tf = self.classes[b.origin].methods[m]
+            if tf.deco == "classmethod" and tf.clsuse and tf.node is f.node:
+                src = tf
+                defined = tf.cls
+        if m not in ci.methods and src.clsuse and (src.mod == ci.mod or defined != "") and (defined != "" or len([x for x in src.defaults if not is_const(x) and x.kind != "noann"]) == 0):
+            self.line = src.node.line
+            self.lib = src.mod != ""
             self.selfcls = ci.name
             # Clone the declaration only. Its immutable body is shared until the method
             # is needed; declaring and flowing a copy per subclass costs body * subclasses
             # even when no inherited method is called.
-            d = Node(f.orig.kind, f.orig.s, f.orig.line, [f.orig.kids[i] if i == 2 else clone(f.orig.kids[i]) for i in range(len(f.orig.kids))])
+            d = Node(src.orig.kind, src.orig.s, src.orig.line, [src.orig.kids[i] if i == 2 else clone(src.orig.kids[i]) for i in range(len(src.orig.kids))])
             g = self.declare_fn(d, ci.name, True)
             if g.tvret == "":
                 # (f.orig was cloned after its declaration erased the TypeVar annotations: their
                 # binding plan, over the same parameters, carries over: tv_plan)
-                g.tvret = f.tvret
-                g.tvbparams = list(f.tvbparams)
-                g.tvbclass = list(f.tvbclass)
-                g.tvbpos = list(f.tvbpos)
-            g.orig = f.orig
+                g.tvret = src.tvret
+                g.tvbparams = list(src.tvbparams)
+                g.tvbclass = list(src.tvbclass)
+                g.tvbpos = list(src.tvbpos)
+            g.orig = src.orig
             g.clsuse = True
+            g.clsdef = defined
+            # cls names this class even if its constructor or stores cannot compile.
+            # Falling back to the template's body would silently construct or mutate
+            # the wrong class; an unsupported copy must report its own diagnostic.
             g.pending = True
-            g.bad = g.bad if g.bad != "" else f.bad  # the defining declaration checked the body
+            g.bad = g.bad if g.bad != "" else src.bad  # the defining declaration checked the body
             ci.methods[m] = g
             self.selfcls = ""
             self.lib = False
-            ci.methods[m].mod = f.mod
+            ci.methods[m].mod = src.mod
             self.lazy[ci.methods[m].ll] = ci.methods[m]  # (compiled only if called: cls(...) may not fit this class)
         elif m not in ci.methods:
             ci.methods[m] = f
@@ -686,7 +705,7 @@ def gen_ordered_class(self, ci: ClassInfo) -> None:
         self.err(f"@total_ordering of class {short(ci.name)} is not supported where it inherits {roots[0]}" + (f" from {short(held[0])}" if len(held) > 0 else "") +
                  f": CPython's decorator computes {listed} from that method" + (f", not from {own[0]} of its body" if len(own) > 0 else ""))
     drop = [op for op in roots if op not in own]
-    ci.node.kids[0].kids = [d for d in ci.node.kids[0].kids if d.kind != "def" or d.s not in drop]
+    put_kids(ci.node.kids[0], [d for d in ci.node.kids[0].kids if d.kind != "def" or d.s not in drop])
 
 def gen_on_chain(self, c: str, a: str) -> bool:
     # is class a class c or one of the classes c derives from by its primary bases
@@ -958,6 +977,7 @@ def gen_fixed_init(self, st: Node) -> bool:
     # An unused imported subclass stays excluded until a real use needs its hierarchy.
     # A retry admits only that class and its ancestors, keeping unused sibling overrides
     # out of closed-world dispatch. No constructor-dependent layout survives the retry.
+    self.fact_read("hierarchies")
     if st.s not in self.hierarchies:
         for n in self.cnodes.values():
             if n.kind == "subclass":
@@ -996,6 +1016,7 @@ def sub_args_generic(self, st: Node) -> bool:
 def gen_fixed_hierarchy(self, name: str) -> bool:
     # An activated generic initializer anywhere in this primary chain changed the
     # formerly excluded descendants' admission. Other ordinary hierarchies stay unchanged.
+    self.fact_read("hierarchies")
     while name in self.classes:
         ci = self.classes[name]
         if name in self.hierarchies and self.init_generic(ci.node) and self.template_root(name) != name:
@@ -1056,9 +1077,10 @@ def gen_hierarchy_chain(self, name: str, chain: list[str], seen: list[str]) -> b
 
 
 def gen_request_hierarchy(self, name: str) -> None:
+    self.fact_read("hierarchies")
     if self.xtry != "":
         return  # a speculative adapter may decline without ever using this class
-    if len(self.newhints) > 0 and not self.final:
+    if len(self.newhints) > 0 and not self.last_pass():
         raise Rejoin()
     chain: list[str] = []
     if name in self.hierarchies:
@@ -1082,6 +1104,173 @@ def gen_request_hierarchy(self, name: str) -> None:
         raise NeedHierarchy()
 
 
+def static_maybe(t: Node) -> bool:
+    # whether test t may be one that gen_static decides from the static types, so that only the
+    # branch it takes compiles: isinstance(x, T), hasattr(), x is None, a parameter that may be
+    # None or a *args tuple, len(args) == 2, "k" in kwargs, a library's static test, a match
+    # pattern, a constant, and not/and/or of those. Syntax alone cannot tell, so each such test
+    # counts. (Code the scan still reaches may not compile, as a loop over (): the driver then
+    # compiles the program again without the admissions, Facts.unadmitted)
+    k = t.kind
+    if k == "unary" and t.s == "not":
+        return static_maybe(t.kids[0])
+    if k == "boolop":
+        return static_maybe(t.kids[0]) or static_maybe(t.kids[1])
+    if k == "name" or k == "matchseq" or k == "matchclass" or k == "True" or k == "False" or k == "None" or k == "int" or k == "str":
+        return True
+    if k == "call" and len(t.kids) > 0 and t.kids[0].kind == "name":
+        f = t.kids[0].s
+        return f == "isinstance" or f == "hasattr" or f.startswith("__pys_")
+    if k == "cmp" and len(t.kids) == 2:
+        if t.s == "is" or t.s == "is not" or t.kids[0].kind == "None" or t.kids[1].kind == "None":
+            return True
+        if (t.s == "in" or t.s == "not in") and t.kids[0].kind == "str":
+            return True
+        for x in t.kids:
+            if x.kind == "call" and len(x.kids) > 0 and x.kids[0].kind == "name" and x.kids[0].s == "len":
+                return True
+    return False
+
+
+def ends_block(st: Node) -> bool:
+    # whether statement st leaves its block (return, raise, break, continue, or an if whose
+    # branches both do): code after it is not compiled in a template's function (gen_stmts)
+    if st.kind == "return" or st.kind == "raise" or st.kind == "break" or st.kind == "continue":
+        return True
+    if st.kind == "if" and len(st.kids) == 3 and len(st.kids[1].kids) > 0 and len(st.kids[2].kids) > 0:
+        return ends_block(st.kids[1].kids[-1]) and ends_block(st.kids[2].kids[-1])
+    return False
+
+
+def may_leave(n: Node) -> bool:
+    # whether code n, a branch of a test the static types may decide, may end the block around
+    # it where that branch is the one compiled (gen_stmts): a return, raise, break or continue in
+    # it, or an assertion or loop whose test they may decide (assert False, while True), not in
+    # the bodies of the functions, lambdas and classes it defines
+    for c in n.kids:
+        k = c.kind
+        if k == "def" or k == "class" or k == "subclass" or k == "lambda":
+            continue
+        if k == "return" or k == "raise" or k == "break" or k == "continue":
+            return True
+        if (k == "assert" or k == "while") and len(c.kids) > 0 and static_maybe(c.kids[0]):
+            return True
+        if may_leave(c):
+            return True
+    return False
+
+
+def reached_in(n: Node, names: dict[str, bool], calls: dict[str, bool]) -> None:
+    # the names that code n reads (name nodes, which the loader qualifies) and those it calls
+    # directly (f(...)), in code that surely compiles when n does: not in the bodies of the
+    # functions, lambdas and classes it defines (their code runs only where called), not in the
+    # branches of a test the static types may decide (gen_stmt_main and gen_ifexp compile only
+    # the branch it takes), and not after a statement that leaves its block or such a test whose
+    # branch may leave it (may_leave). A function only named, as a callback or an Any value, may
+    # never run (a boxed function's adapter may decline without compiling its body); an import
+    # binds names without using them
+    k = n.kind
+    if k == "import":
+        return
+    if k == "name":
+        names[n.s] = True
+    if k == "call" and len(n.kids) > 0 and n.kids[0].kind == "name":
+        calls[n.kids[0].s] = True
+    if (k == "ifexp" or k == "boolop") and len(n.kids) > 0 and static_maybe(n.kids[0]):
+        reached_in(n.kids[0], names, calls)
+        return
+    for c in n.kids:
+        if c.kind == "def" or c.kind == "class" or c.kind == "subclass" or c.kind == "lambda":
+            continue
+        if (c.kind == "if" or c.kind == "while" or c.kind == "assert") and len(c.kids) > 0 and static_maybe(c.kids[0]):
+            reached_in(c.kids[0], names, calls)
+            if c.kind == "if" and not may_leave(c):
+                continue  # (code after it compiles whichever branch does)
+            break
+        if c.kind == "match" and len(c.kids) > 0:
+            reached_in(c.kids[0], names, calls)
+            break
+        reached_in(c, names, calls)
+        if ends_block(c):
+            break
+
+
+def gen_admit_named_hierarchies(self, mods: list[Mod]) -> None:
+    # Before any code is compiled, the hierarchies that a compiled use of a deferred class would
+    # request (request_hierarchy, at its first use: a name, isinstance(), a specialization, an
+    # error that names it): those of the deferred classes that code reachable by name from the
+    # program's module code names, where their chains are verified from syntax alone. Code is
+    # reachable where it runs at import (each module's code outside its functions' and methods'
+    # bodies) or where reachable code calls its function by name; a function only named (a
+    # callback, an Any value whose adapter may decline) is not. A class's methods are not: naming a
+    # class compiles none of them (an Any constructor adapter may decline, a method may never be
+    # called), so a use only there still requests its hierarchy when compiled, as before. The
+    # program is prepared again with them, before any function body is compiled, rather than
+    # compiled again from its first use (#1804)
+    self.fact_read("noadmit")
+    self.fact_read("hierarchies")
+    if self.xtry != "" or self.noadmit or len(self.deferred_hierarchies) == 0:
+        return
+    defs: dict[str, Node] = {}
+    for m in mods:
+        for st in m.body.kids:
+            if st.kind == "def":
+                defs[st.s] = st
+    seen: dict[str, bool] = {}
+    names: dict[str, bool] = {}
+    work: list[str] = []
+    for m in mods:
+        here: dict[str, bool] = {}
+        work_names: dict[str, bool] = {}
+        reached_in(m.body, here, work_names)
+        for st in m.body.kids:
+            if st.kind == "class" or st.kind == "subclass":
+                # (its class body's own code; naming a class as a base uses no object of it)
+                reached_in(st.kids[0] if st.kind == "subclass" else st, here, work_names)
+        for x in here:
+            names[x] = True
+        for x in work_names:
+            work.append(x)
+    while len(work) > 0:
+        # (a function's body is reached where reachable code calls it by name; one that is only
+        # named, stored in an Any value or passed on, requests what it uses where compiled)
+        x = work.pop()
+        if x in seen or x not in defs:
+            continue
+        seen[x] = True
+        here_names: dict[str, bool] = {}
+        calls: dict[str, bool] = {}
+        # (its body, but not the bodies of the functions and classes it defines, which run only
+        # where called: a nested function nothing calls must not admit what it names)
+        reached_in(defs[x], here_names, calls)
+        for y in here_names:
+            names[y] = True
+        for y in calls:
+            if y not in seen:
+                work.append(y)
+    # (as request_hierarchy admits them: a chain's verified names, and then the main module's
+    # subclasses whose chains are verified)
+    admitted = False
+    for name in list(self.deferred_hierarchies.keys()):
+        if name not in names or name in self.hierarchies:
+            continue
+        chain: list[str] = []
+        self.hierarchy_chain(name, chain, [])
+        for c in chain:
+            if c not in self.hierarchies:
+                self.hierarchies[c] = True
+                admitted = True
+    if admitted:
+        for n in self.cnodes.values():
+            if n.kind == "subclass" and owner(n.s) == "" and n.s not in self.hierarchies:
+                local_chain: list[str] = []
+                if self.hierarchy_chain(n.s, local_chain, []):
+                    for c in local_chain:
+                        self.hierarchies[c] = True
+        self.admitted_named = True
+        raise NeedHierarchy()
+
+
 def gen_request_fixed_params(self, name: str) -> None:
     # A hierarchy's class, name, is a class template: where only because its __init__ takes an
     # object of a class whose own hierarchy no use has requested yet (_PurePathParents(path:
@@ -1089,6 +1278,7 @@ def gen_request_fixed_params(self, name: str) -> None:
     # fixed layout, admit that class as request_hierarchy would have at its subclass's first use.
     # Its unused subclass stays deferred. Nothing is admitted for a class whose own parameters or
     # fields make it a template: the error stands
+    self.fact_read("hierarchies")
     if self.xtry != "":
         return
     named: dict[str, bool] = {}
@@ -1301,6 +1491,7 @@ def gen_template_subclass(self, st: Node, base: str, root: str) -> str:
     # why class statement st, whose base base is class template root or derives from it without
     # an __init__ of its own, cannot be compiled, or "": its class is a member of root's or
     # derives from one specialization (see template_bases)
+    self.fact_read("hierarchies")
     old = "inheritance with generic class templates is not supported: " + self.template_fix([self.classes[base].node, st.kids[0]])
     if owner(st.s) != "" and st.s not in self.hierarchies:
         # (an imported module's class: left out until the program uses it, which requests its
@@ -1356,6 +1547,7 @@ def gen_template_bases(self) -> None:
     # its base becomes the specialization its objects begin as, made now, before any code is
     # compiled (as its class tag is assigned), so that dispatch on that specialization's values
     # knows it. Its base's methods and fields are then inherited from that specialization
+    self.fact_read("tlate")
     for ci in list(self.classes.values()):
         if ci.base not in self.tmpl or ci.name in self.tmpl or ci.origin != "":
             continue
@@ -1402,6 +1594,15 @@ def gen_template_bases(self) -> None:
         # is compiled; a class that this pass does not declare, an imported one that the program
         # does not use yet, has none)
         c = self.tlate[k][0]
+        if "<factory>(" in k and c in self.classes:
+            # Private layouts of fixed subclasses, requested by inherited factories,
+            # must join the class-tag registry before any dispatch is compiled too.
+            self.tbasing += 1
+            try:
+                self.specialize(c, self.factory_resolve(self.tlate[k][1:]), {}, False, {}, True)
+            finally:
+                self.tbasing -= 1
+            continue
         if c not in self.classes or not self.tmpl_sub(self.classes[c]):
             continue
         ts = self.tlate[k][1:]
@@ -1422,15 +1623,16 @@ def gen_template_bases(self) -> None:
             for m in [x.name for x in self.classes.values() if x.base == s.origin and self.tmpl_member(x)]:
                 self.member_spec(s.name, m)
 
-def gen_sub_base(self, t: ClassInfo, init: FnInfo, ts: list[str]) -> str:
+def gen_sub_base(self, t: ClassInfo, init: FnInfo, ts: list[str], base: str = "", factory: bool = False) -> str:
     # the specialization that the specialization of class t (tmpl_sub) for arguments of types ts
     # derives from: the one of t's base that its __init__ init's super().__init__(...) (or
     # base.__init__(self, ...)) makes, for the types that guess gives its arguments where ts types
     # init's parameters, as template_bases gives a fixed subclass's
-    root = t.base
+    base = t.base if base == "" else base
+    root = base
     while not self.declares(root, "__init__"):
         root = self.classes[root].base
-    why = self.super_init_problem(t.name, init.node, t.base, root)
+    why = self.super_init_problem(t.name, init.node, base, root)
     if why != "":
         self.err(why)
     f = FnInfo("__init__", init.ll, init.node, t.name)
@@ -1438,12 +1640,12 @@ def gen_sub_base(self, t: ClassInfo, init: FnInfo, ts: list[str]) -> str:
     f.ptypes = [t.name] + ts
     f.mod = init.mod
     calls: list[Node] = []
-    super_inits(init.node.kids[2], t.base, init.params[0], calls)
+    super_inits(init.node.kids[2], base, init.params[0], calls)
     pts = self.super_arg_types(self.classes[root].methods["__init__"], super_init_args(calls[0]), f)
     if "!" in pts:
         self.line = calls[0].line
         self.err(f"the types of the arguments of super().__init__(...) in {short(t.name)}.__init__ must be known from the types of its parameters (literals, its parameters, functions, the defaults of {short(root)}.__init__): they decide which specialization of class template {short(root)} its objects begin as")
-    return self.specialize(t.base, pts, {}, False, {})
+    return self.specialize(base, pts, {}, False, {}, factory)
 
 def gen_late_sub(self, c: str, ts: list[str], doing: str) -> None:
     # a specialization of class c (tmpl_sub) for arguments of types ts (doing: specialize's key of
@@ -1455,6 +1657,7 @@ def gen_late_sub(self, c: str, ts: list[str], doing: str) -> None:
     # the declarations know, all of the same name in each pass: no specialization of a class
     # template, nor a lambda, nested function or bound method, which a pass makes as its code
     # needs them (late_type)
+    self.fact_read("tlate")
     if doing in self.tlate:
         self.err(f"internal error: the specialization {short(c)}({', '.join([typestr(x) for x in ts])}) made where the classes are declared is made again by compiled code")
     for x in ts:
@@ -1584,6 +1787,7 @@ def gen_class_problem(self, m: Mod, st: Node, exc: bool) -> str:
     # methods template_ok leaves out) needs annotated parameters, where another method's
     # unannotated ones make it a template, and its body may hold only fields, methods and a
     # docstring
+    self.fact_read("hierarchies")
     if len(st.kids) > 2 or (len(st.kids) > 1 and (dc_args(st.kids[1]).startswith("!") or self.imported(st.kids[1].s) != "dataclasses.dataclass")):
         return f"its decorator @{short(st.kids[1].s)} is not supported"
     props: dict[str, bool] = {}  # (its properties, and their setters and deleters: x.setter)
@@ -1936,7 +2140,7 @@ def gen_generic_aliases(self, body: list[Node]) -> None:
                     self.galias[c.s] = True
                 else:
                     keep.append(x)
-            c.kids[0].kids = keep if len(keep) > 0 else [mk("pass", "", c.line, [])]
+            put_kids(c.kids[0], keep if len(keep) > 0 else [mk("pass", "", c.line, [])])
         for k in c.kids:
             if k.kind == "block":
                 self.generic_aliases(k.kids)
@@ -1959,7 +2163,7 @@ def gen_abstract_defs(self, body: list[Node]) -> list[Node]:
                     self.abcmeta[st.s] = True
                 else:
                     keep.append(b)
-            st.kids = keep
+            put_kids(st, keep)
             if len(keep) == 1:
                 st = keep[0]
         c = st.kids[0] if st.kind == "subclass" else st
@@ -1972,7 +2176,7 @@ def gen_abstract_defs(self, body: list[Node]) -> list[Node]:
                             keep.append(x)
                         elif ABSTRACT_DECOS[x.s] != "":
                             keep.append(mk("deco", ABSTRACT_DECOS[x.s], x.line, []))  # (@abstractproperty: @property)
-                    d.kids = keep
+                    put_kids(d, keep)
                     if st.s not in self.abstracts:
                         self.abstracts[st.s] = []
                     if d.s not in self.abstracts[st.s]:
@@ -2164,20 +2368,131 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
     self.pipeline.begin("prepare")
     started = timing_start()
     phase = "runtime" if self.rtmode else "program"
-    self.opts = optimizations()
-    self.identity_modules(mods)  # (which modules' code tracks numeric identity: dynamic.py)
-    self.clsbodies = [m.body for m in mods]  # (class_values.py's class_value_annotated)
+    carried = self.normal
+    if carried is not None:
+        # a round from mark A (driver.compile_program): the attempt before normalized this load
+        gen_normal_carry(self, carried)
+        gen_admit_program(self, mods, carried.own)
+        tops = gen_prep_declare(self, mods, carried.tvdefs)
+        timing_end(phase + ".prepare", started)
+        self.pipeline.complete("prepare")
+        return PreparedProgram(self.pipeline, mods, tops)
     # (lib's modules of range objects, of object()'s and of complex numbers bind no global of another module: the
     # names they bind do not keep a global of the program from being constant)
     own = [m for m in mods if m.name != RANGES and m.name != OBJECTS and m.name != COMPLEXS]
+    self.normalizing = True
+    tvdefs = gen_normalize_program(self, mods, own)
+    self.normalizing = False
+    # Mark A, only where the driver logs the tree's writes, and where normalizing read no fact:
+    # no decline, narrowing, pass or hierarchy (fact_read), and no join's hint (as nothing reads one before normalizing, its log
+    # of first reads is empty). What it made of a fact would not change in a round, while the
+    # fact does: a recursive alias's members typed by a Callable's storage hint (#1908)
+    if WRITING[0] and not self.rtmode and self.normalfact == "" and len(self.hintread) == 0 and len(self.hintscan) == 0:
+        self.normal = gen_normalized(self, own, tvdefs)
+    gen_admit_program(self, mods, own)
+    tops = gen_prep_declare(self, mods, tvdefs)
+    timing_end(phase + ".prepare", started)
+    self.pipeline.complete("prepare")
+    return PreparedProgram(self.pipeline, mods, tops)
+
+
+def gen_normalized(self, own: list[Mod], tvdefs: list[Node]) -> NormalizedProgram:
+    # mark A: what gen_normalize_program made of the program, for the rounds that start from it
+    # (pipeline.NormalizedProgram). gen_normal_carry assigns the same fields back
+    n = NormalizedProgram()
+    n.writes = len(WRITES)
+    n.lambdas = LAMBDAS[0]
+    n.libs = len(LIBS)
+    n.linkdl = len(LINKDL)
+    n.renamed = RENAMED.copy()
+    n.own = own
+    n.tvdefs = tvdefs
+    n.line = self.line
+    n.opts = self.opts
+    n.eh = self.eh
+    n.gproto = self.gproto
+    n.excread = self.excread
+    n.causeread = self.causeread
+    n.clsbodies = self.clsbodies
+    n.imports = self.imports
+    n.intglobals = self.intglobals
+    n.intat = self.intat
+    n.strglobals = self.strglobals
+    n.strtuples = self.strtuples
+    n.globanns = self.globanns
+    n.globvalues = self.globvalues
+    n.globowners = self.globowners
+    n.globalts = self.globalts
+    n.abstracts = self.abstracts
+    n.abcmeta = self.abcmeta
+    n.galias = self.galias
+    n.nts = self.nts.copy()
+    n.cnts = self.cnts
+    n.typevars = self.typevars
+    n.tvtuples = self.tvtuples
+    n.tvdefaults = self.tvdefaults
+    n.tparams = self.tparams
+    n.implicitgen = self.implicitgen
+    n.iterabc = self.iterabc
+    n.pep695 = self.pep695
+    n.taliases = self.taliases
+    n.recursive = self.recursive.copy()
+    n.unaliased = self.unaliased
+    return n
+
+
+def gen_normal_carry(self, n: NormalizedProgram) -> None:
+    # A new Gen as gen_normalize_program would leave it, from mark A of the attempt that
+    # normalized this load (gen_normalized): every field normalizing leaves other than a new Gen
+    # has it. tools/test_compiler_state_backout.py reads this list
+    self.line = n.line
+    self.opts = n.opts
+    self.eh = n.eh
+    self.gproto = n.gproto
+    self.excread = n.excread
+    self.causeread = n.causeread
+    self.clsbodies = n.clsbodies
+    self.imports = n.imports
+    self.intglobals = n.intglobals
+    self.intat = n.intat
+    self.strglobals = n.strglobals
+    self.strtuples = n.strtuples
+    self.globanns = n.globanns
+    self.globvalues = n.globvalues
+    self.globowners = n.globowners
+    self.globalts = n.globalts
+    self.abstracts = n.abstracts
+    self.abcmeta = n.abcmeta
+    self.galias = n.galias
+    self.nts = n.nts.copy()
+    self.cnts = n.cnts
+    self.typevars = n.typevars
+    self.tvtuples = n.tvtuples
+    self.tvdefaults = n.tvdefaults
+    self.tparams = n.tparams
+    self.implicitgen = n.implicitgen
+    self.iterabc = n.iterabc
+    self.pep695 = n.pep695
+    self.taliases = n.taliases
+    self.recursive = n.recursive.copy()
+    self.unaliased = n.unaliased
+
+
+def gen_normalize_program(self, mods: list[Mod], own: list[Mod]) -> list[Node]:
+    # Prepare's normalizing of mods, before any class is admitted: the program's imports, globals,
+    # typing forms and aliases, and the rewrites of its tree for them. Of the facts it seldom
+    # reads one: a join's hint where an alias's members are typed (builtin_bases.py's
+    # bstorage_callable). Then prepare takes no mark A
+    # (gen_prepare_program). It gives back the TypeVar statements, which declarations check
+    # (gen_prep_declare)
+    self.opts = optimizations()
+    self.clsbodies = [m.body for m in mods]  # (class_values.py's class_value_annotated)
     if "moduleints" in self.opts:
         self.intglobals = module_ints(own, self.intat)
     self.strglobals = module_strs(own, self.strtuples)
     module_anns(own, self.globanns)
     for m in mods:
-        m.body.kids = self.abstract_defs(m.body.kids)
-    # the modules in the order their code may first run, the main program last
-    tops: list[list[Node]] = []
+        put_kids(m.body, self.abstract_defs(m.body.kids))
     props: dict[str, bool] = {}
     for m in mods:
         refl_props(m.body, props)
@@ -2197,6 +2512,14 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
         self.eh = True
     if any(defines(m.body, "__len__") for m in mods) and any(defines(m.body, "__iter__") for m in mods):
         self.eh = True  # typed consumers also ignore TypeError from optional length hints
+    if any(defines(m.body, "__getattr__") for m in mods) or (len(props) > 0 and any(module_reads(m.body, "getattr") or module_reads(m.body, "hasattr") for m in mods)):
+        # A class's __getattr__ answers a read of a name its object lacks, and a read that may
+        # reach it, or a property's getter, catches the AttributeError that the getter or the
+        # hook raises, as getattr() with a default and hasattr() do (reflection.py)
+        self.eh = True
+    if dynamic_program() and any(m.name not in [ITERS, RANGES] and defines(m.body, "__iter__") for m in mods):
+        # (a dynamic slice of a user object whose first __iter__ may raise TypeError: slice_source)
+        self.eh = True
     if not self.eh and len([m for m in mods if defines(m.body, "__next__")]) > 0:
         # a __next__ method's StopIteration is caught where a loop (or unpacking, in, a consumer)
         # takes the items of an object through its __iter__ (obj_iterator, the only way to an
@@ -2207,7 +2530,7 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
         self.generic_aliases(m.body.kids)
     tvdefs: list[Node] = []  # (the TypeVar statements, whose arguments are checked below)
     for m in mods:
-        m.body.kids = self.typing_forms(m, m.body.kids, False, False, True)
+        put_kids(m.body, self.typing_forms(m, m.body.kids, False, False, True))
         for i in range(len(m.body.kids)):
             st = m.body.kids[i]
             if (st.kind == "class" or st.kind == "subclass") and local_class(st.s):
@@ -2215,30 +2538,30 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
                 # Loader's local_classes)
                 RENAMED[st.s] = st.s.replace(LOCALS, ".<locals>.")
             if st.kind == "subclass" and len(st.kids) == 2 and self.nt_base(st.kids[1]):
-                m.body.kids[i] = st.kids[0]  # class P(NamedTuple): a class (see nt_class)
+                put_kid(m.body, i, st.kids[0])  # class P(NamedTuple): a class (see nt_class)
                 self.nts[st.s] = True
             elif st.kind == "subclass" and st.kids[1].kind == "namedtuple":
                 # NAME = namedtuple(...): a NamedTuple that is a class template, its fields typed by
                 # each call (Loader.nt_class); the class's name is the call's typename
-                m.body.kids[i] = st.kids[0]
+                put_kid(m.body, i, st.kids[0])
                 self.nts[st.s] = True
                 self.cnts[st.s] = st.kids[1]
                 if st.kids[1].s != short(st.s):
                     RENAMED[st.s] = st.kids[1].s
             elif st.kind == "subclass" and len(st.kids) == 2 and len(self.generic_base(st.kids[1])) > 0:
-                m.body.kids[i] = st.kids[0]  # class C(Generic[T]): a class whose objects bind T (see bind)
+                put_kid(m.body, i, st.kids[0])  # class C(Generic[T]): a class whose objects bind T (see bind)
                 self.tparams[st.s] = self.generic_base(st.kids[1])
             elif st.kind == "subclass" and len(st.kids) > 2 and self.generic_traits(st) > 0:
                 # class N(Generic[T], A[T], B[T]): generic class N's other bases (generic_subclass)
                 gk = self.generic_traits(st)
                 self.tparams[st.s] = self.generic_base(st.kids[gk])
-                st.kids = [st.kids[j] for j in range(len(st.kids)) if j != gk]
+                put_kids(st, [st.kids[j] for j in range(len(st.kids)) if j != gk])
             elif st.kind == "subclass" and len(st.kids) == 2 and self.iter_abc(st) != "":
                 # class C(Iterator[T]) of typing or collections.abc, which defines the methods
                 # that abstract base requires (iter_abc): a class of its own, generic in the type
                 # variables its subscript names, as with Generic[T] (the base gives it nothing it
                 # uses; ABCMeta's attributes are rejected where reflection would show them)
-                m.body.kids[i] = st.kids[0]
+                put_kid(m.body, i, st.kids[0])
                 self.iterabc[st.s] = True
                 tvs: list[str] = []
                 subscript_tvars(st.kids[1], self.typevars, tvs)
@@ -2250,22 +2573,22 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
                 self.tparams[st.s] = self.implicit_tparams(st)
                 self.implicitgen[st.s] = True
             elif st.kind == "subclass" and st.kids[1].kind == "typeparams" and self.class_params(st) == "":
-                m.body.kids[i] = st.kids[0]  # class C[T]: as class C(Generic[T]) (see class_params)
+                put_kid(m.body, i, st.kids[0])  # class C[T]: as class C(Generic[T]) (see class_params)
                 self.tparams[st.s] = st.kids[1].s.split()
                 self.pep695[st.s] = True
             elif self.typevar_def(st):
                 self.typevars.append(st.kids[0].s)
                 tvdefs.append(st)
-                m.body.kids[i] = mk("pass", "", st.line, [])
+                put_kid(m.body, i, mk("pass", "", st.line, []))
             elif st.kind == "typealias" and st.s in self.taliases:
-                m.body.kids[i] = mk("pass", "", st.line, [])  # (a type alias, which only annotations name)
+                put_kid(m.body, i, mk("pass", "", st.line, []))  # (a type alias, which only annotations name)
             elif st.kind == "assign" and st.kids[0].kind == "name" and st.kids[0].s in self.taliases and self.taliases[st.kids[0].s] is st and not self.alias_kept(st.kids[0].s):
                 # (N = NewType("N", T) binds N where it runs, as a def does: a call N(x) that may come
                 # first checks it, see call. CPython evaluates an alias's value there, which may read
                 # a class through its module before that module binds it: see ann_reads)
                 vreads: dict[str, bool] = {}
                 chk_names(st.kids[1], vreads)
-                m.body.kids[i] = mk("newtype", st.kids[0].s, st.line, []) if self.newtype_name(st.kids[0].s) else mk("aliasvalue", st.kids[0].s, st.line, []) if len(vreads) > 0 else mk("pass", "", st.line, [])
+                put_kid(m.body, i, mk("newtype", st.kids[0].s, st.line, []) if self.newtype_name(st.kids[0].s) else mk("aliasvalue", st.kids[0].s, st.line, []) if len(vreads) > 0 else mk("pass", "", st.line, []))
     module_values(own, self.globvalues, self.globowners, self.globalts)  # (after typing_forms: x: Final = v is x = v)
     for q in self.taliases:
         # (CPython evaluates an assigned alias's value where it assigns it, a type statement's
@@ -2293,6 +2616,74 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
         # an annotation that names a type alias is its value (unalias)
         for m in mods:
             self.unalias_all(m.body)
+    return tvdefs
+
+
+def gen_admit_program(self, mods: list[Mod], own: list[Mod]) -> None:
+    # Admission (gen_prep_admit) reads Gen.hierarchies, and no fact inferred from compiled code.
+    # Where it asks for more hierarchies (NeedHierarchy) in an attempt that started with no such
+    # fact (Gen.uninferred) and whose normalizing read no fact (Gen.normalfact, as it seldom does),
+    # the program's next pass would load and normalize it as this one did, and then admit with the
+    # larger set: admission runs
+    # again here from its start instead (#1804), its syntax writes undone (so only where the
+    # driver logs them: WRITING). The passes after admit_named_hierarchies' admissions are a
+    # trial (the driver's admit_trial), and so is the rest of this one, as the driver's next pass
+    # would be
+    self.fact_read("uninferred")
+    line = self.line
+    writes = len(WRITES)
+    reads = [len(self.hintread), len(self.hintscan), self.hintn]
+    while True:
+        try:
+            gen_prep_admit(self, mods, own)
+            return
+        except NeedHierarchy:
+            if not self.uninferred or self.normalfact != "" or not WRITING[0] or len(self.newhints) > 0 or len(self.newx) > 0 or len(self.newwant) > 0:
+                raise
+            gen_admission_back(self, line, writes, reads)
+            if self.admitted_named:
+                self.admitted_here = True
+                diagnostics.TRIAL = True
+
+
+def gen_admission_back(self, line: int, writes: int, reads: list[int]) -> None:
+    # what gen_prep_admit made, taken back to where it started (gen_admit_program): the syntax it
+    # rewrote (from writes, the length of the log there), the first reads of joins' hints it
+    # logged (from reads: hintread's and hintscan's lengths and hintn there; bstorage_callable
+    # scans for callable items' joins, none in an attempt that started with no inferred fact), and
+    # its fields as a new Gen has them, as nothing before admission writes these. It keeps
+    # hierarchies and admitted_named, which it added to. tools/compiler_state_backout.py --admit
+    # --state checks over the corpus that this is everything admission changes
+    undo_writes_to(writes)
+    for key in list(self.hintread)[reads[0]:]:
+        del self.hintread[key]
+    for prefix in list(self.hintscan)[reads[1]:]:
+        del self.hintscan[prefix]
+    self.hintn = reads[2]
+    self.line = line
+    self.classes = {}
+    self.cnodes = {}
+    self.hooks = {}
+    self.chooks = {}
+    self.cmexit = -1
+    self.cstores = {}
+    self.tmpl = {}
+    self.unsupported = {}
+    self.deferred_hierarchies = {}
+    self.bsubn = {}
+    self.genargs = {}
+    self.hasfrozen = False
+    self.ntag = 0
+    self.sentinelglobals = {}
+
+
+def gen_prep_admit(self, mods: list[Mod], own: list[Mod]) -> None:
+    # Prepare's admission of the program's classes, after its normalizing of mods: each class's
+    # ClassInfo, its problems and tag, the templates and the class hierarchies it admits
+    # (admit_named_hierarchies), which it reads from Gen.hierarchies; it reads no decline or
+    # narrowing, which declarations (gen_prep_declare) read first, and no join but callable
+    # items' (bstorage_callable), whose first read the log keeps (gen_admission_back)
+    self.fact_read("hierarchies")
     class_counts: dict[str, int] = {}
     for m in mods:
         for st in m.body.kids:
@@ -2373,13 +2764,27 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
         if ci.node.line in ORDERED:
             self.ordered_class(ci)  # (before the methods of the class bodies are declared)
     for m in mods:
+        self.class_stores(m.body.kids, "", "")  # (before an annotation makes a class template's specialization)
+    for ci in self.classes.values():
+        home = ci
+        seen: dict[str, bool] = {}
+        while True:
+            for d in home.node.kids[0].kids:
+                # An inherited class method stores on its receiver class. Discover
+                # those possible shadows before compiling any read or specialization.
+                if d.kind == "def" and d.s not in seen:
+                    seen[d.s] = True
+                    if len(d.kids) == 4 and len(d.kids[3].kids) == 0 and d.kids[3].s == "classmethod" and len(d.kids[0].kids) > 0 and d.kids[0].kids[0].kind == "param":
+                        self.class_stores(d.kids[2].kids, d.kids[0].kids[0].s, ci.name)
+            if home.base not in self.classes:
+                break
+            home = self.classes[home.base]
+    for m in mods:
         self.any_variables(m.body, False)
     # the sentinels, NAME = object() (also NAME: Final[Any] = object()), that nothing else binds,
     # in any module: constant_writes also counts global declarations and other modules' stores
     # of mod.NAME. A parameter annotated T whose default is one is a sentinel parameter (declare_fn)
-    writes: dict[str, int] = {}
-    for m in own:
-        constant_writes(m.body, writes)
+    writes = program_writes(own)
     for m in mods:
         for st in m.body.kids:
             v = st.kids[-1] if (st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3) else None
@@ -2464,6 +2869,14 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
             if why != "":
                 self.line = ci.node.line
                 self.err(why)
+    self.admit_named_hierarchies(mods)
+
+
+def gen_prep_declare(self, mods: list[Mod], tvdefs: list[Node]) -> list[list[Node]]:
+    # Prepare's declarations of the admitted classes and of mods: each function's FnInfo, the
+    # classes' fields and methods, and the statements of each module's code, which it gives
+    # back; the first reader of joins, declines and narrowings inferred in an attempt
+    tops: list[list[Node]] = []
     for m in mods:
         # (made now: a specialization that a declaration's annotation names may compile a
         # method whose call needs a default's type, which its module's frame gives, see modtype)
@@ -2550,6 +2963,9 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
     comparison_storage(self)
     for m in mods:
         self.cvar_stores(m.body.kids)
+    for k in list(self.cstores):
+        if k not in self.cvars:
+            del self.cstores[k]  # (no class variable: a dataclass's, or no attribute of the class's body)
     for m in mods:
         imps: list[str] = []
         all_imports(m.body.kids, imps)
@@ -2655,9 +3071,9 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
                     grown = True
     for m in mods:
         self.mfile[m.name] = m.path[2:] if m.path.startswith("./") else m.path
-    timing_end(phase + ".prepare", started)
-    self.pipeline.complete("prepare")
-    return PreparedProgram(self.pipeline, mods, tops)
+        if m.endread:
+            self.endread[m.name] = True
+    return tops
 
 
 def gen_discover_program(self, prepared: PreparedProgram) -> None:
@@ -2666,6 +3082,17 @@ def gen_discover_program(self, prepared: PreparedProgram) -> None:
     self.pipeline.begin("discover")
     started = timing_start()
     phase = "runtime" if self.rtmode else "program"
+    # (joins the code found raise Rejoin: the program's next pass compiles with them, a round from
+    # mark A where prepare took one, which starts from a new Gen: driver.compile_program, #1804)
+    try:
+        self.discover_code(prepared)
+    finally:
+        timing_end(phase + ".discover", started)  # (also where the program's next pass follows)
+    self.pipeline.complete("discover")
+
+
+def gen_discover_code(self, prepared: PreparedProgram) -> None:
+    # the program's code: its modules', then the functions and methods it calls (discover_program)
     mods = prepared.modules
     tops = prepared.tops
     self.compiling = True
@@ -2790,14 +3217,12 @@ def gen_discover_program(self, prepared: PreparedProgram) -> None:
     for nm in self.flagged:
         if nm not in self.gtypes and nm not in self.funcs and nm not in self.classes:
             self.global_var(f"@g.{nm}.def", "bool")  # (a variable no compiled code assigns)
-    timing_end(phase + ".discover", started)
     # Finite comparison field discoveries only grow (incompatible joins are
     # terminal). Finish these even if earlier fields used the ordinary join budget.
     if self.newlate:
         raise NeedHierarchy()  # (code made a specialization that the next pass makes first: late_sub)
-    if len(self.newhints) > 0 and (not self.final or any(k.startswith("cmpfield:") or k.startswith("cmpwrite:") for k in self.newhints)):
+    if len(self.newhints) > 0 and (not self.last_pass() or any(k.startswith("cmpfield:") or k.startswith("cmpwrite:") for k in self.newhints)):
         raise Rejoin()  # (joins found wider types: the next pass compiles them, see join_hint)
-    self.pipeline.complete("discover")
 
 # ---- definite assignment, before code generation: CPython raises UnboundLocalError or
 # NameError when a read finds its variable unassigned. Reads that cannot are plain loads;

@@ -222,6 +222,83 @@ class FieldInitTests(unittest.TestCase):
                 results, _ = self.statuses(snapshot)
                 self.assertEqual(results[name]["status"], "rejected", results[name])
 
+    def test_each_admitted_use_has_a_control(self):
+        # Each use the model admits without an escape, or reads as assigning a field, is bounded:
+        # the accepted form stays proved, and the variant past its bound is rejected (#1729).
+        def at(fn, predicate):
+            """(block, offset) of the first operation predicate(op) selects."""
+            return next((b, i) for b in fn["blocks"] for i, op in enumerate(b["operations"]) if predicate(op))
+
+        def either_point(snapshot):
+            """@f.either, and its first Point's block and allocation (before __init__ runs)."""
+            fn = self.function(snapshot, "@f.either")
+            block, offset = at(fn, lambda op: op["op"] == "alloc.fixed" and op["type"] == "Point")
+            return fn, block, offset, f"%t{block['operations'][offset]['results'][0]}"
+
+        def private_slot(snapshot, taken):  # a slot that only loads and stores use holds a copy
+            fn, block, offset, obj = either_point(snapshot)
+            slot = next(f"%{op['text']}.{op['results'][0]}" for op in fn["slots"] if op["text"] == "p")
+            block["operations"].insert(offset + 1, instruction("mem.store", operands=[(slot, "&Point"), (obj, "Point")]))
+            if taken:  # (its address used otherwise: the store publishes the object)
+                block["operations"].insert(offset + 2, instruction("ptr.cmp", "bool", "==", results=[9101],
+                                                                   operands=[(slot, "&Point"), ("null", "None")]))
+            return "@f.either"
+
+        def select_escape(snapshot, chosen):  # a select's result may be either operand
+            fn, block, offset, obj = either_point(snapshot)
+            block["operations"][offset + 1:offset + 1] = [
+                instruction("select", "Point", results=[9102], operands=[("%a0", "bool"), (obj, "Point"), ("null", "None")]),
+                instruction("mach.store", operands=[("@g.leaked", "%ptr"), ("%t9102" if chosen else "null", "%ptr")])]
+            return "@f.either"
+
+        def tag_read(snapshot, after):  # a raw read at word 0 reads the class tag
+            main = self.function(snapshot, "@main.init")
+            block, offset = at(main, lambda op: op["op"] == "alloc.fixed" and op["type"] == "Square")
+            obj = f"%t{block['operations'][offset]['results'][0]}"
+            self.assertEqual(block["operations"][offset + 1]["op"], "mach.store")
+            block["operations"].insert(offset + (2 if after else 1),
+                                       instruction("mach.load", "int", results=[9103], operands=[(obj, "%ptr")]))
+            return "@main.init"
+
+        def flag_branch(snapshot, swapped):  # a flag test assigns its field on the branch that finds it set
+            init = self.function(snapshot, "@m.Memo.__init__")
+            block, offset = at(init, lambda op: op["op"] == "cbr" and op["operands"][0]["value"] != "true")
+            if swapped:
+                op = block["operations"][offset]
+                op["targets"] = op["targets"][::-1]
+            return "@m.Memo.__init__"
+
+        def hasattr_field(snapshot, dropped):  # a field whose flag only hasattr tests is read unflagged
+            if dropped:  # (the table and its flag no longer stored: get's read of table finds it unset)
+                init = self.function(snapshot, "@m.Memo.__init__")
+                for typ in ("dict[int,int]", "bool"):
+                    self.remove(init, lambda b, op, typ=typ: b["label"] != "entry" and op["op"] == "mem.store"
+                                and op["operands"][1]["type"] == typ)
+            return "@m.Memo.__init__"
+
+        def exception_class(snapshot, dropped):  # an exception's hidden fields are read unflagged
+            # (its " cls", which only the allocation stores: AppError.__init__ stores " str" again)
+            if dropped:
+                main = self.function(snapshot, "@main.init")
+                block, offset = at(main, lambda op: op["op"] == "alloc.fixed" and op["type"] == "CodeError")
+                obj = f"%t{block['operations'][offset]['results'][0]}"
+                text = snapshot["class_layouts"]["CodeError"]["fields"].index(" cls")
+                address = next(f"%t{op['results'][0]}" for op in block["operations"] if op["op"] == "field.addr"
+                               and op["operands"][0]["value"] == obj and op["immediate"] == text)
+                self.remove(main, lambda b, op: op["op"] == "mem.store" and op["operands"][0]["value"] == address)
+            return "@main.init"
+
+        for control, kind in ((private_slot, "escapes"), (select_escape, "escapes"), (tag_read, "reads"),
+                              (flag_branch, "reads"), (hasattr_field, "reads"), (exception_class, "escapes")):
+            for bounded in (False, True):
+                with self.subTest(control=control.__name__, past_bound=bounded):
+                    snapshot = self.sample()
+                    name = control(snapshot, not bounded if control is tag_read else bounded)
+                    result = self.statuses(snapshot)[0][name]
+                    self.assertEqual(result["status"], "rejected" if bounded else "accepted", result)
+                    if bounded:  # (by the obligation the bound names, not another the corruption breaks)
+                        self.assertEqual(result["why"]["site"][2], kind, result)
+
     def test_subclass_header_writes_preserve_uninitialized_fields(self):
         for base, words in (("list[str]", 4), ("dict[str, int]", 12)):
             with self.subTest(base=base), tempfile.TemporaryDirectory() as temporary:
@@ -232,7 +309,7 @@ class FieldInitTests(unittest.TestCase):
                 reference = inspect(source, root / "snapshot")
                 # The header words are the subclass's hidden typed fields (" list.0", ...), which
                 # main.init copies from a fresh list or dict by field.addr and mem.store (#1675).
-                for mode in ("header", "label read", "escaped address", "missing init"):
+                for mode in ("header", "raw header", "label read", "escaped address", "missing init"):
                     with self.subTest(mode=mode):
                         snapshot = copy.deepcopy(reference)
                         fn = self.function(snapshot, "@main.init")
@@ -244,7 +321,15 @@ class FieldInitTests(unittest.TestCase):
                         store = next(i for i in range(pos + 1, len(operations))
                                      if operations[i]["op"] == "mem.store"
                                      and operations[i]["operands"][0]["value"] == dest)
-                        if mode == "label read":  # the header writes leave label unset until __init__
+                        if mode == "raw header":
+                            # The obsolete raw-header exception admitted this use while label
+                            # was unassigned. Typed headers need no exception; raw ones escape.
+                            address = instruction("mach.addr", "%ptr", results=[1000],
+                                                  operands=[(obj, "%ptr"), ("0", "int")])
+                            address["text"] = "int"
+                            operations[pos:pos] = [address, instruction("mach.store", operands=[
+                                ("%t1000", "%ptr"), ("0", "int")])]
+                        elif mode == "label read":  # the header writes leave label unset until __init__
                             call = next(i for i, op in enumerate(operations)
                                         if op["op"] == "call" and op["text"] == "@m.Box.__init__")
                             label = instruction("field.addr", "&str", results=[1000], operands=[(obj, "Box")])
@@ -256,6 +341,41 @@ class FieldInitTests(unittest.TestCase):
                                 ("@g.leaked", "%ptr"), (dest, "%ptr")]))
                         elif mode == "missing init":
                             self.remove(fn, lambda _, op: op["op"] == "call" and op["text"] == "@m.Box.__init__")
+                        result = self.statuses(snapshot)[0]["@main.init"]
+                        self.assertEqual(result["status"], "accepted" if mode == "header" else "rejected", result)
+
+    def test_subclass_header_words_are_field_obligations(self):
+        # A list or dict subclass's header words are fields its runtime reads unflagged: the
+        # object escapes (to a global and to append) only once each is stored (#1729)
+        for base, words in (("list[str]", 4), ("dict[str, int]", 12)):
+            with self.subTest(base=base), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                source = root / "subclass.py"
+                source.write_text(f"class Box({base}):\n    def __init__(self, label: str) -> None:\n"
+                                  "        self.label = label\n\nbox = Box('ok')\nprint(len(box), box.label)\n")
+                reference = inspect(source, root / "snapshot")
+                for mode in ("header", "missing header store", "header read before store", "header store to label"):
+                    with self.subTest(mode=mode):
+                        snapshot = copy.deepcopy(reference)
+                        fn = self.function(snapshot, "@main.init")
+                        operations = fn["blocks"][0]["operations"]
+                        obj = next(f"%t{op['results'][0]}" for op in operations if op["op"] == "alloc.fixed")
+                        addresses = [i for i, op in enumerate(operations)
+                                     if op["op"] == "field.addr" and op["operands"][0]["value"] == obj]
+                        self.assertEqual([operations[i]["immediate"] for i in addresses[:words]], list(range(words)))
+                        pos = addresses[0]
+                        dest = f"%t{operations[pos]['results'][0]}"
+                        store = next(i for i in range(pos + 1, len(operations))
+                                     if operations[i]["op"] == "mem.store"
+                                     and operations[i]["operands"][0]["value"] == dest)
+                        if mode == "missing header store":
+                            del operations[store]
+                        elif mode == "header read before store":
+                            word = operations[pos]["type"]
+                            operations.insert(store, instruction("mem.load", word[1:], results=[1000],
+                                                                 operands=[(dest, word)]))
+                        elif mode == "header store to label":
+                            operations[pos]["immediate"] = words
                         result = self.statuses(snapshot)[0]["@main.init"]
                         self.assertEqual(result["status"], "accepted" if mode == "header" else "rejected", result)
 

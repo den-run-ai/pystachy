@@ -104,14 +104,22 @@ class deque(Generic[_T]):
 
     def extend(self, iterable) -> None:
         """Extend the right side of the deque with elements from the iterable."""
-        items = list(iterable)  # (also of the deque itself: d.extend(d))
-        for x in items:
+        if iterable is self:
+            # (d.extend(d): a list of its items first, as CPython's; any other iterable's items
+            # are appended as it yields them, so those before a raise stay, #1841)
+            for x in list(iterable):
+                self.append(x)
+            return
+        for x in iterable:
             self.append(x)
 
     def extendleft(self, iterable) -> None:
         """Extend the left side of the deque with elements from the iterable."""
-        items = list(iterable)
-        for x in items:
+        if iterable is self:
+            for x in list(iterable):
+                self.appendleft(x)
+            return
+        for x in iterable:
             self.appendleft(x)
 
     def clear(self) -> None:
@@ -123,12 +131,13 @@ class deque(Generic[_T]):
 
     def copy(self) -> Self:
         """Return a shallow copy of a deque."""
-        d = deque(self._items(), self.maxlen)
-        return d
+        if self.maxlen is None:
+            return type(self)(self)
+        return type(self)(self, self.maxlen)
 
     def __copy__(self) -> Self:
         """Return a shallow copy of a deque."""
-        return self.copy()
+        return deque.copy(self)
 
     def count(self, x: _T) -> int:
         """Return number of occurrences of value."""
@@ -252,38 +261,99 @@ class deque(Generic[_T]):
     def __contains__(self, x: _T) -> bool:
         return self._find(x, 0, len(self)) >= 0
 
-    def __iter__(self):
-        return _deque_iterator(self)
+    def __iter__(self) -> Iterator[_T]:
+        # Inherited calls share the iterator's source type; its reads bypass overrides.
+        source: deque[_T] = self
+        return _deque_iterator(source)
 
     def __reversed__(self) -> Iterator[_T]:
         """Return a reverse iterator over the deque."""
         return iter(list(reversed(self._right)) + self._left)
 
-    def _others(self, other: Self, op: str) -> list[_T]:
-        # the items of the other operand of a comparison; None (an optional deque's) makes
-        # CPython's TypeError, as deque_richcompare returns NotImplemented
+    def _ordered(self, other: Self, op: str) -> None:
+        # the other operand of an ordering; None (an optional deque's) makes CPython's TypeError,
+        # as deque_richcompare returns NotImplemented
         if other is None:
             raise TypeError(f"'{op}' not supported between instances of 'collections.deque' and 'NoneType'")
-        return other._items()
+
+    def _differ(self, other: Self, pair: list[_T]) -> int:
+        # deque_richcompare's search: both deques are read through their iterators, so that an
+        # item's method that mutates either raises at the next read, up to the first pair of
+        # items that differ by == (with its identity shortcut), which pair takes: 0. Else 1 where
+        # only self ended, 2 where only other did, 3 where both did
+        xs = self._reader()
+        ys = other._reader()
+        while True:
+            x_more = xs._more()
+            y_more = ys._more()
+            if not x_more or not y_more:
+                return (0 if x_more else 1) + (0 if y_more else 2)
+            x = xs.__next__()
+            y = ys.__next__()
+            one = [x]
+            if y not in one:  # x == y, with CPython's identity shortcut
+                pair.append(x)
+                pair.append(y)
+                return 0
+
+    def _reader(self) -> "_deque_iterator[_T]":
+        # an iterator of the items, as deque_richcompare reads a deque (comparisons through Any:
+        # the compiler's dyn_xwalk)
+        source: deque[_T] = self
+        return _deque_iterator(source)
+
+    def _sized(self) -> int:
+        # the number of items, as deque_richcompare reads it (not an override of __len__)
+        return len(self._left) + len(self._right)
+
+    # Each comparison compares the first pair of items that differ (_differ) by itself, so that
+    # == and != call that pair's __eq__ a second time, as CPython does, and an ordering applies to
+    # it alone as a list's does (__pys_order: CPython's TypeError where the items have no such
+    # ordering); else the lengths decide. == and != of the same deque, or of deques of other
+    # lengths, compare no items
 
     def __eq__(self, other: Self) -> bool:
         # (None is not equal: NotImplemented, then an identity test)
-        return other is not None and self._items() == other._items()
+        if other is None or self._sized() != other._sized():
+            return False
+        if self is other:
+            return True
+        pair: list[_T] = []
+        r = self._differ(other, pair)
+        return pair[0] == pair[1] if r == 0 else r == 3
 
     def __ne__(self, other: Self) -> bool:
-        return other is None or self._items() != other._items()
+        if other is None or self._sized() != other._sized():
+            return True
+        if self is other:
+            return False
+        pair: list[_T] = []
+        r = self._differ(other, pair)
+        return pair[0] != pair[1] if r == 0 else r != 3
 
     def __lt__(self, other: Self) -> bool:
-        return self._items() < self._others(other, "<")
+        self._ordered(other, "<")
+        pair: list[_T] = []
+        r = self._differ(other, pair)
+        return __pys_order(pair[0], pair[1], "<") if r == 0 else r == 1
 
     def __le__(self, other: Self) -> bool:
-        return self._items() <= self._others(other, "<=")
+        self._ordered(other, "<=")
+        pair: list[_T] = []
+        r = self._differ(other, pair)
+        return __pys_order(pair[0], pair[1], "<=") if r == 0 else r != 2
 
     def __gt__(self, other: Self) -> bool:
-        return self._items() > self._others(other, ">")
+        self._ordered(other, ">")
+        pair: list[_T] = []
+        r = self._differ(other, pair)
+        return __pys_order(pair[0], pair[1], ">") if r == 0 else r == 2
 
     def __ge__(self, other: Self) -> bool:
-        return self._items() >= self._others(other, ">=")
+        self._ordered(other, ">=")
+        pair: list[_T] = []
+        r = self._differ(other, pair)
+        return __pys_order(pair[0], pair[1], ">=") if r == 0 else r != 1
 
     def __add__(self, other: Self) -> Self:
         d = self.copy()
@@ -320,8 +390,8 @@ class deque(Generic[_T]):
 
     def __repr__(self) -> str:
         if self.maxlen is None:
-            return f"deque({self._items()!r})"
-        return f"deque({self._items()!r}, maxlen={self.maxlen})"
+            return f"{type(self).__name__}({self._items()!r})"
+        return f"{type(self).__name__}({self._items()!r}, maxlen={self.maxlen})"
 
 
 ################################################################################
@@ -342,6 +412,11 @@ def _update(self, other) -> None:
     else:
         for key in other.keys():
             self[key] = other[key]
+
+
+def _is_dict(x) -> bool:
+    # isinstance(x, dict), which narrows no variable of the caller
+    return isinstance(x, dict)
 
 
 def _typename(x) -> str:
@@ -423,7 +498,30 @@ class defaultdict(Generic[_KT, _VT]):
         # (made once, as by dict.__new__: calling __init__ again updates the items)
         if not hasattr(self, "_data"):
             self._data: dict[_KT, _VT] = {}
-        _update(self, other)
+        self._merge(other)
+
+    def _merge(self, other) -> None:
+        # (dict_merge's: the items of a dict of this one's type, or of a defaultdict (not of a
+        # subclass, whose __iter__, keys() and __getitem__ may differ) whose dict has it, go in
+        # with the hashes that it stores, so that no key's __hash__ runs again. Others go in key
+        # by key, each item stored as this dict's types: a dict of other types, such as int
+        # values for Optional[int] ones, other mappings and pairs, and an Any value's items)
+        data = self._data
+        if __pys_is_any(other):
+            _update(self, other)
+        elif __pys_same_type(other, data):
+            data.update(other)
+        elif isinstance(other, defaultdict):
+            theirs = other._data
+            if __pys_same_type(theirs, data):
+                if type(other) is defaultdict:
+                    data.update(theirs)
+                else:
+                    _update(self, other)
+            else:
+                _update(self, other)
+        else:
+            _update(self, other)
 
     def __missing__(self, key: _KT) -> _VT:
         """__missing__(key) # Called by __getitem__ for missing key; pseudo-code:
@@ -511,7 +609,7 @@ class defaultdict(Generic[_KT, _VT]):
 
     def update(self, other=(), /, **kwds) -> None:
         """D.update([E, ]**F) -> None.  Update D from mapping/iterable E and F."""
-        _update(self, other)
+        self._merge(other)
         if kwds:
             _update(self, dict(kwds))
 
@@ -537,11 +635,23 @@ class defaultdict(Generic[_KT, _VT]):
         if other is None or isinstance(other, (bool, int, float, str, list, tuple, set, frozenset)):
             raise TypeError(_or_error('collections.defaultdict', other))
         new = self.copy()
-        _update(new, other)
+        new._merge(other)
+        return new
+
+    def __ror__(self, other) -> Self:
+        # (defdict_or with the defaultdict on the right: a new one of its factory with a dict's
+        # items, then its own. The test of a dict is _is_dict's, which leaves an Any value one for
+        # _merge, as an isinstance() test here would make it a dict of Any values)
+        if not _is_dict(other):
+            raise TypeError(f"unsupported operand type(s) for |: '{_typename(other)}' and 'collections.defaultdict'")
+        new = self.copy()
+        new.clear()
+        new._merge(other)
+        new._merge(self)
         return new
 
     def __ior__(self, other):
-        _update(self, other)
+        self._merge(other)
         return self
 
     def __repr__(self) -> str:
@@ -754,6 +864,15 @@ class OrderedDict(Generic[_KT, _VT]):
         new.update(other)
         return new
 
+    def __ror__(self, other) -> Self:
+        # (odict_or with the OrderedDict on the right: a dict's items, then its own)
+        if not isinstance(other, dict):
+            raise TypeError(f"unsupported operand type(s) for |: '{_typename(other)}' and 'collections.OrderedDict'")
+        new: OrderedDict[_KT, _VT] = OrderedDict()
+        new.update(other)
+        new.update(self)
+        return new
+
 
 ################################################################################
 ### Counter
@@ -954,7 +1073,7 @@ class Counter(Generic[_T]):
 
     def copy(self) -> Self:
         'Return a shallow copy.'
-        return Counter(self)
+        return self.__class__(self)
 
     def __getitem__(self, key: _T) -> int:
         # (dict's, which calls __missing__ for a missing key)
@@ -1038,12 +1157,12 @@ class Counter(Generic[_T]):
 
     def __repr__(self) -> str:
         if not self:
-            return 'Counter()'
+            return f'{self.__class__.__name__}()'
         # dict() preserves the ordering returned by most_common()
         d: dict[_T, int] = {}
         for elem, count in self.most_common():
             d[elem] = count
-        return f'Counter({d!r})'
+        return f'{self.__class__.__name__}({d!r})'
 
     # Multiset-style mathematical operations discussed in:
     #       Knuth TAOCP Volume II section 4.6.3 exercise 19
@@ -1141,7 +1260,7 @@ class Counter(Generic[_T]):
                 result[elem] = 0 - count
         return result
 
-    def __or__(self, other: Self) -> Self:
+    def __or__(self, other):
         '''Union is the maximum of value in either of the input counters.
 
         >>> Counter('abbb') | Counter('bcc')
@@ -1149,8 +1268,13 @@ class Counter(Generic[_T]):
 
         '''
         if not isinstance(other, Counter):
-            # Pystachy port: NotImplemented, which makes CPython's TypeError (other is None)
-            raise TypeError("unsupported operand type(s) for |: 'Counter' and 'NoneType'")
+            # Pystachy port: NotImplemented, after which CPython's dict | of the two (dict_or), or
+            # another mapping's __ror__, makes a new one of the counts, then other's items: else
+            # its TypeError. (The test of a tuple narrows no Any value to a dict: its | is the Any
+            # value's, which dispatches on the mapping it holds)
+            if not isinstance(other, (dict, OrderedDict, defaultdict)):
+                raise TypeError(f"unsupported operand type(s) for |: 'Counter' and '{_typename(other)}'")
+            return dict(self._data) | other
         result: Counter[_T] = Counter()
         for elem, count in self.items():
             other_count = other[elem]
@@ -1161,6 +1285,14 @@ class Counter(Generic[_T]):
             if elem not in self and count > 0:
                 result[elem] = count
         return result
+
+    def __ror__(self, other):
+        # (dict_or with the Counter on the right, as dict's own __ror__: a new dict of other's
+        # items, then the counts; a mapping's own | runs before this one. The tuple narrows no Any
+        # value, as in __or__)
+        if not isinstance(other, (dict, OrderedDict, defaultdict)):
+            raise TypeError(f"unsupported operand type(s) for |: '{_typename(other)}' and 'Counter'")
+        return other | dict(self._data)
 
     def __and__(self, other: Self) -> Self:
         ''' Intersection is the minimum of corresponding counts.
@@ -1266,23 +1398,33 @@ class Counter(Generic[_T]):
 def _count(item: tuple[_T, int]) -> int:
     # (operator.itemgetter(1), most_common's key)
     return item[1]
-class _deque_iterator:
-    def __init__(self, source):
+class _deque_iterator(Generic[_T]):
+    def __init__(self, source: deque[_T]):
         self._source = source
         self._state: int = source._state
         self._index = 0
-        self._remaining: int = len(source)
+        self._remaining: int = len(source._left) + len(source._right)
 
     def __iter__(self):
         return self
 
-    def __next__(self):
+    def _more(self) -> bool:
+        # has __next__ an item to give: False at the end; where the deque was mutated, CPython's
+        # RuntimeError, as __next__ raises it (deque comparisons read each deque so: _differ)
+        if self._source._state != self._state:
+            self._remaining = 0
+            raise RuntimeError("deque mutated during iteration")
+        return self._remaining > 0
+
+    def __next__(self) -> _T:
+        # (_more's tests, inline: iteration calls no method)
         if self._source._state != self._state:
             self._remaining = 0
             raise RuntimeError("deque mutated during iteration")
         if self._remaining == 0:
             raise StopIteration
-        value = self._source[self._index]
+        left = len(self._source._left)
+        value = self._source._left[left - 1 - self._index] if self._index < left else self._source._right[self._index - left]
         self._index += 1
         self._remaining -= 1
         return value

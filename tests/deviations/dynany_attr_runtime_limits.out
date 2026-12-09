@@ -1,0 +1,5 @@
+value 2
+AttributeError 'Box' object has no attribute 'extra'
+NotImplementedError hasattr() of 'value' on a type through Any is not supported
+NotImplementedError hasattr() of 'mro' on a type through Any is not supported
+[exit 0]

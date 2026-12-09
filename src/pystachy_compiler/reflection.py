@@ -9,13 +9,13 @@ internal constant global (Data "classrec", lowered in lower_module.py) emitted o
 that reach such a site, which LLVM's globaldce and llvm-link --only-needed drop otherwise.
 """
 from __future__ import annotations
-from src.pystachy_compiler.diagnostics import LINES, NeedSliceEH, dynamic_program, int_program, shown
+from src.pystachy_compiler.diagnostics import LINES, dynamic_program, int_program, shown
 from src.pystachy_compiler.analysis import clean_doc, local_names
 from src.pystachy_compiler.bigints import converts
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, own_name, short
-from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, EMPTYFS, GLUE, HASATTR, ITERS, NONEVAR, OBJECTC, RANGEC, TYPEMODS, is_excname
+from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, EMPTYFS, GLUE, HASATTR, ITERS, NONEVAR, OBJECTC, RANGEC, STANDIN_TYPES, TYPEMODS, is_excname
 from src.pystachy_compiler.syntax import Node, mk
 from src.pystachy_compiler.utils import (
     elem,
@@ -28,6 +28,7 @@ from src.pystachy_compiler.utils import (
     is_callable,
     is_dict,
     is_fn,
+    is_fset,
     is_gen,
     is_kw,
     is_list,
@@ -226,7 +227,7 @@ def hook_prop(self, f: FnInfo, o: Val, name: str) -> Val:
     if k == 2:
         hook_derived(self, o.t, hook_class(self, o.t, ""), f"reading property '{name}', whose getter may raise AttributeError,")
     if not self.eh:
-        raise NeedSliceEH()
+        self.err("internal error: exception handling is off, which Gen.program decides from the program before it compiles any code")
     c = self.stop_catch()
     outer = self.handler
     self.handler = c.landing
@@ -370,7 +371,11 @@ def gen_refl_type_name(self, c: str, what: str) -> str:
     # what type(x).<what> is (__name__, __qualname__ or __module__) for a value of exact type c,
     # or "" where Pystachy does not know it
     if c.startswith("%class:"):
-        return "builtins" if what == "__module__" else c[7:]
+        n = c[7:]
+        if "." in n:
+            # (a type of a module other than builtins: STANDIN_TYPES')
+            return n[: n.rfind(".")] if what == "__module__" else n[n.rfind(".") + 1 :]
+        return "builtins" if what == "__module__" else n
     if self.refl_builtin_class(c) != "":
         return "builtins" if what == "__module__" else "type"  # (a builtin class named: its class is type)
     if dynamic_program() and (is_fn(c) or is_gen(c)):
@@ -387,6 +392,7 @@ def gen_refl_type_name(self, c: str, what: str) -> str:
         b = "NoneType" if c == "None" else "list" if is_list(c) else "dict" if is_dict(c) or is_kw(c) else "tuple" if is_tuple(c) or is_vtuple(c) else c[: c.find("[")] if is_set(c) else c
         return "builtins" if what == "__module__" else b
     if c in self.classes and self.classes[c].exc == "":
+        c = enum_type_of(self, c)
         ci = self.classes[c]
         q = shown(ci.origin if ci.origin != "" else c)
         if c.startswith("_pystachy_iterators$") or c == RANGEC or c == OBJECTC or c == BYTEARRAYC or c == COMPLEXC:
@@ -413,8 +419,8 @@ def gen_refl_record(self, c: str) -> str:
     # the field table (names in __dict__ order, descriptors, offsets: null until needed)
     if c in self.classes and self.classes[c].origin != "":
         c = self.classes[c].origin
-    builtin = c not in self.classes or (dynamic_program() and (c == OBJECTC or c == RANGEC or c == BYTEARRAYC or c == COMPLEXC or c.startswith(ITERS + "$")))
-    key = ("b." + self.refl_type_name(c, "__name__")) if builtin else ("c." + c)
+    c = enum_type_of(self, c)
+    key = refl_record_key(self, c)
     name = "@pys.refl." + key
     if name in self.reflrecs:
         return name
@@ -431,6 +437,25 @@ def gen_refl_record(self, c: str) -> str:
     self.consts.append(d)
     self.reflrecs[name] = d
     return name
+
+
+def refl_record_key(self, c: str) -> str:
+    # what names the record of exact type c (refl_record) and dynamic.py's DynRefl of its boxes:
+    # its Python class, a template's for its specializations, a builtin type's by its name
+    if c in self.classes and self.classes[c].origin != "":
+        c = self.classes[c].origin
+    c = enum_type_of(self, c)
+    builtin = c not in self.classes or (dynamic_program() and (c == OBJECTC or c == RANGEC or c == BYTEARRAYC or c == COMPLEXC or c.startswith(ITERS + "$")))
+    # (a stand-in's type, "%class:" with its module: by its dotted name, apart from a builtin's)
+    return ("b." + (c[7:] if c.startswith("%class:") else self.refl_type_name(c, "__name__"))) if builtin else ("c." + c)
+
+
+def enum_type_of(self, c: str) -> str:
+    # the class whose reflection record names class c: lib's EnumType for its _FlagType, the class
+    # of a flag class as a value, since CPython has one EnumType, the class of every enum class
+    # (#1974). _FlagType and its specializations keep their own layouts (refl_layout_record)
+    o = self.classes[c].origin if c in self.classes and self.classes[c].origin != "" else c
+    return "enum$EnumType" if o == "enum$_FlagType" and "enum$EnumType" in self.classes else c
 
 
 def gen_refl_builtin_class(self, t: str) -> str:
@@ -482,11 +507,81 @@ def gen_refl_class_value(self, c: str) -> Val:
     return Val(name, "dyn")
 
 
+def gen_refl_standin_of(self, v: Val) -> Val:
+    # the STANDIN_TYPES index of v's type where v is a generator that lib's stand-in for C code's
+    # iterators made (gen_standin_index), else 0: of an Any value, by its box (@dyn.standin)
+    if len(self.gen_standins()) == 0:
+        return Val("0", "int")
+    if v.t == "dyn":
+        return self.dyn_call(self.dyn_dispatcher("standin", ["dyn"], "int", ""), [v])
+    t = unopt(v.t)
+    if not is_gen(t):
+        return Val("0", "int")
+    if not is_opt(v.t):
+        return self.gen_standin_index(v)
+    e0 = self.cur
+    some = self.label()
+    end = self.label()
+    self.cbr(self.ptr_cmp("==", v, Val("null", "None")).v, end, some)
+    self.place(some)
+    k = self.gen_standin_index(Val(v.v, t))
+    e1 = self.cur
+    self.br(end)
+    self.place(end)
+    ph = Ins("phi", "int", "")
+    self.incoming(ph, "0", e0)
+    self.incoming(ph, k.v, e1)
+    return Val(self.phi(ph), "int")
+
+
+def gen_refl_standin_pick(self, k: Val, what: str, default: Val) -> Val:
+    # of a generator whose type has STANDIN_TYPES index k (refl_standin_of), what of its type
+    # CPython's type() gives: its reflection record ("record"), its class object ("value") or a
+    # name (__name__, __qualname__ or __module__); default where k is 0 (a generator's own type)
+    refs = self.gen_standins()
+    seen: dict[str, bool] = {}
+    r = default
+    for ref in refs:
+        c = refs[ref]
+        if c in seen:
+            continue
+        seen[c] = True
+        cls = "%class:" + c
+        x = Val(self.refl_record(cls), default.t) if what == "record" else self.refl_class_value(cls) if what == "value" else Val(self.sconst(self.refl_type_name(cls, what)), "str")
+        r = Val(self.select(self.num_cmp("==", k, Val(str(STANDIN_TYPES.index(c) + 1), "int")).v, x, r), default.t)
+    return r
+
+
 def gen_refl_type_value(self, v: Val) -> Val:
     # Stored type(v), with the same record for every physical layout of a
     # Python type. Taking a type never boxes or copies a typed container.
     if v.t == "dyn":
         return self.dyn_call(self.dyn_dispatcher("typevalue", ["dyn"], "dyn", ""), [v])
+    cs = self.refl_concrete(v.t) if self.enum_typed(v.t) else []
+    if len(cs) == 1 and self.enum_viewed(cs[0]):
+        # (a member of an enum class: the class as a value, its EnumType object (a _FlagType's),
+        # as Any holds it and the class's name gives it (#1932); NoneType's of None. Also an
+        # IntEnum's, StrEnum's or IntFlag's, whose members, which calls and subscripts of that
+        # object give, cannot be Any: those raise NotImplementedError (dyn_arm, #1940))
+        if v.v in self.nn or not self.refl_may_none(v):
+            return enum_type_value(self, cs[0])
+        member = self.label()
+        none = self.label()
+        end = self.label()
+        ph = Ins("phi", "dyn", "")
+        self.cbr(self.ptr_cmp("==", v, Val("null", "None")).v, none, member)
+        self.place(none)
+        self.incoming(ph, self.refl_class_value("None").v, self.cur)
+        self.br(end)
+        self.place(member)
+        self.incoming(ph, enum_type_value(self, cs[0]).v, self.cur)
+        self.br(end)
+        self.place(end)
+        return Val(self.phi(ph), "dyn")
+    if len(cs) > 0 and self.dyn_boxable(v.t) == "":
+        # (of a base class that its members' classes derive from, or of a union of them: by the
+        # member's box)
+        return self.dyn_call(self.dyn_dispatcher("typevalue", ["dyn"], "dyn", ""), [self.dyn_box(v)])
     if is_callable(unopt(v.t)):
         self.err("type() of a Callable value is not supported: its Python callable identity was erased")
     if self.refl_builtin_class(v.t) != "" or unopt(v.t) == "exctype":
@@ -496,6 +591,9 @@ def gen_refl_type_value(self, v: Val) -> Val:
         return self.refl_class_value("%class:type")
     known = v.v in self.nn
     cs = self.refl_type_of(v, "__name__", known)
+    if len(cs) == 1 and is_gen(cs[0].c) and len(self.gen_standins()) > 0:
+        # (a stand-in's generator's type: CPython's, refl_standin_pick)
+        return self.refl_standin_pick(self.refl_standin_of(v), "value", self.refl_class_value(cs[0].c))
     if len(cs) == 1:
         return self.refl_class_value(cs[0].c)
     for leaf in cs:
@@ -506,24 +604,151 @@ def gen_refl_type_value(self, v: Val) -> Val:
     return Val(self.rt("pys_dyn_ref", "ptr", [f"ptr {self.rtdata('pys_dyntype_type')}", f"ptr {rec.v}"]), "dyn")
 
 
+# The Python types of the function values a Callable may be made from (calls.py's to_callable),
+# which its box's DynType does not tell apart (gen_dyn_fn_type). Its code does: an adapter made for
+# one function value type and one Callable type (gen_adapter)
+CALLABLE_KINDS = ["function", "method", "builtin_function_or_method", "type", "method_descriptor"]
+
+
+def gen_refl_callable_source(self, ft: str) -> int:
+    # the CALLABLE_KINDS index of the type of function value type ft's values: a def's, a lambda's,
+    # a closure's or a static method's function; a bound method, or a class method bound to its
+    # class; a builtin function, or a builtin type's method bound to a value ("".join); a builtin
+    # class (int); a builtin type's method read through it (str.lower)
+    if self.refl_builtin_class(ft) != "":
+        return 3
+    if ft.startswith("fn[u:"):
+        return 4
+    if ft.startswith("fn[m:") or ft.startswith("fn[k:"):
+        return 1
+    if ft.startswith("fn[b:") or ft.startswith("fn[d:"):
+        return 2
+    return 0
+
+
+def gen_refl_callable_kinds(self) -> dict[str, int]:
+    # the adapters of the program's Callables that were not made from a function, by code: their
+    # CALLABLE_KINDS indexes (a code is one function value type's, gen_adapter)
+    out: dict[str, int] = {}
+    for key in self.adapters:
+        k = self.refl_callable_source(key[: key.find(" ")])
+        if k != 0:
+            out[self.adapters[key]] = k
+    return out
+
+
+def refl_callable_present(self) -> list[int]:
+    # the CALLABLE_KINDS indexes, other than a function's, of what the program's Callables are made from
+    kinds = self.refl_callable_kinds()
+    found = [kinds[ll] for ll in kinds]
+    return [j for j in range(1, len(CALLABLE_KINDS)) if j in found]
+
+
+def gen_refl_callable_kind(self, c: Val) -> Val:
+    # the CALLABLE_KINDS index of the type of what Callable c (not None) was made from, by its code
+    # (its {code, env} object's first word); a function's where no other kind's adapter has it
+    code = Val(self.mload("%ptr", c.v), "%ptr")
+    r = Val("0", "int")
+    kinds = self.refl_callable_kinds()
+    for ll in kinds:
+        # (code addresses, compared as Callable identity compares them: expressions.py)
+        r = Val(self.select(self.scalar_cmp("eq", code, Val(ll, "%ptr")), Val(str(kinds[ll]), "int"), r), "int")
+    return r
+
+
+def gen_refl_callable_dyntype(self, v: Val) -> None:
+    # Body of the callabletype dispatcher: the DynType of Any value v's box, but for a Callable's,
+    # which names a function whatever it was made from (gen_dyn_fn_type), the DynType of the type of
+    # what it was made from (dyn_kind_type), which pys_dyn_same_type compares by name and
+    # type(v).__name__ reads
+    typ = Val(self.dyn_typeof(v), "dyntype")
+    present = refl_callable_present(self)
+    for ft in [t for t in self.dynfuncs if is_callable(t) and len(present) > 0]:
+        hit = self.label()
+        miss = self.label()
+        self.cbr(self.ptr_cmp("==", typ, Val(self.dynfnt[ft], "dyntype")).v, hit, miss)
+        self.place(hit)
+        k = self.refl_callable_kind(self.dyn_payload(v, ft))
+        r = typ
+        for j in present:
+            r = Val(self.select(self.num_cmp("==", k, Val(str(j), "int")).v, Val(self.dyn_kind_type(CALLABLE_KINDS[j]), "dyntype"), r), "dyntype")
+        self.ret_(r)
+        self.place(miss)
+    self.ret_(typ)
+
+
+def gen_refl_callable_type(self, v: Val) -> str:
+    # the DynType a comparison of type(v) takes for value v (refl_dyn_type_cmp): a Callable's, or an
+    # Any value's that may hold one, as the type of what it was made from (refl_callable_dyntype)
+    if v.t == "dyn" or is_callable(unopt(v.t)):
+        return self.dyn_call(self.dyn_dispatcher("callabletype", ["dyn"], "dyntype", ""), [self.dyn_box(v)]).v
+    return self.dyn_value_type(v)
+
+
+def enum_type_value(self, c: str) -> Val:
+    # type() of a member of enum class c (enum_viewed): its EnumType object, which the module binds
+    # once it has made the class's members; before then, as a member's __init__ may take
+    # type(self), the class's record, as type() of another class's object gives it (its name and
+    # module CPython's class has: the names it binds, its members among them, are not yet bound)
+    g = self.expr(self.enum_view(c, self.line), "")
+    made = self.label()
+    early = self.label()
+    end = self.label()
+    ph = Ins("phi", "dyn", "")
+    self.cbr(self.ptr_cmp("==", g, Val("null", g.t)).v, early, made)
+    self.place(early)
+    self.incoming(ph, self.refl_class_value(c).v, self.cur)
+    self.br(end)
+    self.place(made)
+    self.incoming(ph, self.dyn_box(g).v, self.cur)
+    self.br(end)
+    self.place(end)
+    return Val(self.phi(ph), "dyn")
+
+
 def gen_refl_dynamic_type(self, v: Val) -> None:
-    # Body of the typevalue dispatcher. This uses the existing dispatcher
-    # fixed point, so classes discovered while compiling another arm are
-    # included without another compiler-state registry or a DynType ABI change.
+    # Body of the typevalue dispatcher: a builtin type's class by its DynType's kind, a class's
+    # the box its DynType holds (dynamic.py's dyn_type_words, which the dispatcher fixed point
+    # runs again for classes boxed later), and function and iterator types' by name
     typ = Val(self.dyn_typeof(v), "dyntype")
     kind = Val(self.mload("int", typ.v), "int")
     builtin = ["None", "bool", "int", "float", "str", "list[int]", "dict[int,int]", "tuple[int]"]
+    sets = ["set[int]", "frozenset[int]"]  # (DK_SET and DK_FSET, after DK_TYPE: dynamic.py)
     labels = [self.label() for _ in builtin]
+    setlabels = [self.label() for _ in sets]
     meta = self.label()
     other = self.label()
-    self.switch(kind, [str(i) for i in range(len(builtin))] + ["12"], labels + [meta], other)
+    self.switch(kind, [str(i) for i in range(len(builtin))] + ["12", "13", "14"], labels + [meta] + setlabels, other)
     for i in range(len(builtin)):
         self.place(labels[i])
         self.ret_(self.refl_class_value(builtin[i]))
+    for i in range(len(sets)):
+        self.place(setlabels[i])
+        self.ret_(self.refl_class_value(sets[i]))
     self.place(meta)
     self.ret_(self.refl_class_value("%class:type"))
     self.place(other)
-    classes = [c for c in self.dynclasses]
+    for c in [x for x in self.dynclasses if self.enum_viewed(x)]:
+        # (a member of an enum class: the class as a value, its EnumType object (#1932))
+        hit = self.label()
+        miss = self.label()
+        self.cbr(self.ptr_cmp("==", typ, Val(self.dyntypes[c], "dyntype")).v, hit, miss)
+        self.place(hit)
+        g = self.expr(self.enum_view(c, self.line), "")
+        made = self.label()
+        self.cbr(self.ptr_cmp("==", g, Val("null", g.t)).v, miss, made)  # (as enum_type_value)
+        self.place(made)
+        self.ret_(self.dyn_box(g))
+        self.place(miss)
+    box = Val(self.mload("dyn", self.maddr("dyntype", typ.v, "8")), "dyn")
+    found = self.label()
+    unboxed = self.label()
+    self.cbr(self.ptr_cmp("!=", box, Val("null", "dyn")).v, found, unboxed)
+    self.place(found)
+    self.ret_(box)
+    self.place(unboxed)
+    # (a class whose metadata no record can hold has no box: CPython's type() would give it)
+    classes = [c for c in self.dynclasses if self.refl_class_problem(c) != ""]
     arms = [self.label() for _ in classes]
     rest = self.label()
     if len(classes) > 0:
@@ -531,22 +756,40 @@ def gen_refl_dynamic_type(self, v: Val) -> None:
         self.switch(cid, [str(self.ocls[c]) for c in classes], arms, rest)
     for j in range(len(classes)):
         self.place(arms[j])
-        problem = self.refl_class_problem(classes[j])
-        if problem != "":
-            self.raise_("NotImplementedError", self.sconst(problem))
-        else:
-            self.ret_(self.refl_class_value(classes[j]))
+        self.raise_("NotImplementedError", self.sconst(self.refl_class_problem(classes[j])))
     self.place(rest)
     for ft in [t for t in self.dynfuncs if is_callable(t)]:
         hit = self.label()
         miss = self.label()
         self.cbr(self.ptr_cmp("==", typ, Val(self.dynfnt[ft], "dyntype")).v, hit, miss)
         self.place(hit)
-        self.raise_("NotImplementedError", self.sconst("type() of a Callable value is not supported: its Python callable identity was erased"))
+        # (a Callable's: the type of what it was made from, refl_callable_kind)
+        present = refl_callable_present(self)
+        arms = [self.label() for _ in present]
+        function = self.label()
+        if len(present) > 0:
+            self.switch(self.refl_callable_kind(self.dyn_payload(v, ft)), [str(j) for j in present], arms, function)
+        else:
+            self.br(function)
+        for j in range(len(present)):
+            self.place(arms[j])
+            self.ret_(self.refl_class_value("%class:" + CALLABLE_KINDS[present[j]]))
+        self.place(function)
+        self.ret_(self.refl_class_value("%class:function"))
         self.place(miss)
+    if len(self.gen_standins()) > 0:
+        # (a stand-in's generator's type: CPython's, refl_standin_pick)
+        for t in [x for x in self.dyntypes if is_gen(x)]:
+            hit = self.label()
+            miss = self.label()
+            self.cbr(self.ptr_cmp("==", typ, Val(self.dyntypes[t], "dyntype")).v, hit, miss)
+            self.place(hit)
+            k = self.gen_standin_index(self.dyn_payload(v, t))
+            self.ret_(self.refl_standin_pick(k, "value", self.refl_class_value("%class:generator")))
+            self.place(miss)
     # Function, generator and builtin iterator layouts have canonical Python
     # names. User classes were tested by their dense class IDs above, never name.
-    names = "function method generator list_iterator tuple_iterator dict_keyiterator str_ascii_iterator list_reverseiterator dict_reversekeyiterator reversed range_iterator".split()
+    names = "function method builtin_function_or_method generator list_iterator tuple_iterator dict_keyiterator str_ascii_iterator list_reverseiterator dict_reversekeyiterator reversed range_iterator set_iterator".split()
     name = self.dyn_type_name(v)
     for n in names:
         hit = self.label()
@@ -575,6 +818,10 @@ def gen_refl_class_of(self, v: Val, nonnull: bool = False, t: str = "%ptr") -> V
     # class object of type t (type[C]), which it is: one record where its static type decides,
     # else a phi over the dispatch's leaves (LLVM makes a switch, or a lookup table, of the chain)
     cs = self.refl_type_of(v, "__name__", nonnull)
+    standin = len(self.gen_standins()) > 0
+    if len(cs) == 1 and is_gen(cs[0].c) and standin:
+        # (a stand-in's generator's type: CPython's, refl_standin_pick)
+        return self.refl_standin_pick(self.refl_standin_of(Val(v.v, cs[0].c)), "record", Val(self.refl_record(cs[0].c), t))
     if len(cs) == 1:
         return Val(self.refl_record(cs[0].c), t)
     leaves = self.refl_split(v, nonnull)
@@ -582,7 +829,10 @@ def gen_refl_class_of(self, v: Val, nonnull: bool = False, t: str = "%ptr") -> V
     ph = Ins("phi", t, "")
     for lf in leaves:
         self.place(lf.label)
-        self.incoming(ph, self.refl_record(lf.c), self.cur)
+        rec = self.refl_record(lf.c)
+        if is_gen(lf.c) and standin:
+            rec = self.refl_standin_pick(self.refl_standin_of(Val(lf.v.v, lf.c)), "record", Val(rec, t)).v
+        self.incoming(ph, rec, self.cur)
         self.br(end)
     self.place(end)
     return Val(self.phi(ph), t)
@@ -593,12 +843,18 @@ def gen_refl_type_attr(self, x: Node, what: str) -> Val:
     # type decides it, else the name in the record of its exact class (refl_class_of)
     v = self.expr(x, "")
     known = self.knownobj(x)
-    if v.t == "dyn" and what == "__qualname__":
-        return self.dyn_call(self.dyn_dispatcher("qualname", ["dyn"], "str", "__qualname__"), [v])
-    if v.t == "dyn" and what == "__name__":
-        return self.dyn_type_name(v)  # (its box's DynType's, as refl_type_name gives a class's: dynamic.py)
     if v.t == "dyn":
-        return self.dyn_type_module(v)
+        if what == "__qualname__":
+            r = self.dyn_call(self.dyn_dispatcher("qualname", ["dyn"], "str", "__qualname__"), [v])
+        elif what == "__name__":
+            # (its box's DynType's, as refl_type_name gives a class's: dynamic.py; a Callable's, the
+            # type's of what it was made from, refl_callable_type)
+            r = Val(self.mload("str", self.maddr("dyntype", self.refl_callable_type(v), "2", True)), "str")
+        else:
+            r = self.dyn_type_module(v)
+        if len(self.gen_standins()) > 0:
+            r = self.refl_standin_pick(self.refl_standin_of(v), what, r)  # (a stand-in's generator's)
+        return r
     if v.t == "exc" or (v.t in self.classes and self.classes[v.t].exc != ""):
         if what == "__module__":
             # (its class's, which pys_exc_module reads in an exception as in a class object;
@@ -635,7 +891,8 @@ def gen_refl_type_attr(self, x: Node, what: str) -> Val:
         return Val(self.phi(ph), "str")
     cs = self.refl_type_of(v, what, known)
     names = [self.refl_type_name(c.c, what) for c in cs]
-    if len([s for s in names if s != names[0]]) == 0:
+    standin = len(self.gen_standins()) > 0 and len([c for c in cs if is_gen(c.c)]) > 0
+    if len([s for s in names if s != names[0]]) == 0 and not standin:
         return Val(self.sconst(names[0]), "str")
     rec = self.refl_class_of(v, known)
     word = 0 if what == "__name__" else 1 if what == "__qualname__" else 2
@@ -648,7 +905,7 @@ def gen_refl_dyn_type_cmp(self, n: Node) -> Val:
     # types, as CPython compares type(x) (a bool's is no int's, a subclass's object's no base's):
     # a box's, the one of a typed value's type by the value it holds (dyn_value_type: None's for
     # an optional list that is None), of a class or builtin type named, or null where no box
-    # holds a value of that type (an exception, a set, bytes), which no DynType is
+    # holds a value of that type (an exception, bytes), which no DynType is
     neg = n.s == "is not" or n.s == "!="
     # A template denotes one Python class, but has no single object descriptor.
     # Its exact type test is the existing family predicate: templates cannot be
@@ -666,18 +923,23 @@ def gen_refl_dyn_type_cmp(self, n: Node) -> Val:
                 r = Val(self.dyn_test(self.dyn_box(v), [k.s]), "bool")
                 return Val(self.scalar("xor", [r, Val("true", "bool")]), "bool") if neg else r
     ts: list[str] = []
+    ks: list[Val] = []  # (each operand's STANDIN_TYPES index: refl_standin_of)
     for k in n.kids:
         x = self.refl_typeof(k)
         if x is not None:
-            ts.append(self.dyn_value_type(self.expr(x, "")))
-        elif k.kind == "name" and ((k.s in self.classes and k.s not in self.ltype and self.classes[k.s].exc != "") or (is_excname(k.s) and not self.bound(k.s))):
+            v = self.expr(x, "")
+            ks.append(self.refl_standin_of(v))
+            ts.append(self.refl_callable_type(v))
+            continue
+        ks.append(Val("0", "int"))
+        if k.kind == "name" and ((k.s in self.classes and k.s not in self.ltype and self.classes[k.s].exc != "") or (is_excname(k.s) and not self.bound(k.s))):
             ts.append("null")  # (an exception class: no Any value is an exception yet)
         elif (k.kind == "name" and k.s not in self.ltype and k.s not in self.gtypes) or (k.kind == "call" and len(k.kids) == 2 and k.kids[1].kind == "None"):
             c = self.refl_type_operand(k)
-            b = "list[dyn]" if is_list(c) else "dict[dyn,dyn]" if is_dict(c) else "vtuple[dyn]" if is_tuple(c) else c
+            b = "list[dyn]" if is_list(c) else "dict[dyn,dyn]" if is_dict(c) else "vtuple[dyn]" if is_tuple(c) else "frozenset[dyn]" if is_fset(c) else "set[dyn]" if is_set(c) else c
             if b in self.classes and self.classes[b].exc == "":
                 ts.append(self.dyn_class_type(b))
-            elif b in ["None", "bool", "int", "float", "str", "list[dyn]", "dict[dyn,dyn]", "vtuple[dyn]"]:
+            elif b in ["None", "bool", "int", "float", "str", "list[dyn]", "dict[dyn,dyn]", "vtuple[dyn]", "set[dyn]", "frozenset[dyn]"]:
                 ts.append(self.dyn_type(b))
             else:
                 ts.append("null")
@@ -687,12 +949,21 @@ def gen_refl_dyn_type_cmp(self, n: Node) -> Val:
                 self.err("a comparison of type(x) is supported with type(y), y.__class__, a class or a builtin type's name (#486); class objects as values are not (#7)")
             ts.append("null")
     variants = "@pys_dyntype_list" in ts or (int_program() and "@pys_dyntype_int" in ts)
-    if not variants and (not ts[0].startswith("%") or not ts[1].startswith("%")):
+    standin = ks[0].v != "0" or ks[1].v != "0"
+    if not variants and (not ts[0].startswith("%") or not ts[1].startswith("%")) and not standin:
         # Most named Python types have one DynType. Lists and promoting integers have
         # several physical layouts, so their Python type identity uses same_type below.
         return self.ptr_cmp("!=" if neg else "==", Val(ts[0], "dyntype"), Val(ts[1], "dyntype"))
-    r = self.dyn_call(self.dyn_dispatcher("sametype", ["dyntype", "dyntype"], "bool", ""),
-                      [Val(ts[0], "dyntype"), Val(ts[1], "dyntype")])
+    if not variants and (not ts[0].startswith("%") or not ts[1].startswith("%")):
+        r = self.ptr_cmp("==", Val(ts[0], "dyntype"), Val(ts[1], "dyntype"))
+    else:
+        r = self.dyn_call(self.dyn_dispatcher("sametype", ["dyntype", "dyntype"], "bool", ""),
+                          [Val(ts[0], "dyntype"), Val(ts[1], "dyntype")])
+    if standin:
+        # (a stand-in's generator's type is the one STANDIN_TYPES names, no generator's: the
+        # same only as another's of that type, refl_standin_pick)
+        either = self.scalar("or", [self.num_cmp("!=", ks[0], Val("0", "int")), self.num_cmp("!=", ks[1], Val("0", "int"))])
+        r = Val(self.select(either, self.num_cmp("==", ks[0], ks[1]), r), "bool")
     return Val(self.scalar("xor", [r, Val("true", "bool")]), "bool") if neg else r
 
 
@@ -873,20 +1144,35 @@ def gen_refl_phi(self, vals: list[Val], blocks: list[str], end: str, what: str) 
     return r
 
 
-def gen_refl_catch_attr(self, x: Val, a: str, d: Val, vals: list[Val], blocks: list[str], end: str, truth: bool = False, body: Node | None = None) -> None:
+def refl_runtime_getattr(self, o: Val, nv: Val, d: Val) -> Val:
+    # getattr(o, name[, default]) of an Any o and a run-time name nv: the attribute of that name,
+    # else, for a default, its AttributeError gives the default (evaluated first), as CPython's does
+    if d.t == "":
+        return self.dyn_attr_runtime("get", o, nv, Val("", ""))
+    vals: list[Val] = []
+    blocks: list[str] = []
+    end = self.label()
+    self.refl_catch_attr(o, "", self.dyn_box(d), vals, blocks, end, False, None, nv)
+    return self.refl_phi(vals, blocks, end, "getattr(o, name, default)")
+
+
+def gen_refl_catch_attr(self, x: Val, a: str, d: Val, vals: list[Val], blocks: list[str], end: str, truth: bool = False, body: Node | None = None, runtime: Val | None = None) -> None:
     # x.a, a property read, where an AttributeError its getter raises gives d instead (getattr's
     # default, or hasattr's False): the getter in a try block of its own, as CPython catches it;
     # with truth, True where the getter returns (hasattr). body: the lookup, where it is not the
     # read x.a (the __getattr__ of x's class, called for a name it lacks: hook_node)
     if not self.eh:
-        raise NeedSliceEH()  # (a __getattr__ may raise it in a program without a try or a property)
+        self.err("internal error: exception handling is off, which Gen.program decides from the program before it compiles any code")
     c = self.stop_catch()
     outer = self.handler
     self.handler = c.landing
     l = self.label()
     c.tr.body = l
     self.place(l)
-    v = self.expr(body if body is not None else mk("attr", a, self.line, [self.vnode(x)]), "")
+    if runtime is not None:
+        v = self.dyn_attr_runtime("get", x, runtime, Val("", ""))  # (x's attribute named at run time: an Any x's)
+    else:
+        v = self.expr(body if body is not None else mk("attr", a, self.line, [self.vnode(x)]), "")
     self.handler = outer
     if truth:
         v = Val("true", "bool")  # (hasattr: the getter returned)
@@ -915,7 +1201,13 @@ def gen_refl_getattr(self, args: list[Node], want: str, split: bool = False) -> 
     self.refl_args("getattr", args, 2, 3)
     a = self.refl_name(args[1])
     if a == "":
-        self.err("getattr() of a name only the run time knows is supported where its text is used (print(), str(), repr(), an f-string field without a format spec): elsewhere its value would need a type of its own (#487, #489); use a str literal or a constant set of names (#486)")
+        # (of an Any object, whose attribute is an Any value: that of the name, as dynamic.py finds it)
+        o = self.expr(args[0], "")
+        if o.t != "dyn":
+            self.err("getattr() of a name only the run time knows is supported where its text is used (print(), str(), repr(), an f-string field without a format spec): elsewhere its value would need a type of its own (#487, #489); use a str literal or a constant set of names (#486)")
+        nv = self.refl_runtime_name(args[1], "getattr")
+        d = self.expr(args[2], "") if len(args) == 3 else Val("", "")
+        return refl_runtime_getattr(self, o, refl_name_str(self, nv), d)
     if len(args) == 2 and not split and not self.refl_derived_only(args[0], a):
         return self.expr(mk("attr", a, args[0].line, [args[0]]), want)
     o = self.expr(args[0], "")
@@ -1003,7 +1295,12 @@ def gen_refl_setattr(self, args: list[Node]) -> Val:
     v = self.expr(args[2], want)
     if o.t in self.classes and (a not in self.classes[o.t].ftypes or (a == " enum int" and self.enum_intlike(o.t)) or (a == " enum str" and self.derives(o.t, "enum$StrEnum"))) and not self.is_prop(o.t, a) and self.classes[o.t].tag > 0:
         self.err(f"setattr() of '{a}' on a {short(o.t)}, which does not have it, would add an attribute to the object, which is not supported (#489)")
-    self.assign(mk("attr", a, self.line, [self.vnode(o)]), v)
+    source = self.joinsrc
+    self.joinsrc = args[2]
+    try:
+        self.assign(mk("attr", a, self.line, [self.vnode(o)]), v)
+    finally:
+        self.joinsrc = source
     return Val("null", "None")
 
 
@@ -1163,8 +1460,12 @@ def gen_refl_const_names(self, it: Node) -> list[str] | None:
         return lits
     if it.kind == "name" and not it.chk:
         return self.refl_bound_once(it.s)
-    if self.refl_dir_of(it) is not None:
-        return []  # (dir(x)'s, once x is evaluated: refl_unroll_for)
+    dx = self.refl_dir_of(it)
+    if dx is not None:
+        # (dir(x)'s, once x is evaluated: refl_unroll_for; but those of an Any x are the run-time
+        # names its getattr() takes, in a loop over the list dir() makes of them)
+        anyx = self.static_type(dx) == "dyn" if dx.kind == "name" else self.dyn_policy(self.line) and self.dry(dx) == "dyn"
+        return None if anyx else []
     return None
 
 
@@ -1648,19 +1949,17 @@ def gen_refl_fields_table(self, c: str) -> str:
             flag = ci.fflag[fl] if fl in ci.fflag and c + "." + fl not in self.cvars else -1
             t.items.append(Val(str(flag), "int"))
         self.consts.append(t)
-        d.refs[4] = t.name
-        d.items[2] = Val(str(len(order)), "int")
+        self.set_refl(d, 4, t.name, 2, Val(str(len(order)), "int"))
     return rec
 
 
 def gen_refl_layout_record(self, c: str) -> str:
     # the record of exact class c itself (refl_record names a specialization by its template's,
-    # the class CPython has; a field table belongs to the specialization's own layout)
-    if c in self.classes and self.classes[c].origin != "":
+    # the class CPython has, and _FlagType by EnumType; a field table belongs to c's own layout)
+    if c in self.classes and (self.classes[c].origin != "" or enum_type_of(self, c) != c):
         name = "@pys.refl.c." + c
         if name not in self.reflrecs:
-            self.refl_record(self.classes[c].origin)
-            base = self.reflrecs["@pys.refl.c." + self.classes[c].origin]
+            base = self.reflrecs[self.refl_record(c)]
             d = Data("classrec", name)
             d.refs = [base.refs[0], base.refs[1], base.refs[2], "null", "null"]
             d.items = [base.items[0], Val("0", "int"), Val("0", "int")]
@@ -1737,6 +2036,7 @@ class RText:
         self.o = o
         self.known = known  # (o is a template's parameter whose argument is no None)
         self.sel = ""  # getattr: the slot of the arm taken (refl_lookup)
+        self.attr = False  # vars: written x.__dict__ (an Any x's error is AttributeError: dyn_vars)
         self.arms: list[RArm] = []
 
 
@@ -1768,6 +2068,11 @@ def gen_refl_defer(self, n: Node) -> Val:
     if x is not None:
         o = self.refl_dict_operand(n, x)
         r = RText("vars", o, True)
+        r.attr = n.kind == "attr"
+        if o.t == "dyn":
+            # (an Any value without a __dict__ raises as it is evaluated, before the arguments after
+            # it are; its text is made from its attributes as its consumer converts it)
+            self.dyn_vars(o, r.attr)
     else:
         r = self.refl_lookup(n)
     self.refltexts.append(r)
@@ -1778,6 +2083,8 @@ def gen_refl_finish(self, v: Val, conv: str) -> Val:
     # the text of deferred value v (refl_defer): str() of it (conv "str"), or repr() ("repr")
     r = self.refltexts[int(v.v)]
     if r.kind == "vars":
+        if r.o.t == "dyn":
+            return self.repr(self.dyn_vars(r.o, r.attr))  # (an Any value's: a copy of its attributes now)
         return self.refl_vars_text(r.o, r.known)
     return self.refl_lookup_text(r, conv)
 
@@ -1786,6 +2093,10 @@ def gen_refl_dict_operand(self, n: Node, x: Node) -> Val:
     # the object of vars(x) or x.__dict__ (n), evaluated: None raises CPython's error there, and
     # each class it may have must have a __dict__ whose order is known (refl_dict_order)
     o = self.expr(x, "")
+    if o.t == "dyn" and refl_named_class(self, x):
+        self.err(f"vars() argument must have __dict__ attribute: of a {typestr('type[' + x.s + ']')}, it is not supported (#486)")
+    if o.t == "dyn":
+        return o  # (an Any value's object: its dispatcher checks it, dyn_vars)
     known = self.knownobj(x)
     if o.t == "exc" or (o.t in self.classes and self.classes[o.t].exc != ""):
         self.err("vars() and __dict__ of an exception object are not supported (#486)")
@@ -1810,6 +2121,8 @@ def gen_refl_unroll_dict(self, n: Node, d: Node, x: Node, m: str) -> None:
     tgt = n.kids[0]
     body = n.kids[2].kids
     o = self.refl_dict_operand(d, x)
+    if o.t == "dyn":
+        self.err("a loop over vars() or __dict__ of an Any value is not supported: loop over a copy, dict(vars(x)) (#489)")
     if refl_scoped(n.kids[2]):
         self.err("a loop over vars() or __dict__ whose body defines a function, lambda or class is not supported (#486)")
     leaves = self.refl_split(o, True)
@@ -1945,6 +2258,10 @@ def gen_refl_dir(self, x: Node) -> Val:
     # class it may have; a field __init__ may leave unassigned is listed where its flag is set
     o = self.expr(x, "")
     known = self.knownobj(x)
+    if o.t == "dyn" and refl_named_class(self, x):
+        self.err(f"dir() of a {typestr('type[' + x.s + ']')} is not supported (#486)")
+    if o.t == "dyn":
+        return self.dyn_dir(o)  # (by its box's exact class: dynamic.py)
     if o.t == "exc" or (o.t in self.classes and self.classes[o.t].exc != "") or o.t == "file" or o.t.startswith("fn[") or o.t.startswith("callable["):
         self.err(f"dir() of a {typestr(o.t)} is not supported (#486)")
     vals: list[Val] = []
@@ -1952,23 +2269,39 @@ def gen_refl_dir(self, x: Node) -> Val:
     end = self.label()
     for lf in self.refl_split(o, known):
         self.place(lf.label)
-        names = self.refl_dir_names(lf.c)
-        r = self.rt("pys_list_new", "ptr", [f"i64 {len(names)}"], t="list[str]")
-        for nk in names:
-            if lf.c in self.classes and not self.refl_listed(lf.c, nk):
-                yes = self.label()
-                no = self.label()
-                self.cbr(self.mem_load(Val(self.fgep(lf.v, self.classes[lf.c].fflag[nk[0]]), "&bool")).v, yes, no)
-                self.place(yes)
-                self.list_write("list.append", [Val(r, "list[str]"), Val(self.to_slot(Val(self.sconst(nk[0]), "str")), "*str")])
-                self.br(no)
-                self.place(no)
-            else:
-                self.list_write("list.append", [Val(r, "list[str]"), Val(self.to_slot(Val(self.sconst(nk[0]), "str")), "*str")])
-        vals.append(Val(r, "list[str]"))
+        vals.append(refl_dir_list(self, lf.c, lf.v))
         blocks.append(self.cur)
         self.br(end)
     return self.refl_phi(vals, blocks, end, "dir()")
+
+
+def refl_dir_list(self, c: str, v: Val) -> Val:
+    # dir() of value v of exact type c: a new list of its names (refl_dir_names), a field __init__
+    # may leave unassigned where its flag is set
+    names = self.refl_dir_names(c)
+    r = self.rt("pys_list_new", "ptr", [f"i64 {len(names)}"], t="list[str]")
+    for nk in names:
+        if c in self.classes and not self.refl_listed(c, nk):
+            yes = self.label()
+            no = self.label()
+            self.cbr(self.mem_load(Val(self.fgep(v, self.classes[c].fflag[nk[0]]), "&bool")).v, yes, no)
+            self.place(yes)
+            self.list_write("list.append", [Val(r, "list[str]"), Val(self.to_slot(Val(self.sconst(nk[0]), "str")), "*str")])
+            self.br(no)
+            self.place(no)
+        else:
+            self.list_write("list.append", [Val(r, "list[str]"), Val(self.to_slot(Val(self.sconst(nk[0]), "str")), "*str")])
+    return Val(r, "list[str]")
+
+
+def refl_dir_ok(self, c: str) -> bool:
+    # can dir() list the names of an object of exact type c without an error: those of the classes
+    # refl_supported takes (an Any value's dir(), which has no compile-time error to give, raises
+    # NotImplementedError for another)
+    if c not in self.classes:
+        return True
+    ci = self.classes[c]
+    return not (ci.exc != "" or c in self.nts or c.startswith(ITERS + "$") or c == RANGEC or c == COMPLEXC or self.iterabc_derived(c) or ci.mod in GLUE or opaque_class(ci, self.libdir) or ci.bad != "")
 
 
 def gen_refl_dir_of(self, it: Node) -> Node | None:
@@ -1988,10 +2321,11 @@ def gen_refl_dict_copy(self, d: Node) -> Val:
         self.err("internal error: refl_dict_copy of no __dict__")
         return Val("", "")
     o = self.refl_dict_operand(d, x)
+    if o.t == "dyn":
+        return self.dyn_vars(o, d.kind == "attr")  # (an Any value's: a dict of Any values)
     leaves = self.refl_split(o, True)
     types: list[Val] = []
     for lf in leaves:
-        ci = self.classes[lf.c]
         for fl in self.refl_dict_order(lf.c):
             types.append(Val("", self.field_type(lf.c, fl)))
     vt = self.refl_join(types, f"the values of vars() of {typestr(o.t)}") if len(types) > 0 else "int"
@@ -2001,27 +2335,33 @@ def gen_refl_dict_copy(self, d: Node) -> Val:
     end = self.label()
     for lf in leaves:
         self.place(lf.label)
-        ci = self.classes[lf.c]
-        ov = Val(lf.v.v, lf.c)
-        r = self.expr(mk("dict", "", self.line, []), dt)
-        for fl in self.refl_dict_order(lf.c):
-            nxt = ""
-            if fl in ci.fflag and lf.c + "." + fl not in self.cvars:
-                # (a field __init__ may leave unassigned: where its flag is set)
-                go = self.label()
-                nxt = self.label()
-                self.cbr(self.mem_load(Val(self.fgep(ov, ci.fflag[fl]), "&bool")).v, go, nxt)
-                self.place(go)
-            kv = targs(dt)  # (["dyn", "dyn"] where the values are Any values or containers: ctype)
-            v = self.list_hold(self.getfield(ov, self.field(ov, fl), fl, True), kv[1])  # (a tuple of ints as the dict holds it, a promoting int as a dict of ints does: bigints.py)
-            self.dict_store(r.v, self.to_slot(self.store_key(Val(self.sconst(refl_field_name(ci, fl, self.libdir)), "str"), kv[0])), v, kv)
-            if nxt != "":
-                self.br(nxt)
-                self.place(nxt)
+        r = refl_vars_into(self, Val(lf.v.v, lf.c), dt)
         vals.append(r)
         blocks.append(self.cur)
         self.br(end)
     return self.refl_phi(vals, blocks, end, "vars()")
+
+
+def refl_vars_into(self, ov: Val, dt: str) -> Val:
+    # a new dict of type dt of the attributes object ov (of its exact class) has now, in the order
+    # of its __dict__ (refl_dict_order): for a copy of vars(), and an Any value's (dyn_vars)
+    ci = self.classes[ov.t]
+    r = self.expr(mk("dict", "", self.line, []), dt)
+    for fl in self.refl_dict_order(ov.t):
+        nxt = ""
+        if fl in ci.fflag and ov.t + "." + fl not in self.cvars:
+            # (a field __init__ may leave unassigned: where its flag is set)
+            go = self.label()
+            nxt = self.label()
+            self.cbr(self.mem_load(Val(self.fgep(ov, ci.fflag[fl]), "&bool")).v, go, nxt)
+            self.place(go)
+        kv = targs(dt)  # (["dyn", "dyn"] where the values are Any values or containers: ctype)
+        v = self.list_hold(self.getfield(ov, self.field(ov, fl), fl, True), kv[1])  # (a tuple of ints as the dict holds it, a promoting int as a dict of ints does: bigints.py)
+        self.dict_store(r.v, self.to_slot(self.store_key(Val(self.sconst(refl_field_name(ci, fl, self.libdir)), "str"), kv[0])), v, kv)
+        if nxt != "":
+            self.br(nxt)
+            self.place(nxt)
+    return r
 
 
 def gen_refl_dict_format(self, d: Node, keys: list[str], fmt: str, what: str) -> Val:
@@ -2032,6 +2372,9 @@ def gen_refl_dict_format(self, d: Node, keys: list[str], fmt: str, what: str) ->
     if x is None:
         return Val("", "")
     o = self.refl_dict_operand(d, x)
+    if o.t == "dyn":
+        self.err(f"{what} formatting of vars() or __dict__ of an Any value is not supported: format a copy, dict(vars(x)) (#489)")
+        return Val("", "")
     vals: list[Val] = []
     blocks: list[str] = []
     end = self.label()
@@ -2181,6 +2524,8 @@ def gen_refl_dc_class(self, x: Node, what: str) -> str:
 
 def gen_refl_dc_check(self, t: str, what: str) -> str:
     # the dataclass of an object of static type t, for what(): one class
+    if t == "dyn":
+        self.err(f"{what}() of an Any value is not supported: narrow it to its dataclass with isinstance() first (#486)")
     cs = self.refl_concrete(t)
     if len(cs) > 1 and what != "fields" and unopt(t) in self.classes and len([c for c in cs if not self.is_dc(c)]) == 0:
         return unopt(t)  # (a dataclass hierarchy's base: its copies dispatch, see refl_dc_copy)
@@ -2389,6 +2734,8 @@ def gen_refl_dataclasses(self, name: str, args: list[Node]) -> Val:
             self.class_ready(args[0])
             return Val("true" if self.is_dc(args[0].s) and args[0].s not in self.nts else "false", "bool")
         v = self.expr(args[0], "")
+        if v.t == "dyn":
+            return self.dyn_is_dataclass(v)  # (an Any value's class is known at run time: dynamic.py)
         cs = self.refl_concrete(v.t)
         yes = [c for c in cs if c in self.classes and self.is_dc(c) and c not in self.nts]
         if len(yes) == 0:
@@ -2419,7 +2766,7 @@ def gen_refl_union_str(self, v: Val, m: str) -> Val:
     for lf in self.refl_split(v):
         self.place(lf.label)
         self.narrowed = dict(narrow)
-        r = Val(self.sconst("None"), "str") if lf.c == "None" else self.obj_str(lf.v, m)
+        r = Val(self.sconst("None"), "str") if lf.c == "None" else self.repr(lf.v) if self.bkind(lf.c) != "" and m == "__repr__" else self.to_str(lf.v) if self.bkind(lf.c) != "" else self.obj_str(lf.v, m)
         if not self.term:
             vals.append(r)
             blocks.append(self.cur)
@@ -2457,23 +2804,45 @@ def gen_refl_names_table(self, c: str) -> str:
             t.refs.append(self.sconst(nk[0]))
             t.items.append(Val(str(KINDS.find(nk[1]) + 1), "int"))
         self.consts.append(t)
-        d.refs[3] = t.name
-        d.items[1] = Val(str(len(names)), "int")
+        self.set_refl(d, 3, t.name, 1, Val(str(len(names)), "int"))
     return rec
 
 
 def gen_refl_runtime_name(self, a: Node, what: str) -> Val:
-    # a run-time attribute name, which must be a str (CPython raises TypeError for another type)
+    # a run-time attribute name, which must be a str (CPython raises TypeError for another type);
+    # one held in Any is checked once the call's other arguments are evaluated (refl_name_str)
     v = self.expr(a, "str")
-    if v.t != "str":
+    if v.t != "str" and v.t != "dyn":
         self.err(f"{what}(): attribute name must be string, not '{typestr(v.t)}'")
     return v
+
+
+def refl_name_str(self, v: Val) -> Val:
+    # a run-time attribute name held in Any, once every argument of the call is evaluated, as
+    # CPython's hasattr(), getattr() and setattr() check it: its str, else their TypeError
+    if v.t != "dyn":
+        return v
+    ok = self.label()
+    bad = self.label()
+    self.cbr(self.dyn_test(v, ["str"]), ok, bad)
+    self.place(bad)
+    msg = self.concat([Val(self.sconst("attribute name must be string, not '"), "str"), self.dyn_type_name(v), Val(self.sconst("'"), "str")])
+    self.raise_("TypeError", msg.v)
+    self.place(ok)
+    return self.dyn_payload(v, "str")
 
 
 def gen_refl_find(self, c: str, name: Val) -> str:
     # the index of name in the name table of exact type c's record, or -1
     rec = self.refl_names_table(c)
     return self.rt("pys_refl_find", "i64", [f"ptr {rec}", f"ptr {name.v}"])
+
+
+def refl_named_class(self, x: Node) -> bool:
+    # is x the name of a class of the program: its class object, which a dynamic module holds as
+    # an Any value, where typed code's dir(), vars() and run-time hasattr()/setattr() reject it;
+    # their Any paths, made for objects, keep that rejection
+    return x.kind == "name" and x.s in self.classes and x.s not in self.ltype
 
 
 def gen_refl_hasattr(self, args: list[Node]) -> Val:
@@ -2483,7 +2852,11 @@ def gen_refl_hasattr(self, args: list[Node]) -> Val:
     self.refl_args("hasattr", args, 2, 2)
     o = self.expr(args[0], "")
     known = self.knownobj(args[0])
-    nv = self.refl_runtime_name(args[1], "hasattr")
+    nv = refl_name_str(self, self.refl_runtime_name(args[1], "hasattr"))
+    if o.t == "dyn" and refl_named_class(self, args[0]):
+        self.err(f"hasattr() of a {typestr('type[' + args[0].s + ']')} with a name only the run time knows is not supported (#489)")
+    if o.t == "dyn":
+        return self.dyn_attr_runtime("has", o, nv, Val("", ""))  # (the name's dispatcher: dynamic.py)
     if o.t == "exc" or (o.t in self.classes and self.classes[o.t].exc != ""):
         self.err("hasattr() of an exception object is not supported (#489)")
     vals: list[Val] = []
@@ -2613,7 +2986,7 @@ def refl_arm_read(self, r: RText, arm: RArm, lookup: Node, catch: bool, end: str
     # and the arm selected; where catch, in a try block of its own, whose AttributeError selects
     # the default (arm 0)
     if catch and not self.eh:
-        raise NeedSliceEH()
+        self.err("internal error: exception handling is off, which Gen.program decides from the program before it compiles any code")
     cc = self.stop_catch() if catch else None
     outer = self.handler
     if cc is not None:
@@ -2654,10 +3027,19 @@ def gen_refl_lookup(self, n: Node) -> RText:
     known = self.knownobj(args[0])
     nv = self.refl_runtime_name(args[1], "getattr")
     d = self.expr(args[2], "") if len(args) == 3 else Val("", "")
+    nv = refl_name_str(self, nv)
     if o.t == "exc" or (o.t in self.classes and self.classes[o.t].exc != ""):
         self.err("getattr() of an exception object is not supported (#489)")
     r = RText("getattr", o, known)
     r.sel = self.alloca("int", "")
+    if o.t == "dyn":
+        # (an Any object's attribute, an Any value found now, whose text is made as a default's is)
+        arm = RArm(0, "", "d", "")
+        arm.t = "dyn"
+        arm.slot = refl_runtime_getattr(self, o, nv, d).v
+        r.arms.append(arm)
+        self.mstore("int", "0", r.sel)
+        return r
     if d.t != "":
         r.arms.append(RArm(0, "", "d", ""))
         r.arms[0].t = d.t
@@ -2815,6 +3197,11 @@ def gen_refl_setattr_runtime(self, args: list[Node]) -> Val:
     known = self.knownobj(args[0])
     nv = self.refl_runtime_name(args[1], "setattr")
     v = self.expr(args[2], "")
+    nv = refl_name_str(self, nv)
+    if o.t == "dyn" and refl_named_class(self, args[0]):
+        self.err(f"setattr() of a {typestr('type[' + args[0].s + ']')} with a name only the run time knows is not supported (#489)")
+    if o.t == "dyn":
+        return self.dyn_attr_runtime("set", o, nv, v)  # (the name's dispatcher: dynamic.py)
     if o.t == "exc" or (o.t in self.classes and self.classes[o.t].exc != ""):
         self.err("setattr() of an exception object is not supported (#489)")
     end = self.label()
@@ -3362,6 +3749,21 @@ def gen_enum_view(self, c: str, line: int) -> Node:
     if g not in self.gtypes and g not in self.mvars:
         self.err(f"enum class {short(c)} without members cannot be used as a value (classes are not values: an enum class with members is its EnumType object)")
     return mk("name", g, line, [])
+
+
+def gen_enum_viewed(self, t: str) -> bool:
+    # is t an enum class whose objects are its members, the class as a value its EnumType object
+    # (enum_view): one with members, which no class derives from, and its module binds that object
+    if t not in self.classes or self.classes[t].node.line not in ENUMCLASSES or t in self.tmpl:
+        return False
+    g = t[: t.rfind("$") + 1] + "_pys_enum_" + t[t.rfind("$") + 1 :]
+    return (g in self.gtypes or g in self.mvars) and all(c.name == t or not self.derives(c.name, t) for c in self.classes.values())
+
+
+def gen_enum_typed(self, t: str) -> bool:
+    # is every class that an object of static type t may be an enum class (None aside)
+    cs = self.refl_concrete(t)
+    return len(cs) > 0 and all(c in self.classes and self.classes[c].node.line in ENUMCLASSES and c not in self.tmpl for c in cs)
 
 
 def gen_enum_view_class(self, t: str) -> str:

@@ -16,13 +16,13 @@ from src.pystachy_compiler.syntax import Node
 ROOT = Path(__file__).resolve().parents[1]
 # Source-line metadata is emitted after LLVM lowering, and aot_runtime.py rewrites the optimized
 # runtime module for AOT links (see src/README.md).
-BACKENDS = {"lowering.py", "lower_module.py", "llvm_abi.py", "source_lines.py", "aot_runtime.py"}
+BACKENDS = {"lowering.py", "lower_module.py", "llvm_abi.py", "llvm_state.py", "source_lines.py", "aot_runtime.py"}
 
 
 class ModuleLoweringTests(unittest.TestCase):
     def test_completed_functions_keep_one_output_chunk_without_rewriting_prior_output(self):
         g = Gen()
-        output = g.out
+        output = g.llvm.out
         output.append("; earlier output\n; preserved in order")
         expected = output.copy()
         for name in ("first", "second"):
@@ -31,7 +31,7 @@ class ModuleLoweringTests(unittest.TestCase):
             fn.blocks[0].code = [Ins("ret.none", "", "")]
             g.lower(fn)
             expected.append(f"define internal void @{name}() {{\nentry:\n  ret void\n}}")
-            self.assertIs(g.out, output)
+            self.assertIs(g.llvm.out, output)
             self.assertEqual(output, expected)
         llvm = g.lower_module()
         self.assertIn("\n".join(expected) + "\n", llvm)
@@ -44,11 +44,11 @@ class ModuleLoweringTests(unittest.TestCase):
                 g = Gen()
                 g.rtmode = mode == "runtime"
                 g.ext = "probe" if mode == "extension" else ""
-                g.out = body.copy()
+                g.llvm.out = body.copy()
                 with patch.object(Gen, "pyext", return_value=extension):
                     llvm = g.lower_module()
                     self.assertEqual(g.lower_module(), llvm)
-                self.assertEqual(g.out, body)
+                self.assertEqual(g.llvm.out, body)
                 self.assertEqual(llvm.count("\n".join(body) + "\n"), 1)
                 self.assertTrue(llvm.endswith("\n"))
                 self.assertFalse(llvm.endswith("\n\n"))
@@ -81,11 +81,11 @@ class ModuleLoweringTests(unittest.TestCase):
                     if isinstance(node, ast.Constant) and isinstance(node.value, str):
                         self.assertIsNone(declaration.search(node.value),
                                           f"LLVM module template at {path.name}:{node.lineno}")
-                    if (isinstance(node, ast.Attribute) and node.attr == "out"
-                            and isinstance(node.value, ast.Name) and node.value.id == "self"):
-                        # Gen owns the backend output buffer; only lowering may write it.
-                        self.assertEqual(path.name, "gen.py",
-                                         f"backend output access at {path.name}:{node.lineno}")
+                    if isinstance(node, ast.Attribute) and node.attr == "llvm":
+                        # Gen constructs its backend owner; frontend operations cannot
+                        # read, mutate or pass that state to another stage.
+                        self.assertTrue(path.name == "gen.py" and isinstance(node.ctx, ast.Store),
+                                        f"backend state access at {path.name}:{node.lineno}")
 
     def test_frontend_records_native_globals_and_structured_constants(self):
         source = '''from typing import Callable

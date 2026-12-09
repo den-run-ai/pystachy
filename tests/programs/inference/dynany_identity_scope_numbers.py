@@ -1,6 +1,7 @@
-# Deliberately no dynamic-any directive: this module's numbers cross into scopelib, which opts in
-# and keeps them as Any values: a binding passed twice is one object there
-# (docs/dynamic-any.md#identity-scope).
+# Every module of a program that uses dynamic Any tracks numeric identity
+# (docs/dynamic-any.md#identity-scope): a number keeps its object across modules, as in CPython.
+# No dynamic-any directive: this module's numbers reach scopelib, which opts in and keeps them
+# as Any values: a binding passed twice is one object there.
 import scopelib
 
 
