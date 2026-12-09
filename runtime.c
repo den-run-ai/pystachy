@@ -1349,63 +1349,23 @@ I pys_float_is_integer(double d) {          /* below 2**52 in magnitude, d is wh
 }
 /* int() and float() of a string follow Python's grammar (whitespace around the number, a sign,
    digits with single underscores between them, 0x/0o/0b prefixes), not strtoll/strtod's */
-static void repr_str(Buf *b, Str *s);
 static _Noreturn NOMERGE void failf(const char *f, ...);
 I pys_f2i(double d);
-static _Noreturn NOMERGE void badlit(const char *what, I base, Str *s) {   /* int() (base >= 0) shows at most 200 */
-  Buf b = {0}; char t[64]; I r, k = 0, cp;                          /* characters of the repr (%.200R) */
-  put(&b, what, strlen(what));
-  if (base >= 0) put(&b, t, snprintf(t, 64, " with base %lld", (long long)base));
-  put(&b, ": ", 2); r = b.n; repr_str(&b, s);
-  if (base >= 0) for (I i = r; i < b.n; i += u8char(b.p + i, b.n - i, &cp)) if (k++ == 200) { b.n = i; break; }
-  put(&b, "", 1); pys_fail(b.p);
-}
 static int digitv(char c) { return c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'z' ? (c | 32) - 'a' + 10 : 99; }
 static int aws(unsigned char c) { return c == ' ' || (c >= 9 && c <= 13); }   /* int()/float() strip only these */
-static const int32_t decruns[] = {      /* Unicode 15.1 (CPython 3.13): first of each run of decimal digits 0-9 */
-  0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66,
-  0xde6, 0xe50, 0xed0, 0xf20, 0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80, 0x1a90,
-  0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620, 0xa8d0, 0xa900, 0xa9d0, 0xa9f0, 0xaa50, 0xabf0, 0xff10,
-  0x104a0, 0x10d30, 0x11066, 0x110f0, 0x11136, 0x111d0, 0x112f0, 0x11450, 0x114d0, 0x11650, 0x116c0, 0x11730,
-  0x118e0, 0x11950, 0x11c50, 0x11d50, 0x11da0, 0x11f50, 0x16a60, 0x16ac0, 0x16b50, 0x1d7ce, 0x1d7d8, 0x1d7e2,
-  0x1d7ec, 0x1d7f6, 0x1e140, 0x1e2f0, 0x1e4f0, 0x1e950, 0x1fbf0,
-};
-static int aspace(I c) { return c == ' ' || (c >= 9 && c <= 13) || (c >= 28 && c <= 31); }
-static int uspace(I cp) {              /* str.isspace() (Unicode 15.1, CPython 3.13): ASCII's and these (runtime.py's uspace) */
-  return cp < 0x80 ? aspace(cp) : cp == 0x85 || cp == 0xA0 || cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200A) ||
-                                  cp == 0x2028 || cp == 0x2029 || cp == 0x202F || cp == 0x205F || cp == 0x3000;
-}
-static Str *asciinum(Str *s) {         /* CPython's first step for int()/float() of a non-ASCII string: a
-                                          Unicode space becomes ' ', a decimal digit its ASCII digit, and
-                                          any other character '?', where the text then ends */
-  I i = 0;
-  while (i < s->len && !(s->s[i] & 0x80)) i++;
-  if (i == s->len) return s;
-  Buf b = {0}; put(&b, s->s, i);
-  while (i < s->len) {                 /* the characters u8char sees: a lone byte is chr() of it, as in CPython */
-    I cp, n = u8char(s->s + i, s->len - i, &cp);
-    if (cp < 0x80) { put(&b, s->s + i++, 1); continue; }
-    char o = '?';
-    if (uspace(cp)) o = ' ';
-    for (I r = 0; o == '?' && r < (I)(sizeof decruns / sizeof *decruns); r++)
-      if (cp >= decruns[r] && cp < decruns[r] + 10) o = (char)('0' + cp - decruns[r]);
-    put(&b, &o, 1);
-    if (o == '?') break;
-    i += n;
-  }
-  return done(&b);
-}
-/* int(s, base) reads its digits in runtime.py (pys_int_str), which calls these two: for the ASCII
-   form of a str that has other characters, and for the error of a str that is no int, whose
-   message holds the str's repr */
-Str *pys_num_ascii(Str *s) { return asciinum(s); }
-_Noreturn NOMERGE void pys_int_badlit(Str *s, I base) { badlit("ValueError: invalid literal for int()", base, s); }
+/* int(s, base) reads its digits in runtime.py (pys_int_str). runtime.py also gives the two steps
+   that float() and mpz/'s int() past 64 bits share with it: the ASCII form of a str that has
+   other characters (pys_num_ascii, an ASCII str itself), and the error for a str that is no
+   number, whose message holds the str's repr (pys_int_badlit, pys_float_badlit) */
+Str *pys_num_ascii(Str *s);
+_Noreturn NOMERGE void pys_int_badlit(Str *s, I base);
+_Noreturn NOMERGE void pys_float_badlit(Str *s);
 I pys_int_str(Str *s, I base);
 /* Explicit arbitrary-precision integers; ordinary int keeps its checked i64 ABI. */
 #include "mpz/mpz.c"
 
 double pys_float_str(Str *s) {
-  Str *t = asciinum(s);
+  Str *t = pys_num_ascii(s);
   const char *p = t->s, *e = t->s + t->len;
   while (p < e && aws(*p)) p++;
   while (e > p && aws(e[-1])) e--;
@@ -1426,9 +1386,9 @@ double pys_float_str(Str *s) {
     }
     if (c == '.' || c == 'e' || c == 'E' ||
         ((c == '+' || c == '-') && q > p && (q[-1] | 32) == 'e')) { prev = 0; continue; }
-    badlit("ValueError: could not convert string to float", -1, s);
+    pys_float_badlit(s);
   }
-  if (!special && !digits) badlit("ValueError: could not convert string to float", -1, s);
+  if (!special && !digits) pys_float_badlit(s);
   const char *parse = p, *limit = e;
   Buf b = {0};
   if (underscores) {
@@ -1447,7 +1407,7 @@ double pys_float_str(Str *s) {
   /* Direct only when e is the real string terminator. All bytes up to it were
      validated above; Str owns that terminator even for embedded/sliced text. */
   char *end; double v = fstrtod(parse, &end);
-  if (end != limit) badlit("ValueError: could not convert string to float", -1, s);
+  if (end != limit) pys_float_badlit(s);
   if (special && *p == '-') v = copysign(v, -1.0);   /* (musl's strtod, WASI's C library, drops the sign of "-nan"
                                                      that CPython and glibc keep) */
   return v;

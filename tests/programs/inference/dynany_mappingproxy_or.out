@@ -1,0 +1,22 @@
+7 4 {'b': 3, 'c': 4, 'd': 5}
+{'a': 1, 'b': 3, 'c': 4}
+{'b': 2, 'c': 4, 'a': 1}
+{'a': 1, 'b': 2, 'z': 9}
+{'z': 9, 'a': 1, 'b': 2}
+{'a': 1, 'b': 2, 'q': 0}
+{'a': 1, 'b': 2, 1: 'one'}
+TypeError unsupported operand type(s) for |: 'dict' and 'int'
+TypeError unsupported operand type(s) for |: 'int' and 'dict'
+TypeError '|=' is not supported by mappingproxy; use '|' instead
+{'a': 1, 'b': 2}
+{'a': 1, 'b': 3, 'c': 4}
+{'b': 2, 'c': 4, 'a': 1}
+{'a': 1, 'b': 2, 'z': 9}
+{'a': 1, 'b': 2, 1: 'one'}
+TypeError unsupported operand type(s) for |: 'dict' and 'int'
+TypeError unsupported operand type(s) for |: 'int' and 'dict'
+TypeError unsupported operand type(s) for |: 'dict' and 'NoneType'
+TypeError unsupported operand type(s) for |: 'str' and 'dict'
+TypeError unsupported operand type(s) for |: 'dict' and 'list'
+{'a': 1, 'b': 3, 'c': 4, 'e': 6} {'a': 1, 'b': 2} {'b': 3, 'c': 4}
+[exit 0]

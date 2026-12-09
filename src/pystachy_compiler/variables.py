@@ -16,6 +16,7 @@ from src.pystachy_compiler.analysis import (
     lambda_flags,
     local_names,
     nested_defs,
+    none_display,
     none_sites,
     only_none,
     scope_binds,
@@ -1931,7 +1932,20 @@ def gen_fill(self, n: Node, m: str, args: list[Node], want: str = "") -> Val:
                 self.err(f"cannot infer the type of '{short(name)}', a list of None so far, from the items of a generator: annotate it ({short(name)}: list[T | None] = ...)")
             self.refine(name, self.listcomp(args[0], "", "", o.v).t)
             return Val("null", "None")
-        v = self.as_list(self.consume(args[-1], ""), "extend") if m == "extend" else self.expr(args[-1], "")
+        v = self.consume(args[-1], "") if m == "extend" else self.expr(args[-1], "")
+        if m == "extend" and is_gen(v.t) and NONE_ITEM not in o.t:
+            # (a generator's items as it yields them, as a generator expression's above: #1841; into
+            # a list of None so far, a list of its items first, below, whose type none_extend widens)
+            it = mk("name", "__item", self.line, [])
+            self.refine(name, self.listcomp(mk("listcomp", "gen", self.line, [it, made_var("__item", self.line), self.owned_node(v)]), "", "", o.v).t)
+            return Val("null", "None")
+        if m == "extend" and is_gen(v.t) and self.obj_into(v, o, "list", name):
+            return Val("null", "None")  # (into a list of None so far: its items as it yields them, obj_into)
+        if m == "extend":
+            obj = v.t in self.classes  # (an object's items as it gives them where it can: obj_into)
+            v = self.as_list(v, "extend", o if obj else None, "list", name)
+            if obj and v.t == "None":
+                return v
         if m == "extend" and not is_list(v.t):
             self.err(f"cannot extend a list with {v.t}")
         nones = NONE_ITEM in o.t
@@ -1964,7 +1978,21 @@ def gen_fill(self, n: Node, m: str, args: list[Node], want: str = "") -> Val:
         self.refine(name, self.listcomp(args[0], "", "", o.v, None, "set").t)
         return Val("null", "None")
     if is_set(o.t) and m == "update" and len(args) == 1 and args[0].kind != "kw":
-        v = self.siter(args[0], "", "set.update()")
+        if none_display(args[0]) == "list":
+            v = self.siter(args[0], "", "set.update()")
+        else:
+            v = self.consume(args[0], "")
+            if is_gen(v.t):
+                # (a generator's items as it yields them, as a generator expression's above: #1841)
+                it = mk("name", "__item", self.line, [])
+                self.refine(name, self.listcomp(mk("listcomp", "gen", self.line, [it, made_var("__item", self.line), self.owned_node(v)]), "", "", o.v, None, "set").t)
+                return Val("null", "None")
+            if unopt(v.t) in self.classes and unopt(v.t) not in self.nts:
+                # (an object's items as it gives them where it can: obj_into)
+                v = self.as_list(self.unwrap(v, "TypeError: 'NoneType' object is not iterable"), "set", o, "set", name)
+                if v.t == "None":
+                    return v
+            v = self.sitems(v, "", "set.update()", "")
         self.refine(name, self.ctype("set", [self.iter_elem(v.t)]))
         self.supdate(o.v, v, selem(self.qtype(name)))
         return Val("null", "None")

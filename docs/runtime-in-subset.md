@@ -40,11 +40,14 @@ in `runtime.c`.
 the last digit. Its arithmetic wraps where it cannot overflow, so it raises nothing but
 the allocator's `MemoryError` and keeps the effects it had in C. `int(str, base)`
 gathers the value below zero, where `-2**63` has room, and decides whether a digit fits
-from one division for each call. Two steps remain in `runtime.c`: `pys_num_ascii` gives
-the ASCII form of a string that has other characters, from the table of decimal digits,
-and `pys_int_badlit` raises the error for a string that is no integer, whose message
-holds the string's `repr()`. `float(str)` and the arbitrary-precision parser in
-`mpz/mpz.c` use the same two steps.
+from one division for each call. `pys_num_ascii` first gives a string that has other
+characters its ASCII form: a Unicode space becomes a space and a decimal digit its ASCII
+digit. Unicode assigns decimal digits only in runs of ten, from 0 to 9, so a digit's value
+is its distance from the first of the digits that lead up to it, which the table of
+Unicode properties (`pys_unicode_flags`) finds. `pys_int_badlit` and `pys_float_badlit`
+raise the error for a string that is no number, whose message holds the string's
+`repr()`, cut at 200 characters for `int()`. `float(str)`, which `runtime.c` reads with
+libc's `strtod`, and the arbitrary-precision parser in `mpz/mpz.c` call the same steps.
 
 `math.hypot` and `math.dist` are CPython's `vector_norm`. A first pass over the
 coordinates finds the largest and a second sums their scaled squares, so that no copy

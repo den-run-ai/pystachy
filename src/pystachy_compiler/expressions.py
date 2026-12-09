@@ -358,6 +358,11 @@ def gen_static(self, n: Node) -> int:
         if n.kids[0].s != "__pys_copy_is_object":
             return 1 if self.copy_own(t, n.kids[0].s == "__pys_deepcopy_is_own") == 1 else -1
         return 1 if t == "dyn" or unopt(t) in self.classes else 0
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_is_any" and len(n.kids) == 2 and n.kids[1].kind not in ["kw", "starred", "dstar"] and self.curfn.mod == "_pystachy_mappingproxy" and lib_source(self.curfn.node.line, self.libdir, "_pystachy_mappingproxy.py") and not self.bound("__pys_is_any"):
+        # (lib's test of an Any value, where builtins.py accepts it: in lib's proxy, with the name
+        # unbound and one positional argument; any other call of the name is an ordinary call)
+        t = self.static_type(n.kids[1], True)
+        return -1 if t == "" else 1 if t == "dyn" else 0
     if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "callable" and not self.bound("callable") and len(n.kids) == 2:
         t = self.static_type(n.kids[1], True)
         r = self.callable_type(t) if t != "" and t != "dyn" else -1

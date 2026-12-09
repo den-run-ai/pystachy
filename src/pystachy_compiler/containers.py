@@ -581,6 +581,10 @@ def gen_stake(self, o: Val, m: str, x: SetArg) -> Val:
         if m == "difference_update":
             self.rt("pys_set_shrink", "void", [f"ptr {o.v}"])
         return Val("", "")
+    if (x.gen.kind != "listcomp" or x.gen.s != "gen") and (m == "update" or m == "difference_update") and unopt(x.v.t) in self.classes and unopt(x.v.t) not in self.nts:
+        # (an object's items as it gives them where it can: obj_into)
+        v = self.as_list(self.unwrap(x.v, "TypeError: 'NoneType' object is not iterable"), "set", o, "set" if m == "update" else "discard")
+        return Val("", "") if v.t == "None" else self.sitems(v, selem(o.t), what, mode)
     if x.gen.kind != "listcomp" or x.gen.s != "gen":
         return self.sitems(x.v, selem(o.t), what, mode)
     if x.arg.split == "":

@@ -1,0 +1,15 @@
+<class 'enum.EnumType'> <class 'enum.EnumType'> <class 'enum.EnumType'>
+<class 'enum.EnumType'> <class 'enum.EnumType'> <class 'enum.EnumType'> <class 'enum.EnumType'>
+True True True
+False False True True
+True False
+True True False True True
+True True False
+<class 'type'> <class 'type'>
+meta meta True True
+True False 3
+EnumType EnumType enum
+EnumType EnumType int
+<class 'enum.EnumType'> <class 'int'> True
+<class 'enum.EnumType'> <class 'NoneType'>
+[exit 0]

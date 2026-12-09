@@ -2572,4 +2572,33 @@ def gen_drain(self, it: Val) -> Val:
     self.decide_hole(h.k, lt, False)
     return Val(res, lt)
 
+def gen_drain_into(self, it: Val, o: Val, kind: str) -> None:
+    # the items of iterator object it, as drain takes them, each appended to list o (kind "list"),
+    # added to set o ("set") or discarded from it ("discard") as __next__ returns it, as CPython's
+    # list.extend(), set.update() and set.difference_update() take them: those before a raise
+    # stay (#1841). They are what o holds, or T | None of them (obj_into)
+    c = self.stop_catch()
+    lc = self.label()
+    le = self.label()
+    self.fn.loops.append(Loop("while", lc, lc, lc, le))
+    self.place(lc)
+    v = self.next_in(it, c)
+    self.place(self.label())
+    if kind == "list":
+        lt = self.ctype("list", [v.t])
+        if lt != o.t and (not is_opt(elem(o.t)) or self.ctype("list", [unopt(elem(o.t))]) != lt):
+            self.err(f"expected {typestr(o.t)}, got {typestr(lt)}")  # (as the list of them would be: obj_into)
+        if lt != o.t:
+            v = self.coerce(v, elem(o.t))  # (into a list of None so far, of T | None: obj_into)
+        elif lt == "list[dyn]":
+            v = self.coerce(v, "dyn")  # (an Any container's box, which a list of them holds: ctype)
+        self.list_store(o, self.list_hold(v, v.t), "append")  # (a tuple of ints: held, bigints.py)
+    elif kind == "set":
+        self.set_store(o.v, self.set_coerce(v, selem(o.t)), selem(o.t))
+    else:
+        self.sdiscard(f"ptr {o.v}", v, selem(o.t))
+    self.br(lc)
+    self.stop_landing(c, le)
+    self.place(le)
+
 # ---- narrowing: optional locals known not to be None

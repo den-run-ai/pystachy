@@ -1,0 +1,15 @@
+11111111111111111111111112
+-999999999999999999999999999999
+725355491768777504823705
+0
+ValueError: invalid literal for int() with base 10: '999999999999999999999999999999²'
+121212121212121212121212
+ValueError: invalid literal for int() with base 10: '١__٢'
+33554431
+ValueError: invalid literal for int() with base 0: '٠7777777777777777777777777'
+ValueError: invalid literal for int() with base 10: 'ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé
+ValueError: invalid literal for int() with base 10: '111111111111111111111111111111\x00'
+ValueError: Exceeds the limit (4300 digits) for integer stri
+ValueError: invalid literal for int() with base 10: '١١١١١١١
+4300
+[exit 0]
