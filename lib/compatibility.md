@@ -712,10 +712,13 @@ the counts; a `defaultdict`'s also replaces `default_factory`).
   A dict on the left of `|` makes a defaultdict of the right operand's factory,
   as CPython's reflected method does
   ([test](../tests/programs/library/lib_collections_dict_or.py)). The constructor,
-  `update()`, `copy()`, `|` and `|=` take a dict's items, or another defaultdict's,
-  with the hashes that it stores, as CPython's `dict_merge` does, so that no key's
-  `__hash__` runs again ([test](../tests/programs/library/lib_collections_defaultdict_hashes.py));
-  an `Any` value's items go in key by key, each hashed.
+  `update()`, `copy()`, `|` and `|=` take the items of a dict of the defaultdict's key
+  and value types, or of another defaultdict's of them, with the hashes that it stores,
+  as CPython's `dict_merge` does, so that no key's `__hash__` runs again
+  ([test](../tests/programs/library/lib_collections_defaultdict_hashes.py)); the items
+  of a dict of other types (`int` values for `Optional[int]` ones) and of an `Any`
+  value go in key by key, each hashed
+  ([deviation](../tests/deviations/lib_collections_mapping_hashes.py)).
   The repr names a builtin class given to the constructor as CPython does, and
   other factories, and a class assigned to `default_factory` later, as
   `<function>`.

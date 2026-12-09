@@ -362,6 +362,11 @@ def gen_static(self, n: Node) -> int:
         # (lib's test of an Any value: builtins.py)
         t = self.static_type(n.kids[1], True)
         return -1 if t == "" else 1 if t == "dyn" else 0
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_same_type" and len(n.kids) == 3 and lib_prim(self, n, "collections", "collections/__init__.py"):
+        # (lib's test of two values of the same type, not Any: builtins.py)
+        t = self.static_type(n.kids[1], True)
+        u = self.static_type(n.kids[2], True)
+        return -1 if t == "" or u == "" else 1 if t == u and t != "dyn" else 0
     if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "callable" and not self.bound("callable") and len(n.kids) == 2:
         t = self.static_type(n.kids[1], True)
         r = self.callable_type(t) if t != "" and t != "dyn" else -1
