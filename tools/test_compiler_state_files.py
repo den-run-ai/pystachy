@@ -19,7 +19,7 @@ class FileStateTests(unittest.TestCase):
     # Preserve the surrounding test process: these tests intentionally leave a
     # completed or rejected compilation's discoveries visible between calls.
     def setUp(self):
-        self.roots = [diagnostics.FILES, diagnostics.DYNFILES, diagnostics.STATICFILES,
+        self.roots = [diagnostics.FILES, diagnostics.DYNFILES, diagnostics.OBJSTORE, diagnostics.STATICFILES,
                       diagnostics.INTFILES, diagnostics.INTSPANS, LAMBDAS, driver.RENAMED, driver.LIBS,
                       driver.LINKDL, GLUE, SPECSHOW, loader.ENUMCLASSES, loader.NESTED, loader.LOCALWHY]
         self.saved = [value.copy() for value in self.roots]
@@ -51,6 +51,8 @@ class FileStateTests(unittest.TestCase):
         diagnostics.FILES[:] = ["old-main.py", "old-import.py"]
         diagnostics.DYNFILES.clear()
         diagnostics.DYNFILES.update({0: True, 1: True, 5: True})
+        diagnostics.OBJSTORE.clear()
+        diagnostics.OBJSTORE.update({0: True})
         diagnostics.STATICFILES.clear()
         diagnostics.STATICFILES.update({0: True, 1: True, 5: True})
         diagnostics.INTFILES.clear()
@@ -69,6 +71,7 @@ class FileStateTests(unittest.TestCase):
         self.assertEqual(diagnostics.FILES, ["plain.py"])
         self.assertEqual(diagnostics.STATICFILES, {})
         self.assertEqual(diagnostics.DYNFILES, {})
+        self.assertEqual(diagnostics.OBJSTORE, {})
         self.assertEqual(diagnostics.INTFILES, {})
         self.assertEqual(diagnostics.INTSPANS, [])
         self.assertEqual(loader.ENUMCLASSES, {})
@@ -97,7 +100,7 @@ class FileStateTests(unittest.TestCase):
 
     def test_each_missing_reset_is_detected(self):
         source = textwrap.dedent(inspect.getsource(loader.Loader.program))
-        for reset in ("FILES.clear()", "DYNFILES.clear()", "STATICFILES.clear()",
+        for reset in ("FILES.clear()", "DYNFILES.clear()", "OBJSTORE.clear()", "STATICFILES.clear()",
                       "INTFILES.clear()", "INTSPANS.clear()", "ENUMCLASSES.clear()", "ORDERED.clear()",
                       "NESTED.clear()", "LOCALWHY.clear()"):
             with self.subTest(reset=reset):

@@ -38,9 +38,9 @@ STATICPRAGMA = "# pystachy: static"
 # whether a variable, field, result or item annotated object holds a Dyn box in the program
 # (declarations.py's ann, where no module need opt in): its values reach the runtime's dynamic
 # Any code, as an opt-in's do, so the program is not plain (driver.py's pys_plain). Set while
-# compiling, cleared where a load clears DYNFILES; an attempt that a later one replaces may
-# leave it set, which only keeps code that a plain program would drop
-OBJSTORE: list[bool] = [False]
+# compiling ({0: True}), cleared where a load clears DYNFILES and where an attempt restores the
+# load's tables, so each attempt starts without it
+OBJSTORE: dict[int, bool] = {}
 STATICBOTH = "'# pystachy: static' and '# pystachy: dynamic-any' cannot both apply to a module: static rejects the Any values that dynamic-any makes"
 
 
@@ -112,7 +112,7 @@ def dynamic_program() -> bool:
 
 def object_program() -> bool:
     # does a value annotated object hold a Dyn box in the program (OBJSTORE)
-    return OBJSTORE[0]
+    return len(OBJSTORE) > 0
 
 
 def int_program() -> bool:

@@ -2658,7 +2658,7 @@ def restore_tables(t: LoadedTables) -> None:
     ORDERED.update(t.ordered)
     DYNFILES.clear()
     DYNFILES.update(t.dynfiles)
-    OBJSTORE[0] = False
+    OBJSTORE.clear()
     STATICFILES.clear()
     STATICFILES.update(t.staticfiles)
     INTFILES.clear()
@@ -2806,7 +2806,7 @@ class Loader:
         LOCALWHY.clear()
         ORDERED.clear()
         DYNFILES.clear()
-        OBJSTORE[0] = False
+        OBJSTORE.clear()
         STATICFILES.clear()
         INTFILES.clear()
         INTSPANS.clear()
