@@ -86,7 +86,10 @@ FIELDS = ["tests/programs/classes/iterator_base.py",
           "tests/programs/library/lib_functools_wraps.py",
           "tests/programs/inference/dynany_identity_inert_internal.py",
           "tests/errors/classes/template_subclass_typevar.py",
-          "tests/programs/syntax/syntax_continuation_dedent.py"]
+          "tests/programs/syntax/syntax_continuation_dedent.py",
+          "tests/programs/classes/protocol_lookup.py",
+          "tests/programs/classes/protocol_generic.py",
+          "tests/errors/classes/protocol_attribute.py"]
 
 
 def body(name, path="src/pystachy_compiler/program.py", cls=""):
@@ -253,9 +256,12 @@ class Backout(unittest.TestCase):
         other = ["writes", "lambdas", "libs", "linkdl", "renamed", "own", "tvdefs"]
         self.assertEqual(assigned("gen_normalized", "n"), other + carried)
         self.assertEqual(assigned("__init__", "self", "src/pystachy_compiler/pipeline.py", "NormalizedProgram"), other + carried)
-        # (each as the mark has it; nts and recursive copied, as later stages add to them)
+        # (each as the mark has it; nts and recursive copied, as later stages add to them, and
+        # ifaces's records too, which calls mark used: interfaces.py's iface_copies)
         for st in body("gen_normal_carry"):
-            want = f"n.{st.targets[0].attr}" + (".copy()" if st.targets[0].attr in ("nts", "recursive") else "")
+            field = st.targets[0].attr
+            want = f"n.{field}" + (".copy()" if field in ("nts", "recursive") else "")
+            want = f"iface_copies(n.{field})" if field == "ifaces" else want
             self.assertEqual(ast.unparse(st.value), want)
 
 

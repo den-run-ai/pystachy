@@ -2,7 +2,7 @@
 from __future__ import annotations
 from src.pystachy_compiler.reflection import refl_needs_eh, refl_props
 from src.pystachy_compiler.builtin_bases import builtin_base
-from src.pystachy_compiler.analysis import all_imports, chk_names, collect, defines, module_anns, module_ints, module_reads, module_strs, module_values, program_writes, name_nodes, needs_eh, none_assigns, reads_builtin
+from src.pystachy_compiler.analysis import all_imports, chk_names, collect, defines, module_anns, module_ints, module_reads, module_strs, module_values, program_writes, name_nodes, needs_eh, protocol_iterates, none_assigns, reads_builtin
 from src.pystachy_compiler import diagnostics
 from src.pystachy_compiler.diagnostics import NeedHierarchy, Rejoin, dynamic_program, fail, shown
 from src.pystachy_compiler.dynamic import comparison_properties, comparison_storage
@@ -11,6 +11,7 @@ from src.pystachy_compiler.ir import Val
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, LOCALS, ORDERED, RENAMED, local_class, owner, short
+from src.pystachy_compiler.interfaces import iface_copies
 from src.pystachy_compiler.pipeline import NormalizedProgram, PreparedProgram
 from src.pystachy_compiler.specs import (
     ABSTRACT_DECOS,
@@ -136,6 +137,12 @@ def gen_subclass_problem(self, st: Node) -> str:
     self.fact_read("hierarchies")
     if st.kids[1].kind == "typeparams":
         return self.class_params(st)
+    if st.s in self.ifbad:
+        return self.ifbad[st.s]  # (a Protocol class that is no interface Pystachy compiles)
+    for pb in st.kids[1:]:
+        if (pb.kind == "name" and (pb.s in self.ifaces or pb.s in self.ifgeneric)) or self.protocol_base(pb) or (pb.kind == "index" and self.protocol_base(pb.kids[0])):
+            # (an interface's class has no objects of its own: interfaces.py)
+            return "a Protocol class as a base is supported only as class P(Protocol) of a stored interface; a class implements a Protocol by defining its methods, without naming it"
     if st.kids[1].kind == "call" and st.kids[1].kids[0].kind == "name" and st.kids[1].kids[0].s == "collections$namedtuple":
         return "inheritance from a namedtuple() class is not supported"
     if st.kids[1].kind == "index" and self.imported_ref(st.kids[1].kids[0]) == "typing.Generic":
@@ -495,6 +502,12 @@ def gen_inherit(self, ci: ClassInfo) -> None:
                 g.tvbparams = list(src.tvbparams)
                 g.tvbclass = list(src.tvbclass)
                 g.tvbpos = list(src.tvbpos)
+            if len(g.tvparams) == 0:
+                # Inherited classmethods retain the defining method's lexical
+                # generic signature, just as they retain its visitor result plan.
+                g.tvnames = list(src.tvnames)
+                g.tvparams = src.tvparams
+                g.tvresult = src.tvresult
             g.orig = src.orig
             g.clsuse = True
             g.clsdef = defined
@@ -2438,6 +2451,11 @@ def gen_normalized(self, own: list[Mod], tvdefs: list[Node]) -> NormalizedProgra
     n.taliases = self.taliases
     n.recursive = self.recursive.copy()
     n.unaliased = self.unaliased
+    n.ifaces = iface_copies(self.ifaces)
+    n.ifgeneric = self.ifgeneric
+    n.ifnodes = self.ifnodes
+    n.ifmods = self.ifmods
+    n.ifbad = self.ifbad
     return n
 
 
@@ -2476,6 +2494,11 @@ def gen_normal_carry(self, n: NormalizedProgram) -> None:
     self.taliases = n.taliases
     self.recursive = n.recursive.copy()
     self.unaliased = n.unaliased
+    self.ifaces = iface_copies(n.ifaces)
+    self.ifgeneric = n.ifgeneric
+    self.ifnodes = n.ifnodes
+    self.ifmods = n.ifmods
+    self.ifbad = n.ifbad
 
 
 def gen_normalize_program(self, mods: list[Mod], own: list[Mod]) -> list[Node]:
@@ -2509,6 +2532,10 @@ def gen_normalize_program(self, mods: list[Mod], own: list[Mod]) -> list[Node]:
     if dynamic_program() and any(defines(m.body, "__len__") or defines(m.body, "__next__") or module_reads(m.body, "getattr") for m in mods):
         # Dynamic next, length hints and getattr(default) catch protocol exceptions.
         # module_reads also finds qualified/imported/aliased builtin references.
+        self.eh = True
+    if any(protocol_iterates(m.body) for m in mods):
+        # (an interface's __next__ or __iter__ entry, whose StopIteration a loop over its values
+        # catches: interfaces.py)
         self.eh = True
     if any(defines(m.body, "__len__") for m in mods) and any(defines(m.body, "__iter__") for m in mods):
         self.eh = True  # typed consumers also ignore TypeError from optional length hints
@@ -2551,6 +2578,16 @@ def gen_normalize_program(self, mods: list[Mod], own: list[Mod]) -> list[Node]:
             elif st.kind == "subclass" and len(st.kids) == 2 and len(self.generic_base(st.kids[1])) > 0:
                 put_kid(m.body, i, st.kids[0])  # class C(Generic[T]): a class whose objects bind T (see bind)
                 self.tparams[st.s] = self.generic_base(st.kids[1])
+            elif st.kind == "subclass" and len(st.kids) == 2 and (self.protocol_base(st.kids[1]) or len(self.protocol_params(st.kids[1])) > 0):
+                # class P(Protocol), class P(Protocol[T]): an interface (interfaces.py); one that
+                # is not stays a subclass statement, rejected where it is used (subclass_problem)
+                ptvs = self.protocol_params(st.kids[1])
+                why = self.protocol_problem(st.s, st.kids[0], ptvs)
+                if why != "":
+                    self.ifbad[st.s] = why
+                else:
+                    self.protocol_class(st.s, st.kids[0], ptvs, m.name)
+                    put_kid(m.body, i, st.kids[0] if len(ptvs) == 0 else mk("pass", "", st.line, []))
             elif st.kind == "subclass" and len(st.kids) > 2 and self.generic_traits(st) > 0:
                 # class N(Generic[T], A[T], B[T]): generic class N's other bases (generic_subclass)
                 gk = self.generic_traits(st)
@@ -2829,6 +2866,7 @@ def gen_prep_admit(self, mods: list[Mod], own: list[Mod]) -> None:
             tag += 1
             ci.tag = tag
     self.ntag = tag  # (a template hierarchy's specializations take the next ones: templates.new_tag)
+    self.iface_respec()  # (the interfaces of type arguments that earlier passes made: interfaces.py)
     self.cm_exits()  # (decided while the class templates are classes too: see cm_exits)
     # The classes for which a template is an error, as init_template's hier takes them: those of
     # a hierarchy, and the classes that the __init__ of one of these takes as a parameter
@@ -3146,7 +3184,8 @@ def gen_discover_code(self, prepared: PreparedProgram) -> None:
         for f in ci.methods.values():
             if f.cls != ci.name or (ci.name in self.tmpl and f.deco == ""):
                 continue  # (an exception class's base's; a class template's, but its static and class methods: its specializations')
-            if (ci.mod != "" or ci.init_only) and f.ll not in self.lazy:
+            if (ci.mod != "" or ci.init_only or ci.name in self.ifaces) and f.ll not in self.lazy:
+                # (an interface's methods too: a call through one compiles it, and uses its slot)
                 self.lazy[f.ll] = f
             elif f.ll not in self.lazy and f.ll not in self.compiled and not f.generic:
                 self.function(f, f.node.kids[2].kids)
@@ -3210,10 +3249,13 @@ def gen_discover_code(self, prepared: PreparedProgram) -> None:
                     self.function(lz[i], lz[i].node.kids[2].kids)
         for i in later:
             hpush(self.wake, i)
+        # (the entries of interfaces' tables that calls through them use: interfaces.py)
+        tabled = self.iface_finish()
         # (the dispatchers of dynamic values, compiled again while more classes are boxed: dynamic.py)
-        if len(done) + len(helped) + len(cmped) + len(hashed) + len(xmade) + len(ned) + len(xed) + len(self.xctors) == before and not self.dyn_dispatchers():
+        if len(done) + len(helped) + len(cmped) + len(hashed) + len(xmade) + len(ned) + len(xed) + len(self.xctors) == before and not tabled and not self.dyn_dispatchers():
             break
     self.exc_tables()
+    self.iface_tables()
     for nm in self.flagged:
         if nm not in self.gtypes and nm not in self.funcs and nm not in self.classes:
             self.global_var(f"@g.{nm}.def", "bool")  # (a variable no compiled code assigns)

@@ -73,6 +73,7 @@ COMPILER_SOURCES: list[str] = [
     'src/pystachy_compiler/callbacks.py',
     'src/pystachy_compiler/generators.py',
     'src/pystachy_compiler/gen.py',
+    'src/pystachy_compiler/interfaces.py',
     'src/pystachy_compiler/ir.py',
     'src/pystachy_compiler/ircheck.py',
     'src/pystachy_compiler/lexer.py',
@@ -135,6 +136,10 @@ class Facts:
         self.hierarchies: dict[str, bool] = {}
         # (the specializations of subclasses whose own __init__ is a template that code made: Gen.tlate)
         self.tlate: dict[str, list[str]] = {}
+        # (the interfaces of generic Protocols' type arguments that attempts made, and their names,
+        # which a join they found may name: Gen.ifspecs, interfaces.py; learned, as hints are, so
+        # that an attempt that learned nothing compiles as the one before)
+        self.ifspecs: dict[str, list[str]] = {}
         # The files of modules that opt in to dynamic Any whose classes are read as class boxes, not
         # as typed class objects (Gen.class_value_static): each one whose typed reads an attempt did
         # not compile with (ClassBoxes), after which the program is compiled from the start, as if
@@ -154,6 +159,8 @@ class Facts:
     def learn(self, g: Gen, retry: Rejoin) -> None:
         # what retry, which ended g's attempt, adds (the next attempt reuses the load: what the
         # loader reads changes only while loading, load_program, and where a trial ends)
+        for k in g.ifspecs:
+            self.ifspecs[k] = g.ifspecs[k]  # (kept as hierarchies and tlate are, which may name one)
         if isinstance(retry, NeedHierarchy):
             # Class-template instances may now be nominal classes. Recompute joins
             # and declined dynamic adapters against those layouts; only the monotone
@@ -182,6 +189,7 @@ class Facts:
         self.inferred()
         self.hierarchies = {}
         self.tlate = {}
+        self.ifspecs = {}
         self.clsany = {}
 
     def untried(self) -> None:
@@ -192,6 +200,7 @@ class Facts:
         self.inferred()
         self.hierarchies = {}
         self.tlate = {}
+        self.ifspecs = {}
         self.clsany = {}
 
 
@@ -243,6 +252,7 @@ def attempt_gen(facts: Facts, dirs: list[str], ext: str) -> Gen:
     g.xwant = facts.xwant
     g.hierarchies = facts.hierarchies
     g.tlate = facts.tlate
+    g.ifspecs = dict(facts.ifspecs)
     g.final = facts.passes >= JOINS
     g.clsany = facts.clsany
     g.noadmit = facts.noadmit
