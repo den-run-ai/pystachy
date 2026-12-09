@@ -1936,10 +1936,9 @@ def gen_fill(self, n: Node, m: str, args: list[Node], want: str = "") -> Val:
             self.refine(name, self.listcomp(args[0], "", "", o.v).t)
             return Val("null", "None")
         v = self.consume(args[-1], "") if m == "extend" else self.expr(args[-1], "")
-        if m == "extend" and is_gen(v.t):
-            # (a generator's items as it yields them, as a generator expression's above: #1841)
-            if NONE_ITEM in o.t:
-                self.err(f"cannot infer the type of '{short(name)}', a list of None so far, from the items of a generator: annotate it ({short(name)}: list[T | None] = ...)")
+        if m == "extend" and is_gen(v.t) and NONE_ITEM not in o.t:
+            # (a generator's items as it yields them, as a generator expression's above: #1841; into
+            # a list of None so far, a list of its items first, below, whose type none_extend widens)
             it = mk("name", "__item", self.line, [])
             self.refine(name, self.listcomp(mk("listcomp", "gen", self.line, [it, made_var("__item", self.line), self.owned_node(v)]), "", "", o.v).t)
             return Val("null", "None")
