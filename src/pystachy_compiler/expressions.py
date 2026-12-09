@@ -56,6 +56,7 @@ from src.pystachy_compiler.syntax import Node, comp_names, made_var, mk, names_i
 from src.pystachy_compiler.union_arithmetic import unarith
 from src.pystachy_compiler.unions import field_value
 from src.pystachy_compiler.utils import (
+    holds_dyn,
     holds_no_object,
     packed_item,
     is_clsval,
@@ -6397,7 +6398,7 @@ def gen_titem_eq(self, item: Val, a: Val, hit: str, ph: Ins | None, value: str, 
         nx = self.label()
         if ph is not None:
             self.incoming(ph, value, self.cur)
-        self.cbr(self.cmp2("is", item, a).v, hit, nx)
+        self.cbr(self.dyn_search_same(item, a).v, hit, nx)
         self.place(nx)
         identity = True
     elif self.idhere() and numeric_identity(item.t) and numeric_identity(a.t) and (item.idfrom != "" or item.idslot != ""):
@@ -6740,7 +6741,9 @@ def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
         # generator are compared below, and __contains__ takes x as its parameter does, as an
         # object's comparison methods do: cmp_method)
         return self.big_compare(op, a, b)
-    if op in ["==", "!="] and a.t != b.t and self.dyn_pairs() and self.wider(a.t, b.t) == "" and not (self.ueq_type(a.t) and self.ueq_type(b.t)) and self.container_pair_type(a.t, b.t):
+    if op in ["==", "!="] and a.t != b.t and (self.dyn_pairs() or object_lists(a.t, b.t)) and self.wider(a.t, b.t) == "" and not (self.ueq_type(a.t) and self.ueq_type(b.t)) and self.container_pair_type(a.t, b.t):
+        # (also two lists of which one holds object values, where no module opts in: item by
+        # item, as nothing else compares them there)
         return self.container_pair_eq(op, a, b)
     if (op == "==" or op == "!=") and (a.t == RANGEC) != (b.t == RANGEC):
         # a range and a value of a builtin type, which is never equal to a range (CPython compares
@@ -7160,7 +7163,7 @@ def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
         return self.num_cmp("!=" if op == "==" else "==", Val(r, "int"), Val("0", "int"))
     # NamedTuple items use tuple-value semantics, not ordinary object dispatch.
     # Keep their existing common-layout path until a paired tuple adapter exists.
-    if eq and ct == "" and is_list(a.t) and is_list(b.t) and self.dyn_policy(self.line) and all(elem(v.t) not in self.nts and (elem(v.t) in self.classes or elem(v.t) in ["dyn", "int", "float", "bool", "str", "bytes", "None"]) for v in [a, b]) and not ("dyn" in [elem(a.t), elem(b.t)] and "bytes" in [elem(a.t), elem(b.t)]):
+    if eq and ct == "" and is_list(a.t) and is_list(b.t) and (self.dyn_policy(self.line) or object_lists(a.t, b.t)) and all(elem(v.t) not in self.nts and (elem(v.t) in self.classes or elem(v.t) in ["dyn", "int", "float", "bool", "str", "bytes", "None"]) for v in [a, b]) and not ("dyn" in [elem(a.t), elem(b.t)] and "bytes" in [elem(a.t), elem(b.t)]):
         return self.list_pair_eq(op, a, b)
     if ct == "" and self.boxwider(a.t, b.t) != "":
         # a tuple with an int where the other's item may be None: compared as a new tuple of boxes
@@ -7196,6 +7199,11 @@ def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
     y = "an exception" if b.t == "exc" else "object" if b.t == OBJECTC else "int" if b.t == BIG else "bytearray" if b.t == BYTEARRAYC else b.t
     self.err(f"cannot compare {x} {op} {y}")
     return a
+
+def object_lists(a: str, b: str) -> bool:
+    # are a and b lists (or lists that may be None) of which one holds Any values
+    return is_list(unopt(a)) and is_list(unopt(b)) and (holds_dyn(a) or holds_dyn(b))
+
 
 def gen_container_pair_type(self, a: str, b: str) -> bool:
     # Native container trees with callback-bearing leaves. Each node retains

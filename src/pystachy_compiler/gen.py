@@ -212,6 +212,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_id_arg as dynamic_dyn_id_arg,
     gen_dyn_id_store as dynamic_dyn_id_store,
     gen_dyn_identity as dynamic_dyn_identity,
+    gen_dyn_search_same as dynamic_dyn_search_same,
     gen_dyn_int as dynamic_dyn_int,
     gen_dyn_isa as dynamic_dyn_isa,
     gen_dyn_isinst as dynamic_dyn_isinst,
@@ -2647,6 +2648,9 @@ class Gen:
 
     def dyn_identity(self, op: str, a: Val, b: Val) -> Val:
         return dynamic_dyn_identity(self, op, a, b)
+
+    def dyn_search_same(self, item: Val, x: Val) -> Val:
+        return dynamic_dyn_search_same(self, item, x)
 
     def dyn_truth(self, v: Val) -> str:
         return dynamic_dyn_truth(self, v)

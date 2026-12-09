@@ -124,11 +124,29 @@ def gen_dyn_object_identity(self, a: Val, b: Val, what: str = "'is'") -> None:
     # object of a class, a str, a list...); id() not at all
     if dynamic_program() or self.curfn.synthetic or self.curfn.ll.startswith("@dyn.") or self.curfn.ll.startswith("@o."):
         return
-    fresh = [v for v in ([a] if what == "id()" else [a, b]) if (v.t == DYN and v.v not in ["@pys_dyn_true_box", "@pys_dyn_false_box", "@pys_dyn_none_box"]) or len([m for m in (umembers(unopt(v.t)) if is_union(unopt(v.t)) else [unopt(v.t)]) if m == "int" or m == "float" or m == BIG or is_tuple(m) or is_vtuple(m) or m.startswith("fn[m:") or m.startswith("fn[d:") or m.startswith("fn[k:")]) > 0]
-    if len(fresh) < (1 if what == "id()" else 2):
+    if not dyn_untracked(a, b, what):
         return
     other = b if a.t == DYN else a
     self.err(f"{what} of a value annotated object{'' if what == 'id()' else ' and ' + (typestr(other.t) if other.t != DYN else 'another such value')} is not supported where no module opts in to dynamic Any: the identity of a number, a tuple or a bound method is not tracked there (docs/dynamic-any.md#identity-scope); compare with == or narrow a local that holds it with isinstance() first")
+
+
+def dyn_untracked(a: Val, b: Val, what: str) -> bool:
+    # may a is b (what "'is'"), or id(a) (what "id()"), show an identity that boxes do not track
+    # where no module opts in (dyn_object_identity): both operands, or a, may be a fresh box
+    fresh = [v for v in ([a] if what == "id()" else [a, b]) if (v.t == DYN and v.v not in ["@pys_dyn_true_box", "@pys_dyn_false_box", "@pys_dyn_none_box"]) or len([m for m in (umembers(unopt(v.t)) if is_union(unopt(v.t)) else [unopt(v.t)]) if m == "int" or m == "float" or m == BIG or is_tuple(m) or is_vtuple(m) or m.startswith("fn[m:") or m.startswith("fn[d:") or m.startswith("fn[k:")]) > 0]
+    return len(fresh) >= (1 if what == "id()" else 2)
+
+
+def gen_dyn_search_same(self, item: Val, x: Val) -> Val:
+    # item is x as a search tests it before == (titem_eq: x in t, t.index(x), t.count(x), and the
+    # items that == compares pair by pair), where item or x is dyn: 'is' as dyn_cmp2 tests it, but
+    # without dyn_object_identity's rejection, which is about what 'is' would show the program. Where
+    # no module opts in, two boxes of one number, tuple or bound method are then two objects, so the
+    # search goes on to ==, which finds an equal one all the same: only a NaN, which equals nothing,
+    # is not found (compatibility.md's NaN identity). Every other test is 'is' as it was
+    if dynamic_program() or not dyn_untracked(item, x, "'is'"):
+        return self.cmp2("is", item, x)
+    return dyn_same(self, "is", item, x)
 
 
 STATICMOD = "this module is marked '# pystachy: static', which holds no Any value"
@@ -1073,6 +1091,10 @@ def comparison_item_pair(a: str, b: str, classes: dict[str, ClassInfo], named: d
 def comparison_list_pair(a: str, b: str, classes: dict[str, ClassInfo], named: dict[str, bool]) -> bool:
     # Match the direct-item loop's domain. Declared Any/exact-class methods
     # have one checked body; generic methods could fail separately per peer.
+    raw = b if a == DYN else a
+    other = unopt(raw)
+    if DYN in [a, b] and (is_union(other) or is_opt(raw)) and all(m in ["int", "float", "bool", "str"] for m in (umembers(other) if is_union(other) else [other])):
+        return True  # (Any items and a closed union of builtin values or one that may be None, compared as Any values: titem_eq)
     if any(t not in classes and t not in [DYN, BIG, "int", "float", "bool", "str", "bytes", "None"] for t in [a, b]):
         return False
     if a in named or b in named:
@@ -3556,6 +3578,11 @@ def gen_dyn_identity(self, op: str, a: Val, b: Val) -> Val:
     # id(a) == id(b) (pys_dyn_id, #797). An int from -5 to 256 has one constant box, as CPython
     # caches those, and so does an int literal (dyn_box)
     gen_dyn_object_identity(self, a, b)
+    return dyn_same(self, op, a, b)
+
+
+def dyn_same(self, op: str, a: Val, b: Val) -> Val:
+    # dyn_identity's test, which dyn_object_identity has allowed (or a search asks: dyn_search_same)
     x = self.dyn_box(a)
     y = self.dyn_box(b)
     ta = Val(self.dyn_typeof(x), "dyntype")

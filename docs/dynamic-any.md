@@ -198,7 +198,10 @@ Storage annotated `object`, in any module, also holds a box ([`object`
 storage](language/typing.md#object-storage)). In a program where no module opts in, such a value
 supports only `object`'s operations until `isinstance()` narrows a local that holds it, and `is`
 and `id()` of a value that may be a number, a tuple or a bound method are rejected, as that
-program does not [track the identity](#identity-scope) of their boxes. Such boxes do not make the program use dynamic `Any`.
+program does not [track the identity](#identity-scope) of their boxes. A search, or `==` of two
+containers, still tests each item for the same object before `==`: two boxes of one number are two
+objects there, so it goes on to `==` and finds an equal one, and only a NaN boxed twice is not found
+([deviation](../tests/deviations/object_nan_identity.py)). Such boxes do not make the program use dynamic `Any`.
 
 ### JSON values
 
