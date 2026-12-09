@@ -1,0 +1,11 @@
+| defaultdict(<class 'int'>, {'b': 2, 'c': 30, 'a': 1})
+reflected | defaultdict(<class 'int'>, {'a': 1, 'b': 20, 'c': 30})
+update() defaultdict(<class 'int'>, {'b': 2, 'c': 30, 'a': 1})
+|= defaultdict(<class 'int'>, {'a': 1, 'b': 2})
+Any copy() defaultdict(<class 'int'>, {'b': 20, 'c': 30})
+Any | defaultdict(<class 'int'>, {'b': 20, 'c': 30}) defaultdict(<class 'int'>, {'b': 2, 'c': 30, 'a': 1})
+Any reflected | defaultdict(<class 'int'>, {'b': 20, 'c': 30}) defaultdict(<class 'int'>, {'a': 1, 'b': 20, 'c': 30})
+Any update() defaultdict(<class 'int'>, {'b': 2, 'c': 30, 'a': 1})
+Any |= defaultdict(<class 'int'>, {'b': 20, 'c': 30, 'a': 1}) True
+missing 0 0 ['a', 'b', 'c', 'x'] ['a', 'b', 'x']
+[exit 0]
