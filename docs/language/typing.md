@@ -227,6 +227,26 @@ binds nothing. In the same classes, `x: ClassVar[T] = value` is the class attrib
 runtime overload dispatch. Decorators accepted on unused imported definitions are not
 necessarily supported on methods the program actually uses; see [module rules](modules.md).
 
+### `object` storage
+
+A variable, field, return, container item or `Callable` position annotated `object` holds a
+value of any type, as in CPython: `items: list[object] = [1, "a", None]`, `-> object`, or a
+dataclass field `value: object`. A parameter annotated `object` stays a
+[template parameter](#function-and-method-templates). The value is held in the box that
+[dynamic `Any`](../dynamic-any.md) uses. In a program where a module opts in to dynamic `Any`,
+such storage is `Any` storage. Where no module opts in, an `object` value supports what a type
+checker allows on `object`: `str()`, `repr()`, `format()` and f-strings, `==`, `!=`, `hash()`,
+truth, `isinstance()`, `type()`, `callable()`, `hasattr()`, and `is` where one side cannot be
+a number, a tuple or a bound method (`v is None`, `v is MISSING`): such a value gets a box of
+its own where it becomes an `object` value, and those programs do not
+[track the identity](../dynamic-any.md#identity-scope) of such boxes. Any other operation is a compile-time
+error until `isinstance()` narrows a local that holds the value; a field or an item is copied
+into a local first, as another statement may change it. A value boxed from a known type, and
+`min()` or `max()` of narrowed values, need no test of their own. Modules marked
+`# pystachy: static` reject `object` storage. Tests:
+`tests/programs/inference/object_storage.py`, `object_narrowing.py`, `object_dynamic.py`, and
+`tests/errors/inference/object_*.py`.
+
 ### Type aliases
 
 A module-level name that one assignment binds to a type is a type alias: `Row = list[str]`,

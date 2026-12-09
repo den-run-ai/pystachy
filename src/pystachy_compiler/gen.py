@@ -229,6 +229,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_none_first as dynamic_dyn_none_first,
     gen_dyn_payload as dynamic_dyn_payload,
     gen_dyn_raw as dynamic_dyn_raw,
+    gen_dyn_object_only as dynamic_dyn_object_only,
     gen_dyn_policy as dynamic_dyn_policy,
     gen_dyn_pairs as dynamic_dyn_pairs,
     gen_static_value as dynamic_static_value,
@@ -1697,6 +1698,7 @@ class Gen:
         self.retann = False
         self.nn: dict[str, bool] = {}
         self.dynints: dict[str, bool] = {}  # the boxes a test proved hold an int or a bool (dynamic.py)
+        self.dyntested: dict[str, bool] = {}  # the object boxes an isinstance() test narrowed (dynamic.py)
         self.selfname = ""
         self.lazy: dict[str, FnInfo] = {}
         self.lazyat: dict[str, int] = {}  # each lazy function's position in lazy, once it is complete
@@ -2416,6 +2418,9 @@ class Gen:
     def dyn_pairs(self) -> bool:
         return dynamic_dyn_pairs(self)
 
+    def dyn_object_only(self, what: str, vals: list[Val]) -> None:
+        return dynamic_dyn_object_only(self, what, vals)
+
     def fn_identity(self, f: FnInfo) -> bool:
         return dynamic_fn_identity(self, f)
 
@@ -2456,7 +2461,12 @@ class Gen:
         return dynamic_dyn_xbody(self, c)
 
     def dyn_box(self, v: Val) -> Val:
-        return dynamic_dyn_box(self, v)
+        b = dynamic_dyn_box(self, v)
+        if v.t != "dyn" and b.v != v.v:
+            # A box made here holds a value of a known type: no isinstance() test is needed for
+            # its operations (dyn_object_only)
+            self.dyntested[b.v] = True
+        return b
 
     def dyn_id_box(self, v: Val) -> Val:
         return dynamic_dyn_id_box(self, v)
@@ -2932,8 +2942,8 @@ class Gen:
     def refl_type_operand(self, n: Node) -> str:
         return reflection_refl_type_operand(self, n)
 
-    def refl_dyn_type_cmp(self, n: Node) -> Val:
-        return reflection_refl_dyn_type_cmp(self, n)
+    def refl_dyn_type_cmp(self, n: Node, pre: list[Val]) -> Val:
+        return reflection_refl_dyn_type_cmp(self, n, pre)
 
     def refl_callable_source(self, ft: str) -> int:
         return reflection_refl_callable_source(self, ft)

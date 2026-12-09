@@ -35,6 +35,12 @@ DYNPRAGMA = "# pystachy: dynamic-any"
 # value there, or a value boxed as one, is a compile error (Gen.static_value, dyn_box)
 STATICFILES: dict[int, bool] = {}
 STATICPRAGMA = "# pystachy: static"
+# whether a variable, field, result or item annotated object holds a Dyn box in the program
+# (declarations.py's ann, where no module need opt in): its values reach the runtime's dynamic
+# Any code, as an opt-in's do, so the program is not plain (driver.py's pys_plain). Set while
+# compiling, cleared where a load clears DYNFILES; an attempt that a later one replaces may
+# leave it set, which only keeps code that a plain program would drop
+OBJSTORE: list[bool] = [False]
 STATICBOTH = "'# pystachy: static' and '# pystachy: dynamic-any' cannot both apply to a module: static rejects the Any values that dynamic-any makes"
 
 
@@ -102,6 +108,11 @@ def int_span(line: int) -> bool:
 def dynamic_program() -> bool:
     # does a module of the program opt in, so that values may be dynamic (dyn)
     return len(DYNFILES) > 0
+
+
+def object_program() -> bool:
+    # does a value annotated object hold a Dyn box in the program (OBJSTORE)
+    return OBJSTORE[0]
 
 
 def int_program() -> bool:

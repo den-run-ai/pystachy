@@ -36,6 +36,7 @@ DYN = "dyn"
 # what isinstance(x, int) narrows a dyn local to: still the box (a bool passes the test too),
 # which arithmetic reads as an int (dyn_proven_int); everything else reads it as dyn
 DYNINT = "dyn[int]"
+DYNTESTED = "dyn[tested]"  # (an object local that an isinstance() test narrowed, in a program that opts in nowhere)
 # Two entries of dyn_isinst_types' lists that name no static type. NTBOX: the objects of the
 # program's NamedTuple classes, which isinstance(x, tuple) accepts beside a tuple's box. NOTYPE,
 # always last: a tuple's item that is None, which is no type; CPython raises its TypeError when it
@@ -94,6 +95,40 @@ def gen_dyn_pairs(self) -> bool:
     # them: a dispatcher's code too, which is no module's, at every depth of the containers
     # (dyn_xsame compares the outer ones), whichever line first asked for the dispatcher
     return self.dyn_policy(self.line) or self.curfn.ll.startswith("@dyn.")
+
+
+OBJECTOPS = "str(), repr(), format(), ==, !=, hash(), truth, isinstance(), type(), callable(), hasattr() and 'is'"
+
+
+def gen_dyn_object_only(self, what: str, vals: list[Val]) -> None:
+    # In a program where no module opts in to dynamic Any, the only Any values are those of object
+    # storage (declarations.py's ann: a variable, field, result or item annotated object). Their
+    # operations are object's, those a type checker allows on object (OBJECTOPS), so that object
+    # stays a static type there and dispatch on what a value holds stays behind the opt-in
+    # (docs/dynamic-any.md#admission-and-containment): what, any other, is an error that asks to
+    # narrow the value first: an operand of vals that an isinstance() test narrowed (dyn_narrowed)
+    # may do what its types do. The compiler's own dispatchers (@dyn.), comparison and hash
+    # helpers (@o.: dyn_xhelper) and generated methods are no module's code
+    if dynamic_program() or self.curfn.synthetic or self.curfn.ll.startswith("@dyn.") or self.curfn.ll.startswith("@o."):
+        return
+    if len([v for v in vals if v.t == DYN and v.v not in self.dyntested and v.v not in self.dynints]) == 0:
+        return
+    self.err(f"{what} of a value annotated object is not supported where no module opts in to dynamic Any: narrow a local that holds it with isinstance() first (an object value supports {OBJECTOPS})")
+
+
+def gen_dyn_object_identity(self, a: Val, b: Val, what: str = "'is'") -> None:
+    # a is b where a or b is dyn, in a program that tracks no identity of boxes (fn_identity): the
+    # box of an int, a float, a tuple (made one of boxes) or a bound method is made where the value
+    # becomes dyn, and is its identity (dyn_identity), so there two boxes of one value are not one
+    # box. So 'is' is supported where one operand cannot be such a value (True, False, None, an
+    # object of a class, a str, a list...); id() not at all
+    if dynamic_program() or self.curfn.synthetic or self.curfn.ll.startswith("@dyn.") or self.curfn.ll.startswith("@o."):
+        return
+    fresh = [v for v in ([a] if what == "id()" else [a, b]) if (v.t == DYN and v.v not in ["@pys_dyn_true_box", "@pys_dyn_false_box", "@pys_dyn_none_box"]) or len([m for m in (umembers(unopt(v.t)) if is_union(unopt(v.t)) else [unopt(v.t)]) if m == "int" or m == "float" or m == BIG or is_tuple(m) or is_vtuple(m) or m.startswith("fn[m:") or m.startswith("fn[d:") or m.startswith("fn[k:")]) > 0]
+    if len(fresh) < (1 if what == "id()" else 2):
+        return
+    other = b if a.t == DYN else a
+    self.err(f"{what} of a value annotated object{'' if what == 'id()' else ' and ' + (typestr(other.t) if other.t != DYN else 'another such value')} is not supported where no module opts in to dynamic Any: the identity of a number, a tuple or a bound method is not tracked there (docs/dynamic-any.md#identity-scope); compare with == or narrow a local that holds it with isinstance() first")
 
 
 STATICMOD = "this module is marked '# pystachy: static', which holds no Any value"
@@ -2974,7 +3009,9 @@ def gen_dyn_narrow_type(self, c: Node, truth: bool) -> str:
     # Python class identity does not establish a list's or template's storage
     # layout. Keep its descriptor and use dynamic operations after the test.
     if len(ts) != 1 or ts[0] == "" or ts[0] == "*" or ts[0] == "%class:type" or ts[0] in self.tmpl:
-        return ""
+        # (where no module opts in, the box of an object local a test decided: what the types it
+        # names do, it may do, dynamically: dyn_object_only)
+        return DYNTESTED if not dynamic_program() and len(ts) > 0 and "" not in ts and "*" not in ts else ""
     return ts[0]
 
 
@@ -2983,6 +3020,9 @@ def gen_dyn_narrowed(self, v: Val, nt: str) -> Val:
     # DYNINT the box itself, which arithmetic and comparisons then read as an int (dyn_proven_int)
     if nt == DYNINT:
         self.dynints[v.v] = True
+        return v
+    if nt == DYNTESTED:
+        self.dyntested[v.v] = True
         return v
     x = self.dyn_unbox(v, nt) if nt == "int" and int_program() else self.dyn_payload(v, nt)
     if nt == "float":
@@ -3271,6 +3311,7 @@ def gen_dyn_arith(self, op: str, a: Val, b: Val, inplace: bool = False) -> Val:
         # a promoting accumulator stays typed even past int64. ** may give a float,
         # and & | ^ of two bools a bool)
         return self.arith(op, pa, pb)
+    gen_dyn_object_only(self, "divmod()" if op == "divmod" else f"the operator {op}", [a, b])
     if op == "|" and not inplace and (a.t == DYN) != (b.t == DYN):
         # (a dict that no Any value holds: see dyn_dict_or)
         d = b if a.t == DYN else a
@@ -3381,6 +3422,7 @@ def gen_dyn_unary(self, op: str, v: Val) -> Val:
     if p.t != "":
         # (an int or a bool: -x, +x and ~x are ints)
         return p if op == "+" else self.arith("-", Val("0", "int"), p) if op == "-" else self.arith("^", p, Val("-1", "int"))
+    gen_dyn_object_only(self, f"the unary operator {op}", [v])
     suffix = ".promote" if self.int_policy(self.line) else ""
     f = self.dyn_dispatcher("un" + str(UNOPS[op]) + suffix, [DYN], DYN, {"-": "__neg__", "+": "__pos__", "~": "__invert__"}[op])
     return self.dyn_call(f, [v])
@@ -3394,6 +3436,8 @@ def gen_dyn_compare(self, op: str, a: Val, b: Val) -> Val:
         return self.num_cmp(op, pa, pb)  # (ints, or a bool and an int: compared as ints)
     if (op == "==" or op == "!=") and (a.t == DYN) != (b.t == DYN) and dyn_dict_converts(self, b if a.t == DYN else a):
         return dyn_dict_compare(self, op, a, b)  # (a dict that no Any value holds)
+    if op != "==" and op != "!=":
+        gen_dyn_object_only(self, f"the comparison {op}", [a, b])
     x = self.dyn_box(a)
     y = self.dyn_box(b)
     if op == "==" or op == "!=":
@@ -3511,6 +3555,7 @@ def gen_dyn_identity(self, op: str, a: Val, b: Val) -> Val:
     # a float's and a method object's is CPython's (DF_BOXID), so that a is b exactly where
     # id(a) == id(b) (pys_dyn_id, #797). An int from -5 to 256 has one constant box, as CPython
     # caches those, and so does an int literal (dyn_box)
+    gen_dyn_object_identity(self, a, b)
     x = self.dyn_box(a)
     y = self.dyn_box(b)
     ta = Val(self.dyn_typeof(x), "dyntype")
@@ -3545,6 +3590,7 @@ def gen_dyn_repr(self, v: Val) -> Val:
 
 
 def gen_dyn_len(self, v: Val) -> Val:
+    gen_dyn_object_only(self, "len()", [v])
     f = self.dyn_dispatcher("len", [DYN], "int", "__len__")
     return self.dyn_call(f, [v])
 
@@ -3561,27 +3607,32 @@ def gen_dyn_hash(self, v: Val) -> Val:
 
 
 def gen_dyn_getitem(self, o: Val, k: Val) -> Val:
+    gen_dyn_object_only(self, "a subscript", [o])
     f = self.dyn_dispatcher("getitem", [DYN, DYN], DYN, "__getitem__")
     return self.dyn_call(f, [self.dyn_box(o), self.dyn_box(k)])
 
 
 def gen_dyn_setitem(self, o: Val, k: Val, v: Val) -> None:
+    gen_dyn_object_only(self, "an item assignment", [o])
     f = self.dyn_dispatcher("setitem", [DYN, DYN, DYN], "None", "__setitem__")
     self.dyn_call(f, [self.dyn_box(o), self.dyn_box(k), self.dyn_box(v)])
 
 
 def gen_dyn_delitem(self, o: Val, k: Val) -> None:
+    gen_dyn_object_only(self, "del of an item", [o])
     f = self.dyn_dispatcher("delitem", [DYN, DYN], "None", "__delitem__")
     self.dyn_call(f, [self.dyn_box(o), self.dyn_box(k)])
 
 
 def gen_dyn_contains(self, o: Val, k: Val) -> Val:
+    gen_dyn_object_only(self, "'in' of a container", [o])
     # k in o, for a dyn o
     f = self.dyn_dispatcher("contains", [DYN, DYN], "bool", "__contains__")
     return self.dyn_call(f, [self.dyn_box(o), self.dyn_box(k)])
 
 
 def gen_dyn_int(self, v: Val) -> Val:
+    gen_dyn_object_only(self, "int()", [v])
     if self.int_policy(self.line):
         boxed = self.dyn_call(self.dyn_dispatcher("int.promote", [DYN], DYN, "__int__"), [v])
         return self.dyn_unbox(boxed, BIG)
@@ -3589,6 +3640,7 @@ def gen_dyn_int(self, v: Val) -> Val:
 
 
 def gen_dyn_float(self, v: Val) -> Val:
+    gen_dyn_object_only(self, "float()", [v])
     return self.dyn_call(self.dyn_dispatcher("float", [DYN], "float", "__float__"), [v])
 
 
@@ -3820,6 +3872,7 @@ def index_bound(self, v: Val, bound: bool) -> str:
 
 
 def gen_dyn_slice(self, o: Val, bs: list[Node]) -> Val:
+    gen_dyn_object_only(self, "a slice", [o])
     # o[lo:hi:st] for a dyn o, bs its bounds and step (omit nodes where omitted, no step where no
     # second colon): their values, evaluated in turn, as Any values (None where omitted), which
     # runtime.py's pys_dyn_slice converts once it has tested o, as CPython's sequences do (an
@@ -6370,6 +6423,7 @@ def dyn_runtime_attr(self, key: str, o: Val, ps: list[Val]) -> None:
 
 
 def gen_dyn_dir(self, o: Val) -> Val:
+    gen_dyn_object_only(self, "dir()", [o])
     # dir(o) of an Any o: the list of the names of its exact class (dyn_dir_body)
     return self.dyn_call(self.dyn_dispatcher("dir", [DYN], "list[str]", ""), [o])
 
@@ -6398,6 +6452,7 @@ def dyn_dir_body(self, o: Val) -> None:
 
 
 def gen_dyn_vars(self, o: Val, attr: bool) -> Val:
+    gen_dyn_object_only(self, "vars()", [o])
     # vars(o) of an Any o (o.__dict__ where attr): a new dict of its attributes now (dyn_vars_body)
     return self.dyn_call(self.dyn_dispatcher("vars.attr" if attr else "vars", [DYN], "dict[dyn,dyn]", ""), [o])
 
@@ -6647,6 +6702,7 @@ def gen_dyn_dispatchers(self) -> bool:
 
 
 def gen_dyn_tuple(self, v: Val) -> Val:
+    gen_dyn_object_only(self, "tuple()", [v])
     # tuple(v) of an Any value v: the tuple v holds itself, as CPython's tuple() of a tuple is that
     # tuple, else a new tuple of the items list() takes from v (its errors too)
     same = self.label()
@@ -6670,6 +6726,7 @@ def gen_dyn_tuple(self, v: Val) -> Val:
 
 
 def gen_dyn_update(self, d: Val, x: Val) -> None:
+    gen_dyn_object_only(self, "dict update", [d, x])
     # d.update(x), d |= x and dict(x) of a dict of Any values d and an Any value x, as CPython's
     # dict_update_arg merges x: a dict's items; an object's whose class has keys, by its keys()
     # and its [] (dyn_merge_arm, PyDict_Merge's of a mapping); else the pairs its iteration gives
@@ -6729,6 +6786,7 @@ def gen_dyn_builtin(self, name: str, vals: list[Val]) -> Val:
     if name == "divmod":
         return self.dyn_arith("divmod", v, vals[1])
     if name == "round":
+        gen_dyn_object_only(self, "round()", vals)
         key = "round" if len(vals) == 1 else "roundn"
         return self.dyn_call(self.dyn_dispatcher(key + suffix, [DYN] * len(vals), DYN, "__round__"), vals)
     if name == "len":
@@ -6742,8 +6800,10 @@ def gen_dyn_builtin(self, name: str, vals: list[Val]) -> Val:
     if name == "float":
         return self.dyn_float(v)
     if name == "id":
+        gen_dyn_object_identity(self, v, v, "id()")
         return Val(self.rt("pys_dyn_id", "i64", [f"ptr {v.v}"]), "int")
     if name == "abs":
+        gen_dyn_object_only(self, "abs()", [v])
         return self.dyn_call(self.dyn_dispatcher("un3" + suffix, [DYN], DYN, "__abs__"), [v])
     return Val(self.dyn_truth(v), "bool")
 
@@ -6767,6 +6827,7 @@ def gen_dyn_builtin_arg(self, name: str, v: Val, none: str) -> Val:
 
 
 def gen_dyn_getattr(self, o: Val, a: str) -> Val:
+    gen_dyn_object_only(self, "an attribute", [o])
     # o.a for a dyn o: its class's attribute, boxed
     if self.xtry != "":
         # Dispatcher bodies are emitted after the comparison's retry scope has
@@ -6794,6 +6855,7 @@ def gen_dyn_getattr(self, o: Val, a: str) -> Val:
 
 def gen_dyn_setattr(self, o: Val, a: str, v: Val) -> None:
     # o.a = v for a dyn o: a field of its class, which takes v as its type does
+    gen_dyn_object_only(self, "an attribute assignment", [o])
     if self.drying == 0 and (self.xtry != "" or (self.curfn.cls != "" and self.curfn.name in XCMP and self.dyn_policy(self.curfn.node.line))):
         # The actual RHS has already been typed, including helper/computed
         # results. Record its layout before an unboxable typed value declines
@@ -6865,6 +6927,7 @@ def gen_dyn_method(self, o: Val, m: str, args: list[Node]) -> Val:
     # before the arguments are evaluated, as CPython's LOAD_ATTR finds it, then called with them
     # boxed, positional and keyword arguments, which each class's case binds to its method's
     # parameters (call.<m>.<shape>: call_shape)
+    gen_dyn_object_only(self, f"the method call .{m}()", [o])
     for a in args:
         if a.kind == "starred" or a.kind == "dstar":
             self.err(f"a method call of an Any value takes no * or ** arguments here (o.{m}(...))")
@@ -7154,6 +7217,7 @@ def gen_dyn_fn_box(self, v: Val) -> Val:
 
 
 def gen_dyn_call_value(self, o: Val, args: list[Node]) -> Val:
+    gen_dyn_object_only(self, "a call", [o])
     # o(args) for a dyn o: the function its box holds, called with the arguments boxed, positional
     # and keyword arguments, once they are evaluated, as CPython calls the value (callv.<shape>:
     # call_shape)
@@ -7758,6 +7822,7 @@ def gen_dyn_sum_end(self, r: Reduce) -> Val:
 
 
 def gen_dyn_sum(self, xs: Val, start: Val) -> Val:
+    gen_dyn_object_only(self, "sum()", [xs, start])
     # The list's length is reread after each addition, including user callbacks.
     if xs.t != DYN and not is_list(xs.t):
         self.err(f"sum() of {typestr(xs.t)} is not supported")

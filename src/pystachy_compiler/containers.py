@@ -636,6 +636,7 @@ def gen_set_new(self, name: str, args: list[Node], want: str, resultsoft: bool =
         return Val(self.rt("pys_set_new", "ptr", [f"i64 {self.key_kind(selem(w))}"], t=self.ctype("set", [selem(w)])), w)
     v = self.siter(args[0], selem(w) if w != "" else "", f"{name}()", resultsoft, "any")
     if v.t == "dyn":
+        self.dyn_object_only("iteration", [v])
         # (an Any value's elements: a new set of Any values, or of frozenset(x) the frozenset x
         # holds, as CPython's frozenset() gives an exact frozenset itself)
         t = self.ctype(name, ["dyn"])

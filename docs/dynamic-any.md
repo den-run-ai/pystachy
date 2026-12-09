@@ -194,6 +194,12 @@ unbox items into a fresh typed result; for example, `return list(d)` can satisfy
 Regression coverage: `tests/programs/inference/dynany_layout.py` and
 `tests/programs/inference/dynany_layout_forms.py`.
 
+Storage annotated `object`, in any module, also holds a box ([`object`
+storage](language/typing.md#object-storage)). In a program where no module opts in, such a value
+supports only `object`'s operations until `isinstance()` narrows a local that holds it, and `is`
+and `id()` of a value that may be a number, a tuple or a bound method are rejected, as that
+program does not [track the identity](#identity-scope) of their boxes. Such boxes do not make the program use dynamic `Any`.
+
 ### JSON values
 
 In an opt-in module, `json.loads()` decodes into dynamic containers and

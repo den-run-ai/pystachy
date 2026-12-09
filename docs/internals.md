@@ -886,10 +886,11 @@ needed part of the runtime bitcode into the program's module and optimizes and c
 together, as every `build` did before. A failed step leaves `.aot0.fail` or `.aot1.fail` with
 the tools' messages, and later builds of that runtime do not try again.
 
-`pys_plain` is 1 when no module opts in to dynamic `Any` or promoting ints, else 0. The runtime
+`pys_plain` is 1 when no module opts in to dynamic `Any` or promoting ints and no variable,
+field, result or item annotated `object` holds a value, else 0. The runtime
 tests it (`opt_in()` in `runtime.c`) only on paths that values of those opt-ins lead to: ints
 past 64 bits in containers, promoting ints and list identity companions, which only those
-opt-ins create (every list operation that keeps a companion in step tests it first). For a
+opt-ins (and `object` storage's Dyn boxes) create (every list operation that keeps a companion in step tests it first). For a
 plain program those paths become traps, and `-O2` drops static helpers that have no remaining
 caller, from the `.aot1` runtime (or the program's module). Explicit `mpz` users retain the
 helpers they need. The reusable runtime cache still contains all features. `make aotprobe`
