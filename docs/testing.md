@@ -166,6 +166,10 @@ check complements the full opt-in corpus sweep, `make dynany-optin`), `make dict
 store's `-O2` code, plain or not, the allocations `allocelide` lets `-O2` delete and those it
 keeps, with the objects they hold, and the allocation window between collections that
 `PYSTACHY_GC_MIN` sets).
+`tools/test_runtime_gc_trace.py` checks per-collection diagnostics with a controlled clock
+and sweep, negative controls for late snapshots and timed logging, and actual JIT/AOT
+collections. The native runtime controls below discover it alongside the other
+`test_runtime_*.py` files.
 `make jitprobe` also checks the [JIT runner](internals.md#the-jit-runner) on small C programs
 (`tools/test_lljit.py`: its first-use build, cache and `lli` fallback, constructors, `argv`,
 status, libraries, objects, archives, errors and signal dispositions; `PYSTACHY_TEST_LLJIT_LLVMS`

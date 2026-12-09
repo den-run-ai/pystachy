@@ -290,6 +290,37 @@ so without that budget a program that mostly makes and drops big arrays goes thr
 them, cold in cache and zeroed again, between collections. Programs that mostly allocate small
 objects or lists of objects keep the 32 MiB window.
 
+### GC diagnostics
+
+Set `PYSTACHY_GC=trace` when starting a program to see each completed collection on
+stderr, followed by the same exit summary as `PYSTACHY_GC=stats`:
+
+```sh
+pystachy build app.py -o app
+PYSTACHY_GC=trace ./app
+```
+
+Each line starts with `gc: cycle=` and gives integer `name=value` fields:
+
+| Field | Meaning |
+|---|---|
+| `cycle` | Completed collections in this runtime, starting at 1. |
+| `pause_ns` | Wall-clock nanoseconds for marking, cleanup and sweeping. Initial register spilling and trace formatting are outside this interval. |
+| `charged_bytes` | The pacing counter before collection resets it: small-object free-list batches, large-object requests, file buffers and `ffi.track` charges since the previous collection. It is not an exact count of bytes requested by the program. |
+| `live_bytes` | Storage retained by this collection, including size-class rounding and tracked file buffers. Conservative scanning can retain unreachable objects. |
+| `heap_before_bytes`, `heap_after_bytes` | The collector's heap accounting before and after collection, including reusable pages and tracked file buffers. These are neither process RSS nor all mapped address space. |
+| `min_bytes` | The effective `PYSTACHY_GC_MIN` floor, in bytes. |
+| `next_limit_bytes` | The next ordinary allocation window: the greater of `min_bytes` and `live_bytes`. |
+| `large_limit_bytes` | The next pointer-free large-object threshold: the greater of 4 MiB and `live_bytes`. Its additional conditions still apply. |
+
+Tracing reads the existing counters and keeps the collection policy unchanged. It adds
+clock reads and stderr output; use it to understand collections, then measure ordinary
+execution with tracing off. The runtime reads the mode at initialization. Explicit
+`gc.collect()` calls and stress collections appear too; a line does not identify the
+trigger. The default mode reads no clock and emits no GC diagnostics, and `stats` retains
+its summary-only behavior. In a native compiler, the setting also traces the compiler's
+own collections; the command above applies it only to the built program.
+
 ## Compile time
 
 Compile time changes with source size, imports, optimization settings and toolchain.
