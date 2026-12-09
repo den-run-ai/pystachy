@@ -410,7 +410,10 @@ operation on every other `Any` value compiles
 as does `p | d` of a mapping proxy `p` held in `Any`, whose merge reads `d`'s items one by one;
 with a dict, a mapping proxy on the right or a value that is no mapping it is CPython's
 ([case](../../tests/deviations/dynany_typed_dict_or_object.py),
-[others](../../tests/programs/inference/dynany_mappingproxy_or.py)). In `x | d` of a dict `x`
+[others](../../tests/programs/inference/dynany_mappingproxy_or.py)). A mapping proxy held in
+`Any` whose dict's items no `Any` value can hold, such as a `dict[str, list[str]]`, raises
+`NotImplementedError` where its `|` with an `Any` value runs
+([case](../../tests/deviations/dynany_mappingproxy_unboxed.py)). In `x | d` of a dict `x`
 held in `Any`, a key's `__eq__` that adds a key to `d` mid-merge raises `RuntimeError` with
 CPython's message for iteration, not its "dict mutated during update"
 ([case](../../tests/deviations/dynany_typed_dict_or_grow.py)).

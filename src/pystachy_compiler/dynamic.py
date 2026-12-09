@@ -30,7 +30,7 @@ from src.pystachy_compiler.reflection import RF_DATACLASS, comparison_dict_guard
 from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
 from src.pystachy_compiler.syntax import WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
 from src.pystachy_compiler.unions import LOGKEY
-from src.pystachy_compiler.utils import ListLayout, builtin_key, hpush, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_source, numeric_identity, opaque_class, selem, takes_self, targs, tname, typestr, umembers, unopt
+from src.pystachy_compiler.utils import ListLayout, builtin_key, hpush, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_file, lib_source, numeric_identity, opaque_class, selem, takes_self, targs, tname, typestr, umembers, unopt
 
 DYN = "dyn"
 # what isinstance(x, int) narrows a dyn local to: still the box (a bool passes the test too),
@@ -3264,6 +3264,15 @@ def gen_dyn_arith(self, op: str, a: Val, b: Val, inplace: bool = False) -> Val:
         return self.arith(op, pa, pb)
     if op == "|" and not inplace and (a.t == DYN) != (b.t == DYN):
         # (a dict that no Any value holds: see dyn_dict_or)
+        d = b if a.t == DYN else a
+        t = self.rec_type(d.t)
+        if is_dict(t) and self.dyn_boxable(t) != "" and not dyn_items_dict(self, t) and self.curfn.mod == "_pystachy_mappingproxy" and lib_source(self.curfn.node.line, self.libdir, "_pystachy_mappingproxy.py"):
+            # (the dict of lib's mapping proxy, of items that no Any value's dict can hold, a
+            # dict[str, list[str]]: its | with an Any operand, which a boxed proxy makes a case of
+            # every | of Any values, raises NotImplementedError where it runs, rather than rejecting
+            # | on every Any value of the program (#1945))
+            self.raise_("NotImplementedError", self.sconst(f"| of a mapping proxy and an Any value is not supported here: {self.dyn_boxable(t)}"))
+            return Val("undef", DYN)
         if a.t == DYN and self.drying == 0 and dyn_dict_converts(self, b):
             return dyn_dict_or_right(self, a, b)
         if a.t == DYN:
@@ -4340,16 +4349,14 @@ def dyn_enum_class_members(self, key: str, o: Val) -> None:
     for x in views:
         e = self.enum_view_class(x)
         if name == "__members__":
-            # (C.__members__ raises NotImplementedError, where CPython gives a mappingproxy of C's
-            # members by name: a mappingproxy as an Any value would compile its items() for every
-            # .items() of an Any value, which cannot box the list of typed tuples it makes, and a
-            # dict in its place would be no read-only view. Not CPython's AttributeError either,
-            # which getattr()'s default would take for a missing name (#1940))
+            # (C.__members__: the mappingproxy of C's members by name that C.__members__ gives in
+            # typed code, an object of lib's class; an operation of it whose result cannot become an
+            # Any value, a member of an IntEnum among them, raises where it runs (#1945))
             hit = self.label()
             rest = self.label()
             self.cbr(self.ptr_cmp("==", t, Val(self.dyntypes[x], "dyntype")).v, hit, rest)
             self.place(hit)
-            self.raise_("NotImplementedError", self.sconst(f"reading {own_name(e)}.__members__ through an Any value is not supported: read it from the class itself"))
+            self.ret_(self.dyn_box(self.expr(mk("attr", "__members__", self.line, [mk("name", e, self.line, [])]), "")))
             self.place(rest)
             continue
         d = self.classes[e].fdefault.get(name)
@@ -4998,6 +5005,11 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         # program that holds the class in Any and calls or subscripts any Any value (#1940))
         self.raise_("NotImplementedError", self.sconst(f"{dunder} of enum class {own_name(e)} through an Any value is not supported: {self.dyn_boxable(self.rec_type(r.t))}"))
         return
+    if f.ret == DYN and not self.term and key.startswith("call.") and self.dyn_boxable(self.rec_type(r.t)) != "" and lib_fresh_method(self, x.t, dunder):
+        # (a new list or dict that a lib container's method makes, as its keys() and items() do:
+        # the boxes of its items, as a builtin's fresh result gives them; one whose items the
+        # container still holds, typed containers, remains a NotImplementedError here)
+        r = self.dyn_fresh_items(r)
     self.dyn_return(f, r)
 
 
@@ -5464,6 +5476,61 @@ def dyn_items_dict(self, t: str) -> bool:
     # is t a dict whose items an Any value's dict can hold, inserted again in its order: keys that
     # hash and compare without the program's code (rehash_free), values that box
     return is_dict(t) and rehash_free(targs(t)[0]) and self.dyn_boxable(self.rec_type(targs(t)[1])) == ""
+
+
+def lib_fresh_method(self, c: str, m: str) -> bool:
+    # does method m of class c, one of lib's own, return a new list or dict at each call, which
+    # nothing else refers to: so that its result can become an Any value as a builtin's fresh
+    # result does (dyn_fresh_items), as CPython's dict views and copies are new objects too. Every
+    # return of its body gives one (lib_fresh_made), and nothing in it rebinds its object or the
+    # builtins those take; a method of the program's own classes is not read so
+    if c not in self.classes or m not in self.classes[c].methods:
+        return False
+    fm = self.classes[c].methods[m]
+    if not lib_file(fm.node.line, self.libdir) or fm.gen or fm.deco != "" or fm.prop or len(fm.params) == 0 or len(fm.node.kids) < 3:
+        return False
+    body = fm.node.kids[2]
+    me = fm.params[0]
+    # (the names of the module that defines the method, where its body looks the builtins up)
+    home = fm.cls if fm.cls in self.classes else c
+    home = self.classes[home].origin if self.classes[home].origin != "" else home
+    q = home[: home.rfind("$") + 1]
+    for name in [me, "list", "sorted", "dict"]:
+        if bind_count(body.kids, name) > 0 or (name != me and (q + name in self.funcs or q + name in self.classes or q + name in self.mvars or q + name in self.gtypes)):
+            return False
+    if any(has_kind(body, kind) for kind in ["yield", "global", "nonlocal", "walrus"]):
+        return False
+    return lib_fresh_returns(self, body, self.classes[c], me) and has_kind(body, "return")
+
+
+def lib_fresh_returns(self, n: Node, ci: ClassInfo, me: str) -> bool:
+    # does every return in n (not in a nested def, lambda or class) give a new list or dict
+    if n.kind in ["def", "lambda", "class", "subclass"]:
+        return True
+    if n.kind == "return":
+        return len(n.kids) == 1 and lib_fresh_made(self, n.kids[0], ci, me)
+    return all(lib_fresh_returns(self, k, ci, me) for k in n.kids)
+
+
+def lib_fresh_made(self, n: Node, ci: ClassInfo, me: str) -> bool:
+    # is expression n a new list or dict that nothing else refers to: a list or dict display or
+    # comprehension, list(), sorted() or dict() of anything, + or a slice of such, or copy(), keys(),
+    # values() or items() of a list or dict field of the object (me)
+    k = n.kind
+    if k in ["list", "dict", "dictcomp"] or (k == "listcomp" and n.s != "gen"):
+        return True
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s in ["list", "sorted", "dict"]:
+        return True
+    if k == "binop" and n.s == "+":
+        return lib_fresh_made(self, n.kids[0], ci, me) and lib_fresh_made(self, n.kids[1], ci, me)
+    if k == "slice":
+        return lib_fresh_made(self, n.kids[0], ci, me)
+    if k == "call" and len(n.kids) == 1 and n.kids[0].kind == "attr" and n.kids[0].s in ["copy", "keys", "values", "items"]:
+        o = n.kids[0].kids[0]
+        if o.kind == "attr" and o.kids[0].kind == "name" and o.kids[0].s == me and o.s in ci.ftypes and o.s not in ci.methods:
+            t = self.rec_type(ci.ftypes[o.s])
+            return is_list(t) or is_dict(t)
+    return False
 
 
 def boxed_dict_items(self, v: Val) -> Val:

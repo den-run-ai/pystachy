@@ -398,7 +398,12 @@ and `{**d}` of a typed dict, whose source is unchanged. The result stays rejecte
 an item is a typed container that the source still holds (`list(rows)` of a
 `list[list[str]]`), and where a dict's keys hash by their class's `__hash__`, which
 inserting them again would call (`tests/programs/inference/dynany_fresh_results.py`,
-`tests/errors/inference/dynany_fresh_*.py`). Such a typed container is no `Any` value's object,
+`tests/errors/inference/dynany_fresh_*.py`). So do `keys()`, `values()`, `items()` and `copy()`
+of lib's mapping proxy, `Counter`, `OrderedDict` and `defaultdict`, and a `Counter`'s
+`most_common()`, called through an `Any` value: each of those lib methods returns a new list or
+dict, as each of its returns shows (`tests/programs/inference/dynany_lib_fresh_results.py`). A
+program class's method keeps its typed result, which raises as [another](#runtime-dispatch)
+unboxable result does. Such a typed container is no `Any` value's object,
 so `is` with an `Any` value gives `False` (`is not` gives `True`); `==` and ordering against one
 remain rejected at compile time, since comparing a copy would miss changes that the items'
 `__eq__` makes to it meanwhile (`tests/errors/inference/dynany_typed_list_compare.py`).
@@ -1018,7 +1023,10 @@ the typed dict mid-merge raises `RuntimeError` with another message
 (`tests/deviations/dynany_typed_dict_or_grow.py`). An object of
 another class raises `NotImplementedError`, as CPython would give it the typed dict itself, and
 so does a proxy with the typed dict on its right, whose merge reads that dict's items one by one
-(`tests/deviations/dynany_typed_dict_or_object.py`).
+(`tests/deviations/dynany_typed_dict_or_object.py`). A proxy of a dict whose items no `Any` value's
+dict can hold, a `dict[str, list[str]]` or an `IntEnum` class's `__members__`, raises
+`NotImplementedError` where its `|` with an `Any` value runs; every other `|` of `Any` values
+compiles (`tests/deviations/dynany_mappingproxy_unboxed.py`).
 
 Two of these containers of one kind compare their items, each read in its own layout: deques
 of different item types, and a mapping with a dict or with a mapping of another class or item
@@ -1378,11 +1386,12 @@ can still need an explicit `list[Any]` destination.
   and `isinstance()` of a typed value and that object answers as CPython's
   ([test](../tests/programs/classes/dynany_enum_class_isinstance.py)). Calling or
   subscripting an `IntEnum`, `IntFlag` or `StrEnum` class's object, whose members
-  cannot be `Any` values, and reading any enum class's `__members__` through it
-  raise `NotImplementedError`
+  cannot be `Any` values, raises `NotImplementedError`
   ([deviation](../tests/deviations/dynany_enum_class_call_unboxed.py)); the
   program's other calls and subscripts of `Any` values compile
-  ([test](../tests/programs/classes/dynany_enum_class_int_calls.py)).
+  ([test](../tests/programs/classes/dynany_enum_class_int_calls.py)). Its
+  `__members__` is the class's mapping proxy, whose members read from it are the
+  class's ([test](../tests/programs/classes/dynany_enum_members_any.py)).
 
 - `type()` of a `Callable` held in `Any` is the type of what the `Callable` was made
   from: `function` for a def, lambda or closure, `method` for a bound method,
