@@ -1014,6 +1014,59 @@ def fuzz_dyn_sets():
                  (show(inner, True), show(q, frozen)))
 
 
+def fuzz_int_find_any():
+    # runtime.py's lookups of an Any value in a set of ints and in a dict of int keys that keeps
+    # CPython's hashes (!i, a dynamic program's), against CPython's `in`: ints (past 64 bits too,
+    # every other round), bools, floats and values that no int equals, a set among them, which a
+    # set looks up as a frozenset and a dict cannot hash. What a lookup finds holds the int equal
+    # to the query; an object's __eq__, which may change the table, is the suite's
+    # (tests/programs/numbers/python_int_any_table_callbacks.py)
+    global fails, cases
+    none = -(1 << 63)
+    prime = (1 << 61) - 1
+    for round in range(max(1, N // 25)):
+        HEAP.reset()
+        C.setup()
+        C.opt = round % 2
+        any_desc = HEAP.new_str(b"A", 0)
+        pool = [0, 1, -1, -2, 7, 8, 16, prime - 1, prime, prime + 1, MAXI, none, none + 1, -prime] + list(range(40, 80))
+        if C.opt:
+            pool += [1 << 63, -(1 << 63) - 1, 1 << 64, (1 << 70) + 3, 4 - (1 << 64), 8 * prime + 12, prime << 3, 1 << 80]
+        keys = R.sample(pool, R.choice([0, 1, 3, 5, 9, 30, len(pool)]))
+        s = rt.pys_set_new(0)
+        d = rt.pys_dict_new(HEAP.new_str(b"!i", 0) | 2, 0)
+        for i, k in enumerate(keys):
+            w, m = (k, _rt.nil()) if none <= k <= MAXI else (0, HEAP.P(C.new_mpz(k)))
+            rt.pys_set_big_add(s, w, m)
+            if m.addr:
+                rt.pys_dict_entry_set_big(d, rt.pys_dict_big_put(d, w, m), i, _rt.nil())
+            else:
+                rt.pys_dict_set_big(d, w, i, _rt.nil())
+
+        def in_set(box):
+            j = rt.pys_set_int_find_any(s, box)
+            if j < 0:
+                return None
+            m = rt.pys_rt_sbig(s, j).addr
+            return C.mpz_value(m) if m else C.w(C.w(HEAP.of(s) + 40) + 8 * j)
+
+        def in_dict(box):
+            e = rt.pys_dict_int_find_any(d, box)
+            if e < 0:
+                return None
+            m = rt.pys_dict_big_key(d, e).addr
+            return (C.mpz_value(m) if m else rt.pys_dict_key(d, e), rt.pys_dict_val(d, e))
+
+        for _ in range(40):
+            x = R.choice(pool)
+            q = R.choice([x, x, float(x), True, False, None, "1", 0.5, -0.0, float("nan"), float("inf"), frozenset([x]), {x}])
+            box = any_box(q, any_desc)
+            k = next((k for k in keys if k == q), None)  # (the key CPython's lookup finds)
+            same("Any query of a set of ints", outcome(in_set, box), ("ok", k), (len(keys), q))
+            want = ("TypeError", "unhashable type: 'set'") if isinstance(q, set) else ("ok", None if k is None else (k, keys.index(k)))
+            same("Any query of a dict of int keys", outcome(in_dict, box), want, (len(keys), q))
+
+
 def any_box(x, desc):
     # a box of Python value x as Any's (desc: the descriptor A of a set's or a dict's Any items)
     if x is None:
@@ -3276,6 +3329,7 @@ if ONLY in ("", "ints"):
 if ONLY in ("", "memory", "sets"):
     fuzz_sets()
     fuzz_dyn_sets()
+    fuzz_int_find_any()
     fuzz_dyn_arith()
     fuzz_dyn_iter()
     fuzz_dyn_bind()
