@@ -1549,8 +1549,10 @@ def gen_template_under(self, st: Node, base: str) -> bool:
     # until the program uses it (hierarchy_chain), as an imported subclass of a template is
     if len(st.kids) != 2 or len(st.kids[0].kids) > 1 or st.s in self.tparams or st.s in self.nts or st.s in self.cnts:
         return False
-    if owner(st.s) != "" and st.s not in self.hierarchies:
-        return False
+    if owner(st.s) != "":
+        self.fact_read("hierarchies")
+        if st.s not in self.hierarchies:
+            return False
     return self.init_generic(st.kids[0], True) and not self.fixed_layout(st.kids[0]) and self.plain_chain(base)
 
 def gen_under_base(self, t: ClassInfo, base: str) -> None:
