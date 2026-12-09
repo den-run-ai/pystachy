@@ -77,11 +77,16 @@ class mappingproxy(Generic[_KT, _VT]):
 
     def __or__(self, other):
         # (mappingproxy_or: the dicts' |, a new dict)
+        if __pys_is_any(other):
+            # (an Any value, whose mapping proxy the dict's | passes to that proxy's __ror__ below
+            # instead, as an Any value holds none of the proxies' dicts: dynamic.py's dyn_dict_or)
+            return self._mapping | other
         if isinstance(other, mappingproxy):
             return self._mapping | other._mapping
         return self._mapping | other
 
-    def __ror__(self, other: dict[_KT, _VT]) -> dict[_KT, _VT]:
+    def __ror__(self, other):
+        # (mappingproxy_or with the proxy on the right: other's |, as an Any value's too)
         return other | self._mapping
 
     def __ior__(self, other) -> Self:

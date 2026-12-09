@@ -231,7 +231,7 @@ for name, hook in [('analyze_program', 'effects'), ('optimize_program', 'optimiz
     def test_each_completed_stage_rejects_repetition(self):
         # A separate child per boundary avoids carrying an intentionally poisoned
         # attempt or its process-global declarations into the next control.
-        hooks = ["identity_modules", "function", "effects", "optimize", "tuple_rets"]
+        hooks = ["scan_imports", "function", "effects", "optimize", "tuple_rets"]
         for index, hook in enumerate(hooks):
             with self.subTest(stage=STAGES[index]):
                 result = self.run_stage(self.source(), f"""

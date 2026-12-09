@@ -1,6 +1,6 @@
 # pystachy: dynamic-any
-# A hinted module's int field read into Any and stored from here. Whether two such reads are
-# one object is a documented deviation: tests/deviations/dynany_identity_inert_value.py.
+# A marked module's int field read into Any and stored from here (the old identity-inert
+# marker is an ordinary comment: #1942).
 from typing import Any
 import inert_scope
 

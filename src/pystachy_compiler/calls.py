@@ -688,7 +688,6 @@ def gen_adapter(self, ft: str, t: str) -> str:
         f.dtypes.append("")
     f.ret = ts[0]
     f.mod = self.curfn.mod
-    f.home = self.fn_home(self.curfn)  # (the identity policy of the code that makes it: dynamic.py)
     call = mk("call", "", line, [mk("name", p, line, []) for p in f.params])
     body = [mk("return", "", line, [call]) if ts[0] != "None" else mk("expr", "", line, [call])]
     f.node.kids = [mk("params", "-1,-1", line, []), mk("noann", "", line, []), mk("block", "", line, body)]
@@ -773,7 +772,6 @@ def gen_adapter_ret(self, ft: str, ps: list[str]) -> str:
     f.infer = True
     f.inst = True
     f.mod = self.curfn.mod
-    f.home = self.fn_home(self.curfn)  # (the identity policy of the code that makes it: dynamic.py)
     call = mk("call", "", line, [mk("name", p, line, []) for p in f.params])
     body = [mk("return", "", line, [call])]
     f.node.kids = [mk("params", "-1,-1", line, []), mk("noann", "", line, []), mk("block", "", line, body)]
@@ -844,7 +842,7 @@ def gen_call_callable(self, o: Val, args: list[Node]) -> Val:
     c.a = [Val(code, "%ptr"), Val(env, "env")] + vals  # (its code: a machine pointer, as lowering calls it)
     idresult = ""
     if dynamic_program():
-        # (the whole program's ABI: code that does not track identity passes no objects, Gen.idhere)
+        # (the whole program's ABI: Gen.identity_abi)
         c.a.extend([self.dyn_id_arg(v) if self.idhere() else Val("null", "dyn") for v in vals if numeric_identity(v.t)])
         if numeric_identity(ts[0]):
             idresult = self.alloca("dyn", "")
@@ -1445,8 +1443,6 @@ def gen_init_result(self, v: Val) -> None:
 def gen_new_obj(self, c: str) -> Val:
     # a new object of class c, which its __init__ initializes: it holds its class-body defaults
     # (but where @dataclass wrote __init__, which assigns every field itself)
-    if self.classes[c].mod not in self.idhint:
-        self.identity_field(self.classes[c], c, True)  # (made by code of the other side of dynamic.py's identity split)
     o = self.alloc_fixed(c)
     self.nn[o.v] = True
     if self.classes[c].tag > 0:
@@ -1619,7 +1615,6 @@ def gen_dispatch_call(self, f: FnInfo, o: Val, values: list[Val], names: list[st
             g.dtypes.append("")
         g.ret = ret  # (known before its body compiles: an override's own call of m through it, recursion, reads it)
         g.mod = self.curfn.mod
-        g.home = self.fn_home(self.curfn)
         argnodes = [mk("kw", names[j], line, [mk("name", f"_a{j}", line, [])]) if names[j] != "" else mk("name", f"_a{j}", line, []) for j in range(len(values))]
         call = mk("call", "", line, [mk("attr", f.name, line, [mk("name", "_o", line, [])])] + argnodes)
         body = [mk("return", "", line, [call])] if ret != "None" else [mk("expr", "", line, [call])]
@@ -1937,7 +1932,6 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
     c = Ins("call", f.ret, f.ll)
     c.a = [v for v in vals if v.t != "None"]  # (an argument that is None is not passed)
     idresult = ""
-    self.identity_call(f)  # (between code that tracks numeric identity and code that does not: dynamic.py)
     if identity_abi(f):
         c.a.extend([self.dyn_id_arg(vals[j]) if self.idhere() and self.fn_identity(f) and (not f.scalar_args or f.params[j] in f.idnames) else Val("null", "dyn") for j in range(np) if numeric_identity(f.ptypes[j])])
         if numeric_identity(f.ret):
@@ -1994,7 +1988,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
                     self.qused[g.ll] = v.t if old == v.t else "?"
         return v
     result = Val(tmpname(c.r[0]), f.ret)
-    if idresult != "" and numeric_identity(f.ret) and self.fn_identity(f):  # (code that does not track identity gives none)
+    if idresult != "" and numeric_identity(f.ret) and self.fn_identity(f):
         result.idexact = result.t == "int" or result.t == BIG or result.t == "float"
         result.idslot = idresult
         result.idheld = self.mem_load(Val(idresult, "&dyn")).v

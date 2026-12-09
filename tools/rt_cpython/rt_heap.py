@@ -970,15 +970,7 @@ class CSide:
             raise Fault("a call of no function the model has")
         return self.heap_str("None" if self.w(v) == self.dyntype("none") else str(self.dyn_value(value)))
 
-    # ---- the parsing of numbers that stays in runtime.c: a non-ASCII str's ASCII form for int()
-    # (the model's strs are ASCII), int()'s invalid-literal error, and float() of a str (strtod)
-    def pys_num_ascii(self, s):
-        return s
-
-    def pys_int_badlit(self, s, base):
-        int(s.text(), base)  # (CPython's ValueError, with its repr of the text)
-        raise Fault("int() of a valid literal reported invalid")
-
+    # ---- the parsing of numbers that stays in runtime.c: float() of a str (strtod)
     def pys_float_str(self, s):
         return float(s.text())
 
@@ -1044,7 +1036,7 @@ class CSide:
              "pys_list_set_identity pys_list_append_identity "
              "pys_rt_dyn_type_error pys_rt_dyniter_new pys_rt_dyntype_iter pys_rt_dyn_user_iter pys_rt_dyn_user_next pys_rt_dyn_user_len "
              "pys_rt_dyn_call_text "
-             "pys_num_ascii pys_int_badlit pys_float_str "
+             "pys_float_str "
              "pys_dyn_float pys_rt_dyntype_dict pys_rt_dyn_bool pys_fpow pys_ffloordiv pys_fmod pys_round_n "
              "pys_mpz_binop pys_mpz_unary pys_mpz_shift pys_mpz_pow pys_mpz_bit_length pys_mpz_from_int "
              "pys_mpz_from_str pys_mpz_str").split()

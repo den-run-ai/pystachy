@@ -1142,15 +1142,33 @@ def ends_block(st: Node) -> bool:
     return False
 
 
+def may_leave(n: Node) -> bool:
+    # whether code n, a branch of a test the static types may decide, may end the block around
+    # it where that branch is the one compiled (gen_stmts): a return, raise, break or continue in
+    # it, or an assertion or loop whose test they may decide (assert False, while True), not in
+    # the bodies of the functions, lambdas and classes it defines
+    for c in n.kids:
+        k = c.kind
+        if k == "def" or k == "class" or k == "subclass" or k == "lambda":
+            continue
+        if k == "return" or k == "raise" or k == "break" or k == "continue":
+            return True
+        if (k == "assert" or k == "while") and len(c.kids) > 0 and static_maybe(c.kids[0]):
+            return True
+        if may_leave(c):
+            return True
+    return False
+
+
 def reached_in(n: Node, names: dict[str, bool], calls: dict[str, bool]) -> None:
     # the names that code n reads (name nodes, which the loader qualifies) and those it calls
     # directly (f(...)), in code that surely compiles when n does: not in the bodies of the
     # functions, lambdas and classes it defines (their code runs only where called), not in the
     # branches of a test the static types may decide (gen_stmt_main and gen_ifexp compile only
-    # the branch it takes), and not after a statement that leaves its block or such a test (whose
-    # branch may leave it). A function only named, as a callback or an Any value, may never run
-    # (a boxed function's adapter may decline without compiling its body); an import binds
-    # names without using them
+    # the branch it takes), and not after a statement that leaves its block or such a test whose
+    # branch may leave it (may_leave). A function only named, as a callback or an Any value, may
+    # never run (a boxed function's adapter may decline without compiling its body); an import
+    # binds names without using them
     k = n.kind
     if k == "import":
         return
@@ -1166,6 +1184,8 @@ def reached_in(n: Node, names: dict[str, bool], calls: dict[str, bool]) -> None:
             continue
         if (c.kind == "if" or c.kind == "while" or c.kind == "assert") and len(c.kids) > 0 and static_maybe(c.kids[0]):
             reached_in(c.kids[0], names, calls)
+            if c.kind == "if" and not may_leave(c):
+                continue  # (code after it compiles whichever branch does)
             break
         if c.kind == "match" and len(c.kids) > 0:
             reached_in(c.kids[0], names, calls)
@@ -2363,9 +2383,8 @@ def gen_prepare_program(self, mods: list[Mod]) -> PreparedProgram:
     self.normalizing = True
     tvdefs = gen_normalize_program(self, mods, own)
     self.normalizing = False
-    # Mark A, only where the driver logs the tree's writes, and where normalizing read no fact
-    # but the identity choices (which the driver compares): no decline, narrowing, pass or
-    # hierarchy (fact_read), and no join's hint (as nothing reads one before normalizing, its log
+    # Mark A, only where the driver logs the tree's writes, and where normalizing read no fact:
+    # no decline, narrowing, pass or hierarchy (fact_read), and no join's hint (as nothing reads one before normalizing, its log
     # of first reads is empty). What it made of a fact would not change in a round, while the
     # fact does: a recursive alias's members typed by a Callable's storage hint (#1908)
     if WRITING[0] and not self.rtmode and self.normalfact == "" and len(self.hintread) == 0 and len(self.hintscan) == 0:
@@ -2386,8 +2405,6 @@ def gen_normalized(self, own: list[Mod], tvdefs: list[Node]) -> NormalizedProgra
     n.libs = len(LIBS)
     n.linkdl = len(LINKDL)
     n.renamed = RENAMED.copy()
-    n.idfull = self.idfull
-    n.idtry = self.idtry
     n.own = own
     n.tvdefs = tvdefs
     n.line = self.line
@@ -2396,8 +2413,6 @@ def gen_normalized(self, own: list[Mod], tvdefs: list[Node]) -> NormalizedProgra
     n.gproto = self.gproto
     n.excread = self.excread
     n.causeread = self.causeread
-    n.idoff = self.idoff
-    n.idhint = self.idhint
     n.clsbodies = self.clsbodies
     n.imports = self.imports
     n.intglobals = self.intglobals
@@ -2436,8 +2451,6 @@ def gen_normal_carry(self, n: NormalizedProgram) -> None:
     self.gproto = n.gproto
     self.excread = n.excread
     self.causeread = n.causeread
-    self.idoff = n.idoff
-    self.idhint = n.idhint
     self.clsbodies = n.clsbodies
     self.imports = n.imports
     self.intglobals = n.intglobals
@@ -2467,13 +2480,12 @@ def gen_normal_carry(self, n: NormalizedProgram) -> None:
 
 def gen_normalize_program(self, mods: list[Mod], own: list[Mod]) -> list[Node]:
     # Prepare's normalizing of mods, before any class is admitted: the program's imports, globals,
-    # typing forms and aliases, and the rewrites of its tree for them. Of the facts it reads the
-    # identity choices (identity_modules), and seldom others: a join's hint where an alias's
-    # members are typed (builtin_bases.py's bstorage_callable). Then prepare takes no mark A
+    # typing forms and aliases, and the rewrites of its tree for them. Of the facts it seldom
+    # reads one: a join's hint where an alias's members are typed (builtin_bases.py's
+    # bstorage_callable). Then prepare takes no mark A
     # (gen_prepare_program). It gives back the TypeVar statements, which declarations check
     # (gen_prep_declare)
     self.opts = optimizations()
-    self.identity_modules(mods)  # (which modules' code tracks numeric identity: dynamic.py)
     self.clsbodies = [m.body for m in mods]  # (class_values.py's class_value_annotated)
     if "moduleints" in self.opts:
         self.intglobals = module_ints(own, self.intat)

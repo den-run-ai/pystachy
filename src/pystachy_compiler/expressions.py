@@ -358,6 +358,11 @@ def gen_static(self, n: Node) -> int:
         if n.kids[0].s != "__pys_copy_is_object":
             return 1 if self.copy_own(t, n.kids[0].s == "__pys_deepcopy_is_own") == 1 else -1
         return 1 if t == "dyn" or unopt(t) in self.classes else 0
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_is_any" and len(n.kids) == 2 and n.kids[1].kind not in ["kw", "starred", "dstar"] and self.curfn.mod == "_pystachy_mappingproxy" and lib_source(self.curfn.node.line, self.libdir, "_pystachy_mappingproxy.py") and not self.bound("__pys_is_any"):
+        # (lib's test of an Any value, where builtins.py accepts it: in lib's proxy, with the name
+        # unbound and one positional argument; any other call of the name is an ordinary call)
+        t = self.static_type(n.kids[1], True)
+        return -1 if t == "" else 1 if t == "dyn" else 0
     if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "callable" and not self.bound("callable") and len(n.kids) == 2:
         t = self.static_type(n.kids[1], True)
         r = self.callable_type(t) if t != "" and t != "dyn" else -1
@@ -1842,7 +1847,6 @@ def gen_class_attr(self, cn: Node, a: str) -> Val:
         return self.nt_defaults(ci.name)
     t = ci.ftypes[a]
     identity = numeric_identity(t) and self.class_identity(ci)
-    self.identity_field(ci, t, False)  # (dynamic.py)
     if is_const(ci.fdefault[a]) and cn.s + "." + a not in self.cvars and not identity and self.class_shadow(ci, a) == "":
         return field_value(self, ci, a, self.expr(ci.fdefault[a], t))
     self.class_default(ci, a)
@@ -1929,7 +1933,6 @@ def gen_cvar(self, cn: Node, a: str) -> ClassInfo:
 def gen_class_store(self, ci: ClassInfo, a: str, v: Val) -> None:
     # C.a = v through the class: its class variable's global
     self.class_default(ci, a)
-    self.identity_field(ci, ci.ftypes[a], True)  # (dynamic.py)
     shadow = self.class_shadow(ci, a)
     slot = ci.fglob[a]
     if shadow != "":

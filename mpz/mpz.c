@@ -90,7 +90,7 @@ static void zmuladd(Mpz *a, uint32_t mul, uint32_t add) {
 void *pys_mpz_from_str(Str *s, I base) {
   if (base != 0 && (base < 2 || base > 36)) pys_fail("ValueError: int() base must be >= 2 and <= 36, or 0");
   /* Reuse int's Unicode decimal-digit/space normalization and literal diagnostics. */
-  Str *t = asciinum(s); I lo = 0, hi = t->len, original = base;
+  Str *t = pys_num_ascii(s); I lo = 0, hi = t->len, original = base;
   while (lo < hi && aws(t->s[lo])) lo++;
   while (hi > lo && aws(t->s[hi - 1])) hi--;
   int negative = 0, old_octal = 0, prev = 0;
@@ -111,12 +111,12 @@ void *pys_mpz_from_str(Str *s, I base) {
      reported before what follows such a NUL, as runtime.py's pys_int_str does */
   I rest = end;
   while (rest < hi && aws(t->s[rest])) rest++;
-  if (!digits || prev != 1 || (rest < hi && t->s[rest])) badlit("ValueError: invalid literal for int()", original, s);
+  if (!digits || prev != 1 || (rest < hi && t->s[rest])) pys_int_badlit(s, original);
   if ((base & (base - 1)) && digits > 4300)
     failf("ValueError: Exceeds the limit (4300 digits) for integer string conversion: value has %lld digits; "
           "use sys.set_int_max_str_digits() to increase the limit", (long long)digits);
   /* CPython rejects a nonzero base-0 literal with a leading zero after the digit limit */
-  if (rest < hi || (old_octal && nonzero)) badlit("ValueError: invalid literal for int()", original, s);
+  if (rest < hi || (old_octal && nonzero)) pys_int_badlit(s, original);
   Mpz *r;
   if (!(base & (base - 1))) {
     /* A power-of-two base packs bits from the last digit in linear time, as CPython's

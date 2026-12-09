@@ -330,7 +330,7 @@ class RoundTripTests(unittest.TestCase):
 class LoweringTextTests(unittest.TestCase):
     """The declarations and attributes that hold lowering's state print and read back."""
 
-    MODULE = """module version=3 complete opts=[fieldtbaa tupleret] exceptions protocol dynamic promoting extension=fast debuglines directory=/work plain=[gen[int]] untracked=[m] objects=[Point:0 "odd name":1] compared=[Point] hashed=[Point] unequal=[Point] crossed=["odd name"] unions=[int:1 str:2 Point:3] globaltypes=[p:Point n:int] recursive=[Tree:list[rec[Tree]]] excclasses=[Box] {
+    MODULE = """module version=3 complete opts=[fieldtbaa tupleret] exceptions protocol dynamic promoting extension=fast debuglines directory=/work plain=[gen[int]] objects=[Point:0 "odd name":1] compared=[Point] hashed=[Point] unequal=[Point] crossed=["odd name"] unions=[int:1 str:2 Point:3] globaltypes=[p:Point n:int] recursive=[Tree:list[rec[Tree]]] excclasses=[Box] {
   class Point tag=1 fields=[" class":int x:int] module=m origin=Box
   class Box template exception=ValueError excsecond=OSError
   class "odd name" builtin=list[int] excluded bad="cannot be compiled"
@@ -356,7 +356,7 @@ class LoweringTextTests(unittest.TestCase):
   entry @f.go
 }
 
-function @f.go(n: int) -> int effects=R name=go class=Point decorator=staticmethod nullable module=m home=n kind=lambda export pyexport extern gret=dyn rdepth=%t3 casts=[4 9] closed tupleret=2 tupleconst tuplecalls=[%t5 %t7] line=12 {
+function @f.go(n: int) -> int effects=R name=go class=Point decorator=staticmethod nullable module=m kind=lambda export pyexport extern gret=dyn rdepth=%t3 casts=[4 9] closed tupleret=2 tupleconst tuplecalls=[%t5 %t7] line=12 {
 entry:
   ret(int %a0)
 }
@@ -392,7 +392,7 @@ entry:
         self.assertEqual((g.classes["odd name"].excluded, g.classes["odd name"].bad, g.dyntypes), (True, "cannot be compiled", {}))
         attributes = module["functions"][0]["attributes"]
         self.assertEqual(attributes, {"name": "go", "class": "Point", "decorator": "staticmethod", "nullable": True, "module": "m",
-                                      "home": "n", "kind": "lambda", "export": True, "pyexport": True, "extern": True, "gret": "dyn",
+                                      "kind": "lambda", "export": True, "pyexport": True, "extern": True, "gret": "dyn",
                                       "rdepth": "%t3", "casts": [4, 9], "closed": True, "tupleret": 2, "tupleconst": True,
                                       "tuplecalls": ["%t5", "%t7"], "line": 12})
         self.assertEqual(module["source_files"], [{"number": "0", "path": "m.py"}, {"number": "1", "path": "lib/odd name.py"}])

@@ -1,5 +1,0 @@
-module copy False False True
-equal replacement False False True
-chained copy False False True
-global read False False True
-[exit 0]

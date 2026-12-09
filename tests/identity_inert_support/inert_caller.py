@@ -1,5 +1,5 @@
 # pystachy: identity-inert
-"""An identity-inert module that passes its numbers to a tracking module."""
+"""A module with the old identity-inert marker that passes its numbers to a tracking module."""
 import inert_tracked
 
 

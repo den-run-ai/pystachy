@@ -384,14 +384,9 @@ The prototype's [operation matrix](../dynamic-any.md#operations),
 [typed/dynamic boundary](../dynamic-any.md#the-typeddynamic-contract) and
 [deviations](../dynamic-any.md#deviations) define comparison adapters, field writes,
 iteration, reflection and identity limits.
-A number that crosses between a module that tracks numeric identity and one that does not
-([identity scope](../dynamic-any.md#identity-scope)), or the boundary of an
-[`identity-inert`](../dynamic-any.md#the-identity-inert-hint) module such as `json`'s, is a new
-object there, and so is an item of a generator that crosses the first; a NaN is then not found
-in a container that holds it ([test](../../tests/deviations/dynany_identity_inert_value.py),
-[NaN](../../tests/deviations/dynany_identity_scope_nan.py),
-[test](../../tests/deviations/dynany_identity_scope_numbers.py),
-[generator](../../tests/deviations/dynany_identity_generator_scope.py)).
+Every module of a program that uses dynamic `Any` tracks numeric identity
+([identity scope](../dynamic-any.md#identity-scope)), so a number keeps its object across
+modules, as in CPython.
 
 Attribute names known only at run time take an `Any` object's names as the literal names do.
 `dir()` of a class or function held in `Any` raises `NotImplementedError`, where CPython lists its
@@ -410,6 +405,15 @@ raises `NotImplementedError` where that object's case runs, where CPython gives 
 operation on every other `Any` value compiles
 ([case](../../tests/deviations/dynany_unboxable_result.py),
 [others](../../tests/programs/inference/dynany_unboxable_arm_others.py)).
+`|` of a typed dict such as a `dict[str, int]` and an object of a class held in `Any` raises
+`NotImplementedError`, where CPython passes the dict itself to the object's `__or__` or `__ror__`,
+as does `p | d` of a mapping proxy `p` held in `Any`, whose merge reads `d`'s items one by one;
+with a dict, a mapping proxy on the right or a value that is no mapping it is CPython's
+([case](../../tests/deviations/dynany_typed_dict_or_object.py),
+[others](../../tests/programs/inference/dynany_mappingproxy_or.py)). In `x | d` of a dict `x`
+held in `Any`, a key's `__eq__` that adds a key to `d` mid-merge raises `RuntimeError` with
+CPython's message for iteration, not its "dict mutated during update"
+([case](../../tests/deviations/dynany_typed_dict_or_grow.py)).
 A sequence pattern of an `Any` subject does not match an object of a `deque` subclass whose class
 defines its own `__len__`, `__iter__` or `__getitem__`: CPython unpacks it through its iterator
 after `len()`, where items are read by index here, so it falls through to a later case

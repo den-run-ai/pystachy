@@ -214,14 +214,14 @@ SNAPSHOT_TABLES = ("classes", "dynamic_types", "dynamic_layouts")
 MODULE_ATTRIBUTES = (("version", "int", None), ("complete", "flag", False), ("opts", "list", []), ("exceptions", "flag", False),
                      ("protocol", "flag", False), ("dynamic", "flag", False), ("promoting", "flag", False),
                      ("extension", "atom", ""), ("rtmode", "flag", False), ("debuglines", "flag", False), ("directory", "atom", ""),
-                     ("plain", "list", []), ("untracked", "list", []), ("objects", "indexed", {}),
+                     ("plain", "list", []), ("objects", "indexed", {}),
                      ("compared", "list", []), ("hashed", "list", []), ("unequal", "list", []),
                      ("crossed", "list", []), ("unions", "indexed", {}), ("globaltypes", "typed", []),
                      ("recursive", "typed", []), ("excclasses", "list", []), ("unsupported", "list", []))
 # A function's attributes, written in its header after its effects: what lowering reads of its
 # FnInfo and IFn beyond its signature and body, and the whole-program tables' entries for it
 FUNCTION_ATTRIBUTES = (("name", "atom", ""), ("class", "atom", ""), ("decorator", "atom", ""),
-                       ("nullable", "flag", False), ("module", "atom", ""), ("home", "atom", "-"),
+                       ("nullable", "flag", False), ("module", "atom", ""),
                        ("kind", "atom", "def"), ("export", "flag", False), ("pyexport", "flag", False),
                        ("extern", "flag", False), ("gret", "atom", ""), ("rdepth", "atom", ""),
                        ("casts", "ints", []), ("closed", "flag", False), ("tupleret", "int", 0),
@@ -1054,7 +1054,6 @@ def to_ifn(record):
     f.deco = a["decorator"]
     f.nullable_self = a["nullable"]
     f.mod = a["module"]
-    f.home = a["home"]
     f.export = a["export"]
     f.pyexport = a["pyexport"]
     f.extern = a["extern"]
@@ -1113,7 +1112,7 @@ def function_attributes(fn, gen=None):
     f = fn.f
     attributes = default_attributes()
     attributes.update({"name": f.name, "class": f.cls, "decorator": f.deco, "nullable": f.nullable_self, "module": f.mod,
-                       "home": f.home, "kind": f.node.kind, "export": f.export, "pyexport": f.pyexport, "extern": f.extern,
+                       "kind": f.node.kind, "export": f.export, "pyexport": f.pyexport, "extern": f.extern,
                        "gret": f.gret, "rdepth": fn.rdepth, "casts": list(fn.casts)})
     if gen is not None:
         prefix = f.ll + " "
@@ -1345,7 +1344,7 @@ def lowering_state(gen):
         "dynamic": diagnostics.dynamic_program(), "promoting": diagnostics.int_program(), "extension": gen.ext,
         "rtmode": gen.rtmode, "debuglines": gen.source_lines.enabled, "plain": list(gen.genplain),
         "directory": os.getcwd() if gen.source_lines.enabled else "",
-        "untracked": list(gen.idoff), "objects": dict(gen.ocls), "compared": list(gen.ocmp), "hashed": list(gen.hcls),
+        "objects": dict(gen.ocls), "compared": list(gen.ocmp), "hashed": list(gen.hcls),
         "unequal": list(gen.one), "crossed": list(gen.xobj), "unions": dict(gen.utags),
         "globaltypes": [{"name": name, "type": t} for name, t in gen.gtypes.items()],
         "recursive": [{"name": name, "type": t} for name, t in gen.recursive.items()],
@@ -1415,7 +1414,6 @@ def gen_for_module(module):
     g.eh = a["exceptions"]
     g.gproto = a["protocol"]
     g.genplain = {t: True for t in a["plain"]}
-    g.idoff = {m: True for m in a["untracked"]}
     g.ocls = dict(a["objects"])
     g.ocmp = {c: True for c in a["compared"]}
     g.hcls = {c: True for c in a["hashed"]}

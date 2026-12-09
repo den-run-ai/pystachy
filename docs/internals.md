@@ -169,8 +169,8 @@ A failure requests a fresh whole-program pass; previously valid specializations 
 trigger discovery on their own. Before any function is compiled, a deferred class that code
 reachable by name from the modules' own code names (outside imports and base lists, and
 in the bodies of the functions that such code calls by name, but not in the branches of a
-test that the static types may decide, such as `isinstance()`, nor after it or a statement
-that leaves its block) is discovered so too:
+test that the static types may decide, such as `isinstance()`, nor after a statement that
+leaves its block or such a test whose branch may leave it) is discovered so too:
 the declarations are prepared again with its hierarchy, and no function body is compiled
 twice for it (`admit_named_hierarchies`, `tools/test_hierarchy_admission.py`).
 Prepare's class admission is the only code before declarations that reads the hierarchies,
@@ -588,10 +588,9 @@ supply their canonical box; fresh computed yields supply null, as scalar calls d
 Consumers copy that companion into a private result slot before any later resume.
 They can transfer a fresh result into a lone loop local without boxing, while
 observable aliases materialize normally. No pointer into a generator's local
-identity slot escapes. Code that does not track identity leaves the companion null,
-so tracking code that consumes such a generator boxes each item as a new object
-([identity scope](dynamic-any.md#identity-scope)). Generator return channels keep
-their prior layout.
+identity slot escapes. Every module of a program that uses dynamic `Any` tracks
+these companions ([identity scope](dynamic-any.md#identity-scope)). Generator return
+channels keep their prior layout.
 
 A generator expression that no consumer takes directly becomes an anonymous generator
 function, called with its first iterable (evaluated where it is written) and the values of

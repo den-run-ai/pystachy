@@ -570,8 +570,7 @@ def gen_fl_fields(self, ci: ClassInfo) -> None:
             if not checked and not shadowed and f not in fl.unsafe and ci.name + "." + f not in self.cvars:
                 ci.fsure[f] = True  # (only hasattr tests its flag: no read finds it unassigned)
     # Identity boxes follow flags so subclasses can embed this complete prefix. A
-    # provisional None field reserves a slot: later inference can make it numeric. Not where
-    # the class's module does not track identity (Gen.identity_modules): no companions there.
+    # provisional None field reserves a slot: later inference can make it numeric.
     if self.class_identity(ci):
         for f in ci.fields:
             if not f.startswith(" ") and f not in ci.fbox and (numeric_identity(ci.ftypes[f]) or ci.ftypes[f] == NONEVAR):
