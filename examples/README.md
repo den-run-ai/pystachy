@@ -18,6 +18,7 @@ The extra requirements below are in addition to the compiler and its build toolc
 | [csvstat](csvstat/README.md) | CSV parsing, reports and numeric statistics | [App corpus](../tests/programs/apps/example_csvstat.py) | None |
 | [ctypes_llvmlite](ctypes_llvmlite/README.md) | Parse and verify LLVM IR through llvmlite's native library with static `ctypes` declarations | CPython, JIT, AOT and GC-stress comparison in its guide | Linux; Python 3.13 with llvmlite 0.46.0 |
 | [cut](cut/README.md) | Field and character selection with `getopt` | [App corpus](../tests/programs/apps/example_cut.py) | None |
+| [graphs](graphs/README.md) | Compact append-only integer-pair rows and road routing | [App corpus](../tests/programs/apps/example_pair_rows.py) and independent shared pytest oracles | None |
 | [guarded_score](guarded_score/README.md) | A reduction over a loss function chosen at run time through a `Callable` argument | [Shared pytest suite](#checks) | None |
 | [id_filter](id_filter/README.md) | Dense bounded ID masks and faceted document filtering | [App corpus](../tests/programs/apps/example_id_filter.py) with independent set oracles | None |
 | [json_repair](json_repair/README.md) | CPython companion for the native JSON-repair port | [Extension replay](../tests/upstream/json_repair/extension.py) in the FFI suite | Linux and GIL-enabled CPython 3.12+ for the companion |
@@ -61,7 +62,7 @@ python3 tools/pytest_native_suites.py --suite byte_bpe --mode aot
 | Shared API suites | Coverage boundary |
 |---|---|
 | column, csvstat, cut, latency, linediff, mailmerge, match_dispatch, mazepath, route, suggest, topk, urlstats | In-memory parsing, transformation, output construction, errors, state and aliases |
-| byte_bpe, id_filter, montecarlo, guarded_score | Byte/token results, independent set/document oracles, seeded samples and callback contracts |
+| byte_bpe, graphs, id_filter, montecarlo, guarded_score | Byte/token results, independent graph/set/document oracles, seeded samples and callback contracts |
 | agent, miniui | Wire/action validation and widget state; HTTP, tool processes and raylib remain integration checks |
 | ndarray, nanogpt | Pure array/view and numerical contracts; NumPy/PyTorch reference, training, BLAS and foreign-buffer checks remain separate |
 

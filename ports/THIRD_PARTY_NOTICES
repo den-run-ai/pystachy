@@ -3,6 +3,16 @@ Third-party notices
 
 Pystachy is distributed under the MIT License (LICENSE), except for the parts below.
 
+Imre routing workload (examples/graphs/)
+----------------------------------------
+
+examples/graphs/upstream/road_routing.py and route_planner.py are unchanged from
+astral-experiments/imre commit c5e6864ecae47d18ca3159eaf44efbc90569741b.
+examples/graphs/road_compact.py adapts its loader and adjacency traversal; the
+upstream heap implementation is reused unchanged. The MIT copyright notice and
+license are retained in examples/graphs/upstream/LICENSE-MIT. PairRows and its
+independent graph tests are original Pystachy example code.
+
 MicroPython arbitrary-precision integer core (mpz/mpz.c)
 ------------------------------------------------------
 
