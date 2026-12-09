@@ -51,7 +51,9 @@ from src.pystachy_compiler.utils import (
 def gen_list_id_kind(self, t: str) -> int:
     # A program graph opting into dynamic values preserves typed numeric item objects.
     # The payload keeps its existing scalar or nullable layout; identity lives in scanned storage.
-    if self.rtmode or not self.idhere():
+    # A function whose numeric proof holds (numeric_only) observes none: its lists are closed or
+    # only read as numbers (analysis.numeric_lists), so it reads and stores plain slots
+    if self.rtmode or not self.idhere() or self.fn.build.numeric_only:
         return 0
     return list_identity_kind(t)
 
