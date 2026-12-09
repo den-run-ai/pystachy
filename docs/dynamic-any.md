@@ -1027,6 +1027,14 @@ so does a proxy with the typed dict on its right, whose merge reads that dict's 
 dict can hold, a `dict[str, list[str]]` or an `IntEnum` class's `__members__`, raises
 `NotImplementedError` where its `|` with an `Any` value runs; every other `|` of `Any` values
 compiles (`tests/deviations/dynany_mappingproxy_unboxed.py`).
+A typed dict's `==` or `!=` with an `Any` value compares it in place with a dict, item by item
+and each in its own layout, as CPython's `dict_equal` does, so a value's `__eq__` that changes
+either dict mid-comparison is seen (`dynany_typed_dict_eq.py`, `dynany_typed_dict_eq_live.py`);
+so do a typed dict and a `dict[Any, Any]`. Any other value compares with a new dict of the typed
+dict's items as `Any` values: a builtin value or an object whose class has no comparison method
+reads neither, and lib's mappings read the new dict, which misses such a change. An object whose
+class has a comparison method of the program's own raises `NotImplementedError`, as CPython would
+give it the typed dict itself (`tests/deviations/dynany_typed_dict_eq_object.py`).
 
 Two of these containers of one kind compare their items, each read in its own layout: deques
 of different item types, and a mapping with a dict or with a mapping of another class or item
@@ -1050,9 +1058,10 @@ deque's comparison then compares the items, and the method runs once
 `dynany_deque_subclass_own_methods.py`, `dynany_deque_subclass_declines.py`). The compiler emits these cases
 itself, behind exact `DynType` guards: it does not compile the library methods' bodies for an
 `Any` operand, which would call the operand's typed storage through a dispatcher. Item layouts
-that `==` does not pair in a module that opts in, such as a mapping of typed lists and a dict
-of `Any` values, still raise the unsupported-comparison `TypeError`, a limit that #803 tracks
-(`tests/deviations/dynany_mapping_eq_nested.py`).
+that `==` does not pair in a module that opts in, such as a mapping of typed lists of strs and a
+dict of `Any` values, still raise the unsupported-comparison `TypeError`, a limit that #803 tracks
+(`tests/deviations/dynany_mapping_eq_nested.py`); a mapping of lists of ints, which an `Any` value
+holds, compares item by item (`dynany_mapping_eq_list_values.py`).
 
 One whose parameter has no annotation, or
 `object`, is compiled for an `Any` operand there; where its body does not compile for one (a typed
