@@ -43,6 +43,7 @@
 #endif
 #ifdef __linux__
 #include <elf.h>
+#include <link.h>
 #include <sys/auxv.h>
 #include <sys/file.h>
 #include <sys/syscall.h>
@@ -138,7 +139,7 @@ typedef struct { I len; I *ids; I a[]; } VTuple; /* immutable raw slots and opti
 _Static_assert(offsetof(VTuple, len) == 0 && offsetof(VTuple, ids) == 8 &&
                offsetof(VTuple, a) == 16 && sizeof(VTuple) == 16, "VTuple ABI: length, identities, raw items");
 typedef struct { I len, kind, n, size; I *keys, *vals; uint64_t *hs; int32_t *idx; I cut, vatomic; I *vb, *kb; } Dict; /* kind 0: int keys, 1: str, else a Str *: the descriptor of tuple or object keys; vatomic: the values are ints, floats or bools, whose arrays are atomic; vb: the Mpz of each value past 64 bits of a dict of ints, or null (dbig); kb: of each key past 64 bits of int keys, or null (kbig); see dicts */
-typedef struct { I len, kind, fill, mask, finger; I *keys, *hs, *kb; } Set; /* a set or frozenset, kind as Dict's; kb: the Mpz of each element past 64 bits of a set of ints, or null (sbig); see sets */
+typedef struct { I len, kind, fill, mask, finger; I *keys, *hs, *kb; } Set; /* a set or frozenset, kind as Dict's; kb: the Mpz of each element past 64 bits of a set of ints, or null (pys_rt_sbig); see sets */
 typedef struct { char *p; I n, cap; } Buf;
 typedef struct Exc Exc;                                /* a raised exception (see exceptions) */
 #define NONE INT64_MIN                                 /* omitted slice bound */
@@ -1348,63 +1349,23 @@ I pys_float_is_integer(double d) {          /* below 2**52 in magnitude, d is wh
 }
 /* int() and float() of a string follow Python's grammar (whitespace around the number, a sign,
    digits with single underscores between them, 0x/0o/0b prefixes), not strtoll/strtod's */
-static void repr_str(Buf *b, Str *s);
 static _Noreturn NOMERGE void failf(const char *f, ...);
 I pys_f2i(double d);
-static _Noreturn NOMERGE void badlit(const char *what, I base, Str *s) {   /* int() (base >= 0) shows at most 200 */
-  Buf b = {0}; char t[64]; I r, k = 0, cp;                          /* characters of the repr (%.200R) */
-  put(&b, what, strlen(what));
-  if (base >= 0) put(&b, t, snprintf(t, 64, " with base %lld", (long long)base));
-  put(&b, ": ", 2); r = b.n; repr_str(&b, s);
-  if (base >= 0) for (I i = r; i < b.n; i += u8char(b.p + i, b.n - i, &cp)) if (k++ == 200) { b.n = i; break; }
-  put(&b, "", 1); pys_fail(b.p);
-}
 static int digitv(char c) { return c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'z' ? (c | 32) - 'a' + 10 : 99; }
 static int aws(unsigned char c) { return c == ' ' || (c >= 9 && c <= 13); }   /* int()/float() strip only these */
-static const int32_t decruns[] = {      /* Unicode 15.1 (CPython 3.13): first of each run of decimal digits 0-9 */
-  0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66,
-  0xde6, 0xe50, 0xed0, 0xf20, 0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80, 0x1a90,
-  0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620, 0xa8d0, 0xa900, 0xa9d0, 0xa9f0, 0xaa50, 0xabf0, 0xff10,
-  0x104a0, 0x10d30, 0x11066, 0x110f0, 0x11136, 0x111d0, 0x112f0, 0x11450, 0x114d0, 0x11650, 0x116c0, 0x11730,
-  0x118e0, 0x11950, 0x11c50, 0x11d50, 0x11da0, 0x11f50, 0x16a60, 0x16ac0, 0x16b50, 0x1d7ce, 0x1d7d8, 0x1d7e2,
-  0x1d7ec, 0x1d7f6, 0x1e140, 0x1e2f0, 0x1e4f0, 0x1e950, 0x1fbf0,
-};
-static int aspace(I c) { return c == ' ' || (c >= 9 && c <= 13) || (c >= 28 && c <= 31); }
-static int uspace(I cp) {              /* str.isspace() (Unicode 15.1, CPython 3.13): ASCII's and these (runtime.py's uspace) */
-  return cp < 0x80 ? aspace(cp) : cp == 0x85 || cp == 0xA0 || cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200A) ||
-                                  cp == 0x2028 || cp == 0x2029 || cp == 0x202F || cp == 0x205F || cp == 0x3000;
-}
-static Str *asciinum(Str *s) {         /* CPython's first step for int()/float() of a non-ASCII string: a
-                                          Unicode space becomes ' ', a decimal digit its ASCII digit, and
-                                          any other character '?', where the text then ends */
-  I i = 0;
-  while (i < s->len && !(s->s[i] & 0x80)) i++;
-  if (i == s->len) return s;
-  Buf b = {0}; put(&b, s->s, i);
-  while (i < s->len) {                 /* the characters u8char sees: a lone byte is chr() of it, as in CPython */
-    I cp, n = u8char(s->s + i, s->len - i, &cp);
-    if (cp < 0x80) { put(&b, s->s + i++, 1); continue; }
-    char o = '?';
-    if (uspace(cp)) o = ' ';
-    for (I r = 0; o == '?' && r < (I)(sizeof decruns / sizeof *decruns); r++)
-      if (cp >= decruns[r] && cp < decruns[r] + 10) o = (char)('0' + cp - decruns[r]);
-    put(&b, &o, 1);
-    if (o == '?') break;
-    i += n;
-  }
-  return done(&b);
-}
-/* int(s, base) reads its digits in runtime.py (pys_int_str), which calls these two: for the ASCII
-   form of a str that has other characters, and for the error of a str that is no int, whose
-   message holds the str's repr */
-Str *pys_num_ascii(Str *s) { return asciinum(s); }
-_Noreturn NOMERGE void pys_int_badlit(Str *s, I base) { badlit("ValueError: invalid literal for int()", base, s); }
+/* int(s, base) reads its digits in runtime.py (pys_int_str). runtime.py also gives the two steps
+   that float() and mpz/'s int() past 64 bits share with it: the ASCII form of a str that has
+   other characters (pys_num_ascii, an ASCII str itself), and the error for a str that is no
+   number, whose message holds the str's repr (pys_int_badlit, pys_float_badlit) */
+Str *pys_num_ascii(Str *s);
+_Noreturn NOMERGE void pys_int_badlit(Str *s, I base);
+_Noreturn NOMERGE void pys_float_badlit(Str *s);
 I pys_int_str(Str *s, I base);
 /* Explicit arbitrary-precision integers; ordinary int keeps its checked i64 ABI. */
 #include "mpz/mpz.c"
 
 double pys_float_str(Str *s) {
-  Str *t = asciinum(s);
+  Str *t = pys_num_ascii(s);
   const char *p = t->s, *e = t->s + t->len;
   while (p < e && aws(*p)) p++;
   while (e > p && aws(e[-1])) e--;
@@ -1425,9 +1386,9 @@ double pys_float_str(Str *s) {
     }
     if (c == '.' || c == 'e' || c == 'E' ||
         ((c == '+' || c == '-') && q > p && (q[-1] | 32) == 'e')) { prev = 0; continue; }
-    badlit("ValueError: could not convert string to float", -1, s);
+    pys_float_badlit(s);
   }
-  if (!special && !digits) badlit("ValueError: could not convert string to float", -1, s);
+  if (!special && !digits) pys_float_badlit(s);
   const char *parse = p, *limit = e;
   Buf b = {0};
   if (underscores) {
@@ -1446,7 +1407,7 @@ double pys_float_str(Str *s) {
   /* Direct only when e is the real string terminator. All bytes up to it were
      validated above; Str owns that terminator even for embedded/sliced text. */
   char *end; double v = fstrtod(parse, &end);
-  if (end != limit) badlit("ValueError: could not convert string to float", -1, s);
+  if (end != limit) pys_float_badlit(s);
   if (special && *p == '-') v = copysign(v, -1.0);   /* (musl's strtod, WASI's C library, drops the sign of "-nan"
                                                      that CPython and glibc keep) */
   return v;
@@ -1512,7 +1473,6 @@ static I titem(const I *t, I n, I i, const char *e, I *w) {   /* item i of tuple
 /* and a set of ints holds an element past 64 bits as -2**63 or -2**63 + 1 in its slot, and its Mpz
    in that slot's word of kb (see sets) */
 Mpz *pys_rt_sbig(Set *s, I j);   /* runtime.py's */
-static inline Mpz *sbig(Set *s, I j) { return pys_rt_sbig(s, j); }
 static int list_has_big(List *l) {   /* does l hold an item past 64 bits */
   if (l->ids && opt_in()) for (I i = 0; i < l->len; i++) if (lbig(l, i)) return 1;
   return 0;
@@ -2175,7 +2135,14 @@ I pys_ceil(double d);
 I pys_obj_eq(I c, I a, I b);
 I pys_obj_cmp(I c, I op, I a, I b);   /* (and pys_obj_repr, which runtime.py's repr calls) */
 typedef struct DynType DynType;   /* (see dynamic values) */
-struct DynType { I kind; Str *desc; Str *name; I cls; const DynType *base; I flags; Dyn *(*iter)(Dyn *); Dyn *(*next)(Dyn *); I (*len)(Dyn *); };
+/* A class's protocol callbacks (null where its class lacks the operation), which a DynType's ops
+   points to; refl points to its Python class's names, one table that a template's specializations
+   share, and type to its class object's constant box. Compiled code reads refl and type, which are
+   null in runtime.c's own DynTypes and until a site needs them */
+typedef struct { Dyn *(*iter)(Dyn *); Dyn *(*next)(Dyn *); I (*len)(Dyn *); } DynOps;
+typedef struct { Str *qual, *mod; } DynRefl;
+struct DynType { I kind; Str *desc; Str *name; I cls; const DynType *base; I flags; const DynOps *ops; const DynRefl *refl; const Dyn *type; };
+#define DOP(o, f) ((o)->t->ops ? (o)->t->ops->f : 0)   /* o's class's callback f, or null */
 struct Dyn { const DynType *t; I v; };
 _Static_assert(sizeof(Dyn) == 16, "a dynamic value's box is gc_box's 16 bytes");
 typedef struct DynIter DynIter;
@@ -2239,7 +2206,7 @@ _Noreturn NOMERGE __attribute__((noinline, cold)) void pys_rt_rec_deep(I cmp) {
   pys_fail(cmp ? "RecursionError: maximum recursion depth exceeded in comparison"
                : "RecursionError: maximum recursion depth exceeded while getting the repr of an object");
 }
-/* a list's int past 64 bits (BIGIDS), a set's (sbig) or a dict's (dbig), with more digits than
+/* a list's int past 64 bits (BIGIDS), a set's (pys_rt_sbig) or a dict's (dbig), with more digits than
    CPython's limit for an int's text, in repr_walk: its ValueError, which the compiler's RUNTIME
    counts as pys_rt_rec_deep's (R?: Gen.opfx makes it R where a descriptor holds a list, set or dict
    of ints, in a program whose lists, sets and dicts hold promoting ints) */
@@ -2851,9 +2818,8 @@ static _Noreturn NOMERGE void bkeyerr(Mpz *m) {   /* the KeyError of a dict's ke
    no such element has a null word there (a new table has no kb, a removal clears its word). Its
    slot holds a sentinel (ssent): -2**63, or -2**63 + 1 where its hash is -2**63's (-4), so that no
    64-bit element of its hash is its sentinel: the lookups of 64-bit elements never meet it, and
-   only sbfind compares Mpz. The operations that move elements from a table carry their Mpz (sbig),
+   only sbfind compares Mpz. The operations that move elements from a table carry their Mpz (pys_rt_sbig),
    those of 64-bit elements (pys_set_add, ...) none. */
-#define LINEAR_PROBES 9
 I pys_rt_hash_long(I v);                             /* long_hash, which is runtime.py's */
 I pys_hash_id(void *p);                               /* runtime.py's: _Py_HashPointer, object.__hash__ */
 I pys_rt_hash_float(double v);                       /* _Py_HashDouble */
@@ -2882,9 +2848,12 @@ I pys_rt_htuple(I *t, I n, const char *e, I each);   /* tuplehash */
    payload descriptor. An int's, a float's and a bound method's box is its
    identity for `is` and id() (pys_dyn_id), other values' their payload's (#797). */
 enum { DK_NONE, DK_BOOL, DK_INT, DK_FLOAT, DK_STR, DK_LIST, DK_DICT, DK_TUPLE, DK_OBJ, DK_FUNC, DK_ITER, DK_GEN, DK_TYPE, DK_SET, DK_FSET };
-enum { DF_EQ = 1, DF_CMP = 2, DF_HASH = 4, DF_BOXID = 8, DF_NE = 16, DF_X = 32, DF_ITER = 64, DF_BIG = 128, DF_ROLE = 256 };   /* a class's ==, ordering, hash and != run the program's
+enum { DF_EQ = 1, DF_CMP = 2, DF_HASH = 4, DF_BOXID = 8, DF_NE = 16, DF_X = 32, DF_ITER = 64, DF_BIG = 128, DF_ROLE = 256,
+       DF_DATACLASS = 512, DF_NAMEDTUPLE = 1024 };   /* a class's ==, ordering, hash and != run the program's
                                                                      helpers; a box of this type is its own identity (a bound method's);
-                                                                     the class's comparison methods take a value of any type (dobj) */
+                                                                     the class's comparison methods take a value of any type (dobj);
+                                                                     DF_DATACLASS and DF_NAMEDTUPLE are facts of the class that compiled
+                                                                     code reads (dynamic.py's dyn_type_flag) */
 #define DSTR(id, lit) static struct { I len; uint64_t h; I c1; char s[sizeof lit]; } id = {sizeof lit - 1, 0, sizeof lit, lit}
 DSTR(dd_none, "?s"); DSTR(dd_bool, "b"); DSTR(dd_int, "i"); DSTR(dd_bigint, "j"); DSTR(dd_float, "f"); DSTR(dd_str, "s");
 DSTR(dd_list, "LA"); DSTR(dd_intlist, "Li"); DSTR(dd_dict, "DAA"); DSTR(dd_tuple, "VA");
@@ -3061,9 +3030,9 @@ DTYPE(dt_listrev, DK_ITER, dd_iter, dn_listrev); DTYPE(dt_dictrev, DK_ITER, dd_i
 DTYPE(dt_reverse, DK_ITER, dd_iter, dn_reverse); DTYPE(dt_rangeiter, DK_ITER, dd_iter, dn_rangeiter);
 DTYPE(dt_setiter, DK_ITER, dd_iter, dn_setiter);
 /* These wrappers are user-code boundaries, also tracked by check_runtime.py. */
-static Dyn *dyn_user_iter(Dyn *o) { return o->t->iter(o); }
-static Dyn *dyn_user_next(Dyn *o) { return o->t->next(o); }
-static I dyn_user_len(Dyn *o) { return o->t->len(o); }
+static Dyn *dyn_user_iter(Dyn *o) { return o->t->ops->iter(o); }
+static Dyn *dyn_user_next(Dyn *o) { return o->t->ops->next(o); }
+static I dyn_user_len(Dyn *o) { return o->t->ops->len(o); }
 /* runtime.py's: a new iterator of o (zeroed: from the first item, or the last where reverse), the
    iterators' DynTypes by number, and the calls of a class's __iter__ and __next__ */
 DynIter *pys_rt_dyniter_new(Dyn *o, I reverse) { DynIter *it = pys_alloc(sizeof(DynIter)); it->o = o; it->reverse = reverse; return it; }
@@ -3122,29 +3091,6 @@ Str *pys_rt_dyn_call_text(Str *(*convert)(Dyn *), Dyn *value) { return convert(v
 /* id(x): a reference's own address, as the identity of the object it is; a number's box's (the
    collector moves nothing, so neither changes while the value lives) */
 I pys_dyn_id(Dyn *x) { return DKIND(x) >= DK_STR && !(x->t->flags & DF_BOXID) ? x->v : (I)x; }
-/* An Any query does not have to have the integer table's storage type. Numeric
-   comparisons need no allocation; a user's comparison may retain its argument,
-   so that path receives a heap box, never the address of this temporary. */
-static int int_query_eq(I lo, Mpz *m, Dyn *query) {
-  Dyn key = {m ? &pys_dyntype_bigint : &pys_dyntype_int, m ? (I)m : lo};
-  return pys_dyn_eq(DKIND(query) == DK_OBJ ? pys_dyn_big(lo, m) : &key, query);
-}
-LOOKUP I pys_dict_int_find_any(Dict *d, Dyn *query) {
-  uint64_t h = (uint64_t)pys_rt_hdyn(query);                         /* hash once, even when empty */
-restart:;
-  if (!d->size) return -1;
-  for (uint64_t mask = dmask(d), i = h & mask, p = h;; p >>= 5, i = (i * 5 + p + 1) & mask) {
-    DICT_PROBE();
-    int32_t e = d->idx[i];
-    if (!e) return -1;
-    if (e > 0 && d->hs[e - 1] == h) {
-      I value = d->keys[e - 1]; Mpz *m = kbig(d, e - 1); int32_t *table = d->idx;
-      int equal = int_query_eq(value, m, query);
-      if (d->idx != table || d->idx[i] != e || d->keys[e - 1] != value || kbig(d, e - 1) != m) goto restart;
-      if (equal) return e - 1;
-    }
-  }
-}
 void pys_dict_entry_del(Dict *d, I e);   /* runtime.py's */
 /* The set's table is runtime.py's (sets): its probes, insertions, resizes, merges and the entry
    points the compiler calls, s.pop() of a promoting int too. What it asks of this file follows:
@@ -3176,25 +3122,6 @@ _Noreturn NOMERGE void pys_rt_set_keyerr(Set *s, I k) {   /* s.remove(k) of an e
 _Noreturn NOMERGE void pys_rt_bkeyerr(Mpz *m) { bkeyerr(m); }
 /* has dict d no key k of the set's hash h (m: its Mpz past 64 bits; c: d keeps CPython's hashes) */
 I pys_rt_dict_lacks(Dict *d, I k, I h, Mpz *m, I c) { return (m ? dbfind(d, m, hbig(d, m), 0) : c ? dfind(d, k, (uint64_t)h, 0) : entry(d, k)) < 0; }
-LOOKUP I pys_set_int_find_any(Set *s, Dyn *query) {
-  if (DKIND(query) == DK_SET) return -1;            /* (a set, which CPython looks up as the frozenset of its elements: no int) */
-  I h = pys_rt_hdyn(query);                                           /* preserve __hash__ side effects */
-restart:;
-  uint64_t mask = s->mask, i = (uint64_t)h & mask, perturb = (uint64_t)h;
-  for (;; perturb >>= 5, i = (i * 5 + 1 + perturb) & mask) {
-    I probes = i + LINEAR_PROBES <= mask ? LINEAR_PROBES : 0;
-    for (uint64_t j = i;; j++) {
-      DICT_PROBE();
-      if (s->hs[j] == h) {
-        I value = s->keys[j], *table = s->keys; Mpz *m = sbig(s, j);
-        int equal = int_query_eq(value, m, query);
-        if ((s->keys != table && (mask != 7 || s->mask != 7)) || s->hs[j] != h || s->keys[j] != value || sbig(s, j) != m) goto restart;
-        if (equal) return (I)j;
-      } else if (s->hs[j] == -1 && !s->keys[j]) return -1;
-      if (!probes--) break;
-    }
-  }
-}
 /* frozenset o of Any values as a frozenset of t's, which a frozenset[T] or an AbstractSet[T] takes
    (Gen.coerce): a new set of kind kind, whose elements are o's payloads. Each is checked as a typed
    variable's is (pys_dyn_unbox: TypeError), all of them before the set is made. They keep o's
@@ -5654,10 +5581,75 @@ static _Noreturn NOMERGE void uncaught(Exc *e) {   /* as pys_raise, pys_exit and
   out_flush();
   exc_report(e, e->obj ? XCLS(e)->str(e->obj) : e->detail ? e->detail : e->msg);
 }
+/* An unwind that stops short (#1924). A forced unwind that no landing pad takes walks to the
+   stack's end: the C library's first frame (_start, and a thread's start) leaves its return address
+   undefined, so libgcc's last frame has IP 0, and _Unwind_ForcedUnwind returns _URC_END_OF_STACK.
+   libgcc ends the walk the same way at a frame that no FDE covers, which it cannot unwind (its
+   FDEs come from __register_frame for JIT code, and from the loaded objects' PT_GNU_EH_FRAME for
+   the rest), but with that frame's IP: a try in a frame past it would not catch the exception, and
+   the program would end as though none did. So the walk notes where it ends (only there: a raise
+   that a handler takes pays nothing per frame), and one that libgcc ends at another IP is reported
+   on stderr before the exception's own report: where it stopped, with the object it is in
+   (dl_iterate_phdr) and its offset there, and where a second walk from here (_Unwind_Backtrace,
+   which finds FDEs as the first did) stops, after how many frames and the frame it stops after,
+   which tells a lookup that fails each time from one that failed once. Then the program ends as it
+   did. Other unwinders' walks are not checked: LLVM's libunwind and the nongnu one return
+   _URC_FATAL_PHASE2_ERROR at the stack's end too (the nongnu one, under lli, without telling the
+   stop function that it ended). Nor are walks with musl, whose C library has almost no FDEs (each
+   would end in its first frames), on macOS or in WebAssembly. */
+#if defined(__linux__) && defined(__LP64__) && defined(__GLIBC__)
+static struct { uintptr_t ip, cfa, inner; I n; } uw;   /* where a walk ended; the second's frame before, frames */
+static void uw_begin(void) { uw.ip = uw.cfa = 0; }
+__attribute__((noinline, cold)) static void uw_end(struct _Unwind_Context *ctx) { uw.ip = _Unwind_GetIP(ctx); uw.cfa = _Unwind_GetCFA(ctx); }
+static _Unwind_Reason_Code uw_walk(struct _Unwind_Context *ctx, void *arg) {   /* each frame of the second walk */
+  (void)arg; uw.inner = uw.ip; uw.ip = _Unwind_GetIP(ctx); uw.n++;
+  return _URC_NO_REASON;
+}
+typedef struct { uintptr_t ip; const char *name; uintptr_t base; } UwObj;
+static int uw_obj(struct dl_phdr_info *o, size_t size, void *arg) {   /* the loaded object a segment of which holds ip */
+  UwObj *u = arg;
+  (void)size;
+  for (int i = 0; i < o->dlpi_phnum; i++) {
+    uintptr_t at = o->dlpi_addr + o->dlpi_phdr[i].p_vaddr;
+    if (o->dlpi_phdr[i].p_type == PT_LOAD && u->ip >= at && u->ip - at < o->dlpi_phdr[i].p_memsz) {
+      u->name = o->dlpi_name; u->base = o->dlpi_addr; return 1;
+    }
+  }
+  return 0;
+}
+static void uw_place(char *b, size_t n, uintptr_t ip) {   /* ip, and the object it is in with its offset there */
+  UwObj u = {ip - 1, 0, 0};            /* (its call's: a return address can be just past a _Noreturn call's function) */
+  unsigned long long x = ip;
+  if (!ip) snprintf(b, n, "the stack's end");
+  else if (!dl_iterate_phdr(uw_obj, &u)) snprintf(b, n, "%#llx (in no loaded object: JIT code)", x);
+  else snprintf(b, n, "%#llx (%s+%#llx)", x, *u.name ? u.name : "the executable", x - u.base);
+}
+__attribute__((noinline, cold)) static void uw_stopped(_Unwind_Reason_Code r);   /* (apart: throw_'s frame stays as it was) */
+static void uw_check(_Unwind_Reason_Code r) {   /* after a forced unwind that came back */
+  if (r == _URC_END_OF_STACK && uw.ip) uw_stopped(r);   /* (at the stack's end, IP 0, nothing catches the exception) */
+}
+static void uw_stopped(_Unwind_Reason_Code r) {
+  char at[640], again[640], inner[640];
+  unsigned long long cfa = uw.cfa;
+  uw_place(at, sizeof at, uw.ip);
+  uw.ip = uw.inner = 0; uw.n = 0;
+  _Unwind_Reason_Code r2 = _Unwind_Backtrace(uw_walk, 0);
+  uw_place(again, sizeof again, uw.ip);
+  uw_place(inner, sizeof inner, uw.inner);
+  fprintf(stderr, "pystachy: internal error: an exception's unwinding stopped short (reason %d) at %s, CFA %#llx; "
+          "a second walk (reason %d) stopped after %llu frames at %s, the caller of %s (#1924)\n",
+          (int)r, at, cfa, (int)r2, (unsigned long long)uw.n, again, inner);
+}
+#else
+static void uw_begin(void) {}
+static void uw_end(struct _Unwind_Context *ctx) { (void)ctx; }
+static void uw_check(_Unwind_Reason_Code r) { (void)r; }
+#endif
 static _Unwind_Reason_Code stop_none(int v, _Unwind_Action a, _Unwind_Exception_Class c, struct _Unwind_Exception *ue,
                                      struct _Unwind_Context *ctx, void *arg) {   /* the forced unwind goes on to the end */
   (void)v; (void)c; (void)ue; (void)arg;
   if (!(a & _UA_END_OF_STACK)) tb_frame(ctx);   /* the frames it passes (see tracebacks) */
+  else uw_end(ctx);                              /* and where it ends */
   return _URC_NO_REASON;
 }
 static _Noreturn NOMERGE void throw_(Exc *e) {
@@ -5665,7 +5657,9 @@ static _Noreturn NOMERGE void throw_(Exc *e) {
   if (eh) {
     tb_begin(e);
     e->ue.exception_class = PYS_EXC;
-    _Unwind_ForcedUnwind(&e->ue, stop_none, 0);   /* comes back only if nothing catches e: the stack is as it was */
+    uw_begin();
+    /* comes back only if nothing catches e: the stack is as it was */
+    uw_check(_Unwind_ForcedUnwind(&e->ue, stop_none, 0));
   }
   unwind_to(0);
   if (xr.pend) { e = xr.cur = xr.pend; xr.pend = 0; }

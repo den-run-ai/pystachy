@@ -119,10 +119,13 @@ def pattern_test(pattern: Node, subject: Node, counter: list[int], captures: dic
         lazy = star >= 0 and pattern.kids[star].s == ""
         # matchseq's s: how many items besides the star, "+" if a star takes the rest, and "!"
         # where a nested sequence or class pattern reads its item after earlier subpatterns ran,
-        # which only an immutable subject (a tuple) keeps as CPython unpacked it (pattern_seq)
+        # which only an immutable subject (a tuple) keeps as CPython unpacked it (pattern_seq),
+        # or "_" where CPython leaves the subject unpacked: *_ reads items by index, and a pattern
+        # of only wildcards ([], [_, _], [_, *_]) drops the subject after its length test
         late = not lazy and len([p for p in pattern.kids if p.kind != "pstar" and not leaf_pattern(p) and not wildcard(p)]) > 0
         fixed = n - (1 if star >= 0 else 0)
-        parts = [mk("matchseq", str(fixed) + ("+" if star >= 0 else "") + ("!" if late else ""), line, [clone(subject)])]
+        bare = lazy or (star < 0 and all(wildcard(p) for p in pattern.kids))
+        parts = [mk("matchseq", str(fixed) + ("+" if star >= 0 else "") + ("!" if late else "_" if bare else ""), line, [clone(subject)])]
         if lazy:
             # *_: each other item is read once, just before its subpattern, and no item that a
             # wildcard matches (BINARY_SUBSCR, as CPython's compiler emits it): an as-pattern,
@@ -273,9 +276,24 @@ def pattern_seq(node: Node) -> tuple[int, bool, bool]:
     # pattern reads its item after earlier subpatterns ran (pattern_test)
     s = node.s
     late = s.endswith("!")
-    s = s[:-1] if late else s
+    s = s[:-1] if late or s.endswith("_") else s
     star = s.endswith("+")
     return (int(s[:-1] if star else s), star, late)
+
+
+def nt_unpack_misfits(self, classes: list[str], n: int, star: bool) -> list[str]:
+    # those of classes that are NamedTuple classes defining __len__ and have fields that a
+    # sequence pattern of n items besides any star (star) does not unpack: a pattern of an Any
+    # subject matches such an object by its __len__, and CPython's UNPACK_SEQUENCE or UNPACK_EX
+    # then raises ValueError on the fields (#1953). (Reading the fields by index gives what
+    # unpacking them would: a NamedTuple defining __iter__ or __getitem__ is not supported.)
+    out: list[str] = []
+    for c in classes:
+        if c in self.nts and "__len__" in self.classes[c].methods:
+            k = len(self.classes[c].fields)
+            if k < n or (k > n and not star):
+                out.append(c)
+    return out
 
 
 def never_sequence(t: str) -> bool:
@@ -433,8 +451,8 @@ def pattern_expr(self, node: Node) -> Val:
 
 
 def pattern_seq_dyn(self, value: Val, node: Node) -> Val:
-    # a sequence pattern's test of an Any subject (matchseq): its box is a list's, a tuple's or a
-    # range's (dyn_seq_types), then its length (len(), as CPython's GET_LEN) is the items'
+    # a sequence pattern's test of an Any subject (matchseq): its box is a list's, a tuple's, a
+    # range's or a deque's (dyn_seq_types), then its length (len(), as CPython's GET_LEN) is the items'
     n, star, late = pattern_seq(node)
     if late:
         # (it may be a list, whose items CPython takes before matching any: see a list subject's)
@@ -445,10 +463,28 @@ def pattern_seq_dyn(self, value: Val, node: Node) -> Val:
     end = self.label()
     ph = Ins("phi", "bool", "")
     self.incoming(ph, "false", self.cur)
-    self.cbr(self.dyn_test(value, ts), yes, end)
+    test = self.dyn_test(value, ts)
+    regular = self.dyn_seq_regular(value)
+    if regular != "":
+        # (an object of a deque subclass with its own __len__, __iter__ or __getitem__ is none:
+        # CPython unpacks it through its iterator, where the items are read by index here)
+        test = self.scalar("and", [Val(test, "bool"), Val(regular, "bool")])
+    self.cbr(test, yes, end)
     self.place(yes)
     length = self.dyn_len(value)
     r = self.expr(mk("cmp", ">=" if star else "==", node.line, [self.vnode(length), mk("int", str(n), node.line, [])]), "bool")
+    if not node.s.endswith("_") and len(nt_unpack_misfits(self, list(self.classes), n, star)) > 0:
+        # (CPython unpacks the items of a subject whose length fits, before any subpattern runs:
+        # an object of a NamedTuple class whose __len__ fits but whose fields do not raises
+        # ValueError there, as dispatcher @dyn.ntunpack.<n> does. Its classes are declared before
+        # any code is compiled; the dispatcher's cases are those of its objects boxed as Any)
+        unpack = self.label()
+        tested = self.label()
+        self.cbr(r.v, unpack, tested)
+        self.place(unpack)
+        self.dyn_call(self.dyn_dispatcher(f"ntunpack.{n}{'.star' if star else ''}", ["dyn"], "bool", ""), [value])
+        self.br(tested)
+        self.place(tested)
     self.incoming(ph, r.v, self.cur)
     self.br(end)
     self.place(end)

@@ -337,11 +337,16 @@ class LimitTests(unittest.TestCase):
                               env={**os.environ, "VERIFY_PROFILE": "full"},
                               check=True, capture_output=True, text=True, timeout=10).stdout
         groups = {line.split()[0] for line in plan.splitlines()} - {"all", "bootstrap"}
+        # (but the back-out checks, which compare the hosted frontend's IR and state: x86-64 runs
+        # them alone, and the aarch64 merge leaves them out, merge_verification.X86_ONLY_GROUPS)
+        alone = {f"backout-{index}" for index in range(8)}
+        self.assertLessEqual(alone, groups)
         job = workflows()["ci.yml"]["jobs"]["verification"]
         for event in ("push", "workflow_dispatch"):
             with self.subTest(event=event):
                 self.assertCountEqual([(row["machine"], row["group"]) for row in matrix_rows(job, event)],
-                                      itertools.product(("x86_64", "aarch64"), groups))
+                                      [(machine, group) for machine, group in itertools.product(("x86_64", "aarch64"), groups)
+                                       if machine == "x86_64" or group not in alone])
         pr_groups = {row["group"] for row in matrix_rows(job, "pull_request")}
         self.assertFalse({"python-free-3", "ubsan-4"} & pr_groups)
 
@@ -446,7 +451,7 @@ class LimitTests(unittest.TestCase):
         control = controls[0]
         self.assertEqual(job["env"]["PYSTACHY_LLVM"], "/usr/lib/llvm-18/bin")
         self.assertEqual(control["run"].splitlines(), [
-            "sudo apt-get update && sudo apt-get install -y libclang-rt-18-dev",
+            "tools/setup.sh --sanitizer",
             "python3 -m unittest discover -s tools -p test_runtime_asan.py -v",
         ])
         for event in ("pull_request", "push", "workflow_dispatch"):
@@ -503,7 +508,7 @@ class LimitTests(unittest.TestCase):
         self.assertEqual(len(controls), 2)
         self.assertEqual(controls[0]["run"], controls[1]["run"])
         command = controls[0]["run"]
-        self.assertTrue(command.startswith("sudo apt-get update\nsudo apt-get install -y libclang-rt-18-dev\n"))
+        self.assertTrue(command.startswith("tools/setup.sh --sanitizer\n"))
         self.assertIn('PYSTACHY_CACHE_TEST_LLVM="$PYSTACHY_LLVM" python3 -', command)
         self.assertIn("<<'PY'\n", command)
         script, native = command.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)
@@ -528,30 +533,79 @@ class LimitTests(unittest.TestCase):
                                       [unittest.mock.call("tools", pattern=name) for name in expected])
 
     def test_runtime_setup_failures_stop_before_controls(self):
-        job = workflows()["ci.yml"]["jobs"]["verification"]
-        control = next(step for step in job["steps"] if "test_runtime_*.py" in step.get("run", ""))
-        setup = control["run"].split("PYSTACHY_CACHE_TEST_LLVM=", 1)[0]
+        found = workflows()
+        steps = [step for workflow in ("ci.yml", "install.yml") for job in found[workflow]["jobs"].values()
+                 for step in job["steps"] if step.get("run", "").startswith("tools/setup.sh --sanitizer\n")
+                 or step.get("run") == "tools/setup.sh --sanitizer"]
+        # Runtime controls in verification and pr-variants, generated ASan, and the netio smoke.
+        self.assertEqual(len(steps), 4)
+        for workflow in found.values():
+            for job in workflow["jobs"].values():
+                for step in job.get("steps", []):
+                    self.assertNotIn("install -y libclang-rt-18-dev", step.get("run", ""))
+        for step in steps:
+            setup = step["run"].split("PYSTACHY_CACHE_TEST_LLVM=", 1)[0].split("python3 -m", 1)[0]
+            self.assertEqual(setup.splitlines()[0], "tools/setup.sh --sanitizer")
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "tools").mkdir()
+                fake = root / "tools" / "setup.sh"
+                fake.write_text('#!/bin/sh\nprintf "setup %s\\n" "$*" >> calls\nexit "$SETUP_STATUS"\n')
+                fake.chmod(0o755)
+                for status in (23, 0):
+                    with self.subTest(step=step.get("name"), status=status):
+                        (root / "calls").write_text("")
+                        completed = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c",
+                                                    setup.rstrip("\n") + '\nprintf "controls\\n" >> calls\n'],
+                                                   cwd=root, env=dict(os.environ, SETUP_STATUS=str(status)),
+                                                   capture_output=True, text=True, timeout=10)
+                        self.assertEqual(completed.returncode, status, completed.stderr)
+                        expected = ["setup --sanitizer"] + ([] if status else ["controls"])
+                        self.assertEqual((root / "calls").read_text().splitlines(), expected)
+
+    @unittest.skipUnless(os.uname().sysname == "Linux", "tools/setup.sh uses apt on Linux")
+    def test_setup_reaches_apt_only_for_missing_packages_of_its_mode(self):
+        # Sanitizer groups must not wait on an apt mirror for BLAS packages or a runtime the image has.
+        verification = workflows()["ci.yml"]["jobs"]["verification"]
+        toolchain = next(step for step in verification["steps"] if step.get("name") == "LLVM 18 toolchain")
+        self.assertIn("ubsan-[0-4]|safety-1) tools/setup.sh --sanitizer ;;", toolchain["run"])
+        base = ["git", "make", "python3"]
+        runtime = ["libclang-rt-18-dev"]
+        blas = ["libblas3", "libopenblas0-pthread"]
+
+        def apt(packages):
+            return ["update", "install -y --no-install-recommends " + " ".join(packages)]
+        cases = [
+            ("--minimal", base, 0, []),
+            ("--sanitizer", base + runtime, 0, []),
+            ("--sanitizer", base, 0, apt(runtime)),
+            ("--verify", base + runtime, 0, apt(blas)),
+            ("--verify", base, 0, apt(runtime + blas)),
+            ("--verify", base + runtime + blas, 0, []),
+            ("--sanitizer", base, 1, ["update"] * 3),
+        ]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            log = root / "calls"
-            sudo = root / "sudo"
-            sudo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$SETUP_LOG"\n'
-                            'if [ "$2" = "$FAIL_STAGE" ]; then exit 23; fi\nexit 0\n')
-            sudo.chmod(0o755)
-            for stage in ("update", "install", ""):
-                with self.subTest(stage=stage):
+            fakes = {
+                "dpkg-query": 'case " $INSTALLED " in *" $4 "*) printf "install ok installed" ;; *) exit 1 ;; esac\n',
+                "apt-get": 'printf "%s\\n" "$*" >> "$APT_LOG"\n[ "$1" != update ] || [ -z "$APT_FAIL" ]\n',
+                "sudo": 'exec "$@"\n',
+                "sleep": "exit 0\n",
+            }
+            for tool in ("clang", "opt", "lli", "llvm-link", "llvm-as"):
+                fakes[tool] = 'echo "LLVM version 18.1.3"\n'
+            for name, body in fakes.items():
+                (root / name).write_text("#!/bin/sh\n" + body)
+                (root / name).chmod(0o755)
+            log = root / "apt"
+            for mode, installed, status, expected in cases:
+                with self.subTest(mode=mode, installed=installed, status=status):
                     log.write_text("")
-                    env = dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"],
-                               SETUP_LOG=str(log), FAIL_STAGE=stage)
-                    completed = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c",
-                                                setup + 'printf "controls\\n" >> "$SETUP_LOG"\n'],
-                                               env=env, capture_output=True, text=True, timeout=10)
-                    self.assertEqual(completed.returncode, 23 if stage else 0, completed.stderr)
-                    expected = ["apt-get update"]
-                    if stage != "update":
-                        expected.append("apt-get install -y libclang-rt-18-dev")
-                    if not stage:
-                        expected.append("controls")
+                    env = dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"], PYSTACHY_LLVM=directory,
+                               INSTALLED=" ".join(installed), APT_LOG=str(log), APT_FAIL="1" if status else "")
+                    completed = subprocess.run(["sh", str(ROOT / "tools" / "setup.sh"), mode], env=env,
+                                               capture_output=True, text=True, timeout=30)
+                    self.assertEqual(completed.returncode, status, completed.stderr)
                     self.assertEqual(log.read_text().splitlines(), expected)
 
     def test_pinned_typing_dependency_follows_full_widening_owner(self):

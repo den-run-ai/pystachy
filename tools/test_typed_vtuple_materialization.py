@@ -241,7 +241,7 @@ print(copied({value}))
         g = Gen()
         i = make_tuple("vtuple[bool]", [Val("%a0", "bool"), Val("%a1", "bool")])
         g.lower_ins(function_with(i), i)
-        self.assertEqual(g.out, [
+        self.assertEqual(g.llvm.out, [
             "  %t1 = call ptr @pys_alloc(i64 32)",
             "  store i64 2, ptr %t1",
             "  %vt.1.0 = getelementptr i64, ptr %t1, i64 2",
@@ -257,9 +257,9 @@ print(copied({value}))
         g = Gen()
         i = make_tuple("vtuple[str]", [Val("%a0", "str"), Val("%a1", "str")])
         g.lower_ins(function_with(i), i)
-        self.assertEqual(g.out[0], "  %t1 = call ptr @pys_alloc(i64 32)")
-        self.assertIn("  store ptr %a0, ptr %vt.1.0", g.out)
-        self.assertIn("  store ptr %a1, ptr %vt.1.1", g.out)
+        self.assertEqual(g.llvm.out[0], "  %t1 = call ptr @pys_alloc(i64 32)")
+        self.assertIn("  store ptr %a0, ptr %vt.1.0", g.llvm.out)
+        self.assertIn("  store ptr %a1, ptr %vt.1.1", g.llvm.out)
         self.assertEqual([a.t for a in i.a], ["str", "str"])
 
     def test_builder_retains_runtime_self_recursion_guard(self):

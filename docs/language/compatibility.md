@@ -144,6 +144,11 @@ applies. Bytes case methods remain ASCII-only.
   conversion (`"%d items"`), raises `TypeError`; CPython formats with it
   ([deviation](../../tests/deviations/union_percent_format.py)). A number there takes the
   remainder, and a str without a conversion raises CPython's own `TypeError`.
+- **`reversed()` of a NamedTuple calls `__len__` once.** Where its class defines `__len__`
+  but not `__reversed__`, `list()`, `tuple()` and `sorted()` of that `reversed()` take no
+  length hint from it, while CPython's ask the iterator for one, which calls `__len__` again.
+  The items are the same
+  ([deviation](../../tests/deviations/namedtuple_reversed_len_hint.py)).
 - **Hash callbacks can repeat.** `dict.fromkeys(set_of_objects)` recomputes user
   hashes; CPython reuses the set's hashes. `cache()`/`lru_cache()` may hash an
   argument more than once per call; CPython does so once.
@@ -379,14 +384,9 @@ The prototype's [operation matrix](../dynamic-any.md#operations),
 [typed/dynamic boundary](../dynamic-any.md#the-typeddynamic-contract) and
 [deviations](../dynamic-any.md#deviations) define comparison adapters, field writes,
 iteration, reflection and identity limits.
-A number that crosses between a module that tracks numeric identity and one that does not
-([identity scope](../dynamic-any.md#identity-scope)), or the boundary of an
-[`identity-inert`](../dynamic-any.md#the-identity-inert-hint) module such as `json`'s, is a new
-object there, and so is an item of a generator that crosses the first; a NaN is then not found
-in a container that holds it ([test](../../tests/deviations/dynany_identity_inert_value.py),
-[NaN](../../tests/deviations/dynany_identity_scope_nan.py),
-[test](../../tests/deviations/dynany_identity_scope_numbers.py),
-[generator](../../tests/deviations/dynany_identity_generator_scope.py)).
+Every module of a program that uses dynamic `Any` tracks numeric identity
+([identity scope](../dynamic-any.md#identity-scope)), so a number keeps its object across
+modules, as in CPython.
 
 Attribute names known only at run time take an `Any` object's names as the literal names do.
 `dir()` of a class or function held in `Any` raises `NotImplementedError`, where CPython lists its
@@ -399,6 +399,36 @@ names' limits on class objects and on new attributes stay
 typed `vars()` does not know, or of one holding a typed container that cannot become an `Any`
 value raise `NotImplementedError`, where CPython gives its `__dict__`
 ([cases](../../tests/deviations/dynany_vars_limits.py)).
+An operation through `Any` whose object's class gives a result that cannot become an `Any` value,
+such as a `__getitem__` returning a `dict[str, int]`, a typed list field or an `IntEnum` member,
+raises `NotImplementedError` where that object's case runs, where CPython gives the result; the
+operation on every other `Any` value compiles
+([case](../../tests/deviations/dynany_unboxable_result.py),
+[others](../../tests/programs/inference/dynany_unboxable_arm_others.py)).
+`|` of a typed dict such as a `dict[str, int]` and an object of a class held in `Any` raises
+`NotImplementedError`, where CPython passes the dict itself to the object's `__or__` or `__ror__`,
+as does `p | d` of a mapping proxy `p` held in `Any`, whose merge reads `d`'s items one by one;
+with a dict, a mapping proxy on the right or a value that is no mapping it is CPython's
+([case](../../tests/deviations/dynany_typed_dict_or_object.py),
+[others](../../tests/programs/inference/dynany_mappingproxy_or.py)). A mapping proxy held in
+`Any` whose dict's items no `Any` value can hold, such as a `dict[str, list[str]]`, raises
+`NotImplementedError` where its `|` with an `Any` value runs
+([case](../../tests/deviations/dynany_mappingproxy_unboxed.py)). In `x | d` of a dict `x`
+held in `Any`, a key's `__eq__` that adds a key to `d` mid-merge raises `RuntimeError` with
+CPython's message for iteration, not its "dict mutated during update"
+([case](../../tests/deviations/dynany_typed_dict_or_grow.py)).
+`==` and `!=` of a typed dict such as a `dict[str, int]` and an object held in `Any` whose class
+has a comparison method of the program's own raise `NotImplementedError`, where CPython passes
+the dict itself to that method. With one of lib's mappings (`OrderedDict`, `Counter`,
+`defaultdict`, a mapping proxy) the comparison reads a new dict of the typed dict's items, so a
+value's `__eq__` that changes the typed dict during it is not seen; with a dict or any other value
+it is CPython's ([case](../../tests/deviations/dynany_typed_dict_eq_object.py),
+[others](../../tests/programs/inference/dynany_typed_dict_eq.py)).
+A sequence pattern of an `Any` subject does not match an object of a `deque` subclass whose class
+defines its own `__len__`, `__iter__` or `__getitem__`: CPython unpacks it through its iterator
+after `len()`, where items are read by index here, so it falls through to a later case
+([cases](../../tests/deviations/dynany_match_deque_override.py),
+[unparameterized subclass](../../tests/deviations/dynany_match_deque_template.py)).
 `isinstance(x, k)` where `Any` value `k` holds a tuple of classes raises `NotImplementedError`,
 where CPython tests each class; the tuple written as the argument is supported
 ([case](../../tests/deviations/dynany_isinstance_any_tuple.py)).
@@ -544,7 +574,8 @@ Other rejections:
   fit and whose context supplies none. See [inference](typing.md#variables-and-empty-containers)
   and [contextual results](typing.md#contextual-template-results).
 - **Type joins:** incompatible storage/return types, a joined union used where it is not
-  accepted, or `None` joined with an unfilled empty container. Recursive calls must follow
+  accepted, `None` joined with an unfilled empty container, or a chain of joins longer than
+  the eight passes allow (the error names the union to annotate). Recursive calls must follow
   the returns establishing the complete return type, including optionality.
   See [inferred unions](typing.md#inferred-unions) and, for an `int` given where `float` is
   annotated, [`int` values in `float` locations](typing.md#int-values-in-float-locations).
@@ -846,9 +877,9 @@ See [reflection rules](semantics.md#reflection).
   (`k.m`), an assignment through one (`k.x = v`) and other attributes than its names and its
   class's attributes; a call with `*` / `**` arguments, or with arguments that the constructor of a class it
   may be does not take; `isinstance()` / `issubclass()` with a tuple holding one; `k == o`
-  where the class of object `o` defines `__eq__` outside a hierarchy; `isinstance()` of an
-  `Any` value with one. A class whose body assigns `__module__` or `__qualname__`,
-  and one read from a module in a circular import with the reader, are not values.
+  where the class of object `o` defines `__eq__` outside a hierarchy. A class whose body assigns
+  `__module__` or `__qualname__`, and one read from a module in a circular import with the reader,
+  are not values.
 - **Runtime names:** retaining, passing, calling, comparing or sorting by a `getattr` result;
   formatting its text with a spec, or obtaining that text for dataclasses, generics, classes
   with annotated class attributes or builtins; `setattr` without slots, with values incompatible with any

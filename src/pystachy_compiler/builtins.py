@@ -4,10 +4,12 @@ import os
 from src.pystachy_compiler.builtin_bases import BITER, bfamily
 from src.pystachy_compiler.utils import clsof, is_union, umembers
 from src.pystachy_compiler.diagnostics import int_lists
+from src.pystachy_compiler.dynamic import enum_class_derives
+from src.pystachy_compiler.class_values import ISSUB_ARG1, ISSUB_ARG2, enum_meta, enum_meta_value, issub_nonnull, issub_nullable
 from src.pystachy_compiler.frames import IterArg, Reduce
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname
 from src.pystachy_compiler.lexer import Lexer, codepoint, utf8len
-from src.pystachy_compiler.names import short
+from src.pystachy_compiler.names import ENUMCLASSES, short
 from src.pystachy_compiler.parser import Parser
 from src.pystachy_compiler.reflection import VARS_USES, hook_of
 from src.pystachy_compiler.bigints import held, narrow_type, search_type
@@ -35,10 +37,12 @@ from src.pystachy_compiler.specs import (
     MODFUNCS,
     NONEARG,
     NONERET,
+    NONE_ITEM,
     NONEVAR,
     OPTARG,
     OPTCALLS,
     OPTTYPES,
+    ORDOP,
     OSCONST,
     PROTOCOL_MATH,
     PYBUILTINS,
@@ -313,6 +317,24 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         dst = self.coerce(self.expr(args[1], "str"), "str")
         self.rt("pys_copyfile" if name == "__pys_copyfile" else "pys_copymode", "void", [f"ptr {path.v}", f"ptr {dst.v}"])
         return Val("null", "None")
+    if name == "__pys_order":
+        # lib/collections' deque: a OP b of two items of one type, as a list's ordering compares the
+        # first pair of its items that differ (the runtime's opv: an object's rich comparison,
+        # reflected, with CPython's TypeError where neither method takes the other), without
+        # testing them for equality again. A number, a str or bytes compares as typed code does
+        if (self.curfn.mod != "collections" or not lib_source(self.curfn.node.line, self.libdir, "collections/__init__.py") or
+                len(args) != 3 or args[2].kind != "str" or args[2].s not in ORDOP):
+            self.err(f"name '{name}' is not defined")
+        ordx = self.expr(args[0], "")
+        ordy = self.expr(args[1], "")
+        op = args[2].s
+        if ordx.t != ordy.t:
+            self.err(f"name '{name}' is not defined")
+        if ordx.t in ["int", "bool", "float", "str", "bytes"] or BIG in ordx.t:
+            return self.cmp2(op, ordx, ordy)
+        d = f"ptr {self.sconst(self.desc(ordx.t, op))}"
+        r = self.rt("pys_cmpop", "i64", [f"i64 {self.to_slot(ordx)}", f"i64 {self.to_slot(ordy)}", d, f"i64 {ORDOP[op]}"])
+        return self.num_cmp("!=", Val(r, "int"), Val("0", "int"))
     if name == "__pys_exc_repr":
         return self.exc_brepr(self.expr(args[0], ""))  # (exc_helpers)
     if name == "__pys_tool_call":
@@ -498,6 +520,19 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         return self.copy_prim(name, args)  # (lib/copy.py's and lib/_pystachy_copy.py's: reflection.py)
     if name == "__pys_enum_is":
         return self.enum_is(args)  # (lib/enum.py's: reflection.py)
+    if name == "__pys_is_any" or name == "__pys_same_type":
+        # (lib/_pystachy_mappingproxy.py's and lib/collections' defaultdict's: whether x is an Any
+        # value, and collections' whether x and y have the same type, not Any, which static()
+        # decides as the program compiles, so that a method compiles a branch for an Any argument
+        # alone, or the merge of a dict of its own dict's type)
+        mapproxy = name == "__pys_is_any" and self.curfn.mod == "_pystachy_mappingproxy" and lib_source(self.curfn.node.line, self.libdir, "_pystachy_mappingproxy.py")
+        if not (mapproxy or self.curfn.mod == "collections" and lib_source(self.curfn.node.line, self.libdir, "collections/__init__.py")) or len(args) != (1 if name == "__pys_is_any" else 2) or any([a.kind in ["kw", "starred", "dstar"] for a in args]):
+            self.err(f"name '{name}' is not defined")
+        if name == "__pys_is_any":
+            return Val("true" if self.expr(args[0], "").t == "dyn" else "false", "bool")
+        same_x = self.expr(args[0], "")
+        same_y = self.expr(args[1], "")
+        return Val("true" if same_x.t == same_y.t and same_x.t != "dyn" else "false", "bool")
     if name == "__pys_enum_own":
         return self.enum_own_call(args)  # (lib/enum.py's: reflection.py)
     if name == "__pys_enum_missing":
@@ -673,6 +708,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             return self.refl_type_value(tv)
         if tv.t == "exc" or (tv.t in self.classes and self.classes[tv.t].exc != ""):
             self.err(f"unsupported call type({tv.t}): type(e) of an exception is supported as type(e).__name__ (and isinstance(e, C) tests its class)")
+        if enum_meta(self, unopt(tv.t)):
+            return enum_meta_value(self, tv, self.knownobj(args[0]))  # (an enum class's: CPython's EnumType)
         if self.class_value_named(tv.t) or (is_union(unopt(tv.t)) and self.class_value_objects(tv.t)):
             return self.class_value_of(tv, self.knownobj(args[0]))  # (an object's class: its class object, class_values.py)
         return self.class_value_type(tv, self.knownobj(args[0]))  # (another value's: its builtin class's)
@@ -775,9 +812,13 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
     if name == "issubclass" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw" and self.exc_classes(args[1]):
         # issubclass(t, C) of an exception class's class object t
         v = self.expr(args[0], "")
-        if is_clsval(unopt(v.t)):
-            # (an ordinary class's class object derives from no exception class)
+        if is_clsval(unopt(v.t)) or self.enum_view_class(unopt(v.t)) != "" or self.refl_builtin_class(unopt(v.t)) != "":
+            # (an ordinary class's class object derives from no exception class, nor does an enum
+            # class with members, its EnumType object, whose bases are enum classes, int or str,
+            # nor a builtin class such as int; where it is None, the first class tested raises)
             self.isinst_reads(args[1])
+            if args[1].kind != "tuple" or len(args[1].kids) > 0:
+                issub_nonnull(self, args[0], v, ISSUB_ARG1)
             self.unwrap(v, "TypeError: issubclass() arg 1 must be a class")
             return Val("false", "bool")
         if unopt(v.t) != "exctype":
@@ -794,7 +835,17 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         # (class_values.py); of an Any t, the class object it holds, else None, which raises
         # CPython's TypeError once c is evaluated
         klass = self.expr(args[0], "")
+        if klass.t == "dyn" and any(ci.node.line in ENUMCLASSES for ci in self.classes.values()):
+            return self.dyn_class_issub(klass, args[1])  # (which may hold an enum class: class_values.py)
         return self.class_value_issub(self.dyn_class_object(klass) if klass.t == "dyn" else klass, args[1])
+    if name == "issubclass" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw" and args[0].kind != "starred" and args[1].kind != "starred" and issub_static_known(self, args[0], args[1]):
+        return issub_static(self, args[0], args[1])
+    if name == "issubclass" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw" and args[0].kind != "starred" and args[1].kind != "starred" and issub_exception_known(self, args[0], args[1]):
+        return issub_exception_first(self, args[0], args[1])
+    if name == "issubclass" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw" and args[0].kind != "starred" and args[1].kind != "starred" and self.dyn_policy(self.line) and self.enum_view_class(self.dry(args[0])) != "" and any(self.dry(x) == "dyn" for x in (args[1].kids if args[1].kind == "tuple" else [args[1]])):
+        # issubclass(C, k) of an enum class C, its EnumType object, and k an Any value or a tuple
+        # holding one: as of an Any value holding C, which k is read after (#1959)
+        return self.dyn_class_issub(self.dyn_box(self.expr(args[0], "")), args[1])
     if name == "isinstance" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw":
         # decided by the static types, or by whether it is None (an optional value, an object)
         v = self.expr(args[0], "")
@@ -2488,10 +2539,12 @@ def gen_typed_list(self, v: Val, want: str) -> Val:
         return self.listcomp(mk("listcomp", "", line, [mk("tuple", "", line, [mk("name", x, line, []) for x in names]), target, self.vnode(v)]), w)
     return v
 
-def gen_as_list(self, v: Val, name: str) -> Val:
+def gen_as_list(self, v: Val, name: str, into: Val | None = None, kind: str = "", fill: str = "") -> Val:
     # sorted(d), max(t), ...: a dict's keys, or the items of a tuple (or NamedTuple) of one item
     # type, as a list, or the list an object's __iter__ steps through (which list() copies);
-    # name "slice": the value assigned to a list slice, with its errors
+    # name "slice": the value assigned to a list slice, with its errors. With into, an object's
+    # items go into it as they come where they can (obj_into: kind and fill are its), and the
+    # result is then None
     if is_kw(v.t):
         return self.kw_list(v)  # (the names of **kwargs)
     if v.t == "dyn":
@@ -2519,6 +2572,9 @@ def gen_as_list(self, v: Val, name: str) -> Val:
     if v.t in self.classes:
         items = self.obj_iterator(v, "TypeError: can only join an iterable" if name == "join" else "TypeError: 'NoneType' object is not iterable",
                                   "can only join an iterable" if name == "join" else f"'{tname(v.t)}' object is not iterable")
+        # (the generator its __iter__ just made, which a loop over it owns, as the call that made
+        # it is the last: closed where an exception leaves the loop, owned_node)
+        node = self.owned_node(items) if into is not None and is_gen(items.t) else None
         if (name == "list" or name == "sorted" or name == "extend" or name == "tuple") and "__len__" in self.classes[v.t].methods:
             # A length hint follows __iter__, but its TypeError means that the size
             # is unknown. Catch only the hint; iterator errors must still propagate.
@@ -2544,6 +2600,8 @@ def gen_as_list(self, v: Val, name: str) -> Val:
             self.br(done)
             c.tr.exit = done
             self.place(done)
+        if into is not None and self.obj_into(items, into, kind, fill, node):
+            return Val("null", "None")
         if is_gen(items.t):
             return self.gen_list(items, "")  # (an __iter__ that yields: its generator's items)
         if name == "join" and not is_list(items.t):
@@ -2587,6 +2645,42 @@ def gen_as_list(self, v: Val, name: str) -> Val:
     if is_gen(v.t):
         return self.gen_list(v, "")  # (its items, as CPython's list(), sorted(), join() take them)
     return v
+
+
+def gen_obj_into(self, items: Val, o: Val, kind: str, fill: str, node: Node | None = None) -> bool:
+    # o.extend(x), o.update(x) or o.difference_update(x) (kind "list", "set" or "discard") of an
+    # object x whose __iter__ made items (as_list): its items go into (or out of) o as they come,
+    # as CPython's methods take them, so those before a raise stay (#1841). Only a generator's
+    # (an __iter__ that yields) or an iterator object's, of the very type o holds; where o has no
+    # type yet (gen_fill), that of variable fill, which they decide as their list would (a list of
+    # None so far: of T | None, none_extend). False where they cannot: the caller takes the list
+    # of them first, as before. A generator's loop owns it (node, or owned_node now): an exception
+    # that leaves the loop, as a set element's __hash__ may raise, closes it, as CPython does
+    t = gelem(items.t) if is_gen(items.t) else self.next_type(items.t) if self.is_iterator(items.t) else ""
+    if t == "" or t == "None" or "?" in t:
+        return False
+    lt = self.ctype("list", [t])
+    want = lt if kind == "list" else self.ctype("set", [self.iter_elem(lt)])
+    if fill != "":
+        nones = NONE_ITEM in o.t
+        if "?" not in o.t or (kind != "list" and (nones or self.elem_problem(self.iter_elem(lt)) != "")):
+            return False
+        self.refine(fill, want)
+        if nones:
+            self.none_extend(fill)
+            want = self.qtype(fill)
+        o = Val(o.v, self.qtype(fill))
+    if o.t != want:
+        return False
+    if is_gen(items.t):
+        it = mk("name", "__item", self.line, [])
+        self.listcomp(mk("listcomp", "", self.line, [it, made_var("__item", self.line), node if node is not None else self.owned_node(items)]), o.t, "", o.v, None, kind)
+    else:
+        self.drain_into(items, o, kind)
+    if kind == "discard":
+        self.rt("pys_set_shrink", "void", [f"ptr {o.v}"])
+    return True
+
 
 def gen_bytes_(self, args: list[Node]) -> Val:
     # bytes(), bytes(n) (n zero bytes), bytes(b) (b itself), bytes(xs) of ints (a list, tuple,
@@ -3363,6 +3457,11 @@ def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> 
                 it = mk("name", "__item", self.line, [])
                 self.listcomp(mk("listcomp", "gen", self.line, [it, made_var("__item", self.line), self.owned_node(v)]), o.t, "", o.v)
                 return Val("null", "None")
+            if key == "list.extend" and v.t in self.classes and len(args) == 1:
+                # (an object's items as it gives them, where they are the list's: obj_into)
+                v = self.as_list(v, "extend", o, "list")
+                if v.t == "None":
+                    return v
             if join or (key == "list.extend" and (v.t in self.classes or is_gen(v.t))):
                 v = self.as_list(v, "join" if join else "extend")
             if (key == "str.join" or key == "file.writelines") and v.t == "list[opt[str]]":
@@ -4026,3 +4125,153 @@ def gen_tmethod(self, o: Val, m: str, args: list[Node]) -> Val:
     return Val(self.phi(ph), "int")
 
 # ---- sets: runtime.c's, which make them as CPython's setobject.c does
+
+
+def issub_named(self, n: Node) -> str:
+    # the class that name n names, an ordinary class or an enum class without members (not a
+    # variable holding a class object, which may be a subclass's), else ""
+    return n.s if n.kind == "name" and n.s in self.classes and n.s not in self.ltype and (is_clsval(self.dry(n)) or enum_meta(self, n.s)) else ""
+
+
+def issub_exception(self, n: Node) -> str:
+    # the exception class that name n names (exc:<name>), else ""
+    return "exc:" + n.s if n.kind == "name" and self.exc_classes(n) else ""
+
+
+def issub_class(self, n: Node) -> str:
+    # the class that issubclass()'s argument n is, where its static type tells which: an enum class
+    # with members (whose EnumType object a value of that type is: enum_view_class), a class
+    # named (issub_named, issub_exception) or a builtin class (builtins.<b>); "" else. Its type is
+    # remembered for the statement (dyn_dry): the call is decided before it is compiled, and a dry
+    # run of a call holding it compiles it again, so that each level of nested calls multiplied the
+    # work
+    t = self.dyn_dry(n)
+    if self.enum_view_class(t) != "":
+        return self.enum_view_class(t)
+    b = self.refl_builtin_class(t)
+    if b != "":
+        return "builtins." + b[len("%class:") :]
+    if issub_exception(self, n) != "":
+        return issub_exception(self, n)
+    return issub_named(self, n)
+
+
+def issub_known(self, a: str, c: str) -> bool:
+    # does class a (issub_class's: an enum class with members or a builtin class) derive from
+    # class c: a builtin class from itself, object and (bool) int only, neither from an exception
+    # class
+    if c.startswith("exc:"):
+        return False
+    if a.startswith("builtins."):
+        return c == a or c == "builtins.object" or (a == "builtins.bool" and c == "builtins.int")
+    return enum_class_derives(self, a, c)
+
+
+def issub_reads(self, c: Node) -> list[Val]:
+    # evaluates issubclass()'s second argument c, each item of its tuple c in turn (a class named
+    # as isinstance() reads it), and returns their values (a class named's: Val("", ""))
+    vals: list[Val] = []
+    for item in c.kids if c.kind == "tuple" else [c]:
+        if issub_named(self, item) != "" or issub_exception(self, item) != "":
+            self.isinst_reads(item)
+            vals.append(Val("", ""))
+        else:
+            vals.append(self.expr(item, ""))
+    return vals
+
+
+def issub_static(self, a: Node, c: Node) -> Val:
+    # issubclass(a, c) of an enum class with members (its EnumType object) or a builtin class and
+    # classes the names tell (issub_static_known): decided by the classes' bases (issub_known), once
+    # both arguments are evaluated in order. As CPython tests c's items in order, an a that is None
+    # raises at the first, and an item that is None where it is reached, unless an earlier one
+    # matched (issub_nonnull)
+    v = self.expr(a, "")
+    vals = issub_reads(self, c)
+    items = c.kids if c.kind == "tuple" else [c]
+    first = issub_class(self, a)
+    issub_nonnull(self, a, v, ISSUB_ARG1)
+    for i in range(len(items)):
+        issub_nonnull(self, items[i], vals[i], ISSUB_ARG2)
+        if issub_known(self, first, issub_class(self, items[i])):
+            return Val("true", "bool")
+    return Val("false", "bool")
+
+
+def issub_static_known(self, a: Node, c: Node) -> bool:
+    # does issubclass(a, c) take an enum class with members or a builtin class, and classes
+    # issub_class knows (c, or each item of its tuple c): issub_known decides it. (The first
+    # argument a class named or held otherwise: class_value_issub)
+    items = c.kids if c.kind == "tuple" else [c]
+    if len(items) == 0 or any(x.kind == "starred" or x.kind == "tuple" for x in items):
+        return False
+    t = self.dyn_dry(a)
+    if self.enum_view_class(t) == "" and self.refl_builtin_class(t) == "":
+        return False
+    return all(issub_class(self, x) != "" for x in items)
+
+
+def issub_exception_first(self, a: Node, c: Node) -> Val:
+    # issubclass(a, c) of an exception class's class object a (or NoneType's, which type() gives of
+    # an exception that is None) and classes issub_class knows, not all exception classes
+    # (issub_exception_known). An exception class derives from object, from no builtin, enum or
+    # ordinary class (a class of the program deriving from an exception class has no other base),
+    # and from the exception classes of c as the exception-class branch tests them at run time.
+    # CPython tests c's items in order: object, or one of those, stops the test; an enum class
+    # value that is None raises where it is reached (issub_nonnull), so the exception classes
+    # before it are tested first
+    v = self.expr(a, "")
+    vals = issub_reads(self, c)
+    items = c.kids if c.kind == "tuple" else [c]
+    v = self.unwrap(v, ISSUB_ARG1)
+    end = self.label()
+    found = Ins("phi", "bool", "")
+    excs: list[Node] = []
+    for i in range(len(items)):
+        k = issub_class(self, items[i])
+        if k.startswith("exc:"):
+            excs.append(items[i])
+            continue
+        if k == "builtins.object" or issub_nullable(self, items[i], vals[i]):
+            issub_exception_test(self, v, excs, found, end)
+            excs = []
+        issub_nonnull(self, items[i], vals[i], ISSUB_ARG2)
+        if k == "builtins.object":
+            self.incoming(found, "true", self.cur)
+            self.br(end)
+            self.place(end)
+            return Val(self.phi(found), "bool")
+    issub_exception_test(self, v, excs, found, end)
+    self.incoming(found, "false", self.cur)
+    self.br(end)
+    self.place(end)
+    return Val(self.phi(found), "bool")
+
+
+def issub_exception_test(self, v: Val, excs: list[Node], found: Ins, end: str) -> None:
+    # whether exception class object v derives from one of the exception classes excs names, at
+    # run time as the exception-class branch tests it: where it does, to end, phi found's true
+    if len(excs) == 0:
+        return
+    names = mk("tuple", "", excs[0].line, excs)
+    if self.catch_set(names) == "":
+        r = self.ptr_cmp("!=", v, self.exc_none_class())  # (BaseException: as the exception-class branch)
+    else:
+        r = self.exc_isinst(Val(v.v, "exc"), names)
+    if r.v == "false":
+        return
+    self.incoming(found, "true", self.cur)
+    rest = self.label()
+    self.cbr(r.v, end, rest)
+    self.place(rest)
+
+
+def issub_exception_known(self, a: Node, c: Node) -> bool:
+    # does issubclass(a, c) take an exception class's class object a (exctype) and classes
+    # issub_class knows, not all exception classes (those the exception-class branch takes)
+    items = c.kids if c.kind == "tuple" else [c]
+    if len(items) == 0 or any(x.kind == "starred" or x.kind == "tuple" for x in items):
+        return False
+    if unopt(self.dyn_dry(a)) != "exctype":
+        return False
+    return all(issub_class(self, x) != "" for x in items)

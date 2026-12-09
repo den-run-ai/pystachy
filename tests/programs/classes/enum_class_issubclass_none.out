@@ -1,0 +1,15 @@
+held True True False True
+issubclass(h.k, object) TypeError issubclass() arg 1 must be a class
+issubclass(h.k, Enum) TypeError issubclass() arg 1 must be a class
+issubclass(h.k, (int, Color)) TypeError issubclass() arg 1 must be a class
+issubclass(h.k, Exception) TypeError issubclass() arg 1 must be a class
+issubclass(h.k, ()) False
+issubclass(int, (str, h.k)) TypeError issubclass() arg 2 must be a class, a tuple of classes, or a union
+issubclass(int, (h.k, int)) TypeError issubclass() arg 2 must be a class, a tuple of classes, or a union
+issubclass(int, (int, h.k)) True
+issubclass(Plain, h.k) TypeError issubclass() arg 2 must be a class, a tuple of classes, or a union
+issubclass(Plain, (Plain, h.k)) True
+issubclass(Plain, (int, h.k)) TypeError issubclass() arg 2 must be a class, a tuple of classes, or a union
+issubclass(Color, (h.k, Enum)) TypeError issubclass() arg 2 must be a class, a tuple of classes, or a union
+issubclass(Color, (Enum, h.k)) True
+[exit 0]

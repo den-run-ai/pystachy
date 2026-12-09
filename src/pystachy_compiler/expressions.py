@@ -5,13 +5,13 @@ from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
 from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, deleted, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_names
 from src.pystachy_compiler.diagnostics import DYNPRAGMA, LINES, dynamic_program, int_lists, shown, where
-from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dried, comparison_container_pair, comparison_invalid, comparison_property_type
+from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
 from src.pystachy_compiler.frames import FmtArgs, IterArg
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname, one_num
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, NESTED, own_name, short
 from src.pystachy_compiler.patterns import pattern_expr, pattern_static
-from src.pystachy_compiler.reflection import VARS_USES, has_hook, hook_missing, hook_of, hook_read, hook_reads, refl_annotated, refl_body, refl_fold, refl_reflective
+from src.pystachy_compiler.reflection import VARS_USES, enum_type_of, has_hook, hook_missing, hook_of, hook_read, hook_reads, refl_annotated, refl_body, refl_fold, refl_reflective
 from src.pystachy_compiler.specs import (
     ABC_BASES,
     ABC_METHODS,
@@ -341,13 +341,13 @@ def gen_static(self, n: Node) -> int:
         t = self.static_type(n.kids[1], True)
         r = self.isinst(t, n.kids[2]) if t != "" else -1
         return r if r >= 0 else (1 if r == -2 else 0) if r < -1 and self.knownobj(n.kids[1]) else -1
-    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_enum_is" and len(n.kids) == 3:
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_enum_is" and len(n.kids) == 3 and lib_prim(self, n, "enum"):
         # (lib/enum.py's test of an enum class's member, decided by the static types but for an
         # optional or Any value: enum_is_static)
         t = self.static_type(n.kids[1], True)
         ms = self.static_type(n.kids[2], True)
         return self.enum_is_static(t, ms) if t != "" and ms != "" else -1
-    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s in ["__pys_copy_is_object", "__pys_copy_is_own", "__pys_deepcopy_is_own"] and len(n.kids) == 2:
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s in ["__pys_copy_is_object", "__pys_copy_is_own", "__pys_deepcopy_is_own"] and len(n.kids) == 2 and lib_prim(self, n, "copy"):
         # (lib/copy.py's tests of x's static type, so that copy() and _deepcopy() compile only the
         # copy of x's kind of value: whether x is its own copy, which only None and Any values
         # test at run time (copy_own), and whether it is an object of a class or an Any value
@@ -358,6 +358,15 @@ def gen_static(self, n: Node) -> int:
         if n.kids[0].s != "__pys_copy_is_object":
             return 1 if self.copy_own(t, n.kids[0].s == "__pys_deepcopy_is_own") == 1 else -1
         return 1 if t == "dyn" or unopt(t) in self.classes else 0
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_is_any" and len(n.kids) == 2 and (lib_prim(self, n, "_pystachy_mappingproxy") or lib_prim(self, n, "collections", "collections/__init__.py")):
+        # (lib's test of an Any value: builtins.py)
+        t = self.static_type(n.kids[1], True)
+        return -1 if t == "" else 1 if t == "dyn" else 0
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_same_type" and len(n.kids) == 3 and lib_prim(self, n, "collections", "collections/__init__.py"):
+        # (lib's test of two values of the same type, not Any: builtins.py)
+        t = self.static_type(n.kids[1], True)
+        u = self.static_type(n.kids[2], True)
+        return -1 if t == "" or u == "" else 1 if t == u and t != "dyn" else 0
     if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "callable" and not self.bound("callable") and len(n.kids) == 2:
         t = self.static_type(n.kids[1], True)
         r = self.callable_type(t) if t != "" and t != "dyn" else -1
@@ -391,6 +400,15 @@ def gen_static_reads(self, n: Node) -> None:
 def gen_knownobj(self, n: Node) -> bool:
     # is n a template's parameter whose argument is an object known not to be None (see nnp)
     return n.kind == "name" and n.s in self.curfn.nnp and self.static_type(n) in self.classes
+
+
+def lib_prim(self, n: Node, mod: str, filename: str = "") -> bool:
+    # whether call n is of lib's intrinsic that its callee names, as builtins.py accepts one: in
+    # lib's module mod (whose file is mod.py, or the package's filename), with the name unbound and
+    # positional arguments (any other call of the name is an ordinary call, of the function the
+    # program binds to it or of an undefined name)
+    return self.curfn.mod == mod and lib_source(self.curfn.node.line, self.libdir, filename if filename != "" else mod + ".py") and not self.bound(n.kids[0].s) and all([a.kind not in ["kw", "starred", "dstar"] for a in n.kids[1:]])
+
 
 def nested_owner(self, t: str, a: str) -> str:
     # class t, or the base of it, whose body nests a class named a that no class attribute of
@@ -574,6 +592,8 @@ def gen_isinst(self, t: str, c: Node) -> int:
             if len(mx) > 0:
                 what = f"a {short(t)} member" if t == mx[0] else f"a {short(t)} value, which may be a {short(mx[0])} member,"
                 self.err(f"isinstance() of {what} and {short(c.s)} is not supported: an enum class of {'int' if self.derives(mx[0], 'enum$_IntMixin') else 'str'} and Enum derives from {'IntEnum' if self.derives(mx[0], 'enum$_IntMixin') else 'StrEnum'} here, where CPython's derives from Enum only")
+        if c.s == "enum$EnumType" and t in self.classes and enum_type_of(self, t) != t:
+            return -2  # (a flag class's _FlagType object, which is CPython's EnumType too: #1974)
         if t in self.classes and self.classes[t].tag > 0:
             if self.derives(t, c.s) or self.tmpl_derives(t, c.s):
                 return -2
@@ -620,6 +640,8 @@ def gen_isinst(self, t: str, c: Node) -> int:
         return 1 if t.startswith(c.s + "[") else 0
     if c.s == "type" and (t == "exctype" or is_clsval(t)):
         return 1  # (a class object is a type)
+    if c.s == "type" and self.enum_view_class(t) != "":
+        return 1  # (an enum class as a value, its EnumType object: CPython's EnumType derives from type, #1927)
     if is_excname(c.s) and t != "exc" and not (t in self.classes and self.classes[t].exc != ""):
         return 0  # (a value that is no exception, such as a class object, is no instance of one)
     if c.s == "type" and t.startswith("fn[b:"):
@@ -807,6 +829,15 @@ def gen_class_matches(self, c: str, t: Node) -> bool:
 def gen_obj_isinst(self, v: Val, t: Node) -> Val:
     if not self.puretype(t, False):
         self.err("isinstance() is only supported with the builtin types and classes as its second argument")
+    items = isinst_items(t)
+    for i in range(len(items)):
+        if is_const(items[i]):
+            # (an item that is no type, None or another constant: CPython raises TypeError where its
+            # test reaches it, past the items before it that v is no instance of, a nested tuple's
+            # in order too (#1956))
+            before = self.obj_isinst(v, mk("tuple", "", t.line, items[:i])) if i > 0 else Val("false", "bool")
+            self.guard(self.scalar("xor", [before, Val("true", "bool")]), "TypeError: isinstance() arg 2 must be a type, a tuple of types, or a union")
+            return Val("true", "bool")
     end = self.label()
     nonnull = self.label()
     start = self.cur
@@ -825,6 +856,16 @@ def gen_obj_isinst(self, v: Val, t: Node) -> Val:
     self.incoming(ph, "true" if self.isinst("None", t) == 1 else "false", start)
     self.incoming(ph, r, done)
     return Val(self.phi(ph), "bool")
+
+def isinst_items(t: Node) -> list[Node]:
+    # the types isinstance()'s second argument t names, in the order CPython tests them: a tuple's
+    # items, a nested tuple's in their place; t itself otherwise
+    if t.kind != "tuple" or t.s != "":
+        return [t]
+    out: list[Node] = []
+    for x in t.kids:
+        out.extend(isinst_items(x))
+    return out
 
 def gen_isinst_reads(self, c: Node) -> None:
     # c, isinstance's second argument, is built before the test, all of a tuple's or union's
@@ -1446,6 +1487,10 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
             r = self.rt(f"pys_file_{n.s}", "i64" if n.s == "closed" else "ptr", [f"ptr {o.v}"])
             return self.num_cmp('!=', Val(r, "int"), Val('0', "int")) if n.s == "closed" else Val(r, "str")
         ev = self.enum_view_class(o.t)
+        if ev != "" and n.s in ["__name__", "__qualname__", "__module__"]:
+            # (an enum class as a value, its EnumType object: the class's own names, as C.<name>
+            # reads them, once the object has been evaluated)
+            return Val(self.sconst(own_name(ev) if n.s == "__name__" else self.refl_type_name(ev, n.s)), "str")
         if ev != "" and n.s not in self.classes[o.t].ftypes and n.s not in self.classes[o.t].methods and n.s in self.classes[ev].fdefault:
             # (an enum class as a value, its EnumType object, held by a variable, a field or a class
             # attribute: a member, an alias or another class attribute of the class its type names,
@@ -1815,7 +1860,6 @@ def gen_class_attr(self, cn: Node, a: str) -> Val:
         return self.nt_defaults(ci.name)
     t = ci.ftypes[a]
     identity = numeric_identity(t) and self.class_identity(ci)
-    self.identity_field(ci, t, False)  # (dynamic.py)
     if is_const(ci.fdefault[a]) and cn.s + "." + a not in self.cvars and not identity and self.class_shadow(ci, a) == "":
         return field_value(self, ci, a, self.expr(ci.fdefault[a], t))
     self.class_default(ci, a)
@@ -1902,7 +1946,6 @@ def gen_cvar(self, cn: Node, a: str) -> ClassInfo:
 def gen_class_store(self, ci: ClassInfo, a: str, v: Val) -> None:
     # C.a = v through the class: its class variable's global
     self.class_default(ci, a)
-    self.identity_field(ci, ci.ftypes[a], True)  # (dynamic.py)
     shadow = self.class_shadow(ci, a)
     slot = ci.fglob[a]
     if shadow != "":
@@ -4578,6 +4621,15 @@ def gen_dunder(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
         if shown == "" or shown == op or self.dry(mk("call", "", self.line, [mk("attr", rm, self.line, [self.vnode(b)]), self.vnode(a)]), "") == a.t:
             self.notnone(b, f"TypeError: unsupported operand type(s) for {sh}: '{tname(a.t)}' and 'NoneType'")
             return self.call_fn(self.classes[b.t].methods[rm], [b, a], [])
+    if op == "|" and (shown == "" or shown == op) and is_dict(a.t) and b.t in self.classes and rm in self.classes[b.t].methods and dyn_xmap(self, b.t):
+        # A dict on the left of | and one of lib's mappings on the right (an OrderedDict, Counter,
+        # defaultdict or mapping proxy, as dyn_xmap names them): CPython asks the mapping's
+        # reflected method first where its class overrides dict's (odict_or, defdict_or), and
+        # after dict's |, which declines what is no dict, for a proxy (mappingproxy_or). A Counter's
+        # is dict's own, whose new dict of both operands' items its __ror__ makes the same. The
+        # operands are evaluated left to right, as here; a None mapping raises CPython's TypeError
+        self.notnone(b, "TypeError: unsupported operand type(s) for |: 'dict' and 'NoneType'")
+        return self.call_fn(self.classes[b.t].methods[rm], [b, a], [])
     if m != "" and op != "==" and op != "!=" and b.t in self.classes and not (op == "%" and a.t == "str"):
         # A base-typed value may hold a subclass on either side. Python gives a strict
         # subclass's distinct reflected method priority over the left forward method,
@@ -6389,7 +6441,7 @@ def gen_titem_eq(self, item: Val, a: Val, hit: str, ph: Ins | None, value: str, 
         a = ab[1]
     paired = item.t != a.t and self.ueq_type(item.t) and self.ueq_type(a.t) and not (self.isnum(item.t) and self.isnum(a.t))
     setpair = is_set(item.t) and is_set(a.t) and self.wider(selem(item.t), selem(a.t)) != ""
-    nested = self.dyn_policy(self.line) and self.container_pair_type(item.t, a.t)
+    nested = self.dyn_pairs() and self.container_pair_type(item.t, a.t)
     if not paired and not nested and not setpair and not self.comparable(item.t, a.t) and self.boxwider(item.t, a.t) == "":
         # item == x of types whose values are never equal: CPython still calls the
         # item's __eq__(x), or where the item's class has none (a builtin type's
@@ -6688,7 +6740,7 @@ def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
         # generator are compared below, and __contains__ takes x as its parameter does, as an
         # object's comparison methods do: cmp_method)
         return self.big_compare(op, a, b)
-    if op in ["==", "!="] and a.t != b.t and self.dyn_policy(self.line) and self.wider(a.t, b.t) == "" and not (self.ueq_type(a.t) and self.ueq_type(b.t)) and self.container_pair_type(a.t, b.t):
+    if op in ["==", "!="] and a.t != b.t and self.dyn_pairs() and self.wider(a.t, b.t) == "" and not (self.ueq_type(a.t) and self.ueq_type(b.t)) and self.container_pair_type(a.t, b.t):
         return self.container_pair_eq(op, a, b)
     if (op == "==" or op == "!=") and (a.t == RANGEC) != (b.t == RANGEC):
         # a range and a value of a builtin type, which is never equal to a range (CPython compares
@@ -7135,6 +7187,11 @@ def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
         # unused ordering callback must compile; an actual ordering raises Python's error.
         self.raise_("TypeError", self.sconst(f"'{op}' not supported between instances of 'dict' and 'dict'"))
         return Val("false", "bool")
+    if eq and is_dict(a.t) and is_dict(b.t) and dyn_dict_pair(self, a.t, b.t):
+        # (a dict of Any items and a typed dict whose items an Any value's dict can hold, a
+        # dict[str, C] of a class's objects, which no rule above compares: item by item, each in
+        # its own layout, as CPython's dict_equal compares them, and as dyn_dict_compare does)
+        return self.dict_pair_eq(op, Val(a.v, self.rec_type(a.t)), Val(b.v, self.rec_type(b.t)))
     x = "an exception" if a.t == "exc" else "object" if a.t == OBJECTC else "int" if a.t == BIG else "bytearray" if a.t == BYTEARRAYC else a.t
     y = "an exception" if b.t == "exc" else "object" if b.t == OBJECTC else "int" if b.t == BIG else "bytearray" if b.t == BYTEARRAYC else b.t
     self.err(f"cannot compare {x} {op} {y}")

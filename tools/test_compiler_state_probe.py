@@ -69,14 +69,10 @@ class StateProbeTests(unittest.TestCase):
             def __init__(self):
                 self.admitted_named = False
                 self.admitted_here = False
-                self.rounds = 0  # (discover's code compiled again in place: Gen.discover_again)
                 self.newhints = {}
                 self.newx = {}
                 self.newwant = {}
                 self.gtypes = {}
-                self.idevent = ""
-                self.idhint = {}
-                self.idhinted = True
                 generations.append(self)
 
             def program(self, source):
@@ -138,7 +134,6 @@ class StateProbeTests(unittest.TestCase):
             def __init__(self):
                 self.admitted_named = False
                 self.admitted_here = False
-                self.rounds = 0  # (discover's code compiled again in place: Gen.discover_again)
                 self.gtypes = {}
                 generations.append(self)
 
@@ -374,152 +369,6 @@ class StateProbeTests(unittest.TestCase):
         exec(compile(source.replace("LINKDL.pop()", "break"), "<missing-ctypes-link-rewind>", "exec"), namespace)
         with patch.object(driver, "rewind_globals", namespace["rewind_globals"]), self.assertRaises(AssertionError):
             self.ctypes_link_restart_contract(driver.compile_program, [])
-
-    def test_identity_restart_starts_over_tracking_everywhere(self):
-        # A crossing into code that tracks numeric identity (Gen.identity_event) discards the
-        # aborted pass's joins and comparison retries: the next pass is the first of a program
-        # whose every module tracks identity (idfull).
-        names = ("LAMBDAS", "RENAMED", "LIBS", "LINKDL")
-        saved = {name: getattr(driver, name).copy() for name in names}
-        generations = []
-        test = self
-
-        class FakeLoader:
-            def __init__(self, dirs):
-                pass
-
-            def program(self, path, source):
-                return source
-
-        class FakeGen:
-            def __init__(self):
-                self.admitted_named = False
-                self.admitted_here = False
-                self.rounds = 0  # (discover's code compiled again in place: Gen.discover_again)
-                self.newhints = {}
-                self.newx = {}
-                self.newwant = {}
-                self.idevent = ""
-                self.idhint = {}
-                self.idhinted = True
-                generations.append(self)
-
-            def program(self, source):
-                if len(generations) == 1:
-                    test.assertFalse(self.idfull)
-                    self.newhints["join"] = "union[int,str]"
-                    self.newx["A.__eq__"] = True
-                    self.newwant["narrow:f:1:x:union[A,B]"] = True
-                    self.idevent = "number as an Any value"
-                    raise Rejoin()
-                test.assertTrue(self.idfull)
-                test.assertEqual(self.hints, {})
-                test.assertEqual(self.xnot, {})
-                test.assertEqual(self.xwant, {})
-                test.assertFalse(self.final)
-                return "tracking pass"
-
-        try:
-            with patch.dict(driver.compile_program.__globals__, Gen=FakeGen, Loader=FakeLoader):
-                self.assertEqual(driver.compile_program("probe.py", "", [], ""), "tracking pass")
-            self.assertEqual(len(generations), 2)
-        finally:
-            for name, value in saved.items():
-                target = getattr(driver, name)
-                if isinstance(target, list):
-                    target[:] = value
-                else:
-                    target.clear()
-                    target.update(value)
-
-    def test_identity_hint_retry_precedes_full_tracking(self):
-        generations = []
-        test = self
-
-        class FakeLoader:
-            def __init__(self, dirs):
-                pass
-
-            def program(self, path, source):
-                return source
-
-        class FakeGen:
-            def __init__(self):
-                self.admitted_named = False
-                self.admitted_here = False
-                self.rounds = 0  # (discover's code compiled again in place: Gen.discover_again)
-                self.newhints = {}
-                self.newx = {}
-                self.newwant = {}
-                self.idevent = ""
-                self.idhint = {}
-                self.idhinted = True
-                generations.append(self)
-
-            def program(self, source):
-                test.assertEqual(self.hints, {})
-                test.assertEqual(self.xnot, {})
-                test.assertFalse(self.final)
-                if len(generations) < 3:
-                    test.assertFalse(self.idfull)
-                    test.assertEqual(self.idtry, len(generations) == 1)
-                    self.idhint = {"hinted": True} if self.idtry else {}
-                    self.newhints["dirty"] = "int"
-                    self.newx["dirty"] = True
-                    self.idevent = "unsafe crossing"
-                    raise Rejoin()
-                test.assertFalse(self.idtry)
-                test.assertTrue(self.idfull)
-                return "full tracking"
-
-        with patch.dict(driver.compile_program.__globals__, Gen=FakeGen, Loader=FakeLoader):
-            self.assertEqual(driver.compile_program("probe.py", "", [], ""), "full tracking")
-        self.assertEqual(len(generations), 3)
-
-    def test_unhinted_crossing_goes_straight_to_full_tracking(self):
-        # (a crossing between two modules that neither is hinted splits them the same way without
-        # hints, so the hint retry would only fail again: idhinted False skips it)
-        generations = []
-        test = self
-
-        class FakeLoader:
-            def __init__(self, dirs):
-                pass
-
-            def program(self, path, source):
-                return source
-
-        class FakeGen:
-            def __init__(self):
-                self.admitted_named = False
-                self.admitted_here = False
-                self.rounds = 0  # (discover's code compiled again in place: Gen.discover_again)
-                self.newhints = {}
-                self.newx = {}
-                self.newwant = {}
-                self.idevent = ""
-                self.idhint = {}
-                self.idhinted = True
-                generations.append(self)
-
-            def program(self, source):
-                test.assertEqual(self.hints, {})
-                test.assertEqual(self.xnot, {})
-                if len(generations) == 1:
-                    test.assertTrue(self.idtry)
-                    test.assertFalse(self.idfull)
-                    self.idhint = {"hinted": True}
-                    self.idhinted = False
-                    self.newhints["dirty"] = "int"
-                    self.idevent = "call of main$f()"
-                    raise Rejoin()
-                # (gen_identity_modules reads idtry only without idfull)
-                test.assertTrue(self.idfull)
-                return "full tracking"
-
-        with patch.dict(driver.compile_program.__globals__, Gen=FakeGen, Loader=FakeLoader):
-            self.assertEqual(driver.compile_program("probe.py", "", [], ""), "full tracking")
-        self.assertEqual(len(generations), 2)
 
     def test_each_missing_rewind_is_detected(self):
         source = inspect.getsource(driver.compile_program)

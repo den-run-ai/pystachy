@@ -16,7 +16,7 @@ from src.pystachy_compiler.names import RENAMED
 from src.pystachy_compiler.parser import Parser
 from src.pystachy_compiler.pipeline import NormalizedProgram
 from src.pystachy_compiler.source_lines import PROGRAM, SourceLines, wanted
-from src.pystachy_compiler.specs import JIT_INLINE, LIBS, LINKDL, MODULES, OPTS, PLATFORM
+from src.pystachy_compiler.specs import JIT_INLINE, JOINS, LIBS, LINKDL, MODULES, OPTS, PLATFORM
 from src.pystachy_compiler.syntax import LAMBDAS, WRITES, WRITING, undo_writes, undo_writes_to
 from src.pystachy_compiler.utils import optimizations, timing_end, timing_start
 try:
@@ -27,7 +27,6 @@ except ImportError:
         return 0
 
 
-JOINS = 8  # the passes after the first that a program's joins may take (see compile_program)
 # allocelide's late step (#1017), for an AOT build or extension module whose IR calls pys_new: once
 # -O2 has deleted the allocations whose objects nothing keeps, opt's forceattrs makes runtime.c's
 # out-of-line pys_new always inline, and always-inline puts it, the allocator's fast path, into each
@@ -78,6 +77,7 @@ COMPILER_SOURCES: list[str] = [
     'src/pystachy_compiler/ircheck.py',
     'src/pystachy_compiler/lexer.py',
     'src/pystachy_compiler/llvm_abi.py',
+    'src/pystachy_compiler/llvm_state.py',
     'src/pystachy_compiler/loader.py',
     'src/pystachy_compiler/local_versions.py',
     'src/pystachy_compiler/lower_module.py',
@@ -132,12 +132,6 @@ class Facts:
         self.xnot: dict[str, bool] = {}
         self.xwant: dict[str, bool] = {}
         self.passes = 0  # attempts that found joins alone; after JOINS of them none widens (Gen.final)
-        # In a program that uses dynamic Any, the code of modules that neither opt in nor are imported
-        # by one that does tracks no numeric identity (Gen.identity_modules), until an attempt finds a
-        # crossing that could carry one (Gen.identity_event): the program is then compiled from the
-        # start with every module tracking it (idfull), as if that split had never been tried.
-        self.idfull = False
-        self.idtry = True
         self.hierarchies: dict[str, bool] = {}
         # (the specializations of subclasses whose own __init__ is a template that code made: Gen.tlate)
         self.tlate: dict[str, list[str]] = {}
@@ -163,22 +157,12 @@ class Facts:
         if isinstance(retry, NeedHierarchy):
             # Class-template instances may now be nominal classes. Recompute joins
             # and declined dynamic adapters against those layouts; only the monotone
-            # class-name registry survives alongside the identity/EH policy.
+            # class-name registry survives alongside the EH policy.
             self.inferred()
         elif isinstance(retry, ClassBoxes):
-            # (the monotone class-name registry survives, as the identity restart below keeps it)
+            # (the monotone class-name registry survives)
             for index in g.clsused:
                 self.clsany[index] = True
-            self.inferred()
-            self.idfull = False
-            self.idtry = True
-        elif g.idevent != "" and not self.idfull:
-            if self.idtry and len(g.idhint) > 0 and g.idhinted:
-                # (retry today's dependency closure before full tracking; a crossing between
-                # two modules that neither is hinted crosses the same way there: idhinted)
-                self.idtry = False
-            else:
-                self.idfull = True
             self.inferred()
         else:
             for k in g.newhints:
@@ -196,8 +180,6 @@ class Facts:
         # over ()). The next compiles from the start admitting each hierarchy at its first use.
         self.noadmit = True
         self.inferred()
-        self.idfull = False
-        self.idtry = True
         self.hierarchies = {}
         self.tlate = {}
         self.clsany = {}
@@ -208,8 +190,6 @@ class Facts:
         self.keeps = {}
         self.nokeep = True
         self.inferred()
-        self.idfull = False
-        self.idtry = True
         self.hierarchies = {}
         self.tlate = {}
         self.clsany = {}
@@ -264,9 +244,6 @@ def attempt_gen(facts: Facts, dirs: list[str], ext: str) -> Gen:
     g.hierarchies = facts.hierarchies
     g.tlate = facts.tlate
     g.final = facts.passes >= JOINS
-    g.passleft = JOINS - facts.passes
-    g.idfull = facts.idfull
-    g.idtry = facts.idtry
     g.clsany = facts.clsany
     g.noadmit = facts.noadmit
     g.uninferred = len(facts.hints) == 0 and len(facts.xnot) == 0 and len(facts.xwant) == 0 and facts.passes == 0
@@ -293,7 +270,8 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # toward no limit). Unsupported iteration protocol bodies use the same per-method retry
     # registry, but their replacement arms raise an explicit compatibility error. Where a
     # function with isinstance() tests of class tuples does not compile, it is compiled again
-    # with those tests narrowing to the classes' union (Gen.xwant; these passes count toward no
+    # with those tests narrowing to the classes' union (Gen.xwant): in the same pass, from where
+    # its compile started (Gen.wanted_at), or else the program (these passes count toward no
     # limit either).
     # Where a load finds optional imports whose statements after the imports may raise a subclass
     # of ImportError (Loader.keep_site, #1504), the program is loaded again keeping their except
@@ -333,7 +311,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     handlers_trial = False
     admit_trial = False
     # Mark A of the attempt before (Gen.normal), where the next one is a round from it (#1804): a
-    # restart that loads nothing again, changes no identity choice and came after normalizing
+    # restart that loads nothing again and came after normalizing
     # compiles from what normalizing made, which read no other fact (prepare takes no mark where
     # it read one: program.py's gen_prepare_program), so no such restart's facts change. The round is a
     # new Gen with the facts as learned, on the tree as it was at the mark; it runs admission,
@@ -372,7 +350,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                     # Other backends may return or decline without consuming anything.
                     RENAMED.clear()
             admit_trial = admit_trial or g.admitted_here
-            if admit_trial and (g.declined_here > 0 or len(g.newx) > 0):
+            if admit_trial and (g.declined_here > 0 or g.wanted_here > 0 or len(g.newx) > 0):
                 # (an adapter or attempt declined where the admissions may have made it fail)
                 raise Untried()
             diagnostics.TRIAL = False
@@ -384,7 +362,8 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             around = None
             WRITES.clear()
             FORCEDYN[fell.file] = True
-            print(f"pystachy: warning: {fell.file} compiled with dynamic Any, as if it began with '{DYNPRAGMA}' ({fell.error})", file=sys.stderr)
+            # (printed before the retry, which may still fail: the error it reports then follows)
+            print(f"pystachy: warning: retrying with {fell.file} compiled with dynamic Any, as if it began with '{DYNPRAGMA}' ({fell.error})", file=sys.stderr)
             facts = Facts()
             reload = True
             handlers_trial = False
@@ -392,9 +371,8 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             diagnostics.TRIAL = False
         except Rejoin as retry:
             around = None
-            facts.passes += g.rounds  # (discover's code compiled again in place: Gen.discover_again)
             admit_trial = admit_trial or g.admitted_here  # (the rest of an attempt that admitted in place)
-            if admit_trial and (g.declined_here > 0 or isinstance(retry, ClassBoxes) or len([k for k in g.newx if k not in facts.xnot]) > 0 or len([k for k in g.newwant if k not in facts.xwant]) > 0):
+            if admit_trial and (g.declined_here > 0 or g.wanted_here > 0 or isinstance(retry, ClassBoxes) or len([k for k in g.newx if k not in facts.xnot]) > 0 or len([k for k in g.newwant if k not in facts.xwant]) > 0):
                 # A trial with admit_named_hierarchies' hierarchies does not turn a failure into
                 # a declined adapter, a narrowing or class boxes, which main may never need: the
                 # program is compiled from the start without them
@@ -432,8 +410,6 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
         # (as parsing and lowering found them: the next pass numbers lambdas and
         # lists C libraries as the first did, or reuses the load and its count of lambdas;
         # Loader.program rebuilds its file-index space)
-        if around is not None and (around.idfull != facts.idfull or around.idtry != facts.idtry):
-            around = None  # (normalizing read the identity choices: Gen.identity_modules)
         if around is not None:
             # a round from mark A: the tree, the lambdas' count, the class aliases and the C
             # libraries as normalizing left them

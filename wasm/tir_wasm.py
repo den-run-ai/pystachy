@@ -1472,6 +1472,22 @@ class Emitter:
                     functions = {fn.name: fn for fn in self.m.funcs}
                     strings = {data.name for data in self.m.consts if data.kind == "string"}
                 self.dyn_record(c, functions)
+            elif c.kind == "dynops" and len(c.refs) == len(RTRECORDS["DynOps"].split()) and len(c.items) == 0:
+                # runtime.c's DynOps, which a class's DynType points to: its __iter__, __next__ and
+                # __len__ callbacks, table indices as callbacks are (null where it lacks one)
+                if not functions:
+                    functions = {fn.name: fn for fn in self.m.funcs}
+                    strings = {data.name for data in self.m.consts if data.kind == "string"}
+                start = len(self.data)
+                fields = RTRECORDS["DynOps"].split()
+                for j in range(len(fields)):
+                    self.pad_to(start, rt_record_offset("DynOps", fields[j], PTR))
+                    self.function_ref(c.refs[j], ["dyn"], "int" if fields[j] == "len*" else "dyn", "DynOps callback", functions)
+                self.pad_to(start, rt_record_offset("DynOps", "", PTR))
+            elif c.kind == "dynrefl" and len(c.refs) == 2 and len(c.items) == 0:
+                # runtime.c's DynRefl: a class's __qualname__ and __module__ strings
+                self.ref(c.refs[0])
+                self.ref(c.refs[1])
             elif c.kind == "mpz" and c.text.lstrip("-").isdigit():
                 # mpz/mpz.c's magnitude: its signed limb count, then its base-2**30 limbs
                 self.word(int(c.text))
@@ -1619,10 +1635,7 @@ class Emitter:
             nword = 0
             for f in RTRECORDS["DynType"].split():
                 self.pad_to(start, rt_record_offset("DynType", f, PTR))
-                if f in ("iter*", "next*", "len*"):
-                    self.function_ref(refs[nref], ["dyn"], "int" if f == "len*" else "dyn", "DynType callback", functions)
-                    nref += 1
-                elif f.endswith("*"):
+                if f.endswith("*"):
                     self.ref(refs[nref])
                     nref += 1
                 else:
@@ -3658,6 +3671,10 @@ def const_size(c: Const) -> int:
         return rt_record_offset("ReflName", "", PTR) * len(c.refs)
     if c.kind == "classfields":
         return rt_record_offset("ReflField", "", PTR) * (len(c.refs) // 2)
+    if c.kind == "dynops":
+        return rt_record_offset("DynOps", "", PTR)
+    if c.kind == "dynrefl":
+        return 2 * PTR
     if dyn_const_shape(c):
         if c.kind == "dyntype":
             return rt_record_offset("DynType", "", PTR) + PTR * max(0, len(c.refs) - 6)

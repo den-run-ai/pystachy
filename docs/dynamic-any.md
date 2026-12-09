@@ -65,13 +65,13 @@ alternative when the application needs only its value set; it is not a substitut
 for an existing open mutable payload contract.
 
 Containment requires generated-code and consumer evidence. Removing a pragma or
-moving a function does not establish a cost reduction: identity tracking follows
-imports and may restart with the entire graph tracked. Compare dynamic dispatch,
+moving a function does not establish a cost reduction: identity tracking covers every
+module of a program that uses dynamic `Any`. Compare dynamic dispatch,
 boxing and identity bookkeeping, compilation, JIT/AOT execution, allocation
 requests and retained memory. Check CPython parity, GC stress, ordinary typed
-controls and a negative control that restores the old footprint. Preserve the
-existing [checked identity fallback](#identity-scope) until a narrower proof covers
-the same observable behavior. Promoting-int policy remains independent.
+controls and a negative control that restores the old footprint. Keep that
+[tracking](#identity-scope) until a narrower proof covers the same observable
+behavior. Promoting-int policy remains independent.
 
 ## Static modules
 
@@ -102,8 +102,8 @@ and [closed unions](language/typing.md#operations-on-closed-unions) hold mixed v
 The check is strict on purpose: it has no rule yet for a value that is narrowed with
 `isinstance()` as soon as it arrives, so code that reads an opt-in library's `Any`
 results belongs in a module without the comment. It also does not see numeric identity
-boxes, which a module inside an opt-in module's [import closure](#identity-scope)
-still allocates. Fixtures: `tests/programs/inference/static_module.py` and
+boxes, which every module of a program that uses dynamic `Any`
+[still allocates](#identity-scope). Fixtures: `tests/programs/inference/static_module.py` and
 `tests/errors/inference/static_*.py`.
 
 ## Falling back to dynamic `Any`
@@ -115,7 +115,7 @@ compiles the program again from the start with that module opted in, as if its s
 began with the comment, and prints a warning naming the module and the error:
 
 ```text
-pystachy: warning: helper.py compiled with dynamic Any, as if it began with '# pystachy: dynamic-any' (helper.py:3: expected str, got list[str] (...))
+pystachy: warning: retrying with helper.py compiled with dynamic Any, as if it began with '# pystachy: dynamic-any' (helper.py:3: expected str, got list[str] (...))
 ```
 
 Each module falls back at most once, so the compiler stops at the first error it cannot
@@ -361,16 +361,20 @@ Coverage: `dynany_native_int_list.py`, `dynany_native_int_list_callbacks.py`,
 ### Class templates and generics
 
 `isinstance(value, Box)` accepts every specialization of the class template
-`Box`, as typed code does. This includes generic classes, imported aliases,
-tuples of classes and class unions. Unrelated classes with the same name remain
-distinct; `None` does not pass a template test.
+`Box`, and every object of a class derived from one, as typed code does. This
+includes generic classes and their specializations' subclasses (`class
+IntBox(GBox[int])`), imported aliases, tuples of classes and class unions.
+`issubclass()` of such a class held as an `Any` value answers the same way.
+Unrelated classes with the same name remain distinct; `None` does not pass a
+template test.
 
 The test identifies the Python class, not a concrete field layout. The value
 stays dynamic after a successful test, and attribute access and methods dispatch
 using its actual specialization. One shared predicate per tested template is
 refreshed when dynamic dispatch discovers more boxed specializations. It reads
 descriptor metadata without unboxing the instance or instantiating an unused
-template. Concrete annotations still require their own compatible layout.
+template, and walks the box's DynType bases (`DynType.base`) for the template's
+`DynRefl`. Concrete annotations still require their own compatible layout.
 
 `type(value) is Box` and comparisons between two `type(value)` results use the
 same Python class identity in ordinary helpers receiving boxed arguments from
@@ -379,6 +383,7 @@ class with the same name does not. These exact-type tests preserve operand
 evaluation order and do not narrow a box to one specialization's field layout.
 
 Coverage: `tests/programs/generics/dynany_template_isinstance.py`,
+`dynany_template_subclass_isinstance.py`, `dynany_template_subclass_types.py`,
 `dynany_template_type_import.py` and `dynany_template_type_order.py`.
 
 ### Other containers and fresh results
@@ -412,7 +417,12 @@ and `{**d}` of a typed dict, whose source is unchanged. The result stays rejecte
 an item is a typed container that the source still holds (`list(rows)` of a
 `list[list[str]]`), and where a dict's keys hash by their class's `__hash__`, which
 inserting them again would call (`tests/programs/inference/dynany_fresh_results.py`,
-`tests/errors/inference/dynany_fresh_*.py`). Such a typed container is no `Any` value's object,
+`tests/errors/inference/dynany_fresh_*.py`). So do `keys()`, `values()`, `items()` and `copy()`
+of lib's mapping proxy, `Counter`, `OrderedDict` and `defaultdict`, and a `Counter`'s
+`most_common()`, called through an `Any` value: each of those lib methods returns a new list or
+dict, as each of its returns shows (`tests/programs/inference/dynany_lib_fresh_results.py`). A
+program class's method keeps its typed result, which raises as [another](#runtime-dispatch)
+unboxable result does. Such a typed container is no `Any` value's object,
 so `is` with an `Any` value gives `False` (`is not` gives `True`); `==` and ordering against one
 remain rejected at compile time, since comparing a copy would miss changes that the items'
 `__eq__` makes to it meanwhile (`tests/errors/inference/dynany_typed_list_compare.py`).
@@ -448,9 +458,7 @@ Consumers copy the companion into their own result slot before another resume,
 so later yields or closing the generator cannot overwrite a previous result's
 identity. Promoting integers retain their existing raw high pointer alongside the
 companion. In a program that uses dynamic `Any`, a numeric generator's promise has room
-for the companion in every module; code that does not track identity leaves it null, and
-tracking code that iterates such a generator, typed or as an `Any` value, boxes each item
-as a new object ([identity scope](#identity-scope)). `yield from` can widen a scalar numeric channel to its optional type,
+for the companion in every module ([identity scope](#identity-scope)). `yield from` can widen a scalar numeric channel to its optional type,
 preserving the delegated object's identity. Optional integer channels retain their
 checked 64-bit boundary, including in promoting-int modules. Generator returns
 and general numeric union yield channels retain their existing identity limits.
@@ -458,8 +466,8 @@ and general numeric union yield channels retain their existing identity limits.
 Coverage: `dynany_identity_generator.py`, `dynany_identity_generator_fresh.py`,
 `dynany_identity_generator_protocol.py` and `python_int_generator_identity.py`, the
 `dynany_identity_generator_optional*` cases and `python_int_generator_optional_identity.py`;
-the deviations `dynany_identity_generator_scope.py` and
-`dynany_identity_generator_optional_scope.py` cross the identity split. The [scoring workload](../bench/generator_identity/README.md)
+`dynany_identity_generator_scope.py` and
+`dynany_identity_generator_optional_scope.py` pass generators between modules. The [scoring workload](../bench/generator_identity/README.md)
 separates typed consumption, actual dynamic observation and repeated aliases.
 
 `yield from` boxes compatible typed yields into an `Any` yield channel, and checks
@@ -650,7 +658,11 @@ dictionaries also remain unsupported. `isinstance()` takes as its second argumen
 `Any` value that holds a class: a variable, a parameter, an item of a `list[Any]` or
 `type(x)` of one (`tests/programs/classes/dynany_isinstance_any_class.py`). A value that
 holds no class raises CPython's `TypeError`, and a tuple of classes held as an `Any` value
-raises `NotImplementedError` (`tests/deviations/dynany_isinstance_any_tuple.py`). Overrides of `__module__` and `__qualname__` must be fixed literal
+raises `NotImplementedError` (`tests/deviations/dynany_isinstance_any_tuple.py`). Its first
+argument may be an `Any` value too, tested as `issubclass(type(x), k)` answers
+(`tests/programs/inference/dynany_isinstance_held_class.py`, `dynany_isinstance_held_enum.py`).
+`type()` of every enum class, a flag class's too, is `EnumType`, which derives from `type`
+(`dynany_issubclass_enum_type.py`, `tests/programs/classes/dynany_enum_flag_enumtype.py`). Overrides of `__module__` and `__qualname__` must be fixed literal
 strings. Computed overrides or later writes to `__name__`, `__qualname__` or
 `__module__` are rejected for a stored class value, or raise `NotImplementedError`
 when reached through a dynamic type query.
@@ -724,7 +736,7 @@ cleanup and yielded mutable values.
 | `for`, membership fallback, `any()`, `all()` and reductions | Consume items lazily. `__contains__` takes precedence over iteration. |
 | `zip()` | Takes one item of each argument in turn, as CPython does: a `__next__` cannot change an item already taken from an earlier argument. Stops at the first exhausted argument without advancing later ones. |
 | Builtin iterators | Retain their containers and observe mutations as they advance. They stay exhausted after first exhaustion; user iterators may resume after `StopIteration`. |
-| `reversed()` | Supports boxed lists, tuples, dicts, strings and ranges, and objects defining `__reversed__`. |
+| `reversed()` | Supports boxed lists, tuples, dicts, strings and ranges, and objects defining `__reversed__`. A NamedTuple whose class defines `__len__` but not `__reversed__` follows CPython's sequence protocol: that length, then its fields from the last of them ([test](../tests/programs/inference/dynany_namedtuple_reversed_len.py)). |
 | Range iteration | Uses constant storage even when the range is too large to materialize. |
 
 `list()` and list extension request the source's available `__len__` after obtaining
@@ -778,7 +790,10 @@ instead of replacing its message as CPython does.
 Explicit special-method annotations follow typed declaration rules. If an iteration
 or length method cannot compile in the supported subset, calling it through `Any`
 raises an explicit unsupported-operation error. Boxing an unrelated instance does
-not invoke the body.
+not invoke the body. An `__iter__` or `__reversed__` annotated `-> Iterator[T]` that returns
+`iter()` of a list, as those of `lib/collections`' `Counter`, `OrderedDict`, `defaultdict` and
+`deque` do, runs through `Any` and gives a `list_iterator` over that list, as `iter()`,
+`reversed()` and `for` do in typed code (`dynany_iter_list_method.py`, `dynany_iter_list_lib.py`).
 
 Coverage: `dynany_iteration.py`, `dynany_iter_builtins.py`, `dynany_iter_range.py`,
 `dynany_iter_errors.py`, `dynany_iter_object.py`, `dynany_iter_sequence_fast.py`,
@@ -799,11 +814,11 @@ boundaries documented below and under [Deviations](#deviations).
 | Containers | Indexing; str/list/tuple slicing; item assignment and deletion; unpacking; `len()`; `list()`; `tuple()`; `dict()`; `dict.update()`; [set and frozenset](#sets-and-frozensets) operators and methods |
 | Conversion and formatting | `str()`, `repr()`, `int()`, `float()`, `bool()`, `abs()`, `round()`, `divmod()`, `chr()`, `ord()`, `hex()`, `oct()`, `bin()`, `hash()`, `id()`, f-strings and `format()` |
 | Reductions and ordering | `sum()`, `sorted()`, `min()` and `max()`, including streamed generators |
-| Math | `math` functions of numbers, converting a float parameter's argument as `PyFloat_AsDouble()` does (`__float__()`, then `__index__()`) and an int parameter's by `__index__()`; `math.floor()`, `math.ceil()` and `math.trunc()` run an object's `__floor__()`, `__ceil__()` or `__trunc__()` (`floor()` and `ceil()` else its float); `math.isclose()` and the functions of an iterable of `Any` values (`fsum()`, `prod()`, `sumprod()`, `dist()`) are not supported |
+| Math | `math` functions of numbers, converting a float parameter's argument as `PyFloat_AsDouble()` does (`__float__()`, then `__index__()`) and an int parameter's by `__index__()`; `math.floor()`, `math.ceil()` and `math.trunc()` run an object's `__floor__()`, `__ceil__()` or `__trunc__()` (`floor()` and `ceil()` else its float); `math.fsum()`, `math.prod()`, `math.dist()` and `math.isclose()` take `Any` values as CPython's do (`tests/programs/inference/dynany_math_iterables.py`); `math.sumprod()` of `Any` values is not supported |
 | Iteration | `iter()`, `next()` with an optional default, and `reversed()`; see [Iteration](#iteration) |
 | Strings | `str.join()` and supported builtin methods |
 | Type queries | `type(x).__name__`, `__qualname__`, `__module__`, `type(x) is C` and `type(x) == type(y)` |
-| `match` | Value, singleton and capture patterns; sequence patterns of a list, tuple or `range`, and dataclass patterns, as [structural patterns](language/semantics.md#structural-patterns) describe |
+| `match` | Value, singleton and capture patterns; sequence patterns of a list, tuple, `range` or `deque`, and dataclass patterns, as [structural patterns](language/semantics.md#structural-patterns) describe |
 
 For example, `int / int` and `2 ** -1` return floats, `True & False` returns a bool,
 and mixed int/float comparisons are exact. Errors retain Python wording, such as
@@ -937,7 +952,7 @@ or CPython's `AttributeError`/`TypeError`:
 | `op<k>`, `iop<k>`, `un<k>` | Binary, in-place and unary arithmetic, with Python's reflected-method order |
 | `truth`, `str`, `len` | `__bool__`/`__len__`, `__str__`/`__repr__`, and `__len__` |
 | `format` | `__format__`, including an empty spec; otherwise `str()` for an empty spec or a class-naming `TypeError` |
-| `slice`, `module` | Slice operations with dynamic bounds and step; `type(x).__module__` |
+| `slice` | Slice operations with dynamic bounds and step |
 | `getitem`, `setitem`, `delitem`, `contains` | Container protocols |
 | `get.<a>`, `set.<a>` | Named fields, properties and methods; an instance method reads as a bound method, a builtin value's method as its builtin method |
 | `has.<m>.<n>`, `call.<m>.<shape>` | Method lookup followed by argument binding and a call |
@@ -955,6 +970,12 @@ positional arguments followed by `sep=` and `end=`. Method and callable-field
 lookup happens before argument evaluation, as CPython's `LOAD_ATTR` does. Each
 class's case binds arguments to its own parameters as a typed call would; a
 callable field is read first and passed to `callv.<shape>`.
+
+A class's case whose result cannot become an `Any` value (a typed container, an `IntEnum`
+member) raises `NotImplementedError` where it runs, naming the operation and the result, where
+CPython gives the result. The dispatcher's other cases compile, so the same operation on every
+other `Any` value runs (`tests/deviations/dynany_unboxable_result.py`,
+`tests/programs/inference/dynany_unboxable_arm_others.py`).
 
 Dispatch also covers supported methods of list, dict, str, tuple, int, bool and
 float. Their positional arity errors happen after argument evaluation. Keywords
@@ -1011,19 +1032,55 @@ one of these mappings: CPython's compares its dict with the other value, so it i
 dict or a mapping of equal items and declines a value that is no mapping
 (`tests/programs/inference/dynany_mappingproxy_eq.py`). An object of another class then answers
 with its own `__eq__`, which is given the view where CPython gives it the dict
-(`tests/deviations/dynany_mappingproxy_eq_object.py`).
+(`tests/deviations/dynany_mappingproxy_eq_object.py`). `|` of a proxy and an `Any` value merges
+the proxies' dicts into a new dict in either operand order, whatever their items' static types
+(`tests/programs/inference/dynany_mappingproxy_or.py`). A typed dict's `|` with an `Any` value
+takes a new dict of its items as `Any` values where the other operand is a builtin value or a
+proxy, which keeps neither operand; a dict on its left merges the typed dict itself, reading each
+item where the merge reaches it, as CPython does (`dynany_typed_dict_or_live.py`); a key added to
+the typed dict mid-merge raises `RuntimeError` with another message
+(`tests/deviations/dynany_typed_dict_or_grow.py`). An object of
+another class raises `NotImplementedError`, as CPython would give it the typed dict itself, and
+so does a proxy with the typed dict on its right, whose merge reads that dict's items one by one
+(`tests/deviations/dynany_typed_dict_or_object.py`). A proxy of a dict whose items no `Any` value's
+dict can hold, a `dict[str, list[str]]` or an `IntEnum` class's `__members__`, raises
+`NotImplementedError` where its `|` with an `Any` value runs; every other `|` of `Any` values
+compiles (`tests/deviations/dynany_mappingproxy_unboxed.py`).
+A typed dict's `==` or `!=` with an `Any` value compares it in place with a dict, item by item
+and each in its own layout, as CPython's `dict_equal` does, so a value's `__eq__` that changes
+either dict mid-comparison is seen (`dynany_typed_dict_eq.py`, `dynany_typed_dict_eq_live.py`);
+so do a typed dict and a `dict[Any, Any]`. Any other value compares with a new dict of the typed
+dict's items as `Any` values: a builtin value or an object whose class has no comparison method
+reads neither, and lib's mappings read the new dict, which misses such a change. An object whose
+class has a comparison method of the program's own raises `NotImplementedError`, as CPython would
+give it the typed dict itself (`tests/deviations/dynany_typed_dict_eq_object.py`).
 
 Two of these containers of one kind compare their items, each read in its own layout: deques
 of different item types, and a mapping with a dict or with a mapping of another class or item
 type. Two `OrderedDict`s also compare the order of their keys, and two `Counter`s their counts,
 a missing count being zero (`dynany_deque_eq_items.py`, `dynany_deque_two_types.py`,
 `dynany_mapping_eq_dict.py`, `dynany_mapping_eq_mixed.py`, `dynany_mapping_any_items.py` and
-`dynany_mappingproxy_eq.py` in `tests/programs/inference/`). The compiler emits these cases
+`dynany_mappingproxy_eq.py` in `tests/programs/inference/`). Two deques compare as CPython's
+`deque_richcompare` compares them, `==` and the orderings alike: each deque is read through its
+iterator, so an item's method that mutates either deque raises `RuntimeError`, and the first pair
+of items that differ by `==` is compared again by the operator itself, `!=` by the items'
+`__ne__`, each item's box as `Any` values compare. A deque of ints is less than one of larger
+floats, and one of ints and one of strs raise the `TypeError` of the first pair of items that
+differ (`dynany_deque_order_items.py`, `dynany_deque_richcompare.py`). Items that no box holds,
+such as typed lists or dicts of other item types, are compared in their own layouts at every
+depth, as a module that opts in compares them (`dynany_deque_eq_typed_items.py`). A program's subclass of `deque` compares as a deque by each
+comparison method it takes from `deque`, its `!=` too beside its own `==`, and by its own methods
+otherwise; one on the right of a library deque is asked first, with the reflected operator, as
+CPython asks a subclass. Where its own method returns `NotImplemented`, on either side, the
+deque's comparison then compares the items, and the method runs once
+(`dynany_deque_subclass_compare.py`, `dynany_deque_subclass_priority.py`,
+`dynany_deque_subclass_own_methods.py`, `dynany_deque_subclass_declines.py`). The compiler emits these cases
 itself, behind exact `DynType` guards: it does not compile the library methods' bodies for an
 `Any` operand, which would call the operand's typed storage through a dispatcher. Item layouts
-that `==` does not pair in a module that opts in, such as a mapping of typed lists and a dict
-of `Any` values, still raise the unsupported-comparison `TypeError`, a limit that #803 tracks
-(`tests/deviations/dynany_mapping_eq_nested.py`).
+that `==` does not pair in a module that opts in, such as a mapping of typed lists of strs and a
+dict of `Any` values, still raise the unsupported-comparison `TypeError`, a limit that #803 tracks
+(`tests/deviations/dynany_mapping_eq_nested.py`); a mapping of lists of ints, which an `Any` value
+holds, compares item by item (`dynany_mapping_eq_list_values.py`).
 
 One whose parameter has no annotation, or
 `object`, is compiled for an `Any` operand there; where its body does not compile for one (a typed
@@ -1257,11 +1314,6 @@ copies retain the source global's object, including imports in non-opt-in functi
 Constant-folding forms beyond the
 [bounded integer arithmetic](#constant-folding-and-comprehensions) remain gaps.
 
-A number that crosses between a module that [tracks identity](#identity-scope) and one that
-does not, or the boundary of an [`identity-inert`](#the-identity-inert-hint) module such as
-`json`'s, is a new object on the other side, and so is one read through `Any` from a field of a
-class of a module that does not track identity.
-
 Starred displays capture numeric objects when their dynamic result can be inferred
 before evaluation, or an already typed expansion supplies dynamic items. Displays
 whose element types depend on earlier first bindings within that same expression
@@ -1349,14 +1401,38 @@ can still need an explicit `list[Any]` destination.
   cannot be compiled raise `NotImplementedError`,
   where CPython gives a function, a property object or the value; they do not
   raise the `AttributeError` of a missing name. Assigning a class attribute
-  through a stored class, enum and NamedTuple classes' members, and the names
+  through a stored class, NamedTuple classes' members, and the names
   every class object has of `type` (`__doc__`, `__dict__`, `mro`) keep the
   dynamic lookup's `AttributeError`
-  (`tests/deviations/dynany_class_member_unsupported.py`).
+  (`tests/deviations/dynany_class_member_unsupported.py`). A stored enum class,
+  its `EnumType` object, gives its members and its names, and `issubclass()` of
+  it answers as CPython's; an `IntEnum`, `IntFlag`, `StrEnum` or `Flag` class's
+  member read so raises `NotImplementedError`
+  ([enum classes](../lib/compatibility.md#enum)). `type()` of an enum member, typed
+  or held in `Any`, is that `EnumType` object
+  ([test](../tests/programs/classes/dynany_enum_member_type.py), [`IntEnum`](../tests/programs/classes/dynany_enum_member_type_int.py)),
+  and `isinstance()` of a typed value and that object answers as CPython's
+  ([test](../tests/programs/classes/dynany_enum_class_isinstance.py)). Calling or
+  subscripting an `IntEnum`, `IntFlag` or `StrEnum` class's object, whose members
+  cannot be `Any` values, raises `NotImplementedError`
+  ([deviation](../tests/deviations/dynany_enum_class_call_unboxed.py)); the
+  program's other calls and subscripts of `Any` values compile
+  ([test](../tests/programs/classes/dynany_enum_class_int_calls.py)). Its
+  `__members__` is the class's mapping proxy, whose members read from it are the
+  class's ([test](../tests/programs/classes/dynany_enum_members_any.py)).
 
-- Stored `type()` of an erased `Callable` held in `Any` raises
-  `NotImplementedError`; its existing supported calls still work. Restoring the
-  original callable's identity remains tracked by #858.
+- `type()` of a `Callable` held in `Any` is the type of what the `Callable` was made
+  from: `function` for a def, lambda or closure, `method` for a bound method,
+  `builtin_function_or_method` for a builtin function or a builtin type's bound method
+  (`",".join`), `type` for a builtin class and `method_descriptor` for a builtin type's
+  method read through it (`str.lower`). The `Callable`'s code, an adapter made for one
+  kind of function value, tells them apart, so neither its box nor the typed `Callable`
+  records more. This holds for `type()` values, for comparisons in modules that opt in or
+  not, and for `__name__` and `__qualname__`
+  (`tests/programs/inference/dynany_callable_kind.py`,
+  `tests/programs/inference/dynany_callable_kind_unopted.py`, #1922). A `lib/` function
+  written in Python is a `function`, as when it is boxed directly, where CPython's may be
+  builtin. Restoring the original callable's identity remains tracked by #858.
 
 - printf-style `%` formats `Any` values as CPython does: an `Any` right operand is a tuple's
   items, a mapping's keys or one argument as the run time finds it, a number conversion takes an
@@ -1429,7 +1505,7 @@ A dynamic value points to an immutable 16-byte box, `{DynType *t, payload}`, in
 
 | Component | Contents |
 | --- | --- |
-| `DynType` | Python type identity (`kind`), `type(x).__name__` and the payload's physical descriptor (`desc`). Object types also record their `O<id>`, base DynType and method-dispatch flags (`DF_X`). |
+| `DynType` | Python type identity (`kind`), `type(x).__name__` and the payload's physical descriptor (`desc`). Object types also record their `O<id>`, base DynType, method-dispatch flags (`DF_X`) and facts of their class that compiled code reads as data instead of a dispatcher (`DF_DATACLASS`, `DF_NAMEDTUPLE`). Its last three words point to tables: `ops`, the class's `__iter__`, `__next__` and `__len__` callbacks, which `runtime.c` calls; `refl`, its Python class's `__qualname__` and `__module__` (`DynRefl`), one table that a template's specializations share; and `type`, its class object's box. The program fills `refl` and `type` only where a site reads them, and makes reflection records and class objects only for `type()`: `type()`, `__module__`, `__qualname__`, type identity and a class template's `isinstance()` (`dynany_type_words.py`). |
 | `payload` | Numeric bits for an in-range int, float or bool; the original pointer for a str, list, dict, tuple, set, frozenset or object. |
 | Wide integer payload | A pointer to immutable `Mpz` digits, with a second integer DynType using descriptor `j` and the same Python kind. |
 
@@ -1479,8 +1555,7 @@ Different function objects therefore have different IDs.
 Class objects use a distinct `DK_TYPE` and descriptor `Y`. Their payload is the
 existing immutable reflection record, shared by every representation of the same
 Python class. Their outer type is the metatype, never an instance layout. Class
-boxes and records reference only static constants; the runtime `DynType` layout is
-unchanged.
+boxes and records reference only static constants.
 
 Coverage: [dynany_fn_identity.py](../tests/programs/inference/dynany_fn_identity.py).
 
@@ -1521,7 +1596,7 @@ Coverage: [dynany_identity.py](../tests/programs/inference/dynany_identity.py),
 
 ### Numeric variables, globals and closure cells
 
-In a module that [tracks identity](#identity-scope), each typed numeric binding has
+In a program that [tracks identity](#identity-scope), each typed numeric binding has
 a companion box slot. This covers locals, parameters, closure and comprehension
 variables, and module variables. The slot starts null. Crossing into `Any` reuses
 its box if it still represents that binding; otherwise it creates and stores one.
@@ -1789,8 +1864,19 @@ A separate numeric-body proof can omit unreturned argument boxes through explici
 annotated numeric/union locals. Functions proven to return only `None`, including
 inferred numeric specializations, can also print numeric values and literal strings
 through the unshadowed builtin without keyword or expanded arguments. Identity
-tests, dynamic storage, globals, containers, closures and other calls prevent
+tests, dynamic storage, globals, other containers, closures and other calls prevent
 that proof.
+
+Typed `list[int]` and `list[float]` lists fit both proofs when they cannot expose an
+item's object: parameters the body only loops over, indexes and measures, and
+locals bound only to list displays that it also appends and stores numbers to.
+Such a function reads and stores plain slots, and its own lists keep no
+companion. Returning an item, directly or through a loop variable, fails the proof.
+
+A store into a `dict` of `int` or `float` values boxes no value, since such a dict
+keeps numbers rather than objects ([Deviations](#deviations)); a dict of `Any` values
+keeps the object read before its index runs, as does a later target of the same
+assignment (`d[k] = x = v`).
 
 Other fresh numeric results are boxed when first observed by a crossing, copy,
 global read or cell read. A float narrowed from `Any` by `isinstance()` retains its
@@ -1799,6 +1885,10 @@ original box when boxed again. Remaining identity gaps are listed under
 
 Coverage: [dynany_identity_scalar_expressions.py](../tests/ir/dynany_identity_scalar_expressions.py),
 [dynany_numeric_locals.py](../tests/ir/dynany_numeric_locals.py),
+[dynany_numeric_lists.py](../tests/ir/dynany_numeric_lists.py),
+[dynany_identity_list_numeric_proof.py](../tests/programs/inference/dynany_identity_list_numeric_proof.py),
+[dynany_dict_store_values.py](../tests/ir/dynany_dict_store_values.py),
+[dynany_identity_dict_store_values.py](../tests/programs/inference/dynany_identity_dict_store_values.py),
 [dynany_identity_typed.py](../tests/programs/inference/dynany_identity_typed.py).
 
 ### IR reads and effects
@@ -1834,91 +1924,44 @@ do: the box may contain an object whose equality, hashing or repr runs program c
 
 ## Identity scope
 
-### Which modules track numeric identity
+### Which code tracks numeric identity
 
-Only code that can observe a number's identity tracks it (#969). In a program where a module
-opts in, that is the code of the modules that opt in, of every module they import, directly
-or not, of lib's `range`, `object()` and `iter()` modules where one of those uses them, and the
-compiler's shared helpers. The code of every other module compiles as in a program without
-dynamic `Any`: its classes keep their layouts, with no companion slots, and its functions keep
-no box slots, take no snapshots and allocate no boxes for their calls. Typically such a module
-is the main program that does not opt in but imports `tomllib` or the json_repair port.
+Every module of a program that uses dynamic `Any` tracks numeric identity: a program uses it
+when one of its modules opts in, itself or through an import such as `tomllib` or the
+json_repair port. There each typed numeric binding has a companion box slot, a class keeps a
+companion slot beside each numeric field, a numeric generator carries its item's companion and
+a call passes the boxes of its numeric arguments and result. A number is then one object
+wherever its names, fields, containers and calls take it, as in CPython
+([numbers](../tests/programs/inference/dynany_identity_scope_numbers.py),
+[NaN](../tests/programs/inference/dynany_identity_scope_nan.py),
+[fields](../tests/programs/inference/dynany_identity_scope_fields.py),
+[generators](../tests/programs/inference/dynany_identity_generator_scope.py)); the
+`dynany_identity_promote_*` and `dynany_identity_scope_*` cases cover the ways a number moves
+between modules. A program that uses no dynamic `Any` tracks nothing: its classes keep their
+layouts, with no companion slots, and its functions keep no box slots, take no snapshots and
+allocate no boxes.
 
-Values cross between that code and tracking code by value, as at an
-[`identity-inert`](#the-identity-inert-hint) boundary. A number that a call passes in or gives
-back, that a module variable, class attribute or field of the other side holds, or that that
-code makes an `Any` value, is a new object on the other side, where CPython's names hold one
-object ([deviation](../tests/deviations/dynany_identity_scope_numbers.py)), so a NaN, which
-equals nothing, is not found there in a container that holds it
-([deviation](../tests/deviations/dynany_identity_scope_nan.py)). Its value is
-CPython's, and a number bound in tracking code is one object from then on. An object of the
-program's classes crosses as itself: its class's layout, not the code that reads it, says which
-of its fields keep a companion box, so a number read through `Any` from a field of that code's
-class is a new object at each read ([deviation](../tests/deviations/dynany_identity_scope_fields.py)).
-Strings, bytes, bools, `None`, `Any` values, files and containers of these and of objects cross
-as they are, and so does a function value: every function keeps the program's calling
-convention, in which that code passes null companions and gives none back. A list, dict, set or
-runtime-length tuple of numbers crosses as itself too: plain container operations keep the
-companions they find consistent, and tracking code boxes an item that has none, a new object
-([test](../tests/programs/inference/dynany_identity_scope_lists.py)). A store into a tracking module's variable or field, from either side, leaves its
-companion null or the box of the stored object, so a later read never finds an older object
-([test](../tests/programs/inference/dynany_identity_scope_stores.py)).
+The compiler decides this once, from the modules' opt-ins, before any code compiles, so it never
+makes a program compile again ([#1942](https://github.com/den-run-ai/pystachy/issues/1942)).
+Earlier releases tracked only the modules that an opt-in module imports: v0.8.0 compiled a
+program again with every module tracking when a number left that scope, and v0.9.0 let such a
+number cross by value, a new object on the other side. The cost of tracking every module is
+bookkeeping in code that never observes identity: a typed module that imports `tomllib` keeps
+box slots and companion fields that it would not need on its own. `tools/test_identity_scope.py`
+pins both layouts, and `tests/ir/dynany_identity_scope.py` the tracked one.
 
-A generator that yields numbers crosses as itself and its items by value: in a program that
-uses dynamic `Any`, its promise has room for an item's companion in every module, which that
-code leaves null, so tracking code that iterates it boxes each item as a new object
-([deviation](../tests/deviations/dynany_identity_generator_scope.py)). That holds wherever it
-reaches tracking code: in an object's field, directly or through another object
-([test](../tests/programs/inference/dynany_identity_scope_generators.py),
-[nested](../tests/programs/inference/dynany_identity_scope_generators_nested.py),
-[subclass](../tests/programs/inference/dynany_identity_scope_generators_subclass.py)), or from
-a function, method or `__iter__` called as an `Any` value
-([function](../tests/programs/inference/dynany_identity_scope_generator_function.py),
-[method](../tests/programs/inference/dynany_identity_scope_generator_method.py),
-[`__iter__`](../tests/programs/inference/dynany_identity_scope_generator_iter.py)).
+### The `identity-inert` comment
 
-Without an identity-inert hint, a program whose main module opts in, or whose every
-module a module that opts in imports, is unaffected; one
-that falls back compiles its modules twice, the first time up to the crossing
-(`tests/programs/inference/dynany_identity_scope.py`, `tests/ir/dynany_identity_scope.py`,
-`tools/test_identity_scope.py`).
-
-### The `identity-inert` hint
-
-A module that opts in to neither dynamic `Any` nor promoting ints may start with
-`# pystachy: identity-inert` to remove numeric identity bookkeeping from its code even when
-tracking code imports it. The compiler keeps tracking the module's dependencies.
-
-The hint changes nothing inside the module. At its boundary a number crosses by value: an
-`int`, `float`, optional or scalar-union number that a call passes in or gives back, that a
-field, class attribute or module variable holds, or that a fixed tuple carries there, may be a
-new object on the other side, where CPython's names hold one object
-([deviation](../tests/deviations/dynany_identity_inert_value.py)). Its value is CPython's, and a
-number bound in tracking code is one object from then on.
-
-Calls may also exchange strings, bytes, bools, `None`, boxed values and storage that carries no
-numeric companion in any module, including recursive `JSONValue` storage. A hinted class may
-cross directly as a typed handle, and its object may become an `Any` value, whose fields' numbers
-are new objects at each read. Numeric lists, runtime-length tuples, dicts and sets of
-numbers and mixed tracked and hinted inheritance discard the hint. Numeric list operations inside the module also discard it,
-because searches and equality can observe a shared NaN even when nothing numeric crosses a
-module boundary.
-
-The first crossing the hint does not admit restarts compilation with hints disabled and the
-ordinary dependency policy above. If that policy also finds an unsafe crossing, its existing
-full-tracking restart still applies. A first crossing between two modules that neither is
-hinted, such as a number of a main program that does not opt in reaching a module that does,
-restarts with full tracking directly: the ordinary policy splits those two modules the same way.
-No new runtime error or rejected program is introduced. The shipped `json` and
-`_pystachy_bytescan` modules use this hint: their positions, `JSONDecodeError`'s fields and
-`raw_decode`'s end index cross by value. The regressions in `tools/test_identity_scope.py` pin
-the parser layout, test independent synthetic modules and require crossings of storage to
-produce the same IR as compiling with hints disabled.
+v0.9.0 read `# pystachy: identity-inert` at the start of a module as a request to keep the
+module's numbers by value at its boundary. It is now an ordinary comment: a module that carries
+it tracks numeric identity like every other module of its program
+([test](../tests/programs/inference/dynany_identity_inert_value.py)). The shipped `json` and
+`_pystachy_bytescan` modules no longer carry it.
 
 ## Policy and programs that do not opt in
 
 The comment is per module: a program can mix modules that opt in with modules that do not, and
-values cross between them as above. Programs without an opt-in retain their existing
+every module of such a program tracks numeric identity, as above. Programs without an opt-in retain their existing
 behavior. The original prototype comparison against main `8990e417` recorded the same IR,
 messages and exit status for each of the 3,323 programs of `make irsame`'s 3,358-program corpus that did not opt in,
 after normalizing the reference compiler's own paths: the

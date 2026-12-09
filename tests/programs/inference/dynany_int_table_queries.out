@@ -1,0 +1,38 @@
+0 True True 0
+1 True True 1
+-1 True True -1
+-2 True True -2
+-3 False False -
+True True True 1
+False True True 0
+0.0 True True 0
+-0.0 True True 0
+1.0 True True 1
+-1.0 True True -1
+7.5 False False -
+2.305843009213694e+18 True True 2305843009213693952
+9.223372036854776e+18 False False -
+-9.223372036854776e+18 True True -9223372036854775808
+inf False False -
+nan False False -
+None False False -
+'1' False False -
+(1,) False False -
+2305843009213693951 True True 2305843009213693951
+-9223372036854775808 True True -9223372036854775808
+frozenset({1}) False False -
+2305843009213693951 2305843009213693951 False gone
+False 10
+False
+TypeError unhashable type: 'set'
+runs 299 299
+hash empty
+hash empty
+False False
+hash same
+eq same 5 same
+same element True [5]
+hash other
+eq other 5 other
+other element False [13]
+[exit 0]

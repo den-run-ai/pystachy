@@ -109,7 +109,10 @@ imported is not yet an attribute of its package: CPython attaches it once its co
 its end. Reading it through the package there (`pkg.sub.K` after `import pkg.sub`) raises
 CPython's `AttributeError: cannot access submodule 'sub' of module 'pkg' (most likely due to a
 circular import)`, while a from-import (`from pkg import sub`) or `import pkg.sub as sub` finds
-it ([test](../../tests/programs/imports/import_submodule_cycle_read.py)).
+it ([test](../../tests/programs/imports/import_submodule_cycle_read.py)). Read before any
+import of it has run, as a function called earlier may read it, or after its import raised, the
+package has no such attribute: `AttributeError: module 'pkg' has no attribute 'sub'`
+([test](../../tests/programs/imports/import_submodule_read_early.py)).
 
 When a template is compiled before module code has assigned a global it reads, Pystachy
 infers the global's type from its first binding in the module-level branches retained by

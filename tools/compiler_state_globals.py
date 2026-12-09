@@ -24,8 +24,8 @@ builtin_bases.BREPR builtin_bases.BARITH builtin_bases.BCMP builtin_bases.BITERA
 cached_run.BUILD_ENV cached_run.CPU_FIELDS cached_run.KEYED_ENV
 cache_toolchain.SYSTEM_INPUTS
 diagnostics.OPTINS driver.COMPILER_SOURCES driver.CPUID driver.LLJIT_LLVM driver.RTPARTS
-dynamic.XCMP dynamic.XOPS dynamic.BINOPS dynamic.UNOPS dynamic.CMPOPS
-dynamic.BINDUNDERS dynamic.BUILTIN dynamic.BUILTIN_BOXES dynamic.CALLABLE_BUILTIN_CLASSES dynamic.ROUNDINGS dynamic.RUNTIME_ATTR_EXTRA dynamic.RUNTIME_ATTR_TYPES dynamic_proof.BUILTIN_KINDS dynamic_proof.BUILTIN_PAYLOADS
+dynamic.XCMP dynamic.XOPS dynamic.XREFLECT dynamic.BINOPS dynamic.UNOPS dynamic.CMPOPS
+dynamic.BINDUNDERS dynamic.BUILTIN dynamic.BUILTIN_BOXES dynamic.CALLABLE_BUILTIN_CLASSES dynamic.KEEPS_NO_OPERAND dynamic.ROUNDINGS dynamic.RUNTIME_ATTR_EXTRA dynamic.RUNTIME_ATTR_TYPES dynamic_proof.BUILTIN_KINDS dynamic_proof.BUILTIN_PAYLOADS
 dynamic_proof.BOX_TAGS expressions.ORDERS expressions.CMPDUNDERS
 ir.NONUMS ir.NOVALS ir.NOLABELS ir.OPERAND_KINDS
 dynamic_proof.NO_TYPES union_state.NO_DOMAINS union_state.NO_NAMES union_state.NO_IMPLICATIONS
@@ -35,7 +35,7 @@ loader.ENUM_NAMES loader.ENUM_BASES loader.ENUM_HOOKS loader.FUNCTOOLS_NAMES loa
 loader.ENUM_BOUNDARIES loader.ENUM_CHECKS loader.ENUM_ELSEWHERE loader.ENUM_UNCALLED
 local_versions.UNVERSIONED machine_ir.WORD_READS optimizations.PASS_CONTRACTS parser.ATOMS patterns.SEQ_SCALARS program.BOUND_FORMS program.ORDER_OPS program.TV_TYPES
 pipeline.STAGE_PREDECESSORS
-reflection.BUILTIN_TYPES reflection.CLASS_BUILTINS reflection.SLOT_WRAPPERS reflection.OBJ_BUILTINS reflection.TYPE_BUILTINS reflection.PICKLING
+reflection.BUILTIN_TYPES reflection.CALLABLE_KINDS reflection.CLASS_BUILTINS reflection.SLOT_WRAPPERS reflection.OBJ_BUILTINS reflection.TYPE_BUILTINS reflection.PICKLING
 scalar_ir.SCALAR_INTS scalar_ir.SCALAR_BIN scalar_ir.SCALAR_FLOAT
 scalar_ir.SCALAR_ICMP scalar_ir.SCALAR_FCMP scalar_ir.SCALAR_CASTS scope.COMPNAMES
 specs.PYBUILTINS specs.MODNAMES specs.ANNKINDS specs.GENERICS specs.CBUILTIN
@@ -74,7 +74,6 @@ RESET = {
     "diagnostics.FILES": "loader rebuilds the program file-index space before parsing",
     "diagnostics.DYNFILES": "loader resets file-index opt-ins with the file table",
     "diagnostics.STATICFILES": "loader rebuilds static markers with the file table on each load and retry",
-    "diagnostics.IDINERT": "loader rebuilds checked identity-inert hints with the file table on each load and retry",
     "diagnostics.INTFILES": "loader resets file-index python-int opt-ins with the file table",
     "diagnostics.INTSPANS": "loader resets the line spans of lib's promoting definitions with the file table",
     "names.ENUMCLASSES": "loader resets the enum classes it makes, by their statements' lines, with the file table",
@@ -131,7 +130,6 @@ WRITERS = {
     "diagnostics.FILES": {"loader.Loader.program", "loader.Loader.parse", "loader.restore_tables"},
     "diagnostics.DYNFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
     "diagnostics.STATICFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
-    "diagnostics.IDINERT": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
     "diagnostics.INTFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
     "diagnostics.INTSPANS": {"loader.Loader.program", "loader.Loader.int_spans", "loader.restore_tables"},
     "syntax.LAMBDAS": {"parser.Parser.test1", "driver.rewind_globals"},

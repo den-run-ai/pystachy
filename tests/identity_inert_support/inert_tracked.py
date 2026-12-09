@@ -1,5 +1,5 @@
 # pystachy: dynamic-any
-"""A tracking module that an identity-inert module imports and calls."""
+"""A tracking module that a marked module imports and calls."""
 from typing import Any
 
 LEVEL = 7

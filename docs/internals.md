@@ -90,8 +90,10 @@ pass is discarded, not rolled back for reuse, with one exception. Where an optio
 from the state its compile started from (`Gen.tried`): `Gen.tried_back` takes back what the
 body called, compiled, specialized, declared and decided, the global and placeholder types it
 gave and its syntax writes, and the pass goes on. A body that made a class or a function this
-cannot take back restarts the program as before. `tools/test_compiler_state_decline.py` checks
-that both compile the same IR. A body is compiled again the same way with the joins it found
+cannot take back restarts the program as before. A body whose error asks for the narrowings of
+its `isinstance()` tests of class tuples (`Gen.xwant`) is compiled again the same way with them
+(`Gen.wanted_at`), where its compile made the first read of each. `tools/test_compiler_state_decline.py`
+checks that both compile the IR of the restarts they replace. A body is compiled again the same way with the joins it found
 (`Gen.joins_again`), where it made the first read of each: every read of `Gen.hints` goes
 through `hint`, `hint_has` and `hint_scan`, which log the first read of each key and prefix,
 and the program's next pass would compile as this one did up to that read. The log keeps at
@@ -107,14 +109,12 @@ stamps, the records, adapters and dispatchers it made, the dynamic storage it as
 the nodes compared by identity, and what def and class statements wrote into existing function
 and class records: their parameter, default and field globals go through `Gen.set_param`,
 `set_fglob` and `set_pending`, which log the old value (a test rejects other writes). The body's
-new compile then gives the IR of a pass compiled with those joins from the start. Where every
-join a pass found was first read while function bodies compiled (discover), a module
-variable's included, discover is compiled again in place instead: `Gen.round_back` rewinds the
-generator to where discover started (`Gen.round_mark`), the joins join the hints and the round
-counts as one of the driver's passes (`Gen.discover_again`). The load, the `Gen` and the
-declarations are kept; joins read while declarations are prepared, and declines, narrowings,
-identity and hierarchy events, still restart. `tools/compiler_state_backout.py` checks over the
-corpus that a body's back-out, and with `--round` discover's rewind, compiles the same IR.
+new compile then gives the IR of a pass compiled with those joins from the start. Joins first
+read elsewhere, by a module's code or while declarations are prepared, take the program's next
+pass, a round from mark A where it can be one (below), which starts from a new `Gen`: discover
+is not rewound in place, as restoring each field by hand missed state that code set.
+`tools/compiler_state_backout.py` checks over the corpus that a body's back-out compiles the
+same IR.
 Restarts still create a fresh `Gen`, and inspection still uses fresh workers. Retries reuse the loaded program, though: an attempt
 writes into its syntax tree only through `syntax`'s logged writers (`put_kids` and the others,
 enforced by `tools/check_node_writes.py`), and the driver undoes those writes and restores the
@@ -169,8 +169,8 @@ A failure requests a fresh whole-program pass; previously valid specializations 
 trigger discovery on their own. Before any function is compiled, a deferred class that code
 reachable by name from the modules' own code names (outside imports and base lists, and
 in the bodies of the functions that such code calls by name, but not in the branches of a
-test that the static types may decide, such as `isinstance()`, nor after it or a statement
-that leaves its block) is discovered so too:
+test that the static types may decide, such as `isinstance()`, nor after a statement that
+leaves its block or such a test whose branch may leave it) is discovered so too:
 the declarations are prepared again with its hierarchy, and no function body is compiled
 twice for it (`admit_named_hierarchies`, `tools/test_hierarchy_admission.py`).
 Prepare's class admission is the only code before declarations that reads the hierarchies,
@@ -449,6 +449,14 @@ frames below its handler. The runtime and the compiler's wrappers have no lines 
 frames. Chained exceptions' tracebacks, CPython's `~^` markers, JIT code, macOS and
 `PYSTACHY_DEBUG_LINES=0` print the last line alone.
 
+On 64-bit Linux with glibc, an exception's forced unwind that stops before the stack's end is
+reported before its last line, as `pystachy: internal error: an exception's unwinding stopped short`
+with where it stopped and where a second walk stops (#1924).
+libgcc ends a walk at a frame that no FDE covers as it ends one at the stack's end, so a `try`
+past that frame would not catch the exception; the program then ends as before. Only libgcc's
+walks are checked: LLVM's libunwind and the nongnu one end the stack's walk with another reason
+code, and musl's C library has almost no FDEs, so its walks would stop in their first frames.
+
 A directly emitted WebAssembly program has no return addresses or DWARF. Its Node host reads
 the engine's stack instead: a raise of a new exception asks it to keep the stack, and the
 report asks for the program's frames, each as the module offset of its call. The emitter's
@@ -572,18 +580,17 @@ value. Programs without `send` and `throw` keep five words and the code they had
 `yield from` whose closing may run code closes its generator as above. A program where a module
 opts in to [promoting ints](python-int.md) gives its generators nine words: also the pointers of
 the promoting ints yielded last and returned (`specs.GENVALP`, `GENRETP`), which every `yield` of
-an int writes, null where the value fits. In code tracking dynamic `Any` identity, scalar
+an int writes, null where the value fits. In a program that uses dynamic `Any`, scalar
 `int` and `float` yield channels add one scanned nullable object companion after
-the existing promise: six, eight or ten words in total. The numeric payload and
+the existing promise, in every module: six, eight or ten words in total. The numeric payload and
 any promoting-int high pointer keep their original slots. Existing source aliases
 supply their canonical box; fresh computed yields supply null, as scalar calls do.
 Consumers copy that companion into a private result slot before any later resume.
 They can transfer a fresh result into a lone loop local without boxing, while
 observable aliases materialize normally. No pointer into a generator's local
-identity slot escapes. Isolated nontracking modules keep their old frame size.
-A typed generator crossing identity regions, including erasure to `Any`, forces
-recompilation with consistent tracking before a consumer can read it. Generator
-return channels keep their prior layout.
+identity slot escapes. Every module of a program that uses dynamic `Any` tracks
+these companions ([identity scope](dynamic-any.md#identity-scope)). Generator return
+channels keep their prior layout.
 
 A generator expression that no consumer takes directly becomes an anonymous generator
 function, called with its first iterable (evaluated where it is written) and the values of
@@ -1087,7 +1094,7 @@ are required before promotion. `make verify` keeps the standard tier.
 | `PYSTACHY_GC` | `off` disables collection; `stats` prints a summary at exit |
 | `PYSTACHY_GC_MIN=N` | Make the allocation window between collections at least N MiB (1 to 2<sup>20</sup>) instead of 32: more memory for fewer collections, or the reverse ([#650](https://github.com/den-run-ai/pystachy/issues/650)). Pointer-free large objects can still start a collection sooner (see [start-up and memory](performance.md#start-up-and-memory)) |
 | `PYSTACHY_JOBS` | Parallelism for the test runner and IR tools |
-| `PYSTACHY_CASE_TIMES=FILE` | The test runner appends each case's milliseconds to `FILE`, from which `tools/case_weights.py` balances verification's shards; `tests/verify.sh` sets its own |
+| `PYSTACHY_CASE_TIMES=FILE` | The test runner appends each case's milliseconds to `FILE` as it finishes, from which `tools/case_weights.py` balances verification's shards; `tests/verify.sh` sets its own |
 
 For AddressSanitizer builds, set `ASAN_OPTIONS=detect_stack_use_after_return=0`: its fake stack
 is outside the collector's scanned stack. `PYSTACHY_CFLAGS=-fsanitize=address` instruments

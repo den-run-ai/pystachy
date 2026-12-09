@@ -60,7 +60,7 @@ class TypedMachineMemoryTests(unittest.TestCase):
                     self.assertEqual(g.nums(i), 1 if op == "mach.load" else 0)
                     self.assertEqual(g.opfx(i, {}), RAWR if op == "mach.load" else RAWW)
                     g.lower_ins(function(i), i)
-                    self.assertEqual(g.out, [f"  %t1 = load {ll}, ptr %a0" if op == "mach.load"
+                    self.assertEqual(g.llvm.out, [f"  %t1 = load {ll}, ptr %a0" if op == "mach.load"
                                              else f"  store {ll} %a1, ptr %a0"])
 
     def test_finite_metadata_preserves_tbaa_and_range(self):
@@ -73,7 +73,7 @@ class TypedMachineMemoryTests(unittest.TestCase):
             g = Gen()
             g.verify(function(i), False)
             g.lower_ins(function(i), i)
-            self.assertTrue(g.out[0].endswith(suffix), g.out)
+            self.assertTrue(g.llvm.out[0].endswith(suffix), g.llvm.out)
         for op, t, metadata in (("mach.load", "int", "!tbaa !3"),
                                 ("mach.store", "int", "length.range"),
                                 ("mach.load", "float", "length"),
@@ -126,7 +126,7 @@ print(Rows().tag + Index().tag)
                 g.verify(function(i), False)
                 self.assertEqual(g.opfx(i, {}), 0)
                 g.lower_ins(function(i), i)
-                self.assertEqual(g.out, [f"  %t1 = getelementptr{' inbounds' if inbounds else ''} {ll}, ptr %a0, i64 2"])
+                self.assertEqual(g.llvm.out, [f"  %t1 = getelementptr{' inbounds' if inbounds else ''} {ll}, ptr %a0, i64 2"])
         for field, value in (("t", "int"), ("s", "i64"), ("s", "%raw"),
                              ("k", -1), ("k", 2), ("x", "inbounds"),
                              ("a", [Val("%a0", "%ptr"), Val("2", "%i32")]),
@@ -150,7 +150,7 @@ print(Rows().tag + Index().tag)
             g.verify(function(i), False)
             self.assertEqual(g.opfx(i, {}), 0)
             g.lower_ins(function(i), i)
-            self.assertEqual(g.out, ["  %t1 = " + want])
+            self.assertEqual(g.llvm.out, ["  %t1 = " + want])
         for record, index, rtmode in (("List", "5", True), ("List", "%a1", True), ("List", "-1", True), ("Nothing", "0", True), ("List", "0", False)):
             i = address("rec." + record, 1)
             i.a[1] = Val(index, "int")
@@ -164,7 +164,7 @@ print(Rows().tag + Index().tag)
         g = Gen()
         g.verify(function(i), False)
         g.lower_ins(function(i), i)
-        self.assertEqual(g.out, ["  %t1 = getelementptr i32, ptr %a0, i64 2"])
+        self.assertEqual(g.llvm.out, ["  %t1 = getelementptr i32, ptr %a0, i64 2"])
 
     def test_runtime_memory_tags_tell_items_words_and_addresses_apart(self):
         for op, t, metadata, tag in (("mach.load", "int", "rt.word", 13), ("mach.store", "int", "rt.word", 13),
@@ -175,7 +175,7 @@ print(Rows().tag + Index().tag)
             g.rtmode = True
             g.verify(function(i), False)
             g.lower_ins(function(i), i)
-            self.assertTrue(g.out[0].endswith(f", !tbaa !{tag}"), g.out)
+            self.assertTrue(g.llvm.out[0].endswith(f", !tbaa !{tag}"), g.llvm.out)
             self.assert_bad(i)  # (a program's module has no such tags)
         for op, t, metadata in (("mach.load", "%ptr", "rt.word"), ("mach.store", "float", "rt.int"), ("mach.load", "int", "rt.ptr")):
             i = memory(op, t, metadata)
@@ -225,7 +225,7 @@ print(Rows().tag + Index().tag)
                 g.erase_casts(g.fn)
                 for i in g.fn.blocks[0].code[:-1]:
                     g.lower_ins(g.fn, i)
-                self.assertEqual(g.out, lines)
+                self.assertEqual(g.llvm.out, lines)
         # a field is read as what it holds, and both a record and a field are literals of RTRECORDS
         for name, vals in (("get", [p, Val("@rec.List.a", "str")]), ("setp", [p, Val("@rec.List.len", "str"), q]),
                            ("get", [p, Val("@rec.List.size", "str")]), ("get", [p, Val("@rec.Tuple.len", "str")]),

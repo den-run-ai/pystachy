@@ -77,6 +77,8 @@ def gen_class_value_problem(self, c: str) -> str:
 
 def gen_class_value(self, c: str) -> Val:
     # class c of the program as a value: its class object, the reflection record of the class
+    if enum_meta(self, c):
+        return Val(self.refl_record(c), "type[object]")  # (lib's EnumType named: enum_meta_value)
     problem = self.class_value_problem(c)
     if problem != "":
         self.err(problem)
@@ -202,9 +204,12 @@ def gen_class_value_isa(self, v: Val, t: str) -> str:
         # (any class's: a builtin class's record too, which its flags tell)
         flags = Val(self.mload("int", self.maddr("classrec", rec.v, "3")), "int")
         r = self.num_cmp("!=", Val(self.scalar("and", [flags, Val(str(RF_BUILTIN), "int")]), "int"), Val("0", "int")).v
-    for k in self.class_value_kinds(clsof(t)) + ["None"]:
+    kinds = self.class_value_kinds(clsof(t)) + ["None"]
+    if clsof(t) == "object" and "enum$EnumType" in self.classes and "enum$EnumType" not in kinds:
+        kinds.append("enum$EnumType")  # (the class of every enum class, which type() of one gives: enum_meta_value)
+    for k in kinds:
         # (NoneType's too, which type(x) of an x that is None gives a typed location)
-        if k == "None" or self.class_value_problem(k) == "":
+        if k == "None" or k == "enum$EnumType" or self.class_value_problem(k) == "":
             x = self.scalar_cmp("eq", rec, Val(self.refl_record(k), "%ptr"))
             r = x if r == "false" else self.scalar("or", [Val(r, "bool"), Val(x, "bool")])
     self.incoming(ph, r, self.cur)
@@ -229,6 +234,15 @@ def gen_class_value_kinds(self, c: str) -> list[str]:
         # (type[object]: every class whose class object is a value)
         return [k.name for k in self.classes.values() if not k.excluded and self.class_value_problem(k.name) == ""]
     return [k.name for k in self.classes.values() if k.exc == "" and not k.excluded and k.bad == "" and k.origin == "" and k.name not in self.tmpl and self.derives(k.name, c)]
+
+
+def gen_class_value_templates(self, top: str) -> list[str]:
+    # the class templates (and generic classes) whose class object a type[top] value may hold
+    # though no class value names them: an Any value's, type() of an object of one of their
+    # specializations, whose record is the template's (refl_record). Only type[object] holds them
+    if top != "object":
+        return []
+    return [k.name for k in self.classes.values() if k.exc == "" and not k.excluded and k.origin == "" and k.name in self.tmpl and k.node.line not in ENUMCLASSES]
 
 
 def gen_class_value_bases(self, c: str, top: str) -> list[str]:
@@ -353,8 +367,11 @@ def gen_class_value_chain(self, c: str, top: str) -> list[str]:
         if top == "object" and self.bkind(c) != "":
             recs.append(self.class_value_builtin_record(self.bkind(c)))  # (C(list[int]): a list's too)
     elif top == "object" and c in self.classes and self.classes[c].node.line in ENUMCLASSES:
-        # (an enum class's class object is its EnumType object, no class object a type[object]
-        # value holds; CPython's IntEnum and IntFlag members are ints, a StrEnum's strs)
+        # (an enum class's class object is its EnumType object, which isinstance()'s second
+        # argument, held as an Any value, reads as the class's own record (class_value_held,
+        # #1940), as type() gives it while its members are made: no typed class object holds it.
+        # CPython's IntEnum and IntFlag members are ints, a StrEnum's strs)
+        recs = [self.refl_record(c)] if dynamic_program() else []
         for kind in ["enum$IntEnum", "enum$IntFlag", "enum$StrEnum"]:
             name = "str" if kind == "enum$StrEnum" else "int"
             if kind in self.classes and self.derives(c, kind) and self.class_value_builtin_record(name) not in recs:
@@ -365,9 +382,29 @@ def gen_class_value_chain(self, c: str, top: str) -> list[str]:
         recs = [self.class_value_builtin_record(self.refl_type_name(c, "__name__"))]
         if c == "bool":
             recs.append(self.class_value_builtin_record("int"))
+    if top == "object" and enum_meta(self, c):
+        recs.append(self.class_value_builtin_record("type"))  # (CPython's EnumType derives from type)
     if top == "object" and self.class_value_builtin_record("object") not in recs:
         recs.append(self.class_value_builtin_record("object"))
     return recs
+
+
+def enum_meta(self, c: str) -> bool:
+    # is c lib's EnumType or _FlagType, or a specialization of one: the class of an enum class
+    # as a value (its EnumType object, a flag class's _FlagType object), which type() of the
+    # enum class gives and which CPython's EnumType, deriving from type, is a class of
+    return c in self.classes and (self.classes[c].origin if self.classes[c].origin != "" else c) in ["enum$EnumType", "enum$_FlagType"]
+
+
+def enum_meta_value(self, v: Val, known: bool) -> Val:
+    # type(v) of an enum class v as a value, its EnumType object (a flag class's _FlagType object),
+    # or lib's EnumType named: the class object of CPython's one EnumType, whose record they all
+    # share (refl_record), as a value that may be any class's (type[object]), which holds a class
+    # template's (class_value_templates) and which no call takes; NoneType's where v is None
+    k = Val(self.refl_record(unopt(v.t)), "type[object]")
+    if not self.refl_may_none(v) or known:
+        return k
+    return Val(self.select(self.ptr_cmp("==", v, Val("null", "None")).v, Val(self.refl_record("None"), "type[object]"), k), "type[object]")
 
 
 def gen_class_value_sub(self, c: str, k: Val) -> Val:
@@ -426,6 +463,16 @@ def gen_class_value_held(self, v: Val) -> Val:
     self.place(tup)
     self.raise_("NotImplementedError", self.sconst("isinstance() of a tuple held as an Any value is not supported: pass the tuple of classes itself"))
     self.place(other)
+    return held_class_object(self, v)
+
+
+def held_class_object(self, v: Val) -> Val:
+    # the class object (type[object]) that Any value v, isinstance()'s or issubclass()'s second
+    # argument, holds, else None (dyn_class_object). An enum class held as an Any value is its
+    # EnumType object (#1927): the class's own class box, whose record its members' classes are
+    # tested against and which no other class derives from (#1940), in a program with one
+    if any(self.enum_viewed(c) for c in self.classes):
+        v = self.dyn_call(self.dyn_dispatcher("enumbox", ["dyn"], "dyn", ""), [v])
     return self.dyn_class_object(v)
 
 
@@ -443,6 +490,75 @@ def gen_dyn_class_object(self, v: Val) -> Val:
     self.br(end)
     self.place(end)
     return Val(self.phi(ph), "opt[type[object]]")
+
+
+def gen_dyn_class_issub(self, klass: Val, t: Node) -> Val:
+    # issubclass(klass, t) of Any value klass: the class object it holds (class_value_issub), or
+    # an enum class, its EnumType object (a _FlagType's), whose class derives from the classes
+    # and builtin classes CPython's does (#1927). t is evaluated once, before klass is checked,
+    # and a tuple's items are tested in order up to the first that klass derives from
+    items: list[Node] = []
+    for x in t.kids if t.kind == "tuple" else [t]:
+        named = x.kind == "name" and x.s not in self.ltype and (x.s in self.classes or (x.s == "object" and not self.bound("object")))
+        if t.kind == "tuple" and (x.kind == "tuple" or x.kind == "starred"):
+            self.err("issubclass() with a tuple inside its tuple of classes is not supported: list the classes in one tuple")
+        if named:
+            self.isinst_reads(x)
+        items.append(x if named else self.vnode(self.expr(x, "")))
+    held = mk("tuple", "", t.line, items) if t.kind == "tuple" else items[0]
+    end = self.label()
+    enum = self.label()
+    other = self.label()
+    found = Ins("phi", "bool", "")
+    self.cbr(self.dyn_call(self.dyn_dispatcher("enumclass", ["dyn"], "bool", ""), [klass]).v, enum, other)
+    self.place(other)
+    self.incoming(found, self.class_value_issub(self.dyn_class_object(klass), held).v, self.cur)
+    self.br(end)
+    self.place(enum)
+    for x in items:
+        if x.kind == "name":
+            target = "builtins.object" if x.s not in self.classes else x.s
+            one = self.dyn_call(self.dyn_dispatcher("enumsub." + target, ["dyn"], "bool", ""), [klass])
+        else:
+            o = self.expr(x, "")
+            if o.t.startswith("fn[b:"):
+                one = self.dyn_call(self.dyn_dispatcher("enumsub.builtins." + o.t[5:-1], ["dyn"], "bool", ""), [klass])
+            elif self.enum_view_class(o.t) != "":
+                one = self.dyn_call(self.dyn_dispatcher("enumsub." + self.enum_view_class(o.t), ["dyn"], "bool", ""), [klass])
+            elif o.t == "dyn" or is_clsval(unopt(o.t)) or o.t == "None":
+                one = self.dyn_call(self.dyn_dispatcher("enumsubv", ["dyn", "dyn"], "bool", ""), [klass, o])
+            else:
+                self.raise_("TypeError", self.sconst("issubclass() arg 2 must be a class, a tuple of classes, or a union"))
+                break
+        rest = self.label()
+        self.incoming(found, "true", self.cur)
+        self.cbr(one.v, end, rest)
+        self.place(rest)
+    else:
+        self.incoming(found, "false", self.cur)
+        self.br(end)
+    self.place(end)
+    return Val(self.phi(found), "bool")
+
+
+ISSUB_ARG1 = "TypeError: issubclass() arg 1 must be a class"
+ISSUB_ARG2 = "TypeError: issubclass() arg 2 must be a class, a tuple of classes, or a union"
+
+
+def issub_nullable(self, n: Node, v: Val) -> bool:
+    # may v, issubclass()'s argument n, be None though its type does not say so: an enum class's
+    # EnumType object, which a variable or a field may hold None in place of (an enum class named
+    # is never None)
+    if v.t == "" or self.enum_view_class(v.t) == "" or v.v in self.nn:
+        return False
+    return not (n.kind == "name" and n.s in self.classes and n.s not in self.ltype)
+
+
+def issub_nonnull(self, n: Node, v: Val, msg: str) -> None:
+    # where v, issubclass()'s argument n, may be None (issub_nullable), None raises msg
+    # (ISSUB_ARG1 or ISSUB_ARG2) here, where CPython's test reaches it
+    if issub_nullable(self, n, v):
+        self.guard(self.ptr_cmp("==", v, Val("null", "None")).v, msg)
 
 
 def gen_class_value_issub(self, k: Val, t: Node) -> Val:
@@ -491,7 +607,7 @@ def gen_class_value_issub(self, k: Val, t: Node) -> Val:
     elif not anyclass:
         o = self.expr(t, "")
         if o.t == "dyn":
-            o = self.dyn_class_object(o)  # (the class object an Any value holds, else None: TypeError)
+            o = held_class_object(self, o)  # (the class object an Any value holds, else None: TypeError)
         if o.t.startswith("fn[b:") and o.t[5:-1] not in "int float bool str bytes bytearray list dict set frozenset tuple object type range complex memoryview slice".split():
             # (a builtin function, such as len, is no class: CPython's TypeError)
             self.err("issubclass() arg 2 must be a class, a tuple of classes, or a union")
@@ -505,8 +621,10 @@ def gen_class_value_issub(self, k: Val, t: Node) -> Val:
         if self.derives(base, t.s):
             return self.ptr_cmp("!=", k, Val(self.refl_record("None"), k.t))  # (every class k may be, but NoneType)
         out = Val("false", "bool")
-        for c in kinds:
-            if self.derives(c, t.s):
+        for c in kinds + self.class_value_templates(base):
+            # (a class deriving from a template's specialization derives from the template:
+            # tmpl_derives, as isinstance() of its objects says)
+            if self.derives(c, t.s) or self.tmpl_derives(c, t.s):
                 isk = self.class_value_is(k, c)
                 out = isk if out.v == "false" else Val(self.scalar('or', [out, isk]), "bool")
         return out
@@ -520,19 +638,23 @@ def gen_class_value_issub(self, k: Val, t: Node) -> Val:
         name = o.t[5:-1]
         subs = [self.class_value_builtin_record(name)] + ([self.class_value_builtin_record("bool")] if name == "int" else [])
         subs += [self.refl_record(c) for c in kinds if name == "tuple" and c in self.nts]
+        subs += [self.refl_record(c) for c in kinds + self.class_value_templates(base) if name == "type" and enum_meta(self, c)]
         out = Val("false", "bool")
         for rec in subs:
             isk = self.ptr_cmp("==", k, Val(rec, k.t))
             out = isk if out.v == "false" else Val(self.scalar('or', [out, isk]), "bool")
         return out
-    if o.t == "exctype" or o.t.startswith("fn[b:"):
-        return Val("false", "bool")  # (an exception class, or a builtin type such as int: no class k may be derives from one)
+    if o.t == "exctype" or o.t.startswith("fn[b:") or self.enum_view_class(o.t) != "":
+        # (an exception class, a builtin type such as int, or an enum class with members, its
+        # EnumType object, which no class object k holds: no class k may be derives from one)
+        issub_nonnull(self, t, o, ISSUB_ARG2)
+        return Val("false", "bool")
     if not is_clsval(unopt(o.t)):
         self.err(f"issubclass() of a class takes a class or a class object as its second argument, not {typestr(o.t)}")
     o = self.unwrap(o, "TypeError: issubclass() arg 2 must be a class, a tuple of classes, or a union")
     end = self.label()
     ph = Ins("phi", "bool", "")
-    for c in kinds:
+    for c in kinds + self.class_value_templates(base):
         hit = self.label()
         miss = self.label()
         self.cbr(self.class_value_is(k, c).v, hit, miss)
@@ -583,6 +705,12 @@ def gen_class_value_dynamic(self, t: Node) -> bool:
             # (an object of a union of ordinary classes: type(x) is the class object of one of
             # them, or its class value in a module that opts in to dynamic Any, which
             # isinstance() takes as that class object)
+            return True
+        cs = self.refl_concrete(xt) if self.enum_typed(xt) and self.dyn_policy(self.line) else []
+        if (len(cs) == 1 and self.enum_viewed(cs[0])) or (len(cs) > 0 and self.dyn_boxable(xt) == ""):
+            # (type(x) of an enum class's member, where a module opts in to dynamic Any: the
+            # class's EnumType object as an Any value (refl_type_value), which class_value_held
+            # reads as the class's record (#1940))
             return True
         if not self.class_value_named(unopt(xt)):
             # (type(x) of another value: its builtin class's class object, class_value_type;

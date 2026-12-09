@@ -65,10 +65,6 @@ def fingerprint(top):
 
 state = {"loads": 0, "undos": [], "rounds": []}
 load = loader.Loader.program
-# (these programs' joins are read by their code alone, which Gen.discover_again would compile again
-# in place: this restart path is what is under test, so the program is compiled again instead)
-from src.pystachy_compiler.gen import Gen
-Gen.discover_again = lambda self, r, retry: False
 def observed_load(self, path, src):
     mods = load(self, path, src)
     state["loads"] += 1
@@ -162,11 +158,11 @@ class NodeWriteTests(unittest.TestCase):
 
     def test_a_restarted_compilation_reuses_its_load(self):
         # (two programs whose first attempt widens a type, a builtin base's and a dataclass field's:
-        # a round from mark A, the tree as normalizing left it; and one that an identity crossing
-        # restarts from the start of prepare, the tree as loaded)
+        # a round from mark A, the tree as normalizing left it; and one whose recursive alias must
+        # normalize again, restarted from the start of prepare, the tree as loaded)
         for program, how in (("tests/programs/classes/builtin_dict_basic.py", "rounds"),
                              ("tests/programs/classes/float_field_int.py", "rounds"),
-                             ("tests/programs/inference/dynany_identity_inert_internal.py", "undos")):
+                             ("tests/programs/classes/builtin_subclass_storage_callable_recursive_alias.py", "undos")):
             with self.subTest(program=program):
                 result = compile_restarted(program)
                 self.assertEqual(result["status"], "ok")

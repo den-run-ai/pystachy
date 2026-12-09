@@ -1,0 +1,9 @@
+1000 70000 1.5 70000 1000
+field read twice True
+argument and field True
+argument and result True True
+stored field True
+stored variable True True
+NaN search True
+one object once bound here True True
+[exit 0]

@@ -1,6 +1,7 @@
-# Deliberately no dynamic-any directive: scopelib opts in, this module neither does nor is
-# imported by one that does (docs/dynamic-any.md#identity-scope, #969). Counter keeps its
-# two-word layout (.tbaa: no companion slots) and step() boxes nothing (.calls).
+# Deliberately no dynamic-any directive: scopelib opts in, so every module of the program,
+# this one too, tracks numeric identity (docs/dynamic-any.md#identity-scope, #1942). Counter
+# keeps a companion slot beside each field (.tbaa: offsets 16 and 24); step() stores null there
+# and allocates no box, and the print boxes each field once, into its companion (.calls).
 import scopelib
 
 

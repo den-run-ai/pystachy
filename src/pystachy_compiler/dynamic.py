@@ -20,17 +20,17 @@ from src.pystachy_compiler.analysis import bind_count, comp_vars, deleted, globa
 from src.pystachy_compiler.bigints import held
 from src.pystachy_compiler.builtin_bases import bstorage_join
 from src.pystachy_compiler.class_values import boxed_class_record
-from src.pystachy_compiler.diagnostics import DYNFILES, FILES, IDINERT, INTFILES, LINES, ClassBoxes, NeedHierarchy, Rejoin, dynamic_file, dynamic_program, int_lists, int_program, static_file
-from src.pystachy_compiler.frames import DMemo, Reduce, Round, Tried
+from src.pystachy_compiler.diagnostics import LINES, ClassBoxes, NeedHierarchy, Rejoin, dynamic_file, dynamic_program, int_lists, int_program, static_file
+from src.pystachy_compiler.frames import DMemo, Reduce, Tried
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
-from src.pystachy_compiler.module import Mod
-from src.pystachy_compiler.names import ENUMCLASSES, owner, retoken, short
-from src.pystachy_compiler.reflection import comparison_dict_guard, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
+from src.pystachy_compiler.names import ENUMCLASSES, own_name, retoken, short
+from src.pystachy_compiler.patterns import nt_unpack_misfits
+from src.pystachy_compiler.reflection import RF_DATACLASS, comparison_dict_guard, enum_type_of, refl_record_key, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
 from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
-from src.pystachy_compiler.syntax import LAMBDAS, WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
+from src.pystachy_compiler.syntax import WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
 from src.pystachy_compiler.unions import LOGKEY
-from src.pystachy_compiler.utils import ListLayout, builtin_key, hpush, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, kw_types, lib_source, numeric_identity, selem, takes_self, targs, tname, typestr, umembers, unopt
+from src.pystachy_compiler.utils import ListLayout, builtin_key, hpush, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_file, lib_source, numeric_identity, opaque_class, selem, takes_self, targs, tname, typestr, umembers, unopt
 
 DYN = "dyn"
 # what isinstance(x, int) narrows a dyn local to: still the box (a bool passes the test too),
@@ -55,8 +55,15 @@ DF_NE = 16
 DF_X = 32
 DF_ITER = 64
 DF_ROLE = 256
+# facts of a class that compiled code reads from its objects' DynType, as data written once when the
+# DynType is made (gen_dyn_class_type), where a dispatcher would test every class boxed and be
+# compiled again whenever another one is (docs/dynamic-any.md#runtime-dispatch)
+DF_DATACLASS = 512
+DF_NAMEDTUPLE = 1024
 # the comparisons the program's @o.x.<class> runs with any value, by their op codes (+ 1: dyn_xhelper)
 XCMP: list[str] = ["__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__"]
+# each comparison method's reflected one, which CPython asks of the other operand
+XREFLECT: dict[str, str] = {"__eq__": "__eq__", "__ne__": "__ne__", "__lt__": "__gt__", "__le__": "__ge__", "__gt__": "__lt__", "__ge__": "__le__"}
 XOPS: list[str] = ["==", "!=", "<", "<=", ">", ">="]
 # the operator codes of pys_dyn_binop and pys_dyn_unary (divmod() runs as a binary operator does:
 # a's __divmod__, else b's __rdivmod__, else the numbers' own)
@@ -81,6 +88,14 @@ def gen_dyn_policy(self, line: int) -> bool:
     return dynamic_file(line // LINES)
 
 
+def gen_dyn_pairs(self) -> bool:
+    # do == and != of two containers with no common layout compare their items in their own
+    # layouts (container_pair_eq), as the code of a module that opts in to dynamic Any compares
+    # them: a dispatcher's code too, which is no module's, at every depth of the containers
+    # (dyn_xsame compares the outer ones), whichever line first asked for the dispatcher
+    return self.dyn_policy(self.line) or self.curfn.ll.startswith("@dyn.")
+
+
 STATICMOD = "this module is marked '# pystachy: static', which holds no Any value"
 
 
@@ -94,83 +109,12 @@ def gen_static_value(self, v: Val) -> Val:
     return v
 
 
-def gen_identity_modules(self, mods: list[Mod]) -> None:
-    # The modules whose code tracks numeric identity in a program that uses dynamic Any
-    # (docs/dynamic-any.md#identity-scope): those that opt in, lib's dynamic json module, and
-    # each module they import (their code may hold its numbers), except checked identity-inert
-    # hints (identity_inert and the crossing checks below), lib's range, object and
-    # iterator modules included where they use them (Mod.deps). The others (idoff) keep their
-    # classes' layouts and their functions' code: no box slots, companions or snapshots. Their
-    # values reach tracking code only through the crossings identity_call, identity_global
-    # and identity_field check (an Any value they make holds a number by value, as a new
-    # object, and an object's numeric generator's items cross so too); one that could carry a
-    # number's identity makes the driver compile the program again with every module tracking
-    # (idfull), as before.
-    self.idoff = {}
-    self.idhint = {}
-    if self.rtmode or self.idfull or not dynamic_program():
-        return
-    dyn: dict[str, bool] = {}
-    for k in DYNFILES:
-        dyn[FILES[k][2:] if FILES[k].startswith("./") else FILES[k]] = True
-    hinted: dict[str, bool] = {}
-    if self.idtry:
-        paths: dict[str, bool] = {}
-        for k in IDINERT:
-            if k not in DYNFILES and k not in INTFILES:
-                paths[FILES[k][2:] if FILES[k].startswith("./") else FILES[k]] = True
-        for m in mods:
-            p = m.path[2:] if m.path.startswith("./") else m.path
-            if p in paths:
-                hinted[m.name] = True
-    on: dict[str, bool] = {}
-    work: list[Mod] = []
-    for m in mods:
-        p = m.path[2:] if m.path.startswith("./") else m.path
-        if (m.name == "" and 0 in DYNFILES) or (m.name != "" and p in dyn) or m.name == JSONANY:
-            on[m.name] = True
-            work.append(m)
-    byname: dict[str, Mod] = {}
-    for m in mods:
-        byname[m.name] = m
-    visited: dict[str, bool] = {}
-    while len(work) > 0:
-        m = work.pop()
-        if m.name in visited:
-            continue
-        visited[m.name] = True
-        for d in m.deps:
-            if d in byname:
-                if d in hinted:
-                    self.idhint[d] = True
-                else:
-                    on[d] = True
-                if d not in visited:
-                    work.append(byname[d])
-    for m in mods:
-        if m.name not in on:
-            self.idoff[m.name] = True
-
-
-def gen_fn_home(self, f: FnInfo) -> str:
-    # the module whose identity policy f's code follows (identity_modules): its class's, else that
-    # of the code that made a closure, generator expression or Callable adapter (FnInfo.home), else
-    # its own; "?" for the compiler's shared helpers (comparison, hash, exception-making and
-    # dynamic dispatchers), which track identity in every program that uses dynamic Any, as all
-    # code did before identity_modules
-    if f.cls in self.classes:
-        return self.classes[f.cls].mod
-    if f.home != "-":
-        return f.home
-    if f.ll.startswith("@o.") or f.ll.startswith("@x.") or f.ll.startswith("@dyn."):
-        return "?"
-    return f.mod
-
-
 def gen_fn_identity(self, f: FnInfo) -> bool:
     # does f's code track numeric identity: box slots of its numeric bindings, the boxes of its
-    # arguments and result, its defaults' (the ABI, identity_abi, is the whole program's)
-    return dynamic_program() and (len(self.idoff) == 0 or self.fn_home(f) not in self.idoff)
+    # arguments and result, its defaults' (the ABI, identity_abi, is the whole program's). Every
+    # module of a program that uses dynamic Any does, so that one number is one object wherever
+    # it goes (docs/dynamic-any.md#identity-scope, #1942)
+    return dynamic_program()
 
 
 def gen_idhere(self) -> bool:
@@ -180,148 +124,12 @@ def gen_idhere(self) -> bool:
 
 def gen_class_identity(self, ci: ClassInfo) -> bool:
     # do class ci's numeric fields and class attributes have companion boxes
-    if ci.base in self.classes:
-        base = self.classes[ci.base]
-        if (ci.mod in self.idhint or base.mod in self.idhint) and (ci.mod in self.idoff) != (base.mod in self.idoff):
-            self.identity_event(f"inheritance of {ci.name}")
-    return dynamic_program() and ci.mod not in self.idoff
+    return dynamic_program()
 
 
 def gen_global_identity(self, name: str) -> bool:
     # does module variable name have a companion box
-    return dynamic_program() and owner(name) not in self.idoff
-
-
-def gen_identity_event(self, why: str, hinted: bool = True) -> None:
-    # a crossing between code that tracks numeric identity and code that does not, which could
-    # carry a number's identity (identity_modules): retry without hints first, then
-    # with every module tracking if the ordinary split also finds such a crossing. hinted: whether
-    # an identity-inert module may be on either side; a crossing between two modules that neither
-    # is hinted crosses the same way in the closure without hints, so the driver goes straight to
-    # every module tracking (idhinted)
-    self.idevent = why
-    self.idhinted = hinted
-    raise Rejoin()
-
-
-def gen_identity_free(self, t: str) -> bool:
-    # do values of type t hold no number and no object of the program's classes (Any values
-    # keep their own boxes), so that they cross between tracking code and other code as they are
-    u = unopt(t)
-    if u in ["str", "bytes", "bool", "None", DYN, DYNINT, NONEVAR]:
-        return True
-    if is_union(u):
-        return all(self.identity_free(m) for m in umembers(u))
-    if is_list(u) or is_dict(u) or is_set(u) or is_tuple(u) or is_vtuple(u) or is_callable(u):
-        return all(self.identity_free(x) for x in targs(u))
-    return False
-
-
-def gen_identity_inert(self, t: str, seen: list[str], handle: bool = False, value: bool = True, objects: bool = False) -> bool:
-    # May a value of type t cross a hinted boundary: what holds no number's identity crosses as
-    # it is, and a number where it is a value (value: a call's argument or result, a field's or a
-    # module variable's, an item of those that are fixed tuples, which hold no item's object in
-    # any module) crosses by value, as a new number: its companion is null on the tracking side
-    # and absent on the other (docs/dynamic-any.md#the-identity-inert-hint). Storage that keeps
-    # companions (a numeric list's, a runtime-length tuple's) does not cross. A recursive
-    # tagged union such as JSONValue already erases its numeric member's companion; its
-    # containers share that same representation. Class handles are allowed
-    # only directly in calls (anywhere with objects): their fields and dynamic boxing are checked
-    # separately.
-    u = unopt(t)
-    if u in seen:
-        return True
-    if u in ["str", "bytes", "bool", "None", DYN, DYNINT, NONEVAR]:
-        return True
-    if numeric_identity(u):
-        return value
-    if u in self.classes:
-        return objects or (handle and self.classes[u].mod in self.idhint)
-    if objects and (u in ["file", "exc", "exctype", "env"] or is_clsval(u) or is_fn(u) or is_callable(u)):
-        return True  # (other handles: a function keeps the program's calling convention, identity_abi)
-    if objects and is_gen(u):
-        # (a numeric generator's promise has room for an item's companion in every module of a
-        # program that uses dynamic Any, which code that does not track identity leaves null:
-        # lowering's promise_slots; so its items cross by value, as a list's do)
-        return self.identity_inert(gelem(u), seen + [u], False, objects, objects)
-    if u.startswith("rec["):
-        expanded = self.rec_type(u)
-        return expanded != u and self.identity_inert(expanded, seen + [u], False, False, objects)
-    if is_union(u):
-        return all(m in ["int", "float"] or self.identity_inert(m, seen + [u], False, False, objects) for m in umembers(u))
-    if is_tuple(u):
-        return all(self.identity_inert(x, seen + [u], False, value, objects) for x in targs(u))
-    if is_list(u) or is_dict(u) or is_set(u) or is_vtuple(u):
-        # (with objects, numbers too: plain container operations keep a companion array they find
-        # consistent, and tracking code boxes an item that has none: pys_list_identity)
-        return all(self.identity_inert(x, seen + [u], False, objects, objects) for x in targs(u))
-    if is_kw(u):
-        return all(self.identity_inert(x, seen + [u], False, value, objects) for x in kw_types(u))
-    return False
-
-
-def gen_identity_crosses(self, t: str, here: str) -> bool:
-    # may a value of type t cross between code that tracks identity and code that does not, at a
-    # call, module variable or field of the other side: what identity_inert lets cross a hinted
-    # boundary crosses here too, a number by value, as a new object, and an object of the
-    # program's classes as its handle, wherever it is: its class's layout, not the code that
-    # reads it, says which of its fields keep a companion (ClassInfo.fbox), and each read of one
-    # is a crossing of its own (identity_field) (docs/dynamic-any.md#identity-scope); and from
-    # code that does not track identity, what holds no number at all (identity_free)
-    return self.identity_inert(t, [], False, True, True) or (here in self.idoff and self.identity_free(t))
-
-
-def gen_identity_call(self, f: FnInfo) -> None:
-    # a call of f from code of the other side of identity_modules' split: from code that does
-    # not track identity, f may take only what holds no number (identity_free) and give back that
-    # or a number (whose object the caller drops); code that tracks identity calls none of the
-    # other's functions (it imports none of their modules: a function value would have crossed)
-    if len(self.idoff) == 0 or f.extern or f.export or f.pyexport:
-        return
-    home = self.fn_home(f)
-    here = self.fn_home(self.curfn)
-    if (home in self.idhint) != (here in self.idhint):
-        if all(self.identity_inert(t, [], True) for t in f.ptypes) and self.identity_inert(f.ret, [], True):
-            return
-        self.identity_event(f"hinted call of {f.name}()")
-    if home == "?" or here == "?" or (home in self.idoff) == (here in self.idoff):
-        return
-    if all(self.identity_crosses(t, here) for t in f.ptypes) and self.identity_crosses(f.ret, here):
-        return
-    self.identity_event(f"call of {f.name}()", False)  # (neither side is hinted: see above)
-
-
-def gen_identity_global(self, name: str, t: str, store: bool) -> None:
-    # a module variable's read or store across identity_modules' split: code that does not track
-    # identity may read a number of a module that does, or store what holds none
-    if len(self.idoff) == 0:
-        return
-    here = self.fn_home(self.curfn)
-    if (owner(name) in self.idhint) != (here in self.idhint):
-        if self.identity_inert(t, []):
-            return
-        self.identity_event(f"hinted module variable {name}")
-    if here == "?" or (owner(name) in self.idoff) == (here in self.idoff):
-        return
-    if self.identity_crosses(t, here):
-        return
-    self.identity_event(f"module variable {name}", False)
-
-
-def gen_identity_field(self, ci: ClassInfo, t: str, store: bool) -> None:
-    # a field's or class attribute's read or store across identity_modules' split, as identity_global's
-    if len(self.idoff) == 0:
-        return
-    here = self.fn_home(self.curfn)
-    if (ci.mod in self.idhint) != (here in self.idhint):
-        if self.identity_inert(t, []):
-            return
-        self.identity_event(f"hinted attribute of {ci.name}")
-    if here == "?" or (ci.mod in self.idoff) == (here in self.idoff):
-        return
-    if self.identity_crosses(t, here):
-        return
-    self.identity_event(f"attribute of {ci.name}", False)
+    return dynamic_program()
 
 
 def gen_rtdata(self, sym: str) -> str:
@@ -422,9 +230,11 @@ def gen_dyn_type(self, t: str) -> str:
             nxt = self.dyn_dispatcher("next", [DYN], DYN, "__next__")
             self.called[it.ll] = True
             self.called[nxt.ll] = True
-            dt.refs = [self.sconst("G"), self.sconst("generator"), "null", it.ll, nxt.ll]
+            dt.refs = [self.sconst("G"), self.sconst("generator"), "null", "null", "null", "null"]
             dt.items = [Val(str(DK_GEN), "int"), Val("-1", "int"), Val("0", "int")]
             self.consts.append(dt)
+            ops = dyn_ops(self, dt)
+            ops.refs = [it.ll, nxt.ll, "null"]
         return self.dyntypes[t]
     return self.dyn_class_type(t)
 
@@ -456,8 +266,11 @@ def gen_dyn_class_type(self, c: str) -> str:
         self.ocmp[c] = True  # (@o.eq and @o.cmp, compiled leniently: what the class cannot compare raises when it runs)
     if c in self.nts:
         flags |= DF_EQ | DF_CMP | DF_NE  # (a NamedTuple's objects compare as tuples of their fields: ntop)
+        flags |= DF_NAMEDTUPLE  # (dyn_test's NTBOX)
         self.ocmp[c] = True
         self.one[c] = True  # (its != is tuple's, also where its class defines __eq__ but no __ne__)
+    if self.is_dc(c) and c not in self.nts:
+        flags |= DF_DATACLASS  # (is_dataclass() of its objects, as its record's RF_DATACLASS: gen_dyn_is_dataclass)
     if len([m for m in XCMP if self.dyn_xmethod(c, m)]) > 0 or c in self.nts:
         flags |= DF_X  # (its comparisons with values of other types run its methods: @o.x.<class>, pys_dyn_eq)
         self.xobj[c] = True
@@ -473,7 +286,7 @@ def gen_dyn_class_type(self, c: str) -> str:
     dt = Data("dyntype", name)
     # Hooks are attached once an operation needs them (dyn_dispatchers), so
     # merely boxing an object does not compile its unused protocol bodies.
-    dt.refs = [self.sconst(d), self.sconst(short(c)), base, "null", "null", "null"]
+    dt.refs = [self.sconst(d), self.sconst(short(enum_type_of(self, c))), base, "null", "null", "null"]  # (its class's name: EnumType for _FlagType)
     if len(ci.roles) > 1:
         # (pys_dyn_role_isa tests one secondary base: an Any box's isinstance() would miss the others)
         self.err(f"an object of class {short(c)}, with several secondary bases, as an Any value is not supported")
@@ -1390,7 +1203,9 @@ def dyn_xown(self, c: str) -> list[str]:
     # do not compile for an Any value
     if c == BYTEARRAYC:
         return [BYTEARRAYC, "bytes"]
-    if dyn_xdeque(self, c) or dyn_xlib(self, c, "_weakref$ReferenceType", "_pystachy_weakref.py"):
+    if dyn_xdeque_kin(self, c):
+        return ["collections$deque"]
+    if dyn_xlib(self, c, "_weakref$ReferenceType", "_pystachy_weakref.py"):
         return [self.tmpl_of(c)]
     if dyn_xmap(self, c):
         return ["dict[dyn,dyn]", "collections$defaultdict", "collections$OrderedDict", "collections$Counter", "_pystachy_mappingproxy$mappingproxy"]
@@ -1410,6 +1225,34 @@ def dyn_xdeque(self, c: str) -> bool:
     return dyn_xlib(self, c, "collections$deque", "collections/__init__.py")
 
 
+def dyn_xdeque_base(self, c: str) -> bool:
+    # does class c hold a deque's items: lib's deque (dyn_xdeque), or a program's subclass of it
+    if c not in self.classes:
+        return False
+    x = c
+    while x in self.classes and not dyn_xdeque(self, x):
+        x = self.classes[x].base
+    return x in self.classes
+
+
+def dyn_xdeque_lib(self, c: str, m: str) -> bool:
+    # does comparison method m of class c compare as lib's deque does: c holds a deque's items
+    # (dyn_xdeque_base) and takes m from lib, as CPython's deque_richcompare serves a subclass
+    # that does not define m. A method the program defines keeps its own cases
+    if not dyn_xdeque_base(self, c):
+        return False
+    if dyn_xdeque(self, c):
+        return True
+    ms = self.classes[c].methods
+    return m in ms and lib_source(ms[m].node.line, self.libdir, "collections/__init__.py")
+
+
+def dyn_xdeque_kin(self, c: str) -> bool:
+    # does class c take all six comparison methods from lib's deque (dyn_xdeque_lib), so that
+    # each of them declines a value that is no deque (dyn_xown)
+    return all(dyn_xdeque_lib(self, c, m) for m in XCMP)
+
+
 def dyn_xmap(self, c: str) -> bool:
     # is c one of lib's mappings, whose == compares a dict's items: lib/collections' (dict_class)
     # or mappingproxy (types.MappingProxyType), or a specialization of one
@@ -1417,19 +1260,67 @@ def dyn_xmap(self, c: str) -> bool:
 
 
 def dyn_xkind(self, c: str, m: str) -> bool:
-    # does dispatcher @dyn.cmp.<c>.<m> compare items (dyn_xequal): the == of lib's deque or one of
-    # its mappings, which dyn_xbody asks for == and for != alone. Any other method of theirs, an
-    # ordering, keeps the cases of its own body
-    return m == "__eq__" and (dyn_xdeque(self, c) or dyn_xmap(self, c))
+    # does dispatcher @dyn.cmp.<c>.<m> compare items: the == of lib's mappings, which dyn_xbody
+    # asks for == and for != alone (dyn_xequal), or a comparison of lib's deque, != and orderings
+    # included, which compares the first pair of items that differ by m itself (dyn_xwalk). A
+    # mapping's ordering keeps the cases of its own body
+    if m == "__eq__" and dyn_xmap(self, c):
+        return True
+    return m in XCMP and dyn_xdeque_lib(self, c, m)
+
+
+def dyn_xreflect(self, x: Val, a: Val, m: str) -> None:
+    # comparison m of object x of a program's deque subclass, which defines m, with lib's deque a:
+    # x's method, as the runtime asks a reflected one (dobj: @o.x.<class>, its op + 10 that does not
+    # decline at once, dyn_xdefer), and its status where it answers (0 or 1) or cannot compile
+    # (3). Where it declines (2), the code that follows compares a's items with x's, as CPython's
+    # deque_richcompare does then
+    c = Ins("call", "int", f"@o.x.{x.t}")
+    c.a = [Val(str(XCMP.index(m) + 11), "int"), x, self.dyn_box(a)]
+    self.put(c, 1)
+    status = Val(tmpname(c.r[0]), "int")
+    answered = self.label()
+    declined = self.label()
+    self.cbr(self.num_cmp("==", status, Val("2", "int")).v, declined, answered)
+    self.place(answered)
+    self.ret_(status)
+    self.place(declined)
+
+
+def dyn_xdefers(self, c: str, m: str) -> bool:
+    # does program class c, a subclass of a deque, define comparison method m itself, which lib's
+    # deque asks first where c's object is on its right (dyn_xreflect)
+    return dyn_xdeque_base(self, c) and not dyn_xdeque(self, c) and self.dyn_xmethod(c, m) and not dyn_xdeque_lib(self, c, m)
+
+
+def dyn_xdefer(self, c: str, m: str, b: Val) -> None:
+    # @o.x.<c>'s method m (dyn_xdefers) where the runtime asks it first, its object on the left: for
+    # box b holding a deque of lib's own class, return 2 at once, so that the runtime asks that
+    # deque's reflected method, which asks this one and then compares items (dyn_xreflect), and
+    # this one runs once. A deque class boxed only after this helper is compiled has no test here:
+    # this method then runs again before the items, only where it declined
+    r = XREFLECT[m]
+    ls = [k for k in self.classes if dyn_xdeque(self, k) and k in self.dyntypes and not self.derives(c, k) and dyn_xkind(self, k, r) and dyn_xpeer(self, k, c, r)]
+    if len(ls) == 0:
+        return
+    t = Val(self.dyn_typeof(b), "dyntype")
+    for k in ls:
+        hit = self.label()
+        go = self.label()
+        self.cbr(self.ptr_cmp("==", t, Val(self.dyntypes[k], "dyntype")).v, hit, go)
+        self.place(hit)
+        self.ret_(Val("2", "int"))
+        self.place(go)
 
 
 def dyn_xitems(self, c: str, x: str) -> str:
     # the method or field of lib container c that gives the items which == of it and an object of
-    # class x (or a dict, "") compares: a deque's list (_items()), a mapping's dict (_dict(), or
+    # class x (or a dict, "") compares: a deque's list (_items(), whose type dyn_xpeer reads; its
+    # items dyn_xwalk reads through the deque's iterator), a mapping's dict (_dict(), or
     # the field _mapping of a mappingproxy, which has no method that gives its dict: a program
     # holding the proxy must not reach it), or the counts of a Counter and another one that are
     # not zero (_counts()), else ""
-    if dyn_xdeque(self, c):
+    if dyn_xdeque_base(self, c):
         return "_items"
     if not dyn_xmap(self, c):
         return ""
@@ -1457,7 +1348,16 @@ def dyn_xread(self, v: Val, x: str) -> Val:
 
 def dyn_xpair(self, a: str, b: str) -> bool:
     # does dyn_xsame compare values of static types a and b
-    return a == b or self.wider(a, b) != "" or (self.ueq_type(a) and self.ueq_type(b)) or self.container_pair_type(a, b)
+    return a == b or self.wider(a, b) != "" or (self.ueq_type(a) and self.ueq_type(b)) or self.container_pair_type(a, b) or dyn_dict_pair(self, a, b)
+
+
+def dyn_dict_pair(self, a: str, b: str) -> bool:
+    # are a and b a dict of Any items and a typed dict whose items an Any value's dict can hold
+    # (dyn_items_dict), a dict[str, C] of a class's objects: compared in place, item by item, each
+    # in its own layout (dict_pair_eq)
+    if (a == "dict[dyn,dyn]") == (b == "dict[dyn,dyn]"):
+        return False
+    return dyn_items_dict(self, self.rec_type(b if a == "dict[dyn,dyn]" else a))
 
 
 def dyn_xsame(self, a: Val, b: Val) -> Val:
@@ -1469,28 +1369,95 @@ def dyn_xsame(self, a: Val, b: Val) -> Val:
     return self.cmp2("==", a, b)
 
 
-def dyn_xpeer(self, c: str, x: str) -> bool:
-    # does == of lib's deque or mapping c have a case for an object of boxed class x: another of
-    # its kind (dyn_xown) with another layout, a deque of other items or a mapping of another
-    # class or of other items, whose items dyn_xequal compares with c's
-    if dyn_xdeque(self, c) != dyn_xdeque(self, x) or dyn_xmap(self, c) != dyn_xmap(self, x):
+def dyn_xpeer(self, c: str, x: str, m: str) -> bool:
+    # does comparison m (dyn_xkind) of lib's deque or mapping c have a case for an object of boxed
+    # class x: another of its kind (dyn_xown) with another layout, a deque of other items, whose
+    # items dyn_xwalk compares with c's, or a mapping of another class or of other items, whose
+    # items dyn_xequal compares with c's
+    if dyn_xdeque_base(self, c) != dyn_xdeque_base(self, x) or dyn_xmap(self, c) != dyn_xmap(self, x):
         return False
     a = dyn_xtype(self, c, x)
     b = dyn_xtype(self, x, c)
-    return a != "" and b != "" and dyn_xpair(self, a, b)
+    return a != "" and b != "" and (m not in ["__eq__", "__ne__"] or dyn_xpair(self, a, b))
+
+
+def dyn_xcall(self, v: Val, name: str) -> Val:
+    # v.name() of lib's deque or its iterator, called as lib's module calls it
+    line = self.line
+    return self.expr(mk("call", "", line, [mk("attr", name, line, [self.vnode(v)])]), "")
+
+
+def dyn_xwalk(self, a: Val, b: Val, m: str) -> Val:
+    # comparison m of deque a and another deque b (dyn_xpeer), as CPython's deque_richcompare and
+    # lib's deque (deque._differ) make it: each deque is read through its iterator (deque._reader(),
+    # whose _more() raises RuntimeError where an item's method mutated it), up to the first pair of
+    # items that differ by == (identity first, as a list's search compares one item), which m then
+    # compares itself, each item's box as Any values compare (!= by the items' __ne__); else the
+    # lengths decide. == and != of deques of other lengths compare no items. Items that no box
+    # holds (a typed list of ints and one of floats, say) are compared in their own layouts
+    # instead: each pair as two lists of one item each (identity first), as dyn_xsame compares
+    # the lists dyn_xpair takes, and the pair that differs as a dispatcher's code compares two
+    # layouts (dyn_pairs). (Their orderings have no such case: a failed one stays unsupported)
+    ph = Ins("phi", "bool", "")
+    end = self.label()
+    its = [dyn_xcall(self, v, "_reader") for v in [a, b]]
+    if m in ["__eq__", "__ne__"]:
+        sizes = [dyn_xcall(self, v, "_sized") for v in [a, b]]
+        walk = self.label()
+        self.incoming(ph, "false" if m == "__eq__" else "true", self.cur)
+        self.cbr(self.num_cmp("==", sizes[0], sizes[1]).v, walk, end)
+        self.place(walk)
+    head = self.label()
+    body = self.label()
+    differ = self.label()
+    ended = self.label()
+    self.br(head)
+    self.place(head)
+    more = [dyn_xcall(self, it, "_more") for it in its]  # (a first, as CPython reads them)
+    self.cbr(self.scalar("and", [more[0], more[1]]), body, ended)
+    self.place(body)
+    items = [dyn_xcall(self, it, "__next__") for it in its]
+    boxed = self.dyn_boxable(items[0].t) == "" and self.dyn_boxable(items[1].t) == ""
+    if boxed:
+        items = [self.dyn_box(v) for v in items]
+        one = Val(self.rt("pys_list_new", "ptr", ["i64 0"], t="list[dyn]"), "list[dyn]")
+        self.list_store(one, items[0], "append")
+        self.cbr(self.cmp2("in", items[1], one).v, head, differ)
+    else:
+        ones: list[Val] = []
+        for v in items:
+            lt = f"list[{v.t}]"
+            ones.append(Val(self.rt("pys_list_new", "ptr", ["i64 0"], t=lt), lt))
+            self.list_store(ones[-1], v, "append")
+        self.cbr(dyn_xsame(self, ones[0], ones[1]).v, head, differ)
+    self.place(differ)
+    differs = self.cmp2(XOPS[XCMP.index(m)], items[0], items[1])
+    if not self.term:
+        # (an ordering of two items of classes that do not define it raises TypeError here)
+        self.incoming(ph, differs.v, self.cur)
+        self.br(end)
+    self.place(ended)
+    # (where a deque ended: <, a's ended and b's has more; <=, a's ended; >, a's has more; >=,
+    # b's ended; ==, both ended; !=, one has more)
+    less = [Val(self.scalar("xor", [v, Val("true", "bool")]), "bool") for v in more]
+    rest = {"__eq__": Val(self.scalar("and", [less[0], less[1]]), "bool"), "__ne__": Val(self.scalar("or", [more[0], more[1]]), "bool"),
+            "__lt__": more[1], "__le__": less[0], "__gt__": more[0], "__ge__": less[1]}[m]
+    self.incoming(ph, rest.v, self.cur)
+    self.br(end)
+    self.place(end)
+    return Val(self.phi(ph), "bool")
 
 
 def dyn_xequal(self, a: Val, b: Val) -> Val:
-    # a == b of lib's deque or mapping a and b, another of its kind (dyn_xpeer) or a dict's
-    # payload (dyn_xdict): CPython's deques are equal where their items are, and its dict
-    # subclasses, the mappings here, where their items are in any order, as dict's own method
-    # answers after theirs return NotImplemented. Two OrderedDicts also have their keys in one
-    # order, and two Counters the same counts, a missing one being zero. lib's methods say the
-    # same in typed code (deque.__eq__, _dict_eq, OrderedDict.__eq__ and Counter.__eq__), but are
-    # not compiled for an Any operand: they would call its _items() or _dict(), whose typed
-    # result no box holds, and a class that the program boxes later would add its case to that
-    # call's dispatcher. Here each object's items are read as they are, by the method or field
-    # its class has (dyn_xread)
+    # a == b of lib's mapping a and b, another of its kind (dyn_xpeer) or a dict's payload
+    # (dyn_xdict): CPython's dict subclasses, the mappings here, are equal where their items are,
+    # in any order, as dict's own method answers after theirs return NotImplemented. Two
+    # OrderedDicts also have their keys in one order, and two Counters the same counts, a missing
+    # one being zero. lib's methods say the same in typed code (_dict_eq, OrderedDict.__eq__ and
+    # Counter.__eq__), but are not compiled for an Any operand: they would call its _dict(), whose
+    # typed result no box holds, and a class that the program boxes later would add its case to
+    # that call's dispatcher. Here each object's items are read as they are, by the method or
+    # field its class has (dyn_xread). (Deques: dyn_xwalk)
     line = self.line
     x = dyn_xread(self, a, "" if is_dict(b.t) else b.t)
     y = b if is_dict(b.t) else dyn_xread(self, b, a.t)
@@ -1520,6 +1487,20 @@ def dyn_xpeers(self, c: str, m: str, a: Val, b: Val, inv: bool) -> None:
         flip = Val(self.scalar("xor", [result, Val("1", "int")]), "int")
         result = Val(self.select(self.num_cmp("<", result, Val("2", "int")).v, flip, result), "int")
     self.ret_(result)
+
+
+def dyn_xdeque_guard(self, c: str, own: list[str], m: str, b: Val) -> None:
+    # where deque subclass c defines some comparison methods (no dyn_xown guard for its class),
+    # method m that it takes from lib still declines box b that holds no deque, None included,
+    # before anything calls it: CPython's deque_richcompare returns NotImplemented for it
+    if len(own) > 0 or not dyn_xdeque_lib(self, c, m) or dyn_xdeque(self, c):
+        return
+    go = self.label()
+    decline = self.label()
+    self.cbr(self.dyn_test(b, ["collections$deque"]), go, decline)
+    self.place(decline)
+    self.ret_(Val("2", "int"))
+    self.place(go)
 
 
 def dyn_xdict(self, a: Val, b: Val) -> None:
@@ -1593,7 +1574,19 @@ def gen_dyn_xbody(self, c: str) -> None:
             continue
         hit = self.label()
         nxt = self.label()
-        self.cbr(self.num_cmp("==", op, Val(str(k + 1), "int")).v, hit, nxt)
+        if m == XCMP[k] and dyn_xdefers(self, c, m):
+            # (a deque subclass's own method, which lib's deque asks with op + 10 (dyn_xreflect),
+            # and which the runtime's op declines at once for such a deque, dyn_xdefer)
+            asked = self.label()
+            mine = self.label()
+            self.cbr(self.num_cmp("==", op, Val(str(k + 11), "int")).v, hit, asked)
+            self.place(asked)
+            self.cbr(self.num_cmp("==", op, Val(str(k + 1), "int")).v, mine, nxt)
+            self.place(mine)
+            dyn_xdefer(self, c, m, b)
+            self.br(hit)
+        else:
+            self.cbr(self.num_cmp("==", op, Val(str(k + 1), "int")).v, hit, nxt)
         self.place(hit)
         if self.dyn_xmethod(c, m):
             method = self.classes[c].methods[m]
@@ -1601,6 +1594,7 @@ def gen_dyn_xbody(self, c: str) -> None:
                 self.ret_(Val("3", "int"))
                 self.place(nxt)
                 continue
+            dyn_xdeque_guard(self, c, own, m, b)
             ps = method.ptypes
             adapt = len(ps) == 2 and ps[1] != "" and ps[1] != DYN and method.deco == ""
             takes = self.dyn_isa(b, ps[1]) if adapt else ""
@@ -1624,12 +1618,19 @@ def gen_dyn_xbody(self, c: str) -> None:
                         self.ret_(Val(self.select(r, Val("1", "int"), Val("0", "int")), "int"))
                 self.place(dynamic)
             key = f"{c}.{m}" + (":dynamic" if adapt else "")
-            if k < 2 and dyn_xkind(self, c, "__eq__"):
-                # (lib's deque or mapping and another of its kind, which the guard above let
-                # through: their items, by the cases of dyn_xpeer and dyn_xdict, and not the
-                # method's body for an Any operand, see dyn_xequal. Their != inverts ==, as their
-                # __ne__ methods do)
+            if k < 2 and dyn_xmap(self, c):
+                # (lib's mapping and another of its kind, which the guard above let through:
+                # their items, by the cases of dyn_xpeer and dyn_xdict, and not the method's body
+                # for an Any operand, see dyn_xequal. Their != inverts ==, as their __ne__
+                # methods do)
                 dyn_xpeers(self, c, "__eq__", a, b, k == 1)
+                self.place(nxt)
+                continue
+            if dyn_xkind(self, c, m):
+                # (a deque's comparison with another deque, which the guard above let through:
+                # their items, by the cases of dyn_xpeer, see dyn_xwalk. != compares them by !=,
+                # and a deque subclass's own method keeps its body)
+                dyn_xpeers(self, c, m, a, b, False)
                 self.place(nxt)
                 continue
             if self.is_declined(key):
@@ -2766,9 +2767,9 @@ def gen_dyn_test(self, v: Val, ts: list[str]) -> str:
     r = ""
     for m in ts:
         if m == NTBOX:
-            # an object of a NamedTuple class: one predicate, whose cases are the classes boxed
-            # when the dispatchers reach their fixed point, also those boxed after this test
-            x = self.dyn_call(self.dyn_dispatcher("isnamedtuple", [DYN], "bool", ""), [v]).v
+            # an object of a NamedTuple class: its DynType's DF_NAMEDTUPLE, written when the class
+            # is boxed, also where that is after this test
+            x = dyn_type_flag(self, t, DF_NAMEDTUPLE)
             r = x if r == "" else self.scalar("or", [Val(r, "bool"), Val(x, "bool")])
             continue
         if m in self.tmpl:
@@ -2794,6 +2795,13 @@ def gen_dyn_test(self, v: Val, ts: list[str]) -> str:
         for d in self.dyn_types_of(m):
             x = self.ptr_cmp("==", t, Val(d, "dyntype")).v
             r = x if r == "" else self.scalar("or", [Val(r, "bool"), Val(x, "bool")])
+        if m == "%class:type" and any(ci.node.line in ENUMCLASSES for ci in self.classes.values()):
+            # (an enum class as a value, its EnumType object or a flag class's _FlagType object, is
+            # a class, as CPython's EnumType derives from type: the template's predicate, which
+            # takes the specializations boxed after this test too (#1927))
+            for k in [c for c in ["enum$EnumType", "enum$_FlagType"] if c in self.tmpl]:
+                x = self.dyn_call(self.dyn_dispatcher("isinstance." + k, [DYN], "bool", k), [v]).v
+                r = x if r == "" else self.scalar("or", [Val(r, "bool"), Val(x, "bool")])
     return r if r != "" else "false"
 
 
@@ -2866,7 +2874,9 @@ def gen_dyn_isinst_types(self, c: Node) -> list[str]:
 def gen_dyn_seq_types(self) -> list[str]:
     # the boxes of an Any subject that a sequence pattern takes, as isinstance() of list, tuple
     # and range tests them (dyn_isinst_types): a list's, a tuple's, a NamedTuple's object (which
-    # is a tuple) and a range's; a str, a dict, a number or another object is no sequence to it.
+    # is a tuple), a range's and an object of lib's deque (whose CPython type is a sequence to a
+    # pattern too, but for a subclass's that reads its items otherwise: dyn_seq_regular); a str, a
+    # dict, a number or another object is no sequence to it.
     # An object of a class deriving from collections.abc.Sequence would be: such a program's
     # sequence patterns of Any subjects are rejected
     for c in self.classes:
@@ -2878,12 +2888,66 @@ def gen_dyn_seq_types(self) -> list[str]:
     if RANGEC in self.classes:
         self.dyn_class_type(RANGEC)
         ts.append(RANGEC)
+    if dyn_xdeque(self, "collections$deque"):
+        ts.append("collections$deque")  # (its specializations' objects, and its subclasses', as isinstance() tests them)
     return ts
+
+
+def dyn_seq_irregular(self, c: str) -> bool:
+    # is c a class deriving from lib's deque that defines its own __len__, __iter__ or __getitem__:
+    # CPython unpacks a sequence pattern's subject through its iterator after taking its len()
+    # (UNPACK_SEQUENCE, UNPACK_EX), where a pattern of an Any subject reads items by index, which
+    # lib's own methods alone keep the same. Such an object is no sequence to that pattern
+    # (dyn_seq_regular), as on a program that holds no deque. A template of the program (class
+    # D(deque)) is such a class too: its specializations, made as later code is compiled, are
+    if c not in self.classes or dyn_xdeque(self, c):
+        return False
+    x = self.classes[c].base
+    while x in self.classes and not dyn_xdeque(self, x):
+        x = self.classes[x].base
+    if x not in self.classes:
+        return False
+    ms = self.classes[c].methods
+    for k in ["__len__", "__iter__", "__getitem__"]:
+        if k in ms and not lib_source(ms[k].node.line, self.libdir, "collections/__init__.py"):
+            return True
+    return False
+
+
+def gen_dyn_seq_regular(self, v: Val) -> str:
+    # i1: is box v's object, where it derives from lib's deque, of a class whose items a sequence
+    # pattern reads (dyn_seq_irregular), as dispatcher @dyn.seqread answers for each boxed class;
+    # "" where the program has no class that is not (its classes and templates are declared before
+    # any code is compiled; a template's specializations are what the dispatcher's cases test)
+    for c in self.classes:
+        if dyn_seq_irregular(self, c):
+            return self.dyn_call(self.dyn_dispatcher("seqread", [DYN], "bool", ""), [v]).v
+    return ""
+
+
+def dyn_isinst_held(self, v: Val, c: Node) -> Val:
+    # isinstance(v, c) of a dyn v and a c that may hold a class as a value (an Any value, an item
+    # of a list[Any], type(y), a class object): whether v's class is c's or derives from it, as
+    # issubclass(type(v), c) answers (#1957). c is evaluated after v; a value that holds no class
+    # raises isinstance()'s TypeError, and a tuple held as an Any value its NotImplementedError
+    # (class_value_held)
+    o = self.expr(c, "")
+    if o.t != "dyn":
+        o = self.dyn_box(o)  # (a class value: as an Any value holds it)
+    self.unwrap(self.class_value_held(o), "TypeError: isinstance() arg 2 must be a type, a tuple of types, or a union")
+    klass = self.refl_type_value(v)
+    if any(ci.node.line in ENUMCLASSES for ci in self.classes.values()):
+        return self.dyn_class_issub(klass, self.vnode(o))  # (which may be an enum class: class_values.py)
+    return self.class_value_issub(self.dyn_class_object(klass), self.vnode(o))
 
 
 def gen_dyn_isinst(self, v: Val, c: Node) -> Val:
     # isinstance(v, c) for a dyn v
     ts = self.dyn_isinst_types(c)
+    if "" in ts and c.kind != "tuple" and not (c.kind == "binop" and c.s == "|") and self.dyn_policy(self.line):
+        ct = unopt(self.dry(c))
+        if ct == "dyn" or is_clsval(ct):
+            return dyn_isinst_held(self, v, c)
     if "" in ts:
         self.err("isinstance() of an Any value is only supported with builtin types, classes, None and tuples of them")
     if len(ts) > 0 and ts[-1] == NOTYPE:
@@ -3207,11 +3271,109 @@ def gen_dyn_arith(self, op: str, a: Val, b: Val, inplace: bool = False) -> Val:
         # a promoting accumulator stays typed even past int64. ** may give a float,
         # and & | ^ of two bools a bool)
         return self.arith(op, pa, pb)
+    if op == "|" and not inplace and (a.t == DYN) != (b.t == DYN):
+        # (a dict that no Any value holds: see dyn_dict_or)
+        d = b if a.t == DYN else a
+        t = self.rec_type(d.t)
+        if is_dict(t) and self.dyn_boxable(t) != "" and not dyn_items_dict(self, t) and self.curfn.mod == "_pystachy_mappingproxy" and lib_source(self.curfn.node.line, self.libdir, "_pystachy_mappingproxy.py"):
+            # (the dict of lib's mapping proxy, of items that no Any value's dict can hold, a
+            # dict[str, list[str]]: its | with an Any operand, which a boxed proxy makes a case of
+            # every | of Any values, raises NotImplementedError where it runs, rather than rejecting
+            # | on every Any value of the program (#1945))
+            self.raise_("NotImplementedError", self.sconst(f"| of a mapping proxy and an Any value is not supported here: {self.dyn_boxable(t)}"))
+            return Val("undef", DYN)
+        if a.t == DYN and self.drying == 0 and dyn_dict_converts(self, b):
+            return dyn_dict_or_right(self, a, b)
+        if a.t == DYN:
+            b = dyn_dict_or(self, a, b, True)
+        else:
+            a = dyn_dict_or(self, b, a, False)
     x = self.dyn_box(a)
     y = self.dyn_box(b)
     suffix = ".promote" if self.int_policy(self.line) else ""
     f = self.dyn_dispatcher(("i" if inplace else "") + "op" + str(BINOPS[op]) + suffix, [DYN, DYN], DYN, BINDUNDERS[op])
     return self.dyn_call(f, [x, y])
+
+
+# the DynTypes of the builtin types whose | never keeps its other operand (dyn_dict_or)
+KEEPS_NO_OPERAND: list[str] = ["pys_dyntype_none", "pys_dyntype_bool", "pys_dyntype_int", "pys_dyntype_bigint", "pys_dyntype_float",
+                               "pys_dyntype_str", "pys_dyntype_list", "pys_dyntype_intlist", "pys_dyntype_biglist", "pys_dyntype_tuple",
+                               "pys_dyntype_set", "pys_dyntype_frozenset", "pys_dyntype_dict"]
+
+
+def dyn_dict_converts(self, d: Val) -> bool:
+    # is d a dict that no Any value holds, whose items | gives Any values (dyn_dict_or)
+    t = self.rec_type(d.t)
+    return self.dyn_boxable(t) != "" and dyn_items_dict(self, t)
+
+
+def dyn_dict_or(self, o: Val, d: Val, right: bool) -> Val:
+    # dict d, the other operand of | to Any value o (d on the right of it, or on the left), as an
+    # Any value can hold it, where its layout is no Any value's (a dict[str, int], which typed code
+    # shares): CPython's dict | passes d itself only to o's own method (its __ror__, or its __or__
+    # where d is on the right). Where o is of a builtin type whose | keeps no operand (a dict's
+    # makes a new dict, the others raise TypeError) or of a builtin type that lib writes in Python
+    # (OPAQUE), the operation runs on a new dict of d's items as Any values (dyn_items_dict),
+    # which gives the same result: on the left, d is copied before the merge reads o, as CPython's
+    # copies it, and a value that is no mapping reads no item. An object of another class, whose
+    # method would get the copy and not d, raises NotImplementedError where it runs; so does a
+    # mapping proxy with d on its right, whose merge reads d's items one by one (dyn_dict_or_right,
+    # where a key's __eq__ may change d), which the copy would not see. So a boxed class's | that
+    # takes such a dict, as MappingProxyType's does, no longer rejects | on every Any value (#1945)
+    t = self.rec_type(d.t)
+    why = self.dyn_boxable(t)
+    if not dyn_dict_converts(self, d):
+        return d  # (it boxes as it is, or is rejected where it does)
+    if self.drying == 0:
+        ot = Val(self.dyn_typeof(o), "dyntype")
+        r = ""
+        for k in KEEPS_NO_OPERAND:
+            x = self.ptr_cmp("==", ot, Val(self.rtdata(k), "dyntype")).v
+            r = x if r == "" else self.scalar("or", [Val(r, "bool"), Val(x, "bool")])
+        # (a template's specializations by its predicate, which takes those boxed later too)
+        own = [c for c, ci in self.classes.items() if opaque_class(ci, self.libdir) and ci.origin == "" and (c in self.tmpl or c in self.dynclasses) and not (right and ci.mod == "_pystachy_mappingproxy")]
+        if len(own) > 0:
+            r = self.scalar("or", [Val(r, "bool"), Val(self.dyn_test(o, own), "bool")])
+        self.guard(self.scalar("xor", [Val(r, "bool"), Val("true", "bool")]),
+                   f"NotImplementedError: | of a {typestr(t)} and an object held as an Any value is not supported here: {why}")
+    return boxed_dict_items(self, Val(d.v, t))
+
+
+def dyn_dict_or_right(self, o: Val, d: Val) -> Val:
+    # o | d of Any value o and a dict d that no Any value holds (dyn_dict_converts) on its right.
+    # Where o holds a dict, CPython's dict | copies it and sets d's items in the copy one by one,
+    # each read where the merge reaches it (dict_merge), so that what a key's __eq__ changes in d
+    # during the merge is seen: so does the merge here, of d itself, its items boxed as they are
+    # set. Another o is dyn_dict_or's
+    t = self.rec_type(d.t)
+    line = self.line
+    live = self.label()
+    rest = self.label()
+    end = self.label()
+    ot = Val(self.dyn_typeof(o), "dyntype")
+    self.cbr(self.ptr_cmp("==", ot, Val(self.rtdata("pys_dyntype_dict"), "dyntype")).v, live, rest)
+    self.place(live)
+    u = self.dyn_payload(o, "dict[dyn,dyn]")
+    r = self.expr(mk("call", "", line, [mk("attr", "copy", line, [self.vnode(u)])]), "dict[dyn,dyn]")
+    key = made_var("__pys_or_key", line)
+    val = made_var("__pys_or_value", line)
+    pair = mk("tuple", "", line, [key, val])
+    items = mk("call", "", line, [mk("attr", "items", line, [self.vnode(Val(d.v, t))])])
+    self.listcomp(mk("listcomp", "", line, [pair, pair, items]), "dict[dyn,dyn]", "", r.v, None, "dict")
+    x = self.dyn_box(r)
+    done = self.cur
+    self.br(end)
+    self.place(rest)
+    suffix = ".promote" if self.int_policy(self.line) else ""
+    f = self.dyn_dispatcher("op" + str(BINOPS["|"]) + suffix, [DYN, DYN], DYN, BINDUNDERS["|"])
+    y = self.dyn_call(f, [o, self.dyn_box(dyn_dict_or(self, o, d, True))])
+    other = self.cur
+    self.br(end)
+    self.place(end)
+    ph = Ins("phi", DYN, "")
+    self.incoming(ph, x.v, done)
+    self.incoming(ph, y.v, other)
+    return Val(self.phi(ph), DYN)
 
 
 def gen_dyn_unary(self, op: str, v: Val) -> Val:
@@ -3230,6 +3392,8 @@ def gen_dyn_compare(self, op: str, a: Val, b: Val) -> Val:
     pb = self.dyn_proven_int(b)
     if pa.t != "" and pb.t != "":
         return self.num_cmp(op, pa, pb)  # (ints, or a bool and an int: compared as ints)
+    if (op == "==" or op == "!=") and (a.t == DYN) != (b.t == DYN) and dyn_dict_converts(self, b if a.t == DYN else a):
+        return dyn_dict_compare(self, op, a, b)  # (a dict that no Any value holds)
     x = self.dyn_box(a)
     y = self.dyn_box(b)
     if op == "==" or op == "!=":
@@ -3237,6 +3401,87 @@ def gen_dyn_compare(self, op: str, a: Val, b: Val) -> Val:
         return self.num_cmp("!=", r, Val("0", "int"))
     r = Val(self.rt("pys_dyn_cmp", "i64", [f"ptr {x.v}", f"ptr {y.v}", f"i64 {CMPOPS[op]}"]), "int")
     return self.num_cmp("!=", r, Val("0", "int"))
+
+
+def dyn_dict_compare(self, op: str, a: Val, b: Val) -> Val:
+    # a == b (or !=) of an Any value and a dict d whose layout is no Any value's (a dict[str, int],
+    # which typed code shares) but whose items an Any value's dict can hold (dyn_dict_converts).
+    # Where the Any value is a dict, the two are compared in place, item by item, each in its own
+    # layout (dict_pair_eq), as CPython's dict_equal compares them: what a value's __eq__ changes
+    # in either during the comparison is seen. Else a new dict of d's items as Any values is
+    # compared in d's place: a builtin value's comparison with a dict reads neither, and one of
+    # lib's classes' comparison methods (an OrderedDict's, a Counter's) reads the new dict as it
+    # reads d, but what a value's __eq__ changes in d during that comparison is not seen. An
+    # object whose class has a comparison method of the program's own, which would get the new
+    # dict and not d itself, raises NotImplementedError where it runs (dyn_lib_compared)
+    if self.drying > 0:
+        return Val("false", "bool")
+    left = a.t != DYN
+    o = b if left else a
+    d = a if left else b
+    t = self.rec_type(d.t)
+    d = Val(d.v, t)
+    ot = Val(self.dyn_typeof(o), "dyntype")
+    here = self.label()
+    other = self.label()
+    end = self.label()
+    ph = Ins("phi", "bool", "")
+    self.cbr(self.ptr_cmp("==", ot, Val(self.dyn_type("dict[dyn,dyn]"), "dyntype")).v, here, other)
+    self.place(here)
+    od = self.dyn_payload(o, "dict[dyn,dyn]")
+    r = self.dict_pair_eq(op, d, od) if left else self.dict_pair_eq(op, od, d)
+    self.incoming(ph, r.v, self.cur)
+    self.br(end)
+    self.place(other)
+    check = self.label()
+    copy = self.label()
+    self.cbr(dyn_type_flag(self, ot, DF_X), check, copy)  # (an object whose class has comparison methods: only a class's DynType has DF_X)
+    self.place(check)
+    roots, over = dyn_lib_compared(self)
+    ok = self.dyn_test(o, roots)
+    if len(over) > 0:
+        ok = self.scalar("and", [Val(ok, "bool"), Val(self.scalar("xor", [Val(self.dyn_test(o, over), "bool"), Val("true", "bool")]), "bool")])
+    self.guard(self.scalar("xor", [Val(ok, "bool"), Val("true", "bool")]),
+               f"NotImplementedError: {op} of a {typestr(t)} and an object held as an Any value whose class has a comparison method of its own is not supported: {self.dyn_boxable(t)}")
+    self.br(copy)
+    self.place(copy)
+    c = boxed_dict_items(self, d)
+    r = self.dyn_compare(op, c, b) if left else self.dyn_compare(op, a, c)
+    self.incoming(ph, r.v, self.cur)
+    self.br(end)
+    self.place(end)
+    return Val(self.phi(ph), "bool")
+
+
+def dyn_lib_compared(self) -> tuple[list[str], list[str]]:
+    # the classes whose every comparison method for a value of another type (dyn_xmethod) is one
+    # of lib's own (or a NamedTuple's, which has none), the first of each line of bases, which
+    # reads its other operand and keeps no reference to it; and those of their subclasses with a
+    # comparison method of the program's own, the first of each line too (dyn_dict_compare): a
+    # template's classes are its specializations' and their subclasses' (dyn_under)
+    safe: list[str] = []
+    mine: list[str] = []
+    for c, ci in self.classes.items():
+        if ci.origin != "" or ci.exc != "":
+            continue
+        ms = [m for m in XCMP if self.dyn_xmethod(c, m)]
+        if len(ms) == 0:
+            if c in self.nts:
+                safe.append(c)  # (a NamedTuple's objects compare as tuples, which no dict equals)
+            continue
+        if all(lib_file(ci.methods[m].node.line, self.libdir) for m in ms):
+            safe.append(c)
+        else:
+            mine.append(c)
+    roots = [c for c in safe if not any(s != c and dyn_under(self, c, s) for s in safe)]
+    over = [c for c in mine if any(dyn_under(self, c, s) for s in roots)]
+    over = [c for c in over if not any(s != c and dyn_under(self, c, s) for s in over)]
+    return roots, over
+
+
+def dyn_under(self, c: str, base: str) -> bool:
+    # is class c base or derived from it, where base may be a class template (isinstance)
+    return self.derives(c, base) or self.tmpl_derives(c, base)
 
 
 def gen_dyn_cmp2(self, op: str, a: Val, b: Val) -> Val:
@@ -3510,6 +3755,34 @@ def sequence_index(self, o: Val, k: Val) -> Val:
     return Val(self.phi(ph), DYN)
 
 
+def dyn_type_text(self, o: Val, key: str) -> None:
+    # the body of module (qualname): type(o).__module__ (__qualname__), its class's from the
+    # DynRefl its DynType holds (dyn_type_words), else a builtin type's: builtins (the name its
+    # DynType holds)
+    typ = self.dyn_typeof(o)
+    rec = Val(self.mload("%ptr", self.maddr("dyntype", typ, "7")), "%ptr")
+    cls = self.label()
+    other = self.label()
+    self.cbr(self.num_cmp("!=", Val(self.scalar_cast("ptrtoint", rec, "int"), "int"), Val("0", "int")).v, cls, other)
+    self.place(cls)
+    self.ret_(Val(self.mload("str", self.maddr("%ptr", rec.v, "1" if key == "module" else "0")), "str"))
+    self.place(other)
+    if key == "module":
+        self.ret_(Val(self.sconst("builtins"), "str"))
+    elif any(is_callable(t) for t in self.dynfuncs):
+        # (a Callable's, the type's of what it was made from: refl_callable_type)
+        self.ret_(Val(self.mload("str", self.maddr("dyntype", self.refl_callable_type(o), "2", True)), "str"))
+    else:
+        self.ret_(self.dyn_type_name(o))
+
+
+def dyn_refl_word(self, typ: str) -> Val:
+    # the address of the DynRefl that DynType typ holds (dyn_type_words), as an int: 0 for
+    # runtime.c's DynTypes and others that hold none
+    rec = Val(self.mload("%ptr", self.maddr("dyntype", typ, "7")), "%ptr")
+    return Val(self.scalar_cast("ptrtoint", rec, "int"), "int")
+
+
 def gen_dyn_type_module(self, v: Val) -> Val:
     # type(v).__module__: its class's module (module), "builtins" for the builtin types'
     return self.dyn_call(self.dyn_dispatcher("module", [DYN], "str", "__module__"), [v])
@@ -3614,6 +3887,9 @@ def gen_dyn_body(self, key: str) -> None:
     if key == "typevalue":
         self.refl_dynamic_type(o)
         return
+    if key == "callabletype":
+        self.refl_callable_dyntype(o)
+        return
     if key == "standin":
         dyn_standin_index(self, o)
         return
@@ -3625,9 +3901,6 @@ def gen_dyn_body(self, key: str) -> None:
         return
     if key == "vars" or key == "vars.attr":
         dyn_vars_body(self, o, key == "vars.attr")
-        return
-    if key == "isdataclass":
-        dyn_is_dataclass_body(self, o)
         return
     if key == "sametype":
         # Physical descriptors of one generic Python class remain different:
@@ -3641,40 +3914,68 @@ def gen_dyn_body(self, key: str) -> None:
         self.place(hit)
         self.ret_(Val("true", "bool"))
         self.place(rest)
-        for origin in self.tmpl:
-            classes = [c for c in self.dynclasses if self.tmpl_of(c) == origin]
-            if len(classes) < 2:
-                continue
-            matches: list[Val] = []
-            for operand in ps:
-                match = "false"
-                for c in classes:
-                    eq = self.ptr_cmp("==", operand, Val(self.dyntypes[c], "dyntype"))
-                    match = self.scalar("or", [Val(match, "bool"), eq])
-                matches.append(Val(match, "bool"))
-            next_origin = self.label()
-            self.cbr(self.scalar("and", matches), hit, next_origin)
-            self.place(next_origin)
+        # A class's DynTypes (its template's specializations) share its DynRefl (dyn_type_words);
+        # runtime.c's hold none, and an operand may be null (no DynType)
+        known = self.label()
+        miss = self.label()
+        both = self.scalar("and", [self.ptr_cmp("!=", o, Val("null", "dyntype")), self.ptr_cmp("!=", ps[1], Val("null", "dyntype"))])
+        self.cbr(both, known, miss)
+        self.place(known)
+        ra = dyn_refl_word(self, o.v)
+        rb = dyn_refl_word(self, ps[1].v)
+        self.ret_(Val(self.scalar("and", [self.num_cmp("!=", ra, Val("0", "int")), self.num_cmp("==", ra, rb)]), "bool"))
+        self.place(miss)
         self.ret_(Val("false", "bool"))
         return
-    if key.startswith("isinstance.") or key == "isnamedtuple":
-        # A template's specializations share its Python class but not its payload
-        # layout. Only inspect immutable descriptor metadata here. In particular,
-        # do not ask typevalue() about unrelated values with unsupported reflection.
-        # isnamedtuple: the NamedTuple classes boxed, namedtuple()'s specializations too
-        classes = [c for c in self.dynclasses if (c in self.nts if key == "isnamedtuple" else self.tmpl_of(c) == dunder)]
-        if len(classes) == 0:
+    if key == "enumclass" or key == "enumbox" or key == "enumsubv" or key.startswith("enumsub."):
+        dyn_enum_class_issub(self, key, o, ps)
+        return
+    if key.startswith("isinstance."):
+        # A template's specializations share its Python class but not its payload layout: the
+        # DynRefl their DynTypes hold (dyn_type_words). An object of a class that derives from
+        # one (Sub(Box), IntBox(GBox[int])) is an instance of the template too, as typed code's
+        # tmpl_derives says: the box's DynType and its bases (DynType.base, which pys_dyn_isa's
+        # derives follows) are searched for the template's DynRefl. Only immutable descriptor
+        # metadata is read here; in particular not typevalue() of an unrelated value.
+        if enum_type_of(self, dunder) != dunder:
+            # (lib's _FlagType, whose specializations' DynRefl is EnumType's (#1974): its objects
+            # are the boxes of its specializations' DynTypes, as no class derives from it)
+            ftype = Val(self.dyn_typeof(o), "dyntype")
+            for c in [x for x in self.dynclasses if x in self.classes and self.classes[x].origin == dunder]:
+                fhit = self.label()
+                fmiss = self.label()
+                self.cbr(self.ptr_cmp("==", ftype, Val(self.dyntypes[c], "dyntype")).v, fhit, fmiss)
+                self.place(fhit)
+                self.ret_(Val("true", "bool"))
+                self.place(fmiss)
             self.ret_(Val("false", "bool"))
             return
-        typ = self.dyn_typeof(o)
-        cid = Val(self.mload("int", self.maddr("dyntype", typ, "3")), "int")
+        want = Val(self.scalar_cast("ptrtoint", Val(dyn_refl(self, dunder), "%ptr"), "int"), "int")
+        start = Val(self.dyn_typeof(o), "dyntype")
+        entry = self.cur
+        head = self.label()
+        step = self.label()
+        nxt = self.label()
         hit = self.label()
         miss = self.label()
-        self.switch(cid, [str(self.ocls[c]) for c in classes], [hit for _ in classes], miss)
+        self.br(head)
+        self.place(head)
+        walk = Ins("phi", "dyntype", "")
+        self.incoming(walk, start.v, entry)
+        t = Val(self.phi(walk), "dyntype")
+        self.cbr(self.ptr_cmp("==", t, Val("null", "dyntype")).v, miss, step)
+        self.place(step)
+        self.cbr(self.num_cmp("==", dyn_refl_word(self, t.v), want).v, hit, nxt)
+        self.place(nxt)
+        self.incoming(walk, self.mload("dyntype", self.maddr("dyntype", t.v, "4")), self.cur)
+        self.br(head)
         self.place(hit)
         self.ret_(Val("true", "bool"))
         self.place(miss)
         self.ret_(Val("false", "bool"))
+        return
+    if key == "module" or key == "qualname":
+        dyn_type_text(self, o, key)
         return
     if key.startswith("pairkey."):
         # Each raw key slot travels with its wide-int companion. The callback
@@ -3698,6 +3999,36 @@ def gen_dyn_body(self, key: str) -> None:
         self.place(hit)
         self.ret_(Val("1", "int"))
         return
+    if key == "seqread":
+        # (no class's own operation: false for each boxed class that a sequence pattern takes as
+        # no sequence (dyn_seq_irregular), whose own DynType a subclass's does not share; true else)
+        for c in [x for x in self.dynclasses if dyn_seq_irregular(self, x)]:
+            hit = self.label()
+            nxt = self.label()
+            self.cbr(self.ptr_cmp("==", Val(self.dyn_typeof(o), "dyntype"), Val(self.dyntypes[c], "dyntype")).v, hit, nxt)
+            self.place(hit)
+            self.ret_(Val("false", "bool"))
+            self.place(nxt)
+        self.ret_(Val("true", "bool"))
+        return
+    if key.startswith("ntunpack."):
+        # (no class's own operation: CPython's ValueError where a sequence pattern of the key's
+        # items besides any star (".star") unpacks the fields of an object whose class's __len__
+        # let it match (nt_unpack_misfits); true else)
+        spec = key[len("ntunpack.") :]
+        star = spec.endswith(".star")
+        n = int(spec[: -len(".star")] if star else spec)
+        for c in nt_unpack_misfits(self, self.dynclasses, n, star):
+            hit = self.label()
+            nxt = self.label()
+            self.cbr(self.ptr_cmp("==", Val(self.dyn_typeof(o), "dyntype"), Val(self.dyntypes[c], "dyntype")).v, hit, nxt)
+            self.place(hit)
+            k = len(self.classes[c].fields)
+            more = f"at least {n}" if star else f"{n}"
+            self.raise_("ValueError", self.sconst(f"too many values to unpack (expected {n})" if k > n else f"not enough values to unpack (expected {more}, got {k})"))
+            self.place(nxt)
+        self.ret_(Val("true", "bool"))
+        return
     if key == "ntfields":
         # (no class's own operation: each NamedTuple class's case, then any other value itself)
         for c in [x for x in self.dynclasses if x in self.nts]:
@@ -3718,6 +4049,8 @@ def gen_dyn_body(self, key: str) -> None:
         # does not define, as CPython's tuple methods give them: such an operand runs as that tuple
         o = dyn_nt_tuple(self, o, own)
         ps[0] = o
+    if key == "reversed":
+        dyn_nt_len_reversed(self, f, o)
     t = Val(self.dyn_typeof(o), "dyntype")
     if key in ["get.__name__", "get.__qualname__", "get.__module__"]:
         hit = self.label()
@@ -3732,15 +4065,18 @@ def gen_dyn_body(self, key: str) -> None:
         self.ret_(self.dyn_box(Val(self.mload("str", self.maddr("%ptr", rec.v, word)), "str")))
         self.place(miss)
         dyn_function_names(self, key, o)
+        dyn_enum_class_names(self, key, t)
     if (key.startswith("get.") or key.startswith("has.") or key.startswith("call.")) and key not in ["get.__name__", "get.__qualname__", "get.__module__"]:
         dyn_class_members(self, f, key, o, ps[1:])
+        dyn_enum_class_members(self, key, o)
     arith = (key.startswith("op") or key.startswith("iop")) and dunder != ""
     r = "__r" + dunder[2:] if arith else ""
     # the case of the receiver's class, by one switch on its DynType's class id (field 3: a class's
     # dense O<id>, which its DynType holds, or -1 for a builtin or function DynType, which takes
     # the rest), which LLVM can make a jump table, rather than a comparison with each class's
     # DynType in turn (#799). A subclass has a DynType of its own, so its case is exact too
-    arms = [x for x in self.dynclasses if self.dyn_supports(x, key, dunder, len(ps) - 1)]
+    own_classes = dyn_own_classes(self)
+    arms = [x for x in own_classes if self.dyn_supports(x, key, dunder, len(ps) - 1)]
     labels = [self.label() for x in arms]
     rest = self.label()
     if len(arms) > 0:
@@ -3754,7 +4090,7 @@ def gen_dyn_body(self, key: str) -> None:
             # (CPython's binary_op1 runs first the reflected method of a right operand of a strict
             # subclass, where it is that subclass's own and not c's)
             cm = self.classes[c].methods
-            for s in [x for x in self.dynclasses if x != c and self.derives(x, c) and r in self.classes[x].methods and (r not in cm or self.classes[x].methods[r] is not cm[r])]:
+            for s in [x for x in own_classes if x != c and self.derives(x, c) and r in self.classes[x].methods and (r not in cm or self.classes[x].methods[r] is not cm[r])]:
                 self.dyn_reflected(f, s, r, o, ps[1], "true")
             if c == COMPLEXC:
                 # (lib's complex takes numbers only: CPython's returns NotImplemented for an object of
@@ -3768,7 +4104,7 @@ def gen_dyn_body(self, key: str) -> None:
     if arith:
         # the reflected operation of the right operand's class (b.__radd__(a)), where a's has
         # none and is of another type (not of the same class, nor str for %, which formats b)
-        for c in [x for x in self.dynclasses]:
+        for c in own_classes:
             if r not in self.classes[c].methods:
                 continue
             ok = "true"
@@ -3799,6 +4135,21 @@ def gen_dyn_body(self, key: str) -> None:
     if ntarith:
         ps = dyn_nt_operands(self, key, own, ps)
     self.dyn_fallback(f, key, ps)
+
+
+def dyn_own_classes(self) -> list[str]:
+    # the boxed classes that a box's object may be an object of itself: not an enum class without
+    # members (lib's Enum and Flag among them), whose DynType is boxed only as the base of its
+    # members' classes', as neither CPython nor Pystachy makes an object of it. Its methods, which
+    # may read what only a class with members has (a flag's _flag_type_), are no case (#1939)
+    if "enum$Enum" not in self.classes:
+        return self.dynclasses
+    out: list[str] = []
+    for c in self.dynclasses:
+        g = c[: c.rfind("$") + 1] + "_pys_enum_" + c[c.rfind("$") + 1 :]
+        if not self.derives(c, "enum$Enum") or g in self.gtypes or g in self.mvars:
+            out.append(c)
+    return out
 
 
 def nt_operand(self, key: str) -> str:
@@ -3873,6 +4224,27 @@ def dyn_nt_tuple(self, v: Val, own: str) -> Val:
     self.incoming(ph, fields.v, got)
     self.incoming(ph, v.v, kept)
     return Val(self.phi(ph), DYN)
+
+
+def dyn_nt_len_reversed(self, f: FnInfo, o: Val) -> None:
+    # reversed() of a boxed NamedTuple whose class defines __len__ but not __reversed__ (nor
+    # __getitem__, which a NamedTuple may not define here): CPython's sequence protocol, as tuple
+    # has no __reversed__. It takes that __len__ once (len()'s checks: a negative one raises), then
+    # reads the tuple's items from n - 1 down; where n is past the fields, the first read raises
+    # the IndexError that ends it, so it yields none
+    for c in [x for x in self.dynclasses if x in self.nts and "__len__" in self.classes[x].methods and "__reversed__" not in self.classes[x].methods and "__getitem__" not in self.classes[x].methods]:
+        hit = self.label()
+        nxt = self.label()
+        self.cbr(self.ptr_cmp("==", Val(self.dyn_typeof(o), "dyntype"), Val(self.dyntypes[c], "dyntype")).v, hit, nxt)
+        self.place(hit)
+        n = self.dyn_len(o)
+        fields = self.dyn_call(self.dyn_dispatcher("ntfields", [DYN], DYN, ""), [o])
+        within = self.num_cmp("<=", n, Val(str(len(self.classes[c].fields)), "int"))
+        m = Val(self.select(within.v, n, Val("0", "int")), "int")
+        line = self.line
+        head = self.expr(mk("slice", "", line, [self.vnode(fields), mk("int", "0", line, []), self.vnode(m)]), "")
+        self.dyn_return(f, self.dyn_call(self.dyn_dispatcher("reversed", [DYN], DYN, "__reversed__"), [head]))
+        self.place(nxt)
 
 
 def dyn_nt_fields_arm(self, f: FnInfo, c: str, x: Val) -> None:
@@ -3972,6 +4344,151 @@ def dyn_bound_call(self, f: FnInfo, key: str, ft: str, o: Val, args: list[Val]) 
     shape = key[len("callv.") :]
     call = self.dyn_dispatcher(f"call.{m}.{shape}", [DYN] * (len(args) + 1), DYN, m)
     self.dyn_return(f, self.dyn_call(call, [recv] + args))
+
+
+def dyn_enum_class_issub(self, key: str, o: Val, ps: list[Val]) -> None:
+    # An enum class held as an Any value is its EnumType object (a _FlagType's, of a flag class),
+    # one specialization's for each enum class (#1927). enumclass: whether box o holds one;
+    # enumbox: its enum class's class box, as isinstance()'s second argument reads it, else o
+    # itself (#1940); enumsub.<c>: whether its enum class derives from class c (builtins.<b>: builtin class b,
+    # a name no class of the program has); enumsubv:
+    # from the class object box a1 holds, a class's record or an enum class's EnumType object,
+    # where another value is no class (CPython's TypeError)
+    t = Val(self.dyn_typeof(o), "dyntype")
+    views = [c for c in self.dynclasses if self.enum_view_class(c) != ""]
+    for x in views:
+        e = self.enum_view_class(x)
+        hit = self.label()
+        rest = self.label()
+        self.cbr(self.ptr_cmp("==", t, Val(self.dyntypes[x], "dyntype")).v, hit, rest)
+        self.place(hit)
+        if key == "enumclass":
+            self.ret_(Val("true", "bool"))
+        elif key == "enumbox":
+            self.ret_(self.refl_class_value(e))
+        elif key == "enumsubv":
+            dyn_enum_class_issub_value(self, e, views, o, ps[1])
+        else:
+            self.ret_(Val("true" if enum_class_derives(self, e, key[len("enumsub."):]) else "false", "bool"))
+        self.place(rest)
+    self.ret_(o if key == "enumbox" else Val("false", "bool"))
+
+
+def enum_class_derives(self, e: str, target: str) -> bool:
+    # does enum class e derive from class target (builtins.<b>: builtin class b), as CPython's
+    # does: an IntEnum's or IntFlag's from int, a StrEnum's from str (class_value_chain's records),
+    # and an enum class of int or str and Enum from neither IntEnum, StrEnum nor ReprEnum
+    if target == "builtins.object":
+        return True
+    if target == "builtins.int" or target == "builtins.str":
+        kinds = ["enum$IntEnum", "enum$IntFlag"] if target == "builtins.int" else ["enum$StrEnum"]
+        return any(k in self.classes and self.derives(e, k) for k in kinds)
+    return not target.startswith("builtins.") and self.derives(e, target) and target not in enum_mixin_hidden(self, e)
+
+
+def enum_mixin_hidden(self, e: str) -> list[str]:
+    # the classes that the compiler puts between an enum class of int or str and Enum (class
+    # C(int, Enum) or C(str, Enum), which the loader derives from lib/enum.py's _IntMixin or
+    # _StrMixin): the mixin, IntEnum or StrEnum, and ReprEnum, none of which CPython's C derives
+    # from (typed isinstance() of a member and one of them is a compile-time error, expressions.py)
+    for m in ["enum$_IntMixin", "enum$_StrMixin"]:
+        if m in self.classes and self.derives(e, m):
+            return [k for k in self.classes if self.derives(m, k) and not self.derives("enum$Enum", k)]
+    return []
+
+
+def dyn_enum_class_issub_value(self, e: str, views: list[str], o: Val, a: Val) -> None:
+    # issubclass() of enum class e, whose EnumType object box o holds, and the class object box
+    # a holds: a class's record (of e's builtin bases', int's, str's and object's), or an enum
+    # class's EnumType object (e's own: an enum class with members has no subclass)
+    at = Val(self.dyn_typeof(a), "dyntype")
+    rec = self.label()
+    other = self.label()
+    self.cbr(self.ptr_cmp("==", at, Val(self.rtdata("pys_dyntype_type"), "dyntype")).v, rec, other)
+    self.place(rec)
+    k = Val(boxed_class_record(self, a, "type[object]"), "type[object]")
+    out = Val("false", "bool")
+    # (and the records of the enum classes without members that e derives from, Enum's among
+    # them, whose class objects are records: not those an enum class of int or str and Enum
+    # derives from only here, enum_mixin_hidden)
+    hidden = enum_mixin_hidden(self, e)
+    bases = [self.refl_record(b) for b in self.class_value_bases(e, "enum$Enum") if b != e and b not in hidden]
+    for r in self.class_value_chain(e, "object") + bases:
+        same = self.ptr_cmp("==", k, Val(r, k.t))
+        out = same if out.v == "false" else Val(self.scalar("or", [out, same]), "bool")
+    self.ret_(out)
+    self.place(other)
+    for y in views:
+        hit = self.label()
+        rest = self.label()
+        self.cbr(self.ptr_cmp("==", at, Val(self.dyntypes[y], "dyntype")).v, hit, rest)
+        self.place(hit)
+        self.ret_(self.cmp2("is", o, a))
+        self.place(rest)
+    self.raise_("TypeError", self.sconst("issubclass() arg 2 must be a class, a tuple of classes, or a union"))
+
+
+def dyn_enum_class_members(self, key: str, o: Val) -> None:
+    # C.<name> (key get.<name>) of an enum class C held as an Any value, its EnumType object: a
+    # member or alias of C, as C.<name> reads it in typed code (#1927), where the member can become
+    # an Any value: an IntEnum's, IntFlag's or StrEnum's cannot (dyn_boxable), nor here a flag
+    # class's, and reading one raises NotImplementedError, as boxing it here would reject programs
+    views = [c for c in self.dynclasses if self.enum_view_class(c) != ""]
+    if not key.startswith("get.") or len(views) == 0:
+        return  # (no code: a program without boxed enum classes keeps its dispatchers)
+    name = key[4:]
+    t = Val(self.dyn_typeof(o), "dyntype")
+    for x in views:
+        e = self.enum_view_class(x)
+        if name == "__members__":
+            # (C.__members__: the mappingproxy of C's members by name that C.__members__ gives in
+            # typed code, an object of lib's class; an operation of it whose result cannot become an
+            # Any value, a member of an IntEnum among them, raises where it runs (#1945))
+            hit = self.label()
+            rest = self.label()
+            self.cbr(self.ptr_cmp("==", t, Val(self.dyntypes[x], "dyntype")).v, hit, rest)
+            self.place(hit)
+            self.ret_(self.dyn_box(self.expr(mk("attr", "__members__", self.line, [mk("name", e, self.line, [])]), "")))
+            self.place(rest)
+            continue
+        d = self.classes[e].fdefault.get(name)
+        member = d is not None and d.kind in ["enummember", "enumalias"]
+        # (a name neither C nor its EnumType object has: CPython's AttributeError of the class)
+        missing = d is None and name not in self.classes[e].methods and name not in self.classes[x].ftypes and name not in self.classes[x].methods
+        if not member and not missing:
+            continue
+        hit = self.label()
+        rest = self.label()
+        self.cbr(self.ptr_cmp("==", t, Val(self.dyntypes[x], "dyntype")).v, hit, rest)
+        self.place(hit)
+        why = self.dyn_boxable(e) if member else ""
+        if member and why == "" and "enum$Flag" in self.classes and self.derives(e, "enum$Flag"):
+            # (a flag member as an Any value would compile Flag's operators for an Any operand,
+            # which they do not take: every | of Any values of the program would be rejected)
+            why = "a flag class's members are not supported as Any values"
+        if member and why == "":
+            self.ret_(self.dyn_box(self.class_attr(mk("name", e, self.line, []), name)))
+        elif member:
+            # (no AttributeError, which getattr()'s default would take for a missing name)
+            self.raise_("NotImplementedError", self.sconst(f"reading {own_name(e)}.{name} through an Any value is not supported: {why}"))
+        else:
+            self.raise_("AttributeError", self.sconst(f"type object '{own_name(e)}' has no attribute '{name}'"))
+        self.place(rest)
+
+
+def dyn_enum_class_names(self, key: str, t: Val) -> None:
+    # C.__name__, C.__qualname__ or C.__module__ (key get.<that>) of an enum class C held as an
+    # Any value, its EnumType object (a _FlagType's, of a flag class), whose box's DynType is that
+    # specialization's: C's own names, as C.<that> reads them in typed code (#1927)
+    for x in [c for c in self.dynclasses if self.enum_view_class(c) != ""]:
+        e = self.enum_view_class(x)
+        name = own_name(e) if key == "get.__name__" else self.refl_type_name(e, key[4:])
+        hit = self.label()
+        rest = self.label()
+        self.cbr(self.ptr_cmp("==", t, Val(self.dyntypes[x], "dyntype")).v, hit, rest)
+        self.place(hit)
+        self.ret_(self.dyn_box(Val(self.sconst(name), "str")))
+        self.place(rest)
 
 
 def dyn_function_names(self, key: str, o: Val) -> None:
@@ -4220,7 +4737,7 @@ def gen_dyn_supports(self, c: str, key: str, dunder: str, nargs: int) -> bool:
         if self.derives(c, own) or self.derives(own, c):
             return False
         if dyn_xkind(self, own, dunder):
-            return dyn_xpeer(self, own, c)
+            return dyn_xpeer(self, own, c, dunder)
         method = self.classes[own].methods[dunder]
         canonical = method.ptypes[1] if method.ptypes[1] in self.classes else own
         expected = comparison_layout(self.classes[canonical])
@@ -4283,8 +4800,6 @@ def gen_dyn_supports(self, c: str, key: str, dunder: str, nargs: int) -> bool:
     if key.startswith("callv."):
         return "__call__" in ci.methods and ci.methods["__call__"].bad == ""
     if key == "reversed" and c == RANGEC:
-        return True
-    if key == "module" or key == "qualname":
         return True
     if key == "callable":
         return "__call__" in ci.methods
@@ -4440,8 +4955,27 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         xouter = self.xtry
         self.xtry = attempt
         if dyn_xkind(self, receiver.t, dunder):
-            # (lib's deque or mapping and another of its kind, dyn_xpeer: their items)
-            same = dyn_xequal(self, receiver, x)
+            # (lib's deque or mapping and another of its kind, dyn_xpeer: their items. CPython asks
+            # a subclass on the right first, its reflected method: for lib's deque and a program's
+            # subclass of it that takes that method from lib, x's items come first, with the
+            # reflected operator; one that defines it answers first (dyn_xreflect), and where it
+            # declines, the deque's own method compares its items with x's)
+            first = receiver
+            second = x
+            m = dunder
+            if dyn_xdeque(self, receiver.t) and not dyn_xdeque(self, x.t):
+                reflected = XREFLECT[dunder]
+                if dyn_xdeque_lib(self, x.t, reflected):
+                    first = x
+                    second = receiver
+                    m = reflected
+                elif x.t in self.xobj and dyn_xdefers(self, x.t, reflected):
+                    dyn_xreflect(self, x, receiver, reflected)
+                else:
+                    dyn_xtry_end(self, xouter)
+                    self.ret_(Val("2", "int"))
+                    return
+            same = dyn_xwalk(self, first, second, m) if dyn_xdeque_base(self, first.t) else dyn_xequal(self, first, second)
             dyn_xtry_end(self, xouter)
             self.ret_(Val(self.select(same.v, Val("1", "int"), Val("0", "int")), "int"))
             return
@@ -4519,8 +5053,6 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
             r = self.class_call(mk("name", x.t, line, []), key[5 : key.rfind(".")], an, "")
         else:
             r = self.expr(mk("call", "", line, [mk("attr", key[5 : key.rfind(".")], line, [xn])] + an), "")
-    elif key == "module" or key == "qualname":
-        r = Val(self.sconst(self.refl_type_name(x.t, "__module__" if key == "module" else "__qualname__")), "str")
     elif key == "callable":
         r = Val("true", "bool")
     elif key == "slice":
@@ -4557,6 +5089,19 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         r = Val(self.truth(self.expr(mk("call", "", line, [mk("attr", dunder, line, [xn])] + an), "")), "bool")
     else:
         r = self.expr(mk("call", "", line, [mk("attr", dunder, line, [xn])] + an), "")
+    e = self.enum_view_class(x.t)
+    if e != "" and f.ret == DYN and not self.term and self.dyn_boxable(self.rec_type(r.t)) != "":
+        # (a member that an IntEnum's, StrEnum's or IntFlag's EnumType object gives by a call or a
+        # subscript, which cannot become an Any value: NotImplementedError at run time, as reading
+        # one is (dyn_enum_class_members), not a compile-time error, which would reject every
+        # program that holds the class in Any and calls or subscripts any Any value (#1940))
+        self.raise_("NotImplementedError", self.sconst(f"{dunder} of enum class {own_name(e)} through an Any value is not supported: {self.dyn_boxable(self.rec_type(r.t))}"))
+        return
+    if f.ret == DYN and not self.term and key.startswith("call.") and self.dyn_boxable(self.rec_type(r.t)) != "" and lib_fresh_method(self, x.t, dunder):
+        # (a new list or dict that a lib container's method makes, as its keys() and items() do:
+        # the boxes of its items, as a builtin's fresh result gives them; one whose items the
+        # container still holds, typed containers, remains a NotImplementedError here)
+        r = self.dyn_fresh_items(r)
     self.dyn_return(f, r)
 
 
@@ -4590,6 +5135,10 @@ def dyn_iteration_arm(self, f: FnInfo, key: str, x: Val) -> None:
         caught = self.stop_catch()
         r = self.next_in(x, caught)
         self.place(self.label())
+    elif fm.iters and own:
+        # (an Iterator[T] method returns the list it steps through: call it as a for loop does,
+        # since calling it as a value is rejected, see iter_ret)
+        r = self.protocol(x, method, [])
     else:
         r = self.expr(mk("call", "", self.line, [mk("attr", method, self.line, [self.vnode(x)])]), "")
     if key in ["iter", "reversed"] and fm.iters:
@@ -4727,8 +5276,26 @@ def gen_dyn_return(self, f: FnInfo, r: Val) -> None:
         self.ret_(Val("null", "None"))
         return
     if f.ret == DYN and self.dyn_boxable(self.rec_type(r.t)) != "":
-        self.err(self.dyn_boxable(r.t))
+        # (a result that cannot become an Any value, of one case of a dispatcher that every Any
+        # value's operation of its kind calls: NotImplementedError where the case runs, rather than
+        # a compile-time error, which would reject the operation on lists, dicts and every other
+        # class's objects too (#1945))
+        why = self.dyn_boxable(r.t) if self.dyn_boxable(r.t) != "" else self.dyn_boxable(self.rec_type(r.t))
+        self.raise_("NotImplementedError", self.sconst(f"{dyn_op_name(self, f.name[4:])} through an Any value is not supported here: {why}"))
+        return
     self.ret_(self.dyn_box(r) if f.ret == DYN else self.coerce(r, f.ret))
+
+
+def dyn_op_name(self, key: str) -> str:
+    # the operation of dispatcher key, as NotImplementedError names it: an attribute read, a method
+    # call, or the special method or builtin it calls
+    if key.startswith("get."):
+        return f"reading .{key[4:]}"
+    if key.startswith("call."):
+        rest = key[5:]
+        return f"calling .{rest[: rest.find('.')] if '.' in rest else rest}()"
+    d = self.dynkeys[key] if key in self.dynkeys else ""
+    return d if d != "" else key
 
 
 def gen_dyn_builtin_methods(self, f: FnInfo, key: str, o: Val, args: list[Val]) -> None:
@@ -4992,16 +5559,82 @@ def gen_dyn_fresh_items(self, v: Val) -> Val:
         return v
     if is_list(t) and self.dyn_boxable(self.rec_type(elem(t))) == "":
         return Val(v.v, "list[dyn]") if self.drying > 0 else boxed_list_items(self, [Val(v.v, t)])
-    if is_dict(t) and rehash_free(targs(t)[0]) and self.dyn_boxable(self.rec_type(targs(t)[1])) == "":
-        if self.drying > 0:
-            return Val(v.v, "dict[dyn,dyn]")
-        key = made_var("__pys_fresh_key", self.line)
-        val = made_var("__pys_fresh_value", self.line)
-        pair = mk("tuple", "", self.line, [key, val])
-        items = mk("call", "", self.line, [mk("attr", "items", self.line, [self.vnode(Val(v.v, t))])])
-        comp = mk("listcomp", "", self.line, [pair, pair, items])
-        return self.expr(mk("dictcomp", "", self.line, [comp]), "dict[dyn,dyn]")
+    if dyn_items_dict(self, t):
+        return boxed_dict_items(self, Val(v.v, t))
     return v
+
+
+def dyn_items_dict(self, t: str) -> bool:
+    # is t a dict whose items an Any value's dict can hold, inserted again in its order: keys that
+    # hash and compare without the program's code (rehash_free), values that box
+    return is_dict(t) and rehash_free(targs(t)[0]) and self.dyn_boxable(self.rec_type(targs(t)[1])) == ""
+
+
+def lib_fresh_method(self, c: str, m: str) -> bool:
+    # does method m of class c, one of lib's own, return a new list or dict at each call, which
+    # nothing else refers to: so that its result can become an Any value as a builtin's fresh
+    # result does (dyn_fresh_items), as CPython's dict views and copies are new objects too. Every
+    # return of its body gives one (lib_fresh_made), and nothing in it rebinds its object or the
+    # builtins those take; a method of the program's own classes is not read so
+    if c not in self.classes or m not in self.classes[c].methods:
+        return False
+    fm = self.classes[c].methods[m]
+    if not lib_file(fm.node.line, self.libdir) or fm.gen or fm.deco != "" or fm.prop or len(fm.params) == 0 or len(fm.node.kids) < 3:
+        return False
+    body = fm.node.kids[2]
+    me = fm.params[0]
+    # (the names of the module that defines the method, where its body looks the builtins up)
+    home = fm.cls if fm.cls in self.classes else c
+    home = self.classes[home].origin if self.classes[home].origin != "" else home
+    q = home[: home.rfind("$") + 1]
+    for name in [me, "list", "sorted", "dict"]:
+        if bind_count(body.kids, name) > 0 or (name != me and (q + name in self.funcs or q + name in self.classes or q + name in self.mvars or q + name in self.gtypes)):
+            return False
+    if any(has_kind(body, kind) for kind in ["yield", "global", "nonlocal", "walrus"]):
+        return False
+    return lib_fresh_returns(self, body, self.classes[c], me) and has_kind(body, "return")
+
+
+def lib_fresh_returns(self, n: Node, ci: ClassInfo, me: str) -> bool:
+    # does every return in n (not in a nested def, lambda or class) give a new list or dict
+    if n.kind in ["def", "lambda", "class", "subclass"]:
+        return True
+    if n.kind == "return":
+        return len(n.kids) == 1 and lib_fresh_made(self, n.kids[0], ci, me)
+    return all(lib_fresh_returns(self, k, ci, me) for k in n.kids)
+
+
+def lib_fresh_made(self, n: Node, ci: ClassInfo, me: str) -> bool:
+    # is expression n a new list or dict that nothing else refers to: a list or dict display or
+    # comprehension, list(), sorted() or dict() of anything, + or a slice of such, or copy(), keys(),
+    # values() or items() of a list or dict field of the object (me)
+    k = n.kind
+    if k in ["list", "dict", "dictcomp"] or (k == "listcomp" and n.s != "gen"):
+        return True
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s in ["list", "sorted", "dict"]:
+        return True
+    if k == "binop" and n.s == "+":
+        return lib_fresh_made(self, n.kids[0], ci, me) and lib_fresh_made(self, n.kids[1], ci, me)
+    if k == "slice":
+        return lib_fresh_made(self, n.kids[0], ci, me)
+    if k == "call" and len(n.kids) == 1 and n.kids[0].kind == "attr" and n.kids[0].s in ["copy", "keys", "values", "items"]:
+        o = n.kids[0].kids[0]
+        if o.kind == "attr" and o.kids[0].kind == "name" and o.kids[0].s == me and o.s in ci.ftypes and o.s not in ci.methods:
+            t = self.rec_type(ci.ftypes[o.s])
+            return is_list(t) or is_dict(t)
+    return False
+
+
+def boxed_dict_items(self, v: Val) -> Val:
+    # a new dict of the boxes of dict v's keys and values, in its order (dyn_items_dict)
+    if self.drying > 0:
+        return Val(v.v, "dict[dyn,dyn]")
+    key = made_var("__pys_fresh_key", self.line)
+    val = made_var("__pys_fresh_value", self.line)
+    pair = mk("tuple", "", self.line, [key, val])
+    items = mk("call", "", self.line, [mk("attr", "items", self.line, [self.vnode(v)])])
+    comp = mk("listcomp", "", self.line, [pair, pair, items])
+    return self.expr(mk("dictcomp", "", self.line, [comp]), "dict[dyn,dyn]")
 
 
 def dyn_class_initializer(self, c: str) -> FnInfo | None:
@@ -5135,8 +5768,7 @@ def dyn_prepare_factory(self, c: str) -> None:
         # including a first inference-only retry before a later body error.
         self.newhints = hints
         self.newx = declined
-        if self.idevent == "":
-            self.newx[attempt] = True
+        self.newx[attempt] = True
         if self.declined_at(start, attempt, retry):
             return  # (declined where it was made: the class stays unprepared, as the attempt found it)
         raise
@@ -5358,12 +5990,11 @@ def dyn_class_arm(self, f: FnInfo, key: str, c: str, name: str, kind: str, args:
         self.newhints = hints
         failed = attempt in self.newx
         self.newx = declined
-        if self.idevent == "":
-            if len(nested) > 0 and not failed:
-                for k in nested:
-                    self.newx[k] = True
-            else:
-                self.newx[attempt] = True
+        if len(nested) > 0 and not failed:
+            for k in nested:
+                self.newx[k] = True
+        else:
+            self.newx[attempt] = True
         raise
     finally:
         self.xtry = previous
@@ -5559,10 +6190,6 @@ def gen_dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
         self.ret_(dyn_rounding(self, o, key, promote))
     elif key == "index":
         self.ret_(o)
-    elif key == "module":
-        self.ret_(Val(self.sconst("builtins"), "str"))
-    elif key == "qualname":
-        self.ret_(self.dyn_type_name(o))
     elif key == "callable":
         kind = Val(self.mload("int", self.dyn_typeof(o)), "int")
         self.ret_(Val(self.scalar("or", [self.num_cmp("==", kind, Val(str(DK_FUNC), "int")),
@@ -5822,37 +6449,29 @@ def dyn_vars_body(self, o: Val, attr: bool) -> None:
 
 
 def gen_dyn_is_dataclass(self, o: Val) -> Val:
-    # dataclasses.is_dataclass(o) of an Any o (dyn_is_dataclass_body)
-    return self.dyn_call(self.dyn_dispatcher("isdataclass", [DYN], "bool", ""), [o])
-
-
-def dyn_is_dataclass_body(self, o: Val) -> None:
-    # the body of @dyn.isdataclass: True for an object of a dataclass (its exact class's, as typed
-    # is_dataclass() answers for one) and for the class object of one; False for another value,
-    # as CPython's
+    # dataclasses.is_dataclass(o) of an Any o, as CPython's: True for an object of a dataclass (its
+    # DynType's DF_DATACLASS) and for the class object of one (its record's RF_DATACLASS), False for
+    # another value. Both are written once for the class (gen_dyn_class_type, refl_record), so a
+    # class boxed after this call is answered alike; a builtin type's flags carry neither bit
     typ = Val(self.dyn_typeof(o), "dyntype")
-    for c in [x for x in self.dynclasses if self.is_dc(x) and x not in self.nts]:
-        hit = self.label()
-        rest = self.label()
-        self.cbr(self.ptr_cmp("==", typ, Val(self.dyn_type(c), "dyntype")).v, hit, rest)
-        self.place(hit)
-        self.ret_(Val("true", "bool"))
-        self.place(rest)
     meta = self.label()
-    other = self.label()
-    self.cbr(self.ptr_cmp("==", typ, Val(self.rtdata("pys_dyntype_type"), "dyntype")).v, meta, other)
+    end = self.label()
+    ph = Ins("phi", "bool", "")
+    self.incoming(ph, dyn_type_flag(self, typ, DF_DATACLASS), self.cur)
+    self.cbr(self.ptr_cmp("==", typ, Val(self.rtdata("pys_dyntype_type"), "dyntype")).v, meta, end)
     self.place(meta)
     rec = Val(boxed_class_record(self, o), "%ptr")
-    for c in [x for x in self.classes if "@pys.refl.c." + x in self.reflrecs and self.is_dc(x) and x not in self.nts]:
-        hit = self.label()
-        rest = self.label()
-        self.cbr(self.scalar_cmp("eq", rec, Val(self.refl_record(c), "%ptr")), hit, rest)
-        self.place(hit)
-        self.ret_(Val("true", "bool"))
-        self.place(rest)
-    self.ret_(Val("false", "bool"))
-    self.place(other)
-    self.ret_(Val("false", "bool"))
+    flags = Val(self.mload("int", self.maddr("classrec", rec.v, "3")), "int")
+    self.incoming(ph, self.num_cmp("!=", Val(self.scalar("and", [flags, Val(str(RF_DATACLASS), "int")]), "int"), Val("0", "int")).v, self.cur)
+    self.br(end)
+    self.place(end)
+    return Val(self.phi(ph), "bool")
+
+
+def dyn_type_flag(self, typ: Val, flag: int) -> str:
+    # i1: does DynType typ carry flag (DF_*), a fact of its class written when it was made
+    flags = Val(self.mload("int", self.maddr("dyntype", typ.v, "5")), "int")
+    return self.num_cmp("!=", Val(self.scalar("and", [flags, Val(str(flag), "int")]), "int"), Val("0", "int")).v
 
 
 def attr_name(a: str) -> bool:
@@ -5934,9 +6553,52 @@ def dyn_iteration_hooks(self) -> None:
             if needed and (method in ms or (key == "lengthhint" and "__length_hint__" in ms) or (key == "iter" and c in self.nts)):
                 f = self.dyn_dispatcher(key, [DYN], "int" if key == "lengthhint" else DYN, method)
                 self.called[f.ll] = True
-                for d in self.consts:
-                    if d.name == self.dyntypes[c]:
-                        d.refs[3 if key == "iter" else 4 if key == "next" else 5] = f.ll
+                dt = [d for d in self.consts if d.name == self.dyntypes[c]][0]
+                dyn_ops(self, dt).refs[0 if key == "iter" else 1 if key == "next" else 2] = f.ll
+
+
+def dyn_ops(self, dt: Data) -> Data:
+    # the DynOps that DynType dt's ops word points to (lower_module's dynops), made when a first
+    # callback is attached, so that a class without any keeps a null ops word
+    name = dt.name + ".ops"
+    if dt.refs[3] == "null":
+        ops = Data("dynops", name)
+        ops.refs = ["null", "null", "null"]
+        self.consts.append(ops)
+        dt.refs[3] = name
+        return ops
+    return [d for d in self.consts if d.name == name][0]
+
+
+def dyn_type_words(self) -> None:
+    # Where a site reads type facts from a box's DynType (type(), __module__, __qualname__, type
+    # identity, a class template's isinstance()), each boxed class's DynType holds its Python
+    # class's names (refl: dyn_refl) and, for type(), its class object's constant box (type), which
+    # a class whose metadata no record can hold (refl_class_problem) lacks. Filled after the main
+    # walk from the program's registries, as dyn_iteration_hooks are. Only type() makes reflection
+    # records, as its dispatcher's arms did: a record makes its class a class value to dispatch on
+    typevalue = "typevalue" in self.dynfns
+    if not typevalue and not any(k == "module" or k == "qualname" or k == "sametype" or k.startswith("isinstance.") for k in self.dynfns):
+        return
+    for c in self.dynclasses:
+        dt = [d for d in self.consts if d.name == self.dyntypes[c]][0]
+        if dt.refs[4] == "null":
+            dt.refs[4] = dyn_refl(self, c)
+        if typevalue and dt.refs[5] == "null" and self.refl_class_problem(c) == "":
+            dt.refs[5] = self.refl_class_value(c).v
+
+
+def dyn_refl(self, c: str) -> str:
+    # the DynRefl of class c's boxes (lower_module's dynrefl): its Python class's __qualname__ and
+    # __module__, made once, whose address is that class's identity, as its reflection record's is
+    # (refl_record_key), without making the record. (Not in dynboxes, whose size numbers str boxes)
+    name = "@dtr." + refl_record_key(self, c)
+    if len([d for d in self.consts if d.name == name]) == 0:
+        o = enum_type_of(self, self.classes[c].origin if c in self.classes and self.classes[c].origin != "" else c)
+        d = Data("dynrefl", name)
+        d.refs = [self.sconst(self.refl_type_name(o, "__qualname__")), self.sconst(self.refl_type_name(o, "__module__"))]
+        self.consts.append(d)
+    return name
 
 
 def gen_dyn_dispatchers(self) -> bool:
@@ -5948,11 +6610,12 @@ def gen_dyn_dispatchers(self) -> bool:
         for c in [x for x in self.classes if "@pys.refl.c." + x in self.reflrecs]:
             dyn_prepare_factory(self, c)
     dyn_iteration_hooks(self)
+    dyn_type_words(self)
     # Class values need no boxed instance. A later typevalue arm can expose a
     # record, and a later ordinary call can compile an imported initializer.
     # Revisit construction arms for both changes without retaining new state.
     constructors = len([c for c in self.classes if "@pys.refl.c." + c in self.reflrecs and dyn_class_initializer(self, c) is not None])
-    sig = f"{len(self.dynclasses)} {len(self.dynfns)} {len(self.dynfuncs)} {len(self.dyntypes)} {len(self.reflrecs)} {constructors} {len(self.genreads)} {len([x for x in self.fns if x.coro])}"
+    sig = f"{len(self.dynclasses)} {len(self.dynfns)} {len(self.dynfuncs)} {len(self.dyntypes)} {len(self.reflrecs)} {constructors} {len(self.genreads)} {len([x for x in self.fns if x.coro])} {len(self.adapters)}"
     if sig == self.dynsig:
         return False
     self.dynsig = sig
@@ -5970,7 +6633,7 @@ def gen_dyn_dispatchers(self) -> bool:
         # Settle that universe before optional packed adapters introduce more
         # operations; their proof must not become stale on a subsequent pass.
         ready = len([c for c in self.classes if "@pys.refl.c." + c in self.reflrecs and dyn_class_initializer(self, c) is not None])
-        now = f"{len(self.dynclasses)} {len(self.dynfns)} {len(self.dynfuncs)} {len(self.dyntypes)} {len(self.reflrecs)} {ready} {len(self.genreads)} {len([x for x in self.fns if x.coro])}"
+        now = f"{len(self.dynclasses)} {len(self.dynfns)} {len(self.dynfuncs)} {len(self.dyntypes)} {len(self.reflrecs)} {ready} {len(self.genreads)} {len([x for x in self.fns if x.coro])} {len(self.adapters)}"
         if dyn_packed_work(self) != work or now != sig or any(g.ll in self.called and g.ll not in self.compiled and not g.generic for g in self.lazy.values()):
             self.dynsig = ""
             return True
@@ -6448,6 +7111,23 @@ def gen_dyn_fn_type(self, ft: str) -> str:
     return name
 
 
+def gen_dyn_kind_type(self, name: str) -> str:
+    # the DynType that a comparison of a Callable's type takes for a Callable made from a value of
+    # Python type name (a CALLABLE_KINDS' other than a function's: refl_callable_dyntype): type's for a
+    # class, else @dtk.<name>, which no box holds, DK_FUNC and named name, as pys_dyn_same_type
+    # compares a function's type's
+    if name == "type":
+        return self.rtdata("pys_dyntype_type")
+    g = "@dtk." + name
+    if g not in self.dynboxes:
+        self.dynboxes[g] = True
+        dt = Data("dyntype", g)
+        dt.refs = [self.sconst("Z"), self.sconst(name), "null"]
+        dt.items = [Val(str(DK_FUNC), "int"), Val("-1", "int"), Val("0", "int")]
+        self.consts.append(dt)
+    return g
+
+
 def gen_dyn_fn_box(self, v: Val) -> Val:
     # function value v boxed: a def of a module's top level has no value (null), so that its box
     # is a constant of its own, whose payload, the address of its DynType, tells it apart from
@@ -6799,14 +7479,13 @@ def dyn_packed_invoke(self, f: FnInfo, fm: FnInfo, pre: list[Val], pos: Val, kws
         self.newhints = hints
         failed = attempt in self.newx
         self.newx = declined
-        if self.idevent == "":
-            if len(nested) > 0 and not failed:
-                # A nested protocol may install its own unsupported arm and
-                # leave this otherwise usable adapter intact on the next pass.
-                for key in nested:
-                    self.newx[key] = True
-            else:
-                self.newx[attempt] = True
+        if len(nested) > 0 and not failed:
+            # A nested protocol may install its own unsupported arm and
+            # leave this otherwise usable adapter intact on the next pass.
+            for key in nested:
+                self.newx[key] = True
+        else:
+            self.newx[attempt] = True
         raise
     finally:
         self.xtry = previous
@@ -7573,7 +8252,7 @@ def gen_joins_again(self, f: FnInfo, t: Tried, retry: Rejoin | None) -> list[str
     found = [k for k in self.newhints if k not in t.joins]
     if len(found) == 0 or len(self.replaying) > 0 or any(k not in self.newhints or self.newhints[k] != t.joins[k] for k in t.joins):
         return []
-    if f.name == "<module>" or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate or self.joinreplays >= REPLAYS:
+    if f.name == "<module>" or self.drying > 0 or self.last_pass() or self.newlate or self.joinreplays >= REPLAYS:
         return []
     if retry is not None and (isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes)):
         return []
@@ -7622,179 +8301,6 @@ def gen_joins_again(self, f: FnInfo, t: Tried, retry: Rejoin | None) -> list[str
     return found
 
 
-def round_fns(self) -> list[FnInfo]:
-    # the function records the program's declarations made (Gen.round_mark): its functions and
-    # methods, its modules' code, closures and the instances made of templates
-    fns: list[FnInfo] = []
-    for f in self.funcs.values():
-        fns.append(f)
-    for f in self.lazy.values():
-        fns.append(f)
-    for f in self.inits.values():
-        fns.append(f)
-    for ci in self.classes.values():
-        for f in ci.methods.values():
-            fns.append(f)
-    for c in self.closures:
-        fns.append(c.f)
-    i = 0
-    while i < len(fns):
-        for g in fns[i].insts.values():
-            fns.append(g)
-        i += 1
-    return fns
-
-
-def gen_round_mark(self) -> Round:
-    # what discover starts from (Round): where its code ends with joins that only it read, it is
-    # compiled again from here with them (discover_again)
-    r = Round(self.tried())
-    r.sizes = [len(self.inited), len(self.adrets), len(self.reds), len(self.refltexts), len(self.classes), len(self.specdone),
-               len(self.nts), len(self.lazy), len(self.funcs), len(self.lazyat)]
-    r.dynsig = self.dynsig
-    r.ntag = self.ntag
-    r.lambdas = LAMBDAS[0]
-    r.nonepending = dict(self.noneglobalpending)
-    r.elsebrks = [dict(b) for b in self.elsebrks]
-    r.gencallf = self.gencallf
-    r.gencall = self.gencall
-    r.declflag = self.declflag
-    r.exctree = self.exctree
-    r.ntdflts = dict(self.ntdflts)
-    r.clsann = self.clsann
-    r.clsused = dict(self.clsused)
-    r.qret = dict(self.qret)
-    for k in self.qholes:
-        r.qholes[k] = list(self.qholes[k])
-    r.qforward = dict(self.qforward)
-    r.qused = dict(self.qused)
-    r.qroot = dict(self.qroot)
-    r.guessed = dict(self.guessed)
-    r.gkk = dict(self.gkk)
-    r.origin = dict(self.origin)
-    r.twin_of = dict(self.twin_of)
-    for k in self.twin_set:
-        r.twin_set[k] = list(self.twin_set[k])
-    for f in round_fns(self):
-        r.fns.append(f)
-        r.lastikey.append(f.lastikey)
-        r.mayd.append(f.mayd)
-        r.keyread.append(f.keyread)
-        r.idnames.append(dict(f.idnames))
-        r.stk.append(f.stk)
-        r.stknames.append(dict(f.stknames))
-    for ci in self.classes.values():
-        r.cls.append(ci)
-        r.specs.append(dict(ci.specs))
-        r.nspec.append(ci.nspec)
-    return r
-
-
-def gen_discover_again(self, r: Round, retry: Rejoin) -> bool:
-    # whether discover, which retry ended, is compiled again from r with the joins it found
-    # (#1804): where every one was first read by discover's own code, the program's next pass would
-    # compile as this one did up to that read, after the same declarations, so the state goes back
-    # to r and they join hints, as Facts.learn installs them for a next pass, counting as one
-    # (Gen.passleft). Not where the pass ends for another reason (a hierarchy, class boxes, an
-    # identity crossing, an attempt declined or a narrowing wanted: their next pass changes what
-    # declarations make), where a join was first read while declaring, or in runtime mode
-    self.fact_read("passleft")
-    t = r.t
-    if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes):
-        return False
-    if self.rtmode or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate or len(self.clsused) > 0:
-        return False
-    if len(self.newhints) == 0 or len(t.joins) > 0 or len(self.replaying) > 0 or self.declined_here > 0:
-        return False
-    if len([k for k in self.newx if not self.is_declined(k)]) > 0 or len([k for k in self.newwant if not self.is_wanted(k)]) > 0:
-        return False
-    for k in self.newhints:
-        if self.hint_first(k) < t.hintmark:
-            return False
-    if LAMBDAS[0] != r.lambdas:
-        return False  # (code parsed a lambda, which the driver numbers again for the next pass)
-    joined = dict(self.newhints)
-    self.round_back(r)
-    self.newhints = {}
-    self.joinspans = []
-    self.joinreplays = 0
-    for k in joined:
-        self.hints[k] = joined[k]
-    self.passleft -= 1
-    self.final = self.passleft <= 0
-    self.rounds += 1
-    return True
-
-
-def gen_round_back(self, r: Round) -> None:
-    # the state back to where discover started, r (discover_again; tools/compiler_state_backout.py
-    # --round checks over the corpus that it is all of it: #1804)
-    t = r.t
-    self.restore(t.fr)
-    for k in [k for k in self.building if k not in t.building]:
-        del self.building[k]
-    while len(self.making) > t.making:
-        self.making.pop()
-    for k in [k for k in self.specing if k not in t.specing]:
-        del self.specing[k]
-    gen_tried_back(self, t)
-    self.xtry = t.previous
-    z = r.sizes
-    trim_dict_bool(self.inited, z[0])
-    trim_dict_str(self.adrets, z[1])
-    for k in list(self.reds)[z[2] :]:
-        del self.reds[k]
-    while len(self.refltexts) > z[3]:
-        self.refltexts.pop()
-    for k in list(self.classes)[z[4] :]:
-        del self.classes[k]
-    trim_dict_str(self.specdone, z[5])
-    trim_dict_bool(self.nts, z[6])
-    for k in list(self.lazy)[z[7] :]:
-        del self.lazy[k]
-    for k in list(self.funcs)[z[8] :]:
-        del self.funcs[k]
-    trim_dict_int(self.lazyat, z[9])
-    self.dynsig = r.dynsig
-    self.ntag = r.ntag
-    self.noneglobalpending = dict(r.nonepending)
-    self.elsebrks = [dict(b) for b in r.elsebrks]
-    self.gencallf = r.gencallf
-    self.gencall = r.gencall
-    self.declflag = r.declflag
-    self.exctree = r.exctree
-    self.ntdflts = dict(r.ntdflts)
-    self.clsann = r.clsann
-    if r.clsann < 0:
-        self.clsannfiles = {}  # (made with clsann: class_value_annotated)
-    self.clsused = dict(r.clsused)
-    self.qret = dict(r.qret)
-    self.qholes = {}
-    for k in r.qholes:
-        self.qholes[k] = list(r.qholes[k])
-    self.qforward = dict(r.qforward)
-    self.qused = dict(r.qused)
-    self.qroot = dict(r.qroot)
-    self.guessed = dict(r.guessed)
-    self.gkk = dict(r.gkk)
-    self.origin = dict(r.origin)
-    self.twin_of = dict(r.twin_of)
-    self.twin_set = {}
-    for k in r.twin_set:
-        self.twin_set[k] = list(r.twin_set[k])
-    for i in range(len(r.fns)):
-        f = r.fns[i]
-        f.lastikey = r.lastikey[i]
-        f.mayd = r.mayd[i]
-        f.keyread = r.keyread[i]
-        f.idnames = dict(r.idnames[i])
-        f.stk = r.stk[i]
-        f.stknames = dict(r.stknames[i])
-    for i in range(len(r.cls)):
-        r.cls[i].specs = dict(r.specs[i])
-        r.cls[i].nspec = r.nspec[i]
-
-
 def gen_join_reads(self, keys: list[str]) -> None:
     # after a body compiled again with joins keys (joins_again): each must have been read again,
     # or the pass did not compile as the next one would, and the program is compiled again
@@ -7815,7 +8321,7 @@ def gen_declined_at(self, t: Tried, attempt: str, retry: Rejoin) -> bool:
     # Not while drying, in a pass that may widen no join, or where the pass ends for another
     # reason (an identity crossing, a hierarchy, class boxes)
     self.fact_read("xnot")
-    if self.is_declined(attempt) or self.drying > 0 or self.last_pass() or self.idevent != "" or self.newlate:
+    if self.is_declined(attempt) or self.drying > 0 or self.last_pass() or self.newlate:
         return False
     if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes):
         return False
@@ -7833,5 +8339,42 @@ def gen_declined_at(self, t: Tried, attempt: str, retry: Rejoin) -> bool:
     t.attempt = attempt
     self.xnot[t.attempt] = True
     self.declined_here += 1
+    self.xtry = t.previous
+    return True
+
+
+def gen_wanted_at(self, t: Tried, retry: Rejoin) -> bool:
+    # whether the function body t started, whose error retry asked for the narrowings of its
+    # isinstance() tests of class tuples (gen_err: newwant), is compiled again with them: the
+    # program's state goes back to t and they join xwant (Gen.wanted_here), as a pass that wanted
+    # them from its start would have them. Only where this body's compile made the first read of
+    # each (narrows notes in ncand, in order, each one it read and did not make), so that such a
+    # pass compiles as this one did up to t, and not where declined_at would refuse
+    self.fact_read("xwant")
+    new = [k for k in self.newwant if not self.is_wanted(k)]
+    if len(new) == 0 or self.drying > 0 or self.last_pass() or self.newlate:
+        return False
+    if isinstance(retry, NeedHierarchy) or isinstance(retry, ClassBoxes):
+        return False
+    if len(self.newhints) > 0 or len(self.replaying) > 0 or len([k for k in self.newx if k not in t.declined]) > 0:
+        return False  # (a join, a replay or a decline pending: the program again, as gen_err asks)
+    z = t.sizes
+    if len(self.classes) != z[42] or len(self.specdone) != z[43] or len(self.nts) != z[44] or len(self.lazy) != z[45] or len(self.funcs) != z[46]:
+        return False  # (it made a class, or a function, that nothing here takes back: the program again)
+    read = list(self.ncand)
+    for k in new:
+        if k not in self.ncand or read.index(k) < z[48]:
+            return False  # (read before the body: the program's next pass narrows there too)
+    self.restore(t.fr)
+    for k in [k for k in self.building if k not in t.building]:
+        del self.building[k]
+    while len(self.making) > t.making:
+        self.making.pop()
+    for k in [k for k in self.specing if k not in t.specing]:
+        del self.specing[k]
+    gen_tried_back(self, t)
+    for k in new:
+        self.xwant[k] = True
+    self.wanted_here += 1
     self.xtry = t.previous
     return True

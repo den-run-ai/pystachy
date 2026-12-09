@@ -1,0 +1,8 @@
+sub/box True False False False
+box/sub False True False False
+sub/sub True True True True
+square/shape True False False False
+shape/square False True False False
+square/box False False False False
+True True True True False
+[exit 0]

@@ -2492,9 +2492,10 @@ def pys_hash_int(k: int) -> int:
 
 
 # ---------- int and its text: str(i) and int(s, base) ----------
-# The digits are written and read here. runtime.c keeps the two steps that need its tables and
-# its repr: what a str that is not ASCII becomes first (pys_num_ascii), and the error for a str
-# that is no int (pys_int_badlit, which does not return).
+# The digits are written and read here, and so are the two steps that int() and float() of a str
+# share: what a str that is not ASCII becomes first (pys_num_ascii), and the error for a str that
+# is no number (pys_int_badlit and pys_float_badlit, which do not return). runtime.c's float()
+# and mpz/'s int() past 64 bits call them too.
 
 
 def pys_str_int(v: int) -> str:
@@ -2534,8 +2535,82 @@ def digitv(c: int) -> int:
     return d if d >= 0 and d < 10 else a
 
 
-def pys_num_ascii(s: str) -> str: ...
-def pys_int_badlit(s: str, base: int) -> None: ...
+def decimal_value(cp: int) -> int:
+    # the value of code point cp as a decimal digit (str.isdecimal(): runtime.c's
+    # pys_unicode_flags's 4), else -1. Unicode assigns decimal digits only in runs of ten, 0 to 9,
+    # in order (a stability policy), and a run may follow another: a digit's value is its
+    # distance, modulo ten, from the first of the digits that lead up to it
+    if pys_unicode_flags(cp) & 4 == 0:
+        return -1
+    k = cp
+    while pys_unicode_flags(k - 1) & 4 != 0:
+        k -= 1
+    return _rt.urem(cp - k, 10)
+
+
+def pys_num_ascii(s: str) -> str:
+    # CPython's first step for int() and float() of a str (_PyUnicode_TransformDecimalAndSpaceToASCII):
+    # an ASCII str is itself; else a Unicode space becomes " ", a decimal digit its ASCII digit,
+    # and any other character "?", where the text then ends. The characters are uchar's: a byte
+    # that begins no UTF-8 sequence is chr() of it, as in CPython
+    n = len(s)
+    i = 0
+    while i < n and _rt.byte(s, i) < 128:
+        i += 1
+    if i == n:
+        return s
+    b = _rt.local("Buf")
+    buf_open(b)
+    pys_rt_put(b, str_bytes(s), i)
+    while i < n:
+        c = _rt.byte(s, i)
+        if c < 128:
+            put_char(b, c)
+            i += 1
+            continue
+        ch = uchar(s, i, n)
+        cp = _rt.lshr(ch, 3)
+        o = 63
+        if uspace(cp):
+            o = 32
+        else:
+            d = decimal_value(cp)
+            if d >= 0:
+                o = 48 + d
+        put_char(b, o)
+        if o == 63:
+            break
+        i += ch & 7
+    return buf_done(b)
+
+
+@_rt.cold
+def badlit(what: str, base: int, s: str) -> None:
+    # raise ValueError(what: repr(s)): int()'s (base >= 0) names the base and shows 200
+    # characters of the repr at most (CPython's %.200R), float()'s all of it
+    b = _rt.local("Buf")
+    buf_open(b)
+    pys_rt_repr_str(b, s)
+    r = buf_done(b)
+    if base < 0:
+        raise ValueError(what + ": " + r)
+    n = len(r)
+    i = 0
+    k = 0
+    while i < n and k < 200:
+        i += uchar(r, i, n) & 7
+        k += 1
+    if i < n:
+        r = pys_str(str_bytes(r), i)
+    raise ValueError(what + " with base " + str(base) + ": " + r)
+
+
+def pys_int_badlit(s: str, base: int) -> None:
+    badlit("invalid literal for int()", base, s)
+
+
+def pys_float_badlit(s: str) -> None:
+    badlit("could not convert string to float", -1, s)
 
 
 def pys_int_str(s: str, base: int) -> int:
@@ -10048,23 +10123,33 @@ def dhi(x: _rt.Ptr) -> _rt.Ptr:
 
 @_rt.inline
 @_rt.unchecked
+def dyn_ops(o: _rt.Ptr) -> _rt.Ptr:
+    # the DynOps of box o's class (its DynType's protocol callbacks), or null where it has none
+    return _rt.getp(dtype(o), "DynType.ops")
+
+
+@_rt.inline
+@_rt.unchecked
 def dyn_iter_hook(o: _rt.Ptr) -> _rt.Ptr:
-    # the compiled __iter__ of box o's class (its DynType's), or null: one place that reads it
-    return _rt.getp(dtype(o), "DynType.iter")
+    # the compiled __iter__ of box o's class (its DynOps'), or null: one place that reads it
+    ops = dyn_ops(o)
+    return _rt.nil() if _rt.null(ops) else _rt.getp(ops, "DynOps.iter")
 
 
 @_rt.inline
 @_rt.unchecked
 def dyn_next_hook(o: _rt.Ptr) -> _rt.Ptr:
     # the compiled __next__ of box o's class, or null
-    return _rt.getp(dtype(o), "DynType.next")
+    ops = dyn_ops(o)
+    return _rt.nil() if _rt.null(ops) else _rt.getp(ops, "DynOps.next")
 
 
 @_rt.inline
 @_rt.unchecked
 def dyn_len_hook(o: _rt.Ptr) -> _rt.Ptr:
     # the compiled __len__ of box o's class, or null
-    return _rt.getp(dtype(o), "DynType.len")
+    ops = dyn_ops(o)
+    return _rt.nil() if _rt.null(ops) else _rt.getp(ops, "DynOps.len")
 
 
 @_rt.unchecked
@@ -10402,6 +10487,107 @@ def pys_dict_find_int_nobox(d: _rt.Ptr, value: int) -> int:
                 return e - 1
         p = _rt.lshr(p, 5)
         i = dict_step(i, p, m)
+    return -1  # (not reached)
+
+
+# An Any query of a dict of int keys or a set of ints (Gen.gen_int_key_entry's), which need not be
+# an int: the entry of the key equal to it, or the set's slot, else -1. The query is hashed once,
+# even where the table is empty, as CPython hashes a key before it looks (its __hash__ runs). An
+# __eq__ that changes the table, or the entry or slot it compared, starts the lookup again, as
+# CPython's lookdict and set_lookkey do; a set's table of 8 slots is CPython's smalltable, which
+# stays the same table when it is rebuilt at that size (set_elem_eq's).
+
+
+@_rt.unchecked
+def int_query_eq(lo: int, m: _rt.Ptr, q: _rt.Ptr) -> int:
+    # Is the int key lo (m: its Mpz past 64 bits, whose slot holds a sentinel) equal to q, as
+    # pys_dyn_eq says of the key's box and q? A number is compared as it is, which boxes nothing;
+    # an object's __eq__ may keep its argument, so it gets a box of the key on the heap
+    k = dkind(q)
+    if k == 8:
+        return pys_dyn_eq(pys_dyn_big(lo, m), q)
+    a = lo if _rt.null(m) else 0
+    if k == 1 or k == 2:
+        return 1 if pys_big_cmp(a, m, dlo(q), dhi(q)) == 0 else 0
+    if k == 3:
+        return 1 if pys_big_cmp_float(a, m, _rt.bits_float(dval(q))) == 0 else 0
+    return 0  # (no other kind of value equals an int)
+
+
+@_rt.noinline
+@_rt.unchecked
+def pys_dict_int_find_any(d: _rt.Ptr, q: _rt.Ptr) -> int:
+    h = pys_rt_hdyn(q)
+    while True:
+        if _rt.get(d, "Dict.size") == 0:
+            return -1
+        m = dict_mask(d)
+        i = h & m
+        p = h
+        again = False
+        while not again:
+            pys_rt_probe()
+            idx = _rt.getp(d, "Dict.idx")
+            e = _rt.i32_at(idx, i)
+            if e == 0:
+                return -1
+            if e > 0 and _rt.word(_rt.getp(d, "Dict.hs"), e - 1) == h:
+                x = _rt.word(_rt.getp(d, "Dict.keys"), e - 1)
+                xm = dict_key_big(d, e - 1)
+                eq = int_query_eq(x, xm, q)
+                if _rt.addr(_rt.getp(d, "Dict.idx")) != _rt.addr(idx) or _rt.i32_at(_rt.getp(d, "Dict.idx"), i) != e:
+                    again = True
+                elif _rt.word(_rt.getp(d, "Dict.keys"), e - 1) != x or _rt.addr(dict_key_big(d, e - 1)) != _rt.addr(xm):
+                    again = True
+                elif eq != 0:
+                    return e - 1
+            if not again:
+                p = _rt.lshr(p, 5)
+                i = dict_step(i, p, m)
+    return -1  # (not reached)
+
+
+@_rt.noinline
+@_rt.unchecked
+def pys_set_int_find_any(s: _rt.Ptr, q: _rt.Ptr) -> int:
+    if dkind(q) == 13:
+        return -1  # (a set, which CPython looks up as the frozenset of its elements: no int)
+    h = pys_rt_hdyn(q)
+    while True:
+        mask = _rt.get(s, "Set.mask")
+        i = h & mask
+        p = h
+        again = False
+        while not again:
+            probes = 9 if i + 9 <= mask else 0
+            j = i
+            while True:
+                pys_rt_probe()
+                hj = _rt.word(_rt.getp(s, "Set.hs"), j)
+                if hj == h:
+                    keys = _rt.getp(s, "Set.keys")
+                    x = _rt.word(keys, j)
+                    xm = pys_rt_sbig(s, j)
+                    eq = int_query_eq(x, xm, q)
+                    if _rt.addr(_rt.getp(s, "Set.keys")) != _rt.addr(keys) and (mask != 7 or _rt.get(s, "Set.mask") != 7):
+                        again = True
+                    elif _rt.word(_rt.getp(s, "Set.hs"), j) != h or _rt.word(_rt.getp(s, "Set.keys"), j) != x:
+                        again = True
+                    elif _rt.addr(pys_rt_sbig(s, j)) != _rt.addr(xm):
+                        again = True
+                    elif eq != 0:
+                        return j
+                    if again:
+                        break
+                elif hj == -1 and _rt.word(_rt.getp(s, "Set.keys"), j) == 0:
+                    return -1
+                if probes == 0:
+                    break
+                probes -= 1
+                j += 1
+            if not again:
+                p = _rt.lshr(p, 5)
+                i = probe_next(i, p, mask)
     return -1  # (not reached)
 
 

@@ -19,7 +19,9 @@
 # (runtime.py compiled) under coverage. Report only: it fails when a test fails or data is missing,
 # never on a percentage.
 # Each part leaves build/coverage/parts/: data.PART (its data, combined), PART.log (its tests' report)
-# and PART.json (its counts). tools/coverage_report.py then combines the parts into build/coverage/:
+# and PART.json (its counts); a corpus part also PART.times, each case's milliseconds as it finishes
+# (tests/run.sh's PYSTACHY_CASE_TIMES), which show where a slow shard spent its time.
+# tools/coverage_report.py then combines the parts into build/coverage/:
 # html/ (the annotated source), coverage.json, summary.md (statements and branches apart, for every
 # suite and module) and badge.json (both, as a shields.io endpoint badge).
 # usage: tools/coverage.sh [FILE...]   env: PY (default python3), which has coverage.py
@@ -106,7 +108,8 @@ for s in $SUITES; do
   case $s in
     corpus)
       cases=$#; [ $# != 0 ] || cases=$(. tests/corpus.sh && corpus | wc -l | tr -d ' ')
-      part "$p" corpus "$cases" tests/run.sh "$W/$p.run -m pystachy" "jit aot" "$@" ;;
+      part "$p" corpus "$cases" env PYSTACHY_CASE_TIMES="$R/$C/parts/$p.times" \
+        tests/run.sh "$W/$p.run -m pystachy" "jit aot" "$@" ;;
     ffi) part ffi ffi null env PY="$PY" tests/ffi/run.sh "$W/ffi.run -m pystachy" "jit aot" ;;
     cache) part cache cache null env PY="$PY" tests/cache.sh "$W/cache.run -m pystachy" ;;
     unit)

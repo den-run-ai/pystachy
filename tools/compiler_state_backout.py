@@ -2,22 +2,22 @@
 
 Hosted, outside the compiler subset. The compiler compiles work again in place, from where it
 started, instead of compiling the whole program again: Gen.declined_at and joins_again back out a
-function body (Gen.tried_back and the frame, building, making and specing), and discover_again
-rewinds all of discover (Gen.round_back). That is only right if the back-out takes back all the
-work did. This tool compiles each program twice, in fresh processes: as the compiler does
-("plain"), and backing out each such piece of work once it has completed and compiling it again
-("backout"). Both compiles must print the same IR, messages and exit status.
+function body (Gen.tried_back and the frame, building, making and specing), and program.py's
+gen_admit_program takes back an admission. That is only right if the back-out takes back all the
+work did. This tool compiles each program twice, each in a process of its own: as the compiler
+does ("plain"), and backing out each such piece of work once it has completed and compiling it
+again ("backout"). Both compiles must print the same IR, messages and exit status. Each process is
+forked from a server that has imported the compiler and compiled nothing, so it starts as a new
+process would once it had imported the compiler; --fresh starts new processes instead.
 
 By default every outermost body that discover compiles is backed out (those that made a class
-or a function are left, as gen_function and declined_at refuse them); with --round, every
-discover that completes is rewound to where it started (Gen.round_mark), and with --state the
-generator's state is then also compared with a snapshot taken there, apart from the fields in
-EXPECTED and FACTS. Rounds that Gen.discover_again takes itself are left as they are.
+or a function are left, as gen_function and declined_at refuse them).
 
 With --admit, every admission (program.py's gen_prep_admit) that completes is taken back to where
 it started (gen_admission_back, as gen_admit_program does where admission asks for more hierarchies)
-and runs again; with --state the state is compared as with --round, apart from the hierarchies
-admission adds to (ADMITTED).
+and runs again; with --state the generator's state is then also compared with a snapshot taken
+where it started, apart from the fields in EXPECTED and FACTS and the hierarchies admission adds
+to (ADMITTED).
 
 With --decl, every discover that completes goes back to mark A once: the driver takes it as a
 restart that needs no load (driver.compile_program), which learns nothing, and so compiles a round
@@ -31,12 +31,17 @@ must be the same in both: so no product of normalizing is missing from a round, 
 the mark changed one. Prepare takes no mark where normalizing read a fact that a restart may change
 (program.py's gen_prepare_program); --ungated takes it there all the same, a negative control.
 
-usage: python3 -I tools/compiler_state_backout.py [--round|--admit|--decl [--state]] [--jobs N] [--control|--ungated] PROGRAM...
+With --all, each program is checked in every mode, as tests/verify.sh's backout-I groups check the
+corpus: bodies, --admit --state and --decl --state, all against one plain compile. Each line that
+differs names its mode, a count follows for each mode, and --report writes those counts as JSON.
+
+usage: python3 -I tools/compiler_state_backout.py [--admit|--decl [--state]|--all [--report FILE]] [--jobs N] [--control|--ungated] [--fresh] PROGRAM...
   --control  negative control: nothing is taken back but the frame (bodies) or nothing at all
-             (--round, --admit), or a round starts without one of normalizing's products, the
+             (--admit), or a round starts without one of normalizing's products, the
              optimizations on (--decl), so programs whose work makes anything must differ
   --ungated  negative control (--decl): prepare takes mark A where normalizing read a fact, so a
              program whose restart changes that fact must differ from restarts (--state)
+  --fresh    start each compile as a new process, not forked from the server
 Prints a line per program that differs and a count; exits 1 if any differs.
 """
 from __future__ import annotations
@@ -46,21 +51,25 @@ import ast
 import concurrent.futures
 import hashlib
 import json
+import multiprocessing
+import multiprocessing.forkserver
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
+import threading
+import time
 
 ROOT = Path(__file__).resolve().parent.parent
 
 # (written while discover runs and not part of what it computes: first-read locations kept for
 # tools/inference_restarts.py, and flags discover_code sets again where it starts)
 EXPECTED = {"hintwhere", "compiling", "modlevel"}
-# (facts that discover learns and keeps, as the program's next pass would have them: joins that a
+# (facts that a pass learns and keeps, as the program's next pass would have them: joins that a
 # function body's compile found and compiled it again with (joins_again), attempts declined where
-# they were made (redeclined) and narrowings wanted. Compiling discover again with them from its
-# start must give the same IR, which is checked)
-FACTS = {"hints", "joinreplays", "newx", "xnot", "declined_here", "newwant", "xwant"}
+# they were made (redeclined) and narrowings wanted, there too (wanted_at))
+FACTS = {"hints", "joinreplays", "newx", "xnot", "declined_here", "newwant", "xwant", "wanted_here"}
 # (module-level caches: of pure functions, or display names by specialization, which the driver
 # keeps across a program's passes too)
 # (what admission adds to and keeps when it runs again in place: program.py's gen_admit_program)
@@ -212,8 +221,9 @@ def digests(g, mods):
     return out
 
 
-def child(how, path, round_, state, control, admit=False, decl=False, ungated=False):
-    # (in a fresh process: the compiler keeps module-level counters between compiles)
+def child(how, path, state, control, admit=False, decl=False, ungated=False):
+    # (in a process of its own, which has compiled nothing: the compiler keeps module-level
+    # counters between compiles)
     sys.path.insert(0, str(ROOT))
     sys.setrecursionlimit(100000)
     from src.pystachy_compiler import diagnostics, driver, program, syntax
@@ -274,13 +284,16 @@ def child(how, path, round_, state, control, admit=False, decl=False, ungated=Fa
             if "read" in held:
                 self.hintread, self.hintscan, self.normalfact = held.pop("read")
             if not self.rtmode and syntax.WRITING[0]:
-                new = vars(made["new"]())
-                memo = {}
-                # (only at a mark that a round may start from: none where normalizing read a fact)
-                for k, v in vars(self).items():
-                    if (self.normal is not None and k not in ("pipeline", "normal") and k not in stats["nonfresh"]
-                            and digest(v, memo, set()) != digest(new[k], memo, set())):
-                        stats["nonfresh"].append(k)
+                if how != "restart":
+                    # (check reads these of the rounds alone: the restarts' compile is compared
+                    # with them at each arrival, below)
+                    new = vars(made["new"]())
+                    memo = {}
+                    # (only at a mark that a round may start from: none where normalizing read a fact)
+                    for k, v in vars(self).items():
+                        if (self.normal is not None and k not in ("pipeline", "normal") and k not in stats["nonfresh"]
+                                and digest(v, memo, set()) != digest(new[k], memo, set())):
+                            stats["nonfresh"].append(k)
                 if state:
                     stats["marks"].append(digests(self, mods))
             return admit_program(self, mods, own)
@@ -302,10 +315,11 @@ def child(how, path, round_, state, control, admit=False, decl=False, ungated=Fa
                 return admit_once(self, mods, own)
             line = self.line
             writes = len(syntax.WRITES)
+            reads = [len(self.hintread), len(self.hintscan), self.hintn]
             before = snapshot(self) if state else None
             admit_once(self, mods, own)  # (a NeedHierarchy goes on to gen_admit_program, as the compiler's)
             if not control:
-                program.gen_admission_back(self, line, writes)
+                program.gen_admission_back(self, line, writes, reads)
             stats["backouts"] += 1
             if before is not None:
                 after = snapshot(self)
@@ -315,31 +329,6 @@ def child(how, path, round_, state, control, admit=False, decl=False, ungated=Fa
             return admit_once(self, mods, own)
 
         program.gen_prep_admit = prep_admit
-    elif how == "backout" and round_:
-        mark, code = Gen.round_mark, Gen.discover_code
-        at = {}
-
-        def round_mark(self):
-            r = mark(self)
-            at["r"] = r
-            return r
-
-        def discover_code(self, prepared):
-            if self.rtmode:
-                return code(self, prepared)
-            before = snapshot(self) if state else None
-            code(self, prepared)  # (a Rejoin goes on to discover_again, as the compiler's)
-            if not control:
-                self.round_back(at["r"])
-            stats["backouts"] += 1
-            if before is not None:
-                after = snapshot(self)
-                for k in sorted(before.keys() | after.keys()):
-                    if before.get(k) != after.get(k):
-                        stats["state"].append(first_difference(before.get(k), after.get(k), k))
-            return code(self, prepared)
-
-        Gen.round_mark, Gen.discover_code = round_mark, discover_code
     elif how == "backout":
         compile_body = Gen.function
         depth = [0]
@@ -399,25 +388,100 @@ def child(how, path, round_, state, control, admit=False, decl=False, ungated=Fa
     print("JSON " + json.dumps(stats))
 
 
-def run(how, path, round_, state, control, admit=False, decl=False, ungated=False):
+# (the main module, this one and the modules child imports: the fork server imports them once,
+# before any compile, and its children neither import nor run the main module again)
+PRELOAD = list(dict.fromkeys(["__main__", __name__])) + [
+    f"src.pystachy_compiler.{name}" for name in ("diagnostics", "driver", "program", "syntax", "dynamic", "gen")]
+TIMEOUT = 1800  # (seconds a compile may take: one that takes longer is killed, and its case differs)
+SERVER: dict[str, object] = {}
+SERVING = threading.Lock()
+FRESH = [False]  # (--fresh: a new process for each compile, as before the fork server)
+
+
+def child_env():
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYSTACHY_")}
     env["PYSTACHY_IRCHECK"] = "0"
-    flags = (["--round"] if round_ else []) + (["--admit"] if admit else []) + (["--decl"] if decl else []) + (["--state"] if state else []) + (["--control"] if control else []) + (["--ungated"] if ungated else [])
-    args = [sys.executable, "-I", __file__, "--child", how] + flags + [path]
-    done = subprocess.run(args, cwd=ROOT, env=env, capture_output=True, text=True, timeout=1800)
-    lines = [ln for ln in done.stdout.splitlines() if ln.startswith("JSON ")]
+    return env
+
+
+def server():
+    # multiprocessing's fork server: a process started with the interpreter flags and environment
+    # of a new one, which imports PRELOAD and forks each compile from itself, so that each starts
+    # as a new process would once it had imported the compiler, without the start and imports of
+    # one for each of the five compiles a program takes in --all
+    with SERVING:
+        if "context" not in SERVER:
+            if str(ROOT) not in sys.path:
+                sys.path.insert(0, str(ROOT))
+            context = multiprocessing.get_context("forkserver")
+            context.set_forkserver_preload(PRELOAD)
+            saved = dict(os.environ)
+            env = child_env()
+            try:
+                os.environ.clear()
+                os.environ.update(env)
+                multiprocessing.forkserver.ensure_running()
+            finally:
+                os.environ.clear()
+                os.environ.update(saved)
+            SERVER["context"] = context
+        return SERVER["context"]
+
+
+def forked(argv, out, err):
+    # (in the fork server's child: the environment, directory, arguments and output files that
+    # --fresh gives a new process; the environment again, in case the server was started again)
+    env = child_env()
+    os.environ.clear()
+    os.environ.update(env)
+    os.chdir(ROOT)
+    for fd, name in ((1, out), (2, err)):
+        f = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.dup2(f, fd)
+        os.close(f)
+    sys.argv = argv
+    sys.exit(main())
+
+
+def run(how, path, state, control, admit=False, decl=False, ungated=False, fresh=None):
+    flags = (["--admit"] if admit else []) + (["--decl"] if decl else []) + (["--state"] if state else []) + (["--control"] if control else []) + (["--ungated"] if ungated else [])
+    argv = [__file__, "--child", how] + flags + [path]
+    if FRESH[0] if fresh is None else fresh:
+        done = subprocess.run([sys.executable, "-I"] + argv, cwd=ROOT, env=child_env(), capture_output=True, text=True, timeout=TIMEOUT)
+        stdout, stderr, ended = done.stdout, done.stderr, f"exit {done.returncode}"
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            names = os.path.join(tmp, "out"), os.path.join(tmp, "err")
+            process = server().Process(target=forked, args=(argv, *names))
+            process.start()
+            process.join(TIMEOUT)
+            ended = f"exit {process.exitcode}"
+            if process.is_alive():
+                process.kill()
+                process.join()
+                ended = f"killed after {TIMEOUT} s"
+            stdout, stderr = (Path(name).read_text() if os.path.exists(name) else "" for name in names)
+    lines = [ln for ln in stdout.splitlines() if ln.startswith("JSON ")]
     if len(lines) != 1:
-        return {"status": f"no report (exit {done.returncode}): {done.stderr[-300:]}", "ir": "", "backouts": 0, "state": [], "stderr": "",
-                "marks": [], "nonfresh": []}
+        return {"status": f"no report ({ended}): {stderr[-300:]}", "ir": "", "backouts": 0, "state": [], "stderr": "",
+                "marks": [], "nonfresh": [], "reported": False}
     out = json.loads(lines[0][5:])
-    out["stderr"] = done.stderr
+    out["stderr"] = stderr
+    out["reported"] = True
     return out
 
 
-def check(path, round_, state, control, admit=False, decl=False, ungated=False):
-    plain = run("plain", path, False, False, False)
-    backout = run("backout", path, round_, state, control, admit, decl, ungated)
-    problems = []
+def unreported(name, result):
+    # (a compile that crashed or was killed differs whatever the other compile did: two that
+    # time out alike are not the same compile)
+    return [] if result["reported"] else [f"{name} compile gave {result['status'][:200]}"]
+
+
+def check(path, state, control, admit=False, decl=False, ungated=False, plain=None):
+    if plain is None:
+        plain = run("plain", path, False, False)
+    backout = run("backout", path, state, control, admit, decl, ungated)
+    problems = unreported("plain", plain) + unreported("backout", backout)
     if (plain["status"], plain["ir"], plain["stderr"]) != (backout["status"], backout["ir"], backout["stderr"]):
         problems.append(f"compiles differ: {plain['status'][:100]} / {backout['status'][:100]}")
     problems += ["state " + s for s in backout["state"]]
@@ -425,7 +489,8 @@ def check(path, round_, state, control, admit=False, decl=False, ungated=False):
         problems += [f"g.{k} is not a new Gen's at mark A and no round carries it" for k in backout["nonfresh"] if k not in carried()]
     if decl and state:
         # (the same attempts, each compiled from the start of prepare, as before rounds)
-        restart = run("restart", path, round_, state, False, admit, decl)
+        restart = run("restart", path, state, False, admit, decl)
+        problems += unreported("restart", restart)
         if (restart["status"], restart["ir"], restart["stderr"]) != (backout["status"], backout["ir"], backout["stderr"]):
             problems.append(f"compiles differ from restarts: {restart['status'][:100]} / {backout['status'][:100]}")
         if len(restart["marks"]) != len(backout["marks"]):
@@ -435,33 +500,93 @@ def check(path, round_, state, control, admit=False, decl=False, ungated=False):
     return path, backout["backouts"], problems, backout["nonfresh"]
 
 
+# (the modes --all checks, as their own options check them: name, options, what each backs out)
+MODES = (("bodies", {}, "bodies backed out"), ("admit", {"admit": True}, "admissions taken back"),
+         ("decl", {"decl": True}, "discovers sent back to mark A"))
+
+
+def check_all(path, control):
+    # (every mode, against one plain compile; --admit and --decl compare state too), and the seconds
+    # of the plain compile and of each mode
+    started = time.monotonic()
+    plain = run("plain", path, False, False)
+    results, seconds = [], [time.monotonic() - started]
+    for name, flags, _ in MODES:
+        started = time.monotonic()
+        results.append(check(path, name != "bodies", control, plain=plain, **flags)[1:])
+        seconds.append(time.monotonic() - started)
+    return path, results, seconds
+
+
+def main_all(programs, jobs, control, report):
+    counts = {name: {"programs": len(programs), "same": len(programs), "backouts": 0, "seconds": 0.0} for name, _, _ in MODES}
+    plain_seconds = 0.0
+    seen = set()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        for path, results, seconds in pool.map(lambda p: check_all(p, control), programs):
+            plain_seconds += seconds[0]
+            for (name, _, what), (n, problems, nonfresh), spent in zip(MODES, results, seconds[1:]):
+                counts[name]["backouts"] += n
+                counts[name]["seconds"] += spent
+                if name == "decl":
+                    seen |= set(nonfresh)
+                if problems:
+                    counts[name]["same"] -= 1
+                    print(f"DIFF {name} {path}: " + "; ".join(problems[:4]) + f" ({n} {what})", flush=True)
+    # (seconds summed over the programs, which JOBS check at once)
+    for name, _, what in MODES:
+        c = counts[name]
+        c["seconds"] = round(c["seconds"], 1)
+        print(f"{name}: {c['same']} of {c['programs']} programs compile the same ({c['backouts']} {what}; {c['seconds']} s)")
+    print(f"plain compiles: {round(plain_seconds, 1)} s, over {jobs} jobs")
+    print("at mark A, not a new Gen's: " + " ".join(sorted(seen)))
+    print("carried and nowhere other than a new Gen's: " + " ".join(sorted(set(carried()) - seen)))
+    if report is not None:
+        Path(report).write_text(json.dumps({"programs": len(programs), "jobs": jobs, "plain_seconds": round(plain_seconds, 1),
+                                            "modes": counts}) + "\n")
+    return 1 if any(c["same"] != c["programs"] for c in counts.values()) else 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--child")
     ap.add_argument("--jobs", type=int, default=1)
-    ap.add_argument("--round", action="store_true")
     ap.add_argument("--state", action="store_true")
     ap.add_argument("--control", action="store_true")
     ap.add_argument("--ungated", action="store_true")
     ap.add_argument("--admit", action="store_true")
     ap.add_argument("--decl", action="store_true")
+    ap.add_argument("--all", action="store_true")
+    ap.add_argument("--report")
+    ap.add_argument("--fresh", action="store_true")
     ap.add_argument("programs", nargs="+")
     a = ap.parse_args()
-    if a.state and not (a.round or a.admit or a.decl):
-        ap.error("--state needs --round, --admit or --decl")
-    if a.round + a.admit + a.decl > 1:
-        ap.error("--round, --admit and --decl are separate checks")
+    FRESH[0] = a.fresh
+    if a.all and (a.admit or a.decl or a.state or a.ungated or a.child is not None):
+        ap.error("--all checks every mode, --admit and --decl with --state")
+    if a.report is not None and not a.all:
+        ap.error("--report needs --all")
+    if a.all:
+        if not a.fresh:
+            server()
+        return main_all(a.programs, a.jobs, a.control, a.report)
+    if a.state and not (a.admit or a.decl):
+        ap.error("--state needs --admit or --decl")
+    if a.admit and a.decl:
+        ap.error("--admit and --decl are separate checks")
     if a.ungated and not a.decl:
         ap.error("--ungated needs --decl")
     if a.child is not None:
-        child(a.child, a.programs[0], a.round, a.state, a.control, a.admit, a.decl, a.ungated)
+        child(a.child, a.programs[0], a.state, a.control, a.admit, a.decl, a.ungated)
         return 0
-    what = "discovers rewound" if a.round else "admissions taken back" if a.admit else "discovers sent back to mark A" if a.decl else "bodies backed out"
+    if not a.fresh:
+        server()
+    what = "admissions taken back" if a.admit else "discovers sent back to mark A" if a.decl else "bodies backed out"
     differ = 0
     backouts = 0
     seen = set()
     with concurrent.futures.ThreadPoolExecutor(max_workers=a.jobs) as pool:
-        for path, n, problems, nonfresh in pool.map(lambda p: check(p, a.round, a.state, a.control, a.admit, a.decl, a.ungated), a.programs):
+        for path, n, problems, nonfresh in pool.map(lambda p: check(p, a.state, a.control, a.admit, a.decl, a.ungated), a.programs):
             backouts += n
             seen |= set(nonfresh)
             if problems:

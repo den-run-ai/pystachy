@@ -1,0 +1,14 @@
+box int Box __main__ Box True
+box str Box __main__ Box True
+plain Plain __main__ Plain True
+derived Derived __main__ Derived True
+inner Inner __main__ Outer.Inner True
+int int builtins int True
+list list builtins list True
+none NoneType builtins NoneType True
+True True False True
+False True True False True
+True True False False False
+late Late __main__ Late True
+True False True True False
+[exit 0]

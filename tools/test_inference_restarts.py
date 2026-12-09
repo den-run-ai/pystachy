@@ -125,14 +125,16 @@ class InferenceRestarts(unittest.TestCase):
         self.assertEqual(lines[-1], "2 inference attempts")
 
     def test_a_join_normalizing_read_restarts_from_prepare(self):
-        # (prepare's normalizing reads the storage join of a recursive alias's Callable: the next
-        # attempt normalizes again, as it would make the alias's members otherwise, #1908)
+        # (prepare's normalizing reads the storage join of a recursive alias's Callable: each next
+        # attempt normalizes again, as it would make the alias's members otherwise, #1908; the
+        # joins its code finds take four)
         program = ROOT / "tests/programs/classes/builtin_subclass_storage_callable_recursive_alias.py"
         result = self.restarts(program.read_text())
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         lines = result.stdout.splitlines()
-        self.assertRegex(lines[0], r"^restart 1: Rejoin")
-        self.assertEqual(lines[-1], "2 inference attempts")
+        self.assertEqual([line for line in lines if line.startswith("restart ")],
+                         [f"restart {i}: Rejoin" for i in range(1, 5)], result.stdout)
+        self.assertEqual(lines[-1], "5 inference attempts")
 
     def test_a_join_its_function_found_and_read_first_compiles_once(self):
         # (run found k's join and made its first read: run alone is compiled again, joins_again)
@@ -187,7 +189,6 @@ class CorpusRecord(unittest.TestCase):
         # (the last attempt compiled with the join it found as a hint, and nothing else)
         self.assertEqual(widened["final"]["joins"], {key: value})
         self.assertEqual(widened["final"]["declines"], [])
-        self.assertEqual(widened["final"]["identity"], "split")
         self.assertEqual(len(widened["seconds"]), 2)
         # (the attempt after it was a round from mark A: normalizing kept, the rest compiled again)
         self.assertEqual((widened["restarts"][0]["round"], widened["mark_rounds"]), (True, 1))
@@ -207,17 +208,18 @@ class CorpusRecord(unittest.TestCase):
     def test_handlers_load_again_in_the_first_attempt(self):
         # (a load that keeps optional imports' except clauses loads the program again before any of
         # it compiles, driver.load_program: no restart. Where the program then does not compile, the
-        # trial ends and it compiles from the start keeping none, as before)
+        # trial ends and it compiles from the start keeping none, as before; here after a round
+        # from mark A for a join its code found)
         optional = ROOT / "tests/programs/optional"
         rec, summary = self.record({name: (optional / name).read_text()
                                     for name in ("optional_subclass_call.py", "optional_subclass_fallback.py")})
         kept, fallback = rec["optional_subclass_call.py"], rec["optional_subclass_fallback.py"]
         self.assertEqual((kept["status"], kept["attempts"], kept["restarts"]), (0, 1, []))
         self.assertEqual(len(kept["final"]["handlers"]), 3)
-        self.assertEqual((fallback["status"], fallback["attempts"]), (0, 2))
-        self.assertEqual([found["cause"] for found in fallback["restarts"]], ["handlers-failed"])
+        self.assertEqual((fallback["status"], fallback["attempts"]), (0, 3))
+        self.assertEqual([found["cause"] for found in fallback["restarts"]], ["join", "handlers-failed"])
         self.assertEqual(fallback["final"]["handlers"], [])
-        self.assertIn("2 programs, 1 restarted, 1 restarts", summary)
+        self.assertIn("2 programs, 1 restarted, 2 restarts", summary)
         self.assertIn("1 loaded again in their first attempt to keep optional-import handlers", summary)
         # (and by the driver's own count, not the tool's: one Gen, two loads)
         count = textwrap.dedent("""

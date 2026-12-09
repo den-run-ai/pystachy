@@ -1,0 +1,22 @@
+<class 'function'> function function builtins
+<class 'function'> function function builtins
+<class 'function'> function function builtins
+<class 'method'> method method builtins
+<class 'method'> method method builtins
+<class 'builtin_function_or_method'> builtin_function_or_method builtin_function_or_method builtins
+<class 'builtin_function_or_method'> builtin_function_or_method builtin_function_or_method builtins
+<class 'type'> type type builtins
+function [True, True, True, False, False, False, False, False]
+closure [True, True, True, False, False, False, False, False]
+lambda [True, True, True, False, False, False, False, False]
+method [False, False, False, True, True, False, False, False]
+inherited [False, False, False, True, True, False, False, False]
+len [False, False, False, False, False, True, True, False]
+join [False, False, False, False, False, True, True, False]
+int [False, False, False, False, False, False, False, True]
+True True True True
+False True True True
+False False False False
+<class 'method_descriptor'> method_descriptor method_descriptor False False False False
+abc 2 6 12 a,b
+[exit 0]

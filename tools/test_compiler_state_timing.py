@@ -124,9 +124,9 @@ print(count("abc", {"answer": 42}))
         expected = ["program." + phase for phase in PHASES]
         self.assertEqual([phase for phase in phases if phase in expected], expected)
 
-    def test_global_join_compiles_discover_again_and_keeps_ir(self):
-        # (the module's code read the global, then add widened it: its code is compiled again in
-        # place, inside one discover, after one prepare: Gen.discover_again)
+    def test_global_join_takes_a_round_and_keeps_ir(self):
+        # (the module's code read the global, then add widened it: the program's next pass, a round
+        # from mark A, compiles with the join; one lowering)
         result, phases = self.compile_pair('''
 total = 0
 def add(value: float) -> None:
@@ -136,8 +136,8 @@ add(1.5)
 print(total)
 ''')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(phases.count("program.prepare"), 1)
-        self.assertEqual(phases.count("program.discover"), 1)
+        self.assertEqual(phases.count("program.prepare"), 2)
+        self.assertEqual(phases.count("program.discover"), 2)
         self.assertEqual(phases.count("program.lower"), 1)
 
     def test_field_join_keeps_retry_and_ir(self):

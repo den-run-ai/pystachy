@@ -1,0 +1,13 @@
+hash same
+eq same True 1
+same element True True
+hash other
+eq other True 9
+other element False True
+True 1 True False
+True 1 True False
+False 0 False False
+True 2 True False
+True 2 True False
+False 0 False False
+[exit 0]

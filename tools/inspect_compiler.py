@@ -522,7 +522,7 @@ class Observer:
                     operations[ins.op] += 1
                 if ins.op == "rt" and ins.s.startswith("dyn."):
                     calls[ins.s] += 1
-        return {"name": fn.f.name, "module": gen.fn_home(fn.f),
+        return {"name": fn.f.name, "module": fn.f.mod,
                 "tracks_numeric_identity": gen.fn_identity(fn.f),
                 "dynamic_operations": dict(sorted(operations.items())),
                 "dynamic_runtime_calls": dict(sorted(calls.items())),
@@ -541,29 +541,22 @@ class Observer:
                 "numeric_companion_slots": sum(fn["numeric_companion_slots"] for fn in functions.values()),
                 "numeric_generation_slots": sum(fn["numeric_generation_slots"] for fn in functions.values())}
 
-    def identity_wrapper(self, original):
-        def wrapped(gen, modules, *args, **kwargs):
-            result = original(gen, modules, *args, **kwargs)
-            if self.attempt is not None:
-                d = self.diagnostics
-                paths = [{d.FILES[k].removeprefix("./") for k in flags}
-                         for flags in (d.DYNFILES, d.INTFILES, d.IDINERT)]
-                enabled = d.dynamic_program()
-                observed = []
-                for module in modules:
-                    path = module.path.removeprefix("./")
-                    observed.append({"name": module.name, "path": module.path,
-                        "dependencies": sorted(module.deps),
-                        "dynamic_any": path in paths[0], "promoting_int": path in paths[1],
-                        "identity_inert_requested": path in paths[2],
-                        "identity_inert_active": module.name in gen.idhint,
-                        "tracks_numeric_identity": enabled and module.name not in gen.idoff})
-                self.attempt["dynamic_boundary"].update(
-                    policy_status="observed", modules=observed, dynamic_any_enabled=enabled,
-                    full_graph_fallback=gen.idfull, hints_enabled=gen.idtry,
-                    tracked_modules=[m["name"] for m in observed if m["tracks_numeric_identity"]])
-            return result
-        return wrapped
+    def observe_modules(self, modules) -> None:
+        # The modules an attempt compiles and their opt-ins. Every module of a program that uses
+        # dynamic Any tracks numeric identity, and none of any other program's does (#1942)
+        d = self.diagnostics
+        paths = [{d.FILES[k].removeprefix("./") for k in flags} for flags in (d.DYNFILES, d.INTFILES)]
+        enabled = d.dynamic_program()
+        observed = []
+        for module in modules:
+            path = module.path.removeprefix("./")
+            observed.append({"name": module.name, "path": module.path,
+                             "dependencies": sorted(module.deps),
+                             "dynamic_any": path in paths[0], "promoting_int": path in paths[1],
+                             "tracks_numeric_identity": enabled})
+        self.attempt["dynamic_boundary"].update(
+            policy_status="observed", modules=observed, dynamic_any_enabled=enabled,
+            tracked_modules=[m["name"] for m in observed if m["tracks_numeric_identity"]])
 
     def wrap(self, cls, name: str, wrapper) -> None:
         original = getattr(cls, name)
@@ -616,10 +609,11 @@ class Observer:
             self.after_metadata = {}
             self.attempt = {"index": len(self.report["attempts"]) + 1, "status": "failed",
                             "dynamic_boundary": {"policy_status": "unavailable", "modules": [],
-                                "fallback_reason": None, "source_provenance": "consistent",
+                                "source_provenance": "consistent",
                                 "footprints": {stage: {"status": "unavailable", "functions": {}, "totals": None}
                                                for stage in ("before", "after")}}}
             self.report["attempts"].append(self.attempt)
+            self.observe_modules(args[0] if args else kwargs["mods"])
             self.diagnostics.PHASE = "semantic"
             try:
                 if self.report["settings"]["stop_after"] == "finalize":
@@ -633,8 +627,7 @@ class Observer:
             except Rejoin:
                 reason = "compiler requested a fresh semantic attempt"
                 self.attempt.update(status="retry", reason=reason,
-                                    new_type_hints=len(gen.newhints), declined_methods=len(gen.newx),
-                                    identity_retry=bool(gen.idevent))
+                                    new_type_hints=len(gen.newhints), declined_methods=len(gen.newx))
                 raise
             else:
                 self.attempt["status"] = "completed"
@@ -642,7 +635,6 @@ class Observer:
             finally:
                 self.attempt["pipeline"] = self.pipeline_state(gen)
                 boundary = self.attempt["dynamic_boundary"]
-                boundary["fallback_reason"] = gen.idevent or None
                 for footprint in boundary["footprints"].values():
                     if footprint["status"] != "unavailable":
                         footprint["totals"] = self.boundary_totals(footprint["functions"])
@@ -857,7 +849,6 @@ class Observer:
         self.wrap(Lexer, "file", self.phase_wrapper("lex"))
         self.wrap(Parser, "module", self.phase_wrapper("parse"))
         self.wrap(Gen, "program", self.program_wrapper)
-        self.wrap(Gen, "identity_modules", self.identity_wrapper)
         for name in ("held_value", "held_read", "held_pair"):
             self.wrap(Gen, name, self.held_representation_wrapper(name))
         self.wrap(Gen, "big_popitem", self.big_popitem_wrapper)

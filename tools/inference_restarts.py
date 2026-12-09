@@ -20,7 +20,7 @@ Exits 0 when the program compiled in one attempt, 1 when it needed more.
 A corpus record (#1804) keeps, for each program, every restart's cause and what
 it added, and the state its last attempt compiled with: the joins it was given as
 hints, the specializations it declined, the narrowings it wanted, the class
-hierarchies it admitted and its identity, class-box, exception-handling and
+hierarchies it admitted and its class-box, exception-handling and
 optional-import choices. That final state is what one inference pass must find.
 
   --record OUT.json [FILE.py ...]   record FILEs (default: pystachy.py and
@@ -61,11 +61,9 @@ def cause(gen, retry):
     for kind, name in CAUSES:
         if isinstance(retry, kind):
             return name
-    if gen.idevent != "" and not gen.idfull:
-        return "identity"
     if any(key not in gen.xnot for key in gen.newx) or gen.declined_here > 0:
         return "decline"
-    if any(key not in gen.xwant for key in gen.newwant):
+    if any(key not in gen.xwant for key in gen.newwant) or gen.wanted_here > 0:
         return "narrowing"
     if len(gen.newhints) > 0:
         return "join"
@@ -99,7 +97,6 @@ def restart(gen, retry, error, admitted):
         "spans": list(gen.joinspans),
         "declines": sorted(gen.newx),
         "narrowings": sorted(gen.newwant),
-        "identity": gen.idevent,
         "class_boxes": sorted(gen.clsused),
         "hierarchies": sorted(key for key in gen.hierarchies if key not in admitted),
     }
@@ -113,7 +110,6 @@ def final_state(gen, loader):
         "narrowings": sorted(gen.xwant),
         "hierarchies": sorted(gen.hierarchies),
         "templates": sorted(gen.tlate),
-        "identity": "full" if gen.idfull else "split" if gen.idtry else "closure",
         "class_boxes": sorted(gen.clsany),
         "eh": gen.eh,
         "handlers": sorted(loader.keeps) if loader is not None else [],
@@ -133,14 +129,11 @@ def describe(found):
     lines += [f"  join {key}: {value}" for key, value in found["joins"].items()]
     lines += [f"  without {key}" for key in found["declines"]]
     lines += [f"  narrowing {key}" for key in found["narrowings"]]
-    if found["identity"] != "":
-        lines.append(f"  identity crossing {found['identity']}")
     lines += [f"  class boxes of file {key}" for key in found["class_boxes"]]
     return lines
 
 
 REPLAYED: list[int] = []  # (each attempt's Gen.joinreplays, in order: observe)
-ROUNDED: list[int] = []  # (and its Gen.rounds: discover's code compiled again in place)
 
 
 def observe(compile_it):
@@ -184,7 +177,6 @@ def observe(compile_it):
             if gen.admitted_named:
                 named[:] = [True]
             REPLAYED.append(gen.joinreplays)
-            ROUNDED.append(gen.rounds)
             raise
         except BaseException as failure:
             if diagnostics.TRIAL and not isinstance(failure, SystemExit) and named:
@@ -200,7 +192,7 @@ def observe(compile_it):
             else:
                 last.update(final_state(gen, loaders[-1] if loaders else None))
             raise
-        if named and diagnostics.TRIAL and (gen.declined_here > 0 or len(gen.newx) > 0):
+        if named and diagnostics.TRIAL and (gen.declined_here > 0 or gen.wanted_here > 0 or len(gen.newx) > 0):
             # (the attempt declined where admitted hierarchies may have made it fail: the driver
             # starts again without them)
             named.clear()
@@ -208,7 +200,6 @@ def observe(compile_it):
         else:
             last.update(final_state(gen, loaders[-1] if loaders else None))
         REPLAYED.append(gen.joinreplays)
-        ROUNDED.append(gen.rounds)
         return result
 
     def observed_load(loader, filename, code):
@@ -262,7 +253,7 @@ def record_one(name):
     # Gen.joins_again, which a restart would otherwise have taken)
     # (attempts counts every pass over the program, rounds from mark A included: mark_rounds)
     return {"status": status, "attempts": len(seconds), "seconds": seconds, "restarts": found, "final": last,
-            "replays": sum(REPLAYED), "rounds": sum(ROUNDED), "mark_rounds": len([f for f in found if f.get("round", False)])}
+            "replays": sum(REPLAYED), "mark_rounds": len([f for f in found if f.get("round", False)])}
 
 
 def corpus():

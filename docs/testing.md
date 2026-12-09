@@ -64,8 +64,9 @@ tests/run.sh ./pystachy jit tests/programs/library/lib_fnmatch.py
 
 `PYSTACHY_JOBS` controls test workers; the default is one per CPU. Full verification retains
 all coverage even when CI distributes the work across jobs. `PYSTACHY_CASE_TIMES=FILE` makes
-`tests/run.sh` append each case's wall-clock milliseconds to `FILE` (`MILLISECONDS CASE`, with GNU
-`date`), which [the shards' weights](#continuous-integration) are made from.
+`tests/run.sh` append each case's wall-clock milliseconds to `FILE` as the case finishes
+(`MILLISECONDS CASE`, with GNU `date`), so a run that is killed keeps the times of the cases it
+finished; [the shards' weights](#continuous-integration) are made from them.
 
 The ordinary corpus enables the IR checker and therefore exercises uncached JIT.
 `make test-program-cache` separately verifies default misses and hits, requiring
@@ -242,6 +243,10 @@ class-box, exception-handling and optional-import settings. A single inference p
 reproduce that state ([#1804](https://github.com/den-run-ai/pystachy/issues/1804)).
 A restart that the next attempt took as a round from mark A
 ([frontend](internals.md#frontend-and-specialization)) is marked `round`; it is still an attempt.
+Restarts count attempts, not work: every pass after the first is one, including the pass a join
+takes when a module's code or a declaration first reads it, and a round repeats admission,
+declarations and discovery but not loading or normalizing. Across a change that turns in-place
+replays into rounds, compare passes and the discarded share of compile time, not restart counts alone.
 `--summary REC.json` counts restarts by cause, how many of them were such rounds, and the
 share of hosted compile time that discarded attempts took. `--compare BASE.json HEAD.json` names the programs whose attempts
 or final state differ and exits 1 if any needs more attempts. Record the base in a checkout
@@ -403,11 +408,15 @@ it lists more.
 The [Coverage workflow](../.github/workflows/coverage.yml) runs both measurements daily and on
 demand, and on pushes to `main` that change its setup or the suites' runners. PRs do not launch
 this exhaustive matrix; run it manually on a PR branch when coverage detail is needed.
-The compiler's coverage runs in twelve parallel jobs (the corpus in ten shards, the FFI and IR
+The compiler's coverage runs in eighteen parallel jobs (the corpus in sixteen shards, the FFI and IR
 suites in one, the runtime-cache and unit suites in another) and the runtime's in seven (the
 corpus in six shards and the FFI suite), following one verified compiler producer; a report job
 for each combines its parts. As for CI's groups, each job targets under ten minutes of work
-within a 15-minute limit. Job summaries show the summaries, and the reports are workflow
+within a 15-minute limit. A hosted shard's work varies about 1.7 times with the runner: at ten
+shards, one to three of them reached the limit in most runs, so the corpus has sixteen. Each corpus
+part keeps its cases' times as `corpus-N.times` in its artifact, written as each case finishes, so
+a shard that runs out of time still shows where its time went.
+Job summaries show the summaries, and the reports are workflow
 artifacts. After each run on `main`, a separate job, which runs no
 tests, commits the summaries and badges of the reports that passed to the `badges` branch, which
 the README's badges read:
@@ -732,6 +741,7 @@ benchmark correctness, and Lint checks CPython port preservation. The full group
 | `contracts` | Runtime, IR, library and resource-bound checks, including 540 seeded dynamic-`Any` cases (90 typed/Any pairs) in JIT/AOT, normally and with program GC stress; independent steps run side by side. |
 | `benchmarks` | Benchmark correctness/timings, real example CLI parity, JSON repair process cases and agent loopback HTTP; extended correctness checks reuse the verified compiler. |
 | `scaling` | Every compiler-scaling shape, in two steps, shapes measured side by side. |
+| `backout-0` through `backout-7` | Each checks an eighth of the corpus with [`compiler_state_backout.py --all`](../tools/compiler_state_backout.py): backing out compiler state must leave every compile unchanged. x86-64 only, since they compare the hosted frontend, which no target changes. |
 
 GC identity and JIT execution have separate job budgets. The aggregate still requires
 all three identity thirds and every execution shard; case selection and stress intervals
@@ -754,7 +764,8 @@ merger checks that every input names the expected native machine. An x86 report 
 to look like an ARM artifact is rejected. Combined reports are `x86_64-verification` and
 `aarch64-verification`; download the corresponding `MACHINE-verification-*` artifacts
 and use `tools/merge_verification.py DIRECTORY --machine MACHINE -o REPORT.json` to
-reproduce either full gate. Main and manual runs require both architectures. PRs run the
+reproduce either full gate. Main and manual runs require both architectures, except for the
+x86-64-only `backout-*` groups (`merge_verification.X86_ONLY_GROUPS`). PRs run the
 x86-64 aggregate; full CI and Installation retain ARM64 coverage. To reproduce
 the PR aggregate, use `--profile pr --machine x86_64` and the same `CI_BASE_SHA` as the
 workflow run. Its combined report is labelled `pr` and requires every compact group. Lint

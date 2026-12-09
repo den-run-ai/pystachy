@@ -4,6 +4,7 @@ from src.pystachy_compiler.utils import is_union, nullable_union_members, umembe
 from src.pystachy_compiler.analysis import READS_ONLY_FNS, attr_fills, attr_values, called_only, calls_init, local_names, nonexpr, only_reads_items, stmt_walrus
 from src.pystachy_compiler.bigints import PROMOTES, callable_ints, narrow_type, narrowed
 from src.pystachy_compiler.builtin_bases import bstorage_callable
+from src.pystachy_compiler.class_values import enum_meta
 from src.pystachy_compiler.diagnostics import Rejoin, int_lists, shown, where
 from src.pystachy_compiler.dynamic import comparison_record_write, comparison_storage_key
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
@@ -2980,7 +2981,7 @@ def gen_guess(self, e: Node, f: FnInfo) -> str:
         asg = {}
         local_names(guess_scope(f), asg)
         if e.s not in asg:
-            return "type[" + e.s + "]"
+            return "type[object]" if enum_meta(self, e.s) else "type[" + e.s + "]"  # (lib's EnumType: class_value)
     if k == "name" and e.s in self.classes and self.classes[e.s].node.line in ENUMCLASSES and (self.compiling or f.node.kind == "class"):
         # an enum class: its EnumType object (a _FlagType's, of a flag class), which its module
         # binds after the class statement (Loader's enum_classes), of the specialization of
@@ -3795,7 +3796,6 @@ def gen_getfield(self, o: Val, p: Val, name: str, plain: bool = False) -> Val:
     ci = self.classes[o.t]
     r = ""
     bad = ""
-    self.identity_field(ci, p.t, False)  # (dynamic.py)
     box = self.fgep(o, ci.fbox[name]) if name in ci.fbox and numeric_identity(p.t) and self.idhere() else ""
     if name == "__slots__" and name not in ci.fpos:
         if ci.exc != "":
@@ -3963,7 +3963,6 @@ def gen_setfield_store(self, o: Val, p: Val, name: str, v: Val) -> None:
     was = self.join_at("field" if name in self.field_root(ci, name).fguess else "ann:field" if ann_site(p.t) and name in field_home(self, ci, name).fann else "", self.field_key(ci, name), p.t)
     cv = self.coerce(v, p.t, what)
     self.join_at(was[0], was[1], was[2])
-    self.identity_field(ci, p.t, True)  # (dynamic.py)
     self.mem_store(Val(p.v, "&" + p.t), cv)
     if name in ci.fbox and (numeric_identity(p.t) or p.t == NONEVAR):
         box = self.fgep(o, ci.fbox[name])

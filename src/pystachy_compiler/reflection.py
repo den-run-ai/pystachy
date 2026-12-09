@@ -392,6 +392,7 @@ def gen_refl_type_name(self, c: str, what: str) -> str:
         b = "NoneType" if c == "None" else "list" if is_list(c) else "dict" if is_dict(c) or is_kw(c) else "tuple" if is_tuple(c) or is_vtuple(c) else c[: c.find("[")] if is_set(c) else c
         return "builtins" if what == "__module__" else b
     if c in self.classes and self.classes[c].exc == "":
+        c = enum_type_of(self, c)
         ci = self.classes[c]
         q = shown(ci.origin if ci.origin != "" else c)
         if c.startswith("_pystachy_iterators$") or c == RANGEC or c == OBJECTC or c == BYTEARRAYC or c == COMPLEXC:
@@ -418,8 +419,8 @@ def gen_refl_record(self, c: str) -> str:
     # the field table (names in __dict__ order, descriptors, offsets: null until needed)
     if c in self.classes and self.classes[c].origin != "":
         c = self.classes[c].origin
-    builtin = c not in self.classes or (dynamic_program() and (c == OBJECTC or c == RANGEC or c == BYTEARRAYC or c == COMPLEXC or c.startswith(ITERS + "$")))
-    key = ("b." + (c[7:] if c.startswith("%class:") else self.refl_type_name(c, "__name__"))) if builtin else ("c." + c)
+    c = enum_type_of(self, c)
+    key = refl_record_key(self, c)
     name = "@pys.refl." + key
     if name in self.reflrecs:
         return name
@@ -436,6 +437,25 @@ def gen_refl_record(self, c: str) -> str:
     self.consts.append(d)
     self.reflrecs[name] = d
     return name
+
+
+def refl_record_key(self, c: str) -> str:
+    # what names the record of exact type c (refl_record) and dynamic.py's DynRefl of its boxes:
+    # its Python class, a template's for its specializations, a builtin type's by its name
+    if c in self.classes and self.classes[c].origin != "":
+        c = self.classes[c].origin
+    c = enum_type_of(self, c)
+    builtin = c not in self.classes or (dynamic_program() and (c == OBJECTC or c == RANGEC or c == BYTEARRAYC or c == COMPLEXC or c.startswith(ITERS + "$")))
+    # (a stand-in's type, "%class:" with its module: by its dotted name, apart from a builtin's)
+    return ("b." + (c[7:] if c.startswith("%class:") else self.refl_type_name(c, "__name__"))) if builtin else ("c." + c)
+
+
+def enum_type_of(self, c: str) -> str:
+    # the class whose reflection record names class c: lib's EnumType for its _FlagType, the class
+    # of a flag class as a value, since CPython has one EnumType, the class of every enum class
+    # (#1974). _FlagType and its specializations keep their own layouts (refl_layout_record)
+    o = self.classes[c].origin if c in self.classes and self.classes[c].origin != "" else c
+    return "enum$EnumType" if o == "enum$_FlagType" and "enum$EnumType" in self.classes else c
 
 
 def gen_refl_builtin_class(self, t: str) -> str:
@@ -537,6 +557,31 @@ def gen_refl_type_value(self, v: Val) -> Val:
     # Python type. Taking a type never boxes or copies a typed container.
     if v.t == "dyn":
         return self.dyn_call(self.dyn_dispatcher("typevalue", ["dyn"], "dyn", ""), [v])
+    cs = self.refl_concrete(v.t) if self.enum_typed(v.t) else []
+    if len(cs) == 1 and self.enum_viewed(cs[0]):
+        # (a member of an enum class: the class as a value, its EnumType object (a _FlagType's),
+        # as Any holds it and the class's name gives it (#1932); NoneType's of None. Also an
+        # IntEnum's, StrEnum's or IntFlag's, whose members, which calls and subscripts of that
+        # object give, cannot be Any: those raise NotImplementedError (dyn_arm, #1940))
+        if v.v in self.nn or not self.refl_may_none(v):
+            return enum_type_value(self, cs[0])
+        member = self.label()
+        none = self.label()
+        end = self.label()
+        ph = Ins("phi", "dyn", "")
+        self.cbr(self.ptr_cmp("==", v, Val("null", "None")).v, none, member)
+        self.place(none)
+        self.incoming(ph, self.refl_class_value("None").v, self.cur)
+        self.br(end)
+        self.place(member)
+        self.incoming(ph, enum_type_value(self, cs[0]).v, self.cur)
+        self.br(end)
+        self.place(end)
+        return Val(self.phi(ph), "dyn")
+    if len(cs) > 0 and self.dyn_boxable(v.t) == "":
+        # (of a base class that its members' classes derive from, or of a union of them: by the
+        # member's box)
+        return self.dyn_call(self.dyn_dispatcher("typevalue", ["dyn"], "dyn", ""), [self.dyn_box(v)])
     if is_callable(unopt(v.t)):
         self.err("type() of a Callable value is not supported: its Python callable identity was erased")
     if self.refl_builtin_class(v.t) != "" or unopt(v.t) == "exctype":
@@ -559,10 +604,112 @@ def gen_refl_type_value(self, v: Val) -> Val:
     return Val(self.rt("pys_dyn_ref", "ptr", [f"ptr {self.rtdata('pys_dyntype_type')}", f"ptr {rec.v}"]), "dyn")
 
 
+# The Python types of the function values a Callable may be made from (calls.py's to_callable),
+# which its box's DynType does not tell apart (gen_dyn_fn_type). Its code does: an adapter made for
+# one function value type and one Callable type (gen_adapter)
+CALLABLE_KINDS = ["function", "method", "builtin_function_or_method", "type", "method_descriptor"]
+
+
+def gen_refl_callable_source(self, ft: str) -> int:
+    # the CALLABLE_KINDS index of the type of function value type ft's values: a def's, a lambda's,
+    # a closure's or a static method's function; a bound method, or a class method bound to its
+    # class; a builtin function, or a builtin type's method bound to a value ("".join); a builtin
+    # class (int); a builtin type's method read through it (str.lower)
+    if self.refl_builtin_class(ft) != "":
+        return 3
+    if ft.startswith("fn[u:"):
+        return 4
+    if ft.startswith("fn[m:") or ft.startswith("fn[k:"):
+        return 1
+    if ft.startswith("fn[b:") or ft.startswith("fn[d:"):
+        return 2
+    return 0
+
+
+def gen_refl_callable_kinds(self) -> dict[str, int]:
+    # the adapters of the program's Callables that were not made from a function, by code: their
+    # CALLABLE_KINDS indexes (a code is one function value type's, gen_adapter)
+    out: dict[str, int] = {}
+    for key in self.adapters:
+        k = self.refl_callable_source(key[: key.find(" ")])
+        if k != 0:
+            out[self.adapters[key]] = k
+    return out
+
+
+def refl_callable_present(self) -> list[int]:
+    # the CALLABLE_KINDS indexes, other than a function's, of what the program's Callables are made from
+    kinds = self.refl_callable_kinds()
+    found = [kinds[ll] for ll in kinds]
+    return [j for j in range(1, len(CALLABLE_KINDS)) if j in found]
+
+
+def gen_refl_callable_kind(self, c: Val) -> Val:
+    # the CALLABLE_KINDS index of the type of what Callable c (not None) was made from, by its code
+    # (its {code, env} object's first word); a function's where no other kind's adapter has it
+    code = Val(self.mload("%ptr", c.v), "%ptr")
+    r = Val("0", "int")
+    kinds = self.refl_callable_kinds()
+    for ll in kinds:
+        # (code addresses, compared as Callable identity compares them: expressions.py)
+        r = Val(self.select(self.scalar_cmp("eq", code, Val(ll, "%ptr")), Val(str(kinds[ll]), "int"), r), "int")
+    return r
+
+
+def gen_refl_callable_dyntype(self, v: Val) -> None:
+    # Body of the callabletype dispatcher: the DynType of Any value v's box, but for a Callable's,
+    # which names a function whatever it was made from (gen_dyn_fn_type), the DynType of the type of
+    # what it was made from (dyn_kind_type), which pys_dyn_same_type compares by name and
+    # type(v).__name__ reads
+    typ = Val(self.dyn_typeof(v), "dyntype")
+    present = refl_callable_present(self)
+    for ft in [t for t in self.dynfuncs if is_callable(t) and len(present) > 0]:
+        hit = self.label()
+        miss = self.label()
+        self.cbr(self.ptr_cmp("==", typ, Val(self.dynfnt[ft], "dyntype")).v, hit, miss)
+        self.place(hit)
+        k = self.refl_callable_kind(self.dyn_payload(v, ft))
+        r = typ
+        for j in present:
+            r = Val(self.select(self.num_cmp("==", k, Val(str(j), "int")).v, Val(self.dyn_kind_type(CALLABLE_KINDS[j]), "dyntype"), r), "dyntype")
+        self.ret_(r)
+        self.place(miss)
+    self.ret_(typ)
+
+
+def gen_refl_callable_type(self, v: Val) -> str:
+    # the DynType a comparison of type(v) takes for value v (refl_dyn_type_cmp): a Callable's, or an
+    # Any value's that may hold one, as the type of what it was made from (refl_callable_dyntype)
+    if v.t == "dyn" or is_callable(unopt(v.t)):
+        return self.dyn_call(self.dyn_dispatcher("callabletype", ["dyn"], "dyntype", ""), [self.dyn_box(v)]).v
+    return self.dyn_value_type(v)
+
+
+def enum_type_value(self, c: str) -> Val:
+    # type() of a member of enum class c (enum_viewed): its EnumType object, which the module binds
+    # once it has made the class's members; before then, as a member's __init__ may take
+    # type(self), the class's record, as type() of another class's object gives it (its name and
+    # module CPython's class has: the names it binds, its members among them, are not yet bound)
+    g = self.expr(self.enum_view(c, self.line), "")
+    made = self.label()
+    early = self.label()
+    end = self.label()
+    ph = Ins("phi", "dyn", "")
+    self.cbr(self.ptr_cmp("==", g, Val("null", g.t)).v, early, made)
+    self.place(early)
+    self.incoming(ph, self.refl_class_value(c).v, self.cur)
+    self.br(end)
+    self.place(made)
+    self.incoming(ph, self.dyn_box(g).v, self.cur)
+    self.br(end)
+    self.place(end)
+    return Val(self.phi(ph), "dyn")
+
+
 def gen_refl_dynamic_type(self, v: Val) -> None:
-    # Body of the typevalue dispatcher. This uses the existing dispatcher
-    # fixed point, so classes discovered while compiling another arm are
-    # included without another compiler-state registry or a DynType ABI change.
+    # Body of the typevalue dispatcher: a builtin type's class by its DynType's kind, a class's
+    # the box its DynType holds (dynamic.py's dyn_type_words, which the dispatcher fixed point
+    # runs again for classes boxed later), and function and iterator types' by name
     typ = Val(self.dyn_typeof(v), "dyntype")
     kind = Val(self.mload("int", typ.v), "int")
     builtin = ["None", "bool", "int", "float", "str", "list[int]", "dict[int,int]", "tuple[int]"]
@@ -581,7 +728,27 @@ def gen_refl_dynamic_type(self, v: Val) -> None:
     self.place(meta)
     self.ret_(self.refl_class_value("%class:type"))
     self.place(other)
-    classes = [c for c in self.dynclasses]
+    for c in [x for x in self.dynclasses if self.enum_viewed(x)]:
+        # (a member of an enum class: the class as a value, its EnumType object (#1932))
+        hit = self.label()
+        miss = self.label()
+        self.cbr(self.ptr_cmp("==", typ, Val(self.dyntypes[c], "dyntype")).v, hit, miss)
+        self.place(hit)
+        g = self.expr(self.enum_view(c, self.line), "")
+        made = self.label()
+        self.cbr(self.ptr_cmp("==", g, Val("null", g.t)).v, miss, made)  # (as enum_type_value)
+        self.place(made)
+        self.ret_(self.dyn_box(g))
+        self.place(miss)
+    box = Val(self.mload("dyn", self.maddr("dyntype", typ.v, "8")), "dyn")
+    found = self.label()
+    unboxed = self.label()
+    self.cbr(self.ptr_cmp("!=", box, Val("null", "dyn")).v, found, unboxed)
+    self.place(found)
+    self.ret_(box)
+    self.place(unboxed)
+    # (a class whose metadata no record can hold has no box: CPython's type() would give it)
+    classes = [c for c in self.dynclasses if self.refl_class_problem(c) != ""]
     arms = [self.label() for _ in classes]
     rest = self.label()
     if len(classes) > 0:
@@ -589,18 +756,26 @@ def gen_refl_dynamic_type(self, v: Val) -> None:
         self.switch(cid, [str(self.ocls[c]) for c in classes], arms, rest)
     for j in range(len(classes)):
         self.place(arms[j])
-        problem = self.refl_class_problem(classes[j])
-        if problem != "":
-            self.raise_("NotImplementedError", self.sconst(problem))
-        else:
-            self.ret_(self.refl_class_value(classes[j]))
+        self.raise_("NotImplementedError", self.sconst(self.refl_class_problem(classes[j])))
     self.place(rest)
     for ft in [t for t in self.dynfuncs if is_callable(t)]:
         hit = self.label()
         miss = self.label()
         self.cbr(self.ptr_cmp("==", typ, Val(self.dynfnt[ft], "dyntype")).v, hit, miss)
         self.place(hit)
-        self.raise_("NotImplementedError", self.sconst("type() of a Callable value is not supported: its Python callable identity was erased"))
+        # (a Callable's: the type of what it was made from, refl_callable_kind)
+        present = refl_callable_present(self)
+        arms = [self.label() for _ in present]
+        function = self.label()
+        if len(present) > 0:
+            self.switch(self.refl_callable_kind(self.dyn_payload(v, ft)), [str(j) for j in present], arms, function)
+        else:
+            self.br(function)
+        for j in range(len(present)):
+            self.place(arms[j])
+            self.ret_(self.refl_class_value("%class:" + CALLABLE_KINDS[present[j]]))
+        self.place(function)
+        self.ret_(self.refl_class_value("%class:function"))
         self.place(miss)
     if len(self.gen_standins()) > 0:
         # (a stand-in's generator's type: CPython's, refl_standin_pick)
@@ -672,7 +847,9 @@ def gen_refl_type_attr(self, x: Node, what: str) -> Val:
         if what == "__qualname__":
             r = self.dyn_call(self.dyn_dispatcher("qualname", ["dyn"], "str", "__qualname__"), [v])
         elif what == "__name__":
-            r = self.dyn_type_name(v)  # (its box's DynType's, as refl_type_name gives a class's: dynamic.py)
+            # (its box's DynType's, as refl_type_name gives a class's: dynamic.py; a Callable's, the
+            # type's of what it was made from, refl_callable_type)
+            r = Val(self.mload("str", self.maddr("dyntype", self.refl_callable_type(v), "2", True)), "str")
         else:
             r = self.dyn_type_module(v)
         if len(self.gen_standins()) > 0:
@@ -752,7 +929,7 @@ def gen_refl_dyn_type_cmp(self, n: Node) -> Val:
         if x is not None:
             v = self.expr(x, "")
             ks.append(self.refl_standin_of(v))
-            ts.append(self.dyn_value_type(v))
+            ts.append(self.refl_callable_type(v))
             continue
         ks.append(Val("0", "int"))
         if k.kind == "name" and ((k.s in self.classes and k.s not in self.ltype and self.classes[k.s].exc != "") or (is_excname(k.s) and not self.bound(k.s))):
@@ -1778,12 +1955,11 @@ def gen_refl_fields_table(self, c: str) -> str:
 
 def gen_refl_layout_record(self, c: str) -> str:
     # the record of exact class c itself (refl_record names a specialization by its template's,
-    # the class CPython has; a field table belongs to the specialization's own layout)
-    if c in self.classes and self.classes[c].origin != "":
+    # the class CPython has, and _FlagType by EnumType; a field table belongs to c's own layout)
+    if c in self.classes and (self.classes[c].origin != "" or enum_type_of(self, c) != c):
         name = "@pys.refl.c." + c
         if name not in self.reflrecs:
-            self.refl_record(self.classes[c].origin)
-            base = self.reflrecs["@pys.refl.c." + self.classes[c].origin]
+            base = self.reflrecs[self.refl_record(c)]
             d = Data("classrec", name)
             d.refs = [base.refs[0], base.refs[1], base.refs[2], "null", "null"]
             d.items = [base.items[0], Val("0", "int"), Val("0", "int")]
@@ -3573,6 +3749,21 @@ def gen_enum_view(self, c: str, line: int) -> Node:
     if g not in self.gtypes and g not in self.mvars:
         self.err(f"enum class {short(c)} without members cannot be used as a value (classes are not values: an enum class with members is its EnumType object)")
     return mk("name", g, line, [])
+
+
+def gen_enum_viewed(self, t: str) -> bool:
+    # is t an enum class whose objects are its members, the class as a value its EnumType object
+    # (enum_view): one with members, which no class derives from, and its module binds that object
+    if t not in self.classes or self.classes[t].node.line not in ENUMCLASSES or t in self.tmpl:
+        return False
+    g = t[: t.rfind("$") + 1] + "_pys_enum_" + t[t.rfind("$") + 1 :]
+    return (g in self.gtypes or g in self.mvars) and all(c.name == t or not self.derives(c.name, t) for c in self.classes.values())
+
+
+def gen_enum_typed(self, t: str) -> bool:
+    # is every class that an object of static type t may be an enum class (None aside)
+    cs = self.refl_concrete(t)
+    return len(cs) > 0 and all(c in self.classes and self.classes[c].node.line in ENUMCLASSES and c not in self.tmpl for c in cs)
 
 
 def gen_enum_view_class(self, t: str) -> str:

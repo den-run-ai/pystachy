@@ -40,11 +40,14 @@ in `runtime.c`.
 the last digit. Its arithmetic wraps where it cannot overflow, so it raises nothing but
 the allocator's `MemoryError` and keeps the effects it had in C. `int(str, base)`
 gathers the value below zero, where `-2**63` has room, and decides whether a digit fits
-from one division for each call. Two steps remain in `runtime.c`: `pys_num_ascii` gives
-the ASCII form of a string that has other characters, from the table of decimal digits,
-and `pys_int_badlit` raises the error for a string that is no integer, whose message
-holds the string's `repr()`. `float(str)` and the arbitrary-precision parser in
-`mpz/mpz.c` use the same two steps.
+from one division for each call. `pys_num_ascii` first gives a string that has other
+characters its ASCII form: a Unicode space becomes a space and a decimal digit its ASCII
+digit. Unicode assigns decimal digits only in runs of ten, from 0 to 9, so a digit's value
+is its distance from the first of the digits that lead up to it, which the table of
+Unicode properties (`pys_unicode_flags`) finds. `pys_int_badlit` and `pys_float_badlit`
+raise the error for a string that is no number, whose message holds the string's
+`repr()`, cut at 200 characters for `int()`. `float(str)`, which `runtime.c` reads with
+libc's `strtod`, and the arbitrary-precision parser in `mpz/mpz.c` call the same steps.
 
 `math.hypot` and `math.dist` are CPython's `vector_norm`. A first pass over the
 coordinates finds the largest and a second sums their scaled squares, so that no copy
@@ -387,8 +390,9 @@ are compared in the probe's loop; another item, which may run the program's `__e
 function of its own, after which the lookup starts again where the table or the entry
 changed. Each probe calls `pys_rt_probe`, which is empty in the runtime and counts slots in
 `tools/dictprobe.c`; `pys_rt_keyeq_probe` and `pys_rt_hash_generic_probe` count the keys it
-compares and hashes by their class. `runtime.c` keeps a dynamic value's hash and equality
-and the `KeyError`s.
+compares and hashes by their class. An `Any` value's lookup in a dict of int keys or a set of
+ints is `runtime.py`'s too: it compares a number with the key as it is, and gives an object's
+`__eq__` a box of the key. `runtime.c` keeps the `KeyError`s.
 
 Dict value arrays follow the same rule. The compiler makes a dict whose values are ints,
 floats or bools with `pys_dict_new_atomic`, which sets the dict's `vatomic` word. Every value

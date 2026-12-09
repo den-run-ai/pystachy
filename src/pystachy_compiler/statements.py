@@ -811,7 +811,7 @@ def gen_stmt_main(self, n: Node) -> None:
                     for i in range(len(n.kids) - 1):
                         tgt = n.kids[i]
                         self.joinsrc = val if tgt.kind == "name" or tgt.kind == "attr" else self.nokey  # (each target's: box[0] = u = f(u))
-                        self.assign(tgt, v)
+                        self.assign(tgt, v, i < len(n.kids) - 2)
             finally:
                 self.fn.build.idmove = moving
                 self.fn.build.idpass = passing
@@ -1957,9 +1957,22 @@ def gen_for_(self, n: Node, hide: list[str], arg: IterArg | None = None) -> None
                     self.notnone(v, "TypeError: 'NoneType' object is not reversible")
                     self.for_rrange(tgt, self.range_fields(v), body, hide, arg)
                     return
-                if fn == "reversed" and v.t in self.classes and v.t not in self.nts and "__reversed__" in self.classes[v.t].methods:
+                if fn == "reversed" and v.t in self.nts and "__len__" in self.classes[v.t].methods and "__reversed__" not in self.classes[v.t].methods:
+                    # (a NamedTuple whose class defines __len__: CPython's sequence protocol, as tuple
+                    # has no __reversed__. It takes that __len__ once, then the fields from n - 1
+                    # down; past the fields, the first IndexError ends it with none. The loop steps
+                    # back through the list of the first n fields, which share a type, as the
+                    # fields of a tuple it steps through must)
+                    self.notnone(v, "TypeError: 'NoneType' object is not reversible")
+                    size = self.objlen(Val(v.v, v.t))
+                    fields = self.as_list(v, "reversed")
+                    within = self.num_cmp("<=", size, Val(str(len(self.classes[v.t].fields)), "int"))
+                    cut = Val(self.select(within.v, size, Val("0", "int")), "int")
+                    v = self.expr(mk("slice", "", a.line, [self.vnode(fields), mk("int", "0", a.line, []), self.vnode(cut)]), "")
+                if fn == "reversed" and v.t in self.classes and "__reversed__" in self.classes[v.t].methods:
                     # (CPython calls __reversed__, whose iterator the loop steps through forwards;
-                    # a __reversed__ that yields makes a generator the loop owns)
+                    # a __reversed__ that yields makes a generator the loop owns; a NamedTuple's
+                    # class's too, as CPython's reversed() takes it before tuple's sequence protocol)
                     self.gencall = ""
                     seq = self.obj_iter(v, "TypeError: 'NoneType' object is not reversible", "", "__reversed__")
                     own = self.owned_gen(seq, a)
@@ -2558,5 +2571,34 @@ def gen_drain(self, it: Val) -> Val:
     self.place(le)
     self.decide_hole(h.k, lt, False)
     return Val(res, lt)
+
+def gen_drain_into(self, it: Val, o: Val, kind: str) -> None:
+    # the items of iterator object it, as drain takes them, each appended to list o (kind "list"),
+    # added to set o ("set") or discarded from it ("discard") as __next__ returns it, as CPython's
+    # list.extend(), set.update() and set.difference_update() take them: those before a raise
+    # stay (#1841). They are what o holds, or T | None of them (obj_into)
+    c = self.stop_catch()
+    lc = self.label()
+    le = self.label()
+    self.fn.loops.append(Loop("while", lc, lc, lc, le))
+    self.place(lc)
+    v = self.next_in(it, c)
+    self.place(self.label())
+    if kind == "list":
+        lt = self.ctype("list", [v.t])
+        if lt != o.t and (not is_opt(elem(o.t)) or self.ctype("list", [unopt(elem(o.t))]) != lt):
+            self.err(f"expected {typestr(o.t)}, got {typestr(lt)}")  # (as the list of them would be: obj_into)
+        if lt != o.t:
+            v = self.coerce(v, elem(o.t))  # (into a list of None so far, of T | None: obj_into)
+        elif lt == "list[dyn]":
+            v = self.coerce(v, "dyn")  # (an Any container's box, which a list of them holds: ctype)
+        self.list_store(o, self.list_hold(v, v.t), "append")  # (a tuple of ints: held, bigints.py)
+    elif kind == "set":
+        self.set_store(o.v, self.set_coerce(v, selem(o.t)), selem(o.t))
+    else:
+        self.sdiscard(f"ptr {o.v}", v, selem(o.t))
+    self.br(lc)
+    self.stop_landing(c, le)
+    self.place(le)
 
 # ---- narrowing: optional locals known not to be None

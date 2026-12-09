@@ -117,10 +117,6 @@ def formatannotation(annotation: Any, base_module: str | None = None) -> str:
         if annotation.__module__ in ('builtins', base_module):
             return annotation.__qualname__
         return annotation.__module__+'.'+annotation.__qualname__
-    # Pystachy port: an enum class as a value is an object of enum's EnumType here, which does
-    # not know its module (in CPython it is a class, which the branch above formats)
-    if type(annotation).__name__ == 'EnumType' and type(annotation).__module__ == 'enum':
-        raise NotImplementedError("inspect: an enum class as an annotation is not supported")
     return repr(annotation)
 
 

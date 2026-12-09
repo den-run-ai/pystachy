@@ -1,0 +1,7 @@
+Shade.DARK True True 2 DARK
+AttributeError type object 'Shade' has no attribute 'WARM'
+AttributeError type object 'Tone' has no attribute 'DARK'
+Tone.WARM w
+AttributeError 'int' object has no attribute 'DARK'
+AttributeError 'int' object has no attribute 'WARM'
+[exit 0]

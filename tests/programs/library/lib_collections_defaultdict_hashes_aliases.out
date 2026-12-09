@@ -1,0 +1,6 @@
+Optional[int] 2 0
+Union[int, None] 2 0
+alias 2 0
+TypeAlias 2 0
+None | int 2 0
+[exit 0]

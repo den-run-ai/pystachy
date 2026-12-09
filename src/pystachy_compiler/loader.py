@@ -57,7 +57,7 @@ from src.pystachy_compiler.analysis import (
 )
 from src.pystachy_compiler.argparse_schema import lower_argparse, parser_import
 from src.pystachy_compiler.ctypes_schema import ctypes_import, lower_ctypes
-from src.pystachy_compiler.diagnostics import DYNFILES, FILES, FORCEDYN, IDINERT, IDPRAGMA, INTFILES, INTSPANS, LINES, MODDUNDERS, OPTIN, RAW, STATICBOTH, STATICFILES, STATICPRAGMA, NeedHandlers, dynamic_pragma, fail, int_pragma, leading_pragma
+from src.pystachy_compiler.diagnostics import DYNFILES, FILES, FORCEDYN, INTFILES, INTSPANS, LINES, MODDUNDERS, OPTIN, RAW, STATICBOTH, STATICFILES, STATICPRAGMA, NeedHandlers, dynamic_pragma, fail, int_pragma, leading_pragma
 from src.pystachy_compiler.lexer import KEYWORDS, Lexer, host_text
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, LOCALS, LOCALWHY, NESTED, ORDERED, owner, short
@@ -2626,7 +2626,6 @@ class LoadedTables:
         self.localwhy: dict[int, str] = {}
         self.ordered: dict[int, str] = {}
         self.dynfiles: dict[int, bool] = {}
-        self.idinert: dict[int, bool] = {}
         self.staticfiles: dict[int, bool] = {}
         self.intfiles: dict[int, bool] = {}
         self.intspans: list[list[int]] = []
@@ -2640,7 +2639,6 @@ def loaded_tables() -> LoadedTables:
     t.localwhy = LOCALWHY.copy()
     t.ordered = ORDERED.copy()
     t.dynfiles = DYNFILES.copy()
-    t.idinert = IDINERT.copy()
     t.staticfiles = STATICFILES.copy()
     t.intfiles = INTFILES.copy()
     t.intspans = INTSPANS.copy()
@@ -2660,8 +2658,6 @@ def restore_tables(t: LoadedTables) -> None:
     ORDERED.update(t.ordered)
     DYNFILES.clear()
     DYNFILES.update(t.dynfiles)
-    IDINERT.clear()
-    IDINERT.update(t.idinert)
     STATICFILES.clear()
     STATICFILES.update(t.staticfiles)
     INTFILES.clear()
@@ -2707,6 +2703,9 @@ class Loader:
         # attribute that qmod() found in the expression being qualified (Node.mchk)
         self.trysubs: dict[str, bool] = {}
         self.subchk: list[str] = []
+        # the submodules that the imports at the top level of the module being qualified, before
+        # the statement being qualified, have run to their end (qstmts(), surely_ended())
+        self.qended: dict[str, bool] = {}
         self.parsed: dict[str, Node] = {}  # each module file, parsed once (by "<its package>:<path>")
         # and what its code binds, surely and maybe, as scan() finds it before it is loaded
         self.rawbound: dict[str, dict[str, bool]] = {}
@@ -2806,7 +2805,6 @@ class Loader:
         LOCALWHY.clear()
         ORDERED.clear()
         DYNFILES.clear()
-        IDINERT.clear()
         STATICFILES.clear()
         INTFILES.clear()
         INTSPANS.clear()
@@ -2964,7 +2962,9 @@ class Loader:
                 fail(f"assigning the __doc__ of module '{k[2:]}' is not supported", self.docsets[i].line)
         for x in self.order:
             self.singletons(x)
+            self.qended = {}
             self.qstmts(x, x.body.kids, {}, False)
+        self.qended = {}
         return self.order
 
     def singletons(self, m: Mod) -> None:
@@ -3287,8 +3287,6 @@ class Loader:
         # gives it to every module of the program (OPTIN), but static modules dynamic Any
         static = leading_pragma(src, STATICPRAGMA)
         every = not self.rtmode and ("lib" in OPTIN or not self.in_lib(path))
-        if leading_pragma(src, IDPRAGMA):
-            IDINERT[k] = True
         if dynamic_pragma(src) or path in FORCEDYN or (every and "dynamic-any" in OPTIN and not static):
             DYNFILES[k] = True
         if static:
@@ -5623,7 +5621,7 @@ class Loader:
                 if not mine:
                     names.append(a.s)
         for sub in inits.kids:
-            m.deps[sub.s] = True  # (whose code m's may read: Gen.identity_modules)
+            m.deps[sub.s] = True  # (whose code m's may read: tools/inspect_compiler.py)
         at.append(len(inits.kids))
         cat.append(len(copies))
         binds: list[Node] = []  # (a from-import's copies, and the bound nodes of its names that have flags, in order)
@@ -6005,7 +6003,9 @@ class Loader:
         if k.startswith("m:"):
             return k[2:]
         if k == "" and base + "." + n.s in self.mods:
-            if base + "." + n.s in self.trysubs:
+            if base + "." + n.s in self.trysubs or not self.surely_ended(m, t, base + "." + n.s):
+                # (CPython's import attaches a submodule to its package once its code has run to
+                # its end: before that, or after it raised, the package has no such attribute)
                 self.subchk.append(f"{base}.{n.s} {n.s} A")
             sub = self.mods[base + "." + n.s]
             if self.imports_mod(sub.body, m.name, {}, True):
@@ -6028,6 +6028,23 @@ class Loader:
             n.s = self.qbound(t, n.s, k, False)
         n.kids = []
         return ""
+
+    def surely_ended(self, m: Mod, t: Mod, sub: str) -> bool:
+        # has an import of submodule sub of package t surely run to its end, attaching it to t,
+        # wherever module m's code being qualified reads it? An import at m's top level has, before
+        # the statement being qualified and the functions it defines (qended); and one at t's own
+        # top level has, as the import that bound t in m ran t's code to its end, unless t's code
+        # imports m (m may then run first). Reads while the submodule's code runs, in a circular
+        # import, have their own check (qmod(), Gen.modchk)
+        if sub in self.qended:
+            return True
+        if t is m or self.imports_mod(t.body, m.name, {}, True):
+            return False
+        for st in t.body.kids:
+            for y in st.kids if st.kind == "uimport" else NOKIDS:
+                if y.s == sub:
+                    return True
+        return False
 
     def qexpr(self, m: Mod, n: Node, loc: dict[str, bool]) -> None:
         k = n.kind
@@ -6379,8 +6396,11 @@ class Loader:
                 self.qexpr(m, a, loc)
 
     def qstmts(self, m: Mod, body: list[Node], loc: dict[str, bool], cls: bool) -> None:
+        top = body is m.body.kids and not cls and not self.qdef
         for st in body:
             k = st.kind
+            for y in st.kids if top and k == "uimport" else NOKIDS:
+                self.qended[y.s] = True  # (its modules' code has run to its end by the next statement)
             nm = st.kids[0].s if len(st.kids) > 1 and st.kids[0].kind == "name" else ""
             if not self.qdef and not cls and not self.rtmode and nm != "" and m.kinds.get(nm, "").startswith("a:") and self.aliased.get(m.name + " " + nm, None) is st:
                 # Assignment aliases still bind at their statement. Check the RHS before

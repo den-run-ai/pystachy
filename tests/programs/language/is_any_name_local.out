@@ -1,0 +1,5 @@
+local ran with 3
+positive
+local ran with -1
+not positive
+[exit 0]

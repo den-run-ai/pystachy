@@ -1014,6 +1014,59 @@ def fuzz_dyn_sets():
                  (show(inner, True), show(q, frozen)))
 
 
+def fuzz_int_find_any():
+    # runtime.py's lookups of an Any value in a set of ints and in a dict of int keys that keeps
+    # CPython's hashes (!i, a dynamic program's), against CPython's `in`: ints (past 64 bits too,
+    # every other round), bools, floats and values that no int equals, a set among them, which a
+    # set looks up as a frozenset and a dict cannot hash. What a lookup finds holds the int equal
+    # to the query; an object's __eq__, which may change the table, is the suite's
+    # (tests/programs/numbers/python_int_any_table_callbacks.py)
+    global fails, cases
+    none = -(1 << 63)
+    prime = (1 << 61) - 1
+    for round in range(max(1, N // 25)):
+        HEAP.reset()
+        C.setup()
+        C.opt = round % 2
+        any_desc = HEAP.new_str(b"A", 0)
+        pool = [0, 1, -1, -2, 7, 8, 16, prime - 1, prime, prime + 1, MAXI, none, none + 1, -prime] + list(range(40, 80))
+        if C.opt:
+            pool += [1 << 63, -(1 << 63) - 1, 1 << 64, (1 << 70) + 3, 4 - (1 << 64), 8 * prime + 12, prime << 3, 1 << 80]
+        keys = R.sample(pool, R.choice([0, 1, 3, 5, 9, 30, len(pool)]))
+        s = rt.pys_set_new(0)
+        d = rt.pys_dict_new(HEAP.new_str(b"!i", 0) | 2, 0)
+        for i, k in enumerate(keys):
+            w, m = (k, _rt.nil()) if none <= k <= MAXI else (0, HEAP.P(C.new_mpz(k)))
+            rt.pys_set_big_add(s, w, m)
+            if m.addr:
+                rt.pys_dict_entry_set_big(d, rt.pys_dict_big_put(d, w, m), i, _rt.nil())
+            else:
+                rt.pys_dict_set_big(d, w, i, _rt.nil())
+
+        def in_set(box):
+            j = rt.pys_set_int_find_any(s, box)
+            if j < 0:
+                return None
+            m = rt.pys_rt_sbig(s, j).addr
+            return C.mpz_value(m) if m else C.w(C.w(HEAP.of(s) + 40) + 8 * j)
+
+        def in_dict(box):
+            e = rt.pys_dict_int_find_any(d, box)
+            if e < 0:
+                return None
+            m = rt.pys_dict_big_key(d, e).addr
+            return (C.mpz_value(m) if m else rt.pys_dict_key(d, e), rt.pys_dict_val(d, e))
+
+        for _ in range(40):
+            x = R.choice(keys) if keys and R.randrange(2) else R.choice(pool)  # (half of them hit)
+            q = R.choice([x, x, float(x), True, False, None, "1", 0.5, -0.0, float("nan"), float("inf"), frozenset([x]), {x}])
+            box = any_box(q, any_desc)
+            k = next((k for k in keys if k == q), None)  # (the key CPython's lookup finds)
+            same("Any query of a set of ints", outcome(in_set, box), ("ok", k), (len(keys), q))
+            want = ("TypeError", "unhashable type: 'set'") if isinstance(q, set) else ("ok", None if k is None else (k, keys.index(k)))
+            same("Any query of a dict of int keys", outcome(in_dict, box), want, (len(keys), q))
+
+
 def any_box(x, desc):
     # a box of Python value x as Any's (desc: the descriptor A of a set's or a dict's Any items)
     if x is None:
@@ -3181,23 +3234,23 @@ def fuzz_path():
 def fuzz_int_text():
     # str(int) against CPython's, and int(str, base) against CPython's where its result fits in
     # 64 bits: past them runtime.py raises OverflowError, once the str is found to be an int.
-    # The two steps that runtime.c keeps are CPython's here: the ASCII form of a str with other
-    # characters (a space for each Unicode space, a decimal digit's ASCII digit, and "?" for
-    # another character, where the text ends) and the ValueError, with 200 characters of the repr
+    # The ASCII form of a str with other characters (pys_num_ascii: a space for each Unicode
+    # space, a decimal digit's ASCII digit, and "?" for another character, where the text ends)
+    # against CPython's _PyUnicode_TransformDecimalAndSpaceToASCII as unicodedata gives it, and
+    # float()'s error (pys_float_badlit, which runtime.c's float() calls) against CPython's
     def num_ascii(s):
         out = ""
-        for ch in u(s):
+        for ch in s:
             d = unicodedata.decimal(ch, -1)
             out += ch if ord(ch) < 128 else " " if ch.isspace() else str(d) if d >= 0 else "?"
             if out[-1] == "?" and ch != "?":
                 break
         return out
 
-    def badlit(s, base):
-        raise ValueError(b("invalid literal for int() with base %d: %.200s" % (base, repr(u(s)))))
-
-    rt.pys_num_ascii = num_ascii
-    rt.pys_int_badlit = badlit
+    def float_error(t):
+        # CPython's ValueError for float(t), and the same text where t is a float
+        r = ref(lambda: float(t))
+        return r if r[0] != "ok" else ("ValueError", b("could not convert string to float: " + repr(t)))
 
     def want(s, base):
         r = outcome(int, u(s), base)
@@ -3238,6 +3291,22 @@ def fuzz_int_text():
         t = b("".join(R.choice(alphas[i % 4]) for _ in range(R.randrange(9 if i % 3 else 24))))
         base = R.choice([10, 10, 10, 0, 0, 2, 8, 16, 36, 1, -1, 37, 3, 11, 35, R.randrange(-3, 40)])
         same("int-str", outcome(rt.pys_int_str, t, base), want(t, base), (t, base))
+    # every decimal digit and space that is not ASCII, the digits of runs that follow another
+    # (U+1D7CE on), digits that are not decimal (superscripts) and other characters
+    wide = [chr(c) for c in range(128, 0x110000) if chr(c).isdecimal() or chr(c).isspace()]
+    wide += ["\u00b2", "\u00bd", "\u2460", "\u00e9", "\u20ac", "\U0001d7cd", "\U00010000", "?", "'", '"', "\\"]
+    for ch in wide:
+        t = b("1" + ch + "2")
+        same("num-ascii", wout(rt.pys_num_ascii, t), ("ok", b(num_ascii(u(t)))), (u(t),))
+        same("int-str", outcome(rt.pys_int_str, t, 10), want(t, 10), (u(t), 10))
+    for i in range(4 * N):
+        t = "".join(R.choice(wide + list("0123456789 _+-.e")) for _ in range(R.randrange(12)))
+        same("num-ascii", wout(rt.pys_num_ascii, b(t)), ("ok", b(num_ascii(t))), (t,))
+        same("float-badlit", outcome(rt.pys_float_badlit, b(t)), float_error(t), (t,))
+    for t in ["x" * 199, "x" * 200, "x" * 201, "\u00e9" * 300, "\u00e9" * 199 + "\u20ac", "x" * 198 + "\U0001d7ce", "\x00" * 300, "'\"" * 150]:
+        for base in [0, 10, 16]:
+            same("int-str", outcome(rt.pys_int_str, b(t), base), want(b(t), base), (t[:20], len(t), base))
+        same("float-badlit", outcome(rt.pys_float_badlit, b(t)), float_error(t), (t[:20], len(t)))
     # CPython's limit of 4300 digits: it counts digits alone, in a base that is no power of two,
     # after the syntax is checked, but before a NUL ends the text
     z = "0" * 4300
@@ -3260,6 +3329,7 @@ if ONLY in ("", "ints"):
 if ONLY in ("", "memory", "sets"):
     fuzz_sets()
     fuzz_dyn_sets()
+    fuzz_int_find_any()
     fuzz_dyn_arith()
     fuzz_dyn_iter()
     fuzz_dyn_bind()
