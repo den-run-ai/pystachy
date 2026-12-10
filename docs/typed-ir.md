@@ -864,6 +864,16 @@ whose body always leaves it closes no cycle, and a test before a loop may skip i
 edges and natural loops, and the verifier checks these rules after every pass;
 [`structure.tir`](../tools/fixtures/typed_ir/structure.tir) breaks each of them.
 
+Values are in SSA form. Each `%tN` is the result of one op, each value an operand reads is some
+op's result and each slot it names is its function's. In code that entry reaches, an op reads
+a value only where its definition has run on every path from entry: earlier in its block, or
+in a block that dominates the op's. An invoke's results are first seen at the start of its
+normal successor, which no other block may branch to, and a phi reads each operand at the end
+of the predecessor its label names. The verifier checks these rules after every pass with the
+same dominators (`ircheck.check_definitions`), as the
+[Lean boundary](../tools/lean_boundary/SHAPE.md) proves them of finalized IR;
+[`definitions.tir`](../tools/fixtures/typed_ir/definitions.tir) breaks each of them.
+
 <a id="37-effects"></a>
 <a id="45-effects"></a>
 
@@ -1233,7 +1243,8 @@ decides a fixed tuple's slots while its function is printed.
 - `tools/typed_ir_text.py verify tools/fixtures/typed_ir/invalid.tir` holds the verifier to
   the error each function of the file expects, `classes.tir` holds the verifier's class view
   to the classes its module declares, `fields.tir` its `field.addr` rule to their structs
-  (see [text form](#text-form)), and `structure.tir` its [control-flow](#control-flow) rules.
+  (see [text form](#text-form)), `structure.tir` its [control-flow](#control-flow) rules and
+  `definitions.tir` its SSA rules.
 - `tools/test_typed_ir_compile.py` (in `make check-fast`) prints a sample of programs' modules,
   verifies and compiles them from text and requires the compiler's LLVM byte for byte, and a
   module whose text breaks a verifier rule is not lowered;

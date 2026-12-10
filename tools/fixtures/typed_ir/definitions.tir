@@ -1,0 +1,187 @@
+; SSA form (ircheck.check_definitions), as tools/lean_boundary/PystachyDominance.lean proves of
+; finalized IR: each value is the result of one op, each value an operand reads is some op's
+; result and each slot it names is one of its function's. In code that entry reaches, an op reads
+; a value only where its definition has run on every path from entry: earlier in its block, or in
+; a block that dominates it. An invoke's results are first seen at the start of its normal
+; successor, which no other block may branch to, and a phi reads each operand at the end of the
+; predecessor its label names. Each function without an expected error verifies. Check with
+;   python3 tools/typed_ir_text.py verify tools/fixtures/typed_ir/definitions.tir
+
+function @a_read_of_a_value_no_op_defines(n: int) -> int {
+entry:
+  ; expected-error {{num.cmp operand 0 reads %t9, which no op defines}}
+  %t1 = num.cmp < (int %t9, int 10) : bool
+  ret(int %a0)
+}
+
+function @a_read_in_unreached_code_of_a_value_no_op_defines(n: int) -> int {
+entry:
+  ret(int %a0)
+L1:
+  ; expected-error {{ret operand 0 reads %t9, which no op defines}}
+  ret(int %t9)
+}
+
+function @a_value_two_ops_define(n: int) -> bool {
+entry:
+  %t1 = num.cmp < (int %a0, int 10) : bool
+  ; expected-error {{num.cmp defines %t1, which an op in entry defines too}}
+  %t1 = num.cmp > (int %a0, int 10) : bool
+  ret(bool %t1)
+}
+
+function @a_read_before_its_definition_in_its_block(n: int) -> int {
+entry:
+  ; expected-error {{num.cast operand 0 reads %t1, whose definition in entry does not run before it on every path}}
+  %t2 = num.cast(bool %t1) : int
+  %t1 = num.cmp > (int %a0, int 10) : bool
+  ret(int %t2)
+}
+
+function @a_read_on_a_path_that_skips_its_definition(c: bool, n: int) -> int {
+entry:
+  cbr(bool %a0) -> L1, L2
+L1:
+  %t3 = num.cmp < (int %a1, int 10) : bool
+  br -> L4
+L2:
+  br -> L4
+L4:
+  ; expected-error {{cbr operand 0 reads %t3, whose definition in L1 does not run before it on every path}}
+  cbr(bool %t3) -> L5, L6
+L5:
+  ret(int 1)
+L6:
+  ret(int 2)
+}
+
+function @a_phi_operand_from_a_predecessor_that_skips_its_definition(c: bool, n: int) -> bool {
+entry:
+  cbr(bool %a0) -> L1, L2
+L1:
+  %t3 = num.cmp < (int %a1, int 10) : bool
+  br -> L4
+L2:
+  br -> L4
+L4:
+  ; expected-error {{phi operand 1 reads %t3 from L2, whose definition in L1 does not run before the end of L2 on every path}}
+  %t5 = phi(bool %t3, bool %t3) -> L1, L2 : bool
+  ret(bool %t5)
+}
+
+function @an_invoke_result_read_after_its_unwind_edge(s: str) -> int {
+  %h.2 = slot : exc
+entry:
+  br -> L3
+L3: handler=L5
+  %t4 = rt entry=int.str (str %a0, int 10) -> L6, L5 : int
+L6:
+  ret(int %t4)
+L5:
+  ~%t7 ~%t8 = landing(%addr %h.2) -> L9 : exc
+L9:
+  ; expected-error {{ret operand 0 reads %t4, whose definition in L3 does not run before it on every path}}
+  ret(int %t4)
+}
+
+function @an_invoke_result_read_where_another_block_reaches_its_normal_successor(c: bool, s: str) -> int {
+  %h.2 = slot : exc
+entry:
+  cbr(bool %a0) -> L3, L6
+L3: handler=L5
+  %t4 = rt entry=int.str (str %a1, int 10) -> L6, L5 : int
+L6:
+  ; expected-error {{ret operand 0 reads %t4, whose definition in L3 does not run before it on every path}}
+  ret(int %t4)
+L5:
+  ~%t7 ~%t8 = landing(%addr %h.2) -> L9 : exc
+L9:
+  ret(int 0)
+}
+
+function @a_slot_the_function_does_not_hold(n: int) -> int {
+  %x.2 = slot name=x : int
+entry:
+  mem.store(&int %x.2, int %a0)
+  ; expected-error {{mem.load operand 0 names the slot %y.7, which the function does not hold}}
+  %t3 = mem.load(&int %y.7) : int
+  ret(int %t3)
+}
+
+; ---- functions the verifier accepts
+
+function @a_value_read_in_the_blocks_its_definition_dominates(c: bool, n: int) -> int {
+entry:
+  %t2 = num.cmp < (int %a1, int 10) : bool
+  cbr(bool %a0) -> L3, L4
+L3:
+  br -> L4
+L4:
+  %t5 = num.cast(bool %t2) : int
+  ret(int %t5)
+}
+
+function @a_phi_of_the_values_its_predecessors_define(c: bool, n: int) -> bool {
+entry:
+  cbr(bool %a0) -> L1, L2
+L1:
+  %t3 = num.cmp < (int %a1, int 10) : bool
+  br -> L4
+L2:
+  %t5 = num.cmp > (int %a1, int 10) : bool
+  br -> L4
+L4:
+  %t6 = phi(bool %t3, bool %t5) -> L1, L2 : bool
+  ret(bool %t6)
+}
+
+function @a_loop_phi_of_a_value_its_back_edge_defines(n: int) -> int {
+entry:
+  br -> L1
+L1:
+  %t2 = phi(int 0, int %t4) -> entry, L3 : int
+  %t5 = num.cmp < (int %t2, int %a0) : bool
+  cbr(bool %t5) -> L3, L6
+L3:
+  %t4 = scalar.bin add (int %t2, int 1) : int
+  br -> L1
+L6:
+  ret(int %t2)
+}
+
+function @an_invoke_result_read_in_its_normal_successor(s: str) -> int {
+  %h.2 = slot : exc
+entry:
+  br -> L3
+L3: handler=L5
+  %t4 = rt entry=int.str (str %a0, int 10) -> L6, L5 : int
+L6:
+  br -> L10
+L10:
+  ret(int %t4)
+L5:
+  ~%t7 ~%t8 = landing(%addr %h.2) -> L9 : exc
+L9:
+  ret(int 0)
+}
+
+function @unreached_code_that_reads_a_value_before_its_definition(n: int) -> int {
+entry:
+  ret(int %a0)
+L1:
+  %t3 = num.cast(bool %t2) : int
+  %t2 = num.cmp < (int %a0, int 10) : bool
+  ret(int %t3)
+}
+
+function @a_phi_operand_from_an_unreached_predecessor(c: bool, n: int) -> bool {
+entry:
+  %t3 = num.cmp < (int %a1, int 10) : bool
+  br -> L4
+L2:
+  %t5 = num.cmp > (int %a1, int 10) : bool
+  br -> L4
+L4:
+  %t6 = phi(bool %t3, bool %t3) -> entry, L2 : bool
+  ret(bool %t6)
+}
