@@ -9,6 +9,7 @@ import os
 import sys
 from src.pystachy_compiler.callbacks import specialize_callbacks
 from src.pystachy_compiler.diagnostics import fail
+from src.pystachy_compiler.interfaces import Iface
 from src.pystachy_compiler.ir import NOLABELS, NONUMS, NOVALS, one_nums_intact
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import RENAMED
@@ -114,6 +115,13 @@ class NormalizedProgram:
         self.taliases: dict[str, Node] = {}
         self.recursive: dict[str, str] = {}
         self.unaliased = 0
+        # the Protocol classes normalizing made interfaces of, copied (iface_copies), and the
+        # generic ones and those it rejected (interfaces.py)
+        self.ifaces: dict[str, Iface] = {}
+        self.ifgeneric: dict[str, list[str]] = {}
+        self.ifnodes: dict[str, Node] = {}
+        self.ifmods: dict[str, str] = {}
+        self.ifbad: dict[str, str] = {}
 
 
 def gen_typed_program(self, mods: list[Mod]) -> None:

@@ -94,6 +94,15 @@ class FnInfo:
         self.cmpfields = ""  # a structural comparison adapter's canonical field types; missing reads raise at their source position
         self.ikey = ""  # (an instance: its key in its template's insts, which joins' keys name it by: Gen.fnkey)
         self.lastikey = ""  # (a template: the key of the instance its last call compiled to)
+        # an instance of a template whose literal arguments choose its result (Gen.selectors): the
+        # literal argument of each selector its call gave one, which decides its tests of it
+        # (Gen.selector_const); the parameter of the calling instance its call passed for a
+        # selector instead (forwarding), that caller's template's key (Gen.selector_args) and
+        # the calling instance itself, whose own call a failure follows further (selector_fail)
+        self.lits: dict[str, Node] = {}
+        self.selfwd: dict[str, str] = {}
+        self.selfrom = ""
+        self.selcaller: FnInfo | None = None
         # a template that returns its own TypeVar (def accept(self, v: Visitor[T]) -> T): that
         # TypeVar, and the parameters whose annotation G[..., T, ...] names it (their indexes, G,
         # and T's position), which an argument of a class deriving from G[X, ...] binds (tv_bound)
@@ -101,6 +110,14 @@ class FnInfo:
         self.tvbparams: list[int] = []
         self.tvbclass: list[str] = []
         self.tvbpos: list[int] = []
+        # Original generic annotations remain inference hints for ordinary calls. A local
+        # annotation or an otherwise-unbound stored Callable may ask for their lexical
+        # bindings. The instance owns them; a closure retains its defining instance.
+        self.tvnames: list[str] = []
+        self.tvparams: list[Node] = []
+        self.tvresult = Node("noann", "", node.line)
+        self.tvars: dict[str, str] = {}
+        self.tvouter: FnInfo | None = None
         self.vararg = -1  # the index of a template's *args parameter (a tuple of the extra arguments), or -1
         self.varelem = ""  # its annotation (the type of each extra argument), or ""
         self.kwarg = -1  # the position of its **kwargs parameter, which a template's call gives a record of the extra keyword arguments (kw[...])

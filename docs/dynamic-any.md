@@ -3,9 +3,13 @@
 Dynamic `Any` lets an opt-in module store values whose Python type is determined at
 runtime. It is experimental: supported values can pass between typed and dynamic
 code, but concrete storage still enforces its type and some Python operations remain
-unsupported.
+unsupported. Experimental describes its bounded, opt-in scope, not its stability: shipped
+modules (`tomllib`, `logging`, `inspect`, `threading` and the others in the
+[inventory](dynamic-any-boundaries.md)) depend on it, so what its tests cover is held to the
+same compatibility rule as the rest of the compiler.
 
-Put this comment before any code in each module that needs dynamic `Any`:
+Put this comment before any code in each module that needs dynamic `Any`; a misspelt or
+misplaced one has no effect, and the compiler warns of it ([pragmas](language.md#pragmas)):
 
 ```python
 # pystachy: dynamic-any
@@ -335,6 +339,14 @@ records current failures and their owning issues. These remain compatibility gap
 | Functions, bound methods, closures and `Callable` objects | Retain their function, receiver or environment. |
 | Unions of supported values | Box the member selected by the union's tag. |
 
+Values of a [protocol](language/typing.md#protocols-and-stored-interfaces) do not cross
+in either direction yet: the box of a protocol value is not its object, and the protocol's
+table is chosen from the static type it converts from. Typed protocol storage remains
+separate from dynamic `Any` storage. A list or dict display of distinct iterators keeps
+`Any` items, as other mixed displays do; the other locations where they meet hold
+[`Iterator[T]`](language/typing.md#protocols-and-stored-interfaces) values
+(`tests/programs/generators/iterator_join_dynamic.py`).
+
 A concrete annotation receiving `Any` checks the box's runtime type before
 unboxing it; a union annotation accepts one of its members. A mismatch raises an
 error such as `TypeError: expected int, got str`. This differs intentionally from
@@ -586,6 +598,10 @@ object's own class
 Each such case is optional. If a use cannot be compiled (a parameter or result
 layout that no `Any` value holds, an object of a class nothing else boxes), the
 program still compiles and that use raises `NotImplementedError` when selected.
+Since a run reaches only the uses it selects, `pystachy check FILE.py --stubs` lists
+every such place in the compiled program and the library modules it compiles, with
+its message, without running it. The program's own `raise` statements and the
+runtime's few `NotImplementedError` checks are not listed.
 
 A stored builtin class (`int`, `float`, `str`, `bool`, `list`, `dict`, `tuple` or `type`,
 as its name or `type(x)` gives it) is called as typed code calls that builtin with `Any`
@@ -677,10 +693,11 @@ strings. Computed overrides or later writes to `__name__`, `__qualname__` or
 when reached through a dynamic type query.
 
 Exception class values keep their existing typed representation and cannot cross
-into `Any`. Fixed-signature `Callable` adapters erase whether their source was a
-function, bound method or builtin class; new stored-type queries reject that
-representation or raise `NotImplementedError` when it is held in `Any`. Keep
-registry class values in `Any` directly. The `copyreg` tests use two unchanged
+into `Any`. A fixed-signature `Callable` held in `Any` keeps the kind of what it was
+made from (a function, bound method, builtin function or class) for `type()`,
+comparisons and `__name__` ([below](#formatting-attributes-and-unsupported-values),
+#1922), but not the original object's identity (#858), so a registry keyed by a class
+object should hold the class in `Any` directly rather than a `Callable` made from it. The `copyreg` tests use two unchanged
 upstream registration functions and bounded reconstruction steps; they do not
 establish full `copyreg` or `pickle` support.
 
@@ -1981,7 +1998,9 @@ it tracks numeric identity like every other module of its program
 
 The comment is per module: a program can mix modules that opt in with modules that do not, and
 every module of such a program tracks numeric identity, as above. Programs without an opt-in retain their existing
-behavior. The original prototype comparison against main `8990e417` recorded the same IR,
+behavior. Their one cost is the runtime tuple header's companion pointer, eight bytes a tuple
+([numeric tuple items](#numeric-runtime-length-tuple-items)); importing a module that opts in,
+such as `tomllib`, makes the whole program track identity. The original prototype comparison against main `8990e417` recorded the same IR,
 messages and exit status for each of the 3,323 programs of `make irsame`'s 3,358-program corpus that did not opt in,
 after normalizing the reference compiler's own paths: the
 `build/ref/` library paths that some messages name, the installation prefix that `sys.prefix`
@@ -2090,6 +2109,20 @@ its 3,037 lines of function IR: each `get.<field>` dispatcher tests the six clas
 lines.
 
 ## Next steps
+
+Containment comes before breadth ([admission and containment](#admission-and-containment)):
+
+- **Identity tracking where it can be observed**
+  ([#1942](https://github.com/den-run-ai/pystachy/issues/1942)): track numeric identity only in
+  a program that compiles an observer (`is` with an `Any` operand that may hold a number, or
+  `id()` of an `Any` value), so typed code beside `tomllib` keeps no box slots.
+- **Back-out checks before merge**: run `tools/compiler_state_backout.py` on pull requests that
+  add compiler state, which today only the full profile on main runs.
+- **Run-time gaps at compile time**: list where a program compiles an operation that raises
+  `NotImplementedError` at run time, which CPython would complete, before the program runs.
+
+Each of the following is breadth, to build only for a named consumer that the admission rule
+accepts:
 
 - **Box elimination where it is proven**: beyond `isinstance()` tests, keep numeric `Any` loop
   accumulators in tag/payload slots, as #742 does for numeric unions, once identity is

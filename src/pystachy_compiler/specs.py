@@ -207,6 +207,14 @@ RTL: dict[str, str] = {
     "get": "ref,str:int", "set": "ref,str,int:None", "getp": "ref,str:rtptr", "setp": "ref,str,ref:None",
     "field": "ref,str:rtptr", "sizeof": "str:int", "local": "str:rtptr", "words": "int:rtptr",
     "move": "ref,ref,int:None", "cpy": "ref,ref,int:None", "fill": "ref,int,int:None", "cmp": "ref,ref,int:int",
+    # the function at an address, called with up to eight ints as C calls an I (*)(I, ...): code a
+    # caller hands a runtime function, which may do anything (an icall, as a Callable's code is)
+    "call": "rtptr,int...:int",
+    # n words of the runtime's own storage, named by a literal and zero at the start (C's static
+    # I x[n]), which every function naming it shares; the collector does not scan them, so they
+    # hold no address or one that something else keeps alive. And the address of runtime.py's
+    # exported function named by a literal, as C's &f, for C code that calls it with its own signature
+    "static": "str,int:rtptr", "fn": "str:rtptr",
 }
 RTPTR = "rtptr"  # runtime mode's raw address (_rt.Ptr): a native reference that names no layout
 # The one definition of the layouts of runtime.c's records that compiled code reads, writes or
@@ -486,6 +494,7 @@ ABC_NOMINAL: dict[str, bool] = {}
 for _k in "Set MutableSet Mapping MutableMapping MappingView KeysView ItemsView ValuesView Sequence MutableSequence ByteString".split():
     ABC_NOMINAL[_k] = True
 CLASSVAR = "typing.ClassVar (a class attribute) is not supported"
+IFACE_BOUND = "a method read from a protocol value is bound to that value, where CPython binds it to the value's object, so == would compare it otherwise (call it, or pass a lambda that calls it)"  # (a protocol value's bound method as another type or ==: interfaces.py)
 ITERS = "_pystachy_iterators"  # lib's module of the iterator classes iter() makes objects of (Loader.program)
 # lib's modules that hand a container's items on as they are: their reads of a list's, a dict's or a
 # set's ints, and of its tuples of ints, and of a generator's values, give promoting ints in a program

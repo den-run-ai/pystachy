@@ -1369,6 +1369,11 @@ class PullRequestProfileTests(unittest.TestCase):
                                 check_cases=data["sources"]["syntax_cases"])
                 if name == "tests-cpython-1":
                     step.update(ir_cases=merge.hosted_ir_cases(data["sources"]["corpus_cases"], 1))
+                if name in merge.BACKOUT_STEPS:   # the PR sample, every case the same in each mode
+                    cases = len(self.selection["cases"])
+                    step.update(selected_cases=list(self.selection["cases"]), shard_count=1, cases=cases, backout={
+                        "programs": cases, "modes": {mode: {"programs": cases, "same": cases, "backouts": 3}
+                                                     for mode in merge.BACKOUT_MODES}})
                 if name in merge.PR_SHARDED_STEPS:
                     cases = (self.native[merge.PR_NATIVE_STEPS[name]][int(name[-1])] if name.startswith("tests-native-")
                              else self.selection["cases"])
@@ -1444,6 +1449,32 @@ class PullRequestProfileTests(unittest.TestCase):
                 self.merge()
             self.write(group, self.data[group])
 
+    def test_pr_backout_check_runs_in_the_opt_in_worker_on_the_pr_sample(self):
+        # (no job row of its own: the PR matrix is at its budget)
+        self.assertEqual(self.groups["opt-in"], ["bootstrap", "dynany-optin-0", "python-int-optin-0",
+                                                 "annotation-widening", "backout-0"])
+        self.assertEqual([name for name in self.groups["all"] if name in merge.BACKOUT_STEPS], ["backout-0"])
+        result = self.merge()
+        step = next(step for step in result["steps"] if step["name"] == "backout-0")
+        self.assertEqual((step["ci_group"], step["selected_cases"]), ("opt-in", self.selection["cases"]))
+        # A report that leaves it out, or checks a full-profile shard in its place, does not merge.
+        changed = copy.deepcopy(self.data["opt-in"])
+        changed["steps"].pop()
+        changed["summary"].update(steps=len(changed["steps"]), passed=len(changed["steps"]))
+        self.write("opt-in", changed)
+        with self.assertRaisesRegex(ValueError, "step names/order differ"):
+            self.merge()
+        changed = copy.deepcopy(self.data["opt-in"])
+        cases = merge.backout_cases(len(self.corpus), 0)
+        changed["steps"][-1].update(shard_count=merge.BACKOUT_SHARDS, cases=cases, backout={
+            "programs": cases, "modes": {mode: {"programs": cases, "same": cases, "backouts": 3}
+                                         for mode in merge.BACKOUT_MODES}})
+        self.write("opt-in", changed)
+        with self.assertRaisesRegex(ValueError, "backout-0"):
+            self.merge()
+        self.write("opt-in", self.data["opt-in"])
+        self.merge()
+
     def test_scaling_halves_keep_exact_coverage_across_pr_workers(self):
         self.assertEqual(self.groups["benchmarks"], ["bootstrap", "benchmarks", "example-cli", "scaling-0"])
         self.assertEqual(self.groups["native-aot-3"], ["bootstrap", "tests-native-aot-3", "scaling-1"])
@@ -1494,7 +1525,13 @@ class PullRequestProfileTests(unittest.TestCase):
                 ("safety-1", lambda data: data["steps"][2]["stressed_sample"].update(expected=1, passed=1)),
                 ("opt-in", lambda data: data["steps"][1]["optin"].update(subset=False)),
                 ("opt-in", lambda data: data["steps"][2]["python_int_optin"]["results"].pop()),
-                ("opt-in", lambda data: data["steps"][3]["widening"]["cases"].pop())):
+                ("opt-in", lambda data: data["steps"][3]["widening"]["cases"].pop()),
+                ("opt-in", lambda data: data["steps"][4]["selected_cases"].pop()),
+                ("opt-in", lambda data: data["steps"][4]["selected_cases"].reverse()),
+                ("opt-in", lambda data: data["steps"][4].update(shard_count=merge.BACKOUT_SHARDS)),
+                ("opt-in", lambda data: data["steps"][4]["backout"]["modes"]["admit"].update(
+                    same=data["steps"][4]["cases"] - 1)),
+                ("opt-in", lambda data: data["steps"][4]["backout"]["modes"].pop("decl"))):
             changed = copy.deepcopy(self.data[group])
             mutate(changed)
             self.write(group, changed)

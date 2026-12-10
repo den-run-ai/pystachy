@@ -341,8 +341,6 @@ static I msp, mcap;
 /* the (address, bytes) ranges that left the mark stack, prefetched, which marking scans next:
    static, so that no collection's stack scan finds an earlier one's (collect) */
 static uintptr_t mq[2 * MQ];
-/* GC_ROOT(ch1): cached single-byte strings retained for later reads. */
-static Str *ch1[256];                  /* runtime statics that hold heap pointers (roots) */
 /* GC_ROOT(args): command-line argument list retained by the runtime. */
 static List *args;
 /* GC_ROOT(warnopts): lazily allocated sys.warnoptions survives its callers. */
@@ -430,7 +428,6 @@ int wasi_guest_unrooted;           /* wasm/reactor.c: a direct program whose loc
 __attribute__((noinline, no_sanitize("address"))) static void mark_roots(void) {
   scan((const W *)((uintptr_t)__builtin_frame_address(0) & ~(uintptr_t)7), (const W *)gc_bottom);
   for (I i = 0; i < gc_nroots; i++) scan((const W *)gc_roots[i], (const W *)gc_roots[i] + 1);
-  scan((const W *)ch1, (const W *)(ch1 + 256));
   scan((const W *)&args, (const W *)(&args + 1));
   scan((const W *)&warnopts, (const W *)(&warnopts + 1));
   if (nprotos) scan((const W *)protos, (const W *)(protos + nprotos));
@@ -1123,13 +1120,9 @@ __attribute__((format(printf, 3, 4))) static int fsnprintf(char *b, size_t n, co
   if (o) uselocale(o);
   va_end(a); return r;
 }
-static Str *byte1(unsigned char c) {  /* the one str of byte c: chr(c), s[i], a 1-byte slice */
-  if (!ch1[c]) { char b = (char)c; ch1[c] = pys_str(&b, 1); }
-  return ch1[c];
-}
-/* chr(), ord() and %c are runtime.py's; byte1's cache (ch1) and the empty str (str0) stay here,
-   for the collector scans the one and not the other, and runtime.py reads them through these */
-Str *pys_rt_byte1(I c) { return byte1((unsigned char)c); }
+/* chr(), ord() and %c are runtime.py's, and so are the one str of each byte (pys_rt_byte1) and the
+   empty str (pys_rt_str0), in its own storage, which the collector skips as it skips a literal */
+Str *pys_rt_byte1(I c);
 Str *pys_chr(I c);
 static I u8char(const char *p, I n, I *cp) {   /* the character at p (n > 0 bytes left): its code point and byte
                                                   count; a UTF-8 sequence as chr() writes it, else one byte */
@@ -1148,7 +1141,6 @@ _Noreturn NOMERGE void pys_rt_ord_error(I n) {   /* ord() of a str of n characte
 Str *pys_pct_char(Str *s);
 Str *pys_pct_chr(I c);
 Str *pys_ascii(Str *r);                       /* ascii(): the repr-escaping pass is in runtime.py */
-static I idx(I i, I n, const char *m) { if (i < 0) i += n; if (i < 0 || i >= n) pys_fail(m); return i; }
 static void span(I *lo, I *hi, I n) {
   if (*lo == NONE) *lo = 0; else if (*lo < 0 && (*lo += n) < 0) *lo = 0; else if (*lo > n) *lo = n;
   if (*hi == NONE) *hi = n; else if (*hi < 0 && (*hi += n) < 0) *hi = 0; else if (*hi > n) *hi = n;
@@ -1159,14 +1151,7 @@ Str *pys_str_get(Str *s, I i);   /* runtime.py's, as the byte slices below */
    but where a bytes item is an int (b[i], iteration), and in their messages and repr(); they have
    names of their own, so that a str's that comes to work on code points leaves them as they are */
 I pys_bytes_get(Str *s, I i);
-/* the one empty str that an empty slice is, as CPython has one; a 1-byte slice is pys_chr's str of
-   its byte (byte1), as s[i] is, so that the parts of ",,,".split(",") are no new strs. Nothing writes a
-   str in place but what made it (pys_str_iadd's owned str is one an append allocated, _rt.str_new's
-   fill), except hstrd's cached dict_hash, which the bytes determine: str0 is zeroed and writable,
-   as a literal is, and the GC skips it as it does a literal (not in its heap) */
-/* GC_NO_ROOT(str0): static empty string; this union contains no heap pointers. */
-static union { Str s; char b[sizeof(Str) + 1]; } str0;
-Str *pys_rt_str0(void) { return &str0.s; }
+Str *pys_rt_str0(void);   /* runtime.py's: the one empty str that an empty slice is, as CPython has one */
 Str *pys_str_slice(Str *s, I lo, I hi);
 Str *pys_str_slice_step(Str *s, I lo, I hi, I st);
 Str *pys_bytes_slice(Str *s, I lo, I hi);
@@ -1452,7 +1437,8 @@ Str *pys_big_str(I lo, void *hi);
    companion of kind BIGIDS (the list code's identity companion, which see) */
 enum { BIGIDS = 3 };
 #define NARROW "OverflowError: Python int too large to convert to C long"
-static int big_list(List *l) { return l->ids && (l->ids[0] & 3) == BIGIDS && opt_in(); }   /* may l hold an item past 64 bits */
+I pys_rt_big_list(List *l);   /* runtime.py's: may l hold an item past 64 bits (a companion of kind BIGIDS, which opts in) */
+static inline int big_list(List *l) { return pys_rt_big_list(l) != 0; }
 /* A numeric identity companion holds Dyn boxes, including a wide integer's box. A
    BIGIDS companion is still only Mpzs until an observer asks for identities. */
 Mpz *pys_rt_lbig(List *l, I i);   /* runtime.py's: item i's Mpz where its slot holds -2**63 and a companion has one */
@@ -2255,8 +2241,7 @@ static const char *kdesc(I kind) { const char *d = kraw(kind); return d + (*d ==
    word of kb, which the first such key makes (dbput), as vb holds a value's; its hash is hbig's
    (see dicts), so the lookups of 64-bit keys never find it. The words of entries past the last are
    null (a deletion clears its entry's, builds and copies make new arrays), so an insertion of a
-   64-bit key writes none */
-static Mpz *kbig(Dict *d, I e) { return d->keys[e] == INT64_MIN && d->kb && opt_in() ? (Mpz *)d->kb[e] : NULL; }
+   64-bit key writes none (runtime.py's dict_key_big reads it) */
 void pys_rt_repr_to(Buf *b, I v, const char *d);   /* runtime.py's: repr(v) of descriptor d onto b */
 static inline void repr(Buf *b, I v, const char *d) { pys_rt_repr_to(b, v, d); }
 /* and the entry points the compiler calls, runtime.py's: repr(v), a == b and a OP b by a descriptor,
@@ -2351,7 +2336,7 @@ void pys_unpack_ex_check(I have, I want) {
   pys_fail(b);
 }
 
-void pys_list_identity(List *l, I kind);
+void pys_list_identity(List *l, I kind);   /* runtime.py's: an observer's identity companion, made or completed */
 static I list_box(I value, I kind);
 
 /* counted tuples (VTuple) are runtime.py's */
@@ -2417,7 +2402,7 @@ List *pys_list_from_const(const I *values, I n);
    them) null: list_box makes none, so the code above and below keeps it in step as it is. (BIGIDS,
    big_list and lbig are with the promoting ints' code.) An identity observer upgrades
    that companion to integer boxes once; the raw array stays unboxed and atomic.
-   Only a program that opts in makes a companion: list_identity_slow, which calls opt_in()
+   Only a program that opts in makes a companion: runtime.py's list_identity_slow, which calls opt_in()
    first, and the BIGIDS ones of promoting ints' stores (big_companion) and of a dict's or a
    set's ints past 64 bits (col, pys_set_list). So each list operation that a plain program
    calls tests opt_in() where it finds a companion, before it keeps the companion in step (the
@@ -2433,32 +2418,6 @@ static I list_box(I value, I kind) {
   }
   return (kind & 3) == BIGIDS ? 0 : (I)((kind & 3) == 1 ? pys_dyn_int(value) : pys_dyn_float(dbl(value)));
 }
-static __attribute__((noinline)) void list_identity_slow(List *l, I kind) {
-  opt_in();
-  if (big_list(l) && (kind & 3) == 1) {
-    if (!l->cap) { l->ids = empty_identity_int; return; }
-    for (I i = 0; i < l->len; i++) {
-      Mpz *m = l->a[i] == INT64_MIN ? (Mpz *)l->ids[i + 1] : NULL;
-      l->ids[i + 1] = (I)pys_dyn_big(m ? 0 : l->a[i], m);
-    }
-    l->ids[0] = 1;
-    return;
-  }
-  if (!l->ids) {
-    /* Companion allocation limits use the allocator's fatal MemoryError convention. */
-    if (l->cap > INT64_MAX / (I)sizeof(I) - 1) oom();
-    I *ids = pys_alloc((l->cap + 1) * sizeof(I));
-    ids[0] = kind & 11; l->ids = ids;
-  }
-  for (I i = 0; i < l->len; i++)
-    if (!l->ids[i + 1]) l->ids[i + 1] = list_box(l->a[i], l->ids[0]);
-  l->ids[0] &= 11;
-}
-void pys_list_identity(List *l, I kind) {
-  /* Keep the clean check small enough to inline into getters/stores in the
-     precompiled JIT runtime as well as AOT. Only missing/dirty storage calls out. */
-  if (!l->ids || (l->ids[0] & 4) || ((kind & 3) == 1 && big_list(l))) list_identity_slow(l, kind);
-}
 /* What runtime.py's list code takes from here (docs/runtime-in-subset.md): the sentinels' addresses,
    an item array's kind from the page map, the opt-in test, and the companions' boxes. Each is
    a call that the runtime's -O2 inlines, so that the code there is what it was here. */
@@ -2469,34 +2428,19 @@ I *pys_rt_empty_identity(I kind) { return empty_identity(kind); }
 I pys_rt_atomic_items(const I *a) { return atomic_items(a); }
 I pys_rt_opt_in(void) { return opt_in(); }
 I pys_rt_list_box(I value, I kind) { return list_box(value, kind); }
-I pys_rt_big_list(List *l) { return big_list(l); }
 _Noreturn void pys_rt_oom(void) { oom(); }
 void pys_list_forget_identity(List *l);   /* runtime.py's: fresh identities after the CPython FFI twin's copy back */
 
 List *pys_m_ufloats(List *l, Str *d);   /* runtime.py's: math.fsum()'s floats of a list of a union's numbers */
 List *pys_vtuple_list(VTuple *t);
 void pys_list_reserve(List *l, I n);        /* runtime.py's: room for n items */
-static inline void reserve(List *l, I n) { pys_list_reserve(l, n); }
-/* element access through a distinct struct type: TBAA then knows a store to an element
-   never changes l->len or l->a, so LLVM hoists those loads out of loops */
-typedef struct { I v; } Slot;
-#define AT(l, i) (((Slot *)(l)->a)[i].v)
-void pys_list_append(List *l, I v);          /* these, with the companion's part of each, are runtime.py's */
-void pys_list_append_identity(List *l, I v, Dyn *id, I kind) {
-  pys_list_identity(l, kind);
-  if (l->len == l->cap) reserve(l, l->len + 1);
-  l->ids[l->len + 1] = (I)id; AT(l, l->len++) = v;
-}
-Dyn *pys_list_get_identity(List *l, I i, I kind) {
-  i = idx(i, l->len, "IndexError: list index out of range");
-  pys_list_identity(l, kind); return (Dyn *)l->ids[i + 1];
-}
+void pys_list_append(List *l, I v);          /* these, with the companion's part of each, are runtime.py's, as the
+                                               identity companion's materialization, gets, sets and appends */
+void pys_list_append_identity(List *l, I v, Dyn *id, I kind);
+Dyn *pys_list_get_identity(List *l, I i, I kind);
 I pys_list_get(List *l, I i);
 void pys_list_set(List *l, I i, I v);
-void pys_list_set_identity(List *l, I i, I v, Dyn *id, I kind) {
-  i = idx(i, l->len, "IndexError: list assignment index out of range");
-  pys_list_identity(l, kind); l->ids[i + 1] = (I)id; AT(l, i) = v;
-}
+void pys_list_set_identity(List *l, I i, I v, Dyn *id, I kind);
 /* a slot a list no longer uses is zeroed: the collector scans the whole array, so a stale
    pointer there would keep the removed item alive (and a removed file open) */
 I pys_list_pop(List *l, I i);
@@ -2553,80 +2497,20 @@ I pys_list_find_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind);
 I pys_list_index_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind, I st, I en);
 I pys_list_count_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind);
 void pys_list_remove_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind);
-static void rev(I *a, I n) { for (I i = 0, j = n - 1; i < j; i++, j--) { I t = a[i]; a[i] = a[j]; a[j] = t; } }
 void pys_list_reverse(List *l);                /* runtime.py's */
 /* list.sort is runtime.py's: CPython 3.13's timsort, ported so that it makes CPython's sequence of
-   comparisons (see its comment there). What it takes from here: whether the program has try or with
-   (eh), the sentinel that a list's items are while it is sorted, and the unwind action that a
-   comparison raising into a try runs. That action (sort_undo) copies back the items that are only
-   in the merge buffer, from where the merge noted them last (pys_rt_sort_note, before each
-   comparison that may raise), undoes reverse='s reversal and gives the list its array back. What it
-   needs is in a record on the heap (Undo), so that it can run when the sort's frame is gone, and
-   the merges find it in a static (keep_u): a program without try or with makes none, and its sort
-   calls none of these. So do take/give with their unwind action (untake). */
-typedef struct Undo {                               /* for sort_undo: the list, its item array, length, */
-  List *l; I *a, n, cap; int rev;                   /* capacity and reverse=; the notes fs[:fn], the */
-  I *fd, *fs, fn;                                   /* items only in the buffer, and fd, where they go back; */
-  struct Undo *outer;                               /* keep_u when the sort began */
-} Undo;
-/* GC_NO_ROOT(keep_u): points to the active sort frame; its stack/unwind action roots the values. */
-static Undo *keep_u;                                /* the Undo of the sort running (a comparison may sort */
-                                                    /* another list), NULL if it needs none; set only when eh */
-static I sorting[1];                                /* the items of a list while it is being sorted */
-static void sort_undo(void *p) {
-  Undo *u = p;
-  if (u->fn) memcpy(u->fd, u->fs, u->fn * 8);
-  if (u->rev) rev(u->a, u->n);
-  u->l->len = u->n; u->l->cap = u->cap; u->l->a = u->a;
-  keep_u = u->outer;
-}
+   comparisons (see its comment there), with the unwind actions that give a list its items back
+   when a comparison or a key= call raises into a try (pys_rt_sort_undo, pys_rt_untake). What it
+   takes from here: whether the program has try or with (eh), and the stack of unwind actions
+   (pys_unwind_push and pys_unwind_pop, below) */
 I pys_rt_eh(void) { return eh; }
-I *pys_rt_sorting(void) { return sorting; }
-Undo *pys_rt_keep_u(void) { return keep_u; }
-void pys_rt_set_keep_u(Undo *u) { keep_u = u; }
-Undo *pys_rt_sort_guard(List *l, I *a, I n, I cap, I rev) {   /* the Undo of a sort whose comparisons may raise */
-  Undo *u = pys_alloc(sizeof(Undo));
-  u->l = l; u->a = a; u->n = n; u->cap = cap; u->rev = rev != 0; u->outer = keep_u;
-  unwind_push(sort_undo, u);
-  return u;
-}
-void pys_rt_sort_note(I *dst, I *src, I k) { Undo *u = keep_u; u->fd = dst; u->fs = src; u->fn = k; }
-void pys_rt_sort_noted(void) { keep_u->fn = 0; }   /* every item is in the array again */
-void pys_list_sort_r(List *l, Str *d, I reverse);   /* runtime.py's, as the four below */
+void pys_list_sort_r(List *l, Str *d, I reverse);   /* runtime.py's, as the six below */
 void pys_rt_sort_items(List *l, Str *d, I reverse);   /* its timsort of items without a companion */
 void pys_list_sort(List *l, Str *d);
 List *pys_list_keyed(List *l, List *keys, I taken);
 void pys_list_unkey(List *l, List *p);
-List *pys_list_take(List *l);
+List *pys_list_take(List *l);   /* (xs.sort(key=f): the items given up while f runs) */
 void pys_list_give(List *t);
-/* key= sorts records of the keys and the items (runtime.py's pys_list_keyed). xs.sort(key=f) gives
-   its items up while compiled code calls f on each (pys_list_take), as CPython's list does: it
-   looks empty meanwhile, a change to it makes the sort fail afterwards (pys_list_give), and a raise
-   gives it its items back (untake): as they were if a key call raised, else in the order the sort
-   reached when a comparison raised. A list of numbers with identity companions sorts through the
-   same records and take/give, its items being their own keys, so each box moves with its number */
-typedef struct { List t; List *l, *p; } Taken;     /* the items l gave up, and the records sorting them */
-static void untake(void *p) {
-  Taken *k = p;
-  if (k->p) pys_list_unkey(&k->t, k->p);
-  k->l->len = k->t.len; k->l->cap = k->t.cap; k->l->a = k->t.a; k->l->ids = k->t.ids;
-}
-List *pys_list_take(List *l) {
-  Taken *k = pys_alloc(sizeof(Taken) - 1);   /* the allocator adds its slack byte */
-  k->t = *l; k->l = l; k->p = 0;
-  if (l->ids && opt_in()) l->ids = empty_identity(l->ids[0]);
-  l->len = l->cap = 0; l->a = sorting;
-  if (eh) unwind_push(untake, k);
-  return &k->t;
-}
-void pys_rt_taken_records(List *t, List *p) { ((Taken *)t)->p = p; }   /* t: what pys_list_take returned */
-void pys_list_give(List *t) {
-  Taken *k = (Taken *)t;
-  int changed = k->l->a != sorting;                 /* items added meanwhile are dropped, as in CPython */
-  if (eh) unwind_pop();
-  untake(k);
-  if (changed) pys_fail("ValueError: list modified during sort");
-}
 I pys_list_minmax(List *l, Str *d, I max);   /* runtime.py's, as the two below */
 Big pys_list_big_minmax(List *l, I max);
 Dyn *pys_list_minmax_identity(List *l, Str *d, I max, I kind);
@@ -2699,7 +2583,6 @@ I pys_rt_hitem_at(I k, const char *d);               /* CPython's hash of k by d
 I pys_rt_hobj(I kind, I k);                          /* the hash of key k of a table of kind > 1 */
 __attribute__((unused)) static inline I hitem(I k, const char *d) { return pys_rt_hitem_at(k, d); }   /* (tools/dictprobe.c's) */
 __attribute__((unused)) static inline uint64_t hobj(I kind, I k) { return (uint64_t)pys_rt_hobj(kind, k); }
-static uint64_t dmask(Dict *d) { return (uint64_t)(d->kind & KTAG ? d->size : d->size * 2) - 1; }   /* idx's slots, less one */
 I pys_rt_hbig(Dict *d, Mpz *m);   /* runtime.py's */
 static uint64_t hbig(Dict *d, Mpz *m) { return (uint64_t)pys_rt_hbig(d, m); }
 /* The dict's table is runtime.py's (dicts): the probes of int and str keys, insertion, deletion,
@@ -2762,28 +2645,8 @@ static _Noreturn NOMERGE void keyerr(Dict *d, I k) {
 }
 _Noreturn NOMERGE void pys_rt_dict_keyerr(Dict *d, I k) { keyerr(d, k); }
 #define LOOKUP __attribute__((noinline))
-/* A pair of key layouts supplies its own equality callback. Both tables use
-   Python's hash/probe scheme from construction; the query keeps its stored
-   hash. With unequal hashes the callback tests identity alone: a native and
-   boxed key may share one object whose hash changed between insertions. Raw
-   slot identity is not valid across distinct layouts. As lookdict, retry if
-   a callback replaces the table or its current key. A raw numeric slot travels
-   with its Mpz companion, with zero low bits for a wide value, so the callback
-   never confuses a wide key with its storage sentinel. */
-LOOKUP I pys_dict_eq_pair_find(Dict *d, Dict *source, I e, I (*equal)(I, I, I, I, I)) {
-  I k = source->keys[e]; uint64_t h = source->hs[e]; Mpz *km = kbig(source, e);
-restart:
-  if (!d->size) return -1;
-  for (uint64_t m = dmask(d), i = h & m, p = h;; p >>= 5, i = (i * 5 + p + 1) & m) {
-    int32_t entry = d->idx[i];
-    if (!entry) return -1;
-    if (entry < 0) continue;
-    I x = d->keys[entry - 1]; int32_t *ix = d->idx; Mpz *xm = kbig(d, entry - 1);
-    I eq = equal(xm ? 0 : x, (I)xm, km ? 0 : k, (I)km, d->hs[entry - 1] == h);
-    if (d->idx != ix || d->idx[i] != entry || d->keys[entry - 1] != x || kbig(d, entry - 1) != xm) goto restart;
-    if (eq) return entry - 1;
-  }
-}
+/* (a lookup across two dicts' key layouts, pys_dict_eq_pair_find, is runtime.py's: it calls the
+   compiler's equality of the pair through the address it is given, _rt.call) */
 static _Noreturn NOMERGE void bkeyerr(Mpz *m) {   /* the KeyError of a dict's key or a set's element m, past 64 bits */
   Str *t = mpz_digits(m);   /* (past CPython's 4300 digits: what its traceback prints, which cannot write it) */
   Buf b = {0}; put(&b, "KeyError: ", 10);
@@ -3810,12 +3673,6 @@ static Str *decode(File *f, Buf *b) {  /* the str of the bytes a read got: in a 
    chunks to read again: each read's bytes are checked whole (u8 2). */
 I pys_rt_utf8_chunk(const char *p, I n, I final, I nl);   /* runtime.py's: -1 - where an error begins, or */
 _Noreturn void pys_rt_utf8_fail(const char *p, I n, I i);   /* chars << 3 | cr << 2 | tail; and that error */
-I pys_rt_utf8_row(I b);                /* runtime.py's: a byte's row in its decoder's table */
-const I *pys_rt_utf8_rows(void) {      /* that table, made at its first use (a row is never 0) */
-  static I rows[256];
-  if (!rows[255]) for (I b = 0; b < 256; b++) rows[b] = pys_rt_utf8_row(b);
-  return rows;
-}
 static _Noreturn NOMERGE __attribute__((noinline, cold)) void undecodable(File *f, const char *p, I n, I i) {
   f->rcons = f->dend; f->dtail = f->dcr = 0; f->dfire = f->dend;   /* reads go on after the chunk */
   fseek(f->f, f->rstart + f->dend, SEEK_SET);

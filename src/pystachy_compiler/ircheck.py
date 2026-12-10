@@ -3,7 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.class_proof import ClassProof
 from src.pystachy_compiler.diagnostics import dynamic_program, fail, int_lists, int_program
 from src.pystachy_compiler.dynamic_proof import DynamicProof, DynTypes
-from src.pystachy_compiler.ir import Blk, IFn, Ins, Loop, digits, merged_blocks, operand_kind, slot_register, tmpname, value_definitions
+from src.pystachy_compiler.ir import OPERAND_SLOT, OPERAND_VALUE, Blk, IFn, Ins, Loop, digits, merged_blocks, operand_kind, slot_register, tmpname, value_definitions
 from src.pystachy_compiler.scalar_ir import SCALAR_INTS
 from src.pystachy_compiler.structure import Structure
 from src.pystachy_compiler.symbols import ClassInfo
@@ -875,7 +875,7 @@ def loop_label(lp: Loop, x: int) -> str:
     return lp.tests[x - 4]
 
 
-def check_structure(self, fn: IFn, at: dict[str, int]) -> None:
+def check_structure(self, fn: IFn, at: dict[str, int]) -> Structure:
     # fn's control flow is structured (structure.py): reducible, so that each cycle has one entry,
     # which dominates it. Each loop record names blocks of fn, and where its head is the head of a
     # loop of the flow, its body, step and tests are blocks of that loop and its exit is not. (A
@@ -902,6 +902,72 @@ def check_structure(self, fn: IFn, at: dict[str, int]) -> None:
                 self.bad_ir(fn, fn.blocks[at[lp.head]], f"the loop at {lp.head} names {l}, which is not one of its blocks")
         if lp.exit != "" and at[lp.exit] in blocks:
             self.bad_ir(fn, fn.blocks[at[lp.head]], f"the loop at {lp.head} exits to {lp.exit}, one of its own blocks")
+    return s
+
+
+def invoke(i: Ins) -> bool:
+    # a call-like op with a normal and an unwind label, which ends its block
+    return len(i.b) == 2 and (i.op == "rt" or i.op == "call" or i.op == "icall" or i.op == "init" or i.op == "gen.resume")
+
+
+def defined_before(fn: IFn, at: dict[str, int], s: Structure, k: int, d: int, u: int, j: int) -> bool:
+    # has op d of block k defined its results before op j of block u (the end of u, where j is its
+    # length) on every path from entry: earlier in u, or in a block that dominates u. An invoke's
+    # results are first seen at the start of its normal successor, every edge into which, from
+    # code entry reaches or not, must come from the invoke's block
+    i = fn.blocks[k].code[d]
+    if invoke(i):
+        n = at[i.b[0]]
+        for x in range(s.pfrom[n], s.pfrom[n + 1]):
+            if s.preds[x] != k:
+                return False
+        return s.dominates(n, u)
+    return d < j if k == u else s.dominates(k, u)
+
+
+def check_definitions(self, fn: IFn, at: dict[str, int], s: Structure) -> None:
+    # fn is in SSA form, as tools/lean_boundary/PystachyDominance.lean proves of finalized IR: each
+    # value (%tN) is the result of one op, each operand that reads one reads a value some op
+    # defines and each slot operand names a slot of fn. In code that entry reaches, an op reads a
+    # value where its definition has run on every path from entry (defined_before), and a phi
+    # reads its operand at the end of the predecessor its label names. (Each value's block and
+    # position in two maps keyed by its cached name, rather than a record for each value, #1644)
+    where: dict[str, int] = {}
+    pos: dict[str, int] = {}
+    slots: dict[str, bool] = {}
+    for i in fn.slots:
+        slots[slot_register(i)] = True
+    for k in range(len(fn.blocks)):
+        b = fn.blocks[k]
+        for d in range(len(b.code)):
+            for x in b.code[d].r:
+                v = tmpname(x)
+                if v in where:
+                    self.bad_ir(fn, b, f"{b.code[d].op} defines {v}, which an op in {fn.blocks[where[v]].label} defines too")
+                where[v] = k
+                pos[v] = d
+    for u in range(len(fn.blocks)):
+        b = fn.blocks[u]
+        reached = s.reached(u)
+        for j in range(len(b.code)):
+            i = b.code[j]
+            for x in range(len(i.a)):
+                v = i.a[x].v
+                if v not in where:
+                    kind = operand_kind(v)
+                    if kind == OPERAND_VALUE:
+                        self.bad_ir(fn, b, f"{i.op} operand {x} reads {v}, which no op defines")
+                    if kind == OPERAND_SLOT and v not in slots:
+                        self.bad_ir(fn, b, f"{i.op} operand {x} names the slot {v}, which the function does not hold")
+                    continue
+                if not reached:
+                    continue
+                k = where[v]
+                if i.op != "phi":
+                    if not defined_before(fn, at, s, k, pos[v], u, j):
+                        self.bad_ir(fn, b, f"{i.op} operand {x} reads {v}, whose definition in {fn.blocks[k].label} does not run before it on every path")
+                elif s.reached(at[i.b[x]]) and not defined_before(fn, at, s, k, pos[v], at[i.b[x]], len(fn.blocks[at[i.b[x]]].code)):
+                    self.bad_ir(fn, b, f"phi operand {x} reads {v} from {i.b[x]}, whose definition in {fn.blocks[k].label} does not run before the end of {i.b[x]} on every path")
 
 
 def verify_dynamic_raw(self, fn: IFn) -> None:
@@ -934,7 +1000,8 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
     # functions (or, in runtime mode, runtime.c's functions that runtime.py declares), a call of
     # a compiled function at its type (call_error); every block
     # has a label of its own, the first block's being entry; every block ends with its one
-    # terminator; branches go to blocks of fn, and the flow is structured (check_structure); a phi
+    # terminator; branches go to blocks of fn, and the flow is structured (check_structure); each
+    # value has one definition, which runs before each of its reads (check_definitions); a phi
     # starts its block, and its predecessors branch there; each op holds exactly the numbers
     # its lowering prints (Ins.r), and no number or label is above IFn.n. Exceptions (once the
     # passes of eh_ir have run, eh): a landing op is alone in its block, which only the unwind
@@ -1010,7 +1077,7 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                 self.bad_ir(fn, b, shape)
             if i.line == 0 and fn.located and b.label not in merged:
                 self.bad_ir(fn, b, f"{i.op} {i.s} has no source line" if i.s != "" else f"{i.op} has no source line")
-            inv = len(i.b) == 2 and (i.op == "rt" or i.op == "call" or i.op == "icall" or i.op == "init" or i.op == "gen.resume")
+            inv = invoke(i)
             if ("T" in IROPS[i.op] or inv) != (j == len(b.code) - 1):
                 self.bad_ir(fn, b, f"a terminator in the middle, at {i.op}" if j < len(b.code) - 1 else f"no terminator, last {i.op}")
             if i.op == "landing" and j > 0:
@@ -1196,7 +1263,7 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                 for l in i.b:
                     if l not in at or not branches_to(labels, sfrom, at[l], b.label):
                         self.bad_ir(fn, b, f"a phi from {l}, which does not branch there")
-    check_structure(self, fn, at)
+    check_definitions(self, fn, at, check_structure(self, fn, at))
     if dynamic_raw:
         verify_dynamic_raw(self, fn)
     # (the values each block may still read, which every proof below reads: found once, #1644)
