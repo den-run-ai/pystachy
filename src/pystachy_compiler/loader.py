@@ -58,7 +58,7 @@ from src.pystachy_compiler.analysis import (
 )
 from src.pystachy_compiler.argparse_schema import lower_argparse, parser_import
 from src.pystachy_compiler.ctypes_schema import ctypes_import, lower_ctypes
-from src.pystachy_compiler.diagnostics import DYNFILES, FILES, FORCEDYN, INTFILES, INTSPANS, LINES, MODDUNDERS, OBJSTORE, OPTIN, RAW, STATICBOTH, STATICFILES, STATICPRAGMA, NeedHandlers, dynamic_pragma, fail, int_pragma, leading_pragma
+from src.pystachy_compiler.diagnostics import DYNFILES, FILES, FORCEDYN, INTFILES, INTSPANS, LINES, MODDUNDERS, OBJSTORE, OPTIN, RAW, STATICBOTH, STATICFILES, STATICPRAGMA, NeedHandlers, dynamic_pragma, fail, int_pragma, leading_pragma, pragma_warnings
 from src.pystachy_compiler.lexer import KEYWORDS, Lexer, host_text
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, LOCALS, LOCALWHY, NESTED, ORDERED, owner, short
@@ -3304,10 +3304,13 @@ class Loader:
     def parse_source(self, src: str, line: int, libprims: bool = False) -> Node:
         # the module that source src, whose first line is line, holds; a module whose ints promote
         # keeps the digits of a literal past 64 bits (Parser.exact_ints)
-        p = Parser(Lexer(src, line).file())
+        lx = Lexer(src, line)
+        p = Parser(lx.file())
         p.exact_ints = (line // LINES) in INTFILES
         p.libprims = libprims
-        return p.module()
+        m = p.module()
+        pragma_warnings(src, line, lx.pragmas, lx.pragmalines)
+        return m
 
     def bindings(self, m: Mod) -> None:
         # the names m's top-level code binds (imports of user modules are added by imports())

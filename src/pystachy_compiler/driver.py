@@ -6,7 +6,7 @@ import tempfile
 import time
 from typing import Callable, TypeVar, overload
 from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_cache
-from src.pystachy_compiler.diagnostics import DYNPRAGMA, FORCEDYN, LISTSTUBS, MAXNEST, STUBS, RAW, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
+from src.pystachy_compiler.diagnostics import DYNPRAGMA, FORCEDYN, LISTSTUBS, MAXNEST, PRAGMAWARNED, STUBS, RAW, WARNED, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text
 from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
@@ -311,6 +311,8 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     fallback = os.getenv("PYSTACHY_DYNAMIC_ANY_FALLBACK", "") == "1"
     FORCEDYN.clear()
     STUBS.clear()
+    PRAGMAWARNED.clear()  # (each misplaced or misspelt pragma warns once a compilation)
+    WARNED[0] = False
     # PYSTACHY_OPT_IN: opt-ins for every module of the program, as if its source began with their
     # comments (diagnostics.OPTIN, Loader.pragmas, #1208)
     bad = diagnostics.opt_in_setting(os.getenv("PYSTACHY_OPT_IN", ""))
@@ -1339,6 +1341,10 @@ def main() -> None:
     embed = "python" in LIBS  # (lib/pyobj.py: pyembed.c is linked in, which ends the CPython it starts)
     if pcroot != "" and (len(LIBS) > 0 or len(LINKDL) > 0):
         cached_run.trace("bypass external native libraries")
+        program_cache.stop()
+        pcroot = ""
+    if pcroot != "" and diagnostics.WARNED[0]:
+        cached_run.trace("bypass compiler warnings")  # (a cached run would not repeat them)
         program_cache.stop()
         pcroot = ""
     for i in range(len(LIBS)):

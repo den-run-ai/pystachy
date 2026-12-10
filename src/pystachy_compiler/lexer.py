@@ -164,6 +164,9 @@ class Lexer:
         self.cut = ""  # the error at the end of src, where CPython stopped reading the file (see file())
         self.cutline = 0
         self.declared = False  # a file declared UTF-8 (by a byte order mark or coding declaration)
+        # the comments spelled as pragmas (diagnostics.pragma_like), outside strings, and their lines
+        self.pragmas: list[str] = []
+        self.pragmalines: list[int] = []
 
     def add(self, kind: str, text: str) -> None:
         self.toks.append(Tok(kind, text, self.line))
@@ -329,8 +332,12 @@ class Lexer:
                 col = cont if cont > 0 else col
                 alt = cont if cont > 0 else alt
                 if c == "\n" or c == "#" or c == "\r":
+                    at = self.i
                     while self.i < n and src[self.i] != "\n":
                         self.i += 1
+                    if c == "#" and diagnostics.pragma_like(src[at : self.i]):
+                        self.pragmas.append(src[at : self.i].strip())
+                        self.pragmalines.append(self.line)
                     self.i += 1
                     self.line += 1
                     continue
@@ -364,8 +371,12 @@ class Lexer:
             elif c == " " or c == "\t" or c == "\r" or c == "\f":
                 self.i += 1
             elif c == "#":
+                at = self.i
                 while self.i < n and src[self.i] != "\n":
                     self.i += 1
+                if diagnostics.pragma_like(src[at : self.i]):
+                    self.pragmas.append(src[at : self.i].strip())
+                    self.pragmalines.append(self.line)
             elif c == "\\" and (src.startswith("\n", self.i + 1) or self.i + 1 == n):
                 self.i += 2
                 self.line += 1

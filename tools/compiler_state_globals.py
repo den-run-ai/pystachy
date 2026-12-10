@@ -22,6 +22,7 @@ specs.CONTAINER_HEADERS builtin_bases.BITER builtin_bases.BREV builtin_bases.BIT
 builtin_bases.BDEL builtin_bases.BLEN builtin_bases.BTRUTH builtin_bases.BIN builtin_bases.BSHOW
 builtin_bases.BREPR builtin_bases.BARITH builtin_bases.BCMP builtin_bases.BITERATE
 cached_run.BUILD_ENV cached_run.CPU_FIELDS cached_run.KEYED_ENV
+diagnostics.PRAGMAS
 cache_toolchain.SYSTEM_INPUTS
 diagnostics.OPTINS driver.COMPILER_SOURCES driver.CPUID driver.LLJIT_LLVM driver.RTPARTS
 dynamic.XCMP dynamic.XOPS dynamic.XREFLECT dynamic.BINOPS dynamic.UNOPS dynamic.CMPOPS
@@ -88,6 +89,8 @@ RETAINED = {
     "diagnostics.FORCEDYN": "fallback opt-ins (#1529): compile_program clears them as it starts and adds one per Fallback, kept across the attempts that follow",
     "diagnostics.LISTSTUBS": "whether check --stubs asked for the stubs: main sets it before compiling, for the whole command",
     "diagnostics.STUBS": "check --stubs' record of the compiler's NotImplementedError raises: compile_program clears it as it starts; entries of attempts or bodies taken back stay, and stub_lines lists only those the finished IR keeps",
+    "diagnostics.PRAGMAWARNED": "the places of the pragma warnings printed: compile_program clears them as it starts, kept across the attempts and loads that follow so each warns once",
+    "diagnostics.WARNED": "whether the compilation warned, so the driver does not cache its run: compile_program clears it as it starts",
     "diagnostics.OPTIN": "PYSTACHY_OPT_IN's opt-ins (#1208): compile_program sets them from the setting as it starts, kept across its attempts",
     # CLI cache-attempt state survives inference retries. Only start begins a new
     # attempt; loader resets must not discard dependencies or an invalid snapshot.
@@ -135,6 +138,8 @@ WRITERS = {
     "diagnostics.FORCEDYN": {"driver.compile_program"},
     "diagnostics.LISTSTUBS": {"driver.main"},
     "diagnostics.STUBS": {"driver.compile_program", "exceptions.gen_raise_", "emission.gen_guard"},
+    "diagnostics.PRAGMAWARNED": {"driver.compile_program", "diagnostics.pragma_warnings"},
+    "diagnostics.WARNED": {"driver.compile_program", "diagnostics.pragma_warnings"},
     "diagnostics.OPTIN": {"diagnostics.opt_in_setting"},
     "diagnostics.FILES": {"loader.Loader.program", "loader.Loader.parse", "loader.restore_tables"},
     "diagnostics.DYNFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},

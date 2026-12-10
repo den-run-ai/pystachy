@@ -23,7 +23,8 @@ program cache. Unset, empty and `1` enable it where supported.
 The cache supports **Linux, a native compiler invoked by its path, the standard
 Clang/GNU linker toolchain, and the default ORC JIT configuration**. It bypasses the cache for hosted compilation,
 `-O0` JIT code generation, custom C flags or build environments, compiler diagnostics, CPython
-embedding and external native libraries. `build`, `ext`, `ir`, `check` and `rt`
+embedding and external native libraries, and for a compilation that warns (such as of a misspelt
+[pragma](language.md#pragmas)), so that every run repeats the warning. `build`, `ext`, `ir`, `check` and `rt`
 retain their existing behavior. Unsupported or uninspectable toolchain layouts,
 custom Clang configuration files and undeclared shell wrappers also bypass it.
 
