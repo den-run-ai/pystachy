@@ -48,14 +48,15 @@ class DynamicRawTests(unittest.TestCase):
     def test_lowering_preserves_the_existing_two_load_instructions(self):
         c, _ = raw_case()
         ins = c.b.code[0]
+        module = c.g.ir_module()
         for machine in machine_ops(ins):
-            c.g.lower_ins(c.fn, machine)
-        raw = c.g.llvm.out[:]
-        c.g.llvm.out = []
+            module.lower_ins(c.fn, machine)
+        raw = module.llvm.out[:]
+        module.llvm.out = []
         ins.op, ins.s = "dyn.payload", "int"
         for machine in machine_ops(ins):
-            c.g.lower_ins(c.fn, machine)
-        self.assertEqual(raw, c.g.llvm.out)
+            module.lower_ins(c.fn, machine)
+        self.assertEqual(raw, module.llvm.out)
         self.assertEqual(raw, ["  %t1 = getelementptr i64, ptr %a0, i64 1",
                                "  %t2 = load i64, ptr %t1"])
 
@@ -160,15 +161,16 @@ def same(a: Any, b: Any) -> bool:
 print(same(1.5, 1.5), same("x", "x"))
 """
         captured = []
-        lower = Gen.lower
+        module = Gen.ir_module
 
-        def capture(g, fn):
-            g.verify(fn, False)
-            captured.extend(i for b in fn.blocks for i in b.code if i.op == "dyn.raw")
-            lower(g, fn)
+        def capture(g):
+            for fn in g.fns:
+                g.verify(fn, False)
+                captured.extend(i for b in fn.blocks for i in b.code if i.op == "dyn.raw")
+            return module(g)
 
         root = Path(__file__).resolve().parent.parent
-        with patch.object(Gen, "lower", capture):
+        with patch.object(Gen, "ir_module", capture):
             Gen().program(Loader([str(root / "lib")]).program("raw_identity.py", source))
         self.assertGreaterEqual(len(captured), 2)
         self.assertTrue(all(i.s == "" for i in captured))

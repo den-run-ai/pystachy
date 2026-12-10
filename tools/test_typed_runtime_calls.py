@@ -92,13 +92,15 @@ print(look({"a": 1}, "a"), names(), same([1], ["1"]), boxed(True), keyed(["bb", 
 
 def compile_functions(source=SOURCE):
     functions = {}
-    lower = Gen.lower
+    module = Gen.ir_module
 
-    def capture(gen, fn):
-        functions[fn.f.name] = (gen, deepcopy(fn))
-        lower(gen, fn)
+    def capture(gen):
+        # (each function as lowering takes it, with the frontend that verifies it)
+        for fn in gen.fns:
+            functions[fn.f.name] = (gen, deepcopy(fn))
+        return module(gen)
 
-    with patch.dict(os.environ, {"PYSTACHY_IRCHECK": "1"}), patch.object(Gen, "lower", capture):
+    with patch.dict(os.environ, {"PYSTACHY_IRCHECK": "1"}), patch.object(Gen, "ir_module", capture):
         Gen().program(Loader([]).program("runtime_calls.py", source))
     return functions
 

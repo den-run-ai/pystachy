@@ -124,14 +124,15 @@ c = C(False)
 print(explicit(c))
 """
         raises = {}
-        lower = Gen.lower
+        module = Gen.ir_module
 
-        def capture(g, fn):
-            g.verify(fn, False)
-            raises[fn.f.name] = [i.s for b in fn.blocks for i in b.code if i.op == "raise"]
-            lower(g, fn)
+        def capture(g):
+            for fn in g.fns:
+                g.verify(fn, False)
+                raises[fn.f.name] = [i.s for b in fn.blocks for i in b.code if i.op == "raise"]
+            return module(g)
 
-        with patch.object(Gen, "lower", capture):
+        with patch.object(Gen, "ir_module", capture):
             Gen().program(Loader([]).program("init_explicit.py", source))
         self.assertIn("explicit", raises)
         self.assertNotIn("TypeError", raises["explicit"])
@@ -294,15 +295,16 @@ class TypedIRTests(unittest.TestCase):
     def test_source_builds_typed_conversions_before_lowering(self):
         source = next((Path(__file__).resolve().parent.parent / "tests").glob("programs/*/typed_ir_slots.py")).read_text()
         captured = []
-        lower = Gen.lower
+        module = Gen.ir_module
 
-        def capture(g, fn):
-            g.verify(fn, False)
-            captured.extend(i for b in fn.blocks for i in b.code
-                            if i.op in ("slot.pack", "slot.unpack"))
-            lower(g, fn)
+        def capture(g):
+            for fn in g.fns:
+                g.verify(fn, False)
+                captured.extend(i for b in fn.blocks for i in b.code
+                                if i.op in ("slot.pack", "slot.unpack"))
+            return module(g)
 
-        with patch.object(Gen, "lower", capture):
+        with patch.object(Gen, "ir_module", capture):
             Gen().program(Loader([]).program("typed_ir_slots.py", source))
         self.assertTrue(captured)
         for op in ("slot.pack", "slot.unpack"):
@@ -399,18 +401,19 @@ class TypedIRTests(unittest.TestCase):
 
     def test_merged_union_operations_keep_typed_payload_operands(self):
         root = Path(__file__).resolve().parent.parent / "tests"
-        lower = Gen.lower
+        module = Gen.ir_module
         for name in ("mixed_union_format.py", "scalar_union_arithmetic.py",
                      "reference_union_calls.py", "reference_union_inheritance.py"):
             captured = []
 
-            def capture(g, fn, captured=captured):
-                g.verify(fn, False)
-                captured.extend(i for b in fn.blocks for i in b.code
-                                if i.op == "union.payload")
-                lower(g, fn)
+            def capture(g, captured=captured):
+                for fn in g.fns:
+                    g.verify(fn, False)
+                    captured.extend(i for b in fn.blocks for i in b.code
+                                    if i.op == "union.payload")
+                return module(g)
 
-            with self.subTest(source=name), patch.object(Gen, "lower", capture):
+            with self.subTest(source=name), patch.object(Gen, "ir_module", capture):
                 Gen().program(Loader([]).program(name, next(root.glob(f"programs/*/{name}")).read_text()))
                 self.assertTrue(captured)
                 for i in captured:
@@ -422,15 +425,16 @@ class TypedIRTests(unittest.TestCase):
         source = next((Path(__file__).resolve().parent.parent / "tests").glob(
                   "programs/*/scalar_union_optional_narrowing.py")).read_text()
         captured = []
-        lower = Gen.lower
+        module = Gen.ir_module
 
-        def capture(g, fn):
-            g.verify(fn, False)
-            captured.extend(i for b in fn.blocks for i in b.code
-                            if i.op in ("union.tag", "union.payload"))
-            lower(g, fn)
+        def capture(g):
+            for fn in g.fns:
+                g.verify(fn, False)
+                captured.extend(i for b in fn.blocks for i in b.code
+                                if i.op in ("union.tag", "union.payload"))
+            return module(g)
 
-        with patch.object(Gen, "lower", capture):
+        with patch.object(Gen, "ir_module", capture):
             Gen().program(Loader([]).program("scalar_union_optional_narrowing.py", source))
         self.assertEqual({i.op for i in captured}, {"union.tag", "union.payload"})
         for i in captured:
@@ -494,15 +498,16 @@ class TypedIRTests(unittest.TestCase):
     def test_source_builds_numeric_ops_and_retains_exact_mixed_comparison(self):
         source = next((Path(__file__).resolve().parent.parent / "tests").glob("programs/*/typed_ir_numeric.py")).read_text()
         captured = []
-        lower = Gen.lower
+        module = Gen.ir_module
 
-        def capture(g, fn):
-            g.verify(fn, False)
-            captured.extend(i for b in fn.blocks for i in b.code
-                            if i.op in ("num.cast", "num.cmp", "rt"))
-            lower(g, fn)
+        def capture(g):
+            for fn in g.fns:
+                g.verify(fn, False)
+                captured.extend(i for b in fn.blocks for i in b.code
+                                if i.op in ("num.cast", "num.cmp", "rt"))
+            return module(g)
 
-        with patch.object(Gen, "lower", capture):
+        with patch.object(Gen, "ir_module", capture):
             g = Gen()
             g.program(Loader([]).program("typed_ir_numeric.py", source))
         casts = {(i.a[0].t, i.t) for i in captured if i.op == "num.cast"}
@@ -561,18 +566,19 @@ class TypedIRTests(unittest.TestCase):
 
     def test_sources_build_typed_class_exception_and_tuple_allocations(self):
         root = Path(__file__).resolve().parent.parent / "tests"
-        lower = Gen.lower
+        module = Gen.ir_module
         for name in ("typed_ir_slots.py", "class_templates.py", "exc_class_init_args.py",
                      "varargs_stack.py"):
             captured = []
 
-            def capture(g, fn, captured=captured):
-                g.verify(fn, False)
-                captured.extend(i for b in fn.blocks for i in b.code
-                                if i.op == "alloc.fixed")
-                lower(g, fn)
+            def capture(g, captured=captured):
+                for fn in g.fns:
+                    g.verify(fn, False)
+                    captured.extend(i for b in fn.blocks for i in b.code
+                                    if i.op == "alloc.fixed")
+                return module(g)
 
-            with self.subTest(source=name), patch.object(Gen, "lower", capture):
+            with self.subTest(source=name), patch.object(Gen, "ir_module", capture):
                 g = Gen()
                 g.program(Loader([str(root.parent / "lib")]).program(name, next(root.glob(f"programs/*/{name}")).read_text()))
                 self.assertTrue(captured)
@@ -636,7 +642,7 @@ class TypedIRTests(unittest.TestCase):
         self.assert_bad(i)
 
     def test_fixed_tuple_slots_lower_to_existing_llvm(self):
-        g = Gen()
+        g = Gen().ir_module()
         fn = function_with(tuple_op("tuple.load"))
         g.lower_ins(fn, tuple_op("tuple.load"))
         g.lower_ins(fn, tuple_op("tuple.store"))
@@ -664,16 +670,17 @@ class TypedIRTests(unittest.TestCase):
 
     def test_sources_build_typed_tuple_reads_and_heap_and_stack_stores(self):
         root = Path(__file__).resolve().parent.parent / "tests"
-        lower = Gen.lower
+        module = Gen.ir_module
         captured = []
 
-        def capture(g, fn):
-            g.verify(fn, False)
-            captured.extend(i for b in fn.blocks for i in b.code
-                            if i.op in ("tuple.load", "tuple.store"))
-            lower(g, fn)
+        def capture(g):
+            for fn in g.fns:
+                g.verify(fn, False)
+                captured.extend(i for b in fn.blocks for i in b.code
+                                if i.op in ("tuple.load", "tuple.store"))
+            return module(g)
 
-        with patch.object(Gen, "lower", capture):
+        with patch.object(Gen, "ir_module", capture):
             for name in ("typed_ir_slots.py", "class_templates.py", "varargs_stack.py",
                          "kwargs.py", "mixed_union_format.py"):
                 Gen().program(Loader([str(root.parent / "lib")]).program(name, next(root.glob(f"programs/*/{name}")).read_text()))

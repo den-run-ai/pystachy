@@ -1,9 +1,9 @@
 """LLVM output owned by one lowering attempt, separate from frontend state.
 
-Only lowering.py and lower_module.py consume this state. Semantic and ABI decisions
-remain on Gen and in the finalized typed IR; a typed-IR reader starts with empty
-LLVMState. Frame/save/restore and dry traversal never borrow it, and a compilation
-retry gets a fresh instance with its fresh Gen.
+Only lowering.py and lower_module.py consume this state, through the module they lower
+(IRModule.llvm). Semantic and ABI decisions remain in the finalized typed IR and the
+module's tables; each IRModule starts with an empty LLVMState, as a typed-IR reader does.
+The frontend's Gen holds none, so Frame save/restore and dry traversal cannot reach it.
 """
 
 

@@ -61,7 +61,7 @@ stages in order, for both ordinary programs and `runtime.py`:
 | `analyze_program()` | Callback versions and the function index are complete. Effect summaries and the recursion policy precede requested typed-IR verification. |
 | `optimize_program()` | Enabled typed-IR passes run under their existing prerequisites, preserved facts and invalidation contracts. Exception regions remain in pre-lowering form. |
 | `finalize_program()` | Required exception edges, tuple-return ABI decisions and the key kinds of holes (`Gen.key_kinds`) are ready for the backend, which asks the frontend nothing. Runtime-module and CPython-export admission checks have passed. Function bodies, ABI plans and representation tables remain available for inspection, and print as a module that [compiles](#text-form). |
-| `lower_program()` | Each function's layout reads first become machine operations (`Gen.machine_ir`, see [machine lowering](#machine-lowering)). Function, adapter and module lowering serialize LLVM. Function bodies are consumed; summaries remain available. |
+| `lower_program()` | The finalized program becomes an `IRModule` ([`ir_module.py`](../src/pystachy_compiler/ir_module.py)): its functions and the tables [lowering reads](#lowering-state), with LLVM state of its own. Lowering takes the module, not `Gen`. Each function's layout reads first become machine operations (`IRModule.machine_ir`, see [machine lowering](#machine-lowering)). Function, adapter and module lowering serialize LLVM. Function bodies are consumed; summaries remain available. |
 
 `Gen.typed_program(modules)` runs through finalization without calling
 `lower_program`. This is an internal, attempt-local boundary for tools that need
@@ -554,7 +554,7 @@ Where an op can state a word's type, it does instead: a `mach.load` of an except
 generator's name or a frozenset constant, a `select` that boxes an object as a union, a `phi`
 of class objects.
 
-A cast has no effect, and LLVM lowering erases it (`Gen.erase_casts`, its first step): an operand
+A cast has no effect, and LLVM lowering erases it (`IRModule.erase_casts`, its first step): an operand
 that reads a cast reads what it casts, at the operand's own type. Its value's number would
 shift every later LLVM name, so `Gen.cast` numbers it below zero while its function is built
 and `Gen.number_casts` numbers the function's casts after its last value once it is complete;
@@ -1209,7 +1209,7 @@ see [architecture](internals.md#errors-and-cleanup) for the runtime overview.
 
 ## Machine lowering
 
-`Gen.lower` begins with `Gen.erase_casts` (see [casts](#casts)) and `Gen.machine_ir`, the last
+`IRModule.lower` begins with `IRModule.erase_casts` (see [casts](#casts)) and `IRModule.machine_ir`, the last
 typed-IR stage. Until then a read of a
 runtime layout keeps its meaning: `list.len`, `union.tag`, `union.payload`, `union.raw`,
 `dyn.type`, `dyn.payload` and `dyn.raw` carry their receiver's type, effects and guard proofs
@@ -1219,7 +1219,7 @@ word offsets (`WORD_READS` in `machine_ir.py`). The LLVM printer has no case for
 and rejects one that reaches it.
 
 The rewrite keeps every value number, label and source line, so the emitted LLVM is unchanged.
-With `PYSTACHY_IRCHECK=1`, `Gen.verify_machine` then checks that no layout read is left and
+With `PYSTACHY_IRCHECK=1`, `IRModule.verify_machine` then checks that no layout read is left and
 that machine memory operations keep their shape; only there may a `mach.load` give a payload's
 opaque `%slot`. Other layout-dependent operations are still printed directly. Inline list
 items need a struct address and TBAA tags that `mach.addr` cannot express, and `tupleret`
@@ -1362,7 +1362,7 @@ function @f.fact(n: int) -> int effects="R I" name=fact rdepth=%t1 closed {
 | Each class's struct (`struct_types`, `field_tag`, `ref_free`) in `Gen.classes` order, its base, `exc` and `mod` (`fn_home`); the class templates (`Gen.tmpl`) | `class`, in the compiler's order, with `template`, `exception`, `module` |
 | The types of holes (`Gen.holes`) and the key kinds of their dicts and sets (`Gen.keykinds`, `builtkinds`) | `hole N type=T`, `keykind T kind=K built=K` |
 | LLVM line tables (`Gen.source_lines`, `PYSTACHY_DEBUG_LINES`): the program's files (`diagnostics.FILES`), the directory their nodes name, each definition's line (`f.node.line`) and each instruction's (`Ins.line`) | module attributes `debuglines`, `directory`; `file N path=PATH`; function attribute `line`; each instruction's location, which a module with line tables prints |
-| An extension module's name (`Gen.ext`, `pystachy ext`) and the functions CPython sees, in the order of its table (`extension_entries` of `Gen.funcs`: `gen_pyext`) | module attribute `extension`; `entry SYMBOL` |
+| An extension module's name (`Gen.ext`, `pystachy ext`) and the functions CPython sees, in the order of its table (`IRModule.exports`, `extension_entries` of `Gen.funcs`: `gen_pyext`) | module attribute `extension`; `entry SYMBOL` |
 | Runtime.py's module (`Gen.rtmode`, `pystachy rt`) and the runtime functions it defines rather than declares (`Gen.rtdefs`, by C name) | module attribute `rtmode`; `rtdef NAME` |
 | Globals (`Gen.globs`) and the GC roots `@main` hands the runtime (`gcroots`) | `global SYMBOL type=T`, `root VALUE` |
 | Module data (`Gen.consts`, and its `@tc.` constant tuples, `tconstdata`) | `const NAME kind=K text=... refs=[...] items=(T V, ...)` |
@@ -1373,7 +1373,7 @@ function @f.fact(n: int) -> int effects="R I" name=fact rdepth=%t1 closed {
 | Closed recursion (`Gen.rdpass`, `IFn.rdepth`) and tuples returned by value (`vrets`, `vconst`, `vcalls`) | function attributes `closed`, `rdepth`, `tupleret`, `tupleconst`, `tuplecalls` |
 | A function's `FnInfo` (`name`, `cls`, `deco`, `nullable_self`, `mod`, `node.kind`, `export`, `pyexport`, `extern`, `gret`) and its casts' numbers (`IFn.casts`, which `erase_casts` renumbers by) | function attributes `name`, `class`, `decorator`, `nullable`, `module`, `kind`, `export`, `pyexport`, `extern`, `gret`, `casts` |
 | `IFn.ps`, `pads` and `n` | derived from the parameters not typed `None`, the landing ops and the largest number the function names (its casts' too); the printer names a function whose `ps` or `pads` differ `unsupported` |
-| Lowering's own state (`Gen.llvm`: output, TBAA tags, helper flags and function scratch) | none: lowering starts it empty |
+| Lowering's own state (`IRModule.llvm`: output, TBAA tags, helper flags and function scratch) | none: lowering starts it empty |
 
 The module also holds what the [verifier](#validation) reads beyond its functions, classes and
 holes:
@@ -1388,9 +1388,14 @@ holes:
 
 `tools/inspect_compiler.py` takes these at the boundary with lowering's state (`lowering_state`).
 
-Lowering asks the frontend nothing. The key kind of a dict or set that a hole made (`key_kind`)
-may add a descriptor's string constant or number an object class, which lowering used to do;
-`Gen.key_kinds` now resolves them when finalization ends, in the order lowering reads them, and
+Lowering asks the frontend nothing: it reads an `IRModule`, which `Gen.ir_module` takes once
+finalization has run. The module holds Gen's tables themselves, not copies; where lowering only
+asks whether a name is in a table (`rtdefs`, interfaces) it holds the names. Lowering's
+operations are specialized to the module, not to `Gen`, so the self-hosted compiler rejects a
+lowering read of state the module does not hold.
+
+The key kind of a dict or set that a hole made (`key_kind`) may add a descriptor's string
+constant or number an object class, which lowering used to do; `Gen.key_kinds` now resolves them when finalization ends, in the order lowering reads them, and
 lowering reads the tables. `complete` says that a module holds this state; `unsupported` names
 what the printer found it cannot hold yet.
 

@@ -6,7 +6,7 @@ Two public functions, register and unregister, are defined.
 # atexit for Pystachy: CPython builds atexit into its interpreter (Modules/atexitmodule.c), so
 # Pystachy loads this port of it for import atexit (specs.STANDINS). The callbacks are Callables,
 # each a closure that calls a registered function with its arguments. The program's main
-# function gives the runtime the address of _hook (Gen.lower_module), and pys_finish calls it at the
+# function gives the runtime the address of _hook (IRModule.lower_module), and pys_finish calls it at the
 # end of the program, as CPython's finalization calls the callbacks: after the program's code,
 # also where it ends with sys.exit() or an exception that nothing catches, whose message comes
 # first. The docstrings are CPython 3.13.16's.
@@ -72,5 +72,5 @@ def _ncallbacks() -> int:
     return len(_callbacks)
 
 
-# (what the runtime calls at the end of the program: Gen.lower_module)
+# (what the runtime calls at the end of the program: IRModule.lower_module)
 _hook: Callable[[], None] = _run_exitfuncs

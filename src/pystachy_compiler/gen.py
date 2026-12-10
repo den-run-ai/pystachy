@@ -2,7 +2,6 @@
 from __future__ import annotations
 from src.pystachy_compiler.diagnostics import STATICFILES, Rejoin
 from src.pystachy_compiler.source_lines import SourceLines, wanted
-from src.pystachy_compiler.lowering import gen_lower_scalar as scalar_ir_lower_scalar
 from src.pystachy_compiler.scalar_ir import (
     gen_scalar as scalar_ir_scalar,
     gen_scalar_cast as scalar_ir_scalar_cast,
@@ -27,11 +26,6 @@ from src.pystachy_compiler.memory_ir import (
     gen_mstore as memory_ir_mstore,
     gen_maddr as memory_ir_maddr,
     gen_verify_memory as memory_ir_verify_memory,
-)
-from src.pystachy_compiler.machine_ir import (
-    gen_erase_casts as machine_ir_erase_casts,
-    gen_machine_ir as machine_ir_machine_ir,
-    gen_verify_machine as machine_ir_verify_machine,
 )
 from src.pystachy_compiler.bigints import (
     gen_big_builtin as bigints_big_builtin,
@@ -1301,25 +1295,14 @@ from src.pystachy_compiler.ircheck import (
 )
 from src.pystachy_compiler.lowering import (
     gen_eh_ir as lowering_eh_ir,
-    gen_field_tag as lowering_field_tag,
-    gen_list_tag as lowering_list_tag,
-    gen_invoke as lowering_invoke,
     gen_key_kinds as lowering_key_kinds,
-    gen_lower as lowering_lower,
-    gen_lower_ins as lowering_lower_ins,
     gen_tuple_rets as lowering_tuple_rets,
-    gen_alloc_call as lowering_alloc_call,
 )
 from src.pystachy_compiler.lower_module import (
     ExternDecl,
     gen_cextern as lower_module_cextern,
-    gen_dispatch as lower_module_dispatch,
     gen_extern_decl as lower_module_extern_decl,
-    gen_gen_module as lower_module_gen_module,
-    gen_lower_module as lower_module_lower_module,
-    gen_pyext as lower_module_pyext,
     gen_validate_module as lower_module_validate_module,
-    gen_tbaa_nodes as lower_module_tbaa_nodes,
 )
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.optimizations import (
@@ -1435,7 +1418,7 @@ from src.pystachy_compiler.program import (
     gen_tmpl_ann as program_tmpl_ann,
     gen_tmpl_of as program_tmpl_of,
 )
-from src.pystachy_compiler.llvm_state import LLVMState
+from src.pystachy_compiler.ir_module import IRModule, gen_ir_module as ir_module_ir_module
 from src.pystachy_compiler.pipeline import (
     NormalizedProgram,
     PipelineState,
@@ -1665,7 +1648,6 @@ from src.pystachy_compiler.variables import (
 
 class Gen:
     def __init__(self):
-        self.llvm = LLVMState()
         self.pipeline = PipelineState()  # attempt-owned; never borrowed by a function Frame
         # Mark A of the attempt that normalized this load (pipeline.NormalizedProgram): prepare
         # makes it, and where the driver gives it to a new Gen, prepare starts from it instead of
@@ -2095,7 +2077,7 @@ class Gen:
         self.mcall: Node | None = None  # the call o.m(...) whose method Gen.method is compiling (close())
         # tupleret (Gen.tuple_rets): the functions lowered to return their tuple's slots by value,
         # by symbol, with how many slots, and the calls that take them so, by "<caller's symbol>
-        # %tN". These ABI decisions belong to finalization; LLVMState keeps only lowering scratch.
+        # %tN". These ABI decisions belong to finalization; IRModule.llvm keeps only lowering scratch.
         self.vrets: dict[str, int] = {}
         self.vconst: dict[str, bool] = {}  # (those of them that may return a constant tuple: vagg)
         self.vcalls: dict[str, bool] = {}
@@ -3318,9 +3300,6 @@ class Gen:
     def scalar_cmp(self, predicate: str, a: Val, b: Val) -> str:
         return scalar_ir_scalar_cmp(self, predicate, a, b)
 
-    def lower_scalar(self, i: Ins) -> None:
-        return scalar_ir_lower_scalar(self, i)
-
     def verify_scalar(self, fn: IFn, b: Blk, i: Ins) -> None:
         return scalar_ir_verify_scalar(self, fn, b, i)
 
@@ -3335,15 +3314,6 @@ class Gen:
 
     def verify_memory(self, fn: IFn, b: Blk, i: Ins, slots: bool) -> None:
         return memory_ir_verify_memory(self, fn, b, i, slots)
-
-    def erase_casts(self, fn: IFn) -> None:
-        return machine_ir_erase_casts(self, fn)
-
-    def machine_ir(self, fn: IFn) -> None:
-        return machine_ir_machine_ir(self, fn)
-
-    def verify_machine(self, fn: IFn) -> None:
-        return machine_ir_verify_machine(self, fn)
 
     def mem_load(self, a: Val) -> Val:
         return emission_mem_load(self, a)
@@ -4586,9 +4556,6 @@ class Gen:
     def cextern(self, f: FnInfo, at: bool = False) -> None:
         return lower_module_cextern(self, f, at)
 
-    def pyext(self) -> list[str]:
-        return lower_module_pyext(self)
-
     def validate_module(self) -> None:
         return lower_module_validate_module(self)
 
@@ -4598,38 +4565,11 @@ class Gen:
     def extern_decl(self, f: FnInfo, provided: bool = False) -> None:
         return lower_module_extern_decl(self, f, provided)
 
-    def lower_module(self) -> str:
-        return lower_module_lower_module(self)
-
-    def gen_module(self) -> list[str]:
-        return lower_module_gen_module(self)
-
-    def lower(self, fn: IFn) -> None:
-        return lowering_lower(self, fn)
-
-    def lower_ins(self, fn: IFn, i: Ins) -> None:
-        return lowering_lower_ins(self, fn, i)
-
-    def field_tag(self, c: str, k: int) -> str:
-        return lowering_field_tag(self, c, k)
-
-    def list_tag(self, what: str) -> str:
-        return lowering_list_tag(self, what)
-
-    def tbaa_nodes(self) -> list[str]:
-        return lower_module_tbaa_nodes(self)
-
     def tuple_rets(self, all: bool = True) -> None:
         return lowering_tuple_rets(self, all)
 
     def key_kinds(self) -> None:
         return lowering_key_kinds(self)
-
-    def alloc_call(self, size: str, t: str) -> str:
-        return lowering_alloc_call(self, size, t)
-
-    def invoke(self, c: str, i: Ins) -> str:
-        return lowering_invoke(self, c, i)
 
     def verify(self, fn: IFn, eh: bool) -> None:
         return ircheck_verify(self, fn, eh)
@@ -4982,6 +4922,9 @@ class Gen:
     def lower_program(self) -> str:
         return pipeline_lower_program(self)
 
+    def ir_module(self) -> IRModule:
+        return ir_module_ir_module(self)
+
     def program(self, mods: list[Mod]) -> str:
         return pipeline_program(self, mods)
 
@@ -5038,9 +4981,6 @@ class Gen:
 
     def hash_helper(self, c: str) -> None:
         return statements_hash_helper(self, c)
-
-    def dispatch(self, op: str) -> None:
-        return lower_module_dispatch(self, op)
 
     def check_special(self, f: FnInfo) -> None:
         return statements_check_special(self, f)

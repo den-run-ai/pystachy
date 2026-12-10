@@ -84,8 +84,9 @@ class TypedComparisonTests(unittest.TestCase):
                 g.verify(function_switching(i), False)
                 self.assertEqual(g.nums(i), 0)
                 self.assertEqual(g.opfx(i, {}), 0)
-                g.lower_ins(function_switching(i), i)
-                self.assertEqual(g.llvm.out, [f"  switch i64 %a0, label %L3 [{llvm}]"])
+                module = g.ir_module()
+                module.lower_ins(function_switching(i), i)
+                self.assertEqual(module.llvm.out, [f"  switch i64 %a0, label %L3 [{llvm}]"])
 
     def test_switch_verifier_rejects_other_operands_cases_and_labels(self):
         for t in ("", "bool", "float", "str", "opt[int]", "%ptr", "%slot", "union[int,str]"):
@@ -121,15 +122,16 @@ class TypedComparisonTests(unittest.TestCase):
     def test_source_class_tag_dispatch_switches_on_the_tag(self):
         root = Path(__file__).resolve().parent.parent
         source = next((root / "tests").glob("programs/*/inheritance_compare_pairs.py")).read_text()
-        lower = Gen.lower
+        module = Gen.ir_module
         captured = []
 
-        def capture(g, fn):
-            g.verify(fn, False)
-            captured.extend(i for b in fn.blocks for i in b.code if i.op == "switch")
-            lower(g, fn)
+        def capture(g):
+            for fn in g.fns:
+                g.verify(fn, False)
+                captured.extend(i for b in fn.blocks for i in b.code if i.op == "switch")
+            return module(g)
 
-        with patch.object(Gen, "lower", capture):
+        with patch.object(Gen, "ir_module", capture):
             Gen().program(Loader([]).program("inheritance_compare_pairs.py", source))
         self.assertTrue(len(captured) > 0)
         for i in captured:
@@ -148,9 +150,10 @@ class TypedComparisonTests(unittest.TestCase):
                     g.verify(function_with(i), False)
                     self.assertEqual(g.nums(i), 1)
                     self.assertEqual(g.opfx(i, {}), 0)
-                    g.lower_ins(function_with(i), i)
+                    module = g.ir_module()
+                    module.lower_ins(function_with(i), i)
                     llvm = "eq" if predicate == "==" else "ne"
-                    self.assertEqual(g.llvm.out, [f"  %t1 = icmp {llvm} ptr %a0, null"])
+                    self.assertEqual(module.llvm.out, [f"  %t1 = icmp {llvm} ptr %a0, null"])
 
     def test_reference_comparisons_reject_nonreferences_ordering_and_metadata(self):
         for t in ("", "int", "float", "bool", "%slot", "%ptr", "*str", "#", "T", "K", "V", "S"):
@@ -192,8 +195,9 @@ class TypedComparisonTests(unittest.TestCase):
                 g.verify(function_with(i), False)
                 self.assertEqual(g.nums(i), 1)
                 self.assertEqual(g.opfx(i, {}), 0)
-                g.lower_ins(function_with(i), i)
-                self.assertEqual(g.llvm.out, [f"  %t1 = icmp {llvm} i64 -1, 9223372036854775807"])
+                module = g.ir_module()
+                module.lower_ins(function_with(i), i)
+                self.assertEqual(module.llvm.out, [f"  %t1 = icmp {llvm} i64 -1, 9223372036854775807"])
 
     def test_unsigned_verifier_rejects_other_types_shapes_and_predicates(self):
         for predicate in ("", "==", "!=", "ult", "is", "<= "):
@@ -252,14 +256,15 @@ def changed(d: dict[str, int], k: str) -> int:
     return -1
 '''
         captured = {}
-        lower = Gen.lower
+        module = Gen.ir_module
 
-        def capture(g, fn):
-            g.verify(fn, False)
-            captured[fn.f.name] = [i for b in fn.blocks for i in b.code]
-            lower(g, fn)
+        def capture(g):
+            for fn in g.fns:
+                g.verify(fn, False)
+                captured[fn.f.name] = [i for b in fn.blocks for i in b.code]
+            return module(g)
 
-        with patch.object(Gen, "lower", capture):
+        with patch.object(Gen, "ir_module", capture):
             Gen().program(Loader([]).program("typed_compare.py", source))
         for name in ("positive", "negative", "negated"):
             with self.subTest(name=name):
@@ -276,15 +281,16 @@ def changed(d: dict[str, int], k: str) -> int:
 
     def test_source_loops_tag_checks_and_mixed_nan_comparisons_are_typed(self):
         root = Path(__file__).resolve().parent.parent
-        lower = Gen.lower
+        module = Gen.ir_module
         captured = []
 
-        def capture(g, fn):
-            g.verify(fn, False)
-            captured.extend(i for b in fn.blocks for i in b.code)
-            lower(g, fn)
+        def capture(g):
+            for fn in g.fns:
+                g.verify(fn, False)
+                captured.extend(i for b in fn.blocks for i in b.code)
+            return module(g)
 
-        with patch.object(Gen, "lower", capture):
+        with patch.object(Gen, "ir_module", capture):
             for name in ("typed_ir_numeric.py", "scalar_union_optional_narrowing.py", "opt_dictfuse.py"):
                 Gen().program(Loader([str(root / "lib")]).program(name, next((root / "tests").glob(f"programs/*/{name}")).read_text()))
         self.assertTrue(any(i.op == "int.ucmp" for i in captured))

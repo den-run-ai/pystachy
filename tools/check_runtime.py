@@ -535,13 +535,15 @@ def runtime_py(pys):
     ops = {}
 
     class Capture(pys.Gen):
-        def lower(self, fn):
-            cold = set(fn.cold.values())
-            ops[fn.f.ll[1:]] = [(i.op, i.s, i.x) for b in fn.blocks if b.label not in cold for i in b.code]
-            # (and a pseudo-op for each static that its code names, _rt.static: state it reads or writes)
-            for s in sorted({a.v[11:] for b in fn.blocks for i in b.code for a in i.a if a.v.startswith("@rt.static.")}):
-                ops[fn.f.ll[1:]].append(("static", s, ""))
-            pys.Gen.lower(self, fn)
+        def lower_program(self):
+            # (each function's ops as lowering reads them: finalized, before any is lowered)
+            for fn in self.fns:
+                cold = set(fn.cold.values())
+                ops[fn.f.ll[1:]] = [(i.op, i.s, i.x) for b in fn.blocks if b.label not in cold for i in b.code]
+                # (and a pseudo-op for each static that its code names, _rt.static: state it reads or writes)
+                for s in sorted({a.v[11:] for b in fn.blocks for i in b.code for a in i.a if a.v.startswith("@rt.static.")}):
+                    ops[fn.f.ll[1:]].append(("static", s, ""))
+            return pys.Gen.lower_program(self)
 
     sys.setrecursionlimit(pys.MAXNEST * 40)  # (as the compiler's main does)
     pys.diagnostics.SRC = path

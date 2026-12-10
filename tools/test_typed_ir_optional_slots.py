@@ -97,15 +97,16 @@ print(produced(3, False), copied(4, True), rank_minimum([1, 2], {1: 3, 2: 0}))
 
 def compile_functions(source=SOURCE, options=""):
     functions = {}
-    lower = Gen.lower
+    module = Gen.ir_module
 
-    def capture(gen, fn):
-        gen.verify(fn, False)
-        functions[fn.f.name] = deepcopy(fn)
-        lower(gen, fn)
+    def capture(gen):
+        for fn in gen.fns:
+            gen.verify(fn, False)
+            functions[fn.f.name] = deepcopy(fn)
+        return module(gen)
 
     with patch.dict(os.environ, {"PYSTACHY_IRCHECK": "1", "PYSTACHY_OPT": options}), \
-            patch.object(Gen, "lower", capture):
+            patch.object(Gen, "ir_module", capture):
         Gen().program(Loader([]).program("optional_slots.py", source))
     return functions
 

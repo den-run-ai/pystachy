@@ -297,7 +297,7 @@ class DynamicABI(unittest.TestCase):
         generated = SimpleNamespace(llvm=LLVMState())
         payload = Ins("dyn.payload", "%slot", "float")
         payload.r, payload.a = [1, 2], [Val("%box", "dyn")]
-        for machine in machine_ops(payload):  # (as Gen.lower prints it: machine_ir.py, then the printer)
+        for machine in machine_ops(payload):  # (as IRModule.lower prints it: machine_ir.py, then the printer)
             gen_lower_ins(generated, None, machine)
         word = re.search(r"getelementptr i64, ptr %box, i64 (\d+)", "\n".join(generated.llvm.out))
         self.assertIsNotNone(word)

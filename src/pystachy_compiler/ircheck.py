@@ -742,7 +742,7 @@ def call_error(i: Ins, c: IFn) -> str:
 def cast_error(self, fn: IFn, i: Ins, objects: dict[str, bool], types: dict[str, str]) -> str:
     # What the rule of cast i's kind (specs.CAST_KINDS) says of its operand and its result, or "".
     # Every kind keeps the operand's LLVM type, since lowering erases the cast and its uses read
-    # the operand (Gen.erase_casts). A rule holds of the value the operand reads, of the type its
+    # the operand (IRModule.erase_casts). A rule holds of the value the operand reads, of the type its
     # definition gives it (types: ir.value_definitions), which the operand reads at that type: a
     # view would read any reference as a %ptr, any packed slot as a %slot, and an object cast's
     # union as another with a common member (specs.TYPE_VIEWS). (A constant or a symbol has no

@@ -103,7 +103,7 @@ class TypedStorageTests(unittest.TestCase):
         for t, ll in (("int", "i64"), ("float", "double"), ("bool", "i1"),
                       ("None", "ptr"), ("Box", "ptr"), ("opt[int]", "ptr")):
             with self.subTest(type=t):
-                g = Gen()
+                g = Gen().ir_module()
                 g.lower_ins(function_with(memory_op("mem.load", t)), memory_op("mem.load", t))
                 g.lower_ins(function_with(memory_op("mem.store", t)), memory_op("mem.store", t))
                 self.assertEqual(g.llvm.out, [f"  %t1 = load {ll}, ptr %x.1",
@@ -183,14 +183,15 @@ def add(x: int) -> int:
 print(add(2))
 """
         captured = []
-        lower = Gen.lower
+        module = Gen.ir_module
 
-        def capture(g, fn):
-            g.verify(fn, False)
-            captured.extend(i for b in fn.blocks for i in b.code)
-            lower(g, fn)
+        def capture(g):
+            for fn in g.fns:
+                g.verify(fn, False)
+                captured.extend(i for b in fn.blocks for i in b.code)
+            return module(g)
 
-        with patch.object(Gen, "lower", capture):
+        with patch.object(Gen, "ir_module", capture):
             Gen().program(Loader([]).program("storage.py", source))
         self.assertTrue(any(i.op == "mem.load" and i.a[0].v.startswith("@g.") for i in captured))
         self.assertTrue(any(i.op == "mem.store" and i.a[1].v == "%a0" for i in captured))
