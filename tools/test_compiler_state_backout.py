@@ -3,8 +3,9 @@
 Gen.declined_at compiles a body again after backing it out with Gen.tried_back. These programs'
 bodies first make state that is made once and then reused (the exception classes' table, the
 default values' globals of a library's functions, decline's flag, a namedtuple's defaults, a
-reflection record's name table) or compile a callee whose declaration the back-out must give
-back: backed out and compiled again, each must compile as before. The negative control, which
+reflection record's name table, an interface's table for a type) or compile a callee whose
+declaration the back-out must give back: backed out and compiled again, each must compile as
+before. The negative control, which
 takes back only the frame, must be caught.
 
 program.py's gen_admit_program runs admission again in place where it asks for more hierarchies,
@@ -44,13 +45,15 @@ PROGRAMS = ["tests/programs/classes/class_call_none_super_init_args.py",
             "tests/programs/classes/cmp_notimplemented_tree.py",
             "tests/programs/inference/dynany_bytearray_eq_other.py",
             "tests/programs/exceptions/exit_enum_stored_reflection.py",
-            "tests/programs/optional/none_field_relink.py"]
+            "tests/programs/optional/none_field_relink.py",
+            "tests/programs/classes/protocol_equality_pairs.py"]
 # (admissions that ask for hierarchies, in place: by a main-module class, by a constructor's
 # parameter, and by admit_named_hierarchies for pathlib and a template subclass; programs
 # whose admission rewrites syntax, a generic base and a sentinel's annotated assignment, which
 # gen_admission_back undoes; one whose admission logs a first read of joins' hints, difflib's
-# scan of callable items, which it takes back too; and one whose admission reads storage
-# annotated object, which sets OBJSTORE, which it clears)
+# scan of callable items, which it takes back too; one whose admission reads storage
+# annotated object, which sets OBJSTORE, which it clears; and one whose annotations make the
+# interface of a binding, Iterator[int], which it takes back with its class)
 ADMITS = ["tests/programs/classes/constructor_dependency_alias.py",
           "tests/programs/classes/abc_set.py",
           "tests/programs/library/lib_pathlib_subclass.py",
@@ -59,7 +62,8 @@ ADMITS = ["tests/programs/classes/constructor_dependency_alias.py",
           "tests/programs/classes/object_sentinel_params.py",
           "tests/programs/upstream/upstream_difflib_context.py",
           "tests/programs/inference/object_dynamic.py",
-          "tests/programs/classes/template_under_base.py"]
+          "tests/programs/classes/template_under_base.py",
+          "tests/programs/generators/iterator_join_dynamic.py"]
 
 
 # (restarts that are rounds from mark A: a join first read while declaring, one first read by
@@ -89,7 +93,10 @@ FIELDS = ["tests/programs/classes/iterator_base.py",
           "tests/programs/library/lib_functools_wraps.py",
           "tests/programs/inference/dynany_identity_inert_internal.py",
           "tests/errors/classes/template_subclass_typevar.py",
-          "tests/programs/syntax/syntax_continuation_dedent.py"]
+          "tests/programs/syntax/syntax_continuation_dedent.py",
+          "tests/programs/classes/protocol_lookup.py",
+          "tests/programs/classes/protocol_generic.py",
+          "tests/errors/classes/protocol_attribute.py"]
 
 
 def body(name, path="src/pystachy_compiler/program.py", cls=""):
@@ -256,9 +263,12 @@ class Backout(unittest.TestCase):
         other = ["writes", "lambdas", "libs", "linkdl", "renamed", "own", "tvdefs"]
         self.assertEqual(assigned("gen_normalized", "n"), other + carried)
         self.assertEqual(assigned("__init__", "self", "src/pystachy_compiler/pipeline.py", "NormalizedProgram"), other + carried)
-        # (each as the mark has it; nts and recursive copied, as later stages add to them)
+        # (each as the mark has it; nts and recursive copied, as later stages add to them, and
+        # ifaces's records too, which calls mark used: interfaces.py's iface_copies)
         for st in body("gen_normal_carry"):
-            want = f"n.{st.targets[0].attr}" + (".copy()" if st.targets[0].attr in ("nts", "recursive") else "")
+            field = st.targets[0].attr
+            want = f"n.{field}" + (".copy()" if field in ("nts", "recursive") else "")
+            want = f"iface_copies(n.{field})" if field == "ifaces" else want
             self.assertEqual(ast.unparse(st.value), want)
 
 

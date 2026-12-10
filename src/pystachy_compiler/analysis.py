@@ -1351,6 +1351,25 @@ def defines(n: Node, name: str) -> bool:
     return False
 
 
+def protocol_iterates(body: Node) -> bool:
+    # does module body declare a Protocol class whose methods iterate (an __iter__ or __next__,
+    # or an Iterator or Iterable annotation): the tables of its interface call iter() of builtin
+    # containers, whose iterators lib's module makes (interfaces.py)
+    for st in body.kids:
+        if st.kind != "subclass" or not any([protocol_named(b) for b in st.kids[1:]]):
+            continue
+        if defines(st.kids[0], "__iter__") or defines(st.kids[0], "__next__") or mentions(st.kids[0], ["Iterator", "Iterable"]):
+            return True
+    return False
+
+
+def protocol_named(b: Node) -> bool:
+    # does base b name Protocol, also subscripted (Protocol[T], typing.Protocol)
+    if b.kind == "index":
+        b = b.kids[0]
+    return (b.kind == "name" or b.kind == "attr") and b.s == "Protocol"
+
+
 def name_nodes(n: Node, out: dict[str, bool]) -> None:
     # the names of every name node in n
     if n.kind == "name":

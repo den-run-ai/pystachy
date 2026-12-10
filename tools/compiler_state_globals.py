@@ -27,6 +27,7 @@ diagnostics.OPTINS driver.COMPILER_SOURCES driver.CPUID driver.LLJIT_LLVM driver
 dynamic.XCMP dynamic.XOPS dynamic.XREFLECT dynamic.BINOPS dynamic.UNOPS dynamic.CMPOPS
 dynamic.BINDUNDERS dynamic.BUILTIN dynamic.BUILTIN_BOXES dynamic.CALLABLE_BUILTIN_CLASSES dynamic.KEEPS_NO_OPERAND dynamic.ROUNDINGS dynamic.RUNTIME_ATTR_EXTRA dynamic.RUNTIME_ATTR_TYPES dynamic_proof.BUILTIN_KINDS dynamic_proof.BUILTIN_PAYLOADS
 dynamic_proof.BOX_TAGS expressions.ORDERS expressions.CMPDUNDERS expressions.MATCHKINDS
+interfaces.IMPLICIT interfaces.PROTOCOLS interfaces.BUILTIN_FORMS interfaces.BINOPS interfaces.CMPOPS
 ir.NONUMS ir.NOVALS ir.NOLABELS ir.OPERAND_KINDS
 dynamic_proof.NO_TYPES union_state.NO_DOMAINS union_state.NO_NAMES union_state.NO_IMPLICATIONS
 union_state.NO_TRUTHS union_state.NO_FACTS union_state.NO_TAGS union_state.ABSENT union_state.NO_INDEX
@@ -166,7 +167,7 @@ WRITERS = {
     # appends the same per-pass requirement as @extern; the driver rewinds it (rewind_globals).
     "specs.LINKDL": {"lower_module.gen_cextern", "builtins.gen_builtin", "driver.rewind_globals", "dynamic.gen_tried_back"},
     "specs.GLUE": {"loader.Loader.load"},
-    "specs.SPECSHOW": {"templates.gen_specialize", "templates.gen_member_spec"},
+    "specs.SPECSHOW": {"templates.gen_specialize", "templates.gen_member_spec", "interfaces.gen_iface_of"},
     "specs.MODULES": {"driver.runtime_ir", "driver.prefer_program_ffi"},
     "source_lines.PROGRAM": {"driver.main"},
     "ir.TMPNAMES": {"ir.tmpname"},
