@@ -206,6 +206,16 @@ def iface_info(name: str, c: Node) -> Iface:
     return face
 
 
+def object_param(d: Node, name: str) -> bool:
+    # Whether method d's parameter name is annotated object, by that name (declare_fn's test)
+    if d.kind != "def" or len(d.kids) == 0:
+        return False
+    for p in d.kids[0].kids:
+        if p.kind == "param" and p.s == name:
+            return p.kids[0].kind == "name" and p.kids[0].s == "object"
+    return False
+
+
 def implicit_def(m: str, line: int) -> Node:
     # def m(self) -> str (bool for __bool__) of an interface that does not declare IMPLICIT m
     ret = mk("name", "bool" if m == "__bool__" else "str", line, [])
@@ -662,6 +672,13 @@ def gen_iface_signature(self, tab: ITab, op: str, m: FnInfo) -> str:
                 if name not in g.params or g.params.index(name) < g.posonly or g.params.index(name) == g.vararg or g.params.index(name) == g.kwarg:
                     return f"{impl} does not implement {shown}: it takes no parameter '{name}' by keyword"
                 i = g.params.index(name)
+            if m.ptypes[j] == "dyn" and g.ptypes[i] != "dyn" and g.ptypes[i] != "" and object_param(m.node, name):
+                # (the protocol's parameter annotated object: an entry passes any value, which
+                # CPython hands the method unchecked, where a parameter of another type would
+                # take only that type's; object storage and a template parameter take any value.
+                # Only the name object, which declare_fn keeps as object storage for a protocol;
+                # Any, in a module that opts in to dynamic Any, keeps its conversion to the type)
+                return f"{impl} does not implement {shown} here: its parameter '{g.params[i]}' is annotated {typestr(g.ptypes[i])}, and a call through the protocol may pass any value, as the protocol's parameter '{name}' is annotated object (annotate both alike)"
             if m.defaults[j].kind != "noann" and not same_default(m.defaults[j], g.defaults[i]):
                 what = "has no default value" if g.defaults[i].kind == "noann" else "has another default value"
                 return f"{impl} does not implement {shown}: its parameter '{g.params[i]}' {what}, and a call through the protocol that leaves '{name}' out passes the protocol's default (CPython passes nothing; give both the same literal default)"

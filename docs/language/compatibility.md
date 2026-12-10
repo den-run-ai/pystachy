@@ -792,9 +792,10 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
   string expressions in `type` statements fail even when unused.
 - **Protocols:** attribute members, `*args` or `**kwargs`, `__init__`, protocol inheritance, a
   protocol as a class's base, unannotated method parameters or results, `TypeVarTuple`
-  parameters, a call through a protocol of a method whose parameter is annotated `object` or
-  whose parameter or result is annotated `Any` (unless the module opts in to dynamic `Any`) or
-  a `TypeVar` of the method alone; orderings, dict keys, set elements, list searches and sorts,
+  parameters, a call through a protocol of a method whose parameter or result is annotated
+  `Any` (unless the module opts in to dynamic `Any`) or a `TypeVar` of the method alone, or
+  whose parameter is annotated `object` in a `# pystachy: static` module; an implementation
+  whose parameter for a protocol's parameter annotated `object` has another type; orderings, dict keys, set elements, list searches and sorts,
   `id()`, `type()` and reflection of protocol values, `isinstance()` of one with a builtin
   type, and `==` or `!=` where two implementations' classes do not compare; conversions between
   protocols and to or from dynamic `Any`; a closed union's, function's or `Callable`'s value as
