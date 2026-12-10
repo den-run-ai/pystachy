@@ -1,4 +1,0 @@
-a
-b ['stripped']
-c ('d', ['stripped'])
-[exit 0]

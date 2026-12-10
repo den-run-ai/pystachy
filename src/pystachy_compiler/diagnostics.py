@@ -267,14 +267,6 @@ class NeedHierarchy(Rejoin):
     pass
 
 
-class NeedSelectors(Rejoin):
-    # A template's instance returned values of two types that no union joins, where parameters
-    # its tests read may take literals (or one of them is forwarded to it by its caller's own
-    # parameter): Gen.selectors names them, and the program is compiled again with an instance for
-    # each call's literal arguments, whose tests of them are decided (templates.py's selectors)
-    pass
-
-
 class NeedHandlers(Exception):
     # The statements after an optional import's imports may raise a subclass of ImportError
     # (Loader.keep_site, #1504): the driver loads the program again keeping their except clauses
