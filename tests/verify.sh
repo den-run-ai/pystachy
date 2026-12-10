@@ -130,7 +130,9 @@
 #   backout-0..7   tools/compiler_state_backout.py --all, on the cases at positions I modulo
 #                  BACKOUT_SHARDS of the corpus (sample_cases): a function body backed out, an admission
 #                  taken back and a round from mark A each compile as the compiler does, with the same
-#                  IR, messages, status and state (full profile only; hosted, so one architecture's)
+#                  IR, messages, status and state (hosted, so one architecture's); a PR runs backout-0
+#                  alone, in its opt-in group, on the PR sample (pr-cases.log), which holds the
+#                  PR's new and changed cases
 #   scaling-0/-1   tools/scaling.py --check: both compilers compile its generated programs (500 and 1000
 #                  functions, globals, classes, modules, chained imports, breaks, elifs, ...), and the
 #                  lines the CPython-hosted compiler executes, and the items its builtin calls copy or
@@ -155,7 +157,7 @@ ROOT=$(pwd)
 PROFILE=${VERIFY_PROFILE:-full}
 case $PROFILE in
   full) NATIVE_SHARDS=3; CONFIG_SHARDS=3; PYTHON_FREE_SHARDS=4; UBSAN_SHARDS=5; OPTIN_SHARDS=3; BACKOUT_SHARDS=8 ;;
-  pr) NATIVE_SHARDS=2; CONFIG_SHARDS=1; PYTHON_FREE_SHARDS=1; UBSAN_SHARDS=1; OPTIN_SHARDS=1; BACKOUT_SHARDS=0 ;;
+  pr) NATIVE_SHARDS=2; CONFIG_SHARDS=1; PYTHON_FREE_SHARDS=1; UBSAN_SHARDS=1; OPTIN_SHARDS=1; BACKOUT_SHARDS=1 ;;
   *) echo "verify: unknown profile: $PROFILE" >&2; exit 2 ;;
 esac
 # CI selects independent groups; a local run without arguments still runs every check.
@@ -163,7 +165,7 @@ esac
 plan() {
   if [ "$PROFILE" = pr ]; then
     case $1 in
-      all) echo 'bootstrap tests-cpython tests-cpython-1 tests-native-jit-0 tests-native-jit-1 tests-native-aot-0 tests-native-aot-1 tests-native-aot-2 tests-native-aot-3 tests-opt-off-0 runtime-cache python-free-0 ubsan-0 gc-self gc-jit-0 gc-aot-0 benchmarks example-cli dynany-optin-0 python-int-optin-0 annotation-widening check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit scaling-0 scaling-1'; return ;;
+      all) echo 'bootstrap tests-cpython tests-cpython-1 tests-native-jit-0 tests-native-jit-1 tests-native-aot-0 tests-native-aot-1 tests-native-aot-2 tests-native-aot-3 tests-opt-off-0 runtime-cache python-free-0 ubsan-0 gc-self gc-jit-0 gc-aot-0 benchmarks example-cli dynany-optin-0 python-int-optin-0 annotation-widening check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit scaling-0 scaling-1 backout-0'; return ;;
       native-jit-[01]|native-aot-[01]) echo "bootstrap tests-$1"; return ;;
       # (the shortest quarter takes the two runtime-cache lanes; GC self-compilation has a job alone)
       native-aot-2) echo 'bootstrap tests-native-aot-2 runtime-cache'; return ;;
@@ -172,7 +174,8 @@ plan() {
       hosted) echo 'bootstrap tests-cpython'; return ;;
       safety-0) echo 'bootstrap tests-cpython-1 tests-opt-off-0 python-free-0 gc-jit-0'; return ;;
       safety-1) echo 'bootstrap ubsan-0 gc-aot-0'; return ;;
-      opt-in) echo 'bootstrap dynany-optin-0 python-int-optin-0 annotation-widening'; return ;;
+      # (with the back-out check on the PR sample: state a PR adds must be taken back with the rest)
+      opt-in) echo 'bootstrap dynany-optin-0 python-int-optin-0 annotation-widening backout-0'; return ;;
       gc-self) echo 'bootstrap gc-self'; return ;;
       benchmarks) echo 'bootstrap benchmarks example-cli scaling-0'; return ;;
       bootstrap|contracts) ;; # shared names and steps below
@@ -1375,13 +1378,15 @@ done
 # ---- backout: what the compiler takes back to compile again in place, and a round from mark A,
 # leave nothing behind (tools/compiler_state_backout.py --all: every mode against one plain compile
 # of each case, all hosted). Each shard is the cases at positions I modulo BACKOUT_SHARDS of the corpus
-# (sample_cases); the tool's report counts each mode's programs, which must be the shard's cases
+# (sample_cases), a PR's one the PR sample; the tool's report counts each mode's programs, which must
+# be the shard's cases
 backout_jobs=${PYSTACHY_JOBS:-$( (nproc || getconf _NPROCESSORS_ONLN) 2> /dev/null)}
 shard=0
 while [ "$shard" -lt "$BACKOUT_SHARDS" ]; do
   if want backout-$shard; then
     L=$V/backout-$shard.log; s=$(now); r=fail; fields=
-    sample_cases $shard "$BACKOUT_SHARDS" "$V/backout-$shard-cases.log"
+    if [ "$PROFILE" = pr ]; then cp "$V/pr-cases.log" "$V/backout-$shard-cases.log"
+    else sample_cases $shard "$BACKOUT_SHARDS" "$V/backout-$shard-cases.log"; fi
     n=$(lines "$V/backout-$shard-cases.log")
     rm -f "$V/backout-$shard.json"
     # shellcheck disable=SC2046 # (one case per line; no case's path has a space)
@@ -1390,7 +1395,7 @@ while [ "$shard" -lt "$BACKOUT_SHARDS" ]; do
       r=pass
     fi
     [ ! -s "$V/backout-$shard.json" ] || fields=", \"backout\": $(cat "$V/backout-$shard.json")"
-    step backout-$shard $r "$s" "$L" ", \"shard_index\": $shard, \"shard_count\": $BACKOUT_SHARDS, \"cases\": $n$fields"
+    step backout-$shard $r "$s" "$L" ", \"shard_index\": $shard, \"shard_count\": $BACKOUT_SHARDS, \"cases\": $n$fields$(case_fields "$V/backout-$shard-cases.log")"
   fi
   shard=$((shard + 1))
 done

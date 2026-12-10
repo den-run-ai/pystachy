@@ -665,7 +665,7 @@ from the budget. Each test runner uses at most four processes within its worker.
 | Native AOT | 4 | Disjoint quarters of the **complete** corpus in AOT; the second worker then runs the bounded Lean null/union proofs and native thread-stack controls, the third both runtime-cache checks, side by side, and the fourth checks scaling's second half. |
 | Native JIT and variants | 2 | Disjoint halves of the **complete** corpus in JIT, then seven sampled configurations split across the same workers; the first then checks native program-cache invalidation and execution, the second runtime ABI, cache and GC controls. |
 | Safety | 2 | Representative and changed cases: optimizer off, Python-free rebuild, UBSan rebuild, JIT/AOT GC stress; generated ASan controls on the second worker. |
-| Opt-in compatibility | 1 | Selected programs with dynamic `Any` and promoting ints, against fresh CPython oracles; shared pytest example APIs and native runner qualification. |
+| Opt-in compatibility | 1 | Selected programs with dynamic `Any` and promoting ints, against fresh CPython oracles; the back-out check on the selected cases; shared pytest example APIs and native runner qualification. |
 | Contracts | 1 | Complete IR/runtime/FFI and behavioral contract checks. |
 | Compiler GC | 1 | Collector-stressed self-compilation, alone in its job within its own 10-minute bound. |
 | Benchmarks and scaling | 1 | Correctness, scaling's first half, BLAS and large upstream regex. |
@@ -679,6 +679,10 @@ surviving cases affected by removed or moved fixtures. Workers and the gate use 
 `CI_BASE_SHA` and independently validate the selected manifest. Secondary configurations are
 sampled; the normal native suite is not. PR reports explicitly identify the
 `pr` profile and cannot certify full verification.
+The opt-in worker also runs `backout-0`: [`compiler_state_backout.py --all`](../tools/compiler_state_backout.py)
+on the selected cases, which hold the PR's new and changed tests. Compiler state that a change adds must
+be backed out with the rest before the change merges; the gate requires exactly the selected cases,
+each compiling the same in every mode. Full runs still check the whole corpus in eight groups.
 
 The two JIT/variant workers reuse the same verified bootstrap as the verification groups.
 Every consumer checks source bytes, commit, architecture, toolchain,
@@ -735,7 +739,7 @@ benchmark correctness, and Lint checks CPython port preservation. The full group
 | `contracts` | Runtime, IR, library and resource-bound checks, including 540 seeded dynamic-`Any` cases (90 typed/Any pairs) in JIT/AOT, normally and with program GC stress; independent steps run side by side. |
 | `benchmarks` | Benchmark correctness/timings, real example CLI parity, JSON repair process cases and agent loopback HTTP; extended correctness checks reuse the verified compiler. |
 | `scaling` | Every compiler-scaling shape, in two steps, shapes measured side by side. |
-| `backout-0` through `backout-7` | Each checks an eighth of the corpus with [`compiler_state_backout.py --all`](../tools/compiler_state_backout.py): backing out compiler state must leave every compile unchanged. x86-64 only, since they compare the hosted frontend, which no target changes. |
+| `backout-0` through `backout-7` | Each checks an eighth of the corpus with [`compiler_state_backout.py --all`](../tools/compiler_state_backout.py): backing out compiler state must leave every compile unchanged. x86-64 only, since they compare the hosted frontend, which no target changes. A PR runs `backout-0` on its selected cases instead, in the opt-in worker. |
 
 GC identity and JIT execution have separate job budgets. The aggregate still requires
 all three identity thirds and every execution shard; case selection and stress intervals

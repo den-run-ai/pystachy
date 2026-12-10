@@ -170,8 +170,9 @@ Keep `gc-self`'s ten-minute bound: fix cost, not timeout
   values past `INT64_MAX`, modules read during their circular import and enclosing locals
   that shadow type parameters.
 - Adding `Gen` state requires auditing `Frame`, save/restore, `dry()` and restart paths
-  such as `Rejoin`: state explicitly what speculative compilation may retain. Test
-  increasing nesting depth; dry and real traversal can multiply each other's work
+  such as `Rejoin`: state explicitly what speculative compilation may retain. PR CI
+  backs out compiler state on the selected cases only; `tests/verify.sh backout` checks
+  the whole corpus. Test increasing nesting depth; dry and real traversal can multiply each other's work
   ([#767](https://github.com/den-run-ai/pystachy/issues/767),
   [#781](https://github.com/den-run-ai/pystachy/issues/781)). Valid IR shape alone does
   not prove a payload read is guarded by the matching tag; inspect control-flow proof

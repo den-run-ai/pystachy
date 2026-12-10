@@ -65,7 +65,9 @@ HOSTED_IR_SHARDS = 2
 # positions I modulo BACKOUT_SHARDS of the corpus in C order: in each mode of BACKOUT_MODES, every
 # case must compile the same. The tool is hosted and compares frontend IR, messages, status and state,
 # which no target changes (the compiler's PLATFORM is the system, and both are little-endian Linux):
-# the groups run on x86-64 alone, and an aarch64 merge requires the rest (X86_ONLY_GROUPS)
+# the groups run on x86-64 alone, and an aarch64 merge requires the rest (X86_ONLY_GROUPS). A PR's
+# opt-in group runs backout-0 alone on the PR sample, which holds the PR's new and changed cases, so
+# that state a change adds to the compiler is taken back with the rest before it merges
 BACKOUT_SHARDS = 8
 BACKOUT_STEPS = tuple(f"backout-{index}" for index in range(BACKOUT_SHARDS))
 BACKOUT_MODES = ("bodies", "admit", "decl")
@@ -77,17 +79,26 @@ def backout_cases(corpus_cases, index):
     return len(range(index, corpus_cases, BACKOUT_SHARDS))
 
 
-def validate_backout_step(step, sources, label):
-    """A backout-I step checked its whole shard, in every mode, and found every case the same."""
+def validate_backout_step(step, sources, label, selection=None):
+    """A backout-I step checked its whole shard, in every mode, and found every case the same.
+
+    With a PR's SELECTION, the one step, backout-0, checked the PR sample (tests/verify.sh's
+    pr-cases.log, which holds the PR's new and changed cases): those cases, in their order."""
     index = BACKOUT_STEPS.index(step["name"])
-    cases = backout_cases(integer(sources.get("corpus_cases"), f"{label}.sources.corpus_cases", 1), index)
+    if selection is None:
+        shards = BACKOUT_SHARDS
+        cases = backout_cases(integer(sources.get("corpus_cases"), f"{label}.sources.corpus_cases", 1), index)
+    else:
+        shards, cases = 1, len(selection["cases"])
+        if index != 0 or step.get("selected_cases") != selection["cases"]:
+            raise ValueError(f"{label}: a PR's back-out check must be backout-0, on exactly the PR selection's cases")
     report = step.get("backout")
     if (integer(step.get("shard_index"), f"{label}.shard_index") != index or
-            integer(step.get("shard_count"), f"{label}.shard_count", 1) != BACKOUT_SHARDS or
+            integer(step.get("shard_count"), f"{label}.shard_count", 1) != shards or
             integer(step.get("cases"), f"{label}.cases") != cases or cases < 1 or
             not isinstance(report, dict) or integer(report.get("programs"), f"{label}.backout.programs") != cases or
             not isinstance(report.get("modes"), dict) or tuple(report["modes"]) != BACKOUT_MODES):
-        raise ValueError(f"{label}: expected shard {index} of {BACKOUT_SHARDS}, its {cases} corpus cases, in modes {list(BACKOUT_MODES)}")
+        raise ValueError(f"{label}: expected shard {index} of {shards}, its {cases} corpus cases, in modes {list(BACKOUT_MODES)}")
     for mode, counts in report["modes"].items():
         if (not isinstance(counts, dict) or integer(counts.get("programs"), f"{label}.{mode}.programs") != cases or
                 integer(counts.get("same"), f"{label}.{mode}.same") != cases):
@@ -480,7 +491,8 @@ def validate_report(report, group, expected, profile="full", selection=None):
         if profile == "pr" and step["name"] in PR_SHARDED_STEPS:
             validate_pr_case_step(step, selection, label)
         if step["name"] in BACKOUT_STEPS:
-            validate_backout_step(step, report.get("sources") if isinstance(report.get("sources"), dict) else {}, label)
+            validate_backout_step(step, report.get("sources") if isinstance(report.get("sources"), dict) else {}, label,
+                                  selection if profile == "pr" else None)
     bootstrap = steps[0]
     if bootstrap.get("ir_identical") is not True or not re.fullmatch(
             r"[0-9a-f]{64}", str(bootstrap.get("ir_sha256", ""))):
