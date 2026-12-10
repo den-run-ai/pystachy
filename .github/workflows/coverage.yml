@@ -102,7 +102,10 @@ jobs:
           - {name: corpus 13 of 16, suites: corpus, shard: 13/16}
           - {name: corpus 14 of 16, suites: corpus, shard: 14/16}
           - {name: corpus 15 of 16, suites: corpus, shard: 15/16}
-          - {name: 'ffi, ir', suites: ffi ir, shard: ''}
+          # The IR checks take about eight and a half minutes and the FFI suite five and a half; together
+          # they took 14 of the 15 minutes.
+          - {name: ffi, suites: ffi, shard: ''}
+          - {name: ir, suites: ir, shard: ''}
           # The runtime-cache suite alone takes about eight minutes; with the unit tests (two more), a
           # slow runner's job reached the limit (#1766).
           - {name: cache, suites: cache, shard: ''}
