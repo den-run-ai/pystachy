@@ -253,15 +253,20 @@ def fuzz_lists():
                 k = R.choice([-1, 0, 1, 2, 3, 5, MAXI])
                 x = item()
                 made = None
-                # do the items that this operation copies keep their identities? (a companion holds them)
-                kept = C.w(HEAP.of(l.ptr) + 24) != 0
-                both = kept or C.w(HEAP.of(m.ptr) + 24) != 0
+                # do the items that this operation copies keep their identities? (a companion holds
+                # them: one of identities, kind 1, not the promoting ints', whose copies are fresh)
+                def identities(w):
+                    ids = C.w(HEAP.of(w.ptr) + 24)
+                    return ids != 0 and C.w(ids) & 3 == 1
+                kept = identities(l)
+                both = kept or identities(m)
 
                 def give(items, keep):
                     return list(items) if keep else fresh(items)
                 # (with a companion, more of what makes one and of what leaves an entry pending)
                 op = R.choice(("append get set pop del insert extend slice copy clear slice_step set_slice del_slice add imul mul reverse "
-                               "reserve from_const" + (" observe observe observe plant plant plant set set forget" if mode != "plain" else "")).split())
+                               "reserve from_const" + (" observe observe observe plant plant plant set set forget get_identity get_identity "
+                                                       "set_identity append_identity" if mode != "plain" else "")).split())
                 if op == "append":
                     got, want = outcome(rt.pys_list_append, l.ptr, x.value), outcome(l.ref.append, x)
                 elif op == "get":
@@ -323,10 +328,41 @@ def fuzz_lists():
                     made = HeapList(rt.pys_list_from_const(HEAP.P(values), len(ref)), ref, True)
                     got = want = ("ok", None)
                 elif op == "observe":
-                    # compiled code asks for a list's identities before it reads one
+                    # compiled code asks for a list's identities before it reads one: then the list
+                    # has a companion of identities (kind 1), none of them pending, the promoting
+                    # ints' one upgraded to integer boxes (list_fault checks each box's value)
+                    if mode == "big" and l.ref and R.randrange(3) == 0:
+                        # (an emptied list of promoting ints, left with their companion's sentinel)
+                        rt.pys_list_clear(l.ptr)
+                        l.ref.clear()
+                    got, want = outcome(rt.pys_list_identity, l.ptr, 1), ("ok", None)
+                    ids = C.w(HEAP.of(l.ptr) + 24)
+                    if got == want and (ids == 0 or C.w(ids) & 7 != 1):
+                        got = ("ok", "an observed list's companion is not one of identities, all made")
+                elif op in ("get_identity", "set_identity", "append_identity"):
+                    # an Any value's read of an item (its box), and a store or an append of a box
+                    # that compiled code made for the value
                     if mode != "identity":
                         continue
-                    got, want = outcome(C.pys_list_identity, l.ptr, 1), ("ok", None)
+                    if op == "get_identity":
+                        got, want = outcome(lambda: rt.pys_list_get_identity(l.ptr, i, 1).addr), outcome(lambda: l.ref[i])
+                        if got[0] == "ok" and want[0] == "ok":
+                            y = want[1]
+                            if boxes.setdefault(got[1], y) is not y or getattr(y, "box", got[1]) != got[1]:
+                                got = ("ok", "the box of another item, or another box of the item")
+                            else:
+                                y.box = got[1]
+                                got = ("ok", None)
+                            want = ("ok", None)
+                    elif op == "set_identity":
+                        x.box = C.box(x.value)
+
+                        def store_identity():
+                            l.ref[i] = x
+                        got, want = outcome(rt.pys_list_set_identity, l.ptr, i, x.value, HEAP.P(x.box), 1), outcome(store_identity)
+                    else:
+                        x.box = C.box(x.value)
+                        got, want = outcome(rt.pys_list_append_identity, l.ptr, x.value, HEAP.P(x.box), 1), outcome(l.ref.append, x)
                 elif op == "plant":
                     # an int past 64 bits (its Mpz's address here): stored, appended or inserted
                     if mode != "big":
@@ -406,7 +442,7 @@ def fuzz_list_search():
                 # which no search by slots may take for it)
                 rt.pys_list_append_big(l, HEAP.P(C.new_mpz(w)))
         if how == "companion":
-            C.pys_list_identity(l, 1)
+            rt.pys_list_identity(l, 1)
         ref = list(values)
         st, en = R.choice([0, 0, 1, -1, -3, 5, -9, MAXI]), R.choice([MAXI, MAXI, 0, 2, -1, -4, 9])
         # the comparison that removes the last item, in both lists: the k-th one made

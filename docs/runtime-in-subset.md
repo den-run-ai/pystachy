@@ -343,8 +343,8 @@ stores; `min` and `max`; the identity companion's searches, pops and inserts; an
 state is words in its frame, as C's was a struct on its stack, and the merge buffer's address
 stays there through each comparison, which may run the collector. So are the unwind actions
 that give the list its items back when a comparison or a `key=` call raises into a `try`,
-which the sort registers with `runtime.c`'s unwinder only in a program with `try` or `with`.
-The companion's gets, sets, appends and materialization remain in `runtime.c` and call it.
+which the sort registers with `runtime.c`'s unwinder only in a program with `try` or `with`,
+and the identity companion's gets, sets, appends and materialization.
 
 `str` concatenation, the joined parts of an f-string and repetition allocate their result
 with the collector's unzeroed allocation and write every byte, as they did in C. Owned
@@ -578,7 +578,7 @@ container code move; the table gives the state and the order.
 | Exception unwinding and tracebacks | 930 | Stays: the Itanium ABI's tables and personality, and the line tables that a traceback reads. |
 | I/O, processes, time, `select`, `errno`, temporary directories | 2,300 | Stays: system calls and libc streams. A Latin-1 file's text is encoded and decoded by `runtime.py`'s codec, and a UTF-8 file's reads are checked by `runtime.py`'s decoder, a chunk at a time where CPython's TextIOWrapper decodes one (`feed` reads the chunk; the decoder's table is made of `runtime.py`'s rows); buffering policy can move later. |
 | Unicode and other constant tables | 1,390 | Stay as data; `runtime.py` reads them through pure helpers. |
-| Lists and tuples | 305 | `min`/`max`, counted tuples, the sort, the identity companion's searches, pops and inserts, and the pop, searches and sorts of promoting ints are `runtime.py`'s. So are the sort's unwind actions, which give a list its items back when a comparison or a `key=` call raises into a try. What is left stays: the companion's gets, sets, appends and materialization with the checks that pin them. |
+| Lists and tuples | 305 | `min`/`max`, counted tuples, the sort, the identity companion's searches, pops and inserts, and the pop, searches and sorts of promoting ints are `runtime.py`'s. So are the sort's unwind actions, which give a list its items back when a comparison or a `key=` call raises into a try. So are the identity companion's gets, sets, appends and materialization, which `check_lean_companion.py` compares with its contracts and `test_runtime_list_identity.py` keeps free of calls where the companion is clean. What is left stays: the sentinels, an item array's kind from the page map, and the boxes that a companion holds. |
 | Strings | 395 | `chr()`, `ord()` and `%c`, the items, slices, searches and cursors of strs by byte and by code point, with their position hints, the count of code points, the byte scans, and the equality and order of strs are `runtime.py`'s. What is left stays: allocation and owned appends, which the collector's segments size, and float formatting and parsing, which libc does. |
 | Descriptor walks' services | 230 | Stays: the marks of reprs under way, boxes, reflection records and the errors formatted without allocating. The walks are `runtime.py`'s. |
 | Dynamic values | 375 | `==`, `!=`, the orderings, the hashes and the truth of `Any` values are `runtime.py`'s, and so are their `len()`, items, membership, slices, list methods, `dict.update` and arithmetic: the binary, in-place and unary operators, `abs()` and `round()` (a promoting int's operands go through the promoting ints' functions). So is their iteration (`DynIter`, a record), with `iter()`, `next()`, `reversed()` and range iterators; `runtime.c` keeps a new iterator's allocation and the calls of a class's `__iter__` and `__next__` through its `DynType`'s function pointers. So are `list(x)`, unpacking, `str.join()`'s items and a list's extend by an iterable, which drive an iterator, `int()`, `float()` and `math.floor`/`ceil`/`trunc` of a box, and a set's methods by an `Any` value. So is argument binding (`*args`, `**kwargs` and keyword merges); its errors name a callee and a key through the program's functions, which `runtime.c`'s `pys_rt_dyn_call_text` calls. The boxes, the `DynType`s and the tests of a box's type (`pys_dyn_isa`, `pys_dyn_role_isa`) stay: `tools/lean_boundary` models those tests and reads `pys_dyn_ref` and `gc_box`'s C. |
@@ -590,7 +590,6 @@ decides its place in the order:
 
 | Needs | For |
 |---|---|
-| The checks moved with the code | The identity companion's gets, sets, appends and materialization: `check_lean_companion.py` pins their text, and `test_runtime_list_identity.py` their cost, in `runtime.c`. |
 | A static with an initial value | The one-byte strs, the table of text position hints, the sentinels, dynamic values (each builtin type's descriptor and the small ints' boxes). `static()` gives zeroed words only; accessor functions stand in today. |
 
 A result of two words, which promoting ints return (a 64-bit part and an `Mpz`), runtime
