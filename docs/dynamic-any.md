@@ -194,6 +194,15 @@ unbox items into a fresh typed result; for example, `return list(d)` can satisfy
 Regression coverage: `tests/programs/inference/dynany_layout.py` and
 `tests/programs/inference/dynany_layout_forms.py`.
 
+Storage annotated `object`, in any module, also holds a box ([`object`
+storage](language/typing.md#object-storage)). In a program where no module opts in, such a value
+supports only `object`'s operations until `isinstance()` narrows a local that holds it, and `is`
+and `id()` of a value that may be a number, a tuple or a bound method are rejected, as that
+program does not [track the identity](#identity-scope) of their boxes. A search, or `==` of two
+containers, still tests each item for the same object before `==`: two boxes of one number are two
+objects there, so it goes on to `==` and finds an equal one, and only a NaN boxed twice is not found
+([deviation](../tests/deviations/object_nan_identity.py)). Such boxes do not make the program use dynamic `Any`.
+
 ### JSON values
 
 In an opt-in module, `json.loads()` decodes into dynamic containers and
@@ -1707,8 +1716,8 @@ and `float | None` retain their
 item objects through direct construction, typed-list construction, indexing,
 iteration, unpacking, slicing, concatenation and conversion back to a list.
 Source lists and tuples own separate companion arrays; mutating the list cannot
-change the tuple. Count/index searches and supported tuple comparisons test shared
-numeric identity before equality, including NaNs. Checked/promoting callers keep
+change the tuple. Membership, count/index searches and supported tuple comparisons
+test shared numeric identity before equality, including NaNs. Checked/promoting callers keep
 fitting integers' boxes; runtime-length integer tuples still reject values beyond
 their signed 64-bit storage range.
 
@@ -1733,7 +1742,7 @@ as Any remains rejected. Fixed-length tuple sources and numeric union item stora
 remain separate identity gaps. In
 particular, converting an imported fixed tuple does not recover its item objects;
 annotated runtime-length tuple constants preserve them.
-Runtime-length tuple repetition and membership remain unsupported operations.
+Runtime-length tuple repetition remains an unsupported operation.
 
 Coverage: [dynany_identity_vtuples.py](../tests/programs/inference/dynany_identity_vtuples.py),
 [dynany_identity_vtuple_effects.py](../tests/programs/inference/dynany_identity_vtuple_effects.py),

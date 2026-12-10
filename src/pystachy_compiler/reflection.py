@@ -901,12 +901,14 @@ def gen_refl_type_attr(self, x: Node, what: str) -> Val:
     return Val(self.mload('str', a), "str")
 
 
-def gen_refl_dyn_type_cmp(self, n: Node) -> Val:
+def gen_refl_dyn_type_cmp(self, n: Node, pre: list[Val]) -> Val:
     # refl_type_cmp where a type(x) operand's x is an Any value: the DynTypes of the two exact
     # types, as CPython compares type(x) (a bool's is no int's, a subclass's object's no base's):
     # a box's, the one of a typed value's type by the value it holds (dyn_value_type: None's for
     # an optional list that is None), of a class or builtin type named, or null where no box
-    # holds a value of that type (an exception, bytes), which no DynType is
+    # holds a value of that type (an exception, bytes), which no DynType is. pre holds the values
+    # of the first operands that refl_type_cmp already evaluated (each x of type(x), or the
+    # operand itself), which are not evaluated again
     neg = n.s == "is not" or n.s == "!="
     # A template denotes one Python class, but has no single object descriptor.
     # Its exact type test is the existing family predicate: templates cannot be
@@ -918,17 +920,18 @@ def gen_refl_dyn_type_cmp(self, n: Node) -> Val:
             if x is not None:
                 if j == 0:
                     self.class_ready(k)
-                v = self.expr(x, "")
+                v = pre[1 - j] if len(pre) > 1 - j else self.expr(x, "")
                 if j == 1:
                     self.class_ready(k)
                 r = Val(self.dyn_test(self.dyn_box(v), [k.s]), "bool")
                 return Val(self.scalar("xor", [r, Val("true", "bool")]), "bool") if neg else r
     ts: list[str] = []
     ks: list[Val] = []  # (each operand's STANDIN_TYPES index: refl_standin_of)
-    for k in n.kids:
+    for i in range(2):
+        k = n.kids[i]
         x = self.refl_typeof(k)
         if x is not None:
-            v = self.expr(x, "")
+            v = pre[i] if len(pre) > i else self.expr(x, "")
             ks.append(self.refl_standin_of(v))
             ts.append(self.refl_callable_type(v))
             continue
@@ -945,7 +948,7 @@ def gen_refl_dyn_type_cmp(self, n: Node) -> Val:
             else:
                 ts.append("null")
         else:
-            v = self.expr(k, "")
+            v = pre[i] if len(pre) > i else self.expr(k, "")
             if unopt(v.t) != "exctype":
                 self.err("a comparison of type(x) is supported with type(y), y.__class__, a class or a builtin type's name (#486); class objects as values are not (#7)")
             ts.append("null")
@@ -1017,24 +1020,34 @@ def gen_refl_type_cmp(self, n: Node) -> Val | None:
     for k in n.kids:
         x = self.refl_typeof(k)
         if x is not None and dynamic_program() and self.dry(x, "") == "dyn":
-            return self.refl_dyn_type_cmp(n)  # (an Any value's type, where a module opts in: its box's)
+            return self.refl_dyn_type_cmp(n, [])  # (an Any value's type, where a module opts in: its box's)
     sides: list[Val] = []
+    vals: list[Val] = []  # (each operand's value as evaluated: refl_dyn_type_cmp's pre)
     for k in n.kids:
         x = self.refl_typeof(k)
         if x is not None:
             v = self.expr(x, "")
+            vals.append(v)
+            if v.t == "dyn":
+                # (a value of object storage, where no module opts in, which the test above does
+                # not look for, as its speculative typing would change other programs' code: its
+                # box's type, with the operands evaluated so far)
+                return self.refl_dyn_type_cmp(n, vals)
             if v.t == "exc" or v.t == "opt[exc]" or (v.t in self.classes and self.classes[v.t].exc != ""):
                 sides.append(self.exc_type_of(v))  # (an exception's class, or NoneType's: its class object)
             else:
                 sides.append(self.refl_class_of(v, self.knownobj(x)))
         elif k.kind == "name" and ((k.s in self.classes and k.s not in self.ltype and self.classes[k.s].exc != "") or (is_excname(k.s) and not self.bound(k.s))):
             sides.append(self.expr(k, ""))  # (an exception class: its class object)
+            vals.append(sides[-1])
         elif (k.kind == "name" and k.s not in self.ltype and k.s not in self.gtypes) or (k.kind == "call" and len(k.kids) == 2 and k.kids[1].kind == "None"):
             c = self.refl_type_operand(k)
             sides.append(Val(self.refl_record(c), "%ptr"))
+            vals.append(sides[-1])
         else:
             # (a value: an exception class's class object, or else not supported)
             v = self.expr(k, "")
+            vals.append(v)
             if is_clsval(unopt(v.t)):
                 # (an ordinary class's class object held as a value: its record, or null for None)
                 v = Val(v.v, "%ptr")

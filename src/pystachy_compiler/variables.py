@@ -2232,7 +2232,7 @@ def gen_target_type(self, n: Node, base: bool = False) -> str:
     # name is only read, so in a function it can be a module-level variable
     if n.kind == "name":
         if base and n.s in self.narrowed and self.narrowable(n.s):
-            return self.narrowed[n.s] if self.narrowed[n.s] != "dyn[int]" else "dyn"
+            return self.narrowed[n.s] if self.narrowed[n.s] != "dyn[int]" and self.narrowed[n.s] != "dyn[tested]" else "dyn"
         if base and n.s not in self.ltype and (n.s not in self.assigned or n.s in self.gdecl):
             return self.gtypes.get(n.s, "")
         if n.s not in self.ltype and n.s not in self.gtypes:
@@ -2545,6 +2545,7 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
             self.slice_store(o, bnd, v)
     elif (k == "tuple" or k == "list") and v.t == "dyn" and not starred_target(t):
         # a, b = x: x's items, all taken (as CPython does) before the first is stored
+        self.dyn_object_only("unpacking", [v])
         u = Val(self.rt("pys_dyn_unpack", "ptr", [f"ptr {v.v}", f"i64 {len(t.kids)}"]), "vtuple[dyn]")
         items: list[Val] = [self.from_slot(self.rt("pys_vtuple_get", "i64", [f"ptr {u.v}", f"i64 {i}"]), "dyn") for i in range(len(t.kids))]
         for i in range(len(t.kids)):

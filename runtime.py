@@ -3673,10 +3673,12 @@ def encode_error(s: str, cps: list[int], pos: int, k: int, errors: str) -> str:
     return ""
 
 
-def u8char(b: str, i: int, n: int) -> int:
-    # the length of the UTF-8 character at b[i], as CPython's decoder reads it (stringlib's
-    # utf8_decode), or 0 where the bytes from i on are none (u8bad tells why, and how many)
-    c = _rt.byte(b, i)
+@_rt.unchecked
+def u8char(p: _rt.Ptr, i: int, n: int) -> int:
+    # the length of the UTF-8 character at byte i of the n at p, as CPython's decoder reads it
+    # (stringlib's utf8_decode), or 0 where the bytes from i on are none (u8bad tells why, and
+    # how many)
+    c = _rt.byte_at(p, i)
     if c < 0xC2 or c > 0xF4:
         return 0
     k = 2 if c < 0xE0 else 3 if c < 0xF0 else 4
@@ -3685,7 +3687,7 @@ def u8char(b: str, i: int, n: int) -> int:
     for j in range(i + 1, i + k):
         if j >= n:
             return 0
-        d = _rt.byte(b, j)
+        d = _rt.byte_at(p, j)
         if d < lo or d > hi:
             return 0
         lo = 0x80
@@ -3693,10 +3695,11 @@ def u8char(b: str, i: int, n: int) -> int:
     return k
 
 
-def u8bad(b: str, i: int, n: int) -> int:
-    # where the bytes from b[i] on that are no character end (u8char 0), as CPython's decoder
-    # gives them to the error handler; minus that end where the data ends first
-    c = _rt.byte(b, i)
+@_rt.unchecked
+def u8bad(p: _rt.Ptr, i: int, n: int) -> int:
+    # where the bytes from byte i of the n at p on that are no character end (u8char 0), as
+    # CPython's decoder gives them to the error handler; minus that end where the data ends first
+    c = _rt.byte_at(p, i)
     if c < 0xC2 or c > 0xF4:
         return i + 1  # (invalid start byte)
     k = 2 if c < 0xE0 else 3 if c < 0xF0 else 4
@@ -3705,7 +3708,7 @@ def u8bad(b: str, i: int, n: int) -> int:
     for j in range(i + 1, i + k):
         if j >= n:
             return -n  # (unexpected end of data)
-        d = _rt.byte(b, j)
+        d = _rt.byte_at(p, j)
         if d < lo or d > hi:
             return j  # (invalid continuation byte)
         lo = 0x80
@@ -3738,11 +3741,11 @@ def pys_bytes_decode(b: str, encoding: str, errors: str) -> str:
         if c < 0x80:
             i += 1
             continue
-        m = u8char(b, i, n) if k == 0 else 0
+        m = u8char(str_bytes(b), i, n) if k == 0 else 0
         if m > 0:
             i += m  # (its bytes are the str's)
             continue
-        end = u8bad(b, i, n) if k == 0 else i + 1
+        end = u8bad(str_bytes(b), i, n) if k == 0 else i + 1
         why = "ordinal not in range(128)" if k == 2 else "invalid start byte" if end == i + 1 and (c < 0xC2 or c > 0xF4) else "unexpected end of data" if end < 0 else "invalid continuation byte"
         end = -end if end < 0 else end
         out.append(b[start:i])
@@ -3852,6 +3855,158 @@ def decode_error(b: str, start: int, end: int, k: int, errors: str, why: str, fi
         unicode_raise(1, codec_name(k), b, first, fend, fwhy, msg)
     unicode_raise(1, codec_name(k), b, start, end, why, msg)
     return ("", end)
+
+
+# ---------- a UTF-8 file's text: CPython's decoding, a chunk at a time ----------
+# runtime.c reads a UTF-8 text file's bytes through C stdio, and its feed gives this code the
+# chunk CPython's TextIOWrapper would decode next, before the reads take its bytes: 8,192 bytes,
+# or more for a read(n) (textiowrapper_read_chunk), after the bytes of a character the last
+# chunk ended without completing. CPython's decoder is the codec's incremental one, within
+# IncrementalNewlineDecoder for newline None or "" (lib/io.py's TextIOWrapper._decode ports
+# both), so its UnicodeDecodeError comes as a read reaches a chunk, its object is that chunk
+# with the bytes it continues, and its position counts the bytes before newline translation.
+
+
+def pys_rt_utf8_rows() -> _rt.Ptr: ...
+
+
+def pys_rt_utf8_row(b: int) -> int:
+    # the row of byte b in the table runtime.c's pys_rt_utf8_rows makes of them: for each state of
+    # a UTF-8 decoder, a shift s, the state b leads to, at bits s to s + 5. The states: 0 between
+    # characters; 6 an error, which stays; 12, 18 and 36 with one, two and three continuation bytes
+    # to come; 24 and 30 after E0 and ED, and 42 and 48 after F0 and F4, whose next byte is narrower
+    # (no overlong form, surrogate or code point past U+10FFFF), as CPython's decoder reads them
+    first = 6
+    if b < 0x80:
+        first = 0
+    elif b >= 0xC2 and b < 0xE0:
+        first = 12
+    elif b == 0xE0:
+        first = 24
+    elif b == 0xED:
+        first = 30
+    elif b >= 0xE1 and b < 0xF0:
+        first = 18
+    elif b == 0xF0:
+        first = 42
+    elif b >= 0xF1 and b < 0xF4:
+        first = 36
+    elif b == 0xF4:
+        first = 48
+    cont = b >= 0x80 and b < 0xC0
+    r = first | 6 << 6
+    r |= (0 if cont else 6) << 12
+    r |= (12 if cont else 6) << 18
+    r |= (12 if b >= 0xA0 and b < 0xC0 else 6) << 24
+    r |= (12 if b >= 0x80 and b < 0xA0 else 6) << 30
+    r |= (18 if cont else 6) << 36
+    r |= (18 if b >= 0x90 and b < 0xC0 else 6) << 42
+    r |= (18 if b >= 0x80 and b < 0x90 else 6) << 48
+    return r
+
+
+@_rt.unchecked
+def pys_rt_utf8_chunk(p: _rt.Ptr, n: int, final: int, nl: int) -> int:
+    # the n bytes at p, which a chunk's decoding is given (final: the file's end, where none
+    # may wait): -1 - i where those from i on hold the first bytes that are no character
+    # (pys_rt_utf8_fail raises its error); else chars << 3 | cr << 2 | tail, with len() of the
+    # text the decoding gives, whether a \r it ends with waits for the next chunk, and the
+    # bytes at the end, a character they begin, that wait with it. nl: bit 0, a \r waits from
+    # the last chunk; bit 1, newline None or "" (the newline decoder); bit 2, newline None,
+    # whose \r\n is one \n. A word at a time: eight ASCII bytes between characters (none a \r,
+    # where newline None reads \r\n as one) go by at once; another word's go through the rows of
+    # pys_rt_utf8_row, a byte each, with no branch on them, which mixed text mispredicts. Only after
+    # an error does the code go back, to find where it begins, from where a word began between
+    # characters (good)
+    ones = 72340172838076673  # (0x0101010101010101)
+    highs = -9187201950435737472  # (0x8080808080808080: a byte past ASCII)
+    crs = 940422246894996749  # (0x0D0D0D0D0D0D0D0D)
+    tr = nl & 4
+    rows = pys_rt_utf8_rows()
+    w = _rt.words(1)
+    i = 0
+    chars = 0  # (the bytes that begin a character: no continuation byte, 10xxxxxx)
+    pairs = 0  # (\r\n, for newline None, each counted at its \r)
+    s = 0  # (the rows' state, a shift, in its low six bits: 0 between characters, 6 an error)
+    good = 0
+    while n - i >= 8:
+        _rt.cpy(w, _rt.offset(p, i), 8)
+        v = _rt.word(w, 0)
+        c = 0
+        if tr != 0:
+            x = v ^ crs
+            c = _rt.wrap_sub(x, ones) & (x ^ -1) & highs  # (not 0 where a byte is \r)
+        if s & 63 == 0:
+            if (v | c) & highs == 0:
+                i += 8
+                chars += 8
+                continue
+            good = i
+        for k in range(8):
+            s = _rt.lshr(_rt.word(rows, _rt.byte_at(p, i + k)), s & 63)
+        if s & 63 == 6:
+            break
+        chars += 8 - _rt.lshr(_rt.wrap_mul(_rt.lshr(v & _rt.shl(v ^ -1, 1) & highs, 7), ones), 56)
+        if c != 0:
+            for k in range(8):
+                if _rt.byte_at(p, i + k) == 13 and i + k + 1 < n and _rt.byte_at(p, i + k + 1) == 10:
+                    pairs += 1
+        i += 8
+    if s & 63 == 0:
+        good = i
+    while i < n and s & 63 != 6:  # (the last bytes)
+        c = _rt.byte_at(p, i)
+        s = _rt.lshr(_rt.word(rows, c), s & 63)
+        if c & 0xC0 != 0x80:
+            chars += 1
+        if c == 13 and tr != 0 and i + 1 < n and _rt.byte_at(p, i + 1) == 10:
+            pairs += 1
+        i += 1
+    if s & 63 == 6:  # (bytes that are no character: the first ones, as CPython's decoder finds them)
+        i = good
+        while i < n:
+            m = 1 if _rt.byte_at(p, i) < 0x80 else u8char(p, i, n)
+            if m == 0:
+                break
+            i += m
+        return -1 - i
+    if s & 63 != 0:  # (a character the bytes end in: it waits for the next chunk, or ends the file)
+        i = n - 1
+        while _rt.byte_at(p, i) & 0xC0 == 0x80:
+            i -= 1
+        if final == 1:
+            return -1 - i
+        chars -= 1
+    tail = n - i
+    if nl & 2 == 0:
+        return chars << 3 | tail
+    cr = nl & 1
+    lead = 0  # (a \r that waited begins the text)
+    if cr == 1 and (final == 1 or i > 0):
+        lead = 1
+        cr = 0
+        chars += 1
+    if final == 0 and i > 0 and _rt.byte_at(p, i - 1) == 13:
+        cr = 1  # (the \r, held back so that a \n the next chunk begins with joins it)
+        chars -= 1
+    if tr != 0:
+        # each \r\n is one \n, as is a \r that waited before a \n this chunk begins with (the
+        # \r\n counted all end before i: past it come only a waiting character's bytes)
+        if lead == 1 and i - cr > 0 and _rt.byte_at(p, 0) == 10:
+            chars -= 1
+        chars -= pairs
+    return chars << 3 | cr << 2 | tail
+
+
+@_rt.unchecked
+def pys_rt_utf8_fail(p: _rt.Ptr, n: int, i: int) -> None:
+    # CPython's UnicodeDecodeError for the n bytes at p, whose first that are no character
+    # begin at i (pys_rt_utf8_chunk's -1 - i)
+    b = pys_str(p, n)
+    end = u8bad(p, i, n)
+    c = _rt.byte_at(p, i)
+    why = "invalid start byte" if end == i + 1 and (c < 0xC2 or c > 0xF4) else "unexpected end of data" if end < 0 else "invalid continuation byte"
+    decode_error(b, i, -end if end < 0 else end, 0, "strict", why, -1, 0, "")
 
 
 # ---------- lists: the header and its item array (runtime.c's List) ----------

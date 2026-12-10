@@ -1477,6 +1477,10 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             v = Val(self.select(gt.v, Val(b.v, t), Val(old.v, t)), t)
             if self.list_id_kind(self.ctype("list", [t])) != 0:
                 v.idfrom = self.select(gt.v, self.dyn_id_box(b), self.dyn_id_box(old))
+            if t == "dyn" and (old.v in self.dyntested or old.v in self.dynints) and (b.v in self.dyntested or b.v in self.dynints):
+                # the result is one of two operands whose types an isinstance() test or a box
+                # established (dyn_object_only)
+                self.dyntested[v.v] = True
         return v
     elif (name == "sorted" or name == "list") and is_list(t):
         c = v.v if fresh else self.rt("pys_list_copy", "ptr", [f"ptr {v.v}"])
@@ -1515,6 +1519,7 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
     elif name == "list" and is_dict(t):
         return self.typed_list(Val(self.rt("pys_dict_keys", "ptr", [f"ptr {v.v}"]), self.ctype("list", [targs(t)[0]])), "" if resultsoft else want)
     elif name == "reversed" and t == "dyn":
+        self.dyn_object_only("reversed()", [v])
         return self.dyn_call(self.dyn_dispatcher("reversed", ["dyn"], "dyn", "__reversed__"), [v])
     elif name == "range" or name == "enumerate" or name == "zip" or name == "reversed":
         tuple_use = "tuple(), bytes(), " if name == "range" else "tuple() (with scalar or optional scalar items), bytes(), " if name == "reversed" else ""
@@ -2552,6 +2557,7 @@ def gen_as_list(self, v: Val, name: str, into: Val | None = None, kind: str = ""
     if v.t == "dyn":
         # (a dynamic value's items, as list() takes them: a fresh list of their boxes, or of the
         # strs they must be for str.join(): dynamic.py)
+        self.dyn_object_only("iteration", [v])
         fn = "pys_dyn_strs" if name == "join" else "pys_dyn_list"
         return Val(self.rt(fn, "ptr", [f"ptr {v.v}"], t="list[str]" if name == "join" else "list[dyn]"), "list[str]" if name == "join" else "list[dyn]")
     if v.t in self.nts:
@@ -2939,6 +2945,7 @@ def gen_iter_(self, args: list[Node]) -> Val:
         return Val("null", "None")
     v = self.unwrap(v, "TypeError: 'NoneType' object is not iterable")
     if v.t == "dyn":
+        self.dyn_object_only("iter()", [v])
         return self.dyn_call(self.dyn_dispatcher("iter", ["dyn"], "dyn", "__iter__"), [v])
     if is_gen(v.t):
         return v  # (a generator is its own iterator)
@@ -3997,6 +4004,50 @@ def gen_dict_pairs(self, v: Val, want: str, found: str = "") -> Val:
     self.update_pairs(d, v, kv)  # (their promoting ints: bigints.py)
     return Val(d, self.ctype("dict", kv))
 
+def gen_vtuple_scan(self, o: Val, x: Val, span: list[Val], m: str) -> Val:
+    # The items of a runtime-length tuple o from span[0] up to span[1], each in turn compared with x
+    # as titem_eq compares it (item is x, or item == x): m "count" counts those that match; "index"
+    # stops at the first and gives its position (CPython's ValueError where none does); "in"
+    # stops there too and gives whether one did, as CPython's tuplecontains.
+    index = self.alloca("int", "")
+    count = self.alloca("int", "")
+    self.mstore('int', span[0].v, index)
+    self.mstore('int', '0', count)
+    cond = self.label()
+    body = self.label()
+    hit = self.label()
+    step = self.label()
+    done = self.label()
+    end = self.label()
+    self.br(cond)
+    self.place(cond)
+    vi = self.mload('int', index)
+    self.cbr(self.num_cmp('<', Val(vi, "int"), span[1]).v, body, done)
+    self.place(body)
+    item = self.vtuple_item(o, Val(vi, "int"))
+    matched = self.titem_eq(item, x, hit, None, "")
+    self.br(step)
+    if matched:
+        self.place(hit)
+        if m == "index" or m == "in":
+            self.br(end)
+        else:
+            self.mstore('int', self.scalar('add', [Val(self.mload('int', count), 'int'), Val('1', 'int')]), count)
+            self.br(step)
+    self.place(step)
+    self.mstore('int', self.scalar('add', [Val(vi, 'int'), Val('1', 'int')]), index)
+    self.br(cond)
+    self.place(done)
+    if m == "index":
+        self.raise_("ValueError", self.sconst("tuple.index(x): x not in tuple"))
+    else:
+        self.br(end)  # (in: with the index at span[1], past every item)
+    self.place(end)
+    if m == "in":
+        return self.num_cmp('<', Val(self.mload('int', index), "int"), span[1])
+    return Val(self.mload('int', index if m == "index" else count), "int")
+
+
 def gen_tmethod(self, o: Val, m: str, args: list[Node]) -> Val:
     # t.index(x, start, stop) and t.count(x) of a tuple of fixed shape, as CPython's
     # tuple_index_impl and tuple_count: each item in turn (of index()'s span, from start
@@ -4035,41 +4086,7 @@ def gen_tmethod(self, o: Val, m: str, args: list[Node]) -> Val:
             b = Val(self.select(self.num_cmp('<', b, Val('0', "int")).v, adjusted, b), "int")
             b = Val(self.select(self.num_cmp('<', b, Val('0', "int")).v, Val('0', "int"), b), "int")
             span[j] = Val(self.select(self.num_cmp('>', b, size).v, size, b), "int")
-        index = self.alloca("int", "")
-        count = self.alloca("int", "")
-        self.mstore('int', span[0].v, index)
-        self.mstore('int', '0', count)
-        cond = self.label()
-        body = self.label()
-        hit = self.label()
-        step = self.label()
-        done = self.label()
-        end = self.label()
-        self.br(cond)
-        self.place(cond)
-        vi = self.mload('int', index)
-        self.cbr(self.num_cmp('<', Val(vi, "int"), span[1]).v, body, done)
-        self.place(body)
-        item = self.vtuple_item(o, Val(vi, "int"))
-        matched = self.titem_eq(item, x, hit, None, "")
-        self.br(step)
-        if matched:
-            self.place(hit)
-            if m == "index":
-                self.br(end)
-            else:
-                self.mstore('int', self.scalar('add', [Val(self.mload('int', count), 'int'), Val('1', 'int')]), count)
-                self.br(step)
-        self.place(step)
-        self.mstore('int', self.scalar('add', [Val(vi, 'int'), Val('1', 'int')]), index)
-        self.br(cond)
-        self.place(done)
-        if m == "index":
-            self.raise_("ValueError", self.sconst("tuple.index(x): x not in tuple"))
-        else:
-            self.br(end)
-        self.place(end)
-        return Val(self.mload('int', index if m == "index" else count), "int")
+        return self.vtuple_scan(o, x, span, m)
     n = len(targs(o.t))
     if m == "count":
         ctr = self.alloca("int", "")

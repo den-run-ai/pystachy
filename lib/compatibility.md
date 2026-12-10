@@ -2440,9 +2440,9 @@ others. A name the module lacks is a compile-time error
   other existing lists and dicts of typed items and `IntEnum` members, a kind among them, are
   compile-time errors ([error tests](../tests/errors/library/lib_inspect_default_bytes.py)). One
   variable that holds the marker and then a default of another type, as mypyc's
-  `default: object` does, needs a module that opts in, where it is an `Any` variable
-  ([test](../tests/programs/library/lib_inspect_any.py),
-  [error test](../tests/errors/library/lib_inspect_default_object.py)). A program whose module
+  `default: object` does, is [`object` storage](../docs/language/typing.md#object-storage)
+  ([test](../tests/programs/library/lib_inspect_default_object.py)), or an `Any` variable in a
+  module that opts in ([test](../tests/programs/library/lib_inspect_any.py)). A program whose module
   that does not opt in makes a `Parameter` is compiled with every module
   [tracking numeric identity](../docs/dynamic-any.md#identity-scope), as its objects cross
   into that module.

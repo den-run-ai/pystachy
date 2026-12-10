@@ -1255,9 +1255,10 @@ def main() -> None:
     if cmd == "check":  # (--semantic: what ir would emit is valid; no LLVM, no output)
         timing_end("driver.total", total)
         return
-    # a program that opts in to neither dynamic Any nor promoting ints: pys_plain, below (read now, as
-    # building the runtime compiles runtime.py as a program of its own, which has no opt-in)
-    plain = not diagnostics.dynamic_program() and not diagnostics.int_program()
+    # a program that opts in to neither dynamic Any nor promoting ints, and stores no value annotated
+    # object (a Dyn box, diagnostics.OBJSTORE): pys_plain, below (read now, as building the runtime
+    # compiles runtime.py as a program of its own, which has no opt-in)
+    plain = not diagnostics.dynamic_program() and not diagnostics.int_program() and not diagnostics.object_program()
     out = ""
     abi = "abi3"  # pystachy ext: abi3 (CPython 3.12+, GIL builds) or abi3t (3.15+, GIL and free-threaded)
     rest: list[str] = []

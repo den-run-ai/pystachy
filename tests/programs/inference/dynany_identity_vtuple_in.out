@@ -1,0 +1,7 @@
+True False 1
+False True 0
+True False 1
+True 1
+True 1
+False 0
+[exit 0]

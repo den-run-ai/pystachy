@@ -1,0 +1,26 @@
+A.eq 1
+True
+A.eq 1
+A.eq 3
+False
+A.eq 1
+A.eq 3
+True
+Sub.eq 9
+True
+A.eq 1
+Sub.eq 2
+True
+False
+A.eq 2
+A.eq 2
+A.eq 2
+True False False
+A.eq 1
+A.eq 1
+True False
+A.eq 1
+A.eq 1
+A.eq 4
+True False
+[exit 0]

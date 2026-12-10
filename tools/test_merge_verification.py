@@ -455,9 +455,11 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(groups[group], ["bootstrap", group])
         self.assertEqual(groups["runtime-cache"], ["bootstrap", "runtime-cache", "annotation-widening"])
         self.assertNotIn("gc-aot-3", groups)
-        # one job: both halves of the IR oracle and its sample
-        self.assertEqual(groups["hosted"], ["bootstrap", "tests-cpython", "tests-cpython-1"])
-        for shard in ("0", "1", "2"):
+        # a job for each half of the IR oracle, the first with its sample (together they neared 15
+        # minutes)
+        self.assertEqual(groups["hosted"], ["bootstrap", "tests-cpython"])
+        self.assertEqual(groups["hosted-1"], ["bootstrap", "tests-cpython-1"])
+        for shard in ("0", "2"):
             self.assertNotIn("hosted-" + shard, groups)
         for shard in ("0", "1"):
             self.assertEqual(groups["native-" + shard], ["bootstrap", "tests-native-" + shard])
@@ -490,7 +492,7 @@ class ContractTests(unittest.TestCase):
             result = merge.merge_reports(directory, groups, COMMIT)
             self.assertEqual([step["name"] for step in result["steps"]], groups["all"])
             for group in ("opt-off-0", "opt-off-1", "opt-off-2", "gc-self", "gc-ir-0", "gc-ir-1", "gc-ir-2", "gc-jit-0", "gc-jit-1", "gc-aot-0", "gc-aot-1", "gc-aot-2",
-                          "hosted", "native-0", "native-1", "native-2", "python-free-0", "python-free-1",
+                          "hosted", "hosted-1", "native-0", "native-1", "native-2", "python-free-0", "python-free-1",
                           "python-free-2", "python-free-3", "ubsan-0", "ubsan-1", "ubsan-2", "ubsan-3", "ubsan-4", "runtime-cache", "contracts", "benchmarks",
                           "scaling", "dynany-optin-0", "dynany-optin-1", "dynany-optin-2",
                           *(f"python-int-optin-{index}" for index in range(merge.PYTHON_INT_SHARDS)),
@@ -760,18 +762,18 @@ class ContractTests(unittest.TestCase):
                                 lambda step: step.update(shard_count=str(step["shard_count"])),
                                 lambda step: step.pop("shard_count"),
                                 *SAMPLE_MUTATIONS]
-        # and on every case of the other half (tests-cpython-1, the hosted group's last step)
-        mutations["hosted"] = [lambda step: step.update(ir_identical=False),
-                               lambda step: step.pop("ir_identical"),
-                               lambda step: step.update(reference="stage1"),
-                               lambda step: step.update(compiler="stage2"),
-                               lambda step: step.update(ir_cases=step["ir_cases"] - 1),
-                               lambda step: step.update(ir_cases=step["ir_cases"] + 1),
-                               lambda step: step.update(ir_cases=CORPUS_CASES),
-                               lambda step: step.pop("ir_cases"),
-                               lambda step: step.update(ir_shard_index=0),
-                               lambda step: step.pop("ir_shard_index"),
-                               lambda step: step.update(ir_shard_count=3)]
+        # and on every case of the other half (tests-cpython-1, hosted-1's step)
+        mutations["hosted-1"] = [lambda step: step.update(ir_identical=False),
+                                 lambda step: step.pop("ir_identical"),
+                                 lambda step: step.update(reference="stage1"),
+                                 lambda step: step.update(compiler="stage2"),
+                                 lambda step: step.update(ir_cases=step["ir_cases"] - 1),
+                                 lambda step: step.update(ir_cases=step["ir_cases"] + 1),
+                                 lambda step: step.update(ir_cases=CORPUS_CASES),
+                                 lambda step: step.pop("ir_cases"),
+                                 lambda step: step.update(ir_shard_index=0),
+                                 lambda step: step.pop("ir_shard_index"),
+                                 lambda step: step.update(ir_shard_count=3)]
         for group in ("scaling",):
             mutations[group] = [lambda step: step.pop("shapes"),
                                 lambda step: step.update(shapes=[]),
@@ -786,7 +788,7 @@ class ContractTests(unittest.TestCase):
                 with self.subTest(group=group, mutation=index), self.assertRaises(ValueError):
                     merge.validate_report(data, group, groups[group])
         valid = report("hosted", groups["hosted"])
-        self.assertEqual([step["name"] for step in valid["steps"]], ["bootstrap", "tests-cpython", "tests-cpython-1"])
+        self.assertEqual([step["name"] for step in valid["steps"]], ["bootstrap", "tests-cpython"])
         for index, mutate in enumerate(cpython_mutations):
             data = copy.deepcopy(valid)
             mutate(data["steps"][1])
