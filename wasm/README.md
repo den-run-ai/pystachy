@@ -256,7 +256,7 @@ and a distinct source, so no cache can serve it. It prints the median, 95th perc
 time per snippet, and checks that each snippet's program prints what CPython prints. Its
 snippets call what they import from `json`, `re` and `logging`. `--stages` adds the compiler's
 [stage timings](../docs/internals.md#compiler-stage-timings), including the Wasm backend's phases
-and its collecting, at some cost to the times themselves.
+and its collecting; their clock reads made `re` and `logging` compiles 10 to 20% slower.
 
 ## Deploying code mode
 

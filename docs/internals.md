@@ -1073,8 +1073,10 @@ The Wasm backend (`tools/wasm_from_source.py`, which code mode runs built as Was
 `program.wasm.encode` and `program.wasm.collector`, its safe points. The other phases leave the
 safe points out: in the compiler built as Wasm, which collects only there, that separates
 collecting from the rest. `program.wasm.reemit` holds the second emission of functions that
-need one, whose phases are also counted in theirs. `bench/startup/codemode_compile.mjs --stages`
-prints the medians of all records for code mode snippets.
+need one, whose phases are also counted in theirs. Reading the clock around each safe point
+costs time: in the compiler built as Wasm, compiles that import `re` or `logging` took 10 to 20%
+longer. `bench/startup/codemode_compile.mjs --stages` prints the medians of all records for code
+mode snippets.
 
 `driver.total` ends when compilation finishes. For `run`, `driver.prepare_run`
 ends before execution and excludes application execution and ORC's code generation in
