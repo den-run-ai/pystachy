@@ -1412,8 +1412,10 @@ def gen_selector_args(self, f: FnInfo, npre: int, args: list[Node], lits: dict[s
                 lits[p] = c
             elif e.kind == "name" and e.s in caller and e.s not in self.compvars:
                 fwd[p] = e.s
-        elif j < len(f.defaults) and f.defaults[j].kind != "noann" and ascii_strs(f.defaults[j]):
-            c = scalar_literal(self.const_of(f.defaults[j], {}, False))
+        elif j < len(f.defaults):
+            # (only a literal: its default's other names are bound where the def ran, which this
+            # call's scope need not share: def choose(flag=len("a")) inside def outer(len))
+            c = scalar_literal(f.defaults[j])
             if c is not None:
                 lits[p] = c
     return self.selector_key(self.curfn) if len(fwd) > 0 else ""
@@ -1578,7 +1580,18 @@ def lit_text(n: Node) -> str:
     return "-" + n.kids[0].s if n.kind == "unary" else n.s if n.kind == "int" else n.kind
 
 def lit_int(n: Node) -> int:
+    # an int-valued literal's value, of one that fits (lit_fits)
     return -int(n.kids[0].s) if n.kind == "unary" else 1 if n.kind == "True" else 0 if n.kind == "False" else int(n.s)
+
+def lit_fits(n: Node) -> bool:
+    # may lit_int read literal n (and lit_same compare it): no int literal in it is past 64 bits,
+    # negated or not, which the compiler's own ints (64 bits, natively) would not hold; a negated
+    # one also not -2**63, whose digits do not fit
+    if n.kind == "int":
+        return int_fits(n.s)
+    if n.kind == "unary":
+        return n.kids[0].kind == "int" and int_fits(n.kids[0].s)
+    return all([lit_fits(k) for k in n.kids]) if n.kind == "tuple" else True
 
 def lit_same(a: Node, b: Node) -> bool:
     # do literals a and b have equal values (an int and a bool or each other's equals, as in CPython)
@@ -1631,7 +1644,7 @@ def gen_const_of(self, n: Node, env: dict[str, Node], live: bool) -> Node | None
     if k == "index" and len(n.kids) == 2:
         a = self.const_of(n.kids[0], env, live)
         i = self.const_of(n.kids[1], env, live)
-        if a is None or i is None or a.kind != "tuple" or i.kind not in ["int", "unary", "True", "False"]:
+        if a is None or i is None or a.kind != "tuple" or i.kind not in ["int", "unary", "True", "False"] or not lit_fits(i):
             return None
         j = lit_int(i) + (len(a.kids) if lit_int(i) < 0 else 0)
         return a.kids[j] if 0 <= j < len(a.kids) else None
@@ -1644,8 +1657,8 @@ def gen_const_of(self, n: Node, env: dict[str, Node], live: bool) -> Node | None
     if k == "cmp" and n.s in ["==", "!=", "in", "not in", "<", "<=", ">", ">="]:
         a = self.const_of(n.kids[0], env, live)
         b = self.const_of(n.kids[1], env, live)
-        if a is None or b is None:
-            return None
+        if a is None or b is None or not lit_fits(a) or not lit_fits(b):
+            return None  # (an int past 64 bits: the program compares it where it runs)
         num = ["int", "unary", "True", "False"]
         if n.s in ["<", "<=", ">", ">="]:
             if a.kind not in num or b.kind not in num:
