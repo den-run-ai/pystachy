@@ -3,7 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.utils import is_union, unionnames
 from src.pystachy_compiler.bigints import narrows
 from src.pystachy_compiler import diagnostics
-from src.pystachy_compiler.diagnostics import ClassBoxes, NeedHierarchy, Rejoin, fail, int_lists
+from src.pystachy_compiler.diagnostics import ClassBoxes, NeedHierarchy, NeedSelectors, Rejoin, fail, int_lists
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.ircheck import CONSTRAINT_PARTS, held_none, native_type, placeholder, ref_type, value_view
 from src.pystachy_compiler.ir import slot_register
@@ -45,7 +45,9 @@ from src.pystachy_compiler.utils import (
 )
 
 
-def gen_err(self, msg: str) -> None:
+def gen_err(self, msg: str, marks: dict[str, str] | None = None) -> None:
+    # marks: the selectors that compiling the program again with may avoid this error, which no
+    # other retry below explains (templates.py's selector_fail)
     said = msg  # (as a declaration's deferred error spells it: bad_declaration)
     if self.xtry != "":
         # A comparison specialization may decline on the next pass. An unsupported
@@ -87,6 +89,15 @@ def gen_err(self, msg: str) -> None:
             raise Rejoin()
     if self.wanted_here > 0:
         raise Rejoin()  # (or of narrowings that a function's error asked for where it was compiled: wanted_at)
+    if marks is not None and len(marks) > 0 and not diagnostics.TRIAL and not self.rtmode:
+        # (a template whose returns join to no type, where its parameters' literal arguments may
+        # choose which run: the next pass compiles an instance for each call's literals, whose
+        # error, if any, is reported then. Not in a pass that keeps optional imports' except
+        # clauses (TRIAL), whose errors start the program again without them, as before)
+        self.fact_read("selectors")
+        for key in marks:
+            self.selectors[key] = marks[key]
+        raise NeedSelectors()
     if len(self.making) > 0:
         # an error in a template's function: say which call made it compile
         for i in range(len(self.making) - 1, -1, -1):
