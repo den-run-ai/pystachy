@@ -73,7 +73,7 @@ lie in order inside nested `block`s, and a backward branch sets the next block's
 continues a `loop` around them, whose `br_table` dispatches it. Float division and
 `math.sqrt` are Wasm instructions, calling the runtime only where Python raises. The emitter handles the operations
 of scalar code, runtime calls, direct calls, globals, class fields, tuples and list items,
-and constants (strings, tuples, field-name tables, class records), whose addresses
+and constants (strings, tuples, field-name tables, class records, Protocol method tables), whose addresses
 `run.mjs` relocates once it has allocated the program's data. Masked integer expressions such
 as `(x * 33 + y) & 0xffffffff` use Wasm `i32` arithmetic when the compiler has reduced them
 to 32 bits. The final widening preserves the unsigned result.

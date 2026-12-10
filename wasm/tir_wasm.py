@@ -1412,6 +1412,22 @@ class Emitter:
             elif c.kind == "fieldnames":
                 for r in c.refs:
                     self.ref(r)
+            elif c.kind == "itab":
+                # An interface's table for one implementation type (interfaces.py): its operations'
+                # adapters as table indices, which calls through the interface call_indirect, and
+                # null for one that nothing calls (lower_module's one null entry where it has none)
+                if not functions:
+                    functions = {fn.name: fn for fn in self.m.funcs}
+                    strings = {data.name for data in self.m.consts if data.kind == "string"}
+                if not c.refs:
+                    self.ref("null")
+                for r in c.refs:
+                    if r == "null":
+                        self.ref("null")
+                    elif r in functions:
+                        self.callback_ref(r)
+                    else:
+                        raise Refused(f"interface table {c.name}'s entry {r}")
             elif c.kind in ("exception", "callable"):
                 if not functions:
                     functions = {fn.name: fn for fn in self.m.funcs}
@@ -3663,6 +3679,8 @@ def const_size(c: Const) -> int:
         return 8 * len(c.items)
     if c.kind in ("fieldnames", "callable"):
         return 4 * len(c.refs)
+    if c.kind == "itab":
+        return 4 * max(1, len(c.refs))
     if c.kind == "exception":
         return rt_record_offset("ExcClass", "", PTR)
     if c.kind == "classrec":
