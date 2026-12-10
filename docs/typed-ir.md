@@ -1301,7 +1301,7 @@ layouts, which the verifier reads (the module's other attributes and lowering's 
 below, are left out here):
 
 ```text
-module version=3 complete opts=[...] {
+module version=4 complete opts=[...] {
   class Both base=Storage roles=[Reader] tag=1 fields=[" class":int value:int " Storage.0":bool " Storage.box.0":dyn] flags=[value:2] boxes=[value:3]
   class Reader overlaps=[Storage] tag=2 fields=[" class":int]
   class Storage overlaps=[Reader] tag=3 fields=[" class":int value:int] flags=[value:2] boxes=[value:3]
@@ -1337,7 +1337,7 @@ program with a class, a dict filled after it was made empty and a recursive func
 its declarations left out):
 
 ```text
-module version=3 complete opts=[charslots listget listguard dictfuse tupleiter listfast moduleints fieldtbaa tupleret unionslots nullcheck allocelide callbacks] {
+module version=4 complete opts=[charslots listget listguard dictfuse tupleiter listfast moduleints fieldtbaa tupleret unionslots nullcheck allocelide callbacks] {
   class Point fields=[x:int y:int]
   hole 1 type=dict[str,int]
   global @g.counts type=dict[?,?]
@@ -1359,7 +1359,7 @@ function @f.fact(n: int) -> int effects="R I" name=fact rdepth=%t1 closed {
 | What lowering reads | In the text |
 |---|---|
 | The optimizations on (`Gen.opts`: allocelide, fieldtbaa, listguard), exceptions on (`Gen.eh`), generator `send`/`throw` (`gproto`), the dynamic Any and promoting int opt-ins (`dynamic_program()`, `int_program()`) | module attributes `opts`, `exceptions`, `protocol`, `dynamic`, `promoting` |
-| Each class's struct (`struct_types`, `field_tag`, `ref_free`) in `Gen.classes` order, its base, `exc` and `mod` (`fn_home`); the class templates (`Gen.tmpl`) | `class`, in the compiler's order, with `template`, `exception`, `module` |
+| Each class's struct (`struct_types`, `field_tag`, `ref_free`) in `Gen.classes` order, its base, `exc` and `mod` (`fn_home`); the class templates (`Gen.tmpl`) and interfaces (`Gen.ifaces`), which have no struct | `class`, in the compiler's order, with `template`, `interface`, `exception`, `module` |
 | The types of holes (`Gen.holes`) and the key kinds of their dicts and sets (`Gen.keykinds`, `builtkinds`) | `hole N type=T`, `keykind T kind=K built=K` |
 | LLVM line tables (`Gen.source_lines`, `PYSTACHY_DEBUG_LINES`): the program's files (`diagnostics.FILES`), the directory their nodes name, each definition's line (`f.node.line`) and each instruction's (`Ins.line`) | module attributes `debuglines`, `directory`; `file N path=PATH`; function attribute `line`; each instruction's location, which a module with line tables prints |
 | An extension module's name (`Gen.ext`, `pystachy ext`) and the functions CPython sees, in the order of its table (`extension_entries` of `Gen.funcs`: `gen_pyext`) | module attribute `extension`; `entry SYMBOL` |
@@ -1459,10 +1459,11 @@ such as a field declared twice or a flag past the class's members, is an error o
 
 ### Versions and grammar
 
-A module's first attribute is its text's version, `version=3` (`TEXT_VERSION` in
+A module's first attribute is its text's version, `version=4` (`TEXT_VERSION` in
 `tools/typed_ir_text.py`); version 2 added LLVM line tables, extension modules and runtime.py's
-module, and version 3 the verifier's tables (`unions`, `globaltypes`, `recursive`, `excclasses`)
-and class fields (`origin`, `excsecond`, `builtin`, `excluded`, `bad`). What a module text means changes
+module, version 3 the verifier's tables (`unions`, `globaltypes`, `recursive`, `excclasses`)
+and class fields (`origin`, `excsecond`, `builtin`, `excluded`, `bad`), and version 4 the class
+flag `interface`. What a module text means changes
 only with its version, so that the WebAssembly emitter's own parser (`wasm/tir_wasm.py`,
 written in the subset to compile natively) and any other reader can tell a text they were not
 written for. `parse` and `tir_wasm.py` refuse another version, and the module that
