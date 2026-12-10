@@ -814,7 +814,10 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
 - **`object` values:** where no module opts in to dynamic `Any`, operations that `object` does
   not have (arithmetic, ordering, `len()`, iteration, subscripts, attributes, calls) before
   `isinstance()` narrows a local that holds the value; `is` between a value that may be a number,
-  a tuple or a bound method and another, and `id()` of one; storage annotated `object` in a `# pystachy: static` module.
+  a tuple or a bound method and another, and `id()` of one; storage annotated `object` in a `# pystachy: static`
+  module; a set of `None` (`{None}`) combined with a set of `object` or `Any` values, such as
+  `{None} <= s` or `s.update({None})`
+  ([test](../../tests/errors/containers/object_none_set_subset.py)).
   See [`object` storage](typing.md#object-storage).
 
 ### Exceptions and exception classes
