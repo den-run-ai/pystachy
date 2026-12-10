@@ -1302,7 +1302,8 @@ assignment, `del`, an import or a nested function's `nonlocal`). Its argument is
 given as a literal by position or keyword (a positional-only parameter's name as a keyword
 is a `**kwargs` key), or left to its literal default. The instance decides its tests of the
 selector: truth, `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not`, `and`, `or`, and `is` or
-`is not` with `None`, `True` or `False`. An optional parameter given a value holds only that
+`is not` with `None`, `True` or `False`, but a comparison with an `int` literal outside that
+range, which runs. An optional parameter given a value holds only that
 value's type, so `if key is None: return xs` leaves `key` an `int` after it for the call
 `find(xs, 5)`. A call inside such an instance that passes its own selector on
 (`return repair(s, logging)`) makes the caller compiled for each literal too, and its caller
@@ -1315,7 +1316,8 @@ take part in no inheritance, also in modules that opt in to dynamic `Any` (where
 still returns `Any` values) or to promoting ints. The compiler looks for selectors only where
 the returns do not join, so other functions compile as before. A call that gives a selector
 no literal (a variable, a module constant, `*args` or `**kwargs`) is rejected with the
-parameter's name. Static and class methods, methods of classes in a hierarchy, a `match`
+parameter's name, as is one that leaves it to a default that is no literal, whose names are
+bound where the `def` ran. Static and class methods, methods of classes in a hierarchy, a `match`
 statement on the selector (it tests a copy) and one return of a conditional expression whose
 arms have different types keep one return type.
 
