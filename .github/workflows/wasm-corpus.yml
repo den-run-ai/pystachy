@@ -1,6 +1,6 @@
 # Advisory: the whole corpus in tests/run.sh's Wasm modes, wasm and wasm-tir (wasm/README.md),
 # compared with wasm/known_differences.txt by wasm/check_corpus.py, which fails on a difference
-# the list does not name. CI's Wasm step builds only a few dozen programs per pull request; this
+# the list does not name, or on a program that the direct emitter refuses. CI's Wasm step builds only a few dozen programs per pull request; this
 # runs every program daily and on demand, in six shards (tools/shard_cases.sh). One same-run
 # producer verifies the compiler that every shard uses.
 name: Wasm corpus

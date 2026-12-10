@@ -222,6 +222,9 @@ jobs:
                         tests/programs/inference/dynany_identity_typed.py
                         tests/programs/classes/protocol_append.py
                         tests/programs/generators/iterator_join_dynamic.py
+                        tests/programs/generators/dynany_generator_try_call.py
+                        tests/programs/generators/dynany_generator_standin_names.py
+                        tests/programs/library/dynany_itertools_lists.py
                         tests/programs/library/platform_target.py
                         tests/programs/library/lib_argparse_python_int.py)
           routes=$(mktemp)

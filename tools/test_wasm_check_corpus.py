@@ -26,6 +26,14 @@ class CheckCorpus(unittest.TestCase):
         # (delta was not run: its entry stays)
         self.assertEqual(fixed, [("alpha", "wasm-tir"), ("beta", "wasm"), ("beta", "wasm-tir")])
 
+    def test_refusals_are_read_from_the_route_log(self):
+        routes = ("tests/programs/a/alpha.py emitted\n"
+                  "tests/programs/a/beta.py refused: generator frame or entry in @f.g.1\n"
+                  "tests/programs/a/gamma.py refused: emitter refused\n")
+        self.assertEqual(C.refusals(routes), [("tests/programs/a/beta.py", "generator frame or entry in @f.g.1"),
+                                              ("tests/programs/a/gamma.py", "emitter refused")])
+        self.assertEqual(C.refusals("tests/programs/a/alpha.py emitted\n"), [])
+
     def test_list_names_corpus_programs(self):
         expected = C.known(Path(C.KNOWN).read_text(encoding="utf-8"))
         corpus = {Path(p).stem for p in C.corpus()}

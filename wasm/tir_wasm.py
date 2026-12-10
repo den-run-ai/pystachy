@@ -998,36 +998,93 @@ def save_generator_position(block: Block, saved: list[Operand], words: dict[str,
     frame_store(block, "%wasm.pc", Operand("int", str(position)))
 
 
-def block_local_tuples(fn: Func) -> bool:
-    # Whether each block that reads one of fn's stack tuples (a call's argument, tuple.load) stores
-    # every word of it first, and nothing else takes its address: then no tuple's contents outlive
-    # a suspension, and each activation keeps its tuples on its own linear-memory stack. There
-    # pys_on_stack sees them, so a callee that keeps one copies it (Gen.keep_stack), as it would
-    # not for a heap frame's tuple that the next resume overwrites. A one-word tuple may also be
-    # stored and read whole (mem.store, mem.load): the hole that a call with a dynamic result
-    # writes an identity box to, which the block sets before the call and reads after it.
-    for block in fn.blocks:
-        stored: dict[str, dict[int, bool]] = {}
-        for i in block.code:
-            for j in range(len(i.args)):
-                name = i.args[j].v
-                if name not in fn.tuple_offsets:
+def walk_set_tuples(fn: Func, labels: dict[str, int], block: Block, entered: dict[str, bool],
+                    out: list[int], states: list[dict[str, bool]]) -> bool:
+    # One pass of tuples_set_since_resume over block, entered with the tuples in entered set:
+    # whether each read in it finds its tuple set, and in out and states each edge it leaves by
+    # with the tuples set there.
+    stored: dict[str, dict[int, bool]] = {}
+    for i in block.code:
+        for j in range(len(i.args)):
+            name = i.args[j].v
+            if name not in fn.tuple_offsets:
+                continue
+            whole = fn.tuple_words[name] == 1
+            if j == 0 and (i.op == "tuple.store" or (i.op == "mem.store" and whole)):
+                if name not in stored:
+                    stored[name] = {}
+                stored[name][int(i.fields.get("index", "0"))] = True
+            elif i.op not in ("tuple.load", "call", "icall", "rt") and not (i.op == "mem.load" and j == 0 and whole):
+                return False
+            elif name not in entered and (name not in stored or len(stored[name]) < fn.tuple_words[name]):
+                return False
+        if i.op == "phi":
+            continue
+        successors = list(i.targets)
+        if i.op == "check":
+            successors.append(fn.cold[i.fields.get("key", "") or i.fields.get("message", "")])
+        for label in successors:
+            state: dict[str, bool] = {}
+            if i.op != "gen.start" and i.op != "gen.yield":
+                for name in entered:
+                    state[name] = True
+                for name in stored:
+                    if len(stored[name]) == fn.tuple_words[name]:
+                        state[name] = True
+            out.append(labels[label])
+            states.append(state)
+    return True
+
+
+def tuples_set_since_resume(fn: Func, labels: dict[str, int]) -> bool:
+    # Whether each read of one of fn's stack tuples (a call's argument, tuple.load) finds every
+    # word of it stored since the generator last resumed, on each path to the read, and nothing
+    # else takes its address: then no tuple's contents outlive a suspension, and each activation
+    # keeps its tuples on its own linear-memory stack. There pys_on_stack sees them, so a callee
+    # that keeps one copies it (Gen.keep_stack), as it would not for a heap frame's tuple that the
+    # next resume overwrites. A one-word tuple may also be stored and read whole (mem.store,
+    # mem.load): the hole that a call with a dynamic result writes an identity box to, set before
+    # the call and read after it, in the block the call's normal edge enters when it ends its
+    # block (a call in a try). The tuples set where a block is entered are those every edge into
+    # it carries: none across a suspension (gen.start, gen.yield), and none where no edge reaches.
+    count = len(fn.blocks)
+    reached = [False for _ in range(count)]
+    entered: list[dict[str, bool]] = [{} for _ in range(count)]
+    reached[0] = True
+    changed = True
+    while changed:
+        changed = False
+        for b in range(count):
+            if not reached[b]:
+                continue
+            out: list[int] = []
+            states: list[dict[str, bool]] = []
+            # (entered only loses tuples, so a read that fails here fails for the final sets too)
+            if not walk_set_tuples(fn, labels, fn.blocks[b], entered[b], out, states):
+                return False
+            for k in range(len(out)):
+                s = out[k]
+                if not reached[s]:
+                    reached[s] = True
+                    entered[s] = states[k]
+                    changed = True
                     continue
-                whole = fn.tuple_words[name] == 1
-                if j == 0 and (i.op == "tuple.store" or (i.op == "mem.store" and whole)):
-                    if name not in stored:
-                        stored[name] = {}
-                    stored[name][int(i.fields.get("index", "0"))] = True
-                elif i.op not in ("tuple.load", "call", "icall", "rt") and not (i.op == "mem.load" and j == 0 and whole):
-                    return False
-                elif name not in stored or len(stored[name]) < fn.tuple_words[name]:
-                    return False
+                kept: dict[str, bool] = {}
+                for name in entered[s]:
+                    if name in states[k]:
+                        kept[name] = True
+                if len(kept) < len(entered[s]):
+                    entered[s] = kept
+                    changed = True
+    for b in range(count):
+        if not reached[b] and not walk_set_tuples(fn, labels, fn.blocks[b], {}, [], []):
+            return False
     return True
 
 
 def split_generator(fn: Func, resume: Func, target_slot: str, m: Module) -> Func:
     labels = fn.block_indices()
-    if not fn.blocks or not fn.blocks[0].code or not block_local_tuples(fn):
+    if not fn.blocks or not fn.blocks[0].code or not tuples_set_since_resume(fn, labels):
         raise Refused(f"generator frame or entry in {fn.name}")
     entry = fn.blocks[0]
     start = entry.code[-1]
