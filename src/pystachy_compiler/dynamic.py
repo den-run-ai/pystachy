@@ -7957,7 +7957,7 @@ def gen_tried(self) -> Tried:
                len(self.bsub), len(self.adapters), len(self.wide), len(self.dynrets), len(self.dynrline), len(self.dynseen), len(self.dynwlog),
                len(self.reclog_f), len(self.clslog_ci), len(self.pendlog_key), len(self.scalog_f), len(self.ftlog_ci),
                len(self.lklog_f), len(self.rflog_d), len(self.hintread), len(self.hintscan), len(self.joinspans),
-               len(self.nonereads), len(self.attrvals)]
+               len(self.nonereads), len(self.attrvals), len(self.itabs)]
     t.counts = [self.template_instances, self.template_retained, self.pdry, self.ncasts, self.template_bytes, self.ngenexp, 1 if self.fieldnames else 0,
                 self.pseq, self.pcall, self.ncv]
     t.soft = self.soft
@@ -8206,6 +8206,8 @@ def gen_tried_back(self, t: Tried) -> None:
     if z[86] == 0:
         self.attrvals = {}  # (made once, from every module's code: made again where read)
         self.attrown = {}
+    for k in list(self.itabs)[z[87] :]:
+        del self.itabs[k]  # (an interface's table for a type: its constant, in consts, was trimmed above)
     self.template_instances = t.counts[0]
     self.template_retained = t.counts[1]
     self.pdry = t.counts[2]

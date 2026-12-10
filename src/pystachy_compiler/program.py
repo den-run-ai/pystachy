@@ -2669,7 +2669,7 @@ def gen_admit_program(self, mods: list[Mod], own: list[Mod]) -> None:
     self.fact_read("uninferred")
     line = self.line
     writes = len(WRITES)
-    reads = [len(self.hintread), len(self.hintscan), self.hintn, len(OBJSTORE)]
+    reads = [len(self.hintread), len(self.hintscan), self.hintn, len(OBJSTORE), len(self.ifmade)]
     while True:
         try:
             gen_prep_admit(self, mods, own)
@@ -2689,7 +2689,8 @@ def gen_admission_back(self, line: int, writes: int, reads: list[int]) -> None:
     # logged (from reads: hintread's and hintscan's lengths and hintn there; bstorage_callable
     # scans for callable items' joins, none in an attempt that started with no inferred fact),
     # whether storage annotated object holds Dyn boxes (OBJSTORE, which its annotations set:
-    # gen_ann; reads[3], its size there), and
+    # gen_ann; reads[3], its size there), the interfaces of bindings that its annotations made
+    # (iface_of: reads[4], ifmade's size there; their classes go with the classes below), and
     # its fields as a new Gen has them, as nothing before admission writes these. It keeps
     # hierarchies and admitted_named, which it added to. tools/compiler_state_backout.py --admit
     # --state checks over the corpus that this is everything admission changes
@@ -2701,6 +2702,10 @@ def gen_admission_back(self, line: int, writes: int, reads: list[int]) -> None:
     self.hintn = reads[2]
     if reads[3] == 0:
         OBJSTORE.clear()
+    for key in list(self.ifmade)[reads[4]:]:
+        if self.ifmade[key] in self.ifaces:
+            del self.ifaces[self.ifmade[key]]  # (none where admission stopped before iface_make)
+        del self.ifmade[key]
     self.line = line
     self.classes = {}
     self.cnodes = {}
