@@ -1092,7 +1092,18 @@ in an imported module.
 As in CPython, converting a value checks nothing: an implementation needs only the methods
 that the program calls through the protocol. A called method that its class lacks, or whose
 result does not convert to the protocol's result type, is a compilation error at the
-conversion. `Protocol[T]` names one interface for each binding, so `Cell[int]` and `Cell[str]`
+conversion. So is one that takes the protocol's parameters otherwise: a call through the
+protocol binds its arguments to the protocol's parameters, where CPython binds them to the
+implementation's own. Each called method (an override in a subclass too) takes them in the
+same places, with the same literal defaults where the protocol has defaults; extra trailing
+parameters need defaults. Where a call may pass one by keyword, the method takes it under the
+protocol's name and not positional-only; a positional-only parameter of the protocol (before
+`/`) takes the method's parameter in its place under any name
+([test](../../tests/programs/classes/protocol_signature.py)). A builtin type's method, an
+inherited one of a class that derives from a builtin, and a callable field take them only if
+they are positional-only (before `/`) and have no defaults. Operator methods (`__getitem__`,
+`__contains__`, ...) take their arguments by position, so their parameter names do not count,
+and an explicit call of one through a protocol passes no keyword arguments. `Protocol[T]` names one interface for each binding, so `Cell[int]` and `Cell[str]`
 are distinct types. In a protocol's methods, `Iterator[X]` and `Iterable[X]` annotate stored
 interfaces too: a `def __iter__(self) -> Iterator[int]` accepts lists, tuples, ranges,
 dictionaries, sets, generators and objects with `__iter__` alike

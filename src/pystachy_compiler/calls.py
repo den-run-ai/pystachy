@@ -1729,6 +1729,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
     self.called[f.ll] = True
     if f.cls in self.ifaces:
         self.iface_use(f)  # (its operation's table entry: interfaces.py)
+        self.iface_kwcall(f, args)
     self.arity(f, len(pre), args)
     # (a template whose literal arguments choose its result: an instance for this call's, whose
     # selectors given one hold only its type, see templates.py's selector_args and selector_type)

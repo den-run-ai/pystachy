@@ -15,7 +15,7 @@ from src.pystachy_compiler.names import short
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.specs import BIG, SPECSHOW
 from src.pystachy_compiler.syntax import Node, add_kid, mk, put_kid, put_kids
-from src.pystachy_compiler.utils import clone, elem, gelem, is_callable, is_dict, is_gen, is_list, is_opt, is_tuple, is_union, lt, targs, typestr, unopt
+from src.pystachy_compiler.utils import clone, elem, gelem, is_callable, is_const, is_dict, is_gen, is_list, is_opt, is_tuple, is_union, lt, takes_self, targs, typestr, unopt
 
 # the intrinsic that an interface method's body calls: its table entry (iface_call)
 IFACE_CALL = "__pystachy_iface__"
@@ -599,6 +599,10 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
         body = [mk("raise", "", line, [mk("call", "", line, [mk("name", "NotImplementedError", line, []), msg])])]
     f.node.kids = [mk("params", "-1,-1", line, []), mk("noann", "", line, []), mk("block", "", line, body)]
     self.making.append(f"making the table of {typestr(tab.impl)} as {typestr(tab.iface)} (for {face.dshow[op] if derived else op}), converted at {where(line)}")
+    why = self.iface_signature(tab, op, m) if m is not None and op not in face.props else ""
+    if why != "":
+        self.line = line
+        self.err(why)
     fr = self.save()
     self.modlevel = False
     self.lenient = False
@@ -607,6 +611,83 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
     self.restore(fr)
     self.making.pop()
     return ll
+
+
+def gen_iface_signature(self, tab: ITab, op: str, m: FnInfo) -> str:
+    # why a call of interface method m (operation op) through table tab could pass its object's
+    # method other arguments than CPython passes it, or "". Each call binds its arguments to m's
+    # parameters, and the table's entry passes them on (by position, or by name where m takes
+    # them only so: iface_adapter). CPython binds them to the implementation's own parameters:
+    # a keyword argument by its name, and a parameter left out takes the implementation's default.
+    # So each method a call can reach (an override in a subclass too) takes each of m's
+    # parameters in the same place, by m's name where a call may name it, with the same literal
+    # default where m has one; a builtin type's method takes them by position only, and no default
+    # (its defaults and names are not the protocol's). An operator method's (a dunder's) names do
+    # not count: a call through the protocol passes its arguments by position (iface_kwcall)
+    shown = f"{typestr(tab.iface)}.{op}()"
+    named = not (op.startswith("__") and op.endswith("__"))
+    if tab.impl not in self.classes:
+        return opaque_signature(m, op, named, f"{typestr(tab.impl)} does not implement {shown} here", f"{typestr(tab.impl)}.{op}()")
+    for c in self.classes.values():
+        if not self.derives(c.name, tab.impl):
+            continue
+        if op not in c.methods:
+            # (a builtin base's method, class C(list), or a field's callable: neither is a method
+            # whose parameters are known here; a class that has neither lacks the method, which
+            # the entry reports)
+            if op in c.fields or self.bkind(c.name) != "":
+                callee = f"the callable in field {short(c.name)}.{op}" if op in c.fields else f"{self.bkind(c.name)}.{op}(), a base class's method"
+                why = opaque_signature(m, op, named, f"{short(c.name)} does not implement {shown} here", callee)
+                if why != "":
+                    return why
+            continue
+        g = c.methods[op]
+        off = 0 if takes_self(g) else -1  # (a static or class method's parameters: no self)
+        impl = f"{short(c.name)}.{op}()"
+        for j in range(1, len(m.params)):
+            name = m.params[j]
+            i = j + off
+            if j < m.npos:
+                if i < 0 or i >= len(g.params) or i >= g.npos or i == g.vararg or i == g.kwarg:
+                    return f"{impl} does not implement {shown}: it takes no positional parameter for '{name}'"
+                if j >= m.posonly and named and (g.params[i] != name or i < g.posonly):
+                    return f"{impl} does not implement {shown}: its parameter for '{name}' is {'positional-only' if i < g.posonly else repr(g.params[i])}, and a call through the protocol may pass '{name}' by keyword (take it as '{name}', not positional-only, or declare the protocol's parameter positional-only, before /)"
+            else:
+                if name not in g.params or g.params.index(name) < g.posonly or g.params.index(name) == g.vararg or g.params.index(name) == g.kwarg:
+                    return f"{impl} does not implement {shown}: it takes no parameter '{name}' by keyword"
+                i = g.params.index(name)
+            if m.defaults[j].kind != "noann" and not same_default(m.defaults[j], g.defaults[i]):
+                what = "has no default value" if g.defaults[i].kind == "noann" else "has another default value"
+                return f"{impl} does not implement {shown}: its parameter '{g.params[i]}' {what}, and a call through the protocol that leaves '{name}' out passes the protocol's default (CPython passes nothing; give both the same literal default)"
+    return ""
+
+
+def gen_iface_kwcall(self, f: FnInfo, args: list[Node]) -> None:
+    # a call of interface method f, an operator method (a dunder), with arguments args: by position
+    # only, as an operator passes them (an implementation's operator method, a builtin type's
+    # among them, may name its parameters otherwise or take none by keyword: iface_signature)
+    if f.name.startswith("__") and f.name.endswith("__") and len([a for a in args if a.kind == "kw" or a.kind == "dstar"]) > 0:
+        self.err(f"{typestr(f.cls)}.{f.name}() of a protocol value takes its arguments by position (an implementation may name its parameters otherwise)")
+
+
+def opaque_signature(m: FnInfo, op: str, named: bool, head: str, callee: str) -> str:
+    # why a call of interface method m (operation op) could pass callee, whose parameters are not
+    # known here (a builtin type's method), other arguments than CPython passes it, or "": it
+    # takes m's parameters by position only (named: op is no operator method, whose arguments a
+    # call passes by position: iface_kwcall), and no default (CPython passes nothing for one)
+    for j in range(1, len(m.params)):
+        if m.defaults[j].kind != "noann":
+            return f"{head}: its parameter '{m.params[j]}' has a default value, which a call that leaves it out would pass to {callee}, where CPython passes nothing and the callee takes its own default"
+        if j >= m.posonly and named:
+            return f"{head}: its parameter '{m.params[j]}' may be passed by keyword, which {callee} may not take by that name (declare the protocol's parameters positional-only, before /)"
+    return ""
+
+
+def same_default(a: Node, b: Node) -> bool:
+    # are default values a and b the same literal (a number, str, bool or None, as written)
+    if not is_const(a) or not is_const(b) or a.kind == "noann" or a.kind != b.kind or a.s != b.s:
+        return False
+    return a.kind != "unary" or (a.kids[0].kind == b.kids[0].kind and a.kids[0].s == b.kids[0].s)
 
 
 def operator_form(op: str, n: int) -> str:

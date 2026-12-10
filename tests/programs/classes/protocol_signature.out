@@ -1,0 +1,7 @@
+s10 True 0.5 None | t14 True 0.5 x | u19 False 1.5 None | 10
+big s100 True 0.5 None | big t101 True 0.5 x | big u103 False 1.5 None | 10
+tool s1-1 | tool t2-1 | tool u30 | -5
+['a', 'a1!'] ['bbb', 'b3!']
+logged 5
+[2, 5] [1, 50, 0] [2, 5]
+[exit 0]
