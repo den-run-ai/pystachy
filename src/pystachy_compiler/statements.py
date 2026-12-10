@@ -2102,6 +2102,7 @@ def gen_iterable(self, v: Val, msg: str = "TypeError: 'NoneType' object is not i
     # steps through or the iterator object it returns (obj_iterator); None raises msg; a dynamic
     # value the runtime's iterator over it (dyniter: dynamic.py)
     if v.t == "dyn":
+        self.dyn_object_only("iteration", [v])
         return Val(self.rt("pys_dyn_iter", "ptr", [f"ptr {v.v}"]), "dyniter")
     if self.value_union(self.rec_type(v.t)):
         # (a closed value union's: the list, dict or str its tag names, unions.py)

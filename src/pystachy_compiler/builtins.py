@@ -1475,6 +1475,10 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             v = Val(self.select(gt.v, Val(b.v, t), Val(old.v, t)), t)
             if self.list_id_kind(self.ctype("list", [t])) != 0:
                 v.idfrom = self.select(gt.v, self.dyn_id_box(b), self.dyn_id_box(old))
+            if t == "dyn" and (old.v in self.dyntested or old.v in self.dynints) and (b.v in self.dyntested or b.v in self.dynints):
+                # the result is one of two operands whose types an isinstance() test or a box
+                # established (dyn_object_only)
+                self.dyntested[v.v] = True
         return v
     elif (name == "sorted" or name == "list") and is_list(t):
         c = v.v if fresh else self.rt("pys_list_copy", "ptr", [f"ptr {v.v}"])
@@ -1513,6 +1517,7 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
     elif name == "list" and is_dict(t):
         return self.typed_list(Val(self.rt("pys_dict_keys", "ptr", [f"ptr {v.v}"]), self.ctype("list", [targs(t)[0]])), "" if resultsoft else want)
     elif name == "reversed" and t == "dyn":
+        self.dyn_object_only("reversed()", [v])
         return self.dyn_call(self.dyn_dispatcher("reversed", ["dyn"], "dyn", "__reversed__"), [v])
     elif name == "range" or name == "enumerate" or name == "zip" or name == "reversed":
         tuple_use = "tuple(), bytes(), " if name == "range" else "tuple() (with scalar or optional scalar items), bytes(), " if name == "reversed" else ""
@@ -2550,6 +2555,7 @@ def gen_as_list(self, v: Val, name: str, into: Val | None = None, kind: str = ""
     if v.t == "dyn":
         # (a dynamic value's items, as list() takes them: a fresh list of their boxes, or of the
         # strs they must be for str.join(): dynamic.py)
+        self.dyn_object_only("iteration", [v])
         fn = "pys_dyn_strs" if name == "join" else "pys_dyn_list"
         return Val(self.rt(fn, "ptr", [f"ptr {v.v}"], t="list[str]" if name == "join" else "list[dyn]"), "list[str]" if name == "join" else "list[dyn]")
     if v.t in self.nts:
@@ -2937,6 +2943,7 @@ def gen_iter_(self, args: list[Node]) -> Val:
         return Val("null", "None")
     v = self.unwrap(v, "TypeError: 'NoneType' object is not iterable")
     if v.t == "dyn":
+        self.dyn_object_only("iter()", [v])
         return self.dyn_call(self.dyn_dispatcher("iter", ["dyn"], "dyn", "__iter__"), [v])
     if is_gen(v.t):
         return v  # (a generator is its own iterator)

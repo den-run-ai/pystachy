@@ -51,6 +51,7 @@ def gen_enter(self, f: FnInfo, body: list[Node]) -> None:
     self.retann = f.node.kind == "def" and f.node.kids[1].kind != "noann"
     self.nn = {}
     self.dynints = {}
+    self.dyntested = {}
     self.selfname = ""
     self.uflags = f.uflags
     self.lflag = {}

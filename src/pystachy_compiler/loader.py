@@ -57,7 +57,7 @@ from src.pystachy_compiler.analysis import (
 )
 from src.pystachy_compiler.argparse_schema import lower_argparse, parser_import
 from src.pystachy_compiler.ctypes_schema import ctypes_import, lower_ctypes
-from src.pystachy_compiler.diagnostics import DYNFILES, FILES, FORCEDYN, INTFILES, INTSPANS, LINES, MODDUNDERS, RAW, STATICBOTH, STATICFILES, STATICPRAGMA, NeedHandlers, dynamic_pragma, fail, int_pragma, leading_pragma
+from src.pystachy_compiler.diagnostics import DYNFILES, FILES, FORCEDYN, INTFILES, INTSPANS, LINES, MODDUNDERS, OBJSTORE, RAW, STATICBOTH, STATICFILES, STATICPRAGMA, NeedHandlers, dynamic_pragma, fail, int_pragma, leading_pragma
 from src.pystachy_compiler.lexer import KEYWORDS, Lexer, host_text
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, LOCALS, LOCALWHY, NESTED, ORDERED, owner, short
@@ -2658,6 +2658,7 @@ def restore_tables(t: LoadedTables) -> None:
     ORDERED.update(t.ordered)
     DYNFILES.clear()
     DYNFILES.update(t.dynfiles)
+    OBJSTORE.clear()
     STATICFILES.clear()
     STATICFILES.update(t.staticfiles)
     INTFILES.clear()
@@ -2805,6 +2806,7 @@ class Loader:
         LOCALWHY.clear()
         ORDERED.clear()
         DYNFILES.clear()
+        OBJSTORE.clear()
         STATICFILES.clear()
         INTFILES.clear()
         INTSPANS.clear()
