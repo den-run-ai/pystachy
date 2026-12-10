@@ -54,7 +54,7 @@ specs.OP_ENTRY specs.OP_MIN specs.OP_MAX specs.OP_LABELS specs.OP_FIELDS specs.O
 specs.OP_OPERAND_TYPES specs.OP_RESULT_TYPE specs.TYPE_CLASSES specs.TYPE_VIEWS specs.CAST_KINDS ircheck.VTUPLE_ELEMS utils.RT_VARS ircheck.CONSTRAINT_PARTS ircheck.OP_KINDS
 specs.FXBIT specs.RUNTIME specs.NARROWED specs.PATH_OPS specs.READ_HELPERS specs.INT_HELPERS specs.RTDATA specs.RTRECORDS specs.RTSYM
 structs.STRUCT_FNS structs.NATIVE_SIZES structs.STANDARD_SIZES
-syntax.DCOPTS syntax.EXPRNAMES syntax.STARTS syntax.CMPOPS syntax.AUGOPS syntax.BINOPS syntax.NOKIDS
+syntax.DCOPTS syntax.EXPRNAMES syntax.STARTS syntax.CMPOPS syntax.AUGOPS syntax.BINOPS syntax.NOKIDS syntax.LEAVES
 unions.ANNTYPES utils.DECRUNS
 """.split())
 
@@ -118,6 +118,8 @@ RETAINED = {
     "ir.ADDRESSES": "process-lifetime memo of address types; entry t is always '&' + t",
     "ircheck.INNERS": "process-lifetime memo of the types-column constraints' inner parts of types, a pure function of both",
     "ircheck.FIXED_TUPLES": "process-lifetime memo of fixed tuple types; entry t is always whether t is one, a pure function of t",
+    # One object per spelling (#1181): the compiler compares spellings by value, never by identity.
+    "syntax.SHARED": "process-lifetime memo of the spellings that trees and IR keep; entry s is always s",
 }
 # Retained means observed policy, not proof that retaining semantic state is safe.
 # Keep #767 open for those contracts and for indirect mutation/alias effects.
@@ -177,6 +179,7 @@ WRITERS = {
     "ir.ADDRESSES": {"ir.address_type"},
     "ircheck.INNERS": {"ircheck.constraint_inner"},
     "ircheck.FIXED_TUPLES": {"ircheck.fixed_tuple"},
+    "syntax.SHARED": {"syntax.shared"},
 }
 # Reviewed locals that alias a shared sentinel the conservative alias scan cannot prove
 # unwritten: none now (gen_verify collects successors in a list of its own, #1644).

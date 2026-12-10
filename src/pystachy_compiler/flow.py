@@ -723,8 +723,8 @@ def walrus_ran(e: Node, out: dict[str, bool]) -> None:
         out[e.s] = True
         return
     n = 1 if k == "boolop" or k == "ifexp" else 2 if k == "cmp" else len(e.kids)
-    for c in e.kids[:n]:
-        walrus_ran(c, out)
+    for j in range(min(n, len(e.kids))):  # (not e.kids[:n], a list made at each of the tree's nodes: #1181)
+        walrus_ran(e.kids[j], out)
 
 
 def walrus_true(e: Node, out: dict[str, bool]) -> None:

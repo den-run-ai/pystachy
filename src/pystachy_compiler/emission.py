@@ -9,6 +9,7 @@ from src.pystachy_compiler.ircheck import CONSTRAINT_PARTS, held_none, native_ty
 from src.pystachy_compiler.ir import slot_register
 from src.pystachy_compiler.specs import NONE_ITEM, NONEVAR, OP_OPERAND_TYPES, OP_RESULT_TYPE, OP_TEMPS
 from src.pystachy_compiler.frames import Frame
+from src.pystachy_compiler.syntax import shared
 from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, Val, tmpname, one_num, value_definitions
 from src.pystachy_compiler.specs import BIGOPT, CHECKED, EMPTYFS, LIST_READS, LIST_WRITES, NARROWED, PATH_OPS, RTL, RTPTR, RTRECORDS, RTSYM, STR_HEADER_SIZE, TEXT_OPS
 from src.pystachy_compiler.unions import FLOATAT, MEMBERAT
@@ -264,6 +265,11 @@ def gen_add(self, i: Ins) -> None:
     if self.term:
         self.place(self.label())
     i.line = self.line
+    i.t = shared(i.t)  # (the function's IR keeps these until lowering: syntax.SHARED)
+    i.s = shared(i.s)
+    for a in i.a:
+        a.t = shared(a.t)
+        a.v = shared(a.v)
     if i.op in PATH_OPS:
         self.path_event(i, PATH_OPS[i.op])  # (what a narrowed attribute path's facts do not outlast: unions.py)
     self.blk.code.append(i)
