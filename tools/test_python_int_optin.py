@@ -91,17 +91,20 @@ class ReportTests(unittest.TestCase):
 
 
 class MainTests(unittest.TestCase):
-    def run_main(self, tmp, results, base=None, corpus=None, extra=()):
-        # main over a corpus of two cases whose JIT results are given, without a compiler
+    def run_main(self, tmp, results, base=None, corpus=None, extra=(), graph=""):
+        # main over a corpus of two cases whose JIT results are given, without a compiler (with
+        # --graph graph where it is not "")
         report = Path(tmp) / "report.json"
+        extra = [*extra, "--graph", graph] if graph else extra
         args = ["--report", str(report), "--compiler", "true", "--modes", "jit", *extra]
         if base is not None:
-            (Path(tmp) / "base.json").write_text(json.dumps({"schema": 1, "results": [
+            (Path(tmp) / "base.json").write_text(json.dumps({"schema": 1, **({"graph": graph} if graph else {}), "results": [
                 {"case": case, "mode": "jit", "result": result, "diagnostic": ""} for case, result in base.items()]}))
             args += ["--compare", str(Path(tmp) / "base.json")]
 
-        def one(case, root, overlay, temp, compiler, modes, timeout, allowed, oracle):
+        def one(case, root, overlay, temp, compiler, modes, timeout, allowed, oracle, setting):
             self.assertEqual((allowed, modes, oracle), ({}, ["jit"], dynany_optin.recorded))
+            self.assertEqual(setting, sweep.GRAPHS[graph] if graph else "")
             return {"case": case, "oracle": True,
                     "results": [{"case": case, "mode": "jit", "result": results[case], "diagnostic": ""}]}
         with mock.patch.object(sweep.optin, "programs", side_effect=corpus or [[A, B], [A, B]]), \
@@ -112,7 +115,7 @@ class MainTests(unittest.TestCase):
              mock.patch.object(sweep, "python_ok", return_value=True), \
              mock.patch("sys.stdout"):
             status = sweep.main(args)
-        self.assertEqual(prepare.call_args.args[3], sweep.PRAGMA)
+        self.assertEqual(prepare.call_args.args[3], None if graph else sweep.PRAGMA)
         return status, json.loads(report.read_text())
 
     def test_report_counts_every_check(self):
@@ -135,6 +138,21 @@ class MainTests(unittest.TestCase):
             self.assertEqual(self.run_main(tmp, {A: "pass", B: "pass"}, corpus=[[A, B], [A]])[0], 1)
             with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
                 self.run_main(tmp, {}, extra=["--cases", "tests/programs/x/c.py"])
+
+    def test_graph_scope_sets_the_setting_and_keeps_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for graph in sweep.GRAPHS:
+                with self.subTest(graph=graph):
+                    status, report = self.run_main(tmp, {A: "pass", B: "fail"}, graph=graph)
+                    self.assertEqual((status, report["graph"], report["pragma"]), (0, graph, ""))
+                    self.assertEqual(sweep.checks(report, graph), {(A, "jit"): "pass", (B, "jit"): "fail"})
+                    with self.assertRaises(ValueError):
+                        sweep.checks(report)
+                    self.assertEqual(self.run_main(tmp, {A: "fail", B: "pass"}, base={A: "pass", B: "fail"}, graph=graph)[0], 1)
+            # (a base of another scope is no comparison)
+            (Path(tmp) / "entry.json").write_text(json.dumps({"schema": 1, "results": []}))
+            with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+                sweep.main(["--report", str(Path(tmp) / "r.json"), "--graph", "user", "--compare", str(Path(tmp) / "entry.json")])
 
     def test_invalid_settings(self):
         for extra in (["--jobs", "0"], ["--timeout", "0"], ["--modes", "jit", "jit"]):
