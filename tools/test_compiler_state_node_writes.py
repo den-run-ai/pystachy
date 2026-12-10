@@ -17,7 +17,7 @@ from pathlib import Path
 from check_node_writes import ROOT, read_sources, validate_sources
 
 sys.path.insert(0, str(ROOT))
-from src.pystachy_compiler import syntax
+from src.pystachy_compiler import syntax, utils
 from src.pystachy_compiler.syntax import Node, mk
 
 # Compile PROGRAM hosted, fingerprinting the loaded modules after each load, at each mark A (where
@@ -150,6 +150,28 @@ class NodeWriteTests(unittest.TestCase):
         self.assertEqual((n.kind, n.s, list(n.kids), n.kids, a.chk, a.mchk, a.memo), before)
         self.assertIs(n.kids, before[3])
         self.assertEqual(syntax.WRITES, [])
+
+    def test_a_leaf_grows_a_list_of_its_own(self):
+        # leaves share NOKIDS (#1181); add_kid gives one a list of its own, logged and undone,
+        # and a node of another kind keeps the list it was made with
+        a, b = mk("name", "a", 1, []), mk("str", "b", 1, [])
+        kids: list[Node] = []
+        c = mk("call", "", 1, kids)
+        self.assertIs(a.kids, syntax.NOKIDS)
+        self.assertIs(b.kids, syntax.NOKIDS)
+        self.assertIs(c.kids, kids)
+        self.assertIs(syntax.mk("name", "a", 1, [b]).kids[0], b)
+        syntax.WRITING[0] = True
+        try:
+            syntax.add_kid(a, b)
+            self.assertEqual((a.kids, syntax.NOKIDS, b.kids), ([b], [], []))
+            syntax.undo_writes()
+        finally:
+            syntax.WRITING[0] = False
+        self.assertIs(a.kids, syntax.NOKIDS)
+        syntax.add_kid(a, b)  # (outside an attempt too)
+        self.assertEqual((a.kids, syntax.NOKIDS), ([b], []))
+        self.assertIs(utils.clone(b).kids, syntax.NOKIDS)
 
     def test_writes_are_not_logged_outside_an_attempt(self):
         n = Node("pass", "", 1, [])
