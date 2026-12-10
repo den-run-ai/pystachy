@@ -2723,7 +2723,8 @@ def gen_admission_back(self, line: int, writes: int, reads: list[int]) -> None:
     # scans for callable items' joins, none in an attempt that started with no inferred fact),
     # whether storage annotated object holds Dyn boxes (OBJSTORE, which its annotations set:
     # gen_ann; reads[3], its size there), and
-    # its fields as a new Gen has them, as nothing before admission writes these. It keeps
+    # its fields as a new Gen has them, as nothing before admission writes these (templates under
+    # ordinary classes, tbases, included: subclass_problem's template_under). It keeps
     # hierarchies and admitted_named, which it added to. tools/compiler_state_backout.py --admit
     # --state checks over the corpus that this is everything admission changes
     undo_writes_to(writes)
@@ -2742,6 +2743,7 @@ def gen_admission_back(self, line: int, writes: int, reads: list[int]) -> None:
     self.cmexit = -1
     self.cstores = {}
     self.tmpl = {}
+    self.tbases = {}
     self.unsupported = {}
     self.deferred_hierarchies = {}
     self.bsubn = {}
