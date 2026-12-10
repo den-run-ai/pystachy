@@ -100,6 +100,7 @@ class Heap:
 
     def __init__(self, records):
         self.records = {name: spec.split() for name, spec in records.items()}
+        self.module = None  # (runtime.py, loaded, whose functions _rt.fn names: CSide.install)
         self.reset()
 
     def reset(self):
@@ -111,6 +112,8 @@ class Heap:
         self.strs = {}
         self.allocated = 0
         self.code = {}  # (an address that _rt.call calls -> the Python function a test put there)
+        self.statics = {}  # (runtime.py's statics, _rt.static: name -> its word)
+        self.fns = {}  # (and the addresses of its functions, _rt.fn: name -> the address)
 
     # ---- addresses
     def P(self, addr):
@@ -401,6 +404,20 @@ def primitives(heap):
     def null(x):
         return x is None or (isinstance(x, Ptr) and x.addr == 0)
 
+    def static(name):
+        # a word of runtime.py's own, zero at first, which each function naming it shares
+        if name not in heap.statics:
+            heap.statics[name] = heap.P(heap.static([0], "static " + name))
+        return heap.statics[name]
+
+    def fn(name):
+        # the address of runtime.py's function name, which C code calls (an unwind action)
+        if not name.startswith("pys_") or heap.module is None or not callable(getattr(heap.module, name, None)):
+            raise Fault(f"_rt.fn of {name!r}, which runtime.py does not define")
+        if name not in heap.fns:
+            heap.fns[name] = heap.function(getattr(heap.module, name), name)
+        return heap.fns[name]
+
     def call(f, *args):
         # the code at f, which runtime.py calls with ints as C calls an I (*)(I, ...)
         fn = heap.code.get(heap.of(f))
@@ -412,7 +429,7 @@ def primitives(heap):
 
     out = dict(nil=nil, ptr=ptr, addr=addr, ref=ref, as_str=as_str, word=word, put=put, byte_at=byte_at, put_byte=put_byte,
                i32_at=i32_at, put_i32=put_i32, at=at, offset=offset, get=get, getp=getp, setp=setp, field=field, sizeof=sizeof,
-               move=move, cpy=cpy, fill=fill, cmp=cmp, null=null, local=local, words=words, call=call)
+               move=move, cpy=cpy, fill=fill, cmp=cmp, null=null, local=local, words=words, call=call, static=static, fn=fn)
     out["set"] = set_
     return out
 
@@ -519,6 +536,9 @@ class CSide:
         self.keyeqs = 0  # the keys that the dict probes compared by the walks (DICT_KEYEQ)
         self.generic_hashes = 0  # and the keys hashed by their class (DICT_HASH_GENERIC)
         self.dtypes = {}  # the DynTypes of the boxes that rtcheck makes, made at their first use
+        self.eh = 1      # the program has try or with (pys_rt_eh)
+        self.unwind = []  # the unwind actions registered: (the code's address, its argument)
+        self.pushed = 0  # (and how many were ever)
 
     # ---- raw words
     def w(self, addr):
@@ -1038,6 +1058,27 @@ class CSide:
     def pys_ffloordiv(self, a, b):
         return a // b
 
+    def pys_rt_eh(self):
+        return self.eh
+
+    def pys_unwind_push(self, fn, arg):
+        if self.heap.of(fn) not in self.heap.code:
+            raise Fault(f"an unwind action at {self.heap.of(fn):#x}, which holds no function")
+        self.unwind.append((self.heap.of(fn), arg))
+        self.pushed += 1
+
+    def pys_unwind_pop(self):
+        if not self.unwind:
+            raise Fault("pys_unwind_pop with no unwind action")
+        self.unwind.pop()
+
+    def unwind_to(self, mark):
+        # what a try whose mark is mark runs when a raise reaches it: the actions since, the latest
+        # first, each popped before it runs (runtime.c's unwind_to)
+        while len(self.unwind) > mark:
+            at, arg = self.unwind.pop()
+            self.heap.code[at](arg)
+
     def pys_fmod(self, a, b):
         return a % b
 
@@ -1062,11 +1103,12 @@ class CSide:
              "pys_float_str "
              "pys_dyn_float pys_rt_dyntype_dict pys_rt_dyn_bool pys_fpow pys_ffloordiv pys_fmod pys_round_n "
              "pys_mpz_binop pys_mpz_unary pys_mpz_shift pys_mpz_pow pys_mpz_bit_length pys_mpz_from_int "
-             "pys_mpz_from_str pys_mpz_str").split()
+             "pys_mpz_from_str pys_mpz_str pys_rt_eh pys_unwind_push pys_unwind_pop").split()
 
     def install(self, module):
         # give module (runtime.py, loaded) these in place of its declarations
         self.rt = module
+        self.heap.module = module
         for name in self.NAMES:
             if not hasattr(module, name):
                 raise Fault(f"runtime.py declares no {name}")

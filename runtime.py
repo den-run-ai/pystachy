@@ -5263,27 +5263,85 @@ def pys_vtuple_list(t: _rt.Ptr) -> _rt.Ptr:
 # sort fail afterwards. Items can exist only in the merge buffer while a comparison runs the
 # collector: the buffer's address is a word of the sort's state in its frame, which merge_at,
 # a call of its own, keeps in memory. A comparison that raises into a try leaves the list with
-# all its items, in the order reached, as in CPython: runtime.c's unwind action (sort_undo, whose
-# record pys_rt_sort_guard makes) copies back the items that are only in the buffer, from where
-# the merge noted them last (pys_rt_sort_note, before each comparison that may raise), undoes
-# reverse='s reversal and gives the list its array back. The merges that note are separate
-# copies (keep), which only a program with try or with calls: one without them keeps its sort.
+# all its items, in the order reached, as in CPython: an unwind action (pys_rt_sort_undo, whose
+# record sort_guard makes) copies back the items that are only in the buffer, from where the
+# merge noted them last (sort_note, before each comparison that may raise), undoes reverse='s
+# reversal and gives the list its array back. The record is on the heap, so that the action can
+# run when the sort's frame is gone, and the merges find it in a static (keep_u). The merges that
+# note are separate copies (keep), which only a program with try or with calls: one without them
+# keeps its sort, and makes no record.
 # The sort's state is words in its frame: 0 the merge buffer, 1 its size, 2 min_gallop, 3 the
 # pending runs, 4 the items; from 5, each run's start, length and powersort power. Item kinds
 # whose comparison is inline: 1 int or bool, 2 float, 3 str, 4 object; 0 any other (opv).
 
 
+# What it takes from runtime.c: whether the program has try or with (pys_rt_eh), and the stack of
+# unwind actions that a raise into a try runs, the latest first (pys_unwind_push, which a frame
+# left another way forgets: pys_unwind_pop)
 def pys_rt_eh() -> int: ...
-def pys_rt_sorting() -> _rt.Ptr: ...
-def pys_rt_keep_u() -> _rt.Ptr: ...
-def pys_rt_set_keep_u(u: _rt.Ptr) -> None: ...
-def pys_rt_sort_guard(l: _rt.Ptr, a: _rt.Ptr, n: int, cap: int, rev: int) -> _rt.Ptr: ...
-def pys_rt_sort_note(dst: _rt.Ptr, src: _rt.Ptr, k: int) -> None: ...
-def pys_rt_sort_noted() -> None: ...
+def pys_unwind_push(fn: _rt.Ptr, arg: _rt.Ptr) -> None: ...
 def pys_unwind_pop() -> None: ...
-def pys_rt_taken_records(t: _rt.Ptr, p: _rt.Ptr) -> None: ...
-def pys_list_take(l: _rt.Ptr) -> _rt.Ptr: ...
-def pys_list_give(t: _rt.Ptr) -> None: ...
+
+
+# The sentinel that a list's items are while it is sorted: a static word, whose address only matters
+@_rt.inline
+def sorting() -> _rt.Ptr:
+    return _rt.static("sorting")
+
+
+# The Undo record of the sort running, null if it needs none (keep_u: a comparison may sort another
+# list), set only in a program with try or with. Its words: 0 the list, 1 its item array, 2 its
+# length, 3 its capacity, 4 reverse=; 5 where the items noted go back, 6 where they are, 7 their
+# count (0: every item is in the array); 8 the Undo of the sort it runs in. The static is not
+# scanned: the sort's frame, then the unwind action, holds the record
+@_rt.inline
+def keep_u() -> _rt.Ptr:
+    return _rt.ptr(_rt.word(_rt.static("keep_u"), 0))
+
+
+@_rt.inline
+def set_keep_u(u: _rt.Ptr) -> None:
+    _rt.put(_rt.static("keep_u"), 0, _rt.addr(u))
+
+
+def sort_guard(l: _rt.Ptr, a: _rt.Ptr, n: int, cap: int, rev: int) -> _rt.Ptr:
+    # the Undo of a sort whose comparisons may raise into a try, with its unwind action
+    u = pys_alloc(72)
+    _rt.put(u, 0, _rt.addr(l))
+    _rt.put(u, 1, _rt.addr(a))
+    _rt.put(u, 2, n)
+    _rt.put(u, 3, cap)
+    _rt.put(u, 4, rev)
+    _rt.put(u, 7, 0)
+    _rt.put(u, 8, _rt.addr(keep_u()))
+    pys_unwind_push(_rt.fn("pys_rt_sort_undo"), u)
+    return u
+
+
+@_rt.unchecked
+def pys_rt_sort_undo(u: _rt.Ptr) -> None:
+    # the unwind action of a sort whose comparison raised into a try (sort_guard). It does not raise
+    n = _rt.word(u, 2)
+    a = _rt.ptr(_rt.word(u, 1))
+    if _rt.word(u, 7) != 0:
+        _rt.cpy(_rt.ptr(_rt.word(u, 5)), _rt.ptr(_rt.word(u, 6)), _rt.word(u, 7) * 8)
+    if _rt.word(u, 4) != 0:
+        rev_words(a, n)
+    l = _rt.ptr(_rt.word(u, 0))
+    _rt.set(l, "List.len", n)
+    _rt.set(l, "List.cap", _rt.word(u, 3))
+    _rt.setp(l, "List.a", a)
+    _rt.put(_rt.static("keep_u"), 0, _rt.word(u, 8))
+
+
+@_rt.inline
+def sort_note(dst: _rt.Ptr, src: _rt.Ptr, k: int) -> None:
+    # before a comparison that may raise: the k items at src, which belong at dst, are in the
+    # merge buffer alone
+    u = keep_u()
+    _rt.put(u, 5, _rt.addr(dst))
+    _rt.put(u, 6, _rt.addr(src))
+    _rt.put(u, 7, k)
 
 
 @_rt.inline
@@ -5452,7 +5510,7 @@ def merge_lo(ms: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, a: _rt.Ptr, na: int, 
             while True:
                 # the others by branches, which let the CPU fetch their data early
                 if keep:
-                    pys_rt_sort_note(_rt.at(a, di), _rt.at(t, pi), na)
+                    sort_note(_rt.at(a, di), _rt.at(t, pi), na)
                 if islt(kind, d, cls, _rt.word(a, bi), _rt.word(t, pi)):
                     _rt.put(a, di, _rt.word(a, bi))
                     di += 1
@@ -5483,7 +5541,7 @@ def merge_lo(ms: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, a: _rt.Ptr, na: int, 
             mg -= 1 if mg > 1 else 0
             _rt.put(ms, 2, mg)
             if keep:
-                pys_rt_sort_note(_rt.at(a, di), _rt.at(t, pi), na)
+                sort_note(_rt.at(a, di), _rt.at(t, pi), na)
             k = gallop(kind, d, cls, _rt.word(a, bi), _rt.at(t, pi), na, 0, True)
             ac = k
             if k != 0:
@@ -5505,7 +5563,7 @@ def merge_lo(ms: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, a: _rt.Ptr, na: int, 
                 end = 1
                 break
             if keep:
-                pys_rt_sort_note(_rt.at(a, di), _rt.at(t, pi), na)
+                sort_note(_rt.at(a, di), _rt.at(t, pi), na)
             k = gallop(kind, d, cls, _rt.word(t, pi), _rt.at(a, bi), nb, 0, False)
             bc = k
             if k != 0:
@@ -5574,7 +5632,7 @@ def merge_hi(ms: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, a: _rt.Ptr, na: int, 
         else:
             while True:
                 if keep:
-                    pys_rt_sort_note(_rt.at(a, di - nb), t, nb)
+                    sort_note(_rt.at(a, di - nb), t, nb)
                 if islt(kind, d, cls, _rt.word(t, bi - 1), _rt.word(a, ai - 1)):
                     di -= 1
                     ai -= 1
@@ -5604,7 +5662,7 @@ def merge_hi(ms: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, a: _rt.Ptr, na: int, 
             mg -= 1 if mg > 1 else 0
             _rt.put(ms, 2, mg)
             if keep:
-                pys_rt_sort_note(_rt.at(a, di - nb), t, nb)
+                sort_note(_rt.at(a, di - nb), t, nb)
             k = na - gallop(kind, d, cls, _rt.word(t, bi - 1), a, na, na - 1, True)
             ac = k
             if k != 0:
@@ -5623,7 +5681,7 @@ def merge_hi(ms: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, a: _rt.Ptr, na: int, 
                 end = 2
                 break
             if keep:
-                pys_rt_sort_note(_rt.at(a, di - nb), t, nb)
+                sort_note(_rt.at(a, di - nb), t, nb)
             k = nb - gallop(kind, d, cls, _rt.word(a, ai - 1), t, nb, nb - 1, False)
             bc = k
             if k != 0:
@@ -5693,9 +5751,9 @@ def merge_at(ms: _rt.Ptr, items: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, i: in
     nb = gallop(kind, d, cls, _rt.word(a, na - 1), _rt.at(a, na), nb, nb - 1, False)
     if nb == 0:
         return
-    if pys_rt_eh() != 0 and not _rt.null(pys_rt_keep_u()):
+    if pys_rt_eh() != 0 and not _rt.null(keep_u()):
         merge_keep(ms, kind, d, cls, a, na, nb)
-        pys_rt_sort_noted()  # (every item is in the array again)
+        _rt.put(keep_u(), 7, 0)  # (every item is in the array again)
     elif na <= nb:
         merge_lo(ms, kind, d, cls, a, na, nb, False)
     else:
@@ -5939,14 +5997,14 @@ def pys_rt_sort_items(l: _rt.Ptr, d: str, reverse: int) -> None:
     _rt.put(ms, 4, n)
     eh = pys_rt_eh()
     u = _rt.nil()
-    outer = pys_rt_keep_u()
+    outer = keep_u()
     if eh != 0 and n > 1 and (kind == 4 or kind == 0):
-        u = pys_rt_sort_guard(l, a, n, cap, 1 if reverse != 0 else 0)  # (a comparison may raise into a try)
+        u = sort_guard(l, a, n, cap, 1 if reverse != 0 else 0)  # (a comparison may raise into a try)
     if eh != 0:
-        pys_rt_set_keep_u(u)
+        set_keep_u(u)
     _rt.set(l, "List.len", 0)
     _rt.set(l, "List.cap", 0)
-    _rt.setp(l, "List.a", pys_rt_sorting())
+    _rt.setp(l, "List.a", sorting())
     if n > 1:
         if reverse != 0:
             rev_words(a, n)  # (reverse=True: reverse, sort stably, reverse back)
@@ -5980,10 +6038,10 @@ def pys_rt_sort_items(l: _rt.Ptr, d: str, reverse: int) -> None:
         if reverse != 0:
             rev_words(a, n)
     if eh != 0:
-        pys_rt_set_keep_u(outer)
+        set_keep_u(outer)
         if not _rt.null(u):
             pys_unwind_pop()
-    if _rt.addr(_rt.getp(l, "List.a")) != _rt.addr(pys_rt_sorting()):
+    if _rt.addr(_rt.getp(l, "List.a")) != _rt.addr(sorting()):
         # (items added meanwhile are dropped, as in CPython)
         if eh != 0:
             _rt.set(l, "List.len", n)
@@ -6006,7 +6064,7 @@ def pys_list_keyed(l: _rt.Ptr, keys: _rt.Ptr, taken: int) -> _rt.Ptr:
     # sorts by the descriptor K followed by the keys' (opv compares two records' first slots),
     # so that the sort makes CPython's comparisons, in its order; the values go back in the
     # records' order (pys_list_unkey). xs.sort(key=f) gives its items up while compiled code
-    # calls f on each (pys_list_take, runtime.c's, with the unwind action that gives them back).
+    # calls f on each (pys_list_take, with the unwind action that gives them back).
     # A list of numbers with identities sorts through the same records, its items their own keys,
     # so each box moves with its number
     if not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0:
@@ -6028,7 +6086,7 @@ def pys_list_keyed(l: _rt.Ptr, keys: _rt.Ptr, taken: int) -> _rt.Ptr:
         _rt.put(_rt.getp(p, "List.a"), i, _rt.addr(_rt.at(r, width * i)))
     _rt.set(p, "List.len", n)
     if taken != 0:
-        pys_rt_taken_records(l, p)  # (l is what pys_list_take returned)
+        _rt.put(taken_words(l), 1, _rt.addr(p))  # (l is what pys_list_take returned)
     return p
 
 
@@ -6040,6 +6098,59 @@ def pys_list_unkey(l: _rt.Ptr, p: _rt.Ptr) -> None:
         _rt.put(_rt.getp(l, "List.a"), i, _rt.word(rec, 1))
         if not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0:
             _rt.put(_rt.getp(l, "List.ids"), i + 1, _rt.word(rec, 2))
+
+
+# xs.sort(key=f) gives its items up while compiled code calls f on each (pys_list_take), as
+# CPython's list does: it looks empty meanwhile, a change to it makes the sort fail afterwards
+# (pys_list_give), and a raise gives it its items back (pys_rt_untake, the unwind action): as they
+# were if a key call raised, else in the order the sort reached when a comparison raised. A list
+# of numbers with identity companions sorts through the same records and take/give, its items
+# being their own keys, so each box moves with its number. What take returns is a List of the
+# items, then two words: the list that gave them up, and the records that sort them (0 until
+# pys_list_keyed makes them)
+@_rt.inline
+def taken_words(t: _rt.Ptr) -> _rt.Ptr:
+    return _rt.offset(t, _rt.sizeof("List"))
+
+
+def pys_list_take(l: _rt.Ptr) -> _rt.Ptr:
+    t = pys_alloc(_rt.sizeof("List") + 16 - 1)  # (the allocator adds its byte of slack)
+    _rt.set(t, "List.len", _rt.get(l, "List.len"))
+    _rt.set(t, "List.cap", _rt.get(l, "List.cap"))
+    _rt.setp(t, "List.a", _rt.getp(l, "List.a"))
+    _rt.setp(t, "List.ids", _rt.getp(l, "List.ids"))
+    _rt.put(taken_words(t), 0, _rt.addr(l))
+    _rt.put(taken_words(t), 1, 0)
+    if not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0:
+        _rt.setp(l, "List.ids", pys_rt_empty_identity(_rt.word(_rt.getp(l, "List.ids"), 0)))
+    _rt.set(l, "List.len", 0)
+    _rt.set(l, "List.cap", 0)
+    _rt.setp(l, "List.a", sorting())
+    if pys_rt_eh() != 0:
+        pys_unwind_push(_rt.fn("pys_rt_untake"), t)
+    return t
+
+
+def pys_rt_untake(t: _rt.Ptr) -> None:
+    # the items back into the list that gave them up, in the records' order once there are records
+    # (the unwind action of pys_list_take, and the end of pys_list_give). It does not raise
+    if _rt.word(taken_words(t), 1) != 0:
+        pys_list_unkey(t, _rt.ptr(_rt.word(taken_words(t), 1)))
+    l = _rt.ptr(_rt.word(taken_words(t), 0))
+    _rt.set(l, "List.len", _rt.get(t, "List.len"))
+    _rt.set(l, "List.cap", _rt.get(t, "List.cap"))
+    _rt.setp(l, "List.a", _rt.getp(t, "List.a"))
+    _rt.setp(l, "List.ids", _rt.getp(t, "List.ids"))
+
+
+def pys_list_give(t: _rt.Ptr) -> None:
+    # the items back after a sort by key=: a list changed meanwhile drops what was added, as in CPython
+    changed = _rt.addr(_rt.getp(_rt.ptr(_rt.word(taken_words(t), 0)), "List.a")) != _rt.addr(sorting())
+    if pys_rt_eh() != 0:
+        pys_unwind_pop()
+    pys_rt_untake(t)
+    if changed:
+        raise ValueError("list modified during sort")
 
 
 # ---- lists made of a range and of a bytes

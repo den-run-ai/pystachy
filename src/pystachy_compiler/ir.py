@@ -140,7 +140,8 @@ def operand_kind(v: str) -> int:
 
 class Data:
     # Immutable module data: string bytes, callable/exception references, constant tuple slots
-    # (whose type its text is), or pointer-free scalar slots copied into fresh lists.
+    # (whose type its text is), or pointer-free scalar slots copied into fresh lists; and runtime
+    # mode's statics, a word each that its functions write (_rt.static).
     # LLVM's concrete layout and declaration syntax belong to lower_module.
     def __init__(self, kind: str, name: str):
         self.kind = kind

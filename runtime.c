@@ -2552,80 +2552,20 @@ I pys_list_find_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind);
 I pys_list_index_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind, I st, I en);
 I pys_list_count_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind);
 void pys_list_remove_identity(List *l, I v, Dyn *id, Str *d, Str *vd, I kind);
-static void rev(I *a, I n) { for (I i = 0, j = n - 1; i < j; i++, j--) { I t = a[i]; a[i] = a[j]; a[j] = t; } }
 void pys_list_reverse(List *l);                /* runtime.py's */
 /* list.sort is runtime.py's: CPython 3.13's timsort, ported so that it makes CPython's sequence of
-   comparisons (see its comment there). What it takes from here: whether the program has try or with
-   (eh), the sentinel that a list's items are while it is sorted, and the unwind action that a
-   comparison raising into a try runs. That action (sort_undo) copies back the items that are only
-   in the merge buffer, from where the merge noted them last (pys_rt_sort_note, before each
-   comparison that may raise), undoes reverse='s reversal and gives the list its array back. What it
-   needs is in a record on the heap (Undo), so that it can run when the sort's frame is gone, and
-   the merges find it in a static (keep_u): a program without try or with makes none, and its sort
-   calls none of these. So do take/give with their unwind action (untake). */
-typedef struct Undo {                               /* for sort_undo: the list, its item array, length, */
-  List *l; I *a, n, cap; int rev;                   /* capacity and reverse=; the notes fs[:fn], the */
-  I *fd, *fs, fn;                                   /* items only in the buffer, and fd, where they go back; */
-  struct Undo *outer;                               /* keep_u when the sort began */
-} Undo;
-/* GC_NO_ROOT(keep_u): points to the active sort frame; its stack/unwind action roots the values. */
-static Undo *keep_u;                                /* the Undo of the sort running (a comparison may sort */
-                                                    /* another list), NULL if it needs none; set only when eh */
-static I sorting[1];                                /* the items of a list while it is being sorted */
-static void sort_undo(void *p) {
-  Undo *u = p;
-  if (u->fn) memcpy(u->fd, u->fs, u->fn * 8);
-  if (u->rev) rev(u->a, u->n);
-  u->l->len = u->n; u->l->cap = u->cap; u->l->a = u->a;
-  keep_u = u->outer;
-}
+   comparisons (see its comment there), with the unwind actions that give a list its items back
+   when a comparison or a key= call raises into a try (pys_rt_sort_undo, pys_rt_untake). What it
+   takes from here: whether the program has try or with (eh), and the stack of unwind actions
+   (pys_unwind_push and pys_unwind_pop, below) */
 I pys_rt_eh(void) { return eh; }
-I *pys_rt_sorting(void) { return sorting; }
-Undo *pys_rt_keep_u(void) { return keep_u; }
-void pys_rt_set_keep_u(Undo *u) { keep_u = u; }
-Undo *pys_rt_sort_guard(List *l, I *a, I n, I cap, I rev) {   /* the Undo of a sort whose comparisons may raise */
-  Undo *u = pys_alloc(sizeof(Undo));
-  u->l = l; u->a = a; u->n = n; u->cap = cap; u->rev = rev != 0; u->outer = keep_u;
-  unwind_push(sort_undo, u);
-  return u;
-}
-void pys_rt_sort_note(I *dst, I *src, I k) { Undo *u = keep_u; u->fd = dst; u->fs = src; u->fn = k; }
-void pys_rt_sort_noted(void) { keep_u->fn = 0; }   /* every item is in the array again */
-void pys_list_sort_r(List *l, Str *d, I reverse);   /* runtime.py's, as the four below */
+void pys_list_sort_r(List *l, Str *d, I reverse);   /* runtime.py's, as the six below */
 void pys_rt_sort_items(List *l, Str *d, I reverse);   /* its timsort of items without a companion */
 void pys_list_sort(List *l, Str *d);
 List *pys_list_keyed(List *l, List *keys, I taken);
 void pys_list_unkey(List *l, List *p);
-List *pys_list_take(List *l);
+List *pys_list_take(List *l);   /* (xs.sort(key=f): the items given up while f runs) */
 void pys_list_give(List *t);
-/* key= sorts records of the keys and the items (runtime.py's pys_list_keyed). xs.sort(key=f) gives
-   its items up while compiled code calls f on each (pys_list_take), as CPython's list does: it
-   looks empty meanwhile, a change to it makes the sort fail afterwards (pys_list_give), and a raise
-   gives it its items back (untake): as they were if a key call raised, else in the order the sort
-   reached when a comparison raised. A list of numbers with identity companions sorts through the
-   same records and take/give, its items being their own keys, so each box moves with its number */
-typedef struct { List t; List *l, *p; } Taken;     /* the items l gave up, and the records sorting them */
-static void untake(void *p) {
-  Taken *k = p;
-  if (k->p) pys_list_unkey(&k->t, k->p);
-  k->l->len = k->t.len; k->l->cap = k->t.cap; k->l->a = k->t.a; k->l->ids = k->t.ids;
-}
-List *pys_list_take(List *l) {
-  Taken *k = pys_alloc(sizeof(Taken) - 1);   /* the allocator adds its slack byte */
-  k->t = *l; k->l = l; k->p = 0;
-  if (l->ids && opt_in()) l->ids = empty_identity(l->ids[0]);
-  l->len = l->cap = 0; l->a = sorting;
-  if (eh) unwind_push(untake, k);
-  return &k->t;
-}
-void pys_rt_taken_records(List *t, List *p) { ((Taken *)t)->p = p; }   /* t: what pys_list_take returned */
-void pys_list_give(List *t) {
-  Taken *k = (Taken *)t;
-  int changed = k->l->a != sorting;                 /* items added meanwhile are dropped, as in CPython */
-  if (eh) unwind_pop();
-  untake(k);
-  if (changed) pys_fail("ValueError: list modified during sort");
-}
 I pys_list_minmax(List *l, Str *d, I max);   /* runtime.py's, as the two below */
 Big pys_list_big_minmax(List *l, I max);
 Dyn *pys_list_minmax_identity(List *l, Str *d, I max, I kind);

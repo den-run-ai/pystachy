@@ -1217,6 +1217,25 @@ def gen_primitive(self, name: str, vals: list[Val]) -> Val:
     if not fits:
         self.err(f"_rt.{name}() takes ({sig[0].replace(',', ', ').replace('ref', 'a reference').replace(RTPTR, '_rt.Ptr')}), not ({', '.join([typestr(v.t) for v in vals])})")
     a = [v.v for v in vals]
+    if name == "static" or name == "fn":
+        lit = a[0][5:] if a[0].startswith("@rec.") else ""
+        if name == "fn":
+            # fn(name): the address of runtime.py's exported function of that name, as C's &f, for C
+            # code that calls it with its own signature (the unwinder calls an action as void (*)(void *))
+            if lit not in self.rtdefs:
+                self.err("_rt.fn() takes the name of a function that runtime.py defines and exports (pys_*), as a str literal")
+            return Val(self.rtdefs[lit].ll, RTPTR)
+        # static("name"): one word of the module's own storage (Data "static"), zero at the start,
+        # as runtime.c's static I x[1]: each function naming it shares it
+        ok = lit != "" and not ("0" <= lit[0] and lit[0] <= "9")
+        for ch in lit:
+            ok = ok and (ch == "_" or ("a" <= ch and ch <= "z") or ("A" <= ch and ch <= "Z") or ("0" <= ch and ch <= "9"))
+        if not ok:
+            self.err("_rt.static() takes the static's name, an identifier, as a str literal")
+        g = "@rt.static." + lit
+        if not any(d.kind == "static" and d.name == g for d in self.consts):
+            self.consts.append(Data("static", g))
+        return Val(g, RTPTR)
     if name in ("nil", "ptr", "addr", "ref", "as_str", "word", "put", "byte_at", "put_byte", "i32_at", "put_i32", "at", "offset",
                 "get", "set", "getp", "setp", "field", "sizeof", "move", "cpy", "fill", "cmp", "local", "words"):
         return machine_primitive(self, name, vals)

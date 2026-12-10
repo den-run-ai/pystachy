@@ -538,6 +538,9 @@ def runtime_py(pys):
         def lower(self, fn):
             cold = set(fn.cold.values())
             ops[fn.f.ll[1:]] = [(i.op, i.s, i.x) for b in fn.blocks if b.label not in cold for i in b.code]
+            # (and a pseudo-op for a static that its code names, _rt.static: state it reads or writes)
+            if any(a.v.startswith("@rt.static.") for b in fn.blocks for i in b.code for a in i.a):
+                ops[fn.f.ll[1:]].append(("static", "", ""))
             pys.Gen.lower(self, fn)
 
     sys.setrecursionlimit(pys.MAXNEST * 40)  # (as the compiler's main does)
@@ -766,6 +769,8 @@ def main():
                 m.add("R")  # (an explicit raise statement, whatever its message)
             if op == "icall":
                 m.update(("R", "A", "U", "I"))  # (_rt.call: code its caller hands it, which may do anything)
+            if op == "static":
+                m.add("I")  # (a static of runtime.py's own, which it reads or writes: _rt.static)
             if op == "rt" and pys.rtsym(x) not in rpy_ops:
                 e = rt[x]
                 ls = e[e.find("|") + 1 : e.rfind("|")].split()
@@ -793,7 +798,7 @@ def main():
         letters[f] = m
         # (whether it may write memory it did not allocate: an rt op that writes lists, dicts,
         # objects, globals or files, or a function of runtime.c it declares)
-        writes[f] = any(op == "call" and x[1:] not in rpy_ops or op == "rt" and pys.rtsym(x) not in rpy_ops and
+        writes[f] = any(op == "static" or op == "call" and x[1:] not in rpy_ops or op == "rt" and pys.rtsym(x) not in rpy_ops and
                         any(w in rt[x][rt[x].find("|") + 1 : rt[x].rfind("|")].split() for w in ("wL", "wD", "wO", "wG", "wF")) for op, x, _ in ops)
     more = True
     while more:
@@ -823,7 +828,7 @@ def main():
                         more = True
     # runtime.c calls some of them (hsh calls pys_hash_str): to the analysis of runtime.c below,
     # one that uses no state is as a pure C library function, and one that writes nothing it was
-    # given only reads its arguments (runtime mode has no globals)
+    # given only reads its arguments (runtime mode's only globals are its statics, which give I)
     # a function that may raise must stay unwindable: an invoke of one that opt marked nounwind
     # (runtime.c built without -fexceptions, say) becomes a call, and the exception escapes the
     # program's try (tests/programs/runtime/rt_raise_unwinds.py)

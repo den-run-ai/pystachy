@@ -1,0 +1,221 @@
+sorted 5 1999875
+5 True 1999875
+30 730539580
+inner: stop at 20
+outer: stop at 21
+5 True 1879845
+30 391594458
+inner: stop at 46
+sorted 5 1969245
+5 True 1969245
+30 271477509
+inner: stop at 15
+sorted 5 1879845
+5 True 1879845
+30 928161733
+inner: stop at 11
+outer: stop at 15
+5 True 1879845
+30 924526333
+sorted 5 2921565
+5 True 2921565
+30 730539580
+inner: stop at 20
+outer: stop at 21
+5 True 1879845
+30 391594458
+inner: stop at 46
+sorted 5 1969245
+5 True 1969245
+30 271477509
+inner: stop at 15
+sorted 5 3754725
+5 True 3754725
+30 928161733
+inner: stop at 11
+outer: stop at 15
+5 True 1879845
+30 924526333
+sorted 5 2804355
+5 True 2804355
+30 169574412
+inner: stop at 20
+outer: stop at 21
+5 True 986115
+30 141192953
+inner: stop at 46
+sorted 5 1075485
+5 True 1075485
+30 467992587
+inner: stop at 15
+sorted 5 4739685
+5 True 4739685
+30 257498540
+inner: stop at 11
+outer: stop at 15
+5 True 1076415
+30 257498540
+sorted 5 1044765
+5 True 1044765
+30 169574412
+inner: stop at 20
+outer: stop at 21
+5 True 986115
+30 141192953
+inner: stop at 46
+sorted 5 1075485
+5 True 1075485
+30 467992587
+inner: stop at 15
+sorted 5 4708005
+5 True 4708005
+30 257498540
+inner: stop at 11
+outer: stop at 15
+5 True 986145
+30 257498540
+sorted 70 961756696
+70 True 961756696
+30 76683593
+inner: stop at 21
+outer: stop at 280
+70 True 776683158
+30 737738478
+inner: stop at 46
+outer: stop at 290
+70 True 148435293
+30 617621529
+outer: stop at 145
+70 True 95171082
+30 819676414
+inner: stop at 11
+outer: stop at 210
+70 True 266580907
+30 270670346
+sorted 70 107394172
+70 True 107394172
+30 76683593
+inner: stop at 21
+outer: stop at 280
+70 True 567169930
+30 737738478
+inner: stop at 46
+outer: stop at 290
+70 True 989814569
+30 617621529
+outer: stop at 145
+70 True 92586194
+30 819676414
+inner: stop at 11
+outer: stop at 210
+70 True 76713927
+30 270670346
+sorted 70 756268032
+70 True 756268032
+30 515718432
+inner: stop at 21
+outer: stop at 280
+70 True 482624092
+30 487336973
+inner: stop at 46
+outer: stop at 290
+70 True 960386504
+30 814136607
+outer: stop at 145
+70 True 480904404
+30 632302110
+inner: stop at 11
+outer: stop at 210
+70 True 379794735
+30 603642560
+sorted 70 350025471
+70 True 350025471
+30 515718432
+inner: stop at 21
+outer: stop at 280
+70 True 825336841
+30 487336973
+inner: stop at 46
+outer: stop at 290
+70 True 777034007
+30 814136607
+outer: stop at 145
+70 True 67719579
+30 632302110
+inner: stop at 11
+outer: stop at 210
+70 True 681564035
+30 603642560
+sorted 200 611218894
+200 True 611218894
+30 768971633
+inner: stop at 21
+outer: stop at 800
+200 True 583091989
+30 430026511
+inner: stop at 46
+outer: stop at 550
+200 True 525342768
+30 309909562
+outer: stop at 405
+200 True 326847660
+30 511964447
+inner: stop at 11
+outer: stop at 600
+200 True 170727125
+30 962958386
+sorted 200 552978766
+200 True 552978766
+30 768971633
+inner: stop at 21
+outer: stop at 800
+200 True 399116100
+30 430026511
+inner: stop at 46
+outer: stop at 550
+200 True 956727856
+30 309909562
+outer: stop at 405
+200 True 362905214
+30 511964447
+inner: stop at 11
+outer: stop at 600
+200 True 916912802
+30 962958386
+sorted 200 344787955
+200 True 344787955
+30 208006465
+inner: stop at 21
+outer: stop at 800
+200 True 794850389
+30 179625006
+inner: stop at 46
+outer: stop at 550
+200 True 192362115
+30 506424640
+outer: stop at 405
+200 True 945644020
+30 324590143
+inner: stop at 11
+outer: stop at 600
+200 True 156904944
+30 295930593
+sorted 200 292653506
+200 True 292653506
+30 208006465
+inner: stop at 21
+outer: stop at 800
+200 True 540768138
+30 179625006
+inner: stop at 46
+outer: stop at 550
+200 True 435568599
+30 506424640
+outer: stop at 405
+200 True 994683090
+30 324590143
+inner: stop at 11
+outer: stop at 600
+200 True 160758455
+30 295930593
+[exit 0]
