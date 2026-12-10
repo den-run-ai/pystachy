@@ -319,7 +319,7 @@ def lower_data(d: Data) -> str:
     if d.kind == "static":
         # runtime mode's _rt.static(): a word of its own, written at run time. Internal, and its
         # address is its identity (the sort's sentinel is one): never merged
-        return f"{d.name} = internal global i64 0, align 8"
+        return f"{d.name} = internal global [{d.text} x i64] zeroinitializer, align 8"
     if d.kind == "tuple":
         # Fixed tuples use one i64 slot per item. These literals refer only to static strings and
         # other such constants, so no heap allocation or collector root is needed; keep their

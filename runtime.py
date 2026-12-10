@@ -3867,11 +3867,18 @@ def decode_error(b: str, start: int, end: int, k: int, errors: str, why: str, fi
 # with the bytes it continues, and its position counts the bytes before newline translation.
 
 
-def pys_rt_utf8_rows() -> _rt.Ptr: ...
+@_rt.unchecked
+def pys_rt_utf8_rows() -> _rt.Ptr:
+    # the table of the rows of the bytes, made at its first use (a row is never 0)
+    rows = _rt.static("utf8_rows", 256)
+    if _rt.word(rows, 255) == 0:
+        for b in range(256):
+            _rt.put(rows, b, pys_rt_utf8_row(b))
+    return rows
 
 
 def pys_rt_utf8_row(b: int) -> int:
-    # the row of byte b in the table runtime.c's pys_rt_utf8_rows makes of them: for each state of
+    # the row of byte b in the table of them (pys_rt_utf8_rows): for each state of
     # a UTF-8 decoder, a shift s, the state b leads to, at bits s to s + 5. The states: 0 between
     # characters; 6 an error, which stays; 12, 18 and 36 with one, two and three continuation bytes
     # to come; 24 and 30 after E0 and ED, and 42 and 48 after F0 and F4, whose next byte is narrower
@@ -5376,7 +5383,7 @@ def pys_unwind_pop() -> None: ...
 # The sentinel that a list's items are while it is sorted: a static word, whose address only matters
 @_rt.inline
 def sorting() -> _rt.Ptr:
-    return _rt.static("sorting")
+    return _rt.static("sorting", 1)
 
 
 # The Undo record of the sort running, null if it needs none (keep_u: a comparison may sort another
@@ -5386,12 +5393,12 @@ def sorting() -> _rt.Ptr:
 # scanned: the sort's frame, then the unwind action, holds the record
 @_rt.inline
 def keep_u() -> _rt.Ptr:
-    return _rt.ptr(_rt.word(_rt.static("keep_u"), 0))
+    return _rt.ptr(_rt.word(_rt.static("keep_u", 1), 0))
 
 
 @_rt.inline
 def set_keep_u(u: _rt.Ptr) -> None:
-    _rt.put(_rt.static("keep_u"), 0, _rt.addr(u))
+    _rt.put(_rt.static("keep_u", 1), 0, _rt.addr(u))
 
 
 def sort_guard(l: _rt.Ptr, a: _rt.Ptr, n: int, cap: int, rev: int) -> _rt.Ptr:
@@ -5421,7 +5428,7 @@ def pys_rt_sort_undo(u: _rt.Ptr) -> None:
     _rt.set(l, "List.len", n)
     _rt.set(l, "List.cap", _rt.word(u, 3))
     _rt.setp(l, "List.a", a)
-    _rt.put(_rt.static("keep_u"), 0, _rt.word(u, 8))
+    _rt.put(_rt.static("keep_u", 1), 0, _rt.word(u, 8))
 
 
 @_rt.inline
@@ -13448,13 +13455,29 @@ def pys_bytes_mul(a: str, n: int) -> str:
 
 # ---------- strs: chr(), ord(), %c, items, byte slices and comparison ----------
 # A str holds bytes; these work on them, as bytes objects' do. The code-point indexing of str
-# (pys_text_get, pys_text_slice) is runtime.c's, with its position hints. A 1-byte str is
-# runtime.c's cached one (pys_rt_byte1, the collector's root ch1) and the empty slice its one
-# empty str (pys_rt_str0), so that the parts of ",,,".split(",") are no new strs.
+# (pys_text_get, pys_text_slice) is runtime.c's, with its position hints. A 1-byte str is the
+# one str of its byte (pys_rt_byte1) and an empty slice the one empty str (pys_rt_str0), so that
+# the parts of ",,,".split(",") are no new strs. Both are in runtime.py's own storage (statics),
+# which the collector skips as it skips a literal: they hold no address. Nothing writes a str in
+# place but what made it, except the cache of its hash and of its count of code points, which
+# its bytes determine
 
 
-def pys_rt_byte1(c: int) -> str: ...
-def pys_rt_str0() -> str: ...
+@_rt.unchecked
+def pys_rt_byte1(c: int) -> str:
+    # the str of byte c: four words at 4 * c of ch1, its header (its length, 1, its cached hash and
+    # its count of code points + 1) and its bytes c and NUL, made at its first use
+    s = _rt.at(_rt.static("ch1", 1024), (c & 255) * 4)
+    if _rt.get(s, "Str.len") == 0:
+        _rt.set(s, "Str.chars1", 2)
+        _rt.put_byte(_rt.offset(s, _rt.sizeof("Str")), 0, c & 255)
+        _rt.set(s, "Str.len", 1)
+    return _rt.as_str(s)
+
+
+def pys_rt_str0() -> str:
+    # the empty str: a header of zeros (its count of code points, unknown) and its NUL
+    return _rt.as_str(_rt.static("str0", 4))
 def pys_rt_ord_error(n: int) -> None: ...
 
 

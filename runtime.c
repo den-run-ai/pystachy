@@ -341,8 +341,6 @@ static I msp, mcap;
 /* the (address, bytes) ranges that left the mark stack, prefetched, which marking scans next:
    static, so that no collection's stack scan finds an earlier one's (collect) */
 static uintptr_t mq[2 * MQ];
-/* GC_ROOT(ch1): cached single-byte strings retained for later reads. */
-static Str *ch1[256];                  /* runtime statics that hold heap pointers (roots) */
 /* GC_ROOT(args): command-line argument list retained by the runtime. */
 static List *args;
 /* GC_ROOT(warnopts): lazily allocated sys.warnoptions survives its callers. */
@@ -430,7 +428,6 @@ int wasi_guest_unrooted;           /* wasm/reactor.c: a direct program whose loc
 __attribute__((noinline, no_sanitize("address"))) static void mark_roots(void) {
   scan((const W *)((uintptr_t)__builtin_frame_address(0) & ~(uintptr_t)7), (const W *)gc_bottom);
   for (I i = 0; i < gc_nroots; i++) scan((const W *)gc_roots[i], (const W *)gc_roots[i] + 1);
-  scan((const W *)ch1, (const W *)(ch1 + 256));
   scan((const W *)&args, (const W *)(&args + 1));
   scan((const W *)&warnopts, (const W *)(&warnopts + 1));
   if (nprotos) scan((const W *)protos, (const W *)(protos + nprotos));
@@ -1123,13 +1120,9 @@ __attribute__((format(printf, 3, 4))) static int fsnprintf(char *b, size_t n, co
   if (o) uselocale(o);
   va_end(a); return r;
 }
-static Str *byte1(unsigned char c) {  /* the one str of byte c: chr(c), s[i], a 1-byte slice */
-  if (!ch1[c]) { char b = (char)c; ch1[c] = pys_str(&b, 1); }
-  return ch1[c];
-}
-/* chr(), ord() and %c are runtime.py's; byte1's cache (ch1) and the empty str (str0) stay here,
-   for the collector scans the one and not the other, and runtime.py reads them through these */
-Str *pys_rt_byte1(I c) { return byte1((unsigned char)c); }
+/* chr(), ord() and %c are runtime.py's, and so are the one str of each byte (pys_rt_byte1) and the
+   empty str (pys_rt_str0), in its own storage, which the collector skips as it skips a literal */
+Str *pys_rt_byte1(I c);
 Str *pys_chr(I c);
 static I u8char(const char *p, I n, I *cp) {   /* the character at p (n > 0 bytes left): its code point and byte
                                                   count; a UTF-8 sequence as chr() writes it, else one byte */
@@ -1158,14 +1151,7 @@ Str *pys_str_get(Str *s, I i);   /* runtime.py's, as the byte slices below */
    but where a bytes item is an int (b[i], iteration), and in their messages and repr(); they have
    names of their own, so that a str's that comes to work on code points leaves them as they are */
 I pys_bytes_get(Str *s, I i);
-/* the one empty str that an empty slice is, as CPython has one; a 1-byte slice is pys_chr's str of
-   its byte (byte1), as s[i] is, so that the parts of ",,,".split(",") are no new strs. Nothing writes a
-   str in place but what made it (pys_str_iadd's owned str is one an append allocated, _rt.str_new's
-   fill), except hstrd's cached dict_hash, which the bytes determine: str0 is zeroed and writable,
-   as a literal is, and the GC skips it as it does a literal (not in its heap) */
-/* GC_NO_ROOT(str0): static empty string; this union contains no heap pointers. */
-static union { Str s; char b[sizeof(Str) + 1]; } str0;
-Str *pys_rt_str0(void) { return &str0.s; }
+Str *pys_rt_str0(void);   /* runtime.py's: the one empty str that an empty slice is, as CPython has one */
 Str *pys_str_slice(Str *s, I lo, I hi);
 Str *pys_str_slice_step(Str *s, I lo, I hi, I st);
 Str *pys_bytes_slice(Str *s, I lo, I hi);
@@ -3687,12 +3673,6 @@ static Str *decode(File *f, Buf *b) {  /* the str of the bytes a read got: in a 
    chunks to read again: each read's bytes are checked whole (u8 2). */
 I pys_rt_utf8_chunk(const char *p, I n, I final, I nl);   /* runtime.py's: -1 - where an error begins, or */
 _Noreturn void pys_rt_utf8_fail(const char *p, I n, I i);   /* chars << 3 | cr << 2 | tail; and that error */
-I pys_rt_utf8_row(I b);                /* runtime.py's: a byte's row in its decoder's table */
-const I *pys_rt_utf8_rows(void) {      /* that table, made at its first use (a row is never 0) */
-  static I rows[256];
-  if (!rows[255]) for (I b = 0; b < 256; b++) rows[b] = pys_rt_utf8_row(b);
-  return rows;
-}
 static _Noreturn NOMERGE __attribute__((noinline, cold)) void undecodable(File *f, const char *p, I n, I i) {
   f->rcons = f->dend; f->dtail = f->dcr = 0; f->dfire = f->dend;   /* reads go on after the chunk */
   fseek(f->f, f->rstart + f->dend, SEEK_SET);

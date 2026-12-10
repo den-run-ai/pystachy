@@ -221,7 +221,7 @@ MUTANTS = [
      '    if _rt.word(u, 4) != 0:\n        rev_words(a, n)',
      '    if _rt.word(u, 4) == 7:\n        rev_words(a, n)'),
     ("a sort's raise leaves its record running",
-     '    _rt.setp(l, "List.a", a)\n    _rt.put(_rt.static("keep_u"), 0, _rt.word(u, 8))',
+     '    _rt.setp(l, "List.a", a)\n    _rt.put(_rt.static("keep_u", 1), 0, _rt.word(u, 8))',
      '    _rt.setp(l, "List.a", a)'),
     ("a nested sort's raise forgets the record of the sort it runs in",
      '    _rt.put(u, 8, _rt.addr(keep_u()))',
@@ -269,6 +269,22 @@ MUTANTS = [
     ("an append's companion entry is the last item's",
      '    n = _rt.get(l, "List.len")\n    _rt.put(_rt.getp(l, "List.ids"), n + 1, _rt.addr(box))',
      '    n = _rt.get(l, "List.len")\n    _rt.put(_rt.getp(l, "List.ids"), n, _rt.addr(box))'),
+    # (runtime.py's fixed strs and the UTF-8 decoder's table, in its statics)
+    ("two bytes' strs overlap",
+     '    s = _rt.at(_rt.static("ch1", 1024), (c & 255) * 4)',
+     '    s = _rt.at(_rt.static("ch1", 1024), (c & 255) * 3)'),
+    ("a byte's str counts two code points",
+     '        _rt.set(s, "Str.chars1", 2)\n',
+     '        _rt.set(s, "Str.chars1", 3)\n'),
+    ("a byte's str holds byte 0",
+     '        _rt.put_byte(_rt.offset(s, _rt.sizeof("Str")), 0, c & 255)\n',
+     ''),
+    ("the empty str is the str of byte 0",
+     '    return _rt.as_str(_rt.static("str0", 4))',
+     '    return _rt.as_str(_rt.static("ch1", 1024))'),
+    ("the decoder's table lacks byte 255's row",
+     '        for b in range(256):\n            _rt.put(rows, b, pys_rt_utf8_row(b))',
+     '        for b in range(255):\n            _rt.put(rows, b, pys_rt_utf8_row(b))'),
 ]
 
 

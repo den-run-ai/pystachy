@@ -32,7 +32,7 @@ class RuntimeRootTests(unittest.TestCase):
         source = ROOT / "runtime.c"
         ir = compile_inventory(source)
         self.assertEqual(check_roots(source.read_text(), ir), [])
-        self.assertEqual(scan_roots(ir), {("ch1", 0), ("args", 0), ("warnopts", 0), ("xr", 0),
+        self.assertEqual(scan_roots(ir), {("args", 0), ("warnopts", 0), ("xr", 0),
                                           ("wr_fired", 1), ("unw", 1), ("protos", 1)})
         self.assertTrue({"warnopts", "xr", "text_hints", "codec.alias", "pys_dyn_none_box", "pys_dyntype_str"} <= pointer_statics(ir))
 
