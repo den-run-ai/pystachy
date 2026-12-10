@@ -83,16 +83,20 @@ static void operations(void) {
     else pys_list_del_slice(l, NONE, NONE, how == 1 ? 1 : -1);
     check_empty(l);
   }
-  List l = {0, 0, sorting, 0};
-  pys_list_del_slice(&l, NONE, NONE, 1);
-  pys_list_del_slice(&l, NONE, NONE, 2);
-  pys_list_set_slice(&l, NONE, NONE, 1, &l);
-  if (l.a != sorting || l.len) bad("an empty slice change modifies the sort sentinel");
-  pys_list_clear(&l);
-  if (l.a != sorting) bad("clear modifies untouched sort sentinel");
-  pys_list_append(&l, 1);
-  pys_list_clear(&l);
-  if (l.a == sorting) bad("clear hides mutation during sort");
+  /* runtime.py's sort sentinel, which xs.sort(key=f) leaves in the list while f runs (with no
+     try running, pys_list_take pushes no unwind action) */
+  List *l = pys_list_new(0);
+  pys_list_take(l);
+  I *sorting = l->a;
+  pys_list_del_slice(l, NONE, NONE, 1);
+  pys_list_del_slice(l, NONE, NONE, 2);
+  pys_list_set_slice(l, NONE, NONE, 1, l);
+  if (l->a != sorting || l->len) bad("an empty slice change modifies the sort sentinel");
+  pys_list_clear(l);
+  if (l->a != sorting) bad("clear modifies untouched sort sentinel");
+  pys_list_append(l, 1);
+  pys_list_clear(l);
+  if (l->a == sorting) bad("clear hides mutation during sort");
 }
 static void vacated(void) {
   /* Check the original backing storage directly. A conservative collector may

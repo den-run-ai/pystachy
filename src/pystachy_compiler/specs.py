@@ -210,6 +210,11 @@ RTL: dict[str, str] = {
     # the function at an address, called with up to eight ints as C calls an I (*)(I, ...): code a
     # caller hands a runtime function, which may do anything (an icall, as a Callable's code is)
     "call": "rtptr,int...:int",
+    # one word of the runtime's own storage, named by a literal and zero at the start (C's static
+    # I x[1]), which every function naming it shares; the collector does not scan it, so it holds
+    # no address or one that something else keeps alive. And the address of runtime.py's exported
+    # function named by a literal, as C's &f, for C code that calls it with its own signature
+    "static": "str:rtptr", "fn": "str:rtptr",
 }
 RTPTR = "rtptr"  # runtime mode's raw address (_rt.Ptr): a native reference that names no layout
 # The one definition of the layouts of runtime.c's records that compiled code reads, writes or

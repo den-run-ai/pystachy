@@ -2514,6 +2514,164 @@ def fuzz_str_memory():
         same("str-mul", result(rt.pys_str_mul, a[0], k), want, (a[1], k))
 
 
+class Boom(Exception):
+    pass
+
+
+class SortKey:
+    """An object of the sorts' tests: ordered by its value alone, so that equal ones show the
+    sort's stability, and each of its comparisons a step of the test's schedule (sort_schedule)."""
+    def __init__(self, v):
+        self.v = v
+
+    def __lt__(self, other):
+        SORT_STEPS.tick()
+        return self.v < other.v
+
+    def __repr__(self):
+        return f"k{self.v}@{id(self) % 9973}"
+
+
+class SortSchedule:
+    """What the comparisons and key calls of one sort do, by their count: raise (Boom), add an item
+    to the list being sorted, or sort another list in a try that catches what that raises. One
+    schedule runs on CPython's list.sort, then on runtime.py's, which make the same comparisons."""
+    def __init__(self):
+        self.raise_at = self.grow_at = self.nest_at = -1
+        self.count = 0
+        self.grow = self.nest = None
+
+    def tick(self):
+        self.count += 1
+        c = self.count
+        if c == self.grow_at:
+            self.grow()
+        if c == self.nest_at:
+            self.nest()
+        if c == self.raise_at:
+            raise Boom(c)
+
+
+SORT_STEPS = SortSchedule()
+
+
+def fuzz_sorts():
+    # list.sort of objects whose __lt__ (or key=) may raise, add an item to the list sorted, or sort
+    # another list in a try: the list afterwards, or once a try has run the unwind actions that a
+    # raise leaves (pys_rt_sort_undo, pys_rt_untake), against CPython's. A program without try or
+    # with registers no action, and its raise ends it: only the outcome counts there. Every
+    # action is popped by the end of the sort that pushed it, and the sort running (keep_u) is
+    # the one before it again
+    global SORT_STEPS
+    desc = "O001"
+
+    def heap_list(xs):
+        l = rt.pys_list_new(len(xs))
+        for x in xs:
+            rt.pys_list_append(l, C.new_obj(x))
+        return l
+
+    def values(l):
+        a = HEAP.of(l)
+        return [C.objs[w] for w in HEAP.words(C.w(a + 16), C.w(a))]
+
+    def keep_u():
+        return C.w(HEAP.of(HEAP.statics["keep_u"])) if "keep_u" in HEAP.statics else 0
+
+    def sort_rt(l, rev, key):
+        # what compiled code does for l.sort(key=key, reverse=rev) (Gen.key_sort), in a try where
+        # the program has one: the actions since its mark run when a raise reaches it
+        mark = len(C.unwind)
+        try:
+            if key is None:
+                rt.pys_list_sort_r(l, desc, rev)
+                return
+            t = rt.pys_list_take(l)
+            ks = heap_list([key(x) for x in values(t)])
+            rt.pys_list_sort_r(rt.pys_list_keyed(t, ks, 1), "K" + desc, rev)
+            rt.pys_list_give(t)
+        except (Boom, ValueError):
+            if C.eh:
+                C.unwind_to(mark)
+            raise
+
+    for _ in range(max(1, N // 4)):
+        HEAP.reset()
+        C.setup()
+        C.eh = R.randrange(4) != 0
+        # (64 items or more make runs to merge, where items are in the merge buffer alone)
+        n = R.choice([0, 1, 2, 3, 5, R.randrange(70), R.randrange(64, 300), R.randrange(64, 300)])
+        vals = [R.randrange(max(1, n // R.choice([1, 2, 8]))) for _ in range(n)]
+        objs = [SortKey(v) for v in vals]
+        inner = [SortKey(R.randrange(30)) for _ in range(R.choice([0, 2, 9, 40]))]
+        rev, irev = R.randrange(2), R.randrange(2)
+        keyed = R.randrange(3) == 0
+        # a comparison count past the last that a sort of n items makes is no event
+        top = max(1, n * 9 + len(inner) * 7 + 2)
+        plan = [R.randrange(top) if R.randrange(3) else -1, R.randrange(top) if R.randrange(4) == 0 else -1,
+                R.randrange(top) if R.randrange(3) == 0 and C.eh else -1]
+        if plan[2] >= 0 and R.randrange(2):
+            plan[2] = 1 + R.randrange(max(1, n - 1))  # (within the n - 1 comparisons that any sort of n items makes)
+        if plan[2] >= 0 and R.randrange(2):
+            plan[0] = plan[2] + 1 + R.randrange(len(inner) * 5 + 1)  # (a raise in the nested sort, likely)
+        plan = tuple(plan)
+
+        def key(x):
+            SORT_STEPS.tick()
+            return SortKey(-x.v if x.v % 3 == 0 else x.v)
+
+        def run(sort, grow, nest):
+            # one schedule on one implementation: what the outer sort ends with
+            global SORT_STEPS
+            SORT_STEPS = SortSchedule()
+            SORT_STEPS.raise_at, SORT_STEPS.grow_at, SORT_STEPS.nest_at = plan
+            SORT_STEPS.grow, SORT_STEPS.nest = grow, nest
+            try:
+                sort()
+                return ("ok",)
+            except (Boom, ValueError) as e:
+                return (type(e).__name__, str(e))
+
+        py, pin = list(objs), list(inner)
+
+        def py_nest():
+            try:
+                pin.sort(reverse=bool(irev))
+            except Boom:
+                pass
+
+        want = run(lambda: py.sort(key=key if keyed else None, reverse=bool(rev)), lambda: py.append(SortKey(-1)), py_nest)
+        l, li = heap_list(objs), heap_list(inner)
+        outer_u = []
+
+        def rt_nest():
+            outer_u.append(keep_u())
+            try:
+                sort_rt(li, irev, None)
+            except Boom:
+                pass
+            # (an inner sort that ends, by a raise or not, leaves the outer one's record running)
+            same("sort-nested-keep_u", keep_u(), outer_u[-1], (n, plan, rev, irev, keyed))
+
+        def grow():
+            rt.pys_list_append(l, C.new_obj(SortKey(-1)))
+
+        try:
+            got = run(lambda: sort_rt(l, rev, key if keyed else None), grow, rt_nest)
+        except rt_heap.Fault as e:
+            got = ("Fault", str(e))
+        args = (n, plan, rev, irev, keyed, C.eh)
+        same("sort-outcome", got, want, args)
+        if got[0] == "ok" or C.eh:
+            # (CPython's list after it, the same objects in the same order)
+            same("sort-items", [id(x) for x in values(l)], [id(x) for x in py], args)
+            same("sort-inner-items", [id(x) for x in values(li)], [id(x) for x in pin], args)
+        same("sort-unwind-balanced", len(C.unwind), 0, args)
+        same("sort-keep_u", keep_u(), 0, args)
+        if not C.eh:
+            same("sort-no-actions", C.pushed, 0, args)
+
+
 def check_model():
     # the model itself: each kind of fault that it exists to find is one it raises
     h = rt_heap.Heap(RTRECORDS)
@@ -3430,6 +3588,7 @@ def fuzz_int_text():
 if ONLY in ("", "memory", "lists"):
     fuzz_lists()
     fuzz_list_search()
+    fuzz_sorts()
     fuzz_str_memory()
     check_model()
 if ONLY in ("", "ints"):

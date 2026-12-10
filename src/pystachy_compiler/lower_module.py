@@ -316,6 +316,10 @@ def lower_data(d: Data) -> str:
                 break
         # Bytes are immutable; runtime.c's Str hash and character-count caches are writable.
         return f'{d.name} = private unnamed_addr global {{i64, i64, i64, [{n} x i8]}} {{i64 {n - 1}, i64 0, i64 {chars1}, [{n} x i8] c"{llstr(d.text)}\\00"}}, align 8'
+    if d.kind == "static":
+        # runtime mode's _rt.static(): a word of its own, written at run time. Internal, and its
+        # address is its identity (the sort's sentinel is one): never merged
+        return f"{d.name} = internal global i64 0, align 8"
     if d.kind == "tuple":
         # Fixed tuples use one i64 slot per item. These literals refer only to static strings and
         # other such constants, so no heap allocation or collector root is needed; keep their
