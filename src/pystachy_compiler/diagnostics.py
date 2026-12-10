@@ -120,6 +120,18 @@ def int_file(k: int) -> bool:
     return k in INTFILES
 
 
+# pystachy check FILE.py --stubs: the NotImplementedError raises the compiler makes where it could not
+# compile an operation (not a program's own raise statements), recorded while LISTSTUBS[0] as
+# stub_key(line, message), the message "" where it is made at run time; check lists those the
+# finished program keeps (driver.stub_lines)
+LISTSTUBS = [False]
+STUBS: dict[str, bool] = {}
+
+
+def stub_key(line: int, msg: str) -> str:
+    return f"{line}\t{msg}"
+
+
 # the lines of lib/'s definitions whose ints promote as those of a module that opts in, where a
 # module of the program does (specs.INT_HELPERS, Gen.int_policy): the first and the last of each,
 # in the numbering of all files' lines (LINES)

@@ -11,7 +11,9 @@ The tool runs the real `pystachy ir` path in a fresh worker process, with
 pipeline, build an executable or prove JIT/AOT correctness. `pystachy check`
 remains parse-only; it is not the inspection tool's compilation oracle.
 `pystachy check --semantic` compiles as `ir` does and reports only the first error,
-without this tool's JSON capture or snapshots.
+without this tool's JSON capture or snapshots. `pystachy check --stubs` compiles the
+same way and lists where the program raises `NotImplementedError` in place of an
+operation the compiler could not compile.
 
 ## Quick start
 

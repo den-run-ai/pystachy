@@ -3,7 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.utils import is_union, unionnames
 from src.pystachy_compiler.bigints import narrows
 from src.pystachy_compiler import diagnostics
-from src.pystachy_compiler.diagnostics import ClassBoxes, NeedHierarchy, NeedSelectors, Rejoin, fail, int_lists
+from src.pystachy_compiler.diagnostics import LISTSTUBS, STUBS, ClassBoxes, NeedHierarchy, NeedSelectors, Rejoin, fail, int_lists, stub_key
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.ircheck import CONSTRAINT_PARTS, held_none, native_type, placeholder, ref_type, value_view
 from src.pystachy_compiler.ir import slot_register
@@ -1196,6 +1196,8 @@ def gen_guard(self, bad: str, msg: str) -> None:
     # With line tables, one per line too, after a newline in the key, so that a traceback shows the
     # line that failed (Gen.function_body)
     key = msg if self.handler == "" else f"{self.handler} {msg}"
+    if LISTSTUBS[0] and msg.startswith("NotImplementedError: "):
+        STUBS[stub_key(self.line, msg[21:])] = True  # (check --stubs: gen_raise_)
     if self.source_lines.enabled:
         key = f"{key}\n{self.line}"
     if key not in self.fn.cold:

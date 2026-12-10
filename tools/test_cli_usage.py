@@ -118,7 +118,8 @@ class CommandLine(unittest.TestCase):
                             (["frob", "g.py"], "pystachy: error: unknown command 'frob'"),
                             (["frob"], "pystachy: error: unknown command 'frob'"),
                             (["build"], "pystachy build: error: missing the source file"),
-                            (["check", "--semantic"], "pystachy check: error: missing the source file")):
+                            (["check", "--semantic"], "pystachy check: error: missing the source file"),
+                            (["check", "--stubs"], "pystachy check: error: missing the source file")):
             with self.subTest(args=args):
                 result = self.pystachy(*args)
                 self.assertEqual(result.returncode, 2)

@@ -594,6 +594,10 @@ object's own class
 Each such case is optional. If a use cannot be compiled (a parameter or result
 layout that no `Any` value holds, an object of a class nothing else boxes), the
 program still compiles and that use raises `NotImplementedError` when selected.
+Since a run reaches only the uses it selects, `pystachy check FILE.py --stubs` lists
+every such place in the compiled program and the library modules it compiles, with
+its message, without running it. The program's own `raise` statements and the
+runtime's few `NotImplementedError` checks are not listed.
 
 A stored builtin class (`int`, `float`, `str`, `bool`, `list`, `dict`, `tuple` or `type`,
 as its name or `type(x)` gives it) is called as typed code calls that builtin with `Any`

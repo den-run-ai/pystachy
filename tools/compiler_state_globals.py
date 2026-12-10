@@ -86,6 +86,8 @@ RESET = {
 RETAINED = {
     "diagnostics.CAPTURED": "opt-in observer records; inspection worker clears before its request and exits after it, not compiler restart state",
     "diagnostics.FORCEDYN": "fallback opt-ins (#1529): compile_program clears them as it starts and adds one per Fallback, kept across the attempts that follow",
+    "diagnostics.LISTSTUBS": "whether check --stubs asked for the stubs: main sets it before compiling, for the whole command",
+    "diagnostics.STUBS": "check --stubs' record of the compiler's NotImplementedError raises: compile_program clears it as it starts; entries of attempts or bodies taken back stay, and stub_lines lists only those the finished IR keeps",
     "diagnostics.OPTIN": "PYSTACHY_OPT_IN's opt-ins (#1208): compile_program sets them from the setting as it starts, kept across its attempts",
     # CLI cache-attempt state survives inference retries. Only start begins a new
     # attempt; loader resets must not discard dependencies or an invalid snapshot.
@@ -131,6 +133,8 @@ WRITERS = {
     # pre-request clear is outside this source inventory; see docs/testing.md.
     "diagnostics.CAPTURED": {"diagnostics.fail"},
     "diagnostics.FORCEDYN": {"driver.compile_program"},
+    "diagnostics.LISTSTUBS": {"driver.main"},
+    "diagnostics.STUBS": {"driver.compile_program", "exceptions.gen_raise_", "emission.gen_guard"},
     "diagnostics.OPTIN": {"diagnostics.opt_in_setting"},
     "diagnostics.FILES": {"loader.Loader.program", "loader.Loader.parse", "loader.restore_tables"},
     "diagnostics.DYNFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
