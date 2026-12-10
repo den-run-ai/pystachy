@@ -30,8 +30,16 @@ class Node:
 
 
 # an empty list of nodes for a for loop to run over where a node has no kids to visit (for k in
-# n.kids if ... else NOKIDS), which no code changes: n.kids[:0] made a list at every visit
+# n.kids if ... else NOKIDS), which no code changes: n.kids[:0] made a list at every visit. It is
+# also the kids of every node of a kind in LEAVES that mk or clone makes without kids (about half
+# of a program's nodes), which keep no list each that every collection marks (#1181): no code
+# grows such a node's kids in place (add_kid gives it a list of its own), and the pipeline checks
+# that NOKIDS stays empty, as it checks the lists all IR ops start with (ir.NONUMS)
 NOKIDS: list[Node] = []
+# the kinds of nodes that have no kids where the parser makes them: names and constants, and the
+# placeholders of a missing annotation or operand
+LEAVES: dict[str, bool] = {"name": True, "str": True, "int": True, "float": True, "None": True, "True": True,
+                           "False": True, "ellipsis": True, "noann": True, "omit": True}
 
 
 # What a compilation writes into the syntax tree its loader built. Past the loader and the parser,
@@ -79,6 +87,9 @@ def put_kid(n: Node, i: int, k: Node) -> None:
 
 
 def add_kid(n: Node, k: Node) -> None:
+    if n.kids is NOKIDS:
+        put_kids(n, [k])  # (a leaf's shared empty list, which no node grows)
+        return
     if WRITING[0]:
         WRITES.append(Write(W_ADDED, NOWRITE, n.kids, NOWRITE, "", len(n.kids)))
     n.kids.append(k)
@@ -156,8 +167,20 @@ def private_name(name: str, cls: str, only: list[str]) -> str:
     return "_" + prefix + name if prefix != "" else name
 
 
+# One str object for each spelling that syntax trees and IR instructions keep (shared): the parser
+# and the code generator make most of them anew (slices of the source, types and names built by
+# concatenation), and a self-compilation keeps about a million at once, for a few tens of thousands
+# of spellings, which every collection marks (#1181). The compiler never compares two of them by
+# identity, so which object holds a spelling changes no output.
+SHARED: dict[str, str] = {}
+
+
+def shared(s: str) -> str:
+    return SHARED.setdefault(s, s)
+
+
 def mk(kind: str, s: str, line: int, kids: list[Node]) -> Node:
-    n = Node(kind, s, line, kids)
+    n = Node(kind, shared(s), line, kids if len(kids) > 0 or kind not in LEAVES else NOKIDS)
     for k in kids:
         if k.depth >= n.depth:
             n.depth = k.depth + 1

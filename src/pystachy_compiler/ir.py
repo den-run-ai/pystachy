@@ -161,6 +161,9 @@ NOLABELS: list[str] = []
 # running every 5,000 allocations (gc-self), those objects made its cost grow with the square
 # of the compiler's size (#1181)
 TMPNAMES: list[str] = []
+# Block n's label, L<n> (Gen.label), made once and shared: each function numbers its values and
+# blocks from 1 again, and made its labels anew, which every collection then marked (#1181)
+LABELNAMES: list[str] = []
 ONENUMS: list[list[int]] = []
 
 
@@ -181,6 +184,28 @@ def tmpname(n: int) -> str:
     while len(TMPNAMES) <= n:
         TMPNAMES.append(f"%t{len(TMPNAMES)}")
     return TMPNAMES[n]
+
+
+def labelname(n: int) -> str:
+    if n < 0:
+        return f"L{n}"
+    while len(LABELNAMES) <= n:
+        LABELNAMES.append(f"L{len(LABELNAMES)}")
+    return LABELNAMES[n]
+
+
+def tmp_number(v: str) -> int:
+    # n where v is a value's name %t<n> (tmpname), as int(v[2:]) reads it where v[2:] is digits,
+    # else -1: without the slices of v that the passes made for each operand they looked at (#1181)
+    if not v.startswith("%t") or len(v) < 3 or len(v) > 20:
+        return -1
+    n = 0
+    for j in range(2, len(v)):
+        d = ord(v[j]) - 48
+        if d < 0 or d > 9:
+            return -1
+        n = n * 10 + d
+    return n
 
 
 def one_num(n: int) -> list[int]:

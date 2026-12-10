@@ -479,5 +479,7 @@ Passing establishes the supported experimental surface, not compatibility for
 programs the manifest still rejects.
 
 `make python-int-optin` is the exploratory sweep and can compare an earlier
-report. Its report is not CI evidence. `tools/test_python_int*.py` and the
+report. Its report is not CI evidence. `make python-int-graph` opts in every module of
+each program instead, with `PYSTACHY_OPT_IN=python-int` and no source edits
+([opting in a whole program](dynamic-any.md#opting-in-a-whole-program)). `tools/test_python_int*.py` and the
 verification aggregation tests exercise the gate's negative controls.
