@@ -48,15 +48,17 @@ PROGRAMS = ["tests/programs/classes/class_call_none_super_init_args.py",
 # (admissions that ask for hierarchies, in place: by a main-module class, by a constructor's
 # parameter, and by admit_named_hierarchies for pathlib and a template subclass; programs
 # whose admission rewrites syntax, a generic base and a sentinel's annotated assignment, which
-# gen_admission_back undoes; and one whose admission logs a first read of joins' hints, difflib's
-# scan of callable items, which it takes back too)
+# gen_admission_back undoes; one whose admission logs a first read of joins' hints, difflib's
+# scan of callable items, which it takes back too; and one whose admission reads storage
+# annotated object, which sets OBJSTORE, which it clears)
 ADMITS = ["tests/programs/classes/constructor_dependency_alias.py",
           "tests/programs/classes/abc_set.py",
           "tests/programs/library/lib_pathlib_subclass.py",
           "tests/programs/classes/template_subclass_imported.py",
           "tests/programs/classes/generic_base_init.py",
           "tests/programs/classes/object_sentinel_params.py",
-          "tests/programs/upstream/upstream_difflib_context.py"]
+          "tests/programs/upstream/upstream_difflib_context.py",
+          "tests/programs/inference/object_dynamic.py"]
 
 
 # (restarts that are rounds from mark A: a join first read while declaring, one first read by

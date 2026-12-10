@@ -315,7 +315,7 @@ def child(how, path, state, control, admit=False, decl=False, ungated=False):
                 return admit_once(self, mods, own)
             line = self.line
             writes = len(syntax.WRITES)
-            reads = [len(self.hintread), len(self.hintscan), self.hintn]
+            reads = [len(self.hintread), len(self.hintscan), self.hintn, len(diagnostics.OBJSTORE)]
             before = snapshot(self) if state else None
             admit_once(self, mods, own)  # (a NeedHierarchy goes on to gen_admit_program, as the compiler's)
             if not control:
