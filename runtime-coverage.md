@@ -1,20 +1,16 @@
 ## Native runtime coverage
 
-Commit `48bb1b267f80ad00adce5c17cab8f38f52b470fc`: lines **90.9%** (4903 of 5395) and branches **75.9%** (4368 of 5752) of `runtime.c` (with the `ryu/` and `mpz/` files it includes), `pyembed.c` and `pyext.c`, as clang's source-based coverage counts them; functions 92.5%, regions 86.2%. `pys_init` ran 7564 times: the program runs whose profiles were written.
+Commit `f71657cf1a7ddc03b5689f92b1a4725770590e7e`: lines **90.9%** (4903 of 5395) and branches **75.9%** (4368 of 5752) of `runtime.c` (with the `ryu/` and `mpz/` files it includes), `pyembed.c` and `pyext.c`, as clang's source-based coverage counts them; functions 92.5%, regions 86.2%. `pys_init` ran 7592 times: the program runs whose profiles were written.
 Programs built by the native compiler against an instrumented runtime; `runtime.py`, compiled by Pystachy, is not measured, nor are the C probes. The compiler's own coverage is the [hosted compiler coverage](https://github.com/den-run-ai/pystachy/blob/badges/coverage.md).
 
 | Suite | Runs | Checks | Time |
 |---|---|---|---:|
-| corpus | `tests/run.sh`, JIT and AOT (6 shards) | 10169 passed, 0 failed | 2793 s |
-| ffi | `tests/ffi/run.sh`, AOT and extension modules | 149 passed, 0 failed | 128 s |
+| corpus | `tests/run.sh`, JIT and AOT (6 shards) | 10201 passed, 0 failed | 3112 s |
+| ffi | `tests/ffi/run.sh`, AOT and extension modules | 149 passed, 0 failed | 127 s |
 
-### Changed since 858926c6c (merge base `858926c6cfc0`)
+### Changed since 48bb1b267f80ad00adce5c17cab8f38f52b470fc (merge base `48bb1b267f80`)
 
-Changed lines of code: 74 of 74 run (100.0%); their branches: 79 of 88 taken (89.8%).
-
-| File | Lines not run | Branches not taken |
-|---|---|---|
-| `runtime.c` | - | 3829 (1 of 4), 3833 (1 of 8), 3837 (3 of 6), 3853 (1 of 2), 3868 (1 of 2), 3872 (1 of 4), 3885 (1 of 2) |
+Changed lines of code: 0 of 0 run (-); their branches: 0 of 0 taken (-).
 
 | File | Lines | Missed | Lines % | Branches | Missed | Branches % | Functions % | Regions % |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
