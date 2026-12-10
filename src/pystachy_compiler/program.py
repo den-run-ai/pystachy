@@ -4,7 +4,7 @@ from src.pystachy_compiler.reflection import refl_needs_eh, refl_props
 from src.pystachy_compiler.builtin_bases import builtin_base
 from src.pystachy_compiler.analysis import all_imports, chk_names, collect, defines, module_anns, module_ints, module_reads, module_strs, module_values, program_writes, name_nodes, needs_eh, none_assigns, reads_builtin
 from src.pystachy_compiler import diagnostics
-from src.pystachy_compiler.diagnostics import NeedHierarchy, Rejoin, dynamic_program, fail, shown
+from src.pystachy_compiler.diagnostics import OBJSTORE, NeedHierarchy, Rejoin, dynamic_program, fail, shown
 from src.pystachy_compiler.dynamic import comparison_properties, comparison_storage
 from src.pystachy_compiler.generators import reads_cause, reads_handled, uses_protocol
 from src.pystachy_compiler.ir import Val
@@ -2632,7 +2632,7 @@ def gen_admit_program(self, mods: list[Mod], own: list[Mod]) -> None:
     self.fact_read("uninferred")
     line = self.line
     writes = len(WRITES)
-    reads = [len(self.hintread), len(self.hintscan), self.hintn]
+    reads = [len(self.hintread), len(self.hintscan), self.hintn, len(OBJSTORE)]
     while True:
         try:
             gen_prep_admit(self, mods, own)
@@ -2650,7 +2650,9 @@ def gen_admission_back(self, line: int, writes: int, reads: list[int]) -> None:
     # what gen_prep_admit made, taken back to where it started (gen_admit_program): the syntax it
     # rewrote (from writes, the length of the log there), the first reads of joins' hints it
     # logged (from reads: hintread's and hintscan's lengths and hintn there; bstorage_callable
-    # scans for callable items' joins, none in an attempt that started with no inferred fact), and
+    # scans for callable items' joins, none in an attempt that started with no inferred fact),
+    # whether storage annotated object holds Dyn boxes (OBJSTORE, which its annotations set:
+    # gen_ann; reads[3], its size there), and
     # its fields as a new Gen has them, as nothing before admission writes these. It keeps
     # hierarchies and admitted_named, which it added to. tools/compiler_state_backout.py --admit
     # --state checks over the corpus that this is everything admission changes
@@ -2660,6 +2662,8 @@ def gen_admission_back(self, line: int, writes: int, reads: list[int]) -> None:
     for prefix in list(self.hintscan)[reads[1]:]:
         del self.hintscan[prefix]
     self.hintn = reads[2]
+    if reads[3] == 0:
+        OBJSTORE.clear()
     self.line = line
     self.classes = {}
     self.cnodes = {}
