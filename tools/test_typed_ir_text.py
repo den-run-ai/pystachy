@@ -669,14 +669,14 @@ L1:
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 1)
             self.assertIn("@f: unexpected error in block entry", result.stderr)
-            for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.STRUCTURE, self.CLASS_READS, self.CALLS):
+            for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.STRUCTURE, self.CLASS_READS, self.CALLS, self.DEFINITIONS):
                 result = subprocess.run([sys.executable, str(ROOT / "tools/typed_ir_text.py"), "verify", str(fixture)],
                                         capture_output=True, text=True, check=False)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("functions verify as expected", result.stdout)
 
     def test_annotated_fixtures_are_in_the_printed_form_but_for_their_comments(self):
-        for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.OPTIONAL, self.STRUCTURE, self.CLASS_READS, self.CALLS):
+        for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.OPTIONAL, self.STRUCTURE, self.CLASS_READS, self.CALLS, self.DEFINITIONS):
             with self.subTest(fixture=fixture.name):
                 bare = "\n".join(line for line in fixture.read_text().split("\n") if not line.lstrip().startswith(";"))
                 bare = re.sub(r"\n{3,}", "\n\n", bare).lstrip("\n")
@@ -688,6 +688,22 @@ L1:
     STRUCTURE = FIXTURES / "structure.tir"
     CLASS_READS = FIXTURES / "class_reads.tir"
     CALLS = FIXTURES / "calls.tir"
+    DEFINITIONS = FIXTURES / "definitions.tir"
+
+    def test_each_value_is_defined_once_before_its_reads(self):
+        # SSA form (ircheck.check_definitions): the rules PystachyDominance.lean proves of finalized
+        # IR, each broken by one function and kept by the functions that verify
+        source = self.DEFINITIONS.read_text()
+        self.assertEqual(text.verify_errors(source), [])
+        expected = [e["message"] for found in text.expectations(source) for e in found]
+        for pattern in (r"reads %t\d+, which no op defines", r"defines %t\d+, which an op in \S+ defines too",
+                        r"names the slot %\S+, which the function does not hold",
+                        r"^[a-z.]+ operand \d+ reads %t\d+, whose definition in \S+ does not run before it",
+                        r"^phi operand \d+ reads %t\d+ from \S+, whose definition"):
+            with self.subTest(pattern=pattern):
+                self.assertTrue(any(re.search(pattern, m) for m in expected), pattern)
+        self.assertEqual(sum(1 for e in text.expectations(source) if e), 9)
+        self.assertEqual(len(text.parse_functions(source)), 15)
 
     def test_a_call_has_its_callees_function_type(self):
         source = self.CALLS.read_text()
