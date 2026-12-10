@@ -2550,6 +2550,40 @@ def fuzz_str_memory():
         same("str-mul", result(rt.pys_str_mul, a[0], k), want, (a[1], k))
 
 
+def fuzz_fixed_strs():
+    # runtime.py's fixed objects, in its own storage (statics), which the collector skips: the one
+    # str of each byte (pys_rt_byte1: chr(), s[i], a 1-byte slice) and the one empty str
+    # (pys_rt_str0), each the same object at each use and no other's, and the UTF-8 decoder's
+    # table of the bytes' rows (pys_rt_utf8_rows)
+    global fails, cases
+
+    def fault(addr, data):
+        n = C.w(addr)
+        if n != len(data) or HEAP.read(addr + 24, n + 1) != data + b"\0":
+            return f"{HEAP.read(addr + 24, n + 1)!r} of length {n}, not {data!r}"
+        if C.w(addr + 16) not in (0, u8count(data) + 1):
+            return f"cached count {C.w(addr + 16) - 1} of a str of {u8count(data)} code points"
+        return ""
+
+    for _ in range(max(1, N // 20)):
+        HEAP.reset()
+        C.setup()
+        made = {}
+        for _ in range(R.randrange(1, 40)):
+            c = R.choice([0, 255, R.randrange(256), R.randrange(128)])
+            key = c if R.randrange(4) else ""
+            addr = HEAP.of(rt.pys_rt_byte1(c) if key != "" else rt.pys_rt_str0())
+            bad = "another str of the same" if made.setdefault(key, addr) != addr else ""
+            bad = bad or ("one str for two" if len(set(made.values())) != len(made) else "")
+            bad = bad or next((f"{k!r}: {e}" for k, a in made.items() for e in [fault(a, b"" if k == "" else bytes([k]))] if e), "")
+            same("fixed-str", ("ok", bad), ("ok", ""), (key, sorted(made, key=str)))
+            if bad:
+                break
+        rows = [rt.pys_rt_utf8_rows() for _ in range(2)]
+        got = HEAP.words(HEAP.of(rows[0]), 256) if HEAP.of(rows[0]) == HEAP.of(rows[1]) else "two tables"
+        same("utf8-rows", ("ok", got), ("ok", [rt.pys_rt_utf8_row(b) for b in range(256)]), ())
+
+
 class Boom(Exception):
     pass
 
@@ -3626,6 +3660,7 @@ if ONLY in ("", "memory", "lists"):
     fuzz_list_search()
     fuzz_sorts()
     fuzz_str_memory()
+    fuzz_fixed_strs()
     check_model()
 if ONLY in ("", "ints"):
     fuzz_bigints()

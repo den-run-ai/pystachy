@@ -1225,16 +1225,22 @@ def gen_primitive(self, name: str, vals: list[Val]) -> Val:
             if lit not in self.rtdefs:
                 self.err("_rt.fn() takes the name of a function that runtime.py defines and exports (pys_*), as a str literal")
             return Val(self.rtdefs[lit].ll, RTPTR)
-        # static("name"): one word of the module's own storage (Data "static"), zero at the start,
-        # as runtime.c's static I x[1]: each function naming it shares it
+        # static("name", n): n words of the module's own storage (Data "static"), zero at the start,
+        # as runtime.c's static I x[n]: each function naming it shares them, with that count
         ok = lit != "" and not ("0" <= lit[0] and lit[0] <= "9")
         for ch in lit:
             ok = ok and (ch == "_" or ("a" <= ch and ch <= "z") or ("A" <= ch and ch <= "Z") or ("0" <= ch and ch <= "9"))
-        if not ok:
-            self.err("_rt.static() takes the static's name, an identifier, as a str literal")
+        nwords = int(a[1]) if a[1].isdigit() and len(a[1]) <= 6 else 0
+        if not ok or nwords < 1 or nwords > 65536:
+            self.err("_rt.static() takes the static's name, an identifier, as a str literal, and its count of words, from 1 to 65536, as an int literal")
         g = "@rt.static." + lit
-        if not any(d.kind == "static" and d.name == g for d in self.consts):
-            self.consts.append(Data("static", g))
+        for sd in self.consts:
+            if sd.kind == "static" and sd.name == g and sd.text != str(nwords):
+                self.err(f"_rt.static(): '{lit}' is {sd.text} words where another function names it")
+        if not any(sd.kind == "static" and sd.name == g for sd in self.consts):
+            sd = Data("static", g)
+            sd.text = str(nwords)
+            self.consts.append(sd)
         return Val(g, RTPTR)
     if name in ("nil", "ptr", "addr", "ref", "as_str", "word", "put", "byte_at", "put_byte", "i32_at", "put_i32", "at", "offset",
                 "get", "set", "getp", "setp", "field", "sizeof", "move", "cpy", "fill", "cmp", "local", "words"):

@@ -404,10 +404,10 @@ def primitives(heap):
     def null(x):
         return x is None or (isinstance(x, Ptr) and x.addr == 0)
 
-    def static(name):
-        # a word of runtime.py's own, zero at first, which each function naming it shares
+    def static(name, n):
+        # n words of runtime.py's own, zero at first, which each function naming them shares
         if name not in heap.statics:
-            heap.statics[name] = heap.P(heap.static([0], "static " + name))
+            heap.statics[name] = heap.P(heap.static([0] * n, "static " + name))
         return heap.statics[name]
 
     def fn(name):
@@ -525,7 +525,6 @@ class CSide:
         self.empty_atomic = h.static([0], "empty_atomic")
         self.empty_inline = h.static([0], "empty_inline")
         self.empty_ids = {k: h.static([k], "empty_identity") for k in (1, 2, 3, 9, 10)}
-        self.utf8_rows = None
         self.boxes = {}
         self.on_eq = None
         self.objs = {}   # an object's address: the CPython object that is its element or key
@@ -579,12 +578,6 @@ class CSide:
 
     def pys_rt_empty_identity(self, kind):
         return self.heap.P(self.empty_identity(kind))
-
-    def pys_rt_utf8_rows(self):
-        # runtime.c's table of runtime.py's pys_rt_utf8_row, made at its first use
-        if self.utf8_rows is None:
-            self.utf8_rows = self.heap.static([self.rt.pys_rt_utf8_row(b) for b in range(256)], "utf8_rows")
-        return self.heap.P(self.utf8_rows)
 
     def pys_rt_atomic_items(self, a):
         addr = self.heap.of(a)
@@ -832,12 +825,6 @@ class CSide:
     def pys_str_float(self, x):
         return self.heap_str(repr(x))
 
-    def pys_rt_byte1(self, c):
-        return self.heap.as_str(self.heap.new_str(bytes([c]), 2))
-
-    def pys_rt_str0(self):
-        return self.heap.as_str(self.heap.new_str(b"", 1))
-
     def pys_rt_ord_error(self, n):
         raise TypeError(f"ord() expected a character, but string of length {n} found")
 
@@ -1038,9 +1025,9 @@ class CSide:
         return round(x, n)
 
     NAMES = ("pys_alloc pys_alloc_atomic pys_rt_raw pys_rt_oom pys_rt_opt_in pys_rt_empty_list pys_rt_empty_atomic "
-             "pys_rt_empty_inline pys_rt_empty_identity pys_rt_utf8_rows pys_rt_atomic_items pys_rt_list_box "
+             "pys_rt_empty_inline pys_rt_empty_identity pys_rt_atomic_items pys_rt_list_box "
              "pys_rt_not_in_list pys_dyn_big pys_dyn_big_ptr "
-             "pys_repr_enter pys_repr_leave pys_obj_eq pys_obj_cmp pys_obj_repr pys_str pys_str_float pys_rt_byte1 pys_rt_str0 pys_rt_ord_error "
+             "pys_repr_enter pys_repr_leave pys_obj_eq pys_obj_cmp pys_obj_repr pys_str pys_str_float pys_rt_ord_error "
              "pys_rt_printable pys_rt_mpz_digits pys_rt_mpz_cmp_float pys_rt_rec_deep pys_rt_digits_deep "
              "pys_rt_raise_args "
              "pys_rt_order_error pys_rt_eq_probe "

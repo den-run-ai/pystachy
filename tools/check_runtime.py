@@ -176,7 +176,7 @@ READS_ONLY = set("""memcmp bcmp memchr memmem strlen strchr strstr strcmp strnca
 # strings (immutable, made on first use), the scratch buffers of round(x, n), and the C locale that
 # float text uses once CPython or a C library shares the process (c_num: the text is the same),
 # and weak string-position hints (cleared before GC reuse and on in-place string mutation).
-NO_STATE = {"ch1", "pys_round_n.b", "pys_round_n.o", "c_num", "text_hints"}
+NO_STATE = {"ch1", "str0", "pys_round_n.b", "pys_round_n.o", "c_num", "text_hints"}
 # the parameter types whose memory the letters rL wL, rD wD and rF wF are about, by entry prefix
 # for S (the receiver)
 OWNER = {"list.": "L", "dict.": "D", "set.": "D", "file.": "F"}  # (a set's memory counts as a dict's)
@@ -538,9 +538,9 @@ def runtime_py(pys):
         def lower(self, fn):
             cold = set(fn.cold.values())
             ops[fn.f.ll[1:]] = [(i.op, i.s, i.x) for b in fn.blocks if b.label not in cold for i in b.code]
-            # (and a pseudo-op for a static that its code names, _rt.static: state it reads or writes)
-            if any(a.v.startswith("@rt.static.") for b in fn.blocks for i in b.code for a in i.a):
-                ops[fn.f.ll[1:]].append(("static", "", ""))
+            # (and a pseudo-op for each static that its code names, _rt.static: state it reads or writes)
+            for s in sorted({a.v[11:] for b in fn.blocks for i in b.code for a in i.a if a.v.startswith("@rt.static.")}):
+                ops[fn.f.ll[1:]].append(("static", s, ""))
             pys.Gen.lower(self, fn)
 
     sys.setrecursionlimit(pys.MAXNEST * 40)  # (as the compiler's main does)
@@ -769,7 +769,7 @@ def main():
                 m.add("R")  # (an explicit raise statement, whatever its message)
             if op == "icall":
                 m.update(("R", "A", "U", "I"))  # (_rt.call: code its caller hands it, which may do anything)
-            if op == "static":
+            if op == "static" and x not in NO_STATE:
                 m.add("I")  # (a static of runtime.py's own, which it reads or writes: _rt.static)
             if op == "rt" and pys.rtsym(x) not in rpy_ops:
                 e = rt[x]
@@ -798,7 +798,7 @@ def main():
         letters[f] = m
         # (whether it may write memory it did not allocate: an rt op that writes lists, dicts,
         # objects, globals or files, or a function of runtime.c it declares)
-        writes[f] = any(op == "static" or op == "call" and x[1:] not in rpy_ops or op == "rt" and pys.rtsym(x) not in rpy_ops and
+        writes[f] = any(op == "static" and x not in NO_STATE or op == "call" and x[1:] not in rpy_ops or op == "rt" and pys.rtsym(x) not in rpy_ops and
                         any(w in rt[x][rt[x].find("|") + 1 : rt[x].rfind("|")].split() for w in ("wL", "wD", "wO", "wG", "wF")) for op, x, _ in ops)
     more = True
     while more:
