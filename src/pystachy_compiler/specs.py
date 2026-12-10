@@ -1122,6 +1122,8 @@ GENNEW = 4
 GENDROPC = 1
 GENCLOSEC = 2
 GENTHROWC = 3
+# the binary operators whose numeric operands only their arithmetic reads (FnBuild.idquiet)
+ARITH_OPS: list[str] = ["+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^"]
 # the optimizations, passes over each IFn once the program is built (docs/typed-ir.md 7.1) and
 # tupleiter and listfast, choices of lowering (a tuple's slots in Gen.iterable, and checked
 # list[int] and bytes reads in Gen.list_read and Gen.bytes_read; listget also chooses the inline

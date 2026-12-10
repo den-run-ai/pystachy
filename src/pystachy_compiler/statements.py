@@ -10,6 +10,7 @@ from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, LOCALWHY, local_class, owner, short
 from src.pystachy_compiler.specs import (
     STR_HEADER_SIZE,
+    ARITH_OPS,
     ABCS,
     BIG,
     BIGOPT,
@@ -1015,7 +1016,15 @@ def gen_stmt_main(self, n: Node) -> None:
             if not self.leave(0):
                 self.ret_(Val("null", "None"))
         else:
-            v = self.iter_ret(n.kids[0]) if self.curfn.iters else self.retval(n.kids[0], self.ret)
+            # return x or o.x of a field, global or cell x: its reads make no snapshot of its object
+            # where the caller only computes with the result (dyn_id_read). Not where a with block
+            # or a finally block runs code between the read and the return (leave)
+            returned = n.kids[0]
+            self.fn.build.iddefer = not self.curfn.iters and (returned.kind == "name" or (returned.kind == "attr" and returned.kids[0].kind == "name")) and len(self.exits) == 0 and identity_abi(self.curfn) and numeric_identity(self.ret) and self.idhere()
+            try:
+                v = self.iter_ret(n.kids[0]) if self.curfn.iters else self.retval(n.kids[0], self.ret)
+            finally:
+                self.fn.build.iddefer = False
             if v.t == "None" and "?" in self.ret and self.qforward.get(self.curfn.ll, False):
                 self.adopt(empty_result_type(self.ret, self.curfn.rctx))
             if "?" in self.ret and "?" not in v.t and same_kind(v.t, self.ret):
@@ -1452,11 +1461,15 @@ def gen_augassign(self, n: Node) -> None:
         held = fn.build.scalar_reads
         if (len(self.gidbox) > 0 or len(self.idbox) > 0) and op in ["+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^"] and self.scalar_read_value(t) and self.scalar_read_value(n.kids[1]):
             fn.build.scalar_reads = True
+        quiet = fn.build.idquiet
         try:
             cur = self.read(t)
+            if self.idhere() and op in ARITH_OPS and n.kids[1].kind == "call" and self.scalar_read_value(t):
+                fn.build.idquiet = n.kids[1]  # (x op= f() of a number x: only op reads f's number)
             value = self.inplace(op, cur, n.kids[1])
         finally:
             fn.build.scalar_reads = held
+            fn.build.idquiet = quiet
         self.store_name(t.s, value)
     elif t.kind == "attr" and self.dotted(t) != "":
         self.err(f"assigning to {self.dotted(t)} is not supported; change its value in place")
@@ -1486,6 +1499,7 @@ def gen_augassign(self, n: Node) -> None:
             # o.f op= v of a plain numeric field: as for a local (above), the old object
             # is an arithmetic operand only, and the store keeps the result's provenance
             fn.build.scalar_reads = True
+        quiet = fn.build.idquiet
         try:
             cur = self.getfield(o, p, t.s)
             ci = self.classes[o.t]
@@ -1493,9 +1507,12 @@ def gen_augassign(self, n: Node) -> None:
                 self.err(f"field '{t.s}' is outside __slots__ of '{short(ci.name)}'")
             if t.s == "__slots__" and t.s not in ci.fpos:
                 self.err("rebinding __slots__ through an instance is not supported")
+            if self.idhere() and op in ARITH_OPS and n.kids[1].kind == "call" and self.plain_field(t) in ["int", "float", "bool"]:
+                fn.build.idquiet = n.kids[1]  # (o.f op= g() of a numeric field: as for a local, above)
             nv = self.inplace(op, cur, n.kids[1])
         finally:
             fn.build.scalar_reads = held
+            fn.build.idquiet = quiet
         if not self.frozen_store(o, t.s):
             self.setfield(o, p, t.s, nv)
     elif t.kind == "slice":

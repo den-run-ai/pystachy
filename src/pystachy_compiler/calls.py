@@ -59,6 +59,11 @@ from src.pystachy_compiler.utils import (
 def gen_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str = "") -> Val:
     f = n.kids[0]
     args = n.kids[1:]
+    # (an operand that only native arithmetic reads: FnBuild.idquiet, for this node alone, so that
+    # no call nested in it takes it)
+    quiet = self.fn.build.idquiet is n
+    if quiet:
+        self.fn.build.idquiet = None
     if f.kind == "supercallee":
         return self.super_call(f.kids[0], f.s, args, captured=self.expr(f.kids[1], ""))
     if f.kind == "name":
@@ -155,7 +160,7 @@ def gen_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str =
             return Val(self.rt("pys_bytes_scan", "i64", scan_args), "int")
         if f.s in self.funcs:
             self.copy_private(f.s)
-            return self.call_fn(self.funcs[f.s], [], args, want, resultsoft=resultsoft)
+            return self.call_fn(self.funcs[f.s], [], args, want, resultsoft=resultsoft, quietret=quiet)
         if f.s in self.aliases and f.s not in self.gtypes:
             return self.builtin(self.aliases[f.s], args, want, resultsoft)
         if f.s in self.classes:
@@ -230,7 +235,7 @@ def gen_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str =
         if is_clsval(unopt(o.t)) and clsof(unopt(o.t)) == "object" and len([c for c in self.class_value_kinds("object") if f.s in self.classes[c].methods]) > 0 and len(self.class_value_having(f.s, True)) > 0:
             return self.class_value_method(o, f.s, args, want, resultsoft)  # (through any class's class object)
         self.mcall = n
-        r = self.method(o, f.s, args, want, resultsoft)
+        r = self.method(o, f.s, args, want, resultsoft, quiet)
         if f.s != "close" and r.t != BFILE:  # (__enter__() and __iter__() return the file: it stays open)
             self.close_temp(receiver, o)
         return r
@@ -995,7 +1000,7 @@ def gen_open_(self, args: list[Node]) -> Val:
     return Val(self.rt("pys_open", "ptr", [f"ptr {vals['file']}", f"ptr {vals['mode']}", f"ptr {vals['encoding']}", f"ptr {vals['newline']}",
                                            f"i64 {vals['buffering']}"]), "file")
 
-def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsoft: bool = False) -> Val:
+def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsoft: bool = False, quiet: bool = False) -> Val:
     if (m == "keys" or m == "values" or m == "items") and len(args) == 0 and want != "" and not resultsoft and is_dict(unopt(o.t)):
         # (the new list of a dict's keys, values or items, which a typed list expected of it takes
         # with its items unboxed where the dict holds boxes, as list(d) does: typed_list; not where
@@ -1112,7 +1117,7 @@ def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsof
         self.cls_bound(ci.methods[m], o.t, True)
         # Only user calls consume the result context; builtin methods retain their
         # normal argument contexts, including when forwarding an open empty result.
-        return self.call_fn(ci.methods[m], [o] if ci.methods[m].deco == "" else [], args, want, resultsoft=resultsoft)  # (a static or class method gets no o)
+        return self.call_fn(ci.methods[m], [o] if ci.methods[m].deco == "" else [], args, want, resultsoft=resultsoft, quietret=quiet)  # (a static or class method gets no o)
     if self.curfn.cls in self.classes and "<factory>(" in self.classes[self.curfn.cls].speckey:
         base = "list" if is_list(o.t) else "dict" if is_dict(o.t) else "tuple" if is_tuple(o.t) else "int" if o.t in ["bool", BIG] else o.t
         if base in HASATTR and m not in HASATTR["any"].split() + HASATTR[base].split():
@@ -1685,11 +1690,13 @@ def ann_param(self, f: FnInfo, j: int, t: str) -> bool:
     return f.cls == "" or not (f.name.startswith("__") and f.name.endswith("__")) or (f.name == "__init__" and f.node.kids[0].kind != "noann")
 
 
-def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "", none: str = "", cache: Val | None = None, direct: bool = False, resultsoft: bool = False, typeargs: str = "", unbound: bool = False, got: list[FnInfo] | None = None) -> Val:
+def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "", none: str = "", cache: Val | None = None, direct: bool = False, resultsoft: bool = False, typeargs: str = "", unbound: bool = False, got: list[FnInfo] | None = None, quietret: bool = False) -> Val:
     # f(pre + args); none: the error where pre[0], an object called (o(args)), is None; got: of
     # a comparison, which reads whether its method returned NotImplemented (concrete_cmp), and
     # takes the functions called. Any other call takes the result as it is, so that a method
-    # which may return NotImplemented to it is rejected (here, or by decline where compiled later)
+    # which may return NotImplemented to it is rejected (here, or by decline where compiled later).
+    # quietret: only native arithmetic reads the result (FnBuild.idquiet), so the callee need
+    # not snapshot the object it returns (dyn_id_read)
     if f.pyexport:
         self.err(f"{f.name}() is @export, so Pystachy code may not call it (under CPython each call goes through the export's checks and conversions): call a private function that both use")
     inferred_container_signature(self, f)
@@ -1934,7 +1941,13 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
     idresult = ""
     if identity_abi(f):
         c.a.extend([self.dyn_id_arg(vals[j]) if self.idhere() and self.fn_identity(f) and (not f.scalar_args or f.params[j] in f.idnames) else Val("null", "dyn") for j in range(np) if numeric_identity(f.ptypes[j])])
-        if numeric_identity(f.ret):
+        if numeric_identity(f.ret) and quietret:
+            # only native arithmetic reads the result: a buffer that holds None's box, which no
+            # number has, says so to the callee (gen_ret_), and nothing here reads it back
+            quietslot = self.alloca("dyn", "")
+            self.mem_store(Val(quietslot, "&dyn"), Val(self.rtdata("pys_dyn_none_box"), "dyn"))
+            c.a.append(Val(quietslot, "&dyn"))
+        elif numeric_identity(f.ret):
             idresult = self.alloca("dyn", "")
             self.mem_store(Val(idresult, "&dyn"), Val("null", "dyn"))
             c.a.append(Val(idresult, "&dyn"))
