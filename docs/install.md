@@ -17,7 +17,6 @@ version's notes for known issues and platform-specific requirements.
 | `linux-x86_64` | Ubuntu 24.04 or compatible Linux with glibc 2.39+, LLVM 18 |
 | `linux-aarch64` | 64-bit little-endian ARM Linux, Ubuntu 24.04 or compatible glibc 2.39+, LLVM 18 |
 | `macos-arm64` | Apple Silicon, macOS 15+, Xcode Command Line Tools, LLVM 20 |
-| `macos-x86_64` | Intel, macOS 15+, Xcode Command Line Tools, LLVM 20 |
 
 The Linux ARM64 archive uses the spelling `aarch64`; Docker calls the same
 architecture `arm64`.
@@ -290,9 +289,10 @@ for packages that are missing.
 
 Linux x86-64, Linux ARM64 and macOS Apple Silicon are the primary release targets.
 Linux targets have full native verification; macOS currently has narrower installation
-and release-consumer coverage. Intel macOS remains a secondary target with the same
-archive and installation checks; it is retained while those builds remain maintainable.
-Primary status does not imply identical testing depth across operating systems.
+and release-consumer coverage. Primary status does not imply identical testing depth
+across operating systems. Intel macOS has no archive from v0.11.0 on, since Homebrew no
+longer provides LLVM packages for it ([#2019](https://github.com/den-run-ai/pystachy/issues/2019));
+use the Docker image or a source build with your own LLVM 20 there.
 
 Linux ARM64 uses the little-endian LP64 ABI and untagged heap pointers below
 2^48, matching Linux's default allocation range; explicitly requested 52-bit

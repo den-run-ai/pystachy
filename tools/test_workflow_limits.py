@@ -369,49 +369,28 @@ class LimitTests(unittest.TestCase):
         self.assertNotIn("pull_request", workflows()["performance.yml"]["on"])
         self.assertNotIn("distribution", jobs)
 
-    def test_only_intel_macos_selects_the_qualified_temporary_bootstrap_tier(self):
+    def test_install_and_release_bootstrap_whole_at_the_default_tier_without_intel_macos(self):
+        # Intel macOS left the release targets in v0.11.0 (#2019), and with it the reduced
+        # first-stage tier and split Installation stages (#1767). Every platform now builds
+        # the whole bootstrap in one job at the default tier.
         found = workflows()
         for filename, name, smoke in (("install.yml", "smoke", "tools/install_smoke.py"),
                                       ("release.yml", "binaries", "tools/release_smoke.py")):
             with self.subTest(workflow=filename):
-                job = found[filename]["jobs"][name]
+                jobs = found[filename]["jobs"]
+                job = jobs[name]
                 self.assertEqual(job["timeout-minutes"], "15")
-                if filename == "install.yml":
-                    # The Intel first and second stages run in their own jobs (#1767); the smoke
-                    # job finishes that bootstrap and builds the others whole at the default tier.
-                    jobs = found[filename]["jobs"]
-                    stage1, stage2 = jobs["stage1"], jobs["stage2"]
-                    for stage in (stage1, stage2):
-                        self.assertEqual(stage["runs-on"], "macos-15-intel")
-                        self.assertEqual(stage["timeout-minutes"], "15")
-                        self.assertNotIn("continue-on-error", stage)
-                    self.assertEqual(stage2["needs"], "stage1")
-                    self.assertEqual(job["needs"], "stage2")
-                    first = [step for step in stage1["steps"] if "BOOTSTRAP_AOT_OPT" in step.get("env", {})]
-                    self.assertEqual(len(first), 1)
-                    self.assertEqual(first[0]["env"]["BOOTSTRAP_AOT_OPT"], "0")
-                    self.assertIn("make stage1", first[0]["run"].splitlines())
-                    second = [step for step in stage2["steps"] if "BOOTSTRAP_STAGE1" in step.get("env", {})]
-                    self.assertEqual(len(second), 1)
-                    self.assertEqual(second[0]["env"], {"BOOTSTRAP_STAGE1": "reuse"})
-                    self.assertIn("make stage2", second[0]["run"].splitlines())
-                    for stage in (stage2, job):
-                        self.assertFalse([step for step in stage["steps"]
-                                          if "BOOTSTRAP_AOT_OPT" in step.get("env", {})])
-                    steps = [step for step in job["steps"] if "BOOTSTRAP_STAGE1" in step.get("env", {})]
-                    self.assertEqual(len(steps), 1)
-                    for variable in ("BOOTSTRAP_STAGE1", "BOOTSTRAP_STAGE2"):
-                        self.assertEqual(steps[0]["env"][variable],
-                                         "${{ matrix.os == 'macos-15-intel' && 'reuse' || '' }}")
-                else:
-                    steps = [step for step in job["steps"] if "BOOTSTRAP_AOT_OPT" in step.get("env", {})]
-                    self.assertEqual(len(steps), 1)
-                    self.assertEqual(steps[0]["env"]["BOOTSTRAP_AOT_OPT"],
-                                     "${{ matrix.os == 'macos-15-intel' && '0' || '2' }}")
-                bootstrap = steps[0]
-                self.assertIn("make", bootstrap["run"].splitlines())
-                self.assertNotIn("continue-on-error", bootstrap)
+                self.assertEqual(job.get("needs"), "prepare" if filename == "release.yml" else None)
                 self.assertNotIn("continue-on-error", job)
+                self.assertNotIn("stage1", jobs)
+                self.assertNotIn("stage2", jobs)
+                text = (ROOT / ".github/workflows" / filename).read_text()
+                for marker in ("macos-15-intel", "macos-x86_64", "BOOTSTRAP_AOT_OPT",
+                               "BOOTSTRAP_STAGE1", "BOOTSTRAP_STAGE2"):
+                    self.assertNotIn(marker, text)
+                steps = [step for step in job["steps"] if "make" in step.get("run", "").splitlines()]
+                self.assertEqual(len(steps), 1)
+                self.assertNotIn("continue-on-error", steps[0])
                 commands = "\n".join(step.get("run", "") for step in job["steps"])
                 self.assertIn(smoke, commands)
                 self.assertIn("make test-install", commands)

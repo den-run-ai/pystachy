@@ -1427,8 +1427,23 @@ def gen_big_compare(self, op: str, a: Val, b: Val) -> Val:
     if (op == "in" or op == "not in") and a.t == BIG and int_items(b.t):
         # an int of 64-bit storage equals a value that fits in 64 bits: its lo (a float item may
         # equal one past 64 bits, so other containers take the value narrowed, as other operands do)
-        found = self.cmp2("in", self.big_lo(a), b)
-        hit = Val(self.scalar("and", [Val(self.big_fits([a]), "bool"), found]), "bool")
+        if is_vtuple(b.t):
+            # (a tuple of runtime length is scanned only for one that fits, whose lo is read
+            # there, once its hi is shown null; one past 64 bits is no item: #2021)
+            fits = self.label()
+            end = self.label()
+            ph = Ins("phi", "bool", "")
+            self.incoming(ph, "false", self.cur)
+            self.cbr(self.big_fits([a]), fits, end)
+            self.place(fits)
+            found = self.cmp2("in", self.big_lo(a), b)
+            self.incoming(ph, found.v, self.cur)
+            self.br(end)
+            self.place(end)
+            hit = Val(self.phi(ph), "bool")
+        else:
+            found = self.cmp2("in", self.big_lo(a), b)
+            hit = Val(self.scalar("and", [Val(self.big_fits([a]), "bool"), found]), "bool")
         return hit if op == "in" else Val(self.scalar("xor", [hit, Val("true", "bool")]), "bool")
     return self.cmp2(op, self.big_narrow(a), self.big_narrow(b))
 
