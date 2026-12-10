@@ -11,7 +11,7 @@ from src.pystachy_compiler.analysis import (
     other_bindings,
     reads,
 )
-from src.pystachy_compiler.diagnostics import dynamic_program, shown
+from src.pystachy_compiler.diagnostics import LISTSTUBS, STUBS, dynamic_program, shown, stub_key
 from src.pystachy_compiler.frames import Exit
 from src.pystachy_compiler.ir import Data, Ins, Try, Val, tmpname
 from src.pystachy_compiler.symbols import FnInfo
@@ -829,7 +829,7 @@ def gen_raise_stmt(self, n: Node) -> None:
         msg = (self.repr(vals[0]) if name == "KeyError" else self.to_str(vals[0])).v
     else:
         msg = self.sconst("")
-    self.raise_(name, msg)
+    gen_raise_op(self, name, msg)  # (the program's own raise: no stub to list, check --stubs)
 
 def gen_os_error(self, name: str, vals: list[Val]) -> list[str]:
     # OSError(errno, strerror[, filename]) of builtin class name, as CPython's makes it: str(e)
@@ -1582,7 +1582,14 @@ def gen_throw(self, e: Val) -> None:
     self.term = True
 
 def gen_raise_(self, name: str, msg: str, kind: str = "") -> None:
-    # raise exception name: the error line is "<kind>: <msg>", where kind is name unless given
+    # raise exception name: the error line is "<kind>: <msg>", where kind is name unless given. A
+    # NotImplementedError the compiler raises stands for an operation it could not compile, which
+    # check --stubs lists (diagnostics.STUBS): a raise statement's goes to gen_raise_op directly
+    if LISTSTUBS[0] and name == "NotImplementedError":
+        STUBS[stub_key(self.line, self.strvals[int(msg[3:])] if msg.startswith("@s.") else "")] = True
+    gen_raise_op(self, name, msg, kind)
+
+def gen_raise_op(self, name: str, msg: str, kind: str = "") -> None:
     i = Ins("raise", "", name)
     i.a = [Val(kind if kind != "" else self.sconst(name), "str"), Val(msg, "str")]
     self.runtime("pys_raise")

@@ -82,6 +82,10 @@ a construct your program needs. `pystachy check` checks syntax only.
 `pystachy check FILE.py --semantic` also compiles the program and its imports as
 `ir` does, without LLVM or output, and reports the first error `run` or `build`
 would. Executing the relevant path gives stronger evidence.
+`pystachy check FILE.py --stubs` compiles the same way and lists each place where
+the compiled program raises `NotImplementedError` in place of an operation the
+compiler could not compile, as `FILE:LINE: note:` lines; the program's own `raise`
+statements are not listed.
 
 ## Check staged files with pre-commit
 
