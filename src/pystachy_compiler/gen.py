@@ -664,6 +664,8 @@ from src.pystachy_compiler.class_values import (
 from src.pystachy_compiler.containers import (
     gen_list_id_kind as containers_list_id_kind,
     gen_list_find as containers_list_find,
+    gen_list_scan as containers_list_scan,
+    gen_list_object_method as containers_list_object_method,
     gen_list_identity as containers_list_identity,
     gen_list_item as containers_list_item,
     gen_list_value as containers_list_value,
@@ -5739,6 +5741,12 @@ class Gen:
 
     def list_find(self, o: Val, v: Val, method: str, start: str = "", stop: str = "") -> Val:
         return containers_list_find(self, o, v, method, start, stop)
+
+    def list_scan(self, o: Val, x: Val, span: list[Val], m: str) -> Val:
+        return containers_list_scan(self, o, x, span, m)
+
+    def list_object_method(self, o: Val, m: str, args: list[Node]) -> Val:
+        return containers_list_object_method(self, o, m, args)
 
     def list_id_kind(self, t: str) -> int:
         return containers_list_id_kind(self, t)

@@ -133,6 +133,110 @@ def gen_list_find(self, o: Val, v: Val, method: str, start: str = "", stop: str 
     return Val("null", "None") if method == "remove" else Val(r, "int")
 
 
+def gen_list_object_method(self, o: Val, m: str, args: list[Node]) -> Val:
+    # o.index(x, start, stop), o.count(x) and o.remove(x) of a list o whose items are not Any
+    # values, for x an Any value (an object's storage): its items compared with x in turn
+    # (list_scan). The arguments are evaluated in order, then the bounds converted (an Any value
+    # or an object with __index__ by its index, method_index), and start and stop clamped to the
+    # list's length then, as CPython's list_index_impl clamps them. Val("", "") for any other call,
+    # decided before an argument is evaluated: the general path compiles (or reports) it
+    if m not in ["index", "count", "remove"] or elem(o.t) == "dyn" or self.list_id_kind(o.t) != 0:
+        return Val("", "")
+    if len(args) == 0 or len(args) > (3 if m == "index" else 1) or any(a.kind in ["kw", "starred", "dstar"] for a in args):
+        return Val("", "")
+    if self.dry(args[0]) != "dyn":
+        return Val("", "")
+    for a in args[1:]:
+        t = self.dry(a)
+        if t not in ["int", "bool", "dyn"] and not (t in self.classes and "__index__" in self.classes[t].methods):
+            return Val("", "")
+    x = self.expr(args[0], "")
+    if x.t != "dyn":
+        x = self.dyn_box(x)
+    bounds: list[Val] = []
+    asked: list[int] = []
+    for j in range(1, len(args)):
+        b = self.expr(args[j], "int")
+        if b.t == "dyn" or b.t in self.classes:
+            asked.append(len(bounds))
+            bounds.append(b)
+        else:
+            bounds.append(self.coerce(self.as_int(b), "int", f"argument {j + 1} of list.index()"))
+    for j in asked:
+        bounds[j] = self.method_index(bounds[j], "", "TypeError: slice indices must be integers or have an __index__ method")
+    span = [Val("0", "int"), Val("9223372036854775807", "int")]
+    if len(bounds) > 0:
+        size = Val(self.list_len(o), "int")
+        for j in range(len(bounds)):
+            b = bounds[j]
+            adjusted = Val(self.scalar('add', [b, size]), "int")
+            b = Val(self.select(self.num_cmp('<', b, Val('0', "int")).v, adjusted, b), "int")
+            span[j] = Val(self.select(self.num_cmp('<', b, Val('0', "int")).v, Val('0', "int"), b), "int")
+    return self.list_scan(o, x, span, m)
+
+
+def gen_list_scan(self, o: Val, x: Val, span: list[Val], m: str) -> Val:
+    # x in o ("in"), o.index(x, start, stop), o.count(x) and o.remove(x) of a list o whose items
+    # are not Any values, for x an Any value (an object's storage), as CPython's list_contains,
+    # list_index_impl, list_count and list_remove: each item in turn from span[0], while below
+    # span[1] (start and stop, clamped where the method begins) and the list's length, read again
+    # after each comparison, which may run an __eq__ that changes the list; compared as titem_eq
+    # compares a tuple's item (item is x, or item == x). x is not converted to the item type:
+    # it may hold a value of another type, which may still equal an item (#2052)
+    index = self.alloca("int", "")
+    count = self.alloca("int", "")
+    self.mstore('int', span[0].v, index)
+    self.mstore('int', '0', count)
+    cond = self.label()
+    inside = self.label()
+    body = self.label()
+    hit = self.label()
+    step = self.label()
+    done = self.label()
+    end = self.label()
+    self.br(cond)
+    self.place(cond)
+    vi = self.mload('int', index)
+    self.cbr(self.num_cmp('<', Val(vi, "int"), span[1]).v, inside, done)
+    self.place(inside)
+    self.cbr(self.num_cmp('<', Val(vi, "int"), Val(self.list_len(o), "int")).v, body, done)
+    self.place(body)
+    item = self.list_item(o, Val(vi, "int"))
+    matched = self.titem_eq(item, x, hit, None, "")
+    self.br(step)
+    if matched:
+        self.place(hit)
+        self.mstore('int', self.scalar('add', [Val(self.mload('int', count), 'int'), Val('1', 'int')]), count)
+        self.br(step if m == "count" else end)
+    self.place(step)
+    self.mstore('int', self.scalar('add', [Val(vi, 'int'), Val('1', 'int')]), index)
+    self.br(cond)
+    self.place(done)
+    if m == "index":
+        # (CPython's "%R is not in list": x's repr, which may run its class's __repr__)
+        msg = self.rt("pys_str_add", "ptr", [f"ptr {self.dyn_repr(x).v}", f"ptr {self.sconst(' is not in list')}"])
+        self.raise_("ValueError", msg)
+    elif m == "remove":
+        self.raise_("ValueError", self.sconst("list.remove(x): x not in list"))
+    else:
+        self.br(end)
+    self.place(end)
+    i = Val(self.mload('int', index), "int")
+    if m == "in":
+        return self.num_cmp('!=', Val(self.mload('int', count), "int"), Val("0", "int"))  # (1 where an item matched)
+    if m == "remove":
+        # (an __eq__ that shrank the list past the item deletes nothing, as CPython's list_ass_slice)
+        rm = self.label()
+        out = self.label()
+        self.cbr(self.num_cmp('<', i, Val(self.list_len(o), "int")).v, rm, out)
+        self.place(rm)
+        self.rt("pys_list_del", "void", [f"ptr {o.v}", f"i64 {i.v}"])
+        self.br(out)
+        self.place(out)
+        return Val("null", "None")
+    return i if m == "index" else Val(self.mload('int', count), "int")
+
+
 def repr_name(c: str) -> str:
     # the name object.__repr__ shows for an object of class c: <__main__.Name object at 0x...>,
     # <module.Name object at 0x...>, of the module CPython's type names (<ast.Constant ...>), and
