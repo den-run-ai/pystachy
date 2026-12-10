@@ -3239,13 +3239,20 @@ Str *pys_fmt_float(double m, I type, I prec, I alt) {   /* |x| = m for type (0: 
    open(p).read(), right after that use, and the files still open at exit are closed in the
    order they were opened; when such an implicit close fails, the error is reported as
    CPython's finalizer reports it and the program goes on. sys.stdin, sys.stdout and
-   sys.stderr are files too. A UTF-8 file's text is its bytes, unchecked; a Latin-1 file's
-   bytes are characters U+0000..U+00FF, which a str holds as UTF-8, as it holds every other
-   (runtime.py's Latin-1 codec makes the str of what a read got, and the bytes of what a write gives). */
+   sys.stderr are files too. A UTF-8 file's text is its bytes, which a read checks as CPython's
+   decoder does (see feed; the standard streams' are unchecked, as CPython's error handler for
+   them depends on the locale); a Latin-1 file's bytes are characters U+0000..U+00FF, which a
+   str holds as UTF-8, as it holds every other (runtime.py's Latin-1 codec makes the str of what
+   a read got, and the bytes of what a write gives). */
 typedef struct {
   FILE *f; Str *name, *mode, *enc;   /* enc: encoding= as given, NULL when not given */
   I rd, wr, closed, nl, last, std;   /* nl: newline None 0, "" 1, "\n" 2, "\r" 3, "\r\n" 4; last: 1 wrote, 2 read */
   I rstart, rcons;                   /* where the current run of reads began; raw bytes it consumed */
+  I u8, dend, dtail, dcr, dfire;     /* a UTF-8 file's check (see feed): 1 by CPython's chunks (a regular
+                                        file), 2 each read's bytes whole, 0 none; where the last chunk ended,
+                                        the bytes and \r its decoding left waiting, and the byte whose read
+                                        decodes the next chunk (from rstart, as rcons) */
+  double b2c;                          /* the last chunk's bytes per character (CPython's b2cratio) */
   I lat, emu, lb, pn, bn, bs, kept;  /* Latin-1; CPython's write layers emulated: line buffered, bytes pending
                                         (in pb) and buffered (in stdio's buffer, of bs bytes); errno of a failed
                                         write whose data CPython keeps (so writing it again fails again) */
@@ -3719,6 +3726,7 @@ File *pys_open(Str *path, Str *mode, Str *enc, Str *nl, I buffering) {   /* CPyt
   File *o = pys_alloc(sizeof(File));
   o->f = f; o->name = path; o->mode = mode; o->enc = enc; o->rd = r || plus; o->wr = !r || plus; o->nl = k;
   o->lat = lat == 2; o->dev = st.st_dev; o->ino = st.st_ino;
+  o->u8 = lat == 2 ? 0 : S_ISREG(st.st_mode) ? 1 : 2; o->dfire = o->u8 == 1 ? 0 : INT64_MAX;
   if (o->wr) {                         /* buffering=1, or -1 on a terminal: line buffered */
     I bs = buffering > 1 ? buffering : st.st_blksize > 1 ? st.st_blksize : 8192;
     o->lb = buffering == 1 || (buffering < 0 && isatty(fileno(f)));
@@ -3744,6 +3752,9 @@ static void use(File *f, int rd) {     /* check a read (rd) or write, and reposi
     int e = flush1(f);
     if (e) ioerr(e);
     f->rstart = ftell(f->f); f->rcons = 0;
+    f->dend = f->dtail = f->dcr = 0; f->dfire = f->u8 == 1 ? 0 : INT64_MAX;   /* (a write reset CPython's decoder) */
+  } else if (f->last == 2 && f->u8 == 1) {   /* after reading: where CPython's text layer's last chunk ended */
+    fseek(f->f, f->rstart + f->dend, SEEK_SET);
   } else if (f->last == 2) {           /* after reading: CPython's text layer read ahead in 8 KiB chunks; with */
     I end = f->rstart + (f->rcons + 8191) / 8192 * 8192, size;   /* newline None or "", a chunk that ends in */
     char c;                            /* "\r" pulls in the next one, to see whether "\n" follows */
@@ -3765,15 +3776,20 @@ static int again(File *f) {
 }
 /* Every byte of readline and bounded read passes through get and getnl. Keep both buffered paths
    inline even when the EOF/error retry path grows; a call per byte regressed streaming examples
-   (fileprobe's IR guard). Inlining get alone can push getnl past the compiler's inline budget. */
-static inline __attribute__((always_inline)) int get(File *f) {
+   (fileprobe's IR guard). Inlining get alone can push getnl past the compiler's inline budget.
+   A read keeps in *left the bytes it may take before CPython's decoder has the next chunk (f->dfire -
+   f->rcons: a register, where two loads a byte made reading lines a third slower); want is what a
+   read(n) still wants, which sizes that chunk (feed). */
+static void feed(File *f, I want);
+static inline __attribute__((always_inline)) int get(File *f, I *left, I want) {
   int c;
+  if (__builtin_expect(*left <= 0, 0)) { feed(f, want); *left = f->dfire - f->rcons; }   /* (a byte not yet decoded) */
   while ((c = getc_unlocked(f->f)) == EOF && again(f)) {}
-  f->rcons += c != EOF; return c;
+  f->rcons += c != EOF; *left -= c != EOF; return c;
 }
-static void unget(File *f, int c) { ungetc(c, f->f); f->rcons--; }
-static inline __attribute__((always_inline)) int getnl(File *f, int c) { /* newline=None reads "\r\n" and "\r" as "\n" */
-  if (c == '\r' && !f->nl) { int d = get(f); if (d != '\n' && d != EOF) unget(f, d); c = '\n'; }
+static inline __attribute__((always_inline)) void unget(File *f, int c, I *left) { ungetc(c, f->f); f->rcons--; ++*left; }
+static inline __attribute__((always_inline)) int getnl(File *f, int c, I *left, I want) { /* newline=None reads "\r\n" and "\r" as "\n" */
+  if (c == '\r' && !f->nl) { int d = get(f, left, want); if (d != '\n' && d != EOF) unget(f, d, left); c = '\n'; }
   return c;
 }
 Str *pys_rt_latin1_decode_at(const char *p, I n);   /* runtime.py's: n bytes as Latin-1 decodes them, each a character */
@@ -3781,15 +3797,79 @@ Str *pys_rt_latin1_encode(Str *s);    /* runtime.py's: the Latin-1 bytes of text
 static Str *decode(File *f, Buf *b) {  /* the str of the bytes a read got: in a Latin-1 file each is a character */
   return f->lat ? pys_rt_latin1_decode_at(b->p, b->n) : done(b);
 }
+/* A UTF-8 file's reads raise CPython's UnicodeDecodeError where its do. CPython's TextIOWrapper decodes
+   what its buffer's read1() gives, a chunk of 8,192 bytes or, for a read(n), max(8192, n times the last
+   chunk's bytes per character), after the bytes of a character the last chunk ended without completing
+   (and, with newline None or "", a final \r waits for the chunk after: IncrementalNewlineDecoder). A
+   chunk's error comes as a read first wants a character from it, with a position in its bytes (and the
+   ones before it that waited). Here a regular file's reads take its bytes through stdio; when one first
+   wants a byte of the next chunk (dfire), feed reads that chunk with pread, as CPython's would, and
+   runtime.py's pys_rt_utf8_chunk checks it. A read() to the end checks all it read, from the bytes that
+   waited on (as CPython decodes buffer.read()). After an error, reads go on after the chunk, as CPython's
+   do, though without the bytes and \r its decoder kept waiting. Another file (a pipe, a terminal) has no
+   chunks to read again: each read's bytes are checked whole (u8 2). */
+I pys_rt_utf8_chunk(const char *p, I n, I final, I nl);   /* runtime.py's: -1 - where an error begins, or */
+_Noreturn void pys_rt_utf8_fail(const char *p, I n, I i);   /* chars << 3 | cr << 2 | tail; and that error */
+I pys_rt_utf8_row(I b);                /* runtime.py's: a byte's row in its decoder's table */
+const I *pys_rt_utf8_rows(void) {      /* that table, made at its first use (a row is never 0) */
+  static I rows[256];
+  if (!rows[255]) for (I b = 0; b < 256; b++) rows[b] = pys_rt_utf8_row(b);
+  return rows;
+}
+static _Noreturn NOMERGE __attribute__((noinline, cold)) void undecodable(File *f, const char *p, I n, I i) {
+  f->rcons = f->dend; f->dtail = f->dcr = 0; f->dfire = f->dend;   /* reads go on after the chunk */
+  fseek(f->f, f->rstart + f->dend, SEEK_SET);
+  pys_rt_utf8_fail(p, n, i);
+}
+static NOMERGE __attribute__((noinline)) void feed(File *f, I want) {   /* CPython's textiowrapper_read_chunk */
+  if (f->u8 != 1) { f->dfire = INT64_MAX; return; }   /* (a file never checked by chunks: the standard streams) */
+  I have = f->dtail, size = 8192, k = 0;
+  if (want > 0) {                      /* read(n): the characters it still wants */
+    double h = (f->b2c > 1 ? f->b2c : 1.0) * (double)want;
+    if (h < 9.2233720368547758e18 && (I)h > size) size = (I)h;
+  }
+  off_t at = f->rstart + f->dend - have;
+  struct stat st;                      /* (a large read(n) reads what the file holds, not size) */
+  if (size > 8192 && !fstat(fileno(f->f), &st) && st.st_size - at - have < size) size = st.st_size - at - have > 0 ? st.st_size - at - have : 0;
+  char t[8192 + 8], *p = have + size <= (I)sizeof t ? t : pys_alloc_atomic(have + size);
+  while (k < have + size) {
+    ssize_t r = pread(fileno(f->f), p + k, have + size - k, at + k);
+    if (r < 0 && errno == EINTR && !io_intr) continue;
+    if (r < 0) ioerr(errno);
+    if (!r) break;
+    k += r;
+  }
+  I nbytes = k > have ? k - have : 0;
+  f->dend += nbytes;
+  I r = pys_rt_utf8_chunk(p, k, !nbytes, f->dcr | (f->nl < 2) << 1 | (f->nl == 0) << 2);
+  if (r < 0) undecodable(f, p, k, -1 - r);
+  I chars = r >> 3;
+  f->dtail = r & 3; f->dcr = r >> 2 & 1; f->dfire = f->dend - f->dtail - f->dcr;
+  f->b2c = chars > 0 ? (double)nbytes / (double)chars : 0.0;
+}
+static void checked(File *f, const char *p, I n) {   /* (u8 2, and a read() to the end) the n bytes, whole */
+  I r = pys_rt_utf8_chunk(p, n, 1, 0);
+  if (r < 0) {
+    if (f->u8 == 1) undecodable(f, p, n, -1 - r);
+    pys_rt_utf8_fail(p, n, -1 - r);
+  }
+}
 static Str *read1(File *f, I n) {      /* n < 0: to the end; else n characters (in a Latin-1 file, n bytes) */
   use(f, 1); Buf b = {0};
   if (n < 0) {
-    char t[1 << 16];
+    char t[1 << 16]; I from = f->rcons;
     for (;;) {
       size_t k = fread(t, 1, sizeof t, f->f);
       if (k) { put(&b, t, k); f->rcons += k; }
       if (k < sizeof t && !again(f)) break;   /* the end (a read error raises) */
     }
+    if (f->u8 == 1) {                  /* CPython decodes buffer.read(), after the bytes that waited */
+      I off = f->dend - f->dtail - from;
+      if (off > b.n) off = b.n;          /* (the file shrank) */
+      f->dend = f->rcons;
+      if (off < b.n) checked(f, b.p + off, b.n - off);   /* (b.p is null when nothing was read) */
+      f->dtail = f->dcr = 0; f->dfire = f->dend;
+    } else if (f->u8 && b.n) checked(f, b.p, b.n);
     I j = 0;
     if (!f->nl) for (I i = 0; i < b.n; i++) { char c = b.p[i]; if (c == '\r') { c = '\n'; i += i + 1 < b.n && b.p[i + 1] == '\n'; } b.p[j++] = c; }
     if (!f->nl) b.n = j;
@@ -3797,27 +3877,28 @@ static Str *read1(File *f, I n) {      /* n < 0: to the end; else n characters (
   }
   /* n characters: their bytes gather in t, and go to b only when t is full, as readline's do (a
      put() per byte took most of the time); a read that fits in t becomes its str without b */
-  char t[4096]; I m = 0; int trailing = 0;
+  char t[4096]; I m = 0, left = f->dfire - f->rcons; int trailing = 0;
   for (I k = 0; k < n || trailing;) {
-    int c = get(f);
+    int c = get(f, &left, n - k);
     if (c == EOF) break;
     if (f->lat || (c & 0xC0) != 0x80) {
-      if (k == n) { unget(f, c); break; }   /* malformed UTF-8 ended before its expected continuation */
+      if (k == n) { unget(f, c, &left); break; }   /* malformed UTF-8 ended before its expected continuation */
       k++;
       trailing = !f->lat && c >= 0xC2 && c <= 0xF4 ? c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1 : 0;
     } else if (trailing) trailing--;
-    t[m++] = (char)getnl(f, c);
+    t[m++] = (char)getnl(f, c, &left, n - k);
     if (m == (I)sizeof t) { put(&b, t, m); m = 0; }
     /* A completed character satisfies read(n) without probing the next one:
        that probe blocks on live pipes, even for read(0). Universal newline=""
        still needs to resolve a final CR, like getnl does for newline=None. */
     if (k == n && !trailing && c == '\r' && f->nl == 1) {
-      int d = get(f);
-      if (d != EOF) unget(f, d);
+      int d = get(f, &left, 0);
+      if (d != EOF) unget(f, d, &left);
     }
   }
   if (b.n) put(&b, t, m);
   else b = (Buf){t, m, m};
+  if (f->u8 == 2) checked(f, b.p, b.n);
   return decode(f, &b);
 }
 Str *pys_file_read(File *f, I n) {
@@ -3829,22 +3910,23 @@ Str *pys_file_readline(File *f) {      /* a line ends as newline= says: None "\n
   if (in_hook && f == &std_in && !f->closed) return in_hook(1, 0, 0);
   /* the bytes gather in t, and go to b only when t is full: a put() per byte took most of a
      line's time. A line that fits in t becomes its str without b */
-  io_in(); use(f, 1); Buf b = {0}; int c; char t[256]; I k = 0;
-  while ((c = get(f)) != EOF) {
-    char ch = getnl(f, c); t[k++] = ch;
+  io_in(); use(f, 1); Buf b = {0}; int c; char t[256]; I k = 0, left = f->dfire - f->rcons;
+  while ((c = get(f, &left, 0)) != EOF) {
+    char ch = getnl(f, c, &left, 0); t[k++] = ch;
     if (k == (I)sizeof t) { put(&b, t, k); k = 0; }
     if (ch == '\n' && f->nl != 3 && f->nl != 4) break;
     if (ch == '\r' && f->nl == 3) break;
     if (ch == '\r' && (f->nl == 1 || f->nl == 4)) {
-      int d = get(f);
+      int d = get(f, &left, 0);
       if (d == '\n') { t[k++] = '\n'; break; }   /* (t has room: a full t went to b above) */
-      if (d != EOF) unget(f, d);
+      if (d != EOF) unget(f, d, &left);
       if (f->nl == 1) break;
     }
   }
   io_out();
   if (b.n) put(&b, t, k);
   else b = (Buf){t, k, k};             /* the line fit in t: decode() reads it from there */
+  if (f->u8 == 2) checked(f, b.p, b.n);
   return decode(f, &b);
 }
 List *pys_file_readlines(File *f) {

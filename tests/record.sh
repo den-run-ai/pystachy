@@ -102,7 +102,8 @@ for f in tests/deviations/*.py; do
   n=$(basename "$f" .py); ndev=$((ndev + 1))
   mp=
   if [ -f "${f%.py}.path" ]; then mp=$(sh tests/prepare_path.sh "$f" "$T") || exit 1; fi
-  env -i PATH="$PATH" ${mp:+"PYTHONPATH=$mp"} "$PY" "$f" a1 a2 < /dev/null > "$T/dev.out" 2> "$T/dev.err"
+  in=/dev/null; [ -f "${f%.py}.in" ] && in="${f%.py}.in"
+  env -i PATH="$PATH" ${mp:+"PYTHONPATH=$mp"} "$PY" "$f" a1 a2 < "$in" > "$T/dev.out" 2> "$T/dev.err"
   st=$?
   { cat "$T/dev.out"; tail -1 "$T/dev.err"; echo "[exit $st]"; } > "$T/dev.all"
   if cmp -s "$T/dev.all" "tests/deviations/$n.out"; then
@@ -118,7 +119,7 @@ while read -r h f; do
 done < "$T/lib"
 [ $nlib != 0 ] || { bad=$((bad + 1)); echo "FAIL lib/README.md: no SHA-256 found in its table"; }
 for f in tests/programs/*/*.out tests/programs/*/*.err tests/programs/*/*.in tests/programs/*/*.full \
-  tests/programs/*/*.path tests/errors/*/*.path tests/deviations/*.out tests/deviations/*.path; do
+  tests/programs/*/*.path tests/errors/*/*.path tests/deviations/*.out tests/deviations/*.in tests/deviations/*.path; do
   [ ! -f "$f" ] || [ -f "${f%.*}.py" ] || { bad=$((bad + 1)); echo "FAIL $f: there is no ${f%.*}.py"; }
 done
 corpus_strays > "$T/strays"
