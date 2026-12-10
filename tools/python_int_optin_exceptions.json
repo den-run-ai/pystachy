@@ -338,6 +338,22 @@
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     },
     {
+      "case": "tests/programs/inference/dynany_identity_quiet_union.py",
+      "mode": "jit",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/inference/dynany_identity_quiet_union.py:23: error: expected !int in a closed union is not supported (use scalar, list/dict or native class/file types), got float",
+      "reason": "A function declared to return int | float holds a closed union whose int payload stays fixed-width; promoting ints cannot enter that union.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/inference/dynany_identity_quiet_union.py",
+      "mode": "aot",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/inference/dynany_identity_quiet_union.py:23: error: expected !int in a closed union is not supported (use scalar, list/dict or native class/file types), got float",
+      "reason": "A function declared to return int | float holds a closed union whose int payload stays fixed-width; promoting ints cannot enter that union.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
       "case": "tests/programs/inference/mixed_union_operations.py",
       "mode": "jit",
       "category": "unsupported-storage",

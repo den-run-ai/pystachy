@@ -63,10 +63,6 @@ def bump() -> None:
     G = G + int("7")
 
 
-def either(p: P) -> int | float:
-    return p.n
-
-
 def via_property(p: P) -> int:
     return p.doubled
 
@@ -140,9 +136,6 @@ def special() -> None:
     s = via_property(p) + 1
     v = via_property(p)
     print(s, v == p.n * 2)
-    s = either(p) + 1
-    e = either(p)
-    print(s, same(e, p.n), same(e, either(p)))
     q = P(int("5000000000000"), 1.0)
     total = 0
     total += taken(q)
