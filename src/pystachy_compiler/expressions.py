@@ -7109,6 +7109,10 @@ def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
             if self.list_id_kind(b.t) != 0 and (numeric_identity(a.t) or a.t in ["bool", "None", "dyn"]):
                 found = self.list_find(b, a, "find")
                 return self.num_cmp(">=" if op == "in" else "<", found, Val("0", "int"))
+            if a.t == "dyn" and elem(b.t) != "dyn":
+                # (an object's value, of any type: each item compared with it, list_scan)
+                found = self.list_scan(b, a, [Val("0", "int"), Val("9223372036854775807", "int")], "in")
+                return found if op == "in" else Val(self.scalar('xor', [found, Val('true', 'bool')]), "bool")
             if a.t != elem(b.t) and (is_list(a.t) or is_dict(a.t) or is_tuple(a.t)) and self.numeric_comparable(a.t, elem(b.t)):
                 # A read-only search can compare the two item layouts directly;
                 # coercing the needle would wrongly widen mutable containers.

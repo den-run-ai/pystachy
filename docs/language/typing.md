@@ -243,13 +243,16 @@ its own where it becomes an `object` value, and those programs do not
 [track the identity](../dynamic-any.md#identity-scope) of such boxes. Searches (`in`, `count()`,
 `index()`) and `==` of such a container with a typed one still test each item for the same object
 before `==`, as CPython does: two boxes of one number are then equal objects, and only a NaN boxed
-twice is not found ([deviation](../../tests/deviations/object_nan_identity.py)). Any other operation is a compile-time
+twice is not found ([deviation](../../tests/deviations/object_nan_identity.py)). An `object` value
+searched for in a typed list (`in`, `index()`, `count()`, `remove()`, and dict views) is compared
+with each item in turn the same way, not converted to the item type. Any other operation is a compile-time
 error until `isinstance()` narrows a local that holds the value; a field or an item is copied
 into a local first, as another statement may change it. A value boxed from a known type, and
 `min()` or `max()` of narrowed values, need no test of their own. Modules marked
 `# pystachy: static` reject `object` storage. Tests:
 `tests/programs/inference/object_storage.py`, `object_narrowing.py`, `object_dynamic.py`,
-`object_search.py`, `object_list_compare.py`, and
+`object_search.py`, `object_search_typed_list*.py`, `object_search_mixed_list.py`,
+`object_search_dict_views.py`, `object_list_compare.py`, and
 `tests/errors/inference/object_*.py`.
 
 ### Type aliases

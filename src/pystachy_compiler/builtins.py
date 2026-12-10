@@ -3208,6 +3208,10 @@ def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> 
         dm = self.dict_any_method(o, m, args)
         if dm.t != "":
             return dm
+    if is_list(o.t):
+        om = self.list_object_method(o, m, args)  # (x an object's value: containers.py)
+        if om.t != "":
+            return om
     if is_list(o.t) and elem(o.t) == "int" and int_lists() and m in ["pop", "append", "insert", "index", "count", "remove"]:
         lm = self.big_list_method(o, m, args)  # (items past 64 bits: bigints.py)
         if lm.t != "":
