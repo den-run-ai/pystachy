@@ -6,7 +6,7 @@ import tempfile
 import time
 from typing import Callable, TypeVar, overload
 from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_cache
-from src.pystachy_compiler.diagnostics import DYNPRAGMA, FORCEDYN, MAXNEST, RAW, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, Rejoin, Untried, fail
+from src.pystachy_compiler.diagnostics import DYNPRAGMA, FORCEDYN, MAXNEST, RAW, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text
 from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
@@ -143,6 +143,10 @@ class Facts:
         # (an attempt with the hierarchies that admit_named_hierarchies admitted failed: the
         # program is compiled from the start without them, admitting at first use as before)
         self.noadmit = False
+        # The templates whose instances are compiled for each call's literal arguments of the
+        # parameters named (Gen.selectors): an attempt whose only other outcome was an error added
+        # one (NeedSelectors), and each attempt after it keeps them, as it keeps the joins found
+        self.selectors: dict[str, str] = {}
 
     def inferred(self) -> None:
         # forget what earlier attempts inferred under choices that have since changed
@@ -164,6 +168,8 @@ class Facts:
             for index in g.clsused:
                 self.clsany[index] = True
             self.inferred()
+        elif isinstance(retry, NeedSelectors):
+            pass  # (g.selectors, these facts' own, has the templates it added: no join is counted)
         else:
             for k in g.newhints:
                 self.hints[k] = g.newhints[k]
@@ -183,6 +189,7 @@ class Facts:
         self.hierarchies = {}
         self.tlate = {}
         self.clsany = {}
+        self.selectors = {}
 
     def untried(self) -> None:
         # A failed optional-import handler attempt: the next compiles from the start keeping none;
@@ -193,6 +200,7 @@ class Facts:
         self.hierarchies = {}
         self.tlate = {}
         self.clsany = {}
+        self.selectors = {}
 
 
 def load_program(facts: Facts, dirs: list[str], ext: str, target: str, path: str, src: str) -> list[Mod]:
@@ -243,6 +251,7 @@ def attempt_gen(facts: Facts, dirs: list[str], ext: str) -> Gen:
     g.xwant = facts.xwant
     g.hierarchies = facts.hierarchies
     g.tlate = facts.tlate
+    g.selectors = facts.selectors
     g.final = facts.passes >= JOINS
     g.clsany = facts.clsany
     g.noadmit = facts.noadmit
