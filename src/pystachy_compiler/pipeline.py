@@ -13,7 +13,7 @@ from src.pystachy_compiler.ir import NOLABELS, NONUMS, NOVALS, one_nums_intact
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import RENAMED
 from src.pystachy_compiler.optimizations import call_counts
-from src.pystachy_compiler.syntax import Node
+from src.pystachy_compiler.syntax import NOKIDS, Node
 from src.pystachy_compiler.utils import fxs, safepoint, timing_end, timing_start
 
 
@@ -143,6 +143,8 @@ def gen_analyze_program(self) -> None:
         self.fll[self.fns[j].f.ll] = j
     if len(NONUMS) + len(NOVALS) + len(NOLABELS) > 0:
         fail("internal error: an op changed the lists all ops start with", 0)
+    if len(NOKIDS) > 0:
+        fail("internal error: a node grew the kids that leaves share (syntax.NOKIDS)", 0)
     self.pipeline.checks = os.getenv("PYSTACHY_IRCHECK", "") == "1"
     chk = self.pipeline.checks
     self.pipeline.dump = os.getenv("PYSTACHY_IRFX", "") == "1" and not self.rtcache

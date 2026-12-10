@@ -193,6 +193,12 @@ comparison with an earlier report. It can use `--any-python` for local compariso
 patch version, unlike the gate, which requires the pinned interpreter. Exploratory reports
 never substitute for gate evidence. `tools/python_int_optin.py --gate` invokes the gate too.
 
+`make dynany-graph` and `make python-int-graph` opt in whole import graphs rather than entry
+modules, with [`PYSTACHY_OPT_IN`](dynamic-any.md#opting-in-a-whole-program) and no source edits;
+`--graph lib` adds `lib/`. The dynamic `Any` sweep checks exact manifests of compiler
+diagnostics (`tools/dynany_graph*_exceptions.json`); a run-time failure always fails it. Both measure a possible default; neither is a
+verification stage.
+
 `build/verification.json` records each stage's result, duration and counts, plus the source
 revision and hashes, toolchain, platform and timestamp. A suite run passes only when its
 `passed`, `failed` and `expected` counts prove every expected case ran. Missing stages or

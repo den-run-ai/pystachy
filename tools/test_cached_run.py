@@ -111,7 +111,7 @@ class EligibilityTests(unittest.TestCase):
     def test_nondefault_settings_fail_closed(self):
         variants = [
             ("PYSTACHY_CFLAGS", "-fsanitize=address"), ("PYSTACHY_JIT_CODEGEN", "0"),
-            ("PYSTACHY_IRCHECK", "1"), ("PYSTACHY_IRFX", "1"), ("PYSTACHY_DYNAMIC_ANY_FALLBACK", "1"),
+            ("PYSTACHY_IRCHECK", "1"), ("PYSTACHY_IRFX", "1"), ("PYSTACHY_DYNAMIC_ANY_FALLBACK", "1"), ("PYSTACHY_OPT_IN", "dynamic-any"),
         ] + [(key, "/external/input") for key in cached_run.BUILD_ENV]
         for key, value in variants:
             with self.subTest(key=key), patch.dict(os.environ, {key: value}):

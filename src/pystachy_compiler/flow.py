@@ -583,8 +583,12 @@ def gen_default_home(self, ci: ClassInfo, fl: str) -> ClassInfo:
     # a class body that binds fl again has a default of its own)
     if "<factory>(" in ci.speckey and fl in ci.fdefault and ci.origin in self.classes and self.classes[ci.origin].fdefault.get(fl, None) is ci.fdefault[fl]:
         ci = self.classes[ci.origin]
-    while fl in ci.fdefault and ci.base in self.classes and fl in self.classes[ci.base].fdefault and self.classes[ci.base].fdefault[fl] is ci.fdefault[fl]:
-        ci = self.classes[ci.base]
+    # (a class template under an ordinary class derives from no class, but its class attributes are
+    # its base's where its body does not bind them again: program.py's template_under)
+    b = ci.base if ci.base != "" else self.tbases.get(ci.name, "")
+    while fl in ci.fdefault and b in self.classes and fl in self.classes[b].fdefault and self.classes[b].fdefault[fl] is ci.fdefault[fl]:
+        ci = self.classes[b]
+        b = ci.base if ci.base != "" else self.tbases.get(ci.name, "")
     return ci
 
 def gen_exc_shadows(self, ci: ClassInfo, fl: str) -> list[ClassInfo]:
@@ -723,8 +727,8 @@ def walrus_ran(e: Node, out: dict[str, bool]) -> None:
         out[e.s] = True
         return
     n = 1 if k == "boolop" or k == "ifexp" else 2 if k == "cmp" else len(e.kids)
-    for c in e.kids[:n]:
-        walrus_ran(c, out)
+    for j in range(min(n, len(e.kids))):  # (not e.kids[:n], a list made at each of the tree's nodes: #1181)
+        walrus_ran(e.kids[j], out)
 
 
 def walrus_true(e: Node, out: dict[str, bool]) -> None:
