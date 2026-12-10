@@ -464,6 +464,17 @@ PYTHON_INT_OPTIN ?=
 python-int-optin: pystachy
 	$(PY) tools/python_int_optin.py --compiler ./pystachy --modes jit aot --report build/python-int-optin.json $(PYTHON_INT_OPTIN)
 
+# Opt in whole import graphs instead, without editing sources (PYSTACHY_OPT_IN, #1208): every module
+# of each program, against tools/dynany_graph_exceptions.json; DYNANY_GRAPH="--graph lib" also opts in
+# Pystachy's lib/, against tools/dynany_graph_lib_exceptions.json. python-int-graph is the promoting-int
+# sweep with the same scopes, which PYTHON_INT_GRAPH="--graph user --compare BASE" compares
+DYNANY_GRAPH ?= --graph user
+dynany-graph: pystachy
+	$(PY) tools/dynany_optin.py --compiler ./pystachy --modes jit aot --report build/dynany-graph.json $(DYNANY_GRAPH)
+PYTHON_INT_GRAPH ?= --graph user
+python-int-graph: pystachy
+	$(PY) tools/python_int_optin.py --compiler ./pystachy --modes jit aot --report build/python-int-graph.json $(PYTHON_INT_GRAPH)
+
 # Enforce the reviewed promoting-int compatibility baseline, including every case and both modes.
 PYTHON_INT_GATE ?=
 python-int-gate: pystachy
@@ -502,6 +513,7 @@ check-fast: lint-python typecheck check-repository
 	$(PY) -m unittest discover -s tools -p test_identity_scope.py
 	$(PY) -m unittest discover -s tools -p test_dynany_fallback.py
 	$(PY) -m unittest discover -s tools -p test_pragma_warnings.py
+	$(PY) -m unittest discover -s tools -p test_opt_in_setting.py
 	$(PY) -m unittest discover -s tools -p test_toml_boundary.py
 	$(PY) -m unittest discover -s tools -p test_dynamic_any_inventory.py
 	$(PY) -m unittest discover -s tools -p test_dynany_comparisons.py
@@ -634,7 +646,7 @@ uninstall:
 test-install:
 	$(PY) -m unittest discover -s tools -p test_install.py
 
-.PHONY: test test-py coverage runtime-coverage variants test-cache test-program-cache test-ffi python-versions bench bench-extended bench-extended-check example-cli-check netio-check netio-dogfood-check bench-netio blas-check bench-pyperformance bench-pyperformance-check dictprobe listprobe eqprobe fileprobe selectprobe weakrefprobe boxprobe streamprobe jitprobe aotprobe unicode-audit unicodeprobe bytescanprobe floatprobe verify irsame irsame-py ref check-ir check-runtime check-recordings port-check test-cpython-subset port-check-large re-fuzz dynany-fuzz dynany-optin python-int-optin python-int-gate re-probe re-specialize-check typecheck lint-python check-repository check-fast check-lean-boundary check-lean-corpus check-lean-int lint clean install uninstall test-install
+.PHONY: test test-py coverage runtime-coverage variants test-cache test-program-cache test-ffi python-versions bench bench-extended bench-extended-check example-cli-check netio-check netio-dogfood-check bench-netio blas-check bench-pyperformance bench-pyperformance-check dictprobe listprobe eqprobe fileprobe selectprobe weakrefprobe boxprobe streamprobe jitprobe aotprobe unicode-audit unicodeprobe bytescanprobe floatprobe verify irsame irsame-py ref check-ir check-runtime check-recordings port-check test-cpython-subset port-check-large re-fuzz dynany-fuzz dynany-optin python-int-optin dynany-graph python-int-graph python-int-gate re-probe re-specialize-check typecheck lint-python check-repository check-fast check-lean-boundary check-lean-corpus check-lean-int lint clean install uninstall test-install
 
 # Explicit programs give a bounded gate; without them this inventories the entire corpus.
 LEAN_GUARD_FLAGS ?=

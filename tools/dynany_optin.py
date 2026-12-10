@@ -17,6 +17,13 @@ complete). It defers to them only what they already prove: the baseline of an ex
 failure, and the AOT check of a program whose opted-in LLVM IR is byte-identical to the original's
 and whose fresh oracle is byte-identical to its recording ("native-ir" rows). The JIT check of
 every program still runs in the opted-in tree.
+
+--graph user opts in whole import graphs instead (#1208): no source changes, but PYSTACHY_OPT_IN=
+dynamic-any gives every module of each program the opt-in (docs/dynamic-any.md#opting-in-a-whole-program),
+against its own exact manifest of compiler diagnostics (a run-time failure always fails); --graph lib
+gives it to Pystachy's lib/ modules too. A baseline rerun
+leaves the setting out. These sweeps measure what making dynamic Any the default would change; they
+are not verification steps.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -34,6 +41,9 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = "tools/dynany_optin_exceptions.json"
+# --graph: the setting each scope gives every module, and the manifest of its expected failures
+GRAPHS = {"user": "dynamic-any", "lib": "dynamic-any,lib"}
+GRAPH_MANIFESTS = {"user": "tools/dynany_graph_exceptions.json", "lib": "tools/dynany_graph_lib_exceptions.json"}
 PRAGMA = b"# pystachy: dynamic-any\n"
 MODES = ("jit", "aot")
 SIDECARS = (".py", ".out", ".err", ".in", ".full", ".path")
@@ -82,9 +92,14 @@ def corpus_digest(root, cases):
     return digest.hexdigest()
 
 
-def check_inputs(root, cases, digest, manifest_digest):
+def manifest_of(graph):
+    """The exception manifest of an entry-module sweep (graph ""), or of a --graph scope."""
+    return GRAPH_MANIFESTS[graph] if graph else MANIFEST
+
+
+def check_inputs(root, cases, digest, manifest_digest, manifest=MANIFEST):
     if (programs(root) != cases or corpus_digest(root, cases) != digest or
-            hashlib.sha256((root / MANIFEST).read_bytes()).hexdigest() != manifest_digest):
+            hashlib.sha256((root / manifest).read_bytes()).hexdigest() != manifest_digest):
         raise ValueError("opt-in inputs changed during execution")
 
 
@@ -132,6 +147,7 @@ def opt_in(source, pragma=PRAGMA):
 
 
 def prepare_tree(root, target, cases, pragma=PRAGMA):
+    """The overlay tree: cases receive pragma, or keep their sources where it is None (--graph)."""
     target.mkdir(parents=True)
     # Cases read examples and import ports through repository-relative paths. Keep those
     # paths, while giving every writable test/recording an independent copy.
@@ -143,10 +159,11 @@ def prepare_tree(root, target, cases, pragma=PRAGMA):
         path = target / case
         if not path.resolve().is_relative_to((target / "tests").resolve()):
             raise ValueError(f"selected source symlink leaves the temporary tests tree: {case}")
-        path.write_bytes(opt_in(path.read_bytes(), pragma))
+        if pragma is not None:
+            path.write_bytes(opt_in(path.read_bytes(), pragma))
 
 
-def environment(root, temp):
+def environment(root, temp, setting=""):
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYSTACHY_") and
            k not in ("PYTHONPATH", "PYTHONHOME", "PYTHONUNBUFFERED", "FORCE_COLOR")}
     # Keep only the toolchain choice; GC/optimizer/cache settings cannot weaken this gate.
@@ -155,6 +172,8 @@ def environment(root, temp):
     env.update(PYSTACHY_HOME=str(root), PYSTACHY_IRCHECK="1", PYSTACHY_JOBS="1",
                PYSTACHY_GC_STRESS_PROGRAM="0", PYSTACHY_CACHE=str(temp.parent / "cache"),
                PYTHON=sys.executable, TMPDIR=str(temp))
+    if setting:
+        env["PYSTACHY_OPT_IN"] = setting  # (--graph: every module of the program opts in)
     return env
 
 
@@ -277,10 +296,11 @@ def native_ir(case, root, overlay, compiler, env, temp, timeout, modes, allowed)
     return identical_ir(case, root, overlay, compiler, env, temp, timeout)
 
 
-def one(case, root, overlay, temp, compiler, modes, timeout, allowed, oracle=recorded, native=False):
+def one(case, root, overlay, temp, compiler, modes, timeout, allowed, oracle=recorded, native=False,
+        setting=""):
     case_temp = temp / Path(case).stem
     case_temp.mkdir()
-    env = environment(root, case_temp)
+    env = environment(root, case_temp, setting)
     # Require this invocation to create its own oracle, not leave a copied recording behind.
     for suffix in (".out", ".err"):
         (overlay / case).with_suffix(suffix).unlink(missing_ok=True)
@@ -309,7 +329,8 @@ def one(case, root, overlay, temp, compiler, modes, timeout, allowed, oracle=rec
         if not ok and native and result == "expected-failure":
             pass
         elif not ok:
-            baseline_status, baseline_output = run(["sh", "tests/run.sh", compiler, mode, case], root, env, timeout)
+            baseline_status, baseline_output = run(["sh", "tests/run.sh", compiler, mode, case], root,
+                                                   environment(root, case_temp), timeout)
             baseline_ok, baseline_diagnostic = harness_result(baseline_status, baseline_output, case)
             if not baseline_ok:
                 row["result"] = "fail"
@@ -337,17 +358,21 @@ def positive_int(value, label, minimum=0):
     return value
 
 
-def validate_report(report, root=ROOT, *, expected_cases=None):
+def validate_report(report, root=ROOT, *, expected_cases=None, graph=""):
     """Validate a full shard, or an independently selected PR sample when explicitly supplied.
 
     The default continues to reject development subsets. A caller validating a sparse profile
     must provide its exact expected cases, derived from the checkout rather than from the report.
     Every identity, oracle, mode, exception and result check below applies to either scope.
+    A --graph report is validated against its scope's manifest only when graph names that scope.
     """
     if not isinstance(report, dict):
         raise ValueError("opt-in report must be an object")
+    if report.get("graph", "") != graph:
+        raise ValueError("opt-in report is not of the expected --graph scope")
+    manifest = manifest_of(graph)
     corpus = programs(root)
-    allowed = exceptions(root, corpus)
+    allowed = exceptions(root, corpus, manifest)
     if positive_int(report.get("schema"), "schema") != 1:
         raise ValueError("unknown opt-in report schema")
     count = positive_int(report.get("shard_count"), "shard_count", 1)
@@ -374,7 +399,7 @@ def validate_report(report, root=ROOT, *, expected_cases=None):
     expected = [(case, mode) for case in selected for mode in MODES]
     if (positive_int(report.get("corpus_cases"), "corpus_cases") != len(corpus) or
             report.get("corpus_sha256") != corpus_digest(root, corpus) or
-            report.get("exceptions_sha256") != hashlib.sha256((root / MANIFEST).read_bytes()).hexdigest()):
+            report.get("exceptions_sha256") != hashlib.sha256((root / manifest).read_bytes()).hexdigest()):
         raise ValueError("opt-in corpus/exception identity changed")
     for key, wanted in (("oracle_cases", len(selected)), ("expected_checks", len(expected)),
                         ("completed_checks", len(expected))):
@@ -421,16 +446,23 @@ def main(argv=None):
     parser.add_argument("--cases", nargs="+")
     parser.add_argument("--native-suite", action="store_true",
                         help="defer to the same verification run's tests-native steps (see above)")
+    parser.add_argument("--graph", choices=sorted(GRAPHS),
+                        help="opt in every module of each program with PYSTACHY_OPT_IN, not its entry module's source")
     args = parser.parse_args(argv)
+    if args.graph and args.native_suite:
+        parser.error("--native-suite compares IR with the entry module's pragma; --graph adds none")
+    graph = args.graph or ""
+    setting = GRAPHS[graph] if graph else ""
+    manifest = manifest_of(graph)
     if (args.jobs < 1 or args.shard_count < 1 or not 0 <= args.shard_index < args.shard_count or
             not 0 < args.timeout < float("inf") or len(args.modes) != len(set(args.modes))):
         parser.error("invalid worker/shard/timeout/mode settings")
     if ".".join(map(str, sys.version_info[:3])) != (ROOT / ".python-version").read_text().strip():
         parser.error("run with the exact CPython version pinned by .python-version")
     corpus = programs()
-    allowed = exceptions(ROOT, corpus)
+    allowed = exceptions(ROOT, corpus, manifest)
     digest = corpus_digest(ROOT, corpus)
-    manifest_digest = hashlib.sha256((ROOT / MANIFEST).read_bytes()).hexdigest()
+    manifest_digest = hashlib.sha256((ROOT / manifest).read_bytes()).hexdigest()
     selected = corpus[args.shard_index::args.shard_count]
     if args.cases is not None:
         if not args.cases or len(args.cases) != len(set(args.cases)) or not set(args.cases) <= set(selected):
@@ -449,19 +481,20 @@ def main(argv=None):
     with tempfile.TemporaryDirectory(prefix="pystachy-optin-") as tmp:
         temp = Path(tmp)
         overlay = temp / "tree"
-        prepare_tree(ROOT, overlay, selected)
+        prepare_tree(ROOT, overlay, selected, None if graph else PRAGMA)
         work = temp / "work"
         work.mkdir()
         warm = work / "warm"
         warm.mkdir()
         (warm / "warm.py").write_text("pass\n")
         status, output = run(shlex.split(compiler) + ["run", str(warm / "warm.py")], ROOT,
-                             environment(ROOT, warm), args.timeout)
+                             environment(ROOT, warm, setting), args.timeout)
         if status != 0 or output:
             parser.error(f"compiler/runtime warmup failed (exit {status}): {output}")
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             futures = [pool.submit(one, case, ROOT, overlay, work, compiler, args.modes,
-                                   args.timeout, allowed, native=args.native_suite) for case in selected]
+                                   args.timeout, allowed, native=args.native_suite, setting=setting)
+                       for case in selected]
             cases = []
             for future in futures:
                 result = future.result()
@@ -472,7 +505,7 @@ def main(argv=None):
         failures = [case["failure"] for case in cases if not case["oracle"]]
         failures += [f"{row['case']} ({row['mode']}): {row['diagnostic']}" for row in rows if row["result"] == "fail"]
         try:
-            check_inputs(ROOT, corpus, digest, manifest_digest)
+            check_inputs(ROOT, corpus, digest, manifest_digest, manifest)
         except ValueError as error:
             failures.append(str(error))
         report = {"schema": 1, "corpus_cases": len(corpus), "corpus_sha256": digest,
@@ -485,6 +518,8 @@ def main(argv=None):
                   "expected_failures": sum(row["result"] == "expected-failure" for row in rows),
                   "native_ir_checks": sum(row["result"] == "native-ir" for row in rows),
                   "failures": failures, "results": rows}
+        if graph:
+            report["graph"] = graph
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(report, indent=2) + "\n")
         if args.keep:

@@ -58,7 +58,8 @@ ADMITS = ["tests/programs/classes/constructor_dependency_alias.py",
           "tests/programs/classes/generic_base_init.py",
           "tests/programs/classes/object_sentinel_params.py",
           "tests/programs/upstream/upstream_difflib_context.py",
-          "tests/programs/inference/object_dynamic.py"]
+          "tests/programs/inference/object_dynamic.py",
+          "tests/programs/classes/template_under_base.py"]
 
 
 # (restarts that are rounds from mark A: a join first read while declaring, one first read by

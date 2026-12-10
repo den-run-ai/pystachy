@@ -57,7 +57,7 @@ from src.pystachy_compiler.analysis import (
 )
 from src.pystachy_compiler.argparse_schema import lower_argparse, parser_import
 from src.pystachy_compiler.ctypes_schema import ctypes_import, lower_ctypes
-from src.pystachy_compiler.diagnostics import DYNFILES, FILES, FORCEDYN, INTFILES, INTSPANS, LINES, MODDUNDERS, OBJSTORE, RAW, STATICBOTH, STATICFILES, STATICPRAGMA, NeedHandlers, dynamic_pragma, fail, int_pragma, leading_pragma, pragma_warnings
+from src.pystachy_compiler.diagnostics import DYNFILES, FILES, FORCEDYN, INTFILES, INTSPANS, LINES, MODDUNDERS, OBJSTORE, OPTIN, RAW, STATICBOTH, STATICFILES, STATICPRAGMA, NeedHandlers, dynamic_pragma, fail, int_pragma, leading_pragma, pragma_warnings
 from src.pystachy_compiler.lexer import KEYWORDS, Lexer, host_text
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, LOCALS, LOCALWHY, NESTED, ORDERED, owner, short
@@ -3285,14 +3285,17 @@ class Loader:
 
     def pragmas(self, src: str, k: int, line: int, path: str) -> None:
         # the opt-ins of file k, whose source is src and FILES spelling path: dynamic Any (also where
-        # a fallback made it opt in: FORCEDYN), and promoting ints
-        if dynamic_pragma(src) or path in FORCEDYN:
+        # a fallback made it opt in: FORCEDYN), and promoting ints; each also where PYSTACHY_OPT_IN
+        # gives it to every module of the program (OPTIN), but static modules dynamic Any
+        static = leading_pragma(src, STATICPRAGMA)
+        every = not self.rtmode and ("lib" in OPTIN or not self.in_lib(path))
+        if dynamic_pragma(src) or path in FORCEDYN or (every and "dynamic-any" in OPTIN and not static):
             DYNFILES[k] = True
-        if leading_pragma(src, STATICPRAGMA):
+        if static:
             if dynamic_pragma(src):
                 fail(STATICBOTH, line)
             STATICFILES[k] = True
-        if int_pragma(src):
+        if int_pragma(src) or (every and "python-int" in OPTIN):
             INTFILES[k] = True
 
     def parse_source(self, src: str, line: int, libprims: bool = False) -> Node:

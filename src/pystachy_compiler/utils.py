@@ -40,7 +40,7 @@ from src.pystachy_compiler.specs import (
     RTRECORDS,
     RTSYM,
 )
-from src.pystachy_compiler.syntax import Node, put_s
+from src.pystachy_compiler.syntax import LEAVES, NOKIDS, Node, put_s
 
 
 def generator_identity(t: str, tracking: bool) -> bool:
@@ -1450,7 +1450,7 @@ def stack_keyed(f: FnInfo) -> bool:
 
 def clone(n: Node) -> Node:
     # a copy of tree n (a class method's def, compiled again for a class that inherits it)
-    c = Node(n.kind, n.s, n.line, [clone(k) for k in n.kids])
+    c = Node(n.kind, n.s, n.line, [clone(k) for k in n.kids] if len(n.kids) > 0 or n.kind not in LEAVES else NOKIDS)
     c.pyname = n.pyname
     c.tpsource = n.tpsource
     c.chk = n.chk
