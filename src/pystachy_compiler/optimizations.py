@@ -2,7 +2,7 @@
 from __future__ import annotations
 import os
 from src.pystachy_compiler.diagnostics import dynamic_program, fail, int_lists, int_program
-from src.pystachy_compiler.ir import Blk, IFn, Ins, Lookup, Loop, Val, Values, cast_number, real_n, real_ops, tmpname, one_num
+from src.pystachy_compiler.ir import NONUMS, Blk, IFn, Ins, Lookup, Loop, Val, Values, cast_number, real_n, real_ops, tmp_number, tmpname, one_num
 from src.pystachy_compiler.ircheck import EffectSummaries
 from src.pystachy_compiler.specs import CANON_DEPTH, FXALL, FXBIT, LOOKUPS, NONEVAR, RAWW, REACH
 from src.pystachy_compiler.utils import is_list, is_opt, is_tuple, is_union, umembers
@@ -377,18 +377,31 @@ def gen_preds(self, fn: IFn) -> dict[str, list[int]]:
     # eh_ir has not made invokes yet) goes to its landing block, where an op of it that
     # raises goes. A check's raising edge is left out: its cold block raises, ending the
     # program or, covered itself, going to a landing block (an unwind edge of its own)
+    # The lists are read-only, and those of no block and of one block j are shared, NONUMS and
+    # one_num(j) (the pipeline checks that both stay as they are): each pass that reads preds
+    # made a list for every block of every function, which every collection then marked (#1181)
     pl: dict[str, list[int]] = {}
     for b in fn.blocks:
-        pl[b.label] = []
+        pl[b.label] = NONUMS
     for j in range(len(fn.blocks)):
         code = fn.blocks[j].code
         for l in code[len(code) - 1].b:
-            if j not in pl[l]:
-                pl[l].append(j)
+            add_pred(pl, l, j)
         h = fn.blocks[j].handler
-        if h != "" and h in pl and j not in pl[h]:
-            pl[h].append(j)
+        if h != "" and h in pl:
+            add_pred(pl, h, j)
     return pl
+
+def add_pred(pl: dict[str, list[int]], l: str, j: int) -> None:
+    # (gen_preds: block j branches to block l, which the list of l's predecessors gets once)
+    ps = pl[l]
+    if len(ps) == 0:
+        pl[l] = one_num(j)
+    elif len(ps) == 1:
+        if ps[0] != j:
+            pl[l] = [ps[0], j]
+    elif j not in ps:
+        ps.append(j)
 
 def ascii_char_test(code: list[Ins], x: int, counts: dict[str, int], literals: list[str]) -> int:
     # The typed lowering of local == ASCII literal, returning the literal or -1.
@@ -590,7 +603,7 @@ def gen_listget(self, fn: IFn) -> int:
         if lp.kind != "range" or not lp.nonnegative or len(lp.idx) != 1 or len(pl[lp.body]) != 1:
             continue
         stop = self.canon(vs, lp.stop.v)
-        w = vs.at[int(stop[2:])] if stop.startswith("%t") and stop[2:].isdigit() else -1
+        w = vs.at[tmp_number(stop)] if tmp_number(stop) >= 0 else -1
         if w < 0:
             continue
         length = fn.blocks[w // vs.stride].code[w % vs.stride]
@@ -907,13 +920,13 @@ def guard_plan(self, fn: IFn, lp: Loop, vs: Values, pl: dict[str, list[int]], at
         last = code[len(code) - 1]
         if last.op != "cbr":
             continue
-        w = vs.at[int(last.a[0].v[2:])] if last.a[0].v.startswith("%t") and last.a[0].v[2:].isdigit() else -1
+        w = vs.at[tmp_number(last.a[0].v)] if tmp_number(last.a[0].v) >= 0 else -1
         if w < 0:
             continue
         test = vs.fn.blocks[w // vs.stride].code[w % vs.stride]
         if test.op != "int.ucmp" or test.s != "<":
             continue
-        u = vs.at[int(test.a[1].v[2:])] if test.a[1].v.startswith("%t") and test.a[1].v[2:].isdigit() else -1
+        u = vs.at[tmp_number(test.a[1].v)] if tmp_number(test.a[1].v) >= 0 else -1
         if u < 0:
             continue
         length = vs.fn.blocks[u // vs.stride].code[u % vs.stride]
@@ -988,7 +1001,7 @@ def clone_instruction(i: Ins, numbers: dict[int, int], labels: dict[str, str]) -
     d.b = [labels[l] if l in labels else l for l in i.b]
     d.a = []
     for v in i.a:
-        w = Val(tmpname(numbers[int(v.v[2:])]) if v.v.startswith("%t") and v.v[2:].isdigit() and int(v.v[2:]) in numbers else v.v, v.t).identity(v)
+        w = Val(tmpname(numbers[tmp_number(v.v)]) if tmp_number(v.v) >= 0 and tmp_number(v.v) in numbers else v.v, v.t).identity(v)
         w.lit = v.lit
         w.infer_from = v.infer_from
         d.a.append(w)
@@ -1245,7 +1258,7 @@ def guard_loop(self, fn: IFn, plan: GuardPlan) -> int:
             for k in range(len(i.b)):
                 if i.b[k] in region:
                     v = i.a[k]
-                    w = Val(tmpname(numbers[int(v.v[2:])]) if v.v.startswith("%t") and v.v[2:].isdigit() and int(v.v[2:]) in numbers else v.v, v.t).identity(v)
+                    w = Val(tmpname(numbers[tmp_number(v.v)]) if tmp_number(v.v) >= 0 and tmp_number(v.v) in numbers else v.v, v.t).identity(v)
                     i.a.append(w)
                     i.b.append(labels[i.b[k]])
     head = 0
@@ -1895,7 +1908,7 @@ def gen_canon(self, vs: Values, v: str) -> str:
         return v
     vs.depth += 1
     r = v
-    w = vs.at[int(v[2:])] if v.startswith("%t") and v[2:].isdigit() else -1
+    w = vs.at[tmp_number(v)] if tmp_number(v) >= 0 else -1
     if w >= 0:
         i = vs.fn.blocks[w // vs.stride].code[w % vs.stride]
         if i.op == "rt":
@@ -1943,7 +1956,7 @@ def gen_same(self, vs: Values, v: str, t: str) -> str:
 
 def gen_addr(self, vs: Values, a: str) -> str:
     # the canonical address of address a: a slot (%name.N) and a global (@name) are their own
-    return self.canon(vs, a) if a.startswith("%t") and a[2:].isdigit() else a
+    return self.canon(vs, a) if tmp_number(a) >= 0 else a
 
 def gen_reaching(self, vs: Values, a: str, j: int, x: int) -> str:
     # the value that the load at position x of block j reads from canonical address a: the
@@ -2306,8 +2319,8 @@ def gen_nullslot(self, fn: IFn, lds: list[int], stride: int, slots: dict[str, in
     # that only the entry block stores, after its stores there: "slot " and the slot; else ""
     v = q.a[0].v if q.a[1].v == "null" else q.a[1].v
     w = -1
-    if v.startswith("%t") and v[2:].isdigit() and int(v[2:]) < len(lds):
-        w = lds[int(v[2:])]
+    if tmp_number(v) >= 0 and tmp_number(v) < len(lds):
+        w = lds[tmp_number(v)]
     if w >= 0:
         a = fn.blocks[w // stride].code[w % stride].a[0].v
         if slots.get(a, -1) >= 0 and (w >= stride or w % stride >= slots[a]):

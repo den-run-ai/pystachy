@@ -116,6 +116,11 @@ from src.pystachy_compiler.utils import (
     unopt,
 )
 
+# the kinds of the nodes that gen_expr compiles as a match statement's patterns: a module's dict,
+# not a list that each call of gen_expr made (#1181)
+MATCHKINDS: dict[str, bool] = {"matchbind": True, "matchconst": True, "matchvalue": True, "matchseq": True, "matchstar": True,
+                               "matchidx": True, "matchclass": True, "matchfield": True, "matchunsupported": True}
+
 
 # What an error says of a list or dict display whose items no one type holds, nor a union the
 # compiler infers, in a module that does not compile Any as a dynamic type ({}: its items or values)
@@ -1149,7 +1154,7 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
         return self.super_call(n.kids[0], n.s, n.kids[2:], own_bound=True, captured=self.expr(n.kids[1], ""))
     if k == "superowninit":
         return self.super_own_init(n.kids)
-    if k in ["matchbind", "matchconst", "matchvalue", "matchseq", "matchstar", "matchidx", "matchclass", "matchfield", "matchunsupported"]:
+    if k in MATCHKINDS:
         return pattern_expr(self, n)
     if k == "cmfactory":
         # The generated contextmanager factory captures the original receiver and
