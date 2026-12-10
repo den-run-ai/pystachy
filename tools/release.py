@@ -22,7 +22,7 @@ import tempfile
 from install import DIRS, FILES
 
 ROOT = Path(__file__).resolve().parents[1]
-TARGETS = ("linux-x86_64", "linux-aarch64", "macos-arm64", "macos-x86_64")
+TARGETS = ("linux-x86_64", "linux-aarch64", "macos-arm64")
 LAUNCHER = '''#!/bin/sh
 # Relocatable native Pystachy release; also supports a symlink on PATH.
 pystachy_launcher=$0
@@ -81,11 +81,9 @@ def binary_target(binary):
     endian = {b"\xcf\xfa\xed\xfe": "<", b"\xfe\xed\xfa\xcf": ">"}.get(header[:4])
     if endian and len(header) >= 16:
         cpu, _, kind = struct.unpack(endian + "III", header[4:16])
-        if kind == 2:
-            if cpu == 0x01000007:
-                return "macos-x86_64"
-            if cpu == 0x0100000C:
-                return "macos-arm64"
+        # Intel macOS (CPU type 0x01000007) is no longer a release target (#2019).
+        if kind == 2 and cpu == 0x0100000C:
+            return "macos-arm64"
     raise ValueError(f"not a supported native ELF/Mach-O executable: {binary}")
 
 
