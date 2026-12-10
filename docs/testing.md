@@ -1210,7 +1210,8 @@ does the [Variants workflow](../.github/workflows/variants.yml), which
 [other CPython versions](#other-cpython-versions) describes. The
 [Wasm corpus workflow](../.github/workflows/wasm-corpus.yml) runs daily and manually, and no check
 requires it either: six shards compare every program in both Wasm modes with
-[the known differences](../wasm/README.md#checking-the-whole-corpus), where PR CI builds a few dozen.
+[the known differences](../wasm/README.md#checking-the-whole-corpus), where PR CI builds a few dozen,
+and fail on a program that the direct emitter refuses.
 
 The [LLVM toolchain workflow](../.github/workflows/llvm-toolchain.yml) runs only when a person
 dispatches it, apart from PR CI; no check requires it. Compiling LLVM and clang
