@@ -4,7 +4,7 @@
 class Key:
     def __init__(self, v: int) -> None:
         self.v = v
-        self.tag = TAGS[0]
+        self.tag: int = TAGS[0]
         TAGS[0] += 1
 
     def __lt__(self, other: "Key") -> bool:
