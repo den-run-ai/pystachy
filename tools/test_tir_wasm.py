@@ -1227,6 +1227,55 @@ entry:
             with self.subTest(new=new), self.assertRaisesRegex(T.Refused, reason):
                 emit(program.replace(old, new))
 
+    @unittest.skipUnless(shutil.which("node"), "node runs the module")
+    def test_interface_tables_hold_their_adapters_table_indices(self):
+        # A Protocol value's table (interfaces.py, kind itab) holds each operation's adapter as
+        # the table index that the start function installs, which a call through the interface
+        # calls indirectly; an operation nothing calls is null.
+        program = """module complete {
+  global @result type=int
+  const @it.0 kind=itab refs=[@adapt null]
+}
+function @adapt(o: env, v: int) -> int kind=def {
+entry:
+  %t0 = scalar.bin add (int %a1, int 1) : int
+  ret (int %t0)
+}
+function @main.init() -> None kind=block {
+entry:
+  %f = mach.load (%ptr @it.0) : %ptr
+  %r = icall (%ptr %f, env null, int 41) : int
+  %g = mach.addr element=int (%ptr @it.0, int 1) : %ptr
+  %n = mach.load (%ptr %g) : %ptr
+  %z = ptr.cmp == (%ptr %n, %ptr null) : bool
+  %s = select (bool %z, int 1000, int 0) : int
+  %t = scalar.bin add (int %r, int %s) : int
+  mem.store (&int @result, int %t)
+  ret
+}
+"""
+        script = """
+const mod = new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]));
+const memory = new WebAssembly.Memory({initial: 1});
+const table = new WebAssembly.Table({initial: 1, element: "anyfunc"});
+const rt = {__stack_pointer: new WebAssembly.Global({value: "i32", mutable: true}, 2048),
+  pys_recursion_state: 0, __indirect_function_table: table,
+  pys_recursion_stack_error() { throw Error("stack floor"); }};
+const instance = new WebAssembly.Instance(mod, {env: {memory, data: 0}, rt});
+instance.exports.init();
+console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2]), true)), table.length);
+"""
+        emitter = T.Emitter(T.parse(program))
+        out = emitter.module()
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "itab.wasm"
+            path.write_bytes(out)
+            run = subprocess.run(["node", "-e", script, str(path), str(emitter.addr["@result"])],
+                                 check=True, capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.stdout.split(), ["1042", "2"])  # (42 through the adapter; entry 1 null)
+        with self.assertRaisesRegex(T.Refused, "interface table @it.0's entry @unknown"):
+            emit(program.replace("refs=[@adapt null]", "refs=[@unknown null]"))
+
     def test_exception_callback_signatures(self):
         self.assertIn(b"__indirect_function_table", emit(EXCEPTION))
         with self.assertRaisesRegex(T.Refused, "requires string names"):
