@@ -92,6 +92,75 @@ def int_file(k: int) -> bool:
     return k in INTFILES
 
 
+# a comment spelled as a pragma ("# pystachy: WORD") that is not one of them, or that comes after
+# the module's first statement, has no effect: the loader warns of it (pragma_warnings). The
+# identity-inert comment had an effect in v0.9.0 only and is accepted as an ordinary comment
+PRAGMAS = [DYNPRAGMA, STATICPRAGMA, INTPRAGMA]
+RETIRED = "# pystachy: identity-inert"
+# the places (FILE:LINE) warned of, once each however often the program is loaded
+PRAGMAWARNED: dict[str, bool] = {}
+# did the compilation warn: a run that warned is not cached, so that each run warns
+# (driver.py's program cache)
+WARNED = [False]
+
+
+def pragma_like(comment: str) -> bool:
+    # is comment ("#" to the end of its line) spelled as a pragma: "# pystachy: WORD" in any case
+    # or spacing, WORD one word (prose such as "# Pystachy: the classes work..." is not)
+    if comment.find("ystachy") < 0 and comment.find("YSTACHY") < 0:
+        return False
+    body = comment[1:].strip()
+    if body[:8].lower() != "pystachy":
+        return False
+    rest = body[8:].strip()
+    if not rest.startswith(":"):
+        return False
+    return len(rest[1:].split()) == 1
+
+
+def pragma_key(comment: str) -> str:
+    # comment without case, spaces or the difference between "_" and "-"
+    return comment.lower().replace(" ", "").replace("\t", "").replace("_", "-")
+
+
+def leading_lines(src: str) -> int:
+    # how many comment and blank lines source src starts with (after a byte order mark): the
+    # lines where a pragma applies
+    at = 3 if src.startswith(chr(239) + chr(187) + chr(191)) else 0
+    n = 0
+    while at < len(src):
+        e = src.find("\n", at)
+        ln = (src[at:] if e < 0 else src[at:e]).strip()
+        if ln != "" and not ln.startswith("#"):
+            return n
+        n += 1
+        at = len(src) if e < 0 else e + 1
+    return n
+
+
+def pragma_warnings(src: str, first: int, comments: list[str], lines: list[int]) -> None:
+    # warn of each comment of source src (whose first line is first) that is spelled as a pragma,
+    # comments[i] at line lines[i], where it has no effect
+    lead = first + leading_lines(src)
+    for i in range(len(comments)):
+        c = comments[i]
+        if c == RETIRED:
+            continue
+        msg = ""
+        if c not in PRAGMAS:
+            msg = f"'{c}' is not a Pystachy pragma and has no effect: the pragmas are " + ", ".join([f"'{p}'" for p in PRAGMAS])
+            for p in PRAGMAS:
+                if pragma_key(p) == pragma_key(c):
+                    msg = f"'{c}' has no effect: the pragma is spelled exactly '{p}'"
+        elif lines[i] >= lead:
+            msg = f"'{c}' has no effect here: a pragma applies only among the comment and blank lines before the module's first statement (a docstring is one)"
+        place = where(lines[i])
+        if msg != "" and place not in PRAGMAWARNED:
+            PRAGMAWARNED[place] = True
+            WARNED[0] = True
+            print(f"{place}: warning: {msg}", file=sys.stderr)
+
+
 # the lines of lib/'s definitions whose ints promote as those of a module that opts in, where a
 # module of the program does (specs.INT_HELPERS, Gen.int_policy): the first and the last of each,
 # in the numbering of all files' lines (LINES)

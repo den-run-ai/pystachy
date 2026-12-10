@@ -319,6 +319,19 @@ arbitrary CPython packages.
 See [module rules](language/modules.md) for search order, scope, initialization, optional
 imports and code deferred until use.
 
+### Pragmas
+
+A pragma is a comment that changes how Pystachy compiles one module; CPython ignores it.
+There are three: `# pystachy: dynamic-any` ([dynamic `Any`](dynamic-any.md)),
+`# pystachy: static` ([static modules](dynamic-any.md#static-modules)) and
+`# pystachy: python-int` ([promoting ints](python-int.md)). Each applies only as a line of its
+own, spelled exactly, among the comment and blank lines before the module's first statement; a
+module docstring is a statement. The compiler warns of a comment spelled as a pragma that is not
+one (`# pystachy: dynamc-any`, `#Pystachy:static`) or that comes after the first statement, and
+compiles the module as if the comment were absent. A run that warns is not
+[cached](program-cache.md), so every run repeats the warning. v0.9.0's
+`# pystachy: identity-inert` is accepted as an ordinary comment.
+
 <a id="the-vendored-standard-library"></a>
 
 ## Builtins and library modules

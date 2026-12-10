@@ -39,7 +39,7 @@ state are listed separately. No new restriction on existing callers is implied.
 | `logging` | contract: a filter calls methods of a record's message ([test](../tests/programs/library/lib_logging.py)) | Stored messages, arguments, extra/default values, filters and replacement records expose open payloads and callbacks. Runtime formatting invokes their supported conversion methods. | Formatting mechanics and normalized record fields should stay concrete. Level inputs have a known normal set, but invalid values must keep their existing validation timing. The historical `Filterer.filter` comment predates closed unions; its false-or-record result deserves a separate checked migration. |
 | `_pystachy_percent` | debt: typed storage of a heterogeneous argument pack ([#487](https://github.com/den-run-ai/pystachy/issues/487)) | Logging and argparse runtime formats select values from heterogeneous argument packs or mappings, invoking their conversions and preserving error order. | Scanner offsets, flags, widths, precision and output strings are concrete. Once argument conversion has finished, padding receives only the conversion settings and strings. A runtime-sized open argument pack is distinct from a statically specialized tuple. |
 | `_pystachy_json_any` | contract: callers read and change documents through `Any` ([test](../tests/programs/inference/dynany_json.py)) | Dynamic `json.dumps` supports open objects through `default`, tuple inputs and mutable heterogeneous graphs; dynamic `loads` returns containers callers may mutate through `Any`. | The scanner already uses typed `json._Parser`. Closed consumers can use `JSONValue`. Preserve wide integer behavior separately from this storage choice. |
-| `inspect` | contract: a caller operates on a default as an `Any` value ([test](../tests/programs/library/lib_inspect_any.py)) | mypyc's `get_text_signature()` (`mypyc/ir/func_ir.py`, mypy 2.4.1) gives `Parameter` a default of whatever type a compiled function declares; a parameter's default and annotation and a signature's return annotation are open payloads that `str()`, `==` and `hash()` format, compare and hash at runtime and that callers read back by identity (`default is Parameter.empty`). A class template would make `Parameter` one type per default type, which a `list[Parameter]` and a `Signature` cannot mix, and a closed union cannot hold the marker object beside scalars or admit tuples and objects. | Names, kinds, the parameters' mapping, validation and formatting are concrete. A kind is an `IntEnum` member, which cannot become an `Any` value, so `replace()` constructs by class name instead of `type(self)`. The opt-in puts `enum`, `keyword` and `types` in the tracked import closure, and a non-opt-in caller that makes a `Parameter` restarts compilation with full identity tracking; `re` is kept out of the closure, at the cost of an ASCII-only name test until `str.isidentifier()` is supported. |
+| `inspect` | contract: a caller operates on a default as an `Any` value ([test](../tests/programs/library/lib_inspect_any.py)) | mypyc's `get_text_signature()` (`mypyc/ir/func_ir.py`, mypy 2.4.1) gives `Parameter` a default of whatever type a compiled function declares; a parameter's default and annotation and a signature's return annotation are open payloads that `str()`, `==` and `hash()` format, compare and hash at runtime and that callers read back by identity (`default is Parameter.empty`). A class template would make `Parameter` one type per default type, which a `list[Parameter]` and a `Signature` cannot mix, and a closed union cannot hold the marker object beside scalars or admit tuples and objects. | Names, kinds, the parameters' mapping, validation and formatting are concrete. A kind is an `IntEnum` member, which cannot become an `Any` value, so `replace()` constructs by class name instead of `type(self)`. Every module of a program that imports `inspect` tracks numeric identity, as in any program that uses dynamic `Any`. The name test accepts ASCII identifiers only, until `str.isidentifier()` is supported. |
 | `threading` | contract: a caller keeps timers of different functions in one list and reads their arguments back ([test](../tests/programs/library/lib_threading_boundary.py)) | `Thread` and `Timer` keep a target or function with its argument tuple and keyword dict, and `Condition` its lock, of whatever supported types each caller gives, as attributes that callers read back (`Timer.function`, `args`, `kwargs`), while every thread and every timer is an object of one class, so that `_active`, `_limbo`, `enumerate()` and a caller's list hold them together. | A typed port has two forms, and each rejects programs that compile today: one `Thread` class for every target keeps the call in a closure and cannot give those attributes back, and a `Timer` class template keeps them but makes timers of two functions two classes, which one list does not hold. Both also wait on class templates under ordinary classes ([#962](https://github.com/den-run-ai/pystachy/issues/962)), `id()` of an object and a function's `__name__` through `getattr()` and `hasattr()`. Names after conversion, counters, waiters and normalized lock state can be concrete. Preserve existing constructor errors; this inventory adds no thread execution support. |
 
 `pathlib` no longer opts in. Its constructor's parameters are still `Any`, which each call now
@@ -73,15 +73,18 @@ package `__init__.py` files, `parse_comment.py`, `parse_number.py`,
 `parse_string_helpers/`, `parse_json_llm_block.py`, `parse_boolean_or_null.py` and
 `object_value_context.py`. Their `Any` annotations are inferred from each call, and the two
 modules above box what they store. Removing these comments is containment, not a cost
-result. The modules stay inside the import closure that tracks numeric identity, so the initial
+result. Every module of the program still tracks numeric identity, as in any program that uses
+dynamic `Any`. Under the import-closure tracking of that time, the initial
 [eleven removals](https://github.com/den-run-ai/pystachy/blob/b3a4d56981125d2da95ac920c7baedaafe5a9898/docs/dynamic-any-boundaries.md#json-repair-port-modules) reduced
 `tests/programs/apps/port_json_repair.py` from 40,361 to 40,175 lines of LLVM IR, with
 the same 403 numeric box sites.
 
 The twelfth, `__main__.py`, only serializes the repair result: `json.dumps()` of a value
 that is already `Any`'s selects the dynamic encoder from the argument's type in any module
-(`tests/programs/inference/dynany_dumps_caller.py`). Its comment was what put `argparse`
-and the modules it imports in the tracked closure. With the
+(`tests/programs/inference/dynany_dumps_caller.py`). At that time its comment put `argparse`
+and the modules it imports in the tracked closure; since
+[#1987](https://github.com/den-run-ai/pystachy/pull/1987) every module of a program that uses
+dynamic `Any` tracks, so removing it no longer narrows tracking. With the
 [compiler used for the measurement](https://github.com/den-run-ai/pystachy/tree/b3a4d56981125d2da95ac920c7baedaafe5a9898),
 `tests/programs/apps/port_json_repair_cli.py` compiled to
 121,437 lines of LLVM IR instead of 143,887, with 403 numeric box sites instead of 1,696
@@ -99,7 +102,7 @@ Each path returns the reparsed value directly. In the string scanner,
 `_prepare_string_entry()` uses a `StringParseState | None` local for the first slot of
 its result. Both early and continuing returns then have the same pair layout. The
 second slot may still carry a dynamic value supplied by the parser. All three scanners
-remain in the parser's identity-tracking import closure.
+track numeric identity, as every module of the program does.
 
 ## What removing each comment meets
 
