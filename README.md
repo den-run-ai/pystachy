@@ -44,7 +44,7 @@ pip install pystachy
 The [installation guide](https://github.com/den-run-ai/pystachy/blob/main/docs/install.md) covers LLVM requirements and automatic
 toolchain setup. [Native archives](https://github.com/den-run-ai/pystachy/releases/latest) and
 [Docker images](https://hub.docker.com/r/dta67/pystachy) run the compiler without Python.
-Releases target Linux on x86-64 and ARM64, and macOS on Apple Silicon and Intel.
+Releases target Linux on x86-64 and ARM64, and macOS on Apple Silicon.
 
 Save this as `checkout.py`. It simulates two million customers queueing for one
 cashier:
