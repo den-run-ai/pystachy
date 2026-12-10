@@ -239,27 +239,55 @@ def lower_matches(node: Node, counter: list[int], class_body: bool = False) -> N
 
 def pattern_class(self, node: Node) -> str:
     cls = node.kids[1]
-    if cls.kind != "name" or cls.s not in self.classes or cls.s in self.ltype or not self.is_dc(cls.s):
-        self.err("class patterns require a statically known dataclass")
+    if cls.kind != "name" or cls.s not in self.classes or cls.s in self.ltype or (not self.is_dc(cls.s) and not plain_pattern_class(self, cls.s)):
+        self.err("class patterns require a statically known dataclass, or a class without a base, subclasses or attribute hooks whose __match_args__, if any, is a tuple of attribute names")
     ci = self.classes[cls.s]
+    if not self.is_dc(cls.s):
+        return cls.s
     if ci.tag > 0 or ci.hook != "" or "__getattr__" in ci.methods or "__match_args__" in ci.ftypes or "__match_args__" in ci.fdefault or "__match_args__" in ci.methods:
         self.err("class patterns require a dataclass without a hierarchy, attribute hooks or custom __match_args__")
     return cls.s
+
+
+def plain_pattern_class(self, c: str) -> bool:
+    # Is c a class (not a dataclass) whose class patterns compile: one without a base (no enum,
+    # exception, builtin container or NamedTuple), subclasses (tag: a subject of c's type is an
+    # object of exactly c), or class template (its objects' type is a specialization's), whose
+    # attributes no hook supplies (getattr() of a class pattern would call __getattr__), and
+    # whose __match_args__, if it has one, is a literal tuple of names that nothing reassigns
+    ci = self.classes[c]
+    if ci.base != "" or ci.tag > 0 or c in self.tmpl or ci.origin != "" or ci.exc != "" or ci.hook != "" or self.bkind(c) != "":
+        return False
+    if "__getattr__" in ci.methods or "__getattribute__" in ci.methods or "__match_args__" in ci.methods:
+        return False
+    return "__match_args__" not in ci.fdefault or plain_match_args(self, c) is not None
+
+
+def plain_match_args(self, c: str) -> list[str] | None:
+    # the names in plain class c's __match_args__ = ("x", "y"), or None where it is another value
+    ci = self.classes[c]
+    v = ci.fdefault["__match_args__"]
+    if v.kind != "tuple" or c + ".__match_args__" in self.cvars or any(x.kind != "str" for x in v.kids):
+        return None
+    return [x.s for x in v.kids]
 
 
 def pattern_field(self, cls: str, label: str) -> str:
     ci = self.classes[cls]
     name = label
     if label.isdigit():
-        fields = [f for f in self.dc_fields(ci) if "no-init" not in ci.fopts.get(f, {}) and "kw_only" not in ci.fopts.get(f, {})]
-        if "no-match_args" in ci.dcopts:
+        if not self.is_dc(cls):
+            fields = plain_match_args(self, cls) if "__match_args__" in ci.fdefault else []
+        else:
+            fields = [f for f in self.dc_fields(ci) if "no-init" not in ci.fopts.get(f, {}) and "kw_only" not in ci.fopts.get(f, {})]
+        if "no-match_args" in ci.dcopts or fields is None:
             fields = []
         i = int(label)
         if i >= len(fields):
             self.err(f"{cls}() accepts {len(fields)} positional sub-patterns ({i + 1} given)")
         name = fields[i]
-    if name not in ci.ftypes or name in ci.methods or name in ci.fflag:
-        self.err(f"class pattern attribute '{name}' requires an initialized plain dataclass field")
+    if name not in ci.ftypes or name in ci.methods or name in ci.fflag or (not self.is_dc(cls) and name in ci.fglob):
+        self.err(f"class pattern attribute '{name}' requires an initialized plain {'dataclass ' if self.is_dc(cls) else ''}field")
     return name
 
 
@@ -445,7 +473,7 @@ def pattern_expr(self, node: Node) -> Val:
         # as a typed subject's: its value keeps the field's type)
         value = Val(self.dyn_payload(value, cls).v, cls)
     if value.t != cls:
-        self.err("a dataclass pattern field requires a subject of that dataclass's concrete type")
+        self.err("a class pattern field requires a subject of that class's concrete type")
     name = pattern_field(self, cls, node.s)
     return self.getfield(value, self.field(value, name), name)
 
