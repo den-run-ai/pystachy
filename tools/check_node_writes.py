@@ -43,6 +43,10 @@ WRITES = {
     ("templates.comparison_missing", "s"): "a part of g.node = clone(f.node) (gen_instance)",
     ("templates.comparison_missing", "kids.append"): "a part of g.node = clone(f.node) (gen_instance)",
     ("templates.gen_instance", "kids[]"): "par: a parameter of g.node = clone(f.node)",
+    ("declarations.gen_declare_fn", "kids[]"): "p: a parameter of f.tvparams = [clone(p) ...]",
+    ("interfaces.gen_iface_table", "line"): "tab, the ITab it makes: its line, not a node's",
+    ("interfaces.gen_iface_adapter", "kids"): "f.node, the def node it made for the adapter",
+    ("interfaces.with_line", "line"): "n: clone(face.dexpr[op]) (gen_iface_adapter)",
 }
 
 

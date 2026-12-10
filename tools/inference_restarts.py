@@ -53,6 +53,7 @@ from src.pystachy_compiler.gen import Gen  # noqa: E402
 CAUSES = [
     (diagnostics.NeedHierarchy, "hierarchy"),
     (diagnostics.ClassBoxes, "class-boxes"),
+    (diagnostics.NeedSelectors, "selectors"),
 ]
 
 
@@ -111,6 +112,7 @@ def final_state(gen, loader):
         "hierarchies": sorted(gen.hierarchies),
         "templates": sorted(gen.tlate),
         "class_boxes": sorted(gen.clsany),
+        "selectors": sorted(gen.selectors),
         "eh": gen.eh,
         "handlers": sorted(loader.keeps) if loader is not None else [],
     }

@@ -3867,11 +3867,18 @@ def decode_error(b: str, start: int, end: int, k: int, errors: str, why: str, fi
 # with the bytes it continues, and its position counts the bytes before newline translation.
 
 
-def pys_rt_utf8_rows() -> _rt.Ptr: ...
+@_rt.unchecked
+def pys_rt_utf8_rows() -> _rt.Ptr:
+    # the table of the rows of the bytes, made at its first use (a row is never 0)
+    rows = _rt.static("utf8_rows", 256)
+    if _rt.word(rows, 255) == 0:
+        for b in range(256):
+            _rt.put(rows, b, pys_rt_utf8_row(b))
+    return rows
 
 
 def pys_rt_utf8_row(b: int) -> int:
-    # the row of byte b in the table runtime.c's pys_rt_utf8_rows makes of them: for each state of
+    # the row of byte b in the table of them (pys_rt_utf8_rows): for each state of
     # a UTF-8 decoder, a shift s, the state b leads to, at bits s to s + 5. The states: 0 between
     # characters; 6 an error, which stays; 12, 18 and 36 with one, two and three continuation bytes
     # to come; 24 and 30 after E0 and ED, and 42 and 48 after F0 and F4, whose next byte is narrower
@@ -4030,8 +4037,6 @@ def pys_rt_empty_inline() -> _rt.Ptr: ...
 def pys_rt_empty_identity(kind: int) -> _rt.Ptr: ...
 def pys_rt_atomic_items(a: _rt.Ptr) -> int: ...
 def pys_rt_list_box(value: int, kind: int) -> int: ...
-def pys_rt_big_list(l: _rt.Ptr) -> int: ...
-def pys_list_identity(l: _rt.Ptr, kind: int) -> None: ...
 
 
 @_rt.unchecked
@@ -4559,6 +4564,99 @@ def pys_list_forget_identity(l: _rt.Ptr) -> None:
 
 
 @_rt.unchecked
+def pys_rt_big_list(l: _rt.Ptr) -> int:
+    # may l hold an item past 64 bits: its companion is the promoting ints' (BIGIDS, kind 3),
+    # which only a program that opts in makes
+    if not _rt.null(_rt.getp(l, "List.ids")) and _rt.word(_rt.getp(l, "List.ids"), 0) & 3 == 3 and pys_rt_opt_in() != 0:
+        return 1
+    return 0
+
+
+# A list's identity companion (runtime.c's List comment has its layout): the words after its
+# kind hold the items' boxes, which `is` and id() compare, made at the first observation. A raw
+# store leaves its entry null and marks the companion pending (bit 2), without allocating;
+# list_identity_slow then boxes what is missing. The promoting ints' companion (BIGIDS) holds
+# the Mpz of each item past 64 bits instead: an identity observer upgrades it to integer boxes
+# once. tools/check_lean_companion.py compares these functions, and the constructor, growth
+# and slice copy, with its contracts, and tools/test_runtime_list_identity.py checks that a
+# clean companion's get, set and append make no call.
+@_rt.noinline
+@_rt.unchecked
+def list_identity_slow(l: _rt.Ptr, kind: int) -> None:
+    pys_rt_opt_in()
+    if pys_rt_big_list(l) != 0 and kind & 3 == 1:
+        if _rt.get(l, "List.cap") == 0:
+            _rt.setp(l, "List.ids", pys_rt_empty_identity(1))
+            return
+        i = 0
+        while i < _rt.get(l, "List.len"):
+            m = _rt.nil()
+            if _rt.word(_rt.getp(l, "List.a"), i) == -9223372036854775807 - 1:
+                m = _rt.ptr(_rt.word(_rt.getp(l, "List.ids"), i + 1))
+            q = pys_dyn_big(_rt.word(_rt.getp(l, "List.a"), i) if _rt.null(m) else 0, m)
+            _rt.put(_rt.getp(l, "List.ids"), i + 1, _rt.addr(q))
+            i += 1
+        _rt.put(_rt.getp(l, "List.ids"), 0, 1)
+        return
+    if _rt.null(_rt.getp(l, "List.ids")):
+        # (where its size overflows, the allocator's fatal MemoryError)
+        if _rt.get(l, "List.cap") > 1152921504606846974:
+            pys_rt_oom()
+        ids = pys_alloc((_rt.get(l, "List.cap") + 1) * 8)
+        _rt.put(ids, 0, kind & 11)
+        _rt.setp(l, "List.ids", ids)
+    i = 0
+    while i < _rt.get(l, "List.len"):
+        if _rt.word(_rt.getp(l, "List.ids"), i + 1) == 0:
+            box = pys_rt_list_box(_rt.word(_rt.getp(l, "List.a"), i), _rt.word(_rt.getp(l, "List.ids"), 0))
+            _rt.put(_rt.getp(l, "List.ids"), i + 1, box)
+        i += 1
+    _rt.put(_rt.getp(l, "List.ids"), 0, _rt.word(_rt.getp(l, "List.ids"), 0) & 11)
+
+
+@_rt.unchecked
+def pys_list_identity(l: _rt.Ptr, kind: int) -> None:
+    # (the clean test stays small enough for LLVM to inline into the getters and stores, in the
+    # precompiled JIT runtime as in AOT: only a missing or pending companion calls out)
+    if _rt.null(_rt.getp(l, "List.ids")) or _rt.word(_rt.getp(l, "List.ids"), 0) & 4 != 0 or (kind & 3 == 1 and pys_rt_big_list(l) != 0):
+        list_identity_slow(l, kind)
+
+
+@_rt.unchecked
+def pys_list_get_identity(l: _rt.Ptr, i: int, kind: int) -> _rt.Ptr:
+    n = _rt.get(l, "List.len")
+    if i < 0:
+        i += n
+    if i < 0 or i >= n:
+        raise IndexError("list index out of range")
+    pys_list_identity(l, kind)
+    return _rt.ptr(_rt.word(_rt.getp(l, "List.ids"), i + 1))
+
+
+@_rt.unchecked
+def pys_list_set_identity(l: _rt.Ptr, i: int, v: int, box: _rt.Ptr, kind: int) -> None:
+    n = _rt.get(l, "List.len")
+    if i < 0:
+        i += n
+    if i < 0 or i >= n:
+        raise IndexError("list assignment index out of range")
+    pys_list_identity(l, kind)
+    _rt.put(_rt.getp(l, "List.ids"), i + 1, _rt.addr(box))
+    _rt.put(_rt.getp(l, "List.a"), i, v)
+
+
+@_rt.unchecked
+def pys_list_append_identity(l: _rt.Ptr, v: int, box: _rt.Ptr, kind: int) -> None:
+    pys_list_identity(l, kind)
+    if _rt.get(l, "List.len") == _rt.get(l, "List.cap"):
+        pys_list_reserve(l, _rt.get(l, "List.len") + 1)
+    n = _rt.get(l, "List.len")
+    _rt.put(_rt.getp(l, "List.ids"), n + 1, _rt.addr(box))
+    _rt.put(_rt.getp(l, "List.a"), n, v)
+    _rt.set(l, "List.len", n + 1)
+
+
+@_rt.unchecked
 def pys_rt_lbig(l: _rt.Ptr, i: int) -> _rt.Ptr:
     # the Mpz of item i where it is an int past 64 bits (its slot holds -2**63), else null: in
     # the companion of promoting ints, or in the box that an identity companion holds
@@ -4777,9 +4875,8 @@ def pys_list_remove(l: _rt.Ptr, v: int, d: str) -> None:
         pys_list_del(l, i)
 
 
-# ---- min() and max(), and the searches, pops and inserts of an identity companion. runtime.c
-# keeps pys_list_identity with the gets, sets and appends that check_lean_companion.py and
-# test_runtime_list_identity.py pin there
+# ---- min() and max(), and the searches, pops and inserts of an identity companion (its
+# materialization, gets, sets and appends are with the companions' code above)
 
 
 def pys_list_narrow(l: _rt.Ptr) -> None: ...
@@ -5263,27 +5360,85 @@ def pys_vtuple_list(t: _rt.Ptr) -> _rt.Ptr:
 # sort fail afterwards. Items can exist only in the merge buffer while a comparison runs the
 # collector: the buffer's address is a word of the sort's state in its frame, which merge_at,
 # a call of its own, keeps in memory. A comparison that raises into a try leaves the list with
-# all its items, in the order reached, as in CPython: runtime.c's unwind action (sort_undo, whose
-# record pys_rt_sort_guard makes) copies back the items that are only in the buffer, from where
-# the merge noted them last (pys_rt_sort_note, before each comparison that may raise), undoes
-# reverse='s reversal and gives the list its array back. The merges that note are separate
-# copies (keep), which only a program with try or with calls: one without them keeps its sort.
+# all its items, in the order reached, as in CPython: an unwind action (pys_rt_sort_undo, whose
+# record sort_guard makes) copies back the items that are only in the buffer, from where the
+# merge noted them last (sort_note, before each comparison that may raise), undoes reverse='s
+# reversal and gives the list its array back. The record is on the heap, so that the action can
+# run when the sort's frame is gone, and the merges find it in a static (keep_u). The merges that
+# note are separate copies (keep), which only a program with try or with calls: one without them
+# keeps its sort, and makes no record.
 # The sort's state is words in its frame: 0 the merge buffer, 1 its size, 2 min_gallop, 3 the
 # pending runs, 4 the items; from 5, each run's start, length and powersort power. Item kinds
 # whose comparison is inline: 1 int or bool, 2 float, 3 str, 4 object; 0 any other (opv).
 
 
+# What it takes from runtime.c: whether the program has try or with (pys_rt_eh), and the stack of
+# unwind actions that a raise into a try runs, the latest first (pys_unwind_push, which a frame
+# left another way forgets: pys_unwind_pop)
 def pys_rt_eh() -> int: ...
-def pys_rt_sorting() -> _rt.Ptr: ...
-def pys_rt_keep_u() -> _rt.Ptr: ...
-def pys_rt_set_keep_u(u: _rt.Ptr) -> None: ...
-def pys_rt_sort_guard(l: _rt.Ptr, a: _rt.Ptr, n: int, cap: int, rev: int) -> _rt.Ptr: ...
-def pys_rt_sort_note(dst: _rt.Ptr, src: _rt.Ptr, k: int) -> None: ...
-def pys_rt_sort_noted() -> None: ...
+def pys_unwind_push(fn: _rt.Ptr, arg: _rt.Ptr) -> None: ...
 def pys_unwind_pop() -> None: ...
-def pys_rt_taken_records(t: _rt.Ptr, p: _rt.Ptr) -> None: ...
-def pys_list_take(l: _rt.Ptr) -> _rt.Ptr: ...
-def pys_list_give(t: _rt.Ptr) -> None: ...
+
+
+# The sentinel that a list's items are while it is sorted: a static word, whose address only matters
+@_rt.inline
+def sorting() -> _rt.Ptr:
+    return _rt.static("sorting", 1)
+
+
+# The Undo record of the sort running, null if it needs none (keep_u: a comparison may sort another
+# list), set only in a program with try or with. Its words: 0 the list, 1 its item array, 2 its
+# length, 3 its capacity, 4 reverse=; 5 where the items noted go back, 6 where they are, 7 their
+# count (0: every item is in the array); 8 the Undo of the sort it runs in. The static is not
+# scanned: the sort's frame, then the unwind action, holds the record
+@_rt.inline
+def keep_u() -> _rt.Ptr:
+    return _rt.ptr(_rt.word(_rt.static("keep_u", 1), 0))
+
+
+@_rt.inline
+def set_keep_u(u: _rt.Ptr) -> None:
+    _rt.put(_rt.static("keep_u", 1), 0, _rt.addr(u))
+
+
+def sort_guard(l: _rt.Ptr, a: _rt.Ptr, n: int, cap: int, rev: int) -> _rt.Ptr:
+    # the Undo of a sort whose comparisons may raise into a try, with its unwind action
+    u = pys_alloc(72)
+    _rt.put(u, 0, _rt.addr(l))
+    _rt.put(u, 1, _rt.addr(a))
+    _rt.put(u, 2, n)
+    _rt.put(u, 3, cap)
+    _rt.put(u, 4, rev)
+    _rt.put(u, 7, 0)
+    _rt.put(u, 8, _rt.addr(keep_u()))
+    pys_unwind_push(_rt.fn("pys_rt_sort_undo"), u)
+    return u
+
+
+@_rt.unchecked
+def pys_rt_sort_undo(u: _rt.Ptr) -> None:
+    # the unwind action of a sort whose comparison raised into a try (sort_guard). It does not raise
+    n = _rt.word(u, 2)
+    a = _rt.ptr(_rt.word(u, 1))
+    if _rt.word(u, 7) != 0:
+        _rt.cpy(_rt.ptr(_rt.word(u, 5)), _rt.ptr(_rt.word(u, 6)), _rt.word(u, 7) * 8)
+    if _rt.word(u, 4) != 0:
+        rev_words(a, n)
+    l = _rt.ptr(_rt.word(u, 0))
+    _rt.set(l, "List.len", n)
+    _rt.set(l, "List.cap", _rt.word(u, 3))
+    _rt.setp(l, "List.a", a)
+    _rt.put(_rt.static("keep_u", 1), 0, _rt.word(u, 8))
+
+
+@_rt.inline
+def sort_note(dst: _rt.Ptr, src: _rt.Ptr, k: int) -> None:
+    # before a comparison that may raise: the k items at src, which belong at dst, are in the
+    # merge buffer alone
+    u = keep_u()
+    _rt.put(u, 5, _rt.addr(dst))
+    _rt.put(u, 6, _rt.addr(src))
+    _rt.put(u, 7, k)
 
 
 @_rt.inline
@@ -5452,7 +5607,7 @@ def merge_lo(ms: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, a: _rt.Ptr, na: int, 
             while True:
                 # the others by branches, which let the CPU fetch their data early
                 if keep:
-                    pys_rt_sort_note(_rt.at(a, di), _rt.at(t, pi), na)
+                    sort_note(_rt.at(a, di), _rt.at(t, pi), na)
                 if islt(kind, d, cls, _rt.word(a, bi), _rt.word(t, pi)):
                     _rt.put(a, di, _rt.word(a, bi))
                     di += 1
@@ -5483,7 +5638,7 @@ def merge_lo(ms: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, a: _rt.Ptr, na: int, 
             mg -= 1 if mg > 1 else 0
             _rt.put(ms, 2, mg)
             if keep:
-                pys_rt_sort_note(_rt.at(a, di), _rt.at(t, pi), na)
+                sort_note(_rt.at(a, di), _rt.at(t, pi), na)
             k = gallop(kind, d, cls, _rt.word(a, bi), _rt.at(t, pi), na, 0, True)
             ac = k
             if k != 0:
@@ -5505,7 +5660,7 @@ def merge_lo(ms: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, a: _rt.Ptr, na: int, 
                 end = 1
                 break
             if keep:
-                pys_rt_sort_note(_rt.at(a, di), _rt.at(t, pi), na)
+                sort_note(_rt.at(a, di), _rt.at(t, pi), na)
             k = gallop(kind, d, cls, _rt.word(t, pi), _rt.at(a, bi), nb, 0, False)
             bc = k
             if k != 0:
@@ -5574,7 +5729,7 @@ def merge_hi(ms: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, a: _rt.Ptr, na: int, 
         else:
             while True:
                 if keep:
-                    pys_rt_sort_note(_rt.at(a, di - nb), t, nb)
+                    sort_note(_rt.at(a, di - nb), t, nb)
                 if islt(kind, d, cls, _rt.word(t, bi - 1), _rt.word(a, ai - 1)):
                     di -= 1
                     ai -= 1
@@ -5604,7 +5759,7 @@ def merge_hi(ms: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, a: _rt.Ptr, na: int, 
             mg -= 1 if mg > 1 else 0
             _rt.put(ms, 2, mg)
             if keep:
-                pys_rt_sort_note(_rt.at(a, di - nb), t, nb)
+                sort_note(_rt.at(a, di - nb), t, nb)
             k = na - gallop(kind, d, cls, _rt.word(t, bi - 1), a, na, na - 1, True)
             ac = k
             if k != 0:
@@ -5623,7 +5778,7 @@ def merge_hi(ms: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, a: _rt.Ptr, na: int, 
                 end = 2
                 break
             if keep:
-                pys_rt_sort_note(_rt.at(a, di - nb), t, nb)
+                sort_note(_rt.at(a, di - nb), t, nb)
             k = nb - gallop(kind, d, cls, _rt.word(a, ai - 1), t, nb, nb - 1, False)
             bc = k
             if k != 0:
@@ -5693,9 +5848,9 @@ def merge_at(ms: _rt.Ptr, items: _rt.Ptr, kind: int, d: _rt.Ptr, cls: int, i: in
     nb = gallop(kind, d, cls, _rt.word(a, na - 1), _rt.at(a, na), nb, nb - 1, False)
     if nb == 0:
         return
-    if pys_rt_eh() != 0 and not _rt.null(pys_rt_keep_u()):
+    if pys_rt_eh() != 0 and not _rt.null(keep_u()):
         merge_keep(ms, kind, d, cls, a, na, nb)
-        pys_rt_sort_noted()  # (every item is in the array again)
+        _rt.put(keep_u(), 7, 0)  # (every item is in the array again)
     elif na <= nb:
         merge_lo(ms, kind, d, cls, a, na, nb, False)
     else:
@@ -5939,14 +6094,14 @@ def pys_rt_sort_items(l: _rt.Ptr, d: str, reverse: int) -> None:
     _rt.put(ms, 4, n)
     eh = pys_rt_eh()
     u = _rt.nil()
-    outer = pys_rt_keep_u()
+    outer = keep_u()
     if eh != 0 and n > 1 and (kind == 4 or kind == 0):
-        u = pys_rt_sort_guard(l, a, n, cap, 1 if reverse != 0 else 0)  # (a comparison may raise into a try)
+        u = sort_guard(l, a, n, cap, 1 if reverse != 0 else 0)  # (a comparison may raise into a try)
     if eh != 0:
-        pys_rt_set_keep_u(u)
+        set_keep_u(u)
     _rt.set(l, "List.len", 0)
     _rt.set(l, "List.cap", 0)
-    _rt.setp(l, "List.a", pys_rt_sorting())
+    _rt.setp(l, "List.a", sorting())
     if n > 1:
         if reverse != 0:
             rev_words(a, n)  # (reverse=True: reverse, sort stably, reverse back)
@@ -5980,10 +6135,10 @@ def pys_rt_sort_items(l: _rt.Ptr, d: str, reverse: int) -> None:
         if reverse != 0:
             rev_words(a, n)
     if eh != 0:
-        pys_rt_set_keep_u(outer)
+        set_keep_u(outer)
         if not _rt.null(u):
             pys_unwind_pop()
-    if _rt.addr(_rt.getp(l, "List.a")) != _rt.addr(pys_rt_sorting()):
+    if _rt.addr(_rt.getp(l, "List.a")) != _rt.addr(sorting()):
         # (items added meanwhile are dropped, as in CPython)
         if eh != 0:
             _rt.set(l, "List.len", n)
@@ -6006,7 +6161,7 @@ def pys_list_keyed(l: _rt.Ptr, keys: _rt.Ptr, taken: int) -> _rt.Ptr:
     # sorts by the descriptor K followed by the keys' (opv compares two records' first slots),
     # so that the sort makes CPython's comparisons, in its order; the values go back in the
     # records' order (pys_list_unkey). xs.sort(key=f) gives its items up while compiled code
-    # calls f on each (pys_list_take, runtime.c's, with the unwind action that gives them back).
+    # calls f on each (pys_list_take, with the unwind action that gives them back).
     # A list of numbers with identities sorts through the same records, its items their own keys,
     # so each box moves with its number
     if not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0:
@@ -6028,7 +6183,7 @@ def pys_list_keyed(l: _rt.Ptr, keys: _rt.Ptr, taken: int) -> _rt.Ptr:
         _rt.put(_rt.getp(p, "List.a"), i, _rt.addr(_rt.at(r, width * i)))
     _rt.set(p, "List.len", n)
     if taken != 0:
-        pys_rt_taken_records(l, p)  # (l is what pys_list_take returned)
+        _rt.put(taken_words(l), 1, _rt.addr(p))  # (l is what pys_list_take returned)
     return p
 
 
@@ -6040,6 +6195,59 @@ def pys_list_unkey(l: _rt.Ptr, p: _rt.Ptr) -> None:
         _rt.put(_rt.getp(l, "List.a"), i, _rt.word(rec, 1))
         if not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0:
             _rt.put(_rt.getp(l, "List.ids"), i + 1, _rt.word(rec, 2))
+
+
+# xs.sort(key=f) gives its items up while compiled code calls f on each (pys_list_take), as
+# CPython's list does: it looks empty meanwhile, a change to it makes the sort fail afterwards
+# (pys_list_give), and a raise gives it its items back (pys_rt_untake, the unwind action): as they
+# were if a key call raised, else in the order the sort reached when a comparison raised. A list
+# of numbers with identity companions sorts through the same records and take/give, its items
+# being their own keys, so each box moves with its number. What take returns is a List of the
+# items, then two words: the list that gave them up, and the records that sort them (0 until
+# pys_list_keyed makes them)
+@_rt.inline
+def taken_words(t: _rt.Ptr) -> _rt.Ptr:
+    return _rt.offset(t, _rt.sizeof("List"))
+
+
+def pys_list_take(l: _rt.Ptr) -> _rt.Ptr:
+    t = pys_alloc(_rt.sizeof("List") + 16 - 1)  # (the allocator adds its byte of slack)
+    _rt.set(t, "List.len", _rt.get(l, "List.len"))
+    _rt.set(t, "List.cap", _rt.get(l, "List.cap"))
+    _rt.setp(t, "List.a", _rt.getp(l, "List.a"))
+    _rt.setp(t, "List.ids", _rt.getp(l, "List.ids"))
+    _rt.put(taken_words(t), 0, _rt.addr(l))
+    _rt.put(taken_words(t), 1, 0)
+    if not _rt.null(_rt.getp(l, "List.ids")) and pys_rt_opt_in() != 0:
+        _rt.setp(l, "List.ids", pys_rt_empty_identity(_rt.word(_rt.getp(l, "List.ids"), 0)))
+    _rt.set(l, "List.len", 0)
+    _rt.set(l, "List.cap", 0)
+    _rt.setp(l, "List.a", sorting())
+    if pys_rt_eh() != 0:
+        pys_unwind_push(_rt.fn("pys_rt_untake"), t)
+    return t
+
+
+def pys_rt_untake(t: _rt.Ptr) -> None:
+    # the items back into the list that gave them up, in the records' order once there are records
+    # (the unwind action of pys_list_take, and the end of pys_list_give). It does not raise
+    if _rt.word(taken_words(t), 1) != 0:
+        pys_list_unkey(t, _rt.ptr(_rt.word(taken_words(t), 1)))
+    l = _rt.ptr(_rt.word(taken_words(t), 0))
+    _rt.set(l, "List.len", _rt.get(t, "List.len"))
+    _rt.set(l, "List.cap", _rt.get(t, "List.cap"))
+    _rt.setp(l, "List.a", _rt.getp(t, "List.a"))
+    _rt.setp(l, "List.ids", _rt.getp(t, "List.ids"))
+
+
+def pys_list_give(t: _rt.Ptr) -> None:
+    # the items back after a sort by key=: a list changed meanwhile drops what was added, as in CPython
+    changed = _rt.addr(_rt.getp(_rt.ptr(_rt.word(taken_words(t), 0)), "List.a")) != _rt.addr(sorting())
+    if pys_rt_eh() != 0:
+        pys_unwind_pop()
+    pys_rt_untake(t)
+    if changed:
+        raise ValueError("list modified during sort")
 
 
 # ---- lists made of a range and of a bytes
@@ -7491,6 +7699,57 @@ def pys_dict_eq_find(d: _rt.Ptr, source: _rt.Ptr, e: int) -> int:
     if i < 0:
         return -1
     return _rt.i32_at(_rt.getp(d, "Dict.idx"), i) - 1
+
+
+# d == source where the two dicts' keys have different layouts (a dict[int, ...] and a
+# dict[object, ...], say): each pair of layouts has its own equality, equal, which the compiler
+# makes and passes. Both tables use Python's hash and probes from construction, and the query
+# keeps its stored hash. Where the hashes differ, equal tests identity alone: a native and a
+# boxed key may share one object whose hash changed between insertions, and the raw slots of
+# distinct layouts are not comparable. As CPython's lookdict, the probe starts over if a
+# comparison replaces the table or its current key. A key past 64 bits goes to equal as its
+# Mpz with a zero low word, so that equal never takes the storage sentinel for an int
+
+
+@_rt.unchecked
+def dict_eq_pair_probe(d: _rt.Ptr, h: int, k: int, km: _rt.Ptr, equal: _rt.Ptr) -> int:
+    # one probe of pys_dict_eq_pair_find: the entry, -1, or -2 where it must start over
+    if _rt.get(d, "Dict.size") == 0:
+        return -1
+    m = dict_mask(d)
+    i = h & m
+    p = h
+    while True:
+        idx = _rt.getp(d, "Dict.idx")
+        entry = _rt.i32_at(idx, i)
+        if entry == 0:
+            return -1
+        if entry > 0:
+            x = _rt.word(_rt.getp(d, "Dict.keys"), entry - 1)
+            xm = dict_key_big(d, entry - 1)
+            same = 1 if _rt.word(_rt.getp(d, "Dict.hs"), entry - 1) == h else 0
+            eq = _rt.call(equal, x if _rt.null(xm) else 0, _rt.addr(xm), k, _rt.addr(km), same)
+            if _rt.addr(_rt.getp(d, "Dict.idx")) != _rt.addr(idx) or _rt.i32_at(idx, i) != entry:
+                return -2
+            if _rt.word(_rt.getp(d, "Dict.keys"), entry - 1) != x or _rt.addr(dict_key_big(d, entry - 1)) != _rt.addr(xm):
+                return -2
+            if eq != 0:
+                return entry - 1
+        p = _rt.lshr(p, 5)
+        i = dict_step(i, p, m)
+    return -1  # (not reached)
+
+
+@_rt.noinline
+@_rt.unchecked
+def pys_dict_eq_pair_find(d: _rt.Ptr, source: _rt.Ptr, e: int, equal: _rt.Ptr) -> int:
+    k = _rt.word(_rt.getp(source, "Dict.keys"), e)
+    h = _rt.word(_rt.getp(source, "Dict.hs"), e)
+    km = dict_key_big(source, e)
+    r = dict_eq_pair_probe(d, h, k if _rt.null(km) else 0, km, equal)
+    while r == -2:
+        r = dict_eq_pair_probe(d, h, k if _rt.null(km) else 0, km, equal)
+    return r
 
 
 @_rt.noinline
@@ -10762,9 +11021,6 @@ def pys_rt_dyntype_tuple() -> _rt.Ptr: ...
 def pys_rt_dyntype_intlist() -> _rt.Ptr: ...
 def pys_rt_dyn_none() -> _rt.Ptr: ...
 def pys_rt_dyn_native(o: _rt.Ptr) -> int: ...
-def pys_list_get_identity(l: _rt.Ptr, i: int, kind: int) -> _rt.Ptr: ...
-def pys_list_set_identity(l: _rt.Ptr, i: int, v: int, box: _rt.Ptr, kind: int) -> None: ...
-def pys_list_append_identity(l: _rt.Ptr, v: int, box: _rt.Ptr, kind: int) -> None: ...
 def pys_fail(m: _rt.Ptr) -> None: ...
 def pys_rt_dyn_type_error(m: int, s: str, x: _rt.Ptr) -> None: ...
 
@@ -13199,13 +13455,29 @@ def pys_bytes_mul(a: str, n: int) -> str:
 
 # ---------- strs: chr(), ord(), %c, items, byte slices and comparison ----------
 # A str holds bytes; these work on them, as bytes objects' do. The code-point indexing of str
-# (pys_text_get, pys_text_slice) is runtime.c's, with its position hints. A 1-byte str is
-# runtime.c's cached one (pys_rt_byte1, the collector's root ch1) and the empty slice its one
-# empty str (pys_rt_str0), so that the parts of ",,,".split(",") are no new strs.
+# (pys_text_get, pys_text_slice) is runtime.c's, with its position hints. A 1-byte str is the
+# one str of its byte (pys_rt_byte1) and an empty slice the one empty str (pys_rt_str0), so that
+# the parts of ",,,".split(",") are no new strs. Both are in runtime.py's own storage (statics),
+# which the collector skips as it skips a literal: they hold no address. Nothing writes a str in
+# place but what made it, except the cache of its hash and of its count of code points, which
+# its bytes determine
 
 
-def pys_rt_byte1(c: int) -> str: ...
-def pys_rt_str0() -> str: ...
+@_rt.unchecked
+def pys_rt_byte1(c: int) -> str:
+    # the str of byte c: four words at 4 * c of ch1, its header (its length, 1, its cached hash and
+    # its count of code points + 1) and its bytes c and NUL, made at its first use
+    s = _rt.at(_rt.static("ch1", 1024), (c & 255) * 4)
+    if _rt.get(s, "Str.len") == 0:
+        _rt.set(s, "Str.chars1", 2)
+        _rt.put_byte(_rt.offset(s, _rt.sizeof("Str")), 0, c & 255)
+        _rt.set(s, "Str.len", 1)
+    return _rt.as_str(s)
+
+
+def pys_rt_str0() -> str:
+    # the empty str: a header of zeros (its count of code points, unknown) and its NUL
+    return _rt.as_str(_rt.static("str0", 4))
 def pys_rt_ord_error(n: int) -> None: ...
 
 

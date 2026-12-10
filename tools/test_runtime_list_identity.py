@@ -1,15 +1,24 @@
-"""Generated-code cost guard for already-materialized numeric list identities."""
+"""Generated-code cost guard for already-materialized numeric list identities.
+
+runtime.py defines the companion's getter, store and append, its clean test (pys_list_identity)
+and its materialization (list_identity_slow, f.list_identity_slow in LLVM). The runtime is built
+as the driver builds it: runtime.c's and runtime.py's code, linked, at -O2.
+"""
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
 CLANG = shutil.which(str(Path(os.environ["PYSTACHY_LLVM"]) / "clang") if os.environ.get("PYSTACHY_LLVM") else "clang")
+TOOLS = [shutil.which(str(Path(CLANG).parent / tool)) for tool in ("llvm-link", "opt")] if CLANG else [None]
 CONSUMERS = ("pys_list_get_identity", "pys_list_append_identity", "pys_list_set_identity")
+SLOW = "f.list_identity_slow"
 LABEL = r"[-a-zA-Z$._0-9]+"
 
 
@@ -85,38 +94,43 @@ slow:
                 returns_without_calls(source, "probe")
 
 
-@unittest.skipUnless(CLANG, "clang is required for the generated numeric-list cost guard")
+@unittest.skipUnless(CLANG and all(TOOLS), "clang, llvm-link and opt are required for the generated numeric-list cost guard")
 class RuntimeListIdentityTests(unittest.TestCase):
     @classmethod
-    def compile_runtime(cls, source):
-        # Match the runtime's optimized C stage; naming SSA values affects only
-        # readability. Compile the real source and its includes, without linking.
-        result = subprocess.run([CLANG, "-O2", "-S", "-emit-llvm", "-x", "c", "-",
-                                 "-I", str(ROOT), "-o", "-", "-fexceptions", "-fno-discard-value-names"],
-                                input=source, capture_output=True, text=True, timeout=60)
-        if result.returncode:
-            raise AssertionError(result.stderr)
-        return result.stdout
+    def linked_runtime(cls, python_source):
+        # runtime.c at the runtime's optimized C stage and runtime.py's IR (hosted compiler), linked
+        # and optimized as the driver does; naming SSA values affects only readability
+        with tempfile.TemporaryDirectory(prefix="pystachy-identity-") as tmp:
+            py, rt, c, both, out = (Path(tmp) / n for n in ("runtime.py", "runtime-py.ll", "runtime-c.ll", "linked.bc", "runtime.ll"))
+            py.write_text(python_source, encoding="utf-8")
+            for command in ([CLANG, "-O2", "-S", "-emit-llvm", "-x", "c", str(ROOT / "runtime.c"), "-o", str(c),
+                             "-fexceptions", "-fno-discard-value-names", "-Wno-unused-command-line-argument"],
+                            [sys.executable, str(ROOT / "pystachy.py"), "rt", str(py), "-o", str(rt)],
+                            [TOOLS[0], str(rt), str(c), "-o", str(both)],
+                            [TOOLS[1], "-O2", "-S", str(both), "-o", str(out)]):
+                result = subprocess.run(command, capture_output=True, text=True, timeout=300, cwd=ROOT)
+                if result.returncode:
+                    raise AssertionError(result.stderr)
+            return out.read_text(encoding="latin-1")
 
     @classmethod
     def setUpClass(cls):
-        source = (ROOT / "runtime.c").read_text()
-        declaration = "void pys_list_identity(List *l, I kind) {"
+        source = (ROOT / "runtime.py").read_text(encoding="utf-8")
+        declaration = "@_rt.unchecked\ndef pys_list_identity(l: _rt.Ptr, kind: int) -> None:\n"
         if source.count(declaration) != 1:
             raise AssertionError("numeric-list identity wrapper definition not found exactly once")
-        cls.optimized = cls.compile_runtime(source)
+        cls.optimized = cls.linked_runtime(source)
         # A real optimizer negative control: restore the mandatory nested call,
         # without weakening the runtime semantics or mocking emitted LLVM text.
-        cls.noinline = cls.compile_runtime(source.replace(
-            declaration, "__attribute__((noinline)) " + declaration, 1))
+        cls.noinline = cls.linked_runtime(source.replace(declaration, "@_rt.noinline\n" + declaration, 1))
 
     def test_clean_reads_and_stores_need_no_runtime_call(self):
         for name in CONSUMERS:
             with self.subTest(name=name):
                 self.assertTrue(returns_without_calls(self.optimized, name), name)
-                self.assertIn("list_identity_slow", reachable_callees(self.optimized, name))
+                self.assertIn(SLOW, reachable_callees(self.optimized, name))
         # Missing/dirty companions still reach the allocating materializer.
-        self.assertTrue(reachable_callees(self.optimized, "list_identity_slow"))
+        self.assertIn("pys_alloc", reachable_callees(self.optimized, SLOW))
 
     def test_out_of_line_wrapper_is_detected(self):
         for name in CONSUMERS:

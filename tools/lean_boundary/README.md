@@ -314,24 +314,21 @@ replacement array. A slice gets a fresh header and array while sharing item iden
 by compiling constants in the runtime's translation unit. Length, capacity,
 raw-data and companion fields must occupy distinct full words inside the header;
 an anonymous union is rejected even if the runtime's own assertions allow it.
-The raw `Slot` must contain exactly one full word at offset zero, so padding cannot
-change the setter's stride or address. Member-name macros are undefined before
-independent layout extraction. Clang AST comparisons
-check the complete bounded companion allocation/materialization, clean-companion
-fast path and identity setter/getter bodies, which `runtime.c` defines. The
-constructor, reserve and contiguous slice/copy are `runtime.py`'s: Python's AST of
-each must equal a reference contract, statement for statement, and `runtime.py`
-may only declare the allocators those trees call. Its field names resolve through
-the compiler's `List` record, which must be the header that clang lays out; the
-lowering of a field or a word to an address is trusted, as the C compiler's was.
+Member-name macros are undefined before independent layout extraction. The code
+is `runtime.py`'s: the bounded companion allocation/materialization, the
+clean-companion fast path, the identity setter/getter, the constructor, reserve
+and contiguous slice/copy. Python's AST of each must equal a reference contract,
+decorator and statement for statement, and `runtime.py` may only declare the
+allocators those trees call. Its field names resolve through the compiler's `List`
+record, which must be the header that clang lays out; the lowering of a field or a
+word to an address is trusted, as the C compiler's was (raw items are words).
 Header and companion allocations must use scanned storage.
 The adapter derives the copy's source/destination offsets, extra header words
 and scanned extent; Lean checks their relationships. The pointer attachment,
 setter and getter must retain the same addresses and `i + 1` word. Unknown
 statements, narrowing length/capacity fields, changed copy sources, truncated
-extents and missing/overwritten attachments fail closed, in either file. The C
-reference spells out the raw-data store independently of `AT` and undefines callable
-macros before parsing, so those macros cannot rewrite both the code and its reference. Schema 2
+extents, raw stores into the companion and missing/overwritten attachments fail
+closed. Schema 2
 requires both copy contracts; the native parser rejects omissions, schema
 downgrades, extra fields and oversized offsets. Run
 `python3.13 tools/check_lean_companion.py`; its tests and theorem axiom audit are
@@ -339,7 +336,7 @@ also included by `make check-lean-boundary`.
 
 The companion theorem starts with a stable, initialized companion and a valid
 live index. Store and copy results assume successful operations, valid
-length/capacity relationships and nonoverflowing C extents. The copy model assumes
+length/capacity relationships and nonoverflowing extents. The copy model assumes
 fresh destination storage and standard `memcpy` behavior. It does **not** prove
 materialization's numeric value, those invariants, promotion, iteration, stepped
 copies, other list mutations, tuple/generator companions or a whole program's
