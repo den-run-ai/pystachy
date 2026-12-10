@@ -1,18 +1,9 @@
 # Case methods keep a byte that begins no character and give it no case, among characters
-# that they map as CPython does. A text file reads such bytes unchecked, where CPython raises
-# UnicodeDecodeError (docs/language/compatibility.md#unicode).
-import os
-import tempfile
+# that they map as CPython does. sys.stdin reads such bytes (str_case_invalid_utf8.in) unchecked,
+# where CPython decodes them as the locale says (docs/language/compatibility.md#unicode).
+import sys
 
-path = os.path.join(tempfile.mkdtemp(), "raw.txt")
-out = open(path, "wb")
-out.write(b"a\xffb \xc3 \xe9cole \xc3\x89cole\xe9 x\xc3\xa9\x80Y \xcf\x83\xff\xce\xa3 \xce\x91\xce\xa3\xff \xf0\x9f\x98 \xce\x91\xff\xce\xa3\n")
-out.close()
-f = open(path)
-text = f.read().rstrip("\n")
-f.close()
-os.remove(path)
-os.rmdir(os.path.dirname(path))
+text = sys.stdin.read().rstrip("\n")
 for word in text.split(" "):
     print(ascii(word), ascii(word.upper()), ascii(word.lower()), ascii(word.casefold()), ascii(word.title()),
           ascii(word.capitalize()), ascii(word.swapcase()), word.isupper(), word.islower(), word.istitle())

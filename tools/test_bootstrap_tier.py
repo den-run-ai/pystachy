@@ -134,7 +134,7 @@ class MakeBootstrapControls(unittest.TestCase):
                 check_bootstrap_tier.make_bootstrap(root, environment(root), log)
             self.assertEqual((root / "pystachy").read_text(), "rebuilt\n")
 
-    def run_make(self, tier=None, mismatch="", attempts=1, reuse=None, goal="pystachy"):
+    def run_make(self, tier=None, mismatch="", attempts=1, reuse=None, goal="pystachy", reuse2=None):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = (ROOT / "Makefile").read_text().split("\n# FILES:", 1)[0]
@@ -167,6 +167,12 @@ stage(args, attempts=int(os.environ["BOOTSTRAP_TEST_ATTEMPTS"]), text=text)
                     (root / "build/stage1.ll").write_text(reuse)
                     (root / "build/pystachy1").write_text(fake)
                     (root / "build/pystachy1").chmod(0o755)
+            if reuse2 is not None:
+                # A second stage made by `make stage2` elsewhere; reuse2=False leaves it out.
+                if reuse2:
+                    (root / "build/stage2.ll").write_text(reuse2)
+                    (root / "build/pystachy2").write_text(fake)
+                    (root / "build/pystachy2").chmod(0o755)
             env = environment(root) | {"PYSTACHY_AOT_OPT": "0", "BOOTSTRAP_TEST_MISMATCH": mismatch,
                                        "BOOTSTRAP_TEST_ATTEMPTS": str(attempts)}
             command = ["make"] + ([goal] if goal else []) + [f"PY={sys.executable}"]
@@ -174,6 +180,8 @@ stage(args, attempts=int(os.environ["BOOTSTRAP_TEST_ATTEMPTS"]), text=text)
                 command.append("BOOTSTRAP_AOT_OPT=" + tier)
             if reuse is not None:
                 command.append("BOOTSTRAP_STAGE1=reuse")
+            if reuse2 is not None:
+                command.append("BOOTSTRAP_STAGE2=reuse")
             result = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=15)
             log = root / "commands.jsonl"
             calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
@@ -213,6 +221,31 @@ stage(args, attempts=int(os.environ["BOOTSTRAP_TEST_ATTEMPTS"]), text=text)
         for reuse in (False, "stale witness\n"):
             with self.subTest(reuse=reuse):
                 result, _, installed = self.run_make(reuse=reuse)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertFalse(installed)
+
+    def test_stage2_builds_only_the_first_two_stages_and_compares_them(self):
+        result, calls, installed = self.run_make("0", goal="stage2")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([call[1:] for call in calls], [["build", "0"], ["build", "2"]])
+        self.assertFalse(installed)
+        result, calls, installed = self.run_make(reuse="compiler witness\n", goal="stage2")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([call[1:] for call in calls], [["build", "2"]])
+        self.assertFalse(installed)
+        result, _, installed = self.run_make(reuse="stale witness\n", goal="stage2")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(installed)
+
+    def test_reused_second_stage_skips_only_its_build_and_keeps_both_fixed_points(self):
+        result, calls, installed = self.run_make(reuse="compiler witness\n", reuse2="compiler witness\n",
+                                                 goal=None)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([call[1] for call in calls], ["ir", "rt", "rt", "rt"])
+        self.assertTrue(installed)
+        for reuse2 in (False, "stale witness\n"):
+            with self.subTest(reuse2=reuse2):
+                result, _, installed = self.run_make(reuse="compiler witness\n", reuse2=reuse2)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertFalse(installed)
 

@@ -56,6 +56,61 @@ int main(void) {
   return 0;
 }
 '''
+# libgcc takes an FDE whose pc_begin is zero in the bytes that encode it for a removed link-once
+# function and ignores it; JITLink encodes it in 4 bytes, so code at a 4 GiB boundary had no
+# unwind table and a stack walk (an exception's unwinding too) ended there as if at the stack's
+# end (#1924). first, the program's first function, walks the stack: 1 when main, beyond it, is
+# found. (With the 1 or 0 for whether first is at a boundary.)
+BOUNDARY = r'''#include <stdint.h>
+#include <stdio.h>
+#include <unwind.h>
+static _Unwind_Reason_Code step(struct _Unwind_Context *context, void *seen);
+__attribute__((noinline)) int first(void) {
+  int seen = 0;
+  _Unwind_Backtrace(step, &seen);
+  return seen;
+}
+int main(void) {
+  printf("%d %d\n", ((uintptr_t)first & 0xffffffff) == 0, first());
+  return 0;
+}
+static _Unwind_Reason_Code step(struct _Unwind_Context *context, void *seen) {
+  if (_Unwind_GetRegionStart(context) == (uintptr_t)main) *(int *)seen = 1;
+  return _URC_NO_REASON;
+}
+'''
+# Preloaded in the runner: each of libLLVM's anonymous read-write maps (the JIT's memory, as
+# its memory manager allocates it) moved so that its page PLACE_PAGE starts at a 4 GiB boundary,
+# the first one below where the kernel put it that has room
+PLACE = r'''#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
+  static void *(*real)(void *, size_t, int, int, int, off_t);
+  if (!real) real = (void *(*)(void *, size_t, int, int, int, off_t))dlsym(RTLD_NEXT, "mmap");
+  void *at = real(addr, len, prot, flags, fd, off);
+  const char *page = getenv("PLACE_PAGE");
+  Dl_info info;
+  if (at == MAP_FAILED || addr || fd != -1 || prot != (PROT_READ | PROT_WRITE) || flags != (MAP_PRIVATE | MAP_ANONYMOUS)
+      || !page || !dladdr(__builtin_return_address(0), &info) || !info.dli_fname || !strstr(info.dli_fname, "libLLVM"))
+    return at;
+  uintptr_t below = (uintptr_t)atoi(page) * (uintptr_t)sysconf(_SC_PAGESIZE);
+  for (uintptr_t i = 0; i < 16; i++) {
+    void *want = (void *)(((uintptr_t)at >> 32 << 32) - (i << 32) - below);
+    void *moved = real(want, len, prot, flags | MAP_FIXED_NOREPLACE, fd, off);
+    if (moved == want) {
+      munmap(at, len);
+      return moved;
+    }
+    if (moved != MAP_FAILED) munmap(moved, len);
+  }
+  return at;
+}
+'''
 
 
 def toolchains():
@@ -233,6 +288,23 @@ int main(int argc, char **argv) {
                 interrupted = subprocess.run([path, program], capture_output=True, text=True, timeout=60,
                                              env=self.environment, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
                 self.assertEqual(interrupted.stdout, "0 caught\n")
+
+    def test_code_at_a_4gib_boundary_unwinds(self):
+        for llvm in toolchains():
+            with self.subTest(llvm=llvm):
+                path, why = self.launcher(llvm)
+                self.assertEqual(why, "")
+                program = self.compile(llvm, "boundary", BOUNDARY, "-c", "-emit-llvm")
+                shim = self.compile(llvm, "place.so", PLACE, "-shared", "-fPIC", "-ldl")
+                placed = []
+                for page in range(8):
+                    result = self.run_jit([path, program], env=self.environment | {"LD_PRELOAD": shim, "PLACE_PAGE": str(page)})
+                    self.assertEqual((result.returncode, result.stderr), (0, ""), page)
+                    at_boundary, walked = result.stdout.split()
+                    self.assertEqual(walked, "1", f"the walk ended at first (page {page} at a 4 GiB boundary; first there: {at_boundary})")
+                    placed.append(at_boundary)
+                # (and the test is not vacuous: some placement put first at a boundary)
+                self.assertIn("1", placed)
 
     def test_cache_entries(self):
         llvm = toolchains()[0]

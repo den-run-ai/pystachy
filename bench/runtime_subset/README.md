@@ -1049,3 +1049,54 @@ summed a byte at a time into a 64-bit int, it vectorized four bytes wide, where
 runtime as a shared library, and the cause is not yet known.
 GC collections fall from 106 to 18 for `decode` and from 80 to 18 for `encode`; managed-heap
 peaks stay within 0.7 MiB of the C code's.
+
+## UTF-8 file reads
+
+A UTF-8 file's reads now raise CPython's `UnicodeDecodeError` where its do, so they check what
+they read, which `runtime.c`'s reads did not: a chunk at a time where CPython's TextIOWrapper
+decodes one, through `runtime.py`'s decoder. ASCII words go by eight bytes at a time; another
+word's bytes go through a table of the decoder's states, with no branch on each byte. The workload
+is [`text_files.py`](text_files.py), a 16 KiB file of 256 lines; in the `-mixed` text one
+character in eight, placed irregularly, is `é` or `€`. The Latin-1 cases check that its reads,
+which are not checked, keep their speed:
+
+| Case | Default iterations | Work measured |
+|---|---:|---|
+| `utf8-read`, `utf8-read-mixed` | 16,000, 12,000 | `read()` of the file |
+| `utf8-lines`, `utf8-lines-mixed` | 12,000, 10,000 | iteration over its lines |
+| `utf8-read-n`, `utf8-read-n-mixed` | 6,000, 5,000 | `read(64)` to its end |
+
+```sh
+taskset -c "$BENCH_CPU" python3.13 bench/runtime_subset/compare.py \
+  --before "$BENCH_BASELINE" --after . --pairs 15 \
+  --cases utf8-read utf8-read-mixed utf8-lines utf8-lines-mixed utf8-read-n utf8-read-n-mixed \
+  latin1-read latin1-lines --json /tmp/text-files.json
+```
+
+The [recorded report](text-files.json) compares `0ba0e96a3b4a43a56b94e0b95fde4fe3fc0f79d2`, whose
+reads are unchecked, with `7446933da`, both with freshly built compilers, on an x86-64 host (an
+Intel Xeon of family 6, model 173, shared) with CPython 3.13.18 and LLVM 18.1.3. The run was pinned
+to CPU 2 and the load average was 1.30 when it began. Each workload produced the CPython checksum in
+both modes.
+
+| Case | AOT after / C | JIT after / C | AOT µs per iteration, C to after | CPython µs |
+|---|---:|---:|---:|---:|
+| `utf8-read` | 1.118 | 1.132 | 9.23 to 10.33 | 5.68 |
+| `utf8-read-mixed` | 1.271 | 1.286 | 26.4 to 33.4 | 16.3 |
+| `utf8-lines` | 1.188 | 1.125 | 26.9 to 31.8 | 20.9 |
+| `utf8-lines-mixed` | 1.266 | 1.233 | 51.8 to 66.1 | 45.4 |
+| `utf8-read-n` | 1.069 | 1.090 | 39.8 to 42.5 | 21.7 |
+| `utf8-read-n-mixed` | 1.142 | 1.141 | 97.9 to 111.1 | 43.2 |
+| `latin1-read` | 1.058 | 1.053 | 32.1 to 34.1 | 4.88 |
+| `latin1-lines` | 1.099 | 0.946 | 50.6 to 55.5 | 16.4 |
+
+Ratios are medians of 15 alternating pairs; single pairs range from 0.92 to 1.35. The cost is
+the check itself: unchecked reads did no work per byte. A first version walked a word that held a
+byte past ASCII a byte at a time, with a branch on each that irregular accents mispredict, and
+counted newline None's `\r\n` in a second pass over each chunk: in unrecorded runs on this host,
+1.60 to 1.85 on `read()` of text whose accents fell every eighth character, and 1.37 to 1.53 on
+`utf8-lines`. A read also compared its count of bytes
+with the next chunk's start through two loads a byte; it now keeps the bytes left before that chunk
+in a register, one test a byte, which Latin-1 lines pay too (1.099 under AOT, 0.946 under JIT).
+Each chunk is read again with `pread` for the decoder, as stdio has read it: three calls for this
+file, under 1 µs.

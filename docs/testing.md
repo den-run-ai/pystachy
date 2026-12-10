@@ -109,7 +109,7 @@ A traceback containing that message does not pass. Syntax cases also exercise th
 
 `tests/deviations/*.py` use hand-written expectations for the
 [documented differences](language/compatibility.md#deviations-from-cpython). They are kept apart
-from CPython-recorded outputs. An executable's traceback, which names the checkout's files, is
+from CPython-recorded outputs; a `NAME.in` beside one is its stdin. An executable's traceback, which names the checkout's files, is
 removed before the comparison, so an uncaught error's expectation is its last line. The suite
 covers language behavior, compiler diagnostics,
 library APIs, upstream-derived cases, files, exceptions and collector stress. Exact current
@@ -719,14 +719,14 @@ limits alone do not establish current run times.
 
 ### Full verification
 
-Pushes to `main` and manual runs execute all thirty-four verification groups on both Linux
-architectures. They provide the exact-commit evidence required for releases. Local groups build
+Pushes to `main` and manual runs execute all forty-four verification groups on both Linux
+architectures, except the back-out checks, which run on x86-64 only. They provide the exact-commit evidence required for releases. Local groups build
 their own bootstrap; CI builds it once per architecture. Large upstream regex runs alongside
 benchmark correctness, and Lint checks CPython port preservation. The full groups are:
 
 | Group | Work after bootstrap |
 |---|---|
-| `hosted` | The CPython-hosted compiler against stage 2 on every corpus case, in two halves (`tests-cpython` and `tests-cpython-1`): identical IR, messages and exit status (`tools/irsame.sh`) and `check` results (`tools/irsame.sh --check`); one case in 64 and a program of each hosted-driver path after the IR also run end to end, JIT and AOT. |
+| `hosted`, `hosted-1` | The CPython-hosted compiler against stage 2 on every corpus case, a half each (`tests-cpython` and `tests-cpython-1`): identical IR, messages and exit status (`tools/irsame.sh`). `hosted` also compares `check` results (`tools/irsame.sh --check`) and runs one case in 64 and a program of each hosted-driver path after the IR end to end, JIT and AOT. |
 | `native-0`, `native-1`, `native-2` | Three disjoint thirds of the native differential suite, JIT and AOT. |
 | `opt-off-0`, `opt-off-1`, `opt-off-2` | Three disjoint thirds of the native suite with IR optimizations disabled. |
 | `python-free-0`, `python-free-1`, `python-free-2`, `python-free-3` | Rebuild with no Python on `PATH`; four disjoint quarters of the suite with that compiler. |
@@ -944,8 +944,9 @@ The CPython-hosted compiler is checked by identity rather than by executing its 
 `hosted` requires its IR (`rt` for `rtmode_*` cases, with the IR check on), every message and the
 exit status to equal stage 2's for every case (`sources.corpus_cases`): `tests-cpython` compares the
 cases at even positions of the corpus in C order and `tests-cpython-1` the others, and the gate
-requires each half's count (`HOSTED_IR_SHARDS`). A PR runs `tests-cpython-1` first in `safety-0`,
-because the whole comparison took 9.5 to 15.3 minutes of one 15-minute job. It requires its `check` results
+requires each half's count (`HOSTED_IR_SHARDS`). A PR runs `tests-cpython-1` first in `safety-0`
+and a full run gives it a job of its own (`hosted-1`), because the whole comparison took 9.5 to
+15.3 minutes of one 15-minute job. It requires its `check` results
 for every `syntax_*` case (`sources.syntax_cases`; both counted in `tests/corpus.sh`'s corpus), each
 comparison in a worker per CPU. The LLVM tools build the same program from the
 same IR, and the `native-*` groups run every case's stage-2 output in JIT and AOT, so executing
@@ -1182,9 +1183,10 @@ intrinsics. It does not replace bootstrap, IR parity or runtime verification.
 
 On `main` and manual dispatch, the [Installation workflow](../.github/workflows/install.yml)
 builds on Ubuntu x86-64/ARM64 and macOS ARM64/x86-64, then runs hosted/native JIT/AOT
-installation smoke (`tools/install_smoke.py`). On macOS x86-64 a separate job runs the
-hosted first stage (`make stage1`), and the smoke job finishes that bootstrap with
-`BOOTSTRAP_STAGE1=reuse`, checking both fixed points, so each job fits its 15 minutes
+installation smoke (`tools/install_smoke.py`). On macOS x86-64 separate jobs run the
+hosted first stage (`make stage1`) and the second stage (`make stage2`), LLVM's O2 build of the
+whole compiler, and the smoke job finishes that bootstrap with `BOOTSTRAP_STAGE1=reuse` and
+`BOOTSTRAP_STAGE2=reuse`, checking both fixed points, so each job fits its 15 minutes
 ([#1767](https://github.com/den-run-ai/pystachy/issues/1767)). Both Linux smoke jobs and the macOS
 ARM64 smoke job also check the optional [netio bridge](../examples/netio/README.md)
 with the freshly built compiler. All twelve

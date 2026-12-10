@@ -9,19 +9,26 @@ COMPILER_SOURCES := pystachy.py lib/_pystachy_cache.py $(wildcard src/*.py src/p
 # Experimental: lower only the temporary first-stage compiler's AOT tier.
 BOOTSTRAP_AOT_OPT ?= 2
 STAGE1_BUILD = PYSTACHY_AOT_OPT="$(BOOTSTRAP_AOT_OPT)" $(PY) pystachy.py build pystachy.py -o build/pystachy1 --emit-ir build/stage1.ll
-# `make stage1` builds only stage 1. BOOTSTRAP_STAGE1=reuse lets a later `make` start from that
-# build/pystachy1 and build/stage1.ll, copied from a job on the same commit and runner type
-# (#1767); every fixed-point check still compares them.
+STAGE2_BUILD = PYSTACHY_AOT_OPT=2 build/pystachy1 build pystachy.py -o build/pystachy2 --emit-ir build/stage2.ll
+# `make stage1` builds only stage 1, and `make stage2` stages 1 and 2. BOOTSTRAP_STAGE1=reuse lets
+# a later `make` or `make stage2` start from build/pystachy1 and build/stage1.ll, and
+# BOOTSTRAP_STAGE2=reuse also from build/pystachy2 and build/stage2.ll, copied from a job on the
+# same commit and runner type (#1767); every fixed-point check still compares them.
 ifeq ($(BOOTSTRAP_STAGE1),reuse)
 STAGE1_STEP = test -x build/pystachy1 && test -s build/stage1.ll
 else
 STAGE1_STEP = $(STAGE1_BUILD)
 endif
+ifeq ($(BOOTSTRAP_STAGE2),reuse)
+STAGE2_STEP = test -x build/pystachy2 && test -s build/stage2.ll
+else
+STAGE2_STEP = $(STAGE2_BUILD)
+endif
 
 pystachy: $(COMPILER_SOURCES) runtime.c runtime.py $(wildcard ryu/*.c ryu/*.h mpz/*.c)
 	mkdir -p build
 	$(STAGE1_STEP)
-	PYSTACHY_AOT_OPT=2 build/pystachy1 build pystachy.py -o build/pystachy2 --emit-ir build/stage2.ll
+	$(STAGE2_STEP)
 	PYSTACHY_DEBUG_LINES=$${PYSTACHY_DEBUG_LINES:-1} tools/self_compile_once.sh build/pystachy2 build/stage3.ll
 	cmp build/stage1.ll build/stage2.ll && cmp build/stage2.ll build/stage3.ll
 	@echo "fixed point: stage1 == stage2 == stage3 ($$(wc -l < build/stage1.ll) lines of IR)"
@@ -32,10 +39,16 @@ pystachy: $(COMPILER_SOURCES) runtime.c runtime.py $(wildcard ryu/*.c ryu/*.h mp
 	@echo "fixed point: runtime.py's IR, rt1 == rt2 == rt3 ($$(wc -l < build/rt1.ll) lines)"
 	cp build/pystachy2 pystachy
 
-.PHONY: stage1
+.PHONY: stage1 stage2
 stage1:
 	mkdir -p build
 	$(STAGE1_BUILD)
+
+stage2:
+	mkdir -p build
+	$(STAGE1_STEP)
+	$(STAGE2_BUILD)
+	cmp build/stage1.ll build/stage2.ll
 
 # FILES: only these cases, e.g. make test FILES="tests/programs/strings/str_*.py tests/errors/runtime/rtmode_*.py"
 test: pystachy
