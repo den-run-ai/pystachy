@@ -18,7 +18,7 @@
 # "pystachy rt" compiles runtime.py; its NAME.path, if any, is PYSTACHY_PATH): exit status 1, and
 # one line on stderr, the diagnostic FILE:LINE: error: MESSAGE, which holds the expected message;
 # and every tests/deviations/*.py must print its hand-written .out (documented deviations from
-# CPython). "pystachy check", which only parses, must accept the programs syntax_*.py and report
+# CPython; stdin from its NAME.in too). "pystachy check", which only parses, must accept the programs syntax_*.py and report
 # the error of a rejection syntax_*.py whose error is in its own file.
 # Without FILEs, it runs every case, and fails first if a test lies where none is looked for (a
 # program or rejection directly in tests/, from before the corpus's areas: corpus_strays).
@@ -131,7 +131,7 @@ program() { # tests/programs/AREA/NAME.py, its sidecars B.in, B.out... (B: the p
 # holds an uncaught error's last line, as JIT code reports it.
 untraced() { sed '/^Traceback (most recent call last):$/,/^[^ ]/{/^Traceback (most recent call last):$/d;/^  /d;}' "$1"; }
 deviation() { # tests/deviations/NAME.py, NAME.path beside it where it imports a helper package
-  n=${1##*/}; n=${n%.py}; exp="tests/deviations/$n.out"
+  n=${1##*/}; n=${n%.py}; exp="tests/deviations/$n.out"; in=/dev/null; [ -f "${1%.py}.in" ] && in="${1%.py}.in"
   mp=$PYSTACHY_PATH
   if [ -f "${1%.py}.path" ]; then
     mp=$(sh tests/prepare_path.sh "$1" "$T") || {
@@ -140,11 +140,11 @@ deviation() { # tests/deviations/NAME.py, NAME.path beside it where it imports a
   fi
   for mode in $MODES; do
     if [ $mode = jit ]; then
-      (PYSTACHY_PATH=$mp $PYS run "$1" a1 a2 < /dev/null 2>&1; echo "[exit $?]") > "$T/dev.$n.$mode"
+      (PYSTACHY_PATH=$mp $PYS run "$1" a1 a2 < "$in" 2>&1; echo "[exit $?]") > "$T/dev.$n.$mode"
     elif [ $mode = wasm ] || [ $mode = wasm-tir ]; then
-      { PYSTACHY_PATH=$mp PYSTACHY=$PYS wasm/build.sh "$([ $mode = wasm ] && echo program || echo tir)" "$1" "$T/dev.$n.exe.wasm" 2>&1 && $XENV $WASMRUN "$T/dev.$n.exe.wasm" a1 a2 < /dev/null 2>&1; echo "[exit $?]"; } > "$T/dev.$n.$mode"
+      { PYSTACHY_PATH=$mp PYSTACHY=$PYS wasm/build.sh "$([ $mode = wasm ] && echo program || echo tir)" "$1" "$T/dev.$n.exe.wasm" 2>&1 && $XENV $WASMRUN "$T/dev.$n.exe.wasm" a1 a2 < "$in" 2>&1; echo "[exit $?]"; } > "$T/dev.$n.$mode"
     else
-      { PYSTACHY_PATH=$mp $PYS build "$1" -o "$T/dev.$n.exe" 2>&1 && $XENV "$T/dev.$n.exe" a1 a2 < /dev/null 2>&1; echo "[exit $?]"; } > "$T/dev.$n.$mode"
+      { PYSTACHY_PATH=$mp $PYS build "$1" -o "$T/dev.$n.exe" 2>&1 && $XENV "$T/dev.$n.exe" a1 a2 < "$in" 2>&1; echo "[exit $?]"; } > "$T/dev.$n.$mode"
     fi
     untraced "$T/dev.$n.$mode" > "$T/dev.$n.$mode.untraced"
     if cmp -s "$T/dev.$n.$mode.untraced" "$exp"; then pass=$((pass + 1)); else

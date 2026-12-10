@@ -1,0 +1,11 @@
+bool False
+int 4 6 10 2 True -3 3 [0, 0, 0]
+float 1.25 2 False
+str AB 2 a ab! ['a', 'b']
+Box 2 2
+seq 3 3 [3, 1, 2]
+seq 2 5 [5, 4]
+set
+other None
+int 5 8 10 2 True -4 4 [0, 0, 0, 0] str CD 2 c cd! ['c', 'd']
+[exit 0]

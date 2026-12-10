@@ -1,0 +1,19 @@
+P.eq 2
+P.eq 2
+P.eq 2
+True True False
+P.eq 3
+P.eq 5
+P.eq 3
+False False True
+True True False
+False False True
+True True False
+False True
+True True
+True False True True True
+True True False
+True True False
+True True False False
+True True True
+[exit 0]

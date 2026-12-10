@@ -1,0 +1,9 @@
+@m.Point-1.__init__.1: store:Point-1+0 store:Point-1+24 store:Point-1+8 store:Point-1+32 store:Point-1+16
+@f.point.1:
+@f.total.1: load:@list+16 load:@slot+0 load:Point-1+0 load:Point-1+8
+@main.init: load:Point-1+16
+@dyn.str:
+@pys_obj_eq:
+@pys_obj_cmp:
+@pys_obj_repr:
+@main:

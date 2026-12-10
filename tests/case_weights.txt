@@ -43,7 +43,7 @@ default rejection 3
 364 tests/deviations/int_parse_overflow.py
 387 tests/deviations/io_encoding_unknown.py
 690 tests/deviations/io_iter_write_read.py
-564 tests/deviations/io_rplus_big_read.py
+564 tests/programs/io/io_rplus_big_read.py
 2711 tests/deviations/json_invalid_utf8.py
 2396 tests/deviations/json_limits.py
 1410 tests/deviations/key_object_none_unordered.py

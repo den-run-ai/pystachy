@@ -1,0 +1,29 @@
+True True True
+K.eq 1
+True False
+K.eq 1
+K.eq 1
+K.eq 1
+K.eq 1
+True
+K.eq 2
+K.eq 2
+K.eq 2
+K.eq 2
+K.eq 1
+K.eq 2
+K.eq 2
+K.eq 2
+False
+K.eq 1
+K.eq 1
+K.eq 1
+True True True
+K.eq 1
+True True False
+True False False
+K.eq 1
+False True
+False False
+True
+[exit 0]
