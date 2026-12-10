@@ -1825,10 +1825,11 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
             if pt != "" and arg.t != pt and bstorage_join(self, arg.t, pt) == pt and inferred_container_item(self, e, arg.t, targs(pt)[0] if is_list(pt) else targs(pt)[1]):
                 vals[j] = arg
                 storage_retry = True
-            elif cache is None and not self.rtmode and ann_param(self, f, j, arg.t) and (f.cls == "" or (f.cls in self.classes and (self.classes[f.cls].tag == 0 or f.name == "__init__") and self.classes[f.cls].origin == "" and f.cls not in self.tmpl)):
+            elif cache is None and not self.rtmode and ann_param(self, f, j, arg.t) and (f.cls == "" or (f.cls in self.classes and (self.classes[f.cls].tag == 0 or f.name == "__init__") and self.classes[f.cls].origin == "" and f.cls not in self.tmpl and f.cls not in self.ifaces)):
                 # an int for a float parameter, or an enum member for an int or str one (PEP 484
                 # accepts it, and CPython passes it on as it is): the function compiles for it,
-                # as a template's does (see instance)
+                # as a template's does (see instance). Not a protocol's method: its table's entries
+                # take the parameter's own type (iface_adapter), which the argument converts to
                 vals[j] = self.pcoerce(arg, "", f, j)
                 late = True
             else:

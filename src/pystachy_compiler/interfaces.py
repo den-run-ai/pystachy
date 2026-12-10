@@ -600,6 +600,12 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
     f.node.kids = [mk("params", "-1,-1", line, []), mk("noann", "", line, []), mk("block", "", line, body)]
     self.making.append(f"making the table of {typestr(tab.impl)} as {typestr(tab.iface)} (for {face.dshow[op] if derived else op}), converted at {where(line)}")
     why = self.iface_signature(tab, op, m) if m is not None and op not in face.props else ""
+    if m is not None and ("" in ps or f.ret == ""):
+        # (a parameter or result annotated object, Any or a TypeVar of the method alone, which
+        # the method's declaration leaves to each call: declare_fn. A table's entry takes and
+        # gives one type for every implementation)
+        what = f"parameter '{m.params[ps.index('') + 1]}'" if "" in ps else "result"
+        why = f"{typestr(tab.iface)}.{op}(): its {what} has no fixed type (annotated object, Any or a TypeVar of the method alone), which a call through a stored interface needs: annotate it with a type or a union of types"
     if why != "":
         self.line = line
         self.err(why)
