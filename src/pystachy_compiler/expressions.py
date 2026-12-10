@@ -168,7 +168,7 @@ def gen_narrows(self, n: Node, truth: bool, out: dict[str, str]) -> None:
             nt = self.iface_narrow(n.kids[2])  # (its object, which the test proved of that class: interfaces.py)
             if nt != "":
                 out[nm] = nt
-        elif truth and t in self.classes and self.classes[t].tag > 0 and n.kids[2].kind == "name" and n.kids[2].s in self.classes and (self.derives(n.kids[2].s, t) or n.kids[2].s in self.classes[t].overlaps):
+        elif truth and t in self.classes and self.classes[t].tag > 0 and n.kids[2].kind == "name" and n.kids[2].s in self.classes and n.kids[2].s not in self.ltype and (self.derives(n.kids[2].s, t) or n.kids[2].s in self.classes[t].overlaps):
             # The runtime class check proved this pointer has the derived layout. Keep
             # the declared storage type, and refine only reads on this control-flow path.
             out[nm] = n.kids[2].s
@@ -181,7 +181,7 @@ def gen_narrows(self, n: Node, truth: bool, out: dict[str, str]) -> None:
             # the next pass compiles the function as it did without it
             ms: list[str] = []
             for c in n.kids[2].kids:
-                if c.kind != "name" or c.s not in self.classes or self.classes[c.s].tag <= 0 or self.classes[c.s].exc != "" or not (self.derives(c.s, t) or c.s in self.classes[t].overlaps):
+                if c.kind != "name" or c.s not in self.classes or c.s in self.ltype or self.classes[c.s].tag <= 0 or self.classes[c.s].exc != "" or not (self.derives(c.s, t) or c.s in self.classes[t].overlaps):
                     return
                 if c.s not in ms:
                     ms.append(c.s)
@@ -593,8 +593,8 @@ def gen_isinst(self, t: str, c: Node) -> int:
     abc = self.cabc_ref(c)
     if abc != "":
         return self.cabc_isinst(t, abc)  # (a class of collections.abc)
-    if c.kind != "name":
-        return -1
+    if c.kind != "name" or c.s in self.ltype:
+        return -1  # (a local, a parameter among them, decides by its value: one may shadow a class)
     while c.s in self.taliases and self.alias_kept(c.s):
         c = self.alias_value(c.s)  # (Pos = int: the class int, which nothing else binds to Pos)
     if c.s in self.classes:
