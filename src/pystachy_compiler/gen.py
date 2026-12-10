@@ -470,6 +470,7 @@ from src.pystachy_compiler.builtins import (
     gen_typed_list as builtins_typed_list,
     gen_bmethod as builtins_bmethod,
     gen_tmethod as builtins_tmethod,
+    gen_vtuple_scan as builtins_vtuple_scan,
     gen_dict_pairs as builtins_dict_pairs,
     gen_isclose as builtins_isclose,
     gen_dist_any as builtins_dist_any,
@@ -6399,6 +6400,9 @@ class Gen:
 
     def tmethod(self, o: Val, m: str, args: list[Node]) -> Val:
         return builtins_tmethod(self, o, m, args)
+
+    def vtuple_scan(self, o: Val, x: Val, span: list[Val], m: str) -> Val:
+        return builtins_vtuple_scan(self, o, x, span, m)
 
     def dict_pairs(self, v: Val, want: str, found: str = "") -> Val:
         return builtins_dict_pairs(self, v, want, found)

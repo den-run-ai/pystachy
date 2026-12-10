@@ -6880,7 +6880,7 @@ def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
         # members a's are: runtime.c compares the objects the boxes hold, #1452)
         kt = selem(b.t) if is_set(b.t) else targs(b.t)[0] if is_dict(b.t) else ""
         keyed = kt != "" and not is_opt(a.t) and self.key_union(kt) and all([m in umembers(kt) for m in (umembers(a.t) if is_union(a.t) else [a.t])])
-        if not ((op == "in" or op == "not in") and (keyed or is_tuple(b.t) or (is_list(b.t) and is_union(unopt(self.rec_type(elem(b.t)))) and self.ueq_type(elem(b.t))))):
+        if not ((op == "in" or op == "not in") and (keyed or is_tuple(b.t) or is_vtuple(b.t) or (is_list(b.t) and is_union(unopt(self.rec_type(elem(b.t)))) and self.ueq_type(elem(b.t))))):
             self.err("comparing closed union values requires narrowing with isinstance() first")
     if (op == "in" or op == "not in") and is_kw(b.t):
         b = self.kw_list(b)  # (x in kwargs: among the names)
@@ -7043,6 +7043,14 @@ def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
         self.place(lend)
         r = self.phi(ph)
         return Val(r if op == "in" else self.scalar('xor', [Val(r, 'bool'), Val('true', 'bool')]), "bool")
+    if (op == "in" or op == "not in") and is_vtuple(b.t):
+        # (a tuple of runtime length: its items in the same order, compared the same way, as
+        # tuple.index() compares them: vtuple_scan)
+        needle = Val(a.v, a.t).identity(a)
+        if self.list_id_kind(self.ctype("list", [targs(b.t)[0]])) != 0 and numeric_identity(needle.t):
+            needle.idfrom = self.dyn_id_box(needle).v
+        found = self.vtuple_scan(b, needle, [Val("0", "int"), Val(self.mload('int', b.v), "int")], "in")
+        return found if op == "in" else Val(self.scalar('xor', [found, Val('true', 'bool')]), "bool")
     if op == "in" or op == "not in":
         r = ""
         if b.t == "str":
