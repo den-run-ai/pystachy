@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.pystachy_compiler import driver
 from src.pystachy_compiler.dynamic import builtin_arity, builtin_limits
+from src.pystachy_compiler.ir_module import IRModule
 from src.pystachy_compiler.specs import METHODS
 
 
@@ -114,7 +115,7 @@ class TemplateMembershipTests(unittest.TestCase):
         generators = []
         operations = {}
         original = driver.Gen
-        lower = original.lower
+        lower = IRModule.lower
 
         def generator():
             value = original()
@@ -128,7 +129,7 @@ class TemplateMembershipTests(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         with tempfile.TemporaryDirectory() as directory:
             Path(directory, "exacthelpers.py").write_text(helper)
-            with patch.object(driver, "Gen", generator), patch.object(original, "lower", observed_lower):
+            with patch.object(driver, "Gen", generator), patch.object(IRModule, "lower", observed_lower):
                 driver.compile_program("template_type_probe.py", source,
                                        [directory, str(root / "lib")], "")
         gen = generators[-1]
@@ -161,7 +162,7 @@ class TemplateMembershipTests(unittest.TestCase):
         generators = []
         operations = {}
         original = driver.Gen
-        lower = original.lower
+        lower = IRModule.lower
 
         def generator():
             value = original()
@@ -173,7 +174,7 @@ class TemplateMembershipTests(unittest.TestCase):
             return lower(gen, fn)
 
         root = Path(__file__).resolve().parent.parent
-        with patch.object(driver, "Gen", generator), patch.object(original, "lower", observed_lower):
+        with patch.object(driver, "Gen", generator), patch.object(IRModule, "lower", observed_lower):
             driver.compile_program("template_membership_probe.py", source, [str(root / "lib")], "")
         gen = generators[-1]
         predicates = [fn for fn in gen.fns if fn.f.name == "dyn.isinstance.Box"]
