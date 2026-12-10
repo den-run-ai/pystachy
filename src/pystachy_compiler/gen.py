@@ -290,6 +290,8 @@ from src.pystachy_compiler.interfaces import (
     gen_iface_cmp as interfaces_iface_cmp,
     gen_iface_finish as interfaces_iface_finish,
     gen_iface_impl as interfaces_iface_impl,
+    gen_iface_kwcall as interfaces_iface_kwcall,
+    gen_iface_signature as interfaces_iface_signature,
     gen_iface_make as interfaces_iface_make,
     gen_iface_obj as interfaces_iface_obj,
     gen_iface_of as interfaces_iface_of,
@@ -4066,6 +4068,12 @@ class Gen:
 
     def iface_impl(self, t: str) -> str:
         return interfaces_iface_impl(self, t)
+
+    def iface_kwcall(self, f: FnInfo, args: list[Node]) -> None:
+        interfaces_iface_kwcall(self, f, args)
+
+    def iface_signature(self, tab: ITab, op: str, m: FnInfo) -> str:
+        return interfaces_iface_signature(self, tab, op, m)
 
     def to_iface(self, v: Val, t: str) -> Val:
         return interfaces_to_iface(self, v, t)

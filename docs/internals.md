@@ -263,7 +263,11 @@ body loads its entry and calls it with the object through the `icall` operation 
 `Callable` calls use, with the same dynamic-identity arguments. An adapter takes the object
 as the implementation's type and runs the operation: a method call, a property read, or the
 builtin form (`next(o)`, `iter(o)`, `repr(o)`) for builtin implementations such as lists,
-generators and files. Every protocol also has `__repr__`, `__str__` and `__bool__` entries,
+generators and files. An adapter passes the arguments as the protocol's method bound them, by
+position (by name for keyword-only parameters), so compiling it first checks that every method
+it can reach takes them alike (`iface_signature`), or rejects the conversion; explicit calls of
+a protocol's operator methods pass no keywords (`iface_kwcall`). Every protocol also has
+`__repr__`, `__str__` and `__bool__` entries,
 which printing and truth tests use. Operations that the program asks of a value's object but
 the protocol does not declare add entries of their own, keyed by the operation and the other
 operand's type: `format()`, `hash()`, `isinstance()` with given classes, and `==` or `!=` with
