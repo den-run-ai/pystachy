@@ -73,6 +73,34 @@ def dynamic_file(k: int) -> bool:
 # source does not (Loader.pragmas), each after an attempt failed in its code (Fallback)
 FORCEDYN: dict[str, bool] = {}
 
+# PYSTACHY_OPT_IN (docs/dynamic-any.md#opting-in-a-whole-program, #1208): the opt-ins that a
+# compilation gives every module of its program as if its source began with their comments
+# (Loader.pragmas), as driver.compile_program reads them: "dynamic-any", "python-int", and "lib"
+# where the modules of Pystachy's own lib/ take them too. Static modules do not take dynamic Any,
+# and runtime.py takes neither
+OPTIN: dict[str, bool] = {}
+OPTINS = ["dynamic-any", "python-int", "lib"]
+
+
+def opt_in_setting(value: str) -> str:
+    # the error in a PYSTACHY_OPT_IN value, or "" where OPTIN now holds its opt-ins (none where it is
+    # empty): a comma-separated list of OPTINS without repeats, which lib alone is not
+    OPTIN.clear()
+    if value == "":
+        return ""
+    for word in value.split(","):
+        if word not in OPTINS:
+            OPTIN.clear()
+            return f"PYSTACHY_OPT_IN: {word!r} is not dynamic-any, python-int or lib (comma-separated)"
+        if word in OPTIN:
+            OPTIN.clear()
+            return f"PYSTACHY_OPT_IN: {word} is named twice"
+        OPTIN[word] = True
+    if len(OPTIN) == 1 and "lib" in OPTIN:
+        OPTIN.clear()
+        return "PYSTACHY_OPT_IN: lib names where the opt-ins apply, and needs dynamic-any or python-int"
+    return ""
+
 
 def static_file(k: int) -> bool:
     return k in STATICFILES

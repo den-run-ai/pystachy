@@ -63,6 +63,16 @@ class SourceTests(unittest.TestCase):
             self.assertTrue((target / "tests/helpers/loop1").is_symlink())
             self.assertEqual((target / "examples/notice.txt").read_text(), "hello")
 
+    def test_graph_overlay_keeps_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "original"
+            case = root / "tests/programs/a/hello.py"
+            case.parent.mkdir(parents=True)
+            case.write_bytes(b"print(1)\n")
+            target = Path(tmp) / "overlay"
+            sweep.prepare_tree(root, target, ["tests/programs/a/hello.py"], None)
+            self.assertEqual((target / "tests/programs/a/hello.py").read_bytes(), b"print(1)\n")
+
     def test_selected_symlink_cannot_modify_original_or_external_files(self):
         for external in (True, False):
             with tempfile.TemporaryDirectory() as tmp:
@@ -154,6 +164,16 @@ class HarnessTests(unittest.TestCase):
             for key in ("PYSTACHY_GC", "PYSTACHY_PATH", "PYSTACHY_GC_STRESS", "PYTHONPATH"):
                 self.assertNotIn(key, a)
 
+    def test_graph_setting_reaches_only_the_opted_in_runs(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"PYSTACHY_OPT_IN": "python-int"}):
+            self.assertNotIn("PYSTACHY_OPT_IN", sweep.environment(Path(tmp), Path(tmp) / "a"))
+            self.assertEqual(sweep.environment(Path(tmp), Path(tmp) / "a", "dynamic-any")["PYSTACHY_OPT_IN"], "dynamic-any")
+        self.assertEqual(sweep.GRAPHS, {"user": "dynamic-any", "lib": "dynamic-any,lib"})
+        self.assertEqual(sweep.manifest_of(""), sweep.MANIFEST)
+        self.assertEqual({sweep.manifest_of(g) for g in sweep.GRAPHS}, set(sweep.GRAPH_MANIFESTS.values()))
+        for manifest in sweep.GRAPH_MANIFESTS.values():
+            sweep.exceptions(sweep.ROOT, sweep.programs(), manifest)
+
     def test_timeout_terminates_descendants(self):
         with tempfile.TemporaryDirectory() as tmp:
             marker = Path(tmp) / "escaped"
@@ -217,6 +237,24 @@ class HarnessTests(unittest.TestCase):
                 result = sweep.one(case, root, root, root, "compiler", ["jit"], 5,
                                    {(case, "jit"): {"diagnostic": diagnostic}})
             self.assertEqual(result["results"][0]["result"], "fail")
+            self.assertIn("baseline also fails", result["results"][0]["diagnostic"])
+
+    def test_graph_baseline_runs_without_the_setting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            case = self.case
+            recording = (root / case).with_suffix(".out")
+            recording.parent.mkdir(parents=True)
+            settings = []
+            def mocked_run(command, cwd, env, timeout):
+                if command[1] == "tests/record.sh":
+                    recording.write_text("[exit 0]\n")
+                    return 0, "sample: [exit 0]\n"
+                settings.append(env.get("PYSTACHY_OPT_IN"))
+                return 1, f"FAIL sample (jit)\n{case}:2: error: x\nselected 1 cases\n0 passed, 1 failed\n"
+            with mock.patch.object(sweep, "run", side_effect=mocked_run):
+                result = sweep.one(case, root, root, root, "compiler", ["jit"], 5, {}, setting="dynamic-any")
+            self.assertEqual(settings, ["dynamic-any", None])
             self.assertIn("baseline also fails", result["results"][0]["diagnostic"])
 
     def native_one(self, root, *, base_ir, optin_ir, oracle=b"1\n[exit 0]\n", allowed=None, jit_ok=True):
@@ -316,7 +354,8 @@ class ProgressTests(unittest.TestCase):
             (root / sweep.MANIFEST).write_text('{"schema":1,"exceptions":[]}\n')
             (root / ".python-version").write_text(".".join(map(str, sys.version_info[:3])) + "\n")
 
-            def one(case, *args, native=False):
+            def one(case, *args, native=False, setting=""):
+                self.assertEqual(setting, "")
                 second = ("aot", "native-ir", "") if case == cases[0] else ("aot", "fail", "changed")
                 return {"case": case, "oracle": True, "results": [
                     {"case": case, "mode": mode, "result": result, "diagnostic": diagnostic}
@@ -361,6 +400,17 @@ class ReportTests(unittest.TestCase):
         sweep.validate_report(self.report, self.root)
         self.assertEqual(sweep.programs(self.root), self.paths)
         self.assertEqual(sum(len(self.paths[i::3]) for i in range(3)), 4)
+
+    def test_graph_report_uses_its_own_manifest_and_scope(self):
+        graph = self.root / sweep.GRAPH_MANIFESTS["user"]
+        graph.write_text('{"schema": 1, "exceptions": []}\n')
+        report = copy.deepcopy(self.report)
+        report["graph"] = "user"
+        report["exceptions_sha256"] = hashlib.sha256(graph.read_bytes()).hexdigest()
+        sweep.validate_report(report, self.root, graph="user")
+        for scope, data in (("", report), ("lib", report), ("user", self.report)):
+            with self.subTest(scope=scope), self.assertRaisesRegex(ValueError, "--graph scope"):
+                sweep.validate_report(data, self.root, graph=scope)
 
     def test_pr_sample_requires_explicit_exact_selection_and_keeps_full_gate_strict(self):
         selected = self.paths[1:2]
