@@ -875,6 +875,9 @@ See [user exception classes](semantics.md#user-exception-classes) and
 - **Sentinels:** `object()` arguments, attribute assignment, equality with user/exception
   objects, mixed-type variables/returns/`dict.get` defaults, or aliases / `type(x) is object` without any
   module calling `object()`. See [sentinels](semantics.md#sentinels).
+- **`Ellipsis`:** the `...` value outside annotations and statement bodies, including the
+  `= ...` defaults that stubs and protocol methods write
+  ([test](../../tests/errors/classes/protocol_ellipsis_default.py)).
 - **Complex numbers:** ordering, `//`, `%`, `divmod()`, `round()`, `int()`, `float()` and `math`
   of one; an `int` or `float` where `complex` is declared; `sum()`; ordering, `hash()` or
   container equality of unions that hold one; attribute assignment and subclasses. See
