@@ -1,0 +1,23 @@
+True            1| True True False False
+True          2.5| True False False False
+False          'a'| True False False False
+True         None| False False False False
+True         True| True False False False
+True  Point(1, 2)| True False False True
+True       (3, 4)| True False False False
+{'n': 1, 's': 'x', 'p': Point(0, 0)} True False True
+Slot(name='a', value=1) False True False True
+Slot(name='b', value='one') False False False False
+Slot(name='c', value=None) True False False False
+Slot(name='a', value=Point(5, 5)) True
+True False True True True
+5 True
+five True False False
+0 7 True False False False False
+1 seven False True False False False
+2 Point(7, 7) False False True True False
+3 None False False False False True
+4 [7, '7'] False True False False False
+Pair(left=1, right='a') True True True True
+   7|seven |Point(7, 7)|None
+[exit 0]

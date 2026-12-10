@@ -5,8 +5,8 @@ from src.pystachy_compiler.analysis import READS_ONLY_FNS, attr_fills, attr_valu
 from src.pystachy_compiler.bigints import PROMOTES, callable_ints, narrow_type, narrowed
 from src.pystachy_compiler.builtin_bases import bstorage_callable
 from src.pystachy_compiler.class_values import enum_meta
-from src.pystachy_compiler.diagnostics import Rejoin, int_lists, shown, where
-from src.pystachy_compiler.dynamic import comparison_record_write, comparison_storage_key
+from src.pystachy_compiler.diagnostics import LINES, OBJSTORE, Rejoin, int_lists, shown, static_file, where
+from src.pystachy_compiler.dynamic import STATICMOD, comparison_record_write, comparison_storage_key
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.module import Mod
@@ -203,6 +203,11 @@ def gen_ann(self, n: Node) -> str:
             return s
         if s == "type":
             return "type[object]"  # (the class object of any ordinary class: class_values.py)
+        if s == "object" and not self.bound("object") and static_file(n.line // LINES):
+            return f"!{STATICMOD}: a variable, field, result or item annotated object would hold one; give it a type or a union of types"
+        if s == "object" and not self.bound("object"):
+            OBJSTORE[0] = True  # (its values are dynamic Any's, though no module opts in: pys_plain)
+            return "dyn"  # (a value of any type, in a Dyn box: dynamic.py's dyn_object_only says what it supports where no module opts in)
         if s == "range" and RANGEC in self.classes:
             return RANGEC  # (the class of range objects, lib/_pystachy_range.py)
         if s == "complex" and COMPLEXC in self.classes:
