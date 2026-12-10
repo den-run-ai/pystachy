@@ -486,6 +486,112 @@ console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2
                 emit(refused)
 
     @unittest.skipUnless(shutil.which("node"), "node runs the module")
+    def test_generator_holes_set_before_an_invoke_are_read_after_its_normal_edge(self):
+        # Within a try, the call with a dynamic result ends its block, and the blocks its normal
+        # edge leads to read the hole, as lib's itertools.islice over a list does under dynamic
+        # Any: no suspension lies between, so the hole stays on the activation's stack.
+        source = """module complete exceptions {
+  global @result type=int
+  const @name kind=string text=gen
+}
+function @main.init() -> None kind=block {
+entry:
+  %t0 = call callee=@values (int 41) : gen[int]
+  gen.resume (gen[int] %t0)
+  gen.resume (gen[int] %t0)
+  ret
+}
+function @values(seed: int) -> gen[int] coroutine {
+  %h.1 = slot kind=2 : tuple[int]
+  %h.2 = slot : exc
+entry:
+  %t0 = scalar.bin add (int %a0, int 0) : int
+  gen.start (str @name) -> initial
+initial:
+  ~%t1 ~%t2 = gen.yield (%slot 1) -> after
+after: handler=caught
+  mem.store (&int %h.1, int %t0)
+  %t5 = rt entry=on_stack (%ptr %h.1) -> back, caught : int
+back:
+  br -> read
+read:
+  %t6 = mem.load (&int %h.1) : int
+  %t8 = scalar.bin add (int %t5, int %t6) : int
+  mem.store (&int @result, int %t8)
+  ~%t9 ~%t10 = gen.ret
+caught:
+  ~%t11 ~%t12 = landing(%addr %h.2) -> done : exc
+done:
+  ~%t13 ~%t14 = gen.ret
+}
+"""
+        script = """
+const mod = new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]));
+const memory = new WebAssembly.Memory({initial: 1});
+let heap = 4096;
+const stack = new WebAssembly.Global({value: "i32", mutable: true}, 2048);
+const tag = new WebAssembly.Tag({parameters: ["i32"]});
+const seen = [];
+const rt = {__stack_pointer: stack, pys_recursion_state: 0,
+  __indirect_function_table: new WebAssembly.Table({initial: 1, element: "anyfunc"}),
+  pys_recursion_stack_error() { throw Error("stack floor"); },
+  pys_on_stack(p) { seen.push(p); return p < 2048 && p >= stack.value ? 1000n : 0n; },
+  pys_alloc(size) { const base = heap; heap += Number(size); return base; }};
+const instance = new WebAssembly.Instance(mod, {env: {memory, data: 0, pystachy_exception: tag}, rt});
+instance.exports.init();
+console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2]), true)), seen.length, stack.value);
+"""
+        emitter = T.Emitter(T.parse(source))
+        out = emitter.module()
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "edge.wasm"
+            path.write_bytes(out)
+            run = subprocess.run(["node", "-e", script, str(path), str(emitter.addr["@result"])],
+                                 check=True, capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.stdout.split(), ["1041", "1", "2048"])  # (on the stack, then released)
+        stored_before = source.replace("  mem.store (&int %h.1, int %t0)\n", "").replace(
+            "  ~%t1 ~%t2 = gen.yield", "  mem.store (&int %h.1, int %t0)\n  ~%t1 ~%t2 = gen.yield")
+        with self.assertRaisesRegex(T.Refused, "generator frame or entry"):
+            emit(stored_before)
+
+    def test_generator_holes_are_set_on_every_path_since_the_last_resume(self):
+        # Where paths join, a read needs the hole set on each of them, and an edge that resumes
+        # after a suspension sets none, also around a loop.
+        source = """module complete {
+  const @name kind=string text=gen
+}
+function @main.init() -> None kind=block {
+entry:
+  %t0 = call callee=@values (int 41) : gen[int]
+  gen.resume (gen[int] %t0)
+  ret
+}
+function @values(seed: int) -> gen[int] coroutine {
+  %h.1 = slot kind=2 : tuple[int]
+entry:
+  %t0 = scalar.bin add (int %a0, int 0) : int
+  gen.start (str @name) -> initial
+initial:
+  cbr (bool 1) -> set, skip
+set:
+  mem.store (&int %h.1, int %t0)
+  br -> join
+skip:
+  br -> join
+join:
+  %t6 = mem.load (&int %h.1) : int
+  ~%t1 ~%t2 = gen.yield (%slot 1) -> done
+done:
+  ~%t9 ~%t10 = gen.ret
+}
+"""
+        both = source.replace("skip:\n", "skip:\n  mem.store (&int %h.1, int 7)\n")
+        emit(both)
+        for refused in (source, both.replace("-> done\ndone:", "-> join\ndone:")):
+            with self.subTest(refused=refused[-150:-90]), self.assertRaisesRegex(T.Refused, "generator frame or entry"):
+                emit(refused)
+
+    @unittest.skipUnless(shutil.which("node"), "node runs the module")
     def test_long_chains_of_blocks_and_merges_take_no_recursion(self):
         # 300 if statements in a row (each a merge node the next one's dominator) and 300 blocks
         # that each branch to the next: structured emission keeps its pending work on a stack, so
@@ -1226,6 +1332,55 @@ entry:
         ):
             with self.subTest(new=new), self.assertRaisesRegex(T.Refused, reason):
                 emit(program.replace(old, new))
+
+    @unittest.skipUnless(shutil.which("node"), "node runs the module")
+    def test_interface_tables_hold_their_adapters_table_indices(self):
+        # A Protocol value's table (interfaces.py, kind itab) holds each operation's adapter as
+        # the table index that the start function installs, which a call through the interface
+        # calls indirectly; an operation nothing calls is null.
+        program = """module complete {
+  global @result type=int
+  const @it.0 kind=itab refs=[@adapt null]
+}
+function @adapt(o: env, v: int) -> int kind=def {
+entry:
+  %t0 = scalar.bin add (int %a1, int 1) : int
+  ret (int %t0)
+}
+function @main.init() -> None kind=block {
+entry:
+  %f = mach.load (%ptr @it.0) : %ptr
+  %r = icall (%ptr %f, env null, int 41) : int
+  %g = mach.addr element=int (%ptr @it.0, int 1) : %ptr
+  %n = mach.load (%ptr %g) : %ptr
+  %z = ptr.cmp == (%ptr %n, %ptr null) : bool
+  %s = select (bool %z, int 1000, int 0) : int
+  %t = scalar.bin add (int %r, int %s) : int
+  mem.store (&int @result, int %t)
+  ret
+}
+"""
+        script = """
+const mod = new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]));
+const memory = new WebAssembly.Memory({initial: 1});
+const table = new WebAssembly.Table({initial: 1, element: "anyfunc"});
+const rt = {__stack_pointer: new WebAssembly.Global({value: "i32", mutable: true}, 2048),
+  pys_recursion_state: 0, __indirect_function_table: table,
+  pys_recursion_stack_error() { throw Error("stack floor"); }};
+const instance = new WebAssembly.Instance(mod, {env: {memory, data: 0}, rt});
+instance.exports.init();
+console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2]), true)), table.length);
+"""
+        emitter = T.Emitter(T.parse(program))
+        out = emitter.module()
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "itab.wasm"
+            path.write_bytes(out)
+            run = subprocess.run(["node", "-e", script, str(path), str(emitter.addr["@result"])],
+                                 check=True, capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.stdout.split(), ["1042", "2"])  # (42 through the adapter; entry 1 null)
+        with self.assertRaisesRegex(T.Refused, "interface table @it.0's entry @unknown"):
+            emit(program.replace("refs=[@adapt null]", "refs=[@unknown null]"))
 
     def test_exception_callback_signatures(self):
         self.assertIn(b"__indirect_function_table", emit(EXCEPTION))

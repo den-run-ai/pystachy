@@ -73,7 +73,7 @@ lie in order inside nested `block`s, and a backward branch sets the next block's
 continues a `loop` around them, whose `br_table` dispatches it. Float division and
 `math.sqrt` are Wasm instructions, calling the runtime only where Python raises. The emitter handles the operations
 of scalar code, runtime calls, direct calls, globals, class fields, tuples and list items,
-and constants (strings, tuples, field-name tables, class records), whose addresses
+and constants (strings, tuples, field-name tables, class records, Protocol method tables), whose addresses
 `run.mjs` relocates once it has allocated the program's data. Masked integer expressions such
 as `(x * 33 + y) & 0xffffffff` use Wasm `i32` arithmetic when the compiler has reduced them
 to 32 bits. The final widening preserves the unsigned result.
@@ -456,7 +456,9 @@ covers a 2,000-container round trip and catching `RecursionError` on deeper inpu
 `known_differences.txt` lists each corpus program whose output in the Wasm modes differs
 from CPython's recording, with its reason: one of the differences above, or the pull request
 that fixes it. `check_corpus.py` runs `tests/run.sh` in both modes and fails on any other
-difference, so a new one is a regression or needs a reason. It names entries that now match;
+difference, so a new one is a regression or needs a reason. It also fails when the direct
+emitter refuses a program in `wasm-tir` mode, which `WASM_TIR_LOG` records: the LLVM build
+that replaces it can match CPython, but code mode has no LLVM. It names entries that now match;
 remove them once their fix lands. The whole corpus takes about 15 minutes on four cores;
 the [Wasm corpus workflow](../.github/workflows/wasm-corpus.yml) runs it daily in six shards.
 
@@ -464,7 +466,7 @@ the [Wasm corpus workflow](../.github/workflows/wasm-corpus.yml) runs it daily i
 python3 wasm/check_corpus.py                       # every program, both modes
 python3 wasm/check_corpus.py --shard 0/6           # the first of tools/shard_cases.sh's six
 python3 wasm/check_corpus.py --modes wasm tests/programs/io/*.py
-python3 wasm/check_corpus.py --log report.txt      # a tests/run.sh report of the same run
+python3 wasm/check_corpus.py --log report.txt --routes routes.txt  # a run's report and WASM_TIR_LOG
 ```
 
 ## Files

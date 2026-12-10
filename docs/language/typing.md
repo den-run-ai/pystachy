@@ -1081,13 +1081,17 @@ shapes: list[Shape] = [Square(2.0), Circle(1.0)]  # Circle defines area() too
 print(sum(s.area() for s in shapes))
 ```
 
-A protocol's methods and properties need annotated parameters and results: calls through
-the protocol pass and return these types for every implementation. Its body holds methods,
-properties, a docstring, `pass` and `...`; `@runtime_checkable` and `@abstractmethod` are
-accepted. Attribute members (`name: str`), `*args` and `**kwargs`, `__init__`, protocol
-inheritance and naming a protocol as a base (`class Square(Shape)`) are not supported. Such a
-protocol is an error where it is declared in the main program, and where the program uses it
-in an imported module.
+A protocol's methods and properties need annotated parameters and results: calls through the
+protocol pass and return these types for every implementation. A parameter annotated
+`object`, and a parameter or result annotated `Any` (unless the module opts in to [dynamic
+`Any`](../dynamic-any.md)) or a `TypeVar` of the method alone, is typed by each call
+instead, so a call of that method through the protocol is a compilation error
+([test](../../tests/errors/classes/protocol_object_param.py)); `Protocol[T]` binds a type
+parameter for the protocol. Its body holds methods, properties, a docstring, `pass` and
+`...`; `@runtime_checkable` and `@abstractmethod` are accepted. Attribute members (`name:
+str`), `*args` and `**kwargs`, `__init__`, protocol inheritance and naming a protocol as a
+base (`class Square(Shape)`) are not supported. Such a protocol is an error where it is
+declared in the main program, and where the program uses it in an imported module.
 
 As in CPython, converting a value checks nothing: an implementation needs only the methods
 that the program calls through the protocol. A called method that its class lacks, or whose
@@ -1155,6 +1159,12 @@ protocol with `__call__`).
 Protocol-annotated parameters take protocol values: a call with a `Square` converts it. To
 specialize a function for each argument's class instead, leave the parameter unannotated or
 annotate it with a `TypeVar` whose bound is the protocol's name as a string.
+
+A call of a protocol's method passes its arguments as the protocol's parameters declare them,
+which every implementation's table entry takes: an `int` or `bool` for a `float` parameter,
+or an enum member for an `int` or `str` one, is a compilation error, where CPython passes it
+on as it is. Convert it first (`float(n)`, `Color.RED.value`)
+([test](../../tests/programs/classes/protocol_numeric_args.py)).
 
 Where iterators of distinct types with one item type meet, and no other join applies, the
 location holds the stored interface `Iterator[T]`, which programs did not compile before: a
@@ -1331,7 +1341,8 @@ This applies to direct calls of module-level functions, of ordinary methods of c
 outside inheritance hierarchies and of hand-written constructors (but an exception class's),
 whose fields then hold the `int` too. Other special methods, properties, static and class
 methods, closures, generators, cached functions, `*args`, methods and constructors of class
-templates and values called through a `Callable` keep the annotated type and reject the
+templates, values called through a `Callable` and methods called through a
+[protocol's value](#protocols-and-stored-interfaces) keep the annotated type and reject the
 `int`, as container items and parameter defaults do.
 
 ### Variadic arguments

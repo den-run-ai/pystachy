@@ -790,18 +790,21 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
   supported generic aliases, `Optional`, `Union`, `Callable`, `Tuple`, `Literal`, `Annotated`
   and single-type forms. Invalid forms (such as `Generic[T]` / `Concatenate[...]`) and invalid
   string expressions in `type` statements fail even when unused.
-- **Protocols:** attribute members, `*args` or `**kwargs`, `__init__`, protocol
-  inheritance, a protocol as a class's base, unannotated method parameters or results,
-  `TypeVarTuple` parameters; orderings, dict keys, set elements, list searches and sorts,
-  `id()`, `type()` and reflection of protocol values, `isinstance()` of one with a builtin type,
-  and `==` or `!=` where two implementations' classes do not compare; conversions between
-  protocols and to or from dynamic `Any`; a closed union's, function's or `Callable`'s value
-  as an implementation; an implementation whose called method takes the protocol's parameters
+- **Protocols:** attribute members, `*args` or `**kwargs`, `__init__`, protocol inheritance, a
+  protocol as a class's base, unannotated method parameters or results, `TypeVarTuple`
+  parameters, a call through a protocol of a method whose parameter is annotated `object` or
+  whose parameter or result is annotated `Any` (unless the module opts in to dynamic `Any`) or
+  a `TypeVar` of the method alone; orderings, dict keys, set elements, list searches and sorts,
+  `id()`, `type()` and reflection of protocol values, `isinstance()` of one with a builtin
+  type, and `==` or `!=` where two implementations' classes do not compare; conversions between
+  protocols and to or from dynamic `Any`; a closed union's, function's or `Callable`'s value as
+  an implementation; an implementation whose called method takes the protocol's parameters
   under other names, kinds or defaults (a builtin type's method: unless they are
   positional-only, without defaults), keyword arguments in an explicit call of a protocol's
-  operator method, and `==`, `!=` or a conversion to `object`, `Any` or a `Callable` (such as
-  a `Callable` parameter) of a method read from a protocol value (a lambda that calls it
-  converts). See [stored interfaces](typing.md#protocols-and-stored-interfaces).
+  operator method, an `int`, `bool` or enum member for a protocol method's `float`, `int` or
+  `str` parameter (convert it first), and `==`, `!=` or a conversion to `object`, `Any` or a
+  `Callable` (such as a `Callable` parameter) of a method read from a protocol value (a lambda
+  that calls it converts). See [stored interfaces](typing.md#protocols-and-stored-interfaces).
 - **Dynamic `Any`:** typed mutable containers other than the supported native `list[int]`
   boundary becoming `Any`, unimplemented prototype operations,
   runtime `**` expansion of native dictionaries with non-str keys, or None-first storage
