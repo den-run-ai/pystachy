@@ -100,14 +100,19 @@ export function loadArtifacts({ runtime, compiler, library }) {
 // string to a string), files (a Map of absolute paths to bytes, which the program reads and
 // may change) and memoryLimit (a cap on the program's memory in bytes). Each call has fresh
 // memory, and no files but those. compilerEnv: variables for the compiler (WASM_LINES=0 omits
-// the lines section that tracebacks read). warm() compiles and runs a small program, so that the
-// next call skips the first call's costs.
+// the lines section that tracebacks read); compilerStderr: a function given each chunk of bytes
+// the compiler writes to stderr, also when it succeeds (its warnings, and the stage timings that
+// PYSTACHY_TIMING=1 in compilerEnv asks for). warm() compiles and runs a small program, so that
+// the next call skips the first call's costs.
 // compileMemoryLimit caps the compiler's memory in each compile (default 256 MiB: every compile of
 // the test corpus but two nesting stress tests fits): past it the compile fails with MemoryError
 // rather than grow toward the engine's 4 GiB.
 export const COMPILE_MEMORY_LIMIT = 256 * 2 ** 20;
-export function createWebCodeMode({ runtime, compiler, library, compilerEnv = {}, compileMemoryLimit = COMPILE_MEMORY_LIMIT }) {
+export function createWebCodeMode({
+  runtime, compiler, library, compilerEnv = {}, compilerStderr, compileMemoryLimit = COMPILE_MEMORY_LIMIT,
+}) {
   checkMemoryLimit(compileMemoryLimit);
+  if (compilerStderr !== undefined && typeof compilerStderr !== "function") throw new TypeError("compilerStderr must be a function");
   let ready;
   const prepare = () => {
     ready ??= loadArtifacts({ runtime, compiler, library }).catch((error) => {
@@ -125,7 +130,8 @@ export function createWebCodeMode({ runtime, compiler, library, compilerEnv = {}
     const output = [], diagnostics = [];
     const wasi = new MemoryWasi({
       args: ["wasm_from_source", "-", "-"], env: { ...compilerEnv, PYSTACHY_HOME: HOME, PWD: "/" }, files,
-      stdin: encoder.encode(source), stdout: (b) => output.push(b), stderr: (b) => diagnostics.push(b),
+      stdin: encoder.encode(source), stdout: (b) => output.push(b),
+      stderr: (b) => { diagnostics.push(b); compilerStderr?.(b); },
     });
     const status = await runProgramAsync(compilerModule, undefined, {
       wasi, io: wasi.getImportObject().wasi_snapshot_preview1, writeError: (text) => diagnostics.push(encoder.encode(text)),

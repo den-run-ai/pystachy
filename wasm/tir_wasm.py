@@ -33,7 +33,7 @@ from src.pystachy_compiler.diagnostics import LINES
 from src.pystachy_compiler.machine_ir import WORD_READS
 from src.pystachy_compiler.specs import (CONTAINER_HEADERS, GENCLEAN, GENCMD, GENDONE, GENNAME, GENNEW, GENRET, GENRETP, GENRUN, GENSTATE,
                                          GENVAL, GENVALP, OP_TEMPS, RTRECORDS, RTSYM, RUNTIME, rt_record_offset)
-from src.pystachy_compiler.utils import atomic_dict, atomic_list, generator_slots, is_tuple, lt, numeric_identity, rtll, rtsig, rtsym, safepoint, tslots
+from src.pystachy_compiler.utils import PhaseTimes, atomic_dict, atomic_list, generator_slots, is_tuple, lt, numeric_identity, rtll, rtsig, rtsym, tslots
 from wasm.wasi_abi import LIBC_WRAPPERS
 
 # runtime.c's records (RTRECORDS) as wasm32 lays them out: a pointer is four bytes
@@ -823,6 +823,7 @@ def wasm_type(ll: str) -> int:
 BIG = "int+"
 BIG_LL = "{i64, ptr}"
 HI = ".hi"
+COLLECTING = "program.wasm.collector"   # (PhaseTimes: the safe points' time, where the Wasm build collects)
 SRET = "%wasm.sret"
 BIG_ROOT = "getelementptr inbounds ({i64, ptr}, ptr "   # (a promoting int global's hi word, a root)
 BIG_ROOT_END = ", i32 0, i32 1)"
@@ -1371,6 +1372,8 @@ class Emitter:
         # release_blocks: empty each function's blocks once emitted (tools/wasm_from_source.py without a
         # fallback, whose module nothing reads afterwards; tests read them)
         self.release_blocks = release_blocks
+        # PYSTACHY_TIMING=1: program.wasm.* stage records (docs/internals.md), which the caller reports
+        self.times = PhaseTimes()
         self.funcs: list[Func] = []
         self.generator_targets: dict[str, str] = {}
         self.generator_handles: set[str] = set()
@@ -2008,7 +2011,7 @@ class Emitter:
         live_out: list[set[int]] = [set() for _ in range(count)]
         successors: list[list[int]] = [[] for _ in range(count)]
         for bi in range(count):
-            safepoint()
+            self.times.safepoint(COLLECTING)
             for i in fn.blocks[bi].code:
                 if i.op == "phi":
                     for j in range(len(i.args)):   # (read at the end of the edge's source)
@@ -2038,7 +2041,7 @@ class Emitter:
                     bases[i.res[0]] = i.args[0].v
         params = {f"%a{j}" for j in range(len(fn.ptypes)) if reference_type(fn.ptypes[j])}
         for bi in range(count):
-            safepoint()  # (each call's sorted copy of the live set: 47 MiB in all for re's sre_match)
+            self.times.safepoint(COLLECTING)  # (each call's sorted copy of the live set: 47 MiB in all for re's sre_match)
             live = live_out[bi].copy()
             code = fn.blocks[bi].code
             for j in range(len(code) - 1, -1, -1):
@@ -2212,12 +2215,15 @@ class Emitter:
             late = [(x, self.ltypes[self.locals[x]], self.locals[x] in self.refs)
                     for name in self.late for x in (name, name + HI) if x in self.locals]
             self.sites.pop()
+            again = self.times.start()
             out = self.emit_function(fn, late)
+            self.times.end("program.wasm.reemit", again)
             if self.late:
                 raise Refused(f"guest root {self.late[0]} without a definition in {fn.name}")
         return out
 
     def emit_function(self, fn: Func, late: list[tuple[str, int, bool]]) -> bytearray:
+        started = self.times.start()
         self.fn = fn
         self.refs = set()
         self.late = []
@@ -2250,8 +2256,12 @@ class Emitter:
         self.exception_local = -1
         self.handler_stack = -1
         self.bindex = fn.block_indices()
+        self.times.end("program.wasm.code", started)
+        started = self.times.start()
         self.spills = self.spill_sets(fn)
-        safepoint()  # (a long function's liveness sets are tens of MiB: they go before its code is made)
+        self.times.end("program.wasm.liveness", started)
+        self.times.safepoint(COLLECTING)  # (a long function's liveness sets are tens of MiB: they go before its code is made)
+        started = self.times.start()
         self.spill_local = self.scratch(I32) if self.spills else -1
         self.phis = {}
         # Finalization marks functions whose activations can recur with recursion.enter.
@@ -2274,8 +2284,12 @@ class Emitter:
                     self.phis[b.label].append(i)
         n = len(fn.blocks)
         self.dispatch_local = -1
+        self.times.end("program.wasm.code", started)
+        started = self.times.start()
         self.structured = self.structure(fn)
-        safepoint()
+        self.times.end("program.wasm.structure", started)
+        self.times.safepoint(COLLECTING)
+        started = self.times.start()
         if self.structured:
             self.ctx_kind = []
             self.ctx_node = []
@@ -2290,10 +2304,16 @@ class Emitter:
         packed = self.ltypes
         blocks = self.code
         calls = self.site_at
-        safepoint()
+        self.times.end("program.wasm.code", started)
+        self.times.safepoint(COLLECTING)
+        started = self.times.start()
         if self.compact_locals:
+            self.times.end("program.wasm.code", started)
+            started = self.times.start()
             self.remap, packed = register_colors(fn, self.bindex, self.locals, self.ltypes)
-            safepoint()
+            self.times.end("program.wasm.colors", started)
+            self.times.safepoint(COLLECTING)
+            started = self.times.start()
             blocks = bytearray()
             at = 0
             moved: list[int] = []
@@ -2380,6 +2400,7 @@ class Emitter:
         self.site_line = []
         self.remap = []
         self.compact_locals = False
+        self.times.end("program.wasm.code", started)
         return out
 
     def enter_frame(self) -> None:
@@ -3513,11 +3534,12 @@ class Emitter:
                 raise Refused(f"module attribute {table}")
         if "dynamic" in attrs and "pys_dyn_none_box" not in self.m.rtdatas:
             self.m.rtdatas.append("pys_dyn_none_box")  # (None's box, which lowering names as it lowers)
+        started = self.times.start()
         for fn in self.m.funcs:
             if "dynamic" in attrs and fn.attrs.get("kind", "def") == "def":
                 identity_params(fn)
             addressed_slots(fn)
-            safepoint()
+            self.times.safepoint(COLLECTING)
         self.funcs = generator_functions(self.m, self.generator_targets, self.generator_handles)
         self.rooted = self.rooted_functions()
         self.lay_out_data()
@@ -3545,13 +3567,15 @@ class Emitter:
         if len(NO_NAMES) + len(NO_FIELDS) + len(NO_OPERANDS) > 0:
             raise RuntimeError("internal error: an instruction changed the lists all instructions start with")
         bodies: list[bytearray] = []
+        self.times.end("program.wasm.prepare", started)
         for fn in self.funcs:
             bodies.append(self.function(fn))
             # (nothing reads an emitted function's instructions again, nor the values its calls keep,
             # Inst.keep: its name, signature and attributes stay for the functions after it)
             if self.release_blocks:
                 fn.blocks = []
-            safepoint()
+            self.times.safepoint(COLLECTING)
+        started = self.times.start()
         if self.callbacks or self.m.roots or self.guest_roots or self.rtdata_refs:
             own.append(self.types.of([], []))
             bodies.append(self.initializer())
@@ -3663,6 +3687,7 @@ class Emitter:
         lines = self.lines_section(base, starts)
         if len(lines) > 0:
             section(out, 0, lines)
+        self.times.end("program.wasm.encode", started)
         return out
 
     def lines_section(self, base: int, starts: list[int]) -> bytearray:

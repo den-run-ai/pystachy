@@ -14,8 +14,8 @@ from src.pystachy_compiler.ir import IFn, Ins, slot_register
 from src.pystachy_compiler.lexer import host_text
 from src.pystachy_compiler.specs import OPS
 from src.pystachy_compiler.syntax import NOKIDS, Node
-from src.pystachy_compiler.utils import safepoint
-from wasm.tir_wasm import Block, ClassDecl, Const, Emitter, Func, Inst, Module, Operand, Refused, standard_eh
+from src.pystachy_compiler.utils import PhaseTimes, timing_end, timing_start
+from wasm.tir_wasm import COLLECTING, Block, ClassDecl, Const, Emitter, Func, Inst, Module, Operand, Refused, standard_eh
 
 
 def instruction(i: Ins) -> Inst:
@@ -94,7 +94,7 @@ def release_tree(n: Node) -> None:
     n.kids = NOKIDS
 
 
-def wasm_module(gen: Gen, consume: bool) -> Module:
+def wasm_module(gen: Gen, consume: bool, times: PhaseTimes) -> Module:
     # consume: nothing lowers this program after the emitter (no LLVM fallback), so the frontend's
     # syntax trees go before the conversion, and each function's typed IR once it is converted, as
     # Gen.lower_program leaves a function it has lowered. A compile that imports logging holds 32 MiB
@@ -166,7 +166,7 @@ def wasm_module(gen: Gen, consume: bool) -> Module:
             fn.loops = []
             fn.cold = {}
             fn.fa = {}
-        safepoint()
+        times.safepoint(COLLECTING)
     return m
 
 
@@ -188,14 +188,27 @@ class WasmBackend:
         # restart after that point would compile damaged trees. Nothing past typed_program raises one
         # without a fallback, which alone may lower; were that to change, this fails the compile)
         consume = not self.fallback
+        # PYSTACHY_TIMING=1: program.wasm, the backend's whole time, and its program.wasm.* phases
+        # (docs/internals.md#compiler-stage-timings), the conversion's and the emitter's
+        whole = timing_start()
+        times = PhaseTimes()
         try:
-            return Emitter(wasm_module(gen, consume), self.standard_exceptions, self.guest_roots, consume).module()
+            started = times.start()
+            m = wasm_module(gen, consume, times)
+            times.end("program.wasm.convert", started)
+            emitter = Emitter(m, self.standard_exceptions, self.guest_roots, consume)
+            emitter.times = times
+            return emitter.module()
         except Refused as exc:
-            return WasmRefusal(exc.what, gen.lower_program() if self.fallback else "")
+            refused = exc.what
         except diagnostics.Rejoin as exc:
             if consume:
                 raise RuntimeError("internal error: a compile restarted after the Wasm backend released its syntax trees") from exc
             raise
+        finally:
+            times.report()
+            timing_end("program.wasm", whole)
+        return WasmRefusal(refused, gen.lower_program() if self.fallback else "")
 
 
 def write_stdout(data: bytes) -> None:
