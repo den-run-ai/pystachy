@@ -28,6 +28,7 @@ from src.pystachy_compiler.specs import (
     GALIASSUB,
     HASATTR,
     ICMP,
+    IFACE_BOUND,
     IOPS,
     IRT,
     ITERS,
@@ -6922,6 +6923,11 @@ def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
             self.err("comparing closed union values requires narrowing with isinstance() first")
     if (op == "in" or op == "not in") and is_kw(b.t):
         b = self.kw_list(b)  # (x in kwargs: among the names)
+    bma = a.t.startswith("fn[m:") and self.is_iface(a.t[5 : a.t.rfind(".")])
+    bmb = b.t.startswith("fn[m:") and self.is_iface(b.t[5 : b.t.rfind(".")])
+    if (op == "==" or op == "!=") and ((bma and b.t != "None") or (bmb and a.t != "None")):
+        # (a method read from a protocol value: conversions.py's coerce)
+        self.err(f"'{op}' of {typestr(a.t if bma else b.t)} is not supported: {IFACE_BOUND}")
     if (op == "==" or op == "!=" or op == "is" or op == "is not") and is_callable(unopt(a.t)) and is_fn(b.t):
         b = self.coerce(b, unopt(a.t))  # (a function and a Callable: as Callables of one type)
     elif (op == "==" or op == "!=" or op == "is" or op == "is not") and is_fn(a.t) and is_callable(unopt(b.t)):

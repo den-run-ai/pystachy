@@ -276,7 +276,10 @@ builtin form (`next(o)`, `iter(o)`, `repr(o)`) for builtin implementations such 
 generators and files. An adapter passes the arguments as the protocol's method bound them, by
 position (by name for keyword-only parameters), so compiling it first checks that every method
 it can reach takes them alike (`iface_signature`), or rejects the conversion; explicit calls of
-a protocol's operator methods pass no keywords (`iface_kwcall`). Every protocol also has
+a protocol's operator methods pass no keywords (`iface_kwcall`). A method read from a
+protocol's value is bound to the box, so `cmp2` and `coerce` reject its `==` and its
+conversion to another type, whose equality would compare the box (`IFACE_BOUND`); the loader
+finds a protocol class under an imported alias (`protocol_iterates`). Every protocol also has
 `__repr__`, `__str__` and `__bool__` entries,
 which printing and truth tests use. Operations that the program asks of a value's object but
 the protocol does not declare add entries of their own, keyed by the operation and the other
