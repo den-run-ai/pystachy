@@ -319,14 +319,15 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(overrides=overrides), self.assertRaises(ValueError):
                 self.package(**overrides)
 
-    def test_header_reader_recognizes_macos_architectures(self):
+    def test_header_reader_recognizes_only_apple_silicon_macos(self):
         binary = self.root / "header"
-        for cpu, target in ((0x01000007, "macos-x86_64"), (0x0100000C, "macos-arm64")):
-            binary.write_bytes(b"\xcf\xfa\xed\xfe" + struct.pack("<III", cpu, 0, 2) + bytes(16))
-            self.assertEqual(release.binary_target(binary), target)
-        binary.write_bytes(b"\xcf\xfa\xed\xfe" + struct.pack("<III", 0x01000007, 0, 6) + bytes(16))
-        with self.assertRaises(ValueError):
-            release.binary_target(binary)
+        binary.write_bytes(b"\xcf\xfa\xed\xfe" + struct.pack("<III", 0x0100000C, 0, 2) + bytes(16))
+        self.assertEqual(release.binary_target(binary), "macos-arm64")
+        self.assertNotIn("macos-x86_64", release.TARGETS)
+        for cpu, kind in ((0x01000007, 2), (0x0100000C, 6)):
+            binary.write_bytes(b"\xcf\xfa\xed\xfe" + struct.pack("<III", cpu, 0, kind) + bytes(16))
+            with self.subTest(cpu=cpu, kind=kind), self.assertRaises(ValueError):
+                release.binary_target(binary)
 
     def test_host_target_uses_platform_specific_arm_spelling(self):
         for system, machine, expected in (("Linux", "aarch64", "linux-aarch64"),
