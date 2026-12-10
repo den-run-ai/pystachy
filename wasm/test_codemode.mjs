@@ -189,6 +189,8 @@ test("direct exceptions, object dispatch and key layouts match CPython", async t
     "reflection/callables", "exceptions/exc_class_values", "generators/gen_resume_typed_iterators",
     "generators/gen_suspend_temporaries", "generators/gen_protocol_noeh", "generators/gen_resume_depth", "generators/gen_tree",
     "library/lib_atexit", "library/lib_atexit_exit", "library/lib_atexit_uncaught",
+    // Protocol values call through interface tables
+    "classes/protocol_append", "generators/iterator_join_dynamic",
   ];
   for (const fixture of cases) {
     await t.test(fixture, async t => {
