@@ -1,0 +1,4 @@
+<a> TypeError: not all arguments converted during string formatting TypeError: not enough arguments for format string
+TypeError: not enough arguments for format string a b TypeError: not enough arguments for format string
+None a TypeError: not all arguments converted during string formatting
+[exit 0]

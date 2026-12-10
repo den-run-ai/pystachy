@@ -212,6 +212,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_id_arg as dynamic_dyn_id_arg,
     gen_dyn_id_store as dynamic_dyn_id_store,
     gen_dyn_identity as dynamic_dyn_identity,
+    gen_dyn_search_same as dynamic_dyn_search_same,
     gen_dyn_int as dynamic_dyn_int,
     gen_dyn_isa as dynamic_dyn_isa,
     gen_dyn_isinst as dynamic_dyn_isinst,
@@ -229,6 +230,7 @@ from src.pystachy_compiler.dynamic import (
     gen_dyn_none_first as dynamic_dyn_none_first,
     gen_dyn_payload as dynamic_dyn_payload,
     gen_dyn_raw as dynamic_dyn_raw,
+    gen_dyn_object_only as dynamic_dyn_object_only,
     gen_dyn_policy as dynamic_dyn_policy,
     gen_dyn_pairs as dynamic_dyn_pairs,
     gen_static_value as dynamic_static_value,
@@ -468,6 +470,7 @@ from src.pystachy_compiler.builtins import (
     gen_typed_list as builtins_typed_list,
     gen_bmethod as builtins_bmethod,
     gen_tmethod as builtins_tmethod,
+    gen_vtuple_scan as builtins_vtuple_scan,
     gen_dict_pairs as builtins_dict_pairs,
     gen_isclose as builtins_isclose,
     gen_dist_any as builtins_dist_any,
@@ -1702,6 +1705,7 @@ class Gen:
         self.retann = False
         self.nn: dict[str, bool] = {}
         self.dynints: dict[str, bool] = {}  # the boxes a test proved hold an int or a bool (dynamic.py)
+        self.dyntested: dict[str, bool] = {}  # the object boxes an isinstance() test narrowed (dynamic.py)
         self.selfname = ""
         self.lazy: dict[str, FnInfo] = {}
         self.lazyat: dict[str, int] = {}  # each lazy function's position in lazy, once it is complete
@@ -2425,6 +2429,9 @@ class Gen:
     def dyn_pairs(self) -> bool:
         return dynamic_dyn_pairs(self)
 
+    def dyn_object_only(self, what: str, vals: list[Val]) -> None:
+        return dynamic_dyn_object_only(self, what, vals)
+
     def fn_identity(self, f: FnInfo) -> bool:
         return dynamic_fn_identity(self, f)
 
@@ -2465,7 +2472,12 @@ class Gen:
         return dynamic_dyn_xbody(self, c)
 
     def dyn_box(self, v: Val) -> Val:
-        return dynamic_dyn_box(self, v)
+        b = dynamic_dyn_box(self, v)
+        if v.t != "dyn" and b.v != v.v:
+            # A box made here holds a value of a known type: no isinstance() test is needed for
+            # its operations (dyn_object_only)
+            self.dyntested[b.v] = True
+        return b
 
     def dyn_id_box(self, v: Val) -> Val:
         return dynamic_dyn_id_box(self, v)
@@ -2646,6 +2658,9 @@ class Gen:
 
     def dyn_identity(self, op: str, a: Val, b: Val) -> Val:
         return dynamic_dyn_identity(self, op, a, b)
+
+    def dyn_search_same(self, item: Val, x: Val) -> Val:
+        return dynamic_dyn_search_same(self, item, x)
 
     def dyn_truth(self, v: Val) -> str:
         return dynamic_dyn_truth(self, v)
@@ -2941,8 +2956,8 @@ class Gen:
     def refl_type_operand(self, n: Node) -> str:
         return reflection_refl_type_operand(self, n)
 
-    def refl_dyn_type_cmp(self, n: Node) -> Val:
-        return reflection_refl_dyn_type_cmp(self, n)
+    def refl_dyn_type_cmp(self, n: Node, pre: list[Val]) -> Val:
+        return reflection_refl_dyn_type_cmp(self, n, pre)
 
     def refl_callable_source(self, ft: str) -> int:
         return reflection_refl_callable_source(self, ft)
@@ -5357,8 +5372,8 @@ class Gen:
     def percent_opt(self, fmt: str, v: Val) -> Val:
         return expressions_percent_opt(self, fmt, v)
 
-    def pformat(self, fmt: str, items: list[Val], rtnone: bool, lazy: list[Node]) -> Val:
-        return expressions_pformat(self, fmt, items, rtnone, lazy)
+    def pformat(self, fmt: str, items: list[Val], rtnone: bool, lazy: list[Node], vt: Val | None = None) -> Val:
+        return expressions_pformat(self, fmt, items, rtnone, lazy, vt)
 
     def nonefmt(self, t: str) -> str:
         return expressions_nonefmt(self, t)
@@ -6409,6 +6424,9 @@ class Gen:
 
     def tmethod(self, o: Val, m: str, args: list[Node]) -> Val:
         return builtins_tmethod(self, o, m, args)
+
+    def vtuple_scan(self, o: Val, x: Val, span: list[Val], m: str) -> Val:
+        return builtins_vtuple_scan(self, o, x, span, m)
 
     def dict_pairs(self, v: Val, want: str, found: str = "") -> Val:
         return builtins_dict_pairs(self, v, want, found)

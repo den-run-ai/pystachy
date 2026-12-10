@@ -662,7 +662,7 @@ process's symbols, the module's constructors in priority order before `main` and
 after it, `argv[0]` the input's name and `main`'s result as the exit status. Errors go to stderr
 as `lli`'s do, behind `lljit:`, with status 1. Code with debug information
 (`PYSTACHY_DEBUG_LINES=1`) is registered with debuggers and profilers through the GDB JIT
-interface, as `lli` registers it. The runner differs in four ways: `-O0` to `-O3` select the
+interface, as `lli` registers it. The runner differs in five ways: `-O0` to `-O3` select the
 level of code generation (`lli`'s ORC generates code at `-O2` whatever `-O` says), so
 `PYSTACHY_JIT_CODEGEN=0` needs no `llc`; it installs none of LLVM's signal handlers, stack
 printer or perf listener; the process exits with the JIT's code still mapped; and an LLVM option
@@ -670,6 +670,12 @@ that LLVM does not know is ignored rather than an error (the C API's parser repo
 driver uses `-profile-guided-section-prefix=false` and `-trap-unreachable`. The latter gives
 otherwise empty functions an instruction so GCC 8 can find the following function’s unwind
 entry on x86-64.
+Fifth, libgcc ignores an unwind entry whose start address is zero in the bytes that encode it
+(it takes such an entry for a removed link-once function's), and JITLink encodes that address
+in four bytes, so code at a 4 GiB boundary had no unwind entry: an exception raised through it
+escaped its handler ([#1924](https://github.com/den-run-ai/pystachy/issues/1924)). The runner
+registers such an unwind table section as a copy with eight-byte addresses, and any other
+section as it is; `lli` does not.
 
 The driver builds the runner at first use, as it builds the runtime: the selected toolchain's
 `clang` compiles `lljit.c`, which declares the part of the C API it calls, so no LLVM headers are
@@ -890,10 +896,11 @@ needed part of the runtime bitcode into the program's module and optimizes and c
 together, as every `build` did before. A failed step leaves `.aot0.fail` or `.aot1.fail` with
 the tools' messages, and later builds of that runtime do not try again.
 
-`pys_plain` is 1 when no module opts in to dynamic `Any` or promoting ints, else 0. The runtime
+`pys_plain` is 1 when no module opts in to dynamic `Any` or promoting ints and no variable,
+field, result or item annotated `object` holds a value, else 0. The runtime
 tests it (`opt_in()` in `runtime.c`) only on paths that values of those opt-ins lead to: ints
 past 64 bits in containers, promoting ints and list identity companions, which only those
-opt-ins create (every list operation that keeps a companion in step tests it first). For a
+opt-ins (and `object` storage's Dyn boxes) create (every list operation that keeps a companion in step tests it first). For a
 plain program those paths become traps, and `-O2` drops static helpers that have no remaining
 caller, from the `.aot1` runtime (or the program's module). Explicit `mpz` users retain the
 helpers they need. The reusable runtime cache still contains all features. `make aotprobe`

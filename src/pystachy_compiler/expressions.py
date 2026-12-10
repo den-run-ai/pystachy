@@ -56,6 +56,7 @@ from src.pystachy_compiler.syntax import Node, comp_names, made_var, mk, names_i
 from src.pystachy_compiler.union_arithmetic import unarith
 from src.pystachy_compiler.unions import field_value
 from src.pystachy_compiler.utils import (
+    holds_dyn,
     holds_no_object,
     packed_item,
     is_clsval,
@@ -153,7 +154,7 @@ def gen_narrows(self, n: Node, truth: bool, out: dict[str, str]) -> None:
             nt = self.isinst_narrow(t, n.kids[2], truth)
             if nt != "":
                 out[nm] = nt
-        elif t == "dyn" or t == "dyn[int]":
+        elif t == "dyn" or t == "dyn[int]" or t == "dyn[tested]":
             nt = self.dyn_narrow_type(n.kids[2], truth)  # (its box's payload, read as that type: dynamic.py)
             if nt != "":
                 out[nm] = nt
@@ -533,7 +534,7 @@ def gen_static_type(self, n: Node, typed: bool = False) -> str:
             body = self.curfn.node.kids[2].kids if self.curfn.node.kind == "def" else self.curfn.node.kids
             return "None" if only_none(body, n.s) else ""
         nt = self.narrowed[n.s] if n.s in self.narrowed and (is_opt(t) or is_union(t) or t == "dyn" or t in self.classes) and t != NONEVAR else t
-        return nt if nt != "dyn[int]" else "dyn"  # (a box proved to hold an int or a bool: dynamic.py)
+        return nt if nt != "dyn[int]" and nt != "dyn[tested]" else "dyn"  # (a box proved to hold an int or a bool, or tested: dynamic.py)
     if self.is_global(n.s) and n.s in self.gtypes and n.s not in self.gflag:
         return self.gtypes[n.s]
     return ""
@@ -2169,8 +2170,10 @@ def gen_percent(self, fmt: str, rhs: Node, lit: bool) -> Val:
         if self.nt_wide(v):
             return self.percent_opt(fmt, v)  # (None, or its fields as they are: nt_wide)
         v = self.ntup(v)  # (a NamedTuple is a tuple: its fields are the arguments)
-        if is_tuple(unopt(v.t)) and is_opt(v.t):
+        if (is_tuple(unopt(v.t)) or is_vtuple(unopt(v.t))) and is_opt(v.t):
             return self.percent_opt(fmt, v)
+        if is_vtuple(v.t):
+            return self.pformat(fmt, [], False, [], v)  # (its items, as many as it has: pformat)
         if is_tuple(v.t):
             for i in range(len(targs(v.t))):
                 items.append(self.tget(v, i))
@@ -2236,9 +2239,9 @@ def gen_percent_opt(self, fmt: str, v: Val) -> Val:
     self.place(l2)
     tv = self.ntup(v, True) if v.t in self.nts else Val(v.v, unopt(v.t))
     items: list[Val] = []
-    for i in range(len(targs(tv.t))):
+    for i in range(len(targs(tv.t)) if not is_vtuple(tv.t) else 0):
         items.append(self.tget(tv, i))
-    b = self.pformat(fmt, items, False, [])
+    b = self.pformat(fmt, items, False, [], tv if is_vtuple(tv.t) else None)
     if not self.term:
         self.incoming(ph, b.v, self.cur)
     self.br(l3)
@@ -2248,13 +2251,16 @@ def gen_percent_opt(self, fmt: str, v: Val) -> Val:
         return Val(self.sconst(""), "str")
     return Val(self.phi(ph), "str")
 
-def gen_pformat(self, fmt: str, items: list[Val], rtnone: bool, lazy: list[Node]) -> Val:
+def gen_pformat(self, fmt: str, items: list[Val], rtnone: bool, lazy: list[Node], vt: Val | None = None) -> Val:
     # fmt % items; rtnone: a None among them that a conversion cannot take raises when it runs
     # (it is a tuple's place, see percent_opt), as CPython's error; lazy: the items' expressions
-    # instead, each evaluated as its conversion comes (an f-string's order: percent)
+    # instead, each evaluated as its conversion comes (an f-string's order: percent); vt: a tuple
+    # of any length (tuple[T, ...]) instead, whose items are the arguments: as CPython checks a
+    # tuple's, each conversion checks that one is left when it comes, and the end that none is
     parts: list[Val] = []
     lit: list[str] = []
     count = len(lazy) if len(lazy) > 0 else len(items)
+    vn = Val(self.mload('int', vt.v), "int") if vt is not None else Val("0", "int")
     used = 0
     i = 0
     while i < len(fmt):
@@ -2292,9 +2298,13 @@ def gen_pformat(self, fmt: str, items: list[Val], rtnone: bool, lazy: list[Node]
             self.err("% formatting with a * width or precision is not supported")
         if t not in "sradiuxXoeEfFgGc":
             self.err(f"unsupported format character '{t}' ({ord(t):#x}) at index {i - 1}")
-        if used >= count:
+        if vt is not None:
+            self.guard(self.scalar_cmp("sle", vn, Val(str(used), "int")), "TypeError: not enough arguments for format string")
+            v = self.vtuple_item(vt, Val(str(used), "int"))
+        elif used >= count:
             return self.fmt_error("not enough arguments for format string")
-        v = self.expr(lazy[used], "") if len(lazy) > 0 else items[used]
+        else:
+            v = self.expr(lazy[used], "") if len(lazy) > 0 else items[used]
         used += 1
         if len(lit) > 0:
             parts.append(Val(self.sconst("".join(lit)), "str"))
@@ -2309,7 +2319,9 @@ def gen_pformat(self, fmt: str, items: list[Val], rtnone: bool, lazy: list[Node]
             parts.append(self.dyn_percent(Val(self.sconst("%" + flags + width + prec + t), "str"), self.tuple_([v])))
             continue
         parts.append(self.conversion(v, flags, width, prec, t))
-    if used < count:
+    if vt is not None:
+        self.guard(self.scalar_cmp("sgt", vn, Val(str(used), "int")), "TypeError: not all arguments converted during string formatting")
+    elif used < count:
         return self.fmt_error("not all arguments converted during string formatting")
     if len(lit) > 0:
         parts.append(Val(self.sconst("".join(lit)), "str"))
@@ -6399,7 +6411,7 @@ def gen_titem_eq(self, item: Val, a: Val, hit: str, ph: Ins | None, value: str, 
         nx = self.label()
         if ph is not None:
             self.incoming(ph, value, self.cur)
-        self.cbr(self.cmp2("is", item, a).v, hit, nx)
+        self.cbr(self.dyn_search_same(item, a).v, hit, nx)
         self.place(nx)
         identity = True
     elif self.idhere() and numeric_identity(item.t) and numeric_identity(a.t) and (item.idfrom != "" or item.idslot != ""):
@@ -6732,6 +6744,10 @@ def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
         return self.optcmp(op, a, b) if is_opt(a.t) or is_opt(b.t) else self.ucmp(op, a, b)
     if (a.t == BIGOPT or b.t == BIGOPT) and (op in ORDOP or op == "==" or op == "!=") and (self.isnum(unopt(a.t)) or unopt(a.t) == BIG) and (self.isnum(unopt(b.t)) or unopt(b.t) == BIG):
         return self.optcmp(op, a, b)  # (an int | None of a module that opts in: None, or its promoting int)
+    if (a.t == BIG or b.t == BIG) and (is_sopt(a.t) or is_sopt(b.t)) and (op in ORDOP or op == "==" or op == "!="):
+        # (a promoting int and a 64-bit int, float or bool | None: None, or its number compared
+        # with the promoting int as it is, which may not fit 64 bits)
+        return self.optcmp(op, a, b)
     if (a.t == BIGOPT or b.t == BIGOPT) and (op in ORDOP or op == "==" or op == "!=") and a.t != "None" and b.t != "None":
         # (with another type, an int | None of a module that opts in compares as the 64-bit int | None
         # it holds: bigints.py)
@@ -6742,7 +6758,9 @@ def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
         # generator are compared below, and __contains__ takes x as its parameter does, as an
         # object's comparison methods do: cmp_method)
         return self.big_compare(op, a, b)
-    if op in ["==", "!="] and a.t != b.t and self.dyn_pairs() and self.wider(a.t, b.t) == "" and not (self.ueq_type(a.t) and self.ueq_type(b.t)) and self.container_pair_type(a.t, b.t):
+    if op in ["==", "!="] and a.t != b.t and (self.dyn_pairs() or object_lists(a.t, b.t)) and self.wider(a.t, b.t) == "" and not (self.ueq_type(a.t) and self.ueq_type(b.t)) and self.container_pair_type(a.t, b.t):
+        # (also two lists of which one holds object values, where no module opts in: item by
+        # item, as nothing else compares them there)
         return self.container_pair_eq(op, a, b)
     if (op == "==" or op == "!=") and (a.t == RANGEC) != (b.t == RANGEC):
         # a range and a value of a builtin type, which is never equal to a range (CPython compares
@@ -6864,7 +6882,7 @@ def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
         # members a's are: runtime.c compares the objects the boxes hold, #1452)
         kt = selem(b.t) if is_set(b.t) else targs(b.t)[0] if is_dict(b.t) else ""
         keyed = kt != "" and not is_opt(a.t) and self.key_union(kt) and all([m in umembers(kt) for m in (umembers(a.t) if is_union(a.t) else [a.t])])
-        if not ((op == "in" or op == "not in") and (keyed or is_tuple(b.t) or (is_list(b.t) and is_union(unopt(self.rec_type(elem(b.t)))) and self.ueq_type(elem(b.t))))):
+        if not ((op == "in" or op == "not in") and (keyed or is_tuple(b.t) or is_vtuple(b.t) or (is_list(b.t) and is_union(unopt(self.rec_type(elem(b.t)))) and self.ueq_type(elem(b.t))))):
             self.err("comparing closed union values requires narrowing with isinstance() first")
     if (op == "in" or op == "not in") and is_kw(b.t):
         b = self.kw_list(b)  # (x in kwargs: among the names)
@@ -7027,6 +7045,14 @@ def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
         self.place(lend)
         r = self.phi(ph)
         return Val(r if op == "in" else self.scalar('xor', [Val(r, 'bool'), Val('true', 'bool')]), "bool")
+    if (op == "in" or op == "not in") and is_vtuple(b.t):
+        # (a tuple of runtime length: its items in the same order, compared the same way, as
+        # tuple.index() compares them: vtuple_scan)
+        needle = Val(a.v, a.t).identity(a)
+        if self.list_id_kind(self.ctype("list", [targs(b.t)[0]])) != 0 and numeric_identity(needle.t):
+            needle.idfrom = self.dyn_id_box(needle).v
+        found = self.vtuple_scan(b, needle, [Val("0", "int"), Val(self.mload('int', b.v), "int")], "in")
+        return found if op == "in" else Val(self.scalar('xor', [found, Val('true', 'bool')]), "bool")
     if op == "in" or op == "not in":
         r = ""
         if b.t == "str":
@@ -7162,7 +7188,7 @@ def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
         return self.num_cmp("!=" if op == "==" else "==", Val(r, "int"), Val("0", "int"))
     # NamedTuple items use tuple-value semantics, not ordinary object dispatch.
     # Keep their existing common-layout path until a paired tuple adapter exists.
-    if eq and ct == "" and is_list(a.t) and is_list(b.t) and self.dyn_policy(self.line) and all(elem(v.t) not in self.nts and (elem(v.t) in self.classes or elem(v.t) in ["dyn", "int", "float", "bool", "str", "bytes", "None"]) for v in [a, b]) and not ("dyn" in [elem(a.t), elem(b.t)] and "bytes" in [elem(a.t), elem(b.t)]):
+    if eq and ct == "" and is_list(a.t) and is_list(b.t) and (self.dyn_policy(self.line) or object_lists(a.t, b.t)) and all(elem(v.t) not in self.nts and (elem(v.t) in self.classes or elem(v.t) in ["dyn", "int", "float", "bool", "str", "bytes", "None"]) for v in [a, b]) and not ("dyn" in [elem(a.t), elem(b.t)] and "bytes" in [elem(a.t), elem(b.t)]):
         return self.list_pair_eq(op, a, b)
     if ct == "" and self.boxwider(a.t, b.t) != "":
         # a tuple with an int where the other's item may be None: compared as a new tuple of boxes
@@ -7198,6 +7224,11 @@ def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
     y = "an exception" if b.t == "exc" else "object" if b.t == OBJECTC else "int" if b.t == BIG else "bytearray" if b.t == BYTEARRAYC else b.t
     self.err(f"cannot compare {x} {op} {y}")
     return a
+
+def object_lists(a: str, b: str) -> bool:
+    # are a and b lists (or lists that may be None) of which one holds Any values
+    return is_list(unopt(a)) and is_list(unopt(b)) and (holds_dyn(a) or holds_dyn(b))
+
 
 def gen_container_pair_type(self, a: str, b: str) -> bool:
     # Native container trees with callback-bearing leaves. Each node retains
