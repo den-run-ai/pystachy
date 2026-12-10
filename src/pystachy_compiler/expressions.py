@@ -557,7 +557,7 @@ def gen_isinst(self, t: str, c: Node) -> int:
         return -1  # (its box's type decides: dynamic.py)
     if t == BIG:
         t = "int"  # (a promoting int is an int)
-    if c.kind == "name" and c.s in self.ifaces:
+    if c.kind == "name" and c.s in self.ifaces and c.s not in self.ltype:
         self.err(f"isinstance() with Protocol {short(c.s)} is not supported (CPython checks a @runtime_checkable protocol's methods by name only when the program runs)")
     if self.is_iface(unopt(t)):
         return 1 if "object" in self.iface_classes(c) else -1  # (its object's class decides: iface_isinst)
@@ -2029,6 +2029,10 @@ def gen_class_call(self, cn: Node, m: str, args: list[Node], want: str, resultso
     if m not in ci.methods:
         self.err(f"type object '{short(cn.s)}' has no attribute '{m}'")
     f = ci.methods[m]
+    if self.is_iface(cn.s):
+        # (CPython runs the Protocol's own method body there, `...` giving None, not the method
+        # of the object passed; the body is not kept: interfaces.py's protocol_class)
+        self.err(f"{short(cn.s)}.{m}(...) through Protocol {short(cn.s)} itself is not supported: CPython runs the protocol's own method body there, not the object's method (call it on the value, o.{m}(...))")
     if f.prop:
         self.err(f"{short(cn.s)}.{m} is a property: read it on an instance")
     if f.bad == STUB.replace("NAME", m):

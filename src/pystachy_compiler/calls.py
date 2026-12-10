@@ -1126,6 +1126,12 @@ def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsof
             return self.obj_call(hook_prop(self, ci.methods[m], o, m), args, "")
         if self.template_class_call(o, m):
             return self.cls_dispatch(o, m, args, want, resultsoft)
+        if m == "__bool__" and len(args) == 0 and self.is_iface(o.t):
+            # p.__bool__() of a protocol value: CPython looks the method up on the object, where
+            # bool(p) and a truth test, which the protocol's __bool__ entry runs, fall back to
+            # __len__ and to True. An entry of its own calls the object's method (iface_adapter)
+            call = mk("call", "", self.line, [mk("attr", m, self.line, [mk("name", "_o", self.line, [])])])
+            return self.iface_op(o, "__bool__()", [], "bool", call, "__bool__()", [])
         self.cls_bound(ci.methods[m], o.t, True)
         # Only user calls consume the result context; builtin methods retain their
         # normal argument contexts, including when forwarding an open empty result.

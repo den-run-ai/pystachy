@@ -597,9 +597,20 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
         what = "a generator" if is_gen(tab.impl) else "a file"
         msg = mk("str", f"{'format' if op == 'format()' else op[2:-2]}() of {what} held by a value of {typestr(tab.iface)} is not supported", line, [])
         body = [mk("raise", "", line, [mk("call", "", line, [mk("name", "NotImplementedError", line, []), msg])])]
+    if op == "__bool__()" and len([c for c in self.classes.values() if "__bool__" in c.methods and (self.derives(c.name, tab.impl) or self.derives(tab.impl, c.name))]) == 0:
+        # (an explicit p.__bool__(), calls.py's method: a builtin type that an interface holds, and
+        # a class that defines none in its hierarchy, has no __bool__, and CPython's lookup raises)
+        name = mk("attr", "__name__", line, [mk("call", "", line, [mk("name", "type", line, []), o])])
+        msg = mk("binop", "+", line, [mk("binop", "+", line, [mk("str", "'", line, []), name]), mk("str", "' object has no attribute '__bool__'", line, [])])
+        body = [mk("raise", "", line, [mk("call", "", line, [mk("name", "AttributeError", line, []), msg])])]
     f.node.kids = [mk("params", "-1,-1", line, []), mk("noann", "", line, []), mk("block", "", line, body)]
     self.making.append(f"making the table of {typestr(tab.impl)} as {typestr(tab.iface)} (for {face.dshow[op] if derived else op}), converted at {where(line)}")
     why = self.iface_signature(tab, op, m) if m is not None and op not in face.props else ""
+    if why == "" and m is not None and tab.impl not in self.classes and operator_form(op, len(a)) == "cmp" and builtin_head(ps[0]) != builtin_head(tab.impl):
+        # (only an explicit call p.__eq__(x) reaches a comparison method's entry: == and != of a
+        # protocol value are iface_eq's. A builtin type's method returns NotImplemented for an
+        # argument of another type, None among them, where the entry's o == a0 gives a bool)
+        why = f"{typestr(tab.impl)} does not implement {typestr(tab.iface)}.{op}() here: {typestr(tab.impl).split('[')[0]}.{op}() returns NotImplemented for an argument of another type, which a {typestr(ps[0])} may be, where this entry would give {CMPOPS[op]}'s result (annotate the parameter with the implementation's type, or compare with {CMPOPS[op]})"
     if m is not None and ("" in ps or f.ret == ""):
         # (a parameter or result annotated object, Any or a TypeVar of the method alone, which
         # the method's declaration leaves to each call: declare_fn. A table's entry takes and
@@ -646,8 +657,16 @@ def gen_iface_signature(self, tab: ITab, op: str, m: FnInfo) -> str:
                 why = opaque_signature(m, op, named, f"{short(c.name)} does not implement {shown} here", callee)
                 if why != "":
                     return why
+            if op in c.fields or op in c.ftypes or (self.bkind(c.name) == "" and "__getattr__" in c.methods):
+                # (the entry reads o.op where the call runs, after the call's arguments, and a
+                # method read from the value, m = p.op, reads it where m is called: CPython reads
+                # the attribute first, and an argument, or code in between, may store another)
+                what = f"the callable in field {short(c.name)}.{op}" if op in c.fields or op in c.ftypes else f"what {short(c.name)}.__getattr__() gives for '{op}'"
+                return f"{short(c.name)} does not implement {shown} here: {what} is read when the call runs, after its arguments are evaluated, where CPython reads it before them (define a method {op}() that calls it)"
             continue
         g = c.methods[op]
+        if g.prop:
+            return f"{short(c.name)} does not implement {shown} here: {short(c.name)}.{op} is a property, which is read when the call runs, after its arguments are evaluated, where CPython reads it before them (define a method {op}() that calls its value)"
         off = 0 if takes_self(g) else -1  # (a static or class method's parameters: no self)
         impl = f"{short(c.name)}.{op}()"
         for j in range(1, len(m.params)):
@@ -694,6 +713,16 @@ def same_default(a: Node, b: Node) -> bool:
     if not is_const(a) or not is_const(b) or a.kind == "noann" or a.kind != b.kind or a.s != b.s:
         return False
     return a.kind != "unary" or (a.kids[0].kind == b.kids[0].kind and a.kids[0].s == b.kids[0].s)
+
+
+def builtin_head(t: str) -> str:
+    # the builtin class of a value of type t, as its comparison methods see another operand: the
+    # type's name without its items' types (a tuple of any length is a tuple); "?" for a type
+    # that may hold None or values of several classes, which no one builtin class is
+    if t == "" or is_opt(t) or is_union(t) or t == "dyn" or t == "None":
+        return "?"
+    h = t.split("[")[0]
+    return "tuple" if h == "vtuple" else h
 
 
 def operator_form(op: str, n: int) -> str:
@@ -886,6 +915,8 @@ def gen_iface_classes(self, c: Node) -> list[str]:
                 return xs
             out.extend([y for y in xs if y not in out])
         return out
+    if c.kind == "name" and c.s in self.ltype:
+        return ["!"]  # (a local or a parameter, which may shadow a class's name: its value's class is not named here)
     if c.kind == "name" and c.s in self.classes and not self.is_iface(c.s) and c.s not in self.ifgeneric:
         return [c.s]
     if c.kind == "name" and c.s == "object" and not self.bound("object"):

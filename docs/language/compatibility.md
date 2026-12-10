@@ -796,7 +796,10 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
   whose parameter or result is annotated `Any` (unless the module opts in to dynamic `Any`) or
   a `TypeVar` of the method alone; orderings, dict keys, set elements, list searches and sorts,
   `id()`, `type()` and reflection of protocol values, `isinstance()` of one with a builtin
-  type, and `==` or `!=` where two implementations' classes do not compare; conversions between
+  type or a local that holds a class, and `==` or `!=` where two implementations' classes do
+  not compare; a call through the protocol class (`P.m(p)`); a called method implemented by a
+  callable field, a property or `__getattr__`; an explicit comparison method call through a
+  protocol that a builtin type implements, with a parameter of another kind; conversions between
   protocols and to or from dynamic `Any`; a closed union's, function's or `Callable`'s value as
   an implementation; an implementation whose called method takes the protocol's parameters
   under other names, kinds or defaults (a builtin type's method: unless they are
