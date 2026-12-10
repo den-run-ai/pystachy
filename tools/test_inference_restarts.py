@@ -124,6 +124,16 @@ class InferenceRestarts(unittest.TestCase):
         self.assertEqual(lines[1], "  join field:Box.v: union[int,str]")
         self.assertEqual(lines[-1], "2 inference attempts")
 
+    def test_names_the_selectors_that_restarted(self):
+        # (a template's returns that no union joins report their error with the selectors that
+        # NeedSelectors compiles the next attempt with, Gen.err's marks: the hook passes them on)
+        result = subprocess.run([sys.executable, str(TOOL), "tests/programs/inference/select_result_two.py"], cwd=ROOT,
+                                env=environment(), capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertRegex(lines[0], r"^restart 1 \(a round from mark A\): NeedSelectors after ")
+        self.assertEqual(lines[-1], "2 inference attempts")
+
     def test_a_join_normalizing_read_restarts_from_prepare(self):
         # (prepare's normalizing reads the storage join of a recursive alias's Callable: each next
         # attempt normalizes again, as it would make the alias's members otherwise, #1908; the
