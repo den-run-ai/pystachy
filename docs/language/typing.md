@@ -1893,8 +1893,8 @@ Factories whose return is a class-template specialization infer that result befo
 the shared signature
 ([inferred result](../../tests/programs/classes/builtin_subclass_storage_callable_inferred.py),
 [multiple factories](../../tests/programs/classes/builtin_subclass_storage_callable_inferred_targets.py)).
-An opaque call result with an incompatible fixed item layout remains rejected
-([boundary](../../tests/errors/classes/builtin_subclass_storage_callable_fixed_origin.py)).
+An opaque call result has that layout too, as every container of the builtin type does
+([opaque result](../../tests/programs/classes/builtin_subclass_storage_callable_fixed_origin.py)).
 
 Object methods and supported string, list, dict and file methods bind their object when read:
 `handler = obj.method`, `key=str.lower`, `write=file.write`. Bound methods compare equal
@@ -2426,10 +2426,15 @@ arguments keep their own allocations and aliases
 [closure defaults](../../tests/programs/classes/builtin_subclass_storage_closure_default_alias.py),
 [generic defaults](../../tests/programs/classes/builtin_subclass_storage_generic_default_unannotated.py)).
 
-This inference requires a known allocation and checked writers. An arbitrary call's
-result is not proof that its storage can change, and a parameter annotation alone cannot
-reinterpret a caller's existing slots. Where provenance cannot be established, declare
-the union at the allocation, for example `list[Stack | list[int]]`; an unsupported
+Where the program stores such an object as an item of its builtin type itself, a `Stack`
+among the items of a `list[list[int]]` or the values of a `dict[str, list[int]]`, every
+container of the program whose items are that builtin type holds the whole family
+(`Stack | Queue | list[int]`) as tagged items, whatever allocated it: an arbitrary call's
+result, a parameter and an alias then share one layout, and the compiler needs no allocation's
+provenance. Reading those items tests their tag, in containers that never hold a subclass too.
+Items inferred as one class instead (`list[Stack]`) still require a known allocation and
+checked writers to hold another member; where provenance cannot be established, declare
+the union at the allocation, for example `list[Stack | list[int]]`. An unsupported
 conversion is reported instead of silently erasing the stored object's class.
 
 Other conversions into a declared base-container layout, dynamic `Any` storage, and

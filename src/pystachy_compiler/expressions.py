@@ -1663,6 +1663,8 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
         lty = self.ctype("list", [et])
         if lty == "list[dyn]":
             et = "dyn"  # (where the items are Any values or containers: ctype)
+        elif is_union(elem(lty)) and not is_union(et):
+            et = elem(lty)  # (a list/dict subclass's family, which ctype gives its base's items)
         # (functions aside: each is a type of its own, which the error they get says)
         mixed = not given and jt == "-" and et != "dyn" and not self.dyn_policy(n.line) and len([v for v in items if is_fn(v.t) or is_callable(unopt(v.t))]) == 0
         if mixed:
@@ -1754,6 +1756,8 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
             self.err(f"cannot infer the type of {'an empty dict' if len(ks) == 0 else 'a dict of None values'}; add a type annotation (d: dict[K, V] = {{}}, or -> dict[K, V] on a function returning the dict)")
         if self.ctype("dict", kv) == "dict[dyn,dyn]":
             kv = ["dyn", "dyn"]  # (where the values are Any values or containers: ctype)
+        elif is_union(targs(self.ctype("dict", kv))[1]) and not is_union(kv[1]):
+            kv[1] = targs(self.ctype("dict", kv))[1]  # (a list/dict subclass's family: as a list's)
         if kv[0] == BIG:
             kv[0] = "int"  # (a dict of int keys, which holds promoting ints where the program's dicts do: dict_put)
         ks = [self.key_coerce(kkept[i] if i in kkept else ks[i], kv[0]) for i in range(len(ks))]

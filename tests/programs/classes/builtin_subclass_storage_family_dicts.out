@@ -1,0 +1,5 @@
+['list', 'Stack'] {'a': [1], 'b': [2]}
+['list', 'list', 'Stack'] {'a': [0], 'b': [1], 'c': [3]}
+['list', 'Stack'] {'a': [0], 'b': [4]}
+['list', 'Stack'] {'a': [5], 'b': [6]}
+[exit 0]

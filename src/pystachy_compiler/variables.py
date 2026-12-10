@@ -1439,6 +1439,18 @@ def inferred_container_item(self, source: Node, container: str, item: str) -> bo
     if old == item or not any(t in self.classes for t in members) or len(bases) == 0 or not (is_list(bases[0]) or is_dict(bases[0])) or any(t != bases[0] for t in bases):
         return False
     at = inferred_container_origin(self, source)
+    local = len(at) > 0 and all(at[i] == "local" and at[i + 2] == "inferred" for i in range(0, len(at), 3))
+    if old == bases[0] and not local:
+        # (storage of the builtin type itself: every container of it holds the whole family
+        # from the next pass on, so no alias needs its origin found: declarations.bfamily_item.
+        # A chain of the function's own inferred locals is retyped below, in this pass)
+        key = "items:" + self.stable(old)
+        family = [c for c in self.bsubn if c in self.classes and self.bbase(c) == old]
+        joined = self.union_type([old] + family)
+        if self.hint_has(key) or key in self.newhints or joined.startswith("!") or not is_union(joined):
+            return False
+        self.newhints[key] = joined
+        return True
     if len(at) == 0:
         return False
     other = self.ctype("list", [item]) if is_list(container) else self.ctype("dict", [targs(container)[0], item])
