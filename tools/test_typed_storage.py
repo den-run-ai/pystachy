@@ -25,9 +25,14 @@ def memory_op(op, t="int", address="%x.1"):
     return i
 
 
-def function_with(i):
+def function_with(i, t="int"):
+    # (with the slot %x.1 of type t, which memory_op's address names: an operand names a slot its
+    # function holds)
     fn = IFn(FnInfo("storage", "@storage", Node("def", "storage", 1), ""))
     fn.n = 2
+    slot = Ins("slot", t, "x")
+    slot.r = [1]
+    fn.slots = [slot]
     fn.blocks[0].code = [i, Ins("ret.none", "", "")]
     return fn
 
@@ -48,7 +53,7 @@ class TypedStorageTests(unittest.TestCase):
                 with self.subTest(type=t, op=op):
                     i = memory_op(op, t)
                     g = Gen()
-                    g.verify(function_with(i), False)
+                    g.verify(function_with(i, t), False)
                     self.assertEqual(g.nums(i), 1 if op == "mem.load" else 0)
 
     def test_rejects_untyped_addresses_and_runtime_pseudo_types(self):

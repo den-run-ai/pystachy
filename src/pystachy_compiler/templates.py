@@ -1,6 +1,6 @@
 """Templates component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.analysis import local_names
+from src.pystachy_compiler.analysis import local_names, nonlocal_decls, read_names
 from src.pystachy_compiler.builtin_bases import bparameter
 from src.pystachy_compiler.diagnostics import int_lists, shown, where
 from src.pystachy_compiler.dynamic import comparison_aliases, comparison_properties, comparison_rebinds, comparison_reserve_fields
@@ -21,18 +21,22 @@ from src.pystachy_compiler.utils import (
     clone,
     elem,
     gelem,
+    int_fits,
     is_callable,
     is_dict,
     is_gen,
     is_list,
+    is_opt,
     is_set,
     is_tuple,
+    is_union,
     kw_types,
     nones,
     selem,
     takes_self,
     targs,
     typestr,
+    umembers,
     unopt,
 )
 
@@ -289,6 +293,13 @@ def gen_specialize(self, c: str, ts: list[str], given: dict[str, str], named: bo
                 self.line = d.line
                 self.lib = s.mod != ""
                 g = self.declare_fn(d, name)
+                if len(g.tvparams) == 0 and g.name in t.methods:
+                    # The class template already erased method-owned TypeVars.
+                    # Each specialization retains that saved lexical signature.
+                    original = t.methods[g.name]
+                    g.tvnames = list(original.tvnames)
+                    g.tvparams = original.tvparams
+                    g.tvresult = original.tvresult
                 self.lib = False
                 g.mod = s.mod
                 if factory and g.name == "__init__":
@@ -634,10 +645,19 @@ def gen_bind(self, c: str, ts: list[str], given: dict[str, str]) -> dict[str, st
         # becomes that Callable where __init__ stores it)
         a = ps[i].kids[0]
         if len([x for x in tvs if x not in tv and x not in given and self.names_tv(a, [x])]) > 0:
+            # Only a call that otherwise cannot bind its stored Callable consults
+            # lexical annotations. Existing argument/context inference keeps priority.
+            trial = dict(tv)
+            why = self.match(a, ts[i - 1], trial, tvs, True)
+            if why == "":
+                tv = trial
+            if len([x for x in tvs if x not in tv and x not in given and self.names_tv(a, [x])]) == 0:
+                continue
             ints = ", ".join([typestr(tv[y]) if y in tv else typestr(given[y]) if y in given else "int" for y in tvs])  # (int: a placeholder)
             # (a private class, such as functools' cache wrapper, is not one a program names)
             hint = "" if short(c).startswith("_") else f"; or name them where the object goes (q: {short(c)}[{ints}] = {short(c)}(...)) or in the call ({short(c)}[{ints}](...))"
-            self.err(f"{short(c)}() cannot bind its type variables from the argument for '{ps[i].s}', a {typestr(ts[i - 1])}: {self.match(a, ts[i - 1], dict(tv), tvs)}{hint}")
+            detail = why if why != "" else self.match(a, ts[i - 1], dict(tv), tvs)
+            self.err(f"{short(c)}() cannot bind its type variables from the argument for '{ps[i].s}', a {typestr(ts[i - 1])}: {detail}{hint}")
     for x in tvs:
         if x not in tv and x in given:
             tv[x] = given[x]
@@ -834,7 +854,7 @@ def gen_named_param(self, a: Node) -> str:
     return t
 
 
-def gen_match(self, a: Node, t: str, tv: dict[str, str], tvs: list[str]) -> str:
+def gen_match(self, a: Node, t: str, tv: dict[str, str], tvs: list[str], lexical: bool = False) -> str:
     # "" if a value of type t fits annotation a, binding (in tv) the type variables of tvs that
     # a mentions; else why not. A part of a that mentions none fits any type: the code that
     # uses the value checks it, as for any other argument
@@ -858,7 +878,7 @@ def gen_match(self, a: Node, t: str, tv: dict[str, str], tvs: list[str]) -> str:
     if a.kind == "index" and (a.kids[0].kind == "name" or a.kids[0].kind == "attr") and self.ann_base(a.kids[0]) == "optional":
         ms = [a.kids[1], mk("None", "", a.line, [])]
     if len(ms) == 2 and (ms[0].kind == "None" or ms[1].kind == "None"):
-        return "" if t == "None" else self.match(ms[0] if ms[1].kind == "None" else ms[1], unopt(t), tv, tvs)  # (T | None)
+        return "" if t == "None" else self.match(ms[0] if ms[1].kind == "None" else ms[1], unopt(t), tv, tvs, lexical)  # (T | None)
     if len(ms) > 0:
         # A | B: the first member that mentions type variables and fits binds them, an
         # Iterable[...] after the others, as Iterable[tuple[K, V]] | dict[K, V] takes a list of
@@ -872,7 +892,7 @@ def gen_match(self, a: Node, t: str, tv: dict[str, str], tvs: list[str]) -> str:
         for m in [m for m in ms if m not in its] + its:
             if m.kind != "None" and self.names_tv(m, tvs):
                 trial = dict(tv)
-                w = self.match(m, unopt(t) if none else t, trial, tvs)
+                w = self.match(m, unopt(t) if none else t, trial, tvs, lexical)
                 if w == "":
                     for x in trial:
                         tv[x] = trial[x]
@@ -883,48 +903,48 @@ def gen_match(self, a: Node, t: str, tv: dict[str, str], tvs: list[str]) -> str:
     xs = (a.kids[1].kids if a.kids[1].kind == "tuple" else [a.kids[1]]) if a.kind == "index" else []
     gc = a.kids[0].s if a.kind == "index" and a.kids[0].kind == "name" and a.kids[0].s in self.tparams else ""
     if gc != "" and t in self.classes and self.classes[t].origin == gc and len([x for x in self.tparams[gc] if x in self.tvtuples]) == 0:
-        return self.match_items(xs, [self.classes[t].tvars[x] for x in self.tparams[gc]], tv, tvs)  # (C[K, V] of a C object)
+        return self.match_items(xs, [self.classes[t].tvars[x] for x in self.tparams[gc]], tv, tvs, lexical)  # (C[K, V] of a C object)
     if (base == "iterable" or base == "iterator" or base == "generator") and is_gen(t) and len(xs) >= 1:
         # (a generator, where the annotation is Iterable[T], Iterator[T] or Generator[T, S, R]:
         # what it yields binds T; the rest of Generator[...] binds nothing)
-        return self.match(xs[0], gelem(t), tv, tvs)
+        return self.match(xs[0], gelem(t), tv, tvs, lexical)
     if (base == "iterable" or base == "iterator") and len(xs) == 1:
         if t == "tuple[]":
             return ""  # (no items bind T; the context can still give it)
         et = self.iter_elem(t) if t not in self.classes else self.next_type(t)  # (an object's: its iterator's)
-        return self.match(xs[0], et, tv, tvs) if et != "" else "it has no supported iterable item type"
+        return self.match(xs[0], et, tv, tvs, lexical) if et != "" else "it has no supported iterable item type"
     if base == "list" and is_list(t) and len(xs) == 1:
-        return self.match(xs[0], elem(t), tv, tvs)
+        return self.match(xs[0], elem(t), tv, tvs, lexical)
     if (base == "set" or base == "frozenset" or base == "aset") and is_set(t) and len(xs) == 1:
-        return self.match_key(xs[0], selem(t), tv, tvs)
+        return self.match_key(xs[0], selem(t), tv, tvs, lexical)
     if base == "dict" and is_dict(t) and len(xs) == 2:
-        why = self.match_key(xs[0], targs(t)[0], tv, tvs)
-        return why if why != "" else self.match(xs[1], targs(t)[1], tv, tvs)
+        why = self.match_key(xs[0], targs(t)[0], tv, tvs, lexical)
+        return why if why != "" else self.match(xs[1], targs(t)[1], tv, tvs, lexical)
     if base == "tuple" and is_tuple(t):
-        return self.match_items(xs, targs(t), tv, tvs)
+        return self.match_items(xs, targs(t), tv, tvs, lexical)
     if base == "callable" and len(xs) == 2 and xs[0].kind == "list":
-        sig = self.fn_sig(t)
+        sig = self.fn_sig(t, lexical)
         if sig[0].startswith("!"):
             return sig[0][1:]
-        why = self.match_items(xs[0].kids, sig[1:], tv, tvs)
-        return why if why != "" else self.match(xs[1], sig[0], tv, tvs)
+        why = self.match_items(xs[0].kids, sig[1:], tv, tvs, lexical)
+        return why if why != "" else self.match(xs[1], sig[0], tv, tvs, lexical)
     return "it does not fit the parameter's annotation (or that annotation's type variables are not supported there: they are in T, list[T], dict[K, V], set[T], tuple[T, *Ts], T | None, Iterable[T], Callable[[T, *Ts], R], a generic class's C[T] and unions of these)"
 
-def gen_match_key(self, a: Node, t: str, tv: dict[str, str], tvs: list[str]) -> str:
+def gen_match_key(self, a: Node, t: str, tv: dict[str, str], tvs: list[str], lexical: bool = False) -> str:
     # match for the element type of a set, or the key type of a dict: None is one (a set[None]'s,
     # utils.none_key), and binds a type variable as any other type does, where an argument that is
     # None itself binds none (match)
     if a.kind == "str":
         a = self.parse_expr(a.s)
     if t != "None" or a.kind != "name" or not self.names_tv(a, tvs) or a.s in self.tvtuples:
-        return self.match(a, t, tv, tvs)
+        return self.match(a, t, tv, tvs, lexical)
     j = self.join(tv[a.s], t) if a.s in tv else t
     if j == "":
         return f"'{short(a.s)}' is {typestr(tv[a.s])} already, and {typestr(t)} here"
     tv[a.s] = j
     return ""
 
-def gen_match_items(self, xs: list[Node], ts: list[str], tv: dict[str, str], tvs: list[str]) -> str:
+def gen_match_items(self, xs: list[Node], ts: list[str], tv: dict[str, str], tvs: list[str], lexical: bool = False) -> str:
     # (see match) values of types ts for the items of tuple[...] or the parameters of
     # Callable[[...], R], annotated xs: an unpacked TypeVarTuple (*Ts) takes those the others leave
     k = -1
@@ -936,7 +956,7 @@ def gen_match_items(self, xs: list[Node], ts: list[str], tv: dict[str, str], tvs
     after = len(xs) - k - 1 if k >= 0 else 0
     for i in range(len(xs)):
         if i != k:
-            why = self.match(xs[i], ts[i] if k < 0 or i < k else ts[len(ts) - len(xs) + i], tv, tvs)
+            why = self.match(xs[i], ts[i] if k < 0 or i < k else ts[len(ts) - len(xs) + i], tv, tvs, lexical)
             if why != "":
                 return why
     if k < 0:
@@ -948,9 +968,9 @@ def gen_match_items(self, xs: list[Node], ts: list[str], tv: dict[str, str], tvs
             return f"'{short(x.s)}' is {typestr(tv[x.s])} already, and {typestr(mid)} here"
         tv[x.s] = mid
         return ""
-    return self.match(x, mid, tv, tvs)  # (*tuple[A, B])
+    return self.match(x, mid, tv, tvs, lexical)  # (*tuple[A, B])
 
-def gen_fn_sig(self, t: str) -> list[str]:
+def gen_fn_sig(self, t: str, lexical: bool = False) -> list[str]:
     # the return type and the parameter types of a function value of type t, as Callable[[A, B],
     # R] has them: a def's or lambda's positional parameters (each annotated) and return
     # annotation, a Callable's; or ["!" and why not]
@@ -965,21 +985,64 @@ def gen_fn_sig(self, t: str) -> list[str]:
     name = "the lambda" if f.node.s == "<lambda>" else f"{short(f.name)}()"
     if f.vararg >= 0 or f.kwarg >= 0:
         return [f"!{name} takes *args or **kwargs, which Callable[[...], R] does not match"]
-    out = [f.ret]
+    result = f.ret
+    if lexical and result == "" and f.tvresult.kind != "noann":
+        result = self.lexical_ann(f.tvresult, f)
+    out = [result]
     for j in range(1 if f.clo >= 0 else 0, len(f.params)):  # (a closure's env aside)
+        pt = f.ptypes[j]
+        if lexical and pt == "" and j < len(f.tvparams) and f.tvparams[j].kids[0].kind != "noann":
+            pt = self.lexical_ann(f.tvparams[j].kids[0], f)
         if j >= f.npos and f.defaults[j].kind == "noann":
             return [f"!{name} takes the keyword-only parameter '{f.params[j]}', which Callable[[...], R] does not match"]
-        if j < f.npos and f.ptypes[j] == "" and f.params[j] in f.anys:
+        if j < f.npos and pt == "" and f.params[j] in f.anys:
             return [f"!{name}'s parameter '{f.params[j]}' is annotated Any, which gives no type to the type variables it matches"]
-        if j < f.npos and f.ptypes[j] == "":
+        if j < f.npos and pt == "":
             return [f"!{name}'s parameter '{f.params[j]}' has no annotation, which the type variables it matches take their type from"]
         if j < f.npos:
-            out.append(f.ptypes[j])
-    if f.ret == "" and "" in f.anys:
+            out.append(pt)
+    if result == "" and "" in f.anys:
         return [f"!{name}'s return is annotated Any, which gives no type to the type variable it matches"]
-    if f.ret == "":
+    if result == "":
         return [f"!{name} has no return annotation, which the type variable it matches takes its type from"]
     return out
+
+
+def gen_fn_typevar(self, f: FnInfo, name: str) -> str:
+    # Resolve only when an explicit lexical annotation or an otherwise-unbound
+    # Callable needs the type. Ignored legacy annotations never compile methods,
+    # constrain ordinary arguments/results, or mutate speculative Gen state.
+    if name in f.tvars:
+        return f.tvars[name]
+    if name in f.tvnames:
+        if not f.inst:
+            return ""
+        bindings: dict[str, str] = {}
+        for i in range(min(len(f.tvparams), len(f.ptypes))):
+            p = f.tvparams[i]
+            a = p.kids[0]
+            if not self.names_tv(a, [name]):
+                continue
+            t = f.ptypes[i]
+            if p.kind == "starparam":
+                why = self.match_items([a] if a.kind == "starred" else [a] * len(targs(t)), targs(t), bindings, [name], True)
+            elif p.kind == "dstarparam":
+                why = self.match_items([a] * len(kw_types(t)), kw_types(t), bindings, [name], True)
+            else:
+                why = self.match(a, t, bindings, [name], True)
+            if why != "":
+                return ""  # repeated incompatible arguments give no arbitrary first binding
+        if name in bindings:
+            f.tvars[name] = bindings[name]
+            return bindings[name]
+        return ""
+    outer = f.tvouter
+    if outer is not None:
+        t = self.fn_typevar(outer, name)
+        if t != "":
+            f.tvars[name] = t
+        return t
+    return ""
 
 def local_result(body: list[Node], params: list[str]) -> list[str]:
     # A short straight-line chain may forward a fresh result through locals.
@@ -1048,10 +1111,12 @@ def comparison_missing(n: Node, aliases: list[str], fields: dict[str, str]) -> N
         comparison_missing(kid, aliases, fields)
 
 
-def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "", resultsoft: bool = False, cmpfields: str = "", nullable_self: bool = False) -> FnInfo:
+def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "", resultsoft: bool = False, cmpfields: str = "", nullable_self: bool = False, lits: dict[str, Node] | None = None, fwd: dict[str, str] | None = None, frm: str = "") -> FnInfo:
     # the function template f compiles to for arguments of types ts, compiled when first
     # needed, in the middle of the function that calls it: its first return statement
-    # decides what it returns; nnp: the parameters whose objects are known not to be None
+    # decides what it returns; nnp: the parameters whose objects are known not to be None;
+    # lits, fwd and frm: of a template whose literal arguments choose its result, the call's
+    # (selector_args), which key an instance of their own
     # Only container contexts can type fresh displays. Include the full context
     # in the key and budgets: two callers may require different native storage.
     # A lambda's Callable result type, a generic class's specialization, types the C(...) it
@@ -1060,6 +1125,13 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
     yield_context = not resultsoft and fresh_yield_context(f, want)
     context = f.ret == "" and "?" not in want and ("list[" in want or "dict[" in want or "set[" in want or "tuple[" in want)
     context = context or (f.ret == "" and f.node.s == "<lambda>" and unopt(want) in self.classes and self.classes[unopt(want)].origin in self.tparams)
+    if f.ret == "" and not resultsoft and unopt(want) in self.classes:
+        # An explicit generic result contract can select the representation of a
+        # fresh interface returned by a factory. Preserve the lexical argument
+        # bindings: without this context an inferred result keeps its own view.
+        result = self.parse_expr(f.tvresult.s) if f.tvresult.kind == "str" else f.tvresult
+        origin = self.classes[unopt(want)].origin
+        context = context or (origin in self.tparams and result.kind == "index" and result.kids[0].kind == "name" and result.kids[0].s == origin)
     locals = local_result(body.kids, f.params) if context and not resultsoft else []
     want = want if yield_context or (context and (contextual_result(body) or len(locals) > 0)) else ""
     cmpops = cmpfields != "" or self.curfn.cmpops
@@ -1078,6 +1150,10 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
     readkey += " length-hint" if raw_hint else ""
     nullable_self = nullable_self or f.nullable_self
     readkey += " nullable-self" if nullable_self else ""
+    chosen: dict[str, Node] = lits if lits is not None else {}
+    if len(chosen) > 0:
+        # (the literal arguments of its selectors, whose tests the instance decides: selector_const)
+        readkey += "".join([f";{p}={lit_key(chosen[p])}" for p in f.params if p in chosen])
     key = ",".join(ts) + (" " + ",".join(nnp) if len(nnp) > 0 else "") + readkey
     if cmpfields != "":
         key += " fields " + cmpfields  # never reuse the ordinary typed call's specialization
@@ -1161,6 +1237,11 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
     g.sentann = f.sentann
     g.uflags = f.uflags
     g.mod = f.mod
+    g.tvnames = f.tvnames
+    g.tvparams = f.tvparams
+    g.tvresult = f.tvresult
+    g.tvars = dict(f.tvars)
+    g.tvouter = f.tvouter
     g.ret = want if yield_context else f.ret
     g.infer = f.ret == ""
     if f.tvret != "" and g.ret == "":
@@ -1177,6 +1258,11 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
         g.cmprebind = self.union_type([ts[0], ts[1]])
     g.cmptypes = cmptypes
     g.cmpops = cmpops
+    g.lits = chosen
+    if fwd is not None:
+        g.selfwd = fwd
+        g.selfrom = frm
+        g.selcaller = self.curfn if frm != "" else None  # (the calling instance: selector_fail)
     if cmpfields != "":
         g.node = clone(f.node)
         actual = self.classes[ts[1]]
@@ -1241,6 +1327,269 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
     self.set_lastikey(f, key)
     return g
 
+# ---- templates whose literal arguments choose what they return
+# def repair(s, logging=False) that returns a tuple if logging and a str otherwise: where an
+# instance's returns join to no type (statements.py's return), the parameters its tests read that
+# literals may give are its selectors (Gen.selectors, kept by the driver's passes: NeedSelectors).
+# Each call then compiles an instance for its literal arguments of them (selector_args), whose
+# tests of them are decided (selector_const), so that only the returns they reach are compiled:
+# repair(" a ") returns a str, repair(" b ", logging=True) a tuple. No other program changes: the
+# selectors are found only where compiling it failed otherwise (gen_err).
+def gen_selector_key(self, f: FnInfo) -> str:
+    # the key of template f (or of an instance of it) in Gen.selectors: its module, its def's line,
+    # its class and name, the same in every pass (as fnkey's)
+    return f"{f.mod}:{f.node.line}:{self.stable(f.cls)}.{f.name}"
+
+
+def lit_type(t: str) -> bool:
+    # can a parameter of type t take a literal that selects a result: a bool, an int, a str or None,
+    # or an optional value or union of those
+    if t in ["bool", "int", "str", "None", BIG]:
+        return True
+    if is_opt(t):
+        return lit_type(unopt(t))
+    return is_union(t) and all([lit_type(m) for m in umembers(t)])
+
+
+def scalar_literal(n: Node | None) -> Node | None:
+    # n where it is a literal that a selector takes: True, False, None, a str of ASCII characters
+    # (the compiler holds a str as its UTF-8 bytes, whose count const_of's len() would give), or an
+    # int that fits in 64 bits, negated or not, spelled in decimal (00 and -0 are 0, whose truth is
+    # false, as static() reads an int literal's); else None
+    if n is None:
+        return None
+    if n.kind == "True" or n.kind == "False" or n.kind == "None":
+        return n
+    if n.kind == "str":
+        return n if ascii_strs(n) else None
+    if n.kind == "int" and int_fits(n.s):
+        return mk("int", str(int(n.s)), n.line, [])
+    if n.kind == "unary" and n.s == "-" and len(n.kids) == 1 and n.kids[0].kind == "int" and int_fits(n.kids[0].s):
+        v = int(n.kids[0].s)  # (fits: -9223372036854775808 is none, whose int() of 9223372036854775808 would not)
+        return mk("int", "0", n.line, []) if v == 0 else mk("unary", "-", n.line, [mk("int", str(v), n.line, [])])
+    return None
+
+
+def ascii_strs(n: Node) -> bool:
+    # are the str literals in expression n all of ASCII characters, whose len() const_of gives
+    # (it counts a str's UTF-8 bytes, as the compiler holds it)
+    if n.kind == "str" and not all([ord(ch) < 128 for ch in n.s]):
+        return False
+    return all([ascii_strs(k) for k in n.kids])
+
+
+def tested_names(n: Node, out: dict[str, bool]) -> None:
+    # the names that the tests in code n read: those of its if, elif and while statements, its
+    # assertions and its conditional expressions, but in the defs, lambdas and classes in it
+    k = n.kind
+    if k == "def" or k == "lambda" or k == "class" or k == "subclass" or k == "lclass":
+        return
+    if (k == "if" or k == "while" or k == "assert" or k == "ifexp") and len(n.kids) > 0:
+        read_names(n.kids[0], out)
+    for c in n.kids:
+        tested_names(c, out)
+
+
+def import_names(n: Node, out: dict[str, bool]) -> None:
+    # the names that the import statements in code n bind (not in the defs and classes in it)
+    if n.kind == "def" or n.kind == "class" or n.kind == "subclass" or n.kind == "lclass":
+        return
+    if n.kind == "import":
+        for a in n.kids:
+            out[a.s] = True
+    if n.kind == "uimport":
+        for nm in n.s.split():
+            out[nm] = True
+    for c in n.kids:
+        import_names(c, out)
+
+
+def selector_fn(self, f: FnInfo) -> bool:
+    # may the instances of instance f's template be keyed by literal arguments: a def's (no
+    # lambda's) without a return annotation (Any's, which asks for inference, counts as none) that
+    # is no generator, of a module-level or nested function or of an instance method that no class
+    # overrides and no call dispatches (its class takes part in no inheritance), but a special
+    # method, a property and a comparison's adapter
+    if not f.inst or not f.infer or f.gen or f.node.kind != "def" or f.node.s == "<lambda>" or len(f.node.kids) < 3 or f.node.kids[1].kind != "noann":
+        return False
+    if f.cmpfields != "" or f.cmpops or f.bad != "":
+        return False
+    if f.cls == "":
+        return True
+    if (f.name.startswith("__") and f.name.endswith("__")) or f.deco != "" or f.prop or f.acc != "":
+        return False
+    return f.cls in self.classes and self.classes[f.cls].tag == 0
+
+
+def stable_params(self, f: FnInfo) -> list[str]:
+    # the parameters of instance f that its literal arguments may select by: of a type a literal
+    # has (lit_type), which its body never binds again (no assignment, del, import, def, class or
+    # nonlocal statement of a def in it), but self, a closure's env, *args, **kwargs and a sentinel's
+    body = f.node.kids[2].kids
+    bound: dict[str, bool] = {}
+    local_names(body, bound)
+    for st in body:
+        nonlocal_decls(st, bound)
+        import_names(st, bound)
+    out: list[str] = []
+    for j in range(1 if f.clo >= 0 or takes_self(f) else 0, len(f.params)):
+        p = f.params[j]
+        if j != f.vararg and j != f.kwarg and j < len(f.ptypes) and p not in bound and p not in f.sentinels and lit_type(f.ptypes[j]):
+            out.append(p)
+    return out
+
+
+def gen_selector_args(self, f: FnInfo, npre: int, args: list[Node], lits: dict[str, Node], fwd: dict[str, str]) -> str:
+    # a call of template f with arguments args (after npre given ones: self, a closure's env), where
+    # f's selectors choose its result (Gen.selectors): lits gets the literal argument of each, or its
+    # literal default where the call leaves it out (a parameter of the instance being compiled given
+    # one is one: forwarding), and fwd the parameter of the calling instance that the call passes
+    # for a selector instead, where that instance's own selectors may take it. Returns the calling
+    # template's key where fwd has any (else ""). A call with * or ** arguments gives none
+    self.fact_read("selectors")
+    names = self.selectors.get(self.selector_key(f), "").split() if len(self.selectors) > 0 else []
+    if len(names) == 0:
+        return ""
+    given: dict[str, Node] = {}
+    pos = npre
+    for a in args:
+        if a.kind == "starred" or a.kind == "dstar":
+            return ""
+        if a.kind == "kw":
+            # (a positional-only parameter's name, as *args's and **kwargs's, is a **kwargs key:
+            # its argument is no parameter's, as call_fn binds it)
+            k = f.params.index(a.s) if a.s in f.params else -1
+            if k >= f.posonly and k != f.vararg and k != f.kwarg:
+                given[a.s] = a.kids[0]
+        else:
+            if pos < len(f.params) and (f.vararg < 0 or pos < f.vararg):
+                given[f.params[pos]] = a
+            pos += 1
+    env: dict[str, Node] = {}
+    for p in self.curfn.lits:
+        if p not in self.compvars:
+            env[p] = self.curfn.lits[p]
+    caller = stable_params(self, self.curfn) if selector_fn(self, self.curfn) else []
+    for p in names:
+        if p not in f.params:
+            continue
+        j = f.params.index(p)
+        if j == f.vararg or j == f.kwarg:
+            continue
+        if p in given:
+            e = given[p]
+            c = scalar_literal(self.const_of(e, env, False)) if ascii_strs(e) else None
+            if c is not None:
+                lits[p] = c
+            elif e.kind == "name" and e.s in caller and e.s not in self.compvars:
+                fwd[p] = e.s
+        elif j < len(f.defaults):
+            # (only a literal: its default's other names are bound where the def ran, which this
+            # call's scope need not share: def choose(flag=len("a")) inside def outer(len))
+            c = scalar_literal(f.defaults[j])
+            if c is not None:
+                lits[p] = c
+    return self.selector_key(self.curfn) if len(fwd) > 0 else ""
+
+
+def gen_selector_type(self, t: str, n: Node) -> str:
+    # the type of a selector's literal argument n (selector_args) for a parameter of type t: where t
+    # is an optional value or a union, the member that n's value has (None of an optional one), as
+    # the parameter of the instance for n holds no other value (it never binds it again), so that
+    # its uses need no test of it (key is None, in an instance for key=5, does not leave key an
+    # int | None); else t
+    if not is_opt(t) and not is_union(t):
+        return t
+    if n.kind == "None":
+        return "None" if is_opt(t) else t
+    k = "bool" if n.kind == "True" or n.kind == "False" else "str" if n.kind == "str" else "int"
+    u = unopt(t)
+    ms = umembers(u) if is_union(u) else [u]
+    if k in ms:
+        return k
+    return BIG if k == "int" and BIG in ms else t
+
+
+def gen_selector_fail(self, a: str, b: str, marks: dict[str, str]) -> str:
+    # the error of a return of a value of type b in the instance being compiled, which returned a's,
+    # where no union joins them. Where its tests read parameters that literals may give
+    # (stable_params) and that are no selectors of its template yet, marks gets its key and its
+    # selectors with them: gen_err then compiles the program again with them, instead of reporting
+    # it (unless that error comes of a join or another retry). Where this instance's call gave a
+    # selector no literal, the message says so; where it passed the calling instance's own
+    # parameter instead, marks gets the caller's key and its selectors with that parameter, as
+    # forwarding (loads(s, logging) calling repair(s, logging)); and where the caller has that
+    # selector already, but its own call passed it its caller's parameter, that caller's, and so
+    # on up the calls (api(s, verbose) calling loads(s, logging=verbose))
+    g = self.curfn
+    msg = f"{short(g.name)}() returns both {typestr(a)} and {typestr(b)} (each function has one return type)"
+    if not selector_fn(self, g):
+        return msg
+    key = self.selector_key(g)
+    self.fact_read("selectors")
+    have = self.selectors.get(key, "").split()
+    tested: dict[str, bool] = {}
+    for st in g.node.kids[2].kids:
+        tested_names(st, tested)
+    new = [p for p in stable_params(self, g) if p in tested and p not in have]
+    if len(new) > 0:
+        marks[key] = " ".join(have + new)
+        return msg
+    missing = [p for p in have if p not in g.lits and p in g.params and g.params.index(p) < len(g.ptypes) and lit_type(g.ptypes[g.params.index(p)])]
+    if len(missing) == 0:
+        return msg
+    cur = g
+    ps = missing
+    depth = 0
+    while cur.selfrom != "" and all([p in cur.selfwd for p in ps]) and depth < 100:
+        qs = [cur.selfwd[p] for p in ps]
+        theirs = self.selectors.get(cur.selfrom, "").split()
+        more = [q for q in qs if q not in theirs]
+        if len(more) > 0:
+            for q in more:
+                if q not in theirs:
+                    theirs.append(q)
+            marks[cur.selfrom] = " ".join(theirs)
+            return msg
+        # (the caller has them as selectors already: its own call gave them no literals)
+        up = cur.selcaller
+        if up is None:
+            break
+        ps = [q for q in qs if q not in up.lits]
+        if len(ps) == 0:
+            break
+        cur = up
+        depth += 1
+    which = " and ".join([f"'{p}'" for p in missing])
+    if len(missing) == 1:
+        return msg + f": its parameter {which} chooses which, and this call gives it no literal: pass a literal or annotate the result"
+    return msg + f": its parameters {which} choose which, and this call gives them no literals: pass literals or annotate the result"
+
+
+def gen_selector_const(self, n: Node) -> Node | None:
+    # the literal value of test n, where the instance being compiled was compiled for literal
+    # arguments (FnInfo.lits) and n reads one of those parameters (not a comprehension's variable
+    # that shadows it): of the literals' truth, ==, !=, <, <=, >, >=, in, not in, not, len() and
+    # partition() (const_of), and of is and is not with None, True or False; else None
+    env: dict[str, Node] = {}
+    for p in self.curfn.lits:
+        if p not in self.compvars:
+            env[p] = self.curfn.lits[p]
+    if len(env) == 0 or not mentions(n, [p for p in env]) or not ascii_strs(n):
+        return None
+    if n.kind == "cmp" and (n.s == "is" or n.s == "is not") and len(n.kids) == 2:
+        x = self.const_of(n.kids[0], env, False)
+        y = self.const_of(n.kids[1], env, False)
+        one = ["None", "True", "False"]
+        if x is None or y is None or (x.kind not in one and y.kind not in one):
+            return None  # (the identity of ints and strs is CPython's to decide)
+        return mk("True" if (x.kind == y.kind) == (n.s == "is") else "False", "", n.line, [])
+    c = self.const_of(n, env, False)
+    if c is not None and (c.kind == "int" or c.kind == "unary"):
+        return scalar_literal(c)  # (in decimal, whose truth static() reads: (00, mode)[0] is 0)
+    return c
+
+
 # ---- classes that specialize on literal arguments
 def gen_literal_class(self, c: str) -> bool:
     # does class template c specialize on its literal constructor arguments: only operator's
@@ -1302,7 +1651,18 @@ def lit_text(n: Node) -> str:
     return "-" + n.kids[0].s if n.kind == "unary" else n.s if n.kind == "int" else n.kind
 
 def lit_int(n: Node) -> int:
+    # an int-valued literal's value, of one that fits (lit_fits)
     return -int(n.kids[0].s) if n.kind == "unary" else 1 if n.kind == "True" else 0 if n.kind == "False" else int(n.s)
+
+def lit_fits(n: Node) -> bool:
+    # may lit_int read literal n (and lit_same compare it): no int literal in it is past 64 bits,
+    # negated or not, which the compiler's own ints (64 bits, natively) would not hold; a negated
+    # one also not -2**63, whose digits do not fit
+    if n.kind == "int":
+        return int_fits(n.s)
+    if n.kind == "unary":
+        return n.kids[0].kind == "int" and int_fits(n.kids[0].s)
+    return all([lit_fits(k) for k in n.kids]) if n.kind == "tuple" else True
 
 def lit_same(a: Node, b: Node) -> bool:
     # do literals a and b have equal values (an int and a bool or each other's equals, as in CPython)
@@ -1355,7 +1715,7 @@ def gen_const_of(self, n: Node, env: dict[str, Node], live: bool) -> Node | None
     if k == "index" and len(n.kids) == 2:
         a = self.const_of(n.kids[0], env, live)
         i = self.const_of(n.kids[1], env, live)
-        if a is None or i is None or a.kind != "tuple" or i.kind not in ["int", "unary", "True", "False"]:
+        if a is None or i is None or a.kind != "tuple" or i.kind not in ["int", "unary", "True", "False"] or not lit_fits(i):
             return None
         j = lit_int(i) + (len(a.kids) if lit_int(i) < 0 else 0)
         return a.kids[j] if 0 <= j < len(a.kids) else None
@@ -1368,8 +1728,8 @@ def gen_const_of(self, n: Node, env: dict[str, Node], live: bool) -> Node | None
     if k == "cmp" and n.s in ["==", "!=", "in", "not in", "<", "<=", ">", ">="]:
         a = self.const_of(n.kids[0], env, live)
         b = self.const_of(n.kids[1], env, live)
-        if a is None or b is None:
-            return None
+        if a is None or b is None or not lit_fits(a) or not lit_fits(b):
+            return None  # (an int past 64 bits: the program compares it where it runs)
         num = ["int", "unary", "True", "False"]
         if n.s in ["<", "<=", ">", ">="]:
             if a.kind not in num or b.kind not in num:

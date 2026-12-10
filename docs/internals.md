@@ -137,6 +137,16 @@ from the state a restart reaches there; its `--ungated` control takes the mark a
 normalizing read a fact, and must differ. Captured
 diagnostics belong to the observer and retain a copy of their context across internal retries.
 
+A template instance whose returns join to no type, where its tests read parameters that
+literals may give, ends the pass with `NeedSelectors` instead of that error. The driver's
+selector registry (`Gen.selectors`, by the template's module, line, class and name) then keys
+the template's instances by each call's literal arguments, and each instance decides its tests
+of them ([results chosen by literal arguments](language/typing.md#results-chosen-by-literal-arguments)).
+The registry grows only on a pass that would otherwise end with that error, and not while
+optional imports' handlers are on trial, so a program that compiles without it keeps its
+instances and IR. It survives the other retries but the one that starts over without those
+handlers.
+
 Ordinary single-inheritance hierarchies carry a class tag. Base-typed instance-method calls
 select a concrete implementation, then reuse method specialization for that receiver.
 Up to eight concrete classes (`DISPATCH_INLINE`), each call site tests the tag itself, and
@@ -251,6 +261,45 @@ Container elements occupy uniform eight-byte slots, allowing one runtime impleme
 serve multiple static element types. Optional reference values use null for `None`; optional
 numbers use boxes. Integers use checked 64-bit arithmetic rather than CPython's arbitrary
 precision, except in modules that opt in to [promoting ints](python-int.md).
+
+<a id="interface-values"></a>
+
+A [protocol](language/typing.md#protocols-and-stored-interfaces) value is a pointer to an
+immutable 16-byte box `{table, object}`, or null for `None`; `interfaces.py` builds it. The
+object is the implementation's own pointer, never copied, so the box keeps it alive and
+identity tests compare objects, not boxes. A table is a private constant array of adapter
+code pointers, one per pair of implementation type and protocol. Each protocol method's
+body loads its entry and calls it with the object through the `icall` operation that
+`Callable` calls use, with the same dynamic-identity arguments. An adapter takes the object
+as the implementation's type and runs the operation: a method call, a property read, or the
+builtin form (`next(o)`, `iter(o)`, `repr(o)`) for builtin implementations such as lists,
+generators and files. An adapter passes the arguments as the protocol's method bound them, by
+position (by name for keyword-only parameters), so compiling it first checks that every method
+it can reach takes them alike (`iface_signature`), or rejects the conversion; explicit calls of
+a protocol's operator methods pass no keywords (`iface_kwcall`). A method read from a
+protocol's value is bound to the box, so `cmp2` and `coerce` reject its `==` and its
+conversion to another type, whose equality would compare the box (`IFACE_BOUND`); the loader
+finds a protocol class under an imported alias (`protocol_iterates`). Every protocol also has
+`__repr__`, `__str__` and `__bool__` entries,
+which printing and truth tests use. Operations that the program asks of a value's object but
+the protocol does not declare add entries of their own, keyed by the operation and the other
+operand's type: `format()`, `hash()`, `isinstance()` with given classes, and `==` or `!=` with
+a value of that type on either side. Each implementation's adapter compiles the operation on
+its object (`o == a0`, `hash(o)`); one whose other operand is itself a protocol's value
+dispatches on that value's table in turn, so the innermost comparison is between two concrete
+classes, with their own methods, reflection and identity fallback. Every such entry checks
+`None` at the call site, where the operation is `None`'s.
+
+Conversions only name a table. After the program's code is compiled, the final discovery
+loop compiles the adapters of the entries that calls of protocol methods use; an entry no
+call uses stays null. `Protocol[T]` bindings and the `Iterator[T]` and `Iterable[T]`
+interfaces are interface classes made per binding. The driver keeps their names across
+compilation passes, so a later pass recreates one that a join hint names before compiling
+code. Protocol classes have no struct layout and are never instantiated. Normalizing makes
+each Protocol class's interface, so a round from mark A takes them as made (`iface_copies`).
+A program with a Protocol whose methods iterate (`__iter__`, `__next__`, or an `Iterator` or
+`Iterable` annotation) has exception handling on from the start: a loop over its values catches
+the `StopIteration` of their tables' `__next__` entries.
 
 Strings retain UTF-8 storage: their header holds the byte length, cached dictionary hash,
 and cached code-point count plus one (zero means unknown), followed by the bytes at offset

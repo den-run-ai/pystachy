@@ -646,6 +646,17 @@ def check_bypass(p: Probe) -> None:
     built = p.launch("extension bypass", p.command + ["ext", str(source), "-o", str(extension)])
     p.check(built.status == 0 and extension.is_file() and "hit" not in built.events and bool(built.tools),
             "extension build did not bypass the program cache")
+    # A compilation that warns (a misspelt pragma) is not cached, so every run repeats the warning.
+    warned = p.source("warned", "# pystachy: dynamc-any\nprint(63)\n")
+    reference = p.oracle(warned)
+    for label in ("first warning run", "second warning run"):
+        result = p.run(label, warned)
+        p.check(result.status == reference.status and result.stdout == reference.stdout,
+                f"{label}: output/status differs")
+        p.check(b"warning: '# pystachy: dynamc-any'" in clean_stderr(result.stderr)[0],
+                f"{label}: no pragma warning")
+        p.check("bypass compiler warnings" in result.events and "hit" not in result.events,
+                f"{label}: a run that warned used the program cache: {result.events}")
 
 
 def elf_sections(data: bytes) -> set[bytes]:

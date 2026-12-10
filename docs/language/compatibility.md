@@ -214,6 +214,10 @@ applies. Bytes case methods remain ASCII-only.
 - **Reflection text:** runtime-name `getattr()` prints substitute addresses for
   method wrappers, builtin methods and static methods; there are no corresponding
   Python type/function objects. See [reflection](semantics.md#reflection).
+- **Protocol values of generators and files:** `repr()`, `str()` or `format()` (also an
+  f-string) of a generator or file held by a [protocol](typing.md#protocols-and-stored-interfaces)
+  value raises `NotImplementedError`; CPython prints its address. Pystachy prints neither type
+  directly.
 
 ### Errors and control flow
 
@@ -584,8 +588,11 @@ Other rejections:
   and [contextual results](typing.md#contextual-template-results).
 - **Type joins:** incompatible storage/return types, a joined union used where it is not
   accepted, `None` joined with an unfilled empty container, or a chain of joins longer than
-  the eight passes allow (the error names the union to annotate). Recursive calls must follow
-  the returns establishing the complete return type, including optionality.
+  the eight passes allow (the error names the union to annotate). Returns that a parameter's
+  literal argument chooses between compile once per literal instead
+  ([results chosen by literal arguments](typing.md#results-chosen-by-literal-arguments)).
+  Recursive calls must follow the returns establishing the complete return type, including
+  optionality.
   See [inferred unions](typing.md#inferred-unions) and, for an `int` given where `float` is
   annotated, [`int` values in `float` locations](typing.md#int-values-in-float-locations).
 - **`None` specialization:** unsupported operations such as `p.upper()` or `p[0]`, even
@@ -765,9 +772,9 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
 [generic classes](typing.md#explicit-generic-classes).
 
 - **Type variables:** `ClassVar`, except `x: ClassVar[T] = value` in an ordinary module-level
-  class; `PathLike` outside a union with `str`; `TypeVar` outside template parameters
-  and returns, except bound class type variables; `TypeVarTuple` outside unpacking in tuple,
-  Callable or `*args`; unbound class type variables.
+  class; `PathLike` outside a union with `str`; unbound `TypeVar` in a local or
+  nested annotation (class and function-specialization bindings can supply it);
+  `TypeVarTuple` outside unpacking in tuple, Callable or `*args`; unbound class type variables.
 - **Generic classes:** `Generic[...]` alongside a base other than a generic base that takes its
   type variables; PEP 695 classes with bases, `ParamSpec` or multiple `TypeVarTuple`s; explicit
   `C[X]` with a `TypeVarTuple` or unannotated / variadic constructor parameters.
@@ -783,6 +790,18 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
   supported generic aliases, `Optional`, `Union`, `Callable`, `Tuple`, `Literal`, `Annotated`
   and single-type forms. Invalid forms (such as `Generic[T]` / `Concatenate[...]`) and invalid
   string expressions in `type` statements fail even when unused.
+- **Protocols:** attribute members, `*args` or `**kwargs`, `__init__`, protocol
+  inheritance, a protocol as a class's base, unannotated method parameters or results,
+  `TypeVarTuple` parameters; orderings, dict keys, set elements, list searches and sorts,
+  `id()`, `type()` and reflection of protocol values, `isinstance()` of one with a builtin type,
+  and `==` or `!=` where two implementations' classes do not compare; conversions between
+  protocols and to or from dynamic `Any`; a closed union's, function's or `Callable`'s value
+  as an implementation; an implementation whose called method takes the protocol's parameters
+  under other names, kinds or defaults (a builtin type's method: unless they are
+  positional-only, without defaults), keyword arguments in an explicit call of a protocol's
+  operator method, and `==`, `!=` or a conversion to `object`, `Any` or a `Callable` (such as
+  a `Callable` parameter) of a method read from a protocol value (a lambda that calls it
+  converts). See [stored interfaces](typing.md#protocols-and-stored-interfaces).
 - **Dynamic `Any`:** typed mutable containers other than the supported native `list[int]`
   boundary becoming `Any`, unimplemented prototype operations,
   runtime `**` expansion of native dictionaries with non-str keys, or None-first storage

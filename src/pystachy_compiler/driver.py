@@ -6,7 +6,7 @@ import tempfile
 import time
 from typing import Callable, TypeVar, overload
 from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_cache
-from src.pystachy_compiler.diagnostics import DYNPRAGMA, FORCEDYN, MAXNEST, RAW, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, Rejoin, Untried, fail
+from src.pystachy_compiler.diagnostics import DYNPRAGMA, FORCEDYN, LISTSTUBS, MAXNEST, PRAGMAWARNED, STUBS, RAW, WARNED, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text
 from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
@@ -73,6 +73,7 @@ COMPILER_SOURCES: list[str] = [
     'src/pystachy_compiler/callbacks.py',
     'src/pystachy_compiler/generators.py',
     'src/pystachy_compiler/gen.py',
+    'src/pystachy_compiler/interfaces.py',
     'src/pystachy_compiler/ir.py',
     'src/pystachy_compiler/ircheck.py',
     'src/pystachy_compiler/lexer.py',
@@ -135,6 +136,10 @@ class Facts:
         self.hierarchies: dict[str, bool] = {}
         # (the specializations of subclasses whose own __init__ is a template that code made: Gen.tlate)
         self.tlate: dict[str, list[str]] = {}
+        # (the interfaces of generic Protocols' type arguments that attempts made, and their names,
+        # which a join they found may name: Gen.ifspecs, interfaces.py; learned, as hints are, so
+        # that an attempt that learned nothing compiles as the one before)
+        self.ifspecs: dict[str, list[str]] = {}
         # The files of modules that opt in to dynamic Any whose classes are read as class boxes, not
         # as typed class objects (Gen.class_value_static): each one whose typed reads an attempt did
         # not compile with (ClassBoxes), after which the program is compiled from the start, as if
@@ -143,6 +148,10 @@ class Facts:
         # (an attempt with the hierarchies that admit_named_hierarchies admitted failed: the
         # program is compiled from the start without them, admitting at first use as before)
         self.noadmit = False
+        # The templates whose instances are compiled for each call's literal arguments of the
+        # parameters named (Gen.selectors): an attempt whose only other outcome was an error added
+        # one (NeedSelectors), and each attempt after it keeps them, as it keeps the joins found
+        self.selectors: dict[str, str] = {}
 
     def inferred(self) -> None:
         # forget what earlier attempts inferred under choices that have since changed
@@ -154,6 +163,8 @@ class Facts:
     def learn(self, g: Gen, retry: Rejoin) -> None:
         # what retry, which ended g's attempt, adds (the next attempt reuses the load: what the
         # loader reads changes only while loading, load_program, and where a trial ends)
+        for k in g.ifspecs:
+            self.ifspecs[k] = g.ifspecs[k]  # (kept as hierarchies and tlate are, which may name one)
         if isinstance(retry, NeedHierarchy):
             # Class-template instances may now be nominal classes. Recompute joins
             # and declined dynamic adapters against those layouts; only the monotone
@@ -164,6 +175,8 @@ class Facts:
             for index in g.clsused:
                 self.clsany[index] = True
             self.inferred()
+        elif isinstance(retry, NeedSelectors):
+            pass  # (g.selectors, these facts' own, has the templates it added: no join is counted)
         else:
             for k in g.newhints:
                 self.hints[k] = g.newhints[k]
@@ -182,7 +195,9 @@ class Facts:
         self.inferred()
         self.hierarchies = {}
         self.tlate = {}
+        self.ifspecs = {}
         self.clsany = {}
+        self.selectors = {}
 
     def untried(self) -> None:
         # A failed optional-import handler attempt: the next compiles from the start keeping none;
@@ -192,7 +207,9 @@ class Facts:
         self.inferred()
         self.hierarchies = {}
         self.tlate = {}
+        self.ifspecs = {}
         self.clsany = {}
+        self.selectors = {}
 
 
 def load_program(facts: Facts, dirs: list[str], ext: str, target: str, path: str, src: str) -> list[Mod]:
@@ -243,6 +260,8 @@ def attempt_gen(facts: Facts, dirs: list[str], ext: str) -> Gen:
     g.xwant = facts.xwant
     g.hierarchies = facts.hierarchies
     g.tlate = facts.tlate
+    g.selectors = facts.selectors
+    g.ifspecs = dict(facts.ifspecs)
     g.final = facts.passes >= JOINS
     g.clsany = facts.clsany
     g.noadmit = facts.noadmit
@@ -291,6 +310,9 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # program that compiles without it compiles as before.
     fallback = os.getenv("PYSTACHY_DYNAMIC_ANY_FALLBACK", "") == "1"
     FORCEDYN.clear()
+    STUBS.clear()
+    PRAGMAWARNED.clear()  # (each misplaced or misspelt pragma warns once a compilation)
+    WARNED[0] = False
     # PYSTACHY_OPT_IN: opt-ins for every module of the program, as if its source began with their
     # comments (diagnostics.OPTIN, Loader.pragmas, #1208)
     bad = diagnostics.opt_in_setting(os.getenv("PYSTACHY_OPT_IN", ""))
@@ -337,7 +359,12 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             diagnostics.FALLBACK = fallback  # (the program's code; not its load, nor a backend's)
             # Alternate backends take the finalized IR before LLVM consumes its
             # bodies. Keep their optional LLVM fallback inside the same retry scope.
-            if backend is None:
+            if backend is None and LISTSTUBS[0]:
+                # (check --stubs: the finished program's stubs, from its IR before LLVM lowers it)
+                g.typed_program(mods)
+                diagnostics.FALLBACK = False
+                result = "".join([line + "\n" for line in stub_lines(g)])
+            elif backend is None:
                 result = g.program(mods)
                 diagnostics.FALLBACK = False
             else:
@@ -1011,6 +1038,7 @@ def print_usage(err: bool) -> None:
         "                    [--target-platform wasi] fold platform tests for a Wasm program",
         "       pystachy check FILE.py           only parse it, with the checks CPython makes before running it",
         "                    [--semantic]       also compile it as ir does, without LLVM, and report its first error",
+        "                    [--stubs]          as --semantic, and list where it raises NotImplementedError for code it could not compile",
         "       pystachy rt runtime.py [-o OUT.ll] emit the LLVM IR of the runtime's part written in the subset",
         "       pystachy doctor                  report the LLVM toolchain and runtime cache",
         "       pystachy --version               show version and source commit",
@@ -1070,6 +1098,38 @@ def ir_options(argv: list[str]) -> tuple[list[str], str]:
     return kept, target
 
 
+def stub_lines(g: Gen) -> list[str]:
+    # check --stubs: each place where the finished program raises a NotImplementedError that the
+    # compiler made in place of an operation it could not compile (diagnostics.STUBS), as
+    # "FILE:LINE: note: ...", by file and line, once each. A guard's message is its check's (the
+    # function's raise block for it, placed at its end, is not listed); a raise statement's is no stub
+    at: dict[int, list[str]] = {}
+    for fn in g.fns:
+        cold: dict[str, bool] = {}
+        for key in fn.cold:
+            cold[fn.cold[key]] = True
+        for b in fn.blocks:
+            for i in b.code:
+                msg = "-"
+                if i.op == "raise" and i.s == "NotImplementedError" and b.label not in cold:
+                    v = i.a[1].v
+                    msg = g.strvals[int(v[3:])] if v.startswith("@s.") else ""
+                elif i.op == "check" and i.s.startswith("NotImplementedError: "):
+                    msg = i.s[21:]
+                if msg == "-" or diagnostics.stub_key(i.line, msg) not in STUBS:
+                    continue
+                if i.line not in at:
+                    at[i.line] = []
+                if msg not in at[i.line]:
+                    at[i.line].append(msg)
+    out: list[str] = []
+    for line in sorted(at):
+        for msg in sorted(at[line]):
+            shown = msg if msg != "" else "(its message is made where it runs)"
+            out.append(f"{diagnostics.where(line)}: note: raises NotImplementedError where it runs: {shown}")
+    return out
+
+
 def ignored_arguments(cmd: str, args: list[str]) -> None:
     # arguments that a compiling command does not use: a warning, not an error, since those command
     # lines worked before (#409)
@@ -1126,7 +1186,8 @@ def main() -> None:
     # check --semantic FILE.py, as check FILE.py --semantic (where no file is named --semantic: before,
     # that one was checked)
     semantic = False
-    if len(argv) >= 3 and argv[1] == "check" and argv[2] == "--semantic" and not os.path.exists(argv[2]):
+    while len(argv) >= 3 and argv[1] == "check" and (argv[2] == "--semantic" or argv[2] == "--stubs") and not os.path.exists(argv[2]):
+        LISTSTUBS[0] = LISTSTUBS[0] or argv[2] == "--stubs"
         argv = argv[:2] + argv[3:]
         semantic = True
     known_cmd = len(argv) >= 2 and (argv[1] == "run" or argv[1] == "build" or argv[1] == "ext" or argv[1] == "ir" or argv[1] == "check" or argv[1] == "rt")
@@ -1189,10 +1250,13 @@ def main() -> None:
         # entry at the next function's address. GCC 8's unwinder then misses its handler.
         jitflags = " -profile-guided-section-prefix=false -trap-unreachable"
     if cmd == "check":
-        extra = [a for a in argv[3:] if a != "--semantic"]
+        extra = [a for a in argv[3:] if a != "--semantic" and a != "--stubs"]
         ignored_arguments(cmd, extra)
         # --semantic: on to the frontend below, which stops once the program is compiled (#261);
-        # without it, only the parse, as CPython makes before running a file
+        # without it, only the parse, as CPython makes before running a file. --stubs compiles it
+        # as --semantic does and lists where it raises a NotImplementedError the compiler made in
+        # place of an operation it could not compile (stub_lines)
+        LISTSTUBS[0] = LISTSTUBS[0] or "--stubs" in argv[3:]
         semantic = semantic or len(extra) < len(argv) - 3
         if not semantic:
             f = open(diagnostics.SRC, "r", encoding=RAW)
@@ -1247,7 +1311,9 @@ def main() -> None:
     ir = compile_program(diagnostics.SRC, f.read(), dirs, ext, None, target)
     timing_end("program.frontend", frontend)
     f.close()
-    if cmd == "check":  # (--semantic: what ir would emit is valid; no LLVM, no output)
+    if cmd == "check":  # (--semantic: what ir would emit is valid; no LLVM, no output but --stubs')
+        if LISTSTUBS[0]:
+            print(ir, end="")
         timing_end("driver.total", total)
         return
     # a program that opts in to neither dynamic Any nor promoting ints, and stores no value annotated
@@ -1275,6 +1341,10 @@ def main() -> None:
     embed = "python" in LIBS  # (lib/pyobj.py: pyembed.c is linked in, which ends the CPython it starts)
     if pcroot != "" and (len(LIBS) > 0 or len(LINKDL) > 0):
         cached_run.trace("bypass external native libraries")
+        program_cache.stop()
+        pcroot = ""
+    if pcroot != "" and diagnostics.WARNED[0]:
+        cached_run.trace("bypass compiler warnings")  # (a cached run would not repeat them)
         program_cache.stop()
         pcroot = ""
     for i in range(len(LIBS)):

@@ -3,7 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.utils import is_union, unionnames
 from src.pystachy_compiler.bigints import narrows
 from src.pystachy_compiler import diagnostics
-from src.pystachy_compiler.diagnostics import ClassBoxes, NeedHierarchy, Rejoin, fail, int_lists
+from src.pystachy_compiler.diagnostics import LISTSTUBS, STUBS, ClassBoxes, NeedHierarchy, NeedSelectors, Rejoin, fail, int_lists, stub_key
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.ircheck import CONSTRAINT_PARTS, held_none, native_type, placeholder, ref_type, value_view
 from src.pystachy_compiler.ir import slot_register
@@ -45,7 +45,9 @@ from src.pystachy_compiler.utils import (
 )
 
 
-def gen_err(self, msg: str) -> None:
+def gen_err(self, msg: str, marks: dict[str, str] | None = None) -> None:
+    # marks: the selectors that compiling the program again with may avoid this error, which no
+    # other retry below explains (templates.py's selector_fail)
     said = msg  # (as a declaration's deferred error spells it: bad_declaration)
     if self.xtry != "":
         # A comparison specialization may decline on the next pass. An unsupported
@@ -87,6 +89,15 @@ def gen_err(self, msg: str) -> None:
             raise Rejoin()
     if self.wanted_here > 0:
         raise Rejoin()  # (or of narrowings that a function's error asked for where it was compiled: wanted_at)
+    if marks is not None and len(marks) > 0 and not diagnostics.TRIAL and not self.rtmode:
+        # (a template whose returns join to no type, where its parameters' literal arguments may
+        # choose which run: the next pass compiles an instance for each call's literals, whose
+        # error, if any, is reported then. Not in a pass that keeps optional imports' except
+        # clauses (TRIAL), whose errors start the program again without them, as before)
+        self.fact_read("selectors")
+        for key in marks:
+            self.selectors[key] = marks[key]
+        raise NeedSelectors()
     if len(self.making) > 0:
         # an error in a template's function: say which call made it compile
         for i in range(len(self.making) - 1, -1, -1):
@@ -1185,6 +1196,8 @@ def gen_guard(self, bad: str, msg: str) -> None:
     # With line tables, one per line too, after a newline in the key, so that a traceback shows the
     # line that failed (Gen.function_body)
     key = msg if self.handler == "" else f"{self.handler} {msg}"
+    if LISTSTUBS[0] and msg.startswith("NotImplementedError: "):
+        STUBS[stub_key(self.line, msg[21:])] = True  # (check --stubs: gen_raise_)
     if self.source_lines.enabled:
         key = f"{key}\n{self.line}"
     if key not in self.fn.cold:
@@ -1205,6 +1218,14 @@ def gen_primitive(self, name: str, vals: list[Val]) -> Val:
     # runtime.py's _rt.<name>(...): see RTL
     if name not in RTL:
         self.err(f"_rt.{name} is not a runtime primitive")
+    if name == "call":
+        # call(f, a, ...): an icall of the code at f with the ints, whose effects are any (Gen.opfx)
+        if len(vals) < 1 or len(vals) > 9 or vals[0].t != RTPTR or any(v.t != "int" for v in vals[1:]):
+            self.err(f"_rt.call() takes (_rt.Ptr, and up to eight ints), not ({', '.join(['_rt.Ptr' if v.t == RTPTR else typestr(v.t) for v in vals])})")
+        c = Ins("icall", "int", "")
+        c.a = list(vals)
+        self.put(c, 1)
+        return Val(tmpname(c.r[0]), "int")
     sig = RTL[name].split(":")
     want = sig[0].split(",") if sig[0] != "" else []
     fits = len(want) == len(vals)
@@ -1215,6 +1236,31 @@ def gen_primitive(self, name: str, vals: list[Val]) -> Val:
     if not fits:
         self.err(f"_rt.{name}() takes ({sig[0].replace(',', ', ').replace('ref', 'a reference').replace(RTPTR, '_rt.Ptr')}), not ({', '.join([typestr(v.t) for v in vals])})")
     a = [v.v for v in vals]
+    if name == "static" or name == "fn":
+        lit = a[0][5:] if a[0].startswith("@rec.") else ""
+        if name == "fn":
+            # fn(name): the address of runtime.py's exported function of that name, as C's &f, for C
+            # code that calls it with its own signature (the unwinder calls an action as void (*)(void *))
+            if lit not in self.rtdefs:
+                self.err("_rt.fn() takes the name of a function that runtime.py defines and exports (pys_*), as a str literal")
+            return Val(self.rtdefs[lit].ll, RTPTR)
+        # static("name", n): n words of the module's own storage (Data "static"), zero at the start,
+        # as runtime.c's static I x[n]: each function naming it shares them, with that count
+        ok = lit != "" and not ("0" <= lit[0] and lit[0] <= "9")
+        for ch in lit:
+            ok = ok and (ch == "_" or ("a" <= ch and ch <= "z") or ("A" <= ch and ch <= "Z") or ("0" <= ch and ch <= "9"))
+        nwords = int(a[1]) if a[1].isdigit() and len(a[1]) <= 6 else 0
+        if not ok or nwords < 1 or nwords > 65536:
+            self.err("_rt.static() takes the static's name, an identifier, as a str literal, and its count of words, from 1 to 65536, as an int literal")
+        g = "@rt.static." + lit
+        for sd in self.consts:
+            if sd.kind == "static" and sd.name == g and sd.text != str(nwords):
+                self.err(f"_rt.static(): '{lit}' is {sd.text} words where another function names it")
+        if not any(sd.kind == "static" and sd.name == g for sd in self.consts):
+            sd = Data("static", g)
+            sd.text = str(nwords)
+            self.consts.append(sd)
+        return Val(g, RTPTR)
     if name in ("nil", "ptr", "addr", "ref", "as_str", "word", "put", "byte_at", "put_byte", "i32_at", "put_i32", "at", "offset",
                 "get", "set", "getp", "setp", "field", "sizeof", "move", "cpy", "fill", "cmp", "local", "words"):
         return machine_primitive(self, name, vals)
@@ -1519,8 +1565,9 @@ def gen_convert_at(self, v: Val, t: str, label: str) -> Val:
 
 def gen_converts(self, a: str, b: str) -> bool:
     # does a value of type a take code to be one of type b (convert_in): also a runtime-length
-    # tuple whose items each become a box (coerce's pys_vtuple_box), which a join of tuples makes
-    return self.boxes(a, b) or (is_sopt(a) and b == unopt(a)) or (b == "int+" and a == "int") or (is_vtuple(a) and is_vtuple(unopt(b)) and is_sopt(targs(unopt(b))[0]) and targs(a)[0] == unopt(targs(unopt(b))[0]))
+    # tuple whose items each become a box (coerce's pys_vtuple_box), which a join of tuples makes;
+    # and an object as a value of an interface, its box (interfaces.py)
+    return self.boxes(a, b) or (is_sopt(a) and b == unopt(a)) or (b == "int+" and a == "int") or (is_vtuple(a) and is_vtuple(unopt(b)) and is_sopt(targs(unopt(b))[0]) and targs(a)[0] == unopt(targs(unopt(b))[0])) or (self.is_iface(b) and a != b and a != "None" and not self.is_iface(a) and self.iface_impl(a) == "")
 
 def gen_boxes(self, a: str, b: str) -> bool:
     # is a value of type a one of type b once boxed: an int as an int | None, a member as a

@@ -1351,6 +1351,54 @@ def defines(n: Node, name: str) -> bool:
     return False
 
 
+def protocol_iterates(body: Node) -> bool:
+    # does module body declare a Protocol class whose methods iterate (an __iter__ or __next__,
+    # or an Iterator or Iterable annotation): the tables of its interface call iter() of builtin
+    # containers, whose iterators lib's module makes (interfaces.py). The names an import binds
+    # to these (from typing import Protocol as P) count too: a false True only loads the module
+    names: dict[str, str] = {"Protocol": "Protocol", "Iterator": "Iterator", "Iterable": "Iterable"}
+    typing_aliases(body, names)
+    iters = [k for k in names if names[k] != "Protocol"]
+    for st in body.kids:
+        if st.kind != "subclass" or not any([protocol_named(b, names) for b in st.kids[1:]]):
+            continue
+        if defines(st.kids[0], "__iter__") or defines(st.kids[0], "__next__") or mentions(st.kids[0], iters) or iter_named(st.kids[0]):
+            return True
+    return False
+
+
+def typing_aliases(n: Node, out: dict[str, str]) -> None:
+    # the names that code n's from-imports bind to Protocol, Iterator or Iterable of typing,
+    # typing_extensions or collections.abc (also in its functions), to that name
+    if n.kind == "import" and n.s == "from":
+        for a in n.kids:
+            mod = a.kids[1].s
+            x = a.kids[0].s[len(mod) + 1 :]
+            if (mod == "typing" or mod == "typing_extensions" or mod == "collections.abc") and (x == "Protocol" or x == "Iterator" or x == "Iterable"):
+                out[a.s] = x
+    for k in n.kids:
+        typing_aliases(k, out)
+
+
+def iter_named(n: Node) -> bool:
+    # does code n name Iterator or Iterable as a module's attribute (typing.Iterator[int]) or in
+    # a string annotation
+    if (n.kind == "attr" and (n.s == "Iterator" or n.s == "Iterable")) or (n.kind == "str" and ("Iterator" in n.s or "Iterable" in n.s)):
+        return True
+    for k in n.kids:
+        if iter_named(k):
+            return True
+    return False
+
+
+def protocol_named(b: Node, names: dict[str, str]) -> bool:
+    # does base b name Protocol, also subscripted (Protocol[T], typing.Protocol), or a name an
+    # import binds to it (names: typing_aliases')
+    if b.kind == "index":
+        b = b.kids[0]
+    return (b.kind == "name" and b.s in names and names[b.s] == "Protocol") or (b.kind == "attr" and b.s == "Protocol")
+
+
 def name_nodes(n: Node, out: dict[str, bool]) -> None:
     # the names of every name node in n
     if n.kind == "name":

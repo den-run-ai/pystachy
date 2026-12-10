@@ -100,6 +100,7 @@ class Heap:
 
     def __init__(self, records):
         self.records = {name: spec.split() for name, spec in records.items()}
+        self.module = None  # (runtime.py, loaded, whose functions _rt.fn names: CSide.install)
         self.reset()
 
     def reset(self):
@@ -110,6 +111,9 @@ class Heap:
         self.next = 0x10000
         self.strs = {}
         self.allocated = 0
+        self.code = {}  # (an address that _rt.call calls -> the Python function a test put there)
+        self.statics = {}  # (runtime.py's statics, _rt.static: name -> its word)
+        self.fns = {}  # (and the addresses of its functions, _rt.fn: name -> the address)
 
     # ---- addresses
     def P(self, addr):
@@ -153,6 +157,12 @@ class Heap:
         self.bases.append(base)
         self.blocks[base] = b
         return base
+
+    def function(self, fn, name):
+        # the address of a function for _rt.call: a static word of its own, as code is in no allocation
+        base = self.static([0], name)
+        self.code[base] = fn
+        return self.P(base)
 
     def block(self, addr, n, what):
         if n < 0:
@@ -394,9 +404,32 @@ def primitives(heap):
     def null(x):
         return x is None or (isinstance(x, Ptr) and x.addr == 0)
 
+    def static(name, n):
+        # n words of runtime.py's own, zero at first, which each function naming them shares
+        if name not in heap.statics:
+            heap.statics[name] = heap.P(heap.static([0] * n, "static " + name))
+        return heap.statics[name]
+
+    def fn(name):
+        # the address of runtime.py's function name, which C code calls (an unwind action)
+        if not name.startswith("pys_") or heap.module is None or not callable(getattr(heap.module, name, None)):
+            raise Fault(f"_rt.fn of {name!r}, which runtime.py does not define")
+        if name not in heap.fns:
+            heap.fns[name] = heap.function(getattr(heap.module, name), name)
+        return heap.fns[name]
+
+    def call(f, *args):
+        # the code at f, which runtime.py calls with ints as C calls an I (*)(I, ...)
+        fn = heap.code.get(heap.of(f))
+        if fn is None:
+            raise Fault(f"_rt.call of {heap.of(f):#x}, which holds no function")
+        if len(args) > 8 or not all(type(a) is int for a in args):
+            raise Fault(f"_rt.call with {args!r}: up to eight ints")
+        return signed(fn(*args))
+
     out = dict(nil=nil, ptr=ptr, addr=addr, ref=ref, as_str=as_str, word=word, put=put, byte_at=byte_at, put_byte=put_byte,
                i32_at=i32_at, put_i32=put_i32, at=at, offset=offset, get=get, getp=getp, setp=setp, field=field, sizeof=sizeof,
-               move=move, cpy=cpy, fill=fill, cmp=cmp, null=null, local=local, words=words)
+               move=move, cpy=cpy, fill=fill, cmp=cmp, null=null, local=local, words=words, call=call, static=static, fn=fn)
     out["set"] = set_
     return out
 
@@ -492,7 +525,6 @@ class CSide:
         self.empty_atomic = h.static([0], "empty_atomic")
         self.empty_inline = h.static([0], "empty_inline")
         self.empty_ids = {k: h.static([k], "empty_identity") for k in (1, 2, 3, 9, 10)}
-        self.utf8_rows = None
         self.boxes = {}
         self.on_eq = None
         self.objs = {}   # an object's address: the CPython object that is its element or key
@@ -503,6 +535,9 @@ class CSide:
         self.keyeqs = 0  # the keys that the dict probes compared by the walks (DICT_KEYEQ)
         self.generic_hashes = 0  # and the keys hashed by their class (DICT_HASH_GENERIC)
         self.dtypes = {}  # the DynTypes of the boxes that rtcheck makes, made at their first use
+        self.eh = 1      # the program has try or with (pys_rt_eh)
+        self.unwind = []  # the unwind actions registered: (the code's address, its argument)
+        self.pushed = 0  # (and how many were ever)
 
     # ---- raw words
     def w(self, addr):
@@ -544,12 +579,6 @@ class CSide:
     def pys_rt_empty_identity(self, kind):
         return self.heap.P(self.empty_identity(kind))
 
-    def pys_rt_utf8_rows(self):
-        # runtime.c's table of runtime.py's pys_rt_utf8_row, made at its first use
-        if self.utf8_rows is None:
-            self.utf8_rows = self.heap.static([self.rt.pys_rt_utf8_row(b) for b in range(256)], "utf8_rows")
-        return self.heap.P(self.utf8_rows)
-
     def pys_rt_atomic_items(self, a):
         addr = self.heap.of(a)
         if addr == self.empty_atomic:
@@ -571,45 +600,6 @@ class CSide:
 
     def pys_rt_list_box(self, value, kind):
         return self.list_box(value, kind)
-
-    def big_list(self, l):
-        ids = self.w(l + self.IDS)
-        return int(ids != 0 and self.w(ids) & 3 == 3)
-
-    def pys_rt_big_list(self, l):
-        return self.big_list(self.heap.of(l))
-
-    def list_identity(self, l, kind):
-        # runtime.c's pys_list_identity and list_identity_slow
-        ids = self.w(l + self.IDS)
-        if ids != 0 and not self.w(ids) & 4 and not (kind & 3 == 1 and self.big_list(l)):
-            return
-        if not self.opt:
-            raise Fault("list_identity_slow in a program that does not opt in")
-        n = self.w(l + self.LEN)
-        cap = self.w(l + self.CAP)
-        if self.big_list(l) and kind & 3 == 1:
-            if cap == 0:
-                self.put(l + self.IDS, self.empty_ids[1])
-                return
-            a = self.w(l + self.A)
-            for i in range(n):
-                m = self.w(ids + 8 * (i + 1)) if self.w(a + 8 * i) == MIN else 0
-                self.put(ids + 8 * (i + 1), self.box(("big", m) if m else self.w(a + 8 * i)))
-            self.put(ids, 1)
-            return
-        if ids == 0:
-            ids = self.heap.new((cap + 1) * 8, "scan", "ids")
-            self.put(ids, kind & 11)
-            self.put(l + self.IDS, ids)
-        a = self.w(l + self.A)
-        for i in range(n):
-            if self.w(ids + 8 * (i + 1)) == 0:
-                self.put(ids + 8 * (i + 1), self.list_box(self.w(a + 8 * i), self.w(ids)))
-        self.put(ids, self.w(ids) & 11)
-
-    def pys_list_identity(self, l, kind):
-        self.list_identity(self.heap.of(l), kind)
 
     # ---- what the searches and the promoting ints' companions call
     def text(self, addr):
@@ -835,12 +825,6 @@ class CSide:
     def pys_str_float(self, x):
         return self.heap_str(repr(x))
 
-    def pys_rt_byte1(self, c):
-        return self.heap.as_str(self.heap.new_str(bytes([c]), 2))
-
-    def pys_rt_str0(self):
-        return self.heap.as_str(self.heap.new_str(b"", 1))
-
     def pys_rt_ord_error(self, n):
         raise TypeError(f"ord() expected a character, but string of length {n} found")
 
@@ -931,15 +915,6 @@ class CSide:
     def pys_rt_dyn_native(self, o):
         return 0  # (the model's lists of Any values hold boxes: it has no native list[int] boxes)
 
-    def pys_list_get_identity(self, l, i, kind):
-        raise Fault("the model has no dynamic values")
-
-    def pys_list_set_identity(self, l, i, v, box, kind):
-        raise Fault("the model has no dynamic values")
-
-    def pys_list_append_identity(self, l, v, box, kind):
-        raise Fault("the model has no dynamic values")
-
     def pys_rt_dyn_type_error(self, m, s, x):
         # runtime.c's TypeErrors that name box x's type, formatted without allocating
         name = self.text(self.w(self.w(self.heap.of(x)) + 16))
@@ -1022,6 +997,27 @@ class CSide:
     def pys_ffloordiv(self, a, b):
         return a // b
 
+    def pys_rt_eh(self):
+        return self.eh
+
+    def pys_unwind_push(self, fn, arg):
+        if self.heap.of(fn) not in self.heap.code:
+            raise Fault(f"an unwind action at {self.heap.of(fn):#x}, which holds no function")
+        self.unwind.append((self.heap.of(fn), arg))
+        self.pushed += 1
+
+    def pys_unwind_pop(self):
+        if not self.unwind:
+            raise Fault("pys_unwind_pop with no unwind action")
+        self.unwind.pop()
+
+    def unwind_to(self, mark):
+        # what a try whose mark is mark runs when a raise reaches it: the actions since, the latest
+        # first, each popped before it runs (runtime.c's unwind_to)
+        while len(self.unwind) > mark:
+            at, arg = self.unwind.pop()
+            self.heap.code[at](arg)
+
     def pys_fmod(self, a, b):
         return a % b
 
@@ -1029,9 +1025,9 @@ class CSide:
         return round(x, n)
 
     NAMES = ("pys_alloc pys_alloc_atomic pys_rt_raw pys_rt_oom pys_rt_opt_in pys_rt_empty_list pys_rt_empty_atomic "
-             "pys_rt_empty_inline pys_rt_empty_identity pys_rt_utf8_rows pys_rt_atomic_items pys_rt_list_box pys_rt_big_list "
-             "pys_list_identity pys_rt_not_in_list pys_dyn_big pys_dyn_big_ptr "
-             "pys_repr_enter pys_repr_leave pys_obj_eq pys_obj_cmp pys_obj_repr pys_str pys_str_float pys_rt_byte1 pys_rt_str0 pys_rt_ord_error "
+             "pys_rt_empty_inline pys_rt_empty_identity pys_rt_atomic_items pys_rt_list_box "
+             "pys_rt_not_in_list pys_dyn_big pys_dyn_big_ptr "
+             "pys_repr_enter pys_repr_leave pys_obj_eq pys_obj_cmp pys_obj_repr pys_str pys_str_float pys_rt_ord_error "
              "pys_rt_printable pys_rt_mpz_digits pys_rt_mpz_cmp_float pys_rt_rec_deep pys_rt_digits_deep "
              "pys_rt_raise_args "
              "pys_rt_order_error pys_rt_eq_probe "
@@ -1039,18 +1035,18 @@ class CSide:
              "pys_big_box pys_rt_dict_keyerr pys_rt_keyeq_probe pys_rt_hash_generic_probe pys_dyn_role_isa "
              "pys_rt_dyntype_bigint pys_rt_dyntype_int pys_rt_dyntype_bool "
              "pys_dyn_int pys_dyn_ref pys_rt_dyntype_str pys_rt_dyntype_list pys_rt_dyntype_tuple "
-             "pys_rt_dyntype_intlist pys_rt_dyn_none pys_rt_dyn_native pys_list_get_identity "
-             "pys_list_set_identity pys_list_append_identity "
+             "pys_rt_dyntype_intlist pys_rt_dyn_none pys_rt_dyn_native "
              "pys_rt_dyn_type_error pys_rt_dyniter_new pys_rt_dyntype_iter pys_rt_dyn_user_iter pys_rt_dyn_user_next pys_rt_dyn_user_len "
              "pys_rt_dyn_call_text "
              "pys_float_str "
              "pys_dyn_float pys_rt_dyntype_dict pys_rt_dyn_bool pys_fpow pys_ffloordiv pys_fmod pys_round_n "
              "pys_mpz_binop pys_mpz_unary pys_mpz_shift pys_mpz_pow pys_mpz_bit_length pys_mpz_from_int "
-             "pys_mpz_from_str pys_mpz_str").split()
+             "pys_mpz_from_str pys_mpz_str pys_rt_eh pys_unwind_push pys_unwind_pop").split()
 
     def install(self, module):
         # give module (runtime.py, loaded) these in place of its declarations
         self.rt = module
+        self.heap.module = module
         for name in self.NAMES:
             if not hasattr(module, name):
                 raise Fault(f"runtime.py declares no {name}")

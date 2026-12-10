@@ -9,6 +9,8 @@ import unittest
 
 import check_lean_companion as companion
 
+# list_identity_slow's allocation of the materialized array (big_companion makes one alike)
+IDENTITY_ALLOCATION = 'ids = pys_alloc((_rt.get(l, "List.cap") + 1) * 8)\n        _rt.put(ids, 0, kind & 11)'
 CANDIDATE = {"schema_version": 2, "header_words": 4, "header_scanned": True,
              "store_word": 3, "read_word": 3, "array_scanned": True, "prefix_words": 1,
              "store_offset": 1, "read_offset": 1,
@@ -34,6 +36,7 @@ class RuntimeCompanionTests(unittest.TestCase):
         cls.candidate = companion.normalize_runtime(cls.runtime)
 
     def changed(self, old, new):
+        # (runtime.c lays out the List header)
         self.assertIn(old, self.source)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "runtime.c"
@@ -43,7 +46,7 @@ class RuntimeCompanionTests(unittest.TestCase):
             return companion.normalize_runtime(path)
 
     def changed_py(self, old, new):
-        # the constructor, growth and slice copy are runtime.py's: the same control on its source
+        # the companion's functions are runtime.py's: the same control on its source
         self.assertEqual(self.python.count(old), 1, old)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "runtime.py"
@@ -59,9 +62,8 @@ class RuntimeCompanionTests(unittest.TestCase):
 
     @unittest.skipUnless(companion.CHECKER.is_file(), "build the Lean companion checker")
     def test_each_atomic_allocation_loses_a_required_edge(self):
-        allocation = "pys_alloc((l->cap + 1) * sizeof(I))"
-        self.assertFalse(companion.checked(self.changed(allocation, allocation.replace("pys_alloc(", "pys_alloc_atomic("))))
-        for allocation in ('pys_alloc(_rt.sizeof("List") + 32)', 'pys_alloc(_rt.sizeof("List") - 1)', "pys_alloc((c + 1) * 8)"):
+        for allocation in ('pys_alloc(_rt.sizeof("List") + 32)', 'pys_alloc(_rt.sizeof("List") - 1)', "pys_alloc((c + 1) * 8)",
+                           IDENTITY_ALLOCATION):
             with self.subTest(allocation=allocation):
                 changed = self.changed_py(allocation, allocation.replace("pys_alloc(", "pys_alloc_atomic("))
                 self.assertFalse(companion.checked(changed))
@@ -69,39 +71,41 @@ class RuntimeCompanionTests(unittest.TestCase):
     def test_each_atomic_allocation_changes_the_derived_edge(self):
         # (without the Lean checker: the fact that it would reject is the one derived)
         for allocation, key in (('pys_alloc(_rt.sizeof("List") + 32)', "header_scanned"), ('pys_alloc(_rt.sizeof("List") - 1)', "header_scanned"),
-                                ("pys_alloc((c + 1) * 8)", "growth")):
+                                ("pys_alloc((c + 1) * 8)", "growth"), (IDENTITY_ALLOCATION, "array")):
             with self.subTest(allocation=allocation):
                 changed = self.changed_py(allocation, allocation.replace("pys_alloc(", "pys_alloc_atomic("))
                 expected = copy.deepcopy(CANDIDATE)
                 if key == "growth":
                     expected["growth"]["array_scanned"] = False
+                elif key == "array":
+                    # (the materialized array, which the slice copy's target is too)
+                    expected["array_scanned"] = expected["slice"]["array_scanned"] = False
                 else:
                     expected[key] = False
                 self.assertEqual(changed, expected)
 
     def test_missing_wrong_and_overwritten_attachment_fail_closed(self):
-        mask = 11 if "ids[0] = kind & 11; l->ids = ids;" in self.source else 3
-        prefix = f"ids[0] = kind & {mask};"
-        for replacement in (prefix, prefix + " l->a = ids;", prefix + " l->ids = ids + 1;",
-                            prefix + " l->ids = ids; l->ids = NULL;"):
-            with self.subTest(replacement=replacement), self.assertRaises(ValueError):
-                self.changed(prefix + " l->ids = ids;", replacement)
+        prefix = "        _rt.put(ids, 0, kind & 11)\n"
+        attached = '        _rt.setp(l, "List.ids", ids)\n'
+        for replacement in (prefix, prefix + '        _rt.setp(l, "List.a", ids)\n',
+                            prefix + '        _rt.setp(l, "List.ids", _rt.at(ids, 1))\n',
+                            prefix + attached + '        _rt.setp(l, "List.ids", _rt.nil())\n'):
+            with self.subTest(replacement=replacement), self.assertRaisesRegex(ValueError, "unsupported companion function shape: list_identity_slow"):
+                self.changed_py(prefix + attached, replacement)
 
     def test_changed_extent_and_identity_stores_fail_closed(self):
+        store = '    _rt.put(_rt.getp(l, "List.ids"), i + 1, _rt.addr(box))\n    _rt.put(_rt.getp(l, "List.a"), i, v)\n'
+        read = '    pys_list_identity(l, kind)\n    return _rt.ptr(_rt.word(_rt.getp(l, "List.ids"), i + 1))\n'
         for old, new in (
-                ("I *ids = pys_alloc((l->cap + 1) * sizeof(I));", "I *ids = pys_alloc(l->cap * sizeof(I));"),
-                ("pys_list_identity(l, kind); l->ids[i + 1] = (I)id; AT(l, i) = v;",
-                 "pys_list_identity(l, kind); l->ids[i] = (I)id; AT(l, i) = v;"),
-                ("pys_list_identity(l, kind); l->ids[i + 1] = (I)id; AT(l, i) = v;",
-                 "pys_list_identity(l, kind); l->ids[i + 1] = v; AT(l, i) = v;"),
-                ("pys_list_identity(l, kind); l->ids[i + 1] = (I)id; AT(l, i) = v;",
-                 "pys_list_identity(l, kind); l->ids[i + 1] = (int32_t)(I)id; AT(l, i) = v;"),
-                ("pys_list_identity(l, kind); l->ids[i + 1] = (I)id; AT(l, i) = v;",
-                 "pys_list_identity(l, kind); l->ids[i + 1] = (I)id; l->ids[i + 1] = 0; AT(l, i) = v;"),
-                ("return (Dyn *)l->ids[i + 1];", "return (Dyn *)l->ids[i];"),
-                ("return (Dyn *)l->ids[i + 1];", "return (Dyn *)l->a[i + 1];")):
-            with self.subTest(new=new), self.assertRaises(ValueError):
-                self.changed(old, new)
+                (IDENTITY_ALLOCATION, IDENTITY_ALLOCATION.replace('(_rt.get(l, "List.cap") + 1) * 8', '_rt.get(l, "List.cap") * 8')),
+                (store, store.replace("i + 1, _rt.addr(box)", "i, _rt.addr(box)")),
+                (store, store.replace("i + 1, _rt.addr(box)", "i + 1, v")),
+                (store, store.replace("i + 1, _rt.addr(box)", "i + 1, _rt.addr(box) & 4294967295")),
+                (store, store.replace("_rt.addr(box))\n", '_rt.addr(box))\n    _rt.put(_rt.getp(l, "List.ids"), i + 1, 0)\n')),
+                (read, read.replace("i + 1", "i")),
+                (read, read.replace('"List.ids"', '"List.a"'))):
+            with self.subTest(new=new), self.assertRaisesRegex(ValueError, "unsupported companion function shape"):
+                self.changed_py(old, new)
         for old, new in (('l = pys_alloc(_rt.sizeof("List") - 1)', 'l = pys_alloc(_rt.sizeof("List") - 9)'),
                          ('l = pys_alloc(_rt.sizeof("List") + 32)', 'l = pys_alloc(_rt.sizeof("List") + 24)'),
                          ('        _rt.setp(l, "List.a", list_inline(l))\n        return l', '        _rt.setp(l, "List.ids", list_inline(l))\n        return l'),
@@ -109,11 +113,11 @@ class RuntimeCompanionTests(unittest.TestCase):
             with self.subTest(new=new), self.assertRaisesRegex(ValueError, "unsupported companion function shape: pys_list_make"):
                 self.changed_py(old, new)
 
-    def test_macro_cannot_redirect_raw_store_into_the_identity_array(self):
-        # Reference contract deliberately spells out Slot/a instead of using AT.
-        with self.assertRaisesRegex(ValueError, "unsupported companion function shape"):
-            self.changed("#define AT(l, i) (((Slot *)(l)->a)[i].v)",
-                         "#define AT(l, i) (((Slot *)(l)->ids)[i + 1].v)")
+    def test_raw_store_cannot_target_the_identity_array(self):
+        # (runtime.c's raw stores went through its AT macro, which a redefinition could redirect)
+        with self.assertRaisesRegex(ValueError, "unsupported companion function shape: pys_list_set_identity"):
+            self.changed_py('    _rt.put(_rt.getp(l, "List.a"), i, v)\n\n\n@_rt.unchecked\ndef pys_list_append_identity(',
+                            '    _rt.put(_rt.getp(l, "List.ids"), i + 1, v)\n\n\n@_rt.unchecked\ndef pys_list_append_identity(')
 
     def test_scoped_macro_narrowing_is_checked_in_the_real_translation_unit(self):
         declaration = "typedef struct { I len, cap; I *a, *ids; } List;"
@@ -165,11 +169,13 @@ class RuntimeCompanionTests(unittest.TestCase):
             self.changed_py("def pys_list_copy(l: _rt.Ptr) -> _rt.Ptr:\n", "def pys_list_copy(l: _rt.Ptr) -> _rt.Ptr:\n    return l\n\n\ndef pys_list_copy(l: _rt.Ptr) -> _rt.Ptr:\n")
 
     def test_clean_companion_fast_path_cannot_mutate_or_reclassify(self):
-        guard = "if (!l->ids || (l->ids[0] & 4) || ((kind & 3) == 1 && big_list(l)))"
-        with self.assertRaises(ValueError):
-            self.changed(guard, "l->ids[1] = 0; " + guard)
-        with self.assertRaises(ValueError):
-            self.changed("return l->ids && (l->ids[0] & 3) == BIGIDS && opt_in();", "return 1;")
+        guard = '    if _rt.null(_rt.getp(l, "List.ids")) or _rt.word(_rt.getp(l, "List.ids"), 0) & 4 != 0'
+        with self.assertRaisesRegex(ValueError, "unsupported companion function shape: pys_list_identity"):
+            self.changed_py(guard, '    _rt.put(_rt.getp(l, "List.ids"), 1, 0)\n' + guard)
+        with self.assertRaisesRegex(ValueError, "unsupported companion function shape: pys_rt_big_list"):
+            self.changed_py("        return 1\n    return 0\n\n\n# A list's identity companion", "        return 1\n    return 1\n\n\n# A list's identity companion")
+        with self.assertRaisesRegex(ValueError, "unsupported companion function shape: list_identity_slow"):
+            self.changed_py("@_rt.noinline\n@_rt.unchecked\ndef list_identity_slow(", "@_rt.inline\n@_rt.unchecked\ndef list_identity_slow(")
 
     def test_growth_length_and_capacity_words_cannot_narrow(self):
         declaration = "typedef struct { I len, cap; I *a, *ids; } List;"
@@ -194,18 +200,11 @@ class RuntimeCompanionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "overlapping or invalid companion header fields"):
             self.changed(header, overlapping)
 
-    def test_field_macros_cannot_redirect_both_code_and_layout_extraction(self):
-        start = "static __attribute__((noinline)) void list_identity_slow(List *l, I kind) {"
-        with self.assertRaisesRegex(ValueError, "unsupported companion function shape"):
-            self.changed(start, "#define ids a\n" + start)
-
-    def test_raw_slot_stride_offset_and_width_are_independent_layout_obligations(self):
-        declaration = "typedef struct { I v; } Slot;"
-        for replacement in ("typedef struct { I padding, v; } Slot;",
-                            "typedef struct { I v, padding; } Slot;",
-                            "typedef struct { int32_t v, padding; } Slot;"):
-            with self.subTest(replacement=replacement), self.assertRaisesRegex(ValueError, "raw list slot"):
-                self.changed(declaration, replacement)
+    def test_field_macros_cannot_redirect_layout_extraction(self):
+        # a macro that runtime.c leaves defined would rename the probe's fields: it undefines them
+        end = "  *slot = p;\n}\n"
+        self.assertTrue(self.source.endswith(end) and self.source.count(end) == 1)
+        self.assertEqual(self.changed(end, end + "#define ids a\n#define len cap\n"), CANDIDATE)
 
 
 @unittest.skipUnless(companion.CHECKER.is_file(), "build the Lean companion checker")

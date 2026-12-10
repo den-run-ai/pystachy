@@ -253,15 +253,20 @@ def fuzz_lists():
                 k = R.choice([-1, 0, 1, 2, 3, 5, MAXI])
                 x = item()
                 made = None
-                # do the items that this operation copies keep their identities? (a companion holds them)
-                kept = C.w(HEAP.of(l.ptr) + 24) != 0
-                both = kept or C.w(HEAP.of(m.ptr) + 24) != 0
+                # do the items that this operation copies keep their identities? (a companion holds
+                # them: one of identities, kind 1, not the promoting ints', whose copies are fresh)
+                def identities(w):
+                    ids = C.w(HEAP.of(w.ptr) + 24)
+                    return ids != 0 and C.w(ids) & 3 == 1
+                kept = identities(l)
+                both = kept or identities(m)
 
                 def give(items, keep):
                     return list(items) if keep else fresh(items)
                 # (with a companion, more of what makes one and of what leaves an entry pending)
                 op = R.choice(("append get set pop del insert extend slice copy clear slice_step set_slice del_slice add imul mul reverse "
-                               "reserve from_const" + (" observe observe observe plant plant plant set set forget" if mode != "plain" else "")).split())
+                               "reserve from_const" + (" observe observe observe plant plant plant set set forget get_identity get_identity "
+                                                       "set_identity append_identity" if mode != "plain" else "")).split())
                 if op == "append":
                     got, want = outcome(rt.pys_list_append, l.ptr, x.value), outcome(l.ref.append, x)
                 elif op == "get":
@@ -323,10 +328,41 @@ def fuzz_lists():
                     made = HeapList(rt.pys_list_from_const(HEAP.P(values), len(ref)), ref, True)
                     got = want = ("ok", None)
                 elif op == "observe":
-                    # compiled code asks for a list's identities before it reads one
+                    # compiled code asks for a list's identities before it reads one: then the list
+                    # has a companion of identities (kind 1), none of them pending, the promoting
+                    # ints' one upgraded to integer boxes (list_fault checks each box's value)
+                    if mode == "big" and l.ref and R.randrange(3) == 0:
+                        # (an emptied list of promoting ints, left with their companion's sentinel)
+                        rt.pys_list_clear(l.ptr)
+                        l.ref.clear()
+                    got, want = outcome(rt.pys_list_identity, l.ptr, 1), ("ok", None)
+                    ids = C.w(HEAP.of(l.ptr) + 24)
+                    if got == want and (ids == 0 or C.w(ids) & 7 != 1):
+                        got = ("ok", "an observed list's companion is not one of identities, all made")
+                elif op in ("get_identity", "set_identity", "append_identity"):
+                    # an Any value's read of an item (its box), and a store or an append of a box
+                    # that compiled code made for the value
                     if mode != "identity":
                         continue
-                    got, want = outcome(C.pys_list_identity, l.ptr, 1), ("ok", None)
+                    if op == "get_identity":
+                        got, want = outcome(lambda: rt.pys_list_get_identity(l.ptr, i, 1).addr), outcome(lambda: l.ref[i])
+                        if got[0] == "ok" and want[0] == "ok":
+                            y = want[1]
+                            if boxes.setdefault(got[1], y) is not y or getattr(y, "box", got[1]) != got[1]:
+                                got = ("ok", "the box of another item, or another box of the item")
+                            else:
+                                y.box = got[1]
+                                got = ("ok", None)
+                            want = ("ok", None)
+                    elif op == "set_identity":
+                        x.box = C.box(x.value)
+
+                        def store_identity():
+                            l.ref[i] = x
+                        got, want = outcome(rt.pys_list_set_identity, l.ptr, i, x.value, HEAP.P(x.box), 1), outcome(store_identity)
+                    else:
+                        x.box = C.box(x.value)
+                        got, want = outcome(rt.pys_list_append_identity, l.ptr, x.value, HEAP.P(x.box), 1), outcome(l.ref.append, x)
                 elif op == "plant":
                     # an int past 64 bits (its Mpz's address here): stored, appended or inserted
                     if mode != "big":
@@ -406,7 +442,7 @@ def fuzz_list_search():
                 # which no search by slots may take for it)
                 rt.pys_list_append_big(l, HEAP.P(C.new_mpz(w)))
         if how == "companion":
-            C.pys_list_identity(l, 1)
+            rt.pys_list_identity(l, 1)
         ref = list(values)
         st, en = R.choice([0, 0, 1, -1, -3, 5, -9, MAXI]), R.choice([MAXI, MAXI, 0, 2, -1, -4, 9])
         # the comparison that removes the last item, in both lists: the k-th one made
@@ -1749,7 +1785,7 @@ def fuzz_dicts():
                                 getattr(rt, "pys_dict_" + change)(victim.ptr, extra[0].addr, 6)
                     Key.hook = hook
                 op = R.choice(("set set set get getitem has pop pop_default del setdefault popitem clear copy from update fromkeys fromkeys_dict "
-                               "keys values items iterate reversed eq_find entry_del" + (" update_pairs getbox popbox entry" if mode != "big" else " narrow")).split())
+                               "keys values items iterate reversed eq_find eq_pair_find entry_del" + (" update_pairs getbox popbox entry" if mode != "big" else " narrow")).split())
                 if op == "set":
                     got, want = outcome(store, d, x, v), outcome(d.ref.__setitem__, x, v)
                 elif op == "get":
@@ -1873,6 +1909,59 @@ def fuzz_dicts():
                             e = rt.pys_dict_eq_next(o.ptr, e + 1)
                         return out
                     got, want = outcome(eq_find), ("ok", [d.ref.get(k0) for k0 in o.ref])
+                elif op == "eq_pair_find":
+                    # the same across two key layouts: the compiler's equality of the pair is code
+                    # the lookup calls (_rt.call), given a key's word or, past 64 bits, its Mpz, and
+                    # whether the hashes agree (where they do not, it tests the word alone). Where
+                    # d is not o, some comparisons store keys into d first, which may give it a new
+                    # table or change the key compared: the probe starts over
+                    grow = [R.randrange(1, 4) if d is not o and R.randrange(3) != 0 else 0]
+
+                    def equal(a, am, b, bm, samehash):
+                        if grow[0] > 0:
+                            grow[0] -= 1
+                            if grow[0] == 0:
+                                for y in [a_key() for _ in range(R.choice([1, 12]))]:
+                                    yv = a_value()
+                                    store(d, y, yv)
+                                    d.ref[y] = yv
+                        if am and a != 0 or bm and b != 0:
+                            raise rt_heap.Fault(f"equal({a}, {am:#x}, {b}, {bm:#x}): a key past 64 bits comes as its Mpz, with a zero word")
+                        if not samehash:
+                            return int(a == b and am == bm)
+                        va = C.mpz_value(am) if am else C.element(a, kind)
+                        vb = C.mpz_value(bm) if bm else C.element(b, kind)
+                        return int(va == vb)
+                    code = HEAP.function(equal, "equal")
+
+                    refs = []
+                    queries = list(o.ref)
+
+                    def ref_get(k0):
+                        # (CPython's lookup in the reference runs __eq__ too, which is not the program's:
+                        # the hook stays the runtime's)
+                        hook, Key.hook = Key.hook, None
+                        try:
+                            return d.ref.get(k0)
+                        finally:
+                            Key.hook = hook
+
+                    def eq_pair_find():
+                        out = []
+                        e = rt.pys_dict_eq_next(o.ptr, 0)
+                        while e >= 0:
+                            k0 = queries[len(out)] if len(out) < len(queries) else None
+                            before, growing = ref_get(k0), grow[0] > 0
+                            f = rt.pys_dict_eq_pair_find(d.ptr, o.ptr, e, code)
+                            out.append(None if f < 0 else value(d, f))
+                            # (the lookup whose comparisons stored keys: a key stored where its probe
+                            # had already passed is not found, nor by CPython's lookdict, which starts
+                            # over only where the table or the entry it compared changed)
+                            after = ref_get(k0)
+                            refs.append(out[-1] if growing and grow[0] == 0 and out[-1] in (before, after) else after)
+                            e = rt.pys_dict_eq_next(o.ptr, e + 1)
+                        return out
+                    got, want = outcome(eq_pair_find), ("ok", refs)
                 elif op == "entry_del":
                     def entry_del():
                         e = entry(d, x)
@@ -2459,6 +2548,198 @@ def fuzz_str_memory():
         k = R.choice([-1, 0, 1, 2, 3, 7, MAXI])
         want = outcome(lambda: (a[1].decode("latin-1") * k).encode("latin-1"))
         same("str-mul", result(rt.pys_str_mul, a[0], k), want, (a[1], k))
+
+
+def fuzz_fixed_strs():
+    # runtime.py's fixed objects, in its own storage (statics), which the collector skips: the one
+    # str of each byte (pys_rt_byte1: chr(), s[i], a 1-byte slice) and the one empty str
+    # (pys_rt_str0), each the same object at each use and no other's, and the UTF-8 decoder's
+    # table of the bytes' rows (pys_rt_utf8_rows)
+    global fails, cases
+
+    def fault(addr, data):
+        n = C.w(addr)
+        if n != len(data) or HEAP.read(addr + 24, n + 1) != data + b"\0":
+            return f"{HEAP.read(addr + 24, n + 1)!r} of length {n}, not {data!r}"
+        if C.w(addr + 16) not in (0, u8count(data) + 1):
+            return f"cached count {C.w(addr + 16) - 1} of a str of {u8count(data)} code points"
+        return ""
+
+    for _ in range(max(1, N // 20)):
+        HEAP.reset()
+        C.setup()
+        made = {}
+        for _ in range(R.randrange(1, 40)):
+            c = R.choice([0, 255, R.randrange(256), R.randrange(128)])
+            key = c if R.randrange(4) else ""
+            addr = HEAP.of(rt.pys_rt_byte1(c) if key != "" else rt.pys_rt_str0())
+            bad = "another str of the same" if made.setdefault(key, addr) != addr else ""
+            bad = bad or ("one str for two" if len(set(made.values())) != len(made) else "")
+            bad = bad or next((f"{k!r}: {e}" for k, a in made.items() for e in [fault(a, b"" if k == "" else bytes([k]))] if e), "")
+            same("fixed-str", ("ok", bad), ("ok", ""), (key, sorted(made, key=str)))
+            if bad:
+                break
+        rows = [rt.pys_rt_utf8_rows() for _ in range(2)]
+        got = HEAP.words(HEAP.of(rows[0]), 256) if HEAP.of(rows[0]) == HEAP.of(rows[1]) else "two tables"
+        same("utf8-rows", ("ok", got), ("ok", [rt.pys_rt_utf8_row(b) for b in range(256)]), ())
+
+
+class Boom(Exception):
+    pass
+
+
+class SortKey:
+    """An object of the sorts' tests: ordered by its value alone, so that equal ones show the
+    sort's stability, and each of its comparisons a step of the test's schedule (sort_schedule)."""
+    def __init__(self, v):
+        self.v = v
+
+    def __lt__(self, other):
+        SORT_STEPS.tick()
+        return self.v < other.v
+
+    def __repr__(self):
+        return f"k{self.v}@{id(self) % 9973}"
+
+
+class SortSchedule:
+    """What the comparisons and key calls of one sort do, by their count: raise (Boom), add an item
+    to the list being sorted, or sort another list in a try that catches what that raises. One
+    schedule runs on CPython's list.sort, then on runtime.py's, which make the same comparisons."""
+    def __init__(self):
+        self.raise_at = self.grow_at = self.nest_at = -1
+        self.count = 0
+        self.grow = self.nest = None
+
+    def tick(self):
+        self.count += 1
+        c = self.count
+        if c == self.grow_at:
+            self.grow()
+        if c == self.nest_at:
+            self.nest()
+        if c == self.raise_at:
+            raise Boom(c)
+
+
+SORT_STEPS = SortSchedule()
+
+
+def fuzz_sorts():
+    # list.sort of objects whose __lt__ (or key=) may raise, add an item to the list sorted, or sort
+    # another list in a try: the list afterwards, or once a try has run the unwind actions that a
+    # raise leaves (pys_rt_sort_undo, pys_rt_untake), against CPython's. A program without try or
+    # with registers no action, and its raise ends it: only the outcome counts there. Every
+    # action is popped by the end of the sort that pushed it, and the sort running (keep_u) is
+    # the one before it again
+    global SORT_STEPS
+    desc = "O001"
+
+    def heap_list(xs):
+        l = rt.pys_list_new(len(xs))
+        for x in xs:
+            rt.pys_list_append(l, C.new_obj(x))
+        return l
+
+    def values(l):
+        a = HEAP.of(l)
+        return [C.objs[w] for w in HEAP.words(C.w(a + 16), C.w(a))]
+
+    def keep_u():
+        return C.w(HEAP.of(HEAP.statics["keep_u"])) if "keep_u" in HEAP.statics else 0
+
+    def sort_rt(l, rev, key):
+        # what compiled code does for l.sort(key=key, reverse=rev) (Gen.key_sort), in a try where
+        # the program has one: the actions since its mark run when a raise reaches it
+        mark = len(C.unwind)
+        try:
+            if key is None:
+                rt.pys_list_sort_r(l, desc, rev)
+                return
+            t = rt.pys_list_take(l)
+            ks = heap_list([key(x) for x in values(t)])
+            rt.pys_list_sort_r(rt.pys_list_keyed(t, ks, 1), "K" + desc, rev)
+            rt.pys_list_give(t)
+        except (Boom, ValueError):
+            if C.eh:
+                C.unwind_to(mark)
+            raise
+
+    for _ in range(max(1, N // 4)):
+        HEAP.reset()
+        C.setup()
+        C.eh = R.randrange(4) != 0
+        # (64 items or more make runs to merge, where items are in the merge buffer alone)
+        n = R.choice([0, 1, 2, 3, 5, R.randrange(70), R.randrange(64, 300), R.randrange(64, 300)])
+        vals = [R.randrange(max(1, n // R.choice([1, 2, 8]))) for _ in range(n)]
+        objs = [SortKey(v) for v in vals]
+        inner = [SortKey(R.randrange(30)) for _ in range(R.choice([0, 2, 9, 40]))]
+        rev, irev = R.randrange(2), R.randrange(2)
+        keyed = R.randrange(3) == 0
+        # a comparison count past the last that a sort of n items makes is no event
+        top = max(1, n * 9 + len(inner) * 7 + 2)
+        plan = [R.randrange(top) if R.randrange(3) else -1, R.randrange(top) if R.randrange(4) == 0 else -1,
+                R.randrange(top) if R.randrange(3) == 0 and C.eh else -1]
+        if plan[2] >= 0 and R.randrange(2):
+            plan[2] = 1 + R.randrange(max(1, n - 1))  # (within the n - 1 comparisons that any sort of n items makes)
+        if plan[2] >= 0 and R.randrange(2):
+            plan[0] = plan[2] + 1 + R.randrange(len(inner) * 5 + 1)  # (a raise in the nested sort, likely)
+        plan = tuple(plan)
+
+        def key(x):
+            SORT_STEPS.tick()
+            return SortKey(-x.v if x.v % 3 == 0 else x.v)
+
+        def run(sort, grow, nest):
+            # one schedule on one implementation: what the outer sort ends with
+            global SORT_STEPS
+            SORT_STEPS = SortSchedule()
+            SORT_STEPS.raise_at, SORT_STEPS.grow_at, SORT_STEPS.nest_at = plan
+            SORT_STEPS.grow, SORT_STEPS.nest = grow, nest
+            try:
+                sort()
+                return ("ok",)
+            except (Boom, ValueError) as e:
+                return (type(e).__name__, str(e))
+
+        py, pin = list(objs), list(inner)
+
+        def py_nest():
+            try:
+                pin.sort(reverse=bool(irev))
+            except Boom:
+                pass
+
+        want = run(lambda: py.sort(key=key if keyed else None, reverse=bool(rev)), lambda: py.append(SortKey(-1)), py_nest)
+        l, li = heap_list(objs), heap_list(inner)
+        outer_u = []
+
+        def rt_nest():
+            outer_u.append(keep_u())
+            try:
+                sort_rt(li, irev, None)
+            except Boom:
+                pass
+            # (an inner sort that ends, by a raise or not, leaves the outer one's record running)
+            same("sort-nested-keep_u", keep_u(), outer_u[-1], (n, plan, rev, irev, keyed))
+
+        def grow():
+            rt.pys_list_append(l, C.new_obj(SortKey(-1)))
+
+        try:
+            got = run(lambda: sort_rt(l, rev, key if keyed else None), grow, rt_nest)
+        except rt_heap.Fault as e:
+            got = ("Fault", str(e))
+        args = (n, plan, rev, irev, keyed, C.eh)
+        same("sort-outcome", got, want, args)
+        if got[0] == "ok" or C.eh:
+            # (CPython's list after it, the same objects in the same order)
+            same("sort-items", [id(x) for x in values(l)], [id(x) for x in py], args)
+            same("sort-inner-items", [id(x) for x in values(li)], [id(x) for x in pin], args)
+        same("sort-unwind-balanced", len(C.unwind), 0, args)
+        same("sort-keep_u", keep_u(), 0, args)
+        if not C.eh:
+            same("sort-no-actions", C.pushed, 0, args)
 
 
 def check_model():
@@ -3377,7 +3658,9 @@ def fuzz_int_text():
 if ONLY in ("", "memory", "lists"):
     fuzz_lists()
     fuzz_list_search()
+    fuzz_sorts()
     fuzz_str_memory()
+    fuzz_fixed_strs()
     check_model()
 if ONLY in ("", "ints"):
     fuzz_bigints()
