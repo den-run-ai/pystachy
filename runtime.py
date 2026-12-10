@@ -4030,8 +4030,6 @@ def pys_rt_empty_inline() -> _rt.Ptr: ...
 def pys_rt_empty_identity(kind: int) -> _rt.Ptr: ...
 def pys_rt_atomic_items(a: _rt.Ptr) -> int: ...
 def pys_rt_list_box(value: int, kind: int) -> int: ...
-def pys_rt_big_list(l: _rt.Ptr) -> int: ...
-def pys_list_identity(l: _rt.Ptr, kind: int) -> None: ...
 
 
 @_rt.unchecked
@@ -4559,6 +4557,99 @@ def pys_list_forget_identity(l: _rt.Ptr) -> None:
 
 
 @_rt.unchecked
+def pys_rt_big_list(l: _rt.Ptr) -> int:
+    # may l hold an item past 64 bits: its companion is the promoting ints' (BIGIDS, kind 3),
+    # which only a program that opts in makes
+    if not _rt.null(_rt.getp(l, "List.ids")) and _rt.word(_rt.getp(l, "List.ids"), 0) & 3 == 3 and pys_rt_opt_in() != 0:
+        return 1
+    return 0
+
+
+# A list's identity companion (runtime.c's List comment has its layout): the words after its
+# kind hold the items' boxes, which `is` and id() compare, made at the first observation. A raw
+# store leaves its entry null and marks the companion pending (bit 2), without allocating;
+# list_identity_slow then boxes what is missing. The promoting ints' companion (BIGIDS) holds
+# the Mpz of each item past 64 bits instead: an identity observer upgrades it to integer boxes
+# once. tools/check_lean_companion.py compares these functions, and the constructor, growth
+# and slice copy, with its contracts, and tools/test_runtime_list_identity.py checks that a
+# clean companion's get, set and append make no call.
+@_rt.noinline
+@_rt.unchecked
+def list_identity_slow(l: _rt.Ptr, kind: int) -> None:
+    pys_rt_opt_in()
+    if pys_rt_big_list(l) != 0 and kind & 3 == 1:
+        if _rt.get(l, "List.cap") == 0:
+            _rt.setp(l, "List.ids", pys_rt_empty_identity(1))
+            return
+        i = 0
+        while i < _rt.get(l, "List.len"):
+            m = _rt.nil()
+            if _rt.word(_rt.getp(l, "List.a"), i) == -9223372036854775807 - 1:
+                m = _rt.ptr(_rt.word(_rt.getp(l, "List.ids"), i + 1))
+            q = pys_dyn_big(_rt.word(_rt.getp(l, "List.a"), i) if _rt.null(m) else 0, m)
+            _rt.put(_rt.getp(l, "List.ids"), i + 1, _rt.addr(q))
+            i += 1
+        _rt.put(_rt.getp(l, "List.ids"), 0, 1)
+        return
+    if _rt.null(_rt.getp(l, "List.ids")):
+        # (where its size overflows, the allocator's fatal MemoryError)
+        if _rt.get(l, "List.cap") > 1152921504606846974:
+            pys_rt_oom()
+        ids = pys_alloc((_rt.get(l, "List.cap") + 1) * 8)
+        _rt.put(ids, 0, kind & 11)
+        _rt.setp(l, "List.ids", ids)
+    i = 0
+    while i < _rt.get(l, "List.len"):
+        if _rt.word(_rt.getp(l, "List.ids"), i + 1) == 0:
+            box = pys_rt_list_box(_rt.word(_rt.getp(l, "List.a"), i), _rt.word(_rt.getp(l, "List.ids"), 0))
+            _rt.put(_rt.getp(l, "List.ids"), i + 1, box)
+        i += 1
+    _rt.put(_rt.getp(l, "List.ids"), 0, _rt.word(_rt.getp(l, "List.ids"), 0) & 11)
+
+
+@_rt.unchecked
+def pys_list_identity(l: _rt.Ptr, kind: int) -> None:
+    # (the clean test stays small enough for LLVM to inline into the getters and stores, in the
+    # precompiled JIT runtime as in AOT: only a missing or pending companion calls out)
+    if _rt.null(_rt.getp(l, "List.ids")) or _rt.word(_rt.getp(l, "List.ids"), 0) & 4 != 0 or (kind & 3 == 1 and pys_rt_big_list(l) != 0):
+        list_identity_slow(l, kind)
+
+
+@_rt.unchecked
+def pys_list_get_identity(l: _rt.Ptr, i: int, kind: int) -> _rt.Ptr:
+    n = _rt.get(l, "List.len")
+    if i < 0:
+        i += n
+    if i < 0 or i >= n:
+        raise IndexError("list index out of range")
+    pys_list_identity(l, kind)
+    return _rt.ptr(_rt.word(_rt.getp(l, "List.ids"), i + 1))
+
+
+@_rt.unchecked
+def pys_list_set_identity(l: _rt.Ptr, i: int, v: int, box: _rt.Ptr, kind: int) -> None:
+    n = _rt.get(l, "List.len")
+    if i < 0:
+        i += n
+    if i < 0 or i >= n:
+        raise IndexError("list assignment index out of range")
+    pys_list_identity(l, kind)
+    _rt.put(_rt.getp(l, "List.ids"), i + 1, _rt.addr(box))
+    _rt.put(_rt.getp(l, "List.a"), i, v)
+
+
+@_rt.unchecked
+def pys_list_append_identity(l: _rt.Ptr, v: int, box: _rt.Ptr, kind: int) -> None:
+    pys_list_identity(l, kind)
+    if _rt.get(l, "List.len") == _rt.get(l, "List.cap"):
+        pys_list_reserve(l, _rt.get(l, "List.len") + 1)
+    n = _rt.get(l, "List.len")
+    _rt.put(_rt.getp(l, "List.ids"), n + 1, _rt.addr(box))
+    _rt.put(_rt.getp(l, "List.a"), n, v)
+    _rt.set(l, "List.len", n + 1)
+
+
+@_rt.unchecked
 def pys_rt_lbig(l: _rt.Ptr, i: int) -> _rt.Ptr:
     # the Mpz of item i where it is an int past 64 bits (its slot holds -2**63), else null: in
     # the companion of promoting ints, or in the box that an identity companion holds
@@ -4777,9 +4868,8 @@ def pys_list_remove(l: _rt.Ptr, v: int, d: str) -> None:
         pys_list_del(l, i)
 
 
-# ---- min() and max(), and the searches, pops and inserts of an identity companion. runtime.c
-# keeps pys_list_identity with the gets, sets and appends that check_lean_companion.py and
-# test_runtime_list_identity.py pin there
+# ---- min() and max(), and the searches, pops and inserts of an identity companion (its
+# materialization, gets, sets and appends are with the companions' code above)
 
 
 def pys_list_narrow(l: _rt.Ptr) -> None: ...
@@ -10924,9 +11014,6 @@ def pys_rt_dyntype_tuple() -> _rt.Ptr: ...
 def pys_rt_dyntype_intlist() -> _rt.Ptr: ...
 def pys_rt_dyn_none() -> _rt.Ptr: ...
 def pys_rt_dyn_native(o: _rt.Ptr) -> int: ...
-def pys_list_get_identity(l: _rt.Ptr, i: int, kind: int) -> _rt.Ptr: ...
-def pys_list_set_identity(l: _rt.Ptr, i: int, v: int, box: _rt.Ptr, kind: int) -> None: ...
-def pys_list_append_identity(l: _rt.Ptr, v: int, box: _rt.Ptr, kind: int) -> None: ...
 def pys_fail(m: _rt.Ptr) -> None: ...
 def pys_rt_dyn_type_error(m: int, s: str, x: _rt.Ptr) -> None: ...
 

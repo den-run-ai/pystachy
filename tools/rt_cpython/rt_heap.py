@@ -608,45 +608,6 @@ class CSide:
     def pys_rt_list_box(self, value, kind):
         return self.list_box(value, kind)
 
-    def big_list(self, l):
-        ids = self.w(l + self.IDS)
-        return int(ids != 0 and self.w(ids) & 3 == 3)
-
-    def pys_rt_big_list(self, l):
-        return self.big_list(self.heap.of(l))
-
-    def list_identity(self, l, kind):
-        # runtime.c's pys_list_identity and list_identity_slow
-        ids = self.w(l + self.IDS)
-        if ids != 0 and not self.w(ids) & 4 and not (kind & 3 == 1 and self.big_list(l)):
-            return
-        if not self.opt:
-            raise Fault("list_identity_slow in a program that does not opt in")
-        n = self.w(l + self.LEN)
-        cap = self.w(l + self.CAP)
-        if self.big_list(l) and kind & 3 == 1:
-            if cap == 0:
-                self.put(l + self.IDS, self.empty_ids[1])
-                return
-            a = self.w(l + self.A)
-            for i in range(n):
-                m = self.w(ids + 8 * (i + 1)) if self.w(a + 8 * i) == MIN else 0
-                self.put(ids + 8 * (i + 1), self.box(("big", m) if m else self.w(a + 8 * i)))
-            self.put(ids, 1)
-            return
-        if ids == 0:
-            ids = self.heap.new((cap + 1) * 8, "scan", "ids")
-            self.put(ids, kind & 11)
-            self.put(l + self.IDS, ids)
-        a = self.w(l + self.A)
-        for i in range(n):
-            if self.w(ids + 8 * (i + 1)) == 0:
-                self.put(ids + 8 * (i + 1), self.list_box(self.w(a + 8 * i), self.w(ids)))
-        self.put(ids, self.w(ids) & 11)
-
-    def pys_list_identity(self, l, kind):
-        self.list_identity(self.heap.of(l), kind)
-
     # ---- what the searches and the promoting ints' companions call
     def text(self, addr):
         return self.heap.read(addr + 24, self.w(addr)).decode("latin-1")
@@ -967,15 +928,6 @@ class CSide:
     def pys_rt_dyn_native(self, o):
         return 0  # (the model's lists of Any values hold boxes: it has no native list[int] boxes)
 
-    def pys_list_get_identity(self, l, i, kind):
-        raise Fault("the model has no dynamic values")
-
-    def pys_list_set_identity(self, l, i, v, box, kind):
-        raise Fault("the model has no dynamic values")
-
-    def pys_list_append_identity(self, l, v, box, kind):
-        raise Fault("the model has no dynamic values")
-
     def pys_rt_dyn_type_error(self, m, s, x):
         # runtime.c's TypeErrors that name box x's type, formatted without allocating
         name = self.text(self.w(self.w(self.heap.of(x)) + 16))
@@ -1086,8 +1038,8 @@ class CSide:
         return round(x, n)
 
     NAMES = ("pys_alloc pys_alloc_atomic pys_rt_raw pys_rt_oom pys_rt_opt_in pys_rt_empty_list pys_rt_empty_atomic "
-             "pys_rt_empty_inline pys_rt_empty_identity pys_rt_utf8_rows pys_rt_atomic_items pys_rt_list_box pys_rt_big_list "
-             "pys_list_identity pys_rt_not_in_list pys_dyn_big pys_dyn_big_ptr "
+             "pys_rt_empty_inline pys_rt_empty_identity pys_rt_utf8_rows pys_rt_atomic_items pys_rt_list_box "
+             "pys_rt_not_in_list pys_dyn_big pys_dyn_big_ptr "
              "pys_repr_enter pys_repr_leave pys_obj_eq pys_obj_cmp pys_obj_repr pys_str pys_str_float pys_rt_byte1 pys_rt_str0 pys_rt_ord_error "
              "pys_rt_printable pys_rt_mpz_digits pys_rt_mpz_cmp_float pys_rt_rec_deep pys_rt_digits_deep "
              "pys_rt_raise_args "
@@ -1096,8 +1048,7 @@ class CSide:
              "pys_big_box pys_rt_dict_keyerr pys_rt_keyeq_probe pys_rt_hash_generic_probe pys_dyn_role_isa "
              "pys_rt_dyntype_bigint pys_rt_dyntype_int pys_rt_dyntype_bool "
              "pys_dyn_int pys_dyn_ref pys_rt_dyntype_str pys_rt_dyntype_list pys_rt_dyntype_tuple "
-             "pys_rt_dyntype_intlist pys_rt_dyn_none pys_rt_dyn_native pys_list_get_identity "
-             "pys_list_set_identity pys_list_append_identity "
+             "pys_rt_dyntype_intlist pys_rt_dyn_none pys_rt_dyn_native "
              "pys_rt_dyn_type_error pys_rt_dyniter_new pys_rt_dyntype_iter pys_rt_dyn_user_iter pys_rt_dyn_user_next pys_rt_dyn_user_len "
              "pys_rt_dyn_call_text "
              "pys_float_str "

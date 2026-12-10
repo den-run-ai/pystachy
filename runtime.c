@@ -1148,7 +1148,6 @@ _Noreturn NOMERGE void pys_rt_ord_error(I n) {   /* ord() of a str of n characte
 Str *pys_pct_char(Str *s);
 Str *pys_pct_chr(I c);
 Str *pys_ascii(Str *r);                       /* ascii(): the repr-escaping pass is in runtime.py */
-static I idx(I i, I n, const char *m) { if (i < 0) i += n; if (i < 0 || i >= n) pys_fail(m); return i; }
 static void span(I *lo, I *hi, I n) {
   if (*lo == NONE) *lo = 0; else if (*lo < 0 && (*lo += n) < 0) *lo = 0; else if (*lo > n) *lo = n;
   if (*hi == NONE) *hi = n; else if (*hi < 0 && (*hi += n) < 0) *hi = 0; else if (*hi > n) *hi = n;
@@ -1452,7 +1451,8 @@ Str *pys_big_str(I lo, void *hi);
    companion of kind BIGIDS (the list code's identity companion, which see) */
 enum { BIGIDS = 3 };
 #define NARROW "OverflowError: Python int too large to convert to C long"
-static int big_list(List *l) { return l->ids && (l->ids[0] & 3) == BIGIDS && opt_in(); }   /* may l hold an item past 64 bits */
+I pys_rt_big_list(List *l);   /* runtime.py's: may l hold an item past 64 bits (a companion of kind BIGIDS, which opts in) */
+static inline int big_list(List *l) { return pys_rt_big_list(l) != 0; }
 /* A numeric identity companion holds Dyn boxes, including a wide integer's box. A
    BIGIDS companion is still only Mpzs until an observer asks for identities. */
 Mpz *pys_rt_lbig(List *l, I i);   /* runtime.py's: item i's Mpz where its slot holds -2**63 and a companion has one */
@@ -2350,7 +2350,7 @@ void pys_unpack_ex_check(I have, I want) {
   pys_fail(b);
 }
 
-void pys_list_identity(List *l, I kind);
+void pys_list_identity(List *l, I kind);   /* runtime.py's: an observer's identity companion, made or completed */
 static I list_box(I value, I kind);
 
 /* counted tuples (VTuple) are runtime.py's */
@@ -2416,7 +2416,7 @@ List *pys_list_from_const(const I *values, I n);
    them) null: list_box makes none, so the code above and below keeps it in step as it is. (BIGIDS,
    big_list and lbig are with the promoting ints' code.) An identity observer upgrades
    that companion to integer boxes once; the raw array stays unboxed and atomic.
-   Only a program that opts in makes a companion: list_identity_slow, which calls opt_in()
+   Only a program that opts in makes a companion: runtime.py's list_identity_slow, which calls opt_in()
    first, and the BIGIDS ones of promoting ints' stores (big_companion) and of a dict's or a
    set's ints past 64 bits (col, pys_set_list). So each list operation that a plain program
    calls tests opt_in() where it finds a companion, before it keeps the companion in step (the
@@ -2432,32 +2432,6 @@ static I list_box(I value, I kind) {
   }
   return (kind & 3) == BIGIDS ? 0 : (I)((kind & 3) == 1 ? pys_dyn_int(value) : pys_dyn_float(dbl(value)));
 }
-static __attribute__((noinline)) void list_identity_slow(List *l, I kind) {
-  opt_in();
-  if (big_list(l) && (kind & 3) == 1) {
-    if (!l->cap) { l->ids = empty_identity_int; return; }
-    for (I i = 0; i < l->len; i++) {
-      Mpz *m = l->a[i] == INT64_MIN ? (Mpz *)l->ids[i + 1] : NULL;
-      l->ids[i + 1] = (I)pys_dyn_big(m ? 0 : l->a[i], m);
-    }
-    l->ids[0] = 1;
-    return;
-  }
-  if (!l->ids) {
-    /* Companion allocation limits use the allocator's fatal MemoryError convention. */
-    if (l->cap > INT64_MAX / (I)sizeof(I) - 1) oom();
-    I *ids = pys_alloc((l->cap + 1) * sizeof(I));
-    ids[0] = kind & 11; l->ids = ids;
-  }
-  for (I i = 0; i < l->len; i++)
-    if (!l->ids[i + 1]) l->ids[i + 1] = list_box(l->a[i], l->ids[0]);
-  l->ids[0] &= 11;
-}
-void pys_list_identity(List *l, I kind) {
-  /* Keep the clean check small enough to inline into getters/stores in the
-     precompiled JIT runtime as well as AOT. Only missing/dirty storage calls out. */
-  if (!l->ids || (l->ids[0] & 4) || ((kind & 3) == 1 && big_list(l))) list_identity_slow(l, kind);
-}
 /* What runtime.py's list code takes from here (docs/runtime-in-subset.md): the sentinels' addresses,
    an item array's kind from the page map, the opt-in test, and the companions' boxes. Each is
    a call that the runtime's -O2 inlines, so that the code there is what it was here. */
@@ -2468,34 +2442,19 @@ I *pys_rt_empty_identity(I kind) { return empty_identity(kind); }
 I pys_rt_atomic_items(const I *a) { return atomic_items(a); }
 I pys_rt_opt_in(void) { return opt_in(); }
 I pys_rt_list_box(I value, I kind) { return list_box(value, kind); }
-I pys_rt_big_list(List *l) { return big_list(l); }
 _Noreturn void pys_rt_oom(void) { oom(); }
 void pys_list_forget_identity(List *l);   /* runtime.py's: fresh identities after the CPython FFI twin's copy back */
 
 List *pys_m_ufloats(List *l, Str *d);   /* runtime.py's: math.fsum()'s floats of a list of a union's numbers */
 List *pys_vtuple_list(VTuple *t);
 void pys_list_reserve(List *l, I n);        /* runtime.py's: room for n items */
-static inline void reserve(List *l, I n) { pys_list_reserve(l, n); }
-/* element access through a distinct struct type: TBAA then knows a store to an element
-   never changes l->len or l->a, so LLVM hoists those loads out of loops */
-typedef struct { I v; } Slot;
-#define AT(l, i) (((Slot *)(l)->a)[i].v)
-void pys_list_append(List *l, I v);          /* these, with the companion's part of each, are runtime.py's */
-void pys_list_append_identity(List *l, I v, Dyn *id, I kind) {
-  pys_list_identity(l, kind);
-  if (l->len == l->cap) reserve(l, l->len + 1);
-  l->ids[l->len + 1] = (I)id; AT(l, l->len++) = v;
-}
-Dyn *pys_list_get_identity(List *l, I i, I kind) {
-  i = idx(i, l->len, "IndexError: list index out of range");
-  pys_list_identity(l, kind); return (Dyn *)l->ids[i + 1];
-}
+void pys_list_append(List *l, I v);          /* these, with the companion's part of each, are runtime.py's, as the
+                                               identity companion's materialization, gets, sets and appends */
+void pys_list_append_identity(List *l, I v, Dyn *id, I kind);
+Dyn *pys_list_get_identity(List *l, I i, I kind);
 I pys_list_get(List *l, I i);
 void pys_list_set(List *l, I i, I v);
-void pys_list_set_identity(List *l, I i, I v, Dyn *id, I kind) {
-  i = idx(i, l->len, "IndexError: list assignment index out of range");
-  pys_list_identity(l, kind); l->ids[i + 1] = (I)id; AT(l, i) = v;
-}
+void pys_list_set_identity(List *l, I i, I v, Dyn *id, I kind);
 /* a slot a list no longer uses is zeroed: the collector scans the whole array, so a stale
    pointer there would keep the removed item alive (and a removed file open) */
 I pys_list_pop(List *l, I i);
