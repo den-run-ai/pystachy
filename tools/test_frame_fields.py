@@ -64,6 +64,7 @@ NOT_RESET = {
 # before any function compiles: prepare takes no mark A where it read one.
 # tlate keeps the specializations that compiled code made of subclasses whose own __init__ is a
 # template, which each later pass makes before code compiles; newlate says this pass added one.
+# tbases maps each class template under an ordinary class to that class, as declarations find it.
 # ntag is the greatest class tag: a template hierarchy's specialization that a nested compile or
 # dry() makes keeps its class, and so its tag, as classes does (templates.new_tag).
 # bsubn and bsub are each builtin subclass's base and its type (builtin_bases.py): a nested compile
@@ -83,7 +84,7 @@ PROGRAM = """
     consts fieldnames bconsts tconsts tconstdata lconsts strs bstrs strvals vnodes cmexit rtfns opfxs source_lines fns fll callsites summaries xcls xvals
     xmods xsigs xctors xtypes exctree eh opts reds lazy lazyat wake called gflag ocls ocmp hcls one
     xobj impg wide nokey nonereads noneglobalpending attrvals attrown hints newhints hintread hintscan hintn hintwhere joinspans joinreplays replaying materialized dynwlog reclog_f reclog_field reclog_j reclog_old clslog_ci clslog_key clslog_old pendlog_key pendlog_old scalog_f scalog_old ftlog_ci ftlog_key ftlog_old lklog_f lklog_old rflog_d rflog_ref rflog_was rflog_item rflog_count final xnot newx declined_here wanted_here undo_names undo_types undo_kinds undo_holes undo_holetypes undo_holeops undo_optypes undo_closed compiled_fns compiled_ret compiled_noret compiled_node compiled_scalar compiled_only instfns instkeys instwho instsize xwant newwant ncand retseen
-    template_instances template_retained retainers unsupported hierarchies deferred_hierarchies noadmit admitted_named uninferred admitted_here tlate newlate ntag cnodes hooks chooks flagged unraised
+    template_instances template_retained retainers unsupported hierarchies deferred_hierarchies noadmit admitted_named uninferred admitted_here tlate newlate tbases ntag cnodes hooks chooks flagged unraised
     noneglobals intglobals abcsets declflag intat strglobals globanns strtuples abstracts abcmeta
     constflags late ext libdir prefix moddirs csyms csymline cdirect extvars rtmode rtdefs
     rtcache externs deps comp flowctx closures clokeys adapters adrets ncv dispatchers cacheforms decorated
