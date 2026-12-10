@@ -10,7 +10,7 @@ from src.pystachy_compiler.ir import slot_register
 from src.pystachy_compiler.specs import NONE_ITEM, NONEVAR, OP_OPERAND_TYPES, OP_RESULT_TYPE, OP_TEMPS
 from src.pystachy_compiler.frames import Frame
 from src.pystachy_compiler.syntax import shared
-from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, Val, tmpname, one_num, value_definitions
+from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, Val, labelname, tmpname, one_num, value_definitions
 from src.pystachy_compiler.specs import BIGOPT, CHECKED, EMPTYFS, LIST_READS, LIST_WRITES, NARROWED, PATH_OPS, RTL, RTPTR, RTRECORDS, RTSYM, STR_HEADER_SIZE, TEXT_OPS
 from src.pystachy_compiler.unions import FLOATAT, MEMBERAT
 from src.pystachy_compiler.utils import (
@@ -256,7 +256,7 @@ def gen_tmp(self) -> str:
 
 def gen_label(self) -> str:
     self.n += 1
-    return f"L{self.n}"
+    return labelname(self.n)
 
 
 def gen_add(self, i: Ins) -> None:

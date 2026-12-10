@@ -74,8 +74,8 @@ FACTS = {"hints", "joinreplays", "newx", "xnot", "declined_here", "newwant", "xw
 # keeps across a program's passes too)
 # (what admission adds to and keeps when it runs again in place: program.py's gen_admit_program)
 ADMITTED = {"g.hierarchies", "g.admitted_named", "g.admitted_here"}
-PURE = {"ir.SLOT_NAMES", "ir.SLOT_FLAGS", "ir.SLOT_STACK", "ir.ADDRESSES", "ir.ONENUMS", "ir.TMPNAMES", "ir.PARAMS", "ir.PARAM_IDS",
-        "specs.SPECSHOW", "templates.SPECSHOW", "utils.SPECSHOW"}
+PURE = {"ir.SLOT_NAMES", "ir.SLOT_FLAGS", "ir.SLOT_STACK", "ir.ADDRESSES", "ir.ONENUMS", "ir.TMPNAMES", "ir.LABELNAMES", "ir.PARAMS", "ir.PARAM_IDS",
+        "specs.SPECSHOW", "templates.SPECSHOW", "utils.SPECSHOW", "syntax.SHARED"}
 
 
 def carried():
