@@ -7493,6 +7493,57 @@ def pys_dict_eq_find(d: _rt.Ptr, source: _rt.Ptr, e: int) -> int:
     return _rt.i32_at(_rt.getp(d, "Dict.idx"), i) - 1
 
 
+# d == source where the two dicts' keys have different layouts (a dict[int, ...] and a
+# dict[object, ...], say): each pair of layouts has its own equality, equal, which the compiler
+# makes and passes. Both tables use Python's hash and probes from construction, and the query
+# keeps its stored hash. Where the hashes differ, equal tests identity alone: a native and a
+# boxed key may share one object whose hash changed between insertions, and the raw slots of
+# distinct layouts are not comparable. As CPython's lookdict, the probe starts over if a
+# comparison replaces the table or its current key. A key past 64 bits goes to equal as its
+# Mpz with a zero low word, so that equal never takes the storage sentinel for an int
+
+
+@_rt.unchecked
+def dict_eq_pair_probe(d: _rt.Ptr, h: int, k: int, km: _rt.Ptr, equal: _rt.Ptr) -> int:
+    # one probe of pys_dict_eq_pair_find: the entry, -1, or -2 where it must start over
+    if _rt.get(d, "Dict.size") == 0:
+        return -1
+    m = dict_mask(d)
+    i = h & m
+    p = h
+    while True:
+        idx = _rt.getp(d, "Dict.idx")
+        entry = _rt.i32_at(idx, i)
+        if entry == 0:
+            return -1
+        if entry > 0:
+            x = _rt.word(_rt.getp(d, "Dict.keys"), entry - 1)
+            xm = dict_key_big(d, entry - 1)
+            same = 1 if _rt.word(_rt.getp(d, "Dict.hs"), entry - 1) == h else 0
+            eq = _rt.call(equal, x if _rt.null(xm) else 0, _rt.addr(xm), k, _rt.addr(km), same)
+            if _rt.addr(_rt.getp(d, "Dict.idx")) != _rt.addr(idx) or _rt.i32_at(idx, i) != entry:
+                return -2
+            if _rt.word(_rt.getp(d, "Dict.keys"), entry - 1) != x or _rt.addr(dict_key_big(d, entry - 1)) != _rt.addr(xm):
+                return -2
+            if eq != 0:
+                return entry - 1
+        p = _rt.lshr(p, 5)
+        i = dict_step(i, p, m)
+    return -1  # (not reached)
+
+
+@_rt.noinline
+@_rt.unchecked
+def pys_dict_eq_pair_find(d: _rt.Ptr, source: _rt.Ptr, e: int, equal: _rt.Ptr) -> int:
+    k = _rt.word(_rt.getp(source, "Dict.keys"), e)
+    h = _rt.word(_rt.getp(source, "Dict.hs"), e)
+    km = dict_key_big(source, e)
+    r = dict_eq_pair_probe(d, h, k if _rt.null(km) else 0, km, equal)
+    while r == -2:
+        r = dict_eq_pair_probe(d, h, k if _rt.null(km) else 0, km, equal)
+    return r
+
+
 @_rt.noinline
 @_rt.unchecked
 def pys_dict_entry(d: _rt.Ptr, k: int) -> int:

@@ -32,7 +32,7 @@ def inline(f):
 
 
 MACHINE = ("nil", "ptr", "addr", "ref", "as_str", "word", "put", "byte_at", "put_byte", "i32_at", "put_i32", "at",
-           "offset", "get", "set", "getp", "setp", "field", "sizeof", "move", "cpy", "fill", "cmp", "local", "words")
+           "offset", "get", "set", "getp", "setp", "field", "sizeof", "move", "cpy", "fill", "cmp", "local", "words", "call")
 
 
 def _machine(name):

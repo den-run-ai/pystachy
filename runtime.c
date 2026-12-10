@@ -2255,8 +2255,7 @@ static const char *kdesc(I kind) { const char *d = kraw(kind); return d + (*d ==
    word of kb, which the first such key makes (dbput), as vb holds a value's; its hash is hbig's
    (see dicts), so the lookups of 64-bit keys never find it. The words of entries past the last are
    null (a deletion clears its entry's, builds and copies make new arrays), so an insertion of a
-   64-bit key writes none */
-static Mpz *kbig(Dict *d, I e) { return d->keys[e] == INT64_MIN && d->kb && opt_in() ? (Mpz *)d->kb[e] : NULL; }
+   64-bit key writes none (runtime.py's dict_key_big reads it) */
 void pys_rt_repr_to(Buf *b, I v, const char *d);   /* runtime.py's: repr(v) of descriptor d onto b */
 static inline void repr(Buf *b, I v, const char *d) { pys_rt_repr_to(b, v, d); }
 /* and the entry points the compiler calls, runtime.py's: repr(v), a == b and a OP b by a descriptor,
@@ -2699,7 +2698,6 @@ I pys_rt_hitem_at(I k, const char *d);               /* CPython's hash of k by d
 I pys_rt_hobj(I kind, I k);                          /* the hash of key k of a table of kind > 1 */
 __attribute__((unused)) static inline I hitem(I k, const char *d) { return pys_rt_hitem_at(k, d); }   /* (tools/dictprobe.c's) */
 __attribute__((unused)) static inline uint64_t hobj(I kind, I k) { return (uint64_t)pys_rt_hobj(kind, k); }
-static uint64_t dmask(Dict *d) { return (uint64_t)(d->kind & KTAG ? d->size : d->size * 2) - 1; }   /* idx's slots, less one */
 I pys_rt_hbig(Dict *d, Mpz *m);   /* runtime.py's */
 static uint64_t hbig(Dict *d, Mpz *m) { return (uint64_t)pys_rt_hbig(d, m); }
 /* The dict's table is runtime.py's (dicts): the probes of int and str keys, insertion, deletion,
@@ -2762,28 +2760,8 @@ static _Noreturn NOMERGE void keyerr(Dict *d, I k) {
 }
 _Noreturn NOMERGE void pys_rt_dict_keyerr(Dict *d, I k) { keyerr(d, k); }
 #define LOOKUP __attribute__((noinline))
-/* A pair of key layouts supplies its own equality callback. Both tables use
-   Python's hash/probe scheme from construction; the query keeps its stored
-   hash. With unequal hashes the callback tests identity alone: a native and
-   boxed key may share one object whose hash changed between insertions. Raw
-   slot identity is not valid across distinct layouts. As lookdict, retry if
-   a callback replaces the table or its current key. A raw numeric slot travels
-   with its Mpz companion, with zero low bits for a wide value, so the callback
-   never confuses a wide key with its storage sentinel. */
-LOOKUP I pys_dict_eq_pair_find(Dict *d, Dict *source, I e, I (*equal)(I, I, I, I, I)) {
-  I k = source->keys[e]; uint64_t h = source->hs[e]; Mpz *km = kbig(source, e);
-restart:
-  if (!d->size) return -1;
-  for (uint64_t m = dmask(d), i = h & m, p = h;; p >>= 5, i = (i * 5 + p + 1) & m) {
-    int32_t entry = d->idx[i];
-    if (!entry) return -1;
-    if (entry < 0) continue;
-    I x = d->keys[entry - 1]; int32_t *ix = d->idx; Mpz *xm = kbig(d, entry - 1);
-    I eq = equal(xm ? 0 : x, (I)xm, km ? 0 : k, (I)km, d->hs[entry - 1] == h);
-    if (d->idx != ix || d->idx[i] != entry || d->keys[entry - 1] != x || kbig(d, entry - 1) != xm) goto restart;
-    if (eq) return entry - 1;
-  }
-}
+/* (a lookup across two dicts' key layouts, pys_dict_eq_pair_find, is runtime.py's: it calls the
+   compiler's equality of the pair through the address it is given, _rt.call) */
 static _Noreturn NOMERGE void bkeyerr(Mpz *m) {   /* the KeyError of a dict's key or a set's element m, past 64 bits */
   Str *t = mpz_digits(m);   /* (past CPython's 4300 digits: what its traceback prints, which cannot write it) */
   Buf b = {0}; put(&b, "KeyError: ", 10);

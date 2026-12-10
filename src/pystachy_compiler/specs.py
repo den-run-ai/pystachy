@@ -207,6 +207,9 @@ RTL: dict[str, str] = {
     "get": "ref,str:int", "set": "ref,str,int:None", "getp": "ref,str:rtptr", "setp": "ref,str,ref:None",
     "field": "ref,str:rtptr", "sizeof": "str:int", "local": "str:rtptr", "words": "int:rtptr",
     "move": "ref,ref,int:None", "cpy": "ref,ref,int:None", "fill": "ref,int,int:None", "cmp": "ref,ref,int:int",
+    # the function at an address, called with up to eight ints as C calls an I (*)(I, ...): code a
+    # caller hands a runtime function, which may do anything (an icall, as a Callable's code is)
+    "call": "rtptr,int...:int",
 }
 RTPTR = "rtptr"  # runtime mode's raw address (_rt.Ptr): a native reference that names no layout
 # The one definition of the layouts of runtime.c's records that compiled code reads, writes or

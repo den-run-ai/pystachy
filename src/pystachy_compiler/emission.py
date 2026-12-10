@@ -1199,6 +1199,14 @@ def gen_primitive(self, name: str, vals: list[Val]) -> Val:
     # runtime.py's _rt.<name>(...): see RTL
     if name not in RTL:
         self.err(f"_rt.{name} is not a runtime primitive")
+    if name == "call":
+        # call(f, a, ...): an icall of the code at f with the ints, whose effects are any (Gen.opfx)
+        if len(vals) < 1 or len(vals) > 9 or vals[0].t != RTPTR or any(v.t != "int" for v in vals[1:]):
+            self.err(f"_rt.call() takes (_rt.Ptr, and up to eight ints), not ({', '.join(['_rt.Ptr' if v.t == RTPTR else typestr(v.t) for v in vals])})")
+        c = Ins("icall", "int", "")
+        c.a = list(vals)
+        self.put(c, 1)
+        return Val(tmpname(c.r[0]), "int")
     sig = RTL[name].split(":")
     want = sig[0].split(",") if sig[0] != "" else []
     fits = len(want) == len(vals)
