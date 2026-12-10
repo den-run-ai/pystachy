@@ -260,6 +260,7 @@ conservative scan sees it in a local as it sees a C pointer.
 | `local("R")`, `words(n)` | A record, or `n` array words (a literal from 1 to 256), in the function's frame: C's `Buf b`, `I w[2]` and the sort's state. Unset until written; the collector scans them as it scans C's locals. |
 | `cpy(d, s, n)`, `move(d, s, n)` | `memcpy` and `memmove` of `n` bytes. |
 | `fill(p, c, n)`, `cmp(p, q, n)` | `memset`, and `memcmp`'s sign as an int. |
+| `call(f, a, ...)` | The code at `f` called with up to eight ints, as C calls an `I (*)(I, ...)`, and its int result: code that the caller hands over, such as the compiler's equality of two dicts' keys of different layouts. It may do anything, so its effects are all of them. |
 
 A word at any alignment is C's idiom: `cpy` of 8 bytes into `words(1)`, then `word`, which
 LLVM makes one load. The byte scans and the count of a str's code points read 8 or 32 bytes

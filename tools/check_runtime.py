@@ -764,6 +764,8 @@ def main():
         for op, x, d in ops:
             if op == "raise":
                 m.add("R")  # (an explicit raise statement, whatever its message)
+            if op == "icall":
+                m.update(("R", "A", "U", "I"))  # (_rt.call: code its caller hands it, which may do anything)
             if op == "rt" and pys.rtsym(x) not in rpy_ops:
                 e = rt[x]
                 ls = e[e.find("|") + 1 : e.rfind("|")].split()

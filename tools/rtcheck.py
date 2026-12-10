@@ -1749,7 +1749,7 @@ def fuzz_dicts():
                                 getattr(rt, "pys_dict_" + change)(victim.ptr, extra[0].addr, 6)
                     Key.hook = hook
                 op = R.choice(("set set set get getitem has pop pop_default del setdefault popitem clear copy from update fromkeys fromkeys_dict "
-                               "keys values items iterate reversed eq_find entry_del" + (" update_pairs getbox popbox entry" if mode != "big" else " narrow")).split())
+                               "keys values items iterate reversed eq_find eq_pair_find entry_del" + (" update_pairs getbox popbox entry" if mode != "big" else " narrow")).split())
                 if op == "set":
                     got, want = outcome(store, d, x, v), outcome(d.ref.__setitem__, x, v)
                 elif op == "get":
@@ -1873,6 +1873,59 @@ def fuzz_dicts():
                             e = rt.pys_dict_eq_next(o.ptr, e + 1)
                         return out
                     got, want = outcome(eq_find), ("ok", [d.ref.get(k0) for k0 in o.ref])
+                elif op == "eq_pair_find":
+                    # the same across two key layouts: the compiler's equality of the pair is code
+                    # the lookup calls (_rt.call), given a key's word or, past 64 bits, its Mpz, and
+                    # whether the hashes agree (where they do not, it tests the word alone). Where
+                    # d is not o, some comparisons store keys into d first, which may give it a new
+                    # table or change the key compared: the probe starts over
+                    grow = [R.randrange(1, 4) if d is not o and R.randrange(3) != 0 else 0]
+
+                    def equal(a, am, b, bm, samehash):
+                        if grow[0] > 0:
+                            grow[0] -= 1
+                            if grow[0] == 0:
+                                for y in [a_key() for _ in range(R.choice([1, 12]))]:
+                                    yv = a_value()
+                                    store(d, y, yv)
+                                    d.ref[y] = yv
+                        if am and a != 0 or bm and b != 0:
+                            raise rt_heap.Fault(f"equal({a}, {am:#x}, {b}, {bm:#x}): a key past 64 bits comes as its Mpz, with a zero word")
+                        if not samehash:
+                            return int(a == b and am == bm)
+                        va = C.mpz_value(am) if am else C.element(a, kind)
+                        vb = C.mpz_value(bm) if bm else C.element(b, kind)
+                        return int(va == vb)
+                    code = HEAP.function(equal, "equal")
+
+                    refs = []
+                    queries = list(o.ref)
+
+                    def ref_get(k0):
+                        # (CPython's lookup in the reference runs __eq__ too, which is not the program's:
+                        # the hook stays the runtime's)
+                        hook, Key.hook = Key.hook, None
+                        try:
+                            return d.ref.get(k0)
+                        finally:
+                            Key.hook = hook
+
+                    def eq_pair_find():
+                        out = []
+                        e = rt.pys_dict_eq_next(o.ptr, 0)
+                        while e >= 0:
+                            k0 = queries[len(out)] if len(out) < len(queries) else None
+                            before, growing = ref_get(k0), grow[0] > 0
+                            f = rt.pys_dict_eq_pair_find(d.ptr, o.ptr, e, code)
+                            out.append(None if f < 0 else value(d, f))
+                            # (the lookup whose comparisons stored keys: a key stored where its probe
+                            # had already passed is not found, nor by CPython's lookdict, which starts
+                            # over only where the table or the entry it compared changed)
+                            after = ref_get(k0)
+                            refs.append(out[-1] if growing and grow[0] == 0 and out[-1] in (before, after) else after)
+                            e = rt.pys_dict_eq_next(o.ptr, e + 1)
+                        return out
+                    got, want = outcome(eq_pair_find), ("ok", refs)
                 elif op == "entry_del":
                     def entry_del():
                         e = entry(d, x)

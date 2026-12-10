@@ -110,6 +110,7 @@ class Heap:
         self.next = 0x10000
         self.strs = {}
         self.allocated = 0
+        self.code = {}  # (an address that _rt.call calls -> the Python function a test put there)
 
     # ---- addresses
     def P(self, addr):
@@ -153,6 +154,12 @@ class Heap:
         self.bases.append(base)
         self.blocks[base] = b
         return base
+
+    def function(self, fn, name):
+        # the address of a function for _rt.call: a static word of its own, as code is in no allocation
+        base = self.static([0], name)
+        self.code[base] = fn
+        return self.P(base)
 
     def block(self, addr, n, what):
         if n < 0:
@@ -394,9 +401,18 @@ def primitives(heap):
     def null(x):
         return x is None or (isinstance(x, Ptr) and x.addr == 0)
 
+    def call(f, *args):
+        # the code at f, which runtime.py calls with ints as C calls an I (*)(I, ...)
+        fn = heap.code.get(heap.of(f))
+        if fn is None:
+            raise Fault(f"_rt.call of {heap.of(f):#x}, which holds no function")
+        if len(args) > 8 or not all(type(a) is int for a in args):
+            raise Fault(f"_rt.call with {args!r}: up to eight ints")
+        return signed(fn(*args))
+
     out = dict(nil=nil, ptr=ptr, addr=addr, ref=ref, as_str=as_str, word=word, put=put, byte_at=byte_at, put_byte=put_byte,
                i32_at=i32_at, put_i32=put_i32, at=at, offset=offset, get=get, getp=getp, setp=setp, field=field, sizeof=sizeof,
-               move=move, cpy=cpy, fill=fill, cmp=cmp, null=null, local=local, words=words)
+               move=move, cpy=cpy, fill=fill, cmp=cmp, null=null, local=local, words=words, call=call)
     out["set"] = set_
     return out
 
