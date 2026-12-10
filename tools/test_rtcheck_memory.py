@@ -128,6 +128,18 @@ DICT_MUTANTS = [
     ("a store over a value past 64 bits keeps its Mpz",
      '            _rt.put(_rt.getp(d, "Dict.vals"), e, v)\n            dict_val_clear(d, e)\n        return e\n    pys_rt_dadd(d, k, h, v, i)',
      '            _rt.put(_rt.getp(d, "Dict.vals"), e, v)\n        return e\n    pys_rt_dadd(d, k, h, v, i)'),
+    ("a lookup across key layouts goes on in the table that a comparison replaced",
+     '            if _rt.addr(_rt.getp(d, "Dict.idx")) != _rt.addr(idx) or _rt.i32_at(idx, i) != entry:\n                return -2',
+     '            if False:\n                return -2'),
+    ("a lookup across key layouts compares a deleted entry",
+     '        if entry == 0:\n            return -1\n        if entry > 0:\n            x = _rt.word(_rt.getp(d, "Dict.keys"), entry - 1)',
+     '        if entry == 0:\n            return -1\n        if entry != 0:\n            x = _rt.word(_rt.getp(d, "Dict.keys"), entry - 1)'),
+    ("a lookup across key layouts ignores the comparison",
+     '            if eq != 0:\n                return entry - 1\n        p = _rt.lshr(p, 5)',
+     '            if same != 0:\n                return entry - 1\n        p = _rt.lshr(p, 5)'),
+    ("a lookup across key layouts passes a key past 64 bits with its word",
+     '            eq = _rt.call(equal, x if _rt.null(xm) else 0, _rt.addr(xm), k, _rt.addr(km), same)',
+     '            eq = _rt.call(equal, x, _rt.addr(xm), k, _rt.addr(km), same)'),
 ]
 MUTANTS = [
     ("pop keeps the stale slot",

@@ -1879,7 +1879,7 @@ def fuzz_dicts():
                     # whether the hashes agree (where they do not, it tests the word alone). Where
                     # d is not o, some comparisons store keys into d first, which may give it a new
                     # table or change the key compared: the probe starts over
-                    grow = [R.randrange(1, 4) if d is not o and R.randrange(3) == 0 else 0]
+                    grow = [R.randrange(1, 4) if d is not o and R.randrange(3) != 0 else 0]
 
                     def equal(a, am, b, bm, samehash):
                         if grow[0] > 0:
