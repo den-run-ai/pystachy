@@ -242,15 +242,10 @@ static inline int opt_in(void) { if (pys_plain) opt_in_trap(); return 1; }
 #define SMALL 8200                     /* largest size class */
 #define MQ 16                          /* ranges marking prefetches before it scans them (a power of two) */
 #define NK 80                          /* free lists: 40 classes x {scanned, atomic} */
-#ifdef WASI_GC_SAFEPOINTS
-/* The compiler built as Wasm (below): its heap is linear memory, which never gives a page back, so the
-   heap's peak is what a compile costs its host, and most compiles allocate less than 32 MiB in all: one
-   that imports json took 30.6 MiB without ever collecting, and takes 19.9 MiB with one collection of
-   4 ms; one that imports re goes from 73 MiB to 52 MiB for seven collections more (0.07 s in 0.8 s) */
-#define GC_MIN ((I)16 << 20)
-#else
+/* The compiler built as Wasm (WASI_GC_SAFEPOINTS below) has the same window, though its heap is linear
+   memory, which never gives a page back: with 16 MiB, a compile that imports re ended with 64 MiB of
+   memory after 14 collections, 0.17 s of its 0.51 s; with 32 MiB, 82 MiB after 7, 0.12 s of 0.43 s */
 #define GC_MIN ((I)32 << 20)           /* least allocation between collections */
-#endif
 #define BIG_MIN ((I)4 << 20)           /* least pointer-free large-object allocation between them */
 typedef uintptr_t __attribute__((may_alias)) W;   /* a heap or stack word: aliases every type */
 typedef struct Seg Seg;

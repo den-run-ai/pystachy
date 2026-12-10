@@ -184,15 +184,16 @@ either. `wasm/build.sh compiler-wasm` builds `build/wasm/wasm_from_source.wasm` 
 through LLVM. It collects garbage only at the compiler's safe points (`safepoint` in
 `src/pystachy_compiler/utils.py`): before each statement, after each module's parse and for each
 function the Wasm backend converts or emits, and within the long ones' phases. Its runtime starts no
-other collection (`runtime.c`'s `WASI_GC_SAFEPOINTS`, which also collects after 16 MiB of allocation
-rather than 32 MiB), so `spill_roots.py` keeps frames only around the calls that can reach a safe
-point, about 7,100 of 161,000; frames around every call that can collect made the module four times
-larger and its compiles up to six times slower. Without a fallback, as code mode compiles, the
-backend releases the syntax trees and each function's typed IR as it converts them, and each
-function's instructions once emitted. Measured locally with Node 22.23, a compile's linear memory at
-its end was 16 MiB for a tool call, 30 MiB for `import json`, 64 MiB for `import re`, 136 MiB for
-`tests/programs/library/lib_tomllib.py` and 160 MiB for `import logging`, against 18, 70, 534, 1,294
-and 2,126 MiB without collecting.
+other collection (`runtime.c`'s `WASI_GC_SAFEPOINTS`), so `spill_roots.py` keeps frames only around
+the calls that can reach a safe point, about 7,100 of 161,000; frames around every call that can
+collect made the module four times larger and its compiles up to six times slower. Without a
+fallback, as code mode compiles, the backend releases the syntax trees and each function's typed IR
+as it converts them, and each function's instructions once emitted. Measured locally with Node 22.23,
+a compile's linear memory at its end was 16 MiB for a tool call, 40 MiB for `import json`, 82 MiB
+for `import re`, 138 MiB for `tests/programs/library/lib_tomllib.py` and 164 MiB for
+`import logging`, against 18, 70, 534, 1,294 and 2,126 MiB without collecting. It collects after
+32 MiB of allocation, as programs do: after 16 MiB, `import re` took 64 MiB but compiled about 16%
+slower, with twice the collections.
 A `compiler` path ending in `.wasm` runs it in the host's process, on a guest
 thread that reads `lib/` and the source's imports from the host's files, as the CLI's programs
 do. Where only that file is built, it is the default. It writes the same modules as the native
