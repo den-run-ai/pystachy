@@ -1103,7 +1103,16 @@ protocol's name and not positional-only; a positional-only parameter of the prot
 inherited one of a class that derives from a builtin, and a callable field take them only if
 they are positional-only (before `/`) and have no defaults. Operator methods (`__getitem__`,
 `__contains__`, ...) take their arguments by position, so their parameter names do not count,
-and an explicit call of one through a protocol passes no keyword arguments. `Protocol[T]` names one interface for each binding, so `Cell[int]` and `Cell[str]`
+and an explicit call of one through a protocol passes no keyword arguments. A method read
+from a protocol value (`m = s.area`) is called there or later
+([test](../../tests/programs/classes/protocol_method_value.py)) and taken as it is by `map()`,
+`filter()` and a `key=` argument. `==` and `!=` of it, and its conversion to `object`, `Any`
+or a `Callable` (a `Callable` variable or parameter), are compilation errors: it is bound to
+the protocol's value, where CPython binds it to the object, whose identity its equality
+compares. A lambda that calls it (`lambda x: s.scale(x)`) converts, and compares by identity
+as in CPython.
+
+`Protocol[T]` names one interface for each binding, so `Cell[int]` and `Cell[str]`
 are distinct types. In a protocol's methods, `Iterator[X]` and `Iterable[X]` annotate stored
 interfaces too: a `def __iter__(self) -> Iterator[int]` accepts lists, tuples, ranges,
 dictionaries, sets, generators and objects with `__iter__` alike

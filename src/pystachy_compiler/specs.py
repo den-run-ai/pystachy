@@ -486,6 +486,7 @@ ABC_NOMINAL: dict[str, bool] = {}
 for _k in "Set MutableSet Mapping MutableMapping MappingView KeysView ItemsView ValuesView Sequence MutableSequence ByteString".split():
     ABC_NOMINAL[_k] = True
 CLASSVAR = "typing.ClassVar (a class attribute) is not supported"
+IFACE_BOUND = "a method read from a protocol value is bound to that value, where CPython binds it to the value's object, so == would compare it otherwise (call it, or pass a lambda that calls it)"  # (a protocol value's bound method as another type or ==: interfaces.py)
 ITERS = "_pystachy_iterators"  # lib's module of the iterator classes iter() makes objects of (Loader.program)
 # lib's modules that hand a container's items on as they are: their reads of a list's, a dict's or a
 # set's ints, and of its tuples of ints, and of a generator's values, give promoting ints in a program

@@ -793,8 +793,10 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
   protocols and to or from dynamic `Any`; a closed union's, function's or `Callable`'s value
   as an implementation; an implementation whose called method takes the protocol's parameters
   under other names, kinds or defaults (a builtin type's method: unless they are
-  positional-only, without defaults), and keyword arguments in an explicit call of a protocol's
-  operator method. See [stored interfaces](typing.md#protocols-and-stored-interfaces).
+  positional-only, without defaults), keyword arguments in an explicit call of a protocol's
+  operator method, and `==`, `!=` or a conversion to `object`, `Any` or a `Callable` (such as
+  a `Callable` parameter) of a method read from a protocol value (a lambda that calls it
+  converts). See [stored interfaces](typing.md#protocols-and-stored-interfaces).
 - **Dynamic `Any`:** typed mutable containers other than the supported native `list[int]`
   boundary becoming `Any`, unimplemented prototype operations,
   runtime `**` expansion of native dictionaries with non-str keys, or None-first storage
