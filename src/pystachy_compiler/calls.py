@@ -274,6 +274,8 @@ def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: 
             self.err("reference union methods do not support unpacked arguments")
         if receiver.t == "str" and (f.s == "format" or f.s == "format_map"):
             self.err(runtime_format(f.s))
+        if unopt(receiver.t) in self.ifaces:
+            self.iface_early(unopt(receiver.t), f.s)  # (read before the stars' iterables: interfaces.py)
         f = mk("attr", f.s, f.line, [self.vnode(receiver)])
     elif f.kind != "attr" and f.kind != "val" and not self.static_callee(f):
         f = self.vnode(self.expr(f, ""))
@@ -1280,6 +1282,8 @@ def gen_method_value(self, o: Val, name: str) -> Val:
             self.err(f"{short(t)}.{name} as a value is not supported (its iterator is the list it steps through here): iterate over the object")
         if not (t in self.nts and name == "__init__"):  # (object.__init__, which None has too: method())
             self.notnone(o, f"AttributeError: 'NoneType' object has no attribute '{name}'")
+        if t in self.ifaces:
+            self.iface_early(t, name)  # (read before a call through it runs: interfaces.py)
         return Val(o.v, f"fn[m:{t}.{name}]")
     base = "list" if is_list(t) else "dict" if is_dict(t) else "frozenset" if is_fset(t) else "set" if is_set(t) else t
     if has_method(base, name) and (t == "str" or t == "file" or is_list(t) or is_dict(t) or is_set(t)):
@@ -1734,7 +1738,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         hpush(self.wake, self.lazyat[f.ll])
     self.called[f.ll] = True
     if f.cls in self.ifaces:
-        self.iface_use(f)  # (its operation's table entry: interfaces.py)
+        self.iface_use(f, args)  # (its operation's table entry: interfaces.py)
         self.iface_kwcall(f, args)
     self.arity(f, len(pre), args)
     # (a template whose literal arguments choose its result: an instance for this call's, whose

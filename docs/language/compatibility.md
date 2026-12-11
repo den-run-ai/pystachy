@@ -807,8 +807,12 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
   a `TypeVar` of the method alone; orderings, dict keys, set elements, list searches and sorts,
   `id()`, `type()` and reflection of protocol values, `isinstance()` of one with a builtin
   type or a local that holds a class, and `==` or `!=` where two implementations' classes do
-  not compare; a call through the protocol class (`P.m(p)`); a called method implemented by a
-  callable field, a property or `__getattr__`; an explicit comparison method call through a
+  not compare; a call through the protocol class (`P.m(p)`); a method implemented by a
+  callable field, a property or `__getattr__` where a call through the protocol passes a star
+  or an argument other than a constant or a bound variable that no inner function assigns
+  (for a property, any argument; for `__getattr__`, a global too, an argument by keyword or a
+  left-out default), or code reads the method as a value; an explicit comparison method call
+  through a
   protocol that a builtin type implements, with a parameter of another kind; conversions between
   protocols and to or from dynamic `Any`; a closed union's, function's or `Callable`'s value as
   an implementation; an implementation whose called method takes the protocol's parameters

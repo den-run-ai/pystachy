@@ -1111,10 +1111,22 @@ protocol's name and not positional-only; a positional-only parameter of the prot
 `/`) takes the method's parameter in its place under any name
 ([test](../../tests/programs/classes/protocol_signature.py)). A builtin type's method, and an
 inherited one of a class that derives from a builtin, take them only if they are
-positional-only (before `/`) and have no defaults. A called method that a class implements by
-a callable field, a property or `__getattr__` is a compilation error: a call through the
-protocol would read it after the call's arguments, where CPython reads it before them
-([test](../../tests/errors/classes/protocol_field_lookup.py)). An explicit comparison method
+positional-only (before `/`) and have no defaults. A method that a class implements by a
+callable field, a property or `__getattr__` is read when a call through the protocol runs,
+after the call's arguments, where CPython reads it before them. That matches CPython for a call
+without arguments, and for a field or `__getattr__` where each argument is a constant or a
+variable that is bound where it is read and that no inner function assigns: the function's
+own, or for a field also a global variable or function
+([test](../../tests/programs/classes/protocol_callable_args.py)). Any other call through the
+protocol's method that passes arguments or a star, and code that reads the method as a value
+(`m = p.f`), make the implementation a compilation error
+([test](../../tests/errors/classes/protocol_field_lookup.py)); so does a call that passes an
+argument by keyword or leaves out one with a default, as what `__getattr__` gives takes the
+protocol's arguments by position
+([test](../../tests/errors/classes/protocol_getattr_default.py)). An explicit operator method
+call (`p.__getitem__(i)`) follows the same rule; a truth test, `str()` and `repr()` pass no
+argument and look the method up on the class, as in CPython
+([test](../../tests/programs/classes/protocol_getattr_implicit.py)). An explicit comparison method
 call (`p.__eq__(x)`) through a protocol that a builtin type implements needs a parameter of the
 builtin's own kind, as the builtin's method returns `NotImplemented` for another
 ([test](../../tests/errors/classes/protocol_builtin_compare.py)); an explicit `p.__bool__()`

@@ -299,6 +299,8 @@ from src.pystachy_compiler.interfaces import (
     gen_iface_respec as interfaces_iface_respec,
     gen_iface_spec as interfaces_iface_spec,
     gen_iface_use as interfaces_iface_use,
+    gen_iface_early as interfaces_iface_early,
+    gen_iface_inert as interfaces_iface_inert,
     gen_iface_widens as interfaces_iface_widens,
     gen_iface_item as interfaces_iface_item,
     gen_iter_join as interfaces_iter_join,
@@ -4064,8 +4066,14 @@ class Gen:
     def iface_respec(self) -> None:
         interfaces_iface_respec(self)
 
-    def iface_use(self, f: FnInfo) -> None:
-        interfaces_iface_use(self, f)
+    def iface_use(self, f: FnInfo, args: list[Node]) -> None:
+        interfaces_iface_use(self, f, args)
+
+    def iface_early(self, t: str, name: str) -> None:
+        interfaces_iface_early(self, t, name)
+
+    def iface_inert(self, a: Node, glob: bool) -> bool:
+        return interfaces_iface_inert(self, a, glob)
 
     def iface_widens(self, body: list[Node], name: str, t: str, vt: str) -> bool:
         return interfaces_iface_widens(self, body, name, t, vt)
