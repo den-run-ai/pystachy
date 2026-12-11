@@ -96,6 +96,72 @@ def lines_section(module):
     return files, names, rows
 
 
+def reference_colors(fn, labels, locals_, types):
+    # register_colors with each value's neighbours a set, and live_out from solve_liveness's sets
+    values = {name: locals_[name] for name in locals_ if name.startswith("%t") and name[2:].isdigit() and name not in fn.slots}
+    count = len(fn.blocks)
+    uses = [set() for _ in range(count)]
+    defs = [set() for _ in range(count)]
+    successors = [[] for _ in range(count)]
+    live_out = [set() for _ in range(count)]
+    for b in range(count):
+        for i in fn.blocks[b].code:
+            if i.op == "phi":
+                for j in range(len(i.args)):
+                    if i.args[j].v in values:
+                        live_out[labels[i.targets[j]]].add(values[i.args[j].v])
+            else:
+                uses[b] |= {values[a.v] for a in i.args if a.v in values and values[a.v] not in defs[b]}
+                successors[b] += [labels[label] for label in i.targets]
+                if i.op == "check":
+                    successors[b].append(labels[fn.cold[i.fields["key"]]])
+            defs[b] |= {values[name] for name in i.res if name in values}
+    T.solve_liveness(uses, defs, successors, live_out)
+    edges = {k: set() for k in values.values()}
+
+    def meet(dst, others):
+        for src in others:
+            if src != dst and types[src] == types[dst]:
+                edges[dst].add(src)
+                edges[src].add(dst)
+
+    for b in range(count):
+        live = set(live_out[b])
+        phis = []
+        for inst in reversed(fn.blocks[b].code):
+            written = [values[name] for name in inst.res if name in values]
+            if inst.op == "phi":
+                phis += written
+                continue
+            read = [values[a.v] for a in inst.args if a.v in values]
+            for dst in written:
+                meet(dst, live)
+                meet(dst, read)
+                meet(dst, written)
+            live -= set(written)
+            live |= set(read)
+        for dst in phis:
+            meet(dst, live)
+            meet(dst, phis)
+    slots = [-1] * len(types)
+    packed = []
+    for k in range(len(types)):
+        if k not in edges:
+            slots[k] = len(packed)
+            packed.append(types[k])
+    colors = {T.I32: [], T.I64: [], T.F64: []}
+    for _, k in sorted((-len(edges[k]), k) for k in edges):
+        held = {slots[other] for other in edges[k] if slots[other] >= 0}
+        free = [slot for slot in colors[types[k]] if slot not in held]
+        if free:
+            slots[k] = free[0]
+        else:
+            slots[k] = len(packed)
+            colors[types[k]].append(len(packed))
+            packed.append(types[k])
+    return (slots, packed)
+
+
 class TirWasm(unittest.TestCase):
     def test_object_dispatch_metadata_uses_ids_and_quoted_names(self):
         module = T.parse('module complete objects=["odd: name":1 C:0] compared=[C] hashed=["odd: name"] {\n'
@@ -639,6 +705,42 @@ console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2
                                  [sorted(e) for e in expected], case)
         finally:
             T.LIVE_ROW_WORDS = saved
+
+    def test_register_colors_match_colors_from_interference_sets(self):
+        # register_colors' flat neighbour runs give the registers of the interference graph as one
+        # set per value (reference_colors): random functions with phis, loops, check edges, all
+        # three Wasm types and locals that are not SSA values
+        rng = random.Random(1849)
+        for case in range(200):
+            fn = T.Func("@f")
+            count = rng.randint(1, 8)
+            labels = {f"b{b}": b for b in range(count)}
+            names = [f"%t{k}" for k in range(rng.randint(1, 40))] + ["%a0", "%x"]
+            rng.shuffle(names)
+            locals_ = {name: k for k, name in enumerate(names)}
+            types = [rng.choice([T.I32, T.I64, T.F64]) for _ in names]
+            fn.slots = {"%x": "int"}
+            fn.cold = {"k": f"b{rng.randrange(count)}"}
+            for b in range(count):
+                block = T.Block(f"b{b}")
+                for _ in range(rng.randint(0, 2)):
+                    phi = T.Inst("phi")
+                    phi.res = [rng.choice(names)]
+                    phi.targets = [f"b{rng.randrange(count)}" for _ in range(rng.randint(1, 2))]
+                    phi.args = [T.Operand("int", rng.choice(names)) for _ in phi.targets]
+                    block.code.append(phi)
+                for _ in range(rng.randint(0, 6)):
+                    inst = T.Inst("check" if rng.random() < 0.1 else "op")
+                    inst.res = [rng.choice(names) for _ in range(rng.randint(0, 2))]
+                    inst.args = [T.Operand("int", rng.choice(names + ["7"])) for _ in range(rng.randint(0, 3))]
+                    if inst.op == "check":
+                        inst.fields = {"key": "k"}
+                    block.code.append(inst)
+                end = T.Inst("br")
+                end.targets = [f"b{rng.randrange(count)}" for _ in range(rng.randint(0, 2))]
+                block.code.append(end)
+                fn.blocks.append(block)
+            self.assertEqual(T.register_colors(fn, labels, locals_, types), reference_colors(fn, labels, locals_, types), case)
 
     @unittest.skipUnless(shutil.which("node"), "node runs the module")
     def test_generator_resumes_at_the_yielding_phi_predecessor(self):

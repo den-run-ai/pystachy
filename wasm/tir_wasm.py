@@ -352,49 +352,106 @@ def register_colors(fn: Func, labels: dict[str, int], locals_: dict[str, int], t
     # the call. SSA values of the same type may share a register if their lifetimes do not meet.
     values = {name: locals_[name] for name in locals_ if name.startswith("%t") and name[2:].isdigit() and name not in fn.slots}
     count = len(fn.blocks)
-    live_out = live_after_blocks(fn, labels, values, len(types))
-    edges: dict[int, set[int]] = {idx: set() for idx in values.values()}
+    n = len(types)
+    live_out = live_after_blocks(fn, labels, values, n)
+    # The values whose lifetimes meet, as pairs (firsts[k], seconds[k]) where the scan finds them,
+    # repeats and all; the live values as one bit row, scanned backwards from each block's end
+    firsts: list[int] = []
+    seconds: list[int] = []
+    width = (n + LIVE_BITS - 1) // LIVE_BITS
+    live = [0] * width
+    written: list[int] = []
+    read: list[int] = []
+    phis: list[int] = []
     for b in range(count):
-        live = set(live_out[b])
-        phis: list[int] = []
+        for k in range(width):
+            live[k] = 0
+        for v in live_out[b]:
+            live[v // LIVE_BITS] |= 1 << (v % LIVE_BITS)
+        phis.clear()
         code = fn.blocks[b].code
         for j in range(len(code) - 1, -1, -1):
             inst = code[j]
-            written = [values[name] for name in inst.res if name in values]
+            written.clear()
+            for name in inst.res:
+                if name in values:
+                    written.append(values[name])
             if inst.op == "phi":
-                phis += written
+                for v in written:
+                    phis.append(v)
                 continue
-            read = [values[arg.v] for arg in inst.args if arg.v in values]
+            read.clear()
+            for arg in inst.args:
+                if arg.v in values:
+                    read.append(values[arg.v])
             # An operation can write a result before its final operand read (e.g. vtuple.make).
             for dst in written:
-                interfere(edges, dst, live, types)
-                interfere_list(edges, dst, read, types)
-                interfere_list(edges, dst, written, types)
+                interfere(firsts, seconds, dst, live, types)
+                interfere_list(firsts, seconds, dst, read, types)
+                interfere_list(firsts, seconds, dst, written, types)
             for v in written:
-                live.discard(v)
+                live[v // LIVE_BITS] &= ((1 << LIVE_BITS) - 1) ^ (1 << (v % LIVE_BITS))
             for v in read:
-                live.add(v)
+                live[v // LIVE_BITS] |= 1 << (v % LIVE_BITS)
         for dst in phis:
-            interfere(edges, dst, live, types)
-            interfere_list(edges, dst, phis, types)
+            interfere(firsts, seconds, dst, live, types)
+            interfere_list(firsts, seconds, dst, phis, types)
 
-    slots = [-1] * len(types)
+    # Each value's neighbours, without repeats: near[start[k]:end[k]] (k's run, compacted in place)
+    start = [0] * (n + 1)
+    for k in range(len(firsts)):
+        start[firsts[k] + 1] += 1
+        start[seconds[k] + 1] += 1
+    for k in range(n):
+        start[k + 1] += start[k]
+    near = [0] * start[n]
+    end = [0] * n
+    for k in range(n):
+        end[k] = start[k]
+    for k in range(len(firsts)):
+        near[end[firsts[k]]] = seconds[k]
+        end[firsts[k]] += 1
+        near[end[seconds[k]]] = firsts[k]
+        end[seconds[k]] += 1
+    seen = [-1] * n
+    for k in range(n):
+        at = start[k]
+        for x in range(start[k], end[k]):
+            if seen[near[x]] != k:
+                seen[near[x]] = k
+                near[at] = near[x]
+                at += 1
+        end[k] = at
+
+    is_value = [False] * n
+    for name in values:
+        is_value[values[name]] = True
+    slots = [-1] * n
     packed: list[int] = []
-    for k in range(len(types)):
-        if k not in edges:
+    for k in range(n):
+        if not is_value[k]:
             slots[k] = len(packed)
             packed.append(types[k])
-    # Color the most constrained values first. Keep the original allocation order on ties.
-    order = sorted([(-len(edges[k]), k) for k in edges])
+    # Color the most constrained values first. Keep the original allocation order on ties: each
+    # value's key, (most - its neighbours) * n + its number, sorts as (-its neighbours, its number)
+    most = 0
+    for k in range(n):
+        if end[k] - start[k] > most:
+            most = end[k] - start[k]
+    order: list[int] = []
+    for k in range(n):
+        if is_value[k]:
+            order.append((most - (end[k] - start[k])) * n + k)
+    order.sort()
     colors: dict[int, list[int]] = {I32: [], I64: [], F64: []}
     # taken[slot] == k: a neighbor of k already holds slot (one list for all k, no set per value)
     taken = [-1] * len(packed)
-    for pair in order:
-        k = pair[1]
+    for key in order:
+        k = key % n
         wt = types[k]
-        for other in edges[k]:
-            if slots[other] >= 0:
-                taken[slots[other]] = k
+        for x in range(start[k], end[k]):
+            if slots[near[x]] >= 0:
+                taken[slots[near[x]]] = k
         for slot in colors[wt]:
             if taken[slot] != k:
                 slots[k] = slot
@@ -407,23 +464,26 @@ def register_colors(fn: Func, labels: dict[str, int], locals_: dict[str, int], t
     return (slots, packed)
 
 
-def interfere(edges: dict[int, set[int]], dst: int, live: set[int], types: list[int]) -> None:
-    # (dst's register cannot be any of live's of its Wasm type)
-    near = edges[dst]
+def interfere(firsts: list[int], seconds: list[int], dst: int, live: list[int], types: list[int]) -> None:
+    # (dst's register cannot be any of live's, the values of a bit row, of its Wasm type)
     wt = types[dst]
-    for src in live:
-        if src != dst and types[src] == wt and src not in near:
-            near.add(src)
-            edges[src].add(dst)
+    for k in range(len(live)):
+        word = live[k]
+        while word != 0:
+            low = word & -word
+            word -= low
+            src = k * LIVE_BITS + low.bit_length() - 1
+            if src != dst and types[src] == wt:
+                firsts.append(dst)
+                seconds.append(src)
 
 
-def interfere_list(edges: dict[int, set[int]], dst: int, others: list[int], types: list[int]) -> None:
-    near = edges[dst]
+def interfere_list(firsts: list[int], seconds: list[int], dst: int, others: list[int], types: list[int]) -> None:
     wt = types[dst]
     for src in others:
-        if src != dst and types[src] == wt and src not in near:
-            near.add(src)
-            edges[src].add(dst)
+        if src != dst and types[src] == wt:
+            firsts.append(dst)
+            seconds.append(src)
 
 
 class ClassDecl:
@@ -1504,9 +1564,11 @@ class Emitter:
         self.site_line: list[int] = []
         self.sites: list[list[int]] = []  # each body's calls: offset in the body, line, ...
         self.locals: dict[str, int] = {}
+        self.hi_locals: dict[str, int] = {}   # x: the local of x + HI (local() keeps it with locals)
         self.ltypes: list[int] = []
         self.compact_locals = False
-        self.local_sites: list[tuple[int, int, int]] = []
+        self.local_sites: list[int] = []   # each local index's start, end and local, three ints a site
+        self.kept: list[int] = []
         self.remap: list[int] = []
         self.nparams = 0
         self.code = bytearray()
@@ -1980,6 +2042,8 @@ class Emitter:
         # ref: the value may be a reference, which guest roots keep where the collector's scan reads
         if name not in self.locals:
             self.locals[name] = len(self.ltypes)
+            if name.endswith(HI):
+                self.hi_locals[name[:len(name) - len(HI)]] = len(self.ltypes)
             self.ltypes.append(wt)
             if wt != F64 and ref:
                 self.refs.add(self.locals[name])
@@ -2007,7 +2071,9 @@ class Emitter:
             at = len(self.code)
             uleb(self.code, k)
             if self.compact_locals:
-                self.local_sites.append((at, len(self.code), k))
+                self.local_sites.append(at)
+                self.local_sites.append(len(self.code))
+                self.local_sites.append(k)
 
     def get(self, k: int) -> None:
         self.local_op(0x20, k)
@@ -2020,14 +2086,20 @@ class Emitter:
         # collected, where the collector's stack scan reads them; its size, released after the call
         # (an exception's handler restores the stack pointer). i64 locals can hold packed
         # references: the conservative wasm32 scan finds their low word, as an i32 local's pointer.
-        ks: list[int] = []
+        if not i.keep:
+            return 0
+        ks = self.kept
+        ks.clear()
         for name in i.keep:
             if name not in self.locals:
                 self.late.append(name)   # (defined further on: function emits fn again)
                 continue
-            for k in (self.locals[name], self.locals.get(name + HI, -1)):
-                if k in self.refs and k not in ks:
-                    ks.append(k)
+            k = self.locals[name]
+            if k in self.refs and k not in ks:
+                ks.append(k)
+            k = self.hi_locals.get(name, -1)
+            if k in self.refs and k not in ks:
+                ks.append(k)
         if not ks:
             return 0
         size = (8 * len(ks) + 15) // 16 * 16
@@ -2102,15 +2174,22 @@ class Emitter:
                         if i.args[j].v in values:
                             edge_uses[self.bindex[i.targets[j]]].append(values[i.args[j].v])
                 else:
-                    for v in self.reads(i, values):
-                        if written_in[v] != bi and read_in[v] != bi:
-                            read_in[v] = bi
-                            uses[bi].append(v)
+                    for j in range(len(i.args)):
+                        if self.reads_operand(i, j, values):
+                            v = values[i.args[j].v]
+                            if written_in[v] != bi and read_in[v] != bi:
+                                read_in[v] = bi
+                                uses[bi].append(v)
                     for label in i.targets:
                         successors[bi].append(self.bindex[label])
                     if i.op == "check":
                         successors[bi].append(self.bindex[fn.cold[i.fields.get("key", "") or i.fields.get("message", "")]])
-                for v in self.writes(i, values):
+                for name in i.res:
+                    if name in values and written_in[values[name]] != bi:
+                        written_in[values[name]] = bi
+                        defs[bi].append(values[name])
+                if self.writes_slot(i):
+                    v = values[i.args[0].v]
                     if written_in[v] != bi:
                         written_in[v] = bi
                         defs[bi].append(v)
@@ -2128,8 +2207,11 @@ class Emitter:
                     bases[i.res[0]] = i.args[0].v
         params = {f"%a{j}" for j in range(len(fn.ptypes)) if reference_type(fn.ptypes[j])}
         # (the values live at each point of a block, scanned backwards from its end: one bit row
-        # for the function, whose bits list them in the order of their numbers)
+        # for the function, whose bits list them in the order of their numbers; written[v] == k:
+        # the kth instruction scanned writes v)
         live = [0] * ((n + LIVE_BITS - 1) // LIVE_BITS)
+        written = [-1] * n
+        scanned = 0
         for bi in range(count):
             self.times.safepoint(COLLECTING)
             for k in range(len(live)):
@@ -2141,7 +2223,12 @@ class Emitter:
                 i = code[j]
                 if i.op == "phi":
                     continue
-                written = self.writes(i, values)
+                scanned += 1
+                for name in i.res:
+                    if name in values:
+                        written[values[name]] = scanned
+                if self.writes_slot(i):
+                    written[values[i.args[0].v]] = scanned
                 if self.collects(i):
                     i.keep = []
                     for k in range(len(live)):
@@ -2150,40 +2237,42 @@ class Emitter:
                             low = word & -word
                             word -= low
                             v = k * LIVE_BITS + low.bit_length() - 1
-                            if v in written:
+                            if written[v] == scanned:
                                 continue
                             name = names[v]
                             at = name
                             while at in bases:
                                 at = bases[at]
                                 base = values[at]
-                                if at in params or ((live[base // LIVE_BITS] >> (base % LIVE_BITS)) & 1 == 1 and base not in written):
+                                if at in params or ((live[base // LIVE_BITS] >> (base % LIVE_BITS)) & 1 == 1 and written[base] != scanned):
                                     name = at
                             if name not in i.keep:
                                 i.keep.append(name)
                     if i.op == "vtuple.make":
                         i.keep += [a.v for a in i.args if a.v in values]
                     out = True
-                for v in written:
+                for name in i.res:
+                    if name in values:
+                        v = values[name]
+                        live[v // LIVE_BITS] &= ((1 << LIVE_BITS) - 1) ^ (1 << (v % LIVE_BITS))
+                if self.writes_slot(i):
+                    v = values[i.args[0].v]
                     live[v // LIVE_BITS] &= ((1 << LIVE_BITS) - 1) ^ (1 << (v % LIVE_BITS))
-                for v in self.reads(i, values):
-                    live[v // LIVE_BITS] |= 1 << (v % LIVE_BITS)
+                for j in range(len(i.args)):
+                    if self.reads_operand(i, j, values):
+                        v = values[i.args[j].v]
+                        live[v // LIVE_BITS] |= 1 << (v % LIVE_BITS)
         return out
 
-    def reads(self, i: Inst, values: dict[str, int]) -> list[int]:
-        # the parameters, slots and values i reads (store and landing write their first operand's slot)
-        out: list[int] = []
-        for j in range(len(i.args)):
-            v = i.args[j].v
-            if v in values and not (j == 0 and v in self.fn.slots and i.op in ("store", "landing")):
-                out.append(values[v])
-        return out
+    def reads_operand(self, i: Inst, j: int, values: dict[str, int]) -> bool:
+        # whether i reads its operand j, a parameter, slot or value (store and landing write their
+        # first operand's slot)
+        v = i.args[j].v
+        return v in values and not (j == 0 and v in self.fn.slots and (i.op == "store" or i.op == "landing"))
 
-    def writes(self, i: Inst, values: dict[str, int]) -> list[int]:
-        out = [values[name] for name in i.res if name in values]
-        if i.op in ("store", "landing") and i.args and i.args[0].v in self.fn.slots:
-            out.append(values[i.args[0].v])
-        return out
+    def writes_slot(self, i: Inst) -> bool:
+        # whether i writes the slot of its first operand, besides its results
+        return (i.op == "store" or i.op == "landing") and len(i.args) > 0 and i.args[0].v in self.fn.slots
 
     def collects(self, i: Inst) -> bool:
         # whether a collection during i's call may need this function's values: it may collect and
@@ -2327,6 +2416,7 @@ class Emitter:
         self.refs = set()
         self.late = []
         self.locals = {}
+        self.hi_locals = {}
         self.remap = []
         self.local_sites = []
         self.compact_locals = False
@@ -2413,21 +2503,26 @@ class Emitter:
             self.times.end("program.wasm.colors", started)
             self.times.safepoint(COLLECTING)
             started = self.times.start()
+            # (bytes copied one at a time: a slice per site made most of this function's allocation)
             blocks = bytearray()
+            code = self.code
+            sites = self.local_sites
             at = 0
             moved: list[int] = []
             k = 0
-            for site in self.local_sites:
-                while k < len(calls) and calls[k] < site[0]:
+            for s in range(0, len(sites), 3):
+                while k < len(calls) and calls[k] < sites[s]:
                     moved.append(calls[k] + len(blocks) - at)
                     k += 1
-                blocks.extend(self.code[at:site[0]])
-                uleb(blocks, self.remap[site[2]])
-                at = site[1]
+                for x in range(at, sites[s]):
+                    blocks.append(code[x])
+                uleb(blocks, self.remap[sites[s + 2]])
+                at = sites[s + 1]
             while k < len(calls):
                 moved.append(calls[k] + len(blocks) - at)
                 k += 1
-            blocks.extend(self.code[at:])
+            for x in range(at, len(code)):
+                blocks.append(code[x])
             calls = moved
         lines = self.site_line
         self.site_at = []
@@ -2459,12 +2554,11 @@ class Emitter:
             uleb(self.code, 0)
             self.op(0x0B)
         prologue = len(self.code)
-        self.code.extend(blocks)
+        tail = bytearray()
         if self.dispatch_local >= 0:
-            self.op(0x0B)
-        self.op(0x00)
-        self.op(0x0B)
-        body = bytearray()
+            tail.append(0x0B)
+        tail.append(0x00)
+        tail.append(0x0B)
         # One local declaration per consecutive run of the same Wasm type.
         decls = bytearray()
         groups = 0
@@ -2478,13 +2572,17 @@ class Emitter:
             decls.append(wt)
             groups += 1
             j = end
-        uleb(body, groups)
-        body.extend(decls)
-        body.extend(self.code)
+        counts = bytearray()
+        uleb(counts, groups)
+        # (the body's size, its locals, then its code: the prologue, blocks and tail, copied once)
         out = bytearray()
-        uleb(out, len(body))
-        head = len(out) + len(body) - len(self.code)
-        out.extend(body)
+        uleb(out, len(counts) + len(decls) + prologue + len(blocks) + len(tail))
+        out.extend(counts)
+        out.extend(decls)
+        head = len(out)
+        out.extend(self.code)
+        out.extend(blocks)
+        out.extend(tail)
         # each call's offset in out, and its line: the prologue's, then the blocks'
         sites: list[int] = []
         if fn.pyname != "":
