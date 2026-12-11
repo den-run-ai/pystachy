@@ -1,0 +1,39 @@
+AttributeError 'L' object has no attribute '__bool__'
+False 0 f True
+N.bool
+False
+N.bool
+N.bool
+N.bool
+False 3 f True
+N.bool
+False
+N.bool
+N.bool
+N.bool
+False 3 f True
+True
+True 3 t False
+True
+True 3 t False
+AttributeError 'list' object has no attribute '__bool__'
+True 1 t False
+AttributeError 'str' object has no attribute '__bool__'
+False 0 f True
+AttributeError 'dict' object has no attribute '__bool__'
+True 1 t False
+AttributeError 'tuple' object has no attribute '__bool__'
+True 2 t False
+False
+False 0 f True
+AttributeError 'L' object has no attribute '__bool__'
+False
+N.bool
+False
+N.bool
+False
+AttributeError 'list' object has no attribute '__bool__'
+False
+AttributeError 'str' object has no attribute '__bool__'
+True
+[exit 0]
