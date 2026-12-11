@@ -136,6 +136,16 @@ applies. Bytes case methods remain ASCII-only.
   Written directly in a test, `d.keys()` or `d.items()` of a dict variable, field or
   display is looked up by `in` and compared with another such view as a set, as
   CPython does: `{1: 0, 2: 0}.keys() == {2: 0, 1: 0}.keys()` is true.
+- **An `object` value searched for in some typed lists is converted.** Where no module opts
+  in to dynamic `Any`, `in`, `index()`, `count()` and `remove()` compare an `object` value that
+  holds a number, bool, str, `None` or a tuple of these with each item of a list of such items,
+  unions of them or tuples of them, as CPython does ([object storage](typing.md#object-storage)).
+  Another value (a class's object, a list, a tuple holding one or of more than 64 values in all),
+  a list of other items (a class's objects, bytes, sets, dicts, nested lists), and `d.keys()` or
+  `d.items()` written in the test convert the value to the item type first: a value of another type, or a list made of `object` values, raises
+  `TypeError` where CPython compares it or looks it up. A dict's `keys()` kept in a variable is such a list, so an object whose `__hash__`
+  disagrees with its `__eq__` raises `TypeError` there too
+  ([deviation](../../tests/deviations/object_search_other_items.py)).
 - **Set order differs.** String hashes are not CPython's randomized hashes;
   constant displays do not reuse CPython's frozenset constants or `.pyc` layouts.
   Identity-hashed objects depend on addresses in both runtimes. Use `sorted()`
@@ -796,7 +806,14 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
   whose parameter or result is annotated `Any` (unless the module opts in to dynamic `Any`) or
   a `TypeVar` of the method alone; orderings, dict keys, set elements, list searches and sorts,
   `id()`, `type()` and reflection of protocol values, `isinstance()` of one with a builtin
-  type, and `==` or `!=` where two implementations' classes do not compare; conversions between
+  type or a local that holds a class, and `==` or `!=` where two implementations' classes do
+  not compare; a call through the protocol class (`P.m(p)`); a method implemented by a
+  callable field, a property or `__getattr__` where a call through the protocol passes a star
+  or an argument other than a constant or a bound variable that no inner function assigns
+  (for a property, any argument; for `__getattr__`, a global too, an argument by keyword or a
+  left-out default), or code reads the method as a value; an explicit comparison method call
+  through a
+  protocol that a builtin type implements, with a parameter of another kind; conversions between
   protocols and to or from dynamic `Any`; a closed union's, function's or `Callable`'s value as
   an implementation; an implementation whose called method takes the protocol's parameters
   under other names, kinds or defaults (a builtin type's method: unless they are
@@ -814,7 +831,10 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
 - **`object` values:** where no module opts in to dynamic `Any`, operations that `object` does
   not have (arithmetic, ordering, `len()`, iteration, subscripts, attributes, calls) before
   `isinstance()` narrows a local that holds the value; `is` between a value that may be a number,
-  a tuple or a bound method and another, and `id()` of one; storage annotated `object` in a `# pystachy: static` module.
+  a tuple or a bound method and another, and `id()` of one; storage annotated `object` in a `# pystachy: static`
+  module; a set of `None` (`{None}`) combined with a set of `object` or `Any` values, such as
+  `{None} <= s` or `s.update({None})`
+  ([test](../../tests/errors/containers/object_none_set_subset.py)).
   See [`object` storage](typing.md#object-storage).
 
 ### Exceptions and exception classes
@@ -875,6 +895,9 @@ See [user exception classes](semantics.md#user-exception-classes) and
 - **Sentinels:** `object()` arguments, attribute assignment, equality with user/exception
   objects, mixed-type variables/returns/`dict.get` defaults, or aliases / `type(x) is object` without any
   module calling `object()`. See [sentinels](semantics.md#sentinels).
+- **`Ellipsis`:** the `...` value outside annotations and statement bodies, including the
+  `= ...` defaults that stubs and protocol methods write
+  ([test](../../tests/errors/classes/protocol_ellipsis_default.py)).
 - **Complex numbers:** ordering, `//`, `%`, `divmod()`, `round()`, `int()`, `float()` and `math`
   of one; an `int` or `float` where `complex` is declared; `sum()`; ordering, `hash()` or
   container equality of unions that hold one; attribute assignment and subclasses. See

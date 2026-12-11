@@ -11340,6 +11340,48 @@ def pys_dyn_list_method(o: _rt.Ptr, op: int, a: _rt.Ptr, b: _rt.Ptr, c: _rt.Ptr)
 
 
 @_rt.unchecked
+def search_plain(x: _rt.Ptr, left: int) -> int:
+    # the count of boxes left to visit after box x, of at most left, where x holds None, a bool, an
+    # int, a float, a str or a tuple of these (pys_dyn_search_check's); -1 for any other value, or
+    # one of more boxes. Visiting at most left boxes bounds the work and the depth, also for a tuple
+    # that holds another many times over
+    if left <= 0:
+        return -1
+    k = dkind(x)
+    if k <= 4:
+        return left - 1
+    if k != 7:
+        return -1
+    t = _rt.ptr(dval(x))
+    left -= 1
+    i = 0
+    while i < _rt.get(t, "VTuple.len"):
+        left = search_plain(_rt.ptr(_rt.word(vtuple_items(t), i)), left)
+        if left < 0:
+            return -1
+        i += 1
+    return left
+
+
+@_rt.cold
+@_rt.noinline
+@_rt.unchecked
+def search_refused(x: _rt.Ptr, want: str) -> None:
+    raise TypeError("expected " + want + ", got " + dname(x))
+
+
+@_rt.unchecked
+def pys_dyn_search_check(x: _rt.Ptr, want: str, most: int) -> None:
+    # x, an Any value searched for in a typed list of items of type want (#2052), is compared with
+    # each item only where it is None, a bool, an int, a float, a str or a tuple of these, of at
+    # most most boxes, whose hash agrees with ==: a dict's keys() or items() kept as a list then
+    # finds what CPython's view finds. Another value raises the TypeError that its conversion to
+    # the item type raised before (the compiler's most admits any value of the item type's shape)
+    if search_plain(x, most) < 0:
+        search_refused(x, want)
+
+
+@_rt.unchecked
 def pys_dyn_list_check(o: _rt.Ptr, operation: int) -> None:
     # may box o be sliced (operation 0), assigned a slice (1) or have one deleted (2). The compiler
     # makes this check before it calls the bounds' __index__ methods, and passes the ints they give:

@@ -243,13 +243,19 @@ its own where it becomes an `object` value, and those programs do not
 [track the identity](../dynamic-any.md#identity-scope) of such boxes. Searches (`in`, `count()`,
 `index()`) and `==` of such a container with a typed one still test each item for the same object
 before `==`, as CPython does: two boxes of one number are then equal objects, and only a NaN boxed
-twice is not found ([deviation](../../tests/deviations/object_nan_identity.py)). Any other operation is a compile-time
+twice is not found ([deviation](../../tests/deviations/object_nan_identity.py)). An `object` value
+that holds a number, bool, str, `None` or a tuple of these (up to 64 values in all), searched for
+in a typed list of such items or unions of them (`in`, `index()`, `count()`, `remove()`, and
+`values()`), is compared with each item in turn the same way, not converted to the item type;
+another value, or one searched for in another typed list, is converted first
+([deviation](compatibility.md#containers-and-evaluation-order)). Any other operation is a compile-time
 error until `isinstance()` narrows a local that holds the value; a field or an item is copied
 into a local first, as another statement may change it. A value boxed from a known type, and
 `min()` or `max()` of narrowed values, need no test of their own. Modules marked
 `# pystachy: static` reject `object` storage. Tests:
 `tests/programs/inference/object_storage.py`, `object_narrowing.py`, `object_dynamic.py`,
-`object_search.py`, `object_list_compare.py`, and
+`object_search.py`, `object_search_typed_list*.py`, `object_search_mixed_list.py`,
+`object_search_dict_views.py`, `object_list_compare.py`, and
 `tests/errors/inference/object_*.py`.
 
 ### Type aliases
@@ -1103,10 +1109,32 @@ same places, with the same literal defaults where the protocol has defaults; ext
 parameters need defaults. Where a call may pass one by keyword, the method takes it under the
 protocol's name and not positional-only; a positional-only parameter of the protocol (before
 `/`) takes the method's parameter in its place under any name
-([test](../../tests/programs/classes/protocol_signature.py)). A builtin type's method, an
-inherited one of a class that derives from a builtin, and a callable field take them only if
-they are positional-only (before `/`) and have no defaults. Operator methods (`__getitem__`,
-`__contains__`, ...) take their arguments by position, so their parameter names do not count,
+([test](../../tests/programs/classes/protocol_signature.py)). A builtin type's method, and an
+inherited one of a class that derives from a builtin, take them only if they are
+positional-only (before `/`) and have no defaults. A method that a class implements by a
+callable field, a property or `__getattr__` is read when a call through the protocol runs,
+after the call's arguments, where CPython reads it before them. That matches CPython for a call
+without arguments, and for a field or `__getattr__` where each argument is a constant or a
+variable that is bound where it is read and that no inner function assigns: the function's
+own, or for a field also a global variable or function
+([test](../../tests/programs/classes/protocol_callable_args.py)). Any other call through the
+protocol's method that passes arguments or a star, and code that reads the method as a value
+(`m = p.f`), make the implementation a compilation error
+([test](../../tests/errors/classes/protocol_field_lookup.py)); so does a call that passes an
+argument by keyword or leaves out one with a default, as what `__getattr__` gives takes the
+protocol's arguments by position
+([test](../../tests/errors/classes/protocol_getattr_default.py)). An explicit operator method
+call (`p.__getitem__(i)`) follows the same rule; a truth test, `str()` and `repr()` pass no
+argument and look the method up on the class, as in CPython
+([test](../../tests/programs/classes/protocol_getattr_implicit.py)). An explicit comparison method
+call (`p.__eq__(x)`) through a protocol that a builtin type implements needs a parameter of the
+builtin's own kind, as the builtin's method returns `NotImplemented` for another
+([test](../../tests/errors/classes/protocol_builtin_compare.py)); an explicit `p.__bool__()`
+calls the object's `__bool__`, with CPython's `AttributeError` where it has none
+([test](../../tests/programs/classes/protocol_explicit_bool.py)). Calling a method through the
+protocol class itself (`P.m(p)`) is a compilation error, as CPython runs the protocol's own
+body there ([test](../../tests/errors/classes/protocol_class_call.py)). Operator methods
+(`__getitem__`, `__contains__`, ...) take their arguments by position, so their parameter names do not count,
 and an explicit call of one through a protocol passes no keyword arguments. A method read
 from a protocol value (`m = s.area`) is called there or later
 ([test](../../tests/programs/classes/protocol_method_value.py)) and taken as it is by `map()`,
@@ -1134,9 +1162,9 @@ operation for its implementation.
   `__eq__` (a protocol's value on the other side is its object in turn);
 - `hash()` is the object's, also inside a tuple, with CPython's `TypeError` for an
   unhashable class;
-- `isinstance(x, C)` with classes of the program (or a tuple of them) tests the object's class,
-  and narrows a local, a parameter or an attribute to `C` where it holds, as an `if` or an early
-  `return` narrows a union ([test](../../tests/programs/classes/protocol_narrowing.py)).
+- `isinstance(x, C)` with classes of the program (or a tuple of them), not a local or parameter
+  that holds one, tests the object's class, and narrows a local, a parameter or an attribute to
+  `C` where it holds, as an `if` or an early `return` narrows a union ([test](../../tests/programs/classes/protocol_narrowing.py)).
 
 A value that is `None` stays `None`, and each operation then is `None`'s. Any two
 implementations may meet at run time, so `==` and `!=` are compiled for each pair of them, as

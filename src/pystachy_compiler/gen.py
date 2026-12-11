@@ -299,6 +299,8 @@ from src.pystachy_compiler.interfaces import (
     gen_iface_respec as interfaces_iface_respec,
     gen_iface_spec as interfaces_iface_spec,
     gen_iface_use as interfaces_iface_use,
+    gen_iface_early as interfaces_iface_early,
+    gen_iface_inert as interfaces_iface_inert,
     gen_iface_widens as interfaces_iface_widens,
     gen_iface_item as interfaces_iface_item,
     gen_iter_join as interfaces_iter_join,
@@ -664,6 +666,11 @@ from src.pystachy_compiler.class_values import (
 from src.pystachy_compiler.containers import (
     gen_list_id_kind as containers_list_id_kind,
     gen_list_find as containers_list_find,
+    gen_list_scan as containers_list_scan,
+    gen_list_object_method as containers_list_object_method,
+    gen_list_object_search as containers_list_object_search,
+    gen_list_object_searchable as containers_list_object_searchable,
+    gen_search_check as containers_search_check,
     gen_list_identity as containers_list_identity,
     gen_list_item as containers_list_item,
     gen_list_value as containers_list_value,
@@ -4059,8 +4066,14 @@ class Gen:
     def iface_respec(self) -> None:
         interfaces_iface_respec(self)
 
-    def iface_use(self, f: FnInfo) -> None:
-        interfaces_iface_use(self, f)
+    def iface_use(self, f: FnInfo, args: list[Node]) -> None:
+        interfaces_iface_use(self, f, args)
+
+    def iface_early(self, t: str, name: str) -> None:
+        interfaces_iface_early(self, t, name)
+
+    def iface_inert(self, a: Node, glob: bool) -> bool:
+        return interfaces_iface_inert(self, a, glob)
 
     def iface_widens(self, body: list[Node], name: str, t: str, vt: str) -> bool:
         return interfaces_iface_widens(self, body, name, t, vt)
@@ -5740,6 +5753,21 @@ class Gen:
     def list_find(self, o: Val, v: Val, method: str, start: str = "", stop: str = "") -> Val:
         return containers_list_find(self, o, v, method, start, stop)
 
+    def list_scan(self, o: Val, x: Val, span: list[Val], m: str) -> Val:
+        return containers_list_scan(self, o, x, span, m)
+
+    def list_object_method(self, o: Val, m: str, args: list[Node]) -> Val:
+        return containers_list_object_method(self, o, m, args)
+
+    def list_object_search(self, o: Val, x: Val, m: str, rest: list[Node]) -> Val:
+        return containers_list_object_search(self, o, x, m, rest)
+
+    def list_object_searchable(self, t: str) -> bool:
+        return containers_list_object_searchable(self, t)
+
+    def search_check(self, o: Val, x: Val) -> None:
+        containers_search_check(self, o, x)
+
     def list_id_kind(self, t: str) -> int:
         return containers_list_id_kind(self, t)
 
@@ -5965,11 +5993,11 @@ class Gen:
     def exc_eq(self, t: str, what: str='') -> None:
         return expressions_exc_eq(self, t, what)
 
-    def cmp2(self, op: str, a: Val, b: Val) -> Val:
-        return expressions_cmp2(self, op, a, b)
+    def cmp2(self, op: str, a: Val, b: Val, scan: bool = True) -> Val:
+        return expressions_cmp2(self, op, a, b, scan)
 
-    def cmp3(self, op: str, a: Val, b: Val) -> Val:
-        return expressions_cmp3(self, op, a, b)
+    def cmp3(self, op: str, a: Val, b: Val, scan: bool = True) -> Val:
+        return expressions_cmp3(self, op, a, b, scan)
 
     def titem_eq(self, item: Val, a: Val, hit: str, ph: Ins | None, value: str, lenient: bool = False) -> bool:
         return expressions_titem_eq(self, item, a, hit, ph, value, lenient)
