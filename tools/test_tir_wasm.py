@@ -706,6 +706,39 @@ console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2
         finally:
             T.LIVE_ROW_WORDS = saved
 
+    def test_sparse_and_bit_sets_follow_a_set(self):
+        # SparseSet and BitSet against a set through random adds, discards and clears, over numbers
+        # that fill whole words and the summary's first word; BitSet lists its members in order
+        rng = random.Random(2053)
+        for n in (1, 31, 32, 33, 1024, 1025, 3000):
+            sparse = T.SparseSet(n)
+            bits = T.BitSet(n)
+            expected = set()
+            ordered = [7]
+            for step in range(2000):
+                v = rng.randrange(n)
+                roll = rng.random()
+                if roll < 0.5:
+                    sparse.add(v)
+                    bits.add(v)
+                    expected.add(v)
+                elif roll < 0.95:
+                    sparse.discard(v)
+                    bits.discard(v)
+                    expected.discard(v)
+                else:
+                    sparse.clear()
+                    bits.clear()
+                    expected.clear()
+                self.assertEqual(sparse.has(v), v in expected, (n, step))
+                self.assertEqual(bits.has(v), v in expected, (n, step))
+                self.assertEqual(sorted(sparse.items[:sparse.size]), sorted(expected), (n, step))
+                bits.members(ordered)
+                self.assertEqual(ordered, sorted(expected), (n, step))
+                self.assertEqual([k for k in range(len(bits.row)) if bits.row[k] != 0],
+                                 [k for k in range(len(bits.row)) if (bits.summary[k // T.LIVE_BITS] >> (k % T.LIVE_BITS)) & 1],
+                                 (n, step))
+
     def test_register_colors_match_colors_from_interference_sets(self):
         # register_colors' flat neighbour runs give the registers of the interference graph as one
         # set per value (reference_colors): random functions with phis, loops, check edges, all

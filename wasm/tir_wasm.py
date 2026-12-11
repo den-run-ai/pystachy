@@ -366,6 +366,81 @@ def live_after(uses: list[list[int]], defs: list[list[int]], edge_uses: list[lis
     return out
 
 
+class SparseSet:
+    # a set of numbers below n whose add, discard and clear take constant time: its members are
+    # items[:size], in no order, and where[v] is v's index there if v is one (Briggs and Torczon)
+    def __init__(self, n: int):
+        self.items = [0] * n
+        self.where = [0] * n
+        self.size = 0
+
+    def has(self, v: int) -> bool:
+        return self.where[v] < self.size and self.items[self.where[v]] == v
+
+    def add(self, v: int) -> None:
+        if not self.has(v):
+            self.items[self.size] = v
+            self.where[v] = self.size
+            self.size += 1
+
+    def discard(self, v: int) -> None:
+        if self.has(v):
+            last = self.items[self.size - 1]
+            self.items[self.where[v]] = last
+            self.where[last] = self.where[v]
+            self.size -= 1
+
+    def clear(self) -> None:
+        self.size = 0
+
+
+class BitSet:
+    # a set of numbers below n as a bit row, whose members a scan reads in increasing order: a
+    # summary row marks the row's words that are not zero, so that clear and a scan read those
+    # words alone (and the summary's, a 1,024th of the numbers)
+    def __init__(self, n: int):
+        self.row = [0] * ((n + LIVE_BITS - 1) // LIVE_BITS)
+        self.summary = [0] * ((len(self.row) + LIVE_BITS - 1) // LIVE_BITS)
+
+    def has(self, v: int) -> bool:
+        return (self.row[v // LIVE_BITS] >> (v % LIVE_BITS)) & 1 == 1
+
+    def add(self, v: int) -> None:
+        k = v // LIVE_BITS
+        self.row[k] |= 1 << (v % LIVE_BITS)
+        self.summary[k // LIVE_BITS] |= 1 << (k % LIVE_BITS)
+
+    def discard(self, v: int) -> None:
+        k = v // LIVE_BITS
+        self.row[k] &= ((1 << LIVE_BITS) - 1) ^ (1 << (v % LIVE_BITS))
+        if self.row[k] == 0:
+            self.summary[k // LIVE_BITS] &= ((1 << LIVE_BITS) - 1) ^ (1 << (k % LIVE_BITS))
+
+    def clear(self) -> None:
+        for s in range(len(self.summary)):
+            word = self.summary[s]
+            while word != 0:
+                low = word & -word
+                word -= low
+                self.row[s * LIVE_BITS + low.bit_length() - 1] = 0
+            self.summary[s] = 0
+
+    def members(self, out: list[int]) -> None:
+        # (into out, cleared first: a list the caller keeps, rather than one a call)
+        out.clear()
+        for s in range(len(self.summary)):
+            word = self.summary[s]
+            while word != 0:
+                low = word & -word
+                word -= low
+                k = s * LIVE_BITS + low.bit_length() - 1
+                bits = self.row[k]
+                while bits != 0:
+                    bit = bits & -bits
+                    bits -= bit
+                    out.append(k * LIVE_BITS + bit.bit_length() - 1)
+
+
 def reference_type(t: str) -> bool:
     # a type whose value is a pointer the collector may need: not a number, None or a machine scalar
     return t not in SCALARS and t != "None" and (not t.startswith("%") or t == "%ptr")
@@ -379,19 +454,19 @@ def register_colors(fn: Func, labels: dict[str, int], locals_: dict[str, int], t
     n = len(types)
     live_out = live_after_blocks(fn, labels, values, n)
     # The values whose lifetimes meet, as pairs (firsts[k], seconds[k]) where the scan finds them,
-    # repeats and all; the live values as one bit row, scanned backwards from each block's end
+    # repeats and all; the live values, scanned backwards from each block's end
     firsts: list[int] = []
     seconds: list[int] = []
-    width = (n + LIVE_BITS - 1) // LIVE_BITS
-    live = [0] * width
+    live = SparseSet(n)
     written: list[int] = []
     read: list[int] = []
     phis: list[int] = []
+    marked = [-1] * n   # marked[v] == j: the jth instruction's read lists v
+    scanned = 0
     for b in range(count):
-        for k in range(width):
-            live[k] = 0
+        live.clear()
         for v in live_out[b]:
-            live[v // LIVE_BITS] |= 1 << (v % LIVE_BITS)
+            live.add(v)
         phis.clear()
         code = fn.blocks[b].code
         for j in range(len(code) - 1, -1, -1):
@@ -405,8 +480,10 @@ def register_colors(fn: Func, labels: dict[str, int], locals_: dict[str, int], t
                     phis.append(v)
                 continue
             read.clear()
+            scanned += 1
             for arg in inst.args:
-                if arg.v in values:
+                if arg.v in values and marked[values[arg.v]] != scanned:
+                    marked[values[arg.v]] = scanned
                     read.append(values[arg.v])
             # An operation can write a result before its final operand read (e.g. vtuple.make).
             for dst in written:
@@ -414,9 +491,9 @@ def register_colors(fn: Func, labels: dict[str, int], locals_: dict[str, int], t
                 interfere_list(firsts, seconds, dst, read, types)
                 interfere_list(firsts, seconds, dst, written, types)
             for v in written:
-                live[v // LIVE_BITS] &= ((1 << LIVE_BITS) - 1) ^ (1 << (v % LIVE_BITS))
+                live.discard(v)
             for v in read:
-                live[v // LIVE_BITS] |= 1 << (v % LIVE_BITS)
+                live.add(v)
         for dst in phis:
             interfere(firsts, seconds, dst, live, types)
             interfere_list(firsts, seconds, dst, phis, types)
@@ -488,18 +565,14 @@ def register_colors(fn: Func, labels: dict[str, int], locals_: dict[str, int], t
     return (slots, packed)
 
 
-def interfere(firsts: list[int], seconds: list[int], dst: int, live: list[int], types: list[int]) -> None:
-    # (dst's register cannot be any of live's, the values of a bit row, of its Wasm type)
+def interfere(firsts: list[int], seconds: list[int], dst: int, live: SparseSet, types: list[int]) -> None:
+    # (dst's register cannot be any of live's of its Wasm type)
     wt = types[dst]
-    for k in range(len(live)):
-        word = live[k]
-        while word != 0:
-            low = word & -word
-            word -= low
-            src = k * LIVE_BITS + low.bit_length() - 1
-            if src != dst and types[src] == wt:
-                firsts.append(dst)
-                seconds.append(src)
+    for k in range(live.size):
+        src = live.items[k]
+        if src != dst and types[src] == wt:
+            firsts.append(dst)
+            seconds.append(src)
 
 
 def interfere_list(firsts: list[int], seconds: list[int], dst: int, others: list[int], types: list[int]) -> None:
@@ -2246,18 +2319,17 @@ class Emitter:
                                                                       and reference_type(i.t)))):
                     bases[i.res[0]] = i.args[0].v
         params = {f"%a{j}" for j in range(len(fn.ptypes)) if reference_type(fn.ptypes[j])}
-        # (the values live at each point of a block, scanned backwards from its end: one bit row
-        # for the function, whose bits list them in the order of their numbers; written[v] == k:
-        # the kth instruction scanned writes v)
-        live = [0] * ((n + LIVE_BITS - 1) // LIVE_BITS)
+        # (the values live at each point of a block, scanned backwards from its end, which a call
+        # keeps in the order of their numbers; written[v] == k: the kth instruction scanned writes v)
+        live = BitSet(n)
+        ordered: list[int] = []
         written = [-1] * n
         scanned = 0
         for bi in range(count):
             self.times.safepoint(COLLECTING)
-            for k in range(len(live)):
-                live[k] = 0
+            live.clear()
             for v in live_out[bi]:
-                live[v // LIVE_BITS] |= 1 << (v % LIVE_BITS)
+                live.add(v)
             code = fn.blocks[bi].code
             for j in range(len(code) - 1, -1, -1):
                 i = code[j]
@@ -2271,37 +2343,29 @@ class Emitter:
                     written[values[i.args[0].v]] = scanned
                 if self.collects(i):
                     i.keep = []
-                    for k in range(len(live)):
-                        word = live[k]
-                        while word != 0:
-                            low = word & -word
-                            word -= low
-                            v = k * LIVE_BITS + low.bit_length() - 1
-                            if written[v] == scanned:
-                                continue
-                            name = names[v]
-                            at = name
-                            while at in bases:
-                                at = bases[at]
-                                base = values[at]
-                                if at in params or ((live[base // LIVE_BITS] >> (base % LIVE_BITS)) & 1 == 1 and written[base] != scanned):
-                                    name = at
-                            if name not in i.keep:
-                                i.keep.append(name)
+                    live.members(ordered)
+                    for v in ordered:
+                        if written[v] == scanned:
+                            continue
+                        name = names[v]
+                        at = name
+                        while at in bases:
+                            at = bases[at]
+                            if at in params or (live.has(values[at]) and written[values[at]] != scanned):
+                                name = at
+                        if name not in i.keep:
+                            i.keep.append(name)
                     if i.op == "vtuple.make":
                         i.keep += [a.v for a in i.args if a.v in values]
                     out = True
                 for name in i.res:
                     if name in values:
-                        v = values[name]
-                        live[v // LIVE_BITS] &= ((1 << LIVE_BITS) - 1) ^ (1 << (v % LIVE_BITS))
+                        live.discard(values[name])
                 if self.writes_slot(i):
-                    v = values[i.args[0].v]
-                    live[v // LIVE_BITS] &= ((1 << LIVE_BITS) - 1) ^ (1 << (v % LIVE_BITS))
+                    live.discard(values[i.args[0].v])
                 for j in range(len(i.args)):
                     if self.reads_operand(i, j, values):
-                        v = values[i.args[j].v]
-                        live[v // LIVE_BITS] |= 1 << (v % LIVE_BITS)
+                        live.add(values[i.args[j].v])
         return out
 
     def reads_operand(self, i: Inst, j: int, values: dict[str, int]) -> bool:
