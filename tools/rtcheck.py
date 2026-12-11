@@ -2742,6 +2742,27 @@ def fuzz_sorts():
             same("sort-no-actions", C.pushed, 0, args)
 
 
+def check_sentinels():
+    # runtime.py's constants that an emptied list is left with: the companion's of each kind holds
+    # that kind (a pending mark set or not), and each has an address of its own
+    HEAP.reset()
+    C.setup()
+    seen = {}
+    for kind in (1, 2, 3, 9, 10):
+        ids = HEAP.of(rt.pys_rt_empty_identity(kind))
+        same("sentinel-own-address", ids in seen, False, (kind,))
+        seen[ids] = kind
+        for k in (kind, kind | 4):
+            same("sentinel-kind", HEAP.words(HEAP.of(rt.pys_rt_empty_identity(k)), 1)[0], kind, (k,))
+    for name in ("pys_rt_empty_list", "pys_rt_empty_atomic", "pys_rt_empty_inline"):
+        a = HEAP.of(getattr(rt, name)())
+        same("sentinel-word", HEAP.words(a, 1)[0], 0, (name,))
+        same("sentinel-own-address", a in seen, False, (name,))
+        seen[a] = name
+    same("sentinel-atomic", (rt.pys_rt_atomic_items(rt.pys_rt_empty_atomic()), rt.pys_rt_atomic_items(rt.pys_rt_empty_list()),
+                             rt.pys_rt_atomic_items(rt.pys_rt_empty_inline())), (1, 0, 0), ())
+
+
 def check_model():
     # the model itself: each kind of fault that it exists to find is one it raises
     h = rt_heap.Heap(RTRECORDS)
@@ -2767,7 +2788,11 @@ def check_model():
         ("overlapping copy", lambda: m["cpy"](m["offset"](arr, 4), arr, 8)),
         ("a copy of a size below zero", lambda: m["cpy"](arr, l, -8)),
         ("a store that does not fit", lambda: m["put"](arr, 0, 1 << 63)),
-        ("a write that changes a sentinel", lambda: m["put"](c.pys_rt_empty_list(), 0, 1)),
+        ("a write to a constant", lambda: m["put"](m["const"]("empty_list", 0), 0, 1)),
+        ("a constant's own bits stored again", lambda: m["put"](m["const"]("empty_identity_int", 1), 0, 1)),
+        ("a fill of a constant", lambda: m["fill"](m["const"]("empty_inline", 0), 0, 8)),
+        ("a copy into a constant", lambda: m["cpy"](m["const"]("empty_atomic", 0), arr, 8)),
+        ("a constant named with other words", lambda: m["const"]("empty_list", 1)),
         ("unchecked overflow", unchecked_sum),
     ]:
         same("model: " + name, outcome(f)[0], "Fault", ())
@@ -2779,7 +2804,9 @@ def check_model():
         ("a byte of a word", lambda: m["byte_at"](arr, 0)),
         ("a field after a fill", lambda: (m["fill"](l, 0, 32), m["word"](l, 0))),
         ("the slack byte", lambda: m["byte_at"](arr, 16)),
-        ("a sentinel's own bits stored again", lambda: m["put"](c.pys_rt_empty_identity(1), 0, 1)),
+        ("a constant's word", lambda: m["word"](m["const"]("empty_identity_big", 3), 0)),
+        ("a copy of nothing into a constant", lambda: m["cpy"](m["const"]("empty_list", 0), arr, 0)),
+        ("a fill of nothing of a constant", lambda: m["fill"](m["const"]("empty_inline", 0), 0, 0)),
     ]:
         same("model: " + name, outcome(f)[0], "ok", ())
 
@@ -3661,6 +3688,7 @@ if ONLY in ("", "memory", "lists"):
     fuzz_sorts()
     fuzz_str_memory()
     fuzz_fixed_strs()
+    check_sentinels()
     check_model()
 if ONLY in ("", "ints"):
     fuzz_bigints()

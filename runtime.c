@@ -2356,7 +2356,7 @@ I pys_vtuple_count(VTuple *t, I v, Str *d);
    compiler makes list[int], list[float] and list[bool] with pys_list_new_atomic, and a list's
    type never changes (lists are invariant, and only an empty result whose type is still open
    is typed later: its array is scanned). Growth, copies, slices, + and * make new arrays of
-   the kind of the arrays they copy (atomic_items), so a list keeps its kind for its lifetime,
+   the kind of the arrays they copy (pys_rt_atomic_items), so a list keeps its kind for its lifetime,
    and an emptied list keeps it in the sentinel it is left with.
    A scanned list made for at most INLINE_CAP items keeps them in its header's own object,
    right after the header (l->a == inline_items(l)): one 72-byte allocation instead of a 32-byte
@@ -2365,19 +2365,17 @@ I pys_vtuple_count(VTuple *t, I v, Str *d);
    the items to an array of their own and clears the inline ones. An emptied list is left the
    sentinel empty_inline, so that its next items go back inline. */
 #define INLINE_CAP 4                   /* the inline items' capacity, the least that any list has */
-static I empty_list[1];                /* valid even for zero-byte copies; distinct from sort's sentinel */
-static I empty_identity_int[1] = {1}, empty_identity_float[1] = {2}, empty_identity_big[1] = {3};
-static I empty_identity_optint[1] = {9}, empty_identity_optfloat[1] = {10};
-static I *empty_identity(I kind) {
-  if (kind & 8) return (kind & 3) == 1 ? empty_identity_optint : empty_identity_optfloat;
-  return (kind & 3) == 1 ? empty_identity_int : (kind & 3) == 2 ? empty_identity_float : empty_identity_big;
-}
-static I empty_atomic[1];              /* the same, for a list whose array was atomic */
-static I empty_inline[1];              /* and for one whose items were inline (scanned) */
+/* The sentinels of an emptied list and of its identity companion are runtime.py's constants
+   (pys_rt_empty_list, pys_rt_empty_atomic, pys_rt_empty_inline and pys_rt_empty_identity), which
+   nothing writes; tools/listprobe.c reads them through those */
+I *pys_rt_empty_list(void);
+I *pys_rt_empty_atomic(void);
+I *pys_rt_empty_inline(void);
+I *pys_rt_empty_identity(I kind);
 __attribute__((unused)) static I *inline_items(List *l) { return (I *)(l + 1); }   /* (runtime.py's list_inline; tools/listprobe.c checks them) */
-static int atomic_items(const I *a) {  /* is the item array a atomic? its kind, from the page map */
+static int heap_atomic(const I *a) {   /* is the item array a atomic? its kind, from the page map (runtime.py's
+                                          pys_rt_atomic_items asks this of an array that is not its sentinel) */
   uintptr_t w = (uintptr_t)a; Seg **m, *s;
-  if (a == empty_atomic) return 1;
   return w - gc_lo < gc_hi - gc_lo && (m = pmap[w >> 30]) && (s = m[w >> 12 & 0x3ffff]) && (s->k & 1);
 }
 void pys_list_empty(List *l);              /* detach an empty list's historical storage without allocating: runtime.py's */
@@ -2418,14 +2416,10 @@ static I list_box(I value, I kind) {
   }
   return (kind & 3) == BIGIDS ? 0 : (I)((kind & 3) == 1 ? pys_dyn_int(value) : pys_dyn_float(dbl(value)));
 }
-/* What runtime.py's list code takes from here (docs/runtime-in-subset.md): the sentinels' addresses,
-   an item array's kind from the page map, the opt-in test, and the companions' boxes. Each is
-   a call that the runtime's -O2 inlines, so that the code there is what it was here. */
-I *pys_rt_empty_list(void) { return empty_list; }
-I *pys_rt_empty_atomic(void) { return empty_atomic; }
-I *pys_rt_empty_inline(void) { return empty_inline; }
-I *pys_rt_empty_identity(I kind) { return empty_identity(kind); }
-I pys_rt_atomic_items(const I *a) { return atomic_items(a); }
+/* What runtime.py's list code takes from here (docs/runtime-in-subset.md): an item array's kind
+   from the page map, the opt-in test, and the companions' boxes. Each is a call that the
+   runtime's -O2 inlines, so that the code there is what it was here. */
+I pys_rt_heap_atomic(const I *a) { return heap_atomic(a); }
 I pys_rt_opt_in(void) { return opt_in(); }
 I pys_rt_list_box(I value, I kind) { return list_box(value, kind); }
 _Noreturn void pys_rt_oom(void) { oom(); }

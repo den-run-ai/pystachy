@@ -64,7 +64,7 @@ class Block:
         self.data = bytearray(size)
         self.known = bytearray(b"\x01" * size if kind != "raw" else size)
         self.tags = [None] * ((size + 7) // 8)
-        self.kind = kind  # "scan", "atomic", "raw" (a str's) or "static"
+        self.kind = kind  # "scan", "atomic", "raw" (a str's), "static" or "const" (which nothing writes)
         self.name = name
 
 
@@ -113,6 +113,7 @@ class Heap:
         self.allocated = 0
         self.code = {}  # (an address that _rt.call calls -> the Python function a test put there)
         self.statics = {}  # (runtime.py's statics, _rt.static: name -> its word)
+        self.consts = {}  # (and its constants, _rt.const: name -> (its words, their address))
         self.fns = {}  # (and the addresses of its functions, _rt.fn: name -> the address)
 
     # ---- addresses
@@ -147,11 +148,12 @@ class Heap:
         self.allocated += 1
         return base
 
-    def static(self, words, name):
-        # a static array of runtime.c's (a sentinel): its words are part of no allocation's slack
+    def static(self, words, name, kind="static"):
+        # a static array of runtime.py's (or a constant, which nothing writes): its words are part
+        # of no allocation's slack
         base = self.next
         self.next += (len(words) * 8 + 15 & ~15) + 32
-        b = Block(base, len(words) * 8, "static", name)
+        b = Block(base, len(words) * 8, kind, name)
         for i, w in enumerate(words):
             b.data[i * 8 : i * 8 + 8] = (w & M64).to_bytes(8, "little")
         self.bases.append(base)
@@ -204,8 +206,8 @@ class Heap:
         b = self.block(addr, n, "a write")
         o = addr - b.base
         data = (value & ((1 << 8 * n) - 1)).to_bytes(n, "little")
-        if b.kind == "static" and b.name.startswith("empty") and b.data[o : o + n] != data:
-            raise Fault(f"a write that changes the sentinel {b.name}")  # (runtime.c stores its kind's own bits again)
+        if b.kind == "const":
+            raise Fault(f"a write to the {b.name}, which nothing writes")  # (even of its own bits: the machine's faults)
         if tag is not None and o & 7:
             raise Fault(f"a typed write at offset {o}, which no word starts at")
         b.data[o : o + n] = data
@@ -228,6 +230,8 @@ class Heap:
         if len(data) == 0:
             return
         b = self.block(addr, len(data), "a write")
+        if b.kind == "const":
+            raise Fault(f"a write to the {b.name}, which nothing writes")
         o = addr - b.base
         b.data[o : o + len(data)] = data
         b.known[o : o + len(data)] = b"\x01" * len(data)
@@ -251,8 +255,8 @@ class Heap:
         so = src - s.base
         do = dst - d.base
         data = bytes(s.data[so : so + n])
-        if d.kind == "static" and d.name.startswith("empty") and d.data[do : do + n] != data:
-            raise Fault(f"a write that changes the sentinel {d.name}")
+        if d.kind == "const":
+            raise Fault(f"a write to the {d.name}, which nothing writes")
         known = bytes(s.known[so : so + n])
         d.data[do : do + n] = data
         d.known[do : do + n] = known  # (bytes that nothing wrote may be copied: reading them is the fault)
@@ -410,6 +414,16 @@ def primitives(heap):
             heap.statics[name] = heap.P(heap.static([0] * n, "static " + name))
         return heap.statics[name]
 
+    def const(name, *words):
+        # words of runtime.py's own that nothing writes, the same each time a function names them
+        if not 1 <= len(words) <= 256 or not all(isinstance(w, int) and MIN <= w <= MAX for w in words):
+            raise Fault(f"_rt.const({name!r}, ...) of {len(words)} words that are not all 64-bit ints")
+        if name not in heap.consts:
+            heap.consts[name] = (words, heap.static(list(words), "const " + name, "const"))
+        if heap.consts[name][0] != words:
+            raise Fault(f"_rt.const({name!r}) has the words {heap.consts[name][0]} where another call names it")
+        return heap.P(heap.consts[name][1])
+
     def fn(name):
         # the address of runtime.py's function name, which C code calls (an unwind action)
         if not name.startswith("pys_") or heap.module is None or not callable(getattr(heap.module, name, None)):
@@ -429,7 +443,7 @@ def primitives(heap):
 
     out = dict(nil=nil, ptr=ptr, addr=addr, ref=ref, as_str=as_str, word=word, put=put, byte_at=byte_at, put_byte=put_byte,
                i32_at=i32_at, put_i32=put_i32, at=at, offset=offset, get=get, getp=getp, setp=setp, field=field, sizeof=sizeof,
-               move=move, cpy=cpy, fill=fill, cmp=cmp, null=null, local=local, words=words, call=call, static=static, fn=fn)
+               move=move, cpy=cpy, fill=fill, cmp=cmp, null=null, local=local, words=words, call=call, static=static, const=const, fn=fn)
     out["set"] = set_
     return out
 
@@ -520,11 +534,6 @@ class CSide:
         self.setup()
 
     def setup(self):
-        h = self.heap
-        self.empty_list = h.static([0], "empty_list")
-        self.empty_atomic = h.static([0], "empty_atomic")
-        self.empty_inline = h.static([0], "empty_inline")
-        self.empty_ids = {k: h.static([k], "empty_identity") for k in (1, 2, 3, 9, 10)}
         self.boxes = {}
         self.on_eq = None
         self.objs = {}   # an object's address: the CPython object that is its element or key
@@ -562,28 +571,29 @@ class CSide:
     def pys_rt_opt_in(self):
         return self.opt
 
-    def pys_rt_empty_list(self):
-        return self.heap.P(self.empty_list)
+    # the sentinels of an emptied list, runtime.py's constants (pys_rt_empty_list, ...), by address
+    @property
+    def empty_list(self):
+        return self.heap.of(self.rt.pys_rt_empty_list())
 
-    def pys_rt_empty_atomic(self):
-        return self.heap.P(self.empty_atomic)
+    @property
+    def empty_atomic(self):
+        return self.heap.of(self.rt.pys_rt_empty_atomic())
 
-    def pys_rt_empty_inline(self):
-        return self.heap.P(self.empty_inline)
+    @property
+    def empty_inline(self):
+        return self.heap.of(self.rt.pys_rt_empty_inline())
 
     def empty_identity(self, kind):
-        if kind & 8:
-            return self.empty_ids[9 if kind & 3 == 1 else 10]
-        return self.empty_ids[1 if kind & 3 == 1 else 2 if kind & 3 == 2 else 3]
+        return self.heap.of(self.rt.pys_rt_empty_identity(kind))
 
-    def pys_rt_empty_identity(self, kind):
-        return self.heap.P(self.empty_identity(kind))
+    @property
+    def empty_ids(self):
+        return {k: self.empty_identity(k) for k in (1, 2, 3, 9, 10)}
 
-    def pys_rt_atomic_items(self, a):
-        addr = self.heap.of(a)
-        if addr == self.empty_atomic:
-            return 1
-        b = self.heap.block_of(addr)
+    def pys_rt_heap_atomic(self, a):
+        # (the page map's kind of an array: runtime.py's pys_rt_atomic_items tests its sentinel first)
+        b = self.heap.block_of(self.heap.of(a))
         return int(b is not None and b.kind == "atomic")
 
     def box(self, value):
@@ -1024,8 +1034,7 @@ class CSide:
     def pys_round_n(self, x, n):
         return round(x, n)
 
-    NAMES = ("pys_alloc pys_alloc_atomic pys_rt_raw pys_rt_oom pys_rt_opt_in pys_rt_empty_list pys_rt_empty_atomic "
-             "pys_rt_empty_inline pys_rt_empty_identity pys_rt_atomic_items pys_rt_list_box "
+    NAMES = ("pys_alloc pys_alloc_atomic pys_rt_raw pys_rt_oom pys_rt_opt_in pys_rt_heap_atomic pys_rt_list_box "
              "pys_rt_not_in_list pys_dyn_big pys_dyn_big_ptr "
              "pys_repr_enter pys_repr_leave pys_obj_eq pys_obj_cmp pys_obj_repr pys_str pys_str_float pys_rt_ord_error "
              "pys_rt_printable pys_rt_mpz_digits pys_rt_mpz_cmp_float pys_rt_rec_deep pys_rt_digits_deep "

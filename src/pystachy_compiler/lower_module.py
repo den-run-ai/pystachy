@@ -320,6 +320,11 @@ def lower_data(d: Data) -> str:
         # runtime mode's _rt.static(): a word of its own, written at run time. Internal, and its
         # address is its identity (the sort's sentinel is one): never merged
         return f"{d.name} = internal global [{d.text} x i64] zeroinitializer, align 8"
+    if d.kind == "const":
+        # runtime mode's _rt.const(): words that nothing writes (a store there faults). Its address
+        # is its identity too (the list sentinels are three of zero): never unnamed_addr, never merged
+        words = d.text.split(", ")
+        return f"{d.name} = internal constant [{len(words)} x i64] [{', '.join(['i64 ' + w for w in words])}], align 8"
     if d.kind == "tuple":
         # Fixed tuples use one i64 slot per item. These literals refer only to static strings and
         # other such constants, so no heap allocation or collector root is needed; keep their
