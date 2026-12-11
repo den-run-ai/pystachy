@@ -106,3 +106,25 @@ fz = {0: "z", lo: "m", 2**53: "b", 3: "t"}
 for fv in [-0.0, float(lo), 2.0**63, 2.0**53, 3.0, 3.5, float("nan"), float("inf"), -1e300]:
     fo: object = fv
     print(repr(fv), fo in fz, fz.get(fo, "-"))
+P = 2305843009213693951
+kc = {5 + 2 * P: "c", 5: "a", 5 + P: "b"}
+
+
+class Five:
+    def __init__(self, v: int) -> None:
+        self.v = v
+
+    def __eq__(self, o: object) -> bool:
+        print("Five.eq", o)
+        return o == self.v
+
+    def __hash__(self) -> int:
+        return 5
+
+
+for n in [5 + P, 5, 6]:
+    fq: object = Five(n)
+    print(fq in kc, kc.get(fq, "-"))
+dk: object = Five(5 + 2 * P)
+del kc[dk]
+print(sorted(kc.items()))

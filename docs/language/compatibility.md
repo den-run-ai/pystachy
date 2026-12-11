@@ -144,11 +144,15 @@ applies. Bytes case methods remain ASCII-only.
   `key=`, so size changes are not detected. `intersection()` and
   `intersection_update()` consume a generator expression before testing its items;
   CPython interleaves generation and testing.
-- **An object meets each `int` key of its hash once.** An object of a class looked up in a
-  dict of `int` keys, such as a `dict[int, str]`, is compared by `__eq__` once with each key of
-  its hash, in the keys' order. CPython's probes may compare a key again, so a counting or
+- **An object meets each `int` key of its hash once, in the keys' order.** An object of a class
+  looked up in a dict of `int` keys, such as a `dict[int, str]`, is compared by `__eq__` once
+  with each key of its hash, in the order the keys were added. CPython follows its table's slots:
+  it may compare a key again, and a key added after a deletion may come first. A counting or
   mutating `__eq__` can run fewer times
-  ([deviation](../../tests/deviations/object_dict_int_key_eq_count.py)).
+  ([deviation](../../tests/deviations/object_dict_int_key_eq_count.py)), and an object equal to
+  several keys can find another of them
+  ([deviation](../../tests/deviations/object_dict_int_key_order.py)). A program that opts in to
+  dynamic `Any` keeps CPython's hashes and slots for such dicts.
 - **A closed union's dict keeps its key type.** An item assigned through a
   [closed union](typing.md#operations-on-closed-unions) at an index of another type than
   the selected dict's keys raises `TypeError`; CPython adds the key

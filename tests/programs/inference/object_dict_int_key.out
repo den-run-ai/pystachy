@@ -49,4 +49,25 @@ TypeError unhashable type: 'list'
 nan False -
 inf False -
 -1e+300 False -
+Five.eq 4611686018427387907
+Five.eq 5
+Five.eq 2305843009213693956
+Five.eq 4611686018427387907
+Five.eq 5
+Five.eq 2305843009213693956
+True b
+Five.eq 4611686018427387907
+Five.eq 5
+Five.eq 4611686018427387907
+Five.eq 5
+True a
+Five.eq 4611686018427387907
+Five.eq 5
+Five.eq 2305843009213693956
+Five.eq 4611686018427387907
+Five.eq 5
+Five.eq 2305843009213693956
+False -
+Five.eq 4611686018427387907
+[(5, 'a'), (2305843009213693956, 'b')]
 [exit 0]
