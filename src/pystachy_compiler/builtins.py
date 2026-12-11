@@ -1060,7 +1060,7 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         self.appending = True  # (len() of a str that str_append owns keeps it owned: it loads the length alone)
         vals = [self.read(args[0])]
         self.appending = False
-    elif self.rtmode and name in ("_rt.get", "_rt.set", "_rt.getp", "_rt.setp", "_rt.field", "_rt.sizeof", "_rt.local", "_rt.static", "_rt.fn"):
+    elif self.rtmode and name in ("_rt.get", "_rt.set", "_rt.getp", "_rt.setp", "_rt.field", "_rt.sizeof", "_rt.local", "_rt.static", "_rt.const", "_rt.fn"):
         # (a record or its field, a static or a function, named by a literal that only the compiler
         # reads: no constant is made)
         vals = [Val("@rec." + a.s, "str") if a.kind == "str" else self.expr(a, "") for a in args if a.kind != "kw"]
