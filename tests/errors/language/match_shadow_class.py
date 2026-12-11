@@ -1,4 +1,4 @@
-# error: class patterns require a statically known dataclass
+# error: class patterns require a statically known dataclass, or a class without a base, subclasses or attribute hooks whose __match_args__, if any, is a tuple of attribute names
 from dataclasses import dataclass
 
 
