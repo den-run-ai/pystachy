@@ -86,7 +86,7 @@ class DiagnosticCaptureTests(unittest.TestCase):
     def generator(self, **changes):
         values = dict(retry_hierarchy=lambda msg: None, xtry="", newx={}, hints={}, newhints={}, final=False, making=[], recursive=[], line=4,
                       ncand={}, xwant={}, xnot={}, newwant={}, curfn=None, fnkey=lambda f: f, clsused={}, newlate=False, declined_here=0, wanted_here=0,
-                      replaying=[])
+                      replaying=[], tfresh={}, tneed={})
         values.update(changes)
         generator = SimpleNamespace(**values)
         # (Gen's accessors of these, unions.py's gen_last_pass, gen_is_wanted, gen_is_declined,
@@ -106,6 +106,18 @@ class DiagnosticCaptureTests(unittest.TestCase):
         generator = self.generator(newlate=True, final=True)
         with redirect_stderr(StringIO()) as output:
             with self.assertRaises(diagnostics.NeedHierarchy):
+                gen_err(generator, "'Animal' object has no method 'bark'")
+            self.assertEqual(output.getvalue(), "")
+        self.assertEqual(diagnostics.CAPTURED, [])
+
+    def test_error_before_code_makes_a_predicted_specialization_compiles_again(self):
+        # predict_specs made a specialization before code that code has not made yet: the error may
+        # come of it, so the attempt ends in Unpredicted (the program is compiled again without
+        # predictions, which reports what it finds) and captures nothing
+        diagnostics.CAPTURE = True
+        generator = self.generator(tfresh={"Child(int)": ["Child", "int"]}, final=True)
+        with redirect_stderr(StringIO()) as output:
+            with self.assertRaises(diagnostics.Unpredicted):
                 gen_err(generator, "'Animal' object has no method 'bark'")
             self.assertEqual(output.getvalue(), "")
         self.assertEqual(diagnostics.CAPTURED, [])

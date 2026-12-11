@@ -63,7 +63,8 @@ def gen_specialize(self, c: str, ts: list[str], given: dict[str, str], named: bo
         for i in range(len(chain) - 1, -1, -1):
             self.inherit(self.classes[chain[i]])
     if self.tmpl_member(t):
-        return self.member_spec(self.specialize(t.base, ts, given, named, lits), c)
+        made = self.specialize(t.base, ts, given, named, lits)
+        return made if self.predicting else self.member_spec(made, c)
     init = t.methods["__init__"]
     # (an annotated parameter's argument has its type, as call_fn coerces it)
     if not factory:
@@ -89,11 +90,15 @@ def gen_specialize(self, c: str, ts: list[str], given: dict[str, str], named: bo
     if doing in self.specdone:
         # (the same argument types make the same fields: also where templates make objects of
         # each other, A's __init__ making a B whose __init__ makes an A, which gets the A made)
+        if len(self.tfresh) > 0 and self.compiling and self.tbasing == 0:
+            self.late_met(doing)  # (code needs one made before it: program.py's predict_specs)
         return self.specdone[doing]
     if doing in self.specing:
         # (its __init__ makes another object of these types, self.next = Node(n - 1): the one
         # being made, as a recursive call of a template is)
         return self.specing[doing]
+    if self.predicting:
+        return self.predict_spec(t, init, ts, recorded, doing)  # (its key, and its base's: nothing is made)
     if len(self.making) >= 100:
         self.err(f"{short(c)}() needs more than 100 nested template functions; annotate its parameters")
     p = ""

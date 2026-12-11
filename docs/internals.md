@@ -194,6 +194,14 @@ syntax, so it may still reach code that never compiles (a loop over `()`); the a
 it are a trial, and if one fails, or turns a failure into a declined `Any` adapter, a
 narrowing or class boxes, the program is compiled from the start without its admissions,
 which that compilation reports as before.
+A specialization of a template subclass whose own `__init__` is a template, or of a template
+under an ordinary class, is made before any code: those that code made in an earlier attempt
+(`late_sub`, `Gen.tlate`), then those that the main module's reachable code (the same scan,
+and its functions' bodies) surely makes with arguments whose types their syntax gives:
+constants, displays of them and the module's functions (`predict_specs`, keyed by
+`specialize` itself). Code that makes each keeps it as `late_sub` would. An error before code
+has made each, or a discover that has not, ends the attempt in `Unpredicted`, and the program is
+compiled from the start without predictions (`Facts.nopredict`), as before.
 Unrelated imported descendants stay deferred. A speculative adapter can still decline
 without admitting any of its constructor dependencies.
 A self-reference names the prospective nominal layout, including a subclass not yet

@@ -2,9 +2,9 @@
 from __future__ import annotations
 from src.pystachy_compiler.reflection import refl_needs_eh, refl_props
 from src.pystachy_compiler.builtin_bases import builtin_base
-from src.pystachy_compiler.analysis import all_imports, chk_names, collect, defines, module_anns, module_ints, module_reads, module_strs, module_values, program_writes, name_nodes, needs_eh, protocol_iterates, none_assigns, reads_builtin
+from src.pystachy_compiler.analysis import all_imports, chk_names, collect, defines, local_names, module_anns, module_ints, module_reads, module_strs, module_values, program_writes, name_nodes, needs_eh, protocol_iterates, none_assigns, reads_builtin
 from src.pystachy_compiler import diagnostics
-from src.pystachy_compiler.diagnostics import OBJSTORE, NeedHierarchy, Rejoin, dynamic_program, fail, shown
+from src.pystachy_compiler.diagnostics import OBJSTORE, NeedHierarchy, Rejoin, Unpredicted, dynamic_program, fail, int_lists, shown
 from src.pystachy_compiler.dynamic import comparison_properties, comparison_storage
 from src.pystachy_compiler.generators import reads_cause, reads_handled, uses_protocol
 from src.pystachy_compiler.ir import Val
@@ -47,6 +47,7 @@ from src.pystachy_compiler.utils import (
     elem,
     hpop,
     hpush,
+    int_fits,
     int_lit,
     is_const,
     is_dict,
@@ -1178,7 +1179,7 @@ def may_leave(n: Node) -> bool:
     return False
 
 
-def reached_in(n: Node, names: dict[str, bool], calls: dict[str, bool]) -> None:
+def reached_in(n: Node, names: dict[str, bool], calls: dict[str, bool], sites: list[Node]) -> None:
     # the names that code n reads (name nodes, which the loader qualifies) and those it calls
     # directly (f(...)), in code that surely compiles when n does: not in the bodies of the
     # functions, lambdas and classes it defines (their code runs only where called), not in the
@@ -1186,7 +1187,8 @@ def reached_in(n: Node, names: dict[str, bool], calls: dict[str, bool]) -> None:
     # the branch it takes), and not after a statement that leaves its block or such a test whose
     # branch may leave it (may_leave). A function only named, as a callback or an Any value, may
     # never run (a boxed function's adapter may decline without compiling its body); an import
-    # binds names without using them
+    # binds names without using them. sites: those calls, each after its arguments, and the class
+    # statements whose bodies it leaves out, in the order code compiles them (predict_specs)
     k = n.kind
     if k == "import":
         return
@@ -1195,22 +1197,27 @@ def reached_in(n: Node, names: dict[str, bool], calls: dict[str, bool]) -> None:
     if k == "call" and len(n.kids) > 0 and n.kids[0].kind == "name":
         calls[n.kids[0].s] = True
     if (k == "ifexp" or k == "boolop") and len(n.kids) > 0 and static_maybe(n.kids[0]):
-        reached_in(n.kids[0], names, calls)
+        reached_in(n.kids[0], names, calls, sites)
         return
     for c in n.kids:
-        if c.kind == "def" or c.kind == "class" or c.kind == "subclass" or c.kind == "lambda":
+        if c.kind == "class" or c.kind == "subclass":
+            sites.append(c)
+            continue
+        if c.kind == "def" or c.kind == "lambda":
             continue
         if (c.kind == "if" or c.kind == "while" or c.kind == "assert") and len(c.kids) > 0 and static_maybe(c.kids[0]):
-            reached_in(c.kids[0], names, calls)
+            reached_in(c.kids[0], names, calls, sites)
             if c.kind == "if" and not may_leave(c):
                 continue  # (code after it compiles whichever branch does)
             break
         if c.kind == "match" and len(c.kids) > 0:
-            reached_in(c.kids[0], names, calls)
+            reached_in(c.kids[0], names, calls, sites)
             break
-        reached_in(c, names, calls)
+        reached_in(c, names, calls, sites)
         if ends_block(c):
             break
+    if k == "call" and len(n.kids) > 0 and n.kids[0].kind == "name":
+        sites.append(n)
 
 
 def gen_admit_named_hierarchies(self, mods: list[Mod]) -> None:
@@ -1240,11 +1247,11 @@ def gen_admit_named_hierarchies(self, mods: list[Mod]) -> None:
     for m in mods:
         here: dict[str, bool] = {}
         work_names: dict[str, bool] = {}
-        reached_in(m.body, here, work_names)
+        reached_in(m.body, here, work_names, [])
         for st in m.body.kids:
             if st.kind == "class" or st.kind == "subclass":
                 # (its class body's own code; naming a class as a base uses no object of it)
-                reached_in(st.kids[0] if st.kind == "subclass" else st, here, work_names)
+                reached_in(st.kids[0] if st.kind == "subclass" else st, here, work_names, [])
         for x in here:
             names[x] = True
         for x in work_names:
@@ -1260,7 +1267,7 @@ def gen_admit_named_hierarchies(self, mods: list[Mod]) -> None:
         calls: dict[str, bool] = {}
         # (its body, but not the bodies of the functions and classes it defines, which run only
         # where called: a nested function nothing calls must not admit what it names)
-        reached_in(defs[x], here_names, calls)
+        reached_in(defs[x], here_names, calls, [])
         for y in here_names:
             names[y] = True
         for y in calls:
@@ -1625,7 +1632,7 @@ def gen_template_hierarchy(self, ci: ClassInfo) -> str:
         return "inheritance with generic class templates is not supported: " + self.template_fix([ci.node])
     return ""
 
-def gen_template_bases(self) -> None:
+def gen_template_bases(self, mods: list[Mod]) -> None:
     # each class whose base is a class template and which is no template itself (template_root):
     # its base becomes the specialization its objects begin as, made now, before any code is
     # compiled (as its class tag is assigned), so that dispatch on that specialization's values
@@ -1688,17 +1695,8 @@ def gen_template_bases(self) -> None:
             continue
         if c not in self.classes or not (self.tmpl_sub(self.classes[c]) or c in self.tbases):
             continue
-        ts = self.tlate[k][1:]
-        self.line = self.classes[c].node.line
-        depth = len(self.making)
-        self.making.append(f"making the specialization {short(c)}({', '.join([typestr(x) for x in ts])}) that code of the program makes, where the classes are declared, before any code is compiled")
-        self.tbasing += 1
-        try:
-            self.specialize(c, ts, {}, False, {})
-        finally:
-            self.tbasing -= 1
-            while len(self.making) > depth:
-                self.making.pop()
+        self.late_make(c, self.tlate[k][1:])
+    self.predict_specs(mods)  # (then those that this pass's code surely makes)
     for s in list(self.classes.values()):
         # (the members' specializations of those made before every class statement was declared,
         # as an annotation makes Box[int] before a subclass's: specialize leaves them for now)
@@ -1716,7 +1714,7 @@ def gen_sub_base(self, t: ClassInfo, init: FnInfo, ts: list[str], base: str = ""
     while not self.declares(root, "__init__"):
         root = self.classes[root].base
     why = self.super_init_problem(t.name, init.node, base, root)
-    if why != "":
+    if why != "" and not self.predicting:
         self.err(why)
     f = FnInfo("__init__", init.ll, init.node, t.name)
     f.params = init.params
@@ -1724,6 +1722,11 @@ def gen_sub_base(self, t: ClassInfo, init: FnInfo, ts: list[str], base: str = ""
     f.mod = init.mod
     calls: list[Node] = []
     super_inits(init.node.kids[2], base, init.params[0], calls)
+    if self.predicting:
+        # (predict_spec: its base's first, for the types that guess gives these arguments where no
+        # specialization is made (tbasing): none where they are not known, nor an object of a template)
+        pts = self.super_arg_types(self.classes[root].methods["__init__"], super_init_args(calls[0]), f) if why == "" else ["!"]
+        return "!" if "!" in pts else self.specialize(base, pts, {}, False, {})
     pts = self.super_arg_types(self.classes[root].methods["__init__"], super_init_args(calls[0]), f)
     if "!" in pts:
         self.line = calls[0].line
@@ -1761,6 +1764,233 @@ def late_type(t: str) -> bool:
             return False
         i = t.find("fn[", i + 3)
     return True
+
+def gen_late_make(self, c: str, ts: list[str]) -> None:
+    # (template_bases) the specialization of class c (tmpl_sub, or tbases') for arguments of types
+    # ts, made where the classes are declared, before any code is compiled: one that code of an
+    # earlier pass made (tlate), or that this pass's code surely makes (predict_specs)
+    self.line = self.classes[c].node.line
+    depth = len(self.making)
+    self.making.append(f"making the specialization {short(c)}({', '.join([typestr(x) for x in ts])}) that code of the program makes, where the classes are declared, before any code is compiled")
+    self.tbasing += 1
+    try:
+        self.specialize(c, ts, {}, False, {})
+    finally:
+        self.tbasing -= 1
+        while len(self.making) > depth:
+            self.making.pop()
+
+def gen_predict_specs(self, mods: list[Mod]) -> None:
+    # (template_bases, #1804) the specializations that this pass's code would make and late_sub
+    # keep, made now, after tlate's, rather than in the next pass: where the main module's code, or
+    # a function of it that compiles (each one not generic, and a generic one that such code calls
+    # by name), surely calls a subclass of a class template (tmpl_sub) or a class template under an
+    # ordinary class (tbases), as reached_in finds that code, with arguments whose types their
+    # syntax gives (evident_args). specialize gives each one's key, and its bases', as the call
+    # would (predict_spec), without making it (predicting). Each is kept in tfresh, in the order
+    # code would make them (predict_sites), and code that makes it keeps it in tlate as late_sub
+    # would (late_met). An error before code has made each, or a discover whose code has not
+    # (late_verify), ends the attempt in Unpredicted, and the driver compiles the program from the
+    # start without predictions (Facts.nopredict), as before them: a prediction never decides
+    # what the program compiles to
+    self.fact_read("nopredict")
+    self.fact_read("noadmit")
+    if self.nopredict or self.noadmit or self.rtmode or int_lists() or len([c for c in self.tmpl if c in self.classes and (c in self.tbases or self.tmpl_sub(self.classes[c]))]) == 0:
+        return
+    for m in mods:
+        if m.name != "":
+            continue
+        defs: dict[str, Node] = {}  # (its functions that compile as declared, but where code calls a generic one)
+        tops: list[Node] = []  # (and its class statements, whose class bodies compile where they are)
+        top: dict[str, bool] = {}  # (the names its code binds but by these: which may name no class or function)
+        for st in m.body.kids:
+            if st.kind == "def" and len(st.kids) == 3 and st.s in self.funcs and self.funcs[st.s].node is st and self.funcs[st.s].bad == "" and not self.funcs[st.s].extern:
+                defs[st.s] = st
+            elif st.kind == "class" or st.kind == "subclass":
+                tops.append(st)
+        local_names([st for st in m.body.kids if st.kind != "def" and st.kind != "class" and st.kind != "subclass"], top)
+        sites: list[Node] = []
+        reached_in(m.body, {}, {}, sites)
+        seen: dict[str, bool] = {}
+        self.predict_sites(sites, top, defs, tops, seen)
+        for x in self.funcs:
+            if x in defs and not self.funcs[x].generic:
+                bound = dict(top)
+                local_names(defs[x].kids[2].kids, bound)
+                for p in defs[x].kids[0].kids:
+                    bound[p.s] = True
+                sites = []
+                reached_in(defs[x].kids[2], {}, {}, sites)
+                self.predict_sites(sites, bound, defs, [], seen)
+    if len(self.tfresh) == 0:
+        return
+    had: dict[str, bool] = {x: True for x in self.classes}
+    for k in list(self.tfresh):
+        self.late_make(self.tfresh[k][0], self.tfresh[k][1:])
+    for x in list(self.classes):
+        s = self.classes[x]
+        if x not in had and s.speckey != "" and s.speckey not in self.tfresh and s.origin in self.classes and (s.origin in self.tbases or self.tmpl_sub(self.classes[s.origin])):
+            # (one made inside another, which late_sub would keep before it: compiled again so)
+            raise Unpredicted()
+
+def gen_predict_sites(self, sites: list[Node], bound: dict[str, bool], defs: dict[str, Node], tops: list[Node], seen: dict[str, bool]) -> None:
+    # (predict_specs) the calls of sites, as reached_in lists them, in the order code compiles them:
+    # a module's class statement (one of tops) compiles its class body there, and a call of a
+    # generic function compiles its body, after its arguments, the first time. bound: the names
+    # that may name no class or function there
+    for n in sites:
+        if n.kind == "class" or n.kind == "subclass":
+            for st in tops:
+                if st is n:
+                    cn = n.kids[0] if n.kind == "subclass" else n
+                    inner = dict(bound)
+                    local_names(cn.kids[0].kids, inner)
+                    sub: list[Node] = []
+                    reached_in(cn, {}, {}, sub)
+                    self.predict_sites(sub, inner, defs, [], seen)
+            continue
+        x = n.kids[0].s
+        if x in defs and x not in bound and self.funcs[x].generic and x not in seen:
+            seen[x] = True
+            inner = dict(bound)
+            local_names(defs[x].kids[2].kids, inner)
+            for p in defs[x].kids[0].kids:
+                inner[p.s] = True
+            sub = []
+            reached_in(defs[x].kids[2], {}, {}, sub)
+            self.predict_sites(sub, inner, defs, [], seen)
+        elif x in self.tmpl and x not in bound:
+            self.predict_call(n, bound)
+
+def gen_predict_call(self, n: Node, bound: dict[str, bool]) -> None:
+    # (predict_sites) call n of class template c, whose root (the class of the __init__ it calls) is
+    # a subclass of a class template or a class template under an ordinary class: the specialization
+    # it makes, for the types of evident arguments (evident_args), as call_fn binds them. Not of a
+    # generic class (whose context and joins of union arguments may bind its type variables), nor
+    # where ints promote, nor in a module that opts in to dynamic Any
+    c = n.kids[0].s
+    if c in self.tparams or self.literal_class(c) or self.dyn_policy(n.line) or self.int_policy(n.line):
+        return
+    root = late_root(self, c)
+    if root == "" or root in self.tparams:
+        return
+    init = self.classes[root].methods["__init__"]
+    at = FnInfo("", "", mk("block", "", n.line, []), "")
+    if not self.evident_args(init, n.kids[1:], at, bound):
+        return
+    ts = self.super_arg_types(init, n.kids[1:], at)
+    if "!" in ts:
+        return
+    self.predicting = True
+    try:
+        self.specialize(c, ts, {}, False, {})
+    finally:
+        self.predicting = False
+
+def gen_predict_spec(self, t: ClassInfo, init: FnInfo, ts: list[str], recorded: list[str], doing: str) -> str:
+    # (specialize, while predict_call predicts) the specialization of class template t (init: its
+    # __init__) for arguments of types ts (recorded, and doing, specialize's key of it), not made:
+    # kept in tfresh where late_sub would keep it, after its base's (sub_base); doing, or "!" where
+    # it is not predicted: an argument of a type that late_type refuses, or an __init__ that makes
+    # objects of those classes, which making it would make inside it, where late_sub keeps them first
+    self.fact_read("tlate")
+    if doing in self.tlate or doing in self.tfresh:
+        return doing
+    if makes_late(self, init.node.kids[2]):
+        return "!"
+    late = t.name in self.tbases or self.tmpl_sub(t)
+    if late and len([x for x in recorded if not late_type(x)]) > 0:
+        return "!"
+    if self.tmpl_sub(t) and self.sub_base(t, init, ts) == "!":
+        return "!"
+    if late:
+        self.tfresh[doing] = [t.name] + recorded
+    return doing
+
+def late_root(self, c: str) -> str:
+    # (predict_call) the class of the __init__ that a call of class template c calls, where late_sub
+    # keeps its specializations (a subclass of a class template whose own __init__ is a template,
+    # tmpl_sub, or a class template under an ordinary class, tbases); else ""
+    root = c
+    while root in self.classes and not self.declares(root, "__init__"):
+        root = self.classes[root].base
+    return root if root in self.tbases or (root in self.classes and self.tmpl_sub(self.classes[root])) else ""
+
+def makes_late(self, n: Node) -> bool:
+    # (predict_spec) does n call a class template whose specializations late_sub keeps (late_root)
+    if n.kind == "call" and n.kids[0].kind == "name" and n.kids[0].s in self.tmpl and late_root(self, n.kids[0].s) != "":
+        return True
+    for k in n.kids:
+        if makes_late(self, k):
+            return True
+    return False
+
+def gen_evident_args(self, init: FnInfo, args: list[Node], f: FnInfo, bound: dict[str, bool]) -> bool:
+    # (predict_call) does call_fn give each argument of a call of __init__ init the type that
+    # guess gives it in f before code is compiled (super_arg_types): evident ones, and a constant
+    # default for each parameter that they leave to it; no *args or **kwargs
+    if init.vararg >= 0 or init.kwarg >= 0:
+        return False
+    given: dict[str, bool] = {}
+    pos = 1
+    for a in args:
+        if a.kind == "starred" or a.kind == "dstar" or not self.evident(a.kids[0] if a.kind == "kw" else a, f, bound):
+            return False
+        if a.kind == "kw":
+            given[a.s] = True
+        else:
+            pos += 1
+    for i in range(pos, len(init.params)):
+        d = init.defaults[i]
+        if init.params[i] not in given and d.kind != "noann" and (not is_const(d) or (int_lit(d) != "" and not int_fits(int_lit(d)))):
+            return False
+    return True
+
+def gen_evident(self, e: Node, f: FnInfo, bound: dict[str, bool]) -> bool:
+    # (evident_args) is the type of argument e evident from its syntax, as guess gives it in f: a
+    # constant (an int of 64 bits), a function of the main module that code binds no other value
+    # to (bound: the names it may), or a tuple of these, or a list, set or dict display of them
+    # whose items (a dict's keys, and its values) all have the type guess gives the first
+    if e.kind == "name":
+        return e.s not in bound and e.s in self.funcs and self.funcs[e.s].mod == "" and self.guess(e, f) == "fn[f:" + e.s + "]"
+    if e.kind == "tuple" or e.kind == "list" or e.kind == "set" or e.kind == "dict":
+        if len(e.kids) == 0:
+            return False
+        for i in range(len(e.kids)):
+            if not self.evident(e.kids[i], f, bound):
+                return False
+            j = i % 2 if e.kind == "dict" else 0
+            if e.kind != "tuple" and i > j and self.guess(e.kids[i], f) != self.guess(e.kids[j], f):
+                return False
+        return True
+    if int_lit(e) != "":
+        return int_fits(int_lit(e))
+    return e.kind == "bytes" or (is_const(e) and e.kind != "noann")
+
+def gen_late_met(self, doing: str) -> None:
+    # (specialize) code makes the specialization of key doing, which predict_specs made before
+    # code: kept in tlate, after the bases it was made with, as late_sub keeps one that code makes
+    if doing not in self.tfresh or doing in self.tneed:
+        return
+    self.fact_read("tlate")
+    chain = [doing]
+    b = self.classes[self.specdone[doing]].base
+    while b in self.classes and self.classes[b].speckey in self.tfresh and self.classes[b].speckey not in self.tneed:
+        chain.append(self.classes[b].speckey)
+        b = self.classes[b].base
+    for i in range(len(chain) - 1, -1, -1):
+        self.tneed[chain[i]] = True
+        self.tlate[chain[i]] = list(self.tfresh[chain[i]])
+
+def gen_late_verify(self) -> None:
+    # (discover_code, once the program's code is compiled) did code make each specialization that
+    # predict_specs made before it (late_met)? Else the attempt ends in Unpredicted (the driver
+    # compiles the program again from the start without predictions). Made in another order, the
+    # pass ends as late_sub's does: the next makes them in the order code made them (tlate)
+    if len(self.tneed) < len(self.tfresh):
+        raise Unpredicted()
+    if list(self.tneed) != list(self.tfresh):
+        self.newlate = True
 
 def super_arg_type(self, e: Node, f: FnInfo) -> str:
     # (super_arg_types) the type of argument e of a call in function f, as guess infers it; None's
@@ -3064,7 +3294,7 @@ def gen_prep_declare(self, mods: list[Mod], tvdefs: list[Node]) -> list[list[Nod
             else:
                 top.append(st)
         tops.append(top)
-    self.template_bases()  # (the specializations that a template hierarchy's classes derive from)
+    self.template_bases(mods)  # (the specializations that a template hierarchy's classes derive from)
     for ci in self.classes.values():
         self.inherit(ci)
     for m in mods:
@@ -3351,6 +3581,7 @@ def gen_discover_code(self, prepared: PreparedProgram) -> None:
             self.global_var(f"@g.{nm}.def", "bool")  # (a variable no compiled code assigns)
     # Finite comparison field discoveries only grow (incompatible joins are
     # terminal). Finish these even if earlier fields used the ordinary join budget.
+    self.late_verify()  # (and those made before it, which it must make: predict_specs)
     if self.newlate:
         raise NeedHierarchy()  # (code made a specialization that the next pass makes first: late_sub)
     if len(self.newhints) > 0 and (not self.last_pass() or any(k.startswith("cmpfield:") or k.startswith("cmpwrite:") for k in self.newhints)):

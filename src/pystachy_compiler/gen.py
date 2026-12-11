@@ -1396,6 +1396,15 @@ from src.pystachy_compiler.program import (
     gen_tmpl_hint as program_tmpl_hint,
     gen_sub_base as program_sub_base,
     gen_late_sub as program_late_sub,
+    gen_late_make as program_late_make,
+    gen_predict_specs as program_predict_specs,
+    gen_predict_sites as program_predict_sites,
+    gen_predict_call as program_predict_call,
+    gen_predict_spec as program_predict_spec,
+    gen_evident_args as program_evident_args,
+    gen_evident as program_evident,
+    gen_late_met as program_late_met,
+    gen_late_verify as program_late_verify,
     gen_template_hierarchy as program_template_hierarchy,
     gen_template_bases as program_template_bases,
     gen_super_arg_types as program_super_arg_types,
@@ -1992,6 +2001,15 @@ class Gen:
         # as hierarchies. newlate: this pass added one, so it ends in NeedHierarchy
         self.tlate: dict[str, list[str]] = {}
         self.newlate = False
+        # the specializations of those classes that predict_specs made before this pass's code,
+        # predicting that its code makes them (by specialize's key: the class and the argument
+        # types, in the order made), and those that code made (late_met, in the order it made
+        # them), which tlate keeps; predicting: specialize gives a call's key but makes nothing.
+        # nopredict: an attempt with predictions failed (Facts.nopredict), and none is made
+        self.tfresh: dict[str, list[str]] = {}
+        self.tneed: dict[str, bool] = {}
+        self.predicting = False
+        self.nopredict = False
         # each class template under an ordinary class (program.py's template_under): that class,
         # which its specializations derive from, the template itself from none (made per pass)
         self.tbases: dict[str, str] = {}
@@ -4871,11 +4889,38 @@ class Gen:
     def late_sub(self, c: str, ts: list[str], doing: str) -> None:
         program_late_sub(self, c, ts, doing)
 
+    def late_make(self, c: str, ts: list[str]) -> None:
+        program_late_make(self, c, ts)
+
+    def predict_specs(self, mods: list[Mod]) -> None:
+        program_predict_specs(self, mods)
+
+    def predict_sites(self, sites: list[Node], bound: dict[str, bool], defs: dict[str, Node], tops: list[Node], seen: dict[str, bool]) -> None:
+        program_predict_sites(self, sites, bound, defs, tops, seen)
+
+    def predict_call(self, n: Node, bound: dict[str, bool]) -> None:
+        program_predict_call(self, n, bound)
+
+    def predict_spec(self, t: ClassInfo, init: FnInfo, ts: list[str], recorded: list[str], doing: str) -> str:
+        return program_predict_spec(self, t, init, ts, recorded, doing)
+
+    def evident_args(self, init: FnInfo, args: list[Node], f: FnInfo, bound: dict[str, bool]) -> bool:
+        return program_evident_args(self, init, args, f, bound)
+
+    def evident(self, e: Node, f: FnInfo, bound: dict[str, bool]) -> bool:
+        return program_evident(self, e, f, bound)
+
+    def late_met(self, doing: str) -> None:
+        program_late_met(self, doing)
+
+    def late_verify(self) -> None:
+        program_late_verify(self)
+
     def template_hierarchy(self, ci: ClassInfo) -> str:
         return program_template_hierarchy(self, ci)
 
-    def template_bases(self) -> None:
-        program_template_bases(self)
+    def template_bases(self, mods: list[Mod]) -> None:
+        program_template_bases(self, mods)
 
     def super_arg_types(self, init: FnInfo, args: list[Node], f: FnInfo) -> list[str]:
         return program_super_arg_types(self, init, args, f)

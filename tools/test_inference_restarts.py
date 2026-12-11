@@ -39,6 +39,21 @@ b = Box()
 b.v = "x"
 print(b.v)
 """
+# A subclass of a class template whose own __init__ is a template: code surely makes Child(int)
+# and Child(str), each of which derives from the specialization of Base that it makes (#1804)
+PREDICTED = """\
+class Base:
+    def __init__(self, value):
+        self.value = value
+
+
+class Child(Base):
+    def __init__(self, value):
+        super().__init__(value)
+
+
+print(Child(1).value, Child("one").value)
+"""
 
 # A stand-in for a bootstrap stage: FAKE_ATTEMPTS attempt records, a message and FAKE_STATUS.
 FAKE = """#!/bin/sh
@@ -238,6 +253,20 @@ class CorpusRecord(unittest.TestCase):
         result = subprocess.run([sys.executable, "-c", count, str(ROOT), str(optional / "optional_subclass_call.py")],
                                 cwd=ROOT, env=environment(), capture_output=True, text=True, timeout=120)
         self.assertEqual(result.stdout, "1 2\n", result.stdout + result.stderr)
+
+    def test_specializations_code_surely_makes_are_made_before_it(self):
+        # (program.py's predict_specs makes them where the classes are declared, in the first attempt,
+        # which code would otherwise make and the next attempt make first: no restart. An error
+        # before code has made each compiles the program again without them, which reports it)
+        rec, summary = self.record({"made.py": PREDICTED,
+                                    "error.py": PREDICTED.replace("print(", "x: int = 'a'\nprint(")})
+        made, error = rec["made.py"], rec["error.py"]
+        self.assertEqual((made["status"], made["attempts"], made["restarts"]), (0, 1, []))
+        self.assertEqual(made["final"]["templates"], ["Child(int)", "Child(str)"])
+        self.assertEqual((error["status"], error["attempts"]), (1, 2))
+        self.assertEqual([found["cause"] for found in error["restarts"]], ["prediction-failed"])
+        self.assertIn("error.py:11: error: expected int, got str", error["error"])
+        self.assertIn("2 programs, 1 restarted, 1 restarts", summary)
 
     def test_oracle_compiles_once_from_the_final_facts(self):
         with tempfile.TemporaryDirectory() as directory:

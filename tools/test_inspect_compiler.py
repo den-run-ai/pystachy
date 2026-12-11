@@ -175,11 +175,11 @@ class InspectionTests(unittest.TestCase):
                     self.assertGreater(len(report["attempts"]), 1, "the fixture is no longer compiled again")
 
     def test_finalized_inspection_preserves_real_hierarchy_retry(self):
-        # Child's __init__ is a class template that derives from the specialization of Base its
-        # super().__init__ makes; code that makes one first activates that hierarchy through
-        # NeedHierarchy in discover. (A hierarchy that prepare's admission asks for is admitted
-        # in place: program.py's gen_admit_program.)
-        program = ROOT / "tests" / "programs" / "classes" / "template_subclass_template_init.py"
+        # An inherited cls(...) factory makes a fixed subclass's private layout, which code that
+        # makes one first activates through NeedHierarchy in discover. (A hierarchy that prepare's
+        # admission asks for is admitted in place: program.py's gen_admit_program; and a template
+        # subclass's specialization that code surely makes is made before code: predict_specs.)
+        program = ROOT / "tests" / "programs" / "classes" / "template_subclass_factory_layout.py"
         options = ("--typed-after-only", "--guard-evidence")
         full, reference = self.inspect(program, "hierarchy-full", options)
         self.assertEqual(full.returncode, 0, full.stderr)

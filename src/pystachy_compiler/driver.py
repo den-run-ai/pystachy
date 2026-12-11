@@ -6,7 +6,7 @@ import tempfile
 import time
 from typing import Callable, TypeVar, overload
 from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_cache
-from src.pystachy_compiler.diagnostics import DYNPRAGMA, FORCEDYN, LISTSTUBS, MAXNEST, PRAGMAWARNED, STUBS, RAW, WARNED, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
+from src.pystachy_compiler.diagnostics import DYNPRAGMA, FORCEDYN, LISTSTUBS, MAXNEST, PRAGMAWARNED, STUBS, RAW, WARNED, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Unpredicted, Untried, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text
 from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
@@ -148,6 +148,9 @@ class Facts:
         # (an attempt with the hierarchies that admit_named_hierarchies admitted failed: the
         # program is compiled from the start without them, admitting at first use as before)
         self.noadmit = False
+        # (an attempt with specializations that program.py's predict_specs made before code failed
+        # (Unpredicted): the program is compiled from the start without predictions, as before)
+        self.nopredict = False
         # The templates whose instances are compiled for each call's literal arguments of the
         # parameters named (Gen.selectors): an attempt whose only other outcome was an error added
         # one (NeedSelectors), and each attempt after it keeps them, as it keeps the joins found
@@ -265,6 +268,7 @@ def attempt_gen(facts: Facts, dirs: list[str], ext: str) -> Gen:
     g.final = facts.passes >= JOINS
     g.clsany = facts.clsany
     g.noadmit = facts.noadmit
+    g.nopredict = facts.nopredict
     g.uninferred = len(facts.hints) == 0 and len(facts.xnot) == 0 and len(facts.xwant) == 0 and facts.passes == 0
     return g
 
@@ -300,6 +304,10 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # Where admit_named_hierarchies admits hierarchies before any body compiles, the passes after it
     # are a trial too: if one fails, the program is compiled from the start without them (Facts.
     # unadmitted), admitting each at its first use, and that compilation reports what it finds.
+    # Where predict_specs makes specializations before code that its code surely makes, an attempt
+    # whose code does not make each (by an error before it has, or by the end of discover) ends in
+    # Unpredicted: the program is compiled from the start without predictions (Facts.nopredict), as
+    # before them, and that compilation reports what it finds.
     # Comparisons keep a builtin-container subclass's object (Gen.bkept), and an
     # inherited class method keeps its actual class (Gen.inherit). Neither can fall
     # back to a base representation: doing so silently changes observable Python
@@ -392,6 +400,16 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             # (printed before the retry, which may still fail: the error it reports then follows)
             print(f"pystachy: warning: retrying with {fell.file} compiled with dynamic Any, as if it began with '{DYNPRAGMA}' ({fell.error})", file=sys.stderr)
             facts = Facts()
+            reload = True
+            handlers_trial = False
+            admit_trial = False
+            diagnostics.TRIAL = False
+        except Unpredicted:
+            # (compiled again from the start, as the first attempt was, without predictions)
+            around = None
+            WRITES.clear()
+            facts = Facts()
+            facts.nopredict = True
             reload = True
             handlers_trial = False
             admit_trial = False

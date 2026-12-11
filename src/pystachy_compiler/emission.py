@@ -3,7 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.utils import is_union, unionnames
 from src.pystachy_compiler.bigints import narrows
 from src.pystachy_compiler import diagnostics
-from src.pystachy_compiler.diagnostics import LISTSTUBS, STUBS, ClassBoxes, NeedHierarchy, NeedSelectors, Rejoin, fail, int_lists, stub_key
+from src.pystachy_compiler.diagnostics import LISTSTUBS, STUBS, ClassBoxes, NeedHierarchy, NeedSelectors, Rejoin, Unpredicted, fail, int_lists, stub_key
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.ircheck import CONSTRAINT_PARTS, held_none, native_type, placeholder, ref_type, value_view
 from src.pystachy_compiler.ir import slot_register
@@ -89,6 +89,10 @@ def gen_err(self, msg: str, marks: dict[str, str] | None = None) -> None:
             raise Rejoin()
     if self.wanted_here > 0:
         raise Rejoin()  # (or of narrowings that a function's error asked for where it was compiled: wanted_at)
+    if len(self.tneed) < len(self.tfresh):
+        # (or of a specialization predicted before code that code does not make: program.py's
+        # predict_specs; compiled again without predictions, which reports what it finds)
+        raise Unpredicted()
     if marks is not None and len(marks) > 0 and not diagnostics.TRIAL and not self.rtmode:
         # (a template whose returns join to no type, where its parameters' literal arguments may
         # choose which run: the next pass compiles an instance for each call's literals, whose

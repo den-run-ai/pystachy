@@ -181,7 +181,13 @@ def observe(compile_it):
             REPLAYED.append(gen.joinreplays)
             raise
         except BaseException as failure:
-            if diagnostics.TRIAL and not isinstance(failure, SystemExit) and named:
+            if isinstance(failure, diagnostics.Unpredicted):
+                # (code did not make each specialization predicted before it: the driver starts again
+                # from the start without predictions, and without any trial)
+                named.clear()
+                found.append({"cause": "prediction-failed",
+                              "trial": "Unpredicted: code did not make each specialization predicted before it"})
+            elif diagnostics.TRIAL and not isinstance(failure, SystemExit) and named:
                 # (a pass with admit_named_hierarchies' hierarchies failed: the driver starts again
                 # without them, undoing them before any handlers trial)
                 named.clear()

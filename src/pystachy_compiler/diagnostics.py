@@ -295,6 +295,13 @@ class Untried(Exception):
     pass
 
 
+class Unpredicted(Exception):
+    # an attempt whose code did not make each specialization that program.py's predict_specs made
+    # before it, by the end of discover or by an error: driver.compile_program compiles the program
+    # again from the start without predictions (Facts.nopredict), which reports what it finds
+    pass
+
+
 # a compilation's code generation with PYSTACHY_DYNAMIC_ANY_FALLBACK=1 (driver.compile_program): an
 # error in the code of a module that has not opted in to dynamic Any, nor been made to (FORCEDYN),
 # and is not static, is no diagnostic but a Fallback, after which the program is compiled from the
