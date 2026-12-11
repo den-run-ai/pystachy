@@ -133,6 +133,19 @@ def gen_list_find(self, o: Val, v: Val, method: str, start: str = "", stop: str 
     return Val("null", "None") if method == "remove" else Val(r, "int")
 
 
+def object_read(self, n: Node) -> bool:
+    # Is n a read of an object value whose type is known without compiling it: a variable or a
+    # field of one declared object, or an item of a list or a value of a dict of objects there.
+    # (Compiling another expression to learn its type might report what the general path's typing
+    # of it does not, or instantiate a template for another return type: a call takes that path)
+    if n.kind == "name" or n.kind == "attr":
+        return self.probe_type(n) == "dyn"
+    if n.kind == "index" and len(n.kids) == 2 and (n.kids[0].kind == "name" or n.kids[0].kind == "attr"):
+        t = self.probe_type(n.kids[0])
+        return (is_list(t) and elem(t) == "dyn") or (is_dict(t) and targs(t)[1] == "dyn")
+    return False
+
+
 def gen_list_object_method(self, o: Val, m: str, args: list[Node]) -> Val:
     # o.index(x, start, stop), o.count(x) and o.remove(x) of a list o whose items are not Any
     # values, for x an Any value (an object's storage): its items compared with x in turn
@@ -144,12 +157,8 @@ def gen_list_object_method(self, o: Val, m: str, args: list[Node]) -> Val:
         return Val("", "")
     if len(args) == 0 or len(args) > (3 if m == "index" else 1) or any(a.kind in ["kw", "starred", "dstar"] for a in args):
         return Val("", "")
-    if self.dry(args[0]) != "dyn":
+    if not object_read(self, args[0]):
         return Val("", "")
-    for a in args[1:]:
-        t = self.dry(a)
-        if t not in ["int", "bool", "dyn"] and not (t in self.classes and "__index__" in self.classes[t].methods):
-            return Val("", "")
     x = self.expr(args[0], "")
     if x.t != "dyn":
         x = self.dyn_box(x)

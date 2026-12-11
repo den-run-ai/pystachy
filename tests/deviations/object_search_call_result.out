@@ -1,0 +1,6 @@
+False True
+TypeError expected int, got str
+TypeError expected int, got float
+TypeError expected int, got str
+0 2
+[exit 0]
