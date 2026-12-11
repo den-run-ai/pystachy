@@ -408,9 +408,9 @@ it lists more.
 The [Coverage workflow](../.github/workflows/coverage.yml) runs both measurements daily and on
 demand, and on pushes to `main` that change its setup or the suites' runners. PRs do not launch
 this exhaustive matrix; run it manually on a PR branch when coverage detail is needed.
-The compiler's coverage runs in eighteen parallel jobs (the corpus in sixteen shards, the FFI and IR
-suites in one, the runtime-cache and unit suites in another) and the runtime's in seven (the
-corpus in six shards and the FFI suite), following one verified compiler producer; a report job
+The compiler's coverage runs in twenty parallel jobs (the corpus in sixteen shards, and the FFI,
+IR, runtime-cache and unit suites in one each) and the runtime's in seven
+(the corpus in six shards and the FFI suite), following one verified compiler producer; a report job
 for each combines its parts. As for CI's groups, each job targets under ten minutes of work
 within a 15-minute limit. A hosted shard's work varies about 1.7 times with the runner: at ten
 shards, one to three of them reached the limit in most runs, so the corpus has sixteen. Each corpus

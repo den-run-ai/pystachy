@@ -575,6 +575,10 @@ def gen_set_rekind(self, v: Val, et: str) -> Val:
     # elements may be None (none_key) has a descriptor that says so; hash(None) and a str's are
     # the same in both
     t = self.ctype(set_base(v.t), [et])
+    if (et == "dyn") != (selem(v.t) == "dyn"):
+        # (an Any element that is None is its box, which the null of a set of None, or of str | None,
+        # is not as it is, whatever wider() says of None: a table of boxes would hash the null)
+        self.err(f"a {typestr(v.t)} as a set of {typestr(et)} is not supported: a set of None or of optional elements is no set of object or Any values as it is (annotate it with the other set's type)")
     if self.set_kind(selem(v.t)) == self.set_kind(et):
         return Val(v.v, t)
     r = self.rt("pys_set_new", "ptr", [f"i64 {self.key_kind(et)}"], t=self.ctype("set", [et]))
@@ -678,7 +682,7 @@ def gen_supdate(self, s: str, v: Val, et: str) -> None:
 def gen_sdiscard(self, ov: str, v: Val, et: str) -> None:
     # set ov (of elements of type et) discards v, which it holds or not; None is no element (but
     # where the elements are objects, which may be None)
-    if v.t == "None" and et not in self.classes and not self.key_union(et) and not none_key(et):
+    if v.t == "None" and et not in self.classes and et != "dyn" and not self.key_union(et) and not none_key(et):
         return
     if v.t == BIG and et == "int" and int_lists():
         self.rt("pys_set_big_discard", "void", [ov, f"i64 {self.big_lo(v).v}", f"ptr {self.big_hi(v).v}"])  # (bigints.py)
@@ -864,7 +868,7 @@ def gen_smethod(self, o: Val, m: str, args: list[Node]) -> Val:
             self.br(end)
             self.place(end)
             return none
-        if (v.t == "None" or (is_opt(v.t) and unopt(v.t) == et)) and et not in self.classes and not self.key_union(et) and not none_key(et):
+        if (v.t == "None" or (is_opt(v.t) and unopt(v.t) == et)) and et not in self.classes and et != "dyn" and not self.key_union(et) and not none_key(et):
             # None is no element (but an object's): discard() does nothing, remove() raises
             # KeyError: None
             if m == "remove":
