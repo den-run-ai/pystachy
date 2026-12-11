@@ -1,0 +1,19 @@
+diff --git a/runtime.c b/runtime.c
+index 15ac10cc5..d43001c92 100644
+--- a/runtime.c
++++ b/runtime.c
+@@ -488,9 +488,13 @@ static char *map_pages(I bytes) {      /* bytes (whole system pages) of zero pag
+      the collector's map, as the static first region is: nothing there needs a region's own alignment,
+      and aligned_alloc(REGION) left the 2 MiB before each region unused, so that linear memory grew
+      to twice the heap) */
++  /* Linear memory past its size before the call is new, and WebAssembly's memory.grow gives zero
++     bytes: only the part of the block below that may hold what freed memory left */
++  uintptr_t top = (uintptr_t)__builtin_wasm_memory_size(0) << 16;
+   char *z = aligned_alloc(PAGE, (size_t)bytes);
+   if (!z) oom();
+-  return memset(z, 0, (size_t)bytes);
++  if ((uintptr_t)z < top) memset(z, 0, top - (uintptr_t)z < (uintptr_t)bytes ? top - (uintptr_t)z : (size_t)bytes);
++  return z;
+ #endif
+   size_t len = (size_t)bytes + REGION;
+   char *p = mmap(0, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);

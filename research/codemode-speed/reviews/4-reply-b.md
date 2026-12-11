@@ -1,0 +1,9 @@
+1. **Emitter equivalence depends on the pre-colouring locals map not aliasing a temporary with a non-temporary.** For a concrete helper input, take `locals_ = {"%t0": 0, "x": 0, "%t1": 1}`, with both locals of type `I32`. Block A defines `%t0`, defines `%t1`, then jumps to B; B returns `x`. The old value dictionary excludes `x`, so A’s live-out is empty. The new test accepts `x` because `is_value[0]` is true, so A’s live-out is `[0]` and the write of `%t1` adds an interference edge. This disproves equivalence for arbitrary maps, **not** for emitter-created maps with distinct local numbers. I find no output difference in the empty-function, growing-remap, duplicate-offset, or set-fallback cases.
+
+2. **The resulting `_setslice` does not fully match CPython 3.13:**
+   - `b = bytearray(b"x"); b[::0] = 1` raises `ValueError: slice step cannot be zero` in CPython. `_setslice` raises `TypeError` before calling `_span`. This is **pre-existing**, not a regression from buffer-to-buffer copying.
+   - If live buffer exports are in scope, take `b = bytearray(b"ab"); view = memoryview(b); b[:1] = bytearray()`. CPython raises `BufferError` and leaves `b` unchanged. The new contiguous-slice path requests capacity for just one byte, needs no growth, moves the tail, and sets `_n` to 1 without an export check. This state is irrelevant if the subset cannot export a bytearray buffer.
+
+   I find no new aliasing defect for plain, unexported bytearray operands.
+
+3. **The in-place remap is safe for the stated sites.** With `d >= 0` bytes saved, each forward copy reads `code[x]` before writing `code[x-d]`. At a site `s`, the replacement ends at the exclusive offset `s-d+new_size <= s+old_size`, so it cannot overwrite the next unread run. The old immediate itself need not be read: its index comes from `sites`. Any growing immediate selects the separate-output path.
