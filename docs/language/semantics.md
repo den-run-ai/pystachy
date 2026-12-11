@@ -40,7 +40,8 @@ Restrictions on nested iterator-like expressions, snapshots and mutation are lis
 
 `match` supports literal values (`None`, booleans, integers, floats, strings and bytes),
 wildcards, captures, `as`, alternatives (`|`), guards, sequence patterns of tuples and lists,
-with or without a starred subpattern, and plain fields of statically known dataclasses. The
+with or without a starred subpattern, plain fields of statically known dataclasses, and mapping
+patterns of dicts. The
 subject is evaluated once. Cases and alternatives run
 in source order. Captured values are staged until the whole pattern succeeds, then bound
 before its guard runs. A failed later subpattern leaves existing user bindings unchanged;
@@ -64,12 +65,21 @@ obtained before their subpatterns run, so an equality callback cannot change a l
 field's already selected value. A class that is not a dataclass matches the same way when it
 has no base class, no subclasses and no attribute hooks: positional subpatterns follow its
 `__match_args__`, a literal tuple of attribute names, and keywords select attributes that every
-object of it has ([test](../../tests/programs/language/match_plain_class.py)). Captures retain their concrete storage; the lowering
+object of it has ([test](../../tests/programs/language/match_plain_class.py)). A mapping pattern
+matches a dict whose keys are strings or ints: each of its literal keys is looked up in turn, and
+every key's value is taken before any subpattern runs; `**rest` is then a new dict of the subject's
+other items, made after the subpatterns, as in CPython ([test](../../tests/programs/language/match_mapping.py),
+[order](../../tests/programs/language/match_mapping_order.py)). A key of another type than the
+dict's keys, such as an int key of a dict with string keys, matches nothing, and no scalar,
+sequence or set subject matches a mapping pattern. Captures retain their concrete storage; the lowering
 uses ordinary assignments and branches, without a runtime pattern matcher. Where a case's
 test is true its captures are bound, so its guard and body read them without an
 unbound-local check.
 
-Mapping patterns, complex literals, class patterns of a class hierarchy, a class template or a
+Mapping patterns of a subject that is no dict (an optional dict, a dict subclass's object or a
+dynamic `Any` value), of a dict whose keys are of another type, with a key that is a dotted name,
+a number of another type than the dict's keys or an int past 64 bits; complex literals, class
+patterns of a class hierarchy, a class template or a
 class with a base, a dataclass's custom `__match_args__`, another class's `__match_args__` that is
 no literal tuple of names, and classes with attribute hooks (also `__getattr__`) remain unsupported; the
 error names the statement's first such pattern.

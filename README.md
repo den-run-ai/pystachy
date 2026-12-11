@@ -164,7 +164,7 @@ behavioral differences are listed as [deviations from CPython](https://github.co
 | Functions | Closures, lambdas, decorators, `*args` and `**kwargs`, generators | `async` and `await` |
 | Classes | Single inheritance, dataclasses, `NamedTuple`, enum class attributes, properties, operator methods, `list` and `dict` as a base | General multiple inheritance, metaclasses, subclasses of other builtin types |
 | Typing | Inferred locals and returns, generics, closed unions, `T \| None` narrowing | General object unions |
-| Syntax | Comprehensions, f-strings, `with`, `try`/`except`/`finally`, `:=`, bounded `match` | Mapping patterns and class patterns of class hierarchies; `except*` |
+| Syntax | Comprehensions, f-strings, `with`, `try`/`except`/`finally`, `:=`, bounded `match` | Mapping patterns of subjects other than dicts and class patterns of class hierarchies; `except*` |
 | Runtime | Modules and packages, automatic memory management | Native threads, `__del__` finalizers, `eval` and `exec` |
 
 An `int` is a checked 64-bit value: overflow raises `OverflowError`. A module can

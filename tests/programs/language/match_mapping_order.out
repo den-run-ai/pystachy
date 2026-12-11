@@ -1,0 +1,4 @@
+matched a b True ['eq a']
+KeyError 'first' 0 ['eq with 3 items']
+matched without rest True 0 ['eq with 2 items']
+[exit 0]

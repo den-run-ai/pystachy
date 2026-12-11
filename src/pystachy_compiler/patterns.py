@@ -9,6 +9,9 @@ from src.pystachy_compiler.utils import clone, elem, is_dict, is_list, is_set, i
 # subject types that are never sequences to a sequence pattern (CPython excludes str and bytes)
 SEQ_SCALARS: list[str] = ["int", "int+", "float", "bool", "str", "bytes", "None"]
 
+# the type of a mapping pattern's literal key, by its node's kind (map_key)
+MAP_KEYS: dict[str, str] = {"str": "str", "bytes": "bytes", "int": "int", "float": "float", "True": "bool", "False": "bool", "None": "None"}
+
 
 def pattern_then(test: Node, tail: Node, line: int) -> Node:
     # Only test's compiler-generated conjunction is flattened. Its operands
@@ -32,8 +35,11 @@ def conjunction(parts: list[Node], line: int) -> Node:
 
 def unsupported_pattern(node: Node) -> Node | None:
     # the first pattern in node, in source order, that this lowering does not support: a
-    # mapping or a complex literal
-    if node.kind == "pmap" or (node.kind == "pnum" and "j" in node.s):
+    # mapping with a key that is a dotted name (CPython checks those keys for duplicates where
+    # it matches), or a complex literal
+    if node.kind == "pmap" and any(node.kids[i].kind == "attr" for i in range(0, len(node.kids), 2)):
+        return node
+    if node.kind == "pnum" and "j" in node.s:
         return node
     for child in node.kids:
         bad = unsupported_pattern(child)
@@ -54,8 +60,31 @@ def unsupported_match(st: Node) -> Node | None:
 def unsupported_reason(node: Node) -> str:
     # the diagnostic for unsupported_pattern's node
     if node.kind == "pmap":
-        return "mapping patterns are not supported"
+        return "mapping pattern keys that are dotted names are not supported; use a literal key"
     return "complex literal patterns are not supported"
+
+
+def literal_node(value: Node, line: int) -> Node:
+    # the int or float node of a pattern's number literal (pnum); another literal as it is
+    if value.kind != "pnum":
+        return value
+    # Very large binary/octal/hex literals retain a canonical 0x form.
+    # Its hexadecimal 'e' digits are not a floating-point exponent.
+    digits = value.s[1:] if value.s.startswith("-") else value.s
+    floating = not digits.startswith("0x") and ("." in digits or "e" in digits.lower() or "inf" in digits)
+    return mk("float" if floating else "int", value.s, line, [])
+
+
+def fits64(s: str) -> bool:
+    # does the int literal s (decimal digits, maybe negated; or a canonical 0x form, past 64 bits)
+    # hold a 64-bit int
+    neg = s.startswith("-")
+    digits = s[1:] if neg else s
+    bound = "9223372036854775808" if neg else "9223372036854775807"
+    if not digits.isdigit():
+        return False
+    digits = digits.lstrip("0")
+    return len(digits) < len(bound) or (len(digits) == len(bound) and digits <= bound)
 
 
 def wildcard(pattern: Node) -> bool:
@@ -73,10 +102,11 @@ def leaf_pattern(pattern: Node) -> bool:
 
 def pattern_captures(pattern: Node, out: list[str]) -> None:
     # The retained tree has already had private names mangled. OR alternatives
-    # bind the same names, but may encounter them in different orders.
+    # bind the same names, but may encounter them in different orders. (A mapping's s is its
+    # **rest capture)
     for child in pattern.kids:
         pattern_captures(child, out)
-    if (pattern.kind == "pas" or pattern.kind == "pstar") and pattern.s != "" and pattern.s not in out:
+    if (pattern.kind == "pas" or pattern.kind == "pstar" or pattern.kind == "pmap") and pattern.s != "" and pattern.s not in out:
         out.append(pattern.s)
 
 
@@ -95,15 +125,9 @@ def pattern_test(pattern: Node, subject: Node, counter: list[int], captures: dic
         return mk("matchconst", pattern.s, line, [clone(subject)])
     if k == "pvalue":
         value = clone(pattern.kids[0])
-        if value.kind == "pnum":
-            if "j" in value.s:
-                return mk("matchunsupported", unsupported_reason(value), line, [])
-            # Very large binary/octal/hex literals retain a canonical 0x form.
-            # Its hexadecimal 'e' digits are not a floating-point exponent.
-            digits = value.s[1:] if value.s.startswith("-") else value.s
-            floating = not digits.startswith("0x") and ("." in digits or "e" in digits.lower() or "inf" in digits)
-            value = mk("float" if floating else "int", value.s, line, [])
-        return mk("matchvalue", "", line, [clone(subject), value])
+        if value.kind == "pnum" and "j" in value.s:
+            return mk("matchunsupported", unsupported_reason(value), line, [])
+        return mk("matchvalue", "", line, [clone(subject), literal_node(value, line)])
     if k == "por":
         out = pattern_test(pattern.kids[0], clone(subject), counter, captures)
         for alt in pattern.kids[1:]:
@@ -187,6 +211,32 @@ def pattern_test(pattern: Node, subject: Node, counter: list[int], captures: dic
         for i in range(len(held)):
             part = pattern.kids[i + 1]
             parts.append(pattern_test(part.kids[0] if part.kind == "pkw" else part, held[i], counter, captures))
+        return conjunction(parts, line)
+    if k == "pmap" and unsupported_pattern(pattern) is None:
+        # {key: pattern, ..., **rest}: a dict subject whose length is at least the keys' (matchmap,
+        # as MATCH_MAPPING and GET_LEN test it), each key in it in turn (matchkey: MATCH_KEYS stops
+        # at the first missing one), and each key's value taken before any subpattern runs (an
+        # equality callback of a value pattern may change the subject, as for a class pattern's
+        # fields). **rest is made after them all, as CPython makes it: a copy of the subject as it
+        # is then, less each key (KeyError where one is gone)
+        keys = [literal_node(pattern.kids[i], line) for i in range(0, len(pattern.kids), 2)]
+        parts = [mk("matchmap", str(len(keys)), line, [clone(subject)])]
+        for key in keys:
+            parts.append(mk("matchkey", "", line, [clone(subject), clone(key)]))
+        held: list[Node] = []
+        for key in keys:
+            counter[0] += 1
+            name = f"__pys_match_value_{line}.{counter[0]}"
+            parts.append(mk("matchbind", "", line, [mk("walrus", name, line, [mk("index", "", line, [clone(subject), clone(key)])])]))
+            held.append(made_var(name, line))
+        for i in range(len(keys)):
+            parts.append(pattern_test(pattern.kids[2 * i + 1], held[i], counter, captures))
+        if pattern.s != "":
+            rest = captures[pattern.s]
+            copy = mk("call", "", line, [mk("attr", "copy", line, [clone(subject)])])
+            parts.append(mk("matchbind", "", line, [mk("walrus", rest, line, [copy])]))
+            for key in keys:
+                parts.append(mk("matchbind", "", line, [mk("call", "", line, [mk("attr", "pop", line, [made_var(rest, line)]), clone(key)])]))
         return conjunction(parts, line)
     return mk("matchunsupported", unsupported_reason(pattern) if k == "pmap" else "unsupported pattern", line, [])
 
@@ -330,6 +380,24 @@ def never_sequence(t: str) -> bool:
     return t in SEQ_SCALARS or is_dict(t) or is_set(t)
 
 
+def never_mapping(t: str) -> bool:
+    # a subject type that no mapping pattern matches: no scalar, sequence or set is a
+    # collections.abc.Mapping
+    return t in SEQ_SCALARS or is_list(t) or is_tuple(t) or is_vtuple(t) or is_set(t) or t == RANGEC
+
+
+def key_misses(t: str, key: Node) -> bool:
+    # is literal key, of a mapping pattern, surely no key of a dict of type t: one of another type,
+    # where its keys are of a type that only its own values equal (a number may equal another
+    # number type's: those keys are not supported, pattern_expr)
+    if not is_dict(t):
+        return False
+    kt = MAP_KEYS[key.kind]
+    k = targs(t)[0]
+    numeric = ["int", "float", "bool"]
+    return kt != k and k in MAP_KEYS.values() and not (kt in numeric and k in numeric)
+
+
 def seq_fits(t: str, node: Node) -> bool:
     # does fixed tuple type t have as many items as matchseq node wants
     n, star, _ = pattern_seq(node)
@@ -338,6 +406,12 @@ def seq_fits(t: str, node: Node) -> bool:
 
 def pattern_static(self, node: Node) -> int:
     t = pattern_type(self, node.kids[0])
+    if node.kind == "matchmap":
+        # (where the subject's type is known: a dict's length test, if it has keys, where it
+        # runs; another subject's is reported there, pattern_expr)
+        return 0 if never_mapping(t) else (1 if node.s == "0" else -1) if is_dict(t) else -1
+    if node.kind == "matchkey":
+        return 0 if key_misses(t, node.kids[1]) else -1
     if node.kind == "matchclass":
         cls = pattern_class(self, node)
         pattern_class_subject(self, t)
@@ -397,6 +471,29 @@ def pattern_expr(self, node: Node) -> Val:
         if left.t in scalars and right.t in scalars and left.t != right.t and not (left.t in numeric and right.t in numeric):
             return Val("false", "bool")
         return self.expr(mk("cmp", "==", node.line, [self.vnode(left), self.vnode(right)]), "bool")
+    if k == "matchmap":
+        value = self.expr(node.kids[0], "")
+        if never_mapping(value.t):
+            return Val("false", "bool")  # (as pattern_static decides where it knows the type)
+        if not is_dict(value.t):
+            # (an Any value may be a mapping that is no dict, as a mapping proxy is: a dict test
+            # would miss it; a class's object may be a collections.abc.Mapping)
+            self.err(f"mapping patterns require a dict subject, got {typestr(value.t)}")
+        if node.s == "0":
+            return Val("true", "bool")
+        length = Val(self.mload("int", value.v), "int")
+        return self.expr(mk("cmp", ">=", node.line, [self.vnode(length), mk("int", node.s, node.line, [])]), "bool")
+    if k == "matchkey":
+        value = self.expr(node.kids[0], "")
+        key = node.kids[1]
+        if key_misses(value.t, key):
+            return Val("false", "bool")
+        kt = MAP_KEYS[key.kind]
+        if not is_dict(value.t) or targs(value.t)[0] != kt:
+            self.err(f"a mapping pattern key of type {kt} requires a dict subject with {kt} keys (or keys of a type its values never equal), got {typestr(value.t)}")
+        if kt == "int" and not fits64(key.s):
+            self.err("a mapping pattern key past 64 bits is not supported")
+        return self.expr(mk("cmp", "in", node.line, [clone(key), self.vnode(value)]), "bool")
     if k == "matchseq":
         value = self.expr(node.kids[0], "")
         if value.t == "dyn":
