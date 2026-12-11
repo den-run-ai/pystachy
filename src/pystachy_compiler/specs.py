@@ -1264,6 +1264,7 @@ RUNTIME: dict[str, str] = {
     "dyn.delitem": "None:%ptr,%ptr|R A I U|", "dyn.contains": "bool:%ptr,%ptr|R A I U|",
     "dyn.list_method": "dyn:%ptr,int,%ptr,%ptr,%ptr|R A I U rL wL|",
     "dyn.list_check": "None:%ptr,int|R|",
+    "dyn.search_check": "None:%ptr,str,int|R A|",
     "dyn.list_descriptor": "None:%ptr,str|R|",
     "dyn.list_slice": "dyn:%ptr,int,int,int|R A rL wL|",
     "dyn.slice_source": "dyn:%ptr|R A I U rL rD|",
