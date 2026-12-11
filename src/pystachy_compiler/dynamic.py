@@ -2903,7 +2903,7 @@ def gen_dyn_isinst_types(self, c: Node) -> list[str]:
         return ["None"]
     if c.kind != "name":
         return [""]
-    if c.s in self.classes and self.classes[c.s].exc == "":
+    if c.s in self.classes and c.s not in self.ltype and self.classes[c.s].exc == "":
         if c.s not in self.tmpl:
             self.dyn_class_type(c.s)  # (so that dyn_test has its DynType, even if no object of it is boxed yet)
         return [c.s]
