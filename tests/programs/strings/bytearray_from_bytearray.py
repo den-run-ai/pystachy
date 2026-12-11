@@ -69,3 +69,20 @@ w = bytearray(b"..")
 w[0:1] = t
 t[1] = 0x78
 print(t, u, v, w)
+
+# operands past a buffer's first allocation, so that each copy grows its target first
+g1 = bytearray(b"0123456789abcdef")
+g1.extend(g1)
+g1.extend(g1)
+print(len(g1), g1[:20], g1[-4:])
+g2 = bytearray(b"k" * 20)
+g2[3:5] = bytearray(b"Q" * 30)
+print(len(g2), g2)
+g2[0:0] = g2
+print(len(g2), g2[:8], g2[-8:])
+g3 = bytearray(b"ab")
+g3[1:1] = bytearray(b"z" * 40)
+print(len(g3), g3[:4], g3[-3:])
+g4 = bytearray(b"m" * 30)
+g4 += bytearray(b"n" * 30)
+print(len(g4), g4[28:32], len(g4 + g4), (g4 + g4)[58:62])
