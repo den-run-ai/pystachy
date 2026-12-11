@@ -701,8 +701,12 @@ console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2
                 expected = [set(e) for e in edge_uses]
                 T.solve_liveness([set(u) for u in uses], [set(d) for d in defs], successors, expected)
                 T.LIVE_ROW_WORDS = 0 if case % 3 == 0 else saved
-                self.assertEqual(T.live_after(uses, defs, edge_uses, successors, n),
-                                 [sorted(e) for e in expected], case)
+                got = T.live_after(uses, defs, edge_uses, successors, n)
+                self.assertEqual([got.members(b) for b in range(count)], [sorted(e) for e in expected], case)
+                scratch = [7] * 5   # (fill writes over a list's first items, longer or shorter)
+                for b in range(count):
+                    m = got.fill(b, scratch)
+                    self.assertEqual(scratch[:m], sorted(expected[b]), case)
         finally:
             T.LIVE_ROW_WORDS = saved
 
@@ -743,6 +747,54 @@ console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2
                 self.assertEqual([k for k in range(len(bits.row)) if bits.row[k] != 0],
                                  [k for k in range(len(bits.row)) if (bits.summary[k // T.LIVE_BITS] >> (k % T.LIVE_BITS)) & 1],
                                  (n, step))
+
+    def test_remap_locals_is_the_copy_it_replaced(self):
+        # remap_locals, in place or copying, gives the bytes and call offsets that copying every byte
+        # did: random code with local indices on both sides of uleb's one- and two-byte boundary,
+        # renumbered smaller, the same or larger, calls between and around them
+        rng = random.Random(2062)
+        paths = set()
+        for case in range(3000):
+            code = bytearray()
+            sites: list[int] = []
+            calls: list[int] = []
+            nlocals = rng.choice([4, 130, 300, 20000])
+            for _ in range(rng.randint(0, 30)):
+                for _ in range(rng.randint(0, 4)):
+                    if rng.random() < 0.3:
+                        calls.append(len(code))
+                    code.append(rng.randrange(256))
+                code.append(0x20)
+                k = rng.randrange(nlocals)
+                sites += [len(code), k]
+                T.uleb(code, k)
+            if rng.random() < 0.5:
+                calls.append(len(code))
+                code.append(0x0B)
+            mode = case % 3   # 0: smaller numbers, 1: any, 2: the same
+            remap = [rng.randrange(min(k + 1, 128) if mode == 0 else nlocals) if mode != 2 else k for k in range(nlocals)]
+            expected = bytearray()
+            moved: list[int] = []
+            at = 0
+            c = 0
+            for x in range(0, len(sites), 2):
+                while c < len(calls) and calls[c] < sites[x]:
+                    moved.append(calls[c] + len(expected) - at)
+                    c += 1
+                expected += code[at:sites[x]]
+                T.uleb(expected, remap[sites[x + 1]])
+                at = sites[x] + T.uleb_size(sites[x + 1])
+            while c < len(calls):
+                moved.append(calls[c] + len(expected) - at)
+                c += 1
+            expected += code[at:]
+            grows = any(T.uleb_size(remap[sites[x + 1]]) > T.uleb_size(sites[x + 1]) for x in range(0, len(sites), 2))
+            paths.add(grows)
+            extra = [0, 0] if rng.random() < 0.5 else []   # (items past nsites are stale)
+            got = T.remap_locals(code, sites + extra, len(sites), remap, calls)
+            self.assertEqual(bytes(got), bytes(expected), case)
+            self.assertEqual(calls, moved, case)
+        self.assertEqual(paths, {False, True})
 
     def test_register_colors_match_colors_from_interference_sets(self):
         # register_colors' flat neighbour runs give the registers of the interference graph as one
@@ -1013,6 +1065,17 @@ entry:
         # %t0 keeps %t1 and %t2, %a0 keeps %t3; %t5's base %t4 is dead, so it keeps its own root
         self.assertEqual(sorted(calls[2].keep), ["%a0", "%t0", "%t5"])
         self.assertEqual(sorted(calls[1].keep), ["%a0", "%t0"])
+
+    def test_temp_name_is_the_test_it_replaced(self):
+        # (register_colors' SSA values: %t and digits, Unicode's included, as str.isdigit decides)
+        for name in ("%t", "%t0", "%t12", "%t1.hi", "%a0", "%tx", "%t\u00b2", "%t\u0663", "t12", "%t12a", "", "%"):
+            self.assertEqual(T.temp_name(name), name.startswith("%t") and name[2:].isdigit(), name)
+
+    def test_sorted_rows_sorts_four_word_rows_as_lists(self):
+        # (lines_section's rows, should its calls ever come out of offset order)
+        rows = [9, 0, 0, 1, 4, 1, 0, 2, 4, 0, 1, 1, 4, 0, 0, 7]
+        self.assertEqual(T.sorted_rows(rows), [4, 0, 0, 7, 4, 0, 1, 1, 4, 1, 0, 2, 9, 0, 0, 1])
+        self.assertEqual(T.sorted_rows([]), [])
 
     def test_lines_section_names_each_call_at_its_module_offset(self):
         # runtime.c's tracebacks find a frame's line by the module offset of its call (V8's

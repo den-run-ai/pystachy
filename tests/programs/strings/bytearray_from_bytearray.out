@@ -1,0 +1,22 @@
+bytearray(b'abcde') bytearray(b'de')
+bytearray(b'abcdeabcde')
+bytearray(b'') 0
+bytearray(b'abcdeabcdexy')
+bytearray(b'1234')
+bytearray(b'12345')
+bytearray(b'')
+BufferError Existing exports of data: object cannot be re-sized
+bytearray(b'12345')
+bytearray(b'ab') bytearray(b'abcd') bytearray(b'abab') False
+bytearray(b'') bytearray(b'abz')
+bytearray(b'01abcdef456789')
+bytearray(b'Xef456789')
+bytearray(b'Xef--456789')
+bytearray(b'Xef--4567')
+bytearray(b'XXef--45674567')
+bytearray(b'AXBfC-D5E7F5G7')
+ValueError attempt to assign bytes of size 5 to extended slice of size 7
+ValueError slice step cannot be zero
+bytearray(b'AXBfC!-D5E7F5G7')
+bytearray(b'zx') bytearray(b'py') bytearray(b'pqpq') bytearray(b'zq.')
+[exit 0]
