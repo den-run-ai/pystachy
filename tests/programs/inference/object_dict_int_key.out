@@ -31,5 +31,7 @@ False None
 True True 3
 Gone.eq 1
 False [0, 2, 3, 4]
+Clear.eq 7
+False None [0]
 TypeError unhashable type: 'list'
 [exit 0]

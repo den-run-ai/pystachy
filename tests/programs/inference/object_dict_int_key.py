@@ -63,6 +63,22 @@ class Gone:
 
 g: object = Gone()
 print(g in d, sorted(d))
+e8 = {i: i for i in range(8)}
+
+
+class Clear:
+    def __eq__(self, o: object) -> bool:
+        print("Clear.eq", o)
+        e8.clear()
+        e8[0] = 0
+        return True
+
+    def __hash__(self) -> int:
+        return 7
+
+
+cl: object = Clear()
+print(cl in e8, e8.get(cl), sorted(e8))
 u: object = [1]
 try:
     print(u in d)

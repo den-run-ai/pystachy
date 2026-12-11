@@ -10946,8 +10946,8 @@ def dict_native_int_find_any(d: _rt.Ptr, q: _rt.Ptr, h: int) -> int:
             x = _rt.word(keys, e)
             if pys_rt_hash_long(x) == h:
                 eq = int_query_eq(x, _rt.nil(), q)
-                if _rt.addr(_rt.getp(d, "Dict.keys")) != _rt.addr(keys) or not dict_live(d, e) or _rt.word(keys, e) != x:
-                    e = -1
+                if e >= _rt.get(d, "Dict.n") or _rt.addr(_rt.getp(d, "Dict.keys")) != _rt.addr(keys) or not dict_live(d, e) or _rt.word(keys, e) != x:
+                    e = -1  # (cleared, shrunk or rebuilt: entry e may be stale, past Dict.n)
                 elif eq != 0:
                     return e
         e += 1
