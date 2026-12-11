@@ -1,0 +1,73 @@
+0 True False 0 0
+1 True False 1 1
+2 True False 2 2
+4 True False 4 4
+7 False True None -
+-1 False True None -
+1099511627776 False True None -
+True True False 1 1
+False True False 0 0
+2.0 True False 2 2
+2.5 False True None -
+'2' False True None -
+None False True None -
+2
+KeyError 7
+True 5 5 {}
+9 {1: 9}
+20 {1: 10, 3: 30}
+10 -1 {3: 30}
+-1 False 0
+KeyError 2.5
+30 {3: 30, 2: 20}
+40 [(2, 20), (3, 30), (4, 40)]
+H.hash
+H.eq 3
+H.hash
+H.eq 3
+True 3
+H.hash
+H.eq 3
+H.hash
+H.eq 3
+False None
+H.hash
+H.hash
+False None
+True True 3
+Gone.eq 1
+False [0, 2, 3, 4]
+Clear.eq 7
+False None [0]
+TypeError unhashable type: 'list'
+-0.0 True z
+-9.223372036854776e+18 True m
+9.223372036854776e+18 False -
+9007199254740992.0 True b
+3.0 True t
+3.5 False -
+nan False -
+inf False -
+-1e+300 False -
+Five.eq 4611686018427387907
+Five.eq 5
+Five.eq 2305843009213693956
+Five.eq 4611686018427387907
+Five.eq 5
+Five.eq 2305843009213693956
+True b
+Five.eq 4611686018427387907
+Five.eq 5
+Five.eq 4611686018427387907
+Five.eq 5
+True a
+Five.eq 4611686018427387907
+Five.eq 5
+Five.eq 2305843009213693956
+Five.eq 4611686018427387907
+Five.eq 5
+Five.eq 2305843009213693956
+False -
+Five.eq 4611686018427387907
+[(5, 'a'), (2305843009213693956, 'b')]
+[exit 0]

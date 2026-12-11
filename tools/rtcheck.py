@@ -1053,12 +1053,14 @@ def fuzz_dyn_sets():
 
 
 def fuzz_int_find_any():
-    # runtime.py's lookups of an Any value in a set of ints and in a dict of int keys that keeps
-    # CPython's hashes (!i, a dynamic program's), against CPython's `in`: ints (past 64 bits too,
-    # every other round), bools, floats and values that no int equals, a set among them, which a
-    # set looks up as a frozenset and a dict cannot hash. What a lookup finds holds the int equal
-    # to the query; an object's __eq__, which may change the table, is the suite's
-    # (tests/programs/numbers/python_int_any_table_callbacks.py)
+    # runtime.py's lookups of an Any value in a set of ints and in dicts of int keys, one that
+    # keeps CPython's hashes (!i, a dynamic program's) and one of native keys (0, a typed
+    # dict[int, ...], which looks up the few ints of the value's hash, #2060), against CPython's
+    # `in`: ints (past 64 bits too, every other round), bools, floats and values that no int
+    # equals, a set among them, which a set looks up as a frozenset and a dict cannot hash. What a
+    # lookup finds holds the int equal to the query; an object's __eq__, which may change the
+    # table, is the suite's (tests/programs/numbers/python_int_any_table_callbacks.py,
+    # tests/programs/inference/object_dict_int_key*.py)
     global fails, cases
     none = -(1 << 63)
     prime = (1 << 61) - 1
@@ -1073,13 +1075,28 @@ def fuzz_int_find_any():
         keys = R.sample(pool, R.choice([0, 1, 3, 5, 9, 30, len(pool)]))
         s = rt.pys_set_new(0)
         d = rt.pys_dict_new(HEAP.new_str(b"!i", 0) | 2, 0)
+        dn = rt.pys_dict_new(0, 0)
         for i, k in enumerate(keys):
             w, m = (k, _rt.nil()) if none <= k <= MAXI else (0, HEAP.P(C.new_mpz(k)))
             rt.pys_set_big_add(s, w, m)
+            for t in (d, dn):
+                if m.addr:
+                    rt.pys_dict_entry_set_big(t, rt.pys_dict_big_put(t, w, m), i, _rt.nil())
+                else:
+                    rt.pys_dict_set_big(t, w, i, _rt.nil())
+        # the native dict loses some keys and gains them again at its end, as holes and in an
+        # order of its own
+        gone = R.sample(keys, len(keys) // 3)
+        for k in gone:
+            w, m = (k, _rt.nil()) if none <= k <= MAXI else (0, HEAP.P(C.new_mpz(k)))
+            rt.pys_dict_big_del(dn, w, m)
+        nkeys = [k for k in keys if k not in gone] + gone[::2]
+        for k in gone[::2]:
+            w, m = (k, _rt.nil()) if none <= k <= MAXI else (0, HEAP.P(C.new_mpz(k)))
             if m.addr:
-                rt.pys_dict_entry_set_big(d, rt.pys_dict_big_put(d, w, m), i, _rt.nil())
+                rt.pys_dict_entry_set_big(dn, rt.pys_dict_big_put(dn, w, m), keys.index(k), _rt.nil())
             else:
-                rt.pys_dict_set_big(d, w, i, _rt.nil())
+                rt.pys_dict_set_big(dn, w, keys.index(k), _rt.nil())
 
         def in_set(box):
             j = rt.pys_set_int_find_any(s, box)
@@ -1088,7 +1105,7 @@ def fuzz_int_find_any():
             m = rt.pys_rt_sbig(s, j).addr
             return C.mpz_value(m) if m else C.w(C.w(HEAP.of(s) + 40) + 8 * j)
 
-        def in_dict(box):
+        def in_dict(box, d=d):
             e = rt.pys_dict_int_find_any(d, box)
             if e < 0:
                 return None
@@ -1103,6 +1120,9 @@ def fuzz_int_find_any():
             same("Any query of a set of ints", outcome(in_set, box), ("ok", k), (len(keys), q))
             want = ("TypeError", "unhashable type: 'set'") if isinstance(q, set) else ("ok", None if k is None else (k, keys.index(k)))
             same("Any query of a dict of int keys", outcome(in_dict, box), want, (len(keys), q))
+            k = next((k for k in nkeys if k == q), None)
+            want = ("TypeError", "unhashable type: 'set'") if isinstance(q, set) else ("ok", None if k is None else (k, keys.index(k)))
+            same("Any query of a dict of native int keys", outcome(in_dict, box, dn), want, (len(keys), q))
 
 
 def any_box(x, desc):
