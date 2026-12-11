@@ -9,4 +9,6 @@ TypeError expected int, got E
 TypeError expected int, got list
 TypeError expected int, got E
 TypeError expected int, got tuple
+TypeError expected int | list[int]
+1
 [exit 0]

@@ -7131,7 +7131,10 @@ def gen_cmp3(self, op: str, a: Val, b: Val, scan: bool = True) -> Val:
                 a = Val(nk[0], unopt(elem(b.t)))
                 ok = nk[1]
             et = a.t if is_opt(a.t) and unopt(a.t) == elem(b.t) else elem(b.t)  # (None is in no list[T])
-            if is_union(unopt(self.rec_type(elem(b.t)))) and self.ueq_type(elem(b.t)):
+            if is_union(unopt(self.rec_type(elem(b.t)))) and self.ueq_type(elem(b.t)) and a.t != "dyn":
+                # (an Any value is converted to the item type, as for other lists: the union's
+                # descriptor then reads it as an item, where joined to the union it would be read
+                # as a union's box, which it is not: #2052)
                 et = self.union_type([elem(b.t), a.t])
             if a.t == "None" and elem(b.t) not in self.classes and self.optional(elem(b.t)) != "" and not self.isnum(elem(b.t)):
                 et = self.optional(elem(b.t))
