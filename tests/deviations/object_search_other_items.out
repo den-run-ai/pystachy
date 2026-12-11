@@ -1,0 +1,5 @@
+True 1
+TypeError expected C, got int
+TypeError boxed list[Any] cannot be used as native list[int]
+TypeError expected int, got str
+[exit 0]

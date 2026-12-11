@@ -146,6 +146,31 @@ def object_read(self, n: Node) -> bool:
     return False
 
 
+SEARCH_SCALARS = ["int", "float", "bool", "str", "None"]
+
+
+def search_scalar(t: str) -> bool:
+    # is t an int, a float, a bool, a str, None, or a union of these: an item type whose values
+    # titem_eq compares with an Any value as CPython compares them (list_object_searchable)
+    ms = (["None"] if is_opt(t) else []) + (umembers(unopt(t)) if is_union(unopt(t)) else [unopt(t)])
+    return all(m in SEARCH_SCALARS for m in ms)
+
+
+def gen_list_object_searchable(self, t: str) -> bool:
+    # may a search of list type t compare its items with an Any value in turn (list_scan): items of
+    # a search_scalar type, or fixed tuples of them, in a list that does not track identity, where
+    # no module opts in to promoting ints (whose lists may hold ints past 64 bits). The value is
+    # converted to any other item type (bytes, a set, a dict, a nested list, a class's object), as
+    # before: an Any value does not yet compare with each of those as CPython does, and a search
+    # would miss an item that CPython finds equal (#2052)
+    if not is_list(t) or elem(t) == "dyn" or self.list_id_kind(t) != 0 or int_lists():
+        return False
+    e = elem(t)
+    if is_tuple(e):
+        return len(targs(e)) > 0 and all(search_scalar(x) for x in targs(e))
+    return search_scalar(e)
+
+
 def gen_list_object_method(self, o: Val, m: str, args: list[Node]) -> Val:
     # o.index(x, start, stop), o.count(x) and o.remove(x) of a list o whose items are not Any
     # values, for x an Any value (an object's storage): its items compared with x in turn
@@ -153,7 +178,7 @@ def gen_list_object_method(self, o: Val, m: str, args: list[Node]) -> Val:
     # or an object with __index__ by its index, method_index), and start and stop clamped to the
     # list's length then, as CPython's list_index_impl clamps them. Val("", "") for any other call,
     # decided before an argument is evaluated: the general path compiles (or reports) it
-    if m not in ["index", "count", "remove"] or elem(o.t) == "dyn" or self.list_id_kind(o.t) != 0:
+    if m not in ["index", "count", "remove"] or not self.list_object_searchable(o.t):
         return Val("", "")
     if len(args) == 0 or len(args) > (3 if m == "index" else 1) or any(a.kind in ["kw", "starred", "dstar"] for a in args):
         return Val("", "")

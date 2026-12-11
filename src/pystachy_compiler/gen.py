@@ -667,6 +667,7 @@ from src.pystachy_compiler.containers import (
     gen_list_scan as containers_list_scan,
     gen_list_object_method as containers_list_object_method,
     gen_list_object_search as containers_list_object_search,
+    gen_list_object_searchable as containers_list_object_searchable,
     gen_list_identity as containers_list_identity,
     gen_list_item as containers_list_item,
     gen_list_value as containers_list_value,
@@ -5752,6 +5753,9 @@ class Gen:
     def list_object_search(self, o: Val, x: Val, m: str, rest: list[Node]) -> Val:
         return containers_list_object_search(self, o, x, m, rest)
 
+    def list_object_searchable(self, t: str) -> bool:
+        return containers_list_object_searchable(self, t)
+
     def list_id_kind(self, t: str) -> int:
         return containers_list_id_kind(self, t)
 
@@ -5977,11 +5981,11 @@ class Gen:
     def exc_eq(self, t: str, what: str='') -> None:
         return expressions_exc_eq(self, t, what)
 
-    def cmp2(self, op: str, a: Val, b: Val) -> Val:
-        return expressions_cmp2(self, op, a, b)
+    def cmp2(self, op: str, a: Val, b: Val, scan: bool = True) -> Val:
+        return expressions_cmp2(self, op, a, b, scan)
 
-    def cmp3(self, op: str, a: Val, b: Val) -> Val:
-        return expressions_cmp3(self, op, a, b)
+    def cmp3(self, op: str, a: Val, b: Val, scan: bool = True) -> Val:
+        return expressions_cmp3(self, op, a, b, scan)
 
     def titem_eq(self, item: Val, a: Val, hit: str, ph: Ins | None, value: str, lenient: bool = False) -> bool:
         return expressions_titem_eq(self, item, a, hit, ph, value, lenient)

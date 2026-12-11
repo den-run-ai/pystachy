@@ -244,8 +244,10 @@ its own where it becomes an `object` value, and those programs do not
 `index()`) and `==` of such a container with a typed one still test each item for the same object
 before `==`, as CPython does: two boxes of one number are then equal objects, and only a NaN boxed
 twice is not found ([deviation](../../tests/deviations/object_nan_identity.py)). An `object` value
-searched for in a typed list (`in`, `index()`, `count()`, `remove()`, and dict views) is compared
-with each item in turn the same way, not converted to the item type. Any other operation is a compile-time
+searched for in a typed list of numbers, bools, strs, `None`, unions of these or tuples of them
+(`in`, `index()`, `count()`, `remove()`, and `values()`) is compared with each item in turn the
+same way, not converted to the item type; in another typed list it is converted first
+([deviation](compatibility.md#containers-and-evaluation-order)). Any other operation is a compile-time
 error until `isinstance()` narrows a local that holds the value; a field or an item is copied
 into a local first, as another statement may change it. A value boxed from a known type, and
 `min()` or `max()` of narrowed values, need no test of their own. Modules marked
