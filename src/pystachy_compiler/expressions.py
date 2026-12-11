@@ -6666,7 +6666,8 @@ def gen_union_same(self, item: Val, a: Val, hit: str, ph: Ins | None, value: str
         self.place(nx)
     return len(pairs) > 0 or (nulls[0] != "false" and nulls[1] != "false")
 
-def gen_cmp2(self, op: str, a: Val, b: Val) -> Val:
+def gen_cmp2(self, op: str, a: Val, b: Val, scan: bool = True) -> Val:
+    # (scan: whether x in a list, x an Any value, may compare each item with it: gen_cmp3)
     if (op == "in" or op == "not in") and b.t == EMPTYFS:
         return Val("false" if op == "in" else "true", "bool")  # (frozenset() that nothing typed holds nothing)
     if a.t == EMPTYFS or b.t == EMPTYFS:
@@ -6693,10 +6694,10 @@ def gen_cmp2(self, op: str, a: Val, b: Val) -> Val:
             ab = self.bcompared(op, a, b)
             a = ab[0]
             b = ab[1]
-    return self.cmp3(op, a, b)
+    return self.cmp3(op, a, b, scan)
 
 
-def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
+def gen_cmp3(self, op: str, a: Val, b: Val, scan: bool = True) -> Val:
     # a op b, cmp2's comparison of the operands it prepared (an object of a class deriving from
     # a builtin container as that container, or as it is: builtin_bases.py)
     if a.t == "dyn" or b.t == "dyn":
@@ -7109,8 +7110,9 @@ def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
             if self.list_id_kind(b.t) != 0 and (numeric_identity(a.t) or a.t in ["bool", "None", "dyn"]):
                 found = self.list_find(b, a, "find")
                 return self.num_cmp(">=" if op == "in" else "<", found, Val("0", "int"))
-            if a.t == "dyn" and elem(b.t) != "dyn":
-                # (an object's value, of any type: each item compared with it, list_scan)
+            if a.t == "dyn" and scan and self.list_object_searchable(b.t):
+                # (an object's value, of any type: each item compared with it, list_scan; not
+                # where the list is d.keys() or d.items() written in the test, dict_view_has)
                 found = self.list_scan(b, a, [Val("0", "int"), Val("9223372036854775807", "int")], "in")
                 return found if op == "in" else Val(self.scalar('xor', [found, Val('true', 'bool')]), "bool")
             if a.t != elem(b.t) and (is_list(a.t) or is_dict(a.t) or is_tuple(a.t)) and self.numeric_comparable(a.t, elem(b.t)):
@@ -7499,7 +7501,9 @@ def gen_dict_view_has(self, op: str, view: str, a: Val, n: Node) -> Val:
         return self.cmp2(op, a, d)
     pair = kt != "" and (a.t == self.ctype("tuple", targs(d.t)) or (self.dict_int(d.t) and a.t == self.ctype("tuple", [kt, BIG])))
     if view == "keys" or not pair or BIG in kt or held(d.t) != d.t or self.dict_bigkey(d.t):
-        return self.cmp2(op, a, self.method(d, view, [], resultsoft=True))
+        # (an Any value is converted to the item type as before, not compared with each item:
+        # CPython looks a key up by its hash, and an item only where it is a pair, #2052)
+        return self.cmp2(op, a, self.method(d, view, [], resultsoft=True), a.t != "dyn")
     k = self.tget(a, 0)
     v = self.tget(a, 1)
     e = Val(self.rt("pys_dict_find", "i64", [f"ptr {d.v}", f"i64 {self.to_slot(self.dkey(k, kt))}"], self.key_fx(kt)), "int")

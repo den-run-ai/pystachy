@@ -1,12 +1,17 @@
 False True True False
 True False False True
 True False False
-True False True False
+True True False False
+1 1 1
 C.eq 1
 C.eq 2
 C.eq 1
 C.eq 2
-True False
-True False
+C.eq 3
+C.eq a
+C.eq b
+C.eq (0, 1)
+C.eq (1, 2)
+True 1 False False
 True True False
 [exit 0]
