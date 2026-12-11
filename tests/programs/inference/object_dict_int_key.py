@@ -1,6 +1,7 @@
-# An object value looked up in a dict of int keys (#2060): hashed by CPython's hash and compared
-# with ==, so 2, True and 2.0 find their keys, a str or 2.5 finds none, and an object whose
-# __hash__ matches a key's is compared with it by __eq__
+# An object value looked up in a dict of int keys (#2060) by in, get(), [], pop() and
+# setdefault(): hashed by CPython's hash and compared with ==, so 2, True and 2.0 find their
+# keys, a str or 2.5 finds none, and an object whose __hash__ matches a key's is compared with
+# it by __eq__
 d = {i: str(i) for i in range(5)}
 for v in [0, 1, 2, 4, 7, -1, 2**40, True, False, 2.0, 2.5, "2", None]:
     o: object = v
@@ -18,6 +19,22 @@ print(two in counts, counts.get(two), counts.pop(two), counts)
 t: object = True
 counts[1] = 9
 print(counts.setdefault(t, 4), counts)
+pc: dict[int, int] = {1: 10, 2: 20, 3: 30}
+pf: object = 2.0
+print(pc.pop(pf), pc)
+pb: object = True
+print(pc.pop(pb, -1), pc.pop(pb, -1), pc)
+pm: object = 2.5
+print(pc.pop(pm, -1), pm in pc, pc.get(pm, 0))
+try:
+    print(pc.pop(pm))
+except KeyError as e:
+    print("KeyError", e)
+pc[2] = 20
+pg: object = 3.0
+print(pc.setdefault(pg, 0), pc)
+pn: object = 4
+print(pc.setdefault(pn, 40), sorted(pc.items()))
 
 
 class H:
@@ -84,3 +101,8 @@ try:
     print(u in d)
 except TypeError as e:
     print("TypeError", e)
+lo = -9223372036854775807 - 1
+fz = {0: "z", lo: "m", 2**53: "b", 3: "t"}
+for fv in [-0.0, float(lo), 2.0**63, 2.0**53, 3.0, 3.5, float("nan"), float("inf"), -1e300]:
+    fo: object = fv
+    print(repr(fv), fo in fz, fz.get(fo, "-"))

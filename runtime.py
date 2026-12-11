@@ -10931,13 +10931,19 @@ def int_query_eq(lo: int, m: _rt.Ptr, q: _rt.Ptr) -> int:
 @_rt.unchecked
 def dict_native_int_find_any(d: _rt.Ptr, q: _rt.Ptr, h: int) -> int:
     # pys_dict_int_find_any's for a dict whose native int keys are hashed by its own scheme
-    # (int_key_hash's), not by CPython's hash, which is h: an int is looked up as itself, and a
-    # float or an object is compared with each key whose CPython hash is h, as lookdict compares
-    # the keys of its hash; an __eq__ that changes the table starts again (#2060)
+    # (int_key_hash's), not by CPython's hash, which is h: an int, or a whole float, is looked up
+    # as the int it equals, and an object is compared with each key whose CPython hash is h, in
+    # their order, as lookdict compares the keys of its hash; an __eq__ that changes the table
+    # starts again (#2060). (lookdict's probes may compare a key again: a hole keeps no key here)
     k = dkind(q)
     if k == 1 or k == 2:
         return -1 if dwide(q) else dict_entry(d, dval(q))  # (such a table holds no key past 64 bits)
-    if k != 3 and k != 8:
+    if k == 3:
+        f = _rt.bits_float(dval(q))
+        if f >= -9223372036854775808.0 and f < 9223372036854775808.0 and _rt.ftrunc(f) == f:
+            return dict_entry(d, _rt.f2i(f))
+        return -1  # (a NaN, an infinity, a fraction or a float past 64 bits equals no key here)
+    if k != 8:
         return -1  # (no other kind of value equals an int)
     e = 0
     while e < _rt.get(d, "Dict.n"):
