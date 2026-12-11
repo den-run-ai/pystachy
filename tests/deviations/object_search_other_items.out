@@ -2,5 +2,10 @@ True 1
 TypeError expected C, got int
 TypeError boxed list[Any] cannot be used as native list[int]
 TypeError expected int, got str
-False
+TypeError expected int, got E
+TypeError expected tuple[int,int], got list
+TypeError expected tuple[int,int], got tuple
+TypeError expected int, got E
+TypeError expected int, got list
+TypeError expected int, got E
 [exit 0]

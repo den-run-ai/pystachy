@@ -668,6 +668,7 @@ from src.pystachy_compiler.containers import (
     gen_list_object_method as containers_list_object_method,
     gen_list_object_search as containers_list_object_search,
     gen_list_object_searchable as containers_list_object_searchable,
+    gen_search_check as containers_search_check,
     gen_list_identity as containers_list_identity,
     gen_list_item as containers_list_item,
     gen_list_value as containers_list_value,
@@ -5755,6 +5756,9 @@ class Gen:
 
     def list_object_searchable(self, t: str) -> bool:
         return containers_list_object_searchable(self, t)
+
+    def search_check(self, o: Val, x: Val) -> None:
+        containers_search_check(self, o, x)
 
     def list_id_kind(self, t: str) -> int:
         return containers_list_id_kind(self, t)

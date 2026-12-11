@@ -11340,6 +11340,40 @@ def pys_dyn_list_method(o: _rt.Ptr, op: int, a: _rt.Ptr, b: _rt.Ptr, c: _rt.Ptr)
 
 
 @_rt.unchecked
+def search_plain(x: _rt.Ptr) -> bool:
+    # is box x None, a bool, an int, a float, a str or a tuple of these (pys_dyn_search_check's)
+    k = dkind(x)
+    if k <= 4:
+        return True
+    if k != 7:
+        return False
+    t = _rt.ptr(dval(x))
+    i = 0
+    while i < _rt.get(t, "VTuple.len"):
+        if not search_plain(_rt.ptr(_rt.word(vtuple_items(t), i))):
+            return False
+        i += 1
+    return True
+
+
+@_rt.cold
+@_rt.noinline
+@_rt.unchecked
+def search_refused(x: _rt.Ptr, want: str) -> None:
+    raise TypeError("expected " + want + ", got " + dname(x))
+
+
+@_rt.unchecked
+def pys_dyn_search_check(x: _rt.Ptr, want: str) -> None:
+    # x, an Any value searched for in a typed list of items of type want (#2052), is compared with
+    # each item only where it is None, a bool, an int, a float, a str or a tuple of these, whose
+    # hash agrees with ==: a dict's keys() or items() kept as a list then finds what CPython's view
+    # finds. Another value raises the TypeError that its conversion to the item type raised before
+    if not search_plain(x):
+        search_refused(x, want)
+
+
+@_rt.unchecked
 def pys_dyn_list_check(o: _rt.Ptr, operation: int) -> None:
     # may box o be sliced (operation 0), assigned a slice (1) or have one deleted (2). The compiler
     # makes this check before it calls the bounds' __index__ methods, and passes the ints they give:
