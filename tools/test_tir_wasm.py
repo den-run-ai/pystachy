@@ -708,13 +708,12 @@ console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2
 
     def test_sparse_and_bit_sets_follow_a_set(self):
         # SparseSet and BitSet against a set through random adds, discards and clears, over numbers
-        # that fill whole words and the summary's first word; BitSet lists its members in order
+        # that fill whole words and the summary's first word; BitSet's next_member scans in order
         rng = random.Random(2053)
         for n in (1, 31, 32, 33, 1024, 1025, 3000):
             sparse = T.SparseSet(n)
             bits = T.BitSet(n)
             expected = set()
-            ordered = [7]
             for step in range(2000):
                 v = rng.randrange(n)
                 roll = rng.random()
@@ -733,8 +732,14 @@ console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2
                 self.assertEqual(sparse.has(v), v in expected, (n, step))
                 self.assertEqual(bits.has(v), v in expected, (n, step))
                 self.assertEqual(sorted(sparse.items[:sparse.size]), sorted(expected), (n, step))
-                bits.members(ordered)
+                ordered = []
+                v = bits.next_member(0)
+                while v >= 0:
+                    ordered.append(v)
+                    v = bits.next_member(v + 1)
                 self.assertEqual(ordered, sorted(expected), (n, step))
+                start = rng.randrange(n + 1)
+                self.assertEqual(bits.next_member(start), min([w for w in expected if w >= start], default=-1), (n, step))
                 self.assertEqual([k for k in range(len(bits.row)) if bits.row[k] != 0],
                                  [k for k in range(len(bits.row)) if (bits.summary[k // T.LIVE_BITS] >> (k % T.LIVE_BITS)) & 1],
                                  (n, step))

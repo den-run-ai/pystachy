@@ -366,6 +366,15 @@ def live_after(uses: list[list[int]], defs: list[list[int]], edge_uses: list[lis
     return out
 
 
+def put(out: list[int], count: int, v: int) -> int:
+    # v as out's item count, of a list whose first count items are in use: their new count
+    if count < len(out):
+        out[count] = v
+    else:
+        out.append(v)
+    return count + 1
+
+
 class SparseSet:
     # a set of numbers below n whose add, discard and clear take constant time: its members are
     # items[:size], in no order, and where[v] is v's index there if v is one (Briggs and Torczon)
@@ -425,20 +434,29 @@ class BitSet:
                 self.row[s * LIVE_BITS + low.bit_length() - 1] = 0
             self.summary[s] = 0
 
-    def members(self, out: list[int]) -> None:
-        # (into out, cleared first: a list the caller keeps, rather than one a call)
-        out.clear()
-        for s in range(len(self.summary)):
-            word = self.summary[s]
-            while word != 0:
-                low = word & -word
-                word -= low
-                k = s * LIVE_BITS + low.bit_length() - 1
-                bits = self.row[k]
-                while bits != 0:
-                    bit = bits & -bits
-                    bits -= bit
-                    out.append(k * LIVE_BITS + bit.bit_length() - 1)
+    def next_member(self, v: int) -> int:
+        # the least member from v on, else -1: its word, else the next word in use that the
+        # summary names (a scan from next_member(0), allocating nothing)
+        k = v // LIVE_BITS
+        if k >= len(self.row):
+            return -1
+        word = self.row[k] >> (v % LIVE_BITS)
+        if word != 0:
+            return v + (word & -word).bit_length() - 1
+        k += 1
+        s = k // LIVE_BITS
+        if s < len(self.summary):
+            ahead = self.summary[s] >> (k % LIVE_BITS)
+            if ahead != 0:
+                k += (ahead & -ahead).bit_length() - 1
+                return k * LIVE_BITS + (self.row[k] & -self.row[k]).bit_length() - 1
+        s += 1
+        while s < len(self.summary):
+            if self.summary[s] != 0:
+                k = s * LIVE_BITS + (self.summary[s] & -self.summary[s]).bit_length() - 1
+                return k * LIVE_BITS + (self.row[k] & -self.row[k]).bit_length() - 1
+            s += 1
+        return -1
 
 
 def reference_type(t: str) -> bool:
@@ -458,6 +476,8 @@ def register_colors(fn: Func, labels: dict[str, int], locals_: dict[str, int], t
     firsts: list[int] = []
     seconds: list[int] = []
     live = SparseSet(n)
+    # (an instruction's values written and read, and a block's phis: the first nwritten, nread
+    # and nphis of lists kept for the call, as clear() would let go of their storage)
     written: list[int] = []
     read: list[int] = []
     phis: list[int] = []
@@ -467,36 +487,36 @@ def register_colors(fn: Func, labels: dict[str, int], locals_: dict[str, int], t
         live.clear()
         for v in live_out[b]:
             live.add(v)
-        phis.clear()
+        nphis = 0
         code = fn.blocks[b].code
         for j in range(len(code) - 1, -1, -1):
             inst = code[j]
-            written.clear()
+            nwritten = 0
             for name in inst.res:
                 if name in values:
-                    written.append(values[name])
+                    nwritten = put(written, nwritten, values[name])
             if inst.op == "phi":
-                for v in written:
-                    phis.append(v)
+                for x in range(nwritten):
+                    nphis = put(phis, nphis, written[x])
                 continue
-            read.clear()
+            nread = 0
             scanned += 1
             for arg in inst.args:
                 if arg.v in values and marked[values[arg.v]] != scanned:
                     marked[values[arg.v]] = scanned
-                    read.append(values[arg.v])
+                    nread = put(read, nread, values[arg.v])
             # An operation can write a result before its final operand read (e.g. vtuple.make).
-            for dst in written:
-                interfere(firsts, seconds, dst, live, types)
-                interfere_list(firsts, seconds, dst, read, types)
-                interfere_list(firsts, seconds, dst, written, types)
-            for v in written:
-                live.discard(v)
-            for v in read:
-                live.add(v)
-        for dst in phis:
-            interfere(firsts, seconds, dst, live, types)
-            interfere_list(firsts, seconds, dst, phis, types)
+            for x in range(nwritten):
+                interfere(firsts, seconds, written[x], live, types)
+                interfere_list(firsts, seconds, written[x], read, nread, types)
+                interfere_list(firsts, seconds, written[x], written, nwritten, types)
+            for x in range(nwritten):
+                live.discard(written[x])
+            for x in range(nread):
+                live.add(read[x])
+        for x in range(nphis):
+            interfere(firsts, seconds, phis[x], live, types)
+            interfere_list(firsts, seconds, phis[x], phis, nphis, types)
 
     # Each value's neighbours, without repeats: near[start[k]:end[k]] (k's run, compacted in place)
     start = [0] * (n + 1)
@@ -575,9 +595,11 @@ def interfere(firsts: list[int], seconds: list[int], dst: int, live: SparseSet, 
             seconds.append(src)
 
 
-def interfere_list(firsts: list[int], seconds: list[int], dst: int, others: list[int], types: list[int]) -> None:
+def interfere_list(firsts: list[int], seconds: list[int], dst: int, others: list[int], count: int, types: list[int]) -> None:
+    # (of others' first count)
     wt = types[dst]
-    for src in others:
+    for k in range(count):
+        src = others[k]
         if src != dst and types[src] == wt:
             firsts.append(dst)
             seconds.append(src)
@@ -2201,21 +2223,17 @@ class Emitter:
         # references: the conservative wasm32 scan finds their low word, as an i32 local's pointer.
         if not i.keep:
             return 0
-        ks = self.kept
-        ks.clear()
+        ks = self.kept   # (its first nkept: a list kept for the emitter, as clear() frees storage)
+        nkept = 0
         for name in i.keep:
             if name not in self.locals:
                 self.late.append(name)   # (defined further on: function emits fn again)
                 continue
-            k = self.locals[name]
-            if k in self.refs and k not in ks:
-                ks.append(k)
-            k = self.hi_locals.get(name, -1)
-            if k in self.refs and k not in ks:
-                ks.append(k)
-        if not ks:
+            nkept = self.keep_local(self.locals[name], nkept)
+            nkept = self.keep_local(self.hi_locals.get(name, -1), nkept)
+        if nkept == 0:
             return 0
-        size = (8 * len(ks) + 15) // 16 * 16
+        size = (8 * nkept + 15) // 16 * 16
         self.op(0x23)  # global.get rt.__stack_pointer
         uleb(self.code, 2)
         self.i32c(size)
@@ -2223,17 +2241,27 @@ class Emitter:
         self.local_op(0x22, self.spill_local)
         self.op(0x24)  # global.set rt.__stack_pointer
         uleb(self.code, 2)
-        for j in range(len(ks)):
+        for j in range(nkept):
             self.get(self.spill_local)
             self.get(ks[j])
             if self.ltypes[ks[j]] == I32:
                 self.op(0xAD)  # i64.extend_i32_u: the whole slot, no stale upper word
             self.mem(0x37, 3, 8 * j)
-        if 8 * len(ks) < size:
+        if 8 * nkept < size:
             self.get(self.spill_local)
             self.i64c(0)
-            self.mem(0x37, 3, 8 * len(ks))
+            self.mem(0x37, 3, 8 * nkept)
         return size
+
+    def keep_local(self, k: int, count: int) -> int:
+        # the first count of kept, then local k if it may hold a reference and is not among them:
+        # their count
+        if k not in self.refs:
+            return count
+        for j in range(count):
+            if self.kept[j] == k:
+                return count
+        return put(self.kept, count, k)
 
     def release(self, size: int) -> None:
         # (cleared first: a later scan of the dead stack below a live frame must not find its values)
@@ -2322,7 +2350,6 @@ class Emitter:
         # (the values live at each point of a block, scanned backwards from its end, which a call
         # keeps in the order of their numbers; written[v] == k: the kth instruction scanned writes v)
         live = BitSet(n)
-        ordered: list[int] = []
         written = [-1] * n
         scanned = 0
         for bi in range(count):
@@ -2343,18 +2370,18 @@ class Emitter:
                     written[values[i.args[0].v]] = scanned
                 if self.collects(i):
                     i.keep = []
-                    live.members(ordered)
-                    for v in ordered:
-                        if written[v] == scanned:
-                            continue
-                        name = names[v]
-                        at = name
-                        while at in bases:
-                            at = bases[at]
-                            if at in params or (live.has(values[at]) and written[values[at]] != scanned):
-                                name = at
-                        if name not in i.keep:
-                            i.keep.append(name)
+                    v = live.next_member(0)
+                    while v >= 0:
+                        if written[v] != scanned:
+                            name = names[v]
+                            at = name
+                            while at in bases:
+                                at = bases[at]
+                                if at in params or (live.has(values[at]) and written[values[at]] != scanned):
+                                    name = at
+                            if name not in i.keep:
+                                i.keep.append(name)
+                        v = live.next_member(v + 1)
                     if i.op == "vtuple.make":
                         i.keep += [a.v for a in i.args if a.v in values]
                     out = True
