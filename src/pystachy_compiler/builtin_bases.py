@@ -218,6 +218,18 @@ def bfamily(self, t: str) -> str:
     return base if subclass else ""
 
 
+def bfamily_held(self, v: Val, t: str) -> Val:
+    # v stored as an item of type t, the union of a list/dict and its subclasses that every
+    # container of their builtin type holds once one is stored there (declarations.bfamily_item):
+    # boxed in it, where the code that made the item typed it before the container had that type
+    if v.t == t or is_opt(v.t) or bfamily(self, t) == "" or is_opt(t):
+        return v
+    members = umembers(t)
+    if any(m not in members for m in (umembers(v.t) if is_union(v.t) else [v.t])):
+        return v
+    return self.list_hold(v, t)
+
+
 def bstorage_join(self, a: str, b: str) -> str:
     # One physical item layout for aliases of the same list/dict. Only a closed
     # family of a builtin container and its subclasses can request this rewrite.

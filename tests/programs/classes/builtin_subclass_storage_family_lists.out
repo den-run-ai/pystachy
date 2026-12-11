@@ -1,0 +1,7 @@
+['list', 'list', 'Stack'] [[1], [2, 3], [4]]
+['list', 'list', 'list', 'Stack'] [[0], [1], [2], [4]]
+['list', 'list', 'Stack'] [[0], [1], [5]]
+['list', 'list', 'Stack', 'list'] True
+['list', 'list', 'Stack'] True
+['list', 'list', 'Stack'] ['list', 'list', 'Stack'] ['list', 'list', 'list', 'Stack']
+[exit 0]

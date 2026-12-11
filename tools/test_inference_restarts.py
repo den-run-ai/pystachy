@@ -125,16 +125,16 @@ class InferenceRestarts(unittest.TestCase):
         self.assertEqual(lines[-1], "2 inference attempts")
 
     def test_a_join_normalizing_read_restarts_from_prepare(self):
-        # (prepare's normalizing reads the storage join of a recursive alias's Callable: each next
+        # (prepare's normalizing reads the storage of a recursive alias's Callable: the next
         # attempt normalizes again, as it would make the alias's members otherwise, #1908; the
-        # joins its code finds take four)
+        # one join its code finds, the items of list[int], widens every alias at once)
         program = ROOT / "tests/programs/classes/builtin_subclass_storage_callable_recursive_alias.py"
         result = self.restarts(program.read_text())
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         lines = result.stdout.splitlines()
-        self.assertEqual([line for line in lines if line.startswith("restart ")],
-                         [f"restart {i}: Rejoin" for i in range(1, 5)], result.stdout)
-        self.assertEqual(lines[-1], "5 inference attempts")
+        self.assertEqual([line for line in lines if line.startswith("restart ")], ["restart 1: Rejoin"], result.stdout)
+        self.assertEqual(lines[1], "  join items:list[int]: union[Stack,list[int]]")
+        self.assertEqual(lines[-1], "2 inference attempts")
 
     def test_a_join_its_function_found_and_read_first_compiles_once(self):
         # (run found k's join and made its first read: run alone is compiled again, joins_again)

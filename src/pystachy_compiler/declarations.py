@@ -98,6 +98,22 @@ from src.pystachy_compiler.utils import (
 )
 
 
+def bfamily_item(self, x: str) -> str:
+    # An item of builtin container type x, once a list/dict subclass of this program was stored
+    # where an x is kept (variables.inferred_container_item): every container of x holds the
+    # whole family, union[C..., x], so all aliases of one allocation share its layout (#1804).
+    # Normalizing reads it too, before admission finds the classes, as a recursive alias's
+    # members are typed there: the fact holds the family as the pass that learned it found it
+    if not (is_list(x) or is_dict(x)) or (len(self.bsubn) == 0 and not self.normalizing):
+        return x
+    learned = self.hint("items:" + self.stable(x), "")
+    if learned == "" or len(self.bsubn) == 0:
+        return x if learned == "" else learned
+    family = [c for c in self.bsubn if c in self.classes and self.bbase(c) == x]
+    u = self.union_type([x] + family)
+    return x if u.startswith("!") or not is_union(u) else u
+
+
 def gen_ctype(self, base: str, ts: list[str], canon: bool = True) -> str:
     # A composite type, checking its serialized size before join copies any children.
     # In a recursive template, a two-item tuple may double this on every instance.
@@ -126,9 +142,9 @@ def gen_ctype(self, base: str, ts: list[str], canon: bool = True) -> str:
     elif canon and base == "dict" and len(ts) == 2 and any_item(ts[1]) and self.dyn_boxable(ts[0]) == "":
         ts = ["dyn", "dyn"]
     if base == "list" and len(ts) == 1:
-        ts = [self.rec_fold(ts[0])]
+        ts = [bfamily_item(self, self.rec_fold(ts[0]))]
     elif base == "dict" and len(ts) == 2:
-        ts = [ts[0], self.rec_fold(ts[1])]
+        ts = [ts[0], bfamily_item(self, self.rec_fold(ts[1]))]
     size = len(base) + 2 + (len(ts) - 1 if len(ts) > 0 else 0)
     for t in ts:
         size += len(t)
