@@ -3,6 +3,7 @@ does not lower (wasm/README.md). Node validates the module where it is installed
 import importlib.util
 from pathlib import Path
 import json
+import random
 import shutil
 import struct
 import subprocess
@@ -617,6 +618,27 @@ console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2
             run = subprocess.run(["node", "-e", script, str(path), str(emitter.addr["@g"])],
                                  check=True, capture_output=True, text=True, timeout=10)
         self.assertEqual(run.stdout.strip(), "300")
+
+    def test_bit_row_liveness_is_the_set_solution(self):
+        # live_after's bit rows, and its sets past LIVE_ROW_WORDS, give solve_liveness's least
+        # solution in increasing order: random graphs with loops, self edges and values past a word
+        rng = random.Random(2053)
+        saved = T.LIVE_ROW_WORDS
+        try:
+            for case in range(300):
+                count = rng.randint(1, 12)
+                n = rng.randint(1, 90)
+                uses = [rng.sample(range(n), rng.randint(0, min(n, 6))) for _ in range(count)]
+                defs = [rng.sample(range(n), rng.randint(0, min(n, 6))) for _ in range(count)]
+                edge_uses = [[rng.randrange(n) for _ in range(rng.randint(0, 3))] for _ in range(count)]
+                successors = [[rng.randrange(count) for _ in range(rng.randint(0, 3))] for _ in range(count)]
+                expected = [set(e) for e in edge_uses]
+                T.solve_liveness([set(u) for u in uses], [set(d) for d in defs], successors, expected)
+                T.LIVE_ROW_WORDS = 0 if case % 3 == 0 else saved
+                self.assertEqual(T.live_after(uses, defs, edge_uses, successors, n),
+                                 [sorted(e) for e in expected], case)
+        finally:
+            T.LIVE_ROW_WORDS = saved
 
     @unittest.skipUnless(shutil.which("node"), "node runs the module")
     def test_generator_resumes_at_the_yielding_phi_predecessor(self):

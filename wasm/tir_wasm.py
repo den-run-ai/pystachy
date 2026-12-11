@@ -200,23 +200,29 @@ class Func:
             self.slots[name] = t
 
 
-def live_after_blocks(fn: Func, labels: dict[str, int], values: dict[str, int]) -> list[set[int]]:
+def live_after_blocks(fn: Func, labels: dict[str, int], values: dict[str, int], n: int) -> list[list[int]]:
+    # The values (numbered below n) live after each block of fn, in increasing order
     count = len(fn.blocks)
-    uses: list[set[int]] = [set() for _ in range(count)]
-    defs: list[set[int]] = [set() for _ in range(count)]
+    uses: list[list[int]] = [[] for _ in range(count)]
+    defs: list[list[int]] = [[] for _ in range(count)]
     successors: list[list[int]] = [[] for _ in range(count)]
-    edge_uses: list[set[int]] = [set() for _ in range(count)]
+    edge_uses: list[list[int]] = [[] for _ in range(count)]
+    written_in = [-1] * n   # the block whose code so far writes each value
+    read_in = [-1] * n      # the block whose uses list it
     for b in range(count):
         for i in fn.blocks[b].code:
             if i.op == "phi":
                 # goto reads all phi inputs before assigning any destination.
                 for j in range(len(i.args)):
                     if i.args[j].v in values:
-                        edge_uses[labels[i.targets[j]]].add(values[i.args[j].v])
+                        edge_uses[labels[i.targets[j]]].append(values[i.args[j].v])
             else:
                 for arg in i.args:
-                    if arg.v in values and values[arg.v] not in defs[b]:
-                        uses[b].add(values[arg.v])
+                    if arg.v in values:
+                        v = values[arg.v]
+                        if written_in[v] != b and read_in[v] != b:
+                            read_in[v] = b
+                            uses[b].append(v)
                 for label in i.targets:
                     successors[b].append(labels[label])
                 if i.op == "check":
@@ -224,11 +230,11 @@ def live_after_blocks(fn: Func, labels: dict[str, int], values: dict[str, int]) 
                     successors[b].append(labels[fn.cold[key]])
             for name in i.res:
                 if name in values:
-                    defs[b].add(values[name])
-
-    live_out = [u.copy() for u in edge_uses]
-    solve_liveness(uses, defs, successors, live_out)
-    return live_out
+                    v = values[name]
+                    if written_in[v] != b:
+                        written_in[v] = b
+                        defs[b].append(v)
+    return live_after(uses, defs, edge_uses, successors, n)
 
 
 def solve_liveness(uses: list[set[int]], defs: list[set[int]], successors: list[list[int]], live_out: list[set[int]]) -> None:
@@ -261,6 +267,81 @@ def solve_liveness(uses: list[set[int]], defs: list[set[int]], successors: list[
             added.clear()
 
 
+LIVE_BITS = 32           # values per word of a liveness row (a word stays a small non-negative int)
+LIVE_ROW_WORDS = 1 << 18   # the most words live_after's rows take for one function; past it, sets
+
+
+def live_after(uses: list[list[int]], defs: list[list[int]], edge_uses: list[list[int]], successors: list[list[int]],
+               n: int) -> list[list[int]]:
+    # The values live after each block, in increasing order: the least solution of solve_liveness's
+    # equations for values 0..n-1, where uses[b] are those block b reads before writing, defs[b]
+    # those it writes, edge_uses[b] those its successors' phis read along its edges. It solves them
+    # on bit rows over the values a block's edge can carry (a block's uses or edge uses: a value
+    # read only after its block writes it is live within that block alone), allocating each row
+    # once, where sets grow; sets where the rows would take more than LIVE_ROW_WORDS
+    count = len(uses)
+    edge = [-1] * n   # each value's bit in a row, if it has one
+    for b in range(count):
+        for v in uses[b]:
+            edge[v] = 0
+        for v in edge_uses[b]:
+            edge[v] = 0
+    order: list[int] = []
+    for v in range(n):
+        if edge[v] == 0:
+            edge[v] = len(order)
+            order.append(v)
+    width = (len(order) + LIVE_BITS - 1) // LIVE_BITS
+    if count * width > LIVE_ROW_WORDS:
+        sets_out = [set(e) for e in edge_uses]
+        solve_liveness([set(u) for u in uses], [set(d) for d in defs], successors, sets_out)
+        return [sorted(live) for live in sets_out]
+    full = (1 << LIVE_BITS) - 1
+    used = [0] * (count * width)
+    passed = [full] * (count * width)   # the bits a block passes from its end to its start: not its defs
+    live_out = [0] * (count * width)
+    live_in = [0] * (count * width)
+    for b in range(count):
+        at = b * width
+        for v in uses[b]:
+            g = edge[v]
+            used[at + g // LIVE_BITS] |= 1 << (g % LIVE_BITS)
+        for v in defs[b]:
+            g = edge[v]
+            if g >= 0:
+                passed[at + g // LIVE_BITS] &= full ^ (1 << (g % LIVE_BITS))
+        for v in edge_uses[b]:
+            g = edge[v]
+            live_out[at + g // LIVE_BITS] |= 1 << (g % LIVE_BITS)
+        for k in range(at, at + width):
+            live_in[k] = used[k] | (live_out[k] & passed[k])
+    changed = True
+    while changed:
+        changed = False
+        for b in range(count - 1, -1, -1):
+            at = b * width
+            for succ in successors[b]:
+                other = succ * width
+                for k in range(width):
+                    live_out[at + k] |= live_in[other + k]
+            for k in range(at, at + width):
+                word = used[k] | (live_out[k] & passed[k])
+                if word != live_in[k]:
+                    live_in[k] = word
+                    changed = True
+    out: list[list[int]] = []
+    for b in range(count):
+        values: list[int] = []
+        for k in range(width):
+            word = live_out[b * width + k]
+            while word != 0:
+                low = word & -word
+                values.append(order[k * LIVE_BITS + low.bit_length() - 1])
+                word -= low
+        out.append(values)
+    return out
+
+
 def reference_type(t: str) -> bool:
     # a type whose value is a pointer the collector may need: not a number, None or a machine scalar
     return t not in SCALARS and t != "None" and (not t.startswith("%") or t == "%ptr")
@@ -271,10 +352,10 @@ def register_colors(fn: Func, labels: dict[str, int], locals_: dict[str, int], t
     # the call. SSA values of the same type may share a register if their lifetimes do not meet.
     values = {name: locals_[name] for name in locals_ if name.startswith("%t") and name[2:].isdigit() and name not in fn.slots}
     count = len(fn.blocks)
-    live_out = live_after_blocks(fn, labels, values)
+    live_out = live_after_blocks(fn, labels, values, len(types))
     edges: dict[int, set[int]] = {idx: set() for idx in values.values()}
     for b in range(count):
-        live = live_out[b].copy()
+        live = set(live_out[b])
         phis: list[int] = []
         code = fn.blocks[b].code
         for j in range(len(code) - 1, -1, -1):
@@ -974,7 +1055,7 @@ def generator_spills(fn: Func, labels: dict[str, int]) -> dict[str, list[Operand
                 name = i.res[k]
                 values[name] = len(definitions)
                 definitions.append((name, i, k))
-    live = live_after_blocks(fn, labels, values)
+    live = live_after_blocks(fn, labels, values, len(definitions))
     spills: dict[str, list[Operand]] = {}
     for b in range(len(fn.blocks)):
         block = fn.blocks[b]
@@ -983,7 +1064,7 @@ def generator_spills(fn: Func, labels: dict[str, int]) -> dict[str, list[Operand
                 if i is not block.code[-1] or len(i.targets) != 1 or (i.op == "gen.start" and b != 0):
                     raise Refused(f"generator suspension edge in {fn.name}")
                 spills[block.label] = []
-                for index in sorted(live[b]):
+                for index in live[b]:
                     name, definition, k = definitions[index]
                     spills[block.label].append(Operand(spill_type(definition, k), name))
             if b and any(arg.v.startswith("%a") and arg.v[2:].isdigit() for arg in i.args):
@@ -2005,29 +2086,35 @@ class Emitter:
                     if name not in values:
                         values[name] = len(values)
         names = [name for name in values]
+        n = len(values)
         count = len(fn.blocks)
-        uses: list[set[int]] = [set() for _ in range(count)]
-        defs: list[set[int]] = [set() for _ in range(count)]
-        live_out: list[set[int]] = [set() for _ in range(count)]
+        uses: list[list[int]] = [[] for _ in range(count)]
+        defs: list[list[int]] = [[] for _ in range(count)]
+        edge_uses: list[list[int]] = [[] for _ in range(count)]
         successors: list[list[int]] = [[] for _ in range(count)]
+        written_in = [-1] * n   # the block whose code so far writes each value
+        read_in = [-1] * n      # the block whose uses list it
         for bi in range(count):
             self.times.safepoint(COLLECTING)
             for i in fn.blocks[bi].code:
                 if i.op == "phi":
                     for j in range(len(i.args)):   # (read at the end of the edge's source)
                         if i.args[j].v in values:
-                            live_out[self.bindex[i.targets[j]]].add(values[i.args[j].v])
+                            edge_uses[self.bindex[i.targets[j]]].append(values[i.args[j].v])
                 else:
                     for v in self.reads(i, values):
-                        if v not in defs[bi]:
-                            uses[bi].add(v)
+                        if written_in[v] != bi and read_in[v] != bi:
+                            read_in[v] = bi
+                            uses[bi].append(v)
                     for label in i.targets:
                         successors[bi].append(self.bindex[label])
                     if i.op == "check":
                         successors[bi].append(self.bindex[fn.cold[i.fields.get("key", "") or i.fields.get("message", "")]])
                 for v in self.writes(i, values):
-                    defs[bi].add(v)
-        solve_liveness(uses, defs, successors, live_out)
+                    if written_in[v] != bi:
+                        written_in[v] = bi
+                        defs[bi].append(v)
+        live_out = live_after(uses, defs, edge_uses, successors, n)
         # A pointer into an object that another kept value or a reference parameter (which no code
         # writes) also points into needs no root of its own: the collector moves nothing and finds an
         # object from any pointer into it (runtime.c's page map). A word's address, a generator's
@@ -2040,9 +2127,15 @@ class Emitter:
                                                                       and reference_type(i.t)))):
                     bases[i.res[0]] = i.args[0].v
         params = {f"%a{j}" for j in range(len(fn.ptypes)) if reference_type(fn.ptypes[j])}
+        # (the values live at each point of a block, scanned backwards from its end: one bit row
+        # for the function, whose bits list them in the order of their numbers)
+        live = [0] * ((n + LIVE_BITS - 1) // LIVE_BITS)
         for bi in range(count):
-            self.times.safepoint(COLLECTING)  # (each call's sorted copy of the live set: 47 MiB in all for re's sre_match)
-            live = live_out[bi].copy()
+            self.times.safepoint(COLLECTING)
+            for k in range(len(live)):
+                live[k] = 0
+            for v in live_out[bi]:
+                live[v // LIVE_BITS] |= 1 << (v % LIVE_BITS)
             code = fn.blocks[bi].code
             for j in range(len(code) - 1, -1, -1):
                 i = code[j]
@@ -2051,24 +2144,30 @@ class Emitter:
                 written = self.writes(i, values)
                 if self.collects(i):
                     i.keep = []
-                    for v in sorted(live):
-                        if v in written:
-                            continue
-                        name = names[v]
-                        at = name
-                        while at in bases:
-                            at = bases[at]
-                            if at in params or (values[at] in live and values[at] not in written):
-                                name = at
-                        if name not in i.keep:
-                            i.keep.append(name)
+                    for k in range(len(live)):
+                        word = live[k]
+                        while word != 0:
+                            low = word & -word
+                            word -= low
+                            v = k * LIVE_BITS + low.bit_length() - 1
+                            if v in written:
+                                continue
+                            name = names[v]
+                            at = name
+                            while at in bases:
+                                at = bases[at]
+                                base = values[at]
+                                if at in params or ((live[base // LIVE_BITS] >> (base % LIVE_BITS)) & 1 == 1 and base not in written):
+                                    name = at
+                            if name not in i.keep:
+                                i.keep.append(name)
                     if i.op == "vtuple.make":
                         i.keep += [a.v for a in i.args if a.v in values]
                     out = True
                 for v in written:
-                    live.discard(v)
+                    live[v // LIVE_BITS] &= ((1 << LIVE_BITS) - 1) ^ (1 << (v % LIVE_BITS))
                 for v in self.reads(i, values):
-                    live.add(v)
+                    live[v // LIVE_BITS] |= 1 << (v % LIVE_BITS)
         return out
 
     def reads(self, i: Inst, values: dict[str, int]) -> list[int]:
