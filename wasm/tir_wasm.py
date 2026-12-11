@@ -82,6 +82,30 @@ RETURNS_UNCOLLECTED = (
 
 # LLVM's ordered fcmp predicates and une, as WebAssembly's f64 comparisons
 FCMP_OPS: dict[str, int] = {"oeq": 0x61, "une": 0x62, "olt": 0x63, "ogt": 0x64, "ole": 0x65, "oge": 0x66}
+# scalar.bin's opcodes by LLVM type and operator (Emitter.binary)
+BINARY_OPS: dict[str, dict[str, int]] = {
+    "i64": {"add": 0x7C, "sub": 0x7D, "mul": 0x7E, "sdiv": 0x7F, "udiv": 0x80, "srem": 0x81, "urem": 0x82,
+            "and": 0x83, "or": 0x84, "xor": 0x85, "shl": 0x86, "ashr": 0x87, "lshr": 0x88},
+    "i32": {"add": 0x6A, "sub": 0x6B, "mul": 0x6C, "and": 0x71, "or": 0x72, "xor": 0x73, "shl": 0x74},
+    "i1": {"and": 0x71, "or": 0x72, "xor": 0x73},
+    "double": {"fadd": 0xA0, "fsub": 0xA1, "fmul": 0xA2, "fdiv": 0xA3, "fneg": 0x9A}}
+# scalar.cast's code by "operator source destination" (Emitter.cast)
+CAST_CODES: dict[str, list[int]] = {
+    "zext i1 i64": [0xAD], "sext i1 i64": [],
+    "zext i8 i64": [0x41, 0xFF, 0x01, 0x71, 0xAD],  # i64.extend_i32_u(x & 255)
+    "trunc i64 i1": [0xA7, 0x41, 0x01, 0x71], "trunc i64 i8": [0xA7, 0x41, 0xFF, 0x01, 0x71],
+    "trunc i64 i32": [0xA7], "zext i32 i64": [0xAD],
+    "sitofp i64 double": [0xB9], "uitofp i1 double": [0xB8], "fptosi double i64": [0xFC, 0x06],
+    "bitcast i64 double": [0xBF], "bitcast double i64": [0xBD],
+    "ptrtoint ptr i64": [0xAD], "inttoptr i64 ptr": [0xA7],
+}
+# scalar.cmp's integer predicates as Python's operators, signed and unsigned
+ICMP_OPERATORS: dict[str, str] = {"eq": "==", "ne": "!=", "slt": "<", "sle": "<=", "sgt": ">", "sge": ">="}
+UCMP_OPERATORS: dict[str, str] = {"ult": "<", "ule": "<=", "ugt": ">", "uge": ">="}
+# i64 and f64 comparisons by Python's operator (int_cmp, float_cmp)
+SIGNED_CMP: dict[str, int] = {"==": 0x51, "!=": 0x52, "<": 0x53, ">": 0x55, "<=": 0x57, ">=": 0x59}
+UNSIGNED_CMP: dict[str, int] = {"==": 0x51, "!=": 0x52, "<": 0x54, ">": 0x56, "<=": 0x58, ">=": 0x5A}
+FLOAT_CMP: dict[str, int] = {"==": 0x61, "!=": 0x62, "<": 0x63, ">": 0x64, "<=": 0x65, ">=": 0x66}
 
 
 def standard_eh() -> bool:
@@ -918,6 +942,15 @@ def uleb(out: bytearray, n: int) -> None:
         out.append(b | 0x80)
 
 
+def uleb_size(n: int) -> int:
+    # the bytes uleb writes for n
+    size = 1
+    while n >= 0x80:
+        n = n >> 7
+        size += 1
+    return size
+
+
 def sleb(out: bytearray, n: int) -> None:
     while True:
         b = n & 0x7F
@@ -1567,8 +1600,12 @@ class Emitter:
         self.hi_locals: dict[str, int] = {}   # x: the local of x + HI (local() keeps it with locals)
         self.ltypes: list[int] = []
         self.compact_locals = False
-        self.local_sites: list[int] = []   # each local index's start, end and local, three ints a site
+        # each local index's offset and local, two ints a site: the first nsites ints are this
+        # function's (one list for all functions, which keeps the longest's length)
+        self.local_sites: list[int] = []
+        self.nsites = 0
         self.kept: list[int] = []
+        self.layouts: dict[str, list[str]] = {}   # each class's members (members)
         self.remap: list[int] = []
         self.nparams = 0
         self.code = bytearray()
@@ -2068,12 +2105,15 @@ class Emitter:
         if self.remap:
             uleb(self.code, self.remap[k])
         else:
-            at = len(self.code)
-            uleb(self.code, k)
             if self.compact_locals:
-                self.local_sites.append(at)
-                self.local_sites.append(len(self.code))
-                self.local_sites.append(k)
+                if self.nsites < len(self.local_sites):
+                    self.local_sites[self.nsites] = len(self.code)
+                    self.local_sites[self.nsites + 1] = k
+                else:
+                    self.local_sites.append(len(self.code))
+                    self.local_sites.append(k)
+                self.nsites += 2
+            uleb(self.code, k)
 
     def get(self, k: int) -> None:
         self.local_op(0x20, k)
@@ -2418,7 +2458,7 @@ class Emitter:
         self.locals = {}
         self.hi_locals = {}
         self.remap = []
-        self.local_sites = []
+        self.nsites = 0
         self.compact_locals = False
         self.ltypes = []
         self.code = bytearray()
@@ -2510,14 +2550,14 @@ class Emitter:
             at = 0
             moved: list[int] = []
             k = 0
-            for s in range(0, len(sites), 3):
+            for s in range(0, self.nsites, 2):
                 while k < len(calls) and calls[k] < sites[s]:
                     moved.append(calls[k] + len(blocks) - at)
                     k += 1
                 for x in range(at, sites[s]):
                     blocks.append(code[x])
-                uleb(blocks, self.remap[sites[s + 2]])
-                at = sites[s + 1]
+                uleb(blocks, self.remap[sites[s + 1]])
+                at = sites[s] + uleb_size(sites[s + 1])
             while k < len(calls):
                 moved.append(calls[k] + len(blocks) - at)
                 k += 1
@@ -3482,14 +3522,9 @@ class Emitter:
         o = i.operator
         for a in i.args:
             self.push(a, ll)
-        table = {"i64": {"add": 0x7C, "sub": 0x7D, "mul": 0x7E, "sdiv": 0x7F, "udiv": 0x80, "srem": 0x81, "urem": 0x82,
-                         "and": 0x83, "or": 0x84, "xor": 0x85, "shl": 0x86, "ashr": 0x87, "lshr": 0x88},
-                 "i32": {"add": 0x6A, "sub": 0x6B, "mul": 0x6C, "and": 0x71, "or": 0x72, "xor": 0x73, "shl": 0x74},
-                 "i1": {"and": 0x71, "or": 0x72, "xor": 0x73},
-                 "double": {"fadd": 0xA0, "fsub": 0xA1, "fmul": 0xA2, "fdiv": 0xA3, "fneg": 0x9A}}
-        if ll not in table or o not in table[ll] or (o == "fneg") != (len(i.args) == 1):
+        if ll not in BINARY_OPS or o not in BINARY_OPS[ll] or (o == "fneg") != (len(i.args) == 1):
             raise Refused(f"scalar.bin {o} of {ll}")
-        self.op(table[ll][o])
+        self.op(BINARY_OPS[ll][o])
         self.result(i, 0, i.t)
 
     def cast(self, i: Inst) -> None:
@@ -3498,15 +3533,7 @@ class Emitter:
         src = value_ll(a.t)
         dst = value_ll(i.t)
         key = f"{i.operator} {src} {dst}"
-        table: dict[str, list[int]] = {
-            "zext i1 i64": [0xAD], "sext i1 i64": [],
-            "zext i8 i64": [0x41, 0xFF, 0x01, 0x71, 0xAD],  # i64.extend_i32_u(x & 255)
-            "trunc i64 i1": [0xA7, 0x41, 0x01, 0x71], "trunc i64 i8": [0xA7, 0x41, 0xFF, 0x01, 0x71],
-            "trunc i64 i32": [0xA7], "zext i32 i64": [0xAD],
-            "sitofp i64 double": [0xB9], "uitofp i1 double": [0xB8], "fptosi double i64": [0xFC, 0x06],
-            "bitcast i64 double": [0xBF], "bitcast double i64": [0xBD],
-            "ptrtoint ptr i64": [0xAD], "inttoptr i64 ptr": [0xA7],
-        }
+        table = CAST_CODES
         # (fptosi: i64.trunc_sat_f64_s, which does not trap where LLVM's result is poison, as
         # llc's lowering does not)
         if key not in table:
@@ -3531,12 +3558,10 @@ class Emitter:
         o = i.operator
         for a in i.args:
             self.push(a, ll)
-        icmp = {"eq": "==", "ne": "!=", "slt": "<", "sle": "<=", "sgt": ">", "sge": ">="}
-        ucmp = {"ult": "<", "ule": "<=", "ugt": ">", "uge": ">="}
-        if ll == "i64" and o in icmp:
-            self.op(int_cmp(icmp[o], False))
-        elif ll == "i64" and o in ucmp:
-            self.op(int_cmp(ucmp[o], True))
+        if ll == "i64" and o in ICMP_OPERATORS:
+            self.op(int_cmp(ICMP_OPERATORS[o], False))
+        elif ll == "i64" and o in UCMP_OPERATORS:
+            self.op(int_cmp(UCMP_OPERATORS[o], True))
         elif (ll == "i1" or ll == "ptr") and (o == "eq" or o == "ne"):
             self.op(0x46 if o == "eq" else 0x47)
         elif ll == "i32" and o in I32_CMP:
@@ -3626,7 +3651,9 @@ class Emitter:
         # bytes into each. Using that layout on wasm32 overwrites user fields.
         if d.legacy_header:
             raise Refused(f"legacy container header of {c}")
-        return [lt(t) for t in d.ftypes] + ["i1" for _ in range(d.nflag)] + ["ptr" for _ in range(d.nbox)]
+        if c not in self.layouts:   # (made once a class: field.addr reads it for each field it addresses)
+            self.layouts[c] = [lt(t) for t in d.ftypes] + ["i1" for _ in range(d.nflag)] + ["ptr" for _ in range(d.nbox)]
+        return self.layouts[c]
 
     def field_offset(self, c: str, k: int) -> int:
         ms = self.members(c)
@@ -4067,9 +4094,7 @@ def float_bytes(value: str) -> bytes:
 
 
 def int_cmp(o: str, unsigned: bool) -> int:
-    signed = {"==": 0x51, "!=": 0x52, "<": 0x53, ">": 0x55, "<=": 0x57, ">=": 0x59}
-    uns = {"==": 0x51, "!=": 0x52, "<": 0x54, ">": 0x56, "<=": 0x58, ">=": 0x5A}
-    table = uns if unsigned else signed
+    table = UNSIGNED_CMP if unsigned else SIGNED_CMP
     if o not in table:
         raise Refused(f"comparison {o}")
     return table[o]
@@ -4077,10 +4102,9 @@ def int_cmp(o: str, unsigned: bool) -> int:
 
 def float_cmp(o: str) -> int:
     # LLVM's oeq, une, olt, ole, ogt, oge (specs.FCMP) are WebAssembly's f64 comparisons
-    table = {"==": 0x61, "!=": 0x62, "<": 0x63, ">": 0x64, "<=": 0x65, ">=": 0x66}
-    if o not in table:
+    if o not in FLOAT_CMP:
         raise Refused(f"comparison {o}")
-    return table[o]
+    return FLOAT_CMP[o]
 
 
 def refuse_op(i: Inst) -> int:

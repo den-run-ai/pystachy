@@ -18,6 +18,11 @@ from src.pystachy_compiler.utils import PhaseTimes, timing_end, timing_start
 from wasm.tir_wasm import COLLECTING, Block, ClassDecl, Const, Emitter, Func, Inst, Module, Operand, Refused, standard_eh
 
 
+# each op's fields after its type, as OPS spells them ("s:key"), and their keys, read once an op
+OP_FIELDS: dict[str, list[str]] = {}
+OP_KEYS: dict[str, list[str]] = {}
+
+
 def instruction(i: Ins) -> Inst:
     out = Inst(i.op)
     if len(i.r) > 0:
@@ -29,19 +34,22 @@ def instruction(i: Ins) -> Inst:
     out.line = i.line
     # OPS is also the text printer's schema for Ins.s, .k and .x. Emitter
     # operands never refer to its private lowering temporaries by name.
-    for field in OPS[i.op].split("|")[4].split():
-        if field == "t":
-            continue
-        key = field[2:]
+    if i.op not in OP_FIELDS:
+        OP_FIELDS[i.op] = [field for field in OPS[i.op].split("|")[4].split() if field != "t"]
+        OP_KEYS[i.op] = [field[2:] for field in OP_FIELDS[i.op]]
+    fields = OP_FIELDS[i.op]
+    keys = OP_KEYS[i.op]
+    for j in range(len(fields)):
+        field = fields[j]
         if field[0] == "s" and i.s != "":
-            if key == "operator":
+            if keys[j] == "operator":
                 out.operator = i.s
             else:
-                out.own_fields()[key] = i.s
+                out.own_fields()[keys[j]] = i.s
         elif field[0] == "k" and i.k != 0:
-            out.own_fields()[key] = str(i.k)
+            out.own_fields()[keys[j]] = str(i.k)
         elif field[0] == "x" and i.x != "":
-            out.own_fields()[key] = i.x
+            out.own_fields()[keys[j]] = i.x
     return out
 
 
