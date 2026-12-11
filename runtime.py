@@ -10928,10 +10928,38 @@ def int_query_eq(lo: int, m: _rt.Ptr, q: _rt.Ptr) -> int:
     return 0  # (no other kind of value equals an int)
 
 
+@_rt.unchecked
+def dict_native_int_find_any(d: _rt.Ptr, q: _rt.Ptr, h: int) -> int:
+    # pys_dict_int_find_any's for a dict whose native int keys are hashed by its own scheme
+    # (int_key_hash's), not by CPython's hash, which is h: an int is looked up as itself, and a
+    # float or an object is compared with each key whose CPython hash is h, as lookdict compares
+    # the keys of its hash; an __eq__ that changes the table starts again (#2060)
+    k = dkind(q)
+    if k == 1 or k == 2:
+        return -1 if dwide(q) else dict_entry(d, dval(q))  # (such a table holds no key past 64 bits)
+    if k != 3 and k != 8:
+        return -1  # (no other kind of value equals an int)
+    e = 0
+    while e < _rt.get(d, "Dict.n"):
+        if dict_live(d, e):
+            keys = _rt.getp(d, "Dict.keys")
+            x = _rt.word(keys, e)
+            if pys_rt_hash_long(x) == h:
+                eq = int_query_eq(x, _rt.nil(), q)
+                if _rt.addr(_rt.getp(d, "Dict.keys")) != _rt.addr(keys) or not dict_live(d, e) or _rt.word(keys, e) != x:
+                    e = -1
+                elif eq != 0:
+                    return e
+        e += 1
+    return -1
+
+
 @_rt.noinline
 @_rt.unchecked
 def pys_dict_int_find_any(d: _rt.Ptr, q: _rt.Ptr) -> int:
     h = pys_rt_hdyn(q)
+    if _rt.get(d, "Dict.kind") & 2 == 0:
+        return dict_native_int_find_any(d, q, h)
     while True:
         if _rt.get(d, "Dict.size") == 0:
             return -1

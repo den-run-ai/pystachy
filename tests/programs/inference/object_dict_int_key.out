@@ -1,0 +1,35 @@
+0 True False 0 0
+1 True False 1 1
+2 True False 2 2
+4 True False 4 4
+7 False True None -
+-1 False True None -
+1099511627776 False True None -
+True True False 1 1
+False True False 0 0
+2.0 True False 2 2
+2.5 False True None -
+'2' False True None -
+None False True None -
+2
+KeyError 7
+True 5 5 {}
+9 {1: 9}
+H.hash
+H.eq 3
+H.hash
+H.eq 3
+True 3
+H.hash
+H.eq 3
+H.hash
+H.eq 3
+False None
+H.hash
+H.hash
+False None
+True True 3
+Gone.eq 1
+False [0, 2, 3, 4]
+TypeError unhashable type: 'list'
+[exit 0]
