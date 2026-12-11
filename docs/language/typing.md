@@ -244,10 +244,10 @@ its own where it becomes an `object` value, and those programs do not
 `index()`) and `==` of such a container with a typed one still test each item for the same object
 before `==`, as CPython does: two boxes of one number are then equal objects, and only a NaN boxed
 twice is not found ([deviation](../../tests/deviations/object_nan_identity.py)). An `object` value
-that holds a number, bool, str, `None` or a tuple of these, searched for in a typed list of such
-items or unions of them (`in`, `index()`, `count()`, `remove()`, and `values()`), is compared with
-each item in turn the same way, not converted to the item type; another value, or one searched for
-in another typed list, is converted first
+that holds a number, bool, str, `None` or a tuple of these (up to 64 values in all), searched for
+in a typed list of such items or unions of them (`in`, `index()`, `count()`, `remove()`, and
+`values()`), is compared with each item in turn the same way, not converted to the item type;
+another value, or one searched for in another typed list, is converted first
 ([deviation](compatibility.md#containers-and-evaluation-order)). Any other operation is a compile-time
 error until `isinstance()` narrows a local that holds the value; a field or an item is copied
 into a local first, as another statement may change it. A value boxed from a known type, and

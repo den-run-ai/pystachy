@@ -221,8 +221,12 @@ def gen_search_check(self, o: Val, x: Val) -> None:
     # list_scan compares x, an Any value, with each item of list o only where x is None, a bool, an
     # int, a float, a str or a tuple of these, whose hash agrees with ==: a dict's keys() or items()
     # kept in a variable is a list, where CPython hashes x. Another value (a class's object, a list,
-    # a tuple holding one) raises the TypeError its conversion to the item type raised (#2052)
-    self.rt("pys_dyn_search_check", "void", [f"ptr {x.v}", f"ptr {self.sconst(typestr(elem(o.t)))}"])
+    # a tuple holding one) raises the TypeError its conversion to the item type raised (#2052). Of
+    # at most 64 boxes, or the item type's count where a tuple has more: any value that converted
+    # to the item type, whose shape it has, is still compared with each item
+    e = elem(o.t)
+    most = max(64, 1 + len(targs(e))) if is_tuple(e) else 64
+    self.rt("pys_dyn_search_check", "void", [f"ptr {x.v}", f"ptr {self.sconst(typestr(e))}", f"i64 {most}"])
 
 
 def gen_list_scan(self, o: Val, x: Val, span: list[Val], m: str) -> Val:

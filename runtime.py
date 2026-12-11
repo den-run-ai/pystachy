@@ -11340,20 +11340,27 @@ def pys_dyn_list_method(o: _rt.Ptr, op: int, a: _rt.Ptr, b: _rt.Ptr, c: _rt.Ptr)
 
 
 @_rt.unchecked
-def search_plain(x: _rt.Ptr) -> bool:
-    # is box x None, a bool, an int, a float, a str or a tuple of these (pys_dyn_search_check's)
+def search_plain(x: _rt.Ptr, left: int) -> int:
+    # the count of boxes left to visit after box x, of at most left, where x holds None, a bool, an
+    # int, a float, a str or a tuple of these (pys_dyn_search_check's); -1 for any other value, or
+    # one of more boxes. Visiting at most left boxes bounds the work and the depth, also for a tuple
+    # that holds another many times over
+    if left <= 0:
+        return -1
     k = dkind(x)
     if k <= 4:
-        return True
+        return left - 1
     if k != 7:
-        return False
+        return -1
     t = _rt.ptr(dval(x))
+    left -= 1
     i = 0
     while i < _rt.get(t, "VTuple.len"):
-        if not search_plain(_rt.ptr(_rt.word(vtuple_items(t), i))):
-            return False
+        left = search_plain(_rt.ptr(_rt.word(vtuple_items(t), i)), left)
+        if left < 0:
+            return -1
         i += 1
-    return True
+    return left
 
 
 @_rt.cold
@@ -11364,12 +11371,13 @@ def search_refused(x: _rt.Ptr, want: str) -> None:
 
 
 @_rt.unchecked
-def pys_dyn_search_check(x: _rt.Ptr, want: str) -> None:
+def pys_dyn_search_check(x: _rt.Ptr, want: str, most: int) -> None:
     # x, an Any value searched for in a typed list of items of type want (#2052), is compared with
-    # each item only where it is None, a bool, an int, a float, a str or a tuple of these, whose
-    # hash agrees with ==: a dict's keys() or items() kept as a list then finds what CPython's view
-    # finds. Another value raises the TypeError that its conversion to the item type raised before
-    if not search_plain(x):
+    # each item only where it is None, a bool, an int, a float, a str or a tuple of these, of at
+    # most most boxes, whose hash agrees with ==: a dict's keys() or items() kept as a list then
+    # finds what CPython's view finds. Another value raises the TypeError that its conversion to
+    # the item type raised before (the compiler's most admits any value of the item type's shape)
+    if search_plain(x, most) < 0:
         search_refused(x, want)
 
 

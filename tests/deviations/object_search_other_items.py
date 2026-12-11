@@ -3,10 +3,11 @@
 # item only where the list's items and the value are numbers, bools, strs, None or tuples of them.
 # Otherwise the value is converted to the item type first, as the search's typing asks, as it is in
 # d.keys() and d.items() written in the test: a value of another type, or a list made of object
-# values, raises TypeError where CPython compares it with each item or looks it up (here it would
-# print False, True, False, True, False, False, False, TypeError and 1 after the first line). A
+# values, raises TypeError where CPython compares it with each item or looks it up (after the first
+# line, CPython prints False, True, False, True, False, False, False, TypeError, 1 and False). A
 # value of the item type is found as CPython finds it. A dict's keys() kept in a variable is a
-# list, so an object whose __hash__ disagrees with its __eq__ is not compared with each key there.
+# list, so an object whose __hash__ disagrees with its __eq__ is not compared with each key there,
+# and nor is a tuple of more than 64 values in all.
 
 
 class C:
@@ -71,5 +72,12 @@ except TypeError as e:
     print("TypeError", e)
 try:
     print(ints.count(x))
+except TypeError as e:
+    print("TypeError", e)
+shared: object = 0
+for _ in range(40):
+    shared = (shared, shared)
+try:
+    print(shared in ints)
 except TypeError as e:
     print("TypeError", e)

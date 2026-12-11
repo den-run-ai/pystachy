@@ -16,9 +16,10 @@ print(one in bools, a in bools, one in floats)
 pair: object = (1, 2)
 near: object = (1.0, 2)
 triple: object = (1, 2, 3)
+nested: object = ((0, 1), (1, 2))
 pairs = [(0, 1), (1, 2)]
 named = [("a", 0.5), ("b", 1.5)]
-print(pair in pairs, near in pairs, pair in named, triple in pairs)
+print(pair in pairs, near in pairs, pair in named, triple in pairs, nested in pairs)
 print(pairs.count(near), pairs.index(pair), named.count(("b", 1.5)))
 none: object = None
 opts: list[int | None] = [1, None]
