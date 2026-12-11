@@ -120,7 +120,8 @@ from src.pystachy_compiler.utils import (
 # the kinds of the nodes that gen_expr compiles as a match statement's patterns: a module's dict,
 # not a list that each call of gen_expr made (#1181)
 MATCHKINDS: dict[str, bool] = {"matchbind": True, "matchconst": True, "matchvalue": True, "matchseq": True, "matchstar": True,
-                               "matchidx": True, "matchclass": True, "matchfield": True, "matchunsupported": True}
+                               "matchidx": True, "matchclass": True, "matchfield": True, "matchmap": True, "matchkey": True,
+                               "matchunsupported": True}
 
 
 # What an error says of a list or dict display whose items no one type holds, nor a union the
@@ -287,7 +288,7 @@ def gen_static(self, n: Node) -> int:
     # its argument types, can so dispatch on them as unannotated code does, also with None is
     # x, x == None and x != None for its parameter x (not where x's class defines __eq__ or
     # __ne__). Elsewhere == runs: the branch it would remove may give a list its item type.
-    if n.kind == "matchseq" or n.kind == "matchclass":
+    if n.kind == "matchseq" or n.kind == "matchclass" or n.kind == "matchmap" or n.kind == "matchkey":
         return pattern_static(self, n)
     if self.reflcopies > 1 and refl_fold(n) >= 0:
         return refl_fold(n)  # (a test of the literals an unrolled copy reads: reflection.py)
@@ -397,7 +398,7 @@ def gen_static_len(self, n: Node) -> int:
 def gen_static_reads(self, n: Node) -> None:
     # test n, which static() decides, still reads the classes of its isinstance() tests where it
     # runs, up to where and/or stops (see isinst_reads)
-    if n.kind == "matchseq" or n.kind == "matchclass":
+    if n.kind == "matchseq" or n.kind == "matchclass" or n.kind == "matchmap" or n.kind == "matchkey":
         self.expr(n.kids[0], "")
         if n.kind == "matchclass":
             self.isinst_reads(n.kids[1])

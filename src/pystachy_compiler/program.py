@@ -1134,7 +1134,7 @@ def static_maybe(t: Node) -> bool:
         return static_maybe(t.kids[0])
     if k == "boolop":
         return static_maybe(t.kids[0]) or static_maybe(t.kids[1])
-    if k == "name" or k == "matchseq" or k == "matchclass" or k == "True" or k == "False" or k == "None" or k == "int" or k == "str":
+    if k == "name" or k == "matchseq" or k == "matchclass" or k == "matchmap" or k == "matchkey" or k == "True" or k == "False" or k == "None" or k == "int" or k == "str":
         return True
     if k == "call" and len(t.kids) > 0 and t.kids[0].kind == "name":
         f = t.kids[0].s
