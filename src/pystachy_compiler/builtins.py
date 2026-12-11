@@ -3440,6 +3440,10 @@ def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> 
                 i += 1
                 continue
             v = self.big_opt_narrow(v)  # (a builtin method's int | None holds a 64-bit int: bigints.py)
+            if base == "list" and p == "*T" and i == 0 and v.t == "dyn" and T != "dyn" and self.list_id_kind(o.t) == 0 and m in ["index", "count", "remove"] and len(args) <= (3 if m == "index" else 1) and not any(a.kind in ["kw", "starred", "dstar"] for a in args):
+                # an object value that its expression's typing leaves as it is (a call's result,
+                # resultsoft): compared with each item, as list_object_method compares a read of one
+                return self.list_object_search(o, v, m, args[1:])
             if self.list_id_kind(o.t) != 0 and p == "*T" and v.t == "dyn" and m in ["index", "count", "remove"]:
                 # Searches compare the original query; narrowing it would discard wide ints
                 # and reject other types before their __eq__ can run. Bounds still evaluate here.

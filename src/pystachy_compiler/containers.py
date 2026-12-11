@@ -162,15 +162,21 @@ def gen_list_object_method(self, o: Val, m: str, args: list[Node]) -> Val:
     x = self.expr(args[0], "")
     if x.t != "dyn":
         x = self.dyn_box(x)
+    return self.list_object_search(o, x, m, args[1:])
+
+
+def gen_list_object_search(self, o: Val, x: Val, m: str, rest: list[Node]) -> Val:
+    # list_object_method's search for x, an Any value already evaluated: also the general path's,
+    # where a call's result is one (builtins.py), with rest the bounds to evaluate after it
     bounds: list[Val] = []
     asked: list[int] = []
-    for j in range(1, len(args)):
-        b = self.expr(args[j], "int")
+    for j in range(len(rest)):
+        b = self.expr(rest[j], "int")
         if b.t == "dyn" or b.t in self.classes:
             asked.append(len(bounds))
             bounds.append(b)
         else:
-            bounds.append(self.coerce(self.as_int(b), "int", f"argument {j + 1} of list.index()"))
+            bounds.append(self.coerce(self.as_int(b), "int", f"argument {j + 2} of list.index()"))
     for j in asked:
         bounds[j] = self.method_index(bounds[j], "", "TypeError: slice indices must be integers or have an __index__ method")
     span = [Val("0", "int"), Val("9223372036854775807", "int")]
