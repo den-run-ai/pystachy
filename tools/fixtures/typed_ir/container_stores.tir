@@ -1,0 +1,273 @@
+; What a runtime call stores into its receiver, or gives back for one of its values, is the
+; receiver's: a dict's key K or value V, a set's or list's item T (utils.container_store_error,
+; specs.CONTAINER_STORES). The call's instance of its signature binds these variables from its
+; other operands before its receiver (rt_instance_error), so it does not compare them with what
+; the receiver holds. Each function with an expected error breaks the rule for one call; those
+; without one verify. tools/test_typed_ir_text.py removes the check to see them fail. Check with
+;   python3 tools/typed_ir_text.py verify tools/fixtures/typed_ir/container_stores.tir
+
+module version=3 {
+  class Stack tag=1 fields=[" class":int items:list[int]]
+}
+
+; ---- a list write, which list_write_error checks, and a read whose result only the receiver binds
+
+function @list_append_of_an_unboxed_member(xs: list[union[Stack,list[int]]], s: Stack) -> None {
+entry:
+  %t1 = slot.pack(Stack %a1) : *Stack
+  ; expected-error {{native list write operand 1 needs *union[Stack,list[int]], got *Stack}}
+  rt entry=list.append (list[union[Stack,list[int]]] %a0, *Stack %t1) : None
+  ret.none
+}
+
+function @dict_getitem_read_as_a_member(d: dict[str,union[Stack,list[int]]], k: str) -> Stack {
+entry:
+  %t1 = slot.pack(str %a1) : *str
+  ; expected-error {{rt dict.getitem result needs *union[Stack,list[int]], got *Stack}}
+  %t2 = rt entry=dict.getitem (dict[str,union[Stack,list[int]]] %a0, *str %t1) : *Stack
+  %t3 = slot.unpack(*Stack %t2) : Stack
+  ret(Stack %t3)
+}
+
+; ---- keys and values a call stores
+
+function @dict_set_of_an_unboxed_member(d: dict[str,union[Stack,list[int]]], k: str, s: Stack) -> None {
+entry:
+  %t1 = slot.pack(str %a1) : *str
+  %t2 = slot.pack(Stack %a2) : *Stack
+  ; expected-error {{rt dict.set operand 2 needs *union[Stack,list[int]], got *Stack}}
+  rt entry=dict.set (dict[str,union[Stack,list[int]]] %a0, *str %t1, *Stack %t2) : None
+  ret.none
+}
+
+function @dict_set_of_a_float_key_into_a_dict_of_str_keys(d: dict[str,str], x: float) -> None {
+entry:
+  %t1 = slot.pack(float %a1) : *float
+  ; expected-error {{rt dict.set operand 1 needs *str, got *float}}
+  rt entry=dict.set (dict[str,str] %a0, *float %t1, *float %t1) : None
+  ret.none
+}
+
+function @dict_set_of_a_key_that_may_be_none(d: dict[str,int], k: opt[str], n: int) -> None {
+entry:
+  %t1 = slot.pack(opt[str] %a1) : *opt[str]
+  %t2 = slot.pack(int %a2) : *int
+  ; expected-error {{rt dict.set operand 1 needs *str, got *opt[str]}}
+  rt entry=dict.set (dict[str,int] %a0, *opt[str] %t1, *int %t2) : None
+  ret.none
+}
+
+function @dict_set_into_a_dict_that_may_be_none(d: opt[dict[str,list[int]]], k: str) -> None {
+entry:
+  %t1 = slot.pack(str %a1) : *str
+  ; expected-error {{rt dict.set operand 2 needs *list[int], got *str}}
+  rt entry=dict.set (opt[dict[str,list[int]]] %a0, *str %t1, *str %t1) : None
+  ret.none
+}
+
+function @dict_entry_set_of_an_unboxed_member(d: dict[str,union[Stack,list[int]]], e: int, s: Stack) -> None {
+entry:
+  %t1 = slot.pack(Stack %a2) : *Stack
+  ; expected-error {{rt dict.entry_set operand 2 needs *union[Stack,list[int]], got *Stack}}
+  rt entry=dict.entry_set (dict[str,union[Stack,list[int]]] %a0, int %a1, *Stack %t1) : None
+  ret.none
+}
+
+function @dict_setdefault_of_an_unboxed_member(d: dict[str,union[Stack,list[int]]], k: str, s: Stack) -> Stack {
+entry:
+  %t1 = slot.pack(str %a1) : *str
+  %t2 = slot.pack(Stack %a2) : *Stack
+  ; expected-error {{rt dict.setdefault operand 2 needs *union[Stack,list[int]], got *Stack}}
+  %t3 = rt entry=dict.setdefault (dict[str,union[Stack,list[int]]] %a0, *str %t1, *Stack %t2) : *Stack
+  %t4 = slot.unpack(*Stack %t3) : Stack
+  ret(Stack %t4)
+}
+
+function @dict_setdefault_of_a_default_that_may_be_none(d: dict[str,str], k: str, v: opt[str]) -> None {
+entry:
+  %t1 = slot.pack(str %a1) : *str
+  %t2 = slot.pack(opt[str] %a2) : *opt[str]
+  ; expected-error {{rt dict.setdefault operand 2 needs *str, got *opt[str]}}
+  %t3 = rt entry=dict.setdefault (dict[str,str] %a0, *str %t1, *opt[str] %t2) : *opt[str]
+  ret.none
+}
+
+function @dict_bkey_setdefault_of_a_str_into_a_dict_of_ints(d: dict[int,int], lo: int, m: %ptr, s: str) -> None {
+entry:
+  %t1 = slot.pack(str %a3) : *str
+  ; expected-error {{rt dict.bkey_setdefault operand 3 needs *int, got *str}}
+  %t2 = rt entry=dict.bkey_setdefault (dict[int,int] %a0, int %a1, %ptr %a2, *str %t1) : *str
+  ret.none
+}
+
+function @dict_set_big_of_a_float_key(d: dict[str,int], x: float, lo: int, m: %ptr) -> None {
+entry:
+  %t1 = slot.pack(float %a1) : *float
+  ; expected-error {{rt dict.set_big operand 1 needs *str, got *float}}
+  rt entry=dict.set_big (dict[str,int] %a0, *float %t1, int %a2, %ptr %a3) : None
+  ret.none
+}
+
+function @dict_big_setdefault_of_a_float_key(d: dict[str,int], x: float, lo: int, m: %ptr) -> None {
+entry:
+  %t1 = slot.pack(float %a1) : *float
+  ; expected-error {{rt dict.big_setdefault operand 1 needs *str, got *float}}
+  %t2 = rt entry=dict.big_setdefault (dict[str,int] %a0, *float %t1, int %a2, %ptr %a3) : int+
+  ret.none
+}
+
+function @set_add_of_a_str_into_a_set_of_ints(s: set[int], x: str) -> None {
+entry:
+  %t1 = slot.pack(str %a1) : *str
+  ; expected-error {{rt set.add operand 1 needs *int, got *str}}
+  rt entry=set.add (set[int] %a0, *str %t1) : None
+  ret.none
+}
+
+function @set_add_into_a_set_that_may_be_none(s: opt[set[int]], x: str) -> None {
+entry:
+  %t1 = slot.pack(str %a1) : *str
+  ; expected-error {{rt set.add operand 1 needs *int, got *str}}
+  rt entry=set.add (opt[set[int]] %a0, *str %t1) : None
+  ret.none
+}
+
+; ---- defaults a lookup gives back for a value: V, or None where V's None is null
+
+function @dict_get_read_as_a_member_through_its_default(d: dict[str,union[Stack,list[int]]], k: str, s: Stack) -> Stack {
+entry:
+  %t1 = slot.pack(str %a1) : *str
+  %t2 = slot.pack(Stack %a2) : *Stack
+  ; expected-error {{rt dict.get operand 2 needs *union[Stack,list[int]], got *Stack}}
+  %t3 = rt entry=dict.get (dict[str,union[Stack,list[int]]] %a0, *str %t1, *Stack %t2) : *Stack
+  %t4 = slot.unpack(*Stack %t3) : Stack
+  ret(Stack %t4)
+}
+
+function @dict_get_of_a_default_none_where_none_is_null(d: dict[str,str], k: str, v: opt[str]) -> opt[str] {
+entry:
+  %t1 = slot.pack(str %a1) : *str
+  %t2 = slot.pack(opt[str] %a2) : *opt[str]
+  %t3 = rt entry=dict.get (dict[str,str] %a0, *str %t1, *opt[str] %t2) : *opt[str]
+  %t4 = slot.unpack(*opt[str] %t3) : opt[str]
+  ret(opt[str] %t4)
+}
+
+function @dict_get_of_a_default_none_where_none_is_a_box(d: dict[str,int], k: str, v: opt[int]) -> None {
+entry:
+  %t1 = slot.pack(str %a1) : *str
+  %t2 = slot.pack(opt[int] %a2) : *opt[int]
+  ; expected-error {{rt dict.get operand 2 needs *int, got *opt[int]}}
+  %t3 = rt entry=dict.get (dict[str,int] %a0, *str %t1, *opt[int] %t2) : *opt[int]
+  ret.none
+}
+
+function @dict_pop_default_of_a_float_into_a_dict_of_strs(d: dict[str,str], k: str, x: float) -> None {
+entry:
+  %t1 = slot.pack(str %a1) : *str
+  %t2 = slot.pack(float %a2) : *float
+  ; expected-error {{rt dict.pop_default operand 2 needs *str, got *float}}
+  %t3 = rt entry=dict.pop_default (dict[str,str] %a0, *str %t1, *float %t2) : *float
+  ret.none
+}
+
+function @dict_bkey_get_of_a_float_into_a_dict_of_strs(d: dict[int,str], lo: int, m: %ptr, x: float) -> None {
+entry:
+  %t1 = slot.pack(float %a3) : *float
+  ; expected-error {{rt dict.bkey_get operand 3 needs *str, got *float}}
+  %t2 = rt entry=dict.bkey_get (dict[int,str] %a0, int %a1, %ptr %a2, *float %t1) : *float
+  ret.none
+}
+
+function @dict_bkey_pop_default_of_a_float_into_a_dict_of_strs(d: dict[int,str], lo: int, m: %ptr, x: float) -> None {
+entry:
+  %t1 = slot.pack(float %a3) : *float
+  ; expected-error {{rt dict.bkey_pop_default operand 3 needs *str, got *float}}
+  %t2 = rt entry=dict.bkey_pop_default (dict[int,str] %a0, int %a1, %ptr %a2, *float %t1) : *float
+  ret.none
+}
+
+function @dict_getbox_of_a_float_box_into_a_dict_of_ints(d: dict[str,int], k: str, x: opt[float]) -> None {
+entry:
+  %t1 = slot.pack(str %a1) : *str
+  %t2 = slot.pack(opt[float] %a2) : *opt[float]
+  ; expected-error {{rt dict.getbox operand 2 needs *opt[int], got *opt[float]}}
+  %t3 = rt entry=dict.getbox (dict[str,int] %a0, *str %t1, *opt[float] %t2) : *opt[float]
+  ret.none
+}
+
+function @dict_popbox_of_a_float_box_into_a_dict_of_ints(d: dict[str,int], k: str, x: opt[float]) -> None {
+entry:
+  %t1 = slot.pack(str %a1) : *str
+  %t2 = slot.pack(opt[float] %a2) : *opt[float]
+  ; expected-error {{rt dict.popbox operand 2 needs *opt[int], got *opt[float]}}
+  %t3 = rt entry=dict.popbox (dict[str,int] %a0, *str %t1, *opt[float] %t2) : *opt[float]
+  ret.none
+}
+
+function @dict_bkey_getbox_of_a_float_box_into_a_dict_of_ints(d: dict[int,int], lo: int, m: %ptr, x: opt[float]) -> None {
+entry:
+  %t1 = slot.pack(opt[float] %a3) : *opt[float]
+  ; expected-error {{rt dict.bkey_getbox operand 3 needs *opt[int], got *opt[float]}}
+  %t2 = rt entry=dict.bkey_getbox (dict[int,int] %a0, int %a1, %ptr %a2, *opt[float] %t1) : *opt[float]
+  ret.none
+}
+
+function @dict_bkey_popbox_of_a_float_box_into_a_dict_of_ints(d: dict[int,int], lo: int, m: %ptr, x: opt[float]) -> None {
+entry:
+  %t1 = slot.pack(opt[float] %a3) : *opt[float]
+  ; expected-error {{rt dict.bkey_popbox operand 3 needs *opt[int], got *opt[float]}}
+  %t2 = rt entry=dict.bkey_popbox (dict[int,int] %a0, int %a1, %ptr %a2, *opt[float] %t1) : *opt[float]
+  ret.none
+}
+
+; ---- lists whose items a call copies in: T, or T but None where None is null (Gen.none_extend)
+
+function @list_extend_by_a_list_of_unboxed_members(xs: list[union[Stack,list[int]]], ys: list[Stack]) -> None {
+entry:
+  ; expected-error {{rt list.extend operand 1 needs list[union[Stack,list[int]]], got list[Stack]}}
+  rt entry=list.extend (list[union[Stack,list[int]]] %a0, list[Stack] %a1) : None
+  ret.none
+}
+
+function @list_extend_by_a_list_of_its_items(xs: list[str], ys: list[str]) -> None {
+entry:
+  rt entry=list.extend (list[str] %a0, list[str] %a1) : None
+  ret.none
+}
+
+function @list_extend_of_a_list_of_none_so_far_by_strs(xs: list[opt[str]], ys: list[str]) -> None {
+entry:
+  rt entry=list.extend (list[opt[str]] %a0, list[str] %a1) : None
+  ret.none
+}
+
+function @list_extend_of_a_list_of_int_boxes_by_ints(xs: list[opt[int]], ys: list[int]) -> None {
+entry:
+  ; expected-error {{rt list.extend operand 1 needs list[opt[int]], got list[int]}}
+  rt entry=list.extend (list[opt[int]] %a0, list[int] %a1) : None
+  ret.none
+}
+
+function @set_update_list_of_strs_into_a_set_of_ints(s: set[int], xs: list[str]) -> None {
+entry:
+  ; expected-error {{rt set.update_list operand 1 needs list[int], got list[str]}}
+  rt entry=set.update_list (set[int] %a0, list[str] %a1) : None
+  ret.none
+}
+
+; ---- what claims no type: an opaque slot, and an empty container's placeholder
+
+function @dict_set_of_an_opaque_slot(d: dict[str,int], k: str, w: %slot) -> None {
+entry:
+  %t1 = slot.pack(str %a1) : *str
+  rt entry=dict.set (dict[str,int] %a0, *str %t1, %slot %a2) : None
+  ret.none
+}
+
+function @dict_set_into_an_empty_dict_of_undecided_items(d: dict[?,?], k: str) -> None {
+entry:
+  %t1 = slot.pack(str %a1) : *str
+  rt entry=dict.set (dict[?,?] %a0, *str %t1, *str %t1) : None
+  ret.none
+}

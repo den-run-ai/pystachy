@@ -464,6 +464,7 @@ def gen_sitems(self, v: Val, et: str, what: str, mode: str = "") -> Val:
         v = Val(self.rt("pys_bytes_list", "ptr", [f"ptr {v.v}"]), "list[int]")
     elif v.t == "tuple[]" and et != "":
         v = Val(self.as_list(v, "set").v, self.ctype("list", [et]))  # (() has no item to type: the elements wanted)
+        self.decide_value(v, v.t)  # (its list's type, as list(()) decides it: a set's update_list takes its elements)
     elif not is_set(v.t) and not is_dict(v.t):
         v = self.as_list(v, "set")
     if not is_set(v.t) and not is_dict(v.t) and not is_list(v.t):

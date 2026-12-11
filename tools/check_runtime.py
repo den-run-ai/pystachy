@@ -7,9 +7,9 @@ disagrees with its entry is an internal error. This tool checks the table itself
   - signatures: each entry's declare line has the result and parameter types of the function
     clang compiles runtime.c to (LLVM IR at -O0); a C library function (fabs) is taken from a
     file that includes <math.h>, and llvm-as checks the LLVM intrinsics (llvm.*);
-  - coverage: every runtime function compiler source names (METHODS, CALLS, IRT, FRT, LIST_READS, LIST_WRITES, the "pys_..."
-    strings of its source, the file attributes Gen.expr names as pys_file_<attribute> and the
-    __pys_repr_enter/leave builtins) has an entry, and every entry is named;
+  - coverage: every runtime function compiler source names (METHODS, CALLS, IRT, FRT, LIST_READS, LIST_WRITES,
+    CONTAINER_STORES, the "pys_..." strings of its source, the file attributes Gen.expr names as
+    pys_file_<attribute> and the __pys_repr_enter/leave builtins) has an entry, and every entry is named;
   - exceptions: the builtin exception classes the compiler knows (EXCBASES) are this Python's,
     with the same bases; every builtin exception class of this Python is one of them, and so is
     every class a raise statement accepts (EXCEPTIONS);
@@ -718,7 +718,7 @@ assert cycle({"h": {"rt:g"}, "rt:g": {"g"}, "g": {"h"}}, "g", {"rt:g"}) == ["g",
 def main():
     verbose = "-v" in sys.argv[1:]
     pys = load_compiler()
-    from src.pystachy_compiler.specs import LIST_READS, LIST_WRITES
+    from src.pystachy_compiler.specs import CONTAINER_STORES, LIST_READS, LIST_WRITES
     rt = pys.RUNTIME
     bad = []
     note = []
@@ -892,7 +892,7 @@ def main():
     for key in pys.METHODS:
         named.add("pys_" + key.replace(".", "_"))
     # Typed list builders select registry keys instead of spelling symbols.
-    for table, keys in (("LIST_READS", LIST_READS), ("LIST_WRITES", LIST_WRITES)):
+    for table, keys in (("LIST_READS", LIST_READS), ("LIST_WRITES", LIST_WRITES), ("CONTAINER_STORES", CONTAINER_STORES)):
         for key in keys:
             if key not in rt:
                 bad.append(f"{key}: {table} has no RUNTIME signature")

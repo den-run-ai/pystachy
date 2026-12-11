@@ -518,11 +518,14 @@ that reads a value that claims no type (`%slot`, `%ptr`) reads it at that type. 
 `PYSTACHY_IRCHECK=1` the verifier binds the operands in the same order and the result last, so
 that what they bind checks it, and requires one type for each variable and the signature's LLVM
 types (`rt_instance_error`); each operand then reads its value at its type or by a view. The
-receiver binds only what the other operands leave, so an item or a container that a call writes
-into it is checked against its items only for lists (`list_write_error`). A comparison's
-operands are `*T` and `*U`, and another container than the receiver is `U`, as they need not
-share a type. A variable still stands for any type where nothing binds it and in the rt ops that
-a pass adds later (`dictfuse`'s lookups, the operands of `unionslots`' boxes). An empty
+receiver binds only what the other operands leave, so what a call writes into it is checked
+apart: a list write's item (`list_write_error`), and by `CONTAINER_STORES` a key, value or item
+that `dict.set`, `setdefault` or `set.add` stores, a default that `get` or `pop` gives back for
+a value (also None where the value's None is null) and a list whose items `list.extend` or
+`set.update_list` copies in (`container_store_error`). A comparison's operands are `*T` and
+`*U`, and another container than the receiver is `U`, as they need not share a type. A variable
+still stands for any type where nothing binds it and in the rt ops that a pass adds later
+(`dictfuse`'s lookups, the operands of `unionslots`' boxes). An empty
 container's placeholder (`list[?]`) takes the type that the frontend decided for it
 (`Gen.decide_hole`, `Gen.settle`), which then binds the variables of the calls that read it:
 the `*V` of `d["a"] = 1` on a new dict is `*int`. A runtime function that may return what its
@@ -1243,8 +1246,9 @@ decides a fixed tuple's slots while its function is printed.
 - `tools/typed_ir_text.py verify tools/fixtures/typed_ir/invalid.tir` holds the verifier to
   the error each function of the file expects, `classes.tir` holds the verifier's class view
   to the classes its module declares, `fields.tir` its `field.addr` rule to their structs
-  (see [text form](#text-form)), `structure.tir` its [control-flow](#control-flow) rules and
-  `definitions.tir` its SSA rules.
+  (see [text form](#text-form)), `structure.tir` its [control-flow](#control-flow) rules,
+  `definitions.tir` its SSA rules and `container_stores.tir` what a
+  [runtime call](#runtime-calls) stores into its receiver.
 - `tools/test_typed_ir_compile.py` (in `make check-fast`) prints a sample of programs' modules,
   verifies and compiles them from text and requires the compiler's LLVM byte for byte, and a
   module whose text breaks a verifier rule is not lowered;
