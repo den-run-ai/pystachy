@@ -232,11 +232,11 @@ def pattern_test(pattern: Node, subject: Node, counter: list[int], captures: dic
         for i in range(len(keys)):
             parts.append(pattern_test(pattern.kids[2 * i + 1], held[i], counter, captures))
         if pattern.s != "":
-            rest = captures[pattern.s]
+            rest_name = captures[pattern.s]
             copy = mk("call", "", line, [mk("attr", "copy", line, [clone(subject)])])
-            parts.append(mk("matchbind", "", line, [mk("walrus", rest, line, [copy])]))
+            parts.append(mk("matchbind", "", line, [mk("walrus", rest_name, line, [copy])]))
             for key in keys:
-                parts.append(mk("matchbind", "", line, [mk("call", "", line, [mk("attr", "pop", line, [made_var(rest, line)]), clone(key)])]))
+                parts.append(mk("matchbind", "", line, [mk("call", "", line, [mk("attr", "pop", line, [made_var(rest_name, line)]), clone(key)])]))
         return conjunction(parts, line)
     return mk("matchunsupported", unsupported_reason(pattern) if k == "pmap" else "unsupported pattern", line, [])
 
