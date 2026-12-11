@@ -1,0 +1,9 @@
+no
+False
+getattr __bool__
+yes
+True
+getattr __bool__
+no
+False
+[exit 0]
