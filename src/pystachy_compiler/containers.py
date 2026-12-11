@@ -133,6 +133,164 @@ def gen_list_find(self, o: Val, v: Val, method: str, start: str = "", stop: str 
     return Val("null", "None") if method == "remove" else Val(r, "int")
 
 
+def object_read(self, n: Node) -> bool:
+    # Is n a read of an object value whose type is known without compiling it: a variable or a
+    # field of one declared object, or an item of a list or a value of a dict of objects there.
+    # (Compiling another expression to learn its type might report what the general path's typing
+    # of it does not, or instantiate a template for another return type: a call takes that path)
+    if n.kind == "name" or n.kind == "attr":
+        return self.probe_type(n) == "dyn"
+    if n.kind == "index" and len(n.kids) == 2 and (n.kids[0].kind == "name" or n.kids[0].kind == "attr"):
+        t = self.probe_type(n.kids[0])
+        return (is_list(t) and elem(t) == "dyn") or (is_dict(t) and targs(t)[1] == "dyn")
+    return False
+
+
+SEARCH_SCALARS = ["int", "float", "bool", "str", "None"]
+
+
+def search_scalar(t: str) -> bool:
+    # is t an int, a float, a bool, a str, None, or a union of these: an item type whose values
+    # titem_eq compares with an Any value as CPython compares them (list_object_searchable)
+    ms = (["None"] if is_opt(t) else []) + (umembers(unopt(t)) if is_union(unopt(t)) else [unopt(t)])
+    return all(m in SEARCH_SCALARS for m in ms)
+
+
+def gen_list_object_searchable(self, t: str) -> bool:
+    # may a search of list type t compare its items with an Any value in turn (list_scan): items of
+    # a search_scalar type, or fixed tuples of them, in a list that does not track identity, where
+    # no module opts in to promoting ints (whose lists may hold ints past 64 bits). The value is
+    # converted to any other item type (bytes, a set, a dict, a nested list, a class's object), as
+    # before: an Any value does not yet compare with each of those as CPython does, and a search
+    # would miss an item that CPython finds equal (#2052)
+    if not is_list(t) or elem(t) == "dyn" or self.list_id_kind(t) != 0 or int_lists():
+        return False
+    e = elem(t)
+    if is_tuple(e):
+        return len(targs(e)) > 0 and all(search_scalar(x) for x in targs(e))
+    return search_scalar(e)
+
+
+def gen_list_object_method(self, o: Val, m: str, args: list[Node]) -> Val:
+    # o.index(x, start, stop), o.count(x) and o.remove(x) of a list o whose items are not Any
+    # values, for x an Any value (an object's storage): its items compared with x in turn
+    # (list_scan). The arguments are evaluated in order, then the bounds converted (an Any value
+    # or an object with __index__ by its index, method_index), and start and stop clamped to the
+    # list's length then, as CPython's list_index_impl clamps them. Val("", "") for any other call,
+    # decided before an argument is evaluated: the general path compiles (or reports) it
+    if m not in ["index", "count", "remove"] or not self.list_object_searchable(o.t):
+        return Val("", "")
+    if len(args) == 0 or len(args) > (3 if m == "index" else 1) or any(a.kind in ["kw", "starred", "dstar"] for a in args):
+        return Val("", "")
+    if not object_read(self, args[0]):
+        return Val("", "")
+    x = self.expr(args[0], "")
+    if x.t != "dyn":
+        x = self.dyn_box(x)
+    return self.list_object_search(o, x, m, args[1:])
+
+
+def gen_list_object_search(self, o: Val, x: Val, m: str, rest: list[Node]) -> Val:
+    # list_object_method's search for x, an Any value already evaluated: also the general path's,
+    # where a call's result is one (builtins.py), with rest the bounds to evaluate after it. x is
+    # checked first, as its conversion was (search_check)
+    self.search_check(o, x)
+    bounds: list[Val] = []
+    asked: list[int] = []
+    for j in range(len(rest)):
+        b = self.expr(rest[j], "int")
+        if b.t == "dyn" or b.t in self.classes:
+            asked.append(len(bounds))
+            bounds.append(b)
+        else:
+            bounds.append(self.coerce(self.as_int(b), "int", f"argument {j + 2} of list.index()"))
+    for j in asked:
+        bounds[j] = self.method_index(bounds[j], "", "TypeError: slice indices must be integers or have an __index__ method")
+    span = [Val("0", "int"), Val("9223372036854775807", "int")]
+    if len(bounds) > 0:
+        size = Val(self.list_len(o), "int")
+        for j in range(len(bounds)):
+            b = bounds[j]
+            adjusted = Val(self.scalar('add', [b, size]), "int")
+            b = Val(self.select(self.num_cmp('<', b, Val('0', "int")).v, adjusted, b), "int")
+            span[j] = Val(self.select(self.num_cmp('<', b, Val('0', "int")).v, Val('0', "int"), b), "int")
+    return self.list_scan(o, x, span, m)
+
+
+def gen_search_check(self, o: Val, x: Val) -> None:
+    # list_scan compares x, an Any value, with each item of list o only where x is None, a bool, an
+    # int, a float, a str or a tuple of these, whose hash agrees with ==: a dict's keys() or items()
+    # kept in a variable is a list, where CPython hashes x. Another value (a class's object, a list,
+    # a tuple holding one) raises the TypeError its conversion to the item type raised (#2052). Of
+    # at most 64 boxes, or the item type's count where a tuple has more: any value that converted
+    # to the item type, whose shape it has, is still compared with each item
+    e = elem(o.t)
+    most = max(64, 1 + len(targs(e))) if is_tuple(e) else 64
+    self.rt("pys_dyn_search_check", "void", [f"ptr {x.v}", f"ptr {self.sconst(typestr(e))}", f"i64 {most}"])
+
+
+def gen_list_scan(self, o: Val, x: Val, span: list[Val], m: str) -> Val:
+    # x in o ("in"), o.index(x, start, stop), o.count(x) and o.remove(x) of a list o whose items
+    # are not Any values, for x an Any value (an object's storage), as CPython's list_contains,
+    # list_index_impl, list_count and list_remove: each item in turn from span[0], while below
+    # span[1] (start and stop, clamped where the method begins) and the list's length, read again
+    # after each comparison, which may run an __eq__ that changes the list; compared as titem_eq
+    # compares a tuple's item (item is x, or item == x). x is not converted to the item type:
+    # it may hold a value of another type, which may still equal an item (#2052)
+    index = self.alloca("int", "")
+    count = self.alloca("int", "")
+    self.mstore('int', span[0].v, index)
+    self.mstore('int', '0', count)
+    cond = self.label()
+    inside = self.label()
+    body = self.label()
+    hit = self.label()
+    step = self.label()
+    done = self.label()
+    end = self.label()
+    self.br(cond)
+    self.place(cond)
+    vi = self.mload('int', index)
+    self.cbr(self.num_cmp('<', Val(vi, "int"), span[1]).v, inside, done)
+    self.place(inside)
+    self.cbr(self.num_cmp('<', Val(vi, "int"), Val(self.list_len(o), "int")).v, body, done)
+    self.place(body)
+    item = self.list_item(o, Val(vi, "int"))
+    matched = self.titem_eq(item, x, hit, None, "")
+    self.br(step)
+    if matched:
+        self.place(hit)
+        self.mstore('int', self.scalar('add', [Val(self.mload('int', count), 'int'), Val('1', 'int')]), count)
+        self.br(step if m == "count" else end)
+    self.place(step)
+    self.mstore('int', self.scalar('add', [Val(vi, 'int'), Val('1', 'int')]), index)
+    self.br(cond)
+    self.place(done)
+    if m == "index":
+        # (CPython's "%R is not in list": x's repr, which may run its class's __repr__)
+        msg = self.rt("pys_str_add", "ptr", [f"ptr {self.dyn_repr(x).v}", f"ptr {self.sconst(' is not in list')}"])
+        self.raise_("ValueError", msg)
+    elif m == "remove":
+        self.raise_("ValueError", self.sconst("list.remove(x): x not in list"))
+    else:
+        self.br(end)
+    self.place(end)
+    i = Val(self.mload('int', index), "int")
+    if m == "in":
+        return self.num_cmp('!=', Val(self.mload('int', count), "int"), Val("0", "int"))  # (1 where an item matched)
+    if m == "remove":
+        # (an __eq__ that shrank the list past the item deletes nothing, as CPython's list_ass_slice)
+        rm = self.label()
+        out = self.label()
+        self.cbr(self.num_cmp('<', i, Val(self.list_len(o), "int")).v, rm, out)
+        self.place(rm)
+        self.rt("pys_list_del", "void", [f"ptr {o.v}", f"i64 {i.v}"])
+        self.br(out)
+        self.place(out)
+        return Val("null", "None")
+    return i if m == "index" else Val(self.mload('int', count), "int")
+
+
 def repr_name(c: str) -> str:
     # the name object.__repr__ shows for an object of class c: <__main__.Name object at 0x...>,
     # <module.Name object at 0x...>, of the module CPython's type names (<ast.Constant ...>), and
