@@ -158,12 +158,12 @@ def search_scalar(t: str) -> bool:
 
 def gen_list_object_searchable(self, t: str) -> bool:
     # may a search of list type t compare its items with an Any value in turn (list_scan): items of
-    # a search_scalar type, or fixed tuples of them, in a list that does not track identity, where
-    # no module opts in to promoting ints (whose lists may hold ints past 64 bits). The value is
-    # converted to any other item type (bytes, a set, a dict, a nested list, a class's object), as
-    # before: an Any value does not yet compare with each of those as CPython does, and a search
-    # would miss an item that CPython finds equal (#2052)
-    if not is_list(t) or elem(t) == "dyn" or self.list_id_kind(t) != 0 or int_lists():
+    # a search_scalar type, or fixed tuples of them, in a list that does not track identity (an int
+    # past 64 bits in a list of promoting ints is read as one: list_item). The value is converted
+    # to any other item type (bytes, a set, a dict, a nested list, a class's object), as before:
+    # an Any value does not yet compare with each of those as CPython does, and a search would
+    # miss an item that CPython finds equal (#2052)
+    if not is_list(t) or elem(t) == "dyn" or self.list_id_kind(t) != 0:
         return False
     e = elem(t)
     if is_tuple(e):
