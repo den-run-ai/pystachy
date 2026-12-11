@@ -1,0 +1,15 @@
+int ValueError slice step cannot be zero
+str ValueError slice step cannot be zero
+bytes slice step cannot be zero
+range slice step cannot be zero
+self slice step cannot be zero
+iterable slice step cannot be zero
+values read
+call slice step cannot be zero
+del slice step cannot be zero
+1 TypeError can assign only bytes, buffers, or iterables of ints in range(0, 256)
+2 TypeError can assign only bytes, buffers, or iterables of ints in range(0, 256)
+-1 TypeError can assign only bytes, buffers, or iterables of ints in range(0, 256)
+iterated
+bytearray(b'\x01b\x02d') bytearray(b'abcd')
+[exit 0]

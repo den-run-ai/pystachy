@@ -98,6 +98,9 @@ class bytearray:
         return r
 
     def _setslice(self, lo: int | None, hi: int | None, st: int | None, value) -> None:
+        if st == 0:
+            # (CPython reads the slice before the value, which it converts only after)
+            raise ValueError("slice step cannot be zero")
         if isinstance(value, int) or isinstance(value, str):
             raise TypeError("can assign only bytes, buffers, or iterables of ints in range(0, 256)")
         src = _items(value)  # (a copy where value is this bytearray)
