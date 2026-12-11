@@ -11,6 +11,7 @@ from src.pystachy_compiler.analysis import (
     chk_names,
     closure_free,
     deleted,
+    genexp_walrus,
     globals_in,
     lambda_def,
     lambda_flags,
@@ -377,12 +378,14 @@ def gen_deco_callee(self, x: Node, mod: str) -> Node:
 
 def gen_cellvars(self, f: FnInfo, body: list[Node]) -> list[str]:
     # the variables of function f that the defs and lambdas in it take (closure_free): its
-    # parameters and the names it binds, but those it declares global or nonlocal
+    # parameters and the names it binds, but those it declares global or nonlocal; and those that
+    # := in a generator expression made a value assigns (genexp_cells), whose closure takes them
     ds: list[Node] = []
     for st in body:
         nested_defs(st, ds)
+    wal = self.genexp_cells(f, body)
     out: list[str] = []
-    if len(ds) == 0:
+    if len(ds) == 0 and len(wal) == 0:
         return out
     loc: dict[str, bool] = {}
     for p in f.params:
@@ -395,7 +398,23 @@ def gen_cellvars(self, f: FnInfo, body: list[Node]) -> list[str]:
         for x in free:
             if x in loc and x not in decl and x not in out:
                 out.append(x)
+    for x in wal:
+        if x in loc and x not in decl and x not in out:
+            out.append(x)
     return out
+
+def gen_genexp_cells(self, f: FnInfo, body: list[Node]) -> list[str]:
+    # the variables of function f that := in a generator expression of its body assigns, where
+    # that expression is a generator made a value that f reads the variable beside: an earlier
+    # pass found it (genexp_value's "|:=" fact), so f keeps it in a cell, which the generator's
+    # closure assigns when it runs, as CPython's does (#2070)
+    found: dict[str, bool] = {}
+    for st in body:
+        genexp_walrus(st, found)
+    if len(found) == 0:
+        return []
+    own = self.fnkey(f) + "|:="
+    return [x for x in found if self.hint(own + x) != ""]
 
 def gen_qualname(self, f: FnInfo) -> str:
     # f's __qualname__: a method's is Class.name, a closure's outer.<locals>.name

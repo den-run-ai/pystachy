@@ -369,6 +369,8 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
             nl: dict[str, bool] = {}
             for st in body:
                 nonlocal_decls(st, nl)
+            for cv in self.genexp_cells(f, body):
+                nl[cv] = True  # (a generator expression's closure assigns it: genexp_value)
             for cv in self.cells:
                 if cv in nl:
                     self.nlw[cv] = True
