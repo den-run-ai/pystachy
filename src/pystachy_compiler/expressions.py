@@ -7113,6 +7113,7 @@ def gen_cmp3(self, op: str, a: Val, b: Val, scan: bool = True) -> Val:
             if a.t == "dyn" and scan and self.list_object_searchable(b.t):
                 # (an object's value, of any type: each item compared with it, list_scan; not
                 # where the list is d.keys() or d.items() written in the test, dict_view_has)
+                self.search_check(b, a)
                 found = self.list_scan(b, a, [Val("0", "int"), Val("9223372036854775807", "int")], "in")
                 return found if op == "in" else Val(self.scalar('xor', [found, Val('true', 'bool')]), "bool")
             if a.t != elem(b.t) and (is_list(a.t) or is_dict(a.t) or is_tuple(a.t)) and self.numeric_comparable(a.t, elem(b.t)):

@@ -192,7 +192,9 @@ def gen_list_object_method(self, o: Val, m: str, args: list[Node]) -> Val:
 
 def gen_list_object_search(self, o: Val, x: Val, m: str, rest: list[Node]) -> Val:
     # list_object_method's search for x, an Any value already evaluated: also the general path's,
-    # where a call's result is one (builtins.py), with rest the bounds to evaluate after it
+    # where a call's result is one (builtins.py), with rest the bounds to evaluate after it. x is
+    # checked first, as its conversion was (search_check)
+    self.search_check(o, x)
     bounds: list[Val] = []
     asked: list[int] = []
     for j in range(len(rest)):
@@ -213,6 +215,18 @@ def gen_list_object_search(self, o: Val, x: Val, m: str, rest: list[Node]) -> Va
             b = Val(self.select(self.num_cmp('<', b, Val('0', "int")).v, adjusted, b), "int")
             span[j] = Val(self.select(self.num_cmp('<', b, Val('0', "int")).v, Val('0', "int"), b), "int")
     return self.list_scan(o, x, span, m)
+
+
+def gen_search_check(self, o: Val, x: Val) -> None:
+    # list_scan compares x, an Any value, with each item of list o only where x is None, a bool, an
+    # int, a float, a str or a tuple of these, whose hash agrees with ==: a dict's keys() or items()
+    # kept in a variable is a list, where CPython hashes x. Another value (a class's object, a list,
+    # a tuple holding one) raises the TypeError its conversion to the item type raised (#2052). Of
+    # at most 64 boxes, or the item type's count where a tuple has more: any value that converted
+    # to the item type, whose shape it has, is still compared with each item
+    e = elem(o.t)
+    most = max(64, 1 + len(targs(e))) if is_tuple(e) else 64
+    self.rt("pys_dyn_search_check", "void", [f"ptr {x.v}", f"ptr {self.sconst(typestr(e))}", f"i64 {most}"])
 
 
 def gen_list_scan(self, o: Val, x: Val, span: list[Val], m: str) -> Val:
