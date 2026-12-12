@@ -104,7 +104,7 @@ def gen_list_store(self, o: Val, v: Val, method: str, index: str = "") -> None:
     raw = self.select(self.big_fits([v]), self.big_lo(v), Val("-9223372036854775808", "int")) if v.t == BIG else self.to_slot(v)
     args.append(Val(raw, layout.slot))
     if k != 0:
-        args.extend([self.dyn_box(v), Val(str(k), "int")])
+        args.extend([self.dyn_id_box(v), Val(str(k), "int")])
     self.list_write("list." + method + ("_identity" if k != 0 else ""), args)
 
 
@@ -123,7 +123,7 @@ def gen_list_minmax(self, o: Val, desc: str, maximum: bool) -> Val:
 def gen_list_find(self, o: Val, v: Val, method: str, start: str = "", stop: str = "") -> Val:
     # Queries keep their actual numeric type; coercing a float query to an integer
     # would lose both out-of-range behavior and its object's identity.
-    args = [f"ptr {o.v}", "i64 " + self.to_slot(v), f"ptr {self.dyn_box(v).v}",
+    args = [f"ptr {o.v}", "i64 " + self.to_slot(v), f"ptr {self.dyn_id_box(v).v}",
             f"ptr {self.sconst(self.desc(elem(o.t), '=='))}", f"ptr {self.sconst(self.desc(v.t, '=='))}",
             f"i64 {self.list_id_kind(o.t)}"]
     if method == "index":

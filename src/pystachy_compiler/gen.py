@@ -2529,15 +2529,15 @@ class Gen:
         return dynamic_dyn_xbody(self, c)
 
     def dyn_box(self, v: Val) -> Val:
-        b = dynamic_dyn_box(self, v)
+        return dynamic_dyn_box(self, v)
+
+    def dyn_id_box(self, v: Val) -> Val:
+        b = dynamic_dyn_id_box(self, v)
         if v.t != "dyn" and b.v != v.v:
             # A box made here holds a value of a known type: no isinstance() test is needed for
             # its operations (dyn_object_only)
             self.dyntested[b.v] = True
         return b
-
-    def dyn_id_box(self, v: Val) -> Val:
-        return dynamic_dyn_id_box(self, v)
 
     def json_any(self, name: str, args: list[Node], want: str, resultsoft: bool, policy: bool = True) -> Val | None:
         return dynamic_json_any(self, name, args, want, resultsoft, policy)

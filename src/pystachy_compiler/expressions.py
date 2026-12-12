@@ -4229,7 +4229,7 @@ def gen_numeric_phi(self, result: Val, values: list[Val], edges: list[str]) -> V
                 self.cur = block.label
                 self.term = False
                 last = block.code.pop()
-                box = v.idfrom if v.idfrom != "" else self.dyn_id_held(v).v if v.idslot != "" else self.dyn_box(values[j]).v if values[j].lit and (v.t == "float" or (v.t == "int" and (int(v.v) < -5 or int(v.v) > 256))) else "null"
+                box = v.idfrom if v.idfrom != "" else self.dyn_id_held(v).v if v.idslot != "" else self.dyn_id_box(values[j]).v if values[j].lit and (v.t == "float" or (v.t == "int" and (int(v.v) < -5 or int(v.v) > 256))) else "null"
                 v.idslot = self.alloca("dyn", "")
                 v.idheld = box
                 v.idcounter = self.alloca("int", "")
