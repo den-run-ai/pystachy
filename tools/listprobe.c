@@ -38,6 +38,46 @@ static int atomic(void *p) {
 static void kinds(List *l, int pointer_free) {
   if (atomic(l) || atomic(l->a) != pointer_free) bad("list header/backing allocation kind");
 }
+static void dense_split_capacity(void) {
+  enum { N = 8192 };
+  char data[N + 1];
+  memset(data, ',', N); data[N] = '\0';
+  Str *sep = cstr(","), *text = cstr(data);
+  for (I limit = -1; limit <= N; limit += N + 1) {
+    I before = gc_n;
+    List *parts = pys_str_split(text, sep, limit);
+    if (parts->len != N + 1 || parts->cap != parts->len)
+      bad("dense one-byte split retains spare capacity");
+    if (gc_stress == 1 && gc_n - before != 2)
+      bad("dense empty split did not allocate exactly the header and backing array");
+    kinds(parts, 0);
+    for (I i = 0; i < parts->len; i++)
+      if (((Str *)parts->a[i])->len) bad("dense split empty part");
+  }
+  List *limited = pys_str_split(text, sep, 128);
+  if (limited->len != 129 || limited->cap != 256 || ((Str *)limited->a[128])->len != N - 128)
+    bad("limited split searched or reserved the whole result");
+  for (I gap = 0; gap < 3; gap++) {
+    /* Each sparse window must decline the count, independently of the other
+       two. 128 separators in each populated region -> 257 parts, capacity 512. */
+    memset(data, 'x', N);
+    if (gap != 0) memset(data, ',', 128);
+    if (gap != 1) memset(data + N / 2 - 64, ',', 128);
+    if (gap != 2) memset(data + N - 128, ',', 128);
+    List *mixed = pys_str_split(cstr(data), sep, -1);
+    if (mixed->len != 257 || mixed->cap != 512) bad("sparse split region chose the dense path");
+    kinds(mixed, 0);
+  }
+  /* The samples can all be dense, while nearly the entire input is sparse.
+     Reject the speculative reservation; 192 separators still grow to 256. */
+  Str *pockets = pys_str_mul(cstr("x"), 262144);
+  memset(pockets->s, ',', 64);
+  memset(pockets->s + pockets->len / 2 - 32, ',', 64);
+  memset(pockets->s + pockets->len - 64, ',', 64);
+  List *sparse = pys_str_split(pockets, sep, -1);
+  if (sparse->len != 193 || sparse->cap != 256) bad("three dense pockets reserved sparse split storage");
+  kinds(sparse, 0);
+}
 static void check_empty(List *l) {
   if (l->len || l->cap > 4 || !l->a) bad("empty list retains backing capacity");
 }
@@ -750,6 +790,7 @@ int main(void) {
   operations();
   vacated();
   inline_lists();
+  dense_split_capacity();
   ranges();
   scalar_constants();
   numeric();

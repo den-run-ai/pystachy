@@ -1,0 +1,806 @@
+{
+  "schema": 1,
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.13.16 (main, Oct 14 2026, 01:04:01) [Clang 23.1.3 ]",
+  "compiler": "/workspace/scratch/473d17ce8fe3/pystachy-release/pystachy-v0.8.0-alpha.3-linux-x86_64/libexec/pystachy/pystachy",
+  "compiler_sha256": "14d31c17582df87d40b3ec3b337e3d43c38ed00037c46fdee3adb724754b2755",
+  "compiler_version": "pystachy v0.8.0-alpha.3 (commit 4e26fac55a6c7a1e600ed26008d3b1b2b4bc8de2)",
+  "cpu": 0,
+  "llvm": "/workspace/scratch/ecca426189df/llvm18-local/payload/usr/lib/llvm-18/bin",
+  "source_sha256": "394ac8f5e51f190b47b597d8c978964af4f997a9a37d0b84cb139d483321e5b5",
+  "runner_sha256": "ff2c11435607931968c7d64c3b49eb854d59572541fe5f68c24427131f8df334",
+  "runs": 7,
+  "variants": {
+    "before": {
+      "build_command": [
+        "env",
+        "PYSTACHY_HOME=/workspace/scratch/473d17ce8fe3/pystachy",
+        "PYSTACHY_CACHE=/workspace/scratch/473d17ce8fe3/pystachy-split/build/split-capacity/before/cache",
+        "/workspace/scratch/473d17ce8fe3/pystachy-release/pystachy-v0.8.0-alpha.3-linux-x86_64/libexec/pystachy/pystachy",
+        "build",
+        "/workspace/scratch/473d17ce8fe3/pystachy-split/bench/split_capacity/workload.py",
+        "-O2",
+        "-o",
+        "/workspace/scratch/473d17ce8fe3/pystachy-split/build/split-capacity/before/split"
+      ],
+      "build_wall_s": 0.35242639599891845,
+      "binary_bytes": 164304,
+      "binary_sha256": "d2f76faac2c9cfbacacbed1defd573d095279627453d30610c332e4d57f08311",
+      "counter_build": [
+        "env",
+        "PYSTACHY_CFLAGS=-DPYSTACHY_PROFILE_DATA",
+        "PYSTACHY_HOME=/workspace/scratch/473d17ce8fe3/pystachy",
+        "PYSTACHY_CACHE=/workspace/scratch/473d17ce8fe3/pystachy-split/build/split-capacity/before/cache",
+        "/workspace/scratch/473d17ce8fe3/pystachy-release/pystachy-v0.8.0-alpha.3-linux-x86_64/libexec/pystachy/pystachy",
+        "build",
+        "/workspace/scratch/473d17ce8fe3/pystachy-split/bench/split_capacity/workload.py",
+        "-O2",
+        "-o",
+        "/workspace/scratch/473d17ce8fe3/pystachy-split/build/split-capacity/before/split-counted"
+      ],
+      "counter_sha256": "a1fbca932a0635271fac2ca94b5d02a750a670de4520b6c69ee5c9e1986df38d",
+      "runtime_sha256": {
+        "runtime.c": "19f1d287b8cc3514413a0469bf6d94cc4e7285b920ecdfd9be6097e35fdaf813",
+        "runtime.py": "2efc55601232232b0487a89ed761939370d8ea805c104314660d724cd59a087a"
+      }
+    },
+    "after": {
+      "build_command": [
+        "env",
+        "PYSTACHY_HOME=/workspace/scratch/473d17ce8fe3/pystachy-split",
+        "PYSTACHY_CACHE=/workspace/scratch/473d17ce8fe3/pystachy-split/build/split-capacity/after/cache",
+        "/workspace/scratch/473d17ce8fe3/pystachy-release/pystachy-v0.8.0-alpha.3-linux-x86_64/libexec/pystachy/pystachy",
+        "build",
+        "/workspace/scratch/473d17ce8fe3/pystachy-split/bench/split_capacity/workload.py",
+        "-O2",
+        "-o",
+        "/workspace/scratch/473d17ce8fe3/pystachy-split/build/split-capacity/after/split"
+      ],
+      "build_wall_s": 15.88494475400148,
+      "binary_bytes": 164344,
+      "binary_sha256": "3239bf250dc66f112dfd7f851453719a049e20c5a805e0d982eef22da3ccfea4",
+      "counter_build": [
+        "env",
+        "PYSTACHY_CFLAGS=-DPYSTACHY_PROFILE_DATA",
+        "PYSTACHY_HOME=/workspace/scratch/473d17ce8fe3/pystachy-split",
+        "PYSTACHY_CACHE=/workspace/scratch/473d17ce8fe3/pystachy-split/build/split-capacity/after/cache",
+        "/workspace/scratch/473d17ce8fe3/pystachy-release/pystachy-v0.8.0-alpha.3-linux-x86_64/libexec/pystachy/pystachy",
+        "build",
+        "/workspace/scratch/473d17ce8fe3/pystachy-split/bench/split_capacity/workload.py",
+        "-O2",
+        "-o",
+        "/workspace/scratch/473d17ce8fe3/pystachy-split/build/split-capacity/after/split-counted"
+      ],
+      "counter_sha256": "eeaac40bc1cd7c8e7c3e4e4146f98923093796b57ac765bc0486c25d1820badb",
+      "runtime_sha256": {
+        "runtime.c": "19f1d287b8cc3514413a0469bf6d94cc4e7285b920ecdfd9be6097e35fdaf813",
+        "runtime.py": "4550ec650597e796851a563e554c3c4d1c0a3dd2a655eb0c31836f4718f69928"
+      }
+    }
+  },
+  "cases": {
+    "empty-parts": {
+      "size_parameter": 10000000,
+      "loops": 1,
+      "stdout": "empty-parts 10000001 0 0\n",
+      "variants": {
+        "before": {
+          "time_s": [
+            0.202603773,
+            0.200359911,
+            0.19932364,
+            0.198129671,
+            0.380515375,
+            0.217664445,
+            0.216131906
+          ],
+          "median_s": 0.202603773,
+          "rss_kib": [
+            220544,
+            220544,
+            220544
+          ],
+          "median_rss_kib": 220544,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 35,
+            "c_gc_requested_bytes": 278435937,
+            "c_memcpy_calls": 13,
+            "c_memcpy_requested_bytes": 136,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 4,
+            "gc_peak_heap_bytes": 279068672
+          }
+        },
+        "after": {
+          "time_s": [
+            0.126338456,
+            0.130740188,
+            0.128362501,
+            0.125676893,
+            0.127434901,
+            0.127541504,
+            0.126075226
+          ],
+          "median_s": 0.127434901,
+          "rss_kib": [
+            88980,
+            88960,
+            88960
+          ],
+          "median_rss_kib": 88960,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 14,
+            "c_gc_requested_bytes": 90000552,
+            "c_memcpy_calls": 13,
+            "c_memcpy_requested_bytes": 135,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 1,
+            "gc_peak_heap_bytes": 90398720
+          }
+        }
+      }
+    },
+    "one-byte-parts": {
+      "size_parameter": 5000000,
+      "loops": 1,
+      "stdout": "one-byte-parts 5000001 1 0\n",
+      "variants": {
+        "before": {
+          "time_s": [
+            0.202932948,
+            0.107356618,
+            0.114901622,
+            0.109235522,
+            0.10478061,
+            0.104480669,
+            0.106306891
+          ],
+          "median_s": 0.107356618,
+          "rss_kib": [
+            115584,
+            115584,
+            115604
+          ],
+          "median_rss_kib": 115584,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 35,
+            "c_gc_requested_bytes": 144218236,
+            "c_memcpy_calls": 14,
+            "c_memcpy_requested_bytes": 141,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 3,
+            "gc_peak_heap_bytes": 144846848
+          }
+        },
+        "after": {
+          "time_s": [
+            0.07547448,
+            0.068992935,
+            0.063596909,
+            0.064403088,
+            0.064260176,
+            0.063090108,
+            0.063655287
+          ],
+          "median_s": 0.064260176,
+          "rss_kib": [
+            49792,
+            49792,
+            49792
+          ],
+          "median_rss_kib": 49792,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 15,
+            "c_gc_requested_bytes": 50000579,
+            "c_memcpy_calls": 14,
+            "c_memcpy_requested_bytes": 140,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 1,
+            "gc_peak_heap_bytes": 50397184
+          }
+        }
+      }
+    },
+    "sparse": {
+      "size_parameter": 8192,
+      "loops": 1,
+      "stdout": "sparse 8193 1023 0\n",
+      "variants": {
+        "before": {
+          "time_s": [
+            0.003277086,
+            0.003594242,
+            0.003353824,
+            0.003218253,
+            0.003236098,
+            0.003355548,
+            0.003184741
+          ],
+          "median_s": 0.003277086,
+          "rss_kib": [
+            19840,
+            19840,
+            19840
+          ],
+          "median_rss_kib": 19840,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 8219,
+            "c_gc_requested_bytes": 17238536,
+            "c_memcpy_calls": 8205,
+            "c_memcpy_requested_bytes": 8380537,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 1,
+            "gc_peak_heap_bytes": 19804160
+          }
+        },
+        "after": {
+          "time_s": [
+            0.003402371,
+            0.003208738,
+            0.003676232,
+            0.003354966,
+            0.003209059,
+            0.003248843,
+            0.00335647
+          ],
+          "median_s": 0.003354966,
+          "rss_kib": [
+            19840,
+            19840,
+            19840
+          ],
+          "median_rss_kib": 19840,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 8219,
+            "c_gc_requested_bytes": 17238535,
+            "c_memcpy_calls": 8205,
+            "c_memcpy_requested_bytes": 8380536,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 1,
+            "gc_peak_heap_bytes": 19804160
+          }
+        }
+      }
+    },
+    "prefix": {
+      "size_parameter": 8388608,
+      "loops": 1,
+      "stdout": "prefix 513 0 8388608\n",
+      "variants": {
+        "before": {
+          "time_s": [
+            0.00097094,
+            0.000994976,
+            0.000964641,
+            0.000969314,
+            0.000960165,
+            0.000966967,
+            0.001154051
+          ],
+          "median_s": 0.000969314,
+          "rss_kib": [
+            17408,
+            17408,
+            17408
+          ],
+          "median_rss_kib": 17408,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 24,
+            "c_gc_requested_bytes": 25183783,
+            "c_memcpy_calls": 14,
+            "c_memcpy_requested_bytes": 8388734,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 2,
+            "gc_peak_heap_bytes": 17637376
+          }
+        },
+        "after": {
+          "time_s": [
+            0.0009748,
+            0.001111248,
+            0.001069668,
+            0.000966868,
+            0.000997288,
+            0.000962899,
+            0.000974965
+          ],
+          "median_s": 0.000974965,
+          "rss_kib": [
+            17408,
+            17408,
+            17408
+          ],
+          "median_rss_kib": 17408,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 24,
+            "c_gc_requested_bytes": 25183782,
+            "c_memcpy_calls": 14,
+            "c_memcpy_requested_bytes": 8388733,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 2,
+            "gc_peak_heap_bytes": 17637376
+          }
+        }
+      }
+    },
+    "suffix": {
+      "size_parameter": 8388608,
+      "loops": 1,
+      "stdout": "suffix 513 8388608 0\n",
+      "variants": {
+        "before": {
+          "time_s": [
+            0.003322941,
+            0.003230139,
+            0.003306334,
+            0.003163873,
+            0.003284832,
+            0.003193057,
+            0.003216032
+          ],
+          "median_s": 0.003230139,
+          "rss_kib": [
+            25600,
+            25600,
+            25600
+          ],
+          "median_rss_kib": 25600,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 24,
+            "c_gc_requested_bytes": 25183783,
+            "c_memcpy_calls": 14,
+            "c_memcpy_requested_bytes": 8388734,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 2,
+            "gc_peak_heap_bytes": 26030080
+          }
+        },
+        "after": {
+          "time_s": [
+            0.00321362,
+            0.003193697,
+            0.003328839,
+            0.003680597,
+            0.003272876,
+            0.003192636,
+            0.00320064
+          ],
+          "median_s": 0.00321362,
+          "rss_kib": [
+            25600,
+            25600,
+            25600
+          ],
+          "median_rss_kib": 25600,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 24,
+            "c_gc_requested_bytes": 25183782,
+            "c_memcpy_calls": 14,
+            "c_memcpy_requested_bytes": 8388733,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 2,
+            "gc_peak_heap_bytes": 26030080
+          }
+        }
+      }
+    },
+    "no-match": {
+      "size_parameter": 8388608,
+      "loops": 1,
+      "stdout": "no-match 1 8388608 8388608\n",
+      "variants": {
+        "before": {
+          "time_s": [
+            0.00036341,
+            0.000346884,
+            0.000360485,
+            0.0003127,
+            0.000310322,
+            0.000309302,
+            0.000317416
+          ],
+          "median_s": 0.000317416,
+          "rss_kib": [
+            13224,
+            13224,
+            13224
+          ],
+          "median_rss_kib": 13224,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 13,
+            "c_gc_requested_bytes": 8389154,
+            "c_memcpy_calls": 13,
+            "c_memcpy_requested_bytes": 134,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 0,
+            "gc_peak_heap_bytes": 8785920
+          }
+        },
+        "after": {
+          "time_s": [
+            0.000313156,
+            0.000313001,
+            0.000311897,
+            0.00031466,
+            0.000342311,
+            0.00031356,
+            0.00034521
+          ],
+          "median_s": 0.00031356,
+          "rss_kib": [
+            13224,
+            13224,
+            13224
+          ],
+          "median_rss_kib": 13224,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 13,
+            "c_gc_requested_bytes": 8389153,
+            "c_memcpy_calls": 13,
+            "c_memcpy_requested_bytes": 133,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 0,
+            "gc_peak_heap_bytes": 8785920
+          }
+        }
+      }
+    },
+    "pockets": {
+      "size_parameter": 4194304,
+      "loops": 1,
+      "stdout": "pockets 385 0 0\n",
+      "variants": {
+        "before": {
+          "time_s": [
+            0.000962582,
+            0.001009679,
+            0.000957549,
+            0.000996903,
+            0.001066941,
+            0.001019412,
+            0.000977793
+          ],
+          "median_s": 0.000996903,
+          "rss_kib": [
+            33792,
+            33792,
+            33792
+          ],
+          "median_rss_kib": 33792,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 30,
+            "c_gc_requested_bytes": 41953361,
+            "c_memcpy_calls": 15,
+            "c_memcpy_requested_bytes": 8388730,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 5,
+            "gc_peak_heap_bytes": 34299904
+          }
+        },
+        "after": {
+          "time_s": [
+            0.001120533,
+            0.001053584,
+            0.000965772,
+            0.001062194,
+            0.000966102,
+            0.000964662,
+            0.000960527
+          ],
+          "median_s": 0.000966102,
+          "rss_kib": [
+            33792,
+            33792,
+            33792
+          ],
+          "median_rss_kib": 33792,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 30,
+            "c_gc_requested_bytes": 41953360,
+            "c_memcpy_calls": 15,
+            "c_memcpy_requested_bytes": 8388729,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 5,
+            "gc_peak_heap_bytes": 34299904
+          }
+        }
+      }
+    },
+    "bounded": {
+      "size_parameter": 8388608,
+      "loops": 1,
+      "stdout": "bounded 32 0 8388577\n",
+      "variants": {
+        "before": {
+          "time_s": [
+            0.002848421,
+            0.003236603,
+            0.003016092,
+            0.003297269,
+            0.003019177,
+            0.003051448,
+            0.002903269
+          ],
+          "median_s": 0.003019177,
+          "rss_kib": [
+            17408,
+            17408,
+            17408
+          ],
+          "median_rss_kib": 17408,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 17,
+            "c_gc_requested_bytes": 16778198,
+            "c_memcpy_calls": 14,
+            "c_memcpy_requested_bytes": 8388704,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 1,
+            "gc_peak_heap_bytes": 17309696
+          }
+        },
+        "after": {
+          "time_s": [
+            0.002871245,
+            0.002876277,
+            0.002932148,
+            0.002873804,
+            0.003124771,
+            0.00299198,
+            0.002977789
+          ],
+          "median_s": 0.002932148,
+          "rss_kib": [
+            17408,
+            17408,
+            17408
+          ],
+          "median_rss_kib": 17408,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 17,
+            "c_gc_requested_bytes": 16778197,
+            "c_memcpy_calls": 14,
+            "c_memcpy_requested_bytes": 8388703,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 1,
+            "gc_peak_heap_bytes": 17309696
+          }
+        }
+      }
+    },
+    "small": {
+      "size_parameter": 17,
+      "loops": 8192,
+      "stdout": "small 18 0 0\n",
+      "variants": {
+        "before": {
+          "time_s": [
+            3.25877685546875e-07,
+            3.029146728515625e-07,
+            3.14900634765625e-07,
+            3.42401123046875e-07,
+            3.18244140625e-07,
+            3.086302490234375e-07,
+            3.283333740234375e-07
+          ],
+          "median_s": 3.18244140625e-07,
+          "rss_kib": [
+            13224,
+            13224,
+            13224
+          ],
+          "median_rss_kib": 13224,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 16,
+            "c_gc_requested_bytes": 992,
+            "c_memcpy_calls": 13,
+            "c_memcpy_requested_bytes": 112,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 0,
+            "gc_peak_heap_bytes": 524288
+          }
+        },
+        "after": {
+          "time_s": [
+            3.296304931640625e-07,
+            3.26166015625e-07,
+            3.254515380859375e-07,
+            3.784803466796875e-07,
+            3.178363037109375e-07,
+            3.17771484375e-07,
+            3.297322998046875e-07
+          ],
+          "median_s": 3.26166015625e-07,
+          "rss_kib": [
+            13224,
+            13224,
+            13224
+          ],
+          "median_rss_kib": 13224,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 16,
+            "c_gc_requested_bytes": 991,
+            "c_memcpy_calls": 13,
+            "c_memcpy_requested_bytes": 111,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 0,
+            "gc_peak_heap_bytes": 524288
+          }
+        }
+      }
+    },
+    "multibyte": {
+      "size_parameter": 131072,
+      "loops": 1,
+      "stdout": "multibyte 131073 1 0\n",
+      "variants": {
+        "before": {
+          "time_s": [
+            0.00405738,
+            0.00611988,
+            0.006757627,
+            0.004213545,
+            0.0039872,
+            0.004279664,
+            0.004029724
+          ],
+          "median_s": 0.004213545,
+          "rss_kib": [
+            13224,
+            13224,
+            13224
+          ],
+          "median_rss_kib": 13224,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 131101,
+            "c_gc_requested_bytes": 8389083,
+            "c_memcpy_calls": 131085,
+            "c_memcpy_requested_bytes": 262272,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 0,
+            "gc_peak_heap_bytes": 9916416
+          }
+        },
+        "after": {
+          "time_s": [
+            0.005812137,
+            0.00605695,
+            0.006198464,
+            0.004110204,
+            0.004118564,
+            0.00403936,
+            0.004886187
+          ],
+          "median_s": 0.004886187,
+          "rss_kib": [
+            13224,
+            13224,
+            13224
+          ],
+          "median_rss_kib": 13224,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 131101,
+            "c_gc_requested_bytes": 8389082,
+            "c_memcpy_calls": 131085,
+            "c_memcpy_requested_bytes": 262271,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 0,
+            "gc_peak_heap_bytes": 9916416
+          }
+        }
+      }
+    },
+    "whitespace": {
+      "size_parameter": 131072,
+      "loops": 1,
+      "stdout": "whitespace 131072 1 1\n",
+      "variants": {
+        "before": {
+          "time_s": [
+            0.002769481,
+            0.002516909,
+            0.002379597,
+            0.002507886,
+            0.002527914,
+            0.002509582,
+            0.0024156
+          ],
+          "median_s": 0.002509582,
+          "rss_kib": [
+            13224,
+            13224,
+            13288
+          ],
+          "median_rss_kib": 13224,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 29,
+            "c_gc_requested_bytes": 2490870,
+            "c_memcpy_calls": 14,
+            "c_memcpy_requested_bytes": 131,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 0,
+            "gc_peak_heap_bytes": 3358720
+          }
+        },
+        "after": {
+          "time_s": [
+            0.0023435,
+            0.002186803,
+            0.002173793,
+            0.002555437,
+            0.002234439,
+            0.002126266,
+            0.00217401
+          ],
+          "median_s": 0.002186803,
+          "rss_kib": [
+            13224,
+            13224,
+            13224
+          ],
+          "median_rss_kib": 13224,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 29,
+            "c_gc_requested_bytes": 2490869,
+            "c_memcpy_calls": 14,
+            "c_memcpy_requested_bytes": 130,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 0,
+            "gc_peak_heap_bytes": 3358720
+          }
+        }
+      }
+    }
+  },
+  "environment": {
+    "PYSTACHY_LLVM": "/workspace/scratch/ecca426189df/llvm18-local/payload/usr/lib/llvm-18/bin"
+  },
+  "limits": [
+    "One warmup then alternating samples. Split-only time; validation and input generation excluded.",
+    "Linux RSS is a process maximum measured from a fresh Python supervisor; small cases have a supervisor floor.",
+    "One shared host; differences in short controls are descriptive, not a gating timing threshold."
+  ]
+}
