@@ -13,11 +13,14 @@
 #include <sys/wait.h>
 static void *buf_malloc(size_t n);
 static void buf_free(void *p);
+#define PYSTACHY_PROFILE_DATA
 #define malloc(n) buf_malloc(n)
 #define free(p) buf_free(p)
 #include "../runtime.c"
 #undef malloc
 #undef free
+#undef memcpy
+#undef memmove
 
 I pys_obj_eq(I c, I a, I b) { (void)c; return a == b; }
 I pys_obj_cmp(I c, I op, I a, I b) { (void)c; (void)op; return a < b ? -1 : a > b; }
@@ -117,6 +120,33 @@ static void raw_write_count(void) {    /* FileIO.write makes one OS write and re
   pys_file_close(cur); cur = 0;
 }
 
+/* A read that fits in one chunk needs only the result allocation. UTF-8 validation
+   counts its characters before CRLF translation. A bounded prefix, however, may
+   leave an already validated part that the next check's count does not include. */
+static void read_all_counts(void) {
+  Str *path = name(2998);
+  FILE *w = fopen(path->s, "wb");
+  if (!w) bad("open read-all fixture");
+  const char row[] = "x\303\251\342\202\254\360\237\230\200\r\n\r\0";
+  for (I i = 0; i < 1024; i++)
+    if (fwrite(row, 1, sizeof row - 1, w) != sizeof row - 1) bad("write read-all fixture");
+  if (fclose(w)) bad("close read-all fixture");
+  for (int keep = 0; keep <= 1; keep++) {
+    for (int prefix = 0; prefix <= 1; prefix++) {
+      cur = pys_open(path, cstr("r"), 0, keep ? cstr("") : 0, -1);
+      if (prefix && pys_file_read(cur, 1)->len != 1) bad("read-all prefix");
+      uint64_t before = profile_alloc_calls;
+      Str *s = pys_file_read(cur, -1);
+      if (profile_alloc_calls - before != 1) bad("read-all allocated a temporary buffer");
+      I chars = 1024 * (7 + keep) - prefix;
+      if (!prefix && s->chars1 != chars + 1) bad("read-all discarded the UTF-8 count");
+      if (s->len != 1024 * (13 + keep) - prefix || pys_text_len(s) != chars)
+        bad("wrong read-all byte or character count");
+      pys_file_close(cur); cur = 0;
+    }
+  }
+}
+
 int main(int argc, char **argv) {
   if (argc > 1 && !strcmp(argv[1], "--lib")) { pys_enter(__builtin_frame_address(0)); pys_init_lib(roots, 3); }
   else pys_init(argc, argv, __builtin_frame_address(0), roots, 3);
@@ -206,8 +236,9 @@ int main(int argc, char **argv) {
   exits("PYSTACHY_GC=off: the exit's closes take back other than the files' buffers");
   gc_off = 0; gc_stress = stress;
 
-  /* 6. a raw write returns the accepted byte count, and later reads/writes use that position */
+  /* 6. raw write progress, then the allocations and character counts of text reads */
   raw_write_count();
+  read_all_counts();
 
   /* 7. a buffer that cannot be allocated changes no counter (oom() ends the program, as always) */
   fflush(stdout);
