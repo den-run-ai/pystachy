@@ -86,10 +86,14 @@ def other_reference(n: Node, copies: dict[str, Node]) -> bool:
     return False
 
 
-def discarded_bool_reads(self, body: list[Node], first: Node) -> int:
+def discarded_method_reads(self, body: list[Node], first: Node) -> int:
     # Count a single lookup and consecutive, unobserved copies of its result
     # in this block. No control flow or other expression can intervene.
-    if self.modlevel or self.curfn.node.kind != "def" or unopt(self.static_type(first.kids[-1].kids[0])) not in self.ifaces:
+    if self.modlevel or self.curfn.node.kind != "def":
+        return 0
+    read = first.kids[-1]
+    t = unopt(self.static_type(read.kids[0]))
+    if t not in self.ifaces or read.s not in self.classes[t].methods or self.classes[t].methods[read.s].prop:
         return 0
     copies: dict[str, Node] = {}
     count = 0
@@ -120,8 +124,8 @@ def gen_stmts(self, body: list[Node]) -> None:
             # after a return, raise, break or continue: in a template's function, where a
             # static test leaves code for other argument types behind one, it is not compiled
             return
-        if s.kind == "assign" and s.kids[-1].kind == "attr" and s.kids[-1].s == "__bool__":
-            count = discarded_bool_reads(self, body, s)
+        if s.kind == "assign" and s.kids[-1].kind == "attr" and len(self.ifaces) > 0:
+            count = discarded_method_reads(self, body, s)
             if count > 0:
                 self.stmt(mk("expr", "", s.line, [s.kids[-1]]))
                 skip = count - 1
