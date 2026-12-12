@@ -226,7 +226,7 @@ def assets(version, commit, repository, image, prerelease):
     base = f"https://github.com/{repository}"
     lines = [
         ASSETS, "",
-        "Native compiler archives for Linux x86-64/AArch64 and macOS arm64/x86-64 are attached "
+        "Native compiler archives for Linux x86-64/AArch64 and macOS arm64 are attached "
         "below, with their SHA-256 checksums in `SHA256SUMS`. They require LLVM 18 on Linux or "
         f"LLVM 20 on macOS; see the [installation instructions]({base}/blob/{commit}/docs/install.md).",
         "",
