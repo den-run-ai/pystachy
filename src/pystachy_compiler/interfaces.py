@@ -660,7 +660,10 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
     # instead evaluate the attribute. An explicit __bool__ never falls back.
     builtin = tab.impl not in self.classes
     fallback = (op == "__str__" or op == "__repr__") and (builtin or op not in self.classes[tab.impl].ftypes)
-    iteration = (op == "__next__" or op == "__iter__") and (special or builtin or op in self.classes[tab.impl].methods)
+    # Inheriting a builtin container's iteration provides a real class slot,
+    # even with an unrelated __getattr__. A field can shadow only the explicit read.
+    inherited_iter = op == "__iter__" and not builtin and (self.bkind(tab.impl) != "" or tab.impl in self.nts)
+    iteration = (op == "__next__" or op == "__iter__") and (special or builtin or op in self.classes[tab.impl].methods or (inherited_iter and op not in self.classes[tab.impl].ftypes))
     parts = op.split("|", 2) if derived else []
     if derived and (parts[0] == "==" or parts[0] == "!=") and self.unequal_types(parts[2], tab.impl):
         # (a number or str and an object of a class that defines no __eq__ or __ne__: CPython
@@ -677,7 +680,7 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
     else:
         e = mk("call", "", line, [mk("attr", op, line, [o])] + a)
     body = [mk("return", "", line, [e])]
-    if op.startswith("read|"):
+    if op.startswith("read|") and f.ret == "None":
         # A bound method retains its receiver and needs no work here. Reading
         # a property, a possibly unassigned field or a __getattr__ result can
         # run code or raise even when the result is never called.
@@ -711,7 +714,7 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
         body = [mk("raise", "", line, [mk("call", "", line, [mk("name", "AttributeError", line, []), msg])])]
     self.making.append(f"making the table of {typestr(tab.impl)} as {typestr(tab.iface)} (for {face.dshow[op] if derived else op}), converted at {where(line)}")
     why = self.iface_signature(tab, k, m) if m is not None and op not in face.props else ""
-    if special and op not in IMPLICIT and tab.impl in self.classes and op not in self.classes[tab.impl].methods:
+    if special and not inherited_iter and op not in IMPLICIT and tab.impl in self.classes and op not in self.classes[tab.impl].methods:
         c = self.classes[tab.impl]
         if op in c.ftypes or "__getattr__" in c.methods:
             # A field or __getattr__ cannot supply a special method. Refuse

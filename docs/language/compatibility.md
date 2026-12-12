@@ -822,6 +822,9 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
   or an argument other than a constant or a bound variable that no inner function assigns
   (for a property, any argument; for `__getattr__`, a global too, an argument by keyword or a
   left-out default), or code both reads the method as a value and calls it through the protocol.
+  Reading `p.__bool__` with signature `() -> bool` captures the callable and supports later
+  calls. This read rejects an incompatible value even if unused
+  ([test](../../tests/errors/classes/protocol_bool_noncallable.py)).
   An implicit operator supplied only by a field or `__getattr__` can be rejected when it
   needs a fallback or a subclass may supply a method. Other restrictions include an explicit
   comparison method call through a protocol that a builtin type implements, with a parameter
@@ -832,8 +835,8 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
   positional-only, without defaults), keyword arguments in an explicit call of a protocol's
   operator method, an `int`, `bool` or enum member for a protocol method's `float`, `int` or
   `str` parameter (convert it first), and `==`, `!=` or a conversion to `object`, `Any` or a
-  `Callable` (such as a `Callable` parameter) of a method read from a protocol value (a lambda
-  that calls it converts). See [stored interfaces](typing.md#protocols-and-stored-interfaces).
+  `Callable` (such as a `Callable` parameter) of a method read from a protocol value, except
+  for the captured `__bool__` above (a lambda that calls the method converts). See [stored interfaces](typing.md#protocols-and-stored-interfaces).
 - **Dynamic `Any`:** typed mutable containers other than the supported native `list[int]`
   boundary becoming `Any`, unimplemented prototype operations,
   runtime `**` expansion of native dictionaries with non-str keys, or None-first storage

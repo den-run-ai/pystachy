@@ -1280,6 +1280,10 @@ def gen_method_value(self, o: Val, name: str) -> Val:
             # The bound method retains the receiver. Even if it is never called, the
             # attribute lookup may run a getter or raise at this point.
             read = mk("attr", name, self.line, [mk("name", "_o", self.line, [])])
+            if name == "__bool__" and len(f.params) == 1 and f.ret == "bool":
+                # Capture the concrete callable once. A field can be replaced
+                # before the call and a hook can return a different function.
+                return self.iface_op(Val(o.v, t), "read|" + name, [], "callable[bool]", read, name, [])
             self.iface_op(Val(o.v, t), "read|" + name, [], "None", read, name, [])
             self.iface_early(t, name)
         return Val(o.v, f"fn[m:{t}.{name}]")
