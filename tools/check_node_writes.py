@@ -34,7 +34,7 @@ WRITES = {
     # mark A's record of Gen.line, not a node's
     ("program.gen_normalized", "line"): "n, the pipeline.NormalizedProgram it makes",
     # nodes a function made by other means than a name bound to mk(), Node() or clone()
-    ("calls.gen_adapter", "kids"): "f.node, the def node it made for the adapter",
+    ("calls.callable_adapter", "kids"): "f.node, the def node it made for the adapter",
     ("calls.gen_adapter_ret", "kids"): "f.node, the def node it made for the adapter",
     ("calls.gen_dispatch_call", "kids"): "g.node, the def node it made for the dispatcher",
     ("calls.gen_star_call", "mchk"): "callee: a part of f = clone(f)",

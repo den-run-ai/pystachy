@@ -352,7 +352,7 @@ class DeclinedHere(unittest.TestCase):
         import ast
         fields = {"ptypes", "dtypes", "dglob", "fglob"}
         setters = {"gen_set_param", "gen_set_fglob", "gen_set_pending", "gen_tried_back"}
-        builders = {"gen_declare_fn", "gen_class_fields", "gen_synth", "gen_adapter", "gen_adapter_ret",
+        builders = {"gen_declare_fn", "gen_class_fields", "gen_synth", "callable_adapter", "gen_adapter_ret",
                     "gen_dispatch_call", "gen_new_closure", "gen_specialize"}
         reads = {"get", "items", "keys", "values", "index", "copy", "count"}
         found = []
