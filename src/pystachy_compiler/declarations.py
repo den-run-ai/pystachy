@@ -3826,6 +3826,43 @@ def gen_glue_field(self, o: Val, name: str) -> None:
         tshown = TYPEMODS[ci.mod] + "." + short(ci.name) if TYPEMODS.get(ci.mod, "builtins") != "builtins" else short(ci.name)
         self.err(f"'{tshown}' object has no attribute '{name}'")
 
+def binds_receiver(t: str) -> bool:
+    return (t.startswith("fn[f:") and owner(t[5:-1]) not in STANDINS) or t.startswith("fn[c:") or t.startswith("fn[u:")
+
+
+def callable_default_binds(self, e: Node) -> bool:
+    # A Callable adapter erases the difference between functions and builtins.
+    # Inspect the original default, following single-assignment aliases.
+    seen: dict[str, bool] = {}
+    while e.kind == "name" or e.kind == "attr":
+        name = e.s
+        if e.kind == "attr":
+            c = e.kids[0].s
+            key = c + "." + name
+            if e.kids[0].kind != "name" or c not in self.classes or name not in self.classes[c].fdefault or key in self.cvars or key in seen:
+                return False
+            seen[key] = True
+            e = self.classes[c].fdefault[name]
+            continue
+        if name in seen:
+            return False
+        seen[name] = True
+        if name in self.globvalues and name not in self.globalts:
+            e = self.globvalues[name]
+            continue
+        # An annotated alias may itself have erased the function's type.
+        if name in self.globanns and owner(name) in self.inits:
+            for st in self.inits[owner(name)].node.kids:
+                if st.kind == "annassign" and len(st.kids) == 3 and st.kids[0].kind == "name" and st.kids[0].s == name:
+                    e = st.kids[2]
+                    break
+            continue
+        if name in self.gtypes:
+            return binds_receiver(self.gtypes[name])
+        return name in self.funcs and owner(name) not in STANDINS
+    return e.kind == "lambda"
+
+
 def gen_fn_attr_read(self, o: Val, name: str) -> None:
     # o.name read through object o, where its class binds name to a function in its body
     # (name = f): CPython binds o to the function's first parameter there, as for a method, which
@@ -3834,10 +3871,15 @@ def gen_fn_attr_read(self, o: Val, name: str) -> None:
     # stand-in for a C module (STANDINS: encodings.utf_8's _buffer_decode = codecs.utf_8_decode),
     # which is CPython's builtin
     ci = self.classes[o.t]
-    t = ci.ftypes.get(name, "")
-    if t.startswith("fn[f:") and owner(t[5:-1]) in STANDINS:
+    if name not in ci.fdefault:
         return
-    if name in ci.fdefault and (t.startswith("fn[f:") or t.startswith("fn[c:") or t.startswith("fn[u:")):
+    t = ci.ftypes.get(name, "")
+    binds = binds_receiver(t)
+    if is_callable(t) and not self.is_dc(ci.name) and callable_default_binds(self, ci.fdefault[name]):
+        # An instance assignment shadows the descriptor. Keep those reads
+        # until the compiler can distinguish the two values at each read.
+        binds = not self.set_elsewhere(ci, name)
+    if binds:
         self.err(f"class attribute '{name}' of '{short(o.t)}' holds a function ({name} = ...): reading it through an object is not supported (CPython binds the object to the function's first parameter, as for a method); read it through the class ({short(o.t)}.{name}), or define {name} with def")
 
 

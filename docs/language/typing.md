@@ -2044,9 +2044,13 @@ A class attribute may hold a function (`encode = enc`, as CPython's `encodings` 
 their codec functions). It is read and called through its class or a subclass
 (`Codec.encode(s)`, `f = Codec.encode`). Through an object, a builtin function that a class
 attribute holds (`size = len`) is read as itself, as in CPython, and so is a function of a
-module that `lib/` stands in for a C module (`dec = codecs.utf_8_decode`), CPython's builtin. A
-Python function is not: CPython binds it to the object as a method there, and Pystachy rejects
-that read.
+module that `lib/` stands in for a C module (`dec = codecs.utf_8_decode`), CPython's builtin.
+
+CPython binds Python functions and lambdas to the object as methods. Pystachy rejects
+that read for inferred function attributes and for a known Python function or lambda
+stored as a `Callable`, including `ClassVar[Callable[...]]`. For an annotated attribute
+that an instance may override, Pystachy still calls the stored value without binding
+the object. Define a method with `def` if the call needs the receiver.
 
 A field or class attribute given a set display whose items all have one type takes that type
 (`KEYWORDS = {"if", "else"}` is a `set[str]`); a list display gives its first item's. One
