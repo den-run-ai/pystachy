@@ -233,7 +233,8 @@ necessarily supported on methods the program actually uses; see [module rules](m
 A variable, field, return, container item or `Callable` position annotated `object` holds a
 value of any type, as in CPython: `items: list[object] = [1, "a", None]`, `-> object`, or a
 dataclass field `value: object`. A parameter annotated `object` stays a
-[template parameter](#function-and-method-templates). The value is held in the box that
+[template parameter](#function-and-method-templates), except in a
+[protocol](#protocols-and-stored-interfaces)'s method. The value is held in the box that
 [dynamic `Any`](../dynamic-any.md) uses. In a program where a module opts in to dynamic `Any`,
 such storage is `Any` storage. Where no module opts in, an `object` value supports what a type
 checker allows on `object`: `str()`, `repr()`, `format()` and f-strings, `==`, `!=`, `hash()`,
@@ -1089,12 +1090,17 @@ print(sum(s.area() for s in shapes))
 ```
 
 A protocol's methods and properties need annotated parameters and results: calls through the
-protocol pass and return these types for every implementation. A parameter annotated
-`object`, and a parameter or result annotated `Any` (unless the module opts in to [dynamic
-`Any`](../dynamic-any.md)) or a `TypeVar` of the method alone, is typed by each call
-instead, so a call of that method through the protocol is a compilation error
-([test](../../tests/errors/classes/protocol_object_param.py)); `Protocol[T]` binds a type
-parameter for the protocol. Its body holds methods, properties, a docstring, `pass` and
+protocol pass and return these types for every implementation. A protocol method's parameter
+annotated `object` passes any value as [`object` storage](#object-storage), which each
+implementation's parameter annotated `object` or `Any`, or left unannotated, takes as it is
+([test](../../tests/programs/classes/protocol_object_param_impls.py)); an implementation whose
+parameter there has another type, which would take only that type's values, is a compilation
+error ([test](../../tests/errors/classes/protocol_object_param_narrow.py)). A parameter or result
+annotated `Any` (unless the module opts in to [dynamic `Any`](../dynamic-any.md)) or a `TypeVar`
+of the method alone is typed by each call instead, so a call of that method through the protocol
+is a compilation error, as is one annotated `object` in a `# pystachy: static` module;
+`Protocol[T]` binds a type parameter for the protocol. Its body holds methods, properties, a
+docstring, `pass` and
 `...`; `@runtime_checkable` and `@abstractmethod` are accepted. Attribute members (`name:
 str`), `*args` and `**kwargs`, `__init__`, protocol inheritance and naming a protocol as a
 base (`class Square(Shape)`) are not supported. Such a protocol is an error where it is

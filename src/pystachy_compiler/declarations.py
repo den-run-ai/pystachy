@@ -1685,10 +1685,14 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
         if self.typevar_in([d.kids[1]], tvs) != "":
             put_kid(d, 1, mk("noann", "", d.line, []))
     init = d.s == "__init__" and (self.tmpl_of(cls) != "" or (cls in self.classes and self.classes[cls].init_only))
+    # (an interface's method takes it as object storage, the one type that its table's entries
+    # take for every implementation: interfaces.py's iface_adapter. Not in a static module, which
+    # rejects object storage: a call through the interface reports that it has no fixed type)
+    stored = self.is_iface(cls) and not static_file(d.line // LINES)
     for i in range(len(ps)):
         # x: object, as in __eq__(self, other: object): a template's parameter, which each call
         # types (any argument: isinstance() narrows it), where a template may be
-        if ps[i].kind == "param" and ps[i].kids[0].kind == "name" and ps[i].kids[0].s == "object" and not (cls != "" and i == 0 and f.deco != "staticmethod") and (cls == "" or tok or init):
+        if ps[i].kind == "param" and ps[i].kids[0].kind == "name" and ps[i].kids[0].s == "object" and not (cls != "" and i == 0 and f.deco != "staticmethod") and (cls == "" or tok or init) and not stored:
             put_kid(ps[i], 0, mk("noann", "", d.line, []))
     if (cls == "" or tok or init) and not f.prop and f.acc == "" and not f.extern and not f.export and not f.pyexport and not self.dyn_policy(d.line):
         # typing.Any, also in list[Any] or Mapping[str, Any]: what it annotates is left to each
