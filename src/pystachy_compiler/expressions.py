@@ -6304,7 +6304,10 @@ def gen_compare(self, n: Node) -> Val:
             # (a promoting int past 64 bits is in no range: its bounds are 64-bit)
             fits = self.big_fits([a])
             nn = fits if nn == "" else self.scalar('and', [Val(nn, "bool"), Val(fits, "bool")])
-            a = self.big_lo(a)
+            # The bounds and a zero step must still be checked even on a
+            # miss. Pass a valid query to range.has on either path and
+            # discard its result below when the original value did not fit.
+            a = Val(self.select(fits, self.big_lo(a), Val("0", "int")), "int")
         if a.t != "int" and a.t != "bool":
             self.err(f"'in range(...)' needs an int, not {typestr(a.t)}")
         vs = self.range_args(n.kids[1].kids[1:])
