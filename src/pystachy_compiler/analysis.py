@@ -227,6 +227,26 @@ def loads_name(n: Node, x: str, skip: Node) -> bool:
         return n.s == x
     if k == "global" or k == "nonlocal":
         return False
+    if k == "def" or k == "lambda":
+        # Defaults, annotations and decorators run here, even if a parameter
+        # hides x in the body. Keep skip for a generator in a default.
+        d = n if k == "def" else lambda_def(n)
+        if any(loads_name(c, x, skip) for c in d.kids[:2] + d.kids[3:]):
+            return True
+        local: dict[str, bool] = {}
+        decl: dict[str, str] = {}
+        for p in d.kids[0].kids:
+            local[p.s] = True
+        scope_binds(d.kids[2].kids, local, decl)
+        if decl.get(x, "") == "global" or (x in local and x not in decl):
+            return False
+        return loads_name(d.kids[2], x, skip)
+    if k == "listcomp" or k == "asynccomp":
+        # Only the first iterable runs outside the comprehension's scope.
+        names: list[str] = []
+        comp_names(n, names)
+        if x in names:
+            return loads_name(n.kids[2], x, skip)
     if k == "assign":
         return any(target_loads(t, x, skip) for t in n.kids[:-1]) or loads_name(n.kids[-1], x, skip)
     if k == "for" or (k == "annassign" and n.kids[0].kind == "name"):
