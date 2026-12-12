@@ -31,3 +31,10 @@ print(xs.count(found()), xs.index(found()), found() in xs)
 d: dict[str, int | tuple[int, int]] = {"a": 1, "b": (1, 2)}
 for o in vals:
     print(repr(o), o in d.values())
+
+# An unsuccessful removal must leave the original sequence intact.
+missing: object = None
+try:
+    xs.remove(missing)
+except ValueError:
+    print("miss", xs)

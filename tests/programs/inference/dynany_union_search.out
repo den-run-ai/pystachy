@@ -1,0 +1,6 @@
+False 0 False
+no index
+miss ['x', ('x', 'y'), 'x']
+True 1 1 True
+['x', 'x']
+[exit 0]
