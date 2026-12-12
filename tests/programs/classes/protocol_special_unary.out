@@ -1,0 +1,16 @@
+object of type 'Field' has no len()
+bad operand type for unary -: 'Field'
+bad operand type for abs(): 'Field'
+7 7 7
+object of type 'Hook' has no len()
+bad operand type for unary -: 'Hook'
+bad operand type for abs(): 'Hook'
+lookup __len__
+lookup __neg__
+lookup __abs__
+7 7 7
+5
+-5
+5
+5 -5 5
+[exit 0]

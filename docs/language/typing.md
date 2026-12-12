@@ -1118,15 +1118,26 @@ after the call's arguments, where CPython reads it before them. That matches CPy
 without arguments, and for a field or `__getattr__` where each argument is a constant or a
 variable that is bound where it is read and that no inner function assigns: the function's
 own, or for a field also a global variable or function
-([test](../../tests/programs/classes/protocol_callable_args.py)). Any other call through the
-protocol's method that passes arguments or a star, and code that reads the method as a value
-(`m = p.f`), make the implementation a compilation error
-([test](../../tests/errors/classes/protocol_field_lookup.py)); so does a call that passes an
-argument by keyword or leaves out one with a default, as what `__getattr__` gives takes the
-protocol's arguments by position
-([test](../../tests/errors/classes/protocol_getattr_default.py)). An explicit operator method
-call (`p.__getitem__(i)`) follows the same rule; a truth test, `str()` and `repr()` pass no
-argument and look the method up on the class, as in CPython
+([test](../../tests/programs/classes/protocol_callable_args.py)). Other arguments,
+including stars, make such a call a compilation error ([test](../../tests/errors/classes/protocol_field_lookup.py)).
+The same applies to a keyword argument or an omitted default for `__getattr__`, since
+the table passes the protocol's arguments by position
+([test](../../tests/errors/classes/protocol_getattr_default.py)). Reading the method as
+a value (`m = p.f`) runs the getter or `__getattr__` at the read, even when `m` is never
+called ([test](../../tests/programs/classes/protocol_method_read.py)). For a callable
+field, a property or `__getattr__`, using the same protocol method both as a value and
+in a call remains unsupported. The bound method retains the receiver, so a later call
+could read a different callable ([test](../../tests/errors/classes/protocol_property_method.py)).
+
+An explicit call such as `p.__getitem__(i)` follows the same attribute lookup rules.
+Operators look up the method on the class. When only a callable field or `__getattr__`
+supplies it, indexing, item assignment and deletion, calling the object, `len()`, `abs()`
+and unary `+`, `-`, `~` raise `TypeError` after evaluating their operands
+([indexing](../../tests/programs/classes/protocol_special_lookup.py),
+[unary operations](../../tests/programs/classes/protocol_special_unary.py)).
+Other such operations, or ones with a possible subclass implementation, can be a
+compilation error ([test](../../tests/errors/classes/protocol_special_fallback.py)).
+Truth tests, `str()` and `repr()` keep their ordinary fallbacks
 ([test](../../tests/programs/classes/protocol_getattr_implicit.py)). An explicit comparison method
 call (`p.__eq__(x)`) through a protocol that a builtin type implements needs a parameter of the
 builtin's own kind, as the builtin's method returns `NotImplemented` for another

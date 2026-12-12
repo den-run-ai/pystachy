@@ -6,7 +6,7 @@ from src.pystachy_compiler.builtin_bases import bparameter, bstorage_callable, b
 from src.pystachy_compiler.class_values import template_constructor
 from src.pystachy_compiler.diagnostics import dynamic_program, shown, where
 from src.pystachy_compiler.generators import fresh_yield_context
-from src.pystachy_compiler.interfaces import IFACE_CALL
+from src.pystachy_compiler.interfaces import IFACE_CALL, iface_special
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, short
@@ -1014,7 +1014,7 @@ def gen_open_(self, args: list[Node]) -> Val:
     return Val(self.rt("pys_open", "ptr", [f"ptr {vals['file']}", f"ptr {vals['mode']}", f"ptr {vals['encoding']}", f"ptr {vals['newline']}",
                                            f"i64 {vals['buffering']}"]), "file")
 
-def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsoft: bool = False) -> Val:
+def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsoft: bool = False, special: bool = False) -> Val:
     if (m == "keys" or m == "values" or m == "items") and len(args) == 0 and want != "" and not resultsoft and is_dict(unopt(o.t)):
         # (the new list of a dict's keys, values or items, which a typed list expected of it takes
         # with its items unboxed where the dict holds boxes, as list(d) does: typed_list; not where
@@ -1128,16 +1128,10 @@ def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsof
             return self.obj_call(hook_prop(self, ci.methods[m], o, m), args, "")
         if self.template_class_call(o, m):
             return self.cls_dispatch(o, m, args, want, resultsoft)
-        if m == "__bool__" and len(args) == 0 and self.is_iface(o.t):
-            # p.__bool__() of a protocol value: CPython looks the method up on the object, where
-            # bool(p) and a truth test, which the protocol's __bool__ entry runs, fall back to
-            # __len__ and to True. An entry of its own calls the object's method (iface_adapter)
-            call = mk("call", "", self.line, [mk("attr", m, self.line, [mk("name", "_o", self.line, [])])])
-            return self.iface_op(o, "__bool__()", [], "bool", call, "__bool__()", [])
         self.cls_bound(ci.methods[m], o.t, True)
         # Only user calls consume the result context; builtin methods retain their
         # normal argument contexts, including when forwarding an open empty result.
-        return self.call_fn(ci.methods[m], [o] if ci.methods[m].deco == "" else [], args, want, resultsoft=resultsoft)  # (a static or class method gets no o)
+        return self.call_fn(ci.methods[m], [o] if ci.methods[m].deco == "" else [], args, want, resultsoft=resultsoft, attribute=not special)  # (a static or class method gets no o)
     if self.curfn.cls in self.classes and "<factory>(" in self.classes[self.curfn.cls].speckey:
         base = "list" if is_list(o.t) else "dict" if is_dict(o.t) else "tuple" if is_tuple(o.t) else "int" if o.t in ["bool", BIG] else o.t
         if base in HASATTR and m not in HASATTR["any"].split() + HASATTR[base].split():
@@ -1283,7 +1277,11 @@ def gen_method_value(self, o: Val, name: str) -> Val:
         if not (t in self.nts and name == "__init__"):  # (object.__init__, which None has too: method())
             self.notnone(o, f"AttributeError: 'NoneType' object has no attribute '{name}'")
         if t in self.ifaces:
-            self.iface_early(t, name)  # (read before a call through it runs: interfaces.py)
+            # The bound method retains the receiver. Even if it is never called, the
+            # attribute lookup may run a getter or raise at this point.
+            read = mk("attr", name, self.line, [mk("name", "_o", self.line, [])])
+            self.iface_op(Val(o.v, t), "read|" + name, [], "None", read, name, [])
+            self.iface_early(t, name)
         return Val(o.v, f"fn[m:{t}.{name}]")
     base = "list" if is_list(t) else "dict" if is_dict(t) else "frozenset" if is_fset(t) else "set" if is_set(t) else t
     if has_method(base, name) and (t == "str" or t == "file" or is_list(t) or is_dict(t) or is_set(t)):
@@ -1712,7 +1710,7 @@ def ann_param(self, f: FnInfo, j: int, t: str) -> bool:
     return f.cls == "" or not (f.name.startswith("__") and f.name.endswith("__")) or (f.name == "__init__" and f.node.kids[0].kind != "noann")
 
 
-def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "", none: str = "", cache: Val | None = None, direct: bool = False, resultsoft: bool = False, typeargs: str = "", unbound: bool = False, got: list[FnInfo] | None = None) -> Val:
+def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "", none: str = "", cache: Val | None = None, direct: bool = False, resultsoft: bool = False, typeargs: str = "", unbound: bool = False, got: list[FnInfo] | None = None, attribute: bool = False) -> Val:
     # f(pre + args); none: the error where pre[0], an object called (o(args)), is None; got: of
     # a comparison, which reads whether its method returned NotImplemented (concrete_cmp), and
     # takes the functions called. Any other call takes the result as it is, so that a method
@@ -1737,8 +1735,13 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
     if f.ll not in self.called and f.ll in self.lazyat:
         hpush(self.wake, self.lazyat[f.ll])
     self.called[f.ll] = True
+    special = False
     if f.cls in self.ifaces:
-        self.iface_use(f, args)  # (its operation's table entry: interfaces.py)
+        # An operator looks up its method on the class. The same protocol may also
+        # call it as an attribute, p.__getitem__(i), which can read a field instead.
+        special = not attribute and f.name.startswith("__") and f.name.endswith("__") and not f.prop
+        if not special:
+            self.iface_use(f, args)
         self.iface_kwcall(f, args)
     self.arity(f, len(pre), args)
     # (a template whose literal arguments choose its result: an instance for this call's, whose
@@ -1976,6 +1979,8 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         self.err(f"{short(f.cls)}.{f.name}() returns NotImplemented for these operands, which only a comparison of objects (==, <, ...) reads: calling it directly is not supported")
     elif f.cls in self.classes and self.may_decline(f):
         f.plain = where(self.line)
+    if special:
+        return iface_special(self, f, vals)
     c = Ins("call", f.ret, f.ll)
     c.a = [v for v in vals if v.t != "None"]  # (an argument that is None is not passed)
     idresult = ""

@@ -821,9 +821,11 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
   callable field, a property or `__getattr__` where a call through the protocol passes a star
   or an argument other than a constant or a bound variable that no inner function assigns
   (for a property, any argument; for `__getattr__`, a global too, an argument by keyword or a
-  left-out default), or code reads the method as a value; an explicit comparison method call
-  through a
-  protocol that a builtin type implements, with a parameter of another kind; conversions between
+  left-out default), or code both reads the method as a value and calls it through the protocol.
+  An implicit operator supplied only by a field or `__getattr__` can be rejected when it
+  needs a fallback or a subclass may supply a method. Other restrictions include an explicit
+  comparison method call through a protocol that a builtin type implements, with a parameter
+  of another kind, and conversions between
   protocols and to or from dynamic `Any`; a closed union's, function's or `Callable`'s value as
   an implementation; an implementation whose called method takes the protocol's parameters
   under other names, kinds or defaults (a builtin type's method: unless they are
