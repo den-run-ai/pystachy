@@ -10975,16 +10975,14 @@ def dict_native_int_next(d: _rt.Ptr, h: int, last: int) -> int:
 
 @_rt.unchecked
 def dict_native_int_find_any(d: _rt.Ptr, q: _rt.Ptr, h: int) -> int:
-    # pys_dict_int_find_any's for a dict whose native int keys are hashed by its own scheme
-    # (int_key_hash's), not by CPython's hash, which is h: a 64-bit int, or a float that equals
-    # one, is looked up as that int, and any other value is compared with each key whose CPython
-    # hash is h, in their order, as lookdict compares the keys of its hash; an __eq__ that changes
+    # pys_dict_int_find_any has handled wide ints. For native keys hashed by int_key_hash,
+    # look up a 64-bit int or a float that equals one as that int. Compare any other
+    # possible match with the keys whose CPython hash is h, in entry order. An __eq__ that changes
     # the table, or the key it compared, starts again (#2060). (lookdict's probes follow its slots,
     # which may compare a key again or a later key first: a hole here keeps no key)
     k = dkind(q)
     if k == 1 or k == 2:
-        if not dwide(q):
-            return dict_entry(d, dval(q))
+        return dict_entry(d, dval(q))
     elif k == 3:
         f = _rt.bits_float(dval(q))
         if f >= -9223372036854775808.0 and f < 9223372036854775808.0:
@@ -11011,6 +11009,10 @@ def dict_native_int_find_any(d: _rt.Ptr, q: _rt.Ptr, h: int) -> int:
 @_rt.noinline
 @_rt.unchecked
 def pys_dict_int_find_any(d: _rt.Ptr, q: _rt.Ptr) -> int:
+    # An exact wide int needs no callbacks. Probe once with the table's hash scheme
+    # instead of rescanning all colliding wide keys for each candidate.
+    if dwide(q):
+        return pys_dict_big_find(d, 0, _rt.ptr(dval(q)))
     h = pys_rt_hdyn(q)
     if _rt.get(d, "Dict.kind") & 2 == 0:
         return dict_native_int_find_any(d, q, h)
