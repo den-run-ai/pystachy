@@ -82,7 +82,7 @@ NOT_RESET = {
 # selectors is the driver's record of templates keyed by literal arguments: every pass reads it, and
 # only an error that would end the compilation extends it (gen_err, NeedSelectors).
 PROGRAM = """
-    pipeline llvm normal normalizing normalfact classes tmpl compiling utags specdone funcs aliases imports fglobals mvars gtypes globs gcroots
+    pipeline normal normalizing normalfact classes tmpl compiling utags specdone funcs aliases imports fglobals mvars gtypes globs gcroots
     consts fieldnames bconsts tconsts tconstdata lconsts strs bstrs strvals vnodes cmexit rtfns opfxs source_lines fns fll callsites summaries xcls xvals
     xmods xsigs xctors xtypes exctree eh opts reds lazy lazyat wake called gflag ocls ocmp hcls one
     xobj impg wide nokey nonereads noneglobalpending attrvals attrown hints newhints hintread hintscan hintn hintwhere joinspans joinreplays replaying materialized dynwlog reclog_f reclog_field reclog_j reclog_old clslog_ci clslog_key clslog_old pendlog_key pendlog_old scalog_f scalog_old ftlog_ci ftlog_key ftlog_old lklog_f lklog_old rflog_d rflog_ref rflog_was rflog_item rflog_count final xnot newx declined_here wanted_here undo_names undo_types undo_kinds undo_holes undo_holetypes undo_holeops undo_optypes undo_closed compiled_fns compiled_ret compiled_noret compiled_node compiled_scalar compiled_only instfns instkeys instwho instsize xwant newwant ncand retseen

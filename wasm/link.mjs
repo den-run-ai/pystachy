@@ -2,6 +2,20 @@
 // of a Wasm host that needs no Node API, which run.mjs (Node) and web.mjs (browsers) share.
 import { toolImports } from "./tools.mjs";
 
+// Node's default worker inheritance handles process-wide V8 flags (passing
+// --max-old-space-size explicitly throws ERR_WORKER_INVALID_EXEC_ARGV). A host
+// using --input-type must override it for a file worker. Keep warning controls
+// there so node:wasi's experimental warning stays out of program stderr.
+export function nodeWorkerOptions(argv) {
+  // Deep Python calls can exceed V8's default stack of under 1 MiB.
+  const options = { resourceLimits: { stackSizeMb: 256 } };
+  if (argv.some((a) => /^--input-type(?:=|$)/.test(a))) {
+    options.execArgv = argv.filter((a, i) =>
+      a === "--no-warnings" || /^--disable-warning(?:=|$)/.test(a) || argv[i - 1] === "--disable-warning");
+  }
+  return options;
+}
+
 // A reader of the unsigned LEB128 integers in a Pystachy custom section.
 export function reader(section) {
   const bytes = new Uint8Array(section);

@@ -4,14 +4,14 @@ from src.pystachy_compiler.analysis import local_names, numeric_statement
 from src.pystachy_compiler.bigints import converts
 from src.pystachy_compiler.builtin_bases import bparameter, bstorage_callable, bstorage_join, has_def
 from src.pystachy_compiler.class_values import template_constructor
-from src.pystachy_compiler.diagnostics import dynamic_program, shown, where
+from src.pystachy_compiler.diagnostics import Rejoin, dynamic_program, shown, where
 from src.pystachy_compiler.generators import fresh_yield_context
 from src.pystachy_compiler.interfaces import IFACE_CALL, iface_special
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
-from src.pystachy_compiler.names import ENUMCLASSES, short
+from src.pystachy_compiler.names import ENUMCLASSES, owner, short
 from src.pystachy_compiler.reflection import VARS_USES, has_hook, hook_missing, hook_prop, hook_read, refl_attr_fields, refl_formatter
-from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, MODATTRS, OBJECTC, PYBUILTINS, RANGEC
+from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, MODATTRS, OBJECTC, PYBUILTINS, RANGEC, RTPTR, STANDINS
 from src.pystachy_compiler.structs import STRUCT_FNS
 from src.pystachy_compiler.syntax import Node, made_var, mk
 from src.pystachy_compiler.unions import ANNTYPES, ann_open, ann_returns, ann_site, ann_takes, field_value
@@ -632,11 +632,101 @@ def gen_to_callable(self, v: Val, t: str) -> Val:
             d.refs = [code, "null"]
             self.consts.append(d)
         return Val(g, t)
+    return callable_with_env(self, v, t, code)
+
+
+def callable_with_env(self, v: Val, t: str, code: str) -> Val:
     o = self.rt("pys_alloc", "ptr", ["i64 16"])
     self.mstore('%ptr', code, o)
     self.mstore('%ptr', v.v, self.maddr('%ptr', f'{o}', '1', True))
     self.nn[o] = True
     return Val(o, t)
+
+
+def gen_instance_callback(self, o: Val, name: str, v: Val) -> Val:
+    # A class function binds its object until an instance assignment shadows
+    # it, even if that assignment stores the very same function. A saved
+    # read keeps the adapter. Only a call, after its arguments, can raise.
+    ci = self.classes[o.t]
+    if self.is_dc(ci.name) or not self.set_elsewhere(ci, name):
+        return v
+    ft, prefix = self.callback_source(ci, name)
+    t = bstorage_callable(self, v.t)
+    code = self.bound_callback_code(o.t, t, ft, prefix)
+    return v if code == "null" else callable_with_env(self, o, t, code)
+
+
+def gen_bound_callback_code(self, cls: str, t: str, ft: str, prefix: str) -> str:
+    # A mutable class variable keeps this code alongside its ordinary Callable.
+    # Builtins and callbacks already bound to an object keep their original env.
+    given = len(targs(t))  # receiver plus each argument of the Callable
+    offset = 0
+    needs_env = False
+    if ft.startswith("fn[f:") and owner(ft[5:-1]) not in STANDINS:
+        f = self.funcs[ft[5:-1]]
+    elif ft.startswith("fn[c:"):
+        c = self.closures[int(ft[5 : ft.find(":", 5)])]
+        f = c.f
+        offset = 1
+        needs_env = len(c.caps) + len(c.defs) + len(c.iflags) != 0
+    else:
+        return "null"
+    if f.vartup != "":
+        return "null"  # (the tuple annotation adds arity checks absent in CPython)
+    # Aliases of the same function bound to one object compare equal.
+    key = f"fn[m:{cls}.<{ft[3:-1]}>] " + t
+    error = self.arity_error(f, given + offset, [])
+    if error != "":
+        return "null" if self.bound("TypeError") else callable_adapter(self, cls, t, key, prefix + error)
+    # Defaults or *args can make both calls valid. The adapter's env is
+    # the receiver, so a closure needing its own env cannot use this path.
+    if needs_env:
+        return "null"
+    if key in self.adapters:
+        return self.adapters[key]
+    # An instance may always overwrite this field before reading it. A
+    # body that cannot compile for the receiver must not reject it.
+    attempt = "callback:" + self.stable(cls + " " + self.fnkey(f) + " " + t)
+    if self.is_declined(attempt):
+        return "null"
+    start = self.tried()
+    previous = self.xtry
+    hints = dict(self.newhints)
+    declined = dict(self.newx)
+    self.xtry = attempt
+    try:
+        code = callable_adapter(self, cls, t, key, "", ft)
+        if self.newhints != hints:
+            self.err("binding a class callback requires additional inference")
+    except Rejoin as retry:
+        self.newhints = hints
+        self.newx = declined
+        self.newx[attempt] = True
+        if self.declined_at(start, attempt, retry):
+            return "null"
+        raise
+    self.xtry = previous
+    return code
+
+
+def gen_bind_callback(self, o: Val, t: str, own: str, code: str, raw: str) -> str:
+    # Resolve at the read. Neither a subsequent class store nor a later
+    # instance assignment can change which function an earlier read saved.
+    if code == "null":
+        return raw
+    plain = self.scalar("or", [Val(own, "bool"), self.ptr_cmp("==", Val(code, RTPTR), Val("null", "None"))])
+    ph = Ins("phi", t, "")
+    self.incoming(ph, raw, self.cur)
+    hit = self.label()
+    end = self.label()
+    self.cbr(plain, end, hit)
+    self.place(hit)
+    bound = callable_with_env(self, o, t, code)
+    self.incoming(ph, bound.v, self.cur)
+    self.br(end)
+    self.place(end)
+    return self.phi(ph)
+
 
 def gen_method_family(self, cls: str, method: str) -> str:
     # the class whose method family a bound method of cls's method (a Callable's adapter) is of:
@@ -684,7 +774,10 @@ def gen_adapter(self, ft: str, t: str) -> str:
                 ft = f"fn[m:{family}.{method}]"
             else:
                 self.err(f"converting inherited method {short(cls)}.{method} to Callable requires compatible signatures and annotated return types throughout its hierarchy")
-    key = ft + " " + t
+    return callable_adapter(self, ft, t, ft + " " + t, "")
+
+
+def callable_adapter(self, ft: str, t: str, key: str, error: str, target: str = "") -> str:
     if key in self.adapters:
         return self.adapters[key]
     ts = targs(t)
@@ -702,8 +795,14 @@ def gen_adapter(self, ft: str, t: str) -> str:
         f.dtypes.append("")
     f.ret = ts[0]
     f.mod = self.curfn.mod
-    call = mk("call", "", line, [mk("name", p, line, []) for p in f.params])
+    args = [mk("name", p, line, []) for p in f.params]
+    if target != "":
+        args = [self.vnode(Val("null", target))] + args
+    call = mk("call", "", line, args)
     body = [mk("return", "", line, [call]) if ts[0] != "None" else mk("expr", "", line, [call])]
+    if error != "":
+        exc = mk("call", "", line, [mk("name", "TypeError", line, []), mk("str", error, line, [])])
+        body = [mk("raise", "", line, [exc])]
     f.node.kids = [mk("params", "-1,-1", line, []), mk("noann", "", line, []), mk("block", "", line, body)]
     self.making.append(f"making a {typestr(t)} of {typestr(ft)} at {where(line)}")
     fr = self.save()

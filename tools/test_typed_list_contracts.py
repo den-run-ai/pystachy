@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.pystachy_compiler import diagnostics, utils
 from src.pystachy_compiler.gen import Gen
+from src.pystachy_compiler.ir_module import IRModule
 from src.pystachy_compiler.ir import IFn, Ins, Val
 from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.loader import Loader
@@ -36,6 +37,8 @@ def list_write(key="list.append", element="int"):
 
 def function_with(i):
     fn = IFn(FnInfo("list_write", "@list_write", Node("def", "list_write", 1), ""))
+    fn.f.ptypes = [a.t for a in i.a if a.v.startswith("%a")]
+    fn.ps = list(range(len(fn.f.ptypes)))
     fn.n = 2
     fn.blocks[0].code = [i, Ins("ret.none", "", "")]
     return fn
@@ -254,7 +257,7 @@ class ListWriteContractTests(unittest.TestCase):
         for element in ("int", "float", "str", "dyn"):
             with self.subTest(element=element):
                 i = list_write(element=element)
-                g = Gen()
+                g = Gen().ir_module()
                 g.runtime(rtsym(i.s))
                 g.lower_ins(function_with(i), i)
                 self.assertEqual(g.llvm.out, ["  call void @pys_list_append(ptr %a0, i64 %a1)"])
@@ -365,12 +368,12 @@ class ListReadContractTests(unittest.TestCase):
     def test_read_contract_preserves_abi_and_length_load(self):
         for element in ("int", "float", "str", "dyn"):
             i = list_read(element=element)
-            g = Gen()
+            g = Gen().ir_module()
             g.runtime(rtsym(i.s))
             g.lower_ins(function_with(i), i)
             self.assertEqual(g.llvm.out, ["  %t1 = call i64 @pys_list_get(ptr %a0, i64 0)"])
         i = list_read("list.len")
-        g = Gen()
+        g = Gen().ir_module()
         for machine in machine_ops(i):
             g.lower_ins(function_with(i), machine)
         self.assertEqual(g.llvm.out, ["  %t1 = load i64, ptr %a0"])
@@ -387,7 +390,7 @@ class ListReadEmissionTests(unittest.TestCase):
     def test_integer_fast_path_merges_slots_as_i64_not_pointers(self):
         source = "def first(xs: list[int]) -> int:\n    return xs[0]\n"
         seen = []
-        original = Gen.lower
+        original = IRModule.lower
 
         def observe(g, fn):
             if fn.f.name == "first":
@@ -398,7 +401,7 @@ class ListReadEmissionTests(unittest.TestCase):
             original(g, fn)
 
         with patch.dict(os.environ, {"PYSTACHY_IRCHECK": "1", "PYSTACHY_OPT": ""}), \
-                patch.object(Gen, "lower", observe):
+                patch.object(IRModule, "lower", observe):
             ll = Gen().program(Loader([]).program("fast_slot.py", source))
         self.assertEqual(seen, [True])
         self.assertIn(" = phi i64 ", ll)
@@ -441,7 +444,7 @@ class ListReadEmissionTests(unittest.TestCase):
     return xs[0]
 print(first([1234]))
 """
-        original = Gen.lower
+        original = IRModule.lower
         for name, pragma, receiver in (("native", "", "list[int]"),
                                        ("promoting", diagnostics.INTPRAGMA, "list[int]"),
                                        ("identity", diagnostics.DYNPRAGMA, "list[int]"),
@@ -462,7 +465,7 @@ print(first([1234]))
                 source = pragma + "\nfrom typing import Any\n" + function.replace("list[int]", "list[Any]").replace(" -> int:", " -> Any:")
             with self.subTest(name=name), patch.dict(os.environ, {"PYSTACHY_OPT": "-listfast", "PYSTACHY_IRCHECK": "1"}), \
                     patch.dict(diagnostics.INTFILES, {}, clear=True), \
-                    patch.dict(diagnostics.DYNFILES, {}, clear=True), patch.object(Gen, "lower", observe):
+                    patch.dict(diagnostics.DYNFILES, {}, clear=True), patch.object(IRModule, "lower", observe):
                 Gen().program(Loader([]).program(name + ".py", source))
                 self.assertTrue(seen)
                 self.assertTrue(all(t == receiver for _, _, t in seen))
@@ -483,7 +486,7 @@ mutate([1], 2)
                  ("identity", diagnostics.DYNPRAGMA + "\n" + function, "list[int]", "_identity"),
                  ("dynamic", diagnostics.DYNPRAGMA + "\nfrom typing import Any\n" +
                   function.replace("list[int]", "list[Any]"), "list[dyn]", ""))
-        lower = Gen.lower
+        lower = IRModule.lower
         for name, source, receiver, suffix in cases:
             captured = []
 
@@ -496,7 +499,7 @@ mutate([1], 2)
                 lower(g, fn)
 
             with self.subTest(policy=name), patch.dict(diagnostics.INTFILES, {}, clear=True), \
-                    patch.dict(diagnostics.DYNFILES, {}, clear=True), patch.object(Gen, "lower", capture):
+                    patch.dict(diagnostics.DYNFILES, {}, clear=True), patch.object(IRModule, "lower", capture):
                 Gen().program(Loader([]).program(name + ".py", source))
                 for method in ("append", "set", "insert"):
                     writes = [types for key, types in captured if key.startswith("list." + method)]

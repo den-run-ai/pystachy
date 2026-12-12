@@ -233,7 +233,8 @@ necessarily supported on methods the program actually uses; see [module rules](m
 A variable, field, return, container item or `Callable` position annotated `object` holds a
 value of any type, as in CPython: `items: list[object] = [1, "a", None]`, `-> object`, or a
 dataclass field `value: object`. A parameter annotated `object` stays a
-[template parameter](#function-and-method-templates). The value is held in the box that
+[template parameter](#function-and-method-templates), except in a
+[protocol](#protocols-and-stored-interfaces)'s method. The value is held in the box that
 [dynamic `Any`](../dynamic-any.md) uses. In a program where a module opts in to dynamic `Any`,
 such storage is `Any` storage. Where no module opts in, an `object` value supports what a type
 checker allows on `object`: `str()`, `repr()`, `format()` and f-strings, `==`, `!=`, `hash()`,
@@ -1088,15 +1089,28 @@ shapes: list[Shape] = [Square(2.0), Circle(1.0)]  # Circle defines area() too
 print(sum(s.area() for s in shapes))
 ```
 
-A protocol's methods and properties need annotated parameters and results: calls through the
-protocol pass and return these types for every implementation. A parameter annotated
-`object`, and a parameter or result annotated `Any` (unless the module opts in to [dynamic
-`Any`](../dynamic-any.md)) or a `TypeVar` of the method alone, is typed by each call
-instead, so a call of that method through the protocol is a compilation error
-([test](../../tests/errors/classes/protocol_object_param.py)); `Protocol[T]` binds a type
-parameter for the protocol. Its body holds methods, properties, a docstring, `pass` and
-`...`; `@runtime_checkable` and `@abstractmethod` are accepted. Attribute members (`name:
-str`), `*args` and `**kwargs`, `__init__`, protocol inheritance and naming a protocol as a
+A protocol's methods and properties need annotated parameters and results. Calls through the
+protocol pass and return these types for every implementation. A protocol method passes an
+`object` argument as [`object` storage](#object-storage). Its implementations may annotate
+that parameter with `object` or `Any`, or leave it unannotated
+([test](../../tests/programs/classes/protocol_object_param_impls.py)). A narrower parameter
+is a compilation error ([test](../../tests/errors/classes/protocol_object_param_narrow.py)).
+
+For a field or `__getattr__` that supplies a callable, its corresponding `Callable` parameter
+must also accept `object`. The supported builtin methods include `append` on `list[object]`,
+list searches with the [usual limitations](#object-storage), and membership tests on tuples
+and on dicts and sets with `int` or `object` keys
+([test](../../tests/programs/classes/protocol_object_param_opaque.py)).
+For example, `list[int].append` cannot store every value the protocol may pass
+([test](../../tests/errors/classes/protocol_object_param_builtin.py)).
+
+A method with a parameter or result annotated `Any` (unless the module opts in to
+[dynamic `Any`](../dynamic-any.md)) or a `TypeVar` of the method alone cannot be called through
+the protocol. The same limit applies to an `object` parameter in a `# pystachy: static` module.
+`Protocol[T]` binds a type parameter for the protocol. Its body holds methods, properties, a
+docstring, `pass` and `...`. The decorators `@runtime_checkable` and `@abstractmethod` are
+accepted. Attribute members (`name: str`), `*args` and `**kwargs`, `__init__`, protocol
+inheritance and naming a protocol as a
 base (`class Square(Shape)`) are not supported. Such a protocol is an error where it is
 declared in the main program, and where the program uses it in an imported module.
 
@@ -2059,9 +2073,27 @@ A class attribute may hold a function (`encode = enc`, as CPython's `encodings` 
 their codec functions). It is read and called through its class or a subclass
 (`Codec.encode(s)`, `f = Codec.encode`). Through an object, a builtin function that a class
 attribute holds (`size = len`) is read as itself, as in CPython, and so is a function of a
-module that `lib/` stands in for a C module (`dec = codecs.utf_8_decode`), CPython's builtin. A
-Python function is not: CPython binds it to the object as a method there, and Pystachy rejects
-that read.
+module that `lib/` stands in for a C module (`dec = codecs.utf_8_decode`), CPython's builtin.
+
+CPython binds Python functions and lambdas to the object as methods. Pystachy rejects
+that read for inferred function attributes and for a known Python function or lambda
+stored as a `Callable`, including `ClassVar[Callable[...]]`, when no other
+assignment can change the attribute.
+
+When an instance can override an annotated callback, assigning `obj.go = f` stores
+the plain function. A [callback saved before that assignment](../../tests/programs/classes/classvar_callable_shadow.py)
+keeps its receiver. If the compiler can prove the extra receiver exceeds the
+function's positional argument count, the call raises `TypeError` after evaluating
+the arguments. [Reassigning the class attribute](../../tests/programs/classes/classvar_callable_rebind.py)
+to another known Python function or lambda changes the method seen by instances
+without their own value. Builtins and already bound methods retain their calling
+convention.
+
+If [defaults or `*args`](../../tests/programs/classes/classvar_callable_defaults.py)
+allow the extra argument, Pystachy passes the receiver when it can compile that
+call with the declared `Callable` signature. A callback whose source is unknown,
+a closure needing captured state or a call requiring incompatible types can
+still run unbound. Use `def` for a method that needs the receiver.
 
 A field or class attribute given a set display whose items all have one type takes that type
 (`KEYWORDS = {"if", "else"}` is a `set[str]`); a list display gives its first item's. One

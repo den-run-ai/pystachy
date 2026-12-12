@@ -411,7 +411,7 @@ class IFn:
         # adds values or blocks numbers them after it (the IR check checks that none is above it)
         self.n = 0
         # the numbers given to its casts (Gen.number_casts, cast_number), which lowering takes
-        # out with them (Gen.erase_casts); n less these counts what it would have numbered had it
+        # out with them (IRModule.erase_casts); n less these counts what it would have numbered had it
         # made no cast (real_n)
         self.casts: list[int] = []
         self.fa: dict[str, bool] = {}  # the values that are addresses of an object's field or flag (Gen.fgep)
@@ -450,7 +450,7 @@ def real_n(fn: IFn) -> int:
 
 
 def real_ops(code: list[Ins]) -> int:
-    # how many of the ops of code lowering prints: no cast (Gen.erase_casts), which a pass's limit
+    # how many of the ops of code lowering prints: no cast (IRModule.erase_casts), which a pass's limit
     # on a loop's or a function's size does not count
     n = len(code)
     for i in code:
@@ -459,23 +459,27 @@ def real_ops(code: list[Ins]) -> int:
     return n
 
 
-def value_definitions(fn: IFn, types: dict[str, str], makers: dict[str, str]) -> None:
+def value_definitions(fn: IFn, types: dict[str, str], makers: dict[str, str], with_makers: bool = True) -> None:
     # The type that each value of fn has where it is defined (types) and what defines it (makers:
-    # its op, "slot" or "param"): a result of an op (but its lowering's temporaries, OP_TEMPS;
-    # ovf's second is its bool flag), a parameter (its identity companion a dyn, and the identity
-    # result's address a &dyn), or a slot's register (the address &T of its slot of T; a stack
-    # tuple's register is its value). Symbols and constants have no definition here.
+    # its op, "slot" or "param"; with_makers False: types alone, makers left as it is): a result of
+    # an op (but its lowering's temporaries, OP_TEMPS; ovf's second is its bool flag), a parameter
+    # (its identity companion a dyn, and the identity result's address a &dyn), or a slot's register
+    # (the address &T of its slot of T; a stack tuple's register is its value). Symbols and
+    # constants have no definition here.
     for i in fn.slots:
         reg = slot_register(i)
         types[reg] = i.t if i.k == 2 else address_type(i.t)
-        makers[reg] = "slot"
+        if with_makers:
+            makers[reg] = "slot"
     for j in range(len(fn.f.ptypes)):
         types[param_name(j, False)] = fn.f.ptypes[j]
         types[param_name(j, True)] = "dyn"
-        makers[param_name(j, False)] = "param"
-        makers[param_name(j, True)] = "param"
+        if with_makers:
+            makers[param_name(j, False)] = "param"
+            makers[param_name(j, True)] = "param"
     types["%idret"] = "&dyn"
-    makers["%idret"] = "param"
+    if with_makers:
+        makers["%idret"] = "param"
     for b in fn.blocks:
         for i in b.code:
             k = 0
@@ -484,7 +488,8 @@ def value_definitions(fn: IFn, types: dict[str, str], makers: dict[str, str]) ->
                     continue
                 name = tmpname(i.r[j])
                 types[name] = "bool" if i.op == "ovf" and k == 1 else i.t
-                makers[name] = i.op
+                if with_makers:
+                    makers[name] = i.op
                 k += 1
 
 

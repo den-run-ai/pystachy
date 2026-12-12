@@ -15,7 +15,7 @@ from src.pystachy_compiler.names import short
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.specs import BIG, HASATTR, SPECSHOW
 from src.pystachy_compiler.syntax import Node, add_kid, mk, put_kid, put_kids
-from src.pystachy_compiler.utils import clone, elem, gelem, is_callable, is_const, is_dict, is_gen, is_list, is_opt, is_tuple, is_union, lt, takes_self, targs, tname, typestr, unopt
+from src.pystachy_compiler.utils import clone, elem, gelem, is_callable, is_const, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, lt, selem, takes_self, targs, tname, typestr, unopt
 
 # the intrinsic that an interface method's body calls: its table entry (iface_call)
 IFACE_CALL = "__pystachy_iface__"
@@ -224,6 +224,16 @@ def iface_info(name: str, c: Node) -> Iface:
             if d.line == c.line and d.s in IMPLICIT:
                 face.implicit[d.s] = True
     return face
+
+
+def object_param(d: Node, name: str) -> bool:
+    # Whether method d's parameter name is annotated object, by that name (declare_fn's test)
+    if d.kind != "def" or len(d.kids) == 0:
+        return False
+    for p in d.kids[0].kids:
+        if p.kind == "param" and p.s == name:
+            return p.kids[0].kind == "name" and p.kids[0].s == "object"
+    return False
 
 
 def implicit_def(m: str, line: int) -> Node:
@@ -834,6 +844,40 @@ def missing_special(op: str, name: str) -> str:
     return ""
 
 
+def builtin_accepts_object(self, op: str, j: int, t: str) -> bool:
+    # A builtin has no FnInfo. Accept only slots whose lowering handles
+    # an object box without first converting it to a narrower type.
+    if j != 1:
+        return False
+    if is_list(t):
+        if op == "append":
+            return elem(t) == "dyn"
+        return op in ["__contains__", "index", "count", "remove"] and (elem(t) == "dyn" or self.list_id_kind(t) != 0 or self.list_object_searchable(t))
+    if op == "__contains__":
+        if is_dict(t):
+            return targs(t)[0] in ["dyn", "int"]
+        if is_set(t):
+            return selem(t) in ["dyn", "int"]
+        return is_tuple(t) or is_vtuple(t)
+    return False
+
+
+def member_accepts_object(self, c: ClassInfo, op: str, j: int) -> bool:
+    # Callable stores the result first, then positional parameters.
+    if op in c.ftypes:
+        t = c.ftypes[op]
+    elif self.bkind(c.name) != "":
+        return builtin_accepts_object(self, op, j, self.bbase(c.name))
+    elif "__getattr__" in c.methods:
+        t = c.methods["__getattr__"].ret
+    else:
+        return False
+    if not is_callable(unopt(t)):
+        return False
+    ts = targs(unopt(t))
+    return j < len(ts) and ts[j] == "dyn"
+
+
 def gen_iface_signature(self, tab: ITab, k: int, m: FnInfo) -> str:
     # why a call of interface method m (operation op) through table tab could pass its object's
     # method other arguments than CPython passes it, or "". Each call binds its arguments to m's
@@ -857,7 +901,11 @@ def gen_iface_signature(self, tab: ITab, k: int, m: FnInfo) -> str:
     glate = k in face.gearly
     flate = k in face.fearly
     bound = k in face.bound  # (iface_use)
+    objects = [j for j in range(1, len(m.params)) if m.ptypes[j] == "dyn" and object_param(m.node, m.params[j])]
     if tab.impl not in self.classes:
+        for j in objects:
+            if not builtin_accepts_object(self, op, j, tab.impl):
+                return f"{typestr(tab.impl)} does not implement {shown} here: the builtin method cannot take every object for '{m.params[j]}'"
         return opaque_signature(m, op, named, f"{typestr(tab.impl)} does not implement {shown} here", f"{typestr(tab.impl)}.{op}()")
     for c in self.classes.values():
         if not self.derives(c.name, tab.impl):
@@ -872,6 +920,9 @@ def gen_iface_signature(self, tab: ITab, k: int, m: FnInfo) -> str:
                 if why != "":
                     return why
             field = op in c.fields or op in c.ftypes
+            for j in objects:
+                if not member_accepts_object(self, c, op, j):
+                    return f"{short(c.name)} does not implement {shown} here: the callable for '{op}' cannot take every object for '{m.params[j]}' (define a method with an object parameter)"
             if bound and not field and self.bkind(c.name) == "" and "__getattr__" in c.methods:
                 # (what __getattr__ gives takes the arguments the protocol's method binds, by
                 # position, and its defaults: as a field's callable does, above)
@@ -904,6 +955,13 @@ def gen_iface_signature(self, tab: ITab, k: int, m: FnInfo) -> str:
                 if name not in g.params or g.params.index(name) < g.posonly or g.params.index(name) == g.vararg or g.params.index(name) == g.kwarg:
                     return f"{impl} does not implement {shown}: it takes no parameter '{name}' by keyword"
                 i = g.params.index(name)
+            if j in objects and g.ptypes[i] != "dyn" and g.ptypes[i] != "":
+                # (the protocol's parameter annotated object: an entry passes any value, which
+                # CPython hands the method unchecked, where a parameter of another type would
+                # take only that type's; object storage and a template parameter take any value.
+                # Only the name object, which declare_fn keeps as object storage for a protocol;
+                # Any, in a module that opts in to dynamic Any, keeps its conversion to the type)
+                return f"{impl} does not implement {shown} here: its parameter '{g.params[i]}' is annotated {typestr(g.ptypes[i])}, and a call through the protocol may pass any value, as the protocol's parameter '{name}' is annotated object (annotate both alike)"
             if m.defaults[j].kind != "noann" and not same_default(m.defaults[j], g.defaults[i]):
                 what = "has no default value" if g.defaults[i].kind == "noann" else "has another default value"
                 return f"{impl} does not implement {shown}: its parameter '{g.params[i]}' {what}, and a call through the protocol that leaves '{name}' out passes the protocol's default (CPython passes nothing; give both the same literal default)"

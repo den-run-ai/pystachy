@@ -29,6 +29,7 @@ from src.pystachy_compiler.specs import (
     PYBUILTINS,
     COMPLEXC,
     RANGEC,
+    RTPTR,
     SPECIAL,
     TYPESMOD,
     IOMOD,
@@ -48,6 +49,7 @@ from src.pystachy_compiler.utils import (
     empty_result_type,
     folds,
     gelem,
+    is_callable,
     is_const,
     is_dict,
     is_aset,
@@ -342,6 +344,8 @@ def gen_class_default(self, ci: ClassInfo, fl: str) -> None:
     if fl not in h.fglob:
         self.set_fglob(h, fl, f"@d.c.{h.name}.{fl}")
         self.global_var(h.fglob[fl], h.ftypes[fl])
+        if is_callable(h.ftypes[fl]) and h.name + "." + fl in self.cvars:
+            self.global_var(h.fglob[fl] + ".bound", RTPTR)
         if numeric_identity(h.ftypes[fl]) and self.class_identity(h):
             self.global_var(h.fglob[fl] + ".box", "dyn")
         self.set_pending(h.fglob[fl], True)
@@ -499,7 +503,7 @@ def gen_hoist_class(self, ci: ClassInfo) -> None:
                     item = elem(t) if is_list(t) else targs(t)[1]
                     if inferred_container_item(self, st.kids[2], value.t, item):
                         raise Rejoin()
-                self.class_store(ci, fl, value)
+                self.class_store(ci, fl, value, True)
                 self.set_pending(ci.fglob[fl], False)
             self.ann_reads(st.kids[1])  # (CPython evaluates the annotation after the value)
         elif st.kind == "annassign":
@@ -1643,7 +1647,7 @@ def gen_augassign(self, n: Node) -> None:
                 return
             kx = self.dkey(kval, kv[0])
             nk = none_key(kv[0])  # (keys that may be None: None is looked up as any key)
-            key = "" if is_sopt(kx.t) and not nk else self.to_slot(kx)
+            key = "" if is_opt(kx.t) and not nk else self.to_slot(kx)
             o = self.unwrap(o, sub)
             if bool_for_int(kval.t, kv[0]):
                 e = self.bool_find(o.v, kval, key)
@@ -1658,8 +1662,7 @@ def gen_augassign(self, n: Node) -> None:
                 return
             if is_opt(kx.t) and not nk:
                 self.guard(self.ptr_cmp('==', kx, Val('null', 'None')).v, "KeyError: None")
-                if is_sopt(kx.t):
-                    key = self.to_slot(self.deref(kx))  # (an int key is the int its box holds)
+                key = self.to_slot(self.deref(kx))  # (a key of d's type, as its store takes it: an int key is the int its box holds)
             if self.dict_int(o.t):
                 cur = self.big_dict_value(o, self.rt("pys_dict_entry", "i64", [f"ptr {o.v}", f"i64 {key}"], self.key_fx(kv[0])))
             else:

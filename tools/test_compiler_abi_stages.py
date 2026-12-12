@@ -44,12 +44,12 @@ from src.pystachy_compiler.lower_module import ExternDecl
 def staged(gen, modules):
     with patch.object(lower_module, 'lower_extern', forbidden), \
          patch.object(lower_module, 'c_declaration', forbidden), \
-         patch.object(Gen, 'lower', forbidden):
+         patch.object(Gen, 'ir_module', forbidden):
         gen.typed_program(modules)
     assert gen.pipeline.stage == 'finalize'
     assert gen.externs, 'the probe discovered no ABI adapters'
     assert all(isinstance(plan, ExternDecl) for plan in gen.externs.values())
-    assert not gen.llvm.out, 'frontend retained LLVM function bodies'
+    assert all(fn.blocks for fn in gen.fns), 'the frontend lowered a function body'
     with patch.object(Gen, 'externtype', forbidden), \
          patch.object(Gen, 'cextern', forbidden), \
          patch.object(Gen, 'extern_decl', forbidden):

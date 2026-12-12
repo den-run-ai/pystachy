@@ -1685,10 +1685,14 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
         if self.typevar_in([d.kids[1]], tvs) != "":
             put_kid(d, 1, mk("noann", "", d.line, []))
     init = d.s == "__init__" and (self.tmpl_of(cls) != "" or (cls in self.classes and self.classes[cls].init_only))
+    # (an interface's method takes it as object storage, the one type that its table's entries
+    # take for every implementation: interfaces.py's iface_adapter. Not in a static module, which
+    # rejects object storage: a call through the interface reports that it has no fixed type)
+    stored = self.is_iface(cls) and not static_file(d.line // LINES)
     for i in range(len(ps)):
         # x: object, as in __eq__(self, other: object): a template's parameter, which each call
         # types (any argument: isinstance() narrows it), where a template may be
-        if ps[i].kind == "param" and ps[i].kids[0].kind == "name" and ps[i].kids[0].s == "object" and not (cls != "" and i == 0 and f.deco != "staticmethod") and (cls == "" or tok or init):
+        if ps[i].kind == "param" and ps[i].kids[0].kind == "name" and ps[i].kids[0].s == "object" and not (cls != "" and i == 0 and f.deco != "staticmethod") and (cls == "" or tok or init) and not stored:
             put_kid(ps[i], 0, mk("noann", "", d.line, []))
     if (cls == "" or tok or init) and not f.prop and f.acc == "" and not f.extern and not f.export and not f.pyexport and not self.dyn_policy(d.line):
         # typing.Any, also in list[Any] or Mapping[str, Any]: what it annotates is left to each
@@ -3826,6 +3830,57 @@ def gen_glue_field(self, o: Val, name: str) -> None:
         tshown = TYPEMODS[ci.mod] + "." + short(ci.name) if TYPEMODS.get(ci.mod, "builtins") != "builtins" else short(ci.name)
         self.err(f"'{tshown}' object has no attribute '{name}'")
 
+def binds_receiver(t: str) -> bool:
+    return (t.startswith("fn[f:") and owner(t[5:-1]) not in STANDINS) or t.startswith("fn[c:") or t.startswith("fn[u:")
+
+
+def gen_callback_source(self, ci: ClassInfo, field: str) -> tuple[str, str]:
+    # A Callable adapter erases the difference between functions and builtins.
+    # Recover the source type and any class prefix for a lambda's name.
+    h = self.default_home(ci, field)
+    e = h.fdefault[field]
+    mod = h.mod
+    prefix = short(h.name) + "."
+    seen: dict[str, bool] = {}
+    while e.kind == "name" or e.kind == "attr":
+        name = e.s
+        if e.kind == "attr":
+            c = e.kids[0].s
+            key = c + "." + name
+            if e.kids[0].kind != "name" or c not in self.classes or name not in self.classes[c].fdefault or key in self.cvars or key in seen:
+                return "", ""
+            seen[key] = True
+            h = self.default_home(self.classes[c], name)
+            e = h.fdefault[name]
+            mod = h.mod
+            prefix = short(h.name) + "."
+            continue
+        if name in seen:
+            return "", ""
+        seen[name] = True
+        prefix = ""
+        if name in self.globvalues and name not in self.globalts:
+            e = self.globvalues[name]
+            mod = self.globowners[name].name
+            continue
+        # An annotated alias may itself have erased the function's type.
+        if name in self.globanns and owner(name) in self.inits:
+            mod = owner(name)
+            for st in self.inits[mod].node.kids:
+                if st.kind == "annassign" and len(st.kids) == 3 and st.kids[0].kind == "name" and st.kids[0].s == name:
+                    e = st.kids[2]
+                    break
+            continue
+        if name in self.gtypes:
+            return self.gtypes[name], ""
+        return f"fn[f:{name}]" if name in self.funcs else "", ""
+    if e.kind == "lambda":
+        # The class statement may not have compiled this closure yet.
+        key = f"{self.inits[mod].ll} {e.line}:{e.s}"
+        return self.closures[self.clokeys[key]].t if key in self.clokeys else "lambda", prefix
+    return "", ""
+
+
 def gen_fn_attr_read(self, o: Val, name: str) -> None:
     # o.name read through object o, where its class binds name to a function in its body
     # (name = f): CPython binds o to the function's first parameter there, as for a method, which
@@ -3834,10 +3889,15 @@ def gen_fn_attr_read(self, o: Val, name: str) -> None:
     # stand-in for a C module (STANDINS: encodings.utf_8's _buffer_decode = codecs.utf_8_decode),
     # which is CPython's builtin
     ci = self.classes[o.t]
-    t = ci.ftypes.get(name, "")
-    if t.startswith("fn[f:") and owner(t[5:-1]) in STANDINS:
+    if name not in ci.fdefault:
         return
-    if name in ci.fdefault and (t.startswith("fn[f:") or t.startswith("fn[c:") or t.startswith("fn[u:")):
+    t = ci.ftypes.get(name, "")
+    binds = binds_receiver(t)
+    if is_callable(t) and not self.is_dc(ci.name):
+        # Instance assignments shadow the descriptor (instance_callback).
+        source, _ = self.callback_source(ci, name)
+        binds = (source == "lambda" or binds_receiver(source)) and not self.set_elsewhere(ci, name)
+    if binds:
         self.err(f"class attribute '{name}' of '{short(o.t)}' holds a function ({name} = ...): reading it through an object is not supported (CPython binds the object to the function's first parameter, as for a method); read it through the class ({short(o.t)}.{name}), or define {name} with def")
 
 
@@ -3885,6 +3945,7 @@ def gen_getfield(self, o: Val, p: Val, name: str, plain: bool = False) -> Val:
         # a class variable: the object's own value once it has assigned one, else the class's
         own = self.mem_load(Val(self.fgep(o, ci.fflag[name]), "&bool")).v
         fv = self.mem_load(Val(p.v, "&" + p.t))
+        code = "null"
         if ci.tag != 0:
             # Each concrete class may shadow its base's class attribute. All related
             # mutable defaults share the inherited instance-assignment flag, but their
@@ -3899,6 +3960,9 @@ def gen_getfield(self, o: Val, p: Val, name: str, plain: bool = False) -> Val:
                     if sub.name + "." + name in self.cvars or not is_const(sub.fdefault[name]) or box != "":
                         self.class_default(sub, name)
                         dv = self.coerce(self.mem_load(self.class_slot(sub, name)), p.t)
+                        if is_callable(p.t) and sub.ftypes[name] == p.t and sub.name + "." + name in self.cvars:
+                            bound = self.mem_load(self.class_slot(sub, name, binding=True))
+                            code = self.select(match, bound, Val(code, RTPTR))
                     else:
                         dv = self.coerce(self.expr(sub.fdefault[name], p.t), p.t)
                     cv = Val(self.select(match, dv, cv), p.t)
@@ -3906,12 +3970,15 @@ def gen_getfield(self, o: Val, p: Val, name: str, plain: bool = False) -> Val:
                         cb = self.select(match, Val(self.class_slot(sub, name, True).v, "%ptr"), Val(cb, "%ptr"))
                     assigned = self.scalar('or', [Val(assigned, 'bool'), Val(match, 'bool')])
             bad = self.scalar('xor', [Val(assigned, 'bool'), Val('true', 'bool')])
-            r = self.select(own, fv, cv)
+            r = self.bind_callback(o, p.t, own, code, self.select(own, fv, cv))
             if box != "":
                 box = self.cast(Val(self.select(own, Val(box, "%ptr"), Val(cb, "%ptr")), "%ptr"), "&dyn", "bits").v  # (the identity box's address)
         else:
             self.class_default(ci, name)
             r = self.select(own, fv, self.coerce(self.mem_load(self.class_slot(ci, name)), p.t))
+            if is_callable(p.t):
+                code = self.mem_load(self.class_slot(ci, name, binding=True)).v
+                r = self.bind_callback(o, p.t, own, code, r)
             if is_opt(p.t) or is_union(p.t):
                 self.wide[self.curfn.ll + r] = True  # (not narrowed, see coerce)
             v = Val(r, p.t)

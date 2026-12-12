@@ -44,6 +44,7 @@ from src.pystachy_compiler.specs import (
     BYTEARRAYS,
     CABCS,
     RANGEC,
+    RTPTR,
     RANGES,
     REFL,
     STUB,
@@ -1844,7 +1845,7 @@ def gen_class_shadow(self, ci: ClassInfo, a: str) -> str:
     return ""
 
 
-def gen_class_slot(self, ci: ClassInfo, a: str, box: bool = False) -> Val:
+def gen_class_slot(self, ci: ClassInfo, a: str, box: bool = False, binding: bool = False) -> Val:
     # Resolve the inherited default at runtime: before a shadow's first store a
     # later base-class assignment remains visible, afterwards only that shadow is.
     self.class_default(ci, a)
@@ -1855,19 +1856,21 @@ def gen_class_slot(self, ci: ClassInfo, a: str, box: bool = False) -> Val:
         absent = self.alloca("dyn", "")
         self.mem_store(Val(absent, "&dyn"), Val("null", "dyn"))
         return Val(absent, "&dyn")
-    suffix = ".box" if box else ""
+    suffix = ".box" if box else ".bound" if binding else ""
     c = ci.origin if ci.origin in self.classes and a in self.classes[ci.origin].fdefault and self.classes[ci.origin].fdefault[a] is ci.fdefault[a] else ci.name
     h = self.classes[c]
-    t = "dyn" if box else self.default_home(ci, a).ftypes[a] if "<factory>(" in ci.speckey else ci.ftypes[a]
+    t = "dyn" if box else RTPTR if binding else self.default_home(ci, a).ftypes[a] if "<factory>(" in ci.speckey else ci.ftypes[a]
     slot = Val(ci.fglob[a] + suffix, "&" + t)
     if h.base in self.classes and a in self.classes[h.base].fdefault and self.classes[h.base].fdefault[a] is h.fdefault[a]:
-        slot = self.class_slot(self.classes[h.base], a, box)
+        slot = self.class_slot(self.classes[h.base], a, box, binding)
     shadow = self.class_shadow(h, a)
     if shadow != "":
         if shadow not in self.cshadowed:
             self.cshadowed[shadow] = True
             self.global_var(shadow, h.ftypes[a])
             self.global_var(shadow + ".set", "bool")
+            if is_callable(h.ftypes[a]):
+                self.global_var(shadow + ".bound", RTPTR)
             if numeric_identity(h.ftypes[a]) and self.class_identity(h):
                 self.global_var(shadow + ".box", "dyn")
         chosen = self.select(self.mload("bool", shadow + ".set"), Val(shadow + suffix, "%ptr"), Val(slot.v, "%ptr"))
@@ -1975,7 +1978,7 @@ def gen_cvar(self, cn: Node, a: str) -> ClassInfo:
             self.err(f"assigning class attribute {short(c)}.{a} is not supported where {short(x.name)} binds '{a}' in its class body too: an object's class attribute is read through the class of its static type (no dispatch on the object's class)")
     return self.class_ready(cn)
 
-def gen_class_store(self, ci: ClassInfo, a: str, v: Val) -> None:
+def gen_class_store(self, ci: ClassInfo, a: str, v: Val, initial: bool = False) -> None:
     # C.a = v through the class: its class variable's global
     self.class_default(ci, a)
     shadow = self.class_shadow(ci, a)
@@ -1984,6 +1987,12 @@ def gen_class_store(self, ci: ClassInfo, a: str, v: Val) -> None:
         self.class_slot(ci, a)  # declares the slot and its absent/present flag
         slot = shadow
     self.mstore(ci.ftypes[a], field_value(self, ci, a, v).v, slot)
+    if is_callable(ci.ftypes[a]) and ci.name + "." + a in self.cvars:
+        # Only the initializer can use the class body's source information.
+        # A subsequent store of an unknown callback clears the binding code.
+        ft, prefix = self.callback_source(ci, a) if initial else (v.t, "")
+        code = self.bound_callback_code(ci.name, ci.ftypes[a], ft, prefix)
+        self.mstore(RTPTR, code, slot + ".bound")
     if numeric_identity(ci.ftypes[a]) and self.class_identity(ci):
         self.dyn_id_store(slot + ".box", v, ci.ftypes[a])
     if shadow != "":
@@ -4229,7 +4238,7 @@ def gen_numeric_phi(self, result: Val, values: list[Val], edges: list[str]) -> V
                 self.cur = block.label
                 self.term = False
                 last = block.code.pop()
-                box = v.idfrom if v.idfrom != "" else self.dyn_id_held(v).v if v.idslot != "" else self.dyn_box(values[j]).v if values[j].lit and (v.t == "float" or (v.t == "int" and (int(v.v) < -5 or int(v.v) > 256))) else "null"
+                box = v.idfrom if v.idfrom != "" else self.dyn_id_held(v).v if v.idslot != "" else self.dyn_id_box(values[j]).v if values[j].lit and (v.t == "float" or (v.t == "int" and (int(v.v) < -5 or int(v.v) > 256))) else "null"
                 v.idslot = self.alloca("dyn", "")
                 v.idheld = box
                 v.idcounter = self.alloca("int", "")

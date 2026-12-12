@@ -3,16 +3,16 @@ from __future__ import annotations
 from src.pystachy_compiler.class_proof import ClassProof
 from src.pystachy_compiler.diagnostics import dynamic_program, fail, int_lists, int_program
 from src.pystachy_compiler.dynamic_proof import DynamicProof, DynTypes
-from src.pystachy_compiler.ir import OPERAND_SLOT, OPERAND_VALUE, Blk, IFn, Ins, Loop, digits, merged_blocks, operand_kind, slot_register, tmpname, value_definitions
+from src.pystachy_compiler.ir import OPERAND_PARAM, OPERAND_SLOT, OPERAND_VALUE, Blk, IFn, Ins, Loop, digits, merged_blocks, operand_kind, param_name, slot_register, tmpname, value_definitions
 from src.pystachy_compiler.scalar_ir import SCALAR_INTS
 from src.pystachy_compiler.structure import Structure
 from src.pystachy_compiler.symbols import ClassInfo
 from src.pystachy_compiler.dataflow import live_values
 from src.pystachy_compiler.union_proof import UnionProof, private_optional_reads, simple_union_proof
 from src.pystachy_compiler.union_state import LiveAt
-from src.pystachy_compiler.specs import BIG, CAST_KINDS, EMPTYFS, FX, FXALL, FXBIT, ICMP, IROPS, LIST_READS, LIST_WRITES, NONEVAR, RAWR, RAWW, RTPTR, RUNTIME, TYPE_CLASSES
+from src.pystachy_compiler.specs import BIG, CAST_KINDS, CONTAINER_STORES, EMPTYFS, FX, FXALL, FXBIT, ICMP, IROPS, LIST_READS, LIST_WRITES, NONEVAR, RAWR, RAWW, RTPTR, RUNTIME, TYPE_CLASSES
 from src.pystachy_compiler.specs import OPS, OP_ENTRY, OP_FIELDS, OP_INVOKE, OP_K, OP_LABELS, OP_MAX, OP_MIN, OP_OPERAND_TYPES, OP_PER_OPERAND, OP_RESULT_TYPE, OP_S, OP_T, OP_TEMPS, OP_X, RESULT_NUMBERS
-from src.pystachy_compiler.utils import RT_VARS, atomic_dict, atomic_list, gelem, generator_identity, identity_abi, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_union, list_read_error, list_receiver_error, list_write_error, lt, numeric_identity, packed_item, rt_generic, rt_instance_error, same_kind, targs, tslots, umembers, unopt
+from src.pystachy_compiler.utils import RT_VARS, atomic_dict, atomic_list, container_store_error, gelem, generator_identity, identity_abi, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_union, list_read_error, list_receiver_error, list_write_error, lt, numeric_identity, packed_item, rt_generic, rt_instance_error, same_kind, targs, tslots, umembers, unopt
 
 class EffectSummaries:
     # One compilation's completed function contexts. FnInfo retains each context's parameter
@@ -742,7 +742,7 @@ def call_error(i: Ins, c: IFn) -> str:
 def cast_error(self, fn: IFn, i: Ins, objects: dict[str, bool], types: dict[str, str]) -> str:
     # What the rule of cast i's kind (specs.CAST_KINDS) says of its operand and its result, or "".
     # Every kind keeps the operand's LLVM type, since lowering erases the cast and its uses read
-    # the operand (Gen.erase_casts). A rule holds of the value the operand reads, of the type its
+    # the operand (IRModule.erase_casts). A rule holds of the value the operand reads, of the type its
     # definition gives it (types: ir.value_definitions), which the operand reads at that type: a
     # view would read any reference as a %ptr, any packed slot as a %slot, and an object cast's
     # union as another with a common member (specs.TYPE_VIEWS). (A constant or a symbol has no
@@ -934,9 +934,21 @@ def check_definitions(self, fn: IFn, at: dict[str, int], s: Structure) -> None:
     # position in two maps keyed by its cached name, rather than a record for each value, #1644)
     where: dict[str, int] = {}
     pos: dict[str, int] = {}
-    slots: dict[str, bool] = {}
+    # Entry registers are named by their full spelling. A slot and its flag may share
+    # a number, and a None parameter leaves a gap in the arguments lowering receives.
+    entry: dict[str, bool] = {}
     for i in fn.slots:
-        slots[slot_register(i)] = True
+        v = slot_register(i)
+        if v in entry:
+            self.bad_ir(fn, fn.blocks[0], f"slot {v} is declared twice")
+        entry[v] = True
+    ids = identity_abi(fn.f)
+    for p in fn.ps:
+        entry[param_name(p, False)] = True
+        if ids and numeric_identity(fn.f.ptypes[p]):
+            entry[param_name(p, True)] = True
+    if ids and numeric_identity(fn.f.ret):
+        entry["%idret"] = True
     for k in range(len(fn.blocks)):
         b = fn.blocks[k]
         for d in range(len(b.code)):
@@ -957,7 +969,9 @@ def check_definitions(self, fn: IFn, at: dict[str, int], s: Structure) -> None:
                     kind = operand_kind(v)
                     if kind == OPERAND_VALUE:
                         self.bad_ir(fn, b, f"{i.op} operand {x} reads {v}, which no op defines")
-                    if kind == OPERAND_SLOT and v not in slots:
+                    if kind == OPERAND_PARAM and v not in entry:
+                        self.bad_ir(fn, b, f"{i.op} operand {x} reads the parameter {v}, which the function does not receive")
+                    if kind == OPERAND_SLOT and v not in entry:
                         self.bad_ir(fn, b, f"{i.op} operand {x} names the slot {v}, which the function does not hold")
                     continue
                 if not reached:
@@ -1105,6 +1119,12 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                     self.bad_ir(fn, b, error)
                 if i.s in LIST_WRITES:
                     error = list_write_error(i, int_lists(), self.rtfns[i.s].sig)
+                    if error != "":
+                        self.bad_ir(fn, b, error)
+                if i.s in CONTAINER_STORES:
+                    # (what another call stores into its receiver, which its instance does not
+                    # compare with the receiver's items)
+                    error = container_store_error(i, self.rtfns[i.s].sig)
                     if error != "":
                         self.bad_ir(fn, b, error)
             if i.op == "list.store" and (int_lists() or dynamic_program()):

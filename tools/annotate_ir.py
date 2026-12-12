@@ -46,6 +46,7 @@ def capture(source):
     sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
     from src.pystachy_compiler import diagnostics, driver, utils
     from src.pystachy_compiler.gen import Gen
+    from src.pystachy_compiler.ir_module import IRModule
     from src.pystachy_compiler.source_lines import SourceLines
     import typed_ir_text
 
@@ -54,8 +55,13 @@ def capture(source):
                 "operands": [{"value": a.v, "type": a.t} for a in i.a], "targets": list(i.b), "line": i.line}
 
     functions = []
-    state = {"fn": None, "ins": None, "blocks": {}}
-    lower, lower_ins, mark = Gen.lower, Gen.lower_ins, SourceLines.mark
+    state = {"fn": None, "ins": None, "blocks": {}, "gen": None}
+    module, lower, lower_ins, mark = Gen.ir_module, IRModule.lower, IRModule.lower_ins, SourceLines.mark
+
+    def lowered_module(gen):
+        # (lowering reads the module: an instruction's effects are the frontend's, Gen.opfx)
+        state["gen"] = gen
+        return module(gen)
 
     def lowering(gen, fn):
         whole = typed_ir_text.from_ifn(fn)
@@ -77,7 +83,7 @@ def capture(source):
             state["blocks"] = {id(x): b.label for b in fn.blocks for x in b.code}
         state["ins"] = {"block": state["blocks"].get(id(i), ""), "line": i.line, "op": i.op,
                         "typed": typed_ir_text.instruction_text(record(i)),
-                        "effects": utils.fxs(gen.opfx(i, fn.fa)).split(), "llvm": []}
+                        "effects": utils.fxs(state["gen"].opfx(i, fn.fa)).split(), "llvm": []}
         state["fn"]["code"].append(state["ins"])
         lower_ins(gen, fn, i)
 
@@ -92,7 +98,7 @@ def capture(source):
         elif not state["fn"]["code"]:
             state["fn"]["prologue"] = emitted
 
-    Gen.lower, Gen.lower_ins, SourceLines.mark = lowering, lowering_ins, marking
+    Gen.ir_module, IRModule.lower, IRModule.lower_ins, SourceLines.mark = lowered_module, lowering, lowering_ins, marking
     with tempfile.TemporaryDirectory(prefix="pystachy-annotate-") as directory:
         sys.argv = [str(ROOT / "pystachy.py"), "ir", str(source), "-o", str(Path(directory) / "program.ll")]
         try:

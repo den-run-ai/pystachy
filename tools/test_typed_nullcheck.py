@@ -78,15 +78,16 @@ def null_checks(ops):
 def compiled(off=False):
     # each function's ops, as lowering gets them (after the passes), each function verified
     captured = {}
-    lower = Gen.lower
+    module = Gen.ir_module
 
-    def capture(g, fn):
-        g.verify(fn, True)
-        captured[fn.f.name] = [i for b in fn.blocks for i in b.code]
-        lower(g, fn)
+    def capture(g):
+        for fn in g.fns:
+            g.verify(fn, True)
+            captured[fn.f.name] = [i for b in fn.blocks for i in b.code]
+        return module(g)
 
     env = {"PYSTACHY_OPT": "-nullcheck" if off else ""}
-    with patch.object(Gen, "lower", capture), patch.dict(os.environ, env):
+    with patch.object(Gen, "ir_module", capture), patch.dict(os.environ, env):
         Gen().program(Loader([]).program("nullcheck.py", SOURCE))
     return captured
 

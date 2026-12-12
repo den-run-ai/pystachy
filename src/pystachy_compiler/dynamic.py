@@ -1766,10 +1766,17 @@ def gen_dyn_xbody(self, c: str) -> None:
 
 
 def gen_dyn_box(self, v: Val) -> Val:
-    # v as a dyn value (dyn_boxable says which values can be)
-    t = self.rec_type(v.t)
-    if t != DYN and self.drying == 0 and not self.curfn.synthetic and static_file(self.line // LINES):
+    # A source-level conversion to Any. Check it even when the value already has
+    # a companion box, before reusing it or boxing the members of a compound value.
+    if self.drying == 0 and not self.curfn.synthetic and static_file(self.line // LINES) and self.rec_type(v.t) != DYN:
         self.err(f"{STATICMOD}: a value of type {typestr(v.t)} would be boxed as one here (what takes it is annotated Any, in a module that opts in to dynamic Any)")
+    return self.dyn_id_box(v)
+
+
+def gen_dyn_id_box(self, v: Val) -> Val:
+    # Numeric identity bookkeeping needs the same object as a conversion to Any,
+    # even in a static module. Its companion is invisible to the source program.
+    t = self.rec_type(v.t)
     if t == BIG:
         return box_big(self, v)
     if t == DYN:
@@ -1895,7 +1902,7 @@ def gen_dyn_box(self, v: Val) -> Val:
         start = self.cur
         self.cbr(self.ptr_cmp("==", v, Val("null", "None")).v, end, some)
         self.place(some)
-        b = self.dyn_box(self.deref(v))
+        b = self.dyn_id_box(self.deref(v))
         got = self.cur
         self.br(end)
         self.place(end)
@@ -1929,7 +1936,7 @@ def box_big(self, v: Val) -> Val:
     ph = Ins("phi", DYN, "")
     self.cbr(self.big_fits([v]), small, wide)
     self.place(small)
-    b = self.dyn_box(self.big_lo(v).identity(v))
+    b = self.dyn_id_box(self.big_lo(v).identity(v))
     self.incoming(ph, b.v, self.cur)
     self.br(end)
     self.place(wide)
@@ -1971,11 +1978,6 @@ def box_big(self, v: Val) -> Val:
     self.br(end)
     self.place(end)
     return Val(self.phi(ph), DYN)
-
-
-def gen_dyn_id_box(self, v: Val) -> Val:
-    # Bookkeeping and explicit crossings share the same object at every width.
-    return self.dyn_box(v)
 
 
 def gen_dyn_id_store(self, slot: str, v: Val, t: str) -> None:
@@ -2563,7 +2565,7 @@ def gen_dyn_union_box(self, v: Val) -> Val:
         else:
             self.cbr(self.utest(u, [ms[j]], False), hit, miss)
         self.place(hit)
-        b = self.dyn_box(self.uget(u, ms[j]))
+        b = self.dyn_id_box(self.uget(u, ms[j]))
         self.incoming(ph, b.v, self.cur)
         self.br(end)
         if miss != "":

@@ -44,7 +44,7 @@ def assert_stack_floor(test, body, failed=""):
 
 def compile_source(source, opt="", ext="", recheck=False):
     functions = {}
-    lower = Gen.lower
+    module = Gen.ir_module
     scope = Gen.recursionscope
     rechecked = {}
 
@@ -57,24 +57,25 @@ def compile_source(source, opt="", ext="", recheck=False):
             rechecked["recomputed"] = {f.f.ll: f.fx for f in g.fns}
         return counted
 
-    def capture(g, fn):
-        g.verify(fn, False)
-        functions[fn.f.ll] = {
-            "name": fn.f.name,
-            "generator": fn.f.gen,
-            "counted": fn.counted,
-            "closed": fn.f.ll in g.rdpass,
-            "rdepth": fn.rdepth,
-            "fx": fn.fx,
-            "blocks": [(b.label, b.handler,
-                        [(i.op, i.s, g.opfx(i, fn.fa)) for i in b.code])
-                       for b in fn.blocks],
-            "operands": {(b.label, at): ([a.v for a in i.a], list(i.r))
-                         for b in fn.blocks for at, i in enumerate(b.code)},
-        }
-        lower(g, fn)
+    def capture(g):
+        for fn in g.fns:
+            g.verify(fn, False)
+            functions[fn.f.ll] = {
+                "name": fn.f.name,
+                "generator": fn.f.gen,
+                "counted": fn.counted,
+                "closed": fn.f.ll in g.rdpass,
+                "rdepth": fn.rdepth,
+                "fx": fn.fx,
+                "blocks": [(b.label, b.handler,
+                            [(i.op, i.s, g.opfx(i, fn.fa)) for i in b.code])
+                           for b in fn.blocks],
+                "operands": {(b.label, at): ([a.v for a in i.a], list(i.r))
+                             for b in fn.blocks for at, i in enumerate(b.code)},
+            }
+        return module(g)
 
-    with (patch.object(Gen, "lower", capture), patch.object(Gen, "recursionscope", policy),
+    with (patch.object(Gen, "ir_module", capture), patch.object(Gen, "recursionscope", policy),
           patch.dict(os.environ, {"PYSTACHY_OPT": opt})):
         gen = Gen()
         gen.ext = ext

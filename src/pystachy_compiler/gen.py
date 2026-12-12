@@ -2,7 +2,6 @@
 from __future__ import annotations
 from src.pystachy_compiler.diagnostics import STATICFILES, Rejoin
 from src.pystachy_compiler.source_lines import SourceLines, wanted
-from src.pystachy_compiler.lowering import gen_lower_scalar as scalar_ir_lower_scalar
 from src.pystachy_compiler.scalar_ir import (
     gen_scalar as scalar_ir_scalar,
     gen_scalar_cast as scalar_ir_scalar_cast,
@@ -27,11 +26,6 @@ from src.pystachy_compiler.memory_ir import (
     gen_mstore as memory_ir_mstore,
     gen_maddr as memory_ir_maddr,
     gen_verify_memory as memory_ir_verify_memory,
-)
-from src.pystachy_compiler.machine_ir import (
-    gen_erase_casts as machine_ir_erase_casts,
-    gen_machine_ir as machine_ir_machine_ir,
-    gen_verify_machine as machine_ir_verify_machine,
 )
 from src.pystachy_compiler.bigints import (
     gen_big_builtin as bigints_big_builtin,
@@ -571,6 +565,9 @@ from src.pystachy_compiler.builtins import (
 )
 from src.pystachy_compiler.calls import (
     gen_adapter as calls_adapter,
+    gen_instance_callback as calls_instance_callback,
+    gen_bound_callback_code as calls_bound_callback_code,
+    gen_bind_callback as calls_bind_callback,
     gen_method_family as calls_method_family,
     gen_adapter_ret as calls_adapter_ret,
     gen_arity as calls_arity,
@@ -803,6 +800,7 @@ from src.pystachy_compiler.declarations import (
     gen_bad_class as declarations_bad_class,
     gen_fgep as declarations_fgep,
     gen_fn_attr_read as declarations_fn_attr_read,
+    gen_callback_source as declarations_callback_source,
     gen_glue_field as declarations_glue_field,
     gen_field as declarations_field,
     gen_field_early as declarations_field_early,
@@ -1308,25 +1306,14 @@ from src.pystachy_compiler.ircheck import (
 )
 from src.pystachy_compiler.lowering import (
     gen_eh_ir as lowering_eh_ir,
-    gen_field_tag as lowering_field_tag,
-    gen_list_tag as lowering_list_tag,
-    gen_invoke as lowering_invoke,
     gen_key_kinds as lowering_key_kinds,
-    gen_lower as lowering_lower,
-    gen_lower_ins as lowering_lower_ins,
     gen_tuple_rets as lowering_tuple_rets,
-    gen_alloc_call as lowering_alloc_call,
 )
 from src.pystachy_compiler.lower_module import (
     ExternDecl,
     gen_cextern as lower_module_cextern,
-    gen_dispatch as lower_module_dispatch,
     gen_extern_decl as lower_module_extern_decl,
-    gen_gen_module as lower_module_gen_module,
-    gen_lower_module as lower_module_lower_module,
-    gen_pyext as lower_module_pyext,
     gen_validate_module as lower_module_validate_module,
-    gen_tbaa_nodes as lower_module_tbaa_nodes,
 )
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.optimizations import (
@@ -1442,7 +1429,7 @@ from src.pystachy_compiler.program import (
     gen_tmpl_ann as program_tmpl_ann,
     gen_tmpl_of as program_tmpl_of,
 )
-from src.pystachy_compiler.llvm_state import LLVMState
+from src.pystachy_compiler.ir_module import IRModule, gen_ir_module as ir_module_ir_module
 from src.pystachy_compiler.pipeline import (
     NormalizedProgram,
     PipelineState,
@@ -1673,7 +1660,6 @@ from src.pystachy_compiler.variables import (
 
 class Gen:
     def __init__(self):
-        self.llvm = LLVMState()
         self.pipeline = PipelineState()  # attempt-owned; never borrowed by a function Frame
         # Mark A of the attempt that normalized this load (pipeline.NormalizedProgram): prepare
         # makes it, and where the driver gives it to a new Gen, prepare starts from it instead of
@@ -2103,7 +2089,7 @@ class Gen:
         self.mcall: Node | None = None  # the call o.m(...) whose method Gen.method is compiling (close())
         # tupleret (Gen.tuple_rets): the functions lowered to return their tuple's slots by value,
         # by symbol, with how many slots, and the calls that take them so, by "<caller's symbol>
-        # %tN". These ABI decisions belong to finalization; LLVMState keeps only lowering scratch.
+        # %tN". These ABI decisions belong to finalization; IRModule.llvm keeps only lowering scratch.
         self.vrets: dict[str, int] = {}
         self.vconst: dict[str, bool] = {}  # (those of them that may return a constant tuple: vagg)
         self.vcalls: dict[str, bool] = {}
@@ -2548,15 +2534,15 @@ class Gen:
         return dynamic_dyn_xbody(self, c)
 
     def dyn_box(self, v: Val) -> Val:
-        b = dynamic_dyn_box(self, v)
+        return dynamic_dyn_box(self, v)
+
+    def dyn_id_box(self, v: Val) -> Val:
+        b = dynamic_dyn_id_box(self, v)
         if v.t != "dyn" and b.v != v.v:
             # A box made here holds a value of a known type: no isinstance() test is needed for
             # its operations (dyn_object_only)
             self.dyntested[b.v] = True
         return b
-
-    def dyn_id_box(self, v: Val) -> Val:
-        return dynamic_dyn_id_box(self, v)
 
     def json_any(self, name: str, args: list[Node], want: str, resultsoft: bool, policy: bool = True) -> Val | None:
         return dynamic_json_any(self, name, args, want, resultsoft, policy)
@@ -3326,9 +3312,6 @@ class Gen:
     def scalar_cmp(self, predicate: str, a: Val, b: Val) -> str:
         return scalar_ir_scalar_cmp(self, predicate, a, b)
 
-    def lower_scalar(self, i: Ins) -> None:
-        return scalar_ir_lower_scalar(self, i)
-
     def verify_scalar(self, fn: IFn, b: Blk, i: Ins) -> None:
         return scalar_ir_verify_scalar(self, fn, b, i)
 
@@ -3343,15 +3326,6 @@ class Gen:
 
     def verify_memory(self, fn: IFn, b: Blk, i: Ins, slots: bool) -> None:
         return memory_ir_verify_memory(self, fn, b, i, slots)
-
-    def erase_casts(self, fn: IFn) -> None:
-        return machine_ir_erase_casts(self, fn)
-
-    def machine_ir(self, fn: IFn) -> None:
-        return machine_ir_machine_ir(self, fn)
-
-    def verify_machine(self, fn: IFn) -> None:
-        return machine_ir_verify_machine(self, fn)
 
     def mem_load(self, a: Val) -> Val:
         return emission_mem_load(self, a)
@@ -3928,6 +3902,9 @@ class Gen:
 
     def fn_attr_read(self, o: Val, name: str) -> None:
         return declarations_fn_attr_read(self, o, name)
+
+    def callback_source(self, ci: ClassInfo, field: str) -> tuple[str, str]:
+        return declarations_callback_source(self, ci, field)
 
     def glue_field(self, o: Val, name: str) -> None:
         return declarations_glue_field(self, o, name)
@@ -4603,9 +4580,6 @@ class Gen:
     def cextern(self, f: FnInfo, at: bool = False) -> None:
         return lower_module_cextern(self, f, at)
 
-    def pyext(self) -> list[str]:
-        return lower_module_pyext(self)
-
     def validate_module(self) -> None:
         return lower_module_validate_module(self)
 
@@ -4615,38 +4589,11 @@ class Gen:
     def extern_decl(self, f: FnInfo, provided: bool = False) -> None:
         return lower_module_extern_decl(self, f, provided)
 
-    def lower_module(self) -> str:
-        return lower_module_lower_module(self)
-
-    def gen_module(self) -> list[str]:
-        return lower_module_gen_module(self)
-
-    def lower(self, fn: IFn) -> None:
-        return lowering_lower(self, fn)
-
-    def lower_ins(self, fn: IFn, i: Ins) -> None:
-        return lowering_lower_ins(self, fn, i)
-
-    def field_tag(self, c: str, k: int) -> str:
-        return lowering_field_tag(self, c, k)
-
-    def list_tag(self, what: str) -> str:
-        return lowering_list_tag(self, what)
-
-    def tbaa_nodes(self) -> list[str]:
-        return lower_module_tbaa_nodes(self)
-
     def tuple_rets(self, all: bool = True) -> None:
         return lowering_tuple_rets(self, all)
 
     def key_kinds(self) -> None:
         return lowering_key_kinds(self)
-
-    def alloc_call(self, size: str, t: str) -> str:
-        return lowering_alloc_call(self, size, t)
-
-    def invoke(self, c: str, i: Ins) -> str:
-        return lowering_invoke(self, c, i)
 
     def verify(self, fn: IFn, eh: bool) -> None:
         return ircheck_verify(self, fn, eh)
@@ -4999,6 +4946,9 @@ class Gen:
     def lower_program(self) -> str:
         return pipeline_lower_program(self)
 
+    def ir_module(self) -> IRModule:
+        return ir_module_ir_module(self)
+
     def program(self, mods: list[Mod]) -> str:
         return pipeline_program(self, mods)
 
@@ -5055,9 +5005,6 @@ class Gen:
 
     def hash_helper(self, c: str) -> None:
         return statements_hash_helper(self, c)
-
-    def dispatch(self, op: str) -> None:
-        return lower_module_dispatch(self, op)
 
     def check_special(self, f: FnInfo) -> None:
         return statements_check_special(self, f)
@@ -5544,8 +5491,8 @@ class Gen:
     def class_shadow(self, ci: ClassInfo, a: str) -> str:
         return expressions_class_shadow(self, ci, a)
 
-    def class_slot(self, ci: ClassInfo, a: str, box: bool = False) -> Val:
-        return expressions_class_slot(self, ci, a, box)
+    def class_slot(self, ci: ClassInfo, a: str, box: bool = False, binding: bool = False) -> Val:
+        return expressions_class_slot(self, ci, a, box, binding)
 
     def template_class_call(self, o: Val, m: str) -> bool:
         return expressions_template_class_call(self, o, m)
@@ -5568,8 +5515,8 @@ class Gen:
     def cvar(self, cn: Node, a: str) -> ClassInfo:
         return expressions_cvar(self, cn, a)
 
-    def class_store(self, ci: ClassInfo, a: str, v: Val) -> None:
-        return expressions_class_store(self, ci, a, v)
+    def class_store(self, ci: ClassInfo, a: str, v: Val, initial: bool = False) -> None:
+        return expressions_class_store(self, ci, a, v, initial)
 
     def no_class_attr(self, c: str, a: str) -> None:
         return expressions_no_class_attr(self, c, a)
@@ -6095,6 +6042,15 @@ class Gen:
 
     def adapter(self, ft: str, t: str) -> str:
         return calls_adapter(self, ft, t)
+
+    def instance_callback(self, o: Val, name: str, v: Val) -> Val:
+        return calls_instance_callback(self, o, name, v)
+
+    def bound_callback_code(self, cls: str, t: str, ft: str, prefix: str) -> str:
+        return calls_bound_callback_code(self, cls, t, ft, prefix)
+
+    def bind_callback(self, o: Val, t: str, own: str, code: str, raw: str) -> str:
+        return calls_bind_callback(self, o, t, own, code, raw)
 
     def method_family(self, cls: str, method: str) -> str:
         return calls_method_family(self, cls, method)

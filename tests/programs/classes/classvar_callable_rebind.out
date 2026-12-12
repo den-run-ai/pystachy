@@ -1,0 +1,14 @@
+minus() takes 0 positional arguments but 1 was given
+minus() takes 0 positional arguments but 1 was given
+7 7
+plus() takes 0 positional arguments but 1 was given
+plus() takes 0 positional arguments but 1 was given
+Other.<lambda>() takes 0 positional arguments but 1 was given
+minus() takes 0 positional arguments but 1 was given
+7
+<lambda>() takes 0 positional arguments but 1 was given
+4
+<lambda>() takes 1 positional argument but 2 were given
+12
+1
+[exit 0]

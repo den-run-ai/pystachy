@@ -98,11 +98,30 @@ class bytearray:
         return r
 
     def _setslice(self, lo: int | None, hi: int | None, st: int | None, value) -> None:
+        if st == 0:
+            # (CPython reads the slice before the value, which it converts only after)
+            raise ValueError("slice step cannot be zero")
         if isinstance(value, int) or isinstance(value, str):
             raise TypeError("can assign only bytes, buffers, or iterables of ints in range(0, 256)")
-        src = _items(value)  # (a copy where value is this bytearray)
-        m = len(src)
-        start, step, count = _span(self._n, lo, hi, st)
+        if isinstance(value, bytearray) and value is not self:
+            # (reading another bytearray's bytes raises nothing, so the slice may be resolved first)
+            start, step, count = _span(self._n, lo, hi, st)
+            if step == 1:
+                # from value's buffer, which no other bytearray shares: no copy of its bytes first
+                m = value._n
+                n = self._n
+                tail = n - start - count
+                _reserve(self, start + m + tail)
+                __pys_ba_copy(self._b, start + m, self._b, start + count, tail)
+                __pys_ba_copy(self._b, start, value._b, 0, m)
+                self._n = start + m + tail
+                return
+            src = _bytes(value, 0, value._n)
+            m = len(src)
+        else:
+            src = _items(value)  # (a copy where value is this bytearray)
+            m = len(src)
+            start, step, count = _span(self._n, lo, hi, st)
         if step == 1:
             # the count bytes from start give way to src's
             n = self._n
@@ -180,6 +199,14 @@ class bytearray:
         return __pys_ba_find(self._b, _like(item), 0, self._n) >= 0
 
     def __add__(self, other) -> "bytearray":
+        if isinstance(other, bytearray):
+            # (from other's buffer: no copy of its bytes first)
+            r = bytearray()
+            _reserve(r, self._n + other._n)
+            __pys_ba_copy(r._b, 0, self._b, 0, self._n)
+            __pys_ba_copy(r._b, self._n, other._b, 0, other._n)
+            r._n = self._n + other._n
+            return r
         tail = _concat(other)
         r = bytearray()
         _reserve(r, self._n + len(tail))
@@ -192,6 +219,9 @@ class bytearray:
         if isinstance(other, bytearray) and other is self and self._n > 0:
             # (CPython: its buffer is taken for the operand while it is resized)
             raise BufferError("Existing exports of data: object cannot be re-sized")
+        if isinstance(other, bytearray):
+            _extend(self, other)
+            return self
         _append(self, _concat(other))
         return self
 
@@ -216,6 +246,9 @@ class bytearray:
 
     def extend(self, iterable_of_ints) -> None:
         # (as CPython: nothing is appended where an item is no byte)
+        if isinstance(iterable_of_ints, bytearray):
+            _extend(self, iterable_of_ints)
+            return
         _append(self, _items(iterable_of_ints))
 
     def insert(self, index: int, item: int) -> None:
@@ -457,6 +490,16 @@ def _append(b: bytearray, data: bytes) -> None:
     m = len(data)
     _reserve(b, n + m)
     __pys_ba_copy(b._b, n, data, 0, m)
+    b._n = n + m
+
+
+def _extend(b: bytearray, other: bytearray) -> None:
+    # b's bytes followed by other's, read from other's buffer (b's own, where other is b: reserving
+    # room keeps its first n bytes, the ones copied)
+    n = b._n
+    m = other._n
+    _reserve(b, n + m)
+    __pys_ba_copy(b._b, n, other._b, 0, m)
     b._n = n + m
 
 

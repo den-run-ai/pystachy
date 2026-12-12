@@ -7,9 +7,9 @@ disagrees with its entry is an internal error. This tool checks the table itself
   - signatures: each entry's declare line has the result and parameter types of the function
     clang compiles runtime.c to (LLVM IR at -O0); a C library function (fabs) is taken from a
     file that includes <math.h>, and llvm-as checks the LLVM intrinsics (llvm.*);
-  - coverage: every runtime function compiler source names (METHODS, CALLS, IRT, FRT, LIST_READS, LIST_WRITES, the "pys_..."
-    strings of its source, the file attributes Gen.expr names as pys_file_<attribute> and the
-    __pys_repr_enter/leave builtins) has an entry, and every entry is named;
+  - coverage: every runtime function compiler source names (METHODS, CALLS, IRT, FRT, LIST_READS, LIST_WRITES,
+    CONTAINER_STORES, the "pys_..." strings of its source, the file attributes Gen.expr names as
+    pys_file_<attribute> and the __pys_repr_enter/leave builtins) has an entry, and every entry is named;
   - exceptions: the builtin exception classes the compiler knows (EXCBASES) are this Python's,
     with the same bases; every builtin exception class of this Python is one of them, and so is
     every class a raise statement accepts (EXCEPTIONS);
@@ -82,7 +82,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from runtime_roots import check_roots
+from runtime_roots import SUBSET_STATICS, check_roots, check_subset_statics
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LLVM = os.environ.get("PYSTACHY_LLVM", "")
@@ -535,13 +535,15 @@ def runtime_py(pys):
     ops = {}
 
     class Capture(pys.Gen):
-        def lower(self, fn):
-            cold = set(fn.cold.values())
-            ops[fn.f.ll[1:]] = [(i.op, i.s, i.x) for b in fn.blocks if b.label not in cold for i in b.code]
-            # (and a pseudo-op for each static that its code names, _rt.static: state it reads or writes)
-            for s in sorted({a.v[11:] for b in fn.blocks for i in b.code for a in i.a if a.v.startswith("@rt.static.")}):
-                ops[fn.f.ll[1:]].append(("static", s, ""))
-            pys.Gen.lower(self, fn)
+        def lower_program(self):
+            # (each function's ops as lowering reads them: finalized, before any is lowered)
+            for fn in self.fns:
+                cold = set(fn.cold.values())
+                ops[fn.f.ll[1:]] = [(i.op, i.s, i.x) for b in fn.blocks if b.label not in cold for i in b.code]
+                # (and a pseudo-op for each static that its code names, _rt.static: state it reads or writes)
+                for s in sorted({a.v[11:] for b in fn.blocks for i in b.code for a in i.a if a.v.startswith("@rt.static.")}):
+                    ops[fn.f.ll[1:]].append(("static", s, ""))
+            return pys.Gen.lower_program(self)
 
     sys.setrecursionlimit(pys.MAXNEST * 40)  # (as the compiler's main does)
     pys.diagnostics.SRC = path
@@ -718,7 +720,7 @@ assert cycle({"h": {"rt:g"}, "rt:g": {"g"}, "g": {"h"}}, "g", {"rt:g"}) == ["g",
 def main():
     verbose = "-v" in sys.argv[1:]
     pys = load_compiler()
-    from src.pystachy_compiler.specs import LIST_READS, LIST_WRITES
+    from src.pystachy_compiler.specs import CONTAINER_STORES, LIST_READS, LIST_WRITES
     rt = pys.RUNTIME
     bad = []
     note = []
@@ -735,12 +737,14 @@ def main():
     if len(cached_sources) != len(set(cached_sources)):
         bad.append("runtime cache repeats a compiler source path")
     ll = llvm_ir(os.path.join(ROOT, "runtime.c"), "runtime.c", all_decls=True)
-    bad.extend(check_roots(Path(ROOT, "runtime.c").read_text(), ll))
+    owners = {owner for _, _, owner in SUBSET_STATICS.values() if owner}
+    bad.extend(check_roots(Path(ROOT, "runtime.c").read_text(), ll, required_ranges=owners))
     bad.extend(big_layout_errors(ll))
     fns = functions(ll)
     for f, g in STORES.items():
         fns[f][3].discard(g)
     rpy_ir, rpy_ops = runtime_py(pys)
+    bad.extend(check_subset_statics(rpy_ir, rpy_ops))
     # effects of runtime.py's functions (see the docstring): R from the linked runtime; A, U and I
     # from the ops, through the functions they call, to a fixpoint
     with tempfile.TemporaryDirectory() as tmp:
@@ -892,7 +896,7 @@ def main():
     for key in pys.METHODS:
         named.add("pys_" + key.replace(".", "_"))
     # Typed list builders select registry keys instead of spelling symbols.
-    for table, keys in (("LIST_READS", LIST_READS), ("LIST_WRITES", LIST_WRITES)):
+    for table, keys in (("LIST_READS", LIST_READS), ("LIST_WRITES", LIST_WRITES), ("CONTAINER_STORES", CONTAINER_STORES)):
         for key in keys:
             if key not in rt:
                 bad.append(f"{key}: {table} has no RUNTIME signature")

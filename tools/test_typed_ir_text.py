@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import typed_ir_text as text
 from src.pystachy_compiler.gen import Gen
+from src.pystachy_compiler.ir_module import IRModule
 from src.pystachy_compiler.loader import Loader
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -51,7 +52,7 @@ LOCATED = (WRITTEN.replace("  %left.1 = slot name=left : int\n", "  %left.1 = sl
            .replace("(tuple[int,str] %stk.2) : %slot\n", "(tuple[int,str] %stk.2) : %slot loc(8)\n")
            .replace("  ret.none\n", "  ret.none loc(12)\n")
            .replace("-> L8, L5, L8\n", "-> L8, L5, L8 loc(9999999)\n"))
-MODULE = """module version=3 {
+MODULE = """module version=4 {
   class Base tag=1
   class Error base=Exception fields=[" cls":str " str":str " args":str]
   class Node base=Base roles=[Reader] tag=2 fields=[" class":int value:int "a:b":"odd type" next:opt[Node]] flags=[value:4 "a:b":5] boxes=[value:6]
@@ -70,7 +71,7 @@ MODULE = """module version=3 {
 def compiled(path, source=None):
     """Each function's record before the passes and as lowering takes it."""
     before, after = [], []
-    optimize, lower = Gen.optimize, Gen.lower
+    optimize, lower = Gen.optimize, IRModule.lower
 
     def passes(g, fn, on):
         before.append(text.from_ifn(fn))
@@ -80,7 +81,7 @@ def compiled(path, source=None):
         after.append(text.from_ifn(fn))
         lower(g, fn)
 
-    with patch.object(Gen, "optimize", passes), patch.object(Gen, "lower", lowering):
+    with patch.object(Gen, "optimize", passes), patch.object(IRModule, "lower", lowering):
         Gen().program(Loader([str(ROOT / "lib")]).program(str(path), path.read_text() if source is None else source))
     return before, after
 
@@ -294,7 +295,7 @@ class ModuleTests(unittest.TestCase):
         self.assertEqual(text.format_module(module), MODULE)
         self.assertEqual(text.module_roundtrip_errors(module), [])
         self.assertEqual(list(module), text.MODULE_KEYS)
-        self.assertEqual(module["attributes"], dict({key: default for key, _, default in text.MODULE_ATTRIBUTES}, version=3))
+        self.assertEqual(module["attributes"], dict({key: default for key, _, default in text.MODULE_ATTRIBUTES}, version=4))
         self.assertEqual(module["dynamic_types"][0], {"symbol": "@dt.Node", "kind": 8, "cls": 1, "flags": 256, "base": "@dt.Base",
                                                       "role": "@dt.Reader", "payload": "Node"})
         self.assertEqual(module["dynamic_layouts"][0]["llvm"], ["i64", "{i64, ptr}", "ptr"])
@@ -303,12 +304,12 @@ class ModuleTests(unittest.TestCase):
             "base": "Base", "roles": ["Reader"], "overlaps": [], "tag": 2,
             "fields": [{"name": " class", "type": "int"}, {"name": "value", "type": "int"}, {"name": "a:b", "type": "odd type"},
                        {"name": "next", "type": "opt[Node]"}],
-            "flags": {"value": 4, "a:b": 5}, "boxes": {"value": 6}, "template": False, "exception": "", "module": "",
+            "flags": {"value": 4, "a:b": 5}, "boxes": {"value": 6}, "template": False, "interface": False, "exception": "", "module": "",
             "origin": "", "excsecond": "", "builtin": "", "excluded": False, "bad": ""})
         self.assertEqual(module["classes"]["Reader"]["overlaps"], ["Base", "odd name"])
         self.assertEqual(module["classes"]["odd name"], {"base": "", "roles": [], "overlaps": [], "tag": 0,
                                                          "fields": [], "flags": {}, "boxes": {}, "template": False,
-                                                         "exception": "", "module": "", "origin": "", "excsecond": "",
+                                                         "interface": False, "exception": "", "module": "", "origin": "", "excsecond": "",
                                                      "builtin": "", "excluded": False, "bad": ""})
         self.assertEqual(module["dynamic_types"][1], {"symbol": "@dtf.0", "kind": 9, "cls": -1, "flags": 8, "base": "",
                                                       "role": "", "payload": "fn[m:Node.f]"})
@@ -330,7 +331,7 @@ class ModuleTests(unittest.TestCase):
         with self.assertRaisesRegex(text.TextError, "expected a module, found functions alone"):
             text.parse_module(WRITTEN)
         # (a module without declarations or functions)
-        self.assertEqual(text.format_module(text.parse_module("; empty\nmodule version=3 {\n}\n")), "module version=3 {\n}\n")
+        self.assertEqual(text.format_module(text.parse_module("; empty\nmodule version=4 {\n}\n")), "module version=4 {\n}\n")
 
     def test_malformed_module_is_rejected_with_its_line(self):
         for old, new, expected in (
@@ -369,9 +370,9 @@ class ModuleTests(unittest.TestCase):
                 ("flags=[boxid]", "flags=[boxid eq]", "line 8: flags=[ names each flag once, in the order eq cmp hash"),
                 ("flags=[boxid]", "flags=[boxid boxid]", "line 8: flags=[ names each flag once"),
                 ("dyn]\n", "dyn] llvm=[i64 \"{i64, ptr}\" ptr]\n", "line 10: layout field llvm is derived from the others, not written"),
-                ("module version=3 {", "module {", "line 1: module needs version="),
-                ("module version=3 {", "module version=2 {", "line 1: a module text of version 2, where this one reads version 3"),
-                ("module version=3 {", "module complete version=3 {", "line 1: module field version must come before complete"),
+                ("module version=4 {", "module {", "line 1: module needs version="),
+                ("module version=4 {", "module version=3 {", "line 1: a module text of version 3, where this one reads version 4"),
+                ("module version=4 {", "module complete version=4 {", "line 1: module field version must come before complete"),
                 ("cls=-1", "cls=-01", "line 8: cls= needs an integer"),
                 ("number=0\n", "number=x\n", "line 11: number= needs an integer"),
                 ("dyn]\n", "dyn\n", "line 10: members=[ has no closing ']'"),
@@ -381,15 +382,15 @@ class ModuleTests(unittest.TestCase):
                 ("  dyntype @dt.Base kind=obj cls=0\n", "  dyntype @dt.Base kind=obj cls=0\n  dyntype @dt.Node kind=obj cls=1\n",
                  "line 10: dyntype @dt.Node is declared twice"),
                 ("}\n\nfunction", "\nfunction", "line 13: expected a declaration, indented by two spaces"),
-                ("function @written", "module version=3 {\n}\nfunction @written", "line 14: a module's declarations come once, before its functions")):
+                ("function @written", "module version=4 {\n}\nfunction @written", "line 14: a module's declarations come once, before its functions")):
             with self.subTest(expected=expected):
                 changed = MODULE.replace(old, new, 1)
                 self.assertNotEqual(changed, MODULE)
                 with self.assertRaises(text.TextError) as raised:
                     text.parse(changed)
                 self.assertIn(expected, str(raised.exception))
-        for source, expected in (("module version=3 {\n  class A\n", "the module's declarations have no closing brace"),
-                                 (WRITTEN + "module version=3 {\n}\n", "line 21: a module's declarations come once, before its functions")):
+        for source, expected in (("module version=4 {\n  class A\n", "the module's declarations have no closing brace"),
+                                 (WRITTEN + "module version=4 {\n}\n", "line 21: a module's declarations come once, before its functions")):
             with self.subTest(expected=expected), self.assertRaisesRegex(text.TextError, expected):
                 text.parse(source)
 
@@ -398,7 +399,7 @@ class ModuleTests(unittest.TestCase):
         for change, expected in ((lambda m: m.pop("dynamic_layouts"), "a module record holds attributes, classes, dynamic_types, dynamic_layouts, holes"),
                                  (lambda m: m.__setitem__("dynamic_types", {}), "a module's dynamic_types must be a list"),
                                  (lambda m: m["classes"]["Base"].pop("tag"),
-                                  "class Base: the record must hold base, roles, overlaps, tag, fields, flags, boxes, template, exception, module"),
+                                  "class Base: the record must hold base, roles, overlaps, tag, fields, flags, boxes, template, interface, exception, module"),
                                  (lambda m: m["classes"]["Base"].__setitem__("tag", True), "class Base: tag must be an int"),
                                  (lambda m: m["classes"]["Base"].__setitem__("fields", {}), "class Base: fields must be a list of names with types"),
                                  (lambda m: m["classes"]["Node"]["fields"].append({"name": "x"}),
@@ -669,14 +670,14 @@ L1:
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 1)
             self.assertIn("@f: unexpected error in block entry", result.stderr)
-            for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.STRUCTURE, self.CLASS_READS, self.CALLS, self.DEFINITIONS):
+            for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.STRUCTURE, self.CLASS_READS, self.CALLS, self.DEFINITIONS, self.STORES):
                 result = subprocess.run([sys.executable, str(ROOT / "tools/typed_ir_text.py"), "verify", str(fixture)],
                                         capture_output=True, text=True, check=False)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("functions verify as expected", result.stdout)
 
     def test_annotated_fixtures_are_in_the_printed_form_but_for_their_comments(self):
-        for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.OPTIONAL, self.STRUCTURE, self.CLASS_READS, self.CALLS, self.DEFINITIONS):
+        for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.OPTIONAL, self.STRUCTURE, self.CLASS_READS, self.CALLS, self.DEFINITIONS, self.STORES):
             with self.subTest(fixture=fixture.name):
                 bare = "\n".join(line for line in fixture.read_text().split("\n") if not line.lstrip().startswith(";"))
                 bare = re.sub(r"\n{3,}", "\n\n", bare).lstrip("\n")
@@ -689,6 +690,7 @@ L1:
     CLASS_READS = FIXTURES / "class_reads.tir"
     CALLS = FIXTURES / "calls.tir"
     DEFINITIONS = FIXTURES / "definitions.tir"
+    STORES = FIXTURES / "container_stores.tir"
 
     def test_each_value_is_defined_once_before_its_reads(self):
         # SSA form (ircheck.check_definitions): the rules PystachyDominance.lean proves of finalized
@@ -713,6 +715,27 @@ L1:
         # (a function alone has no callee: without its module, every call names none)
         alone = text.format_function(text.parse_function(next(t for t in source.split("\n\n") if "@a_call_at_its_callees_type" in t)))
         self.assertEqual(text.verify_errors(alone), ["@a_call_at_its_callees_type: unexpected error in block entry: a call of @add, which is not compiled"])
+
+    def test_a_container_holds_what_a_call_stores_into_it(self):
+        # A key, value or item that a call stores into its receiver, a default that a lookup gives
+        # back for a value and a list whose items a call copies in are the receiver's
+        # (utils.container_store_error): each op of CONTAINER_STORES has a case that breaks it, and
+        # without the check none is reported, as the call's instance of its signature binds them
+        # before the receiver (rt_instance_error)
+        from src.pystachy_compiler import ircheck
+        from src.pystachy_compiler.specs import CONTAINER_STORES
+
+        source = self.STORES.read_text()
+        self.assertEqual(text.verify_errors(source), [])
+        expected = text.expectations(source)
+        self.assertEqual((sum(1 for e in expected if e), len(expected)), (26, 31))
+        stores = [e["message"] for found in expected for e in found if e["message"].split()[1] in CONTAINER_STORES]
+        self.assertEqual(sorted({m.split()[1] for m in stores}), sorted(CONTAINER_STORES))
+        with patch.object(ircheck, "container_store_error", return_value=""):
+            unchecked = text.verify_errors(source)
+        self.assertEqual(len(unchecked), len(stores))
+        for problem in unchecked:
+            self.assertRegex(problem, r"^@\w+: line \d+: expected error \{\{rt [a-z_.]+ operand \d needs .*\}\} was not reported$")
 
     # A container made empty is lowered by its hole's type, not its own (its allocator, atomic or
     # scanned, and a dict's or set's key kind), so the two agree once a use decides the hole: a
@@ -985,7 +1008,7 @@ L4:
         admitted = [r["symbol"] for r, e in zip(text.parse_functions(source), expected, strict=True) if not e]
         self.assertEqual((len(admitted), len(expected) - len(admitted)), (6, 2))
         # (as functions alone the verifier knows no class: each reading the view admits is an error)
-        alone = re.sub(r"(?ms)^module version=3 \{$.*?^\}$\n", "", source)
+        alone = re.sub(r"(?ms)^module version=4 \{$.*?^\}$\n", "", source)
         self.assertIsInstance(text.parse(alone), list)
         problems = text.verify_errors(alone)
         self.assertEqual([p.split(":")[0] for p in problems], admitted)
@@ -1047,11 +1070,11 @@ L4:
                                         "class A: the box of 'x' is at 1, field ' B.0' of type bool, where a base's box is a dyn field")):
             with self.subTest(expected=expected):
                 with self.assertRaises(text.TextError) as raised:
-                    text.verify_errors("module version=3 {\n" + declarations + "}\n\n" + self.CASE)
+                    text.verify_errors("module version=4 {\n" + declarations + "}\n\n" + self.CASE)
                 self.assertEqual(str(raised.exception), expected)
-        self.assertEqual(text.verify_errors("module version=3 {\n  class A base=KeyError\n  class B base=A\n}\n\n" + self.CASE), [])
+        self.assertEqual(text.verify_errors("module version=4 {\n  class A base=KeyError\n  class B base=A\n}\n\n" + self.CASE), [])
         # (a base's flag and box, at its hidden fields, and the derived class's own after its fields)
-        self.assertEqual(text.verify_errors('module version=3 {\n  class A fields=[x:int " B.0":bool " B.box.0":dyn y:int] '
+        self.assertEqual(text.verify_errors('module version=4 {\n  class A fields=[x:int " B.0":bool " B.box.0":dyn y:int] '
                                             'flags=[x:1 y:4] boxes=[x:2 y:5]\n}\n\n' + self.CASE), [])
 
 

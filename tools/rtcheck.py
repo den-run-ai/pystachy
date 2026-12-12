@@ -1052,6 +1052,33 @@ def fuzz_dyn_sets():
                  (show(inner, True), show(q, frozen)))
 
 
+def check_wide_dict_probes():
+    # All keys hash to 1. A boxed int must follow the same probe chain as a typed int,
+    # even for a hit beyond a deletion or a miss at the end of the chain.
+    global cases, fails
+    HEAP.reset()
+    C.setup()
+    C.opt = 1
+    keys = [(i + 5) * ((1 << 61) - 1) + 1 for i in range(33)]
+    for kind in (0, HEAP.new_str(b"!i", 0) | 2):
+        d = rt.pys_dict_new(kind, 0)
+        for k in keys[:-1]:
+            rt.pys_dict_big_put(d, 0, HEAP.P(C.new_mpz(k)))
+        rt.pys_dict_big_del(d, 0, HEAP.P(C.new_mpz(keys[1])))
+        for k, want in ((keys[-2], 31), (keys[1], -1), (keys[-1], -1)):
+            C.probes = 0
+            direct = rt.pys_dict_big_find(d, 0, HEAP.P(C.new_mpz(k)))
+            probes = C.probes
+            C.probes = 0
+            boxed = rt.pys_dict_int_find_any(d, C.dyn_box(k))
+            cases += 1
+            if direct != want or boxed != want or probes == 0 or C.probes != probes:
+                fails += 1
+                print(f"FAIL wide int {k} (kind {kind}): expected entry {want}, "
+                      f"typed {direct} in {probes} probes, boxed {boxed} in {C.probes}")
+                stop()
+
+
 def fuzz_int_find_any():
     # runtime.py's lookups of an Any value in a set of ints and in dicts of int keys, one that
     # keeps CPython's hashes (!i, a dynamic program's) and one of native keys (0, a typed
@@ -3692,6 +3719,7 @@ if ONLY in ("", "memory", "sets"):
     fuzz_dyn_iter()
     fuzz_dyn_bind()
 if ONLY in ("", "memory", "dicts"):
+    check_wide_dict_probes()
     fuzz_dicts()
 if ONLY in ("", "memory", "walks"):
     fuzz_walks()

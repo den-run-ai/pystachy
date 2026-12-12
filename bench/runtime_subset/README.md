@@ -1073,7 +1073,13 @@ taskset -c "$BENCH_CPU" python3.13 bench/runtime_subset/compare.py \
   latin1-read latin1-lines --json /tmp/text-files.json
 ```
 
-The [recorded report](text-files.json) compares `0ba0e96a3b4a43a56b94e0b95fde4fe3fc0f79d2`, whose
+For whole-file reads the runtime now decodes a short first read directly from the 64 KiB
+stack buffer. It checks UTF-8 before translating newlines, skips writing the bytes before
+the first CR and caches the decoder's character count, subtracting one per CRLF. A check
+of only a suffix after a bounded read leaves the count lazy. `make fileprobe` checks the
+single allocation and character counts with and without a prefix.
+
+The [recorded report](text-files.json) predates that optimization. It compares `0ba0e96a3b4a43a56b94e0b95fde4fe3fc0f79d2`, whose
 reads are unchecked, with `7446933da`, both with freshly built compilers, on an x86-64 host (an
 Intel Xeon of family 6, model 173, shared) with CPython 3.13.18 and LLVM 18.1.3. The run was pinned
 to CPU 2 and the load average was 1.30 when it began. Each workload produced the CPython checksum in

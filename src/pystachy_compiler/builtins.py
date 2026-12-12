@@ -1898,7 +1898,7 @@ def gen_key_minmax(self, xs: Val, key: Val, name: str) -> Val:
     self.place(ln)
     self.mstore(et, item.v, best)
     if identity != "":
-        self.mstore("dyn", self.dyn_box(item).v, identity)
+        self.mstore("dyn", self.dyn_id_box(item).v, identity)
     self.mstore(k.t, k.v, bk)
     self.br(lt_)
     self.place(lt_)
@@ -1917,7 +1917,7 @@ def gen_key_none_join(self, r: Val, lnone: str, xs: Val, vals: list[Val], name: 
     if lnone == "":
         return r
     identity = self.list_id_kind(self.ctype("list", [r.t])) != 0
-    id1 = self.dyn_box(r).v if identity else ""
+    id1 = self.dyn_id_box(r).v if identity else ""
     l1 = self.cur
     lend = self.label()
     self.br(lend)
@@ -1932,7 +1932,7 @@ def gen_key_none_join(self, r: Val, lnone: str, xs: Val, vals: list[Val], name: 
     else:
         item = made_var("__item", self.line)  # (made: it iterates the iterator itself, as min(o) does)
         r0 = self.coerce(self.reduce(name, [mk("listcomp", "gen", self.line, [item, item, self.vnode(xs)])], ""), r.t)
-    id0 = self.dyn_box(r0).v if identity else ""
+    id0 = self.dyn_id_box(r0).v if identity else ""
     l0 = self.cur
     self.br(lend)
     self.place(lend)
@@ -2005,7 +2005,7 @@ def gen_key_minmax_next(self, o: Val, key: Val, name: str) -> Val:
     self.place(take)
     self.mstore(item.t, item.v, best)
     if identity != "":
-        self.mstore("dyn", self.dyn_box(item).v, identity)
+        self.mstore("dyn", self.dyn_id_box(item).v, identity)
     self.mstore(k.t, k.v, bk)
     self.mstore('bool', 'false', first)
     self.br(lc)
@@ -2331,7 +2331,7 @@ def gen_reduce_item(self, r: Reduce, e: Node) -> None:
         self.place(take)
         self.mstore(r.t, v.v, r.acc)
         if r.identity != "":
-            self.mstore("dyn", self.dyn_box(v).v, r.identity)
+            self.mstore("dyn", self.dyn_id_box(v).v, r.identity)
         self.mstore('bool', 'false', r.first)
         self.br(skip)
         self.place(skip)

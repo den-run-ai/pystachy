@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.pystachy_compiler import gen as gen_module
 from src.pystachy_compiler.gen import Gen
+from src.pystachy_compiler.ir_module import IRModule
 from src.pystachy_compiler.ir import Val
 from src.pystachy_compiler.loader import Loader
 
@@ -37,23 +38,29 @@ print({resume})
 
 def compile_generator(source, inspect=None):
     captured = {}
-    lower = Gen.lower
+    module, lower = Gen.ir_module, IRModule.lower
 
-    def capture(gen, fn):
+    def boundary(gen):
+        # (the finalized function, which the frontend verifies, then its LLVM as the module lowers it)
+        for fn in gen.fns:
+            if fn.f.name == "numbers":
+                gen.verify(fn, False)
+                yields = [(block, item, index) for block in fn.blocks
+                          for index, item in enumerate(block.code) if item.op == "gen.yield"]
+                if inspect is not None:
+                    inspect(gen, fn, yields)
+                captured["yields"] = [item for _, item, _ in yields]
+        return module(gen)
+
+    def capture(m, fn):
         if fn.f.name == "numbers":
-            gen.verify(fn, False)
-            yields = [(block, item, index) for block in fn.blocks
-                      for index, item in enumerate(block.code) if item.op == "gen.yield"]
-            if inspect is not None:
-                inspect(gen, fn, yields)
-            captured["yields"] = [item for _, item, _ in yields]
-            begin = len(gen.llvm.out)
-            lower(gen, fn)
-            captured["llvm"] = "\n".join(gen.llvm.out[begin:])
+            begin = len(m.llvm.out)
+            lower(m, fn)
+            captured["llvm"] = "\n".join(m.llvm.out[begin:])
         else:
-            lower(gen, fn)
+            lower(m, fn)
 
-    with patch.object(Gen, "lower", capture):
+    with patch.object(Gen, "ir_module", boundary), patch.object(IRModule, "lower", capture):
         Gen().program(Loader([]).program("generator_identity_probe.py", source))
     if "yields" not in captured:
         raise AssertionError("the numeric generator was not compiled")

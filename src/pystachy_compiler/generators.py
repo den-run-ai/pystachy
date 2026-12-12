@@ -1144,7 +1144,7 @@ def gen_gen_next_value(self, g: Val, dflt: Val) -> Val:
         v = self.coerce(v, t)
     # Payload phis alone lose the object selected by next(g, default).
     keep = dflt.v != "" and self.idhere() and numeric_identity(t)
-    vb = self.dyn_box(v).v if keep else ""
+    vb = self.dyn_id_box(v).v if keep else ""
     got = self.cur
     end = self.label()
     self.br(end)
@@ -1154,7 +1154,7 @@ def gen_gen_next_value(self, g: Val, dflt: Val) -> Val:
         self.place(end)
         return v
     d = self.coerce(dflt, t)
-    db = self.dyn_box(d).v if keep else ""
+    db = self.dyn_id_box(d).v if keep else ""
     dl = self.cur
     self.br(end)
     self.place(end)
