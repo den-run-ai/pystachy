@@ -12,8 +12,8 @@ class C:
 
 
 def read(p: P) -> None:
-    saved = p.__bool__  # CPython reads 1. A captured method needs a callable.
-    print("done")
+    saved = p.__bool__
+    print(saved())  # An integer cannot be captured as a callable.
 
 
 read(C())

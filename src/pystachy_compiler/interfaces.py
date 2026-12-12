@@ -705,7 +705,7 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
         what = "a generator" if is_gen(tab.impl) else "a file"
         msg = mk("str", f"{'format' if op == 'format()' else op[2:-2]}() of {what} held by a value of {typestr(tab.iface)} is not supported", line, [])
         body = [mk("raise", "", line, [mk("call", "", line, [mk("name", "NotImplementedError", line, []), msg])])]
-    if not special and (op == "__bool__" or op == "read|__bool__") and len([c for c in self.classes.values() if ("__bool__" in c.methods or "__bool__" in c.fields or "__bool__" in c.ftypes or (self.bkind(c.name) == "" and "__getattr__" in c.methods)) and (self.derives(c.name, tab.impl) or self.derives(tab.impl, c.name))]) == 0:
+    if not special and op in ["__bool__", "read|__bool__", "capture|__bool__"] and len([c for c in self.classes.values() if ("__bool__" in c.methods or "__bool__" in c.fields or "__bool__" in c.ftypes or (self.bkind(c.name) == "" and "__getattr__" in c.methods)) and (self.derives(c.name, tab.impl) or self.derives(tab.impl, c.name))]) == 0:
         # (an explicit p.__bool__ lookup: a builtin type that an interface holds, and
         # a class that defines none in its hierarchy, has no __bool__, and CPython's lookup raises;
         # a field's callable, or what __getattr__ gives, is called as o.__bool__() calls it)

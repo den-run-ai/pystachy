@@ -1520,7 +1520,7 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
             return self.class_attr(mk("name", ev, n.line, []), n.s)
         if has_hook(self, o.t) and hook_missing(self, o.t, n.s):
             return hook_read(self, o, n.s)  # (its class's __getattr__: reflection.py)
-        bm = self.method_value(o, n.s)
+        bm = self.method_value(o, n.s, n is self.stmtexpr)
         if bm.t != "":
             return bm
         if o.t in self.classes:

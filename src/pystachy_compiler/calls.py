@@ -1253,7 +1253,7 @@ def gen_kw_dict(self, v: Val) -> Val:
         kids.append(self.vnode(self.tget(self.kw_tuple(v), i)))
     return self.expr(mk("dict", "", line, kids), "")
 
-def gen_method_value(self, o: Val, name: str) -> Val:
+def gen_method_value(self, o: Val, name: str, dropped: bool = False) -> Val:
     # o.name read as a value, where name is a method of o's value and no field: the method bound
     # to it, fn[m:C.name] for an object of class C, fn[d:name:T] for a str, list, dict or file,
     # whose value is the object (a call through it is o.name(...): call_value); else Val("", "")
@@ -1281,9 +1281,12 @@ def gen_method_value(self, o: Val, name: str) -> Val:
             # attribute lookup may run a getter or raise at this point.
             read = mk("attr", name, self.line, [mk("name", "_o", self.line, [])])
             if name == "__bool__" and len(f.params) == 1 and f.ret == "bool":
+                if dropped:
+                    # A lookup for its effects alone can read a non-callable.
+                    return self.iface_op(Val(o.v, t), "read|" + name, [], "None", read, name, [])
                 # Capture the concrete callable once. A field can be replaced
                 # before the call and a hook can return a different function.
-                return self.iface_op(Val(o.v, t), "read|" + name, [], "callable[bool]", read, name, [])
+                return self.iface_op(Val(o.v, t), "capture|" + name, [], "callable[bool]", read, name, [])
             self.iface_op(Val(o.v, t), "read|" + name, [], "None", read, name, [])
             self.iface_early(t, name)
         return Val(o.v, f"fn[m:{t}.{name}]")

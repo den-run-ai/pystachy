@@ -823,7 +823,9 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
   (for a property, any argument; for `__getattr__`, a global too, an argument by keyword or a
   left-out default), or code both reads the method as a value and calls it through the protocol.
   Reading `p.__bool__` with signature `() -> bool` captures the callable and supports later
-  calls. This read rejects an incompatible value even if unused
+  calls. A standalone read or a read from a protocol variable into a fresh, unreferenced
+  local also accepts a non-callable ([test](../../tests/programs/classes/protocol_bool_discard.py)).
+  Capturing an incompatible value for a call or a further assignment is a compilation error
   ([test](../../tests/errors/classes/protocol_bool_noncallable.py)).
   An implicit operator supplied only by a field or `__getattr__` can be rejected when it
   needs a fallback or a subclass may supply a method. Other restrictions include an explicit

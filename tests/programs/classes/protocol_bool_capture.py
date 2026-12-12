@@ -62,3 +62,17 @@ check(Hook())
 check(Child())
 check(Missing())
 check([1])
+
+
+# The lookup-only slot cannot replace the one that returns a callable.
+def mixed(p: P) -> None:
+    unused = p.__bool__
+    saved = p.__bool__
+
+    def invoke() -> bool:
+        return saved()
+
+    print(invoke())
+
+
+mixed(Hook())

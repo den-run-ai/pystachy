@@ -1133,9 +1133,12 @@ call could read a different callable
 The exception is `m = p.__bool__` with signature `() -> bool`. This read captures the
 object's actual `Callable[[], bool]`, so `m()` uses the original callable even after
 an assignment to the field ([test](../../tests/programs/classes/protocol_bool_capture.py)).
-The read requires that signature even if the callable is never used. For example, CPython
-can read an integer stored in the field, but Pystachy rejects that implementation
-([test](../../tests/errors/classes/protocol_bool_noncallable.py)).
+A standalone read or a read from a protocol variable into a fresh local with no other
+references performs the lookup without requiring a callable
+([test](../../tests/programs/classes/protocol_bool_discard.py)).
+Other uses require that signature. For example, an integer in the field prevents
+capturing it for a call ([test](../../tests/errors/classes/protocol_bool_noncallable.py))
+or copying it to another local, even if the copy goes unused.
 
 An explicit call such as `p.__getitem__(i)` follows the same attribute lookup rules.
 Operators look up the method on the class. When only a callable field or `__getattr__`

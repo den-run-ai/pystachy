@@ -701,6 +701,27 @@ def gen_stmt(self, n: Node) -> None:
     else:
         self.stmt_main(n)
 
+def other_reference(n: Node, target: Node) -> bool:
+    # Count all other mentions, including assignments and nested scopes.
+    if n.kind == "name" and n.s == target.s and n is not target:
+        return True
+    for kid in n.kids:
+        if other_reference(kid, target):
+            return True
+    return False
+
+
+def discarded_bool_read(self, target: Node, value: Node) -> bool:
+    # An assignment to a fresh, unobserved local needs only the lookup.
+    # Keep ordinary capture for shared bindings and for any possible use.
+    name = target.s
+    if target.kind != "name" or self.modlevel or self.curfn.node.kind != "def":
+        return False
+    if not self.unbound_local(name) or name in self.cells or name in self.nlw or name in self.compvars:
+        return False
+    return unopt(self.static_type(value.kids[0])) in self.ifaces and not other_reference(self.curfn.node.kids[2], target)
+
+
 def gen_stmt_main(self, n: Node) -> None:
     self.line = n.line
     k = n.kind
@@ -715,6 +736,9 @@ def gen_stmt_main(self, n: Node) -> None:
         self.dmemo = []
     if self.curfn.vararg >= 0 and self.stack_ok(self.curfn):
         self.keep_stack(n)
+    if k == "assign" and len(n.kids) == 2 and n.kids[1].kind == "attr" and n.kids[1].s == "__bool__" and discarded_bool_read(self, n.kids[0], n.kids[1]):
+        n = mk("expr", "", n.line, [n.kids[1]])
+        k = n.kind
     if k == "expr":
         if n.kids[0].kind == "yield":
             self.yield_stmt(n.kids[0])  # (a generator's yield, or yield from)

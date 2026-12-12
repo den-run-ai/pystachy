@@ -6266,8 +6266,8 @@ class Gen:
     def kw_dict(self, v: Val) -> Val:
         return calls_kw_dict(self, v)
 
-    def method_value(self, o: Val, name: str) -> Val:
-        return calls_method_value(self, o, name)
+    def method_value(self, o: Val, name: str, dropped: bool = False) -> Val:
+        return calls_method_value(self, o, name, dropped)
 
     def replace(self, o: Val, args: list[Node]) -> Val:
         return calls_replace(self, o, args)
