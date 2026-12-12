@@ -817,8 +817,9 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
   parameters, a call through a protocol of a method whose parameter or result is annotated
   `Any` (unless the module opts in to dynamic `Any`) or a `TypeVar` of the method alone, or
   whose parameter is annotated `object` in a `# pystachy: static` module; an implementation
-  that narrows a protocol's parameter annotated `object` to another type; orderings, dict
-  keys, set elements, list searches and sorts,
+  that narrows an `object` parameter, including a callable field, a hook or an unsupported
+  [builtin method](typing.md#protocols-and-stored-interfaces), orderings, dict keys,
+  set elements, list searches and sorts,
   `id()`, `type()` and reflection of protocol values, `isinstance()` of one with a builtin
   type or a local that holds a class, and `==` or `!=` where two implementations' classes do
   not compare; a call through the protocol class (`P.m(p)`); a method implemented by a

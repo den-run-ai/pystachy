@@ -1089,20 +1089,28 @@ shapes: list[Shape] = [Square(2.0), Circle(1.0)]  # Circle defines area() too
 print(sum(s.area() for s in shapes))
 ```
 
-A protocol's methods and properties need annotated parameters and results: calls through the
-protocol pass and return these types for every implementation. A protocol method's parameter
-annotated `object` passes any value as [`object` storage](#object-storage), which each
-implementation's parameter annotated `object` or `Any`, or left unannotated, takes as it is
-([test](../../tests/programs/classes/protocol_object_param_impls.py)); an implementation whose
-parameter there has another type, which would take only that type's values, is a compilation
-error ([test](../../tests/errors/classes/protocol_object_param_narrow.py)). A parameter or result
-annotated `Any` (unless the module opts in to [dynamic `Any`](../dynamic-any.md)) or a `TypeVar`
-of the method alone is typed by each call instead, so a call of that method through the protocol
-is a compilation error, as is one annotated `object` in a `# pystachy: static` module;
+A protocol's methods and properties need annotated parameters and results. Calls through the
+protocol pass and return these types for every implementation. A protocol method passes an
+`object` argument as [`object` storage](#object-storage). Its implementations may annotate
+that parameter with `object` or `Any`, or leave it unannotated
+([test](../../tests/programs/classes/protocol_object_param_impls.py)). A narrower parameter
+is a compilation error ([test](../../tests/errors/classes/protocol_object_param_narrow.py)).
+
+For a field or `__getattr__` that supplies a callable, its corresponding `Callable` parameter
+must also accept `object`. The supported builtin methods include `append` on `list[object]`,
+list searches with the [usual limitations](#object-storage), and membership tests on tuples
+and on dicts and sets with `int` or `object` keys
+([test](../../tests/programs/classes/protocol_object_param_opaque.py)).
+For example, `list[int].append` cannot store every value the protocol may pass
+([test](../../tests/errors/classes/protocol_object_param_builtin.py)).
+
+A method with a parameter or result annotated `Any` (unless the module opts in to
+[dynamic `Any`](../dynamic-any.md)) or a `TypeVar` of the method alone cannot be called through
+the protocol. The same limit applies to an `object` parameter in a `# pystachy: static` module.
 `Protocol[T]` binds a type parameter for the protocol. Its body holds methods, properties, a
-docstring, `pass` and
-`...`; `@runtime_checkable` and `@abstractmethod` are accepted. Attribute members (`name:
-str`), `*args` and `**kwargs`, `__init__`, protocol inheritance and naming a protocol as a
+docstring, `pass` and `...`. The decorators `@runtime_checkable` and `@abstractmethod` are
+accepted. Attribute members (`name: str`), `*args` and `**kwargs`, `__init__`, protocol
+inheritance and naming a protocol as a
 base (`class Square(Shape)`) are not supported. Such a protocol is an error where it is
 declared in the main program, and where the program uses it in an imported module.
 
