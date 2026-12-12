@@ -5,7 +5,7 @@ from src.pystachy_compiler.builtin_bases import BITER, bfamily
 from src.pystachy_compiler.utils import clsof, is_union, umembers
 from src.pystachy_compiler.diagnostics import int_lists
 from src.pystachy_compiler.dynamic import enum_class_derives
-from src.pystachy_compiler.class_values import ISSUB_ARG1, ISSUB_ARG2, enum_meta, enum_meta_value, issub_nonnull, issub_nullable
+from src.pystachy_compiler.class_values import ISSUB_ARG1, ISSUB_ARG2, class_tuple_isinst, enum_meta, enum_meta_value, issub_nonnull, issub_nullable
 from src.pystachy_compiler.frames import IterArg, Reduce
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname
 from src.pystachy_compiler.lexer import Lexer, codepoint, utf8len
@@ -849,6 +849,10 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
     if name == "isinstance" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw":
         # decided by the static types, or by whether it is None (an optional value, an object)
         v = self.expr(args[0], "")
+        if args[1].kind == "tuple" and self.class_value_named(v.t) and any(x.kind == "name" and self.class_value_holds(self.ltype.get(x.s, "")) for x in args[1].kids):
+            # A local class object can shadow a class. Read the whole tuple in order here,
+            # before isinst_reads could read a global class in its place.
+            return class_tuple_isinst(self, v, args[1], self.knownobj(args[0]))
         self.isinst_reads(args[1])
         if v.t == "dyn":
             return self.dyn_isinst(v, args[1])  # (by its box's type: dynamic.py)

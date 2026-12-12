@@ -947,10 +947,11 @@ See [reflection rules](semantics.md#reflection).
   `typing.Type[C]`; an instance method called through one (`k.m(o)`), a method read as a value
   (`k.m`), an assignment through one (`k.x = v`) and other attributes than its names and its
   class's attributes; a call with `*` / `**` arguments, or with arguments that the constructor of a class it
-  may be does not take; `isinstance()` / `issubclass()` with a tuple holding one; `k == o`
+  may be does not take; `k == o`
   where the class of object `o` defines `__eq__` outside a hierarchy. A class whose body assigns
   `__module__` or `__qualname__`, and one read from a module in a circular import with the reader,
-  are not values.
+  are not values. Tuples of class objects in `isinstance()` and `issubclass()` are limited
+  to the [supported forms](semantics.md#classes-as-values).
 - **Runtime names:** retaining, passing, calling, comparing or sorting by a `getattr` result;
   formatting its text with a spec, or obtaining that text for dataclasses, generics, classes
   with annotated class attributes or builtins; `setattr` without slots, with values incompatible with any
