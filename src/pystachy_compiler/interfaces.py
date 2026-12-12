@@ -15,7 +15,7 @@ from src.pystachy_compiler.names import short
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.specs import BIG, HASATTR, SPECSHOW
 from src.pystachy_compiler.syntax import Node, add_kid, mk, put_kid, put_kids
-from src.pystachy_compiler.utils import clone, elem, gelem, is_callable, is_const, is_dict, is_gen, is_list, is_opt, is_tuple, is_union, lt, takes_self, targs, typestr, unopt
+from src.pystachy_compiler.utils import clone, elem, gelem, is_callable, is_const, is_dict, is_gen, is_list, is_opt, is_tuple, is_union, lt, takes_self, targs, tname, typestr, unopt
 
 # the intrinsic that an interface method's body calls: its table entry (iface_call)
 IFACE_CALL = "__pystachy_iface__"
@@ -686,7 +686,14 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
         # run code or raise even when the result is never called.
         attr = parts[1]
         body = []
-        if tab.impl in self.classes:
+        if builtin:
+            # Reuse the builtin attribute inventory behind hasattr(). A
+            # missing method raises at the read, even without a later call.
+            b = tname(tab.impl)
+            if b in HASATTR and attr not in HASATTR["any"].split() and attr not in HASATTR[b].split():
+                msg = mk("str", f"'{b}' object has no attribute '{attr}'", line, [])
+                body = [mk("raise", "", line, [mk("call", "", line, [mk("name", "AttributeError", line, []), msg])])]
+        else:
             c = self.classes[tab.impl]
             if attr in c.ftypes or (attr in c.methods and c.methods[attr].prop):
                 body = [mk("expr", "", line, [e])]
