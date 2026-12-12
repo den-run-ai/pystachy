@@ -13,6 +13,7 @@ from src.pystachy_compiler.names import ENUMCLASSES, NESTED, own_name, short
 from src.pystachy_compiler.patterns import pattern_expr, pattern_static
 from src.pystachy_compiler.reflection import VARS_USES, enum_type_of, has_hook, hook_missing, hook_of, hook_read, hook_reads, refl_annotated, refl_body, refl_fold, refl_reflective
 from src.pystachy_compiler.specs import (
+    ARITH_OPS,
     ABC_BASES,
     ABC_METHODS,
     ABC_NOMINAL,
@@ -1300,8 +1301,14 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
     if k == "binop":
         scalar_fn = self.fn
         scalar_held = scalar_fn.build.scalar_reads
+        quiet_held = scalar_fn.build.idquiet
         if not scalar_held and self.idhere() and self.scalar_read_value(n):
             scalar_fn.build.scalar_reads = True
+        elif self.idhere() and n.s in ARITH_OPS and len(n.kids) == 2:
+            # a call beside a proven scalar: only this arithmetic reads its number (idquiet)
+            for j in range(2):
+                if n.kids[j].kind == "call" and self.scalar_read_value(n.kids[1 - j]):
+                    scalar_fn.build.idquiet = n.kids[j]
         try:
             if n.s == "&" and (wraps(n.kids[0]) or wraps(n.kids[1])) and not self.int_policy(n.line):
                 return self.masked(n, want, resultsoft)
@@ -1320,6 +1327,7 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
             return fresh_arith(self, n.s, want, resultsoft, ab[0], ab[1])
         finally:
             scalar_fn.build.scalar_reads = scalar_held
+            scalar_fn.build.idquiet = quiet_held
     if k == "unary":
         return self.unary(n)
     if k == "boolop":

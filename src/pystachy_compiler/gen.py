@@ -6242,8 +6242,8 @@ class Gen:
     def open_(self, args: list[Node]) -> Val:
         return calls_open_(self, args)
 
-    def method(self, o: Val, m: str, args: list[Node], want: str='', resultsoft: bool = False) -> Val:
-        return calls_method(self, o, m, args, want, resultsoft)
+    def method(self, o: Val, m: str, args: list[Node], want: str='', resultsoft: bool = False, quiet: bool = False) -> Val:
+        return calls_method(self, o, m, args, want, resultsoft, quiet)
 
     def unbound_call(self, tn: str, m: str, args: list[Node], want: str = "") -> Val:
         return calls_unbound_call(self, tn, m, args, want)
@@ -6296,8 +6296,8 @@ class Gen:
     def scalar_call_types(self, f: FnInfo, args: list[Node]) -> list[str]:
         return calls_scalar_call_types(self, f, args)
 
-    def call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str='', none: str='', cache: Val | None=None, direct: bool=False, resultsoft: bool = False, typeargs: str = "", unbound: bool = False, got: list[FnInfo] | None = None) -> Val:
-        return calls_call_fn(self, f, pre, args, want, none, cache, direct, resultsoft, typeargs, unbound, got)
+    def call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str='', none: str='', cache: Val | None=None, direct: bool=False, resultsoft: bool = False, typeargs: str = "", unbound: bool = False, got: list[FnInfo] | None = None, quietret: bool = False) -> Val:
+        return calls_call_fn(self, f, pre, args, want, none, cache, direct, resultsoft, typeargs, unbound, got, quietret)
 
     def virtual_call(self, f: FnInfo, pre: list[Val], args: list[Node], want: str, none: str, resultsoft: bool = False, got: list[FnInfo] | None = None) -> Val:
         return calls_virtual_call(self, f, pre, args, want, none, resultsoft, got)

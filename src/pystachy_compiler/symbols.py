@@ -29,6 +29,14 @@ class FnBuild:
         self.idpass = False  # a copy or argument moves a local (Gen.id_move)
         self.movebit: dict[str, int] = {}  # locals a read may move: their bits in lazymasks
         self.idstmt: Node | None = None  # the statement being compiled, where movebit has any
+        # a call whose numeric result only native arithmetic reads: an operand of a binary
+        # operator or augmented assignment whose other operand is a proven scalar
+        # (scalar_read_value). Its callee then hands back no object (gen_call_fn's quietret)
+        self.idquiet: Node | None = None
+        # while return x or o.x's value compiles, of a field, global or cell x, in a function that
+        # returns a number with its identity: the reads of x snapshot its object only where the
+        # caller takes it (dyn_id_read)
+        self.iddefer = False
         # the type the frontend decided for each slot or value it first typed with a placeholder,
         # by the slot's register or the value's name: an empty container's local and a [None]
         # list's (Gen.refine), a first None's (Gen.none_resolve), a template's empty result where

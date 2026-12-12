@@ -2065,6 +2065,29 @@ def gen_dyn_id_read(self, v: Val, slot: str) -> None:
         # Initialization guards precede this read; dyn_id_store made its box ready.
         v.idfrom = v.idheld
         v.idslot = ""
+    elif not local and self.fn.build.iddefer and (v.t == "int" or v.t == "float") and v.t == self.ret:
+        # a read of return x or o.x's value (FnBuild.iddefer), of the function's return type,
+        # whose object only the result holds. A caller that only computes with the result passes
+        # a buffer holding None's box, which no number has (gen_call_fn's quietret): this read
+        # then makes no snapshot (as the next branch does), since nothing can observe its object,
+        # and leaves it to the next read that needs one. Each read decides so for itself, as those
+        # of a dispatch on the receiver's class, whose results join, do
+        start = self.cur
+        give = self.label()
+        end = self.label()
+        quiet = self.ptr_cmp("==", self.mem_load(Val("%idret", "&" + DYN)), Val(self.rtdata("pys_dyn_none_box"), DYN)).v
+        self.cbr(quiet, end, give)
+        self.place(give)
+        box = self.rt("pys_dyn_int_box", "ptr", [f"i64 {v.v}", f"ptr {v.idheld}"]) if v.t == "int" else self.rt("pys_dyn_float_box", "ptr", [f"double {v.v}", f"ptr {v.idheld}"])
+        self.mem_store(Val(slot, "&" + DYN), Val(box, DYN))
+        gave = self.cur
+        self.br(end)
+        self.place(end)
+        ph = Ins("phi", DYN, "")
+        self.incoming(ph, v.idheld, start)
+        self.incoming(ph, box, gave)
+        v.idfrom = self.phi(ph)
+        v.idslot = ""
     elif not local:
         # Another operand can call code that rebinds a global or a shared closure cell,
         # beyond idstores' local view.
