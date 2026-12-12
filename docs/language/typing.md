@@ -1124,8 +1124,11 @@ The same applies to a keyword argument or an omitted default for `__getattr__`, 
 the table passes the protocol's arguments by position
 ([test](../../tests/errors/classes/protocol_getattr_default.py)). Reading the method as
 a value (`m = p.f`) runs the getter or `__getattr__` at the read, even when `m` is never
-called ([test](../../tests/programs/classes/protocol_method_read.py)). For a callable
-field, a property or `__getattr__`, using the same protocol method both as a value and
+called ([test](../../tests/programs/classes/protocol_method_read.py)). If only a subclass
+provides the attribute, a read through an ordinary base class uses the object's actual
+class and raises `AttributeError` where the attribute is missing
+([test](../../tests/programs/classes/protocol_derived_read.py)). For a callable field,
+a property or `__getattr__`, using the same protocol method both as a value and
 in a call is generally unsupported. The bound method retains the receiver, so a later
 call could read a different callable
 ([test](../../tests/errors/classes/protocol_property_method.py)).

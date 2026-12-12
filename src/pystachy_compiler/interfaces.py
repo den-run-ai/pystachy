@@ -711,6 +711,10 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
             elif attr not in c.methods and attr not in HASATTR["any"].split() and not inherited:
                 if "__getattr__" in c.methods:
                     body = [mk("expr", "", line, [e])]
+                elif c.tag > 0 and c.exc == "" and base == "" and tab.impl not in self.nts:
+                    # Only a subclass may supply this attribute. Its getter or
+                    # hook must run even if the value is never called.
+                    body = [mk("iface_read", attr, line, [o])]
                 elif not any(x.name != tab.impl and self.derives(x.name, tab.impl) for x in self.classes.values()):
                     msg = mk("str", f"'{short(tab.impl)}' object has no attribute '{attr}'", line, [])
                     body = [mk("raise", "", line, [mk("call", "", line, [mk("name", "AttributeError", line, []), msg])])]
@@ -766,6 +770,34 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
     self.restore(fr)
     self.making.pop()
     return ll
+
+
+def iface_read(self, n: Node) -> None:
+    # The adapter receives the concrete object, never the interface box or
+    # None. Dispatch as getattr does, but the results need no common type.
+    attr = n.s
+    obj = self.expr(n.kids[0], "")
+    end = self.label()
+    for leaf in self.refl_split_class(obj):
+        self.place(leaf.label)
+        self.line = n.line
+        c = self.classes[leaf.c]
+        # A hook on a further subclass cannot run in this exact-class arm.
+        if attr in c.methods and c.methods[attr].prop:
+            if "__getattr__" in c.methods:
+                self.expr(mk("attr", attr, n.line, [self.vnode(leaf.v)]), "")
+            else:
+                self.call_fn(c.methods[attr], [leaf.v], [])
+        elif attr in c.ftypes:
+            if attr in c.fflag:
+                self.getfield(leaf.v, self.field(leaf.v, attr), attr, "__getattr__" not in c.methods)
+        elif attr not in c.methods and self.has(leaf.c, attr) == 0:
+            if "__getattr__" in c.methods:
+                self.call_fn(c.methods["__getattr__"], [leaf.v], [mk("str", attr, n.line, [])])
+            else:
+                self.raise_("AttributeError", self.sconst(f"'{short(leaf.c)}' object has no attribute '{attr}'"))
+        self.br(end)
+    self.place(end)
 
 
 def missing_special(op: str, name: str) -> str:
