@@ -194,7 +194,7 @@ on the matching native runner.
 Only after every build and smoke passes does the publishing job receive write permission.
 It checks artifact hashes, loads both tested images, pushes architecture-specific tags
 (`VERSION-amd64` and `VERSION-arm64`), and combines their immutable digests into the
-`VERSION` manifest. The four archives, their checksum files, Linux ABI reports and
+`VERSION` manifest. The three archives, their checksum files, Linux ABI reports and
 `SHA256SUMS` are uploaded to a GitHub release. A version
 containing `-` is a prerelease and never advances Docker's `latest` tag. Newer stable
 versions advance both `latest` pointers after the GitHub release is published; publishing

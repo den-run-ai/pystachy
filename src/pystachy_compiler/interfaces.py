@@ -696,7 +696,7 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
     else:
         e = mk("call", "", line, [mk("attr", op, line, [o])] + a)
     body = [mk("return", "", line, [e])]
-    if op.startswith("read|") and f.ret == "None":
+    if (op.startswith("read|") or op.startswith("value|")) and f.ret == "None":
         # A bound method retains its receiver and needs no work here. Reading
         # a property, a possibly unassigned field or a __getattr__ result can
         # run code or raise even when the result is never called.
@@ -717,10 +717,14 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
             if tab.impl in self.nts:
                 inherited = attr in HASATTR["tuple"].split() or attr in ["_asdict", "_replace", "_make", "__replace__", "_fields", "_field_defaults", "__match_args__", "__annotations__", "__module__", "__slots__", "__orig_bases__", "__firstlineno__", "__static_attributes__"]
             if attr in c.ftypes or (attr in c.methods and c.methods[attr].prop):
-                body = [mk("expr", "", line, [e])]
+                body = [mk("iface_read", op, line, [e])]
             elif attr not in c.methods and attr not in HASATTR["any"].split() and not inherited:
                 if "__getattr__" in c.methods:
-                    body = [mk("expr", "", line, [e])]
+                    body = [mk("iface_read", op, line, [e])]
+                elif c.tag > 0 and c.exc == "" and base == "" and tab.impl not in self.nts:
+                    # Only a subclass may supply this attribute. Its getter or
+                    # hook must run even if the value is never called.
+                    body = [mk("iface_read", op, line, [o])]
                 elif not any(x.name != tab.impl and self.derives(x.name, tab.impl) for x in self.classes.values()):
                     msg = mk("str", f"'{short(tab.impl)}' object has no attribute '{attr}'", line, [])
                     body = [mk("raise", "", line, [mk("call", "", line, [mk("name", "AttributeError", line, []), msg])])]
@@ -733,7 +737,7 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
         what = "a generator" if is_gen(tab.impl) else "a file"
         msg = mk("str", f"{'format' if op == 'format()' else op[2:-2]}() of {what} held by a value of {typestr(tab.iface)} is not supported", line, [])
         body = [mk("raise", "", line, [mk("call", "", line, [mk("name", "NotImplementedError", line, []), msg])])]
-    if not special and op in ["__bool__", "read|__bool__", "capture|__bool__"] and len([c for c in self.classes.values() if ("__bool__" in c.methods or "__bool__" in c.fields or "__bool__" in c.ftypes or "__getattr__" in c.methods) and (self.derives(c.name, tab.impl) or self.derives(tab.impl, c.name))]) == 0:
+    if not special and op in ["__bool__", "read|__bool__", "value|__bool__", "capture|__bool__"] and len([c for c in self.classes.values() if ("__bool__" in c.methods or "__bool__" in c.fields or "__bool__" in c.ftypes or "__getattr__" in c.methods) and (self.derives(c.name, tab.impl) or self.derives(tab.impl, c.name))]) == 0:
         # (an explicit p.__bool__ lookup: a builtin type that an interface holds, and
         # a class that defines none in its hierarchy, has no __bool__, and CPython's lookup raises;
         # a field's callable, or what __getattr__ gives, is called as o.__bool__() calls it)
@@ -776,6 +780,48 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
     self.restore(fr)
     self.making.pop()
     return ll
+
+
+def check_method_read(self, op: str, attr: str, t: str) -> None:
+    # The caller represents an observed method by its receiver. A non-callable
+    # would incorrectly test callable and true, and compare unequal to None.
+    if op.startswith("value|") and not self.term and self.callable_type(t) != 1:
+        self.err(f"reading method '{attr}' as a value requires a known callable, got {typestr(t)}")
+
+
+def iface_read(self, n: Node) -> None:
+    attr = n.s.split("|")[1]
+    if n.kids[0].kind == "attr":
+        v = self.expr(n.kids[0], "")
+        check_method_read(self, n.s, attr, v.t)
+        return
+    # The adapter receives the concrete object, never the interface box or
+    # None. Dispatch as getattr does, but the results need no common type.
+    obj = self.expr(n.kids[0], "")
+    end = self.label()
+    for leaf in self.refl_split_class(obj):
+        self.place(leaf.label)
+        self.line = n.line
+        c = self.classes[leaf.c]
+        # A hook on a further subclass cannot run in this exact-class arm.
+        if attr in c.methods and c.methods[attr].prop:
+            if "__getattr__" in c.methods:
+                v = self.expr(mk("attr", attr, n.line, [self.vnode(leaf.v)]), "")
+            else:
+                v = self.call_fn(c.methods[attr], [leaf.v], [])
+            check_method_read(self, n.s, attr, v.t)
+        elif attr in c.ftypes:
+            if attr in c.fflag:
+                self.getfield(leaf.v, self.field(leaf.v, attr), attr, "__getattr__" not in c.methods)
+            check_method_read(self, n.s, attr, c.ftypes[attr])
+        elif attr not in c.methods and self.has(leaf.c, attr) == 0:
+            if "__getattr__" in c.methods:
+                v = self.call_fn(c.methods["__getattr__"], [leaf.v], [mk("str", attr, n.line, [])])
+                check_method_read(self, n.s, attr, v.t)
+            else:
+                self.raise_("AttributeError", self.sconst(f"'{short(leaf.c)}' object has no attribute '{attr}'"))
+        self.br(end)
+    self.place(end)
 
 
 def missing_special(op: str, name: str) -> str:

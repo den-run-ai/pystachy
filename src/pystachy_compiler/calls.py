@@ -1321,7 +1321,10 @@ def gen_method_value(self, o: Val, name: str, dropped: bool = False) -> Val:
                 # Capture the concrete callable once. A field can be replaced
                 # before the call and a hook can return a different function.
                 return self.iface_op(Val(o.v, t), "capture|" + name, [], "callable[bool]", read, name, [])
-            self.iface_op(Val(o.v, t), "read|" + name, [], "None", read, name, [])
+            # The result below represents a callable bound to the receiver.
+            # Require that property only where code can observe the result.
+            key = "read|" if dropped else "value|"
+            self.iface_op(Val(o.v, t), key + name, [], "None", read, name, [])
             self.iface_early(t, name)
         return Val(o.v, f"fn[m:{t}.{name}]")
     base = "list" if is_list(t) else "dict" if is_dict(t) else "frozenset" if is_fset(t) else "set" if is_set(t) else t

@@ -827,6 +827,8 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
   or an argument other than a constant or a bound variable that no inner function assigns
   (for a property, any argument; for `__getattr__`, a global too, an argument by keyword or a
   left-out default), or code both reads the method as a value and calls it through the protocol.
+  A [non-callable member](../../tests/errors/classes/protocol_value_getter.py) cannot be
+  used as a method value, even to test `callable()` or truth.
   Reading `p.__bool__` with signature `() -> bool` captures the callable and supports later
   calls. A [standalone read](../../tests/programs/classes/protocol_bool_discard.py) or a read
   from a protocol variable into [fresh, unused locals](../../tests/programs/classes/protocol_bool_copies.py)

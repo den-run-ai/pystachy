@@ -5,6 +5,7 @@ from src.pystachy_compiler.utils import identity_abi, identity_default, is_union
 from src.pystachy_compiler.analysis import appends_to, builtin_has, local_names, none_display
 from src.pystachy_compiler.diagnostics import Rejoin, shown
 from src.pystachy_compiler.frames import Exit, IterArg, SeqStart, StopCatch
+from src.pystachy_compiler.interfaces import iface_read
 from src.pystachy_compiler.ir import Blk, Ins, Loop, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, LOCALWHY, local_class, owner, short
@@ -85,10 +86,14 @@ def other_reference(n: Node, copies: dict[str, Node]) -> bool:
     return False
 
 
-def discarded_bool_reads(self, body: list[Node], first: Node) -> int:
+def discarded_method_reads(self, body: list[Node], first: Node) -> int:
     # Count a single lookup and consecutive, unobserved copies of its result
     # in this block. No control flow or other expression can intervene.
-    if self.modlevel or self.curfn.node.kind != "def" or unopt(self.static_type(first.kids[-1].kids[0])) not in self.ifaces:
+    if self.modlevel or self.curfn.node.kind != "def":
+        return 0
+    read = first.kids[-1]
+    t = unopt(self.static_type(read.kids[0]))
+    if t not in self.ifaces or read.s not in self.classes[t].methods or self.classes[t].methods[read.s].prop:
         return 0
     copies: dict[str, Node] = {}
     count = 0
@@ -119,8 +124,8 @@ def gen_stmts(self, body: list[Node]) -> None:
             # after a return, raise, break or continue: in a template's function, where a
             # static test leaves code for other argument types behind one, it is not compiled
             return
-        if s.kind == "assign" and s.kids[-1].kind == "attr" and s.kids[-1].s == "__bool__":
-            count = discarded_bool_reads(self, body, s)
+        if s.kind == "assign" and s.kids[-1].kind == "attr" and len(self.ifaces) > 0:
+            count = discarded_method_reads(self, body, s)
             if count > 0:
                 self.stmt(mk("expr", "", s.line, [s.kids[-1]]))
                 skip = count - 1
@@ -775,6 +780,8 @@ def gen_stmt_main(self, n: Node) -> None:
                 self.unreachable()
     elif k == "gendrop":
         self.gen_drop(self.expr(n.kids[0], ""))  # (a generator a loop owns: owned_loop)
+    elif k == "iface_read":
+        iface_read(self, n)
     elif k == "dynbody":
         self.dyn_body(n.s)  # (a dispatcher of dynamic values: dynamic.py)
     elif k == "dynx":

@@ -1138,21 +1138,34 @@ The same applies to a keyword argument or an omitted default for `__getattr__`, 
 the table passes the protocol's arguments by position
 ([test](../../tests/errors/classes/protocol_getattr_default.py)). Reading the method as
 a value (`m = p.f`) runs the getter or `__getattr__` at the read, even when `m` is never
-called ([test](../../tests/programs/classes/protocol_method_read.py)). For a callable
-field, a property or `__getattr__`, using the same protocol method both as a value and
+called ([test](../../tests/programs/classes/protocol_method_read.py)). If only a subclass
+provides the attribute, a read through an ordinary base class uses the object's actual
+class and raises `AttributeError` where the attribute is missing
+([test](../../tests/programs/classes/protocol_derived_read.py)). For a callable field,
+a property or `__getattr__`, using the same protocol method both as a value and
 in a call is generally unsupported. The bound method retains the receiver, so a later
 call could read a different callable
 ([test](../../tests/errors/classes/protocol_property_method.py)).
 
-The exception is `m = p.__bool__` with signature `() -> bool`. This read captures the
-object's actual `Callable[[], bool]`, so `m()` uses the original callable even after
-an assignment to the field ([test](../../tests/programs/classes/protocol_bool_capture.py)).
-A standalone read performs the lookup without requiring a callable
-([test](../../tests/programs/classes/protocol_bool_discard.py)).
-So does a read from a protocol variable into fresh locals when their only uses are
-consecutive copies into other fresh locals in the same block
-([test](../../tests/programs/classes/protocol_bool_copies.py)).
-Other uses require that signature. For example, an integer in the field prevents
+To use the result of `p.f`, every implementation of the protocol must supply a known
+callable when the lookup succeeds. The compiler rejects an
+[optional callable](../../tests/errors/classes/protocol_value_optional.py) or a non-callable
+value supplied by a [field](../../tests/errors/classes/protocol_value_field.py),
+[property](../../tests/errors/classes/protocol_value_getter.py) or
+[`__getattr__`](../../tests/errors/classes/protocol_value_hook.py). Even a test like
+`callable(m)` would otherwise see a bound method in place of the actual value.
+
+A [discarded read](../../tests/programs/classes/protocol_value_discard.py) performs the
+lookup without requiring a callable. This covers standalone reads, including
+[`p.__bool__`](../../tests/programs/classes/protocol_bool_discard.py), and reads from a
+protocol variable into fresh locals whose only uses are
+[consecutive copies](../../tests/programs/classes/protocol_bool_copies.py) into other
+fresh locals in the same block.
+
+The exception for later calls is `m = p.__bool__` with signature `() -> bool`. This read
+captures the object's actual `Callable[[], bool]`, so `m()` uses the original callable even
+after an assignment to the field ([test](../../tests/programs/classes/protocol_bool_capture.py)).
+Any use that needs this capture requires that signature. For example, an integer in the field prevents
 capturing it for a [direct call](../../tests/errors/classes/protocol_bool_noncallable.py)
 or [a call through a copy](../../tests/errors/classes/protocol_bool_alias_call.py).
 
