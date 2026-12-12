@@ -139,9 +139,10 @@ applies. Bytes case methods remain ASCII-only.
 - **An `object` value searched for in some typed lists is converted.** Where no module opts
   in to dynamic `Any`, `in`, `index()`, `count()` and `remove()` compare an `object` value that
   holds a number, bool, str, `None` or a tuple of these with each item of a list of such items,
-  unions of them or tuples of them, as CPython does ([object storage](typing.md#object-storage)).
+  tuples of them or unions of both (`int | tuple[int, int]`), as CPython does ([object storage](typing.md#object-storage)).
   Another value (a class's object, a list, a tuple holding one or of more than 64 values in all),
-  a list of other items (a class's objects, bytes, sets, dicts, nested lists), and `d.keys()` or
+  a list of other items (a class's objects, bytes, sets, dicts, nested lists, or unions with one
+  of these), and `d.keys()` or
   `d.items()` written in the test convert the value to the item type first: a value of another type, or a list made of `object` values, raises
   `TypeError` where CPython compares it or looks it up. A dict's `keys()` kept in a variable is such a list, so an object whose `__hash__`
   disagrees with its `__eq__` raises `TypeError` there too
@@ -506,6 +507,8 @@ See [generator semantics](semantics.md#generators).
   one where a list is required. A dict comprehension works.
 - **Stored generator expressions:** capturing a surrounding comprehension variable, a variable
   of an outer function, or a local that may be unbound or rebound. These require late binding.
+  A `:=` in one may bind a local that the function also reads only if the function assigns
+  that local first.
 
 ### Context managers
 
@@ -820,17 +823,24 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
   callable field, a property or `__getattr__` where a call through the protocol passes a star
   or an argument other than a constant or a bound variable that no inner function assigns
   (for a property, any argument; for `__getattr__`, a global too, an argument by keyword or a
-  left-out default), or code reads the method as a value; an explicit comparison method call
-  through a
-  protocol that a builtin type implements, with a parameter of another kind; conversions between
+  left-out default), or code both reads the method as a value and calls it through the protocol.
+  Reading `p.__bool__` with signature `() -> bool` captures the callable and supports later
+  calls. A standalone read or a read from a protocol variable into a fresh, unreferenced
+  local also accepts a non-callable ([test](../../tests/programs/classes/protocol_bool_discard.py)).
+  Capturing an incompatible value for a call or a further assignment is a compilation error
+  ([test](../../tests/errors/classes/protocol_bool_noncallable.py)).
+  An implicit operator supplied only by a field or `__getattr__` can be rejected when it
+  needs a fallback or a subclass may supply a method. Other restrictions include an explicit
+  comparison method call through a protocol that a builtin type implements, with a parameter
+  of another kind, and conversions between
   protocols and to or from dynamic `Any`; a closed union's, function's or `Callable`'s value as
   an implementation; an implementation whose called method takes the protocol's parameters
   under other names, kinds or defaults (a builtin type's method: unless they are
   positional-only, without defaults), keyword arguments in an explicit call of a protocol's
   operator method, an `int`, `bool` or enum member for a protocol method's `float`, `int` or
   `str` parameter (convert it first), and `==`, `!=` or a conversion to `object`, `Any` or a
-  `Callable` (such as a `Callable` parameter) of a method read from a protocol value (a lambda
-  that calls it converts). See [stored interfaces](typing.md#protocols-and-stored-interfaces).
+  `Callable` (such as a `Callable` parameter) of a method read from a protocol value, except
+  for the captured `__bool__` above (a lambda that calls the method converts). See [stored interfaces](typing.md#protocols-and-stored-interfaces).
 - **Dynamic `Any`:** typed mutable containers other than the supported native `list[int]`
   boundary becoming `Any`, unimplemented prototype operations,
   runtime `**` expansion of native dictionaries with non-str keys, or None-first storage
@@ -946,10 +956,11 @@ See [reflection rules](semantics.md#reflection).
   `typing.Type[C]`; an instance method called through one (`k.m(o)`), a method read as a value
   (`k.m`), an assignment through one (`k.x = v`) and other attributes than its names and its
   class's attributes; a call with `*` / `**` arguments, or with arguments that the constructor of a class it
-  may be does not take; `isinstance()` / `issubclass()` with a tuple holding one; `k == o`
+  may be does not take; `k == o`
   where the class of object `o` defines `__eq__` outside a hierarchy. A class whose body assigns
   `__module__` or `__qualname__`, and one read from a module in a circular import with the reader,
-  are not values.
+  are not values. Tuples of class objects in `isinstance()` and `issubclass()` are limited
+  to the [supported forms](semantics.md#classes-as-values).
 - **Runtime names:** retaining, passing, calling, comparing or sorting by a `getattr` result;
   formatting its text with a spec, or obtaining that text for dataclasses, generics, classes
   with annotated class attributes or builtins; `setattr` without slots, with values incompatible with any

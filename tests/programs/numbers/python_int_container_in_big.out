@@ -1,0 +1,24 @@
+True True False True True False True
+True True False True True
+False False True False False True False
+False False True False False
+False False True False False True False
+False True True False False
+False False True False False True False
+False False True False False
+False False True False False True False
+False False True True False
+False False True False False True False
+False False True False True
+range: argument of type 'NoneType' is not iterable
+list: argument of type 'NoneType' is not iterable
+bools: argument of type 'NoneType' is not iterable
+tuple: argument of type 'NoneType' is not iterable
+pair: argument of type 'NoneType' is not iterable
+range: argument of type 'NoneType' is not iterable
+list: argument of type 'NoneType' is not iterable
+bools: argument of type 'NoneType' is not iterable
+tuple: argument of type 'NoneType' is not iterable
+pair: argument of type 'NoneType' is not iterable
+False False True True
+[exit 0]

@@ -1578,6 +1578,7 @@ from src.pystachy_compiler.variables import (
     gen_assigned_to as variables_assigned_to,
     gen_calls_open as variables_calls_open,
     gen_cellvars as variables_cellvars,
+    gen_genexp_cells as variables_genexp_cells,
     gen_class_ahead as variables_class_ahead,
     gen_closure as variables_closure,
     gen_decides as variables_decides,
@@ -3955,6 +3956,9 @@ class Gen:
     def cellvars(self, f: FnInfo, body: list[Node]) -> list[str]:
         return variables_cellvars(self, f, body)
 
+    def genexp_cells(self, f: FnInfo, body: list[Node]) -> list[str]:
+        return variables_genexp_cells(self, f, body)
+
     def qualname(self, f: FnInfo) -> str:
         return variables_qualname(self, f)
 
@@ -4072,8 +4076,8 @@ class Gen:
     def iface_kwcall(self, f: FnInfo, args: list[Node]) -> None:
         interfaces_iface_kwcall(self, f, args)
 
-    def iface_signature(self, tab: ITab, op: str, m: FnInfo) -> str:
-        return interfaces_iface_signature(self, tab, op, m)
+    def iface_signature(self, tab: ITab, k: int, m: FnInfo) -> str:
+        return interfaces_iface_signature(self, tab, k, m)
 
     def to_iface(self, v: Val, t: str) -> Val:
         return interfaces_to_iface(self, v, t)
@@ -6182,8 +6186,8 @@ class Gen:
     def open_(self, args: list[Node]) -> Val:
         return calls_open_(self, args)
 
-    def method(self, o: Val, m: str, args: list[Node], want: str='', resultsoft: bool = False) -> Val:
-        return calls_method(self, o, m, args, want, resultsoft)
+    def method(self, o: Val, m: str, args: list[Node], want: str='', resultsoft: bool = False, special: bool = False) -> Val:
+        return calls_method(self, o, m, args, want, resultsoft, special)
 
     def unbound_call(self, tn: str, m: str, args: list[Node], want: str = "") -> Val:
         return calls_unbound_call(self, tn, m, args, want)
@@ -6206,8 +6210,8 @@ class Gen:
     def kw_dict(self, v: Val) -> Val:
         return calls_kw_dict(self, v)
 
-    def method_value(self, o: Val, name: str) -> Val:
-        return calls_method_value(self, o, name)
+    def method_value(self, o: Val, name: str, dropped: bool = False) -> Val:
+        return calls_method_value(self, o, name, dropped)
 
     def replace(self, o: Val, args: list[Node]) -> Val:
         return calls_replace(self, o, args)
@@ -6236,8 +6240,8 @@ class Gen:
     def scalar_call_types(self, f: FnInfo, args: list[Node]) -> list[str]:
         return calls_scalar_call_types(self, f, args)
 
-    def call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str='', none: str='', cache: Val | None=None, direct: bool=False, resultsoft: bool = False, typeargs: str = "", unbound: bool = False, got: list[FnInfo] | None = None) -> Val:
-        return calls_call_fn(self, f, pre, args, want, none, cache, direct, resultsoft, typeargs, unbound, got)
+    def call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str='', none: str='', cache: Val | None=None, direct: bool=False, resultsoft: bool = False, typeargs: str = "", unbound: bool = False, got: list[FnInfo] | None = None, attribute: bool = False) -> Val:
+        return calls_call_fn(self, f, pre, args, want, none, cache, direct, resultsoft, typeargs, unbound, got, attribute)
 
     def virtual_call(self, f: FnInfo, pre: list[Val], args: list[Node], want: str, none: str, resultsoft: bool = False, got: list[FnInfo] | None = None) -> Val:
         return calls_virtual_call(self, f, pre, args, want, none, resultsoft, got)

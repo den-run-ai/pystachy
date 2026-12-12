@@ -11,7 +11,7 @@ throw() give it a command or a value there before they resume it. See
 docs/internals.md#generators.
 """
 from __future__ import annotations
-from src.pystachy_compiler.analysis import closure_free, comp_shared, comp_unbound
+from src.pystachy_compiler.analysis import closure_free, comp_shared, comp_unbound, globals_in, loads_name, walrus_names
 from src.pystachy_compiler.diagnostics import FILES, dynamic_program, int_program
 from src.pystachy_compiler.frames import Exit, IterArg, SeqStart
 from src.pystachy_compiler.ir import Ins, Try, Val, tmpname
@@ -1448,6 +1448,38 @@ def gen_genexp_value(self, n: Node) -> Val:
     caps.sort()
     for x in caps:
         add_kid(d.kids[0], mk("param", x, line, [noann, noann]))
+    # the variables its := assign (walrus_names): CPython binds them where the expression is, when
+    # the generator runs. Module code's and those the function declares global are globals, which
+    # the generator's code declares so; a function's other variables, which it reads beside the
+    # expression, are its cells, which the generator's closure takes as nonlocal (#2070)
+    glob: list[str] = []
+    nonl: list[str] = []
+    wal: dict[str, bool] = {}
+    walrus_names(n, wal)
+    if len(wal) > 0:
+        gd: dict[str, bool] = {}
+        if not self.modlevel:
+            globals_in(fbody, gd)
+        for x in sorted(wal):
+            if self.modlevel or x in gd:
+                glob.append(x)
+            elif self.drying > 0 or (x not in self.nlw and not any(loads_name(st, x, n) for st in fbody)):
+                continue  # (nothing reads it beside the generator: the generator's own, as before)
+            elif x in self.uflags:
+                # (a read that may find it unassigned tests a flag of f's own, which the closure
+                # cannot set: as for a def that takes a variable it may run before is assigned)
+                self.err(f"a generator expression that assigns '{x}' with := is not supported where {short(f.name)}() may read '{x}' before it is assigned: assign '{x}' before the generator expression")
+            elif x in self.nlw:
+                nonl.append(x)  # (a cell that a closure assigns: genexp_cells, or nonlocal)
+            else:
+                key = self.fnkey(f) + "|:=" + x
+                if self.hint(key) != "" or self.last_pass():
+                    self.err(f"a generator expression that assigns '{x}' with := is not supported here: {short(f.name)}() reads '{x}', which the generator assigns where it runs")
+                self.newhints[key] = "cell"  # (the next compile of f keeps it in a cell: genexp_cells)
+    if len(glob) > 0:
+        d.kids[2].kids.insert(0, mk("global", "", line, [mk("name", x, line, []) for x in glob]))
+    if len(nonl) > 0:
+        d.kids[2].kids.insert(0, mk("nonlocal", "", line, [mk("name", x, line, []) for x in nonl]))
     firsts: list[Node] = []
     own: FnInfo | None = None
     if self.iterator_call(first):
@@ -1459,8 +1491,16 @@ def gen_genexp_value(self, n: Node) -> Val:
         if self.owned_gen(it, first) > 0:
             own = self.gencallf  # (a generator it alone holds: its loop owns it)
         firsts.append(self.vnode(it))
-    g = self.declare_fn(d, "")
     self.ngenexp += 1
+    if len(nonl) > 0:
+        # a closure (Gen.closure) whose env holds the cells of those variables
+        d.s = f"<genexpr>.{self.ngenexp}"
+        d.pyname = "<genexpr>"
+        made = self.closure(d)
+        c = self.closures[int(made.t[5 : made.t.find(":", 5)])]
+        c.f.gfirst = own
+        return self.call_fn(c.f, [Val(made.v, "env")], firsts + [mk("name", x, line, []) for x in caps])
+    g = self.declare_fn(d, "")
     g.ll = f"@f.genexpr.{self.ngenexp}"
     g.mod = f.mod
     g.gfirst = own

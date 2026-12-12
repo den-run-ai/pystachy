@@ -530,6 +530,22 @@
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     },
     {
+      "case": "tests/programs/inference/object_search_union_list.py",
+      "mode": "jit",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/inference/object_search_union_list.py:5: error: tuple[int,int] of promoting ints in a closed union is not supported (a union's box holds 64-bit ints)",
+      "reason": "A closed union's box holds 64-bit ints, so a tuple of promoting ints is no member of it; the program is rejected where the union would hold the tuple.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/inference/object_search_union_list.py",
+      "mode": "aot",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/inference/object_search_union_list.py:5: error: tuple[int,int] of promoting ints in a closed union is not supported (a union's box holds 64-bit ints)",
+      "reason": "A closed union's box holds 64-bit ints, so a tuple of promoting ints is no member of it; the program is rejected where the union would hold the tuple.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
       "case": "tests/programs/language/flow_locals.py",
       "mode": "jit",
       "category": "unsupported-storage",

@@ -1,0 +1,8 @@
+getter
+done
+lookup f
+done
+raises
+failed
+done
+[exit 0]

@@ -1,0 +1,11 @@
+done
+again
+lookup __bool__
+done
+lookup __bool__
+again
+raises
+failed
+'Missing' object has no attribute '__bool__'
+'list' object has no attribute '__bool__'
+[exit 0]
