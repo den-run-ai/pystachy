@@ -1,7 +1,7 @@
 # Releases
 
 The [Release workflow](../.github/workflows/release.yml) builds native compiler archives
-for Linux x86-64/AArch64 and macOS arm64/x86-64, and native Docker images for Linux
+for Linux x86-64/AArch64 and macOS arm64, and native Docker images for Linux
 amd64/arm64. Linux ARM64 builds use `ubuntu-24.04-arm`, without emulation. PRs run
 release unit tests and one Linux archive smoke in the compact distribution job. Full
 archive and container matrices run only for release tags/dispatch. Artifacts are retained for 14 days. Published Docker version tags select
@@ -238,7 +238,7 @@ docker build -t pystachy:test .
 docker run --rm --user 10001:10001 --entrypoint pystachy-smoke pystachy:test
 ```
 
-Use `linux-aarch64` on Linux ARM64 or the matching macOS archive target on macOS. Builds use the pinned Python version and
+Use `linux-aarch64` on Linux ARM64 or `macos-arm64` on Apple silicon. Builds use the pinned Python version and
 the platform's LLVM version. Archive metadata is normalized for reproducibility;
 `SOURCE_DATE_EPOCH` or `--epoch` can override the source commit timestamp.
 
