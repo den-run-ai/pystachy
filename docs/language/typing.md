@@ -1147,12 +1147,14 @@ call could read a different callable
 The exception is `m = p.__bool__` with signature `() -> bool`. This read captures the
 object's actual `Callable[[], bool]`, so `m()` uses the original callable even after
 an assignment to the field ([test](../../tests/programs/classes/protocol_bool_capture.py)).
-A standalone read or a read from a protocol variable into a fresh local with no other
-references performs the lookup without requiring a callable
+A standalone read performs the lookup without requiring a callable
 ([test](../../tests/programs/classes/protocol_bool_discard.py)).
+So does a read from a protocol variable into fresh locals when their only uses are
+consecutive copies into other fresh locals in the same block
+([test](../../tests/programs/classes/protocol_bool_copies.py)).
 Other uses require that signature. For example, an integer in the field prevents
-capturing it for a call ([test](../../tests/errors/classes/protocol_bool_noncallable.py))
-or copying it to another local, even if the copy goes unused.
+capturing it for a [direct call](../../tests/errors/classes/protocol_bool_noncallable.py)
+or [a call through a copy](../../tests/errors/classes/protocol_bool_alias_call.py).
 
 An explicit call such as `p.__getitem__(i)` follows the same attribute lookup rules.
 Operators look up the method on the class. When only a callable field or `__getattr__`

@@ -42,8 +42,10 @@ class Missing:
 
 def replace(p: P, obj: Field) -> None:
     saved = p.__bool__
+    alias = saved
+    copy = alias
     obj.__bool__ = no
-    print(saved(), p.__bool__(), bool(p))
+    print(saved(), copy(), p.__bool__(), bool(p))
 
 
 def check(p: P) -> None:
