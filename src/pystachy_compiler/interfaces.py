@@ -662,7 +662,8 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
     fallback = (op == "__str__" or op == "__repr__") and (builtin or op not in self.classes[tab.impl].ftypes)
     # Inheriting a builtin container's iteration provides a real class slot,
     # even with an unrelated __getattr__. A field can shadow only the explicit read.
-    inherited_iter = op == "__iter__" and not builtin and (self.bkind(tab.impl) != "" or tab.impl in self.nts)
+    base = self.bkind(tab.impl)
+    inherited_iter = op == "__iter__" and not builtin and (base != "" or tab.impl in self.nts)
     iteration = (op == "__next__" or op == "__iter__") and (special or builtin or op in self.classes[tab.impl].methods or (inherited_iter and op not in self.classes[tab.impl].ftypes))
     parts = op.split("|", 2) if derived else []
     if derived and (parts[0] == "==" or parts[0] == "!=") and self.unequal_types(parts[2], tab.impl):
@@ -675,6 +676,11 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
         e = mk("attr", op, line, [o])
     elif op in BUILTIN_FORMS and len(ps) == 0 and (fallback or iteration or (special and op in IMPLICIT) or (builtin and op != "__bool__")):
         e = mk("call", "", line, [mk("name", BUILTIN_FORMS[op], line, []), o])
+    elif not special and op == "__bool__" and base != "" and op not in self.classes[tab.impl].methods and op not in self.classes[tab.impl].ftypes and "__getattr__" in self.classes[tab.impl].methods:
+        # A list or dict inherits truth through __len__, but not __bool__.
+        # Its explicit __bool__() can call what the subclass's hook returns.
+        lookup = mk("call", "", line, [mk("attr", "__getattr__", line, [o]), mk("str", op, line, [])])
+        e = mk("call", "", line, [lookup] + a)
     elif tab.impl not in self.classes and operator_form(op, len(a)) != "":
         e = operator_expr(op, o, a, line)  # (a builtin type's operator: o[a0], a0 in o, o + a0, ...)
     else:
@@ -695,9 +701,14 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
                 body = [mk("raise", "", line, [mk("call", "", line, [mk("name", "AttributeError", line, []), msg])])]
         else:
             c = self.classes[tab.impl]
+            # A builtin base supplies its own members only. Missing names
+            # can still call the subclass's hook or raise AttributeError.
+            inherited = base != "" and attr in HASATTR[base].split()
+            if tab.impl in self.nts:
+                inherited = attr in HASATTR["tuple"].split() or attr in ["_asdict", "_replace", "_make", "__replace__", "_fields", "_field_defaults", "__match_args__", "__annotations__", "__module__", "__slots__", "__orig_bases__", "__firstlineno__", "__static_attributes__"]
             if attr in c.ftypes or (attr in c.methods and c.methods[attr].prop):
                 body = [mk("expr", "", line, [e])]
-            elif attr not in c.methods and attr not in HASATTR["any"].split() and self.bkind(tab.impl) == "" and tab.impl not in self.nts:
+            elif attr not in c.methods and attr not in HASATTR["any"].split() and not inherited:
                 if "__getattr__" in c.methods:
                     body = [mk("expr", "", line, [e])]
                 elif not any(x.name != tab.impl and self.derives(x.name, tab.impl) for x in self.classes.values()):
@@ -712,7 +723,7 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
         what = "a generator" if is_gen(tab.impl) else "a file"
         msg = mk("str", f"{'format' if op == 'format()' else op[2:-2]}() of {what} held by a value of {typestr(tab.iface)} is not supported", line, [])
         body = [mk("raise", "", line, [mk("call", "", line, [mk("name", "NotImplementedError", line, []), msg])])]
-    if not special and op in ["__bool__", "read|__bool__", "capture|__bool__"] and len([c for c in self.classes.values() if ("__bool__" in c.methods or "__bool__" in c.fields or "__bool__" in c.ftypes or (self.bkind(c.name) == "" and "__getattr__" in c.methods)) and (self.derives(c.name, tab.impl) or self.derives(tab.impl, c.name))]) == 0:
+    if not special and op in ["__bool__", "read|__bool__", "capture|__bool__"] and len([c for c in self.classes.values() if ("__bool__" in c.methods or "__bool__" in c.fields or "__bool__" in c.ftypes or "__getattr__" in c.methods) and (self.derives(c.name, tab.impl) or self.derives(tab.impl, c.name))]) == 0:
         # (an explicit p.__bool__ lookup: a builtin type that an interface holds, and
         # a class that defines none in its hierarchy, has no __bool__, and CPython's lookup raises;
         # a field's callable, or what __getattr__ gives, is called as o.__bool__() calls it)
