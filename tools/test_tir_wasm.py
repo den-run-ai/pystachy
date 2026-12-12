@@ -123,7 +123,7 @@ class TirWasm(unittest.TestCase):
         # (the version tools/typed_ir_text.py writes, TEXT_VERSION, is the one this emitter reads)
         self.assertEqual(T.TEXT_VERSION, str(TEXT.TEXT_VERSION))
         self.assertEqual(emit(HELLO.replace("module complete", f"module version={TEXT.TEXT_VERSION} complete", 1))[:4], b"\x00asm")
-        for version in ("2", "4"):
+        for version in ("3", "5"):
             with self.subTest(version=version), self.assertRaisesRegex(T.Refused, f"a module text of version {version}, where"):
                 emit(HELLO.replace("module complete", f"module version={version} complete", 1))
         with self.assertRaisesRegex(T.Refused, "module attribute debuglines"):

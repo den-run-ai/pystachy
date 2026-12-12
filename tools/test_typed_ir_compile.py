@@ -43,6 +43,7 @@ SAMPLE = {
     "tests/programs/classes/dataclass_hash_keys.py": {"hashed", "objects"},
     "tests/ffi/c_ctypes_bytes.py": {"externs"},
     "tests/programs/classes/builtin_list_as_param.py": {"builtins"},
+    "tests/programs/classes/protocol_append.py": {"interfaces"},
 }
 
 
@@ -55,6 +56,7 @@ def features(module):
     found = {
         "classes": any(c["fields"] and not c["template"] for c in module["classes"].values()),
         "templates": any(c["template"] for c in module["classes"].values()),
+        "interfaces": any(c["interface"] for c in module["classes"].values()),
         "methods": any(f["class"] != "" for f in attributes),
         "closures": "icall" in ops,
         "generators": any(r["coroutine"] for r in module["functions"]),
@@ -110,7 +112,7 @@ class RoundTripTests(unittest.TestCase):
                 found = features(parsed)
                 self.assertLessEqual(expected, found)
                 covered |= found
-        self.assertEqual(covered, {"classes", "templates", "methods", "closures", "generators", "drops", "exceptions", "unions",
+        self.assertEqual(covered, {"classes", "templates", "interfaces", "methods", "closures", "generators", "drops", "exceptions", "unions",
                                    "dynamic", "promoting", "protocol", "tupleret", "closed", "constants", "keykinds", "built",
                                    "descriptors", "objects", "hashed", "externs", "builtins"})
 
@@ -309,7 +311,7 @@ class RoundTripTests(unittest.TestCase):
         # (a module written by hand declares none of lowering's state: a module's functions alone
         # print, but do not compile)
         with self.assertRaisesRegex(text.TextError, "does not declare the state that lowering reads"):
-            text.compile_module(text.parse_module("module version=3 {\n}\n"))
+            text.compile_module(text.parse_module("module version=4 {\n}\n"))
         # (a snapshot of some functions, --function, compiles none of them)
         report, snapshot, _ = self.inspections["tests/programs/exceptions/exc_as_rebind.py"]
         some = dict(snapshot, functions=snapshot["functions"][:1])
@@ -330,7 +332,7 @@ class RoundTripTests(unittest.TestCase):
 class LoweringTextTests(unittest.TestCase):
     """The declarations and attributes that hold lowering's state print and read back."""
 
-    MODULE = """module version=3 complete opts=[fieldtbaa tupleret] exceptions protocol dynamic promoting extension=fast debuglines directory=/work plain=[gen[int]] objects=[Point:0 "odd name":1] compared=[Point] hashed=[Point] unequal=[Point] crossed=["odd name"] unions=[int:1 str:2 Point:3] globaltypes=[p:Point n:int] recursive=[Tree:list[rec[Tree]]] excclasses=[Box] {
+    MODULE = """module version=4 complete opts=[fieldtbaa tupleret] exceptions protocol dynamic promoting extension=fast debuglines directory=/work plain=[gen[int]] objects=[Point:0 "odd name":1] compared=[Point] hashed=[Point] unequal=[Point] crossed=["odd name"] unions=[int:1 str:2 Point:3] globaltypes=[p:Point n:int] recursive=[Tree:list[rec[Tree]]] excclasses=[Box] {
   class Point tag=1 fields=[" class":int x:int] module=m origin=Box
   class Box template exception=ValueError excsecond=OSError
   class "odd name" builtin=list[int] excluded bad="cannot be compiled"
@@ -418,10 +420,10 @@ entry:
                 (" c csym=@puts", " c=1 csym=@puts", "line 18: extern field c is a flag, written bare"),
                 ("  runtime write\n", "  runtime write\n  runtime write\n", "line 17: runtime write is declared twice"),
                 ("  global @g.p type=Point\n", "  global @g.p type=Point\n  hole 3\n", "line 8: a hole after the globals"),
-                ("version=3 complete opts", "version=3 complete complete opts", "line 1: module field complete is repeated"),
-                ("version=3 complete opts", "version=3 opts=[x] complete opts", "line 1: module field complete must come before opts"),
-                ("version=3 complete opts", "version=3 sort=1 opts", "line 1: unknown module field 'sort'"),
-                ("version=3 complete opts", "version=3 complete=1 opts", "line 1: module field complete is a flag, written bare"),
+                ("version=4 complete opts", "version=4 complete complete opts", "line 1: module field complete is repeated"),
+                ("version=4 complete opts", "version=4 opts=[x] complete opts", "line 1: module field complete must come before opts"),
+                ("version=4 complete opts", "version=4 sort=1 opts", "line 1: unknown module field 'sort'"),
+                ("version=4 complete opts", "version=4 complete=1 opts", "line 1: module field complete is a flag, written bare"),
                 ("objects=[Point:0", "objects=[Point:x", "line 1: objects=[ needs an integer after Point:")):
             with self.subTest(expected=expected):
                 changed = self.MODULE.replace(old, new, 1)
