@@ -9,9 +9,9 @@ from src.pystachy_compiler.generators import fresh_yield_context
 from src.pystachy_compiler.interfaces import IFACE_CALL, iface_special
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
-from src.pystachy_compiler.names import ENUMCLASSES, short
+from src.pystachy_compiler.names import ENUMCLASSES, owner, short
 from src.pystachy_compiler.reflection import VARS_USES, has_hook, hook_missing, hook_prop, hook_read, refl_attr_fields, refl_formatter
-from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, MODATTRS, OBJECTC, PYBUILTINS, RANGEC
+from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, MODATTRS, OBJECTC, PYBUILTINS, RANGEC, STANDINS
 from src.pystachy_compiler.structs import STRUCT_FNS
 from src.pystachy_compiler.syntax import Node, made_var, mk
 from src.pystachy_compiler.unions import ANNTYPES, ann_open, ann_returns, ann_site, ann_takes, field_value
@@ -632,11 +632,39 @@ def gen_to_callable(self, v: Val, t: str) -> Val:
             d.refs = [code, "null"]
             self.consts.append(d)
         return Val(g, t)
+    return callable_with_env(self, v, t, code)
+
+
+def callable_with_env(self, v: Val, t: str, code: str) -> Val:
     o = self.rt("pys_alloc", "ptr", ["i64 16"])
     self.mstore('%ptr', code, o)
     self.mstore('%ptr', v.v, self.maddr('%ptr', f'{o}', '1', True))
     self.nn[o] = True
     return Val(o, t)
+
+
+def gen_instance_callback(self, o: Val, name: str, v: Val) -> Val:
+    # A class function binds its object until an instance assignment shadows
+    # it, even if that assignment stores the very same function. Where the
+    # extra argument cannot fit, store a bound adapter in the initial field.
+    # A saved read keeps the adapter. Only a call, after its arguments, raises.
+    ci = self.classes[o.t]
+    if self.is_dc(ci.name) or self.bound("TypeError") or not self.set_elsewhere(ci, name):
+        return v
+    ft, prefix = self.callback_source(ci, name)
+    given = len(targs(v.t))  # receiver plus each argument of the Callable
+    error = ""
+    if ft.startswith("fn[f:") and owner(ft[5:-1]) not in STANDINS:
+        error = self.arity_error(self.funcs[ft[5:-1]], given, [])
+    elif ft.startswith("fn[c:"):
+        error = self.arity_error(self.closures[int(ft[5 : ft.find(":", 5)])].f, given + 1, [])
+    if error == "":
+        return v
+    t = bstorage_callable(self, v.t)
+    # Aliases of the same function bound to one object compare equal.
+    code = callable_adapter(self, o.t, t, f"fn[m:{o.t}.<{ft[3:-1]}>] " + t, prefix + error)
+    return callable_with_env(self, o, t, code)
+
 
 def gen_method_family(self, cls: str, method: str) -> str:
     # the class whose method family a bound method of cls's method (a Callable's adapter) is of:
@@ -684,7 +712,10 @@ def gen_adapter(self, ft: str, t: str) -> str:
                 ft = f"fn[m:{family}.{method}]"
             else:
                 self.err(f"converting inherited method {short(cls)}.{method} to Callable requires compatible signatures and annotated return types throughout its hierarchy")
-    key = ft + " " + t
+    return callable_adapter(self, ft, t, ft + " " + t, "")
+
+
+def callable_adapter(self, ft: str, t: str, key: str, error: str) -> str:
     if key in self.adapters:
         return self.adapters[key]
     ts = targs(t)
@@ -704,6 +735,9 @@ def gen_adapter(self, ft: str, t: str) -> str:
     f.mod = self.curfn.mod
     call = mk("call", "", line, [mk("name", p, line, []) for p in f.params])
     body = [mk("return", "", line, [call]) if ts[0] != "None" else mk("expr", "", line, [call])]
+    if error != "":
+        exc = mk("call", "", line, [mk("name", "TypeError", line, []), mk("str", error, line, [])])
+        body = [mk("raise", "", line, [exc])]
     f.node.kids = [mk("params", "-1,-1", line, []), mk("noann", "", line, []), mk("block", "", line, body)]
     self.making.append(f"making a {typestr(t)} of {typestr(ft)} at {where(line)}")
     fr = self.save()

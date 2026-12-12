@@ -3834,9 +3834,13 @@ def binds_receiver(t: str) -> bool:
     return (t.startswith("fn[f:") and owner(t[5:-1]) not in STANDINS) or t.startswith("fn[c:") or t.startswith("fn[u:")
 
 
-def callable_default_binds(self, e: Node) -> bool:
+def gen_callback_source(self, ci: ClassInfo, field: str) -> tuple[str, str]:
     # A Callable adapter erases the difference between functions and builtins.
-    # Inspect the original default, following single-assignment aliases.
+    # Recover the source type and any class prefix for a lambda's name.
+    h = self.default_home(ci, field)
+    e = h.fdefault[field]
+    mod = h.mod
+    prefix = short(h.name) + "."
     seen: dict[str, bool] = {}
     while e.kind == "name" or e.kind == "attr":
         name = e.s
@@ -3844,27 +3848,37 @@ def callable_default_binds(self, e: Node) -> bool:
             c = e.kids[0].s
             key = c + "." + name
             if e.kids[0].kind != "name" or c not in self.classes or name not in self.classes[c].fdefault or key in self.cvars or key in seen:
-                return False
+                return "", ""
             seen[key] = True
-            e = self.classes[c].fdefault[name]
+            h = self.default_home(self.classes[c], name)
+            e = h.fdefault[name]
+            mod = h.mod
+            prefix = short(h.name) + "."
             continue
         if name in seen:
-            return False
+            return "", ""
         seen[name] = True
+        prefix = ""
         if name in self.globvalues and name not in self.globalts:
             e = self.globvalues[name]
+            mod = self.globowners[name].name
             continue
         # An annotated alias may itself have erased the function's type.
         if name in self.globanns and owner(name) in self.inits:
-            for st in self.inits[owner(name)].node.kids:
+            mod = owner(name)
+            for st in self.inits[mod].node.kids:
                 if st.kind == "annassign" and len(st.kids) == 3 and st.kids[0].kind == "name" and st.kids[0].s == name:
                     e = st.kids[2]
                     break
             continue
         if name in self.gtypes:
-            return binds_receiver(self.gtypes[name])
-        return name in self.funcs and owner(name) not in STANDINS
-    return e.kind == "lambda"
+            return self.gtypes[name], ""
+        return f"fn[f:{name}]" if name in self.funcs else "", ""
+    if e.kind == "lambda":
+        # The class statement may not have compiled this closure yet.
+        key = f"{self.inits[mod].ll} {e.line}:{e.s}"
+        return self.closures[self.clokeys[key]].t if key in self.clokeys else "lambda", prefix
+    return "", ""
 
 
 def gen_fn_attr_read(self, o: Val, name: str) -> None:
@@ -3879,10 +3893,10 @@ def gen_fn_attr_read(self, o: Val, name: str) -> None:
         return
     t = ci.ftypes.get(name, "")
     binds = binds_receiver(t)
-    if is_callable(t) and not self.is_dc(ci.name) and callable_default_binds(self, ci.fdefault[name]):
-        # An instance assignment shadows the descriptor. Keep those reads
-        # until the compiler can distinguish the two values at each read.
-        binds = not self.set_elsewhere(ci, name)
+    if is_callable(t) and not self.is_dc(ci.name):
+        # Instance assignments shadow the descriptor (instance_callback).
+        source, _ = self.callback_source(ci, name)
+        binds = (source == "lambda" or binds_receiver(source)) and not self.set_elsewhere(ci, name)
     if binds:
         self.err(f"class attribute '{name}' of '{short(o.t)}' holds a function ({name} = ...): reading it through an object is not supported (CPython binds the object to the function's first parameter, as for a method); read it through the class ({short(o.t)}.{name}), or define {name} with def")
 

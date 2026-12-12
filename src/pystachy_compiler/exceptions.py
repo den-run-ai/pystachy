@@ -31,6 +31,7 @@ from src.pystachy_compiler.specs import (
 from src.pystachy_compiler.syntax import NOKIDS, Node, has_kind, mk, put_kid, put_kids
 from src.pystachy_compiler.unions import field_value
 from src.pystachy_compiler.utils import (
+    is_callable,
     is_const,
     is_opt,
     is_sopt,
@@ -1259,6 +1260,8 @@ def gen_class_defaults(self, o: Val) -> None:
             v = field_value(self, ci, fl, Val(self.mload(h.ftypes[fl], h.fglob[fl]), h.ftypes[fl])) if fl in h.fglob else field_value(self, ci, fl, self.expr(ci.fdefault[fl], t))
             if identity:
                 self.dyn_id_read(v, self.class_slot(ci, fl, True).v)
+            if is_callable(t):
+                v = self.instance_callback(o, fl, v)
             self.setfield(o, self.field(o, fl), fl, v)
 
 def gen_exc_keep(self, o: Val, vals: list[Val], coded: bool = True) -> None:

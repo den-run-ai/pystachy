@@ -565,6 +565,7 @@ from src.pystachy_compiler.builtins import (
 )
 from src.pystachy_compiler.calls import (
     gen_adapter as calls_adapter,
+    gen_instance_callback as calls_instance_callback,
     gen_method_family as calls_method_family,
     gen_adapter_ret as calls_adapter_ret,
     gen_arity as calls_arity,
@@ -797,6 +798,7 @@ from src.pystachy_compiler.declarations import (
     gen_bad_class as declarations_bad_class,
     gen_fgep as declarations_fgep,
     gen_fn_attr_read as declarations_fn_attr_read,
+    gen_callback_source as declarations_callback_source,
     gen_glue_field as declarations_glue_field,
     gen_field as declarations_field,
     gen_field_early as declarations_field_early,
@@ -3899,6 +3901,9 @@ class Gen:
     def fn_attr_read(self, o: Val, name: str) -> None:
         return declarations_fn_attr_read(self, o, name)
 
+    def callback_source(self, ci: ClassInfo, field: str) -> tuple[str, str]:
+        return declarations_callback_source(self, ci, field)
+
     def glue_field(self, o: Val, name: str) -> None:
         return declarations_glue_field(self, o, name)
 
@@ -6035,6 +6040,9 @@ class Gen:
 
     def adapter(self, ft: str, t: str) -> str:
         return calls_adapter(self, ft, t)
+
+    def instance_callback(self, o: Val, name: str, v: Val) -> Val:
+        return calls_instance_callback(self, o, name, v)
 
     def method_family(self, cls: str, method: str) -> str:
         return calls_method_family(self, cls, method)
