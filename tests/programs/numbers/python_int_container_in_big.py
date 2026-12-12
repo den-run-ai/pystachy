@@ -77,3 +77,27 @@ for x in [1, big]:
     except TypeError as e:
         print("pair:", e)
 print(big in range(-(2**62), 2**62), wrap in [True], wrap not in {3}, 3 in (1, 3))
+
+
+# A guaranteed miss must still evaluate every bound and check the step.
+def bound(n: int) -> int:
+    print("bound", n)
+    return n
+
+
+def direct(key: int | None, step: int) -> bool:
+    return key in range(bound(-2), bound(2), bound(step))
+
+
+def check_query(query: int | None) -> None:
+    print(direct(query, 1))
+    try:
+        print(direct(query, 0))
+    except ValueError as exc:
+        print(exc)
+
+
+check_query(big)
+check_query(wrap)
+check_query(None)
+check_query(0)
