@@ -156,19 +156,29 @@ def search_scalar(t: str) -> bool:
     return all(m in SEARCH_SCALARS for m in ms)
 
 
+def search_flat(t: str) -> bool:
+    # is t a search_scalar type, or a fixed tuple of them (list_object_searchable)
+    if is_tuple(t):
+        return len(targs(t)) > 0 and all(search_scalar(x) for x in targs(t))
+    return search_scalar(t)
+
+
+def search_members(t: str) -> list[str]:
+    # the types an item of type t may hold: its union's members, and None where it may be None
+    return (["None"] if is_opt(t) else []) + (umembers(unopt(t)) if is_union(unopt(t)) else [unopt(t)])
+
+
 def gen_list_object_searchable(self, t: str) -> bool:
     # may a search of list type t compare its items with an Any value in turn (list_scan): items of
-    # a search_scalar type, or fixed tuples of them, in a list that does not track identity (an int
-    # past 64 bits in a list of promoting ints is read as one: list_item). The value is converted
-    # to any other item type (bytes, a set, a dict, a nested list, a class's object), as before:
-    # an Any value does not yet compare with each of those as CPython does, and a search would
-    # miss an item that CPython finds equal (#2052)
+    # a search_scalar type, or fixed tuples of them, or a union of these (int | tuple[int, int]),
+    # in a list that does not track identity (an int past 64 bits in a list of promoting ints is
+    # read as one: list_item). The value is converted to any other item type (bytes, a set, a
+    # dict, a nested list, a class's object), as before: an Any value does not yet compare with
+    # each of those as CPython does, and a search would miss an item that CPython finds equal
+    # (#2052)
     if not is_list(t) or elem(t) == "dyn" or self.list_id_kind(t) != 0:
         return False
-    e = elem(t)
-    if is_tuple(e):
-        return len(targs(e)) > 0 and all(search_scalar(x) for x in targs(e))
-    return search_scalar(e)
+    return all(search_flat(m) for m in search_members(elem(t)))
 
 
 def gen_list_object_method(self, o: Val, m: str, args: list[Node]) -> Val:
@@ -225,7 +235,7 @@ def gen_search_check(self, o: Val, x: Val) -> None:
     # at most 64 boxes, or the item type's count where a tuple has more: any value that converted
     # to the item type, whose shape it has, is still compared with each item
     e = elem(o.t)
-    most = max(64, 1 + len(targs(e))) if is_tuple(e) else 64
+    most = max([64] + [1 + len(targs(m)) for m in search_members(e) if is_tuple(m)])
     self.rt("pys_dyn_search_check", "void", [f"ptr {x.v}", f"ptr {self.sconst(typestr(e))}", f"i64 {most}"])
 
 

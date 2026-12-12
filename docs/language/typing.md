@@ -245,7 +245,7 @@ its own where it becomes an `object` value, and those programs do not
 before `==`, as CPython does: two boxes of one number are then equal objects, and only a NaN boxed
 twice is not found ([deviation](../../tests/deviations/object_nan_identity.py)). An `object` value
 that holds a number, bool, str, `None` or a tuple of these (up to 64 values in all), searched for
-in a typed list of such items or unions of them (`in`, `index()`, `count()`, `remove()`, and
+in a typed list of such items, tuples of them or unions of both (`in`, `index()`, `count()`, `remove()`, and
 `values()`), is compared with each item in turn the same way, not converted to the item type;
 another value, or one searched for in another typed list, is converted first
 ([deviation](compatibility.md#containers-and-evaluation-order)). Any other operation is a compile-time
@@ -255,6 +255,7 @@ into a local first, as another statement may change it. A value boxed from a kno
 `# pystachy: static` reject `object` storage. Tests:
 `tests/programs/inference/object_storage.py`, `object_narrowing.py`, `object_dynamic.py`,
 `object_search.py`, `object_search_typed_list*.py`, `object_search_mixed_list.py`,
+`object_search_union_list.py`,
 `object_search_dict_views.py`, `object_list_compare.py`, and
 `tests/errors/inference/object_*.py`.
 

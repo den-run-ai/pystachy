@@ -139,9 +139,10 @@ applies. Bytes case methods remain ASCII-only.
 - **An `object` value searched for in some typed lists is converted.** Where no module opts
   in to dynamic `Any`, `in`, `index()`, `count()` and `remove()` compare an `object` value that
   holds a number, bool, str, `None` or a tuple of these with each item of a list of such items,
-  unions of them or tuples of them, as CPython does ([object storage](typing.md#object-storage)).
+  tuples of them or unions of both (`int | tuple[int, int]`), as CPython does ([object storage](typing.md#object-storage)).
   Another value (a class's object, a list, a tuple holding one or of more than 64 values in all),
-  a list of other items (a class's objects, bytes, sets, dicts, nested lists), and `d.keys()` or
+  a list of other items (a class's objects, bytes, sets, dicts, nested lists, or unions with one
+  of these), and `d.keys()` or
   `d.items()` written in the test convert the value to the item type first: a value of another type, or a list made of `object` values, raises
   `TypeError` where CPython compares it or looks it up. A dict's `keys()` kept in a variable is such a list, so an object whose `__hash__`
   disagrees with its `__eq__` raises `TypeError` there too
