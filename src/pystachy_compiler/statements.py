@@ -72,12 +72,59 @@ from src.pystachy_compiler.utils import (
 )
 
 
+def other_reference(n: Node, copies: dict[str, Node]) -> bool:
+    # Skip only the exact assignments we checked. Any other reference, even
+    # another assignment or a read in a nested scope, needs normal capture.
+    if n.kind == "assign" and n.kids[0].s in copies and copies[n.kids[0].s] is n:
+        return False
+    if n.kind == "name" and n.s in copies:
+        return True
+    for kid in n.kids:
+        if other_reference(kid, copies):
+            return True
+    return False
+
+
+def discarded_bool_reads(self, body: list[Node], first: Node) -> int:
+    # Count a single lookup and consecutive, unobserved copies of its result
+    # in this block. No control flow or other expression can intervene.
+    if self.modlevel or self.curfn.node.kind != "def" or unopt(self.static_type(first.kids[-1].kids[0])) not in self.ifaces:
+        return 0
+    copies: dict[str, Node] = {}
+    count = 0
+    for st in body:
+        if count == 0:
+            if st is not first:
+                continue
+        elif st.kind != "assign" or st.kids[-1].kind != "name" or st.kids[-1].s not in copies:
+            break
+        if (st.s != "" and st.s != "local-retype") or st.kids[-1].chk or st.kids[-1].mchk != "":
+            return 0
+        for target in st.kids[:-1]:
+            name = target.s
+            if target.kind != "name" or name in copies or not self.unbound_local(name) or name in self.cells or name in self.nlw or name in self.compvars or name in self.nonevars:
+                return 0
+            copies[name] = st
+        count += 1
+    return 0 if other_reference(self.curfn.node.kids[2], copies) else count
+
+
 def gen_stmts(self, body: list[Node]) -> None:
+    skip = 0
     for s in body:
+        if skip > 0:
+            skip -= 1
+            continue
         if self.term and self.curfn.inst:
             # after a return, raise, break or continue: in a template's function, where a
             # static test leaves code for other argument types behind one, it is not compiled
             return
+        if s.kind == "assign" and s.kids[-1].kind == "attr" and s.kids[-1].s == "__bool__":
+            count = discarded_bool_reads(self, body, s)
+            if count > 0:
+                self.stmt(mk("expr", "", s.line, [s.kids[-1]]))
+                skip = count - 1
+                continue
         self.stmt(s)
 
 def gen_callable_guard(self, st: Node, f: FnInfo) -> str:
@@ -701,26 +748,6 @@ def gen_stmt(self, n: Node) -> None:
     else:
         self.stmt_main(n)
 
-def other_reference(n: Node, target: Node) -> bool:
-    # Count all other mentions, including assignments and nested scopes.
-    if n.kind == "name" and n.s == target.s and n is not target:
-        return True
-    for kid in n.kids:
-        if other_reference(kid, target):
-            return True
-    return False
-
-
-def discarded_bool_read(self, target: Node, value: Node) -> bool:
-    # An assignment to a fresh, unobserved local needs only the lookup.
-    # Keep ordinary capture for shared bindings and for any possible use.
-    name = target.s
-    if target.kind != "name" or self.modlevel or self.curfn.node.kind != "def":
-        return False
-    if not self.unbound_local(name) or name in self.cells or name in self.nlw or name in self.compvars:
-        return False
-    return unopt(self.static_type(value.kids[0])) in self.ifaces and not other_reference(self.curfn.node.kids[2], target)
-
 
 def gen_stmt_main(self, n: Node) -> None:
     self.line = n.line
@@ -736,9 +763,6 @@ def gen_stmt_main(self, n: Node) -> None:
         self.dmemo = []
     if self.curfn.vararg >= 0 and self.stack_ok(self.curfn):
         self.keep_stack(n)
-    if k == "assign" and len(n.kids) == 2 and n.kids[1].kind == "attr" and n.kids[1].s == "__bool__" and discarded_bool_read(self, n.kids[0], n.kids[1]):
-        n = mk("expr", "", n.line, [n.kids[1]])
-        k = n.kind
     if k == "expr":
         if n.kids[0].kind == "yield":
             self.yield_stmt(n.kids[0])  # (a generator's yield, or yield from)

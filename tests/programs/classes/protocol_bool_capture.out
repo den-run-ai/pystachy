@@ -1,6 +1,6 @@
 saved
 True True True
-True False True
+True True False True
 hook __bool__
 saved
 False False True
