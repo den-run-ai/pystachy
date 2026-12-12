@@ -406,7 +406,7 @@ def gen_select(self, c: str, x: Val, y: Val) -> str:
 
 def gen_cast(self, v: Val, t: str, kind: str) -> Val:
     # v read as a t: a cast op of kind (specs.CAST_KINDS), which lowering erases, so that its uses
-    # read v (Gen.erase_casts). Until its function is complete it is numbered below zero, by a
+    # read v (IRModule.erase_casts). Until its function is complete it is numbered below zero, by a
     # count that only needs to tell casts apart (no frame keeps it, and dry() may use numbers
     # it drops); number_casts then numbers the function's casts after its last value, so that
     # no other value's number, and so no LLVM name, changes

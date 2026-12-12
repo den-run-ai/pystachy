@@ -411,7 +411,7 @@ class IFn:
         # adds values or blocks numbers them after it (the IR check checks that none is above it)
         self.n = 0
         # the numbers given to its casts (Gen.number_casts, cast_number), which lowering takes
-        # out with them (Gen.erase_casts); n less these counts what it would have numbered had it
+        # out with them (IRModule.erase_casts); n less these counts what it would have numbered had it
         # made no cast (real_n)
         self.casts: list[int] = []
         self.fa: dict[str, bool] = {}  # the values that are addresses of an object's field or flag (Gen.fgep)
@@ -450,7 +450,7 @@ def real_n(fn: IFn) -> int:
 
 
 def real_ops(code: list[Ins]) -> int:
-    # how many of the ops of code lowering prints: no cast (Gen.erase_casts), which a pass's limit
+    # how many of the ops of code lowering prints: no cast (IRModule.erase_casts), which a pass's limit
     # on a loop's or a function's size does not count
     n = len(code)
     for i in code:

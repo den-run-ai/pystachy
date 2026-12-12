@@ -59,8 +59,9 @@ class TypedMachineMemoryTests(unittest.TestCase):
                     g.verify(function(i), False)
                     self.assertEqual(g.nums(i), 1 if op == "mach.load" else 0)
                     self.assertEqual(g.opfx(i, {}), RAWR if op == "mach.load" else RAWW)
-                    g.lower_ins(function(i), i)
-                    self.assertEqual(g.llvm.out, [f"  %t1 = load {ll}, ptr %a0" if op == "mach.load"
+                    module = g.ir_module()
+                    module.lower_ins(function(i), i)
+                    self.assertEqual(module.llvm.out, [f"  %t1 = load {ll}, ptr %a0" if op == "mach.load"
                                              else f"  store {ll} %a1, ptr %a0"])
 
     def test_finite_metadata_preserves_tbaa_and_range(self):
@@ -72,8 +73,9 @@ class TypedMachineMemoryTests(unittest.TestCase):
             i = memory(op, t, metadata)
             g = Gen()
             g.verify(function(i), False)
-            g.lower_ins(function(i), i)
-            self.assertTrue(g.llvm.out[0].endswith(suffix), g.llvm.out)
+            module = g.ir_module()
+            module.lower_ins(function(i), i)
+            self.assertTrue(module.llvm.out[0].endswith(suffix), module.llvm.out)
         for op, t, metadata in (("mach.load", "int", "!tbaa !3"),
                                 ("mach.store", "int", "length.range"),
                                 ("mach.load", "float", "length"),
@@ -125,8 +127,9 @@ print(Rows().tag + Index().tag)
                 g = Gen()
                 g.verify(function(i), False)
                 self.assertEqual(g.opfx(i, {}), 0)
-                g.lower_ins(function(i), i)
-                self.assertEqual(g.llvm.out, [f"  %t1 = getelementptr{' inbounds' if inbounds else ''} {ll}, ptr %a0, i64 2"])
+                module = g.ir_module()
+                module.lower_ins(function(i), i)
+                self.assertEqual(module.llvm.out, [f"  %t1 = getelementptr{' inbounds' if inbounds else ''} {ll}, ptr %a0, i64 2"])
         for field, value in (("t", "int"), ("s", "i64"), ("s", "%raw"),
                              ("k", -1), ("k", 2), ("x", "inbounds"),
                              ("a", [Val("%a0", "%ptr"), Val("2", "%i32")]),
@@ -149,8 +152,9 @@ print(Rows().tag + Index().tag)
             g.rtmode = True
             g.verify(function(i), False)
             self.assertEqual(g.opfx(i, {}), 0)
-            g.lower_ins(function(i), i)
-            self.assertEqual(g.llvm.out, ["  %t1 = " + want])
+            module = g.ir_module()
+            module.lower_ins(function(i), i)
+            self.assertEqual(module.llvm.out, ["  %t1 = " + want])
         for record, index, rtmode in (("List", "5", True), ("List", "%a1", True), ("List", "-1", True), ("Nothing", "0", True), ("List", "0", False)):
             i = address("rec." + record, 1)
             i.a[1] = Val(index, "int")
@@ -163,8 +167,9 @@ print(Rows().tag + Index().tag)
         i = address("%i32")
         g = Gen()
         g.verify(function(i), False)
-        g.lower_ins(function(i), i)
-        self.assertEqual(g.llvm.out, ["  %t1 = getelementptr i32, ptr %a0, i64 2"])
+        module = g.ir_module()
+        module.lower_ins(function(i), i)
+        self.assertEqual(module.llvm.out, ["  %t1 = getelementptr i32, ptr %a0, i64 2"])
 
     def test_runtime_memory_tags_tell_items_words_and_addresses_apart(self):
         for op, t, metadata, tag in (("mach.load", "int", "rt.word", 13), ("mach.store", "int", "rt.word", 13),
@@ -174,8 +179,9 @@ print(Rows().tag + Index().tag)
             g = Gen()
             g.rtmode = True
             g.verify(function(i), False)
-            g.lower_ins(function(i), i)
-            self.assertTrue(g.llvm.out[0].endswith(f", !tbaa !{tag}"), g.llvm.out)
+            module = g.ir_module()
+            module.lower_ins(function(i), i)
+            self.assertTrue(module.llvm.out[0].endswith(f", !tbaa !{tag}"), module.llvm.out)
             self.assert_bad(i)  # (a program's module has no such tags)
         for op, t, metadata in (("mach.load", "%ptr", "rt.word"), ("mach.store", "float", "rt.int"), ("mach.load", "int", "rt.ptr")):
             i = memory(op, t, metadata)
@@ -222,10 +228,11 @@ print(Rows().tag + Index().tag)
                 g.number_casts()
                 g.fn.n = g.n
                 g.verify(g.fn, False)
-                g.erase_casts(g.fn)
+                module = g.ir_module()
+                module.erase_casts(g.fn)
                 for i in g.fn.blocks[0].code[:-1]:
-                    g.lower_ins(g.fn, i)
-                self.assertEqual(g.llvm.out, lines)
+                    module.lower_ins(g.fn, i)
+                self.assertEqual(module.llvm.out, lines)
         # a field is read as what it holds, and both a record and a field are literals of RTRECORDS
         for name, vals in (("get", [p, Val("@rec.List.a", "str")]), ("setp", [p, Val("@rec.List.len", "str"), q]),
                            ("get", [p, Val("@rec.List.size", "str")]), ("get", [p, Val("@rec.Tuple.len", "str")]),
@@ -255,20 +262,21 @@ print(Rows().tag + Index().tag)
     def test_source_memory_producers_are_structured(self):
         root = Path(__file__).resolve().parent.parent / "tests"
         captured = []
-        lower = Gen.lower
+        module = Gen.ir_module
 
-        def capture(g, fn):
-            g.verify(fn, False)
-            for b in fn.blocks:
-                for i in b.code:
-                    if i.op == "raw":
-                        self.assertFalse(i.s.startswith("store ") or " = load " in i.s
-                                         or " = getelementptr " in i.s, i.s)
-                    if i.op.startswith("mach."):
-                        captured.append(i.op)
-            lower(g, fn)
+        def capture(g):
+            for fn in g.fns:
+                g.verify(fn, False)
+                for b in fn.blocks:
+                    for i in b.code:
+                        if i.op == "raw":
+                            self.assertFalse(i.s.startswith("store ") or " = load " in i.s
+                                             or " = getelementptr " in i.s, i.s)
+                        if i.op.startswith("mach."):
+                            captured.append(i.op)
+            return module(g)
 
-        with patch.object(Gen, "lower", capture):
+        with patch.object(Gen, "ir_module", capture):
             for name in ("closures.py", "generator_consumers.py", "typed_ir_slots.py", "ir/passes_exc.py"):
                 Gen().program(Loader([]).program(name, next(root.glob(f"programs/*/{name}"), root / name).read_text()))
         self.assertTrue({"mach.load", "mach.store", "mach.addr"}.issubset(captured))

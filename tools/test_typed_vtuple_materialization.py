@@ -18,14 +18,15 @@ from src.pystachy_compiler.syntax import Node
 
 def compile_source(source):
     captured = {}
-    lower = Gen.lower
+    module = Gen.ir_module
 
-    def capture(g, fn):
-        g.verify(fn, False)
-        captured[fn.f.name] = [i for b in fn.blocks for i in b.code]
-        lower(g, fn)
+    def capture(g):
+        for fn in g.fns:
+            g.verify(fn, False)
+            captured[fn.f.name] = [i for b in fn.blocks for i in b.code]
+        return module(g)
 
-    with patch.object(Gen, "lower", capture):
+    with patch.object(Gen, "ir_module", capture):
         ir = Gen().program(Loader([]).program("vtuple.py", source))
     return captured, ir
 
@@ -238,7 +239,7 @@ print(copied({value}))
                 self.assert_rejected(i)
 
     def test_bool_and_address_scratch_values_belong_only_to_llvm_lowering(self):
-        g = Gen()
+        g = Gen().ir_module()
         i = make_tuple("vtuple[bool]", [Val("%a0", "bool"), Val("%a1", "bool")])
         g.lower_ins(function_with(i), i)
         self.assertEqual(g.llvm.out, [
@@ -254,7 +255,7 @@ print(copied({value}))
         self.assertEqual(i.r, [1])
 
     def test_reference_values_remain_native_and_live_across_scanned_allocation(self):
-        g = Gen()
+        g = Gen().ir_module()
         i = make_tuple("vtuple[str]", [Val("%a0", "str"), Val("%a1", "str")])
         g.lower_ins(function_with(i), i)
         self.assertEqual(g.llvm.out[0], "  %t1 = call ptr @pys_alloc(i64 32)")

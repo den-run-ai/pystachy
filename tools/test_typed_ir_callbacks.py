@@ -9,6 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.pystachy_compiler.gen import Gen
+from src.pystachy_compiler.ir_module import IRModule
 from src.pystachy_compiler.callbacks import callback_clone, callback_ins, specialize_callbacks
 from src.pystachy_compiler.ir import IFn, Ins, Loop, Val
 from src.pystachy_compiler.symbols import FnInfo
@@ -44,14 +45,14 @@ print(kernel(later[0], [2, 3]))
 
 def compile_source(source, opt=""):
     captured = {}
-    lower = Gen.lower
+    lower = IRModule.lower
 
     def capture(gen, fn):
         # program() releases these lists after lowering; retain the pre-lowering IR.
         captured[fn.f.ll] = copy(fn)
         lower(gen, fn)
 
-    with patch.object(Gen, "lower", capture), patch.dict(os.environ, {
+    with patch.object(IRModule, "lower", capture), patch.dict(os.environ, {
             "PYSTACHY_IRCHECK": "1", "PYSTACHY_IRFX": "0", "PYSTACHY_OPT": opt}):
         gen = Gen()
         ir = gen.program(Loader([]).program("callback_contract.py", source))

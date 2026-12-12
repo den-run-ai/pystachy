@@ -1,5 +1,5 @@
 # raise_cold: a function that cannot return, as each of its paths raises, is lowered cold and
-# noinline (Gen.lower's raises_only), so that an error message it formats stays out of the checks
+# noinline (IRModule.lower's raises_only), so that an error message it formats stays out of the checks
 # LLVM inlines: raise_cold.attrs pins which functions are. Not one that may return, nor one with
 # a loop, which might run until the program exits, nor a generator, nor the program's own code,
 # which ends here by raising SystemExit

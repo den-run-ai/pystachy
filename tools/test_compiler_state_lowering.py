@@ -1,4 +1,6 @@
-"""LLVM attempt state and function scratch cannot leak across their lifetimes."""
+"""LLVM attempt state and function scratch cannot leak across their lifetimes.
+
+Lowering's state is the module's (IRModule.llvm): the frontend's Gen holds none."""
 import unittest
 from unittest.mock import patch
 
@@ -35,7 +37,8 @@ def load_function(name, field):
 
 class LoweringStateTests(unittest.TestCase):
     def test_attempts_own_all_mutable_lowering_state(self):
-        first, second = Gen(), Gen()
+        self.assertFalse(hasattr(Gen(), "llvm"), "the frontend holds lowering state")
+        first, second = Gen().ir_module(), Gen().ir_module()
         self.assertIsNot(first.llvm, second.llvm)
         self.assertIsNot(first.llvm.function, second.llvm.function)
         for owner, other in ((first.llvm, second.llvm),
@@ -52,43 +55,43 @@ class LoweringStateTests(unittest.TestCase):
                     self.assertFalse(getattr(other, field), field)
 
     def test_function_scratch_is_replaced_without_losing_module_output(self):
-        gen = Gen()
-        previous = gen.llvm.function
+        module = Gen().ir_module()
+        previous = module.llvm.function
         previous.ftags["%t1"] = ", !tbaa !999"
         previous.vtuples["%t1"] = True
         previous.vslots["%t1 0"] = "old"
         previous.vaggs["%t1"] = "{i64, i64}"
         previous.lowblk = "previous"
-        output = gen.llvm.out
+        output = module.llvm.out
         output.append("; retained module output")
-        gen.llvm.entries = True
-        gen.llvm.tbaa["Box 0"] = 999
-        gen.lower(load_function("load", False))
-        self.assertIsNot(gen.llvm.function, previous)
-        self.assertEqual(gen.llvm.function.lowblk, "entry")
+        module.llvm.entries = True
+        module.llvm.tbaa["Box 0"] = 999
+        module.lower(load_function("load", False))
+        self.assertIsNot(module.llvm.function, previous)
+        self.assertEqual(module.llvm.function.lowblk, "entry")
         for field in ("ftags", "vtuples", "vslots", "vaggs"):
-            self.assertEqual(getattr(gen.llvm.function, field), {}, field)
+            self.assertEqual(getattr(module.llvm.function, field), {}, field)
             self.assertTrue(getattr(previous, field), field)
-        self.assertIs(gen.llvm.out, output)
+        self.assertIs(module.llvm.out, output)
         self.assertEqual(output[0], "; retained module output")
-        self.assertTrue(gen.llvm.entries)
-        self.assertEqual(gen.llvm.tbaa, {"Box 0": 999})
+        self.assertTrue(module.llvm.entries)
+        self.assertEqual(module.llvm.tbaa, {"Box 0": 999})
 
     def check_field_tags_do_not_escape_function(self):
-        gen = Gen()
-        gen.opts["fieldtbaa"] = True
+        module = Gen().ir_module()
+        module.opts["fieldtbaa"] = True
         ci = ClassInfo("Box", Node("class", "Box", 1))
         ci.fields = ["value"]
         ci.ftypes = {"value": "int"}
-        gen.classes["Box"] = ci
-        gen.lower(load_function("field", True))
-        self.assertIn("load i64, ptr %t1, !tbaa !", gen.llvm.out[0])
-        tags = gen.llvm.tbaa.copy()
-        gen.lower(load_function("raw", False))
-        self.assertNotIn("!tbaa", gen.llvm.out[1])
-        self.assertIn("  %t2 = load i64, ptr %t1\n", gen.llvm.out[1])
-        self.assertEqual(gen.llvm.tbaa, tags)
-        self.assertTrue(gen.tbaa_nodes())
+        module.classes["Box"] = ci
+        module.lower(load_function("field", True))
+        self.assertIn("load i64, ptr %t1, !tbaa !", module.llvm.out[0])
+        tags = module.llvm.tbaa.copy()
+        module.lower(load_function("raw", False))
+        self.assertNotIn("!tbaa", module.llvm.out[1])
+        self.assertIn("  %t2 = load i64, ptr %t1\n", module.llvm.out[1])
+        self.assertEqual(module.llvm.tbaa, tags)
+        self.assertTrue(module.tbaa_nodes())
 
     def test_field_tags_do_not_escape_function(self):
         self.check_field_tags_do_not_escape_function()

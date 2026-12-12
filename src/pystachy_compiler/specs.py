@@ -945,7 +945,7 @@ TYPE_CLASSES: dict[str, str] = {
 
 # The kinds of a cast op (Ins.s), each a reading of its operand's value at another type of the
 # same LLVM type (utils.lt): lowering erases a cast, and its uses read its operand
-# (Gen.erase_casts). The verifier holds each to its kind's rule (ircheck.cast_error), which holds
+# (IRModule.erase_casts). The verifier holds each to its kind's rule (ircheck.cast_error), which holds
 # of the value the operand reads, at the type its definition gives it. A cast that narrows takes
 # the frontend's word for what it reads, such as a test before its readers.
 CAST_KINDS: dict[str, str] = {
@@ -1148,7 +1148,7 @@ GENTHROWC = 3
 # tupleiter and listfast, choices of lowering (a tuple's slots in Gen.iterable, and checked
 # list[int] and bytes reads in Gen.list_read and Gen.bytes_read; listget also chooses the inline
 # byte reads of a loop over a bytes, in gen_seq_item), fieldtbaa, the TBAA tags that lowering
-# gives the loads and stores of object fields (Gen.field_tag), and tupleret, the fixed tuples that
+# gives the loads and stores of object fields (IRModule.field_tag), and tupleret, the fixed tuples that
 # functions return by value to the calls that only read their slots (Gen.tuple_rets), and
 # allocelide, compiled code's objects and fixed tuples that hold no reference (only ints, floats
 # and bools) from pys_new, whose calls lowering marks as allocations, so that LLVM deletes those

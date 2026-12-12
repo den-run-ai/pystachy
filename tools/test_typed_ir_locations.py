@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import typed_ir_text as text  # noqa: E402
 from src.pystachy_compiler.gen import Gen  # noqa: E402
+from src.pystachy_compiler.ir_module import IRModule  # noqa: E402
 from src.pystachy_compiler.loader import Loader  # noqa: E402
 
 # Each function makes a pass synthesize ops: listguard's tests before a copy of stencil's loop,
@@ -86,13 +87,13 @@ def line_of(fragment):
 def compiled(source):
     """Each function's record as lowering takes it, with the IR check on."""
     captured = {}
-    lower = Gen.lower
+    lower = IRModule.lower
 
     def capture(g, fn):
         captured[fn.f.ll] = text.from_ifn(fn)
         lower(g, fn)
 
-    with patch.object(Gen, "lower", capture), patch.dict(os.environ, {"PYSTACHY_IRCHECK": "1", "PYSTACHY_OPT": ""}):
+    with patch.object(IRModule, "lower", capture), patch.dict(os.environ, {"PYSTACHY_IRCHECK": "1", "PYSTACHY_OPT": ""}):
         Gen().program(Loader([str(ROOT / "lib")]).program("locations.py", source))
     return captured
 

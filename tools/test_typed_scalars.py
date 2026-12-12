@@ -18,11 +18,12 @@ class TypedScalarTests(unittest.TestCase):
         g.add(Ins("ret.none", "", ""))
         g.fn.n = g.n
         g.verify(g.fn, False)
+        module = g.ir_module()
         for i in g.fn.blocks[0].code[:-1]:
             self.assertEqual(g.opfx(i, {}), 0)
             self.assertEqual(g.nums(i), 1)
-            g.lower_ins(g.fn, i)
-        return g.llvm.out
+            module.lower_ins(g.fn, i)
+        return module.llvm.out
 
     def bad(self, build, field, value):
         g = Gen()
@@ -96,10 +97,11 @@ class TypedScalarTests(unittest.TestCase):
                               ("scalar.bin", "or", "%i128"), ("scalar.cast", "zext", "%i128"), ("scalar.bin", op, "%i128"),
                               ("scalar.cast", "trunc", "int")])
             self.assertEqual(value.t, "int")
+            module = g.ir_module()
             for i in body:
                 self.assertEqual(g.opfx(i, {}), 0)
-                g.lower_ins(g.fn, i)
-            self.assertEqual(g.llvm.out[-2:], [f"  %t9 = {op} i128 %t7, %t8", "  %t10 = trunc i128 %t9 to i64"])
+                module.lower_ins(g.fn, i)
+            self.assertEqual(module.llvm.out[-2:], [f"  %t9 = {op} i128 %t7, %t8", "  %t10 = trunc i128 %t9 to i64"])
         # a wide value is no storage, select or float-cast type
         for op, source, target in (("zext", "%i32", "%i128"), ("trunc", "%i128", "%i32"), ("sitofp", "%i128", "float"), ("bitcast", "float", "%i128"), ("bitcast", "int", "%ptr")):
             def cast(g, op=op, source=source, target=target):

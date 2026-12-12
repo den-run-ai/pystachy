@@ -39,21 +39,22 @@ class NoRawIRTests(unittest.TestCase):
 
     def test_lowering_receives_only_registered_typed_operations(self):
         root = Path(__file__).resolve().parent.parent
-        lower = Gen.lower
+        module = Gen.ir_module
         seen = set()
 
-        def capture(g, fn):
-            g.verify(fn, True)
-            for block in fn.blocks:
-                for instruction in block.code:
-                    self.assertIn(instruction.op, IROPS)
-                    self.assertNotEqual(instruction.op, "raw")
-                    seen.add(instruction.op)
-            lower(g, fn)
+        def capture(g):
+            for fn in g.fns:
+                g.verify(fn, True)
+                for block in fn.blocks:
+                    for instruction in block.code:
+                        self.assertIn(instruction.op, IROPS)
+                        self.assertNotEqual(instruction.op, "raw")
+                        seen.add(instruction.op)
+            return module(g)
 
         cases = ("typed_ir_slots.py", "typed_ir_numeric.py", "closures_more.py",
                  "tuple_runtime_operations.py", "tuples_and_classes.py")
-        with patch.object(Gen, "lower", capture):
+        with patch.object(Gen, "ir_module", capture):
             for case in cases:
                 path = next((root / "tests").glob(f"programs/*/{case}"))
                 Gen().program(Loader([]).program(str(path), path.read_text()))

@@ -52,8 +52,9 @@ class TypedFieldTests(unittest.TestCase):
                 g.verify(function(i), False)
                 self.assertEqual(g.nums(i), 1)
                 self.assertEqual(g.opfx(i, {}), 0)
-                g.lower_ins(function(i), i)
-                self.assertEqual(g.llvm.out, [f"  %t1 = getelementptr %C.Box, ptr %a0, i32 0, i32 {index}"])
+                module = g.ir_module()
+                module.lower_ins(function(i), i)
+                self.assertEqual(module.llvm.out, [f"  %t1 = getelementptr %C.Box, ptr %a0, i32 0, i32 {index}"])
 
     def test_numeric_companion_boxes_are_scanned_pointer_members(self):
         g = fixture()
@@ -157,20 +158,21 @@ class TypedFieldTests(unittest.TestCase):
     def test_source_uses_typed_declared_layouts(self):
         root = Path(__file__).resolve().parent.parent / "tests"
         captured = []
-        lower = Gen.lower
+        module = Gen.ir_module
 
-        def capture(g, fn):
-            g.verify(fn, False)
-            for b in fn.blocks:
-                for i in b.code:
-                    self.assertFalse(i.op == "raw" and "getelementptr %C." in i.s)
-                    if i.op == "field.addr":
-                        captured.append(i)
-                        self.assertTrue(i.t.startswith("&"))
-                        self.assertIn(i.a[0].t, g.classes)
-            lower(g, fn)
+        def capture(g):
+            for fn in g.fns:
+                g.verify(fn, False)
+                for b in fn.blocks:
+                    for i in b.code:
+                        self.assertFalse(i.op == "raw" and "getelementptr %C." in i.s)
+                        if i.op == "field.addr":
+                            captured.append(i)
+                            self.assertTrue(i.t.startswith("&"))
+                            self.assertIn(i.a[0].t, g.classes)
+            return module(g)
 
-        with patch.object(Gen, "lower", capture):
+        with patch.object(Gen, "ir_module", capture):
             for name in ("reference_union_inheritance.py", "typed_ir_slots.py"):
                 Gen().program(Loader([]).program(name, next(root.glob(f"programs/*/{name}")).read_text()))
         self.assertTrue(captured)

@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import typed_ir_text as text
 from src.pystachy_compiler.gen import Gen
+from src.pystachy_compiler.ir_module import IRModule
 from src.pystachy_compiler.loader import Loader
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -70,7 +71,7 @@ MODULE = """module version=4 {
 def compiled(path, source=None):
     """Each function's record before the passes and as lowering takes it."""
     before, after = [], []
-    optimize, lower = Gen.optimize, Gen.lower
+    optimize, lower = Gen.optimize, IRModule.lower
 
     def passes(g, fn, on):
         before.append(text.from_ifn(fn))
@@ -80,7 +81,7 @@ def compiled(path, source=None):
         after.append(text.from_ifn(fn))
         lower(g, fn)
 
-    with patch.object(Gen, "optimize", passes), patch.object(Gen, "lower", lowering):
+    with patch.object(Gen, "optimize", passes), patch.object(IRModule, "lower", lowering):
         Gen().program(Loader([str(ROOT / "lib")]).program(str(path), path.read_text() if source is None else source))
     return before, after
 
