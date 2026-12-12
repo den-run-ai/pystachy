@@ -80,6 +80,55 @@ def timing_end(name: str, started: float) -> None:
         print(f"pystachy-timing\t{name}\t{elapsed:.9f}", file=sys.stderr)
 
 
+class PhaseTimes:
+    # PYSTACHY_TIMING=1: seconds per named phase, summed over its intervals, which report() prints as
+    # stage records in the order the phases first ended. safepoint(name) runs a safe point and adds
+    # its time to phase name, and an interval leaves out the safe points within it: in the compiler
+    # built as Wasm, where collections happen at safe points alone, that separates collecting from
+    # the rest. Disabled, it reads no clock
+    def __init__(self) -> None:
+        self.on = os.getenv("PYSTACHY_TIMING", "") == "1"
+        self.names: list[str] = []
+        self.seconds: list[float] = []
+        self.index: dict[str, int] = {}
+        self.paused = 0.0               # the seconds of every safe point so far
+        self.marks: list[float] = []    # paused, as each open interval started
+
+    def add(self, name: str, seconds: float) -> None:
+        k = self.index.get(name, -1)
+        if k < 0:
+            k = len(self.names)
+            self.index[name] = k
+            self.names.append(name)
+            self.seconds.append(0.0)
+        self.seconds[k] += seconds
+
+    def start(self) -> float:
+        if not self.on:
+            return -1.0
+        self.marks.append(self.paused)
+        return time.perf_counter()
+
+    def end(self, name: str, started: float) -> None:
+        # (intervals nest: each end closes the latest start)
+        if started >= 0.0:
+            self.add(name, time.perf_counter() - started - (self.paused - self.marks.pop()))
+
+    def safepoint(self, name: str) -> None:
+        if self.on:
+            started = time.perf_counter()
+            safepoint()
+            spent = time.perf_counter() - started
+            self.paused += spent
+            self.add(name, spent)
+        else:
+            safepoint()
+
+    def report(self) -> None:
+        for k in range(len(self.names)):
+            print(f"pystachy-timing\t{self.names[k]}\t{self.seconds[k]:.9f}", file=sys.stderr)
+
+
 def lib_source(line: int, libdir: str, filename: str) -> bool:
     # Private library behavior belongs to the shipped file, not a user module
     # with the same import name. Loader strips a leading ./ from recorded paths.
