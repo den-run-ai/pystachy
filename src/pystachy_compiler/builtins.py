@@ -5,7 +5,7 @@ from src.pystachy_compiler.builtin_bases import BITER, bfamily
 from src.pystachy_compiler.utils import clsof, is_union, umembers
 from src.pystachy_compiler.diagnostics import int_lists
 from src.pystachy_compiler.dynamic import enum_class_derives
-from src.pystachy_compiler.class_values import ISSUB_ARG1, ISSUB_ARG2, enum_meta, enum_meta_value, issub_nonnull, issub_nullable
+from src.pystachy_compiler.class_values import ISSUB_ARG1, ISSUB_ARG2, class_tuple_isinst, enum_meta, enum_meta_value, issub_nonnull, issub_nullable
 from src.pystachy_compiler.frames import IterArg, Reduce
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname
 from src.pystachy_compiler.lexer import Lexer, codepoint, utf8len
@@ -849,6 +849,10 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
     if name == "isinstance" and len(args) == 2 and args[0].kind != "kw" and args[1].kind != "kw":
         # decided by the static types, or by whether it is None (an optional value, an object)
         v = self.expr(args[0], "")
+        if args[1].kind == "tuple" and self.class_value_named(v.t) and any(x.kind == "name" and self.class_value_holds(self.ltype.get(x.s, "")) for x in args[1].kids):
+            # A local class object can shadow a class. Read the whole tuple in order here,
+            # before isinst_reads could read a global class in its place.
+            return class_tuple_isinst(self, v, args[1], self.knownobj(args[0]))
         self.isinst_reads(args[1])
         if v.t == "dyn":
             return self.dyn_isinst(v, args[1])  # (by its box's type: dynamic.py)
@@ -1349,15 +1353,15 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         # abs(o) is o.__abs__(), and divmod(o, x) is o.__divmod__(x) (reflected methods
         # are not supported); for None, CPython's TypeError
         self.notnone(v, "TypeError: bad operand type for abs(): 'NoneType'")
-        return self.method(v, "__abs__", [], want, resultsoft)
+        return self.method(v, "__abs__", [], want, resultsoft, special=True)
     if name == "divmod" and len(vals) == 2 and t in self.classes and "__divmod__" in self.classes[t].methods:
         self.none_operand("divmod()", v, vals[1])
-        return self.method(v, "__divmod__", [self.vnode(vals[1])], want, resultsoft)
+        return self.method(v, "__divmod__", [self.vnode(vals[1])], want, resultsoft, special=True)
     if name == "divmod" and len(vals) == 2 and (t == "int" or t == "float" or t == "bool" or t == BIG) and vals[1].t in self.classes and "__rdivmod__" in self.classes[vals[1].t].methods:
         # divmod(x, o) for a number x, which has no method for an object: o.__rdivmod__(x), as
         # x + o is o.__radd__(x) (gen_dunder); for a None o, CPython's TypeError
         self.notnone(vals[1], f"TypeError: unsupported operand type(s) for divmod(): '{tname(t)}' and 'NoneType'")
-        return self.method(vals[1], "__rdivmod__", [self.vnode(v)], want, resultsoft)
+        return self.method(vals[1], "__rdivmod__", [self.vnode(v)], want, resultsoft, special=True)
     if (name == "int" or name == "float") and len(vals) == 1 and t in self.classes:
         # int(o) is o.__int__(), else o.__index__(); float(o) is o.__float__(), else o.__index__()
         # as a float. CPython checks the result's type where the call returns: here the method's
@@ -1380,7 +1384,7 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
                 if own == "":
                     self.raise_("TypeError", self.sconst(NONEARG[name].replace("NoneType", tname(lf.c))))
                     continue
-                conv = self.method(lf.v, own, [])
+                conv = self.method(lf.v, own, [], special=True)
                 if own == "__float__" and conv.t != "float":
                     self.err(f"{tname(lf.c)}.__float__ returned non-float (type {tname(conv.t)})")
                 if own != "__float__" and conv.t != "int" and conv.t != BIG:
@@ -1392,7 +1396,7 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             return self.refl_phi(arms, blocks, end, name + "()")
         if protocol != "":
             self.notnone(v, "TypeError: " + NONEARG[name])
-            conv = self.method(v, protocol, [])
+            conv = self.method(v, protocol, [], special=True)
             if protocol == "__float__" and conv.t != "float":
                 self.err(f"{tname(t)}.__float__ returned non-float (type {tname(conv.t)})")
             if protocol != "__float__" and conv.t != "int" and conv.t != BIG:
@@ -1401,11 +1405,11 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
     if name == "round" and t in self.classes and "__round__" in self.classes[t].methods:
         # round(o) is o.__round__(), and round(o, n) is o.__round__(n) (round(o, None) is round(o))
         self.notnone(v, "TypeError: " + NONEARG[name])
-        return self.method(v, "__round__", [self.vnode(digits_arg) for digits_arg in vals[1:]], want, resultsoft)
+        return self.method(v, "__round__", [self.vnode(digits_arg) for digits_arg in vals[1:]], want, resultsoft, special=True)
     if name in PROTOCOL_MATH and len(vals) == 1 and t in self.classes and PROTOCOL_MATH[name] in self.classes[t].methods:
         # math.floor(o) is o.__floor__(), math.ceil(o) is o.__ceil__() and math.trunc(o) is o.__trunc__()
         self.notnone(v, "TypeError: must be real number, not NoneType" if name != "math.trunc" else "TypeError: type NoneType doesn't define __trunc__ method")
-        return self.method(v, PROTOCOL_MATH[name], [], want, resultsoft)
+        return self.method(v, PROTOCOL_MATH[name], [], want, resultsoft, special=True)
     if is_kw(t) and name == "len":
         return Val(str(len(kw_names(t))), "int")
     if is_kw(t) and name == "dict" and len(vals) == 1:
@@ -3530,7 +3534,9 @@ def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> 
                 nk = self.numkey(v, unopt(T))
                 v = Val(nk[0], unopt(T))
                 numok = nk[1]
-            if base == "list" and p == "*T" and is_union(unopt(self.rec_type(T))) and self.ueq_type(T) and (m == "index" or m == "count" or m == "remove"):
+            if base == "list" and p == "*T" and is_union(unopt(self.rec_type(T))) and self.ueq_type(T) and (m == "index" or m == "count" or m == "remove") and v.t != "dyn":
+                # (an Any value is converted to the item type, as in a search of another list: as
+                # the union's member it would be read as a union's box, which it is not: #2052)
                 pt = self.union_type([T, v.t])
                 dt = pt
             if is_opt(v.t) and unopt(v.t) == pt and dflt == "null":

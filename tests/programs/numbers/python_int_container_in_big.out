@@ -1,0 +1,56 @@
+True True False True True False True
+True True False True True
+False False True False False True False
+False False True False False
+False False True False False True False
+False True True False False
+False False True False False True False
+False False True False False
+False False True False False True False
+False False True True False
+False False True False False True False
+False False True False True
+range: argument of type 'NoneType' is not iterable
+list: argument of type 'NoneType' is not iterable
+bools: argument of type 'NoneType' is not iterable
+tuple: argument of type 'NoneType' is not iterable
+pair: argument of type 'NoneType' is not iterable
+range: argument of type 'NoneType' is not iterable
+list: argument of type 'NoneType' is not iterable
+bools: argument of type 'NoneType' is not iterable
+tuple: argument of type 'NoneType' is not iterable
+pair: argument of type 'NoneType' is not iterable
+False False True True
+bound -2
+bound 2
+bound 1
+False
+bound -2
+bound 2
+bound 0
+range() arg 3 must not be zero
+bound -2
+bound 2
+bound 1
+False
+bound -2
+bound 2
+bound 0
+range() arg 3 must not be zero
+bound -2
+bound 2
+bound 1
+False
+bound -2
+bound 2
+bound 0
+range() arg 3 must not be zero
+bound -2
+bound 2
+bound 1
+True
+bound -2
+bound 2
+bound 0
+range() arg 3 must not be zero
+[exit 0]

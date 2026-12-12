@@ -1520,7 +1520,7 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
             return self.class_attr(mk("name", ev, n.line, []), n.s)
         if has_hook(self, o.t) and hook_missing(self, o.t, n.s):
             return hook_read(self, o, n.s)  # (its class's __getattr__: reflection.py)
-        bm = self.method_value(o, n.s)
+        bm = self.method_value(o, n.s, n is self.stmtexpr)
         if bm.t != "":
             return bm
         if o.t in self.classes:
@@ -6304,7 +6304,10 @@ def gen_compare(self, n: Node) -> Val:
             # (a promoting int past 64 bits is in no range: its bounds are 64-bit)
             fits = self.big_fits([a])
             nn = fits if nn == "" else self.scalar('and', [Val(nn, "bool"), Val(fits, "bool")])
-            a = self.big_lo(a)
+            # The bounds and a zero step must still be checked even on a
+            # miss. Pass a valid query to range.has on either path and
+            # discard its result below when the original value did not fit.
+            a = Val(self.select(fits, self.big_lo(a), Val("0", "int")), "int")
         if a.t != "int" and a.t != "bool":
             self.err(f"'in range(...)' needs an int, not {typestr(a.t)}")
         vs = self.range_args(n.kids[1].kids[1:])
@@ -7135,7 +7138,10 @@ def gen_cmp3(self, op: str, a: Val, b: Val, scan: bool = True) -> Val:
                 a = Val(nk[0], unopt(elem(b.t)))
                 ok = nk[1]
             et = a.t if is_opt(a.t) and unopt(a.t) == elem(b.t) else elem(b.t)  # (None is in no list[T])
-            if is_union(unopt(self.rec_type(elem(b.t)))) and self.ueq_type(elem(b.t)):
+            if is_union(unopt(self.rec_type(elem(b.t)))) and self.ueq_type(elem(b.t)) and a.t != "dyn":
+                # (an Any value is converted to the item type, as for other lists: the union's
+                # descriptor then reads it as an item, where joined to the union it would be read
+                # as a union's box, which it is not: #2052)
                 et = self.union_type([elem(b.t), a.t])
             if a.t == "None" and elem(b.t) not in self.classes and self.optional(elem(b.t)) != "" and not self.isnum(elem(b.t)):
                 et = self.optional(elem(b.t))

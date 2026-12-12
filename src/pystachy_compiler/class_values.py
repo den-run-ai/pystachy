@@ -441,6 +441,28 @@ def gen_class_value_isinst(self, v: Val, k: Val, known: bool) -> Val:
     return Val(self.phi(ph), "bool")
 
 
+def class_tuple_isinst(self, v: Val, t: Node, known: bool) -> Val:
+    # isinstance(v, (k, C, ...)) with a local class object k. Build every entry
+    # before testing any, but check an optional class for None only if reached.
+    kinds = [self.expr(item, "") for item in t.kids]
+    end = self.label()
+    found = Ins("phi", "bool", "")
+    for k in kinds:
+        if self.refl_builtin_class(k.t) != "":
+            k = self.class_value_builtin(k)
+        if not self.class_value_holds(k.t):
+            self.err("isinstance() is only supported with the builtin types and classes as its second argument")
+        hit = self.class_value_isinst(v, k, known)
+        rest = self.label()
+        self.incoming(found, "true", self.cur)
+        self.cbr(hit.v, end, rest)
+        self.place(rest)
+    self.incoming(found, "false", self.cur)
+    self.br(end)
+    self.place(end)
+    return Val(self.phi(found), "bool")
+
+
 def gen_class_value_union_typeof(self, t: Node) -> bool:
     # is t type(x) (or x.__class__) of an object x of a union of ordinary classes
     x: Node | None = None

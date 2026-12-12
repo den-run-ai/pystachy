@@ -194,6 +194,78 @@ def walrus_names(e: Node, out: dict[str, bool]) -> None:
             walrus_names(k, out)
 
 
+def genexp_walrus(n: Node, out: dict[str, bool]) -> None:
+    # the names that := in the generator expressions of code n assigns (walrus_names): variables
+    # of n's function, which a generator made a value (Gen.genexp_value) assigns when it runs. Not
+    # those of the defs and lambdas in n, but those of their defaults and decorators, which run
+    # where they are; not a class body's, where CPython rejects := in a comprehension
+    k = n.kind
+    if k == "listcomp" and n.s == "gen":
+        walrus_names(n, out)
+        return
+    if k == "def" or k == "lambda":
+        for p in n.kids[0].kids:
+            genexp_walrus(p.kids[1], out)
+        for x in [n.kids[1]] + n.kids[3:] if k == "def" else []:
+            genexp_walrus(x, out)
+        return
+    if k == "class" or k == "subclass":
+        return
+    for kid in n.kids:
+        genexp_walrus(kid, out)
+
+
+def loads_name(n: Node, x: str, skip: Node) -> bool:
+    # does code n read variable x outside node skip (a generator expression that assigns x with
+    # :=, Gen.genexp_value): its reads in the defs, lambdas and classes in n too, as a closure's
+    # may be of n's x. A name an assignment, a for loop or := binds is no read of it, but the
+    # target of an augmented assignment and a del are
+    if n is skip:
+        return False
+    k = n.kind
+    if k == "name":
+        return n.s == x
+    if k == "global" or k == "nonlocal":
+        return False
+    if k == "def" or k == "lambda":
+        # Defaults, annotations and decorators run here, even if a parameter
+        # hides x in the body. Keep skip for a generator in a default.
+        d = n if k == "def" else lambda_def(n)
+        if any(loads_name(c, x, skip) for c in d.kids[:2] + d.kids[3:]):
+            return True
+        local: dict[str, bool] = {}
+        decl: dict[str, str] = {}
+        for p in d.kids[0].kids:
+            local[p.s] = True
+        scope_binds(d.kids[2].kids, local, decl)
+        if decl.get(x, "") == "global" or (x in local and x not in decl):
+            return False
+        return loads_name(d.kids[2], x, skip)
+    if k == "listcomp" or k == "asynccomp":
+        # Only the first iterable runs outside the comprehension's scope.
+        names: list[str] = []
+        comp_names(n, names)
+        if x in names:
+            return loads_name(n.kids[2], x, skip)
+    if k == "assign":
+        return any(target_loads(t, x, skip) for t in n.kids[:-1]) or loads_name(n.kids[-1], x, skip)
+    if k == "for" or (k == "annassign" and n.kids[0].kind == "name"):
+        return target_loads(n.kids[0], x, skip) or any(loads_name(c, x, skip) for c in n.kids[1:])
+    if k == "walrus":
+        return loads_name(n.kids[0], x, skip)
+    return any(loads_name(c, x, skip) for c in n.kids)
+
+
+def target_loads(t: Node, x: str, skip: Node) -> bool:
+    # does assigning to target t read x (loads_name): in an attribute's object, a subscript or its
+    # index, not where it binds a name
+    if t.kind == "name":
+        return False
+    if t.kind == "tuple" or t.kind == "list" or t.kind == "starred":
+        return any(target_loads(c, x, skip) for c in t.kids)
+    return loads_name(t, x, skip)
+
+
 def walrus_values(e: Node, name: str, out: list[Node]) -> None:
     # the values that the := of name in expression e assign, in the order they run (as
     # walrus_names finds them)
