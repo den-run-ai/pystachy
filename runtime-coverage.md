@@ -5,16 +5,8 @@ Programs built by the native compiler against an instrumented runtime; `runtime.
 
 | Suite | Runs | Checks | Time |
 |---|---|---|---:|
-| corpus | `tests/run.sh`, JIT and AOT (6 shards) | 10583 passed, 0 failed | 3656 s |
+| corpus | `tests/run.sh`, JIT and AOT (6 shards) | 10583 passed, 0 failed | 2804 s |
 | ffi | `tests/ffi/run.sh`, AOT and extension modules | 149 passed, 0 failed | 129 s |
-
-### Changed since 6a1ba2fda14df99cca69d9fa34d860131ea3eae0 (merge base `6a1ba2fda14d`)
-
-Changed lines of code: 29 of 29 run (100.0%); their branches: 35 of 36 taken (97.2%).
-
-| File | Lines not run | Branches not taken |
-|---|---|---|
-| `runtime.c` | - | 3738 (1 of 4) |
 
 | File | Lines | Missed | Lines % | Branches | Missed | Branches % | Functions % | Regions % |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
