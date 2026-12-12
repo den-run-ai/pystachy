@@ -3945,6 +3945,7 @@ def gen_getfield(self, o: Val, p: Val, name: str, plain: bool = False) -> Val:
         # a class variable: the object's own value once it has assigned one, else the class's
         own = self.mem_load(Val(self.fgep(o, ci.fflag[name]), "&bool")).v
         fv = self.mem_load(Val(p.v, "&" + p.t))
+        code = "null"
         if ci.tag != 0:
             # Each concrete class may shadow its base's class attribute. All related
             # mutable defaults share the inherited instance-assignment flag, but their
@@ -3959,6 +3960,9 @@ def gen_getfield(self, o: Val, p: Val, name: str, plain: bool = False) -> Val:
                     if sub.name + "." + name in self.cvars or not is_const(sub.fdefault[name]) or box != "":
                         self.class_default(sub, name)
                         dv = self.coerce(self.mem_load(self.class_slot(sub, name)), p.t)
+                        if is_callable(p.t) and sub.ftypes[name] == p.t and sub.name + "." + name in self.cvars:
+                            bound = self.mem_load(self.class_slot(sub, name, binding=True))
+                            code = self.select(match, bound, Val(code, RTPTR))
                     else:
                         dv = self.coerce(self.expr(sub.fdefault[name], p.t), p.t)
                     cv = Val(self.select(match, dv, cv), p.t)
@@ -3966,12 +3970,15 @@ def gen_getfield(self, o: Val, p: Val, name: str, plain: bool = False) -> Val:
                         cb = self.select(match, Val(self.class_slot(sub, name, True).v, "%ptr"), Val(cb, "%ptr"))
                     assigned = self.scalar('or', [Val(assigned, 'bool'), Val(match, 'bool')])
             bad = self.scalar('xor', [Val(assigned, 'bool'), Val('true', 'bool')])
-            r = self.select(own, fv, cv)
+            r = self.bind_callback(o, p.t, own, code, self.select(own, fv, cv))
             if box != "":
                 box = self.cast(Val(self.select(own, Val(box, "%ptr"), Val(cb, "%ptr")), "%ptr"), "&dyn", "bits").v  # (the identity box's address)
         else:
             self.class_default(ci, name)
             r = self.select(own, fv, self.coerce(self.mem_load(self.class_slot(ci, name)), p.t))
+            if is_callable(p.t):
+                code = self.mem_load(self.class_slot(ci, name, binding=True)).v
+                r = self.bind_callback(o, p.t, own, code, r)
             if is_opt(p.t) or is_union(p.t):
                 self.wide[self.curfn.ll + r] = True  # (not narrowed, see coerce)
             v = Val(r, p.t)

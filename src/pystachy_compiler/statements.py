@@ -29,6 +29,7 @@ from src.pystachy_compiler.specs import (
     PYBUILTINS,
     COMPLEXC,
     RANGEC,
+    RTPTR,
     SPECIAL,
     TYPESMOD,
     IOMOD,
@@ -48,6 +49,7 @@ from src.pystachy_compiler.utils import (
     empty_result_type,
     folds,
     gelem,
+    is_callable,
     is_const,
     is_dict,
     is_aset,
@@ -342,6 +344,8 @@ def gen_class_default(self, ci: ClassInfo, fl: str) -> None:
     if fl not in h.fglob:
         self.set_fglob(h, fl, f"@d.c.{h.name}.{fl}")
         self.global_var(h.fglob[fl], h.ftypes[fl])
+        if is_callable(h.ftypes[fl]) and h.name + "." + fl in self.cvars:
+            self.global_var(h.fglob[fl] + ".bound", RTPTR)
         if numeric_identity(h.ftypes[fl]) and self.class_identity(h):
             self.global_var(h.fglob[fl] + ".box", "dyn")
         self.set_pending(h.fglob[fl], True)
@@ -499,7 +503,7 @@ def gen_hoist_class(self, ci: ClassInfo) -> None:
                     item = elem(t) if is_list(t) else targs(t)[1]
                     if inferred_container_item(self, st.kids[2], value.t, item):
                         raise Rejoin()
-                self.class_store(ci, fl, value)
+                self.class_store(ci, fl, value, True)
                 self.set_pending(ci.fglob[fl], False)
             self.ann_reads(st.kids[1])  # (CPython evaluates the annotation after the value)
         elif st.kind == "annassign":

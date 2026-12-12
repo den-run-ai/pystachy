@@ -2077,17 +2077,23 @@ module that `lib/` stands in for a C module (`dec = codecs.utf_8_decode`), CPyth
 
 CPython binds Python functions and lambdas to the object as methods. Pystachy rejects
 that read for inferred function attributes and for a known Python function or lambda
-stored as a `Callable`, including `ClassVar[Callable[...]]`, when no instance
-assignment can shadow it.
+stored as a `Callable`, including `ClassVar[Callable[...]]`, when no other
+assignment can change the attribute.
 
 When an instance can override an annotated callback, assigning `obj.go = f` stores
 the plain function. A [callback saved before that assignment](../../tests/programs/classes/classvar_callable_shadow.py)
 keeps its receiver. If the compiler can prove the extra receiver exceeds the
 function's positional argument count, the call raises `TypeError` after evaluating
-the arguments. This check requires a fixed class default and a known signature.
-Reassigning the attribute on the class or accepting the extra argument through
-defaults or `*args` can still lead to an unbound call. Use `def` for a method that
-needs the receiver.
+the arguments. [Reassigning the class attribute](../../tests/programs/classes/classvar_callable_rebind.py)
+to another known Python function or lambda changes the method seen by instances
+without their own value. Builtins and already bound methods retain their calling
+convention.
+
+If [defaults or `*args`](../../tests/programs/classes/classvar_callable_defaults.py)
+allow the extra argument, Pystachy passes the receiver when it can compile that
+call with the declared `Callable` signature. A callback whose source is unknown,
+a closure needing captured state or a call requiring incompatible types can
+still run unbound. Use `def` for a method that needs the receiver.
 
 A field or class attribute given a set display whose items all have one type takes that type
 (`KEYWORDS = {"if", "else"}` is a `set[str]`); a list display gives its first item's. One

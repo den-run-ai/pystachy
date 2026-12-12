@@ -566,6 +566,8 @@ from src.pystachy_compiler.builtins import (
 from src.pystachy_compiler.calls import (
     gen_adapter as calls_adapter,
     gen_instance_callback as calls_instance_callback,
+    gen_bound_callback_code as calls_bound_callback_code,
+    gen_bind_callback as calls_bind_callback,
     gen_method_family as calls_method_family,
     gen_adapter_ret as calls_adapter_ret,
     gen_arity as calls_arity,
@@ -5489,8 +5491,8 @@ class Gen:
     def class_shadow(self, ci: ClassInfo, a: str) -> str:
         return expressions_class_shadow(self, ci, a)
 
-    def class_slot(self, ci: ClassInfo, a: str, box: bool = False) -> Val:
-        return expressions_class_slot(self, ci, a, box)
+    def class_slot(self, ci: ClassInfo, a: str, box: bool = False, binding: bool = False) -> Val:
+        return expressions_class_slot(self, ci, a, box, binding)
 
     def template_class_call(self, o: Val, m: str) -> bool:
         return expressions_template_class_call(self, o, m)
@@ -5513,8 +5515,8 @@ class Gen:
     def cvar(self, cn: Node, a: str) -> ClassInfo:
         return expressions_cvar(self, cn, a)
 
-    def class_store(self, ci: ClassInfo, a: str, v: Val) -> None:
-        return expressions_class_store(self, ci, a, v)
+    def class_store(self, ci: ClassInfo, a: str, v: Val, initial: bool = False) -> None:
+        return expressions_class_store(self, ci, a, v, initial)
 
     def no_class_attr(self, c: str, a: str) -> None:
         return expressions_no_class_attr(self, c, a)
@@ -6043,6 +6045,12 @@ class Gen:
 
     def instance_callback(self, o: Val, name: str, v: Val) -> Val:
         return calls_instance_callback(self, o, name, v)
+
+    def bound_callback_code(self, cls: str, t: str, ft: str, prefix: str) -> str:
+        return calls_bound_callback_code(self, cls, t, ft, prefix)
+
+    def bind_callback(self, o: Val, t: str, own: str, code: str, raw: str) -> str:
+        return calls_bind_callback(self, o, t, own, code, raw)
 
     def method_family(self, cls: str, method: str) -> str:
         return calls_method_family(self, cls, method)
