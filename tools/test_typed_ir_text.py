@@ -669,14 +669,14 @@ L1:
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 1)
             self.assertIn("@f: unexpected error in block entry", result.stderr)
-            for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.STRUCTURE, self.CLASS_READS, self.CALLS, self.DEFINITIONS):
+            for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.STRUCTURE, self.CLASS_READS, self.CALLS, self.DEFINITIONS, self.STORES):
                 result = subprocess.run([sys.executable, str(ROOT / "tools/typed_ir_text.py"), "verify", str(fixture)],
                                         capture_output=True, text=True, check=False)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("functions verify as expected", result.stdout)
 
     def test_annotated_fixtures_are_in_the_printed_form_but_for_their_comments(self):
-        for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.OPTIONAL, self.STRUCTURE, self.CLASS_READS, self.CALLS, self.DEFINITIONS):
+        for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.OPTIONAL, self.STRUCTURE, self.CLASS_READS, self.CALLS, self.DEFINITIONS, self.STORES):
             with self.subTest(fixture=fixture.name):
                 bare = "\n".join(line for line in fixture.read_text().split("\n") if not line.lstrip().startswith(";"))
                 bare = re.sub(r"\n{3,}", "\n\n", bare).lstrip("\n")
@@ -689,6 +689,7 @@ L1:
     CLASS_READS = FIXTURES / "class_reads.tir"
     CALLS = FIXTURES / "calls.tir"
     DEFINITIONS = FIXTURES / "definitions.tir"
+    STORES = FIXTURES / "container_stores.tir"
 
     def test_each_value_is_defined_once_before_its_reads(self):
         # SSA form (ircheck.check_definitions): the rules PystachyDominance.lean proves of finalized
@@ -713,6 +714,27 @@ L1:
         # (a function alone has no callee: without its module, every call names none)
         alone = text.format_function(text.parse_function(next(t for t in source.split("\n\n") if "@a_call_at_its_callees_type" in t)))
         self.assertEqual(text.verify_errors(alone), ["@a_call_at_its_callees_type: unexpected error in block entry: a call of @add, which is not compiled"])
+
+    def test_a_container_holds_what_a_call_stores_into_it(self):
+        # A key, value or item that a call stores into its receiver, a default that a lookup gives
+        # back for a value and a list whose items a call copies in are the receiver's
+        # (utils.container_store_error): each op of CONTAINER_STORES has a case that breaks it, and
+        # without the check none is reported, as the call's instance of its signature binds them
+        # before the receiver (rt_instance_error)
+        from src.pystachy_compiler import ircheck
+        from src.pystachy_compiler.specs import CONTAINER_STORES
+
+        source = self.STORES.read_text()
+        self.assertEqual(text.verify_errors(source), [])
+        expected = text.expectations(source)
+        self.assertEqual((sum(1 for e in expected if e), len(expected)), (26, 31))
+        stores = [e["message"] for found in expected for e in found if e["message"].split()[1] in CONTAINER_STORES]
+        self.assertEqual(sorted({m.split()[1] for m in stores}), sorted(CONTAINER_STORES))
+        with patch.object(ircheck, "container_store_error", return_value=""):
+            unchecked = text.verify_errors(source)
+        self.assertEqual(len(unchecked), len(stores))
+        for problem in unchecked:
+            self.assertRegex(problem, r"^@\w+: line \d+: expected error \{\{rt [a-z_.]+ operand \d needs .*\}\} was not reported$")
 
     # A container made empty is lowered by its hole's type, not its own (its allocator, atomic or
     # scanned, and a dict's or set's key kind), so the two agree once a use decides the hole: a

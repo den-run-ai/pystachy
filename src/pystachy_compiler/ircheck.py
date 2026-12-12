@@ -10,9 +10,9 @@ from src.pystachy_compiler.symbols import ClassInfo
 from src.pystachy_compiler.dataflow import live_values
 from src.pystachy_compiler.union_proof import UnionProof, private_optional_reads, simple_union_proof
 from src.pystachy_compiler.union_state import LiveAt
-from src.pystachy_compiler.specs import BIG, CAST_KINDS, EMPTYFS, FX, FXALL, FXBIT, ICMP, IROPS, LIST_READS, LIST_WRITES, NONEVAR, RAWR, RAWW, RTPTR, RUNTIME, TYPE_CLASSES
+from src.pystachy_compiler.specs import BIG, CAST_KINDS, CONTAINER_STORES, EMPTYFS, FX, FXALL, FXBIT, ICMP, IROPS, LIST_READS, LIST_WRITES, NONEVAR, RAWR, RAWW, RTPTR, RUNTIME, TYPE_CLASSES
 from src.pystachy_compiler.specs import OPS, OP_ENTRY, OP_FIELDS, OP_INVOKE, OP_K, OP_LABELS, OP_MAX, OP_MIN, OP_OPERAND_TYPES, OP_PER_OPERAND, OP_RESULT_TYPE, OP_S, OP_T, OP_TEMPS, OP_X, RESULT_NUMBERS
-from src.pystachy_compiler.utils import RT_VARS, atomic_dict, atomic_list, gelem, generator_identity, identity_abi, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_union, list_read_error, list_receiver_error, list_write_error, lt, numeric_identity, packed_item, rt_generic, rt_instance_error, same_kind, targs, tslots, umembers, unopt
+from src.pystachy_compiler.utils import RT_VARS, atomic_dict, atomic_list, container_store_error, gelem, generator_identity, identity_abi, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_union, list_read_error, list_receiver_error, list_write_error, lt, numeric_identity, packed_item, rt_generic, rt_instance_error, same_kind, targs, tslots, umembers, unopt
 
 class EffectSummaries:
     # One compilation's completed function contexts. FnInfo retains each context's parameter
@@ -1105,6 +1105,12 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                     self.bad_ir(fn, b, error)
                 if i.s in LIST_WRITES:
                     error = list_write_error(i, int_lists(), self.rtfns[i.s].sig)
+                    if error != "":
+                        self.bad_ir(fn, b, error)
+                if i.s in CONTAINER_STORES:
+                    # (what another call stores into its receiver, which its instance does not
+                    # compare with the receiver's items)
+                    error = container_store_error(i, self.rtfns[i.s].sig)
                     if error != "":
                         self.bad_ir(fn, b, error)
             if i.op == "list.store" and (int_lists() or dynamic_program()):

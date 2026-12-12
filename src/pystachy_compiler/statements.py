@@ -1588,7 +1588,7 @@ def gen_augassign(self, n: Node) -> None:
                 return
             kx = self.dkey(kval, kv[0])
             nk = none_key(kv[0])  # (keys that may be None: None is looked up as any key)
-            key = "" if is_sopt(kx.t) and not nk else self.to_slot(kx)
+            key = "" if is_opt(kx.t) and not nk else self.to_slot(kx)
             o = self.unwrap(o, sub)
             if bool_for_int(kval.t, kv[0]):
                 e = self.bool_find(o.v, kval, key)
@@ -1603,8 +1603,7 @@ def gen_augassign(self, n: Node) -> None:
                 return
             if is_opt(kx.t) and not nk:
                 self.guard(self.ptr_cmp('==', kx, Val('null', 'None')).v, "KeyError: None")
-                if is_sopt(kx.t):
-                    key = self.to_slot(self.deref(kx))  # (an int key is the int its box holds)
+                key = self.to_slot(self.deref(kx))  # (a key of d's type, as its store takes it: an int key is the int its box holds)
             if self.dict_int(o.t):
                 cur = self.big_dict_value(o, self.rt("pys_dict_entry", "i64", [f"ptr {o.v}", f"i64 {key}"], self.key_fx(kv[0])))
             else:
