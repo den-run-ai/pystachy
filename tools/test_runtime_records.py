@@ -8,6 +8,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 from src.pystachy_compiler import specs as S  # noqa: E402
 from check_runtime import record_errors  # noqa: E402
+from runtime_roots import SUBSET_STATICS, check_roots, check_subset_statics  # noqa: E402
 
 
 class RuntimeRecords(unittest.TestCase):
@@ -37,6 +38,35 @@ class RuntimeRecords(unittest.TestCase):
         self.assertEqual(record_errors(ll, {"List": "len cap ids* a"}),
                          ["RTRECORDS: List is {i64, i64, ptr, i64} to the compiler, {i64, i64, ptr, ptr} in runtime.c"])
         self.assertEqual(record_errors(ll, {"Set": "len"}), ["RTRECORDS: runtime.c has no struct Set"])
+
+
+class SubsetStatics(unittest.TestCase):
+    def setUp(self):
+        self.ir = ""
+        self.ops = {}
+        for name, (size, users, _) in SUBSET_STATICS.items():
+            self.ir += f"@rt.static.{name} = internal global [{size} x i64] zeroinitializer, align 8\n"
+            for fn in users:
+                self.ops.setdefault(fn, []).append(("static", name, ""))
+
+    def test_declared_size_and_users(self):
+        self.assertEqual(check_subset_statics(self.ir, self.ops), [])
+        changed = self.ir.replace("[256 x i64]", "[128 x i64]")
+        self.assertIn("static utf8_rows expects 256 words", check_subset_statics(changed, self.ops)[0])
+        self.ops["f.other"] = [("static", "keep_u", "")]
+        self.assertIn("static keep_u users changed: added ['f.other']", check_subset_statics(self.ir, self.ops)[0])
+
+    def test_unclassified_and_obsolete(self):
+        extra = "@rt.static.extra = internal global [1 x i64] zeroinitializer, align 8\n"
+        self.assertEqual(check_subset_statics(self.ir + extra, self.ops), ["runtime.py: unclassified static storage extra"])
+        self.assertIn("runtime.py: missing static keep_u", check_subset_statics("", self.ops))
+        self.assertIn("unexpected static declaration", check_subset_statics(self.ir + extra + extra, self.ops)[0])
+
+    def test_undo_record_requires_an_independent_owner(self):
+        owners = {owner for _, _, owner in SUBSET_STATICS.values() if owner}
+        self.assertEqual(owners, {"unw"})
+        problems = check_roots("/* GC_NO_ROOT(unw): unused */", "@unw = internal global ptr null", required_ranges=owners)
+        self.assertIn("GC roots: runtime.py requires GC_ROOT_RANGE(unw)", problems)
 
 
 if __name__ == "__main__":

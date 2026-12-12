@@ -82,7 +82,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from runtime_roots import check_roots
+from runtime_roots import SUBSET_STATICS, check_roots, check_subset_statics
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LLVM = os.environ.get("PYSTACHY_LLVM", "")
@@ -737,12 +737,14 @@ def main():
     if len(cached_sources) != len(set(cached_sources)):
         bad.append("runtime cache repeats a compiler source path")
     ll = llvm_ir(os.path.join(ROOT, "runtime.c"), "runtime.c", all_decls=True)
-    bad.extend(check_roots(Path(ROOT, "runtime.c").read_text(), ll))
+    owners = {owner for _, _, owner in SUBSET_STATICS.values() if owner}
+    bad.extend(check_roots(Path(ROOT, "runtime.c").read_text(), ll, required_ranges=owners))
     bad.extend(big_layout_errors(ll))
     fns = functions(ll)
     for f, g in STORES.items():
         fns[f][3].discard(g)
     rpy_ir, rpy_ops = runtime_py(pys)
+    bad.extend(check_subset_statics(rpy_ir, rpy_ops))
     # effects of runtime.py's functions (see the docstring): R from the linked runtime; A, U and I
     # from the ops, through the functions they call, to a fixpoint
     with tempfile.TemporaryDirectory() as tmp:

@@ -331,7 +331,54 @@ def scan_roots(ir):
     return scanned
 
 
-def check_roots(source, ir):
+# The subset's static arrays are unscanned. Review their size, every direct
+# user (before inlining), and the owner of any managed address stored in them.
+# The sort frame holds the Undo record until the pending action in unw owns
+# it. Nested sorts link back to the outer record. The other four arrays hold
+# only scalars, inline string data, or a sentinel whose own address is used.
+# name -> (words, direct users, required C root range or None)
+SUBSET_STATICS = {
+    "utf8_rows": (256, {"pys_rt_utf8_rows"}, None),
+    "sorting": (1, {"f.sorting"}, None),
+    "keep_u": (1, {"f.keep_u", "f.set_keep_u", "pys_rt_sort_undo"}, "unw"),
+    "ch1": (1024, {"pys_rt_byte1"}, None),
+    "str0": (4, {"pys_rt_str0"}, None),
+}
+
+
+def check_subset_statics(ir, ops):
+    """Compare emitted storage with the uses captured by check_runtime.runtime_py."""
+    bad = []
+    sizes = {}
+    for line in ir.splitlines():
+        if not line.startswith("@rt.static."):
+            continue
+        match = re.fullmatch(r"@rt\.static\.(\w+) = internal global \[(\d+) x i64\] zeroinitializer, align 8", line)
+        if not match or match[1] in sizes:
+            bad.append(f"runtime.py: unexpected static declaration: {line}")
+            continue
+        sizes[match[1]] = int(match[2])
+    users = {}
+    for fn, instructions in ops.items():
+        for op, name, _ in instructions:
+            if op == "static":
+                users.setdefault(name, set()).add(fn)
+    for name in sorted(sizes.keys() | users.keys() | SUBSET_STATICS.keys()):
+        if name not in SUBSET_STATICS:
+            bad.append(f"runtime.py: unclassified static storage {name}")
+            continue
+        words, expected, _ = SUBSET_STATICS[name]
+        if name not in sizes:
+            bad.append(f"runtime.py: missing static {name}")
+        elif sizes[name] != words:
+            bad.append(f"runtime.py: static {name} expects {words} words, found {sizes[name]}")
+        actual = users.get(name, set())
+        if expected != actual:
+            bad.append(f"runtime.py: static {name} users changed: added {sorted(actual - expected)}, removed {sorted(expected - actual)}")
+    return bad
+
+
+def check_roots(source, ir, *, required_ranges=()):
     annotations = {}
     bad = []
     for kind, names, reason in re.findall(r"/\*\s*GC_(ROOT|ROOT_RANGE|NO_ROOT)\(([^)]+)\):([^*]*)\*/", source):
@@ -347,6 +394,9 @@ def check_roots(source, ir):
         bad.append(f"GC roots: unclassified static pointer storage {name}")
     for name in sorted(annotations.keys() - pointers):
         bad.append(f"GC roots: annotation names no static pointer storage: {name}")
+    for name in sorted(set(required_ranges)):
+        if annotations.get(name) != "ROOT_RANGE":
+            bad.append(f"GC roots: runtime.py requires GC_ROOT_RANGE({name})")
     scanned = scan_roots(ir)
     for name, kind in annotations.items():
         if kind in {"ROOT", "ROOT_RANGE"} and (name, int(kind == "ROOT_RANGE")) not in scanned:
