@@ -29,6 +29,8 @@ def function_with(i, t="int"):
     # (with the slot %x.1 of type t, which memory_op's address names: an operand names a slot its
     # function holds)
     fn = IFn(FnInfo("storage", "@storage", Node("def", "storage", 1), ""))
+    fn.f.ptypes = [t] if i.op == "mem.store" else []
+    fn.ps = list(range(len(fn.f.ptypes)))
     fn.n = 2
     slot = Ins("slot", t, "x")
     slot.r = [1]

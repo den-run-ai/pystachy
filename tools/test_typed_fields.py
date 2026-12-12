@@ -38,6 +38,8 @@ def address(index=0, t="&int"):
 
 def function(i):
     fn = IFn(FnInfo("fields", "@fields", Node("def", "fields", 1), ""))
+    fn.f.ptypes = ["Box"]
+    fn.ps = list(range(len(fn.f.ptypes)))
     fn.n = 2
     fn.blocks[0].code = [i, Ins("ret.none", "", "")]
     return fn

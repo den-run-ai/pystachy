@@ -14,7 +14,9 @@ from src.pystachy_compiler.scalar_ir import SCALAR_CASTS, SCALAR_FCMP, SCALAR_IC
 
 
 class TypedScalarTests(unittest.TestCase):
-    def finish(self, g):
+    def finish(self, g, *params):
+        g.fn.f.ptypes = list(params)
+        g.fn.ps = list(range(len(params)))
         g.add(Ins("ret.none", "", ""))
         g.fn.n = g.n
         g.verify(g.fn, False)
@@ -41,15 +43,15 @@ class TypedScalarTests(unittest.TestCase):
             for t, llvm in (("int", "i64"), ("bool", "i1"), ("%byte", "i8"), ("%i32", "i32"), ("%i128", "i128")):
                 g = Gen()
                 g.scalar(op, [Val("%a0", t), Val("1", t)])
-                self.assertEqual(self.finish(g), [f"  %t1 = {op} {llvm} %a0, 1"])
+                self.assertEqual(self.finish(g, t), [f"  %t1 = {op} {llvm} %a0, 1"])
         for flags in ("nsw", "nuw", "nuw nsw"):
             g = Gen()
             g.scalar("add", [Val("%a0", "int"), Val("1", "int")], flags)
-            self.assertEqual(self.finish(g), [f"  %t1 = add {flags} i64 %a0, 1"])
+            self.assertEqual(self.finish(g, "int"), [f"  %t1 = add {flags} i64 %a0, 1"])
         for op in ("fadd", "fsub", "fmul", "fdiv", "fneg"):
             g = Gen()
             g.scalar(op, [Val("%a0", "float")] + ([] if op == "fneg" else [Val("0.0", "float")]))
-            self.assertEqual(self.finish(g), [f"  %t1 = {op} double %a0" + ("" if op == "fneg" else ", 0.0")])
+            self.assertEqual(self.finish(g, "float"), [f"  %t1 = {op} double %a0" + ("" if op == "fneg" else ", 0.0")])
 
     def test_cast_and_comparison_lowering_is_finite_and_typed(self):
         ll = {"int": "i64", "bool": "i1", "%byte": "i8", "%i32": "i32", "%i128": "i128", "float": "double", "%ptr": "ptr"}
@@ -57,12 +59,12 @@ class TypedScalarTests(unittest.TestCase):
             op, source, target = signature.split(":")
             g = Gen()
             g.scalar_cast(op, Val("%a0", source), target)
-            self.assertEqual(self.finish(g), [f"  %t1 = {op} {ll[source]} %a0 to {ll[target]}"])
+            self.assertEqual(self.finish(g, source), [f"  %t1 = {op} {ll[source]} %a0 to {ll[target]}"])
         for t, preds in (("int", SCALAR_ICMP), ("%i32", SCALAR_ICMP), ("%i128", SCALAR_ICMP), ("bool", SCALAR_ICMP), ("float", SCALAR_FCMP), ("%ptr", ["eq", "ne"])):
             for pred in preds:
                 g = Gen()
                 g.scalar_cmp(pred, Val("%a0", t), Val("%a1", t))
-                self.assertEqual(self.finish(g), [f"  %t1 = {'fcmp' if t == 'float' else 'icmp'} {pred} {ll[t]} %a0, %a1"])
+                self.assertEqual(self.finish(g, t, t), [f"  %t1 = {'fcmp' if t == 'float' else 'icmp'} {pred} {ll[t]} %a0, %a1"])
 
     def test_runtime_wide_and_float_primitives_lower_to_machine_scalars(self):
         a, b, c = Val("%a0", "int"), Val("%a1", "int"), Val("%a2", "int")
@@ -83,7 +85,7 @@ class TypedScalarTests(unittest.TestCase):
                 g.rtmode = True
                 value = g.primitive(name, vals)
                 self.assertEqual((value.v, value.t), (f"%t{len(lines)}", result))
-                self.assertEqual(self.finish(g), lines)
+                self.assertEqual(self.finish(g, *(v.t for v in vals)), lines)
         # Both wide divisions guard the divisor before the i128 operation.
         for op in ("udiv", "urem"):
             g = Gen()

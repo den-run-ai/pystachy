@@ -351,6 +351,7 @@ class CastTests(unittest.TestCase):
         fn.n = 64
         fn.f.params = [f"p{j}" for j in range(len(params))]
         fn.f.ptypes = list(params)
+        fn.ps = list(range(len(params)))
         fn.f.mod = mod
         g = Gen()
         for name in ("A", "B", "C", "D"):
@@ -468,6 +469,7 @@ class ShapeCheckTests(unittest.TestCase):
                 use = Ins("ret", "", "")
                 use.a = [Val(temporary, "int")]
                 fn = function([read, use])
+                fn.f.ptypes, fn.ps = ["list[int]"], [0]
                 fn.f.ret = "int"
                 fn.blocks.pop()
                 errors = StringIO()

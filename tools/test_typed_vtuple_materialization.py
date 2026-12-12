@@ -40,6 +40,8 @@ def make_tuple(t="vtuple[float]", values=None):
 
 def function_with(i):
     fn = IFn(FnInfo("tuples", "@tuples", Node("def", "tuples", 1), ""))
+    fn.f.ptypes = [a.t for a in i.a]
+    fn.ps = list(range(len(fn.f.ptypes)))
     fn.n = 3
     fn.blocks[0].code = [i, Ins("ret.none", "", "")]
     return fn

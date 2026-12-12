@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -327,6 +328,68 @@ class RoundTripTests(unittest.TestCase):
                 change(changed)
                 with self.assertRaisesRegex(text.TextError, expected):
                     text.compile_module(changed)
+
+
+class LocalDefinitionTests(unittest.TestCase):
+    # The flag shares the local's number. The omitted None parameter still occupies position 0.
+    MODULE = """module version=4 complete {
+}
+function @read(nothing: None, x: int) -> int {
+  %z.1 = slot name=z : int
+  %z.def.1 = slot name=z kind=1 : bool
+entry:
+  ret(int %a1)
+}
+function @main.init() -> None {
+entry:
+  ret.none
+}
+"""
+
+    def test_verifier_and_compiler_reject_undefined_parameters_and_duplicate_slots(self):
+        for old, new, message in (
+                ("%a1", "%a2", "parameter %a2"),
+                ("%a1", "%a0", "parameter %a0"),
+                ("%a1", "%a01", "parameter %a01"),
+                ("ret(int %a1)", "mem.store(&dyn %idret, dyn null)\n  ret(int %a1)", "parameter %idret"),
+                ("ret(int %a1)", "mem.store(&dyn null, dyn %aid1)\n  ret(int %a1)", "parameter %aid1"),
+                ("%z.def.1 = slot name=z kind=1 : bool", "%z.1 = slot name=z : int", "slot %z.1")):
+            with self.subTest(new=new):
+                changed = self.MODULE.replace(old, new)
+                problems = text.verify_errors(changed)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn(message, problems[0])
+                with self.assertRaisesRegex(text.TextError, "does not verify: .*" + re.escape(message)):
+                    text.compile_module(text.parse_module(changed))
+
+    def test_distinct_slots_and_passed_parameters_verify(self):
+        self.assertEqual(text.verify_errors(self.MODULE), [])
+        llvm = text.compile_module(text.parse_module(self.MODULE))
+        self.assertIn("ret i64 %a1", llvm)
+        self.assertIn("%z.1 = alloca i64", llvm)
+        self.assertIn("%z.def.1 = alloca i1", llvm)
+
+    def test_llvm_accepts_the_verified_function(self):
+        from src.pystachy_compiler.driver import llvm_dir
+        assembler = shutil.which("llvm-as", path=llvm_dir() or None)
+        if not assembler:
+            self.skipTest("LLVM assembly requires llvm-as")
+        llvm = text.compile_module(text.parse_module(self.MODULE))
+        result = subprocess.run([assembler, "-o", os.devnull, "-"], input=llvm.encode("latin-1"),
+                                capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_identity_parameters_follow_the_modules_dynamic_abi(self):
+        module = self.MODULE.replace("complete", "complete dynamic").replace(
+            "  ret(int %a1)", "  mem.store(&dyn %idret, dyn %aid1)\n  ret(int %a1)")
+        self.assertEqual(text.verify_errors(module), [])
+        llvm = text.compile_module(text.parse_module(module))
+        self.assertIn("ptr %aid1, ptr %idret", llvm)
+        for source in (module.replace(" dynamic", ""), module.replace(" -> int {", " -> int export {")):
+            with self.subTest(source=source):
+                problems = text.verify_errors(source)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn("parameter %idret", problems[0])
 
 
 class LoweringTextTests(unittest.TestCase):

@@ -37,6 +37,8 @@ def list_write(key="list.append", element="int"):
 
 def function_with(i):
     fn = IFn(FnInfo("list_write", "@list_write", Node("def", "list_write", 1), ""))
+    fn.f.ptypes = [a.t for a in i.a if a.v.startswith("%a")]
+    fn.ps = list(range(len(fn.f.ptypes)))
     fn.n = 2
     fn.blocks[0].code = [i, Ins("ret.none", "", "")]
     return fn

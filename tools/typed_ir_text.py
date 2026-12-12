@@ -136,7 +136,7 @@ operand's class's struct, of that member's declared type. They are verified with
 its other tables that the verifier reads too (gen_for, verifier_state). A function list declares no class, and each hole it names has its own op's type.
 """
 import argparse
-from contextlib import redirect_stderr
+from contextlib import contextmanager, redirect_stderr
 import copy
 from io import StringIO
 import json
@@ -1501,14 +1501,14 @@ def gen_for_module(module):
     return g
 
 
-def compile_module(module):
-    """The LLVM module that the compiler's own lowering (Gen.lower_program) prints for a module
-    record, with the program's opt-ins (dynamic Any, promoting ints) set as it reads them, once
-    the compiler's verifier (PYSTACHY_IRCHECK=1's Gen.verify, as finalize_program leaves the
-    program: after eh_ir, where the module has exceptions) accepts each of its functions."""
+@contextmanager
+def module_settings(module):
+    """Verify and lower a module using its own opt-ins and source files."""
+    if module is None:
+        yield
+        return
     compiler()
     from src.pystachy_compiler import diagnostics
-    g = gen_for_module(module)
     a = module["attributes"]
     saved = (dict(diagnostics.DYNFILES), dict(diagnostics.INTFILES), list(diagnostics.FILES))
     diagnostics.FILES[:] = [x["path"] for x in module["source_files"]]  # (the files its line tables name)
@@ -1518,10 +1518,26 @@ def compile_module(module):
         diagnostics.DYNFILES[0] = True
     if a["promoting"]:
         diagnostics.INTFILES[0] = True
+    try:
+        yield
+    finally:
+        diagnostics.DYNFILES.clear()
+        diagnostics.DYNFILES.update(saved[0])
+        diagnostics.INTFILES.clear()
+        diagnostics.INTFILES.update(saved[1])
+        diagnostics.FILES[:] = saved[2]
+
+
+def compile_module(module):
+    """The LLVM module that the compiler's own lowering (Gen.lower_program) prints for a module
+    record, with the program's opt-ins (dynamic Any, promoting ints) set as it reads them, once
+    the compiler's verifier (PYSTACHY_IRCHECK=1's Gen.verify, as finalize_program leaves the
+    program: after eh_ir, where the module has exceptions) accepts each of its functions."""
+    g = gen_for_module(module)
     errors = StringIO()
     stage = "verification"
     try:
-        with redirect_stderr(errors):
+        with module_settings(module), redirect_stderr(errors):
             # (the verifier reports a function's first error as bad IR and exits)
             for fn in g.fns:
                 g.verify(fn, g.eh)
@@ -1536,12 +1552,6 @@ def compile_module(module):
     except (KeyError, IndexError, ValueError, AttributeError) as error:
         # (a module whose declarations do not hold what its functions name)
         raise TextError(f"{stage} failed: {type(error).__name__}: {error}") from None
-    finally:
-        diagnostics.DYNFILES.clear()
-        diagnostics.DYNFILES.update(saved[0])
-        diagnostics.INTFILES.clear()
-        diagnostics.INTFILES.update(saved[1])
-        diagnostics.FILES[:] = saved[2]
     sys.stderr.write(errors.getvalue())
     return lowered
 
@@ -1576,13 +1586,18 @@ def verify_errors(text, eh=False):
     """Why the functions of a text do not verify as their expected errors say, or []. A module's
     are verified with its classes and holes, and with its functions, which their calls may call."""
     parsed = parse(text)
-    records = parsed["functions"] if isinstance(parsed, dict) else parsed
-    classes = class_infos(parsed) if isinstance(parsed, dict) else {}
-    functions = [to_ifn(r) for r in records] if isinstance(parsed, dict) else []
-    holes = [""] + [h["type"] for h in parsed["holes"]] if isinstance(parsed, dict) else None
     module = parsed if isinstance(parsed, dict) else None
+    records = module["functions"] if module is not None else parsed
+    with module_settings(module):
+        return verify_records(module, records, expectations(text), eh)
+
+
+def verify_records(module, records, expected_errors, eh):
+    classes = class_infos(module) if module is not None else {}
+    functions = [to_ifn(r) for r in records] if module is not None else []
+    holes = [""] + [h["type"] for h in module["holes"]] if module is not None else None
     problems = []
-    for record, expected in zip(records, expectations(text), strict=True):
+    for record, expected in zip(records, expected_errors, strict=True):
         name = record["symbol"]
         if len(expected) > 1:
             problems.append(f"{name}: expects {len(expected)} errors, where the verifier reports its first alone")

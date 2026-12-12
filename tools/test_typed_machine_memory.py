@@ -36,6 +36,8 @@ def address(t="int", inbounds=0):
 
 def function(i):
     fn = IFn(FnInfo("machine", "@machine", Node("def", "machine", 1), ""))
+    fn.f.ptypes = [a.t for a in i.a if a.v.startswith("%a")]
+    fn.ps = list(range(len(fn.f.ptypes)))
     fn.n = 2
     fn.blocks[0].code = [i, Ins("ret.none", "", "")]
     return fn
@@ -227,6 +229,8 @@ print(Rows().tag + Index().tag)
                 g.add(Ins("ret.none", "", ""))
                 g.number_casts()
                 g.fn.n = g.n
+                g.fn.f.ptypes = [vals[0].t, "rtptr", "int"]
+                g.fn.ps = [0, 1, 2]
                 g.verify(g.fn, False)
                 module = g.ir_module()
                 module.erase_casts(g.fn)

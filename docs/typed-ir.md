@@ -877,6 +877,12 @@ same dominators (`ircheck.check_definitions`), as the
 [Lean boundary](../tools/lean_boundary/SHAPE.md) proves them of finalized IR;
 [`definitions.tir`](../tools/fixtures/typed_ir/definitions.tir) breaks each of them.
 
+The verifier also checks the local registers that LLVM lowering will define. Each slot has
+a unique [register](../src/pystachy_compiler/ir.py) even when a local and its flag share
+a number. Each `%aN` names a passed parameter (`IFn.ps` keeps the original positions and
+omits `None`). Only functions using the numeric identity ABI receive `%aidN` for numeric
+parameters and `%idret` for a numeric result.
+
 <a id="37-effects"></a>
 <a id="45-effects"></a>
 

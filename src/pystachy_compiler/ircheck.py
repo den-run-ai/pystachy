@@ -3,7 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.class_proof import ClassProof
 from src.pystachy_compiler.diagnostics import dynamic_program, fail, int_lists, int_program
 from src.pystachy_compiler.dynamic_proof import DynamicProof, DynTypes
-from src.pystachy_compiler.ir import OPERAND_SLOT, OPERAND_VALUE, Blk, IFn, Ins, Loop, digits, merged_blocks, operand_kind, slot_register, tmpname, value_definitions
+from src.pystachy_compiler.ir import OPERAND_PARAM, OPERAND_SLOT, OPERAND_VALUE, Blk, IFn, Ins, Loop, digits, merged_blocks, operand_kind, param_name, slot_register, tmpname, value_definitions
 from src.pystachy_compiler.scalar_ir import SCALAR_INTS
 from src.pystachy_compiler.structure import Structure
 from src.pystachy_compiler.symbols import ClassInfo
@@ -934,9 +934,21 @@ def check_definitions(self, fn: IFn, at: dict[str, int], s: Structure) -> None:
     # position in two maps keyed by its cached name, rather than a record for each value, #1644)
     where: dict[str, int] = {}
     pos: dict[str, int] = {}
-    slots: dict[str, bool] = {}
+    # Entry registers are named by their full spelling. A slot and its flag may share
+    # a number, and a None parameter leaves a gap in the arguments lowering receives.
+    entry: dict[str, bool] = {}
     for i in fn.slots:
-        slots[slot_register(i)] = True
+        v = slot_register(i)
+        if v in entry:
+            self.bad_ir(fn, fn.blocks[0], f"slot {v} is declared twice")
+        entry[v] = True
+    ids = identity_abi(fn.f)
+    for p in fn.ps:
+        entry[param_name(p, False)] = True
+        if ids and numeric_identity(fn.f.ptypes[p]):
+            entry[param_name(p, True)] = True
+    if ids and numeric_identity(fn.f.ret):
+        entry["%idret"] = True
     for k in range(len(fn.blocks)):
         b = fn.blocks[k]
         for d in range(len(b.code)):
@@ -957,7 +969,9 @@ def check_definitions(self, fn: IFn, at: dict[str, int], s: Structure) -> None:
                     kind = operand_kind(v)
                     if kind == OPERAND_VALUE:
                         self.bad_ir(fn, b, f"{i.op} operand {x} reads {v}, which no op defines")
-                    if kind == OPERAND_SLOT and v not in slots:
+                    if kind == OPERAND_PARAM and v not in entry:
+                        self.bad_ir(fn, b, f"{i.op} operand {x} reads the parameter {v}, which the function does not receive")
+                    if kind == OPERAND_SLOT and v not in entry:
                         self.bad_ir(fn, b, f"{i.op} operand {x} names the slot {v}, which the function does not hold")
                     continue
                 if not reached:

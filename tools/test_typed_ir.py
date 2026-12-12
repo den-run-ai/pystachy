@@ -30,6 +30,8 @@ def slot_op(op, native_type="float"):
 
 def function_with(i):
     fn = IFn(FnInfo("slots", "@slots", Node("def", "slots", 1), ""))
+    fn.f.ptypes = [a.t for a in i.a if a.v.startswith("%a")]
+    fn.ps = list(range(len(fn.f.ptypes)))
     fn.n = 2
     fn.blocks[0].code = [i, Ins("ret.none", "", "")]
     return fn

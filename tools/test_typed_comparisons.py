@@ -17,6 +17,8 @@ from src.pystachy_compiler.syntax import Node
 
 def function_with(i):
     fn = IFn(FnInfo("compare", "@compare", Node("def", "compare", 1), ""))
+    fn.f.ptypes = [a.t for a in i.a if a.v.startswith("%a")]
+    fn.ps = list(range(len(fn.f.ptypes)))
     fn.n = 2
     fn.blocks[0].code = [i, Ins("ret.none", "", "")]
     return fn
@@ -39,6 +41,7 @@ def function_switching(i, phi=""):
     # i ends the entry block; each block it goes to returns, and block phi starts with a phi of
     # one entry, from the entry block
     fn = IFn(FnInfo("compare", "@compare", Node("def", "compare", 1), ""))
+    fn.f.ptypes, fn.ps = ["int"], [0]
     fn.n = 5
     fn.blocks[0].code = [i]
     for label in sorted(set(i.b)):
