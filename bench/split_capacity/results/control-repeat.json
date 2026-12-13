@@ -1,0 +1,277 @@
+{
+  "schema": 1,
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.13.16 (main, Oct 14 2026, 01:04:01) [Clang 23.1.3 ]",
+  "compiler": "/workspace/scratch/473d17ce8fe3/pystachy-release/pystachy-v0.8.0-alpha.3-linux-x86_64/libexec/pystachy/pystachy",
+  "compiler_sha256": "14d31c17582df87d40b3ec3b337e3d43c38ed00037c46fdee3adb724754b2755",
+  "compiler_version": "pystachy v0.8.0-alpha.3 (commit 4e26fac55a6c7a1e600ed26008d3b1b2b4bc8de2)",
+  "cpu": 0,
+  "llvm": "/workspace/scratch/ecca426189df/llvm18-local/payload/usr/lib/llvm-18/bin",
+  "source_sha256": "394ac8f5e51f190b47b597d8c978964af4f997a9a37d0b84cb139d483321e5b5",
+  "runner_sha256": "ed33ca4b3910c3f07468e60d5246691923066beecfacc87ebb8bd164e4d81b13",
+  "runs": 21,
+  "variants": {
+    "before": {
+      "build_command": [
+        "env",
+        "PYSTACHY_HOME=/workspace/scratch/473d17ce8fe3/pystachy",
+        "PYSTACHY_CACHE=/workspace/scratch/473d17ce8fe3/pystachy-split/build/split-capacity/before/cache",
+        "/workspace/scratch/473d17ce8fe3/pystachy-release/pystachy-v0.8.0-alpha.3-linux-x86_64/libexec/pystachy/pystachy",
+        "build",
+        "/workspace/scratch/473d17ce8fe3/pystachy-split/bench/split_capacity/workload.py",
+        "-O2",
+        "-o",
+        "/workspace/scratch/473d17ce8fe3/pystachy-split/build/split-capacity/before/split"
+      ],
+      "build_wall_s": 0.40077713599748677,
+      "binary_bytes": 164304,
+      "binary_sha256": "d2f76faac2c9cfbacacbed1defd573d095279627453d30610c332e4d57f08311",
+      "counter_build": [
+        "env",
+        "PYSTACHY_CFLAGS=-DPYSTACHY_PROFILE_DATA",
+        "PYSTACHY_HOME=/workspace/scratch/473d17ce8fe3/pystachy",
+        "PYSTACHY_CACHE=/workspace/scratch/473d17ce8fe3/pystachy-split/build/split-capacity/before/cache",
+        "/workspace/scratch/473d17ce8fe3/pystachy-release/pystachy-v0.8.0-alpha.3-linux-x86_64/libexec/pystachy/pystachy",
+        "build",
+        "/workspace/scratch/473d17ce8fe3/pystachy-split/bench/split_capacity/workload.py",
+        "-O2",
+        "-o",
+        "/workspace/scratch/473d17ce8fe3/pystachy-split/build/split-capacity/before/split-counted"
+      ],
+      "counter_sha256": "a1fbca932a0635271fac2ca94b5d02a750a670de4520b6c69ee5c9e1986df38d",
+      "runtime_sha256": {
+        "runtime.c": "19f1d287b8cc3514413a0469bf6d94cc4e7285b920ecdfd9be6097e35fdaf813",
+        "runtime.py": "2efc55601232232b0487a89ed761939370d8ea805c104314660d724cd59a087a"
+      }
+    },
+    "after": {
+      "build_command": [
+        "env",
+        "PYSTACHY_HOME=/workspace/scratch/473d17ce8fe3/pystachy-split",
+        "PYSTACHY_CACHE=/workspace/scratch/473d17ce8fe3/pystachy-split/build/split-capacity/after/cache",
+        "/workspace/scratch/473d17ce8fe3/pystachy-release/pystachy-v0.8.0-alpha.3-linux-x86_64/libexec/pystachy/pystachy",
+        "build",
+        "/workspace/scratch/473d17ce8fe3/pystachy-split/bench/split_capacity/workload.py",
+        "-O2",
+        "-o",
+        "/workspace/scratch/473d17ce8fe3/pystachy-split/build/split-capacity/after/split"
+      ],
+      "build_wall_s": 0.3229366729974572,
+      "binary_bytes": 164344,
+      "binary_sha256": "3239bf250dc66f112dfd7f851453719a049e20c5a805e0d982eef22da3ccfea4",
+      "counter_build": [
+        "env",
+        "PYSTACHY_CFLAGS=-DPYSTACHY_PROFILE_DATA",
+        "PYSTACHY_HOME=/workspace/scratch/473d17ce8fe3/pystachy-split",
+        "PYSTACHY_CACHE=/workspace/scratch/473d17ce8fe3/pystachy-split/build/split-capacity/after/cache",
+        "/workspace/scratch/473d17ce8fe3/pystachy-release/pystachy-v0.8.0-alpha.3-linux-x86_64/libexec/pystachy/pystachy",
+        "build",
+        "/workspace/scratch/473d17ce8fe3/pystachy-split/bench/split_capacity/workload.py",
+        "-O2",
+        "-o",
+        "/workspace/scratch/473d17ce8fe3/pystachy-split/build/split-capacity/after/split-counted"
+      ],
+      "counter_sha256": "eeaac40bc1cd7c8e7c3e4e4146f98923093796b57ac765bc0486c25d1820badb",
+      "runtime_sha256": {
+        "runtime.c": "19f1d287b8cc3514413a0469bf6d94cc4e7285b920ecdfd9be6097e35fdaf813",
+        "runtime.py": "4550ec650597e796851a563e554c3c4d1c0a3dd2a655eb0c31836f4718f69928"
+      }
+    }
+  },
+  "cases": {
+    "multibyte": {
+      "size_parameter": 131072,
+      "loops": 1,
+      "stdout": "multibyte 131073 1 0\n",
+      "variants": {
+        "before": {
+          "time_s": [
+            0.003875424,
+            0.004067405,
+            0.003896055,
+            0.003872514,
+            0.003872991,
+            0.003990464,
+            0.003970004,
+            0.004106001,
+            0.00400273,
+            0.004179282,
+            0.003861812,
+            0.003905286,
+            0.003890766,
+            0.003869649,
+            0.00387754,
+            0.004447713,
+            0.003888549,
+            0.003854236,
+            0.003956967,
+            0.003859667,
+            0.003962126
+          ],
+          "median_s": 0.003896055,
+          "rss_kib": [
+            13400,
+            13400,
+            13400
+          ],
+          "median_rss_kib": 13400,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 131101,
+            "c_gc_requested_bytes": 8389083,
+            "c_memcpy_calls": 131085,
+            "c_memcpy_requested_bytes": 262272,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 0,
+            "gc_peak_heap_bytes": 9916416
+          }
+        },
+        "after": {
+          "time_s": [
+            0.003911406,
+            0.003921077,
+            0.004012943,
+            0.003971236,
+            0.004615201,
+            0.003970404,
+            0.003915338,
+            0.004659771,
+            0.00404983,
+            0.003894066,
+            0.003910262,
+            0.004087259,
+            0.004171427,
+            0.00431227,
+            0.003876066,
+            0.004383105,
+            0.004155118,
+            0.003973696,
+            0.003992487,
+            0.004062471,
+            0.004730535
+          ],
+          "median_s": 0.004012943,
+          "rss_kib": [
+            13400,
+            13400,
+            13400
+          ],
+          "median_rss_kib": 13400,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 131101,
+            "c_gc_requested_bytes": 8389082,
+            "c_memcpy_calls": 131085,
+            "c_memcpy_requested_bytes": 262271,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 0,
+            "gc_peak_heap_bytes": 9916416
+          }
+        }
+      }
+    },
+    "whitespace": {
+      "size_parameter": 131072,
+      "loops": 1,
+      "stdout": "whitespace 131072 1 1\n",
+      "variants": {
+        "before": {
+          "time_s": [
+            0.002760665,
+            0.00241659,
+            0.002452328,
+            0.002630952,
+            0.00283943,
+            0.00253254,
+            0.002770985,
+            0.002552071,
+            0.002436055,
+            0.002371698,
+            0.002416813,
+            0.002428885,
+            0.002405838,
+            0.002651601,
+            0.002561256,
+            0.002711324,
+            0.002520293,
+            0.002483899,
+            0.002464369,
+            0.002512249,
+            0.002432352
+          ],
+          "median_s": 0.002512249,
+          "rss_kib": [
+            13400,
+            13400,
+            13400
+          ],
+          "median_rss_kib": 13400,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 29,
+            "c_gc_requested_bytes": 2490870,
+            "c_memcpy_calls": 14,
+            "c_memcpy_requested_bytes": 131,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 0,
+            "gc_peak_heap_bytes": 3358720
+          }
+        },
+        "after": {
+          "time_s": [
+            0.002211509,
+            0.002336191,
+            0.002226812,
+            0.002428889,
+            0.002172423,
+            0.002137191,
+            0.002284672,
+            0.002159053,
+            0.002108858,
+            0.002364398,
+            0.002328674,
+            0.002263506,
+            0.00243039,
+            0.002547844,
+            0.00223467,
+            0.002446254,
+            0.002147054,
+            0.002352546,
+            0.002387238,
+            0.002216577,
+            0.002227323
+          ],
+          "median_s": 0.002263506,
+          "rss_kib": [
+            13400,
+            13400,
+            13400
+          ],
+          "median_rss_kib": 13400,
+          "one_process_counters": {
+            "schema": 1,
+            "c_gc_alloc_calls": 29,
+            "c_gc_requested_bytes": 2490869,
+            "c_memcpy_calls": 14,
+            "c_memcpy_requested_bytes": 130,
+            "c_memmove_calls": 0,
+            "c_memmove_requested_bytes": 0,
+            "gc_collections": 0,
+            "gc_peak_heap_bytes": 3358720
+          }
+        }
+      }
+    }
+  },
+  "environment": {
+    "PYSTACHY_LLVM": "/workspace/scratch/ecca426189df/llvm18-local/payload/usr/lib/llvm-18/bin"
+  },
+  "limits": [
+    "One warmup then alternating samples. Split-only time; validation and input generation excluded.",
+    "Linux RSS is a process maximum measured from a fresh Python supervisor; small cases have a supervisor floor.",
+    "One shared host; differences in short controls are descriptive, not a gating timing threshold."
+  ]
+}

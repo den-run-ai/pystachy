@@ -1051,3 +1051,12 @@ class CSide:
             if not hasattr(module, name):
                 raise Fault(f"runtime.py declares no {name}")
             setattr(module, name, getattr(self, name))
+        # High-level string functions run with real CPython lists. Their spare
+        # capacity is not exposed. Exercise reserve on a modeled fresh scanned
+        # list, keeping the ordinary result for subsequent Python appends.
+        if hasattr(module, "split_reserve"):
+            def split_reserve(out, size):
+                if type(out) is not list or out:
+                    raise Fault("split_reserve needs a new empty list")
+                module.pys_list_reserve(module.pys_list_new(0), size)
+            module.split_reserve = split_reserve
