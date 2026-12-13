@@ -452,5 +452,33 @@ class NdarraySampleTests(unittest.TestCase):
             self.assertAlmostEqual(float(value) / 1e-6, 1.0)
 
 
+class GraphStorageOracleTests(unittest.TestCase):
+    def test_reverse_oracle_handles_parallel_zero_and_unreachable_arcs(self):
+        module = load_example("graphs")
+        with tempfile.TemporaryDirectory() as directory:
+            graph = Path(directory) / "tiny.gr"
+            graph.write_text("p sp 5 5\na 1 2 8\na 1 2 3\na 2 3 0\na 3 4 4\na 1 4 20\n")
+            load, routes, nodes, arcs = module.expected(graph, ["1,4", "4,1", "2,2", "1,5"])
+        self.assertEqual(load, b"5 5\n")
+        self.assertEqual(routes, b"7\n-1\n0\n-1\n")
+        self.assertEqual((nodes, arcs), (5, 5))
+
+    def test_invalid_inputs_cannot_produce_an_oracle(self):
+        module = load_example("graphs")
+        for data in ["", "p sp 2 1\n", "p sp 2 0\na 1 2 1\n", "p sp 2 1\na 1 3 1\n",
+                     "p sp 2 1\na 1 2 -1\n", "p sp 2 0\np sp 2 0\n", "p sp -2 0\n"]:
+            with self.subTest(data=data), tempfile.TemporaryDirectory() as directory:
+                graph = Path(directory) / "invalid.gr"
+                graph.write_text(data)
+                with self.assertRaises(ValueError):
+                    module.expected(graph, [])
+
+    def test_upstream_baselines_keep_the_recorded_identity(self):
+        expected = {"road_routing.py": "be6c3d8d1ef4aea4b596e6fc7770c1bd8923b2368cd3997843675796ab03489a",
+                    "route_planner.py": "e8cb19bd745d8ebacfc7b43c967b3657aef7506df804e7c643da4be4ad23a163"}
+        for name, digest in expected.items():
+            self.assertEqual(hashlib.sha256((ROOT / "examples/graphs/upstream" / name).read_bytes()).hexdigest(), digest)
+
+
 if __name__ == "__main__":
     unittest.main()

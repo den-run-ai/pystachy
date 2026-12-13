@@ -1,0 +1,310 @@
+{
+  "schema": 1,
+  "python": "3.13.16 (main, Oct 14 2026, 01:04:01) [Clang 23.1.3 ]",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "pinned_cpu": 0,
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "settings": {
+    "PYSTACHY_LLVM": "/workspace/scratch/ecca426189df/llvm18-local/payload/usr/lib/llvm-18/bin",
+    "PYSTACHY_OPT": "",
+    "PYSTACHY_CFLAGS": "",
+    "PYSTACHY_GC": "",
+    "PYSTACHY_HOME": "/workspace/scratch/473d17ce8fe3/pystachy-release/pystachy-v0.8.0-alpha.3-linux-x86_64/libexec/pystachy",
+    "PYSTACHY_PATH": ""
+  },
+  "compiler": "/workspace/scratch/473d17ce8fe3/pystachy-release/pystachy-v0.8.0-alpha.3-linux-x86_64/libexec/pystachy/pystachy",
+  "compiler_sha256": "14d31c17582df87d40b3ec3b337e3d43c38ed00037c46fdee3adb724754b2755",
+  "compiler_version": "pystachy v0.8.0-alpha.3 (commit 4e26fac55a6c7a1e600ed26008d3b1b2b4bc8de2)",
+  "checkout": "87fc975643d7b2f86bd5304f67fbfe03750e0cd9",
+  "source_sha256": {
+    "bench.py": "7000d7f6c5ab6ddc5436018019a2d42d7e0b2d599b87c78c53bd9d7fdf5d9f55",
+    "pair_rows.py": "5bec213ef1dbcd4f05d0e1c526444ef5ab14d28530511ff5fcc50c603b4cd565",
+    "road_compact.py": "cafc089e527c9d4b4ac382ff00043865d11c5d43691f032b53d8a4333659e8d1",
+    "test_pair_rows.py": "5157c9524495ffdf7792e80b76e5c953199c58d763db61911eed70f821ed5363",
+    "upstream/__init__.py": "b74155359d0d9a683664a9e45b7e308fa28a9dd42924e2bf258f6372eb577c3f",
+    "upstream/road_routing.py": "be6c3d8d1ef4aea4b596e6fc7770c1bd8923b2368cd3997843675796ab03489a",
+    "upstream/route_planner.py": "e8cb19bd745d8ebacfc7b43c967b3657aef7506df804e7c643da4be4ad23a163"
+  },
+  "graph_sha256": "37f5b3eff82330850466956b6c036a8ab8551512bdc7509edca1d4c6cf943fa3",
+  "graph_bytes": 14437459,
+  "nodes": 264346,
+  "arcs": 733846,
+  "queries": [
+    "1,12637",
+    "120000,230000",
+    "264346,4321",
+    "63789,130000"
+  ],
+  "builds": {
+    "nested": {
+      "command": [
+        "/workspace/scratch/473d17ce8fe3/pystachy-release/pystachy-v0.8.0-alpha.3-linux-x86_64/libexec/pystachy/pystachy",
+        "build",
+        "/workspace/scratch/473d17ce8fe3/pystachy-layout/examples/graphs/upstream/road_routing.py",
+        "-O2",
+        "-o",
+        "/workspace/scratch/473d17ce8fe3/pystachy-layout/build/graph-storage/nested"
+      ],
+      "wall_s": 0.3989688159999787,
+      "stdout": "",
+      "stderr": "",
+      "bytes": 127416,
+      "sha256": "45db128d96166306e2ad55be7e2100dbcceb789051690d668f6122721f7951d4"
+    },
+    "compact": {
+      "command": [
+        "/workspace/scratch/473d17ce8fe3/pystachy-release/pystachy-v0.8.0-alpha.3-linux-x86_64/libexec/pystachy/pystachy",
+        "build",
+        "/workspace/scratch/473d17ce8fe3/pystachy-layout/examples/graphs/road_compact.py",
+        "-O2",
+        "-o",
+        "/workspace/scratch/473d17ce8fe3/pystachy-layout/build/graph-storage/compact"
+      ],
+      "wall_s": 0.45209347900163266,
+      "stdout": "",
+      "stderr": "",
+      "bytes": 167080,
+      "sha256": "916474cc0886ecbeffe2f8f7652c10f62a6d7681e28ada1033732b8c2a3f4f3e"
+    }
+  },
+  "results": {
+    "load": {
+      "cpython_nested": {
+        "command": [
+          "/workspace/scratch/2e0802c7357e/pystachy-pinned/bin/python",
+          "/workspace/scratch/473d17ce8fe3/pystachy-layout/examples/graphs/upstream/road_routing.py",
+          "/workspace/scratch/473d17ce8fe3/comparison/data/NY.gr"
+        ],
+        "samples_s": [
+          0.4783750959977624,
+          0.4738263969993568,
+          0.5289385280011629,
+          0.46953053299876046,
+          0.46919902399895363,
+          0.46630505000211997,
+          0.574147561997961,
+          0.600795021000522,
+          0.5085740540016559
+        ],
+        "median_s": 0.4783750959977624,
+        "rss_samples_kib": [
+          128100,
+          128100,
+          128100
+        ],
+        "median_rss_kib": 128100,
+        "stdout": "264346 733846\n",
+        "exact_oracle_match": true
+      },
+      "cpython_compact": {
+        "command": [
+          "/workspace/scratch/2e0802c7357e/pystachy-pinned/bin/python",
+          "/workspace/scratch/473d17ce8fe3/pystachy-layout/examples/graphs/road_compact.py",
+          "/workspace/scratch/473d17ce8fe3/comparison/data/NY.gr"
+        ],
+        "samples_s": [
+          0.7810275349984295,
+          0.8553159319999395,
+          0.7948075460008113,
+          0.8870268099999521,
+          0.7830623739973817,
+          0.800873086998763,
+          0.8388120150011673,
+          0.7837628820016107,
+          0.9492545550019713
+        ],
+        "median_s": 0.800873086998763,
+        "rss_samples_kib": [
+          99288,
+          99288,
+          99288
+        ],
+        "median_rss_kib": 99288,
+        "stdout": "264346 733846\n",
+        "exact_oracle_match": true
+      },
+      "aot_nested": {
+        "command": [
+          "/workspace/scratch/473d17ce8fe3/pystachy-layout/build/graph-storage/nested",
+          "/workspace/scratch/473d17ce8fe3/comparison/data/NY.gr"
+        ],
+        "samples_s": [
+          0.21569057699889527,
+          0.21871553999881144,
+          0.22269867899740348,
+          0.21306012900095084,
+          0.2794273159997829,
+          0.21629625700006727,
+          0.2841874209989328,
+          0.2180017639984726,
+          0.22230052699887892
+        ],
+        "median_s": 0.21871553999881144,
+        "rss_samples_kib": [
+          72980,
+          72980,
+          72980
+        ],
+        "median_rss_kib": 72980,
+        "stdout": "264346 733846\n",
+        "exact_oracle_match": true
+      },
+      "aot_compact": {
+        "command": [
+          "/workspace/scratch/473d17ce8fe3/pystachy-layout/build/graph-storage/compact",
+          "/workspace/scratch/473d17ce8fe3/comparison/data/NY.gr"
+        ],
+        "samples_s": [
+          0.17252117799944244,
+          0.16826271700119833,
+          0.16948368300290895,
+          0.17118044099697727,
+          0.170408022000629,
+          0.16929329999766196,
+          0.1672489789998508,
+          0.1765319920014008,
+          0.17679683800088242
+        ],
+        "median_s": 0.170408022000629,
+        "rss_samples_kib": [
+          55424,
+          55424,
+          55424
+        ],
+        "median_rss_kib": 55424,
+        "stdout": "264346 733846\n",
+        "exact_oracle_match": true
+      }
+    },
+    "routes": {
+      "cpython_nested": {
+        "command": [
+          "/workspace/scratch/2e0802c7357e/pystachy-pinned/bin/python",
+          "/workspace/scratch/473d17ce8fe3/pystachy-layout/examples/graphs/upstream/road_routing.py",
+          "/workspace/scratch/473d17ce8fe3/comparison/data/NY.gr",
+          "1,12637",
+          "120000,230000",
+          "264346,4321",
+          "63789,130000"
+        ],
+        "samples_s": [
+          1.647457466002379,
+          1.517181535000418,
+          1.4672546800029522,
+          1.4516282109980239,
+          1.3925341180001851,
+          1.5581162879971089,
+          1.527064211000834,
+          1.4189432129969646,
+          1.3932080370032054
+        ],
+        "median_s": 1.4672546800029522,
+        "rss_samples_kib": [
+          135980,
+          135912,
+          135908
+        ],
+        "median_rss_kib": 135912,
+        "stdout": "556089\n664234\n408822\n306513\n",
+        "exact_oracle_match": true
+      },
+      "cpython_compact": {
+        "command": [
+          "/workspace/scratch/2e0802c7357e/pystachy-pinned/bin/python",
+          "/workspace/scratch/473d17ce8fe3/pystachy-layout/examples/graphs/road_compact.py",
+          "/workspace/scratch/473d17ce8fe3/comparison/data/NY.gr",
+          "1,12637",
+          "120000,230000",
+          "264346,4321",
+          "63789,130000"
+        ],
+        "samples_s": [
+          2.020599810999556,
+          2.0273859729968535,
+          2.003448027000559,
+          1.9646956459982903,
+          2.086858165999729,
+          2.2540252870021504,
+          2.0982059970010596,
+          2.0517948790002265,
+          2.0824461949996476
+        ],
+        "median_s": 2.0517948790002265,
+        "rss_samples_kib": [
+          107244,
+          107244,
+          107252
+        ],
+        "median_rss_kib": 107244,
+        "stdout": "556089\n664234\n408822\n306513\n",
+        "exact_oracle_match": true
+      },
+      "aot_nested": {
+        "command": [
+          "/workspace/scratch/473d17ce8fe3/pystachy-layout/build/graph-storage/nested",
+          "/workspace/scratch/473d17ce8fe3/comparison/data/NY.gr",
+          "1,12637",
+          "120000,230000",
+          "264346,4321",
+          "63789,130000"
+        ],
+        "samples_s": [
+          0.3136686940015352,
+          0.30150780999974813,
+          0.311923310997372,
+          0.3518431319971569,
+          0.35571513200193294,
+          0.3097210769992671,
+          0.31971059100033017,
+          0.2955715859970951,
+          0.3913296540013107
+        ],
+        "median_s": 0.3136686940015352,
+        "rss_samples_kib": [
+          81300,
+          81300,
+          81292
+        ],
+        "median_rss_kib": 81300,
+        "stdout": "556089\n664234\n408822\n306513\n",
+        "exact_oracle_match": true
+      },
+      "aot_compact": {
+        "command": [
+          "/workspace/scratch/473d17ce8fe3/pystachy-layout/build/graph-storage/compact",
+          "/workspace/scratch/473d17ce8fe3/comparison/data/NY.gr",
+          "1,12637",
+          "120000,230000",
+          "264346,4321",
+          "63789,130000"
+        ],
+        "samples_s": [
+          0.25095811299979687,
+          0.25754195600165986,
+          0.23991686099907383,
+          0.23287780700047733,
+          0.3636711330000253,
+          0.24353876500026672,
+          0.23770174699893687,
+          0.2307181309988664,
+          0.26812055299888016
+        ],
+        "median_s": 0.24353876500026672,
+        "rss_samples_kib": [
+          63872,
+          63872,
+          63872
+        ],
+        "median_rss_kib": 63872,
+        "stdout": "556089\n664234\n408822\n306513\n",
+        "exact_oracle_match": true
+      }
+    }
+  },
+  "notes": [
+    "Explicit application adaptation, not transparent list specialization",
+    "Same unchanged upstream heap; compact loader adds DIMACS validation and reserves the declared arc count",
+    "RSS uses three separate fresh supervisors; values include the operating-system process peak",
+    "Build timings can include runtime preparation; execution samples follow two validated warmups"
+  ]
+}
