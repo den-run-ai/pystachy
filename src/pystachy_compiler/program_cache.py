@@ -14,7 +14,7 @@ from src.pystachy_compiler.diagnostics import RAW
 from src.pystachy_compiler import cache_toolchain
 try:
     # Shipped native-only primitives; CPython uses the bounded reference loops.
-    from _pystachy_cache import NATIVE, lock_fd, file_hash as native_file_hash  # type: ignore[import-not-found]
+    from _pystachy_cache import NATIVE, lock_fd, file_hash as native_file_hash, file_stat as native_file_stat  # type: ignore[import-not-found]
 except ImportError:
     NATIVE = False
 
@@ -23,6 +23,10 @@ except ImportError:
 
     def native_file_hash(path: str, limit: int) -> str:
         return ""
+
+
+    def native_file_stat(path: str, follow: bool) -> tuple[int, int, float, float]:
+        return (-1, 0, 0.0, 0.0)
 
 
 MAGIC = "pystachy-program-cache-2\n"
@@ -66,6 +70,9 @@ def _sh(cmd: str) -> bool:
 
 def _stat3(path: str) -> str:
     try:
+        if NATIVE:
+            info = native_file_stat(path, True)
+            return f"{info[1]} {info[2]} {info[3]}" if info[0] >= 0 else ""
         return f"{os.path.getsize(path)} {os.path.getmtime(path)} {os.path.getctime(path)}"
     except (OSError, ValueError):
         return ""

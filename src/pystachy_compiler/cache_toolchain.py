@@ -8,6 +8,13 @@ Only a miss invokes clang to discover its search paths. Hits replay snapshots.
 from __future__ import annotations
 import os
 import tempfile
+try:
+    from _pystachy_cache import NATIVE, file_stat as native_file_stat  # type: ignore[import-not-found]
+except ImportError:
+    NATIVE = False
+
+    def native_file_stat(path: str, follow: bool) -> tuple[int, int, float, float]:
+        return (-1, 0, 0.0, 0.0)
 
 
 MAX_ENTRIES: int = 20000
@@ -33,6 +40,18 @@ def _quote(text: str) -> str:
 def snapshot(path: str) -> str:
     """Capture candidate metadata; canonical traversal avoids per-file realpath."""
     try:
+        if NATIVE:
+            # Reuse one nofollow read for an ordinary entry's kind and fields.
+            # Symlinks still resolve their spelling and inspect the target; a
+            # new or retargeted link cannot validate against the old record.
+            info = native_file_stat(path, False)
+            real = ""
+            if info[0] >= 0 and (info[0] & 0o170000) == 0o120000:
+                real = os.path.realpath(path)
+                info = native_file_stat(path, True)
+            if info[0] < 0:
+                return "missing1\0" + os.path.realpath(path) if not os.path.exists(path) else ""
+            return f"stat1\0{real}\0{info[1]}\0{info[2]}\0{info[3]}"
         # collect records canonical tree entries and each symlink spelling. Do
         # not resolve every regular file's ancestors on every hit: that would
         # multiply the directory probes by the depth of every header path.
