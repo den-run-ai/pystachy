@@ -1,0 +1,15 @@
+'utf.8' LookupError: unknown encoding: utf.8
+'utf.8' LookupError: unknown encoding: utf.8
+'latin.1' LookupError: unknown encoding: latin.1
+'latin.1' LookupError: unknown encoding: latin.1
+'Latin.1' LookupError: unknown encoding: Latin.1
+'Latin.1' LookupError: unknown encoding: Latin.1
+'utf_8' %C3%A9
+'utf_8' 'AB'
+'latin_1' %E9
+'latin_1' 'AB'
+'iso.8859.1' %E9
+'iso.8859.1' 'AB'
+'us.ascii' a%20b
+'us.ascii' 'AB'
+[exit 0]
