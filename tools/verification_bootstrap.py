@@ -40,8 +40,8 @@ def command(root, *args):
     return subprocess.run(args, cwd=root, check=True, capture_output=True, timeout=30).stdout
 
 
-def identity(root):
-    """Use working-tree bytes, not index blobs; checkout paths and runner CPUs may differ."""
+def source_identity(root):
+    """Bind tracked working-tree bytes and the commit without requiring a toolchain."""
     tracked = command(root, "git", "ls-files", "-z").split(b"\0")
     source_hash = hashlib.sha256()
     for name in sorted(name for name in tracked if name):
@@ -55,6 +55,13 @@ def identity(root):
             data = read_file(path)
             kind = b"100755" if mode & 0o111 else b"100644"
         source_hash.update(name + b"\0" + kind + b"\0" + digest(data).encode() + b"\0")
+    return {"commit": command(root, "git", "rev-parse", "HEAD").decode().strip(),
+            "tracked_sources_sha256": source_hash.hexdigest()}
+
+
+def identity(root):
+    """Use working-tree bytes, not index blobs; checkout paths and runner CPUs may differ."""
+    source = source_identity(root)
     llvm = os.environ.get("PYSTACHY_LLVM", "")
     versions = {name: command(root, str(Path(llvm) / name) if llvm else name, "--version")
                 .decode().splitlines()[0] for name in TOOLS}
@@ -65,8 +72,7 @@ def identity(root):
             release[key] = value.strip('"')
     if platform.system() != "Linux" or not release:
         raise ValueError("bootstrap reuse requires an identified Linux ABI")
-    return {"commit": command(root, "git", "rev-parse", "HEAD").decode().strip(),
-            "tracked_sources_sha256": source_hash.hexdigest(),
+    return {**source,
             "system": platform.system(), "machine": platform.machine(), "os": release,
             "libc": os.confstr("CS_GNU_LIBC_VERSION"), "tools": versions,
             "python": sys.version, "python_implementation": sys.implementation.name,

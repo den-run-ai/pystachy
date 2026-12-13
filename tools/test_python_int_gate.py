@@ -180,6 +180,21 @@ class ReportTests(unittest.TestCase):
                 with self.subTest(changed=changed), self.assertRaises(ValueError):
                     gate.validate_report({**focused, **changed}, root, expected_cases=[A])
 
+    def test_gc_stressed_report_needs_explicit_expectation_and_cannot_defer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture(root)
+            stressed = {**report(root), "gc_stress": True}
+            gate.validate_report(stressed, root, expected_gc_stress=True)
+            with self.assertRaises(ValueError):
+                gate.validate_report(stressed, root)
+            for changed in ({"gc_stress": False}, {"native_suite": True}, {"modes": ["jit"]}):
+                with self.subTest(changed=changed), self.assertRaises(ValueError):
+                    gate.validate_report({**stressed, **changed}, root, expected_gc_stress=True)
+            for invalid in (1, None, "true"):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    gate.validate_report(stressed, root, expected_gc_stress=invalid)
+
     def test_rejects_incomplete_stale_or_fabricated_success(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
