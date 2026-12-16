@@ -153,10 +153,10 @@ BUG_ONLY = ("IndexError: string index out of range", "IndexError: compare out of
 # for a compiler bug, which no program reaches: runtime.c's opt_in) and the allocator (A), which I
 # does not look into; gc_seg and gc_find read its page map for the
 # header of the object that holds a str (pys_str_iadd's: its room, which a collection may
-# trim, and the mark that its copy writes), which no str's value depends on; atomic_items
+# trim, and the mark that its copy writes), which no str's value depends on; heap_atomic
 # reads the kind of a list's item array (scanned or not), which is fixed when the array is made
 END = RAISES | {"oom", "opt_in_trap"}
-ALLOC = {"gc_slow", "gc_raw", "pys_alloc", "pys_alloc_atomic", "pys_new", "pys_gc_slow", "gc_seg", "gc_find", "atomic_items"}
+ALLOC = {"gc_slow", "gc_raw", "pys_alloc", "pys_alloc_atomic", "pys_new", "pys_gc_slow", "gc_seg", "gc_find", "heap_atomic"}
 # a collection, which A stands for: the allocator's (gc_slow), or pys_track's for the Python object
 # it counts as allocated
 COLLECTS = {"gc_slow", "collect"}
