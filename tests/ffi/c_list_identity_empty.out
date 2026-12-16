@@ -1,0 +1,8 @@
+floats True False 4.0
+emptied 0.0 [] 0
+twice 0.0 []
+again True False 7.5 [3.5, 4.0]
+ints True 1007
+ints emptied 0 []
+ints again True True 1000 [1000]
+[exit 0]

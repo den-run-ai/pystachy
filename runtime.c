@@ -37,6 +37,7 @@
 #include <sys/resource.h>
 #include <sys/select.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <sys/utsname.h>
 #ifdef __APPLE__
 #include <sys/random.h>
@@ -2356,7 +2357,7 @@ I pys_vtuple_count(VTuple *t, I v, Str *d);
    compiler makes list[int], list[float] and list[bool] with pys_list_new_atomic, and a list's
    type never changes (lists are invariant, and only an empty result whose type is still open
    is typed later: its array is scanned). Growth, copies, slices, + and * make new arrays of
-   the kind of the arrays they copy (atomic_items), so a list keeps its kind for its lifetime,
+   the kind of the arrays they copy (pys_rt_atomic_items), so a list keeps its kind for its lifetime,
    and an emptied list keeps it in the sentinel it is left with.
    A scanned list made for at most INLINE_CAP items keeps them in its header's own object,
    right after the header (l->a == inline_items(l)): one 72-byte allocation instead of a 32-byte
@@ -2365,19 +2366,17 @@ I pys_vtuple_count(VTuple *t, I v, Str *d);
    the items to an array of their own and clears the inline ones. An emptied list is left the
    sentinel empty_inline, so that its next items go back inline. */
 #define INLINE_CAP 4                   /* the inline items' capacity, the least that any list has */
-static I empty_list[1];                /* valid even for zero-byte copies; distinct from sort's sentinel */
-static I empty_identity_int[1] = {1}, empty_identity_float[1] = {2}, empty_identity_big[1] = {3};
-static I empty_identity_optint[1] = {9}, empty_identity_optfloat[1] = {10};
-static I *empty_identity(I kind) {
-  if (kind & 8) return (kind & 3) == 1 ? empty_identity_optint : empty_identity_optfloat;
-  return (kind & 3) == 1 ? empty_identity_int : (kind & 3) == 2 ? empty_identity_float : empty_identity_big;
-}
-static I empty_atomic[1];              /* the same, for a list whose array was atomic */
-static I empty_inline[1];              /* and for one whose items were inline (scanned) */
+/* The sentinels of an emptied list and of its identity companion are runtime.py's constants
+   (pys_rt_empty_list, pys_rt_empty_atomic, pys_rt_empty_inline and pys_rt_empty_identity), which
+   nothing writes; tools/listprobe.c reads them through those */
+I *pys_rt_empty_list(void);
+I *pys_rt_empty_atomic(void);
+I *pys_rt_empty_inline(void);
+I *pys_rt_empty_identity(I kind);
 __attribute__((unused)) static I *inline_items(List *l) { return (I *)(l + 1); }   /* (runtime.py's list_inline; tools/listprobe.c checks them) */
-static int atomic_items(const I *a) {  /* is the item array a atomic? its kind, from the page map */
+static int heap_atomic(const I *a) {   /* is the item array a atomic? its kind, from the page map (runtime.py's
+                                          pys_rt_atomic_items asks this of an array that is not its sentinel) */
   uintptr_t w = (uintptr_t)a; Seg **m, *s;
-  if (a == empty_atomic) return 1;
   return w - gc_lo < gc_hi - gc_lo && (m = pmap[w >> 30]) && (s = m[w >> 12 & 0x3ffff]) && (s->k & 1);
 }
 void pys_list_empty(List *l);              /* detach an empty list's historical storage without allocating: runtime.py's */
@@ -2418,14 +2417,10 @@ static I list_box(I value, I kind) {
   }
   return (kind & 3) == BIGIDS ? 0 : (I)((kind & 3) == 1 ? pys_dyn_int(value) : pys_dyn_float(dbl(value)));
 }
-/* What runtime.py's list code takes from here (docs/runtime-in-subset.md): the sentinels' addresses,
-   an item array's kind from the page map, the opt-in test, and the companions' boxes. Each is
-   a call that the runtime's -O2 inlines, so that the code there is what it was here. */
-I *pys_rt_empty_list(void) { return empty_list; }
-I *pys_rt_empty_atomic(void) { return empty_atomic; }
-I *pys_rt_empty_inline(void) { return empty_inline; }
-I *pys_rt_empty_identity(I kind) { return empty_identity(kind); }
-I pys_rt_atomic_items(const I *a) { return atomic_items(a); }
+/* What runtime.py's list code takes from here (docs/runtime-in-subset.md): an item array's kind
+   from the page map, the opt-in test, and the companions' boxes. Each is a call that the
+   runtime's -O2 inlines, so that the code there is what it was here. */
+I pys_rt_heap_atomic(const I *a) { return heap_atomic(a); }
 I pys_rt_opt_in(void) { return opt_in(); }
 I pys_rt_list_box(I value, I kind) { return list_box(value, kind); }
 _Noreturn void pys_rt_oom(void) { oom(); }
@@ -3095,9 +3090,10 @@ Str *pys_fmt_float(double m, I type, I prec, I alt) {   /* |x| = m for type (0: 
    8 KiB have gathered (or a write of 8 KiB or more comes), then hands it to a BufferedWriter
    of st_blksize bytes (buffering=, when above 1), which keeps a piece that fits below its
    size and writes anything bigger at once; buffering=1, and a terminal, flush every write that
-   holds "\n" or "\r". Here the pending text has a buffer of its own and C stdio's buffer is
-   the BufferedWriter's. sys.stdout is such a file too, unless it is a terminal, which keeps C
-   stdio's line buffering. A file that becomes unreachable is closed by the collector (CPython
+   holds "\n" or "\r". The pending text has a buffer of its own. The buffered layer tracks
+   each OS write, since stdio can lose a short write's progress on error. sys.stdout uses
+   these layers too, unless it is a terminal, which keeps C stdio's line buffering.
+   A file that becomes unreachable is closed by the collector (CPython
    closes it when its last reference goes), the compiler closes a file used in one expression,
    open(p).read(), right after that use, and the files still open at exit are closed in the
    order they were opened; when such an implicit close fails, the error is reported as
@@ -3116,9 +3112,8 @@ typedef struct {
                                         the bytes and \r its decoding left waiting, and the byte whose read
                                         decodes the next chunk (from rstart, as rcons) */
   double b2c;                          /* the last chunk's bytes per character (CPython's b2cratio) */
-  I lat, emu, lb, pn, bn, bs, kept;  /* Latin-1; CPython's write layers emulated: line buffered, bytes pending
-                                        (in pb) and buffered (in stdio's buffer, of bs bytes); errno of a failed
-                                        write whose data CPython keeps (so writing it again fails again) */
+  I lat, emu, lb, pn, bn, bs, bytes; /* Latin-1; CPython's write layers emulated: line buffered, bytes pending
+                                        (in pb) and buffered (in buf, of bs bytes); total bytes allocated */
   char *pb, *buf; dev_t dev; ino_t ino;   /* the two buffers (malloc'd); the file that was opened */
   I bin;                               /* a binary file (see pys_bopen): CPython's BufferedReader 1, BufferedWriter 2,
                                           BufferedRandom 3 or FileIO 4; 0 for text */
@@ -3152,15 +3147,15 @@ static volatile sig_atomic_t io_busy;
 static int sigint_on;
 static void io_in(void) { io_busy++; atomic_signal_fence(memory_order_seq_cst); }
 static void io_out(void) { atomic_signal_fence(memory_order_seq_cst); if (!--io_busy && io_intr) kbint_exit(); }
-static void drain(File *f) { if (f->pn) fwrite(f->pb, 1, f->pn, f->f); fflush(f->f); }   /* all it holds, errors aside */
+static int flush1(File *f);
 static void on_sigint(int s) {
   if (io_busy) { io_intr = 1; return; }
   static const char k[] = "KeyboardInterrupt\n";
   sigset_t m; sigemptyset(&m); sigaddset(&m, s);
   signal(s, SIG_DFL); sigprocmask(SIG_UNBLOCK, &m, 0);   /* another Ctrl-C kills at once */
-  if (!std_out.closed) drain(&std_out);
+  if (!std_out.closed) flush1(&std_out);
   if (write(2, k, sizeof k - 1) < 0) {}
-  for (I i = 0; i < nfiles; i++) if (files[i]->wr && !files[i]->closed) drain(files[i]);
+  for (I i = 0; i < nfiles; i++) if (files[i]->wr && !files[i]->closed) flush1(files[i]);
   raise(s); _exit(130);
 }
 static void leaving(void) { if (sigint_on) signal(SIGINT, SIG_DFL); sigint_on = 0; }
@@ -3169,34 +3164,60 @@ static _Noreturn NOMERGE void die_sigint(void) {   /* CPython's exit_sigint: kil
 }
 
 /* the write layers (see above): pn bytes pending in the text layer, bn in the buffered layer */
-static int osflush(File *f, int keep) {   /* stdio writes what it holds: 0, or the errno of a failure; stdio then
-                                             drops the data, which CPython keeps when keep */
+static int osflush(File *f) {
   if (!fflush(f->f) && !ferror(f->f)) return 0;
   int e = errno ? errno : EIO;
   pys_fpurge(f->f); clearerr(f->f);
-  if (keep && !f->kept) f->kept = e;
   return e;
 }
-static void fput(File *f, const char *s, I n) {   /* stdio's write of n bytes, and none of no bytes: musl's fwrite
-                                                     (WASI's C library) of none still turns a stream that reads
-                                                     to writing, which drops its read-ahead where the descriptor
-                                                     stays past it, and fails a read-only one (wasm/README.md) */
-  if (n) fwrite(s, 1, n, f->f);
+/* One OS write. A pending text prefix and a new string form one request, even
+   when only part of that request fits below the file-size limit. */
+static ssize_t write1(File *f, const char *a, I na, const char *b, I nb) {
+  ssize_t n;
+  do {
+    if (na && nb) {
+      struct iovec v[] = {{(void *)a, na}, {(void *)b, nb}};
+      n = writev(fileno(f->f), v, 2);
+    } else n = write(fileno(f->f), na ? a : b, na ? na : nb);
+  } while (n < 0 && errno == EINTR && !io_intr);
+  return n;
+}
+static int bflush(File *f) {           /* Already accepted bytes stay buffered until the OS takes them. */
+  I sent = 0;
+  while (sent < f->bn) {
+    ssize_t n = write1(f, f->buf + sent, f->bn - sent, "", 0);
+    if (n <= 0) {
+      int e = n ? errno : EIO;
+      f->bn -= sent;
+      if (sent) memmove(f->buf, f->buf + sent, f->bn);
+      return e;
+    }
+    sent += n;
+  }
+  f->bn = 0;
+  return 0;
 }
 static int bput(File *f, const char *a, I na, const char *b, I nb) {   /* BufferedWriter.write() of a then b */
-  I p = na + nb; int e;
-  if (p <= f->bs - f->bn && p < f->bs) { fput(f, a, na); fput(f, b, nb); f->bn += p; return 0; }
-  if (f->bn && (e = osflush(f, 1))) return e;   /* what it holds is written first (and kept if that fails), */
-  fput(f, a, na); fput(f, b, nb);
-  f->bn = p < f->bs ? p : 0;                   /* then a piece below its size is kept, a bigger one written */
-  return f->bn ? 0 : osflush(f, 0);
+  int e;
+  if (na + nb > f->bs - f->bn && (e = bflush(f))) return e;
+  /* Direct writes stop as soon as the suffix fits below the buffer size.
+     On error the caller still owns any bytes we have not accepted. */
+  while (na + nb >= f->bs) {
+    ssize_t n = write1(f, a, na, b, nb);
+    if (n <= 0) return n ? errno : EIO;
+    if (n < na) { a += n; na -= n; }
+    else { b += n - na; nb -= n - na; na = 0; }
+  }
+  if (na) memcpy(f->buf + f->bn, a, na);
+  if (nb) memcpy(f->buf + f->bn + na, b, nb);
+  f->bn += na + nb;
+  return 0;
 }
 static int tflush(File *f) {           /* TextIOWrapper.flush(): the pending text, then the buffered layer */
   I n = f->pn; int e;
   f->pn = 0;
-  if ((e = bput(f, f->pb, n, "", 0)) || !f->bn) return e;
-  f->bn = 0;
-  return osflush(f, 1);
+  if (n && (e = bput(f, f->pb, n, "", 0))) return e;
+  return bflush(f);
 }
 static int wput(File *f, const char *s, I n) {   /* TextIOWrapper.write() of n bytes: 0 or an errno */
   int e, lf = f->lb && (memchr(s, '\n', n) || memchr(s, '\r', n));
@@ -3204,20 +3225,18 @@ static int wput(File *f, const char *s, I n) {   /* TextIOWrapper.write() of n b
   if (k + n < 8192 && !lf) { memcpy(f->pb + k, s, n); f->pn += n; return 0; }
   f->pn = 0;                           /* 8 KiB pending, or a line: all of it goes on; a write */
   if (n >= 8192 && k && (e = bput(f, f->pb, k, "", 0))) return e;   /* of 8 KiB goes after the rest */
-  if ((e = n >= 8192 && k ? bput(f, s, n, "", 0) : bput(f, f->pb, k, s, n)) || !lf || !f->bn) return e;
-  f->bn = 0;
-  return osflush(f, 1);
+  if ((e = n >= 8192 && k ? bput(f, s, n, "", 0) : bput(f, f->pb, k, s, n)) || !lf) return e;
+  return bflush(f);
 }
 static int flush1(File *f) {           /* flush(): 0 or an errno */
-  if (f->kept) { pys_fpurge(f->f); f->pn = f->bn = 0; return f->kept; }   /* CPython writes the kept data first, which fails again */
-  return f->emu ? tflush(f) : osflush(f, 0);
+  return f->emu ? tflush(f) : osflush(f);
 }
 static int shut(File *f) {             /* close(): a flush, then the file is closed even if it failed; 0 or an errno */
   int e = flush1(f);
-  f->closed = 1; f->kept = 0;
+  f->closed = 1;
   if (f->std) return e;                /* sys.stdout.close(): the stream stays open underneath */
   if (fclose(f->f) && !e) e = errno;
-  if (f->pb) gc_extern(-(f->bin ? 0 : 8192) - f->bs);   /* what setbuf1 counted */
+  if (f->pb) gc_extern(-f->bytes);   /* what setbuf1 counted */
   free(f->pb); f->pb = f->buf = 0;
   return e;
 }
@@ -3360,17 +3379,19 @@ static Str *(*in_hook)(I, Str *, I);
 static void put1(File *f, const char *s, I n) {   /* write(): through CPython's layers, or C stdio's (stderr, a terminal) */
   if (f->closed) closed_err();
   if (std_hook && f->std && f->wr && std_hook(s, n, f == &std_err ? 2 : 1)) return;
-  int e = f->emu ? wput(f, s, n) : (f == &std_err ? ewrite(s, n) : (void)fwrite(s, 1, n, f->f), ferror(f->f) ? osflush(f, 0) : 0);
+  int e = f->emu ? wput(f, s, n) : (f == &std_err ? ewrite(s, n) : (void)fwrite(s, 1, n, f->f), ferror(f->f) ? osflush(f) : 0);
   if (e) ioerr(e);
 }
-static void setbuf1(File *f, I bs) {   /* CPython's write layers: 8 KiB of pending text (none in a binary file), then
-                                          bs bytes buffered; a file's (not a standard stream's) count as heap bytes
-                                          (see memory) */
-  I pend = f->bin ? 0 : 8192;
-  if (!(f->pb = malloc(pend + bs))) oom();
-  if (!f->std) gc_extern(pend + bs);
-  f->buf = f->pb + pend; f->bs = bs; f->emu = 1;
-  setvbuf(f->f, f->buf, _IOFBF, bs);
+static void setbuf1(File *f, I bs) {   /* Pending text, then a buffer for each direction. Update files
+                                          must keep stdio's read-ahead separate from unwritten bytes. */
+  I pend = f->bin ? 0 : 8192, count = f->rd && f->wr ? 2 : 1;
+  if (bs > ((I)(SIZE_MAX >> 1) - pend) / count) oom();
+  I bytes = pend + count * bs;
+  if (!f->std && GC_AUTO && !gc_off && bytes >= gc_limit - gc_allocd) collect();
+  if (!(f->pb = malloc(bytes))) oom();
+  if (!f->std) gc_extern(bytes);
+  f->buf = f->pb + pend; f->bs = bs; f->bytes = bytes; f->emu = 1;
+  if (f->rd) setvbuf(f->f, f->buf + (f->wr ? bs : 0), _IOFBF, bs);
 }
 static int jit;                        /* pystachy run: the program runs in the JIT runner's or lli's process */
 I pys_jit(void) { return jit; }
@@ -3507,7 +3528,7 @@ Str *pys_input(Str *prompt) {          /* CPython: the standard streams are chec
   pys_input_lost();
   io_in();
   if (prompt) put1(&std_out, prompt->s, prompt->len);
-  if (!std_out.closed && !std_out.kept) flush1(&std_out);
+  if (!std_out.closed) flush1(&std_out);
   if (std_in.closed) closed_err();
   if (feof(stdin)) clearerr(stdin);    /* CPython reads again after the end (a terminal goes on after Ctrl-D) */
   ssize_t n = getline(&line, &cap, stdin);
@@ -3593,7 +3614,6 @@ File *pys_open(Str *path, Str *mode, Str *enc, Str *nl, I buffering) {   /* CPyt
   if (o->wr) {                         /* buffering=1, or -1 on a terminal: line buffered */
     I bs = buffering > 1 ? buffering : st.st_blksize > 1 ? st.st_blksize : 8192;
     o->lb = buffering == 1 || (buffering < 0 && isatty(fileno(f)));
-    if (GC_AUTO && !gc_off && gc_allocd + 8192 + bs >= gc_limit) collect();   /* its buffers are heap bytes: as gc_slow */
     setbuf1(o, bs);
   }
   if (a) fseek(f, 0, SEEK_END);        /* CPython starts an append file at its end */
@@ -3607,6 +3627,16 @@ static void usable(File *f, int rd) {  /* f is open, for reading (rd) or for wri
   if (f->closed) closed_err();
   if (rd ? !f->rd : !f->wr) pys_fail(rd ? "io.UnsupportedOperation: not readable" : "io.UnsupportedOperation: not writable");
 }
+static void bsync(File *f) {          /* before a descriptor operation: rewind unread input and invalidate stdio's
+                                          cached offset. Purging alone lets glibc's fseeko reuse stale buffer bytes.
+                                          Flush BEFORE moving the descriptor, or it can rewind from the new offset. */
+  int e = osflush(f); if (e) ioerr(e);
+  pys_fpurge(f->f);                   /* also discard BSD/macOS input buffers */
+}
+static void bposition(File *f) {      /* a raw OS read/write moved the descriptor; stdio learns its new position */
+  off_t at = lseek(fileno(f->f), 0, SEEK_CUR);
+  if (at >= 0 && fseeko(f->f, at, SEEK_SET)) ioerr(errno);   /* pipes and terminals need no position sync */
+}
 static void use(File *f, int rd) {     /* check a read (rd) or write, and reposition between them */
   usable(f, rd);
   if (rd && feof(f->f)) clearerr(f->f);   /* CPython reads again after the end: the file may have grown */
@@ -3614,6 +3644,7 @@ static void use(File *f, int rd) {     /* check a read (rd) or write, and reposi
   if (rd) {                            /* after writing: what was written reaches the file, and reads start there */
     int e = flush1(f);
     if (e) ioerr(e);
+    if (f->last == 1) bposition(f);
     f->rstart = ftell(f->f); f->rcons = 0;
     f->dend = f->dtail = f->dcr = 0; f->dfire = f->u8 == 1 ? 0 : INT64_MAX;   /* (a write reset CPython's decoder) */
   } else if (f->last == 2 && f->u8 == 1) {   /* after reading: where CPython's text layer's last chunk ended */
@@ -3625,6 +3656,7 @@ static void use(File *f, int rd) {     /* check a read (rd) or write, and reposi
     fseek(f->f, 0, SEEK_END); size = ftell(f->f);
     fseek(f->f, end < size ? end : size, SEEK_SET);
   }
+  if (!rd && f->rd && f->emu) bsync(f);
   f->last = rd ? 2 : 1;
 }
 /* stdio's EOF of a read: 0 at the end of the file. A read error raises CPython's OSError, and the file reads
@@ -3903,7 +3935,6 @@ File *pys_bopen(Str *path, Str *mode, Str *enc, Str *errs, Str *nl, I buffering)
   if (!buffering) setvbuf(f, 0, _IONBF, 0);
   else {                               /* buffering=, when above 1, else st_blksize bytes (1 is the program's error) */
     I bs = buffering > 1 ? buffering : st.st_blksize > 1 ? st.st_blksize : 8192;
-    if (GC_AUTO && !gc_off && gc_allocd + bs >= gc_limit) collect();   /* its buffer is heap bytes: as gc_slow */
     setbuf1(o, bs);
   }
   if (a) fseeko(f, 0, SEEK_END);       /* FileIO starts an append file at its end */
@@ -3915,19 +3946,10 @@ File *pys_bopen(Str *path, Str *mode, Str *enc, Str *errs, Str *nl, I buffering)
 static void buse(File *f, int rd) {    /* a binary file's read (rd) or write, at its position */
   if (rd && feof(f->f)) clearerr(f->f);   /* CPython reads again after the end: the file may have grown */
   if (f->last == (rd ? 2 : 1)) return;
-  if (rd && f->last == 1) { int e = flush1(f); if (e) ioerr(e); }   /* what was written reaches the file first */
+  if (rd && f->last == 1) { int e = flush1(f); if (e) ioerr(e); if (f->emu) bposition(f); }
   else if (!rd && f->last == 2) fseeko(f->f, 0, SEEK_CUR);   /* (C stdio: a write after a read repositions) */
+  if (!rd && f->rd && f->emu) bsync(f);
   f->last = rd ? 2 : 1;
-}
-static void bsync(File *f) {          /* before a descriptor operation: rewind unread input and invalidate stdio's
-                                          cached offset. Purging alone lets glibc's fseeko reuse stale buffer bytes.
-                                          Flush BEFORE moving the descriptor, or it can rewind from the new offset. */
-  int e = osflush(f, 0); if (e) ioerr(e);
-  pys_fpurge(f->f);                   /* also discard BSD/macOS input buffers */
-}
-static void bposition(File *f) {      /* a raw OS read/write moved the descriptor; stdio learns its new position */
-  off_t at = lseek(fileno(f->f), 0, SEEK_CUR);
-  if (at >= 0 && fseeko(f->f, at, SEEK_SET)) ioerr(errno);   /* pipes and terminals need no position sync */
 }
 Str *pys_bfile_read(File *f, I n) {    /* read(n): n bytes, or what remains (n < 0: all of it). A read error raises */
   io_in(); buse(f, 1);
@@ -3975,22 +3997,25 @@ I pys_bfile_write(File *f, Str *s) {   /* write(b): a raw file may accept fewer 
   if (f->bin == 4) {                 /* FileIO makes one write: fwrite retries a short write, losing its progress
                                           if that retry fails (for example at the process's file-size limit) */
     bsync(f);
-    ssize_t n;
-    while ((n = write(fileno(f->f), s->s, s->len)) < 0 && errno == EINTR && !io_intr) {}
+    ssize_t n = write1(f, s->s, s->len, "", 0);
     if (n < 0) ioerr(errno);
     bposition(f);
     io_out();
     return n;
   }
-  int e = f->emu ? bput(f, s->s, s->len, "", 0) : ((void)fwrite(s->s, 1, s->len, f->f), ferror(f->f) ? osflush(f, 0) : 0);
+  int e = bput(f, s->s, s->len, "", 0);
   if (e) ioerr(e);
   io_out();
   return s->len;
 }
+static off_t bwhere(File *f) {         /* Direct writes advance the descriptor, not stdio's cached position.
+                                          After reads ftello discounts stdio's read-ahead. */
+  return f->last == 1 && f->emu ? lseek(fileno(f->f), 0, SEEK_CUR) : ftello(f->f);
+}
 I pys_bfile_seek(File *f, I pos, I whence) {   /* seek(pos, whence): the new position, through the OS's lseek (whence
                                                   3 and 4 are Linux's SEEK_DATA and SEEK_HOLE) */
   io_in(); int e = flush1(f); if (e) ioerr(e);
-  off_t at = ftello(f->f), r, to = pos;   /* (where a read left the file, before stdio's read-ahead) */
+  off_t at = bwhere(f), r, to = pos;   /* (where a read left the file, before stdio's read-ahead) */
   if (at < 0) ioerr(errno);
   if (whence == SEEK_CUR && __builtin_add_overflow(at, pos, &to)) ioerr(EINVAL);   /* (the OS's error for it) */
   bsync(f);
@@ -4007,9 +4032,11 @@ I pys_bfile_seek(File *f, I pos, I whence) {   /* seek(pos, whence): the new pos
   return r;
 }
 I pys_bfile_tell(File *f) {            /* tell(): the position, written bytes that are still buffered included */
-  off_t r = ftello(f->f);
+  off_t r = bwhere(f);
   if (r < 0) ioerr(errno);
-  return r;
+  I logical;
+  if (__builtin_add_overflow(r, f->bn, &logical)) ioerr(EOVERFLOW);
+  return logical;
 }
 I pys_bfile_isatty(File *f) { return isatty(fileno(f->f)); }
 I pys_bfile_seekable(File *f) { return lseek(fileno(f->f), 0, SEEK_CUR) >= 0; }   /* as FileIO's: the OS can seek it */
@@ -4017,7 +4044,7 @@ I pys_bfile_truncate(File *f, I size) {   /* truncate(size): what was written re
                                              file's read-ahead is dropped, as BufferedRandom rewinds its raw file to
                                              its position, which stays: reads go on from there, in the file as it is */
   io_in(); int e = flush1(f); if (e) ioerr(e);
-  off_t at = f->bin != 4 ? ftello(f->f) : 0;   /* (a pipe's ESPIPE, as BufferedRandom's rewind raises it) */
+  off_t at = f->bin != 4 ? bwhere(f) : 0;   /* (a pipe's ESPIPE, as BufferedRandom's rewind raises it) */
   if (at < 0) ioerr(errno);
   if (f->bin != 4) bsync(f);          /* discard both read-ahead and its cached offset before changing the file */
   if (ftruncate(fileno(f->f), size)) ioerr(errno);
@@ -5539,28 +5566,63 @@ static _Noreturn NOMERGE void uncaught(Exc *e) {   /* as pys_raise, pys_exit and
   out_flush();
   exc_report(e, e->obj ? XCLS(e)->str(e->obj) : e->detail ? e->detail : e->msg);
 }
-/* An unwind that stops short (#1924). A forced unwind that no landing pad takes walks to the
-   stack's end: the C library's first frame (_start, and a thread's start) leaves its return address
-   undefined, so libgcc's last frame has IP 0, and _Unwind_ForcedUnwind returns _URC_END_OF_STACK.
-   libgcc ends the walk the same way at a frame that no FDE covers, which it cannot unwind (its
-   FDEs come from __register_frame for JIT code, and from the loaded objects' PT_GNU_EH_FRAME for
-   the rest), but with that frame's IP: a try in a frame past it would not catch the exception, and
-   the program would end as though none did. So the walk notes where it ends (only there: a raise
-   that a handler takes pays nothing per frame), and one that libgcc ends at another IP is reported
-   on stderr before the exception's own report: where it stopped, with the object it is in
-   (dl_iterate_phdr) and its offset there, and where a second walk from here (_Unwind_Backtrace,
-   which finds FDEs as the first did) stops, after how many frames and the frame it stops after,
-   which tells a lookup that fails each time from one that failed once. Then the program ends as it
-   did. Other unwinders' walks are not checked: LLVM's libunwind and the nongnu one return
+/* An unwind that stops short or fails (#1924). A forced unwind that no landing pad takes walks to
+   the stack's end: the C library's first frame (_start, and a thread's start) leaves its return
+   address undefined, so libgcc's last frame has IP 0, and _Unwind_ForcedUnwind returns
+   _URC_END_OF_STACK. libgcc ends the walk the same way at a frame that no FDE covers, which it
+   cannot unwind (its FDEs come from __register_frame for JIT code, and from the loaded objects'
+   PT_GNU_EH_FRAME for the rest), but with that frame's IP: a try in a frame past it would not catch
+   the exception, and the program would end as though none did. So the walk notes where it ends,
+   and the last frame it passed, and one that libgcc ends at another IP is reported on stderr
+   before the exception's own report: where it stopped, with the object it is in (dl_iterate_phdr)
+   and its offset there, and where a second walk from here (_Unwind_Backtrace, which finds FDEs as
+   the first did) stops, after how many frames and the frame it stops after, which tells a lookup
+   that fails each time from one that failed once. Two other ends are reported too. A walk that
+   libgcc gives up (_URC_FATAL_PHASE2_ERROR: a CIE or FDE it cannot read, or a personality routine
+   that fails, as pys_personality does on an LSDA it cannot read, which it notes) is reported with
+   the last frame it passed, and the same second walk. And a walk that reaches the stack's end is
+   walked again, as a forced unwind of a class of its own (PYS_SEEK), whose landing pads
+   pys_personality notes and does not take: the first walk took none, so a frame where the second
+   finds one is a handler that the first passed, which is reported with the number of frames to
+   it. That costs a walk per exception that nothing catches, as the program ends. Which end a walk
+   came to is what its stop function saw, not what _Unwind_ForcedUnwind returns: libgcc tells the
+   stop function the stack ended (_UA_END_OF_STACK) exactly where it returns _URC_END_OF_STACK, and
+   returns _URC_FATAL_PHASE2_ERROR wherever else it comes back, but AArch64's libgcc 14 (GCC PR
+   target/114843) returns the low half of the exception's address instead, restoring its argument
+   registers on the way out (#1924). The reports give the value returned, as the reason. Then the
+   program ends as it did. Only libgcc's walks are checked: LLVM's libunwind and the nongnu one
+   (libunwind.so.*, which serve the runtime's _Unwind_* calls where they are preloaded) return
    _URC_FATAL_PHASE2_ERROR at the stack's end too (the nongnu one, under lli, without telling the
    stop function that it ended). Nor are walks with musl, whose C library has almost no FDEs (each
    would end in its first frames), on macOS or in WebAssembly. */
+#define PYS_SEEK (PYS_EXC ^ 1)          /* a second walk's exception_class (uw_passed) */
 #if defined(__linux__) && defined(__LP64__) && defined(__GLIBC__)
-static struct { uintptr_t ip, cfa, inner; I n; } uw;   /* where a walk ended; the second's frame before, frames */
-static void uw_begin(void) { uw.ip = uw.cfa = 0; }
-__attribute__((noinline, cold)) static void uw_end(struct _Unwind_Context *ctx) { uw.ip = _Unwind_GetIP(ctx); uw.cfa = _Unwind_GetCFA(ctx); }
+static struct { uintptr_t ip, cfa, inner, last, bad, pad, padcfa; I n, passed, padn; int line, ended; } uw;
+   /* where a walk ended, the frame before (a second walk's) and frames; the first's last frame and
+      frames; where pys_personality could not read an LSDA, at which line; where PYS_SEEK found a pad;
+      whether the stop function saw the walk end */
+static void uw_begin(void) { uw.ip = uw.cfa = uw.last = uw.bad = 0; uw.passed = 0; uw.line = uw.ended = 0; }
+static void uw_pass(struct _Unwind_Context *ctx) { uw.last = _Unwind_GetIP(ctx); uw.passed++; }
+__attribute__((noinline, cold)) static void uw_end(struct _Unwind_Context *ctx) {
+  uw.ip = _Unwind_GetIP(ctx); uw.cfa = _Unwind_GetCFA(ctx); uw.ended = 1;
+}
+static _Unwind_Reason_Code uw_refused(struct _Unwind_Context *ctx, int line, _Unwind_Reason_Code r) {
+  uw.bad = _Unwind_GetIP(ctx); uw.line = line;   /* (pys_personality cannot read ctx's LSDA) */
+  return r;
+}
+static _Unwind_Reason_Code uw_seen(struct _Unwind_Context *ctx, uint64_t sel) {   /* a PYS_SEEK walk's frame with an LSDA */
+  if (sel && !uw.pad) { uw.pad = _Unwind_GetIP(ctx); uw.padcfa = _Unwind_GetCFA(ctx); uw.padn = uw.n; }
+  return _URC_CONTINUE_UNWIND;         /* (its pad is not taken) */
+}
 static _Unwind_Reason_Code uw_walk(struct _Unwind_Context *ctx, void *arg) {   /* each frame of the second walk */
   (void)arg; uw.inner = uw.ip; uw.ip = _Unwind_GetIP(ctx); uw.n++;
+  return _URC_NO_REASON;
+}
+static _Unwind_Reason_Code uw_seek(int v, _Unwind_Action a, _Unwind_Exception_Class c, struct _Unwind_Exception *ue,
+                                   struct _Unwind_Context *ctx, void *arg) {   /* each frame of a PYS_SEEK walk */
+  (void)v; (void)c; (void)ue;
+  if (!(a & _UA_END_OF_STACK)) return uw_walk(ctx, arg);   /* (as the first walk counts them) */
+  uw.ended = 1;
   return _URC_NO_REASON;
 }
 typedef struct { uintptr_t ip; const char *name; uintptr_t base; } UwObj;
@@ -5582,32 +5644,86 @@ static void uw_place(char *b, size_t n, uintptr_t ip) {   /* ip, and the object 
   else if (!dl_iterate_phdr(uw_obj, &u)) snprintf(b, n, "%#llx (in no loaded object: JIT code)", x);
   else snprintf(b, n, "%#llx (%s+%#llx)", x, *u.name ? u.name : "the executable", x - u.base);
 }
+static int uw_libgcc(void) {           /* is the unwinder libgcc's: not one of libunwind.so.* (LLVM's, the nongnu one) */
+  static int known, gcc;
+  if (!known) {
+    UwObj u = {(uintptr_t)&_Unwind_ForcedUnwind, 0, 0};
+    const char *name = dl_iterate_phdr(uw_obj, &u) && u.name ? u.name : "", *base = strrchr(name, '/');
+    gcc = strncmp(base ? base + 1 : name, "libunwind", 9) != 0; known = 1;
+  }
+  return gcc;
+}
+static _Unwind_Reason_Code uw_again(char *again, char *inner, size_t n) {   /* a second walk from here: where it stops */
+  uw.ip = uw.inner = 0; uw.n = 0;
+  _Unwind_Reason_Code r = _Unwind_Backtrace(uw_walk, 0);
+  uw_place(again, n, uw.ip);
+  uw_place(inner, n, uw.inner);
+  return r;
+}
 __attribute__((noinline, cold)) static void uw_stopped(_Unwind_Reason_Code r);   /* (apart: throw_'s frame stays as it was) */
-static void uw_check(_Unwind_Reason_Code r) {   /* after a forced unwind that came back */
-  if (r == _URC_END_OF_STACK && uw.ip) uw_stopped(r);   /* (at the stack's end, IP 0, nothing catches the exception) */
+__attribute__((noinline, cold)) static void uw_failed(_Unwind_Reason_Code r);
+__attribute__((noinline, cold)) static void uw_passed(Exc *e);
+static void uw_check(Exc *e, _Unwind_Reason_Code r) {   /* after a forced unwind that came back */
+  if (!uw_libgcc()) return;
+  if (!uw.ended) uw_failed(r);         /* (_URC_FATAL_PHASE2_ERROR, where libgcc returns it) */
+  else if (uw.ip) uw_stopped(r);
+  else uw_passed(e);                   /* (at the stack's end, IP 0: nothing should catch the exception) */
 }
 static void uw_stopped(_Unwind_Reason_Code r) {
   char at[640], again[640], inner[640];
   unsigned long long cfa = uw.cfa;
   uw_place(at, sizeof at, uw.ip);
-  uw.ip = uw.inner = 0; uw.n = 0;
-  _Unwind_Reason_Code r2 = _Unwind_Backtrace(uw_walk, 0);
-  uw_place(again, sizeof again, uw.ip);
-  uw_place(inner, sizeof inner, uw.inner);
+  _Unwind_Reason_Code r2 = uw_again(again, inner, sizeof again);
   fprintf(stderr, "pystachy: internal error: an exception's unwinding stopped short (reason %d) at %s, CFA %#llx; "
           "a second walk (reason %d) stopped after %llu frames at %s, the caller of %s (#1924)\n",
           (int)r, at, cfa, (int)r2, (unsigned long long)uw.n, again, inner);
 }
+static void uw_failed(_Unwind_Reason_Code r) {
+  char last[640], passed[700], bad[640], note[800] = "", again[640], inner[640];
+  uw_place(last, sizeof last, uw.last);
+  if (uw.passed) snprintf(passed, sizeof passed, "after %llu frames, the last at %s", (unsigned long long)uw.passed, last);
+  else snprintf(passed, sizeof passed, "at its first frame");
+  if (uw.line) {
+    uw_place(bad, sizeof bad, uw.bad);
+    snprintf(note, sizeof note, "; pys_personality could not read the LSDA of the frame at %s (runtime.c:%d)", bad, uw.line);
+  }
+  _Unwind_Reason_Code r2 = uw_again(again, inner, sizeof again);
+  fprintf(stderr, "pystachy: internal error: an exception's unwinding failed (reason %d) %s%s; "
+          "a second walk (reason %d) stopped after %llu frames at %s, the caller of %s (#1924)\n",
+          (int)r, passed, note, (int)r2, (unsigned long long)uw.n, again, inner);
+}
+static void uw_passed(Exc *e) {
+  unsigned long long passed = uw.passed;
+  char at[640];
+  uw.ip = uw.inner = uw.pad = 0; uw.n = 0; uw.ended = 0;
+  e->ue.exception_class = PYS_SEEK;
+  _Unwind_Reason_Code r = _Unwind_ForcedUnwind(&e->ue, uw_seek, 0);   /* (takes no pad: comes back) */
+  e->ue.exception_class = PYS_EXC;
+  if (uw.pad) {
+    uw_place(at, sizeof at, uw.pad);
+    fprintf(stderr, "pystachy: internal error: an exception's unwinding reached the stack's end after %llu frames, "
+            "past a handler: a second walk finds a landing pad for it %llu frames in, at %s, CFA %#llx (#1924)\n",
+            passed, (unsigned long long)uw.padn, at, (unsigned long long)uw.padcfa);
+  } else if (!uw.ended) {
+    uw_place(at, sizeof at, uw.ip);
+    fprintf(stderr, "pystachy: internal error: an exception's unwinding reached the stack's end after %llu frames, "
+            "but a second walk failed (reason %d) after %llu frames, the last at %s (#1924)\n",
+            passed, (int)r, (unsigned long long)uw.n, at);
+  }
+}
 #else
 static void uw_begin(void) {}
+static void uw_pass(struct _Unwind_Context *ctx) { (void)ctx; }
 static void uw_end(struct _Unwind_Context *ctx) { (void)ctx; }
-static void uw_check(_Unwind_Reason_Code r) { (void)r; }
+static _Unwind_Reason_Code uw_refused(struct _Unwind_Context *ctx, int line, _Unwind_Reason_Code r) { (void)ctx; (void)line; return r; }
+static _Unwind_Reason_Code uw_seen(struct _Unwind_Context *ctx, uint64_t sel) { (void)ctx; (void)sel; return _URC_CONTINUE_UNWIND; }
+static void uw_check(Exc *e, _Unwind_Reason_Code r) { (void)e; (void)r; }
 #endif
 static _Unwind_Reason_Code stop_none(int v, _Unwind_Action a, _Unwind_Exception_Class c, struct _Unwind_Exception *ue,
                                      struct _Unwind_Context *ctx, void *arg) {   /* the forced unwind goes on to the end */
   (void)v; (void)c; (void)ue; (void)arg;
-  if (!(a & _UA_END_OF_STACK)) tb_frame(ctx);   /* the frames it passes (see tracebacks) */
-  else uw_end(ctx);                              /* and where it ends */
+  if (!(a & _UA_END_OF_STACK)) { tb_frame(ctx); uw_pass(ctx); }   /* the frames it passes (see tracebacks) */
+  else uw_end(ctx);                                             /* and where it ends */
   return _URC_NO_REASON;
 }
 static _Noreturn NOMERGE void throw_(Exc *e) {
@@ -5617,7 +5733,7 @@ static _Noreturn NOMERGE void throw_(Exc *e) {
     e->ue.exception_class = PYS_EXC;
     uw_begin();
     /* comes back only if nothing catches e: the stack is as it was */
-    uw_check(_Unwind_ForcedUnwind(&e->ue, stop_none, 0));
+    uw_check(e, _Unwind_ForcedUnwind(&e->ue, stop_none, 0));
   }
   unwind_to(0);
   if (xr.pend) { e = xr.cur = xr.pend; xr.pend = 0; }
@@ -5684,33 +5800,35 @@ _Unwind_Reason_Code pys_personality(int version, _Unwind_Action actions, _Unwind
   int search = actions & _UA_SEARCH_PHASE, before = 0, ttenc, csenc;
   _Unwind_Reason_Code bad = search ? _URC_FATAL_PHASE1_ERROR : _URC_FATAL_PHASE2_ERROR;
   if (version != 1) return bad;
-  if (cls != PYS_EXC || !p) return _URC_CONTINUE_UNWIND;   /* (another forced unwind: thread cancellation) */
+#define REFUSE return uw_refused(ctx, __LINE__, bad)   /* (an LSDA it cannot read: noted for uw_failed) */
+  if ((cls != PYS_EXC && cls != PYS_SEEK) || !p) return _URC_CONTINUE_UNWIND;   /* (another forced unwind: thread cancellation) */
   uint64_t ip = _Unwind_GetIPInfo(ctx, &before) - !before;   /* in the call instruction, not after it */
   int lpenc = *p++;
-  if (lpenc != 0xff && !(p = dw_ptr(p, lpenc, ctx, &lpbase))) return bad;
-  if ((ttenc = *p++) != 0xff) { if (!(p = dw_val(p, 1, &n))) return bad; tt = p + n; }
+  if (lpenc != 0xff && !(p = dw_ptr(p, lpenc, ctx, &lpbase))) REFUSE;
+  if ((ttenc = *p++) != 0xff) { if (!(p = dw_val(p, 1, &n))) REFUSE; tt = p + n; }
   csenc = *p++;
-  if (!(p = dw_val(p, 1, &n))) return bad;
+  if (!(p = dw_val(p, 1, &n))) REFUSE;
   for (at = p + n; p < at;) {          /* at: the action records, after the call sites */
     if (!(p = dw_val(p, csenc, &cs)) || !(p = dw_val(p, csenc, &len)) || !(p = dw_val(p, csenc, &lp)) || !(p = dw_val(p, 1, &act)))
-      return bad;
+      REFUSE;
     if (ip < start + cs) break;        /* sorted: nothing covers ip */
     if (ip >= start + cs + len) continue;
     if (!lp) return _URC_CONTINUE_UNWIND;   /* a call that may raise, without a landing pad */
     uint64_t sel = 0, cleanup = !act, f, next, ti;
     for (const uint8_t *a = at + act - 1, *d; act;) {   /* catch clauses (filter > 0), cleanup (0) */
-      if (!(a = dw_val(a, 9, &f))) return bad;
+      if (!(a = dw_val(a, 9, &f))) REFUSE;
       d = a;
-      if (!(a = dw_val(a, 9, &next))) return bad;
+      if (!(a = dw_val(a, 9, &next))) REFUSE;
       if ((int64_t)f > 0) {            /* the filter-th type before tt: null catches everything */
         int k = ttenc & 15, sz = k == 2 || k == 10 ? 2 : k == 3 || k == 11 ? 4 : k == 0 || k == 4 || k == 12 ? 8 : 0;
-        if (!tt || !sz || !dw_ptr(tt - f * sz, ttenc, ctx, &ti)) return bad;
+        if (!tt || !sz || !dw_ptr(tt - f * sz, ttenc, ctx, &ti)) REFUSE;
         if (!ti) { sel = f; break; }
       } else if (!f) cleanup = 1;
       if (!next) break;
       a = d + next;
     }
     if (search) return sel ? _URC_HANDLER_FOUND : _URC_CONTINUE_UNWIND;
+    if (cls == PYS_SEEK) return uw_seen(ctx, sel);   /* (a second walk's: notes a pad, takes none) */
     int hf = (actions & (_UA_HANDLER_FRAME | _UA_FORCE_UNWIND)) != 0;   /* (pys_throw's forced unwind: a catch is the handler) */
     if (hf ? !sel : !cleanup) return _URC_CONTINUE_UNWIND;
     _Unwind_SetGR(ctx, __builtin_eh_return_data_regno(0), (uintptr_t)ue);
@@ -5720,6 +5838,7 @@ _Unwind_Reason_Code pys_personality(int version, _Unwind_Action actions, _Unwind
   }
   return _URC_CONTINUE_UNWIND;         /* no entry: a call that cannot raise */
 }
+#undef REFUSE
 
 /* ---------- the time module: clocks and sleep ---------- */
 static I clock_ns(clockid_t c) { struct timespec t; clock_gettime(c, &t); return (I)t.tv_sec * 1000000000 + t.tv_nsec; }

@@ -77,15 +77,24 @@ def fanned_calls(params, ways, depth):
     return "\n".join(src) + "\n"
 
 
-def invoke(cmd, mode, source, output):
+def child_cpu():
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return usage.ru_utime + usage.ru_stime
+
+
+def invoke(label, cmd, mode, source, output):
     args = cmd + [mode, str(source)]
     if mode == "build":
         args += ["-o", str(output)]
+    # Calls are serial, so a delta also captures a compiler killed at its CPU limit.
+    start = child_cpu()
     try:
         return subprocess.run(args, cwd=ROOT, env=os.environ.copy(), stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, preexec_fn=limits, timeout=30, check=False)
     except subprocess.TimeoutExpired:
         return None
+    finally:
+        print(f"{label} {mode} {source.stem}: {child_cpu() - start:.3f} CPU seconds", flush=True)
 
 
 def main():
@@ -131,7 +140,7 @@ def main():
             for name, source, error in sources:
                 for mode in ("ir", "run", "build"):
                     output = temp / f"{label}-{name}.exe"
-                    result = invoke(cmd, mode, source, output)
+                    result = invoke(label, cmd, mode, source, output)
                     ok = (result is not None and result.returncode == 1 and result.stdout == b""
                           and error.encode() in result.stderr and b"error:" in result.stderr
                           and len(result.stderr) < 32768 and b"MemoryError" not in result.stderr
@@ -140,10 +149,11 @@ def main():
                         passed += 1
                     else:
                         failed += 1
-                        print(f"FAIL {label} {mode} {name}: {result.stderr[-1000:] if result else 'timeout'}")
+                        reason = f"exit {result.returncode}: {result.stderr[-1000:]}" if result else "timeout"
+                        print(f"FAIL {label} {mode} {name}: {reason}")
             # IR compilation of these large, valid controls stays under the same process limits.
             for path in (control_path, boundary_path):
-                result = invoke(cmd, "ir", path, temp / "unused.exe")
+                result = invoke(label, cmd, "ir", path, temp / "unused.exe")
                 ok = result is not None and result.returncode == 0 and result.stderr == b"" and b"define" in result.stdout
                 if ok and path == boundary_path:
                     ok = result.stdout.count(b"define internal i64 @f.") == 4096

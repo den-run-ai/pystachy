@@ -89,16 +89,49 @@ static void tidy(void) {               /* at exit, a failed check's too: the tem
   for (I i = 0; i <= 3000; i++) { snprintf(b, sizeof b, "%s/%lld", dir->s, (long long)i); unlink(b); }
   rmdir(dir->s);
 }
-static void raw_write_count(void) {    /* FileIO.write makes one OS write and reports a short write's progress */
+/* With a three-byte limit, the OS takes "abc". The suffix "def" fits in
+   the buffer, whether the short write happened in write() or in flush().
+   Keep the limit through close, or lift it and check the exact bytes. */
+static void buffered_write_count(struct rlimit saved, struct rlimit low) {
+  for (int i = 0; i < 3; i++) {
+    cur = pys_bopen(name(2997), cstr(i == 0 ? "wb" : "w+b"), 0, 0, 0, i == 2 ? 7 : 4);
+    Str *data = cstr("abcdef");
+    if (setrlimit(RLIMIT_FSIZE, &low)) bad("set buffered-write file-size limit");
+    I written = pys_bfile_write(cur, data);
+    struct stat st;
+    if (written != 6 || fstat(fileno(cur->f), &st) || st.st_size != (i == 2 ? 0 : 3))
+      bad("buffered write failed or reached the file too soon");
+    if (flush1(cur) != EFBIG || flush1(cur) != EFBIG || pys_file_closed(cur) || pys_bfile_tell(cur) != 6 ||
+        fstat(fileno(cur->f), &st) || st.st_size != 3)
+      bad("failed flush lost pending bytes or changed the logical position");
+    if (!i && (shut(cur) != EFBIG || !pys_file_closed(cur))) bad("close did not retry the failed flush");
+    if (setrlimit(RLIMIT_FSIZE, &saved)) bad("restore buffered-write file-size limit");
+    if (i) {
+      if (i == 1) { pys_file_flush(cur); pys_file_flush(cur); }
+      pys_file_close(cur);
+      File *reader = pys_bopen(name(2997), cstr("rb"), 0, 0, 0, -1);
+      Str *got = pys_bfile_read(reader, -1);
+      if (got->len != 6 || memcmp(got->s, "abcdef", 6)) bad("retry lost or repeated bytes");
+      pys_file_close(reader);
+    }
+    pys_file_close(cur);               /* repeated close succeeds even after a failed close */
+    cur = 0;
+  }
+}
+
+static void write_counts(void) {
   struct rlimit saved, low;
   if (getrlimit(RLIMIT_FSIZE, &saved) || saved.rlim_cur < 8 || saved.rlim_max < 8)
-    bad("file-size limit cannot accommodate the raw-write probe");
-  cur = pys_bopen(name(2999), cstr("w+b"), 0, 0, 0, 0);
-  Str *data = cstr("abcdefgh");
+    bad("file-size limit cannot accommodate the write probes");
   struct sigaction ignored = {0}, old;
   ignored.sa_handler = SIG_IGN;
   if (sigemptyset(&ignored.sa_mask) || sigaction(SIGXFSZ, &ignored, &old)) bad("ignore SIGXFSZ");
   low = saved; low.rlim_cur = 3;       /* lower only the soft limit, so the original always remains restorable */
+  buffered_write_count(saved, low);
+
+  /* FileIO.write makes one OS write and reports a short write's progress. */
+  cur = pys_bopen(name(2999), cstr("w+b"), 0, 0, 0, 0);
+  Str *data = cstr("abcdefgh");
   if (setrlimit(RLIMIT_FSIZE, &low)) {
     if (sigaction(SIGXFSZ, &old, 0)) bad("restore SIGXFSZ after setrlimit failure");
     bad("set raw-write file-size limit");
@@ -236,8 +269,8 @@ int main(int argc, char **argv) {
   exits("PYSTACHY_GC=off: the exit's closes take back other than the files' buffers");
   gc_off = 0; gc_stress = stress;
 
-  /* 6. raw write progress, then the allocations and character counts of text reads */
-  raw_write_count();
+  /* 6. buffered and raw write progress, then the allocations and character counts of text reads */
+  write_counts();
   read_all_counts();
 
   /* 7. a buffer that cannot be allocated changes no counter (oom() ends the program, as always) */
