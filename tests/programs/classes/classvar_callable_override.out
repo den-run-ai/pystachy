@@ -1,0 +1,10 @@
+C 5
+D -5
+E -5
+3 -3 -3
+4 -4 -4 -8 xy q
+3
+97
+97
+TypeError neg() takes 1 positional argument but 2 were given
+[exit 0]
