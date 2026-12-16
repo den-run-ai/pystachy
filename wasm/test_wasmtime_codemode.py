@@ -3,6 +3,7 @@
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -48,6 +49,38 @@ elif sys.argv[1] == "down":
     print(down(0))
 else:
     print(chain("b"))
+"""
+
+# Calls that alternate between two functions, so that no frame repeats the one before it (a report
+# folds a fourth repeat into "[Previous line repeated ...]")
+NESTED = """import sys
+
+
+def ping(n: int) -> int:
+    if n == 0:
+        return {"a": 1}["b"]
+    return pong(n - 1) + 1
+
+
+def pong(n: int) -> int:
+    return ping(n - 1) + 1
+
+
+print(ping(int(sys.argv[1])))
+"""
+
+# A host that enables faulthandler after the engine exists takes over the signals Wasmtime's traps
+# raise, so keeping a raise's stack must not trap by a signal
+FAULTHANDLER = """import faulthandler
+import sys
+from pathlib import Path
+
+from wasm.run_wasmtime import Runner
+
+runner = Runner(Path(sys.argv[1]))
+faulthandler.enable()
+program = runner.compile(Path(sys.argv[2]).read_bytes())
+sys.exit(runner.run(program, args=("program", "chain")))
 """
 
 
@@ -143,3 +176,38 @@ except ValueError:
                             for line, function in frames if runner.tracebacks else []:
                                 expected.append(f'  File "{source}", line {line}, in {function}')
                             self.assertEqual(err.read_text(), "\n".join([*expected, last, ""]))
+
+    def test_traceback_depth(self):
+        # A backtrace keeps 20 frames, the trap's, the runtime's and the program's together: 8
+        # program frames are reported in full, and a deeper stack's report is its last line
+        runtime = Path(os.environ.get("WASM_RUNTIME", "build/wasm")) / "runtime.wasm"
+        runner = Runner(runtime)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, binary, err = root / "nested.py", root / "nested.wasm", root / "err"
+            source.write_text(NESTED, encoding="utf-8")
+            subprocess.run(["wasm/build.sh", "direct", source, binary], check=True)
+            program = runner.compile(binary.read_bytes())
+            frames = [(14, "<module>"), *[(7, "ping"), (11, "pong")] * 3, (6, "ping")]
+            for depth, shown in ((6, frames), (40, [])):
+                with self.subTest(depth=depth):
+                    self.assertEqual(runner.run(program, args=("program", str(depth)), stderr=err), 1)
+                    expected = ["Traceback (most recent call last):"] if shown else []
+                    expected += [f'  File "{source}", line {line}, in {function}' for line, function in shown]
+                    self.assertEqual(err.read_text(), "\n".join([*expected, "KeyError: 'b'", ""]))
+            self.assertEqual(runner.backtrace_cap, 20)
+
+    def test_traceback_under_faulthandler(self):
+        runtime = Path(os.environ.get("WASM_RUNTIME", "build/wasm")) / "runtime.wasm"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, binary = root / "traced.py", root / "traced.wasm"
+            source.write_text(TRACED, encoding="utf-8")
+            subprocess.run(["wasm/build.sh", "direct", source, binary], check=True,
+                           env={**os.environ, "WASM_EH": "standard"})
+            done = subprocess.run([sys.executable, "-c", FAULTHANDLER, runtime, binary],
+                                  capture_output=True, text=True, timeout=60,
+                                  env={**os.environ, "PYTHONPATH": str(Path.cwd())})
+            self.assertEqual(done.returncode, 1, done.stderr)
+            self.assertEqual(done.stdout, "finally\n")
+            self.assertIn(f'  File "{source}", line 11, in lookup\nKeyError: \'b\'\n', done.stderr)

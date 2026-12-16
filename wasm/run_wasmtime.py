@@ -67,9 +67,17 @@ BRIDGE = """(module
 # keeps a backtrace's innermost 20 frames, and its C API cannot raise that: a stack that fills
 # them may be deeper, so its report is the last line alone rather than a traceback without its
 # outer frames.
-TRAPPER = '(module $pystachy.trapper (func (export "trap") unreachable))'
+# A throw that nothing catches: Wasmtime reports it as a trap with every activation's frames, the
+# guest's beneath the host call included. Unlike unreachable, it raises no signal, which a host that
+# installs faulthandler after the engine would take as fatal. "deep" measures the engine's cap on a
+# backtrace's frames (Wasmtime 51: 20, with no setting).
+TRAPPER = """(module $pystachy.trapper
+  (tag $stack)
+  (func (export "trap") (throw $stack))
+  (func $deep (export "deep") (param $n i32)
+    (if (local.get $n) (then (call $deep (i32.sub (local.get $n) (i32.const 1)))) (else (throw $stack)))))"""
 PROGRAM = "pystachy.program"
-BACKTRACE_FRAMES = 20
+CAP_PROBE = 64
 
 
 def leb(value: int) -> bytes:
@@ -207,6 +215,7 @@ class Runner:
         self.catchable_runtime = False
         self.bridge = None
         self.trapper = None
+        self.backtrace_cap = None   # (measured with the trapper: None, no cap below CAP_PROBE + 1)
         self.tracebacks = tracebacks
 
     def compile(self, binary: bytes) -> Program:
@@ -274,13 +283,24 @@ class Runner:
         # raise, frames gives the kept one's or the current stack's program frames, innermost first,
         # each as its call's offset in the program's module, and lines copies the program's
         # pystachy.lines. Without that section (or with tracebacks=False) the report is the last line
-        # alone, and a raise costs nothing more; with it, keeping a stack costs a raise about 35 µs.
+        # alone, and a raise costs nothing more; with it, keeping a stack costs a raise about 16 µs and
+        # 1 fuel. A backtrace at the engine's cap may have lost its outer frames: it gives none.
         i32 = wt.ValType.i32()
         kept = None
         if lines:
             if self.trapper is None:
                 self.trapper = wt.Module(self.engine, TRAPPER)
+                with wt.Store(self.engine) as probe:
+                    probe.set_fuel(1 << 20)
+                    try:
+                        wt.Instance(probe, self.trapper, []).exports(probe)["deep"](probe, CAP_PROBE)
+                    except wt.Trap as trapped:
+                        found = len(trapped.frames)
+                        self.backtrace_cap = found if found <= CAP_PROBE else None
+                    else:
+                        raise RuntimeError("the trapper returned")
             trap = wt.Instance(store, self.trapper, []).exports(store)["trap"]
+        cap = self.backtrace_cap
 
         def stack():   # (the trap, whose frames are read only for a report)
             try:
@@ -291,7 +311,7 @@ class Runner:
 
         def offsets(trapped):
             found = trapped.frames
-            if len(found) >= BACKTRACE_FRAMES:
+            if cap is not None and len(found) >= cap:
                 return []
             return [frame.module_offset for frame in found if frame.module_name == PROGRAM]
 
@@ -382,10 +402,12 @@ class Runner:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime", type=Path, default=DEFAULT_RUNTIME)
+    parser.add_argument("--no-tracebacks", action="store_true",
+                        help="report an uncaught error's last line alone (a raise then costs no trap)")
     parser.add_argument("program", type=Path)
     parser.add_argument("args", nargs=argparse.REMAINDER)
     options = parser.parse_args()
-    runner = Runner(options.runtime)
+    runner = Runner(options.runtime, tracebacks=not options.no_tracebacks)
     try:
         status = runner.run(runner.compile(options.program.read_bytes()),
                             args=[str(options.program), *options.args], inherit_stdin=True)
