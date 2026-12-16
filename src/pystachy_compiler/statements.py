@@ -14,6 +14,7 @@ from src.pystachy_compiler.specs import (
     ABCS,
     BIG,
     BIGOPT,
+    BYTEARRAYC,
     EMPTYFS,
     ABCSMORE,
     ABCSOTHER,
@@ -835,8 +836,10 @@ def gen_stmt_main(self, n: Node) -> None:
                 vs.append(self.expr(val.kids[i], self.target_type(t0.kids[i])))
             for i in range(len(vs)):
                 self.assign(t0.kids[i], vs[i])
-        elif len(n.kids) == 2 and t0.kind == "slice" and (self.iterator_call(val) or self.is_mapcall(val) or (val.kind == "listcomp" and val.s == "gen")):
-            self.slice_assign(t0, val)  # (xs[a:b] = range(n), = (f(x) for x in ys), ...)
+        elif len(n.kids) == 2 and t0.kind == "slice" and (self.iterator_call(val) or self.is_mapcall(val) or (val.kind == "listcomp" and val.s == "gen")) and unopt(self.target_type(t0.kids[0], True)) != BYTEARRAYC:
+            # (xs[a:b] = range(n), = (f(x) for x in ys), ...: a bytearray's _setslice takes the
+            # iterator itself, below, and stops at its first item that is not a byte, as CPython)
+            self.slice_assign(t0, val)
         elif len(n.kids) == 2 and t0.kind == "slice" and val.kind == "list" and len(val.kids) == 0 and self.target_type(t0) == "":
             self.assign(t0, Val("null", "tuple[]"))  # (f()[a:b] = []: no item to type, as ())
         else:
