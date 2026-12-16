@@ -1,0 +1,18 @@
+'abc' [True, True, False, False, False, True, False, False, False] name
+'abd' [False, False, True, True, False, True, False, False, False] name
+'ab' [False, False, True, True, False, True, False, True, False] name
+'abcd' [False, False, True, True, False, True, False, False, False] name
+'' [False, False, True, True, True, False, False, False, False] name
+'é' [False, False, True, True, False, True, True, False, False] name
+'e' [False, False, True, True, False, True, False, False, False] name
+'ab\x00' [False, False, True, True, False, True, False, False, False] name
+'xé' [False, False, True, True, False, True, False, False, True] name
+'xé' [False, False, True, True, False, True, False, False, True] name
+'if' [False, False, True, True, False, True, False, False, False] keyword
+'elif' [False, False, True, True, False, True, False, False, False] branch
+'else' [False, False, True, True, False, True, False, False, False] branch
+'naïve' [False, False, True, True, False, True, False, False, False] accented
+'naive' [False, False, True, True, False, True, False, False, False] name
+True True False
+['keyword', 'branch', 'branch', 'accented', 'name']
+[exit 0]

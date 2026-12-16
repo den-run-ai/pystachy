@@ -7272,6 +7272,32 @@ def gen_cmp3(self, op: str, a: Val, b: Val, scan: bool = True) -> Val:
         d = f"ptr {self.sconst(self.desc(ct, '==' if eq else op))}"
         sa = self.to_slot(a)
         sb = self.to_slot(b)
+        if eq and ct == "str" and (a.v.startswith("@s.") or b.v.startswith("@s.")):
+            # (a str and a str constant: strs of different lengths are unequal, which most such
+            # tests find without the call; a null str, if any, still takes it)
+            sv = b if a.v.startswith("@s.") else a
+            kv = a if a.v.startswith("@s.") else b
+            nul = self.ptr_cmp('==', sv, Val('null', 'None')).v
+            xl = self.mload('int', self.select(nul, kv, sv))
+            kl = self.mload('int', kv.v)
+            go = self.num_cmp('==', Val(xl, "int"), Val(kl, "int")).v
+            start = self.cur
+            call = self.label()
+            end = self.label()
+            self.cbr(go, call, end)
+            self.place(call)
+            r = self.rt("pys_eq", "i64", [f"i64 {sa}", f"i64 {sb}", d])
+            hit = self.num_cmp('!=', Val(r, "int"), Val('0', "int")).v
+            done = self.cur
+            self.br(end)
+            self.place(end)
+            ph = Ins("phi", "bool", "")
+            self.incoming(ph, "false", start)
+            self.incoming(ph, hit, done)
+            res = Val(self.phi(ph), "bool")
+            if op == '!=':
+                return Val(self.scalar('xor', [res, Val("true", "bool")]), "bool")
+            return res
         if eq:
             r = self.rt("pys_eq", "i64", [f"i64 {sa}", f"i64 {sb}", d])
             return self.num_cmp('!=' if op == '==' else '==', Val(r, "int"), Val('0', "int"))
