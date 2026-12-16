@@ -139,27 +139,23 @@ class deque(Generic[_T]):
         """Return a shallow copy of a deque."""
         return deque.copy(self)
 
-    def count(self, x: _T) -> int:
+    def count(self, x: object) -> int:
         """Return number of occurrences of value."""
         state = self._state
         count = 0
-        one = [x]
         for i in range(len(self)):
-            one[0] = self[i]
-            if x in one:  # item == x, with CPython's identity shortcut
+            if x in (self[i],):  # item == x, with CPython's identity shortcut
                 count += 1
             if state != self._state:
                 raise RuntimeError("deque mutated during iteration")
         return count
 
-    def _find(self, x: _T, start: int, stop: int, removing: bool = False) -> int:
+    def _find(self, x: object, start: int, stop: int, removing: bool = False) -> int:
         # Read live items: callbacks may replace/reverse them without changing CPython's state.
         # index/in return a successful match before checking state; remove checks state first.
         state = self._state
-        one = [x]
         for i in range(start, stop):
-            one[0] = self[i]
-            same = x in one
+            same = x in (self[i],)
             if same and not removing:
                 return i
             if state != self._state:
@@ -170,7 +166,7 @@ class deque(Generic[_T]):
                 return i
         return -1
 
-    def index(self, x: _T, start: int = 0, stop: int = 9223372036854775807) -> int:
+    def index(self, x: object, start: int = 0, stop: int = 9223372036854775807) -> int:
         """Return first index of value.
 
         Raises ValueError if the value is not present.
@@ -199,7 +195,7 @@ class deque(Generic[_T]):
         else:
             self._right.insert(i - len(self._left), x)
 
-    def remove(self, x: _T) -> None:
+    def remove(self, x: object) -> None:
         """Remove first occurrence of value."""
         i = self._find(x, 0, len(self), True)
         if i < 0:
@@ -258,7 +254,7 @@ class deque(Generic[_T]):
     def __bool__(self) -> bool:
         return len(self._left) + len(self._right) > 0
 
-    def __contains__(self, x: _T) -> bool:
+    def __contains__(self, x: object) -> bool:
         return self._find(x, 0, len(self)) >= 0
 
     def __iter__(self) -> Iterator[_T]:

@@ -674,7 +674,8 @@ insertion/removal, indexing, containment/search, copies, comparisons, repetition
 and `reversed()`. Iteration reads live items and rejects endpoint mutations, while
 `reversed()` iterates over a snapshot; `maxlen` is writable. Rich comparisons use
 snapshots when item comparison callbacks mutate a queue. Searches (`count`, `index`,
-containment and `remove`) read live items and detect structural mutations with
+containment and `remove`) compare the live items with the original query, including an
+[`object` value](../tests/programs/inference/object_search_deque.py), and detect structural mutations with
 CPython's operation-specific errors; same-size replacements are preserved.
 `deque.copy()` and `Counter.copy()` construct the object's exact subclass and retain
 shallow element aliases; their inherited representations name that subclass. A deque's

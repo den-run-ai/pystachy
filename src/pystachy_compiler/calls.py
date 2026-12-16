@@ -15,7 +15,7 @@ from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMP
 from src.pystachy_compiler.structs import STRUCT_FNS
 from src.pystachy_compiler.syntax import Node, made_var, mk
 from src.pystachy_compiler.unions import ANNTYPES, ann_open, ann_returns, ann_site, ann_takes, field_value
-from src.pystachy_compiler.variables import inferred_container_arguments, inferred_container_default_type, inferred_container_item, inferred_container_signature
+from src.pystachy_compiler.variables import inferred_container_arguments, inferred_container_default_type, inferred_container_item, inferred_container_signature, shadowed_builtin
 from src.pystachy_compiler.utils import (
     is_clsval,
     clsof,
@@ -55,6 +55,34 @@ from src.pystachy_compiler.utils import (
     typestr,
     unopt,
 )
+
+
+def call_shadowed_builtin(self, n: Node, base: str, bad: str, want: str, resultsoft: bool) -> Val:
+    # Preserve the original call shape even for unannotated functions. Capture
+    # the callee before any argument can rebind the name, then evaluate each
+    # argument once. Nested calls must not duplicate the argument tree.
+    name = n.kids[0].s
+    attempt = f"builtin-call:{self.fnkey(self.curfn)}:{n.line}:{name}"
+    if self.is_declined(attempt):
+        return Val("", "")
+    previous = self.xtry
+    self.xtry = attempt
+    try:
+        self.gtype(name)
+        bound = self.vnode(self.load_name(name))
+        builtin = self.vnode(Val("null", f"fn[b:{base}]"))
+        args: list[Node] = []
+        for a in n.kids[1:]:
+            if a.kind == "kw":
+                args.append(mk("kw", a.s, a.line, [self.vnode(self.expr(a.kids[0], ""))]))
+            else:
+                args.append(self.vnode(self.expr(a, "")))
+        test = self.vnode(Val(bad, "bool"))
+        yes = mk("call", "", n.line, [builtin] + args)
+        no = mk("call", "", n.line, [bound] + args)
+        return self.ifexp(mk("ifexp", "", n.line, [test, yes, no]), want, resultsoft)
+    finally:
+        self.xtry = previous
 
 
 def gen_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str = "") -> Val:
@@ -116,8 +144,17 @@ def gen_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str =
     if f.kind == "name" and f.s not in self.ltype:
         self.read_ahead(f.s)
         if (f.chk or self.foreign(f.s)) and f.s in self.gflag:
-            # a call that may run before the def or class statement
+            # A builtin can supply the missing global. If the call cannot
+            # type-check for both, keep accepting the bound path as before.
             bad = self.scalar('xor', [Val(self.mload('bool', f'@g.{f.s}.def'), 'bool'), Val('true', 'bool')])
+            base = shadowed_builtin(self, f.s)
+            if base != "" and (f.s in self.mvars or f.s in self.funcs):
+                chosen = call_shadowed_builtin(self, n, base, bad, want, resultsoft)
+                if chosen.t != "":
+                    return chosen
+                # The guard below checks the original binding. Do not
+                # convert it to a saved Callable and erase parameter names.
+                f = mk("name", f.s, f.line, [])
             self.guard(bad, self.unbound(f.s))
         if self.lib_fn(f, "functools$wraps"):
             self.err("functools.wraps() is supported as the decorator of a def, @wraps(wrapped): call update_wrapper(wrapper, wrapped) to name another function")
@@ -648,40 +685,145 @@ def gen_instance_callback(self, o: Val, name: str, v: Val) -> Val:
     # it, even if that assignment stores the very same function. A saved
     # read keeps the adapter. Only a call, after its arguments, can raise.
     ci = self.classes[o.t]
-    if self.is_dc(ci.name) or not self.set_elsewhere(ci, name):
+    if self.is_dc(ci.name):
         return v
     ft, prefix = self.callback_source(ci, name)
     t = bstorage_callable(self, v.t)
+    if ft == "" or is_callable(ft) or callback_needs_env(self, ft):
+        return self.callback_dispatch(o, Val(v.v, t))
+    if not self.set_elsewhere(ci, name):
+        return v
     code = self.bound_callback_code(o.t, t, ft, prefix)
     return v if code == "null" else callable_with_env(self, o, t, code)
 
 
-def gen_bound_callback_code(self, cls: str, t: str, ft: str, prefix: str) -> str:
+def gen_callback_dispatch(self, o: Val, v: Val, equality: bool = False) -> Val:
+    # A factory or another Callable can choose among functions, builtins
+    # and bound methods at run time. The factory's body (and hence its
+    # adapters) may compile after the class. Use an unboxed dispatcher,
+    # rebuilt when new adapters appear, with one body per signature.
+    ts = [o.t, v.t]
+    prefix = "callback.eq." if equality else "callback.bind."
+    for key in self.dynfns:
+        if key.startswith(prefix) and self.dynfns[key].ptypes == ts:
+            return self.dyn_call(self.dynfns[key], [o, v])
+    f = self.dyn_dispatcher(prefix + str(len(self.dynfns)), ts, "bool" if equality else v.t, "")
+    return self.dyn_call(f, [o, v])
+
+
+def callback_needs_env(self, ft: str) -> bool:
+    if not ft.startswith("fn[c:"):
+        return False
+    c = self.closures[int(ft[5 : ft.find(":", 5)])]
+    # A nested def or lambda (new_closure) gets a fresh environment on
+    # every evaluation. Even an empty one distinguishes two functions
+    # returned by separate calls to the same factory.
+    return c.qual != c.name or len(c.caps) + len(c.defs) + len(c.iflags) != 0
+
+
+def gen_callback_body(self, o: Val, v: Val, equality: bool) -> None:
+    if equality:
+        callback_equality(self, o, v)
+        return
+    # Match the actual adapter before interpreting the environment as
+    # a particular closure. Compiling its bound call can add adapters.
+    code = Val(self.mload("%ptr", v.v), "%ptr")
+    for key in list(self.adapters):
+        if not key.endswith(" " + v.t):
+            continue
+        ft = key[: -len(v.t) - 1]
+        captured = callback_needs_env(self, ft)
+        target = self.bound_callback_code(o.t, v.t, ft, "", captured)
+        if target == "null":
+            continue
+        hit = self.label()
+        miss = self.label()
+        self.cbr(self.scalar_cmp("eq", code, Val(self.adapters[key], "%ptr")), hit, miss)
+        self.place(hit)
+        env = o
+        if captured:
+            # A saved method must keep both the receiver and this exact
+            # closure alive across subsequent class and instance stores.
+            closure = self.mload("env", self.maddr("%ptr", v.v, "1", True))
+            env = self.tuple_([o, Val(closure, ft)])
+        self.ret_(callable_with_env(self, env, v.t, target))
+        self.place(miss)
+    self.ret_(v)
+
+
+def callback_identity(self, v: Val) -> list[Val]:
+    # Reads of one receiver through a base and a subclass use separate
+    # adapters. Compare their original function, receiver and closure.
+    code = Val(self.mload("%ptr", v.v), "%ptr")
+    env = Val(self.mload("%ptr", self.maddr("%ptr", v.v, "1", True)), "%ptr")
+    pairs = {fn.f.ll: fn.f.ptypes[0] for fn in self.fns if fn.f.ll.startswith("@cv.") and fn.f.storage_callable == v.t and is_tuple(fn.f.ptypes[0])}
+    first: dict[str, str] = {}
+    parts = [Ins("phi", "%ptr", "") for i in range(3)]
+    end = self.label()
+    for key in self.adapters:
+        # bound_callback_code keys a method by its class and <source>.
+        if not key.startswith("fn[m:") or ".<" not in key or not key.endswith(">] " + v.t):
+            continue
+        source = key[key.find(".<"):]
+        ll = self.adapters[key]
+        if source not in first:
+            first[source] = ll
+        hit = self.label()
+        miss = self.label()
+        self.cbr(self.scalar_cmp("eq", code, Val(ll, "%ptr")), hit, miss)
+        self.place(hit)
+        self.incoming(parts[0], first[source], self.cur)
+        if ll in pairs:
+            # Unpack only the layout of the adapter whose address matched.
+            pair = self.cast(env, pairs[ll], "bits")
+            self.incoming(parts[1], self.tget(pair, 0).v, self.cur)
+            self.incoming(parts[2], self.tget(pair, 1).v, self.cur)
+        else:
+            self.incoming(parts[1], env.v, self.cur)
+            self.incoming(parts[2], "null", self.cur)
+        self.br(end)
+        self.place(miss)
+    self.incoming(parts[0], code.v, self.cur)
+    self.incoming(parts[1], env.v, self.cur)
+    self.incoming(parts[2], "null", self.cur)
+    self.br(end)
+    self.place(end)
+    return [Val(self.phi(ph), "%ptr") for ph in parts]
+
+
+def callback_equality(self, a: Val, b: Val) -> None:
+    x = callback_identity(self, a)
+    y = callback_identity(self, b)
+    same = [Val(self.scalar_cmp("eq", x[i], y[i]), "bool") for i in range(3)]
+    pair = Val(self.scalar("and", same[:2]), "bool")
+    self.ret_(Val(self.scalar("and", [pair, same[2]]), "bool"))
+
+
+def gen_bound_callback_code(self, cls: str, t: str, ft: str, prefix: str, captured: bool = False) -> str:
     # A mutable class variable keeps this code alongside its ordinary Callable.
     # Builtins and callbacks already bound to an object keep their original env.
     given = len(targs(t))  # receiver plus each argument of the Callable
     offset = 0
-    needs_env = False
     if ft.startswith("fn[f:") and owner(ft[5:-1]) not in STANDINS:
         f = self.funcs[ft[5:-1]]
     elif ft.startswith("fn[c:"):
         c = self.closures[int(ft[5 : ft.find(":", 5)])]
         f = c.f
         offset = 1
-        needs_env = len(c.caps) + len(c.defs) + len(c.iflags) != 0
     else:
         return "null"
     if f.vartup != "":
         return "null"  # (the tuple annotation adds arity checks absent in CPython)
     # Aliases of the same function bound to one object compare equal.
     key = f"fn[m:{cls}.<{ft[3:-1]}>] " + t
+    # A closure needing its own env uses a pair even when calling
+    # it will raise. Its identity is observable before the call.
+    if not captured and callback_needs_env(self, ft):
+        return "null"
+    env = self.ctype("tuple", [cls, ft]) if captured else cls
     error = self.arity_error(f, given + offset, [])
     if error != "":
-        return "null" if self.bound("TypeError") else callable_adapter(self, cls, t, key, prefix + error)
-    # Defaults or *args can make both calls valid. The adapter's env is
-    # the receiver, so a closure needing its own env cannot use this path.
-    if needs_env:
-        return "null"
+        return "null" if self.bound("TypeError") else callable_adapter(self, env, t, key, prefix + error)
     if key in self.adapters:
         return self.adapters[key]
     # An instance may always overwrite this field before reading it. A
@@ -695,7 +837,7 @@ def gen_bound_callback_code(self, cls: str, t: str, ft: str, prefix: str) -> str
     declined = dict(self.newx)
     self.xtry = attempt
     try:
-        code = callable_adapter(self, cls, t, key, "", ft)
+        code = callable_adapter(self, env, t, key, "", ft)
         if self.newhints != hints:
             self.err("binding a class callback requires additional inference")
     except Rejoin as retry:
@@ -714,12 +856,20 @@ def gen_bind_callback(self, o: Val, t: str, own: str, code: str, raw: str) -> st
     # instance assignment can change which function an earlier read saved.
     if code == "null":
         return raw
-    plain = self.scalar("or", [Val(own, "bool"), self.ptr_cmp("==", Val(code, RTPTR), Val("null", "None"))])
+    plain = self.scalar("or", [Val(own, "bool"), self.ptr_cmp("==", Val(raw, t), Val("null", "None"))])
     ph = Ins("phi", t, "")
     self.incoming(ph, raw, self.cur)
+    check = self.label()
+    indirect = self.label()
     hit = self.label()
     end = self.label()
-    self.cbr(plain, end, hit)
+    self.cbr(plain, end, check)
+    self.place(check)
+    self.cbr(self.ptr_cmp("==", Val(code, RTPTR), Val("null", "None")).v, indirect, hit)
+    self.place(indirect)
+    resolved = self.callback_dispatch(o, Val(raw, t))
+    self.incoming(ph, resolved.v, self.cur)
+    self.br(end)
     self.place(hit)
     bound = callable_with_env(self, o, t, code)
     self.incoming(ph, bound.v, self.cur)
@@ -797,7 +947,14 @@ def callable_adapter(self, ft: str, t: str, key: str, error: str, target: str = 
     f.mod = self.curfn.mod
     args = [mk("name", p, line, []) for p in f.params]
     if target != "":
-        args = [self.vnode(Val("null", target))] + args
+        if is_tuple(ft):
+            # The environment is (receiver, closure). Pass the closure's
+            # original env, followed by the receiver and explicit arguments.
+            receiver = mk("index", "", line, [args[0], mk("int", "0", line, [])])
+            closure = mk("index", "", line, [args[0], mk("int", "1", line, [])])
+            args = [closure, receiver] + args[1:]
+        else:
+            args = [self.vnode(Val("null", target))] + args
     call = mk("call", "", line, args)
     body = [mk("return", "", line, [call]) if ts[0] != "None" else mk("expr", "", line, [call])]
     if error != "":

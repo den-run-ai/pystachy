@@ -566,6 +566,8 @@ from src.pystachy_compiler.builtins import (
 from src.pystachy_compiler.calls import (
     gen_adapter as calls_adapter,
     gen_instance_callback as calls_instance_callback,
+    gen_callback_dispatch as calls_callback_dispatch,
+    gen_callback_body as calls_callback_body,
     gen_bound_callback_code as calls_bound_callback_code,
     gen_bind_callback as calls_bind_callback,
     gen_method_family as calls_method_family,
@@ -4215,8 +4217,8 @@ class Gen:
     def none_values(self, st: Node, name: str, out: list[Node]) -> None:
         return variables_none_values(self, st, name, out)
 
-    def read(self, n: Node) -> Val:
-        return variables_read(self, n)
+    def read(self, n: Node, want: str = "") -> Val:
+        return variables_read(self, n, want)
 
     def modchk(self, n: Node) -> None:
         return variables_modchk(self, n)
@@ -5129,8 +5131,8 @@ class Gen:
     def exc_match(self, e: Val, names: str) -> str:
         return exceptions_exc_match(self, e, names)
 
-    def unbind(self, name: str) -> None:
-        return exceptions_unbind(self, name)
+    def unbind(self, x: Exit) -> None:
+        return exceptions_unbind(self, x)
 
     def exc_args(self, e: Node) -> list[Node]:
         return exceptions_exc_args(self, e)
@@ -6046,8 +6048,14 @@ class Gen:
     def instance_callback(self, o: Val, name: str, v: Val) -> Val:
         return calls_instance_callback(self, o, name, v)
 
-    def bound_callback_code(self, cls: str, t: str, ft: str, prefix: str) -> str:
-        return calls_bound_callback_code(self, cls, t, ft, prefix)
+    def callback_dispatch(self, o: Val, v: Val, equality: bool = False) -> Val:
+        return calls_callback_dispatch(self, o, v, equality)
+
+    def callback_body(self, o: Val, v: Val, equality: bool) -> None:
+        return calls_callback_body(self, o, v, equality)
+
+    def bound_callback_code(self, cls: str, t: str, ft: str, prefix: str, captured: bool = False) -> str:
+        return calls_bound_callback_code(self, cls, t, ft, prefix, captured)
 
     def bind_callback(self, o: Val, t: str, own: str, code: str, raw: str) -> str:
         return calls_bind_callback(self, o, t, own, code, raw)
