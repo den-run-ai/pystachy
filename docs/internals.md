@@ -521,7 +521,9 @@ A directly emitted WebAssembly program has no return addresses or DWARF. Its Nod
 the engine's stack instead: a raise of a new exception asks it to keep the stack, and the
 report asks for the program's frames, each as the module offset of its call. The emitter's
 `pystachy.lines` section maps those offsets to lines and functions ([wasm/README.md](../wasm/README.md)).
-LLVM-built WebAssembly commands and the Wasmtime host print the last line alone.
+The Wasmtime host reads the frames of an uncaught throw in a module of its own: up to 20 Wasm
+frames, about a dozen of them the program's.
+LLVM-built WebAssembly commands print the last line alone.
 
 Handlers match exception classes and rethrow unmatched exceptions. `finally` and `with`
 cleanup run on the relevant normal and exceptional exits. Nested `finally` handling avoids
