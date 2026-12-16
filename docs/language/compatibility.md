@@ -831,7 +831,7 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
   [builtin method](typing.md#protocols-and-stored-interfaces), orderings, dict keys,
   set elements, list searches and sorts,
   `id()`, `type()` and reflection of protocol values, `isinstance()` of one with a builtin
-  type or a local that holds a class, and `==` or `!=` where two implementations' classes do
+  type or a tuple containing a local class value, and `==` or `!=` where two implementations' classes do
   not compare; a call through the protocol class (`P.m(p)`); a method implemented by a
   callable field, a property or `__getattr__` where a call through the protocol passes a star
   or an argument other than a constant or a bound variable that no inner function assigns
