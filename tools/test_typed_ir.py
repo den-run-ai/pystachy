@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src.pystachy_compiler import diagnostics
+from src.pystachy_compiler import diagnostics, expressions
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.ir import IFn, Ins, Val, Values
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
@@ -660,15 +660,25 @@ class TypedIRTests(unittest.TestCase):
             with self.subTest(alias=alias):
                 g = Gen()
                 v = Val("%a0", "tuple[int,str]")
-                g.tstore(v, 0, "%a1")
+                g.tstore(v, 0, "%a1", targs(v.t))
                 if alias:
-                    g.tstore(Val("%a2", v.t), 0, "%a3")
+                    g.tstore(Val("%a2", v.t), 0, "%a3", targs(v.t))
                 value = g.tget(v, 0)
                 again = g.tget(v, 0)
                 g.fn.n = g.n
                 vs = Values(g.fn, {"entry": []})
                 self.assertEqual(g.canon(vs, value.v), value.v if alias else "%a1")
                 self.assertEqual(g.canon(vs, again.v), g.canon(vs, value.v))
+
+    def test_tuple_stores_share_the_parsed_layout(self):
+        for make in (Gen.tuple_, Gen.stack_tuple):
+            with self.subTest(make=make.__name__):
+                g = Gen()
+                vals = [Val(f"%a{i}", "int") for i in range(64)]
+                with patch.object(expressions, "targs", wraps=targs) as parse:
+                    value = make(g, vals)
+                self.assertEqual(targs(value.t), ["int"] * len(vals))
+                self.assertLessEqual(parse.call_count, 1)
 
     def test_sources_build_typed_tuple_reads_and_heap_and_stack_stores(self):
         root = Path(__file__).resolve().parent.parent / "tests"

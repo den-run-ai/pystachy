@@ -5674,11 +5674,11 @@ class Gen:
     def tget(self, v: Val, i: int) -> Val:
         return expressions_tget(self, v, i)
 
-    def tstore(self, v: Val, index: int, slot: str) -> None:
-        expressions_tstore(self, v, index, slot)
+    def tstore(self, v: Val, index: int, slot: str, ts: list[str]) -> None:
+        expressions_tstore(self, v, index, slot, ts)
 
-    def tput(self, v: Val, index: int, x: Val) -> None:
-        expressions_tput(self, v, index, x)
+    def tput(self, v: Val, index: int, x: Val, ts: list[str]) -> None:
+        expressions_tput(self, v, index, x, ts)
 
     def tslot(self, v: Val, k: int) -> Val:
         return expressions_tslot(self, v, k)

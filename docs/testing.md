@@ -984,8 +984,9 @@ seconds there are informational; measure timings with `-j 1`.
 The `contracts` group runs its steps in three phases (`tests/verify.sh`'s `contracts_*` lanes), after
 one runtime build per compiler so that each step finds the warm cache it found when the steps ran
 one after another: `check-ir` and `rt-abi`, which use every CPU; `compile-limits` beside one lane
-only, since its compilers must stay under ten CPU seconds (the hosted one takes about eight on CI,
-and a busy sibling thread of CI's two-thread cores would add to that); then four lanes at once.
+only, since each compiler invocation must stay under ten CPU seconds and a busy sibling thread
+can add to CPU time. `compile-limits.log` records user and system CPU time together for each
+invocation, including failures. The last phase runs four lanes at once.
 `contracts_d` runs `aot-dead-code` after `jit-dead-code`; both report through the aggregate gate. A
 shell's background job starts with SIGINT and SIGQUIT ignored, so the steps whose programs take
 SIGINT (`ffi`, `select-io`) are in the shell's own lane, `contracts_fg`. Each lane keeps its
