@@ -516,13 +516,6 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
                 self.llvm.entries = True
             elif i.s == "recursion.resume":
                 self.llvm.resumes_counted = True
-    elif op == "rt" and i.s == "eq" and i.x == "s" and not self.rtmode and (i.a[0].v in self.llvm.function.strconsts or i.a[1].v in self.llvm.function.strconsts):
-        # str == str against a str constant (packed in this function before, as gen_cmp3 packs
-        # it): pys.streq, which LLVM inlines, finds most such strs unequal by their lengths
-        # without calling pys_eq. The typed IR keeps the call, which charslots may rewrite
-        c = self.invoke(f"call i64 @pys.streq(i64 {i.a[0].v}, i64 {i.a[1].v}, ptr {i.a[2].v})", i)
-        o.append(f"  {tmpname(i.r[0])} = {c}")
-        self.llvm.streq = True
     elif op == "rt":
         f = self.rtfns[i.s]
         if i.k > 0 and ((i.s == "list.new" and atomic_list(self.holes[i.k])) or (i.s == "dict.new" and atomic_dict(self.holes[i.k]))):
@@ -537,7 +530,15 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
             # as Gen.key_kinds resolved it
             h = self.holes[i.k]
             vs[0] = f"i64 {self.keykinds[h] if h != '' else '0'}"
-        c = self.invoke(f"call {ll[0]} @{f.sym}({', '.join(vs)})", i)
+        sym = f.sym
+        if i.s == "eq" and i.x == "s" and not self.rtmode and (i.a[0].v in self.llvm.function.strconsts or i.a[1].v in self.llvm.function.strconsts):
+            # str == str against a str constant (packed in this function before, as gen_cmp3 packs
+            # it): pys.streq (lower_module's streq_ir), which LLVM's inliners take, finds most such
+            # strs unequal by their lengths without calling pys_eq. The typed IR keeps the call,
+            # which charslots may rewrite
+            sym = "pys.streq"
+            self.llvm.streq = True
+        c = self.invoke(f"call {ll[0]} @{sym}({', '.join(vs)})", i)
         o.append("  " + c if ll[0] == "void" else f"  {tmpname(i.r[0])} = {c}")
     elif op == "call" and i.s in self.rdpass and fn.f.ll in self.rdpass:
         # (closed recursion: a call within the cycle gives the callee's body this function's depth)
