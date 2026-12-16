@@ -8,6 +8,7 @@ that fits, so equal values have one representation. See docs/python-int.md.
 """
 from __future__ import annotations
 from src.pystachy_compiler.analysis import first_use, local_names
+from src.pystachy_compiler.builtin_bases import bfamily_held
 from src.pystachy_compiler.diagnostics import LINES, dynamic_program, int_file, int_lists, int_span
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import FnInfo
@@ -856,6 +857,7 @@ def gen_big_key(self, k: Val) -> Val:
 def gen_dict_put(self, d: Val, k: Val, ks: str, v: Val, kv: list[str]) -> None:
     # d[k] = v of dict d, of key and value types kv, k and v coerced (key_coerce, list_coerce), ks
     # k's slot (key_slot): a promoting int key by its entry, which pys_dict_big_put finds or adds
+    v = bfamily_held(self, v, targs(d.t)[1]) if is_dict(d.t) else v
     if k.t == BIG:
         self.dict_store(d.v, "", v, kv, self.big_key_entry(d, k, "pys_dict_big_put"))
     else:
@@ -1023,6 +1025,7 @@ def gen_dict_store(self, d: str, key: str, v: Val, kv: list[str], e: str = "") -
     # entry_set writes, where a lookup has found it), v coerced (list_coerce): a promoting int
     # into a dict of ints (dict_int) as pys_dict_set_big stores it, past 64 bits as TSLOT_BIG and
     # its Mpz
+    v = bfamily_held(self, v, kv[1])
     if v.t == BIG and kv[1] == "int" and int_lists():
         b = [f"i64 {self.big_lo(v).v}", f"ptr {self.big_hi(v).v}"]
         if e != "":

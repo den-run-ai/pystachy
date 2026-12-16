@@ -122,6 +122,7 @@ class Exit:
         self.v = v
         self.handler = handler
         self.name = ""
+        self.imported = ""  # a module import shadowed by the handler's as name
         self.body: list[Node] = []
         self.nloops = 0
         self.nexcs = 0

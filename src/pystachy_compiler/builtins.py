@@ -853,11 +853,11 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             # A local class object can shadow a class. Read the whole tuple in order here,
             # before isinst_reads could read a global class in its place.
             return class_tuple_isinst(self, v, args[1], self.knownobj(args[0]))
+        if self.is_iface(unopt(v.t)):
+            return self.iface_isinst(v, args[1])  # (by its object's class: interfaces.py)
         self.isinst_reads(args[1])
         if v.t == "dyn":
             return self.dyn_isinst(v, args[1])  # (by its box's type: dynamic.py)
-        if self.is_iface(unopt(v.t)):
-            return self.iface_isinst(v, args[1])  # (by its object's class: interfaces.py)
         if (v.t == "exc" or (v.t in self.classes and self.classes[v.t].exc != "")) and self.exc_classes(args[1]):
             return self.exc_isinst(v, args[1])
         if v.t == "opt[exc]" and self.exc_classes(args[1]):
@@ -1064,7 +1064,7 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         self.appending = True  # (len() of a str that str_append owns keeps it owned: it loads the length alone)
         vals = [self.read(args[0])]
         self.appending = False
-    elif self.rtmode and name in ("_rt.get", "_rt.set", "_rt.getp", "_rt.setp", "_rt.field", "_rt.sizeof", "_rt.local", "_rt.static", "_rt.fn"):
+    elif self.rtmode and name in ("_rt.get", "_rt.set", "_rt.getp", "_rt.setp", "_rt.field", "_rt.sizeof", "_rt.local", "_rt.static", "_rt.const", "_rt.fn"):
         # (a record or its field, a static or a function, named by a literal that only the compiler
         # reads: no constant is made)
         vals = [Val("@rec." + a.s, "str") if a.kind == "str" else self.expr(a, "") for a in args if a.kind != "kw"]
@@ -4015,6 +4015,13 @@ def gen_dict_pairs(self, v: Val, want: str, found: str = "") -> Val:
         item = made_var("__item", self.line)
         v = self.listcomp(mk("listcomp", "", self.line, [mk("name", "__item", self.line, []), item, self.vnode(v)]), "list[tuple[dyn,dyn]]")
         kv = ["dyn", "dyn"]
+    held = targs(self.ctype("dict", kv))[1]
+    if held != kv[1] and bfamily(self, held) != "":
+        # (values that every dict of them holds as the family of a list/dict and its subclasses,
+        # declarations.bfamily_item, where the pairs hold the builtin type: each boxed as it is
+        # inserted, in the pairs' order, as a comprehension inserts them)
+        pair = mk("tuple", "", self.line, [made_var("__pys_pair_key", self.line), made_var("__pys_pair_value", self.line)])
+        return self.expr(mk("dictcomp", "", self.line, [mk("listcomp", "", self.line, [pair, pair, self.vnode(v)])]), self.ctype("dict", kv))
     d = self.rt("pys_dict_new_atomic" if atomic_dict(self.ctype("dict", kv)) else "pys_dict_new", "ptr", [f"i64 {self.key_kind(kv[0], True)}", "i64 0"], t=self.ctype("dict", kv))
     self.update_pairs(d, v, kv)  # (their promoting ints: bigints.py)
     return Val(d, self.ctype("dict", kv))

@@ -153,10 +153,10 @@ BUG_ONLY = ("IndexError: string index out of range", "IndexError: compare out of
 # for a compiler bug, which no program reaches: runtime.c's opt_in) and the allocator (A), which I
 # does not look into; gc_seg and gc_find read its page map for the
 # header of the object that holds a str (pys_str_iadd's: its room, which a collection may
-# trim, and the mark that its copy writes), which no str's value depends on; atomic_items
+# trim, and the mark that its copy writes), which no str's value depends on; heap_atomic
 # reads the kind of a list's item array (scanned or not), which is fixed when the array is made
 END = RAISES | {"oom", "opt_in_trap"}
-ALLOC = {"gc_slow", "gc_raw", "pys_alloc", "pys_alloc_atomic", "pys_new", "pys_gc_slow", "gc_seg", "gc_find", "atomic_items"}
+ALLOC = {"gc_slow", "gc_raw", "pys_alloc", "pys_alloc_atomic", "pys_new", "pys_gc_slow", "gc_seg", "gc_find", "heap_atomic"}
 # a collection, which A stands for: the allocator's (gc_slow), or pys_track's for the Python object
 # it counts as allocated
 COLLECTS = {"gc_slow", "collect"}
@@ -171,7 +171,7 @@ PURE_C = set("""sqrt sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh
 HOOKS = {"std_hook", "in_hook"}
 # and those that only read the memory their pointer arguments point to
 READS_ONLY = set("""memcmp bcmp memchr memmem strlen strchr strstr strcmp strncasecmp strtod __isoc23_strtol
-    __isoc23_strtoll fwrite fputs fprintf snprintf sprintf vsnprintf write fileno""".split()) | HOOKS
+    __isoc23_strtoll fwrite fputs fprintf snprintf sprintf vsnprintf write writev fileno""".split()) | HOOKS
 # runtime statics that keep no state from one call to the next: the cache of one-character
 # strings (immutable, made on first use), the scratch buffers of round(x, n), and the C locale that
 # float text uses once CPython or a C library shares the process (c_num: the text is the same),

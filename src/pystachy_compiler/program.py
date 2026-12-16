@@ -1134,7 +1134,7 @@ def static_maybe(t: Node) -> bool:
         return static_maybe(t.kids[0])
     if k == "boolop":
         return static_maybe(t.kids[0]) or static_maybe(t.kids[1])
-    if k == "name" or k == "matchseq" or k == "matchclass" or k == "True" or k == "False" or k == "None" or k == "int" or k == "str":
+    if k == "name" or k == "matchseq" or k == "matchclass" or k == "matchmap" or k == "matchkey" or k == "True" or k == "False" or k == "None" or k == "int" or k == "str":
         return True
     if k == "call" and len(t.kids) > 0 and t.kids[0].kind == "name":
         f = t.kids[0].s
@@ -2762,7 +2762,8 @@ def gen_admission_back(self, line: int, writes: int, reads: list[int]) -> None:
     # gen_ann; reads[3], its size there), the interfaces of bindings that its annotations made
     # (iface_of: reads[4], ifmade's size there; their classes go with the classes below), and
     # its fields as a new Gen has them, as nothing before admission writes these (templates under
-    # ordinary classes, tbases, included: subclass_problem's template_under). It keeps
+    # ordinary classes, tbases, included: subclass_problem's template_under; the builtin
+    # subclasses' bases, bsub, with the classes they are of, bsubn). It keeps
     # hierarchies and admitted_named, which it added to. tools/compiler_state_backout.py --admit
     # --state checks over the corpus that this is everything admission changes
     undo_writes_to(writes)
@@ -2789,6 +2790,7 @@ def gen_admission_back(self, line: int, writes: int, reads: list[int]) -> None:
     self.unsupported = {}
     self.deferred_hierarchies = {}
     self.bsubn = {}
+    self.bsub = {}  # (the bases typed of bsubn's classes, provisional where a base was being typed: gen_bbase)
     self.genargs = {}
     self.hasfrozen = False
     self.ntag = 0

@@ -674,7 +674,8 @@ insertion/removal, indexing, containment/search, copies, comparisons, repetition
 and `reversed()`. Iteration reads live items and rejects endpoint mutations, while
 `reversed()` iterates over a snapshot; `maxlen` is writable. Rich comparisons use
 snapshots when item comparison callbacks mutate a queue. Searches (`count`, `index`,
-containment and `remove`) read live items and detect structural mutations with
+containment and `remove`) compare the live items with the original query, including an
+[`object` value](../tests/programs/inference/object_search_deque.py), and detect structural mutations with
 CPython's operation-specific errors; same-size replacements are preserved.
 `deque.copy()` and `Counter.copy()` construct the object's exact subclass and retain
 shallow element aliases; their inherited representations name that subclass. A deque's
@@ -1745,8 +1746,11 @@ decoding or newline translation:
 - A buffered file's writes reach the OS when CPython's do (its buffer has `st_blksize` bytes, or
   those of `buffering=`), and its reads and writes are at its position. `truncate()` discards
   read-ahead and cached position state, so reads see the file as it now is, including after a
-  seek into a partial final buffer. A failed seek preserves the logical position
-  ([truncate test](../tests/programs/io/bfile_truncate_read.py),
+  seek into a partial final buffer. A failed seek preserves the logical position.
+  After a seek in append mode, `tell()` counts buffered bytes from that position
+  until a flush appends them ([append test](../tests/programs/io/bfile_append_tell.py),
+  [append and truncate](../tests/programs/io/bfile_append_truncate.py),
+  [truncate test](../tests/programs/io/bfile_truncate_read.py),
   [position test](../tests/programs/io/bfile_stdio_sync.py)).
   A `FileIO`'s `read(n)` is one read of the OS, which a pipe or a terminal may end short
   ([test](../tests/programs/io/bfile_fifo_raw.py)), and a read error raises CPython's `OSError`
@@ -1776,9 +1780,11 @@ and `typing.BinaryIO`. Deviations:
 - `open()` of a binary mode that the program computes (`open(p, mode)`) makes a text file here,
   whose open raises `NotImplementedError`, as the file's class must be known as the program
   compiles ([test](../tests/deviations/bfile_mode_computed.py)).
-- In a file opened `a+b`, a write is at the file's end at once, as the OS appends it, so `tell()`
-  and reads before the next flush show the file as it will be. CPython's `BufferedRandom` keeps
-  the write in its buffer at the position where it was made until it flushes it
+- In a file opened `a+b`, a seek or a switch back to reading can flush
+  pending writes to the end of the file, even for a zero-length read.
+  CPython's `BufferedRandom` can read or seek within its buffer and see
+  those writes at their original positions. The difference can affect the
+  read result, the position and the bytes appended by a later write
   ([test](../tests/deviations/bfile_append_buffer.py)).
 
 ### Path modules

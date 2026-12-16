@@ -178,6 +178,16 @@ launches.
 They use deterministic operation or allocation limits where possible; shared CI runners do
 not gate on benchmark speed.
 
+On Linux, `python3 tools/jit_unwind_stress.py --rounds 16` replays the three programs
+from [#1924](https://github.com/den-run-ai/pystachy/issues/1924) under LLJIT, each in 16
+fresh processes and 16 more with program GC stress. It disables the program cache,
+checks that the JIT runner generated code and compares stdout, exit status and all
+non-timing stderr with the CPython recordings. CI runs this after `opt-off-1` on x86-64
+and ARM64 with normal optimizations. Code PRs run two rounds after `safety-1` on x86-64.
+The log gives failures per program and GC setting and the first mismatch for each.
+The simulated unwinder failures in `tools/test_unwind_stop.py` run in Lint on x86-64
+and after `opt-off-2` on ARM64.
+
 `make python-int-gate` enforces the reviewed promoting-int compatibility baseline across
 `tests/programs/`: a fresh pinned-CPython oracle and both JIT and AOT for each entry module
 with `# pystachy: python-int`. Its manifest, `tools/python_int_optin_exceptions.json`, names
@@ -984,8 +994,9 @@ seconds there are informational; measure timings with `-j 1`.
 The `contracts` group runs its steps in three phases (`tests/verify.sh`'s `contracts_*` lanes), after
 one runtime build per compiler so that each step finds the warm cache it found when the steps ran
 one after another: `check-ir` and `rt-abi`, which use every CPU; `compile-limits` beside one lane
-only, since its compilers must stay under ten CPU seconds (the hosted one takes about eight on CI,
-and a busy sibling thread of CI's two-thread cores would add to that); then four lanes at once.
+only, since each compiler invocation must stay under ten CPU seconds and a busy sibling thread
+can add to CPU time. `compile-limits.log` records user and system CPU time together for each
+invocation, including failures. The last phase runs four lanes at once.
 `contracts_d` runs `aot-dead-code` after `jit-dead-code`; both report through the aggregate gate. A
 shell's background job starts with SIGINT and SIGQUIT ignored, so the steps whose programs take
 SIGINT (`ffi`, `select-io`) are in the shell's own lane, `contracts_fg`. Each lane keeps its

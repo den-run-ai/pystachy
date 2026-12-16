@@ -93,10 +93,11 @@ DYN = "# pystachy: dynamic-any\n"
 # repr's and float comparison's mpz code, a dict's and a set's lookups of such a key, the
 # comparisons of promoting ints in containers and tuples, the small-int boxes of identities, and
 # the list code that keeps a companion in step: an append's, a copy's, and an emptied list's
-# (f.list_append_boxed and f.list_identity_slow are runtime.py's, whose own functions have that prefix)
+# (f.list_append_boxed and f.list_identity_slow are runtime.py's, whose own functions have that
+# prefix, and so are the companions' sentinels, its constants: rt.const.)
 OPT_IN_ONLY = ["mpz_digits", "pys_rt_mpz_cmp_float", "f.big_eq", "pys_rt_digits_deep", "pys_rt_dbfind", "f.set_big_find", "f.jeq", "smallint",
-               "f.list_append_boxed", "f.list_identity_slow", "empty_identity_int", "empty_identity_float",
-               "empty_identity_big"]
+               "f.list_append_boxed", "f.list_identity_slow", "rt.const.empty_identity_int", "rt.const.empty_identity_float",
+               "rt.const.empty_identity_big"]
 # the stores of -O2's pys_list_set (PROGRAM's xs[-1] = 2): the item's, and an opt-in program's
 # companion entry and pending mark
 LIST_SET = re.compile(r"^define [^\n]*@pys_list_set\(.*?^}$", re.M | re.S)

@@ -43,15 +43,13 @@ From a source checkout, use `./pystachy` after `make`, or replace `pystachy` wit
 
 ## Try an unsupported construct
 
-Sequence, class and literal `match` patterns are supported. A mapping pattern still
-needs an ordinary conditional. Insert this unsupported mapping pattern after the
-definition:
+Pystachy compiles code that is known before the program runs; `eval()` of a string
+is not supported. Change the function to return `eval("0")` when `n` is zero:
 
 ```python
 def sum_squares(n: int) -> int:
-    match {"n": n}:
-        case {"n": 0}:
-            return 0
+    if n == 0:
+        return eval("0")
     total = 0
     for i in range(n):
         total += i * i
@@ -64,11 +62,11 @@ print(sum_squares(10))
 CPython still prints `285`. `pystachy run squares.py` rejects this program:
 
 ```text
-squares.py:3: error: mapping patterns are not supported
+squares.py:3: error: unsupported call eval(str)
 ```
 
-The diagnostic identifies the source file, line and unsupported construct. Replace
-the three-line `match` block with a supported conditional:
+The diagnostic identifies the source file, line and unsupported construct. Return the
+value itself instead:
 
 ```python
     if n == 0:

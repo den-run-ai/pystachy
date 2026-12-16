@@ -1,0 +1,6 @@
+-7 7 -9
+minus() takes 0 positional arguments but 1 was given
+argument
+negate() takes 1 positional argument but 2 were given
+make.<locals>.inner() takes 0 positional arguments but 1 was given
+[exit 0]

@@ -498,19 +498,37 @@ frames below its handler. The runtime and the compiler's wrappers have no lines 
 frames. Chained exceptions' tracebacks, CPython's `~^` markers, JIT code, macOS and
 `PYSTACHY_DEBUG_LINES=0` print the last line alone.
 
-On 64-bit Linux with glibc, an exception's forced unwind that stops before the stack's end is
-reported before its last line, as `pystachy: internal error: an exception's unwinding stopped short`
-with where it stopped and where a second walk stops (#1924).
-libgcc ends a walk at a frame that no FDE covers as it ends one at the stack's end, so a `try`
-past that frame would not catch the exception; the program then ends as before. Only libgcc's
-walks are checked: LLVM's libunwind and the nongnu one end the stack's walk with another reason
-code, and musl's C library has almost no FDEs, so its walks would stop in their first frames.
+On 64-bit Linux with glibc, an exception's forced unwind that ends without a handler is checked
+before its last line is reported (#1924), and the program then ends as before:
+
+- **Stopped short.** libgcc ends a walk at a frame that no FDE covers as it ends one at the
+  stack's end, so a `try` past that frame would not catch the exception. The report
+  (`an exception's unwinding stopped short`) gives where the walk stopped and where a second
+  walk stops.
+- **Failed.** A walk that libgcc gives up (`an exception's unwinding failed`) is reported with
+  the last frame it passed, and with the frame whose LSDA `pys_personality` could not read, if
+  that was the cause.
+- **Passed a handler.** A walk that reaches the stack's end is repeated as a forced unwind of
+  another exception class, whose landing pads `pys_personality` notes but does not take. A pad
+  found there is one the first walk passed (`an exception's unwinding reached the stack's end
+  ... past a handler`). This costs one more walk per exception that nothing catches.
+
+Each report gives the reason code that the walk's end implies: 5 (`_URC_END_OF_STACK`) where
+the stop function saw the end, 2 (`_URC_FATAL_PHASE2_ERROR`) elsewhere. Where
+`_Unwind_ForcedUnwind` returned another value, the report gives that value too, as AArch64's
+libgcc 14 returns part of the exception's address instead (GCC PR target/114843).
+
+Only libgcc's walks are checked. LLVM's libunwind and the nongnu one end the stack's walk with
+another reason code, and musl's C library has almost no FDEs, so its walks would stop in their
+first frames.
 
 A directly emitted WebAssembly program has no return addresses or DWARF. Its Node host reads
 the engine's stack instead: a raise of a new exception asks it to keep the stack, and the
 report asks for the program's frames, each as the module offset of its call. The emitter's
 `pystachy.lines` section maps those offsets to lines and functions ([wasm/README.md](../wasm/README.md)).
-LLVM-built WebAssembly commands and the Wasmtime host print the last line alone.
+The Wasmtime host reads the frames of an uncaught throw in a module of its own: up to 20 Wasm
+frames, about a dozen of them the program's.
+LLVM-built WebAssembly commands print the last line alone.
 
 Handlers match exception classes and rethrow unmatched exceptions. `finally` and `with`
 cleanup run on the relevant normal and exceptional exits. Nested `finally` handling avoids

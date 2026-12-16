@@ -1,0 +1,13 @@
+explicit 'NoneType' object is not callable
+implicit unhashable type: 'list'
+explicit 'NoneType' object is not callable
+implicit unhashable type: 'dict'
+explicit 'NoneType' object is not callable
+implicit unhashable type: 'set'
+explicit -558064481276695278
+implicit -558064481276695278
+explicit -6644214454873602895
+implicit -6644214454873602895
+explicit -1
+implicit -2
+[exit 0]
