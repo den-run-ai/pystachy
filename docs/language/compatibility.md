@@ -331,8 +331,10 @@ or generator/async initializers retain eager formatting
 - **Unbound globals that shadow builtin functions** fall back to the builtin for
   [calls](../../tests/programs/language/unbound_builtin_except.py) that compile for both
   bindings and [saved reads](../../tests/programs/language/unbound_builtin_if.py) with a
-  shared `Callable` annotation. For an inferred function value or incompatible signatures, an
-  unbound read can still raise `NameError`
+  shared `Callable` annotation. A [single-assignment alias](../../tests/programs/language/unbound_builtin_saved.py)
+  can infer that signature from direct positional calls in the same scope with scalar
+  literals or unchanged parameters. Other inferred function values and incompatible
+  signatures can still raise `NameError` on an unbound read
   ([#1512](https://github.com/den-run-ai/pystachy/issues/1512)).
 - **Star imports** check the live `__all__` for ordinary module variables named by
   literal string lists assigned or extended with `+=`, `append()` or `extend()` in
