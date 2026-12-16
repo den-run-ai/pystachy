@@ -16,11 +16,11 @@ on:
         default: 'off'
         options: ['off', verify, publish]
       npm:
-        description: 'Verify or publish the code mode npm package from an existing GitHub release'
+        description: 'Verify, stage or publish the code mode npm package from an existing GitHub release'
         required: true
         type: choice
         default: 'off'
-        options: ['off', verify, publish]
+        options: ['off', verify, stage, publish]
 
 concurrency:
   group: release-${{ inputs.version || github.ref_name }}
@@ -139,7 +139,9 @@ jobs:
   # The code mode package that main's CI built and tested at the release commit, checked again
   # as npm installs it; only the separate publish job can reach the npm token.
   npm-build:
-    if: github.event_name == 'workflow_dispatch' && (inputs.npm == 'verify' || inputs.npm == 'publish')
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.npm == 'verify' || inputs.npm == 'stage' || inputs.npm == 'publish')
     name: Verify the code mode npm package
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -217,9 +219,9 @@ jobs:
           retention-days: 14
 
   npm-publish:
-    if: inputs.npm == 'publish'
+    if: inputs.npm == 'stage' || inputs.npm == 'publish'
     needs: npm-build
-    name: Publish the verified package to npm
+    name: ${{ inputs.npm == 'stage' && 'Stage' || 'Publish' }} the verified package on npm
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
@@ -238,19 +240,44 @@ jobs:
       - name: Verify the exact tarball tested by this run
         working-directory: npm
         run: sha256sum --check SHA256SUMS
-      - name: Publish it with provenance under its dist-tag
+      # Staging needs Node >=22.14 and npm >=11.15. Keep the runner's CLI for direct publishing.
+      - name: Install the staging CLI
+        if: inputs.npm == 'stage'
+        run: |
+          node -e 'const [major, minor] = process.versions.node.split(".").map(Number);
+            if (major < 22 || (major === 22 && minor < 14)) throw new Error("Node " + process.version + " is older than 22.14.0");'
+          npm install --prefix "$RUNNER_TEMP/stage-cli" --ignore-scripts --no-audit --no-fund npm@11.21.3
+          echo "$RUNNER_TEMP/stage-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Submit the verified tarball with provenance under its dist-tag
+        shell: bash
         working-directory: npm
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           DIST_TAG: ${{ needs.npm-build.outputs.dist_tag }}
+          NPM_MODE: ${{ inputs.npm }}
         run: |
           [ -n "$NPM_TOKEN" ] || { echo "the NPM_TOKEN secret is not set" >&2; exit 1; }
-          npmrc="$RUNNER_TEMP/publish.npmrc"
+          npmrc=$(mktemp "$RUNNER_TEMP/publish.XXXXXX")
+          trap 'rm -f "$npmrc"' EXIT
           printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$npmrc"
           # (./: npm reads a bare dist/NAME.tgz as a GitHub repository, wasm/test_package.mjs)
-          npm publish ./dist/*.tgz --userconfig "$npmrc" --provenance --access public --tag "$DIST_TAG"
-          rm -f "$npmrc"
+          case "$NPM_MODE" in
+            stage)
+              integrity="sha512-$(openssl dgst -sha512 -binary dist/*.tgz | base64 -w0)"
+              npm stage publish ./dist/*.tgz --userconfig "$npmrc" --provenance --access public --tag "$DIST_TAG"
+              {
+                echo "Staged pystachy@$PACKAGE_VERSION for $DIST_TAG. Review it in Staged Packages on npmjs.com and approve with 2FA."
+                echo
+                echo "Expected registry integrity: $integrity"
+              } >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            publish)
+              npm publish ./dist/*.tgz --userconfig "$npmrc" --provenance --access public --tag "$DIST_TAG"
+              ;;
+            *) echo "unexpected npm mode" >&2; exit 1 ;;
+          esac
       - name: Check that the registry serves that tarball
+        if: inputs.npm == 'publish'
         working-directory: npm
         run: |
           tarball=(dist/*.tgz)
@@ -266,7 +293,7 @@ jobs:
   prepare:
     if: >-
       inputs.pypi != 'verify' && inputs.pypi != 'publish' &&
-      inputs.npm != 'verify' && inputs.npm != 'publish'
+      inputs.npm != 'verify' && inputs.npm != 'stage' && inputs.npm != 'publish'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
