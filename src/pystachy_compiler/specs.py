@@ -215,6 +215,9 @@ RTL: dict[str, str] = {
     # hold no address or one that something else keeps alive. And the address of runtime.py's
     # exported function named by a literal, as C's &f, for C code that calls it with its own signature
     "static": "str,int:rtptr", "fn": "str:rtptr",
+    # and words of the runtime's own that nothing writes, named by a literal and given as int
+    # literals (C's static const I x[] = {...}): a sentinel whose address is its identity
+    "const": "str,int...:rtptr",
 }
 RTPTR = "rtptr"  # runtime mode's raw address (_rt.Ptr): a native reference that names no layout
 # The one definition of the layouts of runtime.c's records that compiled code reads, writes or
