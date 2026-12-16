@@ -870,7 +870,12 @@ def inferred_builtin_alias(self, target: Node, source: Node) -> str:
     try:
         ret = self.adapter_ret(f"fn[b:{base}]", ps)
         t = self.ctype("callable", [ret] + ps)
-        if targs(t) != [ret] + ps or self.adapter_ret(ft, ps) != ret:
+        shared = targs(t)
+        # In a python-int module Callable's int result is promoting. A builtin
+        # such as len has a native int result that the adapter can widen to it.
+        builtin_result = shared[0] if len(shared) == len(ps) + 1 and shared[1:] == ps else ""
+        if ((builtin_result != ret and not (ret == "int" and builtin_result == "int+")) or
+                self.adapter_ret(ft, ps) != builtin_result):
             self.err("the builtin and its replacement need different Callable signatures")
         return t
     finally:
