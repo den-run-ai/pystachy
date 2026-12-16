@@ -840,8 +840,14 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
   a [call](../../tests/errors/classes/protocol_bool_noncallable.py) or copying an incompatible
   value across blocks, are a compilation error.
   An implicit operator supplied only by a field or `__getattr__` can be rejected when it
-  needs a fallback or a subclass may supply a method. Other restrictions include an explicit
-  comparison method call through a protocol that a builtin type implements, with a parameter
+  needs a fallback or a subclass may supply a method. When a class inherits its
+  comparison or hash method from `object`, an explicit call such as
+  [`p.__eq__(x)`](../../tests/errors/classes/protocol_inherited_eq.py) or
+  [`p.__hash__()`](../../tests/errors/classes/protocol_inherited_hash.py) can be rejected.
+  [`==`, `!=` and `hash(p)`](../../tests/programs/classes/protocol_object_slots.py) use
+  the inherited method without invoking `__getattr__`.
+  Other restrictions include an explicit comparison method call through a protocol
+  that a builtin type implements, with a parameter
   of another kind, and conversions between
   protocols and to or from dynamic `Any`; a closed union's, function's or `Callable`'s value as
   an implementation; an implementation whose called method takes the protocol's parameters
