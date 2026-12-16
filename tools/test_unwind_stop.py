@@ -8,7 +8,8 @@ exception's own line. An exception that nothing catches, which the unwinding tak
 end, reports its line alone. A preloaded library that serves the runtime's _Unwind_ForcedUnwind
 and _Unwind_GetLanguageSpecificData stands in for the other ends a walk can come to: libgcc gives
 up (its result, without a walk, or an LSDA that pys_personality cannot read), or the walk reaches
-the stack's end past a handler (_URC_END_OF_STACK without a walk), which a second walk finds.
+the stack's end past a handler (a walk that no landing pad takes), which a second walk finds, also
+where the walk's result is lost, as AArch64's libgcc 14 loses it (GCC PR target/114843).
 """
 from __future__ import annotations
 
@@ -82,8 +83,10 @@ finally:
 '''
 SHIM = '''/* serves the runtime's _Unwind_ForcedUnwind and _Unwind_GetLanguageSpecificData, as an unwinder
    other than libgcc would: with UW_RESULT, the first forced unwind of a Pystachy exception gives
-   that result back without a walk; with UW_LSDA, each frame's LSDA starts with an encoding that
-   does not exist. Otherwise each call goes on to libgcc's */
+   that result back, without a walk, or with UW_WALK after libgcc's walk to the stack's end as an
+   exception of another class, which pys_personality takes no landing pad for; with UW_LSDA, each
+   frame's LSDA starts with an encoding that does not exist. Otherwise each call goes on to
+   libgcc's */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <stdlib.h>
@@ -96,7 +99,11 @@ _Unwind_Reason_Code _Unwind_ForcedUnwind(struct _Unwind_Exception *e, _Unwind_St
   static int faked;
   _Unwind_Reason_Code (*f)(struct _Unwind_Exception *, _Unwind_Stop_Fn, void *) = next("_Unwind_ForcedUnwind");
   const char *r = getenv("UW_RESULT");
-  if (r && *r && !faked && e->exception_class == 0x5059535441434859ULL) { faked = 1; return (_Unwind_Reason_Code)atoi(r); }
+  if (r && *r && !faked && e->exception_class == 0x5059535441434859ULL) {
+    faked = 1;
+    if (getenv("UW_WALK")) { e->exception_class = 0; f(e, stop, arg); e->exception_class = 0x5059535441434859ULL; }
+    return (_Unwind_Reason_Code)atoi(r);
+  }
   return f(e, stop, arg);
 }
 void *_Unwind_GetLanguageSpecificData(struct _Unwind_Context *ctx) {
@@ -108,7 +115,7 @@ void *_Unwind_GetLanguageSpecificData(struct _Unwind_Context *ctx) {
 '''
 PLACE = r"0x[0-9a-f]+ \((?:[^)]*)\)"
 PASSED = re.compile(
-    r"pystachy: internal error: an exception's unwinding reached the stack's end after 0 frames, past a handler: "
+    r"pystachy: internal error: an exception's unwinding reached the stack's end after \d+ frames, past a handler: "
     r"a second walk finds a landing pad for it \d+ frames in, at 0x[0-9a-f]+ \((?P<at>[^)]*)\), CFA 0x[0-9a-f]+ \(#1924\)")
 FAILED = re.compile(
     r"pystachy: internal error: an exception's unwinding failed \(reason 2\) (?:at its first frame|after \d+ frames, the last at "
@@ -225,8 +232,8 @@ class UnwindStopTests(unittest.TestCase):
 
     def test_a_handler_the_walk_passed_is_found_by_a_second(self):
         self.tool('lli')
-        # _URC_END_OF_STACK without a walk: the walk passed the try's frame, as #1924's did
-        result = self.run_program('caught', CAUGHT, 'here', preload=self.shim(), UW_RESULT='5')
+        # a walk to the stack's end that passed the try's frame, as #1924's did
+        result = self.run_program('caught', CAUGHT, 'here', preload=self.shim(), UW_RESULT='5', UW_WALK='1')
         self.assertEqual((result.returncode, result.stdout), (1, ''), result.stderr)
         lines = result.stderr.splitlines()
         self.assertEqual(len(lines), 2, result.stderr)
@@ -245,11 +252,22 @@ class UnwindStopTests(unittest.TestCase):
         self.assertIsNone(failed['bad'], lines[0])
         self.assertEqual(lines[1], 'ValueError: caught here')
 
-    def test_a_walk_that_comes_back_with_another_value_is_not_reported(self):
-        # (AArch64's walk has come back with the low half of a pointer, #1924: no reason libgcc gives)
+    def test_a_walk_whose_result_is_lost_is_known_by_its_end(self):
+        # AArch64's libgcc 14 returns the low half of the exception's address, not _URC_END_OF_STACK
+        # (#1924): the second walk still finds the handler that the first passed
         self.tool('lli')
-        result = self.run_program('caught', CAUGHT, 'here', preload=self.shim(), UW_RESULT='-428009248')
-        self.assertEqual((result.returncode, result.stdout, result.stderr), (1, '', 'ValueError: caught here\n'))
+        result = self.run_program('caught', CAUGHT, 'here', preload=self.shim(), UW_RESULT='-428009248', UW_WALK='1')
+        self.assertEqual((result.returncode, result.stdout), (1, ''), result.stderr)
+        lines = result.stderr.splitlines()
+        self.assertEqual(len(lines), 2, result.stderr)
+        self.assertIsNotNone(PASSED.fullmatch(lines[0]), lines[0])
+        self.assertEqual(lines[1], 'ValueError: caught here')
+
+    def test_an_uncaught_exception_whose_walk_result_is_lost_reports_its_line_alone(self):
+        # (a negative control: a walk that no handler stops, whose result is lost, as on AArch64)
+        self.tool('lli')
+        result = self.run_program('uncaught', UNCAUGHT, 'here', preload=self.shim(), UW_RESULT='-428009248', UW_WALK='1')
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1, 'before\n', 'ValueError: nothing catches here\n'))
 
     def test_an_lsda_the_personality_cannot_read_is_named(self):
         self.tool('lli')
