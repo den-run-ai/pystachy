@@ -5,28 +5,14 @@ The statements and branches of `src/pystachy_compiler/`, run by CPython; not `ru
 
 | Suite | Runs | Checks | Processes | Time | Statements | Branches |
 |---|---|---|---:|---:|---:|---:|
-| corpus | `tests/run.sh`, JIT and AOT (16 shards) | 10661 passed, 0 failed | 10677 | 7853 s | 93.1% | 88.9% |
-| ffi | `tests/ffi/run.sh`, JIT and AOT | 198 passed, 0 failed; skipped: py_coerce (the CPython-hosted compiler's own locale coercion reaches the program) | 179 | 277 s | 44.7% | 37.3% |
-| cache | `tests/cache.sh` | 99 passed, 0 failed | 53 | 611 s | 30.8% | 21.6% |
-| unit | `tools/test_typed*.py`, `tools/test_function_summaries.py`, the native program cache's, `--emit-ir`'s, the C runtime cache's, `ctypes_schema.py`'s and `source_lines.py`'s | 748 tests, OK | 9 | 119 s | 49.7% | 43.1% |
-| ir | `tools/check_ir.sh`: `pystachy.py`, `runtime.py`, `bench/`, the `tests/ir/` contracts | the IR check and llvm-as accept the IR of 122 programs | 122 | 288 s | 57.6% | 51.4% |
+| corpus | `tests/run.sh`, JIT and AOT (16 shards) | 10661 passed, 0 failed | 10677 | 7814 s | 93.1% | 88.9% |
+| ffi | `tests/ffi/run.sh`, JIT and AOT | 198 passed, 0 failed; skipped: py_coerce (the CPython-hosted compiler's own locale coercion reaches the program) | 179 | 327 s | 44.7% | 37.3% |
+| cache | `tests/cache.sh` | 99 passed, 0 failed | 53 | 483 s | 30.8% | 21.6% |
+| unit | `tools/test_typed*.py`, `tools/test_function_summaries.py`, the native program cache's, `--emit-ir`'s, the C runtime cache's, `ctypes_schema.py`'s and `source_lines.py`'s | 748 tests, OK | 9 | 95 s | 49.7% | 43.1% |
+| ir | `tools/check_ir.sh`: `pystachy.py`, `runtime.py`, `bench/`, the `tests/ir/` contracts | the IR check and llvm-as accept the IR of 122 programs | 122 | 317 s | 57.6% | 51.4% |
 | **all** | | | **11040** | | **95.5%** | **91.8%** |
 
 The other suites run 1726 statements and 1106 branches that the corpus does not.
-
-### Changed since f96efe15f (merge base `f96efe15f6b9`)
-
-Changed statements: 541 of 566 run (95.6%); their branches: 256 of 284 taken (90.1%).
-
-| File | Statements not run | Branches not taken |
-|---|---|---|
-| `src/pystachy_compiler/builtin_bases.py` | 263 | 262->263 |
-| `src/pystachy_compiler/calls.py` | 822 | 688->689, 821->822 |
-| `src/pystachy_compiler/emission.py` | 1244 | 1243->1244, 1253->1257 |
-| `src/pystachy_compiler/expressions.py` | 6252, 6275, 6415, 7188 | 6251->6252, 6272->6275, 6414->6415 |
-| `src/pystachy_compiler/loader.py` | 6100 | 6099->6100 |
-| `src/pystachy_compiler/patterns.py` | 85, 129, 316, 398, 481, 487, 494, 499, 582 | 84->85, 128->129, 215->243, 315->316, 397->398, 480->481, 486->487, 493->494, 498->499 |
-| `src/pystachy_compiler/variables.py` | 823, 838, 841, 844, 847, 849, 863, 897 | 822->823, 837->838, 840->841, 843->844, 846->847, 848->849, 862->863, 896->897, 983->988, 985->983 |
 
 | Module | Statements | Missed | Statements % | Branches | Missed | Branches % | Total | Corpus alone |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|

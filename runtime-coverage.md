@@ -5,16 +5,8 @@ Programs built by the native compiler against an instrumented runtime; `runtime.
 
 | Suite | Runs | Checks | Time |
 |---|---|---|---:|
-| corpus | `tests/run.sh`, JIT and AOT (6 shards) | 10661 passed, 0 failed | 3231 s |
-| ffi | `tests/ffi/run.sh`, AOT and extension modules | 150 passed, 0 failed | 117 s |
-
-### Changed since f96efe15f (merge base `f96efe15f6b9`)
-
-Changed lines of code: 127 of 181 run (70.2%); their branches: 130 of 190 taken (68.4%).
-
-| File | Lines not run | Branches not taken |
-|---|---|---|
-| `runtime.c` | 3156, 3158, 5609-5616, 5656-5667, 5678, 5680, 5682-5683, 5685-5701, 5710-5713, 5715-5720, 5821 | 3156 (2 of 2), 3158 (6 of 6), 3182 (3 of 6), 3190 (1 of 2), 3192 (1 of 2), 3202 (1 of 4), 3207 (1 of 4), 3208 (1 of 2), 3228 (1 of 8), 3382 (1 of 6), 3388 (1 of 2), 3390 (1 of 6), 3391 (1 of 2), 3633 (1 of 2), 3638 (1 of 4), 3659 (1 of 6), 3949 (2 of 8), 4038 (1 of 2), 5614 (4 of 4), 5651 (2 of 4), 5652 (1 of 2), 5664 (2 of 2), 5665 (2 of 2), 5672 (1 of 2), 5673 (1 of 2), 5674 (1 of 2), 5691 (2 of 2), 5693 (2 of 2), 5709 (1 of 2), 5714 (1 of 2), 5812 (2 of 6), 5815 (3 of 4), 5816 (1 of 4), 5818 (1 of 2), 5827 (1 of 2), 5829 (1 of 2), 5832 (3 of 6), 5839 (1 of 2) |
+| corpus | `tests/run.sh`, JIT and AOT (6 shards) | 10661 passed, 0 failed | 3035 s |
+| ffi | `tests/ffi/run.sh`, AOT and extension modules | 150 passed, 0 failed | 187 s |
 
 | File | Lines | Missed | Lines % | Branches | Missed | Branches % | Functions % | Regions % |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
