@@ -41,6 +41,8 @@ case "$EH" in
   *) echo "WASM_EH must be legacy or standard" >&2; exit 2 ;;
 esac
 TARGET=wasm32-wasi
+# ThinLTO for one runtime_object or program call (wasm_lto=thin before it), as compiler-wasm uses
+wasm_lto=
 # runtime.c's POSIX that WASI lacks: wasm/include's headers and pystachy_wasi.h declare it,
 # wasm/wasi_stubs.c defines it; the C library emulates signal(), clock() and getpid(). (Its
 # <sys/mman.h> declares munmap, which wasi_stubs.c defines: the page heap maps nothing)
@@ -77,21 +79,28 @@ runtime_object() {
   # (runtime.py's module has no data layout: runtime.c's gives the linked one)
   "${LLVM}llvm-link" "$t/rt-c.bc" "$t/rt-py-wasi.ll" -o "$t/rt.bc" 2> "$t/link.err" || { cat "$t/link.err" >&2; exit 1; }
   "${LLVM}opt" -O2 "$t/rt.bc" -o "$t/rt-opt.bc"
-  "${LLVM}clang" --target=$TARGET -O2 -c "$t/rt-opt.bc" -o "$out"
+  # (wasm_lto=thin: bitcode with a ThinLTO summary, which a -flto=thin link optimizes with the program)
+  "${LLVM}clang" --target=$TARGET -O2 ${wasm_lto:+-flto=$wasm_lto} -c "$t/rt-opt.bc" -o "$out"
 }
 
-# $RT/runtime-safepoints.o: the runtime of the compiler built as Wasm, which collects only at the
-# compiler's safe points (runtime.c's WASI_GC_SAFEPOINTS), after wasm/build.sh runtime
+# $RT/runtime-safepoints.lto.o: the runtime of the compiler built as Wasm, which collects only at
+# the compiler's safe points (runtime.c's WASI_GC_SAFEPOINTS), after wasm/build.sh runtime. It is
+# ThinLTO bitcode: compiler-wasm links it with the compiler's, so that wasm-ld inlines the runtime's
+# small helpers (pys_list_get and the like) into the compiler's code, as a native build, which links
+# the runtime's bitcode with the program's, does. Its C is compiled with -fexceptions (and Wasm's
+# exception model), as a native runtime's is: without it clang marks runtime.c's functions nounwind,
+# pys_raise and its callers too, and the compiler's handlers around the calls that LTO then sees into
+# would be dropped
 safepoint_runtime() {
   runtime
-  if [ -f "$RT/runtime-safepoints.o" ] && [ -z "$(find "$RT/runtime.stamp" -newer "$RT/runtime-safepoints.o")" ]; then
+  if [ -f "$RT/runtime-safepoints.lto.o" ] && [ -z "$(find "$RT/runtime.stamp" -newer "$RT/runtime-safepoints.lto.o")" ]; then
     return 0
   fi
   t=$(mktemp -d "$RT/rt.XXXXXX")
   trap 'rm -rf "$t"' EXIT
   W="--target=$TARGET --sysroot=$SYS -isystem wasm/include -include pystachy_wasi.h $EMUL"
-  runtime_object runtime.c "$t/runtime-safepoints.o" -DWASI_GC_SAFEPOINTS
-  mv "$t/runtime-safepoints.o" "$RT/runtime-safepoints.o"
+  wasm_lto=thin runtime_object runtime.c "$t/runtime-safepoints.lto.o" -DWASI_GC_SAFEPOINTS -fexceptions -fwasm-exceptions
+  mv "$t/runtime-safepoints.lto.o" "$RT/runtime-safepoints.lto.o"
   rm -rf "$t"; trap - EXIT
 }
 
@@ -149,10 +158,21 @@ program() ( # source|ir INPUT OUTPUT (a dash streams IR input or Wasm output)
     ehflag=-fwasm-exceptions
     set -- "$@" "$RT/command-eh.o"
   fi
-  "${LLVM}clang" --target=$TARGET -O"$OPT" ${ehflag:+"$ehflag"} -c -x ir "$t/prog-wasi.ll" -o "$t/prog.o" -Wno-override-module
+  # wasm_lto=thin: the program as ThinLTO bitcode, linked with a runtime_object built so. Code generation
+  # then moves to wasm-ld, which -fwasm-exceptions does not reach: without its settings there, the
+  # program's handlers were dropped, and a compile that caught an exception trapped. It imports
+  # functions of up to 20 instructions across modules: LLVM's default of 100 made the compiler built as
+  # Wasm a third larger (14.2 MB rather than 10.9 MB) to run about 5% fewer instructions per compile
+  ltoflags=
+  if [ -n "$wasm_lto" ]; then
+    ltoflags="-flto=$wasm_lto -O$OPT -Wl,-mllvm,-import-instr-limit=20"
+    [ -z "$ehflag" ] || ltoflags="$ltoflags -Wl,-mllvm,-wasm-enable-eh -Wl,-mllvm,-exception-model=wasm -Wl,-mllvm,-mattr=+exception-handling"
+  fi
+  # shellcheck disable=SC2086
+  "${LLVM}clang" --target=$TARGET -O"$OPT" ${ehflag:+"$ehflag"} ${wasm_lto:+-flto=$wasm_lto} -c -x ir "$t/prog-wasi.ll" -o "$t/prog.o" -Wno-override-module
   # --fatal-warnings: a call whose signature differs from its definition's (which would trap)
   # shellcheck disable=SC2086
-  "${LLVM}clang" --target=$TARGET --sysroot="$SYS" "$t/prog.o" "$@" -o "$t/linked.wasm" \
+  "${LLVM}clang" --target=$TARGET --sysroot="$SYS" $ltoflags "$t/prog.o" "$@" -o "$t/linked.wasm" \
     -Wl,--fatal-warnings -Wl,-z,stack-size=8388608 $LIBS
   # the references in WebAssembly locals, where the collector's scan finds them; this turns it on
   # (WASM_SPILL_CONTROL=1 turns it on without them: CI's control, which must then fail). With
@@ -261,7 +281,7 @@ case ${1:-} in
   # collector's frames on every call that can collect would make the module four times larger and its
   # compiles several times slower, and without a collector a compile that imports logging needs 1.2 GiB)
   compiler-wasm) safepoint_runtime
-    PYSTACHY_PATH=. runtime_object=$RT/runtime-safepoints.o program source tools/wasm_from_source.py "$RT/wasm_from_source.wasm" ;;
+    PYSTACHY_PATH=. runtime_object=$RT/runtime-safepoints.lto.o wasm_lto=thin program source tools/wasm_from_source.py "$RT/wasm_from_source.wasm" ;;
   # the code mode package (wasm/package.mjs), which a page can also serve as it is
   package|web) [ $# = 2 ] || { echo "usage: wasm/build.sh package DIR" >&2; exit 2; }; node wasm/package.mjs "$2" ;;
   direct) [ $# = 3 ] || { echo "usage: wasm/build.sh direct FILE.py OUT.wasm" >&2; exit 2; }; direct "$2" "$3" ;;

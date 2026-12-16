@@ -184,9 +184,15 @@ prebuilt runtime objects. The streaming fallback uses clang at `-O0` to reduce c
 latency on short scripts. Set `WASM_OPT=2` for longer-running computations. Hosts can set `fallback: false` to require direct compilation
 and receive the named refusal as error code 3. That configuration needs no LLVM at run time.
 
-The source compiler also runs as WebAssembly, so that configuration needs no native binary
-either. `wasm/build.sh compiler-wasm` builds `build/wasm/wasm_from_source.wasm` (about 9 MB)
-through LLVM. It collects garbage only at the compiler's safe points (`safepoint` in
+The source compiler also runs as WebAssembly, so that configuration needs no native binary either.
+`wasm/build.sh compiler-wasm` builds `build/wasm/wasm_from_source.wasm` (about 11 MB) through LLVM,
+with ThinLTO across the compiler and its runtime: `wasm-ld` inlines the runtime's small helpers (of
+up to 20 instructions) into the compiler's code, as a native build that links the runtime's bitcode
+with the program's inlines them, so that a compile runs about 3% fewer Wasm instructions, for a
+module 5% larger. The link passes Wasm exception handling to `wasm-ld`, which generates the code
+under ThinLTO, and the runtime's C is compiled with `-fexceptions`, as a native runtime is, so that
+LLVM keeps the compiler's handlers around runtime calls that can raise. This compiler collects
+garbage only at its safe points (`safepoint` in
 `src/pystachy_compiler/utils.py`): before each statement, after each module's parse and for each
 function the Wasm backend converts or emits, and within the long ones' phases. Its runtime starts no
 other collection (`runtime.c`'s `WASI_GC_SAFEPOINTS`, which also collects after 16 MiB of allocation
