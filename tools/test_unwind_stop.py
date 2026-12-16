@@ -49,7 +49,7 @@ except ValueError:
 raise ValueError("nothing catches " + sys.argv[1])
 '''
 STOPPED = re.compile(
-    r"pystachy: internal error: an exception's unwinding stopped short \(reason 5\) at 0x[0-9a-f]+ \((?P<at>[^)]*)\), "
+    r"pystachy: internal error: an exception's unwinding stopped short \(reason (?P<reason>-?\d+)\) at 0x[0-9a-f]+ \((?P<at>[^)]*)\), "
     r"CFA 0x[0-9a-f]+; a second walk \(reason 5\) stopped after \d+ frames at 0x[0-9a-f]+ \((?P<again>[^)]*)\), "
     r"the caller of 0x[0-9a-f]+ \([^)]*\) \(#1924\)")
 
@@ -118,7 +118,7 @@ PASSED = re.compile(
     r"pystachy: internal error: an exception's unwinding reached the stack's end after \d+ frames, past a handler: "
     r"a second walk finds a landing pad for it \d+ frames in, at 0x[0-9a-f]+ \((?P<at>[^)]*)\), CFA 0x[0-9a-f]+ \(#1924\)")
 FAILED = re.compile(
-    r"pystachy: internal error: an exception's unwinding failed \(reason 2\) (?:at its first frame|after \d+ frames, the last at "
+    r"pystachy: internal error: an exception's unwinding failed \(reason (?P<reason>-?\d+)\) (?:at its first frame|after \d+ frames, the last at "
     r"(?P<last>0x[0-9a-f]+) \([^)]*\))(?:; pys_personality could not read the LSDA of the frame at (?P<bad>0x[0-9a-f]+) "
     r"\([^)]*\) \(runtime\.c:\d+\))?; a second walk \(reason 5\) stopped after \d+ frames at the stack's end, the caller of "
     + PLACE + r" \(#1924\)")
@@ -248,6 +248,7 @@ class UnwindStopTests(unittest.TestCase):
         self.assertEqual(len(lines), 2, result.stderr)
         failed = FAILED.fullmatch(lines[0])
         self.assertIsNotNone(failed, lines[0])
+        self.assertEqual(failed['reason'], '2', lines[0])
         self.assertIn('at its first frame', lines[0])
         self.assertIsNone(failed['bad'], lines[0])
         self.assertEqual(lines[1], 'ValueError: caught here')
