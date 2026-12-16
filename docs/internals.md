@@ -513,6 +513,11 @@ before its last line is reported (#1924), and the program then ends as before:
   found there is one the first walk passed (`an exception's unwinding reached the stack's end
   ... past a handler`). This costs one more walk per exception that nothing catches.
 
+Each report gives the reason code that the walk's end implies: 5 (`_URC_END_OF_STACK`) where
+the stop function saw the end, 2 (`_URC_FATAL_PHASE2_ERROR`) elsewhere. Where
+`_Unwind_ForcedUnwind` returned another value, the report gives that value too, as AArch64's
+libgcc 14 returns part of the exception's address instead (GCC PR target/114843).
+
 Only libgcc's walks are checked. LLVM's libunwind and the nongnu one end the stack's walk with
 another reason code, and musl's C library has almost no FDEs, so its walks would stop in their
 first frames.

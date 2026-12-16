@@ -5589,8 +5589,8 @@ static _Noreturn NOMERGE void uncaught(Exc *e) {   /* as pys_raise, pys_exit and
    stop function the stack ended (_UA_END_OF_STACK) exactly where it returns _URC_END_OF_STACK, and
    returns _URC_FATAL_PHASE2_ERROR wherever else it comes back, but AArch64's libgcc 14 (GCC PR
    target/114843) returns the low half of the exception's address instead, restoring its argument
-   registers on the way out (#1924). The reports give the value returned, as the reason. Then the
-   program ends as it did. Only libgcc's walks are checked: LLVM's libunwind and the nongnu one
+   registers on the way out (#1924). The reports give the reason that the walk's end implies, and
+   the value returned where that differs (uw_reason). Then the program ends as it did. Only libgcc's walks are checked: LLVM's libunwind and the nongnu one
    (libunwind.so.*, which serve the runtime's _Unwind_* calls where they are preloaded) return
    _URC_FATAL_PHASE2_ERROR at the stack's end too (the nongnu one, under lli, without telling the
    stop function that it ended). Nor are walks with musl, whose C library has almost no FDEs (each
@@ -5660,6 +5660,11 @@ static _Unwind_Reason_Code uw_again(char *again, char *inner, size_t n) {   /* a
   uw_place(inner, n, uw.inner);
   return r;
 }
+static void uw_reason(char *b, size_t n, _Unwind_Reason_Code r) {   /* the reason that a walk's end implies */
+  int end = uw.ended ? _URC_END_OF_STACK : _URC_FATAL_PHASE2_ERROR;
+  if ((int)r == end) snprintf(b, n, "reason %d", end);
+  else snprintf(b, n, "reason %d; _Unwind_ForcedUnwind returned %d", end, (int)r);   /* (as AArch64's libgcc 14 does) */
+}
 __attribute__((noinline, cold)) static void uw_stopped(_Unwind_Reason_Code r);   /* (apart: throw_'s frame stays as it was) */
 __attribute__((noinline, cold)) static void uw_failed(_Unwind_Reason_Code r);
 __attribute__((noinline, cold)) static void uw_passed(Exc *e);
@@ -5670,16 +5675,18 @@ static void uw_check(Exc *e, _Unwind_Reason_Code r) {   /* after a forced unwind
   else uw_passed(e);                   /* (at the stack's end, IP 0: nothing should catch the exception) */
 }
 static void uw_stopped(_Unwind_Reason_Code r) {
-  char at[640], again[640], inner[640];
+  char why[80], at[640], again[640], inner[640];
   unsigned long long cfa = uw.cfa;
+  uw_reason(why, sizeof why, r);
   uw_place(at, sizeof at, uw.ip);
   _Unwind_Reason_Code r2 = uw_again(again, inner, sizeof again);
-  fprintf(stderr, "pystachy: internal error: an exception's unwinding stopped short (reason %d) at %s, CFA %#llx; "
+  fprintf(stderr, "pystachy: internal error: an exception's unwinding stopped short (%s) at %s, CFA %#llx; "
           "a second walk (reason %d) stopped after %llu frames at %s, the caller of %s (#1924)\n",
-          (int)r, at, cfa, (int)r2, (unsigned long long)uw.n, again, inner);
+          why, at, cfa, (int)r2, (unsigned long long)uw.n, again, inner);
 }
 static void uw_failed(_Unwind_Reason_Code r) {
-  char last[640], passed[700], bad[640], note[800] = "", again[640], inner[640];
+  char why[80], last[640], passed[700], bad[640], note[800] = "", again[640], inner[640];
+  uw_reason(why, sizeof why, r);
   uw_place(last, sizeof last, uw.last);
   if (uw.passed) snprintf(passed, sizeof passed, "after %llu frames, the last at %s", (unsigned long long)uw.passed, last);
   else snprintf(passed, sizeof passed, "at its first frame");
@@ -5688,13 +5695,13 @@ static void uw_failed(_Unwind_Reason_Code r) {
     snprintf(note, sizeof note, "; pys_personality could not read the LSDA of the frame at %s (runtime.c:%d)", bad, uw.line);
   }
   _Unwind_Reason_Code r2 = uw_again(again, inner, sizeof again);
-  fprintf(stderr, "pystachy: internal error: an exception's unwinding failed (reason %d) %s%s; "
+  fprintf(stderr, "pystachy: internal error: an exception's unwinding failed (%s) %s%s; "
           "a second walk (reason %d) stopped after %llu frames at %s, the caller of %s (#1924)\n",
-          (int)r, passed, note, (int)r2, (unsigned long long)uw.n, again, inner);
+          why, passed, note, (int)r2, (unsigned long long)uw.n, again, inner);
 }
 static void uw_passed(Exc *e) {
   unsigned long long passed = uw.passed;
-  char at[640];
+  char why[80], at[640];
   uw.ip = uw.inner = uw.pad = 0; uw.n = 0; uw.ended = 0;
   e->ue.exception_class = PYS_SEEK;
   _Unwind_Reason_Code r = _Unwind_ForcedUnwind(&e->ue, uw_seek, 0);   /* (takes no pad: comes back) */
@@ -5705,10 +5712,11 @@ static void uw_passed(Exc *e) {
             "past a handler: a second walk finds a landing pad for it %llu frames in, at %s, CFA %#llx (#1924)\n",
             passed, (unsigned long long)uw.padn, at, (unsigned long long)uw.padcfa);
   } else if (!uw.ended) {
+    uw_reason(why, sizeof why, r);
     uw_place(at, sizeof at, uw.ip);
     fprintf(stderr, "pystachy: internal error: an exception's unwinding reached the stack's end after %llu frames, "
-            "but a second walk failed (reason %d) after %llu frames, the last at %s (#1924)\n",
-            passed, (int)r, (unsigned long long)uw.n, at);
+            "but a second walk failed (%s) after %llu frames, the last at %s (#1924)\n",
+            passed, why, (unsigned long long)uw.n, at);
   }
 }
 #else
