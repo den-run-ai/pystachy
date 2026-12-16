@@ -566,6 +566,7 @@ from src.pystachy_compiler.builtins import (
 from src.pystachy_compiler.calls import (
     gen_adapter as calls_adapter,
     gen_instance_callback as calls_instance_callback,
+    gen_instance_bound as calls_instance_bound,
     gen_callback_dispatch as calls_callback_dispatch,
     gen_callback_body as calls_callback_body,
     gen_bound_callback_code as calls_bound_callback_code,
@@ -803,6 +804,7 @@ from src.pystachy_compiler.declarations import (
     gen_fgep as declarations_fgep,
     gen_fn_attr_read as declarations_fn_attr_read,
     gen_callback_source as declarations_callback_source,
+    gen_class_override as declarations_class_override,
     gen_glue_field as declarations_glue_field,
     gen_field as declarations_field,
     gen_field_early as declarations_field_early,
@@ -3908,6 +3910,9 @@ class Gen:
     def callback_source(self, ci: ClassInfo, field: str) -> tuple[str, str]:
         return declarations_callback_source(self, ci, field)
 
+    def class_override(self, ci: ClassInfo, name: str) -> bool:
+        return declarations_class_override(self, ci, name)
+
     def glue_field(self, o: Val, name: str) -> None:
         return declarations_glue_field(self, o, name)
 
@@ -6047,6 +6052,9 @@ class Gen:
 
     def instance_callback(self, o: Val, name: str, v: Val) -> Val:
         return calls_instance_callback(self, o, name, v)
+
+    def instance_bound(self, ci: ClassInfo, name: str) -> bool:
+        return calls_instance_bound(self, ci, name)
 
     def callback_dispatch(self, o: Val, v: Val, equality: bool = False) -> Val:
         return calls_callback_dispatch(self, o, v, equality)

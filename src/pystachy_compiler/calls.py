@@ -684,6 +684,7 @@ def gen_instance_callback(self, o: Val, name: str, v: Val) -> Val:
     # A class function binds its object until an instance assignment shadows
     # it, even if that assignment stores the very same function. A saved
     # read keeps the adapter. Only a call, after its arguments, can raise.
+    # A subclass's own function binds where a base's object reads it too.
     ci = self.classes[o.t]
     if self.is_dc(ci.name):
         return v
@@ -691,10 +692,23 @@ def gen_instance_callback(self, o: Val, name: str, v: Val) -> Val:
     t = bstorage_callable(self, v.t)
     if ft == "" or is_callable(ft) or callback_needs_env(self, ft):
         return self.callback_dispatch(o, Val(v.v, t))
-    if not self.set_elsewhere(ci, name):
+    if not (self.set_elsewhere(ci, name) or self.class_override(ci, name)):
         return v
     code = self.bound_callback_code(o.t, t, ft, prefix)
     return v if code == "null" else callable_with_env(self, o, t, code)
+
+
+def gen_instance_bound(self, ci: ClassInfo, name: str) -> bool:
+    # do ci's objects hold the function in class attribute name bound to them, as
+    # instance_callback stores it where an instance assignment or a subclass's own function
+    # needs it: through callback_dispatch, or an adapter that compiles
+    t = ci.ftypes.get(name, "")
+    if self.is_dc(ci.name) or not is_callable(t):
+        return False
+    ft, prefix = self.callback_source(ci, name)
+    if ft == "" or is_callable(ft) or callback_needs_env(self, ft):
+        return True
+    return self.bound_callback_code(ci.name, bstorage_callable(self, t), ft, prefix) != "null"
 
 
 def gen_callback_dispatch(self, o: Val, v: Val, equality: bool = False) -> Val:
