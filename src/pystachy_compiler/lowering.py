@@ -422,6 +422,8 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
         v = i.a[0]
         c = f"bitcast double {v.v} to i64" if v.t == "float" else f"zext i1 {v.v} to i64" if v.t == "bool" else f"bitcast i64 {v.v} to i64" if v.t == "int" else f"ptrtoint ptr {v.v} to i64"
         o.append(f"  {tmpname(i.r[0])} = {c}")
+        if v.t == "str" and v.v.startswith("@s."):
+            self.llvm.function.strconsts[tmpname(i.r[0])] = True
     elif op == "slot.unpack":
         v = i.a[0]
         c = f"bitcast i64 {v.v} to double" if i.t == "float" else f"trunc i64 {v.v} to i1" if i.t == "bool" else f"bitcast i64 {v.v} to i64" if i.t == "int" else f"inttoptr i64 {v.v} to ptr"
@@ -514,6 +516,13 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
                 self.llvm.entries = True
             elif i.s == "recursion.resume":
                 self.llvm.resumes_counted = True
+    elif op == "rt" and i.s == "eq" and i.x == "s" and not self.rtmode and (i.a[0].v in self.llvm.function.strconsts or i.a[1].v in self.llvm.function.strconsts):
+        # str == str against a str constant (packed in this function before, as gen_cmp3 packs
+        # it): pys.streq, which LLVM inlines, finds most such strs unequal by their lengths
+        # without calling pys_eq. The typed IR keeps the call, which charslots may rewrite
+        c = self.invoke(f"call i64 @pys.streq(i64 {i.a[0].v}, i64 {i.a[1].v}, ptr {i.a[2].v})", i)
+        o.append(f"  {tmpname(i.r[0])} = {c}")
+        self.llvm.streq = True
     elif op == "rt":
         f = self.rtfns[i.s]
         if i.k > 0 and ((i.s == "list.new" and atomic_list(self.holes[i.k])) or (i.s == "dict.new" and atomic_dict(self.holes[i.k]))):

@@ -141,6 +141,33 @@ def recursion_guard(depth: list[str], failed: list[str]) -> list[str]:
         "  %next = add i64 %depth, 1"]
 
 
+def streq_ir(sym: str) -> list[str]:
+    # str == str of two strs, one a str constant (lowering's rt eq of descriptor "s"): strs of
+    # different lengths (the UTF-8 length, a Str's first word) are unequal, which settles most
+    # of a lexer's tests without the call. A null operand, and strs of the same length, take
+    # pys_eq, whose answer this is. Small enough for LLVM's ordinary inliners
+    return [
+        "define internal i64 @pys.streq(i64 %a, i64 %b, ptr %d) {",
+        "  %an = icmp eq i64 %a, 0",
+        "  %bn = icmp eq i64 %b, 0",
+        "  %null = or i1 %an, %bn",
+        "  br i1 %null, label %call, label %lengths",
+        "lengths:",
+        "  %ap = inttoptr i64 %a to ptr",
+        "  %bp = inttoptr i64 %b to ptr",
+        "  %al = load i64, ptr %ap",
+        "  %bl = load i64, ptr %bp",
+        "  %same = icmp eq i64 %al, %bl",
+        "  br i1 %same, label %call, label %differ",
+        "differ:",
+        "  ret i64 0",
+        "call:",
+        f"  %r = call i64 @{sym}(i64 %a, i64 %b, ptr %d)",
+        "  ret i64 %r",
+        "}",
+    ]
+
+
 def recursion_ir(keys: list[str], used: bool, root: int, fields: bool, check: bool) -> list[str]:
     # The native depth accounting (docs/internals.md#native-recursion-depth) works on runtime.c's
     # mutable state, three I words: the active depth, the configured limit and the native stack's
@@ -861,6 +888,8 @@ def gen_lower_module(self) -> str:
         if key not in recursion:
             recursion.append(key)
     hdr.extend(recursion_ir([key for key in recursion if key in named], len(recursion) > 0, TBAA_FIELDS + len(self.llvm.tbaa), len(self.llvm.tbaa) > 0, len(self.rdpass) > 0))
+    if self.llvm.streq:
+        hdr.extend(streq_ir(self.rtfns["eq"].sym))
     if self.ext != "":
         return self.source_lines.finish(hdr + self.pyext())
     # pys_init gets the GC roots: main's frame address bounds the stack scan (it also
