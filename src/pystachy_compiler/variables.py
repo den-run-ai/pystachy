@@ -873,6 +873,11 @@ def gen_modchk(self, n: Node) -> None:
         self.modchk(n.kids[0])  # builtin attributes and calls bypass expr() of their module
     for c in n.mchk.split(";") if n.mchk != "" else []:
         p = c.split(" ")
+        if p[2] == "E":
+            # After a fresh import a bare read would return the module, not
+            # the exception. Modules are not first-class values.
+            self.guard(self.mload("bool", self.imp_flag(p[0], True)), f"NotImplementedError: module '{p[1]}' cannot be used as a value")
+            continue
         if p[2] == "C":
             # (a submodule that imports this code's module, read as its package's attribute while
             # its code has started and not ended, as in a circular import: CPython's import has not
@@ -895,7 +900,26 @@ def gen_modchk(self, n: Node) -> None:
         elif p[2] == "L":
             un = f"UnboundLocalError: cannot access local variable '{p[1]}' where it is not associated with a value"
         flag = f"@init.{p[0]}$done" if p[2] == "A" else self.imp_flag(p[0], p[2] == "G" or p[2] == "M" or p[2] == "I")
-        self.guard(self.scalar('xor', [Val(self.mem_load(Val(flag, '&bool')).v, 'bool'), Val('true', 'bool')]), un)
+        bound = self.mem_load(Val(flag, '&bool'))
+        caught = ""
+        if len(p) > 3 and p[2] == "G":
+            # A module attribute inside except ... as: until a new import
+            # binds the name this is an attribute of the caught exception.
+            for i in range(len(self.exits) - 1, -1, -1):
+                x = self.exits[i]
+                if x.imported == p[0]:
+                    caught = self.excs[x.nexcs].v
+                    break
+        if caught != "":
+            ok = self.label()
+            bad = self.label()
+            self.cbr(bound.v, ok, bad)
+            self.place(bad)
+            cls = Val(self.rt("pys_exc_name", "ptr", [f"ptr {caught}"]), "str")
+            self.raise_("AttributeError", self.concat([Val(self.sconst("'"), "str"), cls, Val(self.sconst(f"' object has no attribute '{p[3]}'"), "str")]).v)
+            self.place(ok)
+        else:
+            self.guard(self.scalar('xor', [bound, Val('true', 'bool')]), un)
 
 def gen_ended_flag(self, mod: str) -> str:
     # the flag that module mod's code sets where it has run to its end (Gen.endread): False while

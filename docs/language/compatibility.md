@@ -344,8 +344,12 @@ or generator/async initializers retain eager formatting
   ([#1513](https://github.com/den-run-ai/pystachy/issues/1513)).
 - **`except E as name` at module level** deletes a Python module import of that name
   when the handler exits ([test](../../tests/programs/imports/import_except_as.py)).
-  During the handler a function that reads the import can still see the module
-  where CPython sees the exception. Builtin module name conflicts remain rejected.
+  [Reimporting](../../tests/programs/imports/import_except_rebind.py) in the handler
+  restores module attribute access until the handler exits. A bare read after that
+  import raises `NotImplementedError` because the module cannot be used as a
+  value. A function called while the exception hides the module can still raise
+  `NameError` where CPython reads the exception. Builtin module name conflicts
+  remain rejected.
 - **Module `__doc__`:** without a docstring, if its first mention is in a `def` or
   `class` and module code later assigns it, an earlier read raises `NameError`
   instead of returning `None`.

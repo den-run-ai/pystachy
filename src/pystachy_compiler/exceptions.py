@@ -165,6 +165,11 @@ def gen_try_(self, n: Node) -> None:
             x = Exit("handler", old, self.handler)
             x.name = h.s
             x.imported = h.mchk
+            if x.imported != "":
+                # Only a subsequent import can make the module visible in the
+                # handler; its implicit del clears that new binding on exit.
+                x.nexcs = len(self.excs)
+                self.mstore('bool', 'false', self.imp_flag(x.imported, True))
             up = self.handler
             hu = ""
             if h.s != "" and (x.imported != "" or self.unbinds(h.s)) and up != "":

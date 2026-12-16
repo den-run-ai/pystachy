@@ -13,7 +13,8 @@ class Node:
         self.kids: list[Node] = kids if kids is not None else []  # (mk's: no list made to replace)
         self.chk = False  # a variable read that may find the variable unassigned
         # An import binding that may be unbound: "<its flag> <name> <L (a local) or G>" (see
-        # Loader.import_binds); M checks a source module attribute and I a from-import of it.
+        # Loader.import_binds); G may carry an attribute read in a handler hiding that import.
+        # E reads the exception instead. M checks a source module attribute and I a from-import of it.
         # Then, ";"-separated, "<submodule> <name> A" for each submodule that
         # an import in a try statement runs which the read takes as its package's attribute
         # (Loader.trysubs); else "". On an except node, the flag of a module

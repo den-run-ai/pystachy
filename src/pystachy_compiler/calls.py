@@ -689,7 +689,7 @@ def gen_instance_callback(self, o: Val, name: str, v: Val) -> Val:
         return v
     ft, prefix = self.callback_source(ci, name)
     t = bstorage_callable(self, v.t)
-    if ft == "" or is_callable(ft) or callback_captures(self, ft):
+    if ft == "" or is_callable(ft) or callback_needs_env(self, ft):
         return self.callback_dispatch(o, Val(v.v, t))
     if not self.set_elsewhere(ci, name):
         return v
@@ -711,11 +711,14 @@ def gen_callback_dispatch(self, o: Val, v: Val, equality: bool = False) -> Val:
     return self.dyn_call(f, [o, v])
 
 
-def callback_captures(self, ft: str) -> bool:
+def callback_needs_env(self, ft: str) -> bool:
     if not ft.startswith("fn[c:"):
         return False
     c = self.closures[int(ft[5 : ft.find(":", 5)])]
-    return len(c.caps) + len(c.defs) + len(c.iflags) != 0
+    # A nested def or lambda (new_closure) gets a fresh environment on
+    # every evaluation. Even an empty one distinguishes two functions
+    # returned by separate calls to the same factory.
+    return c.qual != c.name or len(c.caps) + len(c.defs) + len(c.iflags) != 0
 
 
 def gen_callback_body(self, o: Val, v: Val, equality: bool) -> None:
@@ -729,7 +732,7 @@ def gen_callback_body(self, o: Val, v: Val, equality: bool) -> None:
         if not key.endswith(" " + v.t):
             continue
         ft = key[: -len(v.t) - 1]
-        captured = callback_captures(self, ft)
+        captured = callback_needs_env(self, ft)
         target = self.bound_callback_code(o.t, v.t, ft, "", captured)
         if target == "null":
             continue
@@ -815,7 +818,7 @@ def gen_bound_callback_code(self, cls: str, t: str, ft: str, prefix: str, captur
     key = f"fn[m:{cls}.<{ft[3:-1]}>] " + t
     # A closure needing its own env uses a pair even when calling
     # it will raise. Its identity is observable before the call.
-    if not captured and callback_captures(self, ft):
+    if not captured and callback_needs_env(self, ft):
         return "null"
     env = self.ctype("tuple", [cls, ft]) if captured else cls
     error = self.arity_error(f, given + offset, [])

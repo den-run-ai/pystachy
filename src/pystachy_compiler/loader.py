@@ -2698,6 +2698,7 @@ class Loader:
         self.intry = 0
         self.optry = False  # (in the body of one whose clauses may catch ImportError: not an optional import)
         self.fragile: dict[str, str] = {}
+        self.caught_imports: list[str] = []  # module imports hidden by enclosing except ... as clauses
         self.solid: dict[str, bool] = {}
         self.first_import: dict[str, bool] = {}  # first local import site's need for a binding flag
         self.gvisit: dict[str, bool] = {}  # the classes generic_class is deciding: a recursion guard
@@ -6090,6 +6091,21 @@ class Loader:
                     n.kids = []
                     return
             fc = self.fragile_chk(m, root.s, loc) if root.kind == "name" else ""
+            if fc != "" and len(self.caught_imports) > 0 and fc in self.caught_imports:
+                # The bare name denotes the exception. Keep resolving module
+                # attributes: a fresh import can restore the module even in a
+                # conditional branch of this same handler (Gen.modchk).
+                first = n
+                while first.kind == "attr" and first.kids[0].kind == "attr":
+                    first = first.kids[0]
+                modname = m.kinds[root.s][2:]
+                if first.kind == "name" or (first.s not in self.mods[modname].kinds
+                                            and first.s not in ["__name__", "__file__", "__doc__"]
+                                            and modname + "." + first.s not in self.mods):
+                    root.mchk = fc[:-1] + "E"
+                    root.s = self.qbound(m, root.s, "v", False)
+                    return
+                fc += " " + first.s
             self.subchk.clear()  # (no list made at each read: few have a check)
             mod = self.qmod(m, n, loc)
             nested = self.nested_ref(m, n, loc) if mod == "" and n.kind == "attr" else ""
@@ -6645,15 +6661,11 @@ class Loader:
                         name = kid.s
                         key = m.name + "  " + name
                         if name != "" and not self.qdef and not cls and key in self.fragile and m.kinds.get(name, "").startswith("m:"):
-                            # Inside the clause the exception hides the module. Outside it
-                            # reads still check the import flag, which a taken clause clears.
-                            kind = m.kinds[name]
-                            m.kinds[name] = "v"
-                            kid.mchk = self.fragile.pop(key)
-                            kid.s = self.qname(m, name, loc)
+                            kid.mchk = self.fragile[key]
+                            kid.s = self.qbound(m, name, "v", False)
+                            self.caught_imports.append(f"{kid.mchk} {name} G")
                             self.qstmts(m, kid.kids[1].kids, loc, cls)
-                            self.fragile[key] = kid.mchk
-                            m.kinds[name] = kind
+                            self.caught_imports.pop()
                         else:
                             if name != "":
                                 kid.s = self.qname(m, name, loc)
