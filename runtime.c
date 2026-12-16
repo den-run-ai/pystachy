@@ -5551,20 +5551,28 @@ static _Noreturn NOMERGE void uncaught(Exc *e) {   /* as pys_raise, pys_exit and
    walked again, as a forced unwind of a class of its own (PYS_SEEK), whose landing pads
    pys_personality notes and does not take: the first walk took none, so a frame where the second
    finds one is a handler that the first passed, which is reported with the number of frames to
-   it. That costs a walk per exception that nothing catches, as the program ends. Then the program
-   ends as it did. Only libgcc's walks are checked: LLVM's libunwind and the nongnu one
+   it. That costs a walk per exception that nothing catches, as the program ends. Which end a walk
+   came to is what its stop function saw, not what _Unwind_ForcedUnwind returns: libgcc tells the
+   stop function the stack ended (_UA_END_OF_STACK) exactly where it returns _URC_END_OF_STACK, and
+   returns _URC_FATAL_PHASE2_ERROR wherever else it comes back, but AArch64's libgcc 14 (GCC PR
+   target/114843) returns the low half of the exception's address instead, restoring its argument
+   registers on the way out (#1924). The reports give the value returned, as the reason. Then the
+   program ends as it did. Only libgcc's walks are checked: LLVM's libunwind and the nongnu one
    (libunwind.so.*, which serve the runtime's _Unwind_* calls where they are preloaded) return
    _URC_FATAL_PHASE2_ERROR at the stack's end too (the nongnu one, under lli, without telling the
    stop function that it ended). Nor are walks with musl, whose C library has almost no FDEs (each
    would end in its first frames), on macOS or in WebAssembly. */
 #define PYS_SEEK (PYS_EXC ^ 1)          /* a second walk's exception_class (uw_passed) */
 #if defined(__linux__) && defined(__LP64__) && defined(__GLIBC__)
-static struct { uintptr_t ip, cfa, inner, last, bad, pad, padcfa; I n, passed, padn; int line; } uw;
+static struct { uintptr_t ip, cfa, inner, last, bad, pad, padcfa; I n, passed, padn; int line, ended; } uw;
    /* where a walk ended, the frame before (a second walk's) and frames; the first's last frame and
-      frames; where pys_personality could not read an LSDA, at which line; where PYS_SEEK found a pad */
-static void uw_begin(void) { uw.ip = uw.cfa = uw.last = uw.bad = 0; uw.passed = 0; uw.line = 0; }
+      frames; where pys_personality could not read an LSDA, at which line; where PYS_SEEK found a pad;
+      whether the stop function saw the walk end */
+static void uw_begin(void) { uw.ip = uw.cfa = uw.last = uw.bad = 0; uw.passed = 0; uw.line = uw.ended = 0; }
 static void uw_pass(struct _Unwind_Context *ctx) { uw.last = _Unwind_GetIP(ctx); uw.passed++; }
-__attribute__((noinline, cold)) static void uw_end(struct _Unwind_Context *ctx) { uw.ip = _Unwind_GetIP(ctx); uw.cfa = _Unwind_GetCFA(ctx); }
+__attribute__((noinline, cold)) static void uw_end(struct _Unwind_Context *ctx) {
+  uw.ip = _Unwind_GetIP(ctx); uw.cfa = _Unwind_GetCFA(ctx); uw.ended = 1;
+}
 static _Unwind_Reason_Code uw_refused(struct _Unwind_Context *ctx, int line, _Unwind_Reason_Code r) {
   uw.bad = _Unwind_GetIP(ctx); uw.line = line;   /* (pys_personality cannot read ctx's LSDA) */
   return r;
@@ -5580,7 +5588,9 @@ static _Unwind_Reason_Code uw_walk(struct _Unwind_Context *ctx, void *arg) {   /
 static _Unwind_Reason_Code uw_seek(int v, _Unwind_Action a, _Unwind_Exception_Class c, struct _Unwind_Exception *ue,
                                    struct _Unwind_Context *ctx, void *arg) {   /* each frame of a PYS_SEEK walk */
   (void)v; (void)c; (void)ue;
-  return a & _UA_END_OF_STACK ? _URC_NO_REASON : uw_walk(ctx, arg);   /* (as the first walk counts them) */
+  if (!(a & _UA_END_OF_STACK)) return uw_walk(ctx, arg);   /* (as the first walk counts them) */
+  uw.ended = 1;
+  return _URC_NO_REASON;
 }
 typedef struct { uintptr_t ip; const char *name; uintptr_t base; } UwObj;
 static int uw_obj(struct dl_phdr_info *o, size_t size, void *arg) {   /* the loaded object a segment of which holds ip */
@@ -5622,7 +5632,7 @@ __attribute__((noinline, cold)) static void uw_failed(_Unwind_Reason_Code r);
 __attribute__((noinline, cold)) static void uw_passed(Exc *e);
 static void uw_check(Exc *e, _Unwind_Reason_Code r) {   /* after a forced unwind that came back */
   if (!uw_libgcc()) return;
-  if (r != _URC_END_OF_STACK) uw_failed(r);
+  if (!uw.ended) uw_failed(r);         /* (_URC_FATAL_PHASE2_ERROR, where libgcc returns it) */
   else if (uw.ip) uw_stopped(r);
   else uw_passed(e);                   /* (at the stack's end, IP 0: nothing should catch the exception) */
 }
@@ -5652,7 +5662,7 @@ static void uw_failed(_Unwind_Reason_Code r) {
 static void uw_passed(Exc *e) {
   unsigned long long passed = uw.passed;
   char at[640];
-  uw.ip = uw.inner = uw.pad = 0; uw.n = 0;
+  uw.ip = uw.inner = uw.pad = 0; uw.n = 0; uw.ended = 0;
   e->ue.exception_class = PYS_SEEK;
   _Unwind_Reason_Code r = _Unwind_ForcedUnwind(&e->ue, uw_seek, 0);   /* (takes no pad: comes back) */
   e->ue.exception_class = PYS_EXC;
@@ -5661,7 +5671,7 @@ static void uw_passed(Exc *e) {
     fprintf(stderr, "pystachy: internal error: an exception's unwinding reached the stack's end after %llu frames, "
             "past a handler: a second walk finds a landing pad for it %llu frames in, at %s, CFA %#llx (#1924)\n",
             passed, (unsigned long long)uw.padn, at, (unsigned long long)uw.padcfa);
-  } else if (r != _URC_END_OF_STACK) {
+  } else if (!uw.ended) {
     uw_place(at, sizeof at, uw.ip);
     fprintf(stderr, "pystachy: internal error: an exception's unwinding reached the stack's end after %llu frames, "
             "but a second walk failed (reason %d) after %llu frames, the last at %s (#1924)\n",
