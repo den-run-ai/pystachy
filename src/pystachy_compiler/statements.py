@@ -40,7 +40,7 @@ from src.pystachy_compiler.specs import (
 from src.pystachy_compiler.patterns import unsupported_match, unsupported_reason
 from src.pystachy_compiler.syntax import Node, mk, names_in, starred_target
 from src.pystachy_compiler.unions import ANNTYPES, ann_returns, ann_site, ann_takes
-from src.pystachy_compiler.variables import inferred_container_assignment, inferred_container_default_type, inferred_container_item, inferred_container_signature
+from src.pystachy_compiler.variables import inferred_builtin_alias, inferred_container_assignment, inferred_container_default_type, inferred_container_item, inferred_container_signature
 from src.pystachy_compiler.utils import (
     clsof,
     is_clsval,
@@ -853,6 +853,8 @@ def gen_stmt_main(self, n: Node) -> None:
                         shared = target_want
                     if shared != "":
                         storage_want = shared
+                if storage_want == "" and len(n.kids) == 2 and t0.kind == "name" and val.kind == "name" and val.chk and val.s in self.gflag:
+                    storage_want = inferred_builtin_alias(self, t0, val)
                 v = self.expr(val, storage_want)
             src = self.joinsrc
             moving = self.fn.build.idmove

@@ -1,0 +1,7 @@
+True False
+True True False
+False True
+True False False
+True False True
+cannot access local variable 'kind' where it is not associated with a value
+[exit 0]

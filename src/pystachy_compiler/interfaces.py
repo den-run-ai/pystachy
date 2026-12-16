@@ -15,7 +15,7 @@ from src.pystachy_compiler.names import short
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.specs import BIG, HASATTR, SPECSHOW
 from src.pystachy_compiler.syntax import Node, add_kid, mk, put_kid, put_kids
-from src.pystachy_compiler.utils import clone, elem, gelem, is_callable, is_const, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, lt, selem, takes_self, targs, tname, typestr, unopt
+from src.pystachy_compiler.utils import clone, clsof, elem, gelem, is_callable, is_clsval, is_const, is_dict, is_fset, is_gen, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, lt, selem, takes_self, targs, tname, typestr, unopt
 
 # the intrinsic that an interface method's body calls: its table entry (iface_call)
 IFACE_CALL = "__pystachy_iface__"
@@ -696,6 +696,12 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
     else:
         e = mk("call", "", line, [mk("attr", op, line, [o])] + a)
     body = [mk("return", "", line, [e])]
+    if builtin and not special and op == "__hash__" and len(ps) == 0 and op not in face.props:
+        # Mutable containers set __hash__ to None. An explicit call tries
+        # to call that value, whereas hash(p) has its own unhashable error.
+        if is_list(tab.impl) or is_dict(tab.impl) or (is_set(tab.impl) and not is_fset(tab.impl)):
+            msg = mk("str", "'NoneType' object is not callable", line, [])
+            body = [mk("raise", "", line, [mk("call", "", line, [mk("name", "TypeError", line, []), msg])])]
     if (op.startswith("read|") or op.startswith("value|")) and f.ret == "None":
         # A bound method retains its receiver and needs no work here. Reading
         # a property, a possibly unassigned field or a __getattr__ result can
@@ -1149,6 +1155,8 @@ def gen_iface_none(self, none: str, a: Val, b: Val) -> Val:
         return self.cmp2(none, a, b)
     if none == "hash":
         return self.hash_value(Val("null", "None"))
+    if none == "isinstance(class)":
+        return self.class_value_sub("None", a)
     if none == "format":
         self.guard(self.num_cmp('!=', Val(self.mload('int', a.v), "int"), Val('0', "int")).v, "TypeError: unsupported format string passed to NoneType.__format__")
         return Val(self.sconst("None"), "str")
@@ -1227,12 +1235,24 @@ def gen_iface_isinst(self, v: Val, c: Node) -> Val:
     # isinstance(v, c) of a value of an interface: of its object, by the entry of each
     # implementation's table that tests its class (a test of the class tag where it has
     # subclasses); False for None, but isinstance(None, object)
+    line = self.line
+    t = self.ltype.get(c.s, "") if c.kind == "name" else ""
+    if is_clsval(t) and self.class_value_named(clsof(t)) and not self.is_iface(clsof(t)):
+        # A local can shadow a class and hold any of its subclasses. Read
+        # its value in the caller and pass it to the implementation's test.
+        # It proves no one class for narrowing (iface_classes).
+        cls = self.expr(c, "")
+        e = mk("call", "", line, [mk("name", "isinstance", line, []), mk("name", "_o", line, []), mk("name", "_a0", line, [])])
+        pcall = self.pcall
+        r = self.iface_apply(v, "isinstance(class)|" + cls.t, [cls.t], "bool", e, "isinstance()", [cls], "isinstance(class)", cls, cls)
+        self.pcall = pcall
+        return r
+    self.isinst_reads(c)
     cs = self.iface_classes(c)
     if "!" in cs:
         self.err(f"isinstance() of a value of {typestr(v.t)} is only supported with the program's classes as its second argument (or a tuple of them): the object's class is known only when the program runs")
     if "object" in cs:
         return Val("true", "bool")
-    line = self.line
     e = mk("call", "", line, [mk("name", "isinstance", line, []), mk("name", "_o", line, []), clone(c)])
     key = "isinstance()|" + ",".join(cs)
     pcall = self.pcall
