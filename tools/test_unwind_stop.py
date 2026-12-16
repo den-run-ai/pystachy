@@ -245,6 +245,12 @@ class UnwindStopTests(unittest.TestCase):
         self.assertIsNone(failed['bad'], lines[0])
         self.assertEqual(lines[1], 'ValueError: caught here')
 
+    def test_a_walk_that_comes_back_with_another_value_is_not_reported(self):
+        # (AArch64's walk has come back with the low half of a pointer, #1924: no reason libgcc gives)
+        self.tool('lli')
+        result = self.run_program('caught', CAUGHT, 'here', preload=self.shim(), UW_RESULT='-428009248')
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1, '', 'ValueError: caught here\n'))
+
     def test_an_lsda_the_personality_cannot_read_is_named(self):
         self.tool('lli')
         result = self.run_program('caught', CAUGHT, 'here', preload=self.shim(), UW_LSDA='1')

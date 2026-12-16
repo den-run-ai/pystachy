@@ -5557,12 +5557,14 @@ static _Noreturn NOMERGE void uncaught(Exc *e) {   /* as pys_raise, pys_exit and
    walked again, as a forced unwind of a class of its own (PYS_SEEK), whose landing pads
    pys_personality notes and does not take: the first walk took none, so a frame where the second
    finds one is a handler that the first passed, which is reported with the number of frames to
-   it. That costs a walk per exception that nothing catches, as the program ends. Then the program
-   ends as it did. Only libgcc's walks are checked: LLVM's libunwind and the nongnu one
-   (libunwind.so.*, which serve the runtime's _Unwind_* calls where they are preloaded) return
-   _URC_FATAL_PHASE2_ERROR at the stack's end too (the nongnu one, under lli, without telling the
-   stop function that it ended). Nor are walks with musl, whose C library has almost no FDEs (each
-   would end in its first frames), on macOS or in WebAssembly. */
+   it. That costs a walk per exception that nothing catches, as the program ends. A walk that comes
+   back with another value, which libgcc's forced unwind does not return, is not reported: AArch64's
+   has come back with the low half of a pointer after a few frames, where the program then ended as
+   it should (#1924). Then the program ends as it did. Only libgcc's walks are checked: LLVM's
+   libunwind and the nongnu one (libunwind.so.*, which serve the runtime's _Unwind_* calls where
+   they are preloaded) return _URC_FATAL_PHASE2_ERROR at the stack's end too (the nongnu one, under
+   lli, without telling the stop function that it ended). Nor are walks with musl, whose C library
+   has almost no FDEs (each would end in its first frames), on macOS or in WebAssembly. */
 #define PYS_SEEK (PYS_EXC ^ 1)          /* a second walk's exception_class (uw_passed) */
 #if defined(__linux__) && defined(__LP64__) && defined(__GLIBC__)
 static struct { uintptr_t ip, cfa, inner, last, bad, pad, padcfa; I n, passed, padn; int line; } uw;
@@ -5628,7 +5630,8 @@ __attribute__((noinline, cold)) static void uw_failed(_Unwind_Reason_Code r);
 __attribute__((noinline, cold)) static void uw_passed(Exc *e);
 static void uw_check(Exc *e, _Unwind_Reason_Code r) {   /* after a forced unwind that came back */
   if (!uw_libgcc()) return;
-  if (r != _URC_END_OF_STACK) uw_failed(r);
+  if (r == _URC_FATAL_PHASE2_ERROR) uw_failed(r);
+  else if (r != _URC_END_OF_STACK) return;   /* (not a value libgcc returns: see above) */
   else if (uw.ip) uw_stopped(r);
   else uw_passed(e);                   /* (at the stack's end, IP 0: nothing should catch the exception) */
 }
