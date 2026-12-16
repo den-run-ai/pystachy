@@ -234,6 +234,12 @@ applies. Bytes case methods remain ASCII-only.
 - **Reflection text:** runtime-name `getattr()` prints substitute addresses for
   method wrappers, builtin methods and static methods; there are no corresponding
   Python type/function objects. See [reflection](semantics.md#reflection).
+- **Unbindable class functions:** a function or lambda held by a class attribute, which
+  CPython binds to the object reading it, raises `NotImplementedError` when called through
+  an object without its own value where Pystachy cannot compile the call with that object
+  (a closure needing captured state, or a body that does not accept the object)
+  ([test](../../tests/deviations/classvar_callable_unbindable.py)). CPython calls it with
+  the object.
 - **Protocol values of generators and files:** `repr()`, `str()` or `format()` (also an
   f-string) of a generator or file held by a [protocol](typing.md#protocols-and-stored-interfaces)
   value raises `NotImplementedError`; CPython prints its address. Pystachy prints neither type
@@ -736,7 +742,9 @@ See [fields and records](typing.md#fields-dataclasses-and-namedtuples) and
 - **Properties and attributes:** getter decorators, duplicate/misnamed setters or deleters,
   `property()` calls, assigning `super().x`, deleting nonproperty attributes; unannotated
   dataclass/NamedTuple class attributes, writes to them through their classes or to other class
-  attributes lacking a class-body binding; reading a Python-function class attribute through an instance.
+  attributes lacking a class-body binding; reading a Python-function class attribute through an
+  instance, or a `Callable` one whose value may be a Python function the compiler cannot identify
+  (a [factory's result](../../tests/errors/classes/classvar_callable_factory.py), a stored parameter).
 - **Dataclass options:** `slots=True`, `weakref_slot`, nonliteral boolean options,
   `field(metadata=...)`, `InitVar`, factories beyond functions/classes/zero-argument lambdas;
   `fields()` outside loop iteration; custom factories or incompatible field joins in

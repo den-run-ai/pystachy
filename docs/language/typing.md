@@ -2091,9 +2091,20 @@ convention.
 
 If [defaults or `*args`](../../tests/programs/classes/classvar_callable_defaults.py)
 allow the extra argument, Pystachy passes the receiver when it can compile that
-call with the declared `Callable` signature. A callback whose source is unknown,
-a closure needing captured state or a call requiring incompatible types can
-still run unbound. Use `def` for a method that needs the receiver.
+call with the declared `Callable` signature. Where it cannot (a closure needing
+captured state, or a body that does not accept the receiver), calling the
+function through an object without its own value
+[raises `NotImplementedError`](../../tests/deviations/classvar_callable_unbindable.py).
+
+A value whose source the compiler cannot identify, such as a
+[factory's result](../../tests/errors/classes/classvar_callable_factory.py), a
+[parameter stored as `C.go = f`](../../tests/errors/classes/classvar_callable_store_param.py)
+or an annotated alias, may be a Python function. Reading it through an object is a
+compilation error. It stays allowed where the value cannot be a Python function: a
+builtin, a class, a [bound method](../../tests/programs/classes/classvar_callable_nonbinding.py),
+`None`, or a call of a function whose every `return` gives one of these. It is also
+allowed where each class's `__init__` assigns the attribute first. Use `def` for a
+method that needs the receiver.
 
 A field or class attribute given a set display whose items all have one type takes that type
 (`KEYWORDS = {"if", "else"}` is a `set[str]`); a list display gives its first item's. One

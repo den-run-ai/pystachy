@@ -1,0 +1,4 @@
+4 2 5 5
+NotImplementedError: calling C.<lambda>() through an object of C, which CPython passes as its first argument (a function in a class is a method), is not supported
+NotImplementedError: calling install.<locals>.<lambda>() through an object of C, which CPython passes as its first argument (a function in a class is a method), is not supported
+[exit 0]

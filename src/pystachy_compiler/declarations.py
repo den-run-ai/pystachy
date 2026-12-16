@@ -57,7 +57,7 @@ from src.pystachy_compiler.specs import (
     exc_derives,
     is_excname,
 )
-from src.pystachy_compiler.syntax import Node, has_kind, has_value_return, mentions, mk, other_return, put_kid, put_kids, put_kind, put_s
+from src.pystachy_compiler.syntax import NOKIDS, Node, has_kind, has_value_return, mentions, mk, other_return, put_kid, put_kids, put_kind, put_s
 from src.pystachy_compiler.unions import ANNTYPES, ann_site, field_home
 from src.pystachy_compiler.utils import (
     holds_no_object,
@@ -3720,7 +3720,7 @@ def gen_set_elsewhere(self, root: ClassInfo, name: str) -> bool:
     for i in range(len(vals)):
         if vals[i].kind == "None" or vals[i] is given:
             continue
-        if owns[i] is not self.nokey and len([c for c in fam if c is owns[i]]) == 0:
+        if owns[i].kind == "class" and len([c for c in fam if c is owns[i]]) == 0:
             continue  # (self.name = v of another class's object)
         return True
     return False
@@ -3893,12 +3893,157 @@ def gen_fn_attr_read(self, o: Val, name: str) -> None:
         return
     t = ci.ftypes.get(name, "")
     binds = binds_receiver(t)
+    unknown = ""
     if is_callable(t) and not self.is_dc(ci.name):
         # Instance assignments shadow the descriptor (instance_callback).
         source, _ = self.callback_source(ci, name)
         binds = (source == "lambda" or binds_receiver(source)) and not self.set_elsewhere(ci, name)
+        unknown = unbound_callback(self, ci, name)
     if binds:
         self.err(f"class attribute '{name}' of '{short(o.t)}' holds a function ({name} = ...): reading it through an object is not supported (CPython binds the object to the function's first parameter, as for a method); read it through the class ({short(o.t)}.{name}), or define {name} with def")
+    if unknown != "":
+        self.err(f"class attribute '{name}' of '{short(o.t)}' may hold a function the compiler cannot identify ({unknown}): reading it through an object is not supported (CPython binds the object to a function's first parameter, as for a method, but not to a builtin or a bound method); read it through the class ({short(o.t)}.{name}), or define {name} with def")
+
+
+def unbound_callback(self, ci: ClassInfo, name: str) -> str:
+    # A Callable class attribute that an object of ci reads while it has no
+    # value of its own binds that object if it holds a Python function or a
+    # lambda. Name the first class-level value (its class's default, or a
+    # C.name = v store) that the compiler can neither bind (callback_source,
+    # bound_callback_code) nor show to be another callable; "" if none.
+    if init_assigns(self, ci, name):
+        return ""
+    homes = [self.default_home(ci, name)]
+    for c in self.classes.values():
+        if c is not ci and name in c.fdefault and not self.is_dc(c.name) and self.derives(c.name, ci.name):
+            h = self.default_home(c, name)
+            if len([x for x in homes if x is h]) == 0:
+                homes.append(h)
+    for h in homes:
+        source, _ = self.callback_source(h, name)
+        e = h.fdefault[name]
+        if source != "lambda" and not binds_receiver(source) and not nonbinding_value(self, e, 0):
+            return f"{short(h.name)}.{name}'s default"
+    self.set_elsewhere(ci, name)  # (makes attrvals and attrown)
+    vals = self.attrvals.get(name, [])
+    owns = self.attrown.get(name, [])
+    for i in range(len(vals)):
+        via = owns[i].s if owns[i].kind == "name" else ""
+        if via not in self.classes or (via != ci.name and not self.derives(via, ci.name) and not self.derives(ci.name, via)):
+            continue  # (not a store through a related class)
+        v = vals[i]
+        # (the store binds a def's function or a lambda it gives, or raises when called: bound_callback_code)
+        known = (v.kind == "name" and v.s in self.funcs and owner(v.s) not in STANDINS) or v.kind == "lambda"
+        if not known and not nonbinding_value(self, v, 0):
+            return f"the value {short(via)}.{name} = ... stores at line {v.line}"
+    return ""
+
+
+def init_assigns(self, ci: ClassInfo, name: str) -> bool:
+    # whether each object of ci, or of a class deriving from it, gets name of
+    # its own first: a top-level self.name = v statement of the __init__ that
+    # makes it, so that no read finds the class-level value
+    for c in self.classes.values():
+        if c is not ci and not self.derives(c.name, ci.name):
+            continue
+        init = c.methods.get("__init__", None)
+        if init is None or init.node.kind != "def" or len(init.params) == 0:
+            return False
+        me = init.params[0]
+        found = False
+        for st in init.node.kids[2].kids:
+            for x in st.kids[:-1] if st.kind == "assign" else [st.kids[0]] if st.kind == "annassign" else NOKIDS:
+                if x.kind == "attr" and x.s == name and x.kids[0].kind == "name" and x.kids[0].s == me:
+                    found = True
+        if not found:
+            return False
+    return True
+
+
+def single_value(self, n: str) -> Node:
+    # the value a global that the program binds once gets (annotated or not), else nokey
+    if n in self.globvalues and n not in self.globalts:
+        return self.globvalues[n]
+    if n in self.globanns and owner(n) in self.inits:
+        for st in self.inits[owner(n)].node.kids:
+            if st.kind == "annassign" and len(st.kids) == 3 and st.kids[0].kind == "name" and st.kids[0].s == n:
+                return st.kids[2]
+    return self.nokey
+
+
+def nonbinding_value(self, e: Node, depth: int) -> bool:
+    # whether value e cannot be a Python function or a lambda, which CPython
+    # binds to an object reading it from its class: None, a builtin, a
+    # function of a stand-in for a C module, a class, an object, a method bound
+    # to its object, or a call of a function whose every return is one of these
+    if depth > 4:
+        return False
+    k = e.kind
+    if k == "None":
+        return True
+    if k == "ifexp":
+        return nonbinding_value(self, e.kids[1], depth) and nonbinding_value(self, e.kids[2], depth)
+    if k == "name":
+        if e.s in self.funcs:
+            return owner(e.s) in STANDINS
+        if e.s in self.classes:
+            return True
+        v = single_value(self, e.s)
+        if v is not self.nokey:
+            return nonbinding_value(self, v, depth + 1)
+        return e.s in PYBUILTINS and not self.bound(e.s)
+    if k == "attr":
+        # obj.m of a method m: bound to obj (a static method is a plain function)
+        c = object_class(self, e.kids[0], depth + 1)
+        m = self.classes[c].methods.get(e.s, None) if c != "" else None
+        return m is not None and m.deco != "staticmethod" and not m.prop
+    if k == "call" and e.kids[0].kind == "name":
+        f = e.kids[0].s
+        if f in self.classes:
+            return True
+        if f not in self.funcs or owner(f) in STANDINS or self.funcs[f].node.kind != "def":
+            return False
+        fn = self.funcs[f].node
+        mine: dict[str, bool] = {}  # (its parameters and locals, which a global's value does not describe)
+        local_names(fn.kids[2].kids, mine)
+        for p in fn.kids[0].kids:
+            mine[p.s] = True
+        rets: list[Node] = []
+        return_values(fn.kids[2], rets)
+        return len(rets) > 0 and len([r for r in rets if reads_name(r, mine) or not nonbinding_value(self, r, depth + 1)]) == 0
+    return False
+
+
+def reads_name(e: Node, names: dict[str, bool]) -> bool:
+    # whether expression e reads one of names
+    if e.kind == "name" and e.s in names:
+        return True
+    return len([k for k in e.kids if reads_name(k, names)]) > 0
+
+
+def object_class(self, e: Node, depth: int) -> str:
+    # the class of the object e evaluates to where evident before it compiles:
+    # a call of that class, or a global it gives the only value; else ""
+    if depth > 4:
+        return ""
+    if e.kind == "call" and e.kids[0].kind == "name" and e.kids[0].s in self.classes:
+        return e.kids[0].s
+    if e.kind == "name":
+        v = single_value(self, e.s)
+        if v is not self.nokey:
+            return object_class(self, v, depth + 1)
+    return ""
+
+
+def return_values(n: Node, out: list[Node]) -> None:
+    # the values the returns in n give (None for a bare one), outside the
+    # functions, classes and lambdas it defines
+    for k in n.kids:
+        if k.kind == "def" or k.kind == "class" or k.kind == "subclass" or k.kind == "lambda":
+            continue
+        if k.kind == "return":
+            out.append(k.kids[0] if len(k.kids) > 0 else mk("None", "", k.line, []))
+        return_values(k, out)
 
 
 def gen_fgep(self, o: Val, i: int) -> str:

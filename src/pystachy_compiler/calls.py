@@ -671,24 +671,24 @@ def gen_bound_callback_code(self, cls: str, t: str, ft: str, prefix: str) -> str
         needs_env = len(c.caps) + len(c.defs) + len(c.iflags) != 0
     else:
         return "null"
-    if f.vartup != "":
-        return "null"  # (the tuple annotation adds arity checks absent in CPython)
     # Aliases of the same function bound to one object compare equal.
     key = f"fn[m:{cls}.<{ft[3:-1]}>] " + t
+    if f.vartup != "":
+        return unbindable(self, cls, t, key, prefix, f)  # (the tuple annotation adds arity checks absent in CPython)
     error = self.arity_error(f, given + offset, [])
     if error != "":
         return "null" if self.bound("TypeError") else callable_adapter(self, cls, t, key, prefix + error)
     # Defaults or *args can make both calls valid. The adapter's env is
     # the receiver, so a closure needing its own env cannot use this path.
     if needs_env:
-        return "null"
+        return unbindable(self, cls, t, key, prefix, f)
     if key in self.adapters:
         return self.adapters[key]
     # An instance may always overwrite this field before reading it. A
     # body that cannot compile for the receiver must not reject it.
     attempt = "callback:" + self.stable(cls + " " + self.fnkey(f) + " " + t)
     if self.is_declined(attempt):
-        return "null"
+        return unbindable(self, cls, t, key, prefix, f)
     start = self.tried()
     previous = self.xtry
     hints = dict(self.newhints)
@@ -703,10 +703,22 @@ def gen_bound_callback_code(self, cls: str, t: str, ft: str, prefix: str) -> str
         self.newx = declined
         self.newx[attempt] = True
         if self.declined_at(start, attempt, retry):
-            return "null"
+            return unbindable(self, cls, t, key, prefix, f)
         raise
     self.xtry = previous
     return code
+
+
+def unbindable(self, cls: str, t: str, key: str, prefix: str, f: FnInfo) -> str:
+    # The code for Python function f, which CPython binds to an object of cls
+    # that reads it from its class, where Pystachy cannot compile that call:
+    # calling the read raises NotImplementedError rather than run f without
+    # the object. A program that shadows NotImplementedError keeps the
+    # unbound call ("null"), as one that shadows TypeError does its arity error.
+    if self.bound("NotImplementedError"):
+        return "null"
+    why = f"calling {prefix}{self.fname(f)}() through an object of {short(cls)}, which CPython passes as its first argument (a function in a class is a method), is not supported"
+    return callable_adapter(self, cls, t, "unbindable:" + key, why, "", "NotImplementedError")  # (a key is "ft t": specialize_callbacks)
 
 
 def gen_bind_callback(self, o: Val, t: str, own: str, code: str, raw: str) -> str:
@@ -777,7 +789,7 @@ def gen_adapter(self, ft: str, t: str) -> str:
     return callable_adapter(self, ft, t, ft + " " + t, "")
 
 
-def callable_adapter(self, ft: str, t: str, key: str, error: str, target: str = "") -> str:
+def callable_adapter(self, ft: str, t: str, key: str, error: str, target: str = "", exc: str = "TypeError") -> str:
     if key in self.adapters:
         return self.adapters[key]
     ts = targs(t)
@@ -801,8 +813,8 @@ def callable_adapter(self, ft: str, t: str, key: str, error: str, target: str = 
     call = mk("call", "", line, args)
     body = [mk("return", "", line, [call]) if ts[0] != "None" else mk("expr", "", line, [call])]
     if error != "":
-        exc = mk("call", "", line, [mk("name", "TypeError", line, []), mk("str", error, line, [])])
-        body = [mk("raise", "", line, [exc])]
+        raised = mk("call", "", line, [mk("name", exc, line, []), mk("str", error, line, [])])
+        body = [mk("raise", "", line, [raised])]
     f.node.kids = [mk("params", "-1,-1", line, []), mk("noann", "", line, []), mk("block", "", line, body)]
     self.making.append(f"making a {typestr(t)} of {typestr(ft)} at {where(line)}")
     fr = self.save()

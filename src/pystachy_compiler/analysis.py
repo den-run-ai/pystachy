@@ -318,7 +318,8 @@ def attr_values(n: Node, cls: Node, me: str, out: dict[str, list[Node]], owners:
     # stores to each attribute name (o.name = v, setattr(o, "name", v)): v where it is the whole
     # value, else (unpacking, +=, a for, with or comprehension target) an "omit" node; and into
     # owners, for each, the class statement cls whose method stores it to its first parameter me
-    # (self.name = v), else none
+    # (self.name = v), else the name the target reads its object from (C.name = v: C's node),
+    # else none
     k = n.kind
     pairs: list[Node] = []  # (each target, then its value)
     if k == "assign":
@@ -344,7 +345,8 @@ def attr_values(n: Node, cls: Node, me: str, out: dict[str, list[Node]], owners:
             out[x.s] = []
             owners[x.s] = []
         out[x.s].append(pairs[i + 1])
-        owners[x.s].append(cls if me != "" and x.kids[0].kind == "name" and x.kids[0].s == me else none)
+        named = x.kids[0].kind == "name"
+        owners[x.s].append(cls if me != "" and named and x.kids[0].s == me else x.kids[0] if named else none)
     if k == "class":
         for st in n.kids[0].kids:
             if st.kind == "def" and len(st.kids[0].kids) > 0:
