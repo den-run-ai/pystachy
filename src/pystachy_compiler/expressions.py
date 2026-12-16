@@ -5,7 +5,7 @@ from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
 from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_names
 from src.pystachy_compiler.diagnostics import DYNPRAGMA, LINES, dynamic_program, int_lists, shown, where
-from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
+from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_memo, dyn_memo_of, dyn_narrowing, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
 from src.pystachy_compiler.frames import FmtArgs, IterArg
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname, one_num
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
@@ -1157,6 +1157,28 @@ def gen_seq_index(self, n: Node, msg: str, recv: Val | None = None, recvnone: st
 
 
 def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool = False) -> Val:
+    m = dyn_memo_of(self, n) if self.drying > 0 and n.memo > 0 and want == "dyn" and not returnctx and not resultsoft else None
+    if m is None or not m.dried:
+        return gen_expr_now(self, n, want, returnctx, resultsoft)
+    # In a dry run, an item of a display that dyn_mixed has dried (dyn_dry), compiled where an Any
+    # value is expected, as a display of Any values compiles its items: the type the first such
+    # run gave for the statement, where nothing narrows differently (dyn_dried). Each level of a
+    # display nested n deep whose items have no one type dry-runs the levels inside it so, which
+    # took time quadratic in n (#781). The run's blocks are dropped, so the value is never read
+    narrowing = dyn_narrowing(self)
+    if m.anydried and narrowing != "\t" and m.anynarrowing == narrowing:
+        self.line = n.line
+        return Val("undef", m.anydry)
+    v = gen_expr_now(self, n, want, returnctx, resultsoft)
+    m = dyn_memo(self, n)  # (after the run, which may compile a statement that starts dmemo anew)
+    m.anydry = v.t
+    m.anydried = True
+    m.anynarrowing = narrowing
+    return v
+
+
+def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool = False) -> Val:
+    # gen_expr's compilation of n
     self.line = n.line
     want = self.rec_type(want)
     k = n.kind
