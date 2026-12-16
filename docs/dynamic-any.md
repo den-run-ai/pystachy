@@ -1909,7 +1909,17 @@ global read or cell read. A float narrowed from `Any` by `isinstance()` retains 
 original box when boxed again. Remaining identity gaps are listed under
 [Deviations](#deviations).
 
-Coverage: [dynany_identity_scalar_expressions.py](../tests/ir/dynany_identity_scalar_expressions.py),
+A call whose numeric result only arithmetic reads (an operand of a binary arithmetic
+operator, or of an augmented assignment, whose other operand is a proven scalar) takes no
+object back: the caller passes a result buffer that holds None's box, which no number has.
+A function whose `return x` or `return o.x` reads a field, global or cell, outside any
+`try` or `with` block, checks that buffer at the read and then makes no box for the
+object. Where the binding has no box yet, nothing else holds its object, so the next read
+that observes it makes the box, as this read would have. Other returns, and every caller
+that keeps the result, are unchanged.
+
+Coverage: [dynany_identity_quiet_results.py](../tests/programs/inference/dynany_identity_quiet_results.py),
+[dynany_identity_scalar_expressions.py](../tests/ir/dynany_identity_scalar_expressions.py),
 [dynany_numeric_locals.py](../tests/ir/dynany_numeric_locals.py),
 [dynany_numeric_lists.py](../tests/ir/dynany_numeric_lists.py),
 [dynany_identity_list_numeric_proof.py](../tests/programs/inference/dynany_identity_list_numeric_proof.py),
