@@ -566,6 +566,7 @@ from src.pystachy_compiler.builtins import (
 from src.pystachy_compiler.calls import (
     gen_adapter as calls_adapter,
     gen_instance_callback as calls_instance_callback,
+    gen_instance_bound as calls_instance_bound,
     gen_callback_dispatch as calls_callback_dispatch,
     gen_callback_body as calls_callback_body,
     gen_bound_callback_code as calls_bound_callback_code,
@@ -803,6 +804,7 @@ from src.pystachy_compiler.declarations import (
     gen_fgep as declarations_fgep,
     gen_fn_attr_read as declarations_fn_attr_read,
     gen_callback_source as declarations_callback_source,
+    gen_class_override as declarations_class_override,
     gen_glue_field as declarations_glue_field,
     gen_field as declarations_field,
     gen_field_early as declarations_field_early,
@@ -3908,6 +3910,9 @@ class Gen:
     def callback_source(self, ci: ClassInfo, field: str) -> tuple[str, str]:
         return declarations_callback_source(self, ci, field)
 
+    def class_override(self, ci: ClassInfo, name: str) -> bool:
+        return declarations_class_override(self, ci, name)
+
     def glue_field(self, o: Val, name: str) -> None:
         return declarations_glue_field(self, o, name)
 
@@ -6048,6 +6053,9 @@ class Gen:
     def instance_callback(self, o: Val, name: str, v: Val) -> Val:
         return calls_instance_callback(self, o, name, v)
 
+    def instance_bound(self, ci: ClassInfo, name: str) -> bool:
+        return calls_instance_bound(self, ci, name)
+
     def callback_dispatch(self, o: Val, v: Val, equality: bool = False) -> Val:
         return calls_callback_dispatch(self, o, v, equality)
 
@@ -6210,8 +6218,8 @@ class Gen:
     def open_(self, args: list[Node]) -> Val:
         return calls_open_(self, args)
 
-    def method(self, o: Val, m: str, args: list[Node], want: str='', resultsoft: bool = False, special: bool = False) -> Val:
-        return calls_method(self, o, m, args, want, resultsoft, special)
+    def method(self, o: Val, m: str, args: list[Node], want: str='', resultsoft: bool = False, quiet: bool = False, special: bool = False) -> Val:
+        return calls_method(self, o, m, args, want, resultsoft, quiet, special)
 
     def unbound_call(self, tn: str, m: str, args: list[Node], want: str = "") -> Val:
         return calls_unbound_call(self, tn, m, args, want)
@@ -6264,8 +6272,8 @@ class Gen:
     def scalar_call_types(self, f: FnInfo, args: list[Node]) -> list[str]:
         return calls_scalar_call_types(self, f, args)
 
-    def call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str='', none: str='', cache: Val | None=None, direct: bool=False, resultsoft: bool = False, typeargs: str = "", unbound: bool = False, got: list[FnInfo] | None = None, attribute: bool = False) -> Val:
-        return calls_call_fn(self, f, pre, args, want, none, cache, direct, resultsoft, typeargs, unbound, got, attribute)
+    def call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str='', none: str='', cache: Val | None=None, direct: bool=False, resultsoft: bool = False, typeargs: str = "", unbound: bool = False, got: list[FnInfo] | None = None, quietret: bool = False, attribute: bool = False) -> Val:
+        return calls_call_fn(self, f, pre, args, want, none, cache, direct, resultsoft, typeargs, unbound, got, quietret, attribute)
 
     def virtual_call(self, f: FnInfo, pre: list[Val], args: list[Node], want: str, none: str, resultsoft: bool = False, got: list[FnInfo] | None = None) -> Val:
         return calls_virtual_call(self, f, pre, args, want, none, resultsoft, got)
