@@ -32,7 +32,7 @@ interfaces.IMPLICIT interfaces.PROTOCOLS interfaces.BUILTIN_FORMS interfaces.BIN
 ir.NONUMS ir.NOVALS ir.NOLABELS ir.OPERAND_KINDS
 dynamic_proof.NO_TYPES union_state.NO_DOMAINS union_state.NO_NAMES union_state.NO_IMPLICATIONS
 union_state.NO_TRUTHS union_state.NO_FACTS union_state.NO_TAGS union_state.ABSENT union_state.NO_INDEX
-lexer.KEYWORDS lexer.OPS lexer.ESCAPES lexer.PREFIXES lexer.NONPRINT lexer.NOTID
+lexer.KEYWORDS lexer.OPS lexer.OPS_AT lexer.NO_OPS lexer.ESCAPES lexer.PREFIXES lexer.NONPRINT lexer.NOTID
 loader.ENUM_NAMES loader.ENUM_BASES loader.ENUM_HOOKS loader.FUNCTOOLS_NAMES loader.ORDERINGS loader.QUIET_CALLS loader.ONCE_DYNAMIC loader.LOCAL_CLASS_DECOS loader.LOCAL_METHOD_DECOS
 loader.ENUM_BOUNDARIES loader.ENUM_CHECKS loader.ENUM_ELSEWHERE loader.ENUM_UNCALLED
 local_versions.UNVERSIONED machine_ir.WORD_READS optimizations.PASS_CONTRACTS parser.ATOMS patterns.SEQ_SCALARS program.BOUND_FORMS program.ORDER_OPS program.TV_TYPES
@@ -51,7 +51,7 @@ specs.FUTURE specs.DEFAULTS specs.EXCEPTIONS specs.EXCBASES specs.PLAIN_EXC_BASE
 specs.EXCKW specs.HASATTR specs.NONEARG specs.OPTARG specs.NONERET specs.OPTCALLS specs.PROTOCOL_MATH
 specs.NOREF specs.UNSUPPORTED specs.INERT_DECOS specs.IDENTITY_DECOS specs.INERT specs.PURE specs.RAISERS
 specs.CODECS specs.ARITY specs.METHODS specs.TEXT_OPS specs.PYMETHODS specs.UCALLS
-specs.FSETMETHODS specs.SETMETHODS specs.OPS specs.IROPS specs.RESULT_NUMBERS specs.OPTS specs.VALUE_AT specs.FX specs.LIST_READS specs.LIST_WRITES
+specs.FSETMETHODS specs.SETMETHODS specs.OPS specs.IROPS specs.RESULT_NUMBERS specs.OPTS specs.VALUE_AT specs.FX specs.LIST_READS specs.LIST_WRITES specs.CONTAINER_STORES
 specs.OP_ENTRY specs.OP_MIN specs.OP_MAX specs.OP_LABELS specs.OP_FIELDS specs.OP_TEMPS
 specs.OP_OPERAND_TYPES specs.OP_RESULT_TYPE specs.TYPE_CLASSES specs.TYPE_VIEWS specs.CAST_KINDS ircheck.VTUPLE_ELEMS utils.RT_VARS ircheck.CONSTRAINT_PARTS ircheck.OP_KINDS
 specs.FXBIT specs.RUNTIME specs.NARROWED specs.PATH_OPS specs.READ_HELPERS specs.INT_HELPERS specs.RTDATA specs.RTRECORDS specs.RTSYM

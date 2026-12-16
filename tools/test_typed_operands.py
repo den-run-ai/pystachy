@@ -74,6 +74,7 @@ class OperandKindTests(unittest.TestCase):
         for value in ("%t1 = add i64 1, 2", "add (i64 1, i64 2)", "%rd", "zeroinitializer", ""):
             with self.subTest(value=value):
                 fn = IFn(FnInfo("operand", "@operand", Node("def", "operand", 1), ""))
+                fn.f.ptypes, fn.ps = ["int"], [0]
                 fn.n = 2
                 i = Ins("num.cmp", "bool", "==")
                 i.a = [Val("%a0", "int"), Val(value, "int")]

@@ -186,7 +186,7 @@ assert (g.pipeline.stage, g.pipeline.active, g.pipeline.history) == ('lower', ''
         path = self.source(SOURCE + f"with open({str(marker)!r}, 'w') as stream:\n    stream.write('ran')\n")
         result = self.run_stage(path, """
 g, modules = fresh()
-with patch.object(Gen, 'lower', forbidden), patch.object(Gen, 'lower_module', forbidden):
+with patch.object(Gen, 'ir_module', forbidden):
     g.typed_program(modules)
 assert g.pipeline.stage == 'finalize'
 assert g.pipeline.active == ''
@@ -207,7 +207,7 @@ output = g.lower_program()
 assert 'define' in output
 assert all(not fn.blocks and not fn.slots and not fn.loops for fn in g.fns)
 before = list(g.pipeline.history)
-with patch.object(Gen, 'lower', forbidden), patch.object(Gen, 'lower_module', forbidden):
+with patch.object(Gen, 'ir_module', forbidden):
     rejected(g.lower_program)
 assert g.pipeline.stage == 'lower'
 assert g.pipeline.history == before
@@ -219,7 +219,7 @@ assert g.pipeline.history == before
         # attempting to operate on missing IR later in the stage.
         result = self.run_stage(self.source(), """
 for name, hook in [('analyze_program', 'effects'), ('optimize_program', 'optimize'),
-                   ('finalize_program', 'tuple_rets'), ('lower_program', 'lower_module')]:
+                   ('finalize_program', 'tuple_rets'), ('lower_program', 'ir_module')]:
     g = Gen()
     with patch.object(Gen, hook, forbidden):
         rejected(getattr(g, name))
@@ -320,14 +320,15 @@ g, modules = fresh()
 g.typed_program(modules)
 assert len(g.fns) > 1
 lowered = []
-original = Gen.lower
+from src.pystachy_compiler.ir_module import IRModule
+original = IRModule.lower
 failure = RuntimeError('injected serialization failure')
 def interrupted(gen, fn):
     if lowered:
         raise failure
     original(gen, fn)
     lowered.append(fn)
-with patch.object(Gen, 'lower', interrupted):
+with patch.object(IRModule, 'lower', interrupted):
     try:
         g.lower_program()
     except RuntimeError as exc:
@@ -339,7 +340,7 @@ assert any(fn.blocks for fn in g.fns), 'the control did not leave partial IR'
 assert g.pipeline.stage == 'finalize'
 assert g.pipeline.active == 'lower'
 assert g.pipeline.history == stages[:-1]
-with patch.object(Gen, 'lower', forbidden), patch.object(Gen, 'lower_module', forbidden):
+with patch.object(Gen, 'ir_module', forbidden):
     rejected(g.lower_program)
 rejected(g.finalize_program)
 """)

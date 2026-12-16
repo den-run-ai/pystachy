@@ -40,9 +40,10 @@ remain valid Python and compile together through Pystachy's existing loader.
 The driver loads source through the loader. The lexer, parser and scope checks
 produce ASTs; import qualification supplies module records. `Gen.program` calls
 `typed_program` to prepare declarations, discover reachable specializations,
-analyze effects, optimize and finalize typed IR. `lower_program` then serializes
-LLVM and consumes the function bodies; the driver selects JIT execution, AOT
-linking or extension output. Each generator owns its stage state, and a failed
+analyze effects, optimize and finalize typed IR. `lower_program` then builds an
+[`IRModule`](pystachy_compiler/ir_module.py) from the finalized tables, serializes
+LLVM through it and consumes the function bodies; the driver selects JIT
+execution, AOT linking or extension output. Each generator owns its stage state, and a failed
 stage cannot be resumed. The driver creates fresh state for inference retries.
 The [pipeline contracts](../docs/typed-ir.md#pipeline) describe these boundaries.
 Resolution, typing, representation selection and specialization still share the
@@ -50,18 +51,20 @@ frontend walk; this extraction does not add an independent type-checking pass.
 
 `Gen` owns shared compilation state and exposes forwarding methods. Their bodies
 live in the operation modules as generic `gen_*` functions taking an explicit
-`self`, specialized to `Gen` by the self-hosted compiler. This keeps dependencies
-one-way: operation modules import shared records and helpers, while `gen.py`
-imports the operations. They do not import `Gen`. Explicit forwarding keeps this
+`self`, specialized to `Gen` by the self-hosted compiler. Lowering's are
+specialized to `IRModule` instead, so a lowering read of frontend state fails the
+self-compile. This keeps dependencies one-way: operation modules import shared
+records and helpers, while `gen.py` imports the operations. They do not import `Gen`. Explicit forwarding keeps this
 module boundary visible and requires neither mixins nor dynamic method installation.
 
 LLVM output has its own owner, [`LLVMState`](pystachy_compiler/llvm_state.py),
-held by `Gen.llvm`. Only function and module lowering consume it. Module output,
-TBAA numbers and helper flags accumulate for one compilation attempt; each
+held by `IRModule.llvm`; `Gen` holds none. Only function and module lowering consume
+it. Module output, TBAA numbers and helper flags accumulate for one module; each
 `lower` call replaces its `LLVMFunctionState`, including field-address tags and
 tuple-return scratch. Frontend `Frame` save/restore and dry traversal leave this
-state alone. Finalized semantic and ABI decisions remain on `Gen` and in typed-IR
-snapshots, so a reader can lower a snapshot with fresh LLVM state.
+state alone. `IRModule` holds the finalized semantic and ABI tables, and typed-IR
+snapshots carry the same tables, so a reader can lower a snapshot with fresh LLVM
+state.
 
 ## Entry points and bootstrap
 

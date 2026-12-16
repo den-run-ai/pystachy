@@ -1400,6 +1400,10 @@ def gen_big_binop(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
 def gen_big_compare(self, op: str, a: Val, b: Val) -> Val:
     # a op b where an operand is a promoting int
     nums = ["int", "bool", BIG]
+    if (op == "in" or op == "not in") and a.t == BIG and is_opt(b.t):
+        # (a container that may be None is shown not None first, as CPython's search is, before
+        # the int is narrowed; the container it holds then takes the promoting int as it would)
+        return self.cmp2(op, a, self.unwrap(b, "TypeError: argument of type 'NoneType' is not iterable"))
     if (op == "in" or op == "not in") and a.t == BIG and (is_list(b.t) or is_dict(b.t) or is_vtuple(b.t)) and targs(b.t)[0] == "dyn":
         return self.cmp2(op, self.dyn_box(a), b)
     if op in ["==", "!=", "<", "<=", ">", ">="]:
@@ -1426,24 +1430,22 @@ def gen_big_compare(self, op: str, a: Val, b: Val) -> Val:
         return self.num_cmp("!=" if op == "in" else "==", hit, Val("0", "int"))
     if (op == "in" or op == "not in") and a.t == BIG and int_items(b.t):
         # an int of 64-bit storage equals a value that fits in 64 bits: its lo (a float item may
-        # equal one past 64 bits, so other containers take the value narrowed, as other operands do)
-        if is_vtuple(b.t):
-            # (a tuple of runtime length is scanned only for one that fits, whose lo is read
-            # there, once its hi is shown null; one past 64 bits is no item: #2021)
-            fits = self.label()
-            end = self.label()
-            ph = Ins("phi", "bool", "")
-            self.incoming(ph, "false", self.cur)
-            self.cbr(self.big_fits([a]), fits, end)
-            self.place(fits)
-            found = self.cmp2("in", self.big_lo(a), b)
-            self.incoming(ph, found.v, self.cur)
-            self.br(end)
-            self.place(end)
-            hit = Val(self.phi(ph), "bool")
-        else:
-            found = self.cmp2("in", self.big_lo(a), b)
-            hit = Val(self.scalar("and", [Val(self.big_fits([a]), "bool"), found]), "bool")
+        # equal one past 64 bits, so other containers take the value narrowed, as other operands do).
+        # The container is searched only for one that fits, whose lo is read there, once its hi is
+        # shown null; one past 64 bits is no item, found without a search (#2021, #2023). A range
+        # (an object, which may be None) is shown not None before that, as its search would be
+        self.notnone(b, "TypeError: argument of type 'NoneType' is not iterable")
+        fits = self.label()
+        end = self.label()
+        ph = Ins("phi", "bool", "")
+        self.incoming(ph, "false", self.cur)
+        self.cbr(self.big_fits([a]), fits, end)
+        self.place(fits)
+        found = self.cmp2("in", self.big_lo(a), b)
+        self.incoming(ph, found.v, self.cur)
+        self.br(end)
+        self.place(end)
+        hit = Val(self.phi(ph), "bool")
         return hit if op == "in" else Val(self.scalar("xor", [hit, Val("true", "bool")]), "bool")
     return self.cmp2(op, self.big_narrow(a), self.big_narrow(b))
 

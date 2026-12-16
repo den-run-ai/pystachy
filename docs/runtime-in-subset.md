@@ -263,6 +263,13 @@ conservative scan sees it in a local as it sees a C pointer.
 | `call(f, a, ...)` | The code at `f` called with up to eight ints, as C calls an `I (*)(I, ...)`, and its int result: code that the caller hands over, such as the compiler's equality of two dicts' keys of different layouts. It may do anything, so its effects are all of them. |
 | `static("name", n)`, `fn("pys_f")` | `n` words (1 to 65536, both literals) of `runtime.py`'s own storage, zero at the start, which every function naming it shares: C's `static I x[n]`, such as the sort's sentinel, the record of the sort running, the one str of each byte and the UTF-8 decoder's table. The collector does not scan it, so it holds no address or one that something else keeps alive; a function using one gets `I`. And the address of an exported function, for C code that calls it with its own signature, such as an unwind action (`pys_unwind_push`). |
 
+When adding or changing a static, update `SUBSET_STATICS` in
+[`tools/runtime_roots.py`](../tools/runtime_roots.py). `make check-runtime` compares the
+emitted word counts and direct users before inlining with that inventory. For `keep_u`,
+the current sort frame and the pending unwind action retain the undo record. The check
+requires the C root range for `unw` to remain scanned. Review the lifetime separately,
+including writes through aliases and the order of registration and removal.
+
 A word at any alignment is C's idiom: `cpy` of 8 bytes into `words(1)`, then `word`, which
 LLVM makes one load. The byte scans and the count of a str's code points read 8 or 32 bytes
 at a time so, as their C did.

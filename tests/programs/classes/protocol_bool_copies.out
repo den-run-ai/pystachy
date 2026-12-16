@@ -1,0 +1,11 @@
+simple
+read __bool__
+simple
+copied
+chained
+read __bool__
+copied
+read __bool__
+chained
+failed __bool__
+[exit 0]

@@ -1,0 +1,11 @@
+1:'a' 2:None
+label
+label
+1:'a' 2:None
+[1, 'tea', None]
+True False False
+True False False
+True False False
+True False False
+True True True
+[exit 0]

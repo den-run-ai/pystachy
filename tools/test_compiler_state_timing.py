@@ -39,6 +39,39 @@ class TimingHelpers(unittest.TestCase):
         self.assertRegex(stderr.getvalue(), r"^pystachy-timing\tprobe\t[0-9]+\.[0-9]{9}\n$")
 
 
+    def test_phase_times_disabled_reads_no_clock_and_still_collects(self):
+        with patch.dict(os.environ, {}, clear=True), patch.object(utils.time, "perf_counter") as clock, \
+                patch.object(utils, "safepoint") as safepoint:
+            times = utils.PhaseTimes()
+            with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                started = times.start()
+                times.safepoint("probe.collector")
+                times.end("probe.phase", started)
+                times.report()
+        clock.assert_not_called()
+        safepoint.assert_called_once_with()
+        self.assertEqual(stderr.getvalue(), "")
+
+    def test_phase_times_sum_intervals_without_their_safe_points(self):
+        # outer 0..5 holds inner 1..4, which holds a safe point 2..2.5; inner runs again 6..7
+        clock = [0.0, 1.0, 2.0, 2.5, 4.0, 5.0, 6.0, 7.0]
+        with patch.dict(os.environ, {"PYSTACHY_TIMING": "1"}, clear=True), \
+                patch.object(utils.time, "perf_counter", side_effect=clock), patch.object(utils, "safepoint") as safepoint:
+            times = utils.PhaseTimes()
+            outer = times.start()
+            inner = times.start()
+            times.safepoint("probe.collector")
+            times.end("probe.inner", inner)
+            times.end("probe.outer", outer)
+            times.end("probe.inner", times.start())
+            with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                times.report()
+        safepoint.assert_called_once_with()
+        self.assertEqual(stderr.getvalue(), "pystachy-timing\tprobe.collector\t0.500000000\n"
+                                            "pystachy-timing\tprobe.inner\t3.500000000\n"
+                                            "pystachy-timing\tprobe.outer\t4.500000000\n")
+
+
 class BackendFailures(unittest.TestCase):
     def test_aot_stops_at_each_failed_stage_and_preserves_retained_ir(self):
         # Stub only native work; exercise the actual driver order, error handling
@@ -81,11 +114,13 @@ driver.main()
 
 
 class TimingTests(unittest.TestCase):
-    def compile_pair(self, source, runtime=False):
+    def compile_pair(self, source, runtime=False, wasm=False):
         expression = ('runtime_ir("timing-runtime.py", sys.stdin.read(), False)' if runtime else
-                      'compile_program("timing-probe.py", sys.stdin.read(), [], "")')
+                      'bytes(compile_program("timing-probe.py", sys.stdin.read(), [], "", WasmBackend(False).lower, "wasi")).hex()'
+                      if wasm else 'compile_program("timing-probe.py", sys.stdin.read(), [], "")')
         script = ("import sys\nfrom src.pystachy_compiler.driver import compile_program, runtime_ir\n"
-                  f"print({expression}, end='')\n")
+                  + ("from tools.wasm_from_source import WasmBackend\n" if wasm else "")
+                  + f"print({expression}, end='')\n")
         env = {key: value for key, value in os.environ.items() if not key.startswith("PYSTACHY_")}
         env["PYSTACHY_IRCHECK"] = "1"
         # Separate processes give both runs the same initial semantic registries.
@@ -160,6 +195,25 @@ print(b.v)
         self.assertEqual(result.returncode, 0, result.stderr)
         expected = ["runtime." + phase for phase in PHASES]
         self.assertEqual([phase for phase in phases if phase in expected], expected)
+
+    def test_wasm_backend_module_is_unchanged(self):
+        # (the Wasm backend's records leave its module's bytes alone; the phases end before the whole)
+        result, phases = self.compile_pair('''
+def total(names: list[str]) -> int:
+    n = 0
+    for name in names:
+        n += len(name.strip())
+    return n
+print(total(["a ", "bc"]))
+''', wasm=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stdout.startswith("0061736d"), result.stdout[:16])
+        backend = [phase for phase in phases if phase.startswith("program.wasm")]
+        self.assertEqual(backend[-1], "program.wasm")
+        self.assertLess(phases.index("program.wasm"), phases.index("program.attempt"))
+        self.assertLessEqual({"program.wasm." + phase for phase in ("convert", "prepare", "liveness", "structure", "code", "colors",
+                                                                    "encode", "collector")}, set(backend))
+        self.assertEqual(len(backend), len(set(backend)))
 
     def test_rejection_keeps_diagnostic_and_status(self):
         result, phases = self.compile_pair("print(unknown)\n")

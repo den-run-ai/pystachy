@@ -44,6 +44,7 @@ from src.pystachy_compiler.specs import (
     BYTEARRAYS,
     CABCS,
     RANGEC,
+    RTPTR,
     RANGES,
     REFL,
     STUB,
@@ -1520,7 +1521,7 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
             return self.class_attr(mk("name", ev, n.line, []), n.s)
         if has_hook(self, o.t) and hook_missing(self, o.t, n.s):
             return hook_read(self, o, n.s)  # (its class's __getattr__: reflection.py)
-        bm = self.method_value(o, n.s)
+        bm = self.method_value(o, n.s, n is self.stmtexpr)
         if bm.t != "":
             return bm
         if o.t in self.classes:
@@ -1844,7 +1845,7 @@ def gen_class_shadow(self, ci: ClassInfo, a: str) -> str:
     return ""
 
 
-def gen_class_slot(self, ci: ClassInfo, a: str, box: bool = False) -> Val:
+def gen_class_slot(self, ci: ClassInfo, a: str, box: bool = False, binding: bool = False) -> Val:
     # Resolve the inherited default at runtime: before a shadow's first store a
     # later base-class assignment remains visible, afterwards only that shadow is.
     self.class_default(ci, a)
@@ -1855,19 +1856,21 @@ def gen_class_slot(self, ci: ClassInfo, a: str, box: bool = False) -> Val:
         absent = self.alloca("dyn", "")
         self.mem_store(Val(absent, "&dyn"), Val("null", "dyn"))
         return Val(absent, "&dyn")
-    suffix = ".box" if box else ""
+    suffix = ".box" if box else ".bound" if binding else ""
     c = ci.origin if ci.origin in self.classes and a in self.classes[ci.origin].fdefault and self.classes[ci.origin].fdefault[a] is ci.fdefault[a] else ci.name
     h = self.classes[c]
-    t = "dyn" if box else self.default_home(ci, a).ftypes[a] if "<factory>(" in ci.speckey else ci.ftypes[a]
+    t = "dyn" if box else RTPTR if binding else self.default_home(ci, a).ftypes[a] if "<factory>(" in ci.speckey else ci.ftypes[a]
     slot = Val(ci.fglob[a] + suffix, "&" + t)
     if h.base in self.classes and a in self.classes[h.base].fdefault and self.classes[h.base].fdefault[a] is h.fdefault[a]:
-        slot = self.class_slot(self.classes[h.base], a, box)
+        slot = self.class_slot(self.classes[h.base], a, box, binding)
     shadow = self.class_shadow(h, a)
     if shadow != "":
         if shadow not in self.cshadowed:
             self.cshadowed[shadow] = True
             self.global_var(shadow, h.ftypes[a])
             self.global_var(shadow + ".set", "bool")
+            if is_callable(h.ftypes[a]):
+                self.global_var(shadow + ".bound", RTPTR)
             if numeric_identity(h.ftypes[a]) and self.class_identity(h):
                 self.global_var(shadow + ".box", "dyn")
         chosen = self.select(self.mload("bool", shadow + ".set"), Val(shadow + suffix, "%ptr"), Val(slot.v, "%ptr"))
@@ -1975,7 +1978,7 @@ def gen_cvar(self, cn: Node, a: str) -> ClassInfo:
             self.err(f"assigning class attribute {short(c)}.{a} is not supported where {short(x.name)} binds '{a}' in its class body too: an object's class attribute is read through the class of its static type (no dispatch on the object's class)")
     return self.class_ready(cn)
 
-def gen_class_store(self, ci: ClassInfo, a: str, v: Val) -> None:
+def gen_class_store(self, ci: ClassInfo, a: str, v: Val, initial: bool = False) -> None:
     # C.a = v through the class: its class variable's global
     self.class_default(ci, a)
     shadow = self.class_shadow(ci, a)
@@ -1984,6 +1987,12 @@ def gen_class_store(self, ci: ClassInfo, a: str, v: Val) -> None:
         self.class_slot(ci, a)  # declares the slot and its absent/present flag
         slot = shadow
     self.mstore(ci.ftypes[a], field_value(self, ci, a, v).v, slot)
+    if is_callable(ci.ftypes[a]) and ci.name + "." + a in self.cvars:
+        # Only the initializer can use the class body's source information.
+        # A subsequent store of an unknown callback clears the binding code.
+        ft, prefix = self.callback_source(ci, a) if initial else (v.t, "")
+        code = self.bound_callback_code(ci.name, ci.ftypes[a], ft, prefix)
+        self.mstore(RTPTR, code, slot + ".bound")
     if numeric_identity(ci.ftypes[a]) and self.class_identity(ci):
         self.dyn_id_store(slot + ".box", v, ci.ftypes[a])
     if shadow != "":
@@ -4229,7 +4238,7 @@ def gen_numeric_phi(self, result: Val, values: list[Val], edges: list[str]) -> V
                 self.cur = block.label
                 self.term = False
                 last = block.code.pop()
-                box = v.idfrom if v.idfrom != "" else self.dyn_id_held(v).v if v.idslot != "" else self.dyn_box(values[j]).v if values[j].lit and (v.t == "float" or (v.t == "int" and (int(v.v) < -5 or int(v.v) > 256))) else "null"
+                box = v.idfrom if v.idfrom != "" else self.dyn_id_held(v).v if v.idslot != "" else self.dyn_id_box(values[j]).v if values[j].lit and (v.t == "float" or (v.t == "int" and (int(v.v) < -5 or int(v.v) > 256))) else "null"
                 v.idslot = self.alloca("dyn", "")
                 v.idheld = box
                 v.idcounter = self.alloca("int", "")
@@ -6304,7 +6313,10 @@ def gen_compare(self, n: Node) -> Val:
             # (a promoting int past 64 bits is in no range: its bounds are 64-bit)
             fits = self.big_fits([a])
             nn = fits if nn == "" else self.scalar('and', [Val(nn, "bool"), Val(fits, "bool")])
-            a = self.big_lo(a)
+            # The bounds and a zero step must still be checked even on a
+            # miss. Pass a valid query to range.has on either path and
+            # discard its result below when the original value did not fit.
+            a = Val(self.select(fits, self.big_lo(a), Val("0", "int")), "int")
         if a.t != "int" and a.t != "bool":
             self.err(f"'in range(...)' needs an int, not {typestr(a.t)}")
         vs = self.range_args(n.kids[1].kids[1:])
@@ -7135,7 +7147,10 @@ def gen_cmp3(self, op: str, a: Val, b: Val, scan: bool = True) -> Val:
                 a = Val(nk[0], unopt(elem(b.t)))
                 ok = nk[1]
             et = a.t if is_opt(a.t) and unopt(a.t) == elem(b.t) else elem(b.t)  # (None is in no list[T])
-            if is_union(unopt(self.rec_type(elem(b.t)))) and self.ueq_type(elem(b.t)):
+            if is_union(unopt(self.rec_type(elem(b.t)))) and self.ueq_type(elem(b.t)) and a.t != "dyn":
+                # (an Any value is converted to the item type, as for other lists: the union's
+                # descriptor then reads it as an item, where joined to the union it would be read
+                # as a union's box, which it is not: #2052)
                 et = self.union_type([elem(b.t), a.t])
             if a.t == "None" and elem(b.t) not in self.classes and self.optional(elem(b.t)) != "" and not self.isnum(elem(b.t)):
                 et = self.optional(elem(b.t))
