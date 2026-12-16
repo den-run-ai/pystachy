@@ -1,15 +1,15 @@
 # A view has list storage but CPython still hashes the queried value. None of
 # these bindings proves the value is a list throughout the function or module.
-d = {1: "a", 2: "b"}
-inner: object = [1]
-xs = [1]
+d: dict[str, int] = {"a": 1, "b": 2}
+inner: object = ["a"]
+xs: list[str] = ["a"]
 xs = d.keys()
 try:
     print(inner in xs)
 except TypeError:
     print("keys")
 
-ys: list[int] = [1, 2]
+ys: list[str] = ["a", "b"]
 if len(d) > 1:
     ys = d.keys()
 try:
@@ -18,14 +18,14 @@ except TypeError:
     print("conditional")
 
 
-def check(choices: list[int]) -> None:
+def check(choices: list[str]) -> None:
     try:
         print(inner in choices)
     except TypeError:
         print("parameter")
-    choices = [1]
+    choices = ["a"]
 
-    items = [1, 2]
+    items: list[str] = ["a", "b"]
     if len(d) > 0:
         items = d.keys()
     try:
