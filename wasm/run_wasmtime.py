@@ -283,7 +283,7 @@ class Runner:
         # raise, frames gives the kept one's or the current stack's program frames, innermost first,
         # each as its call's offset in the program's module, and lines copies the program's
         # pystachy.lines. Without that section (or with tracebacks=False) the report is the last line
-        # alone, and a raise costs nothing more; with it, keeping a stack costs a raise about 16 µs and
+        # alone, and a raise costs nothing more; with it, keeping a stack costs a raise about 17 µs and
         # 1 fuel. A backtrace at the engine's cap may have lost its outer frames: it gives none.
         i32 = wt.ValType.i32()
         kept = None

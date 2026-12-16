@@ -444,9 +444,9 @@ covers a 2,000-container round trip and catching `RecursionError` on deeper inpu
   gives a host function no stack, keeps a trap's instead: each new exception's raise throws an
   exception tag that nothing catches in a small module of its own. Wasmtime reports that as a
   trap whose backtrace also holds the guest's frames, and it raises no signal, so a host that
-  enables `faulthandler` later is safe. It costs about 16 µs and 1 unit of fuel a raise (100,000
-  raises caught took 2.2 s instead of 0.6 s). `Runner(tracebacks=False)` or `--no-tracebacks`
-  turns it off. Wasmtime keeps a backtrace's innermost 20 frames, the runtime's included, so
+  enables `faulthandler` later is safe. It costs a raise 1 unit of fuel and about 17 µs five
+  frames deep, 21 µs 500 frames deep (100,000 raises caught took 2.2 s instead of 0.6 s).
+  `Runner(tracebacks=False)` or `--no-tracebacks` turns it off. Wasmtime keeps a backtrace's innermost 20 frames, the runtime's included, so
   about a dozen program frames fit; a deeper stack's report is the last line alone. The host
   grants no directory, so frames show no source lines.
   LLVM-built commands, whose code has no such table, print the last line alone.
