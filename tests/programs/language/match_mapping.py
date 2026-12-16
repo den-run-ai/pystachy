@@ -1,6 +1,6 @@
 # Mapping patterns of dict subjects: keys of the dict's key type tested in turn, every value taken
-# and **rest made (a new dict of the other items) before any subpattern runs; a key of another
-# type matches nothing, and no list matches a mapping pattern
+# before the subpatterns run and **rest made afterwards. A key of a disjoint type matches nothing,
+# and no list matches a mapping pattern.
 from dataclasses import dataclass
 
 

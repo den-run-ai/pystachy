@@ -33,7 +33,7 @@ def program(gen, modules):
     attempts.append(gen)
     if stop == 'full':
         return original(gen, modules)
-    with patch.object(Gen, 'lower', forbidden), patch.object(Gen, 'lower_module', forbidden):
+    with patch.object(Gen, 'ir_module', forbidden):
         gen.typed_program(modules)
     assert gen.pipeline.stage == 'finalize'
     assert gen.pipeline.active == ''

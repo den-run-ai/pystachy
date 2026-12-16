@@ -154,6 +154,32 @@ class IdentityScopeTests(unittest.TestCase):
         opted, _ = self.compile("# pystachy: dynamic-any\n" + COUNTER, helper=False)
         self.assertIn("%C.Counter = type {i64, i64, ptr, ptr}", opted)
 
+    def test_static_marker_preserves_numeric_identity_ir(self):
+        # No source-level Any here. The marker must leave companion slots, calls
+        # and allocations unchanged, including those of optional and joined values.
+        source = """import scopelib
+
+def echo(n: int) -> int:
+    return n
+
+def show(x: float | None, y: int | str, flag: bool) -> None:
+    chosen = 1234 if flag else 9999
+    values: list[float | None] = [x, None]
+    copy = y
+    print(chosen, values.count(x), copy)
+
+print(echo(1234))
+show(float("nan"), 1000, True)
+show(None, "a", False)
+"""
+        for setting in ["", "# pystachy: python-int"]:
+            with self.subTest(setting=setting):
+                body = "\n" + setting + "\n" + source + COUNTER
+                plain, passes = self.compile(body)
+                marked, generators = self.compile("# pystachy: static" + body)
+                self.assertEqual(len(generators), len(passes))
+                self.assertEqual(plain, marked)
+
     def test_numbers_and_objects_keep_their_objects_in_one_pass(self):
         programs = [
             "import scopelib\nv = int('3000')\nscopelib.keep(v)\nscopelib.keep(v)\nprint(scopelib.same(scopelib.kept[0], scopelib.kept[1]))\n",

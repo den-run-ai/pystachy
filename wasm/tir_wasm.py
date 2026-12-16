@@ -33,7 +33,7 @@ from src.pystachy_compiler.diagnostics import LINES
 from src.pystachy_compiler.machine_ir import WORD_READS
 from src.pystachy_compiler.specs import (CONTAINER_HEADERS, GENCLEAN, GENCMD, GENDONE, GENNAME, GENNEW, GENRET, GENRETP, GENRUN, GENSTATE,
                                          GENVAL, GENVALP, OP_TEMPS, RTRECORDS, RTSYM, RUNTIME, rt_record_offset)
-from src.pystachy_compiler.utils import atomic_dict, atomic_list, generator_slots, is_tuple, lt, numeric_identity, rtll, rtsig, rtsym, safepoint, tslots
+from src.pystachy_compiler.utils import PhaseTimes, atomic_dict, atomic_list, generator_slots, is_tuple, lt, numeric_identity, rtll, rtsig, rtsym, tslots
 from wasm.wasi_abi import LIBC_WRAPPERS
 
 # runtime.c's records (RTRECORDS) as wasm32 lays them out: a pointer is four bytes
@@ -82,6 +82,30 @@ RETURNS_UNCOLLECTED = (
 
 # LLVM's ordered fcmp predicates and une, as WebAssembly's f64 comparisons
 FCMP_OPS: dict[str, int] = {"oeq": 0x61, "une": 0x62, "olt": 0x63, "ogt": 0x64, "ole": 0x65, "oge": 0x66}
+# scalar.bin's opcodes by LLVM type and operator (Emitter.binary)
+BINARY_OPS: dict[str, dict[str, int]] = {
+    "i64": {"add": 0x7C, "sub": 0x7D, "mul": 0x7E, "sdiv": 0x7F, "udiv": 0x80, "srem": 0x81, "urem": 0x82,
+            "and": 0x83, "or": 0x84, "xor": 0x85, "shl": 0x86, "ashr": 0x87, "lshr": 0x88},
+    "i32": {"add": 0x6A, "sub": 0x6B, "mul": 0x6C, "and": 0x71, "or": 0x72, "xor": 0x73, "shl": 0x74},
+    "i1": {"and": 0x71, "or": 0x72, "xor": 0x73},
+    "double": {"fadd": 0xA0, "fsub": 0xA1, "fmul": 0xA2, "fdiv": 0xA3, "fneg": 0x9A}}
+# scalar.cast's code by "operator source destination" (Emitter.cast)
+CAST_CODES: dict[str, list[int]] = {
+    "zext i1 i64": [0xAD], "sext i1 i64": [],
+    "zext i8 i64": [0x41, 0xFF, 0x01, 0x71, 0xAD],  # i64.extend_i32_u(x & 255)
+    "trunc i64 i1": [0xA7, 0x41, 0x01, 0x71], "trunc i64 i8": [0xA7, 0x41, 0xFF, 0x01, 0x71],
+    "trunc i64 i32": [0xA7], "zext i32 i64": [0xAD],
+    "sitofp i64 double": [0xB9], "uitofp i1 double": [0xB8], "fptosi double i64": [0xFC, 0x06],
+    "bitcast i64 double": [0xBF], "bitcast double i64": [0xBD],
+    "ptrtoint ptr i64": [0xAD], "inttoptr i64 ptr": [0xA7],
+}
+# scalar.cmp's integer predicates as Python's operators, signed and unsigned
+ICMP_OPERATORS: dict[str, str] = {"eq": "==", "ne": "!=", "slt": "<", "sle": "<=", "sgt": ">", "sge": ">="}
+UCMP_OPERATORS: dict[str, str] = {"ult": "<", "ule": "<=", "ugt": ">", "uge": ">="}
+# i64 and f64 comparisons by Python's operator (int_cmp, float_cmp)
+SIGNED_CMP: dict[str, int] = {"==": 0x51, "!=": 0x52, "<": 0x53, ">": 0x55, "<=": 0x57, ">=": 0x59}
+UNSIGNED_CMP: dict[str, int] = {"==": 0x51, "!=": 0x52, "<": 0x54, ">": 0x56, "<=": 0x58, ">=": 0x5A}
+FLOAT_CMP: dict[str, int] = {"==": 0x61, "!=": 0x62, "<": 0x63, ">": 0x64, "<=": 0x65, ">=": 0x66}
 
 
 def standard_eh() -> bool:
@@ -93,7 +117,7 @@ def standard_eh() -> bool:
 
 
 # the version of tools/typed_ir_text.py's module text (its TEXT_VERSION) that this emitter reads
-TEXT_VERSION = "3"
+TEXT_VERSION = "4"
 
 
 class Refused(Exception):
@@ -200,35 +224,43 @@ class Func:
             self.slots[name] = t
 
 
-def live_after_blocks(fn: Func, labels: dict[str, int], values: dict[str, int]) -> list[set[int]]:
+def live_after_blocks(fn: Func, labels: dict[str, int], numbers: dict[str, int], valued: list[bool], n: int) -> "LiveOut":
+    # The values live after each block of fn, by number: the names numbers maps below n to a number
+    # that valued marks (any other name is no value's)
     count = len(fn.blocks)
-    uses: list[set[int]] = [set() for _ in range(count)]
-    defs: list[set[int]] = [set() for _ in range(count)]
+    uses: list[list[int]] = [[] for _ in range(count)]
+    defs: list[list[int]] = [[] for _ in range(count)]
     successors: list[list[int]] = [[] for _ in range(count)]
-    edge_uses: list[set[int]] = [set() for _ in range(count)]
+    edge_uses: list[list[int]] = [[] for _ in range(count)]
+    written_in = [-1] * n   # the block whose code so far writes each value
+    read_in = [-1] * n      # the block whose uses list it
     for b in range(count):
         for i in fn.blocks[b].code:
             if i.op == "phi":
                 # goto reads all phi inputs before assigning any destination.
                 for j in range(len(i.args)):
-                    if i.args[j].v in values:
-                        edge_uses[labels[i.targets[j]]].add(values[i.args[j].v])
+                    v = numbers.get(i.args[j].v, -1)
+                    if v >= 0 and valued[v]:
+                        edge_uses[labels[i.targets[j]]].append(v)
             else:
                 for arg in i.args:
-                    if arg.v in values and values[arg.v] not in defs[b]:
-                        uses[b].add(values[arg.v])
+                    v = numbers.get(arg.v, -1)
+                    if v >= 0 and valued[v]:
+                        if written_in[v] != b and read_in[v] != b:
+                            read_in[v] = b
+                            uses[b].append(v)
                 for label in i.targets:
                     successors[b].append(labels[label])
                 if i.op == "check":
                     key = i.fields.get("key", "") or i.fields.get("message", "")
                     successors[b].append(labels[fn.cold[key]])
             for name in i.res:
-                if name in values:
-                    defs[b].add(values[name])
-
-    live_out = [u.copy() for u in edge_uses]
-    solve_liveness(uses, defs, successors, live_out)
-    return live_out
+                v = numbers.get(name, -1)
+                if v >= 0 and valued[v]:
+                    if written_in[v] != b:
+                        written_in[v] = b
+                        defs[b].append(v)
+    return live_after(uses, defs, edge_uses, successors, n)
 
 
 def solve_liveness(uses: list[set[int]], defs: list[set[int]], successors: list[list[int]], live_out: list[set[int]]) -> None:
@@ -261,6 +293,192 @@ def solve_liveness(uses: list[set[int]], defs: list[set[int]], successors: list[
             added.clear()
 
 
+LIVE_BITS = 32           # values per word of a liveness row (a word stays a small non-negative int)
+LIVE_ROW_WORDS = 1 << 18   # the most words live_after's rows take for one function; past it, sets
+
+
+class LiveOut:
+    # The values live after each block (live_after): bit rows over order's values, width words a
+    # block, or, where those would take too many words, a sorted list a block (width < 0)
+    def __init__(self, order: list[int], width: int, rows: list[int], lists: list[list[int]]) -> None:
+        self.order = order
+        self.width = width
+        self.rows = rows
+        self.lists = lists
+
+    def fill(self, b: int, out: list[int]) -> int:
+        # block b's values, in increasing order, as out's first items (out keeps its storage): their count
+        count = 0
+        if self.width < 0:
+            for v in self.lists[b]:
+                count = put(out, count, v)
+            return count
+        at = b * self.width
+        for k in range(self.width):
+            word = self.rows[at + k]
+            while word != 0:
+                low = word & -word
+                count = put(out, count, self.order[k * LIVE_BITS + low.bit_length() - 1])
+                word -= low
+        return count
+
+    def members(self, b: int) -> list[int]:
+        # block b's values, in increasing order
+        out: list[int] = []
+        self.fill(b, out)
+        return out
+
+
+def live_after(uses: list[list[int]], defs: list[list[int]], edge_uses: list[list[int]], successors: list[list[int]],
+               n: int) -> LiveOut:
+    # The values live after each block: the least solution of solve_liveness's equations for values
+    # 0..n-1, where uses[b] are those block b reads before writing, defs[b] those it writes,
+    # edge_uses[b] those its successors' phis read along its edges. It solves them on bit rows over
+    # the values a block's edge can carry (a block's uses or edge uses: a value read only after its
+    # block writes it is live within that block alone), allocating each row once, where sets grow;
+    # sets where the rows would take more than LIVE_ROW_WORDS. A block's live_in, used | (live_out &
+    # passed), is computed where a predecessor reads it, not kept
+    count = len(uses)
+    edge = [-1] * n   # each value's bit in a row, if it has one
+    for b in range(count):
+        for v in uses[b]:
+            edge[v] = 0
+        for v in edge_uses[b]:
+            edge[v] = 0
+    order: list[int] = []
+    for v in range(n):
+        if edge[v] == 0:
+            edge[v] = len(order)
+            order.append(v)
+    width = (len(order) + LIVE_BITS - 1) // LIVE_BITS
+    if count * width > LIVE_ROW_WORDS:
+        sets_out = [set(e) for e in edge_uses]
+        solve_liveness([set(u) for u in uses], [set(d) for d in defs], successors, sets_out)
+        return LiveOut(order, -1, [], [sorted(live) for live in sets_out])
+    full = (1 << LIVE_BITS) - 1
+    used = [0] * (count * width)
+    passed = [full] * (count * width)   # the bits a block passes from its end to its start: not its defs
+    live_out = [0] * (count * width)
+    for b in range(count):
+        at = b * width
+        for v in uses[b]:
+            g = edge[v]
+            used[at + g // LIVE_BITS] |= 1 << (g % LIVE_BITS)
+        for v in defs[b]:
+            g = edge[v]
+            if g >= 0:
+                passed[at + g // LIVE_BITS] &= full ^ (1 << (g % LIVE_BITS))
+        for v in edge_uses[b]:
+            g = edge[v]
+            live_out[at + g // LIVE_BITS] |= 1 << (g % LIVE_BITS)
+    changed = True
+    while changed:
+        changed = False
+        for b in range(count - 1, -1, -1):
+            at = b * width
+            for succ in successors[b]:
+                other = succ * width
+                for k in range(width):
+                    word = live_out[at + k] | used[other + k] | (live_out[other + k] & passed[other + k])
+                    if word != live_out[at + k]:
+                        live_out[at + k] = word
+                        changed = True
+    return LiveOut(order, width, live_out, [])
+
+
+def put(out: list[int], count: int, v: int) -> int:
+    # v as out's item count, of a list whose first count items are in use: their new count
+    if count < len(out):
+        out[count] = v
+    else:
+        out.append(v)
+    return count + 1
+
+
+class SparseSet:
+    # a set of numbers below n whose add, discard and clear take constant time: its members are
+    # items[:size], in no order, and where[v] is v's index there if v is one (Briggs and Torczon)
+    def __init__(self, n: int):
+        self.items = [0] * n
+        self.where = [0] * n
+        self.size = 0
+
+    def has(self, v: int) -> bool:
+        return self.where[v] < self.size and self.items[self.where[v]] == v
+
+    def add(self, v: int) -> None:
+        if not self.has(v):
+            self.items[self.size] = v
+            self.where[v] = self.size
+            self.size += 1
+
+    def discard(self, v: int) -> None:
+        if self.has(v):
+            last = self.items[self.size - 1]
+            self.items[self.where[v]] = last
+            self.where[last] = self.where[v]
+            self.size -= 1
+
+    def clear(self) -> None:
+        self.size = 0
+
+
+class BitSet:
+    # a set of numbers below n as a bit row, whose members a scan reads in increasing order: a
+    # summary row marks the row's words that are not zero, so that clear and a scan read those
+    # words alone (and the summary's, a 1,024th of the numbers)
+    def __init__(self, n: int):
+        self.row = [0] * ((n + LIVE_BITS - 1) // LIVE_BITS)
+        self.summary = [0] * ((len(self.row) + LIVE_BITS - 1) // LIVE_BITS)
+
+    def has(self, v: int) -> bool:
+        return (self.row[v // LIVE_BITS] >> (v % LIVE_BITS)) & 1 == 1
+
+    def add(self, v: int) -> None:
+        k = v // LIVE_BITS
+        self.row[k] |= 1 << (v % LIVE_BITS)
+        self.summary[k // LIVE_BITS] |= 1 << (k % LIVE_BITS)
+
+    def discard(self, v: int) -> None:
+        k = v // LIVE_BITS
+        self.row[k] &= ((1 << LIVE_BITS) - 1) ^ (1 << (v % LIVE_BITS))
+        if self.row[k] == 0:
+            self.summary[k // LIVE_BITS] &= ((1 << LIVE_BITS) - 1) ^ (1 << (k % LIVE_BITS))
+
+    def clear(self) -> None:
+        for s in range(len(self.summary)):
+            word = self.summary[s]
+            while word != 0:
+                low = word & -word
+                word -= low
+                self.row[s * LIVE_BITS + low.bit_length() - 1] = 0
+            self.summary[s] = 0
+
+    def next_member(self, v: int) -> int:
+        # the least member from v on, else -1: its word, else the next word in use that the
+        # summary names (a scan from next_member(0), allocating nothing)
+        k = v // LIVE_BITS
+        if k >= len(self.row):
+            return -1
+        word = self.row[k] >> (v % LIVE_BITS)
+        if word != 0:
+            return v + (word & -word).bit_length() - 1
+        k += 1
+        s = k // LIVE_BITS
+        if s < len(self.summary):
+            ahead = self.summary[s] >> (k % LIVE_BITS)
+            if ahead != 0:
+                k += (ahead & -ahead).bit_length() - 1
+                return k * LIVE_BITS + (self.row[k] & -self.row[k]).bit_length() - 1
+        s += 1
+        while s < len(self.summary):
+            if self.summary[s] != 0:
+                k = s * LIVE_BITS + (self.summary[s] & -self.summary[s]).bit_length() - 1
+                return k * LIVE_BITS + (self.row[k] & -self.row[k]).bit_length() - 1
+            s += 1
+        return -1
+
+
 def reference_type(t: str) -> bool:
     # a type whose value is a pointer the collector may need: not a number, None or a machine scalar
     return t not in SCALARS and t != "None" and (not t.startswith("%") or t == "%ptr")
@@ -269,51 +487,116 @@ def reference_type(t: str) -> bool:
 def register_colors(fn: Func, labels: dict[str, int], locals_: dict[str, int], types: list[int]) -> tuple[list[int], list[int]]:
     # Non-SSA locals (arguments, addressable slots and emitter state) own a register throughout
     # the call. SSA values of the same type may share a register if their lifetimes do not meet.
-    values = {name: locals_[name] for name in locals_ if name.startswith("%t") and name[2:].isdigit() and name not in fn.slots}
     count = len(fn.blocks)
-    live_out = live_after_blocks(fn, labels, values)
-    edges: dict[int, set[int]] = {idx: set() for idx in values.values()}
+    n = len(types)
+    is_value = [False] * n   # (the SSA values' locals)
+    for name in locals_:
+        if temp_name(name) and name not in fn.slots:
+            is_value[locals_[name]] = True
+    live_out = live_after_blocks(fn, labels, locals_, is_value, n)
+    # The values whose lifetimes meet, as pairs (firsts[k], seconds[k]) where the scan finds them,
+    # repeats and all; the live values, scanned backwards from each block's end
+    firsts: list[int] = []
+    seconds: list[int] = []
+    live = SparseSet(n)
+    # (an instruction's values written and read, and a block's phis: the first nwritten, nread
+    # and nphis of lists kept for the call, as clear() would let go of their storage)
+    written: list[int] = []
+    read: list[int] = []
+    phis: list[int] = []
+    marked = [-1] * n   # marked[v] == j: the jth instruction's read lists v
+    scanned = 0
+    outs: list[int] = []   # (a block's live_out, kept for the call)
     for b in range(count):
-        live = live_out[b].copy()
-        phis: list[int] = []
+        live.clear()
+        nouts = live_out.fill(b, outs)
+        for x in range(nouts):
+            live.add(outs[x])
+        nphis = 0
         code = fn.blocks[b].code
         for j in range(len(code) - 1, -1, -1):
             inst = code[j]
-            written = [values[name] for name in inst.res if name in values]
+            nwritten = 0
+            for name in inst.res:
+                v = locals_.get(name, -1)
+                if v >= 0 and is_value[v]:
+                    nwritten = put(written, nwritten, v)
             if inst.op == "phi":
-                phis += written
+                for x in range(nwritten):
+                    nphis = put(phis, nphis, written[x])
                 continue
-            read = [values[arg.v] for arg in inst.args if arg.v in values]
+            nread = 0
+            scanned += 1
+            for arg in inst.args:
+                v = locals_.get(arg.v, -1)
+                if v >= 0 and is_value[v] and marked[v] != scanned:
+                    marked[v] = scanned
+                    nread = put(read, nread, v)
             # An operation can write a result before its final operand read (e.g. vtuple.make).
-            for dst in written:
-                interfere(edges, dst, live, types)
-                interfere_list(edges, dst, read, types)
-                interfere_list(edges, dst, written, types)
-            for v in written:
-                live.discard(v)
-            for v in read:
-                live.add(v)
-        for dst in phis:
-            interfere(edges, dst, live, types)
-            interfere_list(edges, dst, phis, types)
+            for x in range(nwritten):
+                interfere(firsts, seconds, written[x], live, types)
+                interfere_list(firsts, seconds, written[x], read, nread, types)
+                interfere_list(firsts, seconds, written[x], written, nwritten, types)
+            for x in range(nwritten):
+                live.discard(written[x])
+            for x in range(nread):
+                live.add(read[x])
+        for x in range(nphis):
+            interfere(firsts, seconds, phis[x], live, types)
+            interfere_list(firsts, seconds, phis[x], phis, nphis, types)
 
-    slots = [-1] * len(types)
+    # Each value's neighbours, without repeats: near[start[k]:end[k]] (k's run, compacted in place)
+    start = [0] * (n + 1)
+    for k in range(len(firsts)):
+        start[firsts[k] + 1] += 1
+        start[seconds[k] + 1] += 1
+    for k in range(n):
+        start[k + 1] += start[k]
+    near = [0] * start[n]
+    end = [0] * n
+    for k in range(n):
+        end[k] = start[k]
+    for k in range(len(firsts)):
+        near[end[firsts[k]]] = seconds[k]
+        end[firsts[k]] += 1
+        near[end[seconds[k]]] = firsts[k]
+        end[seconds[k]] += 1
+    seen = [-1] * n
+    for k in range(n):
+        at = start[k]
+        for x in range(start[k], end[k]):
+            if seen[near[x]] != k:
+                seen[near[x]] = k
+                near[at] = near[x]
+                at += 1
+        end[k] = at
+
+    slots = [-1] * n
     packed: list[int] = []
-    for k in range(len(types)):
-        if k not in edges:
+    for k in range(n):
+        if not is_value[k]:
             slots[k] = len(packed)
             packed.append(types[k])
-    # Color the most constrained values first. Keep the original allocation order on ties.
-    order = sorted([(-len(edges[k]), k) for k in edges])
+    # Color the most constrained values first. Keep the original allocation order on ties: each
+    # value's key, (most - its neighbours) * n + its number, sorts as (-its neighbours, its number)
+    most = 0
+    for k in range(n):
+        if end[k] - start[k] > most:
+            most = end[k] - start[k]
+    order: list[int] = []
+    for k in range(n):
+        if is_value[k]:
+            order.append((most - (end[k] - start[k])) * n + k)
+    order.sort()
     colors: dict[int, list[int]] = {I32: [], I64: [], F64: []}
     # taken[slot] == k: a neighbor of k already holds slot (one list for all k, no set per value)
     taken = [-1] * len(packed)
-    for pair in order:
-        k = pair[1]
+    for key in order:
+        k = key % n
         wt = types[k]
-        for other in edges[k]:
-            if slots[other] >= 0:
-                taken[slots[other]] = k
+        for x in range(start[k], end[k]):
+            if slots[near[x]] >= 0:
+                taken[slots[near[x]]] = k
         for slot in colors[wt]:
             if taken[slot] != k:
                 slots[k] = slot
@@ -326,23 +609,36 @@ def register_colors(fn: Func, labels: dict[str, int], locals_: dict[str, int], t
     return (slots, packed)
 
 
-def interfere(edges: dict[int, set[int]], dst: int, live: set[int], types: list[int]) -> None:
+def temp_name(name: str) -> bool:
+    # whether name is %t and digits, an SSA value's (as name.startswith("%t") and name[2:].isdigit(),
+    # without the slice for the names that are)
+    if len(name) < 3 or not name.startswith("%t"):
+        return False
+    for k in range(2, len(name)):
+        c = name[k]
+        if c < "0" or c > "9":
+            return name[2:].isdigit()
+    return True
+
+
+def interfere(firsts: list[int], seconds: list[int], dst: int, live: SparseSet, types: list[int]) -> None:
     # (dst's register cannot be any of live's of its Wasm type)
-    near = edges[dst]
     wt = types[dst]
-    for src in live:
-        if src != dst and types[src] == wt and src not in near:
-            near.add(src)
-            edges[src].add(dst)
+    for k in range(live.size):
+        src = live.items[k]
+        if src != dst and types[src] == wt:
+            firsts.append(dst)
+            seconds.append(src)
 
 
-def interfere_list(edges: dict[int, set[int]], dst: int, others: list[int], types: list[int]) -> None:
-    near = edges[dst]
+def interfere_list(firsts: list[int], seconds: list[int], dst: int, others: list[int], count: int, types: list[int]) -> None:
+    # (of others' first count)
     wt = types[dst]
-    for src in others:
-        if src != dst and types[src] == wt and src not in near:
-            near.add(src)
-            edges[src].add(dst)
+    for k in range(count):
+        src = others[k]
+        if src != dst and types[src] == wt:
+            firsts.append(dst)
+            seconds.append(src)
 
 
 class ClassDecl:
@@ -777,6 +1073,78 @@ def uleb(out: bytearray, n: int) -> None:
         out.append(b | 0x80)
 
 
+def remap_locals(code: bytearray, sites: list[int], nsites: int, remap: list[int], calls: list[int]) -> bytearray:
+    # code with each local index renumbered: sites[s] (s even, below nsites, in increasing order) is
+    # where local sites[s + 1]'s index starts, as uleb wrote it, and remap[k] is local k's new
+    # number. Each of calls, an offset in code, moves with the bytes there. The code itself where no
+    # index takes more bytes than before (what is written then never passes what is still to be
+    # read: the bytes move back by d, those saved so far); else a copy
+    grows = False
+    for s in range(0, nsites, 2):
+        if uleb_size(remap[sites[s + 1]]) > uleb_size(sites[s + 1]):
+            grows = True
+            break
+    at = 0
+    k = 0
+    if grows:
+        # (bytes copied one at a time: a slice per site made most of a function's allocation)
+        out = bytearray()
+        for s in range(0, nsites, 2):
+            while k < len(calls) and calls[k] < sites[s]:
+                calls[k] += len(out) - at
+                k += 1
+            for x in range(at, sites[s]):
+                out.append(code[x])
+            uleb(out, remap[sites[s + 1]])
+            at = sites[s] + uleb_size(sites[s + 1])
+        while k < len(calls):
+            calls[k] += len(out) - at
+            k += 1
+        for x in range(at, len(code)):
+            out.append(code[x])
+        return out
+    d = 0
+    for s in range(0, nsites, 2):
+        while k < len(calls) and calls[k] < sites[s]:
+            calls[k] -= d
+            k += 1
+        if d > 0:
+            for x in range(at, sites[s]):
+                code[x - d] = code[x]
+        w = uleb_put(code, sites[s] - d, remap[sites[s + 1]])
+        at = sites[s] + uleb_size(sites[s + 1])
+        d = at - w
+    while k < len(calls):
+        calls[k] -= d
+        k += 1
+    if d > 0:
+        for x in range(at, len(code)):
+            code[x - d] = code[x]
+        del code[len(code) - d:]
+    return code
+
+
+def uleb_put(out: bytearray, at: int, n: int) -> int:
+    # n's bytes as uleb writes them, over out's from at: the index past them
+    while True:
+        b = n & 0x7F
+        n = n >> 7
+        if n == 0:
+            out[at] = b
+            return at + 1
+        out[at] = b | 0x80
+        at += 1
+
+
+def uleb_size(n: int) -> int:
+    # the bytes uleb writes for n
+    size = 1
+    while n >= 0x80:
+        n = n >> 7
+        size += 1
+    return size
+
+
 def sleb(out: bytearray, n: int) -> None:
     while True:
         b = n & 0x7F
@@ -823,6 +1191,7 @@ def wasm_type(ll: str) -> int:
 BIG = "int+"
 BIG_LL = "{i64, ptr}"
 HI = ".hi"
+COLLECTING = "program.wasm.collector"   # (PhaseTimes: the safe points' time, where the Wasm build collects)
 SRET = "%wasm.sret"
 BIG_ROOT = "getelementptr inbounds ({i64, ptr}, ptr "   # (a promoting int global's hi word, a root)
 BIG_ROOT_END = ", i32 0, i32 1)"
@@ -973,7 +1342,7 @@ def generator_spills(fn: Func, labels: dict[str, int]) -> dict[str, list[Operand
                 name = i.res[k]
                 values[name] = len(definitions)
                 definitions.append((name, i, k))
-    live = live_after_blocks(fn, labels, values)
+    live = live_after_blocks(fn, labels, values, [True] * len(definitions), len(definitions))
     spills: dict[str, list[Operand]] = {}
     for b in range(len(fn.blocks)):
         block = fn.blocks[b]
@@ -982,7 +1351,7 @@ def generator_spills(fn: Func, labels: dict[str, int]) -> dict[str, list[Operand
                 if i is not block.code[-1] or len(i.targets) != 1 or (i.op == "gen.start" and b != 0):
                     raise Refused(f"generator suspension edge in {fn.name}")
                 spills[block.label] = []
-                for index in sorted(live[b]):
+                for index in live.members(b):
                     name, definition, k = definitions[index]
                     spills[block.label].append(Operand(spill_type(definition, k), name))
             if b and any(arg.v.startswith("%a") and arg.v[2:].isdigit() for arg in i.args):
@@ -1371,6 +1740,8 @@ class Emitter:
         # release_blocks: empty each function's blocks once emitted (tools/wasm_from_source.py without a
         # fallback, whose module nothing reads afterwards; tests read them)
         self.release_blocks = release_blocks
+        # PYSTACHY_TIMING=1: program.wasm.* stage records (docs/internals.md), which the caller reports
+        self.times = PhaseTimes()
         self.funcs: list[Func] = []
         self.generator_targets: dict[str, str] = {}
         self.generator_handles: set[str] = set()
@@ -1420,9 +1791,15 @@ class Emitter:
         self.site_line: list[int] = []
         self.sites: list[list[int]] = []  # each body's calls: offset in the body, line, ...
         self.locals: dict[str, int] = {}
+        self.hi_locals: dict[str, int] = {}   # x: the local of x + HI (local() keeps it with locals)
         self.ltypes: list[int] = []
         self.compact_locals = False
-        self.local_sites: list[tuple[int, int, int]] = []
+        # each local index's offset and local, two ints a site: the first nsites ints are this
+        # function's (one list for all functions, which keeps the longest's length)
+        self.local_sites: list[int] = []
+        self.nsites = 0
+        self.kept: list[int] = []
+        self.layouts: dict[str, list[str]] = {}   # each class's members (members)
         self.remap: list[int] = []
         self.nparams = 0
         self.code = bytearray()
@@ -1896,6 +2273,8 @@ class Emitter:
         # ref: the value may be a reference, which guest roots keep where the collector's scan reads
         if name not in self.locals:
             self.locals[name] = len(self.ltypes)
+            if name.endswith(HI):
+                self.hi_locals[name[:len(name) - len(HI)]] = len(self.ltypes)
             self.ltypes.append(wt)
             if wt != F64 and ref:
                 self.refs.add(self.locals[name])
@@ -1920,10 +2299,15 @@ class Emitter:
         if self.remap:
             uleb(self.code, self.remap[k])
         else:
-            at = len(self.code)
-            uleb(self.code, k)
             if self.compact_locals:
-                self.local_sites.append((at, len(self.code), k))
+                if self.nsites < len(self.local_sites):
+                    self.local_sites[self.nsites] = len(self.code)
+                    self.local_sites[self.nsites + 1] = k
+                else:
+                    self.local_sites.append(len(self.code))
+                    self.local_sites.append(k)
+                self.nsites += 2
+            uleb(self.code, k)
 
     def get(self, k: int) -> None:
         self.local_op(0x20, k)
@@ -1936,17 +2320,19 @@ class Emitter:
         # collected, where the collector's stack scan reads them; its size, released after the call
         # (an exception's handler restores the stack pointer). i64 locals can hold packed
         # references: the conservative wasm32 scan finds their low word, as an i32 local's pointer.
-        ks: list[int] = []
+        if not i.keep:
+            return 0
+        ks = self.kept   # (its first nkept: a list kept for the emitter, as clear() frees storage)
+        nkept = 0
         for name in i.keep:
             if name not in self.locals:
                 self.late.append(name)   # (defined further on: function emits fn again)
                 continue
-            for k in (self.locals[name], self.locals.get(name + HI, -1)):
-                if k in self.refs and k not in ks:
-                    ks.append(k)
-        if not ks:
+            nkept = self.keep_local(self.locals[name], nkept)
+            nkept = self.keep_local(self.hi_locals.get(name, -1), nkept)
+        if nkept == 0:
             return 0
-        size = (8 * len(ks) + 15) // 16 * 16
+        size = (8 * nkept + 15) // 16 * 16
         self.op(0x23)  # global.get rt.__stack_pointer
         uleb(self.code, 2)
         self.i32c(size)
@@ -1954,17 +2340,27 @@ class Emitter:
         self.local_op(0x22, self.spill_local)
         self.op(0x24)  # global.set rt.__stack_pointer
         uleb(self.code, 2)
-        for j in range(len(ks)):
+        for j in range(nkept):
             self.get(self.spill_local)
             self.get(ks[j])
             if self.ltypes[ks[j]] == I32:
                 self.op(0xAD)  # i64.extend_i32_u: the whole slot, no stale upper word
             self.mem(0x37, 3, 8 * j)
-        if 8 * len(ks) < size:
+        if 8 * nkept < size:
             self.get(self.spill_local)
             self.i64c(0)
-            self.mem(0x37, 3, 8 * len(ks))
+            self.mem(0x37, 3, 8 * nkept)
         return size
+
+    def keep_local(self, k: int, count: int) -> int:
+        # the first count of kept, then local k if it may hold a reference and is not among them:
+        # their count
+        if k not in self.refs:
+            return count
+        for j in range(count):
+            if self.kept[j] == k:
+                return count
+        return put(self.kept, count, k)
 
     def release(self, size: int) -> None:
         # (cleared first: a later scan of the dead stack below a live frame must not find its values)
@@ -2002,29 +2398,42 @@ class Emitter:
                     if name not in values:
                         values[name] = len(values)
         names = [name for name in values]
+        n = len(values)
         count = len(fn.blocks)
-        uses: list[set[int]] = [set() for _ in range(count)]
-        defs: list[set[int]] = [set() for _ in range(count)]
-        live_out: list[set[int]] = [set() for _ in range(count)]
+        uses: list[list[int]] = [[] for _ in range(count)]
+        defs: list[list[int]] = [[] for _ in range(count)]
+        edge_uses: list[list[int]] = [[] for _ in range(count)]
         successors: list[list[int]] = [[] for _ in range(count)]
+        written_in = [-1] * n   # the block whose code so far writes each value
+        read_in = [-1] * n      # the block whose uses list it
         for bi in range(count):
-            safepoint()
+            self.times.safepoint(COLLECTING)
             for i in fn.blocks[bi].code:
                 if i.op == "phi":
                     for j in range(len(i.args)):   # (read at the end of the edge's source)
                         if i.args[j].v in values:
-                            live_out[self.bindex[i.targets[j]]].add(values[i.args[j].v])
+                            edge_uses[self.bindex[i.targets[j]]].append(values[i.args[j].v])
                 else:
-                    for v in self.reads(i, values):
-                        if v not in defs[bi]:
-                            uses[bi].add(v)
+                    for j in range(len(i.args)):
+                        if self.reads_operand(i, j, values):
+                            v = values[i.args[j].v]
+                            if written_in[v] != bi and read_in[v] != bi:
+                                read_in[v] = bi
+                                uses[bi].append(v)
                     for label in i.targets:
                         successors[bi].append(self.bindex[label])
                     if i.op == "check":
                         successors[bi].append(self.bindex[fn.cold[i.fields.get("key", "") or i.fields.get("message", "")]])
-                for v in self.writes(i, values):
-                    defs[bi].add(v)
-        solve_liveness(uses, defs, successors, live_out)
+                for name in i.res:
+                    if name in values and written_in[values[name]] != bi:
+                        written_in[values[name]] = bi
+                        defs[bi].append(values[name])
+                if self.writes_slot(i):
+                    v = values[i.args[0].v]
+                    if written_in[v] != bi:
+                        written_in[v] = bi
+                        defs[bi].append(v)
+        live_out = live_after(uses, defs, edge_uses, successors, n)
         # A pointer into an object that another kept value or a reference parameter (which no code
         # writes) also points into needs no root of its own: the collector moves nothing and finds an
         # object from any pointer into it (runtime.c's page map). A word's address, a generator's
@@ -2036,52 +2445,75 @@ class Emitter:
                         and (i.op in ("mach.addr", "gen.promise") or (i.op == "cast" and reference_type(i.args[0].t)
                                                                       and reference_type(i.t)))):
                     bases[i.res[0]] = i.args[0].v
-        params = {f"%a{j}" for j in range(len(fn.ptypes)) if reference_type(fn.ptypes[j])}
+        base = [-1] * n   # (bases, by number)
+        for name in bases:
+            base[values[name]] = values[bases[name]]
+        param = [False] * n   # (the reference parameters)
+        for j in range(len(fn.ptypes)):
+            if reference_type(fn.ptypes[j]):
+                param[j] = True
+        # (the values live at each point of a block, scanned backwards from its end, which a call
+        # keeps in the order of their numbers; written[v] == k: the kth instruction scanned writes v;
+        # kept[v] == k: it keeps v)
+        live = BitSet(n)
+        written = [-1] * n
+        kept = [-1] * n
+        scanned = 0
+        outs: list[int] = []   # (a block's live_out, kept for the call)
         for bi in range(count):
-            safepoint()  # (each call's sorted copy of the live set: 47 MiB in all for re's sre_match)
-            live = live_out[bi].copy()
+            self.times.safepoint(COLLECTING)
+            live.clear()
+            nouts = live_out.fill(bi, outs)
+            for x in range(nouts):
+                live.add(outs[x])
             code = fn.blocks[bi].code
             for j in range(len(code) - 1, -1, -1):
                 i = code[j]
                 if i.op == "phi":
                     continue
-                written = self.writes(i, values)
+                scanned += 1
+                for name in i.res:
+                    if name in values:
+                        written[values[name]] = scanned
+                if self.writes_slot(i):
+                    written[values[i.args[0].v]] = scanned
                 if self.collects(i):
                     i.keep = []
-                    for v in sorted(live):
-                        if v in written:
-                            continue
-                        name = names[v]
-                        at = name
-                        while at in bases:
-                            at = bases[at]
-                            if at in params or (values[at] in live and values[at] not in written):
-                                name = at
-                        if name not in i.keep:
-                            i.keep.append(name)
+                    v = live.next_member(0)
+                    while v >= 0:
+                        if written[v] != scanned:
+                            k = v
+                            at = base[v]
+                            while at >= 0:
+                                if param[at] or (live.has(at) and written[at] != scanned):
+                                    k = at
+                                at = base[at]
+                            if kept[k] != scanned:
+                                kept[k] = scanned
+                                i.keep.append(names[k])
+                        v = live.next_member(v + 1)
                     if i.op == "vtuple.make":
                         i.keep += [a.v for a in i.args if a.v in values]
                     out = True
-                for v in written:
-                    live.discard(v)
-                for v in self.reads(i, values):
-                    live.add(v)
+                for name in i.res:
+                    if name in values:
+                        live.discard(values[name])
+                if self.writes_slot(i):
+                    live.discard(values[i.args[0].v])
+                for j in range(len(i.args)):
+                    if self.reads_operand(i, j, values):
+                        live.add(values[i.args[j].v])
         return out
 
-    def reads(self, i: Inst, values: dict[str, int]) -> list[int]:
-        # the parameters, slots and values i reads (store and landing write their first operand's slot)
-        out: list[int] = []
-        for j in range(len(i.args)):
-            v = i.args[j].v
-            if v in values and not (j == 0 and v in self.fn.slots and i.op in ("store", "landing")):
-                out.append(values[v])
-        return out
+    def reads_operand(self, i: Inst, j: int, values: dict[str, int]) -> bool:
+        # whether i reads its operand j, a parameter, slot or value (store and landing write their
+        # first operand's slot)
+        v = i.args[j].v
+        return v in values and not (j == 0 and v in self.fn.slots and (i.op == "store" or i.op == "landing"))
 
-    def writes(self, i: Inst, values: dict[str, int]) -> list[int]:
-        out = [values[name] for name in i.res if name in values]
-        if i.op in ("store", "landing") and i.args and i.args[0].v in self.fn.slots:
-            out.append(values[i.args[0].v])
-        return out
+    def writes_slot(self, i: Inst) -> bool:
+        # whether i writes the slot of its first operand, besides its results
+        return (i.op == "store" or i.op == "landing") and len(i.args) > 0 and i.args[0].v in self.fn.slots
 
     def collects(self, i: Inst) -> bool:
         # whether a collection during i's call may need this function's values: it may collect and
@@ -2204,7 +2636,7 @@ class Emitter:
             return self.local(name, I64, False)
         return self.local(name, wasm_type(value_ll(t)), t not in SCALARS)
 
-    def function(self, fn: Func) -> bytearray:
+    def function(self, fn: Func) -> list[bytearray]:
         # Blocks follow the IR's order, which need not put a definition before every call its value
         # is live across: a second pass declares those values' locals first (spill)
         out = self.emit_function(fn, [])
@@ -2212,18 +2644,23 @@ class Emitter:
             late = [(x, self.ltypes[self.locals[x]], self.locals[x] in self.refs)
                     for name in self.late for x in (name, name + HI) if x in self.locals]
             self.sites.pop()
+            again = self.times.start()
             out = self.emit_function(fn, late)
+            self.times.end("program.wasm.reemit", again)
             if self.late:
                 raise Refused(f"guest root {self.late[0]} without a definition in {fn.name}")
         return out
 
-    def emit_function(self, fn: Func, late: list[tuple[str, int, bool]]) -> bytearray:
+    def emit_function(self, fn: Func, late: list[tuple[str, int, bool]]) -> list[bytearray]:
+        # its body, in parts: its size, locals and prologue, its blocks, its tail
+        started = self.times.start()
         self.fn = fn
         self.refs = set()
         self.late = []
         self.locals = {}
+        self.hi_locals = {}
         self.remap = []
-        self.local_sites = []
+        self.nsites = 0
         self.compact_locals = False
         self.ltypes = []
         self.code = bytearray()
@@ -2250,8 +2687,12 @@ class Emitter:
         self.exception_local = -1
         self.handler_stack = -1
         self.bindex = fn.block_indices()
+        self.times.end("program.wasm.code", started)
+        started = self.times.start()
         self.spills = self.spill_sets(fn)
-        safepoint()  # (a long function's liveness sets are tens of MiB: they go before its code is made)
+        self.times.end("program.wasm.liveness", started)
+        self.times.safepoint(COLLECTING)  # (a long function's liveness sets are tens of MiB: they go before its code is made)
+        started = self.times.start()
         self.spill_local = self.scratch(I32) if self.spills else -1
         self.phis = {}
         # Finalization marks functions whose activations can recur with recursion.enter.
@@ -2274,8 +2715,12 @@ class Emitter:
                     self.phis[b.label].append(i)
         n = len(fn.blocks)
         self.dispatch_local = -1
+        self.times.end("program.wasm.code", started)
+        started = self.times.start()
         self.structured = self.structure(fn)
-        safepoint()
+        self.times.end("program.wasm.structure", started)
+        self.times.safepoint(COLLECTING)
+        started = self.times.start()
         if self.structured:
             self.ctx_kind = []
             self.ctx_node = []
@@ -2290,26 +2735,17 @@ class Emitter:
         packed = self.ltypes
         blocks = self.code
         calls = self.site_at
-        safepoint()
+        self.times.end("program.wasm.code", started)
+        self.times.safepoint(COLLECTING)
+        started = self.times.start()
         if self.compact_locals:
+            self.times.end("program.wasm.code", started)
+            started = self.times.start()
             self.remap, packed = register_colors(fn, self.bindex, self.locals, self.ltypes)
-            safepoint()
-            blocks = bytearray()
-            at = 0
-            moved: list[int] = []
-            k = 0
-            for site in self.local_sites:
-                while k < len(calls) and calls[k] < site[0]:
-                    moved.append(calls[k] + len(blocks) - at)
-                    k += 1
-                blocks.extend(self.code[at:site[0]])
-                uleb(blocks, self.remap[site[2]])
-                at = site[1]
-            while k < len(calls):
-                moved.append(calls[k] + len(blocks) - at)
-                k += 1
-            blocks.extend(self.code[at:])
-            calls = moved
+            self.times.end("program.wasm.colors", started)
+            self.times.safepoint(COLLECTING)
+            started = self.times.start()
+            blocks = remap_locals(self.code, self.local_sites, self.nsites, self.remap, calls)
         lines = self.site_line
         self.site_at = []
         self.site_line = []
@@ -2340,12 +2776,11 @@ class Emitter:
             uleb(self.code, 0)
             self.op(0x0B)
         prologue = len(self.code)
-        self.code.extend(blocks)
+        tail = bytearray()
         if self.dispatch_local >= 0:
-            self.op(0x0B)
-        self.op(0x00)
-        self.op(0x0B)
-        body = bytearray()
+            tail.append(0x0B)
+        tail.append(0x00)
+        tail.append(0x0B)
         # One local declaration per consecutive run of the same Wasm type.
         decls = bytearray()
         groups = 0
@@ -2359,13 +2794,16 @@ class Emitter:
             decls.append(wt)
             groups += 1
             j = end
-        uleb(body, groups)
-        body.extend(decls)
-        body.extend(self.code)
+        counts = bytearray()
+        uleb(counts, groups)
+        # (the body's size, its locals, then its code: the prologue, then the blocks and tail, which
+        # the code section copies)
         out = bytearray()
-        uleb(out, len(body))
-        head = len(out) + len(body) - len(self.code)
-        out.extend(body)
+        uleb(out, len(counts) + len(decls) + prologue + len(blocks) + len(tail))
+        out.extend(counts)
+        out.extend(decls)
+        head = len(out)
+        out.extend(self.code)
         # each call's offset in out, and its line: the prologue's, then the blocks'
         sites: list[int] = []
         if fn.pyname != "":
@@ -2380,7 +2818,8 @@ class Emitter:
         self.site_line = []
         self.remap = []
         self.compact_locals = False
-        return out
+        self.times.end("program.wasm.code", started)
+        return [out, blocks, tail]
 
     def enter_frame(self) -> None:
         # Reserve an ABI-aligned frame on the reactor's linear-memory stack. Its
@@ -3264,14 +3703,9 @@ class Emitter:
         o = i.operator
         for a in i.args:
             self.push(a, ll)
-        table = {"i64": {"add": 0x7C, "sub": 0x7D, "mul": 0x7E, "sdiv": 0x7F, "udiv": 0x80, "srem": 0x81, "urem": 0x82,
-                         "and": 0x83, "or": 0x84, "xor": 0x85, "shl": 0x86, "ashr": 0x87, "lshr": 0x88},
-                 "i32": {"add": 0x6A, "sub": 0x6B, "mul": 0x6C, "and": 0x71, "or": 0x72, "xor": 0x73, "shl": 0x74},
-                 "i1": {"and": 0x71, "or": 0x72, "xor": 0x73},
-                 "double": {"fadd": 0xA0, "fsub": 0xA1, "fmul": 0xA2, "fdiv": 0xA3, "fneg": 0x9A}}
-        if ll not in table or o not in table[ll] or (o == "fneg") != (len(i.args) == 1):
+        if ll not in BINARY_OPS or o not in BINARY_OPS[ll] or (o == "fneg") != (len(i.args) == 1):
             raise Refused(f"scalar.bin {o} of {ll}")
-        self.op(table[ll][o])
+        self.op(BINARY_OPS[ll][o])
         self.result(i, 0, i.t)
 
     def cast(self, i: Inst) -> None:
@@ -3280,15 +3714,7 @@ class Emitter:
         src = value_ll(a.t)
         dst = value_ll(i.t)
         key = f"{i.operator} {src} {dst}"
-        table: dict[str, list[int]] = {
-            "zext i1 i64": [0xAD], "sext i1 i64": [],
-            "zext i8 i64": [0x41, 0xFF, 0x01, 0x71, 0xAD],  # i64.extend_i32_u(x & 255)
-            "trunc i64 i1": [0xA7, 0x41, 0x01, 0x71], "trunc i64 i8": [0xA7, 0x41, 0xFF, 0x01, 0x71],
-            "trunc i64 i32": [0xA7], "zext i32 i64": [0xAD],
-            "sitofp i64 double": [0xB9], "uitofp i1 double": [0xB8], "fptosi double i64": [0xFC, 0x06],
-            "bitcast i64 double": [0xBF], "bitcast double i64": [0xBD],
-            "ptrtoint ptr i64": [0xAD], "inttoptr i64 ptr": [0xA7],
-        }
+        table = CAST_CODES
         # (fptosi: i64.trunc_sat_f64_s, which does not trap where LLVM's result is poison, as
         # llc's lowering does not)
         if key not in table:
@@ -3313,12 +3739,10 @@ class Emitter:
         o = i.operator
         for a in i.args:
             self.push(a, ll)
-        icmp = {"eq": "==", "ne": "!=", "slt": "<", "sle": "<=", "sgt": ">", "sge": ">="}
-        ucmp = {"ult": "<", "ule": "<=", "ugt": ">", "uge": ">="}
-        if ll == "i64" and o in icmp:
-            self.op(int_cmp(icmp[o], False))
-        elif ll == "i64" and o in ucmp:
-            self.op(int_cmp(ucmp[o], True))
+        if ll == "i64" and o in ICMP_OPERATORS:
+            self.op(int_cmp(ICMP_OPERATORS[o], False))
+        elif ll == "i64" and o in UCMP_OPERATORS:
+            self.op(int_cmp(UCMP_OPERATORS[o], True))
         elif (ll == "i1" or ll == "ptr") and (o == "eq" or o == "ne"):
             self.op(0x46 if o == "eq" else 0x47)
         elif ll == "i32" and o in I32_CMP:
@@ -3408,7 +3832,9 @@ class Emitter:
         # bytes into each. Using that layout on wasm32 overwrites user fields.
         if d.legacy_header:
             raise Refused(f"legacy container header of {c}")
-        return [lt(t) for t in d.ftypes] + ["i1" for _ in range(d.nflag)] + ["ptr" for _ in range(d.nbox)]
+        if c not in self.layouts:   # (made once a class: field.addr reads it for each field it addresses)
+            self.layouts[c] = [lt(t) for t in d.ftypes] + ["i1" for _ in range(d.nflag)] + ["ptr" for _ in range(d.nbox)]
+        return self.layouts[c]
 
     def field_offset(self, c: str, k: int) -> int:
         ms = self.members(c)
@@ -3513,11 +3939,12 @@ class Emitter:
                 raise Refused(f"module attribute {table}")
         if "dynamic" in attrs and "pys_dyn_none_box" not in self.m.rtdatas:
             self.m.rtdatas.append("pys_dyn_none_box")  # (None's box, which lowering names as it lowers)
+        started = self.times.start()
         for fn in self.m.funcs:
             if "dynamic" in attrs and fn.attrs.get("kind", "def") == "def":
                 identity_params(fn)
             addressed_slots(fn)
-            safepoint()
+            self.times.safepoint(COLLECTING)
         self.funcs = generator_functions(self.m, self.generator_targets, self.generator_handles)
         self.rooted = self.rooted_functions()
         self.lay_out_data()
@@ -3544,17 +3971,19 @@ class Emitter:
             raise Refused("no @main.init")
         if len(NO_NAMES) + len(NO_FIELDS) + len(NO_OPERANDS) > 0:
             raise RuntimeError("internal error: an instruction changed the lists all instructions start with")
-        bodies: list[bytearray] = []
+        bodies: list[list[bytearray]] = []   # (each function's body, in parts)
+        self.times.end("program.wasm.prepare", started)
         for fn in self.funcs:
             bodies.append(self.function(fn))
             # (nothing reads an emitted function's instructions again, nor the values its calls keep,
             # Inst.keep: its name, signature and attributes stay for the functions after it)
             if self.release_blocks:
                 fn.blocks = []
-            safepoint()
+            self.times.safepoint(COLLECTING)
+        started = self.times.start()
         if self.callbacks or self.m.roots or self.guest_roots or self.rtdata_refs:
             own.append(self.types.of([], []))
-            bodies.append(self.initializer())
+            bodies.append([self.initializer()])
         if len(NO_NAMES) + len(NO_FIELDS) + len(NO_OPERANDS) > 0:
             raise RuntimeError("internal error: an instruction changed the lists all instructions start with")
         out = bytearray(b"\x00asm\x01\x00\x00\x00")
@@ -3627,16 +4056,20 @@ class Emitter:
             for target in self.callbacks:
                 uleb(elements, self.fnindex[target])
             section(out, 9, elements)
-        code = bytearray()
-        uleb(code, len(bodies))
+        # (the code and data sections written in place: their sizes come first, from their parts)
+        size = uleb_size(len(bodies))
+        for b in bodies:
+            for part in b:
+                size += len(part)
+        out.append(10)
+        uleb(out, size)
+        base = len(out)  # the code section's contents, in the module
+        uleb(out, len(bodies))
         starts: list[int] = []
         for b in bodies:
-            starts.append(len(code))
-            code.extend(b)
-        size = bytearray()
-        uleb(size, len(code))
-        base = len(out) + 1 + len(size)  # the code section's contents, in the module
-        section(out, 10, code)
+            starts.append(len(out) - base)
+            for part in b:
+                out.extend(part)
         data = bytearray()
         uleb(data, 1)
         data.append(0x00)
@@ -3644,8 +4077,10 @@ class Emitter:
         uleb(data, 0)
         data.append(0x0B)
         uleb(data, len(self.data))
-        data.extend(self.data)
-        section(out, 11, data)
+        out.append(11)
+        uleb(out, len(data) + len(self.data))
+        out.extend(data)
+        out.extend(self.data)
         custom = bytearray()
         name_bytes(custom, "pystachy.data")
         uleb(custom, len(self.data))
@@ -3663,6 +4098,7 @@ class Emitter:
         lines = self.lines_section(base, starts)
         if len(lines) > 0:
             section(out, 0, lines)
+        self.times.end("program.wasm.encode", started)
         return out
 
     def lines_section(self, base: int, starts: list[int]) -> bytearray:
@@ -3672,7 +4108,9 @@ class Emitter:
         # files), then rows sorted by offset: offset, function, file, line. A line's file index past
         # the last file names the last. Empty where no call has a line or no file is known.
         names: list[str] = []
-        rows: list[list[int]] = []
+        rows: list[int] = []   # (four words a row: as the calls come, which is by offset)
+        last = -1
+        ordered = True
         for j in range(len(self.funcs)):
             sites = self.sites[j]
             if len(sites) == 0:
@@ -3680,11 +4118,19 @@ class Emitter:
             fn = len(names)
             names.append(self.funcs[j].pyname)
             for k in range(0, len(sites), 2):
+                at = base + starts[j] + sites[k]
                 line = sites[k + 1]
-                rows.append([base + starts[j] + sites[k], fn, min(line // LINES, len(self.m.files) - 1), line % LINES])
+                if at <= last:
+                    ordered = False
+                last = at
+                rows.append(at)
+                rows.append(fn)
+                rows.append(min(line // LINES, len(self.m.files) - 1))
+                rows.append(line % LINES)
         if len(rows) == 0 or len(self.m.files) == 0:
             return bytearray()
-        rows.sort()
+        if not ordered:
+            rows = sorted_rows(rows)
         out = bytearray()
         name_bytes(out, "pystachy.lines")
         word(out, 1)
@@ -3701,11 +4147,17 @@ class Emitter:
             word(out, len(text))
             out.extend(text)
             out.append(0)
-        word(out, len(rows))
-        for r in rows:
-            for v in r:
-                word(out, v)
+        word(out, len(rows) // 4)
+        for v in rows:
+            word(out, v)
         return out
+
+
+def sorted_rows(rows: list[int]) -> list[int]:
+    # rows of four words, sorted as lists
+    grouped = [rows[k:k + 4] for k in range(0, len(rows), 4)]
+    grouped.sort()
+    return [v for r in grouped for v in r]
 
 
 def key_kind_operand(kind: str) -> Operand:
@@ -3845,9 +4297,7 @@ def float_bytes(value: str) -> bytes:
 
 
 def int_cmp(o: str, unsigned: bool) -> int:
-    signed = {"==": 0x51, "!=": 0x52, "<": 0x53, ">": 0x55, "<=": 0x57, ">=": 0x59}
-    uns = {"==": 0x51, "!=": 0x52, "<": 0x54, ">": 0x56, "<=": 0x58, ">=": 0x5A}
-    table = uns if unsigned else signed
+    table = UNSIGNED_CMP if unsigned else SIGNED_CMP
     if o not in table:
         raise Refused(f"comparison {o}")
     return table[o]
@@ -3855,10 +4305,9 @@ def int_cmp(o: str, unsigned: bool) -> int:
 
 def float_cmp(o: str) -> int:
     # LLVM's oeq, une, olt, ole, ogt, oge (specs.FCMP) are WebAssembly's f64 comparisons
-    table = {"==": 0x61, "!=": 0x62, "<": 0x63, ">": 0x64, "<=": 0x65, ">=": 0x66}
-    if o not in table:
+    if o not in FLOAT_CMP:
         raise Refused(f"comparison {o}")
-    return table[o]
+    return FLOAT_CMP[o]
 
 
 def refuse_op(i: Inst) -> int:

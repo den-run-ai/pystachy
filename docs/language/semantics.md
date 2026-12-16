@@ -67,9 +67,10 @@ has no base class, no subclasses and no attribute hooks: positional subpatterns 
 `__match_args__`, a literal tuple of attribute names, and keywords select attributes that every
 object of it has ([test](../../tests/programs/language/match_plain_class.py)). A mapping pattern
 matches a dict whose keys are strings or ints: each of its literal keys is looked up in turn, and
-every key's value is taken before any subpattern runs; `**rest` is then a new dict of the subject's
-other items, made after the subpatterns, as in CPython ([test](../../tests/programs/language/match_mapping.py),
-[order](../../tests/programs/language/match_mapping_order.py)). A key of another type than the
+every key's value is taken before any subpattern runs. After the subpatterns succeed, `**rest` merges
+the subject into an empty dict and removes the matched keys ([test](../../tests/programs/language/match_mapping.py),
+[order](../../tests/programs/language/match_mapping_order.py),
+[iteration](../../tests/programs/language/match_mapping_rest.py)). A key of another type than the
 dict's keys, such as an int key of a dict with string keys, matches nothing, and no scalar,
 sequence or set subject matches a mapping pattern. Captures retain their concrete storage; the lowering
 uses ordinary assignments and branches, without a runtime pattern matcher. Where a case's
@@ -83,9 +84,10 @@ patterns of a class hierarchy, a class template or a
 class with a base, a dataclass's custom `__match_args__`, another class's `__match_args__` that is
 no literal tuple of names, and classes with attribute hooks (also `__getattr__`) remain unsupported; the
 error names the statement's first such pattern.
-A class body rejects a `match` statement as it rejects an `if` statement there. A dataclass
-pattern of a dynamic `Any` subject tests `isinstance()` and reads the fields of the object it
-finds, which keep their types; a union subject is rejected rather than treated as a mismatch.
+A class body rejects a `match` statement as it rejects an `if` statement there. For a dynamic
+`Any` or [`Protocol` subject](../../tests/programs/language/match_protocol_class.py), a class
+pattern tests `isinstance()` and reads the typed fields of the object it finds. A union
+subject or a pattern naming a protocol as its class is rejected.
 A sequence pattern decides a fixed tuple's length during compilation and tests a list's, a
 runtime-length tuple's or a `range`'s where the match runs. `*rest` captures a new list of the items between
 those before and after it, and `*_` captures nothing. A dict, set, string, bytes or scalar subject,
@@ -692,6 +694,13 @@ and hash it by identity ([test](../../tests/programs/classes/class_values.py)).
   (`type[object]`), a value is an instance of its builtin class's class object, a `bool` of
   `int`'s too, `None` of `NoneType`'s and every value of `object`'s
   ([test](../../tests/programs/classes/class_value_builtin_isinstance.py)).
+- For an object of an ordinary class, `isinstance(x, (k, B))` accepts a flat tuple
+  of class objects that includes a local or parameter `k` of type `type[C]`.
+  A name that shadows a class tests the local value and does not narrow `x` to
+  the global class ([test](../../tests/programs/classes/isinstance_shadowed_tuple.py)).
+  All entries are evaluated in order before the test. An optional entry holding
+  `None` raises `TypeError` only if no earlier entry matches
+  ([test](../../tests/programs/classes/isinstance_class_tuple_order.py)).
 - `type(x)` of an `x` that is `None` is `NoneType`'s class object, `type(None)`: a call of it
   without arguments returns `None`, and one with arguments raises CPython's `TypeError`
   ([test](../../tests/programs/classes/class_value_type_of.py)).

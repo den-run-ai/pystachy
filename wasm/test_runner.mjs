@@ -240,6 +240,32 @@ test("CLI preserves argv and guest exit status", async (t) => {
   assert.doesNotMatch(cli.stderr.toString(), /usage:/);
 });
 
+test("Node process flags do not prevent CLI, embedded or code mode workers from starting", async (t) => {
+  const path = join(await temp(t), "command.wasm");
+  await writeFile(path, command());
+  const runner = new URL("./run.mjs", import.meta.url);
+  const worker = new URL("./web_worker.mjs", import.meta.url);
+  const flags = ["--disable-warning=ExperimentalWarning", "--max-old-space-size=4096"];
+  const options = { encoding: "utf8", timeout: 20000 };
+  const cli = spawnSync(process.execPath, [...flags, fileURLToPath(runner), path, "one"], options);
+  assert.equal(cli.status, 2, cli.stderr);
+  assert.equal(cli.stderr, "");
+  const script = `
+import { readFileSync } from "node:fs";
+import { createRunner } from ${JSON.stringify(runner.href)};
+import { createWorkerCodeMode } from ${JSON.stringify(worker.href)};
+const bytes = readFileSync(${JSON.stringify(path)});
+const mode = createWorkerCodeMode({ runtime: bytes, compiler: bytes, library: new Map() });
+console.log(await mode.run(bytes, { args: ["a", "b"] }));
+mode.close();
+console.log(await createRunner()(bytes, { args: ["a", "b", "c"] }));
+`;
+  const child = spawnSync(process.execPath, [...flags, "--input-type=module", "-e", script], options);
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(child.stderr, "");
+  assert.equal(child.stdout, "2\n3\n");
+});
+
 test("CLI runs the guest on a stack that holds a million frames", async (t) => {
   const path = join(await temp(t), "recurse.wasm");
   await writeFile(path, recurse());

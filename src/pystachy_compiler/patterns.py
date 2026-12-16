@@ -233,7 +233,9 @@ def pattern_test(pattern: Node, subject: Node, counter: list[int], captures: dic
             parts.append(pattern_test(pattern.kids[2 * i + 1], held_values[i], counter, captures))
         if pattern.s != "":
             rest_name = captures[pattern.s]
-            copy = mk("call", "", line, [mk("attr", "copy", line, [clone(subject)])])
+            # CPython uses BUILD_MAP and DICT_UPDATE, as for {**subject}. A dict.copy() can
+            # preserve holes from deleted keys, changing what iteration over the result sees.
+            copy = mk("dictstar", "", line, [mk("dstar", "", line, [clone(subject)])])
             parts.append(mk("matchbind", "", line, [mk("walrus", rest_name, line, [copy])]))
             for key in keys:
                 parts.append(mk("matchbind", "", line, [mk("call", "", line, [mk("attr", "pop", line, [made_var(rest_name, line)]), clone(key)])]))
@@ -289,6 +291,8 @@ def lower_matches(node: Node, counter: list[int], class_body: bool = False) -> N
 
 def pattern_class(self, node: Node) -> str:
     cls = node.kids[1]
+    if cls.kind == "name" and cls.s not in self.ltype and self.is_iface(cls.s):
+        self.err("a Protocol cannot be the class of a class pattern")
     if cls.kind != "name" or cls.s not in self.classes or cls.s in self.ltype or (not self.is_dc(cls.s) and not plain_pattern_class(self, cls.s)):
         self.err("class patterns require a statically known dataclass, or a class without a base, subclasses or attribute hooks whose __match_args__, if any, is a tuple of attribute names")
     ci = self.classes[cls.s]
@@ -344,7 +348,7 @@ def pattern_field(self, cls: str, label: str) -> str:
 def pattern_class_subject(self, t: str) -> None:
     # A tagged value can contain the requested class even when its storage type has another
     # name. This bounded matcher cannot fold that possibility away, and has no runtime
-    # dispatch/narrowing for those subjects. An Any value's is isinstance() (pattern_expr).
+    # dispatch/narrowing for those subjects. Any and Protocol use isinstance() (pattern_expr).
     if is_union(unopt(t)):
         self.err("class patterns require a concrete subject type; union subjects are not supported")
 
@@ -415,7 +419,7 @@ def pattern_static(self, node: Node) -> int:
     if node.kind == "matchclass":
         cls = pattern_class(self, node)
         pattern_class_subject(self, t)
-        return 0 if t != "" and t != cls and t != "dyn" else -1
+        return 0 if t != "" and t != cls and t != "dyn" and not self.is_iface(unopt(t)) else -1
     if t == "" or t == "dyn":
         return -1  # (an Any subject's: its box and length, where it runs)
     if is_tuple(t):
@@ -564,11 +568,16 @@ def pattern_expr(self, node: Node) -> Val:
             names.append(name)
         if value.t == "dyn":
             return self.dyn_isinst(value, node.kids[1])  # (its subclasses' objects too: none, pattern_class)
+        if self.is_iface(unopt(value.t)):
+            return self.iface_isinst(value, node.kids[1])
         return self.ptr_cmp("!=", value, Val("null", "None")) if value.t == cls else Val("false", "bool")
     if value.t == "dyn":
         # (a field of the Any subject that the class test found an object of cls, which reads it
         # as a typed subject's: its value keeps the field's type)
         value = Val(self.dyn_payload(value, cls).v, cls)
+    elif self.is_iface(unopt(value.t)):
+        # The successful class test proves which object the interface holds.
+        value = self.iface_narrowed(value, cls)
     if value.t != cls:
         self.err("a class pattern field requires a subject of that class's concrete type")
     name = pattern_field(self, cls, node.s)

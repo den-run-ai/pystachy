@@ -213,7 +213,7 @@ def recursion_ir(keys: list[str], used: bool, root: int, fields: bool, check: bo
 
 
 def gen_tbaa_nodes(self) -> list[str]:
-    # fieldtbaa's metadata, for the access tags that lowering numbered (Gen.field_tag): a root of
+    # fieldtbaa's metadata, for the access tags that lowering numbered (IRModule.field_tag): a root of
     # its own, a scalar type of each LLVM type of the members of the structs tagged, and the struct
     # type of each class that lays out a field tagged, with all of its struct's members at their
     # offsets (each aligned to its size, as the targets' data layouts do), after the tags
@@ -617,7 +617,7 @@ def gen_pyext(self) -> list[str]:
               "  invoke void @main.init() to label %ok unwind label %lp", "ok:", "  ret ptr null"] + pad + ["  ret ptr %e", "}"])
     tab: list[str] = []
     letter = {"int": "i", "float": "f", "bool": "b", "str": "s", "None": "n"}
-    for f in extension_entries(self.funcs):
+    for f in self.exports:
         sig = "".join([letter[t] for t in [f.ret] + f.ptypes])
         o.extend([f"define internal i64 @pyx.f.{f.name}(ptr %a, ptr %err) personality ptr @pys_personality {{", "entry:",
                   "  %mark = call i64 @pys_try_mark()", "  %prev = call ptr @pys_exc_handled()", "  %depth = call i64 @pys.recursion.depth()"])

@@ -945,7 +945,7 @@ TYPE_CLASSES: dict[str, str] = {
 
 # The kinds of a cast op (Ins.s), each a reading of its operand's value at another type of the
 # same LLVM type (utils.lt): lowering erases a cast, and its uses read its operand
-# (Gen.erase_casts). The verifier holds each to its kind's rule (ircheck.cast_error), which holds
+# (IRModule.erase_casts). The verifier holds each to its kind's rule (ircheck.cast_error), which holds
 # of the value the operand reads, at the type its definition gives it. A cast that narrows takes
 # the frontend's word for what it reads, such as a test before its readers.
 CAST_KINDS: dict[str, str] = {
@@ -1068,6 +1068,19 @@ LIST_WRITES: dict[str, str] = {
     "list.append_big": "big", "list.set_big": "big", "list.insert_big": "big",
     "list.append_identity": "identity", "list.set_identity": "identity", "list.insert_identity": "identity",
 }
+# Other runtime calls that store into their receiver (operand 0), or give back a default in place
+# of one of its values: by operand, what of the receiver's that operand holds, a dict's keys K or
+# values V, or a set's or list's items T, in the form its RUNTIME signature gives it (*V; list[T];
+# list.extend's U where it is a list). A default "V|None" may also be None where V's None is null,
+# not a box (is_sopt). rt_instance_error binds these variables from the operands before the
+# receiver, so that it compares none of them with the receiver's: utils.container_store_error does
+CONTAINER_STORES: dict[str, dict[int, str]] = {
+    "dict.set": {1: "K", 2: "V"}, "dict.entry_set": {2: "V"}, "dict.setdefault": {1: "K", 2: "V"},
+    "dict.set_big": {1: "K"}, "dict.big_setdefault": {1: "K"}, "dict.bkey_setdefault": {3: "V"}, "set.add": {1: "T"},
+    "dict.get": {2: "V|None"}, "dict.pop_default": {2: "V|None"}, "dict.bkey_get": {3: "V|None"}, "dict.bkey_pop_default": {3: "V|None"},
+    "dict.getbox": {2: "V"}, "dict.popbox": {2: "V"}, "dict.bkey_getbox": {3: "V"}, "dict.bkey_popbox": {3: "V"},
+    "list.extend": {1: "T"}, "set.update_list": {1: "T"},
+}
 # a generator's promise, five i64 slots: the value it yielded last, the value it returned, its
 # state and the command its consumer gives it, and its __qualname__ (a str, for the reports of
 # what closing it raises). State: suspended where closing it runs no code of its, suspended
@@ -1135,7 +1148,7 @@ GENTHROWC = 3
 # tupleiter and listfast, choices of lowering (a tuple's slots in Gen.iterable, and checked
 # list[int] and bytes reads in Gen.list_read and Gen.bytes_read; listget also chooses the inline
 # byte reads of a loop over a bytes, in gen_seq_item), fieldtbaa, the TBAA tags that lowering
-# gives the loads and stores of object fields (Gen.field_tag), and tupleret, the fixed tuples that
+# gives the loads and stores of object fields (IRModule.field_tag), and tupleret, the fixed tuples that
 # functions return by value to the calls that only read their slots (Gen.tuple_rets), and
 # allocelide, compiled code's objects and fixed tuples that hold no reference (only ints, floats
 # and bools) from pys_new, whose calls lowering marks as allocations, so that LLVM deletes those
