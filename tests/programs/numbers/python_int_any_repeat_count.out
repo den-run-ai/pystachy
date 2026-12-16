@@ -1,0 +1,9 @@
+OverflowError cannot fit 'Big' into an index-sized integer
+OverflowError cannot fit 'Big' into an index-sized integer
+OverflowError cannot fit 'Low' into an index-sized integer
+OverflowError cannot fit 'Low' into an index-sized integer
+OverflowError cannot fit 'Big' into an index-sized integer
+[1]
+bytearray(b'hello') bytearray(b'ello') bytearray(b'he') bytearray(b'olleh') bytearray(b'o')
+OverflowError cannot fit 'int' into an index-sized integer
+[exit 0]
