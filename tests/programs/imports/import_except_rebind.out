@@ -1,0 +1,8 @@
+[1]
+caught caught
+'ValueError' object has no attribute 'dumps'
+name 'json' is not defined
+caught caught
+[2]
+name 'json' is not defined
+[exit 0]

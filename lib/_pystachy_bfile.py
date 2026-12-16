@@ -173,6 +173,10 @@ class BinaryIO:
                 _closed("truncate of closed file")
             if not self._writable():
                 __pys_bfile_unsupported("truncate")
+            # A pending append moves the descriptor to EOF only on flush.
+            # Use that position for truncate() even after an earlier seek.
+            if pos is None:
+                self._raw.flush()
         return __pys_bfile_truncate(self._raw, __pys_bfile_tell(self._raw) if pos is None else pos)
 
     def readall(self) -> bytes:
