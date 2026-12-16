@@ -331,8 +331,10 @@ or generator/async initializers retain eager formatting
 - **Unbound globals that shadow builtin functions** fall back to the builtin for
   [calls](../../tests/programs/language/unbound_builtin_except.py) that compile for both
   bindings and [saved reads](../../tests/programs/language/unbound_builtin_if.py) with a
-  shared `Callable` annotation. For an inferred function value or incompatible signatures, an
-  unbound read can still raise `NameError`
+  shared `Callable` annotation. A [single-assignment alias](../../tests/programs/language/unbound_builtin_saved.py)
+  can infer that signature from direct positional calls in the same scope with scalar
+  literals or unchanged parameters. Other inferred function values and incompatible
+  signatures can still raise `NameError` on an unbound read
   ([#1512](https://github.com/den-run-ai/pystachy/issues/1512)).
 - **Star imports** check the live `__all__` for ordinary module variables named by
   literal string lists assigned or extended with `+=`, `append()` or `extend()` in
@@ -829,7 +831,7 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
   [builtin method](typing.md#protocols-and-stored-interfaces), orderings, dict keys,
   set elements, list searches and sorts,
   `id()`, `type()` and reflection of protocol values, `isinstance()` of one with a builtin
-  type or a local that holds a class, and `==` or `!=` where two implementations' classes do
+  type or a tuple containing a local class value, and `==` or `!=` where two implementations' classes do
   not compare; a call through the protocol class (`P.m(p)`); a method implemented by a
   callable field, a property or `__getattr__` where a call through the protocol passes a star
   or an argument other than a constant or a bound variable that no inner function assigns
