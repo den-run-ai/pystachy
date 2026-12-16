@@ -881,7 +881,10 @@ integer arguments of typed list, tuple and str methods (`xs.pop(i)`, `xs.insert(
 the bounds of `index()`, `find()` and `count()`, a width or a count) and `enumerate()`'s
 start take an `Any` value so too, once every argument is evaluated; `None` is a str
 method's omitted bound (`tests/programs/inference/dynany_index_method_args.py`). No
-annotation is checked there, unlike at a typed parameter. Slicing accepts dynamic bounds: after evaluating every bound and validating
+annotation is checked there, unlike at a typed parameter. A str, list or tuple repeated by an
+object held in `Any` takes the object's `__index__()` as the count once no `__mul__` or
+`__rmul__` has taken the operation; in place, only a right operand counts
+(`tests/programs/inference/dynany_index_repeat.py`). Slicing accepts dynamic bounds: after evaluating every bound and validating
 the receiver, it converts step, start and stop in that order. A dict hashes a slice
 key before raising its `KeyError`. Slice conversion preserves these rules
 (`tests/programs/inference/dynany_numeric_protocols.py`,
@@ -989,7 +992,9 @@ right-hand subclass's own reflected method has priority over the left operand's
 method; if that does not supply the operation, the reflected method of another
 right-hand type is considered, then builtin helpers. `str % x` uses formatting
 instead of that reflected path. An object's dynamic slice still raises `TypeError`
-because its `__getitem__` would need a slice object, which Pystachy does not have.
+because its `__getitem__` would need a slice object, which Pystachy does not have. A
+bytearray's slice is a new bytearray of those bytes, its bounds converted as CPython converts
+them (`tests/programs/strings/bytearray_any_slice.py`).
 
 A call shape records the positional count and keyword names: `2-sep-end` means two
 positional arguments followed by `sep=` and `end=`. Method and callable-field
@@ -1467,7 +1472,9 @@ can still need an explicit `list[Any]` destination.
   counts as a mapping (CPython takes any object with `__getitem__`).
 
 - A slice of an object through an `Any` value raises `TypeError`: its `__getitem__` would take a
-  slice object, which Pystachy does not have (typed code rejects the slice at compile time).
+  slice object, which Pystachy does not have (typed code rejects the slice at compile time). A
+  bytearray's slice reads its bytes, but assigning to or deleting a slice of a bytearray held in
+  `Any` raises `TypeError`, as for any value but a list.
 
 - A static or class method read through an object or class held in `Any` is its value, as
   CPython's is: a static method's function (`o.sm is C.sm`), a class method bound to the
@@ -1909,7 +1916,17 @@ global read or cell read. A float narrowed from `Any` by `isinstance()` retains 
 original box when boxed again. Remaining identity gaps are listed under
 [Deviations](#deviations).
 
-Coverage: [dynany_identity_scalar_expressions.py](../tests/ir/dynany_identity_scalar_expressions.py),
+A call whose numeric result only arithmetic reads (an operand of a binary arithmetic
+operator, or of an augmented assignment, whose other operand is a proven scalar) takes no
+object back: the caller passes a result buffer that holds None's box, which no number has.
+A function whose `return x` or `return o.x` reads a field, global or cell, outside any
+`try` or `with` block, checks that buffer at the read and then makes no box for the
+object. Where the binding has no box yet, nothing else holds its object, so the next read
+that observes it makes the box, as this read would have. Other returns, and every caller
+that keeps the result, are unchanged.
+
+Coverage: [dynany_identity_quiet_results.py](../tests/programs/inference/dynany_identity_quiet_results.py),
+[dynany_identity_scalar_expressions.py](../tests/ir/dynany_identity_scalar_expressions.py),
 [dynany_numeric_locals.py](../tests/ir/dynany_numeric_locals.py),
 [dynany_numeric_lists.py](../tests/ir/dynany_numeric_lists.py),
 [dynany_identity_list_numeric_proof.py](../tests/programs/inference/dynany_identity_list_numeric_proof.py),
