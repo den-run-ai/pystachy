@@ -136,6 +136,17 @@ applies. Bytes case methods remain ASCII-only.
   Written directly in a test, `d.keys()` or `d.items()` of a dict variable, field or
   display is looked up by `in` and compared with another such view as a set, as
   CPython does: `{1: 0, 2: 0}.keys() == {2: 0, 1: 0}.keys()` is true.
+- **An `object` value searched for in some typed lists is converted.** Where no module opts
+  in to dynamic `Any`, `in`, `index()`, `count()` and `remove()` compare an `object` value that
+  holds a number, bool, str, `None` or a tuple of these with each item of a list of such items,
+  tuples of them or unions of both (`int | tuple[int, int]`), as CPython does ([object storage](typing.md#object-storage)).
+  Another value (a class's object, a list, a tuple holding one or of more than 64 values in all),
+  a list of other items (a class's objects, bytes, sets, dicts, nested lists, or unions with one
+  of these), and `d.keys()` or
+  `d.items()` written in the test convert the value to the item type first: a value of another type, or a list made of `object` values, raises
+  `TypeError` where CPython compares it or looks it up. A dict's `keys()` kept in a variable is such a list, so an object whose `__hash__`
+  disagrees with its `__eq__` raises `TypeError` there too
+  ([deviation](../../tests/deviations/object_search_other_items.py)).
 - **Set order differs.** String hashes are not CPython's randomized hashes;
   constant displays do not reuse CPython's frozenset constants or `.pyc` layouts.
   Identity-hashed objects depend on addresses in both runtimes. Use `sorted()`
@@ -144,6 +155,15 @@ applies. Bytes case methods remain ASCII-only.
   `key=`, so size changes are not detected. `intersection()` and
   `intersection_update()` consume a generator expression before testing its items;
   CPython interleaves generation and testing.
+- **An object meets each `int` key of its hash once, in the keys' order.** An object of a class
+  looked up in a dict of `int` keys, such as a `dict[int, str]`, is compared by `__eq__` once
+  with each key of its hash, in the order the keys were added. CPython follows its table's slots:
+  it may compare a key again, and a key added after a deletion may come first. A counting or
+  mutating `__eq__` can run fewer times
+  ([deviation](../../tests/deviations/object_dict_int_key_eq_count.py)), and an object equal to
+  several keys can find another of them
+  ([deviation](../../tests/deviations/object_dict_int_key_order.py)). A program that opts in to
+  dynamic `Any` keeps CPython's hashes and slots for such dicts.
 - **A closed union's dict keeps its key type.** An item assigned through a
   [closed union](typing.md#operations-on-closed-unions) at an index of another type than
   the selected dict's keys raises `TypeError`; CPython adds the key
@@ -487,6 +507,8 @@ See [generator semantics](semantics.md#generators).
   one where a list is required. A dict comprehension works.
 - **Stored generator expressions:** capturing a surrounding comprehension variable, a variable
   of an outer function, or a local that may be unbound or rebound. These require late binding.
+  A `:=` in one may bind a local that the function also reads only if the function assigns
+  that local first.
 
 ### Context managers
 
@@ -790,18 +812,41 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
   supported generic aliases, `Optional`, `Union`, `Callable`, `Tuple`, `Literal`, `Annotated`
   and single-type forms. Invalid forms (such as `Generic[T]` / `Concatenate[...]`) and invalid
   string expressions in `type` statements fail even when unused.
-- **Protocols:** attribute members, `*args` or `**kwargs`, `__init__`, protocol
-  inheritance, a protocol as a class's base, unannotated method parameters or results,
-  `TypeVarTuple` parameters; orderings, dict keys, set elements, list searches and sorts,
-  `id()`, `type()` and reflection of protocol values, `isinstance()` of one with a builtin type,
-  and `==` or `!=` where two implementations' classes do not compare; conversions between
-  protocols and to or from dynamic `Any`; a closed union's, function's or `Callable`'s value
-  as an implementation; an implementation whose called method takes the protocol's parameters
+- **Protocols:** attribute members, `*args` or `**kwargs`, `__init__`, protocol inheritance, a
+  protocol as a class's base, unannotated method parameters or results, `TypeVarTuple`
+  parameters, a call through a protocol of a method whose parameter or result is annotated
+  `Any` (unless the module opts in to dynamic `Any`) or a `TypeVar` of the method alone, or
+  whose parameter is annotated `object` in a `# pystachy: static` module; an implementation
+  that narrows an `object` parameter, including a callable field, a hook or an unsupported
+  [builtin method](typing.md#protocols-and-stored-interfaces), orderings, dict keys,
+  set elements, list searches and sorts,
+  `id()`, `type()` and reflection of protocol values, `isinstance()` of one with a builtin
+  type or a local that holds a class, and `==` or `!=` where two implementations' classes do
+  not compare; a call through the protocol class (`P.m(p)`); a method implemented by a
+  callable field, a property or `__getattr__` where a call through the protocol passes a star
+  or an argument other than a constant or a bound variable that no inner function assigns
+  (for a property, any argument; for `__getattr__`, a global too, an argument by keyword or a
+  left-out default), or code both reads the method as a value and calls it through the protocol.
+  A [non-callable member](../../tests/errors/classes/protocol_value_getter.py) cannot be
+  used as a method value, even to test `callable()` or truth.
+  Reading `p.__bool__` with signature `() -> bool` captures the callable and supports later
+  calls. A [standalone read](../../tests/programs/classes/protocol_bool_discard.py) or a read
+  from a protocol variable into [fresh, unused locals](../../tests/programs/classes/protocol_bool_copies.py)
+  accepts a non-callable, including consecutive copies in one block. Other uses, including
+  a [call](../../tests/errors/classes/protocol_bool_noncallable.py) or copying an incompatible
+  value across blocks, are a compilation error.
+  An implicit operator supplied only by a field or `__getattr__` can be rejected when it
+  needs a fallback or a subclass may supply a method. Other restrictions include an explicit
+  comparison method call through a protocol that a builtin type implements, with a parameter
+  of another kind, and conversions between
+  protocols and to or from dynamic `Any`; a closed union's, function's or `Callable`'s value as
+  an implementation; an implementation whose called method takes the protocol's parameters
   under other names, kinds or defaults (a builtin type's method: unless they are
   positional-only, without defaults), keyword arguments in an explicit call of a protocol's
-  operator method, and `==`, `!=` or a conversion to `object`, `Any` or a `Callable` (such as
-  a `Callable` parameter) of a method read from a protocol value (a lambda that calls it
-  converts). See [stored interfaces](typing.md#protocols-and-stored-interfaces).
+  operator method, an `int`, `bool` or enum member for a protocol method's `float`, `int` or
+  `str` parameter (convert it first), and `==`, `!=` or a conversion to `object`, `Any` or a
+  `Callable` (such as a `Callable` parameter) of a method read from a protocol value, except
+  for the captured `__bool__` above (a lambda that calls the method converts). See [stored interfaces](typing.md#protocols-and-stored-interfaces).
 - **Dynamic `Any`:** typed mutable containers other than the supported native `list[int]`
   boundary becoming `Any`, unimplemented prototype operations,
   runtime `**` expansion of native dictionaries with non-str keys, or None-first storage
@@ -811,7 +856,10 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
 - **`object` values:** where no module opts in to dynamic `Any`, operations that `object` does
   not have (arithmetic, ordering, `len()`, iteration, subscripts, attributes, calls) before
   `isinstance()` narrows a local that holds the value; `is` between a value that may be a number,
-  a tuple or a bound method and another, and `id()` of one; storage annotated `object` in a `# pystachy: static` module.
+  a tuple or a bound method and another, and `id()` of one; storage annotated `object` in a `# pystachy: static`
+  module; a set of `None` (`{None}`) combined with a set of `object` or `Any` values, such as
+  `{None} <= s` or `s.update({None})`
+  ([test](../../tests/errors/containers/object_none_set_subset.py)).
   See [`object` storage](typing.md#object-storage).
 
 ### Exceptions and exception classes
@@ -872,6 +920,9 @@ See [user exception classes](semantics.md#user-exception-classes) and
 - **Sentinels:** `object()` arguments, attribute assignment, equality with user/exception
   objects, mixed-type variables/returns/`dict.get` defaults, or aliases / `type(x) is object` without any
   module calling `object()`. See [sentinels](semantics.md#sentinels).
+- **`Ellipsis`:** the `...` value outside annotations and statement bodies, including the
+  `= ...` defaults that stubs and protocol methods write
+  ([test](../../tests/errors/classes/protocol_ellipsis_default.py)).
 - **Complex numbers:** ordering, `//`, `%`, `divmod()`, `round()`, `int()`, `float()` and `math`
   of one; an `int` or `float` where `complex` is declared; `sum()`; ordering, `hash()` or
   container equality of unions that hold one; attribute assignment and subclasses. See
@@ -911,10 +962,11 @@ See [reflection rules](semantics.md#reflection).
   `typing.Type[C]`; an instance method called through one (`k.m(o)`), a method read as a value
   (`k.m`), an assignment through one (`k.x = v`) and other attributes than its names and its
   class's attributes; a call with `*` / `**` arguments, or with arguments that the constructor of a class it
-  may be does not take; `isinstance()` / `issubclass()` with a tuple holding one; `k == o`
+  may be does not take; `k == o`
   where the class of object `o` defines `__eq__` outside a hierarchy. A class whose body assigns
   `__module__` or `__qualname__`, and one read from a module in a circular import with the reader,
-  are not values.
+  are not values. Tuples of class objects in `isinstance()` and `issubclass()` are limited
+  to the [supported forms](semantics.md#classes-as-values).
 - **Runtime names:** retaining, passing, calling, comparing or sorting by a `getattr` result;
   formatting its text with a spec, or obtaining that text for dataclasses, generics, classes
   with annotated class attributes or builtins; `setattr` without slots, with values incompatible with any

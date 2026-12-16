@@ -1,0 +1,16 @@
+0 False
+ValueError '2' is not in list
+1 True
+2
+1 True
+1
+0 False
+ValueError None is not in list
+text 0
+float 1
+flag 1
+1 0
+1 1
+[0.0, 2.0]
+ValueError list.remove(x): x not in list
+[exit 0]

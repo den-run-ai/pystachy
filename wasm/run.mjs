@@ -8,7 +8,7 @@ import { WASI } from "node:wasi";
 import {
   isMainThread, MessageChannel, parentPort, receiveMessageOnPort, Worker, workerData,
 } from "node:worker_threads";
-import { checkMemoryLimit, runProgram } from "./link.mjs";
+import { checkMemoryLimit, nodeWorkerOptions, runProgram } from "./link.mjs";
 import { checkTools } from "./tools.mjs";
 
 const defaultRuntime = new URL("../build/wasm/runtime.wasm", import.meta.url);
@@ -18,10 +18,6 @@ async function compile(source) {
   const bytes = typeof source === "string" || source instanceof URL ? await readFile(source) : source;
   return WebAssembly.compile(bytes);
 }
-
-// Guests run on worker threads with a 256 MiB stack. V8 allows under 1 MiB on a host's main
-// thread: about 11,000 frames of a small recursive function, where Python's limit can allow more.
-const STACK_MB = 256;
 
 // Each runner retains only the compiled runtime module. A path or URL, bytes, or a compiled
 // WebAssembly.Module is accepted for both arguments. Each call gets fresh WASI and Wasm state.
@@ -121,25 +117,12 @@ async function main(argv) {
 // keep the process alive.
 const idleGuests = [];
 
-// The host's Node options for a thread that runs this file: without those that give the main
-// script as a string (-e, -p, --input-type), with which Node rejects a thread's file URL.
-function threadArgv() {
-  const out = [];
-  const argv = process.execArgv;
-  for (let k = 0; k < argv.length; k++) {
-    const a = argv[k];
-    if (a === "-e" || a === "--eval" || a === "-p" || a === "--print" || a === "--input-type") k++;
-    else if (!/^--(input-type|eval|print)=/.test(a)) out.push(a);
-  }
-  return out;
-}
-
 function guestThread() {
   const signal = new SharedArrayBuffer(4);
   const { port1, port2 } = new MessageChannel();
   const worker = new Worker(new URL(import.meta.url), {
     workerData: { pystachyGuest: true, signal, replies: port2 }, transferList: [port2],
-    resourceLimits: { stackSizeMb: STACK_MB }, execArgv: threadArgv(),
+    ...nodeWorkerOptions(process.execArgv),
   });
   worker.unref();
   const guest = { worker, wake: new Int32Array(signal), replies: port1 };
@@ -264,8 +247,8 @@ if (!isMainThread && workerData?.pystachyGuest) {
   process.exit(await main(workerData.argv));
 } else if (import.meta.main ?? (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url)) {
   const worker = new Worker(new URL(import.meta.url), {
-    workerData: { pystachyRun: true, argv: process.argv.slice(2) }, resourceLimits: { stackSizeMb: STACK_MB },
-    execArgv: threadArgv(),
+    workerData: { pystachyRun: true, argv: process.argv.slice(2) },
+    ...nodeWorkerOptions(process.execArgv),
   });
   worker.on("error", (error) => writeSync(2, `${error?.stack ?? error}\n`));
   process.exitCode = await new Promise((resolve) => worker.on("exit", resolve));

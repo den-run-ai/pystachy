@@ -233,7 +233,8 @@ necessarily supported on methods the program actually uses; see [module rules](m
 A variable, field, return, container item or `Callable` position annotated `object` holds a
 value of any type, as in CPython: `items: list[object] = [1, "a", None]`, `-> object`, or a
 dataclass field `value: object`. A parameter annotated `object` stays a
-[template parameter](#function-and-method-templates). The value is held in the box that
+[template parameter](#function-and-method-templates), except in a
+[protocol](#protocols-and-stored-interfaces)'s method. The value is held in the box that
 [dynamic `Any`](../dynamic-any.md) uses. In a program where a module opts in to dynamic `Any`,
 such storage is `Any` storage. Where no module opts in, an `object` value supports what a type
 checker allows on `object`: `str()`, `repr()`, `format()` and f-strings, `==`, `!=`, `hash()`,
@@ -243,13 +244,20 @@ its own where it becomes an `object` value, and those programs do not
 [track the identity](../dynamic-any.md#identity-scope) of such boxes. Searches (`in`, `count()`,
 `index()`) and `==` of such a container with a typed one still test each item for the same object
 before `==`, as CPython does: two boxes of one number are then equal objects, and only a NaN boxed
-twice is not found ([deviation](../../tests/deviations/object_nan_identity.py)). Any other operation is a compile-time
+twice is not found ([deviation](../../tests/deviations/object_nan_identity.py)). An `object` value
+that holds a number, bool, str, `None` or a tuple of these (up to 64 values in all), searched for
+in a typed list of such items, tuples of them or unions of both (`in`, `index()`, `count()`, `remove()`, and
+`values()`), is compared with each item in turn the same way, not converted to the item type;
+another value, or one searched for in another typed list, is converted first
+([deviation](compatibility.md#containers-and-evaluation-order)). Any other operation is a compile-time
 error until `isinstance()` narrows a local that holds the value; a field or an item is copied
 into a local first, as another statement may change it. A value boxed from a known type, and
 `min()` or `max()` of narrowed values, need no test of their own. Modules marked
 `# pystachy: static` reject `object` storage. Tests:
 `tests/programs/inference/object_storage.py`, `object_narrowing.py`, `object_dynamic.py`,
-`object_search.py`, `object_list_compare.py`, and
+`object_search.py`, `object_search_typed_list*.py`, `object_search_mixed_list.py`,
+`object_search_union_list.py`,
+`object_search_dict_views.py`, `object_list_compare.py`, and
 `tests/errors/inference/object_*.py`.
 
 ### Type aliases
@@ -1081,13 +1089,30 @@ shapes: list[Shape] = [Square(2.0), Circle(1.0)]  # Circle defines area() too
 print(sum(s.area() for s in shapes))
 ```
 
-A protocol's methods and properties need annotated parameters and results: calls through
-the protocol pass and return these types for every implementation. Its body holds methods,
-properties, a docstring, `pass` and `...`; `@runtime_checkable` and `@abstractmethod` are
+A protocol's methods and properties need annotated parameters and results. Calls through the
+protocol pass and return these types for every implementation. A protocol method passes an
+`object` argument as [`object` storage](#object-storage). Its implementations may annotate
+that parameter with `object` or `Any`, or leave it unannotated
+([test](../../tests/programs/classes/protocol_object_param_impls.py)). A narrower parameter
+is a compilation error ([test](../../tests/errors/classes/protocol_object_param_narrow.py)).
+
+For a field or `__getattr__` that supplies a callable, its corresponding `Callable` parameter
+must also accept `object`. The supported builtin methods include `append` on `list[object]`,
+list searches with the [usual limitations](#object-storage), and membership tests on tuples
+and on dicts and sets with `int` or `object` keys
+([test](../../tests/programs/classes/protocol_object_param_opaque.py)).
+For example, `list[int].append` cannot store every value the protocol may pass
+([test](../../tests/errors/classes/protocol_object_param_builtin.py)).
+
+A method with a parameter or result annotated `Any` (unless the module opts in to
+[dynamic `Any`](../dynamic-any.md)) or a `TypeVar` of the method alone cannot be called through
+the protocol. The same limit applies to an `object` parameter in a `# pystachy: static` module.
+`Protocol[T]` binds a type parameter for the protocol. Its body holds methods, properties, a
+docstring, `pass` and `...`. The decorators `@runtime_checkable` and `@abstractmethod` are
 accepted. Attribute members (`name: str`), `*args` and `**kwargs`, `__init__`, protocol
-inheritance and naming a protocol as a base (`class Square(Shape)`) are not supported. Such a
-protocol is an error where it is declared in the main program, and where the program uses it
-in an imported module.
+inheritance and naming a protocol as a
+base (`class Square(Shape)`) are not supported. Such a protocol is an error where it is
+declared in the main program, and where the program uses it in an imported module.
 
 As in CPython, converting a value checks nothing: an implementation needs only the methods
 that the program calls through the protocol. A called method that its class lacks, or whose
@@ -1099,14 +1124,78 @@ same places, with the same literal defaults where the protocol has defaults; ext
 parameters need defaults. Where a call may pass one by keyword, the method takes it under the
 protocol's name and not positional-only; a positional-only parameter of the protocol (before
 `/`) takes the method's parameter in its place under any name
-([test](../../tests/programs/classes/protocol_signature.py)). A builtin type's method, an
-inherited one of a class that derives from a builtin, and a callable field take them only if
-they are positional-only (before `/`) and have no defaults. Operator methods (`__getitem__`,
-`__contains__`, ...) take their arguments by position, so their parameter names do not count,
+([test](../../tests/programs/classes/protocol_signature.py)). A builtin type's method, and an
+inherited one of a class that derives from a builtin, take them only if they are
+positional-only (before `/`) and have no defaults. A method that a class implements by a
+callable field, a property or `__getattr__` is read when a call through the protocol runs,
+after the call's arguments, where CPython reads it before them. That matches CPython for a call
+without arguments, and for a field or `__getattr__` where each argument is a constant or a
+variable that is bound where it is read and that no inner function assigns: the function's
+own, or for a field also a global variable or function
+([test](../../tests/programs/classes/protocol_callable_args.py)). Other arguments,
+including stars, make such a call a compilation error ([test](../../tests/errors/classes/protocol_field_lookup.py)).
+The same applies to a keyword argument or an omitted default for `__getattr__`, since
+the table passes the protocol's arguments by position
+([test](../../tests/errors/classes/protocol_getattr_default.py)). Reading the method as
+a value (`m = p.f`) runs the getter or `__getattr__` at the read, even when `m` is never
+called ([test](../../tests/programs/classes/protocol_method_read.py)). If only a subclass
+provides the attribute, a read through an ordinary base class uses the object's actual
+class and raises `AttributeError` where the attribute is missing
+([test](../../tests/programs/classes/protocol_derived_read.py)). For a callable field,
+a property or `__getattr__`, using the same protocol method both as a value and
+in a call is generally unsupported. The bound method retains the receiver, so a later
+call could read a different callable
+([test](../../tests/errors/classes/protocol_property_method.py)).
+
+To use the result of `p.f`, every implementation of the protocol must supply a known
+callable when the lookup succeeds. The compiler rejects an
+[optional callable](../../tests/errors/classes/protocol_value_optional.py) or a non-callable
+value supplied by a [field](../../tests/errors/classes/protocol_value_field.py),
+[property](../../tests/errors/classes/protocol_value_getter.py) or
+[`__getattr__`](../../tests/errors/classes/protocol_value_hook.py). Even a test like
+`callable(m)` would otherwise see a bound method in place of the actual value.
+
+A [discarded read](../../tests/programs/classes/protocol_value_discard.py) performs the
+lookup without requiring a callable. This covers standalone reads, including
+[`p.__bool__`](../../tests/programs/classes/protocol_bool_discard.py), and reads from a
+protocol variable into fresh locals whose only uses are
+[consecutive copies](../../tests/programs/classes/protocol_bool_copies.py) into other
+fresh locals in the same block.
+
+The exception for later calls is `m = p.__bool__` with signature `() -> bool`. This read
+captures the object's actual `Callable[[], bool]`, so `m()` uses the original callable even
+after an assignment to the field ([test](../../tests/programs/classes/protocol_bool_capture.py)).
+Any use that needs this capture requires that signature. For example, an integer in the field prevents
+capturing it for a [direct call](../../tests/errors/classes/protocol_bool_noncallable.py)
+or [a call through a copy](../../tests/errors/classes/protocol_bool_alias_call.py).
+
+An explicit call such as `p.__getitem__(i)` follows the same attribute lookup rules.
+Operators look up the method on the class. When only a callable field or `__getattr__`
+supplies it, indexing, item assignment and deletion, calling the object, `len()`, `abs()`
+and unary `+`, `-`, `~` raise `TypeError` after evaluating their operands
+([indexing](../../tests/programs/classes/protocol_special_lookup.py),
+[unary operations](../../tests/programs/classes/protocol_special_unary.py)).
+Other such operations, or ones with a possible subclass implementation, can be a
+compilation error ([test](../../tests/errors/classes/protocol_special_fallback.py)).
+A `list` or `dict` subclass or a named tuple inherits its base's iteration
+([test](../../tests/programs/classes/protocol_iter_inherited.py)). An instance field can
+shadow `p.__iter__()` while `iter(p)` still uses the inherited method
+([test](../../tests/programs/classes/protocol_iter_shadow.py)).
+Truth tests, `str()` and `repr()` keep their ordinary fallbacks
+([test](../../tests/programs/classes/protocol_getattr_implicit.py)). An explicit comparison method
+call (`p.__eq__(x)`) through a protocol that a builtin type implements needs a parameter of the
+builtin's own kind, as the builtin's method returns `NotImplemented` for another
+([test](../../tests/errors/classes/protocol_builtin_compare.py)); an explicit `p.__bool__()`
+calls the object's `__bool__`, with CPython's `AttributeError` where it has none
+([test](../../tests/programs/classes/protocol_explicit_bool.py)). Calling a method through the
+protocol class itself (`P.m(p)`) is a compilation error, as CPython runs the protocol's own
+body there ([test](../../tests/errors/classes/protocol_class_call.py)). Operator methods
+(`__getitem__`, `__contains__`, ...) take their arguments by position, so their parameter names do not count,
 and an explicit call of one through a protocol passes no keyword arguments. A method read
 from a protocol value (`m = s.area`) is called there or later
 ([test](../../tests/programs/classes/protocol_method_value.py)) and taken as it is by `map()`,
-`filter()` and a `key=` argument. `==` and `!=` of it, and its conversion to `object`, `Any`
+`filter()` and a `key=` argument. Except for the captured `__bool__` above, `==` and `!=`
+of it, and its conversion to `object`, `Any`
 or a `Callable` (a `Callable` variable or parameter), are compilation errors: it is bound to
 the protocol's value, where CPython binds it to the object, whose identity its equality
 compares. A lambda that calls it (`lambda x: s.scale(x)`) converts, and compares by identity
@@ -1130,9 +1219,9 @@ operation for its implementation.
   `__eq__` (a protocol's value on the other side is its object in turn);
 - `hash()` is the object's, also inside a tuple, with CPython's `TypeError` for an
   unhashable class;
-- `isinstance(x, C)` with classes of the program (or a tuple of them) tests the object's class,
-  and narrows a local, a parameter or an attribute to `C` where it holds, as an `if` or an early
-  `return` narrows a union ([test](../../tests/programs/classes/protocol_narrowing.py)).
+- `isinstance(x, C)` with classes of the program (or a tuple of them), not a local or parameter
+  that holds one, tests the object's class, and narrows a local, a parameter or an attribute to
+  `C` where it holds, as an `if` or an early `return` narrows a union ([test](../../tests/programs/classes/protocol_narrowing.py)).
 
 A value that is `None` stays `None`, and each operation then is `None`'s. Any two
 implementations may meet at run time, so `==` and `!=` are compiled for each pair of them, as
@@ -1155,6 +1244,12 @@ protocol with `__call__`).
 Protocol-annotated parameters take protocol values: a call with a `Square` converts it. To
 specialize a function for each argument's class instead, leave the parameter unannotated or
 annotate it with a `TypeVar` whose bound is the protocol's name as a string.
+
+A call of a protocol's method passes its arguments as the protocol's parameters declare them,
+which every implementation's table entry takes: an `int` or `bool` for a `float` parameter,
+or an enum member for an `int` or `str` one, is a compilation error, where CPython passes it
+on as it is. Convert it first (`float(n)`, `Color.RED.value`)
+([test](../../tests/programs/classes/protocol_numeric_args.py)).
 
 Where iterators of distinct types with one item type meet, and no other join applies, the
 location holds the stored interface `Iterator[T]`, which programs did not compile before: a
@@ -1331,7 +1426,8 @@ This applies to direct calls of module-level functions, of ordinary methods of c
 outside inheritance hierarchies and of hand-written constructors (but an exception class's),
 whose fields then hold the `int` too. Other special methods, properties, static and class
 methods, closures, generators, cached functions, `*args`, methods and constructors of class
-templates and values called through a `Callable` keep the annotated type and reject the
+templates, values called through a `Callable` and methods called through a
+[protocol's value](#protocols-and-stored-interfaces) keep the annotated type and reject the
 `int`, as container items and parameter defaults do.
 
 ### Variadic arguments
@@ -1977,9 +2073,27 @@ A class attribute may hold a function (`encode = enc`, as CPython's `encodings` 
 their codec functions). It is read and called through its class or a subclass
 (`Codec.encode(s)`, `f = Codec.encode`). Through an object, a builtin function that a class
 attribute holds (`size = len`) is read as itself, as in CPython, and so is a function of a
-module that `lib/` stands in for a C module (`dec = codecs.utf_8_decode`), CPython's builtin. A
-Python function is not: CPython binds it to the object as a method there, and Pystachy rejects
-that read.
+module that `lib/` stands in for a C module (`dec = codecs.utf_8_decode`), CPython's builtin.
+
+CPython binds Python functions and lambdas to the object as methods. Pystachy rejects
+that read for inferred function attributes and for a known Python function or lambda
+stored as a `Callable`, including `ClassVar[Callable[...]]`, when no other
+assignment can change the attribute.
+
+When an instance can override an annotated callback, assigning `obj.go = f` stores
+the plain function. A [callback saved before that assignment](../../tests/programs/classes/classvar_callable_shadow.py)
+keeps its receiver. If the compiler can prove the extra receiver exceeds the
+function's positional argument count, the call raises `TypeError` after evaluating
+the arguments. [Reassigning the class attribute](../../tests/programs/classes/classvar_callable_rebind.py)
+to another known Python function or lambda changes the method seen by instances
+without their own value. Builtins and already bound methods retain their calling
+convention.
+
+If [defaults or `*args`](../../tests/programs/classes/classvar_callable_defaults.py)
+allow the extra argument, Pystachy passes the receiver when it can compile that
+call with the declared `Callable` signature. A callback whose source is unknown,
+a closure needing captured state or a call requiring incompatible types can
+still run unbound. Use `def` for a method that needs the receiver.
 
 A field or class attribute given a set display whose items all have one type takes that type
 (`KEYWORDS = {"if", "else"}` is a `set[str]`); a list display gives its first item's. One

@@ -3704,33 +3704,52 @@ static NOMERGE __attribute__((noinline)) void feed(File *f, I want) {   /* CPyth
   f->dtail = r & 3; f->dcr = r >> 2 & 1; f->dfire = f->dend - f->dtail - f->dcr;
   f->b2c = chars > 0 ? (double)nbytes / (double)chars : 0.0;
 }
-static void checked(File *f, const char *p, I n) {   /* (u8 2, and a read() to the end) the n bytes, whole */
+static I checked(File *f, const char *p, I n) {   /* (u8 2, and a read() to the end) characters in the n bytes */
   I r = pys_rt_utf8_chunk(p, n, 1, 0);
   if (r < 0) {
     if (f->u8 == 1) undecodable(f, p, n, -1 - r);
     pys_rt_utf8_fail(p, n, -1 - r);
   }
+  return r >> 3;
 }
 static Str *read1(File *f, I n) {      /* n < 0: to the end; else n characters (in a Latin-1 file, n bytes) */
   use(f, 1); Buf b = {0};
   if (n < 0) {
-    char t[1 << 16]; I from = f->rcons;
+    char t[1 << 16]; I from = f->rcons, chars = -1;
     for (;;) {
       size_t k = fread(t, 1, sizeof t, f->f);
-      if (k) { put(&b, t, k); f->rcons += k; }
-      if (k < sizeof t && !again(f)) break;   /* the end (a read error raises) */
+      f->rcons += k;
+      if (k < sizeof t && !again(f)) {   /* the end (a read error raises) */
+        if (!b.n) b = (Buf){t, (I)k, (I)k};   /* the whole read fits: decode from the stack */
+        else if (k) put(&b, t, k);
+        break;
+      }
+      if (k) put(&b, t, k);
     }
     if (f->u8 == 1) {                  /* CPython decodes buffer.read(), after the bytes that waited */
       I off = f->dend - f->dtail - from;
       if (off > b.n) off = b.n;          /* (the file shrank) */
       f->dend = f->rcons;
-      if (off < b.n) checked(f, b.p + off, b.n - off);   /* (b.p is null when nothing was read) */
+      if (off < b.n) {
+        I count = checked(f, b.p + off, b.n - off);
+        if (!off) chars = count;       /* an earlier read may have checked a prefix */
+      }
       f->dtail = f->dcr = 0; f->dfire = f->dend;
-    } else if (f->u8 && b.n) checked(f, b.p, b.n);
-    I j = 0;
-    if (!f->nl) for (I i = 0; i < b.n; i++) { char c = b.p[i]; if (c == '\r') { c = '\n'; i += i + 1 < b.n && b.p[i + 1] == '\n'; } b.p[j++] = c; }
-    if (!f->nl) b.n = j;
-    return decode(f, &b);
+    } else if (f->u8 && b.n) chars = checked(f, b.p, b.n);
+    char *cr = !f->nl && b.n ? memchr(b.p, '\r', b.n) : 0;
+    if (cr) {                         /* LF-only text needs no writes */
+      I j = cr - b.p;
+      for (I i = j; i < b.n; i++) {
+        char c = b.p[i];
+        if (c == '\r') { c = '\n'; i += i + 1 < b.n && b.p[i + 1] == '\n'; }
+        b.p[j++] = c;
+      }
+      if (chars >= 0) chars -= b.n - j;   /* each CRLF removed one byte and one character */
+      b.n = j;
+    }
+    Str *s = decode(f, &b);
+    if (chars >= 0) s->chars1 = chars + 1;
+    return s;
   }
   /* n characters: their bytes gather in t, and go to b only when t is full, as readline's do (a
      put() per byte took most of the time); a read that fits in t becomes its str without b */

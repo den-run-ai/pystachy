@@ -5,7 +5,7 @@
 // terminating its worker. In a browser, SharedArrayBuffer needs a cross-origin isolated page
 // (Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp).
 // The same file is the workers' script.
-import { checkMemoryLimit } from "./link.mjs";
+import { checkMemoryLimit, nodeWorkerOptions } from "./link.mjs";
 import { COMPILE_MEMORY_LIMIT, createWebCodeMode, load, loadArtifacts } from "./web.mjs";
 
 const encoder = new TextEncoder();
@@ -19,21 +19,6 @@ function timedOut(ms) {
 }
 
 const NODE = typeof process !== "undefined" && typeof process.versions?.node === "string";
-// (Node's guest threads' stack, as run.mjs's: V8 gives a thread under 1 MiB by default)
-const STACK_MB = 256;
-
-// The host's Node options for a worker, without those that give the main script as a string (-e,
-// -p, --input-type), with which Node rejects a worker's file URL (as run.mjs's threadArgv).
-function workerArgv() {
-  const out = [];
-  const argv = process.execArgv;
-  for (let k = 0; k < argv.length; k++) {
-    const a = argv[k];
-    if (a === "-e" || a === "--eval" || a === "-p" || a === "--print" || a === "--input-type") k++;
-    else if (!/^--(input-type|eval|print)=/.test(a)) out.push(a);
-  }
-  return out;
-}
 
 // A worker running script, with a Web Worker's postMessage, terminate, onmessage and onerror: on
 // Node, a worker thread behind those names.
@@ -41,7 +26,7 @@ async function startWorker(script) {
   if (!NODE) return Object.assign(new Worker(script, { type: "module" }), { ref() {}, unref() {} });
   const { Worker: NodeWorker } = await import("node:worker_threads");
   const thread = new NodeWorker(script, {
-    workerData: { pystachyCodeMode: true }, resourceLimits: { stackSizeMb: STACK_MB }, execArgv: workerArgv(),
+    workerData: { pystachyCodeMode: true }, ...nodeWorkerOptions(process.execArgv),
   });
   const worker = {
     onmessage: null, onerror: null,

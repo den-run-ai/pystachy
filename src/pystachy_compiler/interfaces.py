@@ -13,9 +13,9 @@ from src.pystachy_compiler.diagnostics import where
 from src.pystachy_compiler.ir import Data, Ins, Val
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
-from src.pystachy_compiler.specs import BIG, SPECSHOW
+from src.pystachy_compiler.specs import BIG, HASATTR, SPECSHOW
 from src.pystachy_compiler.syntax import Node, add_kid, mk, put_kid, put_kids
-from src.pystachy_compiler.utils import clone, elem, gelem, is_callable, is_const, is_dict, is_gen, is_list, is_opt, is_tuple, is_union, lt, takes_self, targs, typestr, unopt
+from src.pystachy_compiler.utils import clone, elem, gelem, is_callable, is_const, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, lt, selem, takes_self, targs, tname, typestr, unopt
 
 # the intrinsic that an interface method's body calls: its table entry (iface_call)
 IFACE_CALL = "__pystachy_iface__"
@@ -23,6 +23,10 @@ IFACE_CALL = "__pystachy_iface__"
 # the operations that every interface has, which str(), repr() and truth tests call: appended to
 # the Protocol's own methods where its body does not declare them
 IMPLICIT = ["__repr__", "__str__", "__bool__"]
+
+# An operator uses the declared signature but a separate table slot. Its
+# lookup and the argument-order checks for p.__method__(...) are independent.
+SPECIAL = "special|"
 
 PROTOCOLS = ["typing.Protocol", "typing_extensions.Protocol"]
 
@@ -49,6 +53,17 @@ class Iface:
         self.props: dict[str, bool] = {}  # the operations that read a property
         self.implicit: dict[str, bool] = {}  # the IMPLICIT operations its body does not declare
         self.used: dict[int, bool] = {}  # the slots that compiled code calls through
+        # the slots whose method CPython reads before code that a call through the slot runs
+        # first: a call with arguments or a star, or the method read as a value, p.m; of them
+        # gearly, where that code may see or change what __getattr__ does (an argument other than
+        # a constant or a bound local variable, iface_inert), and of those fearly, where it may
+        # change a field (an argument that is not a bound global either) (iface_signature)
+        self.early: dict[int, bool] = {}
+        self.gearly: dict[int, bool] = {}
+        self.fearly: dict[int, bool] = {}
+        # the slots a call through which passes an argument by keyword or leaves out one with a
+        # default, which binds them as the protocol's method does, not as what __getattr__ gives
+        self.bound: dict[int, bool] = {}
         self.origin = ""  # an interface of type arguments: its template (iface_of)
         # the operations that the program's code asks of a value's object whatever its class,
         # which no method of the protocol declares (iface_op): format(), hash(), isinstance(),
@@ -70,6 +85,7 @@ class ITab:
         self.name = name
         self.data = data
         self.codes: dict[int, str] = {}  # slot -> its adapter's symbol, once a call uses the slot
+        self.early: dict[int, int] = {}  # slot -> the marks its entry was checked with (iface_level)
         self.mod = ""  # (the module of the code that converted to it)
         self.line = 0
 
@@ -183,6 +199,10 @@ def iface_copies(faces: dict[str, Iface]) -> dict[str, Iface]:
         c.props = dict(f.props)
         c.implicit = dict(f.implicit)
         c.used = dict(f.used)
+        c.early = dict(f.early)
+        c.gearly = dict(f.gearly)
+        c.fearly = dict(f.fearly)
+        c.bound = dict(f.bound)
         c.origin = f.origin
         for x in f.dargs:
             c.dargs[x] = list(f.dargs[x])
@@ -204,6 +224,16 @@ def iface_info(name: str, c: Node) -> Iface:
             if d.line == c.line and d.s in IMPLICIT:
                 face.implicit[d.s] = True
     return face
+
+
+def object_param(d: Node, name: str) -> bool:
+    # Whether method d's parameter name is annotated object, by that name (declare_fn's test)
+    if d.kind != "def" or len(d.kids) == 0:
+        return False
+    for p in d.kids[0].kids:
+        if p.kind == "param" and p.s == name:
+            return p.kids[0].kind == "name" and p.kids[0].s == "object"
+    return False
 
 
 def implicit_def(m: str, line: int) -> Node:
@@ -326,11 +356,59 @@ def gen_iface_respec(self) -> None:
             self.iface_of(spec[1], spec[2:])
 
 
-def gen_iface_use(self, f: FnInfo) -> None:
-    # a call of method f of an interface: its table slot is used (iface_finish compiles it)
+def gen_iface_use(self, f: FnInfo, args: list[Node]) -> None:
+    # a call of method f of an interface with arguments args: its table slot is used (iface_finish
+    # compiles it), and early where args are some, which CPython evaluates after it reads the
+    # method, gearly and fearly as they may run code (iface_signature)
     face = self.ifaces[f.cls]
     if f.name in face.ops:
-        face.used[face.ops.index(f.name)] = True
+        k = face.ops.index(f.name)
+        face.used[k] = True
+        if len(args) > 0 and self.drying == 0:
+            face.early[k] = True
+            if len([a for a in args if not self.iface_inert(a, False)]) > 0:
+                face.gearly[k] = True
+            if len([a for a in args if not self.iface_inert(a, True)]) > 0:
+                face.fearly[k] = True
+        if self.drying == 0 and (len(args) < len(f.params) - 1 or len([a for a in args if a.kind == "kw" or a.kind == "dstar"]) > 0):
+            face.bound[k] = True
+
+
+def gen_iface_inert(self, a: Node, glob: bool) -> bool:
+    # does evaluating argument a of a call through an interface run no code, and raise nothing, so
+    # that it cannot change or fail before the method that CPython reads first, or (a local)
+    # change where code that reading it runs, __getattr__'s, cannot see (iface_use): a constant, a
+    # function's local variable that flow found bound and no closure assigns or takes from it,
+    # or, where glob (the read runs no code: a field's), a global variable or function that
+    # read() reads unchecked
+    e = a.kids[0] if a.kind == "kw" else a
+    if is_const(e):
+        return True
+    if e.kind != "name" or e.chk:
+        return False
+    f = self.curfn
+    if not self.modlevel and e.s in self.ltype:
+        return e.s not in self.nlw and not (f.clo >= 0 and e.s in self.closures[f.clo].caps)
+    return glob and (e.s in self.gtypes or e.s in self.funcs) and not (self.foreign(e.s) and e.s in self.gflag)
+
+
+def gen_iface_early(self, t: str, name: str) -> None:
+    # p.name of interface t read before code that a call through it runs: read as a value
+    # (method_value), where CPython reads the object's attribute and a call through the value
+    # reads it later, or called with stars, whose iterables CPython evaluates after it reads it
+    # (star_call: they may unpack no argument). The slot is early, gearly and fearly:
+    # iface_signature
+    face = self.ifaces[t]
+    if name in face.ops and self.drying == 0:
+        face.early[face.ops.index(name)] = True
+        face.gearly[face.ops.index(name)] = True
+        face.fearly[face.ops.index(name)] = True
+
+
+def iface_level(face: Iface, k: int) -> int:
+    # the marks of slot k of interface face that iface_signature checks, as bits: 1 early,
+    # 2 gearly, 4 fearly, 8 bound
+    return (1 if k in face.early else 0) + (2 if k in face.gearly else 0) + (4 if k in face.fearly else 0) + (8 if k in face.bound else 0)
 
 
 def gen_iface_item(self, t: str) -> str:
@@ -534,8 +612,21 @@ def gen_iface_finish(self) -> bool:
         face = self.ifaces[tab.iface]
         for k in range(len(face.ops)):
             if k in face.used and k not in tab.codes:
+                level = iface_level(face, k)  # (as the entry is checked: iface_signature)
                 tab.codes[k] = self.iface_adapter(tab, k)
+                tab.early[k] = level
                 did = True
+            elif k in tab.codes and (iface_level(face, k) | tab.early.get(k, 0)) != tab.early.get(k, 0) and face.ops[k] not in face.dargs and face.ops[k] not in face.props and face.ops[k] in self.classes[tab.iface].methods:
+                # (an entry made before code that marks the slot further was compiled: checked again)
+                op = face.ops[k]
+                level = iface_level(face, k)
+                why = self.iface_signature(tab, k, self.classes[tab.iface].methods[op])
+                if why != "":
+                    self.making.append(f"making the table of {typestr(tab.impl)} as {typestr(tab.iface)} (for {op}), converted at {where(tab.line)}")
+                    self.line = tab.line
+                    self.err(why)
+                    self.making.pop()
+                tab.early[k] = level
     return did
 
 
@@ -552,7 +643,9 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
     # o.name(a0, a1), o.name for a property, or the builtin form of an operation that has one
     # (next(o), len(o), ...). Its result is converted to R, as a return statement converts it
     face = self.ifaces[tab.iface]
-    op = face.ops[k]
+    slot = face.ops[k]
+    special = slot.startswith(SPECIAL)
+    op = slot[len(SPECIAL):] if special else slot
     line = tab.line
     derived = op in face.dargs
     m = self.classes[tab.iface].methods[op] if not derived else None
@@ -572,6 +665,16 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
     for j in range(len(ps)):
         x = mk("name", f"_a{j}", line, [])
         a.append(x if m is None or m.npos < 0 or j + 1 < m.npos else mk("kw", m.params[j + 1], line, [x]))
+    # Builtin operations have their own fallbacks, including object.__str__.
+    # Explicit calls of methods supplied by a field or __getattr__ must
+    # instead evaluate the attribute. An explicit __bool__ never falls back.
+    builtin = tab.impl not in self.classes
+    fallback = (op == "__str__" or op == "__repr__") and (builtin or op not in self.classes[tab.impl].ftypes)
+    # Inheriting a builtin container's iteration provides a real class slot,
+    # even with an unrelated __getattr__. A field can shadow only the explicit read.
+    base = self.bkind(tab.impl)
+    inherited_iter = op == "__iter__" and not builtin and (base != "" or tab.impl in self.nts)
+    iteration = (op == "__next__" or op == "__iter__") and (special or builtin or op in self.classes[tab.impl].methods or (inherited_iter and op not in self.classes[tab.impl].ftypes))
     parts = op.split("|", 2) if derived else []
     if derived and (parts[0] == "==" or parts[0] == "!=") and self.unequal_types(parts[2], tab.impl):
         # (a number or str and an object of a class that defines no __eq__ or __ne__: CPython
@@ -581,13 +684,50 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
         e = with_line(clone(face.dexpr[op]), line)  # (an operation the protocol does not declare: iface_op)
     elif op in face.props:
         e = mk("attr", op, line, [o])
-    elif op in BUILTIN_FORMS and len(ps) == 0 and (op in IMPLICIT or tab.impl not in self.classes or op == "__next__" or op == "__iter__"):
+    elif op in BUILTIN_FORMS and len(ps) == 0 and (fallback or iteration or (special and op in IMPLICIT) or (builtin and op != "__bool__")):
         e = mk("call", "", line, [mk("name", BUILTIN_FORMS[op], line, []), o])
+    elif not special and op == "__bool__" and base != "" and op not in self.classes[tab.impl].methods and op not in self.classes[tab.impl].ftypes and "__getattr__" in self.classes[tab.impl].methods:
+        # A list or dict inherits truth through __len__, but not __bool__.
+        # Its explicit __bool__() can call what the subclass's hook returns.
+        lookup = mk("call", "", line, [mk("attr", "__getattr__", line, [o]), mk("str", op, line, [])])
+        e = mk("call", "", line, [lookup] + a)
     elif tab.impl not in self.classes and operator_form(op, len(a)) != "":
         e = operator_expr(op, o, a, line)  # (a builtin type's operator: o[a0], a0 in o, o + a0, ...)
     else:
         e = mk("call", "", line, [mk("attr", op, line, [o])] + a)
     body = [mk("return", "", line, [e])]
+    if (op.startswith("read|") or op.startswith("value|")) and f.ret == "None":
+        # A bound method retains its receiver and needs no work here. Reading
+        # a property, a possibly unassigned field or a __getattr__ result can
+        # run code or raise even when the result is never called.
+        attr = parts[1]
+        body = []
+        if builtin:
+            # Reuse the builtin attribute inventory behind hasattr(). A
+            # missing method raises at the read, even without a later call.
+            b = tname(tab.impl)
+            if b in HASATTR and attr not in HASATTR["any"].split() and attr not in HASATTR[b].split():
+                msg = mk("str", f"'{b}' object has no attribute '{attr}'", line, [])
+                body = [mk("raise", "", line, [mk("call", "", line, [mk("name", "AttributeError", line, []), msg])])]
+        else:
+            c = self.classes[tab.impl]
+            # A builtin base supplies its own members only. Missing names
+            # can still call the subclass's hook or raise AttributeError.
+            inherited = base != "" and attr in HASATTR[base].split()
+            if tab.impl in self.nts:
+                inherited = attr in HASATTR["tuple"].split() or attr in ["_asdict", "_replace", "_make", "__replace__", "_fields", "_field_defaults", "__match_args__", "__annotations__", "__module__", "__slots__", "__orig_bases__", "__firstlineno__", "__static_attributes__"]
+            if attr in c.ftypes or (attr in c.methods and c.methods[attr].prop):
+                body = [mk("iface_read", op, line, [e])]
+            elif attr not in c.methods and attr not in HASATTR["any"].split() and not inherited:
+                if "__getattr__" in c.methods:
+                    body = [mk("iface_read", op, line, [e])]
+                elif c.tag > 0 and c.exc == "" and base == "" and tab.impl not in self.nts:
+                    # Only a subclass may supply this attribute. Its getter or
+                    # hook must run even if the value is never called.
+                    body = [mk("iface_read", op, line, [o])]
+                elif not any(x.name != tab.impl and self.derives(x.name, tab.impl) for x in self.classes.values()):
+                    msg = mk("str", f"'{short(tab.impl)}' object has no attribute '{attr}'", line, [])
+                    body = [mk("raise", "", line, [mk("call", "", line, [mk("name", "AttributeError", line, []), msg])])]
     if e.kind == "assign" or e.kind == "del":
         body = [e]  # (o[a0] = a1, del o[a0]: statements, whose operation returns None)
     if ((op in face.implicit and (op == "__repr__" or op == "__str__")) or op == "format()") and (is_gen(tab.impl) or tab.impl == "file"):
@@ -597,9 +737,38 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
         what = "a generator" if is_gen(tab.impl) else "a file"
         msg = mk("str", f"{'format' if op == 'format()' else op[2:-2]}() of {what} held by a value of {typestr(tab.iface)} is not supported", line, [])
         body = [mk("raise", "", line, [mk("call", "", line, [mk("name", "NotImplementedError", line, []), msg])])]
-    f.node.kids = [mk("params", "-1,-1", line, []), mk("noann", "", line, []), mk("block", "", line, body)]
+    if not special and op in ["__bool__", "read|__bool__", "value|__bool__", "capture|__bool__"] and len([c for c in self.classes.values() if ("__bool__" in c.methods or "__bool__" in c.fields or "__bool__" in c.ftypes or "__getattr__" in c.methods) and (self.derives(c.name, tab.impl) or self.derives(tab.impl, c.name))]) == 0:
+        # (an explicit p.__bool__ lookup: a builtin type that an interface holds, and
+        # a class that defines none in its hierarchy, has no __bool__, and CPython's lookup raises;
+        # a field's callable, or what __getattr__ gives, is called as o.__bool__() calls it)
+        name = mk("attr", "__name__", line, [mk("call", "", line, [mk("name", "type", line, []), o])])
+        msg = mk("binop", "+", line, [mk("binop", "+", line, [mk("str", "'", line, []), name]), mk("str", "' object has no attribute '__bool__'", line, [])])
+        body = [mk("raise", "", line, [mk("call", "", line, [mk("name", "AttributeError", line, []), msg])])]
     self.making.append(f"making the table of {typestr(tab.impl)} as {typestr(tab.iface)} (for {face.dshow[op] if derived else op}), converted at {where(line)}")
-    why = self.iface_signature(tab, op, m) if m is not None and op not in face.props else ""
+    why = self.iface_signature(tab, k, m) if m is not None and op not in face.props else ""
+    if special and not inherited_iter and op not in IMPLICIT and tab.impl in self.classes and op not in self.classes[tab.impl].methods:
+        c = self.classes[tab.impl]
+        if op in c.ftypes or "__getattr__" in c.methods:
+            # A field or __getattr__ cannot supply a special method. Refuse
+            # cases needing another fallback or a subclass's own slot.
+            failure = missing_special(op, short(tab.impl))
+            if failure == "" or self.bkind(tab.impl) != "" or tab.impl in self.nts or any(x.name != tab.impl and self.derives(x.name, tab.impl) for x in self.classes.values()):
+                why = f"{short(tab.impl)} does not implement {typestr(tab.iface)}.{op}() on its class: an operator cannot use a field or __getattr__ (call the method explicitly)"
+            else:
+                why = ""
+                body = [mk("raise", "", line, [mk("call", "", line, [mk("name", "TypeError", line, []), mk("str", failure, line, [])])])]
+    f.node.kids = [mk("params", "-1,-1", line, []), mk("noann", "", line, []), mk("block", "", line, body)]
+    if why == "" and m is not None and tab.impl not in self.classes and operator_form(op, len(a)) == "cmp" and builtin_head(ps[0]) != builtin_head(tab.impl):
+        # (only an explicit call p.__eq__(x) reaches a comparison method's entry: == and != of a
+        # protocol value are iface_eq's. A builtin type's method returns NotImplemented for an
+        # argument of another type, None among them, where the entry's o == a0 gives a bool)
+        why = f"{typestr(tab.impl)} does not implement {typestr(tab.iface)}.{op}() here: {typestr(tab.impl).split('[')[0]}.{op}() returns NotImplemented for an argument of another type, which a {typestr(ps[0])} may be, where this entry would give {CMPOPS[op]}'s result (annotate the parameter with the implementation's type, or compare with {CMPOPS[op]})"
+    if m is not None and ("" in ps or f.ret == ""):
+        # (a parameter or result annotated object, Any or a TypeVar of the method alone, which
+        # the method's declaration leaves to each call: declare_fn. A table's entry takes and
+        # gives one type for every implementation)
+        what = f"parameter '{m.params[ps.index('') + 1]}'" if "" in ps else "result"
+        why = f"{typestr(tab.iface)}.{op}(): its {what} has no fixed type (annotated object, Any or a TypeVar of the method alone), which a call through a stored interface needs: annotate it with a type or a union of types"
     if why != "":
         self.line = line
         self.err(why)
@@ -613,7 +782,103 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
     return ll
 
 
-def gen_iface_signature(self, tab: ITab, op: str, m: FnInfo) -> str:
+def check_method_read(self, op: str, attr: str, t: str) -> None:
+    # The caller represents an observed method by its receiver. A non-callable
+    # would incorrectly test callable and true, and compare unequal to None.
+    if op.startswith("value|") and not self.term and self.callable_type(t) != 1:
+        self.err(f"reading method '{attr}' as a value requires a known callable, got {typestr(t)}")
+
+
+def iface_read(self, n: Node) -> None:
+    attr = n.s.split("|")[1]
+    if n.kids[0].kind == "attr":
+        v = self.expr(n.kids[0], "")
+        check_method_read(self, n.s, attr, v.t)
+        return
+    # The adapter receives the concrete object, never the interface box or
+    # None. Dispatch as getattr does, but the results need no common type.
+    obj = self.expr(n.kids[0], "")
+    end = self.label()
+    for leaf in self.refl_split_class(obj):
+        self.place(leaf.label)
+        self.line = n.line
+        c = self.classes[leaf.c]
+        # A hook on a further subclass cannot run in this exact-class arm.
+        if attr in c.methods and c.methods[attr].prop:
+            if "__getattr__" in c.methods:
+                v = self.expr(mk("attr", attr, n.line, [self.vnode(leaf.v)]), "")
+            else:
+                v = self.call_fn(c.methods[attr], [leaf.v], [])
+            check_method_read(self, n.s, attr, v.t)
+        elif attr in c.ftypes:
+            if attr in c.fflag:
+                self.getfield(leaf.v, self.field(leaf.v, attr), attr, "__getattr__" not in c.methods)
+            check_method_read(self, n.s, attr, c.ftypes[attr])
+        elif attr not in c.methods and self.has(leaf.c, attr) == 0:
+            if "__getattr__" in c.methods:
+                v = self.call_fn(c.methods["__getattr__"], [leaf.v], [mk("str", attr, n.line, [])])
+                check_method_read(self, n.s, attr, v.t)
+            else:
+                self.raise_("AttributeError", self.sconst(f"'{short(leaf.c)}' object has no attribute '{attr}'"))
+        self.br(end)
+    self.place(end)
+
+
+def missing_special(op: str, name: str) -> str:
+    # Operations with no other fallback when the class lacks its slot.
+    if op == "__getitem__":
+        return f"'{name}' object is not subscriptable"
+    if op == "__setitem__":
+        return f"'{name}' object does not support item assignment"
+    if op == "__delitem__":
+        return f"'{name}' object doesn't support item deletion"
+    if op == "__len__":
+        return f"object of type '{name}' has no len()"
+    if op == "__call__":
+        return f"'{name}' object is not callable"
+    if op == "__abs__":
+        return f"bad operand type for abs(): '{name}'"
+    if op == "__neg__" or op == "__pos__" or op == "__invert__":
+        sign = "-" if op == "__neg__" else "+" if op == "__pos__" else "~"
+        return f"bad operand type for unary {sign}: '{name}'"
+    return ""
+
+
+def builtin_accepts_object(self, op: str, j: int, t: str) -> bool:
+    # A builtin has no FnInfo. Accept only slots whose lowering handles
+    # an object box without first converting it to a narrower type.
+    if j != 1:
+        return False
+    if is_list(t):
+        if op == "append":
+            return elem(t) == "dyn"
+        return op in ["__contains__", "index", "count", "remove"] and (elem(t) == "dyn" or self.list_id_kind(t) != 0 or self.list_object_searchable(t))
+    if op == "__contains__":
+        if is_dict(t):
+            return targs(t)[0] in ["dyn", "int"]
+        if is_set(t):
+            return selem(t) in ["dyn", "int"]
+        return is_tuple(t) or is_vtuple(t)
+    return False
+
+
+def member_accepts_object(self, c: ClassInfo, op: str, j: int) -> bool:
+    # Callable stores the result first, then positional parameters.
+    if op in c.ftypes:
+        t = c.ftypes[op]
+    elif self.bkind(c.name) != "":
+        return builtin_accepts_object(self, op, j, self.bbase(c.name))
+    elif "__getattr__" in c.methods:
+        t = c.methods["__getattr__"].ret
+    else:
+        return False
+    if not is_callable(unopt(t)):
+        return False
+    ts = targs(unopt(t))
+    return j < len(ts) and ts[j] == "dyn"
+
+
+def gen_iface_signature(self, tab: ITab, k: int, m: FnInfo) -> str:
     # why a call of interface method m (operation op) through table tab could pass its object's
     # method other arguments than CPython passes it, or "". Each call binds its arguments to m's
     # parameters, and the table's entry passes them on (by position, or by name where m takes
@@ -624,9 +889,23 @@ def gen_iface_signature(self, tab: ITab, op: str, m: FnInfo) -> str:
     # default where m has one; a builtin type's method takes them by position only, and no default
     # (its defaults and names are not the protocol's). An operator method's (a dunder's) names do
     # not count: a call through the protocol passes its arguments by position (iface_kwcall)
+    op = m.name
     shown = f"{typestr(tab.iface)}.{op}()"
     named = not (op.startswith("__") and op.endswith("__"))
+    # Explicit calls can observe a late lookup of a field or __getattr__
+    # result. Operators using the same name have their own slot and do not
+    # inherit those marks. A saved method retains only the receiver, so its
+    # eventual call cannot recover a previously read callable.
+    face = self.ifaces[tab.iface]
+    late = k in face.early
+    glate = k in face.gearly
+    flate = k in face.fearly
+    bound = k in face.bound  # (iface_use)
+    objects = [j for j in range(1, len(m.params)) if m.ptypes[j] == "dyn" and object_param(m.node, m.params[j])]
     if tab.impl not in self.classes:
+        for j in objects:
+            if not builtin_accepts_object(self, op, j, tab.impl):
+                return f"{typestr(tab.impl)} does not implement {shown} here: the builtin method cannot take every object for '{m.params[j]}'"
         return opaque_signature(m, op, named, f"{typestr(tab.impl)} does not implement {shown} here", f"{typestr(tab.impl)}.{op}()")
     for c in self.classes.values():
         if not self.derives(c.name, tab.impl):
@@ -640,8 +919,28 @@ def gen_iface_signature(self, tab: ITab, op: str, m: FnInfo) -> str:
                 why = opaque_signature(m, op, named, f"{short(c.name)} does not implement {shown} here", callee)
                 if why != "":
                     return why
+            field = op in c.fields or op in c.ftypes
+            for j in objects:
+                if not member_accepts_object(self, c, op, j):
+                    return f"{short(c.name)} does not implement {shown} here: the callable for '{op}' cannot take every object for '{m.params[j]}' (define a method with an object parameter)"
+            if bound and not field and self.bkind(c.name) == "" and "__getattr__" in c.methods:
+                # (what __getattr__ gives takes the arguments the protocol's method binds, by
+                # position, and its defaults: as a field's callable does, above)
+                why = opaque_signature(m, op, named, f"{short(c.name)} does not implement {shown} here", f"what {short(c.name)}.__getattr__() gives for '{op}'")
+                if why != "":
+                    return why
+            if (flate and field) or (glate and self.bkind(c.name) == "" and "__getattr__" in c.methods):
+                # (the entry reads o.op where the call runs, after the call's arguments, and a
+                # method read from the value, m = p.op, reads it where m is called: CPython reads
+                # the attribute first, and an argument, or code in between, may store another)
+                what = f"the callable in field {short(c.name)}.{op}" if flate and field else f"what {short(c.name)}.__getattr__() gives for '{op}'"
+                return f"{short(c.name)} does not implement {shown} here: {what} is read when the call runs, after its arguments are evaluated, where CPython reads it before them (define a method {op}() that calls it)"
             continue
         g = c.methods[op]
+        if g.prop and not late and len(m.params) == 1:
+            continue  # (the protocol's method takes no parameter: the getter's are not checked)
+        if g.prop and late:
+            return f"{short(c.name)} does not implement {shown} here: {short(c.name)}.{op} is a property, which is read when the call runs, after its arguments are evaluated, where CPython reads it before them (define a method {op}() that calls its value)"
         off = 0 if takes_self(g) else -1  # (a static or class method's parameters: no self)
         impl = f"{short(c.name)}.{op}()"
         for j in range(1, len(m.params)):
@@ -656,6 +955,13 @@ def gen_iface_signature(self, tab: ITab, op: str, m: FnInfo) -> str:
                 if name not in g.params or g.params.index(name) < g.posonly or g.params.index(name) == g.vararg or g.params.index(name) == g.kwarg:
                     return f"{impl} does not implement {shown}: it takes no parameter '{name}' by keyword"
                 i = g.params.index(name)
+            if j in objects and g.ptypes[i] != "dyn" and g.ptypes[i] != "":
+                # (the protocol's parameter annotated object: an entry passes any value, which
+                # CPython hands the method unchecked, where a parameter of another type would
+                # take only that type's; object storage and a template parameter take any value.
+                # Only the name object, which declare_fn keeps as object storage for a protocol;
+                # Any, in a module that opts in to dynamic Any, keeps its conversion to the type)
+                return f"{impl} does not implement {shown} here: its parameter '{g.params[i]}' is annotated {typestr(g.ptypes[i])}, and a call through the protocol may pass any value, as the protocol's parameter '{name}' is annotated object (annotate both alike)"
             if m.defaults[j].kind != "noann" and not same_default(m.defaults[j], g.defaults[i]):
                 what = "has no default value" if g.defaults[i].kind == "noann" else "has another default value"
                 return f"{impl} does not implement {shown}: its parameter '{g.params[i]}' {what}, and a call through the protocol that leaves '{name}' out passes the protocol's default (CPython passes nothing; give both the same literal default)"
@@ -688,6 +994,16 @@ def same_default(a: Node, b: Node) -> bool:
     if not is_const(a) or not is_const(b) or a.kind == "noann" or a.kind != b.kind or a.s != b.s:
         return False
     return a.kind != "unary" or (a.kids[0].kind == b.kids[0].kind and a.kids[0].s == b.kids[0].s)
+
+
+def builtin_head(t: str) -> str:
+    # the builtin class of a value of type t, as its comparison methods see another operand: the
+    # type's name without its items' types (a tuple of any length is a tuple); "?" for a type
+    # that may hold None or values of several classes, which no one builtin class is
+    if t == "" or is_opt(t) or is_union(t) or t == "dyn" or t == "None":
+        return "?"
+    h = t.split("[")[0]
+    return "tuple" if h == "vtuple" else h
 
 
 def operator_form(op: str, n: int) -> str:
@@ -771,6 +1087,24 @@ def gen_iface_op(self, v: Val, key: str, args: list[str], ret: str, e: Node, sho
         face.dret[key] = ret
         face.dexpr[key] = e
         face.dshow[key] = show
+    return iface_invoke(self, v, key, vals, ret)
+
+
+def iface_special(self, f: FnInfo, vals: list[Val]) -> Val:
+    # An implicit operator with the declared signature, after argument binding.
+    # Keep its class lookup separate from the ordinary attribute slot even
+    # when both occur in the same function.
+    if self.drying > 0:
+        return Val("undef", f.ret)
+    face = self.ifaces[f.cls]
+    key = SPECIAL + f.name
+    if key not in face.ops:
+        face.ops.append(key)
+    return iface_invoke(self, vals[0], key, vals[1:], f.ret)
+
+
+def iface_invoke(self, v: Val, key: str, vals: list[Val], ret: str) -> Val:
+    face = self.ifaces[v.t]
     k = face.ops.index(key)
     face.used[k] = True
     tab = self.mload('%ptr', v.v)
@@ -880,6 +1214,8 @@ def gen_iface_classes(self, c: Node) -> list[str]:
                 return xs
             out.extend([y for y in xs if y not in out])
         return out
+    if c.kind == "name" and c.s in self.ltype:
+        return ["!"]  # (a local or a parameter, which may shadow a class's name: its value's class is not named here)
     if c.kind == "name" and c.s in self.classes and not self.is_iface(c.s) and c.s not in self.ifgeneric:
         return [c.s]
     if c.kind == "name" and c.s == "object" and not self.bound("object"):

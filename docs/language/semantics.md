@@ -678,6 +678,13 @@ and hash it by identity ([test](../../tests/programs/classes/class_values.py)).
   (`type[object]`), a value is an instance of its builtin class's class object, a `bool` of
   `int`'s too, `None` of `NoneType`'s and every value of `object`'s
   ([test](../../tests/programs/classes/class_value_builtin_isinstance.py)).
+- For an object of an ordinary class, `isinstance(x, (k, B))` accepts a flat tuple
+  of class objects that includes a local or parameter `k` of type `type[C]`.
+  A name that shadows a class tests the local value and does not narrow `x` to
+  the global class ([test](../../tests/programs/classes/isinstance_shadowed_tuple.py)).
+  All entries are evaluated in order before the test. An optional entry holding
+  `None` raises `TypeError` only if no earlier entry matches
+  ([test](../../tests/programs/classes/isinstance_class_tuple_order.py)).
 - `type(x)` of an `x` that is `None` is `NoneType`'s class object, `type(None)`: a call of it
   without arguments returns `None`, and one with arguments raises CPython's `TypeError`
   ([test](../../tests/programs/classes/class_value_type_of.py)).

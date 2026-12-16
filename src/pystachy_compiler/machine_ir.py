@@ -3,12 +3,12 @@
 Through the passes and proofs, typed IR says what a read means: a list's length, a closed
 union's tag, a dynamic box's payload. Those ops keep their receiver's type, their effects and
 their guard proofs. Once exception lowering is done nothing reads that meaning any more, and
-Gen.machine_ir rewrites each such op into the machine address and load ops (memory_ir.py)
+IRModule.machine_ir rewrites each such op into the machine address and load ops (memory_ir.py)
 that every other header read already is. The layouts are one table here, WORD_READS, so the
 backend that prints a function (lowering.py) holds no copy of them and prints fewer kinds of
 op. The rewrite changes no value number, label or line, and so no LLVM text.
 
-Before it, Gen.erase_casts takes the casts out (a cast reads its operand at another type of the
+Before it, IRModule.erase_casts takes the casts out (a cast reads its operand at another type of the
 same LLVM type, and lowers to no instruction), with their numbers, so that the LLVM text is what
 it would be had the frontend and the passes made no cast.
 """
@@ -49,7 +49,7 @@ def machine_ops(i: Ins) -> list[Ins]:
 
 
 def gen_machine_ir(self, fn: IFn) -> None:
-    # the last stage before fn is printed (Gen.lower runs it first): every layout read of fn
+    # the last stage before fn is printed (IRModule.lower runs it first): every layout read of fn
     # becomes its machine ops. A block without one keeps its list of ops; another gets a new
     # list, and its ops stay as they are (an Ins may be a clone's source: optimizations.py)
     for b in fn.blocks:
@@ -106,7 +106,7 @@ def rekeyed(k: str, first: int, renum: list[int]) -> str:
 
 
 def gen_erase_casts(self, fn: IFn) -> None:
-    # the first stage of fn's lowering (Gen.lower): a cast lowers to no instruction, so each goes,
+    # the first stage of fn's lowering (IRModule.lower): a cast lowers to no instruction, so each goes,
     # and an operand that reads one reads what it casts, at its own type (a cast keeps its
     # operand's LLVM type). Its number goes too: every number above a cast's is one less for each
     # cast below it, the number it would have had had no cast been made. A function's casts are

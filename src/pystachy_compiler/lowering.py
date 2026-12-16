@@ -304,7 +304,7 @@ def raises_only(fn: IFn) -> bool:
 def gen_field_tag(self, c: str, k: int) -> str:
     # the TBAA of the loads and stores of field k of an object of class c (fieldtbaa): ", !tbaa !N"
     # with the number of its access tag (from TBAA_FIELDS, as first asked for: lower_module prints
-    # them, Gen.tbaa_nodes), or "" where c's layout has a member of no known size. A derived
+    # them, IRModule.tbaa_nodes), or "" where c's layout has a member of no known size. A derived
     # class's struct begins with its base's, flags included (fl_fields): a field there is tagged
     # as its base's, so that an access through either class has the same tag, and LLVM's
     # struct-path TBAA tells apart only the fields of one class at different offsets and those

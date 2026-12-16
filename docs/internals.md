@@ -1065,6 +1065,19 @@ generation. Extension backend work
 is one record. Failed commands retain their status and report elapsed time;
 a frontend failure can omit unfinished phases.
 
+The Wasm backend (`tools/wasm_from_source.py`, which code mode runs built as Wasm) reports
+`program.wasm`, its whole time, after its phases, each summed over the program's functions:
+`program.wasm.convert` (typed IR to the emitter's module), `program.wasm.prepare`,
+`program.wasm.liveness` (the values kept across calls that can collect), `program.wasm.structure`,
+`program.wasm.code`, `program.wasm.colors` (locals shared by values whose lifetimes do not meet),
+`program.wasm.encode` and `program.wasm.collector`, its safe points. The other phases leave the
+safe points out: in the compiler built as Wasm, which collects only there, that separates
+collecting from the rest. `program.wasm.reemit` holds the second emission of functions that
+need one, whose phases are also counted in theirs. Reading the clock around each safe point
+costs time: in the compiler built as Wasm, compiles that import `re` or `logging` took 10 to 20%
+longer. `bench/startup/codemode_compile.mjs --stages` prints the medians of all records for code
+mode snippets.
+
 `driver.total` ends when compilation finishes. For `run`, `driver.prepare_run`
 ends before execution and excludes application execution and ORC's code generation in
 the JIT runner or `lli`. `program.jit_runner.lljit` or `program.jit_runner.lli.REASON`

@@ -408,9 +408,9 @@ it lists more.
 The [Coverage workflow](../.github/workflows/coverage.yml) runs both measurements daily and on
 demand, and on pushes to `main` that change its setup or the suites' runners. PRs do not launch
 this exhaustive matrix; run it manually on a PR branch when coverage detail is needed.
-The compiler's coverage runs in eighteen parallel jobs (the corpus in sixteen shards, the FFI and IR
-suites in one, the runtime-cache and unit suites in another) and the runtime's in seven (the
-corpus in six shards and the FFI suite), following one verified compiler producer; a report job
+The compiler's coverage runs in twenty parallel jobs (the corpus in sixteen shards, and the FFI,
+IR, runtime-cache and unit suites in one each) and the runtime's in seven
+(the corpus in six shards and the FFI suite), following one verified compiler producer; a report job
 for each combines its parts. As for CI's groups, each job targets under ten minutes of work
 within a 15-minute limit. A hosted shard's work varies about 1.7 times with the runner: at ten
 shards, one to three of them reached the limit in most runs, so the corpus has sixteen. Each corpus
@@ -744,7 +744,7 @@ benchmark correctness, and Lint checks CPython port preservation. The full group
 | `runtime-cache` | The cached runtime's rules with both compilers, the two runs side by side; annotation-widening parity with CPython, native JIT/AOT and focused GC checks; then native program-cache invalidation and execution. |
 | `contracts` | Runtime, IR, library and resource-bound checks, including 540 seeded dynamic-`Any` cases (90 typed/Any pairs) in JIT/AOT, normally and with program GC stress; independent steps run side by side. |
 | `benchmarks` | Benchmark correctness/timings, real example CLI parity, JSON repair process cases and agent loopback HTTP; extended correctness checks reuse the verified compiler. |
-| `scaling` | Every compiler-scaling shape, in two steps, shapes measured side by side. |
+| `scaling` | Every compiler-scaling shape, in two steps, shapes measured side by side; then native thread-stack controls and, on x86-64, the bounded Lean null/union proofs. |
 | `backout-0` through `backout-7` | Each checks an eighth of the corpus with [`compiler_state_backout.py --all`](../tools/compiler_state_backout.py): backing out compiler state must leave every compile unchanged. x86-64 only, since they compare the hosted frontend, which no target changes. A PR runs `backout-0` on its selected cases instead, in the opt-in worker. |
 
 GC identity and JIT execution have separate job budgets. The aggregate still requires
@@ -1146,7 +1146,7 @@ bounds and live, followed by `make check-lean-int` for promoting-integer
 `lean-corpus.json` and `lean-int.json`. Full-run x86 `scaling`
 runs `make check-lean-storage` for [storage guards](../tools/lean_boundary/STORAGE.md),
 including programs that import opted-in modules, and upload `lean-storage.json`.
-Code PRs run `make check-lean-guards` in the x86 `native-aot-1` job, and full CI in `contracts`, on the explicit
+Code PRs run `make check-lean-guards` in the x86 `native-aot-1` job, and full CI in `scaling`, on the explicit
 `null_guards.py`, `null_reloads.py`, `union_effects.py`, `union_guards.py`, `union_split.py`,
 `union_memory.py`, `union_defaults.py`, `gc_arrays.py` and `field_init.py` examples, uploading
 `lean-guards.json`. The selection and its limits are recorded in
@@ -1220,7 +1220,8 @@ does the [Variants workflow](../.github/workflows/variants.yml), which
 [other CPython versions](#other-cpython-versions) describes. The
 [Wasm corpus workflow](../.github/workflows/wasm-corpus.yml) runs daily and manually, and no check
 requires it either: six shards compare every program in both Wasm modes with
-[the known differences](../wasm/README.md#checking-the-whole-corpus), where PR CI builds a few dozen.
+[the known differences](../wasm/README.md#checking-the-whole-corpus), where PR CI builds a few dozen,
+and fail on a program that the direct emitter refuses.
 
 The [LLVM toolchain workflow](../.github/workflows/llvm-toolchain.yml) runs only when a person
 dispatches it, apart from PR CI; no check requires it. Compiling LLVM and clang

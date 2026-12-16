@@ -244,8 +244,16 @@ def gen_numeric_flags(self, f: FnInfo, body: list[Node]) -> None:
         # Reading a concrete numeric global cannot expose an argument's identity.
         # Global writes and callbacks remain outside numeric_statement's proof, and
         # a returned global still snapshots its own box through the normal read path.
-        for global_name in self.gtypes:
-            if self.gtypes[global_name] in ["int", "float", "bool"]:
+        # (Only the globals that a node of the body spells: the proof asks names for nothing
+        # else, and a call's proof of its callee would otherwise copy every global each time.)
+        spelled: dict[str, bool] = {}
+        pending = list(body)
+        while len(pending) > 0:
+            node = pending.pop()
+            spelled[node.s] = True
+            pending.extend(node.kids)
+        for global_name in spelled:
+            if global_name in self.gtypes and self.gtypes[global_name] in ["int", "float", "bool"]:
                 names[global_name] = True
         lists: list[str] = []
         for j in range(first, len(f.params)):
@@ -369,6 +377,8 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
             nl: dict[str, bool] = {}
             for st in body:
                 nonlocal_decls(st, nl)
+            for cv in self.genexp_cells(f, body):
+                nl[cv] = True  # (a generator expression's closure assigns it: genexp_value)
             for cv in self.cells:
                 if cv in nl:
                     self.nlw[cv] = True

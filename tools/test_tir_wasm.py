@@ -3,6 +3,7 @@ does not lower (wasm/README.md). Node validates the module where it is installed
 import importlib.util
 from pathlib import Path
 import json
+import random
 import shutil
 import struct
 import subprocess
@@ -95,6 +96,72 @@ def lines_section(module):
     return files, names, rows
 
 
+def reference_colors(fn, labels, locals_, types):
+    # register_colors with each value's neighbours a set, and live_out from solve_liveness's sets
+    values = {name: locals_[name] for name in locals_ if name.startswith("%t") and name[2:].isdigit() and name not in fn.slots}
+    count = len(fn.blocks)
+    uses = [set() for _ in range(count)]
+    defs = [set() for _ in range(count)]
+    successors = [[] for _ in range(count)]
+    live_out = [set() for _ in range(count)]
+    for b in range(count):
+        for i in fn.blocks[b].code:
+            if i.op == "phi":
+                for j in range(len(i.args)):
+                    if i.args[j].v in values:
+                        live_out[labels[i.targets[j]]].add(values[i.args[j].v])
+            else:
+                uses[b] |= {values[a.v] for a in i.args if a.v in values and values[a.v] not in defs[b]}
+                successors[b] += [labels[label] for label in i.targets]
+                if i.op == "check":
+                    successors[b].append(labels[fn.cold[i.fields["key"]]])
+            defs[b] |= {values[name] for name in i.res if name in values}
+    T.solve_liveness(uses, defs, successors, live_out)
+    edges = {k: set() for k in values.values()}
+
+    def meet(dst, others):
+        for src in others:
+            if src != dst and types[src] == types[dst]:
+                edges[dst].add(src)
+                edges[src].add(dst)
+
+    for b in range(count):
+        live = set(live_out[b])
+        phis = []
+        for inst in reversed(fn.blocks[b].code):
+            written = [values[name] for name in inst.res if name in values]
+            if inst.op == "phi":
+                phis += written
+                continue
+            read = [values[a.v] for a in inst.args if a.v in values]
+            for dst in written:
+                meet(dst, live)
+                meet(dst, read)
+                meet(dst, written)
+            live -= set(written)
+            live |= set(read)
+        for dst in phis:
+            meet(dst, live)
+            meet(dst, phis)
+    slots = [-1] * len(types)
+    packed = []
+    for k in range(len(types)):
+        if k not in edges:
+            slots[k] = len(packed)
+            packed.append(types[k])
+    colors = {T.I32: [], T.I64: [], T.F64: []}
+    for _, k in sorted((-len(edges[k]), k) for k in edges):
+        held = {slots[other] for other in edges[k] if slots[other] >= 0}
+        free = [slot for slot in colors[types[k]] if slot not in held]
+        if free:
+            slots[k] = free[0]
+        else:
+            slots[k] = len(packed)
+            colors[types[k]].append(len(packed))
+            packed.append(types[k])
+    return (slots, packed)
+
+
 class TirWasm(unittest.TestCase):
     def test_object_dispatch_metadata_uses_ids_and_quoted_names(self):
         module = T.parse('module complete objects=["odd: name":1 C:0] compared=[C] hashed=["odd: name"] {\n'
@@ -123,7 +190,7 @@ class TirWasm(unittest.TestCase):
         # (the version tools/typed_ir_text.py writes, TEXT_VERSION, is the one this emitter reads)
         self.assertEqual(T.TEXT_VERSION, str(TEXT.TEXT_VERSION))
         self.assertEqual(emit(HELLO.replace("module complete", f"module version={TEXT.TEXT_VERSION} complete", 1))[:4], b"\x00asm")
-        for version in ("2", "4"):
+        for version in ("3", "5"):
             with self.subTest(version=version), self.assertRaisesRegex(T.Refused, f"a module text of version {version}, where"):
                 emit(HELLO.replace("module complete", f"module version={version} complete", 1))
         with self.assertRaisesRegex(T.Refused, "module attribute debuglines"):
@@ -486,6 +553,112 @@ console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2
                 emit(refused)
 
     @unittest.skipUnless(shutil.which("node"), "node runs the module")
+    def test_generator_holes_set_before_an_invoke_are_read_after_its_normal_edge(self):
+        # Within a try, the call with a dynamic result ends its block, and the blocks its normal
+        # edge leads to read the hole, as lib's itertools.islice over a list does under dynamic
+        # Any: no suspension lies between, so the hole stays on the activation's stack.
+        source = """module complete exceptions {
+  global @result type=int
+  const @name kind=string text=gen
+}
+function @main.init() -> None kind=block {
+entry:
+  %t0 = call callee=@values (int 41) : gen[int]
+  gen.resume (gen[int] %t0)
+  gen.resume (gen[int] %t0)
+  ret
+}
+function @values(seed: int) -> gen[int] coroutine {
+  %h.1 = slot kind=2 : tuple[int]
+  %h.2 = slot : exc
+entry:
+  %t0 = scalar.bin add (int %a0, int 0) : int
+  gen.start (str @name) -> initial
+initial:
+  ~%t1 ~%t2 = gen.yield (%slot 1) -> after
+after: handler=caught
+  mem.store (&int %h.1, int %t0)
+  %t5 = rt entry=on_stack (%ptr %h.1) -> back, caught : int
+back:
+  br -> read
+read:
+  %t6 = mem.load (&int %h.1) : int
+  %t8 = scalar.bin add (int %t5, int %t6) : int
+  mem.store (&int @result, int %t8)
+  ~%t9 ~%t10 = gen.ret
+caught:
+  ~%t11 ~%t12 = landing(%addr %h.2) -> done : exc
+done:
+  ~%t13 ~%t14 = gen.ret
+}
+"""
+        script = """
+const mod = new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]));
+const memory = new WebAssembly.Memory({initial: 1});
+let heap = 4096;
+const stack = new WebAssembly.Global({value: "i32", mutable: true}, 2048);
+const tag = new WebAssembly.Tag({parameters: ["i32"]});
+const seen = [];
+const rt = {__stack_pointer: stack, pys_recursion_state: 0,
+  __indirect_function_table: new WebAssembly.Table({initial: 1, element: "anyfunc"}),
+  pys_recursion_stack_error() { throw Error("stack floor"); },
+  pys_on_stack(p) { seen.push(p); return p < 2048 && p >= stack.value ? 1000n : 0n; },
+  pys_alloc(size) { const base = heap; heap += Number(size); return base; }};
+const instance = new WebAssembly.Instance(mod, {env: {memory, data: 0, pystachy_exception: tag}, rt});
+instance.exports.init();
+console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2]), true)), seen.length, stack.value);
+"""
+        emitter = T.Emitter(T.parse(source))
+        out = emitter.module()
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "edge.wasm"
+            path.write_bytes(out)
+            run = subprocess.run(["node", "-e", script, str(path), str(emitter.addr["@result"])],
+                                 check=True, capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.stdout.split(), ["1041", "1", "2048"])  # (on the stack, then released)
+        stored_before = source.replace("  mem.store (&int %h.1, int %t0)\n", "").replace(
+            "  ~%t1 ~%t2 = gen.yield", "  mem.store (&int %h.1, int %t0)\n  ~%t1 ~%t2 = gen.yield")
+        with self.assertRaisesRegex(T.Refused, "generator frame or entry"):
+            emit(stored_before)
+
+    def test_generator_holes_are_set_on_every_path_since_the_last_resume(self):
+        # Where paths join, a read needs the hole set on each of them, and an edge that resumes
+        # after a suspension sets none, also around a loop.
+        source = """module complete {
+  const @name kind=string text=gen
+}
+function @main.init() -> None kind=block {
+entry:
+  %t0 = call callee=@values (int 41) : gen[int]
+  gen.resume (gen[int] %t0)
+  ret
+}
+function @values(seed: int) -> gen[int] coroutine {
+  %h.1 = slot kind=2 : tuple[int]
+entry:
+  %t0 = scalar.bin add (int %a0, int 0) : int
+  gen.start (str @name) -> initial
+initial:
+  cbr (bool 1) -> set, skip
+set:
+  mem.store (&int %h.1, int %t0)
+  br -> join
+skip:
+  br -> join
+join:
+  %t6 = mem.load (&int %h.1) : int
+  ~%t1 ~%t2 = gen.yield (%slot 1) -> done
+done:
+  ~%t9 ~%t10 = gen.ret
+}
+"""
+        both = source.replace("skip:\n", "skip:\n  mem.store (&int %h.1, int 7)\n")
+        emit(both)
+        for refused in (source, both.replace("-> done\ndone:", "-> join\ndone:")):
+            with self.subTest(refused=refused[-150:-90]), self.assertRaisesRegex(T.Refused, "generator frame or entry"):
+                emit(refused)
+
+    @unittest.skipUnless(shutil.which("node"), "node runs the module")
     def test_long_chains_of_blocks_and_merges_take_no_recursion(self):
         # 300 if statements in a row (each a merge node the next one's dominator) and 300 blocks
         # that each branch to the next: structured emission keeps its pending work on a stack, so
@@ -511,6 +684,153 @@ console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2
             run = subprocess.run(["node", "-e", script, str(path), str(emitter.addr["@g"])],
                                  check=True, capture_output=True, text=True, timeout=10)
         self.assertEqual(run.stdout.strip(), "300")
+
+    def test_bit_row_liveness_is_the_set_solution(self):
+        # live_after's bit rows, and its sets past LIVE_ROW_WORDS, give solve_liveness's least
+        # solution in increasing order: random graphs with loops, self edges and values past a word
+        rng = random.Random(2053)
+        saved = T.LIVE_ROW_WORDS
+        try:
+            for case in range(300):
+                count = rng.randint(1, 12)
+                n = rng.randint(1, 90)
+                uses = [rng.sample(range(n), rng.randint(0, min(n, 6))) for _ in range(count)]
+                defs = [rng.sample(range(n), rng.randint(0, min(n, 6))) for _ in range(count)]
+                edge_uses = [[rng.randrange(n) for _ in range(rng.randint(0, 3))] for _ in range(count)]
+                successors = [[rng.randrange(count) for _ in range(rng.randint(0, 3))] for _ in range(count)]
+                expected = [set(e) for e in edge_uses]
+                T.solve_liveness([set(u) for u in uses], [set(d) for d in defs], successors, expected)
+                T.LIVE_ROW_WORDS = 0 if case % 3 == 0 else saved
+                got = T.live_after(uses, defs, edge_uses, successors, n)
+                self.assertEqual([got.members(b) for b in range(count)], [sorted(e) for e in expected], case)
+                scratch = [7] * 5   # (fill writes over a list's first items, longer or shorter)
+                for b in range(count):
+                    m = got.fill(b, scratch)
+                    self.assertEqual(scratch[:m], sorted(expected[b]), case)
+        finally:
+            T.LIVE_ROW_WORDS = saved
+
+    def test_sparse_and_bit_sets_follow_a_set(self):
+        # SparseSet and BitSet against a set through random adds, discards and clears, over numbers
+        # that fill whole words and the summary's first word; BitSet's next_member scans in order
+        rng = random.Random(2053)
+        for n in (1, 31, 32, 33, 1024, 1025, 3000):
+            sparse = T.SparseSet(n)
+            bits = T.BitSet(n)
+            expected = set()
+            for step in range(2000):
+                v = rng.randrange(n)
+                roll = rng.random()
+                if roll < 0.5:
+                    sparse.add(v)
+                    bits.add(v)
+                    expected.add(v)
+                elif roll < 0.95:
+                    sparse.discard(v)
+                    bits.discard(v)
+                    expected.discard(v)
+                else:
+                    sparse.clear()
+                    bits.clear()
+                    expected.clear()
+                self.assertEqual(sparse.has(v), v in expected, (n, step))
+                self.assertEqual(bits.has(v), v in expected, (n, step))
+                self.assertEqual(sorted(sparse.items[:sparse.size]), sorted(expected), (n, step))
+                ordered = []
+                v = bits.next_member(0)
+                while v >= 0:
+                    ordered.append(v)
+                    v = bits.next_member(v + 1)
+                self.assertEqual(ordered, sorted(expected), (n, step))
+                start = rng.randrange(n + 1)
+                self.assertEqual(bits.next_member(start), min([w for w in expected if w >= start], default=-1), (n, step))
+                self.assertEqual([k for k in range(len(bits.row)) if bits.row[k] != 0],
+                                 [k for k in range(len(bits.row)) if (bits.summary[k // T.LIVE_BITS] >> (k % T.LIVE_BITS)) & 1],
+                                 (n, step))
+
+    def test_remap_locals_is_the_copy_it_replaced(self):
+        # remap_locals, in place or copying, gives the bytes and call offsets that copying every byte
+        # did: random code with local indices on both sides of uleb's one- and two-byte boundary,
+        # renumbered smaller, the same or larger, calls between and around them
+        rng = random.Random(2062)
+        paths = set()
+        for case in range(3000):
+            code = bytearray()
+            sites: list[int] = []
+            calls: list[int] = []
+            nlocals = rng.choice([4, 130, 300, 20000])
+            for _ in range(rng.randint(0, 30)):
+                for _ in range(rng.randint(0, 4)):
+                    if rng.random() < 0.3:
+                        calls.append(len(code))
+                    code.append(rng.randrange(256))
+                code.append(0x20)
+                k = rng.randrange(nlocals)
+                sites += [len(code), k]
+                T.uleb(code, k)
+            if rng.random() < 0.5:
+                calls.append(len(code))
+                code.append(0x0B)
+            mode = case % 3   # 0: smaller numbers, 1: any, 2: the same
+            remap = [rng.randrange(min(k + 1, 128) if mode == 0 else nlocals) if mode != 2 else k for k in range(nlocals)]
+            expected = bytearray()
+            moved: list[int] = []
+            at = 0
+            c = 0
+            for x in range(0, len(sites), 2):
+                while c < len(calls) and calls[c] < sites[x]:
+                    moved.append(calls[c] + len(expected) - at)
+                    c += 1
+                expected += code[at:sites[x]]
+                T.uleb(expected, remap[sites[x + 1]])
+                at = sites[x] + T.uleb_size(sites[x + 1])
+            while c < len(calls):
+                moved.append(calls[c] + len(expected) - at)
+                c += 1
+            expected += code[at:]
+            grows = any(T.uleb_size(remap[sites[x + 1]]) > T.uleb_size(sites[x + 1]) for x in range(0, len(sites), 2))
+            paths.add(grows)
+            extra = [0, 0] if rng.random() < 0.5 else []   # (items past nsites are stale)
+            got = T.remap_locals(code, sites + extra, len(sites), remap, calls)
+            self.assertEqual(bytes(got), bytes(expected), case)
+            self.assertEqual(calls, moved, case)
+        self.assertEqual(paths, {False, True})
+
+    def test_register_colors_match_colors_from_interference_sets(self):
+        # register_colors' flat neighbour runs give the registers of the interference graph as one
+        # set per value (reference_colors): random functions with phis, loops, check edges, all
+        # three Wasm types and locals that are not SSA values
+        rng = random.Random(1849)
+        for case in range(200):
+            fn = T.Func("@f")
+            count = rng.randint(1, 8)
+            labels = {f"b{b}": b for b in range(count)}
+            names = [f"%t{k}" for k in range(rng.randint(1, 40))] + ["%a0", "%x"]
+            rng.shuffle(names)
+            locals_ = {name: k for k, name in enumerate(names)}
+            types = [rng.choice([T.I32, T.I64, T.F64]) for _ in names]
+            fn.slots = {"%x": "int"}
+            fn.cold = {"k": f"b{rng.randrange(count)}"}
+            for b in range(count):
+                block = T.Block(f"b{b}")
+                for _ in range(rng.randint(0, 2)):
+                    phi = T.Inst("phi")
+                    phi.res = [rng.choice(names)]
+                    phi.targets = [f"b{rng.randrange(count)}" for _ in range(rng.randint(1, 2))]
+                    phi.args = [T.Operand("int", rng.choice(names)) for _ in phi.targets]
+                    block.code.append(phi)
+                for _ in range(rng.randint(0, 6)):
+                    inst = T.Inst("check" if rng.random() < 0.1 else "op")
+                    inst.res = [rng.choice(names) for _ in range(rng.randint(0, 2))]
+                    inst.args = [T.Operand("int", rng.choice(names + ["7"])) for _ in range(rng.randint(0, 3))]
+                    if inst.op == "check":
+                        inst.fields = {"key": "k"}
+                    block.code.append(inst)
+                end = T.Inst("br")
+                end.targets = [f"b{rng.randrange(count)}" for _ in range(rng.randint(0, 2))]
+                block.code.append(end)
+                fn.blocks.append(block)
+            self.assertEqual(T.register_colors(fn, labels, locals_, types), reference_colors(fn, labels, locals_, types), case)
 
     @unittest.skipUnless(shutil.which("node"), "node runs the module")
     def test_generator_resumes_at_the_yielding_phi_predecessor(self):
@@ -745,6 +1065,17 @@ entry:
         # %t0 keeps %t1 and %t2, %a0 keeps %t3; %t5's base %t4 is dead, so it keeps its own root
         self.assertEqual(sorted(calls[2].keep), ["%a0", "%t0", "%t5"])
         self.assertEqual(sorted(calls[1].keep), ["%a0", "%t0"])
+
+    def test_temp_name_is_the_test_it_replaced(self):
+        # (register_colors' SSA values: %t and digits, Unicode's included, as str.isdigit decides)
+        for name in ("%t", "%t0", "%t12", "%t1.hi", "%a0", "%tx", "%t\u00b2", "%t\u0663", "t12", "%t12a", "", "%"):
+            self.assertEqual(T.temp_name(name), name.startswith("%t") and name[2:].isdigit(), name)
+
+    def test_sorted_rows_sorts_four_word_rows_as_lists(self):
+        # (lines_section's rows, should its calls ever come out of offset order)
+        rows = [9, 0, 0, 1, 4, 1, 0, 2, 4, 0, 1, 1, 4, 0, 0, 7]
+        self.assertEqual(T.sorted_rows(rows), [4, 0, 0, 7, 4, 0, 1, 1, 4, 1, 0, 2, 9, 0, 0, 1])
+        self.assertEqual(T.sorted_rows([]), [])
 
     def test_lines_section_names_each_call_at_its_module_offset(self):
         # runtime.c's tracebacks find a frame's line by the module offset of its call (V8's
@@ -1226,6 +1557,55 @@ entry:
         ):
             with self.subTest(new=new), self.assertRaisesRegex(T.Refused, reason):
                 emit(program.replace(old, new))
+
+    @unittest.skipUnless(shutil.which("node"), "node runs the module")
+    def test_interface_tables_hold_their_adapters_table_indices(self):
+        # A Protocol value's table (interfaces.py, kind itab) holds each operation's adapter as
+        # the table index that the start function installs, which a call through the interface
+        # calls indirectly; an operation nothing calls is null.
+        program = """module complete {
+  global @result type=int
+  const @it.0 kind=itab refs=[@adapt null]
+}
+function @adapt(o: env, v: int) -> int kind=def {
+entry:
+  %t0 = scalar.bin add (int %a1, int 1) : int
+  ret (int %t0)
+}
+function @main.init() -> None kind=block {
+entry:
+  %f = mach.load (%ptr @it.0) : %ptr
+  %r = icall (%ptr %f, env null, int 41) : int
+  %g = mach.addr element=int (%ptr @it.0, int 1) : %ptr
+  %n = mach.load (%ptr %g) : %ptr
+  %z = ptr.cmp == (%ptr %n, %ptr null) : bool
+  %s = select (bool %z, int 1000, int 0) : int
+  %t = scalar.bin add (int %r, int %s) : int
+  mem.store (&int @result, int %t)
+  ret
+}
+"""
+        script = """
+const mod = new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]));
+const memory = new WebAssembly.Memory({initial: 1});
+const table = new WebAssembly.Table({initial: 1, element: "anyfunc"});
+const rt = {__stack_pointer: new WebAssembly.Global({value: "i32", mutable: true}, 2048),
+  pys_recursion_state: 0, __indirect_function_table: table,
+  pys_recursion_stack_error() { throw Error("stack floor"); }};
+const instance = new WebAssembly.Instance(mod, {env: {memory, data: 0}, rt});
+instance.exports.init();
+console.log(Number(new DataView(memory.buffer).getBigInt64(Number(process.argv[2]), true)), table.length);
+"""
+        emitter = T.Emitter(T.parse(program))
+        out = emitter.module()
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "itab.wasm"
+            path.write_bytes(out)
+            run = subprocess.run(["node", "-e", script, str(path), str(emitter.addr["@result"])],
+                                 check=True, capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.stdout.split(), ["1042", "2"])  # (42 through the adapter; entry 1 null)
+        with self.assertRaisesRegex(T.Refused, "interface table @it.0's entry @unknown"):
+            emit(program.replace("refs=[@adapt null]", "refs=[@unknown null]"))
 
     def test_exception_callback_signatures(self):
         self.assertIn(b"__indirect_function_table", emit(EXCEPTION))

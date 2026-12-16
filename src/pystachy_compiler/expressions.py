@@ -45,6 +45,7 @@ from src.pystachy_compiler.specs import (
     BYTEARRAYS,
     CABCS,
     RANGEC,
+    RTPTR,
     RANGES,
     REFL,
     STUB,
@@ -169,7 +170,7 @@ def gen_narrows(self, n: Node, truth: bool, out: dict[str, str]) -> None:
             nt = self.iface_narrow(n.kids[2])  # (its object, which the test proved of that class: interfaces.py)
             if nt != "":
                 out[nm] = nt
-        elif truth and t in self.classes and self.classes[t].tag > 0 and n.kids[2].kind == "name" and n.kids[2].s in self.classes and (self.derives(n.kids[2].s, t) or n.kids[2].s in self.classes[t].overlaps):
+        elif truth and t in self.classes and self.classes[t].tag > 0 and n.kids[2].kind == "name" and n.kids[2].s in self.classes and n.kids[2].s not in self.ltype and (self.derives(n.kids[2].s, t) or n.kids[2].s in self.classes[t].overlaps):
             # The runtime class check proved this pointer has the derived layout. Keep
             # the declared storage type, and refine only reads on this control-flow path.
             out[nm] = n.kids[2].s
@@ -182,7 +183,7 @@ def gen_narrows(self, n: Node, truth: bool, out: dict[str, str]) -> None:
             # the next pass compiles the function as it did without it
             ms: list[str] = []
             for c in n.kids[2].kids:
-                if c.kind != "name" or c.s not in self.classes or self.classes[c.s].tag <= 0 or self.classes[c.s].exc != "" or not (self.derives(c.s, t) or c.s in self.classes[t].overlaps):
+                if c.kind != "name" or c.s not in self.classes or c.s in self.ltype or self.classes[c.s].tag <= 0 or self.classes[c.s].exc != "" or not (self.derives(c.s, t) or c.s in self.classes[t].overlaps):
                     return
                 if c.s not in ms:
                     ms.append(c.s)
@@ -558,7 +559,7 @@ def gen_isinst(self, t: str, c: Node) -> int:
         return -1  # (its box's type decides: dynamic.py)
     if t == BIG:
         t = "int"  # (a promoting int is an int)
-    if c.kind == "name" and c.s in self.ifaces:
+    if c.kind == "name" and c.s in self.ifaces and c.s not in self.ltype:
         self.err(f"isinstance() with Protocol {short(c.s)} is not supported (CPython checks a @runtime_checkable protocol's methods by name only when the program runs)")
     if self.is_iface(unopt(t)):
         return 1 if "object" in self.iface_classes(c) else -1  # (its object's class decides: iface_isinst)
@@ -594,8 +595,8 @@ def gen_isinst(self, t: str, c: Node) -> int:
     abc = self.cabc_ref(c)
     if abc != "":
         return self.cabc_isinst(t, abc)  # (a class of collections.abc)
-    if c.kind != "name":
-        return -1
+    if c.kind != "name" or c.s in self.ltype:
+        return -1  # (a local, a parameter among them, decides by its value: one may shadow a class)
     while c.s in self.taliases and self.alias_kept(c.s):
         c = self.alias_value(c.s)  # (Pos = int: the class int, which nothing else binds to Pos)
     if c.s in self.classes:
@@ -1528,7 +1529,7 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
             return self.class_attr(mk("name", ev, n.line, []), n.s)
         if has_hook(self, o.t) and hook_missing(self, o.t, n.s):
             return hook_read(self, o, n.s)  # (its class's __getattr__: reflection.py)
-        bm = self.method_value(o, n.s)
+        bm = self.method_value(o, n.s, n is self.stmtexpr)
         if bm.t != "":
             return bm
         if o.t in self.classes:
@@ -1852,7 +1853,7 @@ def gen_class_shadow(self, ci: ClassInfo, a: str) -> str:
     return ""
 
 
-def gen_class_slot(self, ci: ClassInfo, a: str, box: bool = False) -> Val:
+def gen_class_slot(self, ci: ClassInfo, a: str, box: bool = False, binding: bool = False) -> Val:
     # Resolve the inherited default at runtime: before a shadow's first store a
     # later base-class assignment remains visible, afterwards only that shadow is.
     self.class_default(ci, a)
@@ -1863,19 +1864,21 @@ def gen_class_slot(self, ci: ClassInfo, a: str, box: bool = False) -> Val:
         absent = self.alloca("dyn", "")
         self.mem_store(Val(absent, "&dyn"), Val("null", "dyn"))
         return Val(absent, "&dyn")
-    suffix = ".box" if box else ""
+    suffix = ".box" if box else ".bound" if binding else ""
     c = ci.origin if ci.origin in self.classes and a in self.classes[ci.origin].fdefault and self.classes[ci.origin].fdefault[a] is ci.fdefault[a] else ci.name
     h = self.classes[c]
-    t = "dyn" if box else self.default_home(ci, a).ftypes[a] if "<factory>(" in ci.speckey else ci.ftypes[a]
+    t = "dyn" if box else RTPTR if binding else self.default_home(ci, a).ftypes[a] if "<factory>(" in ci.speckey else ci.ftypes[a]
     slot = Val(ci.fglob[a] + suffix, "&" + t)
     if h.base in self.classes and a in self.classes[h.base].fdefault and self.classes[h.base].fdefault[a] is h.fdefault[a]:
-        slot = self.class_slot(self.classes[h.base], a, box)
+        slot = self.class_slot(self.classes[h.base], a, box, binding)
     shadow = self.class_shadow(h, a)
     if shadow != "":
         if shadow not in self.cshadowed:
             self.cshadowed[shadow] = True
             self.global_var(shadow, h.ftypes[a])
             self.global_var(shadow + ".set", "bool")
+            if is_callable(h.ftypes[a]):
+                self.global_var(shadow + ".bound", RTPTR)
             if numeric_identity(h.ftypes[a]) and self.class_identity(h):
                 self.global_var(shadow + ".box", "dyn")
         chosen = self.select(self.mload("bool", shadow + ".set"), Val(shadow + suffix, "%ptr"), Val(slot.v, "%ptr"))
@@ -1983,7 +1986,7 @@ def gen_cvar(self, cn: Node, a: str) -> ClassInfo:
             self.err(f"assigning class attribute {short(c)}.{a} is not supported where {short(x.name)} binds '{a}' in its class body too: an object's class attribute is read through the class of its static type (no dispatch on the object's class)")
     return self.class_ready(cn)
 
-def gen_class_store(self, ci: ClassInfo, a: str, v: Val) -> None:
+def gen_class_store(self, ci: ClassInfo, a: str, v: Val, initial: bool = False) -> None:
     # C.a = v through the class: its class variable's global
     self.class_default(ci, a)
     shadow = self.class_shadow(ci, a)
@@ -1992,6 +1995,12 @@ def gen_class_store(self, ci: ClassInfo, a: str, v: Val) -> None:
         self.class_slot(ci, a)  # declares the slot and its absent/present flag
         slot = shadow
     self.mstore(ci.ftypes[a], field_value(self, ci, a, v).v, slot)
+    if is_callable(ci.ftypes[a]) and ci.name + "." + a in self.cvars:
+        # Only the initializer can use the class body's source information.
+        # A subsequent store of an unknown callback clears the binding code.
+        ft, prefix = self.callback_source(ci, a) if initial else (v.t, "")
+        code = self.bound_callback_code(ci.name, ci.ftypes[a], ft, prefix)
+        self.mstore(RTPTR, code, slot + ".bound")
     if numeric_identity(ci.ftypes[a]) and self.class_identity(ci):
         self.dyn_id_store(slot + ".box", v, ci.ftypes[a])
     if shadow != "":
@@ -2037,6 +2046,10 @@ def gen_class_call(self, cn: Node, m: str, args: list[Node], want: str, resultso
     if m not in ci.methods:
         self.err(f"type object '{short(cn.s)}' has no attribute '{m}'")
     f = ci.methods[m]
+    if self.is_iface(cn.s):
+        # (CPython runs the Protocol's own method body there, `...` giving None, not the method
+        # of the object passed; the body is not kept: interfaces.py's protocol_class)
+        self.err(f"{short(cn.s)}.{m}(...) through Protocol {short(cn.s)} itself is not supported: CPython runs the protocol's own method body there, not the object's method (call it on the value, o.{m}(...))")
     if f.prop:
         self.err(f"{short(cn.s)}.{m} is a property: read it on an instance")
     if f.bad == STUB.replace("NAME", m):
@@ -4233,7 +4246,7 @@ def gen_numeric_phi(self, result: Val, values: list[Val], edges: list[str]) -> V
                 self.cur = block.label
                 self.term = False
                 last = block.code.pop()
-                box = v.idfrom if v.idfrom != "" else self.dyn_id_held(v).v if v.idslot != "" else self.dyn_box(values[j]).v if values[j].lit and (v.t == "float" or (v.t == "int" and (int(v.v) < -5 or int(v.v) > 256))) else "null"
+                box = v.idfrom if v.idfrom != "" else self.dyn_id_held(v).v if v.idslot != "" else self.dyn_id_box(values[j]).v if values[j].lit and (v.t == "float" or (v.t == "int" and (int(v.v) < -5 or int(v.v) > 256))) else "null"
                 v.idslot = self.alloca("dyn", "")
                 v.idheld = box
                 v.idcounter = self.alloca("int", "")
@@ -6308,7 +6321,10 @@ def gen_compare(self, n: Node) -> Val:
             # (a promoting int past 64 bits is in no range: its bounds are 64-bit)
             fits = self.big_fits([a])
             nn = fits if nn == "" else self.scalar('and', [Val(nn, "bool"), Val(fits, "bool")])
-            a = self.big_lo(a)
+            # The bounds and a zero step must still be checked even on a
+            # miss. Pass a valid query to range.has on either path and
+            # discard its result below when the original value did not fit.
+            a = Val(self.select(fits, self.big_lo(a), Val("0", "int")), "int")
         if a.t != "int" and a.t != "bool":
             self.err(f"'in range(...)' needs an int, not {typestr(a.t)}")
         vs = self.range_args(n.kids[1].kids[1:])
@@ -6674,7 +6690,8 @@ def gen_union_same(self, item: Val, a: Val, hit: str, ph: Ins | None, value: str
         self.place(nx)
     return len(pairs) > 0 or (nulls[0] != "false" and nulls[1] != "false")
 
-def gen_cmp2(self, op: str, a: Val, b: Val) -> Val:
+def gen_cmp2(self, op: str, a: Val, b: Val, scan: bool = True) -> Val:
+    # (scan: whether x in a list, x an Any value, may compare each item with it: gen_cmp3)
     if (op == "in" or op == "not in") and b.t == EMPTYFS:
         return Val("false" if op == "in" else "true", "bool")  # (frozenset() that nothing typed holds nothing)
     if a.t == EMPTYFS or b.t == EMPTYFS:
@@ -6701,10 +6718,10 @@ def gen_cmp2(self, op: str, a: Val, b: Val) -> Val:
             ab = self.bcompared(op, a, b)
             a = ab[0]
             b = ab[1]
-    return self.cmp3(op, a, b)
+    return self.cmp3(op, a, b, scan)
 
 
-def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
+def gen_cmp3(self, op: str, a: Val, b: Val, scan: bool = True) -> Val:
     # a op b, cmp2's comparison of the operands it prepared (an object of a class deriving from
     # a builtin container as that container, or as it is: builtin_bases.py)
     if a.t == "dyn" or b.t == "dyn":
@@ -7064,7 +7081,7 @@ def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
         return Val(r if op == "in" else self.scalar('xor', [Val(r, 'bool'), Val('true', 'bool')]), "bool")
     if (op == "in" or op == "not in") and b.t == "str":
         a = self.unwrap(a, "TypeError: 'in <string>' requires string as left operand, not NoneType")
-    if (op == "in" or op == "not in") and a.t == "None" and ((is_dict(b.t) and targs(b.t)[0] not in self.classes and not self.key_union(targs(b.t)[0]) and not none_key(targs(b.t)[0])) or (is_set(b.t) and selem(b.t) not in self.classes and not self.key_union(selem(b.t)) and not none_key(selem(b.t))) or (is_list(b.t) and (self.optional(elem(b.t)) == "" or self.isnum(elem(b.t))) and elem(b.t) not in self.classes)):
+    if (op == "in" or op == "not in") and a.t == "None" and ((is_dict(b.t) and targs(b.t)[0] not in self.classes and targs(b.t)[0] != "dyn" and not self.key_union(targs(b.t)[0]) and not none_key(targs(b.t)[0])) or (is_set(b.t) and selem(b.t) not in self.classes and selem(b.t) != "dyn" and not self.key_union(selem(b.t)) and not none_key(selem(b.t))) or (is_list(b.t) and (self.optional(elem(b.t)) == "" or self.isnum(elem(b.t))) and elem(b.t) not in self.classes)):
         return Val("false" if op == "in" else "true", "bool")  # None is no key of a dict (no element of a set) but an object's or a union of classes', and no number
     kt = targs(b.t)[0] if is_dict(b.t) else selem(b.t) if is_set(b.t) else ""
     if (op == "in" or op == "not in") and is_opt(a.t) and ((kt != "" and (unopt(a.t) == kt or (is_sopt(a.t) and bool_for_int(unopt(a.t), kt)) or (a.t == BIGOPT and kt == "int"))) or (is_sopt(a.t) and is_list(b.t) and (unopt(a.t) == elem(b.t) or self.isnum(elem(b.t))))):
@@ -7117,6 +7134,12 @@ def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
             if self.list_id_kind(b.t) != 0 and (numeric_identity(a.t) or a.t in ["bool", "None", "dyn"]):
                 found = self.list_find(b, a, "find")
                 return self.num_cmp(">=" if op == "in" else "<", found, Val("0", "int"))
+            if a.t == "dyn" and scan and self.list_object_searchable(b.t):
+                # (an object's value, of any type: each item compared with it, list_scan; not
+                # where the list is d.keys() or d.items() written in the test, dict_view_has)
+                self.search_check(b, a)
+                found = self.list_scan(b, a, [Val("0", "int"), Val("9223372036854775807", "int")], "in")
+                return found if op == "in" else Val(self.scalar('xor', [found, Val('true', 'bool')]), "bool")
             if a.t != elem(b.t) and (is_list(a.t) or is_dict(a.t) or is_tuple(a.t)) and self.numeric_comparable(a.t, elem(b.t)):
                 # A read-only search can compare the two item layouts directly;
                 # coercing the needle would wrongly widen mutable containers.
@@ -7132,7 +7155,10 @@ def gen_cmp3(self, op: str, a: Val, b: Val) -> Val:
                 a = Val(nk[0], unopt(elem(b.t)))
                 ok = nk[1]
             et = a.t if is_opt(a.t) and unopt(a.t) == elem(b.t) else elem(b.t)  # (None is in no list[T])
-            if is_union(unopt(self.rec_type(elem(b.t)))) and self.ueq_type(elem(b.t)):
+            if is_union(unopt(self.rec_type(elem(b.t)))) and self.ueq_type(elem(b.t)) and a.t != "dyn":
+                # (an Any value is converted to the item type, as for other lists: the union's
+                # descriptor then reads it as an item, where joined to the union it would be read
+                # as a union's box, which it is not: #2052)
                 et = self.union_type([elem(b.t), a.t])
             if a.t == "None" and elem(b.t) not in self.classes and self.optional(elem(b.t)) != "" and not self.isnum(elem(b.t)):
                 et = self.optional(elem(b.t))
@@ -7503,7 +7529,9 @@ def gen_dict_view_has(self, op: str, view: str, a: Val, n: Node) -> Val:
         return self.cmp2(op, a, d)
     pair = kt != "" and (a.t == self.ctype("tuple", targs(d.t)) or (self.dict_int(d.t) and a.t == self.ctype("tuple", [kt, BIG])))
     if view == "keys" or not pair or BIG in kt or held(d.t) != d.t or self.dict_bigkey(d.t):
-        return self.cmp2(op, a, self.method(d, view, [], resultsoft=True))
+        # (an Any value is converted to the item type as before, not compared with each item:
+        # CPython looks a key up by its hash, and an item only where it is a pair, #2052)
+        return self.cmp2(op, a, self.method(d, view, [], resultsoft=True), a.t != "dyn")
     k = self.tget(a, 0)
     v = self.tget(a, 1)
     e = Val(self.rt("pys_dict_find", "i64", [f"ptr {d.v}", f"i64 {self.to_slot(self.dkey(k, kt))}"], self.key_fx(kt)), "int")
