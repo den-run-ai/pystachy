@@ -1086,8 +1086,8 @@ fi
 # The contracts group's steps share no output file and read only the bootstrap's files, so on CI's
 # four vCPUs (two cores, two threads each) they run side by side, in three phases (run below, after
 # their definitions; lanes of about equal CI time, run 40719438561): check-ir and rt-abi, as each
-# uses every CPU itself; compile-limits, whose compilers must stay under ten CPU seconds (the hosted
-# one takes about eight on CI: a busy sibling thread would add to its CPU time), beside one lane
+# uses every CPU itself; compile-limits, whose compilers must stay under ten CPU seconds
+# (a busy sibling thread would add to their CPU time), beside one lane
 # only, so each has a core; then four lanes. In the last two phases the shell runs one lane itself and
 # the others are background jobs: a background job of a shell without job control starts with SIGINT
 # and SIGQUIT ignored (POSIX), and so would every program it runs, so the steps that take SIGINT

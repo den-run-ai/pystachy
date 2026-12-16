@@ -368,6 +368,17 @@ jobs:
             exit 1
           fi
 
+      - name: Stress JIT exception unwinding in fresh processes
+        if: matrix.group == 'opt-off-1' || matrix.group == 'safety-1'
+        env:
+          ROUNDS: ${{ github.event_name == 'pull_request' && '2' || '16' }}
+        run: python3 tools/jit_unwind_stress.py --compiler build/verify/pystachy2 --rounds "$ROUNDS"
+
+      # Lint runs the diagnostic controls on x86-64.
+      - name: Exercise unwinder diagnostics on ARM64
+        if: matrix.machine == 'aarch64' && matrix.group == 'opt-off-2'
+        run: python3 -m unittest discover -s tools -p test_unwind_stop.py -v
+
       - name: Native thread stack-size edge cases, the native stack's floor and ABI controls
         if: matrix.group == 'native-aot-1' || matrix.group == 'scaling'
         run: |

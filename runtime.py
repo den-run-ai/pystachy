@@ -4031,12 +4031,52 @@ def pys_alloc(n: int) -> _rt.Ptr: ...
 def pys_alloc_atomic(n: int) -> _rt.Ptr: ...
 def pys_rt_oom() -> None: ...
 def pys_rt_opt_in() -> int: ...
-def pys_rt_empty_list() -> _rt.Ptr: ...
-def pys_rt_empty_atomic() -> _rt.Ptr: ...
-def pys_rt_empty_inline() -> _rt.Ptr: ...
-def pys_rt_empty_identity(kind: int) -> _rt.Ptr: ...
-def pys_rt_atomic_items(a: _rt.Ptr) -> int: ...
+def pys_rt_heap_atomic(a: _rt.Ptr) -> int: ...
 def pys_rt_list_box(value: int, kind: int) -> int: ...
+
+
+# The sentinels of an emptied list (cap 0), constants whose addresses are what matters. Its items
+# are empty_list, or empty_atomic where its item array was atomic, or empty_inline where its items
+# were inline in its header, so that the next items go where they went before. Its identity
+# companion is the sentinel of its kind, whose one word is that kind (1 int, 2 float, 3 promoting
+# ints, 9 and 10 an optional int and float). Nothing writes them: a store there faults, in the
+# machine as in the CPython model, and a copy or fill of no bytes writes nothing. tools/rtcheck.py
+# checks that an emptied list has its kind's, and tools/listprobe.c that each keeps its word
+@_rt.inline
+def pys_rt_empty_list() -> _rt.Ptr:
+    return _rt.const("empty_list", 0)
+
+
+@_rt.inline
+def pys_rt_empty_atomic() -> _rt.Ptr:
+    return _rt.const("empty_atomic", 0)
+
+
+@_rt.inline
+def pys_rt_empty_inline() -> _rt.Ptr:
+    return _rt.const("empty_inline", 0)
+
+
+@_rt.inline
+def pys_rt_empty_identity(kind: int) -> _rt.Ptr:
+    if kind & 8 != 0:
+        if kind & 3 == 1:
+            return _rt.const("empty_identity_optint", 9)
+        return _rt.const("empty_identity_optfloat", 10)
+    if kind & 3 == 1:
+        return _rt.const("empty_identity_int", 1)
+    if kind & 3 == 2:
+        return _rt.const("empty_identity_float", 2)
+    return _rt.const("empty_identity_big", 3)
+
+
+@_rt.inline
+def pys_rt_atomic_items(a: _rt.Ptr) -> int:
+    # is the item array a atomic? the sentinel of an atomic array is, else its kind is the page
+    # map's, which runtime.c reads for the collector
+    if a is pys_rt_empty_atomic():
+        return 1
+    return pys_rt_heap_atomic(a)
 
 
 @_rt.unchecked
@@ -4560,7 +4600,11 @@ def pys_list_forget_identity(l: _rt.Ptr) -> None:
             box = pys_rt_list_box(_rt.word(_rt.getp(l, "List.a"), i), _rt.word(_rt.getp(l, "List.ids"), 0))
             _rt.put(_rt.getp(l, "List.ids"), i + 1, box)
             i += 1
-        _rt.put(_rt.getp(l, "List.ids"), 0, _rt.word(_rt.getp(l, "List.ids"), 0) & 11)
+        # (clears the pending mark; an emptied list's companion is its kind's sentinel, which has
+        # none, and which nothing writes)
+        k = _rt.word(_rt.getp(l, "List.ids"), 0)
+        if k & 11 != k:
+            _rt.put(_rt.getp(l, "List.ids"), 0, k & 11)
 
 
 @_rt.unchecked
