@@ -119,7 +119,7 @@ const uint64_t alias_tag_size = sizeof(((Dyn *)0)->t);
 
 
 def payload_word():
-    # dyn.payload as Gen.lower prints it: machine lowering (machine_ir.py) first, then the printer
+    # dyn.payload as IRModule.lower prints it: machine lowering (machine_ir.py) first, then the printer
     generated = SimpleNamespace(llvm=LLVMState())
     payload = Ins("dyn.payload", "%slot", "list[int]")
     payload.r, payload.a = [1, 2], [Val("%box", "dyn")]

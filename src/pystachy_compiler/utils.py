@@ -15,6 +15,7 @@ from src.pystachy_compiler.specs import (
     BIGOPT,
     CODECS,
     COMPLEXC,
+    CONTAINER_STORES,
     EMPTYFS,
     FSETMETHODS,
     FX,
@@ -77,6 +78,55 @@ def timing_end(name: str, started: float) -> None:
     if started >= 0.0:
         elapsed = time.perf_counter() - started
         print(f"pystachy-timing\t{name}\t{elapsed:.9f}", file=sys.stderr)
+
+
+class PhaseTimes:
+    # PYSTACHY_TIMING=1: seconds per named phase, summed over its intervals, which report() prints as
+    # stage records in the order the phases first ended. safepoint(name) runs a safe point and adds
+    # its time to phase name, and an interval leaves out the safe points within it: in the compiler
+    # built as Wasm, where collections happen at safe points alone, that separates collecting from
+    # the rest. Disabled, it reads no clock
+    def __init__(self) -> None:
+        self.on = os.getenv("PYSTACHY_TIMING", "") == "1"
+        self.names: list[str] = []
+        self.seconds: list[float] = []
+        self.index: dict[str, int] = {}
+        self.paused = 0.0               # the seconds of every safe point so far
+        self.marks: list[float] = []    # paused, as each open interval started
+
+    def add(self, name: str, seconds: float) -> None:
+        k = self.index.get(name, -1)
+        if k < 0:
+            k = len(self.names)
+            self.index[name] = k
+            self.names.append(name)
+            self.seconds.append(0.0)
+        self.seconds[k] += seconds
+
+    def start(self) -> float:
+        if not self.on:
+            return -1.0
+        self.marks.append(self.paused)
+        return time.perf_counter()
+
+    def end(self, name: str, started: float) -> None:
+        # (intervals nest: each end closes the latest start)
+        if started >= 0.0:
+            self.add(name, time.perf_counter() - started - (self.paused - self.marks.pop()))
+
+    def safepoint(self, name: str) -> None:
+        if self.on:
+            started = time.perf_counter()
+            safepoint()
+            spent = time.perf_counter() - started
+            self.paused += spent
+            self.add(name, spent)
+        else:
+            safepoint()
+
+    def report(self) -> None:
+        for k in range(len(self.names)):
+            print(f"pystachy-timing\t{self.names[k]}\t{self.seconds[k]:.9f}", file=sys.stderr)
 
 
 def lib_source(line: int, libdir: str, filename: str) -> bool:
@@ -1252,6 +1302,49 @@ def list_write_error(i: Ins, promoting: bool, sig: list[str] | None = None) -> s
         want = t if want == "S" else "*" + element if want == "*T" else want
         if i.a[j].t != want:
             return f"native list write operand {j} needs {want}, got {i.a[j].t}"
+    return ""
+
+
+def container_store_error(i: Ins, sig: list[str]) -> str:
+    # What makes an operand of rt op i (CONTAINER_STORES) no key, value or item of its receiver,
+    # or "": a slot it stores (*K, *V, *T) is a slot of the receiver's, as a list write's is
+    # (list_write_error), and so is a default it gives back for a value, which may be None too
+    # where V's None is null ("V|None", not a box: d.get(k, None) of a dict of strs); a list whose
+    # items it copies in (list[T], list.extend's U) is a list of the receiver's items, or of what
+    # they are but None where None is null (a list[str] into a list[str | None]). A receiver that
+    # may be None holds what its value does. A slot that claims no type (%slot) and an empty
+    # container's placeholder (?) are not compared, as rt_bind binds nothing of them
+    if len(i.a) != len(sig) - 1 or len(i.a) < 2 or sig[1] != "S":
+        return ""
+    r = unopt(i.a[0].t)
+    xs = targs(r) if r.endswith("]") else []
+    items: dict[str, str] = {}
+    if is_dict(r) and len(xs) == 2:
+        items["K"] = xs[0]
+        items["V"] = xs[1]
+    elif (is_list(r) or is_set(r)) and len(xs) == 1:
+        items["T"] = xs[0]
+    stores = CONTAINER_STORES[i.s]
+    for j in stores:
+        v = stores[j][:1]
+        if v not in items or j >= len(i.a):
+            continue
+        t = i.a[j].t
+        form = sig[j + 1]
+        if form == "U":
+            if not is_list(t):
+                continue  # (another iterable: list.extend converts each item it copies)
+            form = "list[" + v + "]"
+        bound: dict[str, str] = {}
+        bound[v] = items[v]
+        want = rt_subst(form, bound)
+        if t == want or t == "%slot" or t == "%ptr" or "?" in t or "?" in want:
+            continue
+        if stores[j].endswith("|None") and t == "*opt[" + items[v] + "]" and not is_sopt("opt[" + items[v] + "]"):
+            continue
+        if is_list(want) and is_opt(items[v]) and not is_sopt(items[v]) and t == "list[" + unopt(items[v]) + "]":
+            continue  # (the items as they are, where None is null: a list of None so far takes them, Gen.none_extend)
+        return f"rt {i.s} operand {j} needs {want}, got {t}"
     return ""
 
 

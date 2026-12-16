@@ -13,14 +13,15 @@ from src.pystachy_compiler.utils import targs
 
 def compile_functions(source):
     captured = {}
-    lower = Gen.lower
+    module = Gen.ir_module
 
-    def capture(gen, fn):
-        gen.verify(fn, False)
-        captured[fn.f.name] = [item for block in fn.blocks for item in block.code]
-        lower(gen, fn)
+    def capture(gen):
+        for fn in gen.fns:
+            gen.verify(fn, False)
+            captured[fn.f.name] = [item for block in fn.blocks for item in block.code]
+        return module(gen)
 
-    with patch.object(Gen, "lower", capture):
+    with patch.object(Gen, "ir_module", capture):
         Gen().program(Loader([]).program("optional_tuple.py", source))
     return captured
 

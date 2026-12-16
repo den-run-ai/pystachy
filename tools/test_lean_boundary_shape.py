@@ -18,6 +18,7 @@ import check_lean_shape as shape
 import typed_ir_ops
 import typed_ir_text as text
 from src.pystachy_compiler.gen import Gen
+from src.pystachy_compiler.ir_module import IRModule
 from src.pystachy_compiler.loader import Loader
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -33,7 +34,7 @@ TREE = "a dominator tree that an edge of the control flow contradicts"
 def compiled(case):
     """Each function of a corpus program before the passes and as lowering takes it."""
     records = []
-    optimize, lower = Gen.optimize, Gen.lower
+    optimize, lower = Gen.optimize, IRModule.lower
 
     def passes(g, fn, on):
         records.append(text.from_ifn(fn))
@@ -44,7 +45,7 @@ def compiled(case):
         lower(g, fn)
 
     path = next((ROOT / "tests").glob(f"programs/*/{case}"))
-    with patch.object(Gen, "optimize", passes), patch.object(Gen, "lower", lowering):
+    with patch.object(Gen, "optimize", passes), patch.object(IRModule, "lower", lowering):
         Gen().program(Loader([str(ROOT / "lib")]).program(str(path), path.read_text()))
     return records
 

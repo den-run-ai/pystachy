@@ -1,0 +1,10 @@
+10
+delete 3
+store 4 5
+index
+'C' object is not callable
+index
+'C' object doesn't support item deletion
+index
+'C' object does not support item assignment
+[exit 0]

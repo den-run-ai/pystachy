@@ -126,7 +126,7 @@ def unique_object(pairs):
 
 
 def erase_casts(function):
-    """A function record as lowering prints it (the compiler's Gen.erase_casts): a cast is no
+    """A function record as lowering prints it (the compiler's IRModule.erase_casts): a cast is no
     instruction, and an operand that reads one reads the value it casts. The adapters model
     values, which a cast does not change; the shape checker reads casts as the snapshot has them."""
     # (records that are no well-formed functions are left as they are, for the adapters' own checks)

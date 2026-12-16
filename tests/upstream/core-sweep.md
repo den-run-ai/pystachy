@@ -356,6 +356,30 @@ No method changed outcome, and the 26 runtime differences are those of the
 `MersenneTwister_TestBasicOps.test_randrange_bug_1590891` was rejected in both runs,
 and its promoting-integer retry differed in both.
 
+### v0.10.0 to v0.11.0-rc.1
+
+The checksum-verified Linux x86-64 release binaries at `858926c6` (v0.10.0) and
+`35a456d5` (v0.11.0-rc.1), each with its shipped library, ran in JIT mode with
+LLVM 18.1.3. The extractor, unchanged from `0ba0e96a` to `35a456d5`, ran only the
+5,905 methods of the qualification file, through `--selection`, and reproduced every
+one of them. All 5,905 still passed CPython 3.13.18.
+
+| JIT outcome on the same 5,905 methods | v0.10.0 | v0.11.0-rc.1 |
+| --- | ---: | ---: |
+| Matching, including promoting integers | 690 | 689 |
+| Matching only with promoting integers | 8 | 7 |
+| Compile rejection | 5,189 | 5,190 |
+| Runtime difference | 26 | 26 |
+| Timeout | 0 | 0 |
+
+No method started to differ, and the 26 runtime differences are those of the
+[v0.7.0-alpha.1 list](core-differences-v0.7.0-alpha.1.txt). The one change is the
+unseeded `MersenneTwister_TestBasicOps.test_randrange_bug_1590891`: rejected in both
+runs, its promoting-integer retry matched on v0.10.0 and differed on rc.1. In eight
+more runs of that method on each binary, the retry matched once on rc.1 and never on
+v0.10.0, so it is not a change. Without it, both releases match 682 of 5,904 methods
+directly and 7 more with promoting integers.
+
 ### Delivered programs
 
 The corpus takes the passing methods of the 20 files that no earlier adaptation covers, one

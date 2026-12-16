@@ -29,6 +29,11 @@ program that raised `sys.setrecursionlimit()` trapped where native code raises
 `RecursionError`. The runtime's stack floor bounds only the 8 MiB linear-memory stack:
 recursion past the engine's own stack still traps (status 134).
 
+The Node runner and code mode use Node's default worker inheritance for process options
+such as `--max-old-space-size=4096`. A host started with `--input-type` cannot pass that
+option to a worker loaded from a file. In that case the host passes only `--no-warnings`
+and `--disable-warning` options to the worker.
+
 `wasm/build.sh program` runs `pystachy ir FILE.py --target-platform wasi`, adapts the IR to wasm32 (`wasm32_ir.py`),
 compiles it with `clang --target=wasm32-wasi -O2` and links it with `wasm-ld` against the
 runtime. The link treats a signature mismatch as an error, because a mismatched call traps.
@@ -250,6 +255,14 @@ recursive `JSONValue` with `isinstance`; it runs directly. The original `json` b
 uses the dynamic `Any` decoder; it now runs directly too. The typed decoder has the
 [same integer and nesting limits](../docs/json.md) as on the native backend.
 
+`node --no-warnings bench/startup/codemode_compile.mjs` measures what code mode's own compiler,
+built as Wasm, takes to compile snippets a warm host has not seen: each round a fresh instance
+and a distinct source, so no cache can serve it. It prints the median, 95th percentile and least
+time per snippet, and checks that each snippet's program prints what CPython prints. Its
+snippets call what they import from `json`, `re` and `logging`. `--stages` adds the compiler's
+[stage timings](../docs/internals.md#compiler-stage-timings), including the Wasm backend's phases
+and its collecting; their clock reads made `re` and `logging` compiles 10 to 20% slower.
+
 ## Deploying code mode
 
 `wasm/build.sh package DIR` (or `node wasm/package.mjs DIR`) writes code mode as one
@@ -323,7 +336,8 @@ print("open", states.count("open"))
 status. Options are `args`, `env`, `stdin` (text or bytes), `stdout` and `stderr` callbacks,
 `tools`, `files`, a `Map` of absolute paths to bytes that the program reads and may
 change, and `memoryLimit`, as on Node. `createWebCodeMode`'s `compilerEnv` sets the compiler's
-variables, such as `WASM_LINES=0`. A snippet that the direct emitter refuses rejects with
+variables, such as `WASM_LINES=0`, and its `compilerStderr` callback receives what the compiler
+writes to stderr, also when it succeeds. A snippet that the direct emitter refuses rejects with
 code 3: there is no LLVM fallback. Tools must answer synchronously: a promise traps the guest,
 which runs on the calling thread (the worker host below can wait for one). The program shares
 the page's stack: in
@@ -461,6 +475,13 @@ emitter refuses a program in `wasm-tir` mode, which `WASM_TIR_LOG` records: the 
 that replaces it can match CPython, but code mode has no LLVM. It names entries that now match;
 remove them once their fix lands. The whole corpus takes about 15 minutes on four cores;
 the [Wasm corpus workflow](../.github/workflows/wasm-corpus.yml) runs it daily in six shards.
+
+For `--log`, select the same programs and modes as the original run. Each program contributes
+one result per mode and each `syntax_*` program adds one compiler check. The checker exits 2 for a lost
+worker, a malformed failure line, inconsistent counts or an incomplete report. Unexpected
+differences and emitter refusals exit 1. With `wasm-tir`, supply `--routes` with exactly one
+`emitted` or `refused` record per program, in any order. Only the known `platform_tests`
+rejection for `missing_platform_module` occurs before the emitter and needs no route.
 
 ```sh
 python3 wasm/check_corpus.py                       # every program, both modes

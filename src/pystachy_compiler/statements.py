@@ -5,6 +5,7 @@ from src.pystachy_compiler.utils import identity_abi, identity_default, is_union
 from src.pystachy_compiler.analysis import appends_to, builtin_has, local_names, none_display
 from src.pystachy_compiler.diagnostics import Rejoin, shown
 from src.pystachy_compiler.frames import Exit, IterArg, SeqStart, StopCatch
+from src.pystachy_compiler.interfaces import iface_read
 from src.pystachy_compiler.ir import Blk, Ins, Loop, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, LOCALWHY, local_class, owner, short
@@ -28,6 +29,7 @@ from src.pystachy_compiler.specs import (
     PYBUILTINS,
     COMPLEXC,
     RANGEC,
+    RTPTR,
     SPECIAL,
     TYPESMOD,
     IOMOD,
@@ -47,6 +49,7 @@ from src.pystachy_compiler.utils import (
     empty_result_type,
     folds,
     gelem,
+    is_callable,
     is_const,
     is_dict,
     is_aset,
@@ -72,12 +75,63 @@ from src.pystachy_compiler.utils import (
 )
 
 
+def other_reference(n: Node, copies: dict[str, Node]) -> bool:
+    # Skip only the exact assignments we checked. Any other reference, even
+    # another assignment or a read in a nested scope, needs normal capture.
+    if n.kind == "assign" and n.kids[0].s in copies and copies[n.kids[0].s] is n:
+        return False
+    if n.kind == "name" and n.s in copies:
+        return True
+    for kid in n.kids:
+        if other_reference(kid, copies):
+            return True
+    return False
+
+
+def discarded_method_reads(self, body: list[Node], first: Node) -> int:
+    # Count a single lookup and consecutive, unobserved copies of its result
+    # in this block. No control flow or other expression can intervene.
+    if self.modlevel or self.curfn.node.kind != "def":
+        return 0
+    read = first.kids[-1]
+    t = unopt(self.static_type(read.kids[0]))
+    if t not in self.ifaces or read.s not in self.classes[t].methods or self.classes[t].methods[read.s].prop:
+        return 0
+    copies: dict[str, Node] = {}
+    count = 0
+    for st in body:
+        if count == 0:
+            if st is not first:
+                continue
+        elif st.kind != "assign" or st.kids[-1].kind != "name" or st.kids[-1].s not in copies:
+            break
+        if (st.s != "" and st.s != "local-retype") or st.kids[-1].chk or st.kids[-1].mchk != "":
+            return 0
+        for target in st.kids[:-1]:
+            name = target.s
+            if target.kind != "name" or name in copies or not self.unbound_local(name) or name in self.cells or name in self.nlw or name in self.compvars or name in self.nonevars:
+                return 0
+            copies[name] = st
+        count += 1
+    return 0 if other_reference(self.curfn.node.kids[2], copies) else count
+
+
 def gen_stmts(self, body: list[Node]) -> None:
+    skip = 0
     for s in body:
+        if skip > 0:
+            skip -= 1
+            continue
         if self.term and self.curfn.inst:
             # after a return, raise, break or continue: in a template's function, where a
             # static test leaves code for other argument types behind one, it is not compiled
             return
+        if s.kind == "assign" and s.kids[-1].kind == "attr" and len(self.ifaces) > 0:
+            count = discarded_method_reads(self, body, s)
+            if count > 0:
+                self.stmt(mk("expr", "", s.line, [s.kids[-1]]))
+                skip = count - 1
+                continue
         self.stmt(s)
 
 def gen_callable_guard(self, st: Node, f: FnInfo) -> str:
@@ -290,6 +344,8 @@ def gen_class_default(self, ci: ClassInfo, fl: str) -> None:
     if fl not in h.fglob:
         self.set_fglob(h, fl, f"@d.c.{h.name}.{fl}")
         self.global_var(h.fglob[fl], h.ftypes[fl])
+        if is_callable(h.ftypes[fl]) and h.name + "." + fl in self.cvars:
+            self.global_var(h.fglob[fl] + ".bound", RTPTR)
         if numeric_identity(h.ftypes[fl]) and self.class_identity(h):
             self.global_var(h.fglob[fl] + ".box", "dyn")
         self.set_pending(h.fglob[fl], True)
@@ -447,7 +503,7 @@ def gen_hoist_class(self, ci: ClassInfo) -> None:
                     item = elem(t) if is_list(t) else targs(t)[1]
                     if inferred_container_item(self, st.kids[2], value.t, item):
                         raise Rejoin()
-                self.class_store(ci, fl, value)
+                self.class_store(ci, fl, value, True)
                 self.set_pending(ci.fglob[fl], False)
             self.ann_reads(st.kids[1])  # (CPython evaluates the annotation after the value)
         elif st.kind == "annassign":
@@ -701,6 +757,7 @@ def gen_stmt(self, n: Node) -> None:
     else:
         self.stmt_main(n)
 
+
 def gen_stmt_main(self, n: Node) -> None:
     self.line = n.line
     k = n.kind
@@ -727,6 +784,8 @@ def gen_stmt_main(self, n: Node) -> None:
                 self.unreachable()
     elif k == "gendrop":
         self.gen_drop(self.expr(n.kids[0], ""))  # (a generator a loop owns: owned_loop)
+    elif k == "iface_read":
+        iface_read(self, n)
     elif k == "dynbody":
         self.dyn_body(n.s)  # (a dispatcher of dynamic values: dynamic.py)
     elif k == "dynx":
@@ -1588,7 +1647,7 @@ def gen_augassign(self, n: Node) -> None:
                 return
             kx = self.dkey(kval, kv[0])
             nk = none_key(kv[0])  # (keys that may be None: None is looked up as any key)
-            key = "" if is_sopt(kx.t) and not nk else self.to_slot(kx)
+            key = "" if is_opt(kx.t) and not nk else self.to_slot(kx)
             o = self.unwrap(o, sub)
             if bool_for_int(kval.t, kv[0]):
                 e = self.bool_find(o.v, kval, key)
@@ -1603,8 +1662,7 @@ def gen_augassign(self, n: Node) -> None:
                 return
             if is_opt(kx.t) and not nk:
                 self.guard(self.ptr_cmp('==', kx, Val('null', 'None')).v, "KeyError: None")
-                if is_sopt(kx.t):
-                    key = self.to_slot(self.deref(kx))  # (an int key is the int its box holds)
+                key = self.to_slot(self.deref(kx))  # (a key of d's type, as its store takes it: an int key is the int its box holds)
             if self.dict_int(o.t):
                 cur = self.big_dict_value(o, self.rt("pys_dict_entry", "i64", [f"ptr {o.v}", f"i64 {key}"], self.key_fx(kv[0])))
             else:

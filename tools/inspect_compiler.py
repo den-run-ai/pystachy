@@ -891,6 +891,7 @@ class Observer:
     def install(self) -> None:
         from src.pystachy_compiler import optimizations
         from src.pystachy_compiler.gen import Gen
+        from src.pystachy_compiler.ir_module import IRModule
         from src.pystachy_compiler.lexer import Lexer
         from src.pystachy_compiler.loader import Loader
         from src.pystachy_compiler.optimizations import PASS_CONTRACTS
@@ -921,7 +922,7 @@ class Observer:
         self.wrap(Gen, "eh_ir", self.pass_wrapper("exceptions"))
         self.wrap(Gen, "finalize_program", self.finalize_wrapper)
         self.wrap(Gen, "lower_program", self.phase_wrapper("lower"))
-        self.wrap(Gen, "lower_module", self.phase_wrapper("lower"))
+        self.wrap(IRModule, "lower_module", self.phase_wrapper("lower"))
 
     def restore(self) -> None:
         for cls, name, original in reversed(self.restores):

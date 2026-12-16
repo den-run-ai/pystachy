@@ -4,14 +4,14 @@ from src.pystachy_compiler.analysis import local_names, numeric_statement
 from src.pystachy_compiler.bigints import converts
 from src.pystachy_compiler.builtin_bases import bparameter, bstorage_callable, bstorage_join, has_def
 from src.pystachy_compiler.class_values import template_constructor
-from src.pystachy_compiler.diagnostics import dynamic_program, shown, where
+from src.pystachy_compiler.diagnostics import Rejoin, dynamic_program, shown, where
 from src.pystachy_compiler.generators import fresh_yield_context
-from src.pystachy_compiler.interfaces import IFACE_CALL
+from src.pystachy_compiler.interfaces import IFACE_CALL, iface_special
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
-from src.pystachy_compiler.names import ENUMCLASSES, short
+from src.pystachy_compiler.names import ENUMCLASSES, owner, short
 from src.pystachy_compiler.reflection import VARS_USES, has_hook, hook_missing, hook_prop, hook_read, refl_attr_fields, refl_formatter
-from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, MODATTRS, OBJECTC, PYBUILTINS, RANGEC
+from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, MODATTRS, OBJECTC, PYBUILTINS, RANGEC, RTPTR, STANDINS
 from src.pystachy_compiler.structs import STRUCT_FNS
 from src.pystachy_compiler.syntax import Node, made_var, mk
 from src.pystachy_compiler.unions import ANNTYPES, ann_open, ann_returns, ann_site, ann_takes, field_value
@@ -274,6 +274,8 @@ def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: 
             self.err("reference union methods do not support unpacked arguments")
         if receiver.t == "str" and (f.s == "format" or f.s == "format_map"):
             self.err(runtime_format(f.s))
+        if unopt(receiver.t) in self.ifaces:
+            self.iface_early(unopt(receiver.t), f.s)  # (read before the stars' iterables: interfaces.py)
         f = mk("attr", f.s, f.line, [self.vnode(receiver)])
     elif f.kind != "attr" and f.kind != "val" and not self.static_callee(f):
         f = self.vnode(self.expr(f, ""))
@@ -630,11 +632,101 @@ def gen_to_callable(self, v: Val, t: str) -> Val:
             d.refs = [code, "null"]
             self.consts.append(d)
         return Val(g, t)
+    return callable_with_env(self, v, t, code)
+
+
+def callable_with_env(self, v: Val, t: str, code: str) -> Val:
     o = self.rt("pys_alloc", "ptr", ["i64 16"])
     self.mstore('%ptr', code, o)
     self.mstore('%ptr', v.v, self.maddr('%ptr', f'{o}', '1', True))
     self.nn[o] = True
     return Val(o, t)
+
+
+def gen_instance_callback(self, o: Val, name: str, v: Val) -> Val:
+    # A class function binds its object until an instance assignment shadows
+    # it, even if that assignment stores the very same function. A saved
+    # read keeps the adapter. Only a call, after its arguments, can raise.
+    ci = self.classes[o.t]
+    if self.is_dc(ci.name) or not self.set_elsewhere(ci, name):
+        return v
+    ft, prefix = self.callback_source(ci, name)
+    t = bstorage_callable(self, v.t)
+    code = self.bound_callback_code(o.t, t, ft, prefix)
+    return v if code == "null" else callable_with_env(self, o, t, code)
+
+
+def gen_bound_callback_code(self, cls: str, t: str, ft: str, prefix: str) -> str:
+    # A mutable class variable keeps this code alongside its ordinary Callable.
+    # Builtins and callbacks already bound to an object keep their original env.
+    given = len(targs(t))  # receiver plus each argument of the Callable
+    offset = 0
+    needs_env = False
+    if ft.startswith("fn[f:") and owner(ft[5:-1]) not in STANDINS:
+        f = self.funcs[ft[5:-1]]
+    elif ft.startswith("fn[c:"):
+        c = self.closures[int(ft[5 : ft.find(":", 5)])]
+        f = c.f
+        offset = 1
+        needs_env = len(c.caps) + len(c.defs) + len(c.iflags) != 0
+    else:
+        return "null"
+    if f.vartup != "":
+        return "null"  # (the tuple annotation adds arity checks absent in CPython)
+    # Aliases of the same function bound to one object compare equal.
+    key = f"fn[m:{cls}.<{ft[3:-1]}>] " + t
+    error = self.arity_error(f, given + offset, [])
+    if error != "":
+        return "null" if self.bound("TypeError") else callable_adapter(self, cls, t, key, prefix + error)
+    # Defaults or *args can make both calls valid. The adapter's env is
+    # the receiver, so a closure needing its own env cannot use this path.
+    if needs_env:
+        return "null"
+    if key in self.adapters:
+        return self.adapters[key]
+    # An instance may always overwrite this field before reading it. A
+    # body that cannot compile for the receiver must not reject it.
+    attempt = "callback:" + self.stable(cls + " " + self.fnkey(f) + " " + t)
+    if self.is_declined(attempt):
+        return "null"
+    start = self.tried()
+    previous = self.xtry
+    hints = dict(self.newhints)
+    declined = dict(self.newx)
+    self.xtry = attempt
+    try:
+        code = callable_adapter(self, cls, t, key, "", ft)
+        if self.newhints != hints:
+            self.err("binding a class callback requires additional inference")
+    except Rejoin as retry:
+        self.newhints = hints
+        self.newx = declined
+        self.newx[attempt] = True
+        if self.declined_at(start, attempt, retry):
+            return "null"
+        raise
+    self.xtry = previous
+    return code
+
+
+def gen_bind_callback(self, o: Val, t: str, own: str, code: str, raw: str) -> str:
+    # Resolve at the read. Neither a subsequent class store nor a later
+    # instance assignment can change which function an earlier read saved.
+    if code == "null":
+        return raw
+    plain = self.scalar("or", [Val(own, "bool"), self.ptr_cmp("==", Val(code, RTPTR), Val("null", "None"))])
+    ph = Ins("phi", t, "")
+    self.incoming(ph, raw, self.cur)
+    hit = self.label()
+    end = self.label()
+    self.cbr(plain, end, hit)
+    self.place(hit)
+    bound = callable_with_env(self, o, t, code)
+    self.incoming(ph, bound.v, self.cur)
+    self.br(end)
+    self.place(end)
+    return self.phi(ph)
+
 
 def gen_method_family(self, cls: str, method: str) -> str:
     # the class whose method family a bound method of cls's method (a Callable's adapter) is of:
@@ -682,7 +774,10 @@ def gen_adapter(self, ft: str, t: str) -> str:
                 ft = f"fn[m:{family}.{method}]"
             else:
                 self.err(f"converting inherited method {short(cls)}.{method} to Callable requires compatible signatures and annotated return types throughout its hierarchy")
-    key = ft + " " + t
+    return callable_adapter(self, ft, t, ft + " " + t, "")
+
+
+def callable_adapter(self, ft: str, t: str, key: str, error: str, target: str = "") -> str:
     if key in self.adapters:
         return self.adapters[key]
     ts = targs(t)
@@ -700,8 +795,14 @@ def gen_adapter(self, ft: str, t: str) -> str:
         f.dtypes.append("")
     f.ret = ts[0]
     f.mod = self.curfn.mod
-    call = mk("call", "", line, [mk("name", p, line, []) for p in f.params])
+    args = [mk("name", p, line, []) for p in f.params]
+    if target != "":
+        args = [self.vnode(Val("null", target))] + args
+    call = mk("call", "", line, args)
     body = [mk("return", "", line, [call]) if ts[0] != "None" else mk("expr", "", line, [call])]
+    if error != "":
+        exc = mk("call", "", line, [mk("name", "TypeError", line, []), mk("str", error, line, [])])
+        body = [mk("raise", "", line, [exc])]
     f.node.kids = [mk("params", "-1,-1", line, []), mk("noann", "", line, []), mk("block", "", line, body)]
     self.making.append(f"making a {typestr(t)} of {typestr(ft)} at {where(line)}")
     fr = self.save()
@@ -1012,7 +1113,7 @@ def gen_open_(self, args: list[Node]) -> Val:
     return Val(self.rt("pys_open", "ptr", [f"ptr {vals['file']}", f"ptr {vals['mode']}", f"ptr {vals['encoding']}", f"ptr {vals['newline']}",
                                            f"i64 {vals['buffering']}"]), "file")
 
-def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsoft: bool = False) -> Val:
+def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsoft: bool = False, special: bool = False) -> Val:
     if (m == "keys" or m == "values" or m == "items") and len(args) == 0 and want != "" and not resultsoft and is_dict(unopt(o.t)):
         # (the new list of a dict's keys, values or items, which a typed list expected of it takes
         # with its items unboxed where the dict holds boxes, as list(d) does: typed_list; not where
@@ -1129,7 +1230,7 @@ def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsof
         self.cls_bound(ci.methods[m], o.t, True)
         # Only user calls consume the result context; builtin methods retain their
         # normal argument contexts, including when forwarding an open empty result.
-        return self.call_fn(ci.methods[m], [o] if ci.methods[m].deco == "" else [], args, want, resultsoft=resultsoft)  # (a static or class method gets no o)
+        return self.call_fn(ci.methods[m], [o] if ci.methods[m].deco == "" else [], args, want, resultsoft=resultsoft, attribute=not special)  # (a static or class method gets no o)
     if self.curfn.cls in self.classes and "<factory>(" in self.classes[self.curfn.cls].speckey:
         base = "list" if is_list(o.t) else "dict" if is_dict(o.t) else "tuple" if is_tuple(o.t) else "int" if o.t in ["bool", BIG] else o.t
         if base in HASATTR and m not in HASATTR["any"].split() + HASATTR[base].split():
@@ -1251,7 +1352,7 @@ def gen_kw_dict(self, v: Val) -> Val:
         kids.append(self.vnode(self.tget(self.kw_tuple(v), i)))
     return self.expr(mk("dict", "", line, kids), "")
 
-def gen_method_value(self, o: Val, name: str) -> Val:
+def gen_method_value(self, o: Val, name: str, dropped: bool = False) -> Val:
     # o.name read as a value, where name is a method of o's value and no field: the method bound
     # to it, fn[m:C.name] for an object of class C, fn[d:name:T] for a str, list, dict or file,
     # whose value is the object (a call through it is o.name(...): call_value); else Val("", "")
@@ -1274,6 +1375,22 @@ def gen_method_value(self, o: Val, name: str) -> Val:
             self.err(f"{short(t)}.{name} as a value is not supported (its iterator is the list it steps through here): iterate over the object")
         if not (t in self.nts and name == "__init__"):  # (object.__init__, which None has too: method())
             self.notnone(o, f"AttributeError: 'NoneType' object has no attribute '{name}'")
+        if t in self.ifaces:
+            # The bound method retains the receiver. Even if it is never called, the
+            # attribute lookup may run a getter or raise at this point.
+            read = mk("attr", name, self.line, [mk("name", "_o", self.line, [])])
+            if name == "__bool__" and len(f.params) == 1 and f.ret == "bool":
+                if dropped:
+                    # A lookup for its effects alone can read a non-callable.
+                    return self.iface_op(Val(o.v, t), "read|" + name, [], "None", read, name, [])
+                # Capture the concrete callable once. A field can be replaced
+                # before the call and a hook can return a different function.
+                return self.iface_op(Val(o.v, t), "capture|" + name, [], "callable[bool]", read, name, [])
+            # The result below represents a callable bound to the receiver.
+            # Require that property only where code can observe the result.
+            key = "read|" if dropped else "value|"
+            self.iface_op(Val(o.v, t), key + name, [], "None", read, name, [])
+            self.iface_early(t, name)
         return Val(o.v, f"fn[m:{t}.{name}]")
     base = "list" if is_list(t) else "dict" if is_dict(t) else "frozenset" if is_fset(t) else "set" if is_set(t) else t
     if has_method(base, name) and (t == "str" or t == "file" or is_list(t) or is_dict(t) or is_set(t)):
@@ -1702,7 +1819,7 @@ def ann_param(self, f: FnInfo, j: int, t: str) -> bool:
     return f.cls == "" or not (f.name.startswith("__") and f.name.endswith("__")) or (f.name == "__init__" and f.node.kids[0].kind != "noann")
 
 
-def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "", none: str = "", cache: Val | None = None, direct: bool = False, resultsoft: bool = False, typeargs: str = "", unbound: bool = False, got: list[FnInfo] | None = None) -> Val:
+def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "", none: str = "", cache: Val | None = None, direct: bool = False, resultsoft: bool = False, typeargs: str = "", unbound: bool = False, got: list[FnInfo] | None = None, attribute: bool = False) -> Val:
     # f(pre + args); none: the error where pre[0], an object called (o(args)), is None; got: of
     # a comparison, which reads whether its method returned NotImplemented (concrete_cmp), and
     # takes the functions called. Any other call takes the result as it is, so that a method
@@ -1727,8 +1844,13 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
     if f.ll not in self.called and f.ll in self.lazyat:
         hpush(self.wake, self.lazyat[f.ll])
     self.called[f.ll] = True
+    special = False
     if f.cls in self.ifaces:
-        self.iface_use(f)  # (its operation's table entry: interfaces.py)
+        # An operator looks up its method on the class. The same protocol may also
+        # call it as an attribute, p.__getitem__(i), which can read a field instead.
+        special = not attribute and f.name.startswith("__") and f.name.endswith("__") and not f.prop
+        if not special:
+            self.iface_use(f, args)
         self.iface_kwcall(f, args)
     self.arity(f, len(pre), args)
     # (a template whose literal arguments choose its result: an instance for this call's, whose
@@ -1966,6 +2088,8 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         self.err(f"{short(f.cls)}.{f.name}() returns NotImplemented for these operands, which only a comparison of objects (==, <, ...) reads: calling it directly is not supported")
     elif f.cls in self.classes and self.may_decline(f):
         f.plain = where(self.line)
+    if special:
+        return iface_special(self, f, vals)
     c = Ins("call", f.ret, f.ll)
     c.a = [v for v in vals if v.t != "None"]  # (an argument that is None is not passed)
     idresult = ""

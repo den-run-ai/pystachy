@@ -406,7 +406,7 @@ def gen_select(self, c: str, x: Val, y: Val) -> str:
 
 def gen_cast(self, v: Val, t: str, kind: str) -> Val:
     # v read as a t: a cast op of kind (specs.CAST_KINDS), which lowering erases, so that its uses
-    # read v (Gen.erase_casts). Until its function is complete it is numbered below zero, by a
+    # read v (IRModule.erase_casts). Until its function is complete it is numbered below zero, by a
     # count that only needs to tell casts apart (no frame keeps it, and dry() may use numbers
     # it drops); number_casts then numbers the function's casts after its last value, so that
     # no other value's number, and so no LLVM name, changes
@@ -531,7 +531,7 @@ def gen_instantiate(self, fn: IFn) -> None:
                 if i.op != "rt" or i.s not in self.rtfns or not self.rtfns[i.s].generic:
                     continue
                 if not found:
-                    value_definitions(fn, types, makers)
+                    value_definitions(fn, types, makers, False)
                     for c in fn.blocks:
                         for x in c.code:
                             if x.op == "rt" and len(x.r) > 0 and x.s in self.rtfns and x.t == self.rtfns[x.s].sig[0] and rt_generic(x.t):
@@ -854,7 +854,7 @@ def settle_run(self, s: Settling) -> None:
     if len(s.closed) > 0:
         types: dict[str, str] = {}
         makers: dict[str, str] = {}
-        value_definitions(s.fn, types, makers)
+        value_definitions(s.fn, types, makers, False)
         for i in s.closed:
             for j in range(len(i.a)):
                 a = i.a[j]
