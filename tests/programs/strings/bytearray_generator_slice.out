@@ -1,0 +1,29 @@
+bytearray(b'aABCde')
+bytearray(b'GAHCIe')
+bytearray(b'GA1CI0')
+iterable
+bound 1
+bound 2
+bytearray(b'GZ1CI0')
+bytearray(b'aabcc')
+bytearray(b'!abcc')
+bytearray(b'!a"#')
+bytearray(b'!A')
+bytearray(b'') 0
+bytearray(b'Hello')
+[bytearray(b'xYYz')]
+item 65
+item 300
+ValueError: byte must be in range(0, 256)
+bytearray(b'abcd')
+ValueError: slice step cannot be zero
+item 1
+item 2
+item 3
+ValueError: attempt to assign bytes of size 3 to extended slice of size 2
+bytearray(b'abcd')
+bytearray(b'bd')
+bytearray(b'aAB')
+iterable
+TypeError: 'NoneType' object does not support item assignment
+[exit 0]
