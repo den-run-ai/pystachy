@@ -2083,8 +2083,10 @@ assignment can change the attribute. The same holds for an unbound `str`, `list`
 `dict` method (`low = str.lower`). Where a [subclass binds the attribute
 again](../../tests/programs/classes/classvar_callable_override_binds.py) to such a
 function, its objects hold that function bound to them, so a read through them or through a
-base class's object binds as in CPython; one whose binding does not compile, such as a
-function taking `*args`, is rejected where a base class's object reads it.
+base class's object binds as in CPython. Where that binding does not compile, such as for a
+function taking `*args`, the subclass's objects hold the function unbound, and a read through
+a base class's object is not checked
+([#2073](https://github.com/den-run-ai/pystachy/issues/2073)).
 
 When an instance can override an annotated callback, assigning `obj.go = f` stores
 the plain function. A [callback saved before that assignment](../../tests/programs/classes/classvar_callable_shadow.py)

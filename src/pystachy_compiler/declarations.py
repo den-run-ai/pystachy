@@ -3895,14 +3895,19 @@ def gen_fn_attr_read(self, o: Val, name: str) -> None:
     ci = self.classes[o.t]
     if name not in ci.fdefault:
         return
-    if default_binds(self, ci, name):
+    if not default_binds(self, ci, name):
+        return
+    # (an object of a subclass whose class body binds name again holds that subclass's function
+    # bound to it where the binding compiles: instance_callback. Where it does not, such as a
+    # function taking *args, a read through a base's object is not checked here: that object may
+    # never be one of the subclass's)
+    source, _ = self.callback_source(ci, name)
+    if source.startswith("fn[u:"):
+        # (str.lower: CPython's method descriptor, which raises where an object of another class
+        # reads it, and there is no def to suggest)
+        self.err(f"class attribute '{name}' of '{short(o.t)}' holds an unbound method ({name} = {source[5:-1]}): reading it through an object is not supported (CPython raises TypeError, as the method does not apply to a '{short(o.t)}' object); read it through the class ({short(o.t)}.{name})")
+    else:
         self.err(f"class attribute '{name}' of '{short(o.t)}' holds a function ({name} = ...): reading it through an object is not supported (CPython binds the object to the function's first parameter, as for a method); read it through the class ({short(o.t)}.{name}), or define {name} with def")
-    # The object may be of a subclass whose class body binds name again: CPython looks the
-    # attribute up on the object's class, so that subclass's function binds the object too.
-    # Its objects hold that function bound to them (instance_callback) where it can be
-    for sub in self.classes.values():
-        if sub is not ci and self.derives(sub.name, ci.name) and name in sub.fdefault and self.default_home(sub, name) is sub and default_binds(self, sub, name):
-            self.err(f"class attribute '{name}' of '{short(sub.name)}' holds a function ({name} = ...): reading it through an object of its base '{short(o.t)}' is not supported (CPython binds the object to the function's first parameter where the object is a '{short(sub.name)}', as for a method); read it through the class ({short(sub.name)}.{name}), or define {name} with def")
 
 
 def gen_class_override(self, ci: ClassInfo, name: str) -> bool:
