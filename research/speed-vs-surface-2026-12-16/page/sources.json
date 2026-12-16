@@ -2,7 +2,7 @@
  {
   "id": "samples",
   "title": "Sampled commits",
-  "description": "One row per sampled commit on main from 7 October to 21 November 2026: CPython test methods passing, first-error causes, benchmarks that work, source size and compiler size."
+  "description": "One row per sampled commit on main from 7 October to 12 December 2026: CPython test methods passing, first-error causes, benchmarks that work, source size and compiler size."
  },
  {
   "id": "speedups",
@@ -12,12 +12,12 @@
  {
   "id": "history",
   "title": "Source size at every commit on main",
-  "description": "Lines of compiler, shipped library and runtime source, and differential test counts, at each of the 693 first-parent commits on main up to 21 November 2026."
+  "description": "Lines of compiler, shipped library and runtime source, and differential test counts, at each of the 788 first-parent commits on main up to 12 December 2026."
  },
  {
   "id": "blockers_head",
   "title": "Most common first errors, latest commit",
-  "description": "The 15 most frequent first compiler errors among the CPython test methods v0.7.0-alpha.2 rejects, with the cause each was assigned."
+  "description": "The 15 most frequent first compiler errors among the CPython test methods v0.12.0-alpha.1 rejects, with the cause each was assigned."
  },
  {
   "id": "unlocks",
@@ -32,12 +32,12 @@
  {
   "id": "changes",
   "title": "Largest speed changes and their causes",
-  "description": "The biggest AOT time changes between consecutive sampled commits, with the merge that caused each where a bisection over the first-parent merges in between found it, or the merges the interval contains."
+  "description": "The biggest AOT time changes between consecutive sampled commits, with the merge that caused each where a bisection found it, or the merges the interval contains; changes after 21 November were confirmed by 15-run re-timings."
  },
  {
   "id": "overlay_head",
   "title": "Latest commit with CPython's standard library added",
-  "description": "Where the methods blocked by a missing library piece stop when CPython 3.13.16's pure-Python standard library is on the import path, at v0.7.0-alpha.2."
+  "description": "Where the methods blocked by a missing library piece stop when CPython 3.13.16's pure-Python standard library is on the import path, and how many pass with every test opted in to dynamic Any three ways, at v0.12.0-alpha.1."
  },
  {
   "id": "perf_index",
@@ -47,6 +47,6 @@
  {
   "id": "findings",
   "title": "Findings since v0.1.0-alpha.2 and since the previous edition",
-  "description": "Methods passing at v0.1.0-alpha.2 and gained since, compiler lines added since, methods and language tests gained since the previous edition (v0.6.0-alpha.1, main 3cf23d20), the share of typing and dynamic-model first errors in language tests at the latest commit, and methods unlocked from each since the release."
+  "description": "Methods passing at v0.1.0-alpha.2 and gained since, compiler lines added since, methods and language tests gained since the previous edition (v0.7.0-alpha.2, main 4998521d), the share of typing and dynamic-model first errors in language tests at the latest commit, and methods unlocked from each since the release."
  }
 ]

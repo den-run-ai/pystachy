@@ -66,16 +66,16 @@ window.dash = (() => {
 </header>
 <div id="dash-root"></div>
 <section class="pz-sources" id="data-sources"><h2>Data sources</h2><dl>
-<dt>Sampled commits</dt><dd>One row per sampled commit on main from 7 October to 21 November 2026: CPython test methods passing, first-error causes, benchmarks that work, source size and compiler size.</dd>
+<dt>Sampled commits</dt><dd>One row per sampled commit on main from 7 October to 12 December 2026: CPython test methods passing, first-error causes, benchmarks that work, source size and compiler size.</dd>
 <dt>AOT speed per benchmark and commit</dt><dd>Median AOT time of each benchmark at each sampled commit and of CPython 3.13.18 on the same source, measured pinned to one core on an idle 4-vCPU VM; speedup is CPython's time over the commit's.</dd>
-<dt>Source size at every commit on main</dt><dd>Lines of compiler, shipped library and runtime source, and differential test counts, at each of the 693 first-parent commits on main up to 21 November 2026.</dd>
-<dt>Most common first errors, latest commit</dt><dd>The 15 most frequent first compiler errors among the CPython test methods v0.7.0-alpha.2 rejects, with the cause each was assigned.</dd>
+<dt>Source size at every commit on main</dt><dd>Lines of compiler, shipped library and runtime source, and differential test counts, at each of the 788 first-parent commits on main up to 12 December 2026.</dd>
+<dt>Most common first errors, latest commit</dt><dd>The 15 most frequent first compiler errors among the CPython test methods v0.12.0-alpha.1 rejects, with the cause each was assigned.</dd>
 <dt>Newly passing methods per sampled commit</dt><dd>Methods that pass at a sampled commit but not at the previous one, by the cause of their first error at the previous one.</dd>
 <dt>Unmodified upstream pyperformance files</dt><dd>Whether each of the 52 pyperformance 1.14.0 benchmark files compiles with only pyperf's runner replaced, the first sampled commit that compiled it, and its first error at the latest commit.</dd>
-<dt>Largest speed changes and their causes</dt><dd>The biggest AOT time changes between consecutive sampled commits, with the merge that caused each where a bisection over the first-parent merges in between found it, or the merges the interval contains.</dd>
-<dt>Latest commit with CPython's standard library added</dt><dd>Where the methods blocked by a missing library piece stop when CPython 3.13.16's pure-Python standard library is on the import path, at v0.7.0-alpha.2.</dd>
+<dt>Largest speed changes and their causes</dt><dd>The biggest AOT time changes between consecutive sampled commits, with the merge that caused each where a bisection found it, or the merges the interval contains; changes after 21 November were confirmed by 15-run re-timings.</dd>
+<dt>Latest commit with CPython's standard library added</dt><dd>Where the methods blocked by a missing library piece stop when CPython 3.13.16's pure-Python standard library is on the import path, and how many pass with every test opted in to dynamic Any three ways, at v0.12.0-alpha.1.</dd>
 <dt>Performance index per commit (calculated)</dt><dd>Geometric mean of the per-benchmark AOT speedups over CPython 3.13 at each sampled commit: over the 16-port pyperformance core set where all 16 were measured, and over the six day-one microbenchmarks.</dd>
-<dt>Findings since v0.1.0-alpha.2 and since the previous edition</dt><dd>Methods passing at v0.1.0-alpha.2 and gained since, compiler lines added since, methods and language tests gained since the previous edition (v0.6.0-alpha.1, main 3cf23d20), the share of typing and dynamic-model first errors in language tests at the latest commit, and methods unlocked from each since the release.</dd>
+<dt>Findings since v0.1.0-alpha.2 and since the previous edition</dt><dd>Methods passing at v0.1.0-alpha.2 and gained since, compiler lines added since, methods and language tests gained since the previous edition (v0.7.0-alpha.2, main 4998521d), the share of typing and dynamic-model first errors in language tests at the latest commit, and methods unlocked from each since the release.</dd>
 </dl></section>
 </div>
 <script>
