@@ -3,6 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.utils import is_union, unionnames
 from src.pystachy_compiler.bigints import narrows
 from src.pystachy_compiler import diagnostics
+from src.pystachy_compiler.builtin_bases import bfamily_retry
 from src.pystachy_compiler.diagnostics import LISTSTUBS, STUBS, ClassBoxes, NeedHierarchy, NeedSelectors, Rejoin, fail, int_lists, stub_key
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.ircheck import CONSTRAINT_PARTS, held_none, native_type, placeholder, ref_type, value_view
@@ -98,6 +99,7 @@ def gen_err(self, msg: str, marks: dict[str, str] | None = None) -> None:
         for key in marks:
             self.selectors[key] = marks[key]
         raise NeedSelectors()
+    bfamily_retry(self)
     if len(self.making) > 0:
         # an error in a template's function: say which call made it compile
         for i in range(len(self.making) - 1, -1, -1):

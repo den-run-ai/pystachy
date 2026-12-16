@@ -18,7 +18,7 @@ the program's classes, functions the compiler writes once every class that is bo
 from __future__ import annotations
 from src.pystachy_compiler.analysis import bind_count, comp_vars, deleted, globals_in, lazy_block, lazy_sites, local_names, name_bits, nonlocal_decls, targets, walrus_names
 from src.pystachy_compiler.bigints import held
-from src.pystachy_compiler.builtin_bases import bstorage_join
+from src.pystachy_compiler.builtin_bases import bfamily_unboxed, bstorage_join
 from src.pystachy_compiler.class_values import boxed_class_record
 from src.pystachy_compiler.diagnostics import LINES, ClassBoxes, NeedHierarchy, Rejoin, dynamic_file, dynamic_program, int_lists, int_program, static_file
 from src.pystachy_compiler.frames import DMemo, Reduce, Tried
@@ -5618,6 +5618,7 @@ def gen_dyn_fresh(self, v: Val) -> Val:
     t = self.rec_type(v.t)
     if not is_list(t) or elem(t) == DYN:
         return v
+    bfamily_unboxed(self, elem(t))
     d = self.desc(elem(t), "repr")
     return Val(self.rt("pys_dyn_list_of", "ptr", [f"ptr {v.v}", f"ptr {self.sconst(d)}"]), "list[dyn]")
 

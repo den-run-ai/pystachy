@@ -3,7 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.utils import is_union, nullable_union_members, umembers
 from src.pystachy_compiler.analysis import READS_ONLY_FNS, attr_fills, attr_values, called_only, calls_init, local_names, nonexpr, only_reads_items, stmt_walrus
 from src.pystachy_compiler.bigints import PROMOTES, callable_ints, narrow_type, narrowed
-from src.pystachy_compiler.builtin_bases import bstorage_callable
+from src.pystachy_compiler.builtin_bases import BFAMILY_OFF, bstorage_callable
 from src.pystachy_compiler.class_values import enum_meta
 from src.pystachy_compiler.diagnostics import LINES, OBJSTORE, Rejoin, int_lists, shown, static_file, where
 from src.pystachy_compiler.dynamic import STATICMOD, comparison_record_write, comparison_storage_key
@@ -107,8 +107,8 @@ def bfamily_item(self, x: str) -> str:
     if not (is_list(x) or is_dict(x)) or (len(self.bsubn) == 0 and not self.normalizing):
         return x
     learned = self.hint("items:" + self.stable(x), "")
-    if learned == "" or len(self.bsubn) == 0:
-        return x if learned == "" else learned
+    if learned == "" or learned == BFAMILY_OFF or len(self.bsubn) == 0:
+        return x if learned == "" or learned == BFAMILY_OFF else learned
     family = [c for c in self.bsubn if c in self.classes and self.bbase(c) == x]
     u = self.union_type([x] + family)
     return x if u.startswith("!") or not is_union(u) else u

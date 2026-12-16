@@ -2535,6 +2535,10 @@ container of the program whose items are that builtin type holds the whole famil
 (`Stack | Queue | list[int]`) as tagged items, whatever allocated it: an arbitrary call's
 result, a parameter and an alias then share one layout, and the compiler needs no allocation's
 provenance. Reading those items tests their tag, in containers that never hold a subclass too.
+Where that wider layout would reject a program, or reach dynamic `Any` where the union has no
+box, the compiler drops it and widens only the containers that alias the stored one
+([unrelated read](../../tests/programs/classes/builtin_subclass_storage_unrelated_read.py),
+[`Any` slice](../../tests/programs/inference/dynany_builtin_subclass_storage_slice.py)).
 Items inferred as one class instead (`list[Stack]`) still require a known allocation and
 checked writers to hold another member; where provenance cannot be established, declare
 the union at the allocation, for example `list[Stack | list[int]]`. An unsupported

@@ -8,7 +8,7 @@ decided from the static type alone: no list or dict holds a class word or a flag
 path tests for a subclass.
 """
 from __future__ import annotations
-from src.pystachy_compiler.diagnostics import where
+from src.pystachy_compiler.diagnostics import Rejoin, where
 from src.pystachy_compiler.frames import IterArg
 from src.pystachy_compiler.ir import FnInfo, Ins, Val
 from src.pystachy_compiler.names import short
@@ -99,6 +99,9 @@ def gen_bbase(self, t: str) -> str:
         n = self.bsubn[c]
         kind = builtin_base(n)
         b = self.hint("base:" + c, bopen(kind, False))
+        # (its own while its base is typed, whose items' family, declarations.bfamily_item, reads
+        # each class's base: one whose base holds an x is never of x's family)
+        self.bsub[c] = b
         if n.kind == "index":
             line = self.line
             self.line = n.line
@@ -216,6 +219,37 @@ def bfamily(self, t: str) -> str:
             return ""
         base = b
     return base if subclass else ""
+
+
+BFAMILY_OFF = "-"  # (an items: fact whose by-type family a pass declined: bfamily_retry)
+
+
+def bfamily_retry(self) -> None:
+    # An error that no other retry explains (emission.gen_err), in a pass whose containers of a
+    # builtin type hold the family of its subclasses by type (declarations.bfamily_item), may come
+    # of a container that never holds one: its items' union reaches code that wants the builtin
+    # type. The next pass declines each such family (BFAMILY_OFF) and widens only the aliases of
+    # the stores, as before #1804's by-type storage (variables.inferred_container_item), so no
+    # program that compiled so fails
+    if self.last_pass():
+        return
+    active = [k for k in self.hint_scan("items:") if self.hint(k, "") != BFAMILY_OFF]
+    if len(active) == 0:
+        return
+    for k in active:
+        self.newhints[k] = BFAMILY_OFF
+    raise Rejoin()
+
+
+def bfamily_unboxed(self, t: str) -> None:
+    # Items of type t that become boxes at run time by their descriptor (dynamic.gen_dyn_fresh),
+    # which names no layout for a family's union: where t is the union that every container of
+    # its builtin type holds by type, a container that never held a subclass object would fail
+    # there, where it held the builtin type before by-type storage. Declined as an error is
+    # (bfamily_retry), so that it crosses into Any as it did then
+    x = bfamily(self, t)
+    if x != "" and self.drying == 0 and self.hint("items:" + self.stable(x), "") not in ["", BFAMILY_OFF]:
+        bfamily_retry(self)
 
 
 def bfamily_held(self, v: Val, t: str) -> Val:
