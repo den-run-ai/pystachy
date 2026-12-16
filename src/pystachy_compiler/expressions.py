@@ -3300,8 +3300,11 @@ def gen_dict_merge(self, n: Node, want: str) -> Val:
 def gen_tuple_(self, vals: list[Val]) -> Val:
     t = self.ctype("tuple", [v.t for v in vals])
     p = self.alloc_fixed(t).v
+    # Split the canonical layout once. It can differ from the input types, and
+    # reparsing a large nested tuple for each slot dominated compile-limits (#2035).
+    ts = targs(t)
     for i in range(len(vals)):
-        self.tput(Val(p, t), i, vals[i])
+        self.tput(Val(p, t), i, vals[i], ts)
     return Val(p, t)
 
 def gen_list_const(self, n: Node, vals: list[Val], t: str) -> Val:
@@ -3421,8 +3424,9 @@ def gen_stack_tuple(self, vals: list[Val]) -> Val:
     i.r = one_num(self.n)
     self.slot(i)
     p = f"%stk.{self.n}"
+    ts = targs(t)
     for j in range(len(vals)):
-        self.tput(Val(p, t), j, vals[j])
+        self.tput(Val(p, t), j, vals[j], ts)
     return Val(p, t)
 
 def gen_stack_ok(self, f: FnInfo) -> bool:
@@ -3655,24 +3659,23 @@ def gen_tslot(self, v: Val, k: int) -> Val:
     self.put(w, 2)
     return self.cast(Val(tmpname(w.r[1]), "%slot"), "int", "bits")
 
-def gen_tstore(self, v: Val, index: int, slot: str) -> None:
+def gen_tstore(self, v: Val, index: int, slot: str, ts: list[str]) -> None:
     # slot index of tuple v (an item's, or past them a promoting int item's Mpz word: tslots)
-    ts = targs(v.t)
     item = Ins("tuple.store", "", ts[index] if index < len(ts) else BIG)
     item.k = index
     item.a = [v, Val(slot, "*" + packed_item(ts[index]) if index < len(ts) else "%slot")]
     self.put(item, 1)
 
-def gen_tput(self, v: Val, index: int, x: Val) -> None:
+def gen_tput(self, v: Val, index: int, x: Val, ts: list[str]) -> None:
     # x, a value of the type of item index of tuple v, into its slots: a promoting int's value, or
     # TSLOT_BIG and its Mpz word (bigints.py)
-    if targs(v.t)[index] == BIG:
+    if ts[index] == BIG:
         b = self.to_big(x)
         w = Val(self.scalar_cast("ptrtoint", self.big_hi(b), "int"), "int")
-        self.tstore(v, index, self.select(self.scalar_cmp("ne", w, Val("0", "int")), Val(TSLOT_BIG, "int"), self.big_lo(b)))
-        self.tstore(v, hislot(v.t, index), w.v)
+        self.tstore(v, index, self.select(self.scalar_cmp("ne", w, Val("0", "int")), Val(TSLOT_BIG, "int"), self.big_lo(b)), ts)
+        self.tstore(v, hislot(v.t, index), w.v, ts)
         return
-    self.tstore(v, index, self.to_slot(x, BIG in targs(v.t)[index]))  # (a tuple of promoting ints, as its type's item: kept)
+    self.tstore(v, index, self.to_slot(x, BIG in ts[index]), ts)  # (a tuple of promoting ints, as its type's item: kept)
 
 def gen_usub_items(self, t: str) -> list[str]:
     # the item types of closed union t's members that an index selects from: a list's, a
