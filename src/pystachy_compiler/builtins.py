@@ -4015,6 +4015,13 @@ def gen_dict_pairs(self, v: Val, want: str, found: str = "") -> Val:
         item = made_var("__item", self.line)
         v = self.listcomp(mk("listcomp", "", self.line, [mk("name", "__item", self.line, []), item, self.vnode(v)]), "list[tuple[dyn,dyn]]")
         kv = ["dyn", "dyn"]
+    held = targs(self.ctype("dict", kv))[1]
+    if held != kv[1] and bfamily(self, held) != "":
+        # (values that every dict of them holds as the family of a list/dict and its subclasses,
+        # declarations.bfamily_item, where the pairs hold the builtin type: each boxed as it is
+        # inserted, in the pairs' order, as a comprehension inserts them)
+        pair = mk("tuple", "", self.line, [made_var("__pys_pair_key", self.line), made_var("__pys_pair_value", self.line)])
+        return self.expr(mk("dictcomp", "", self.line, [mk("listcomp", "", self.line, [pair, pair, self.vnode(v)])]), self.ctype("dict", kv))
     d = self.rt("pys_dict_new_atomic" if atomic_dict(self.ctype("dict", kv)) else "pys_dict_new", "ptr", [f"i64 {self.key_kind(kv[0], True)}", "i64 0"], t=self.ctype("dict", kv))
     self.update_pairs(d, v, kv)  # (their promoting ints: bigints.py)
     return Val(d, self.ctype("dict", kv))
