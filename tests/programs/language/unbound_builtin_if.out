@@ -1,0 +1,6 @@
+4
+changed
+5 -14 6 -17
+cannot access local variable 'abs' where it is not associated with a value
+-13
+[exit 0]

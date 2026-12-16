@@ -440,8 +440,16 @@ covers a 2,000-container round trip and catching `RecursionError` on deeper inpu
   about 2 µs, plus about 0.08 µs a frame: 100,000 raises caught twelve frames deep took
   0.55 s instead of 0.18 s (natively 0.12 s; CPython 0.15 s). `WASM_LINES=0` omits the section
   and that cost. The Node host gives directly emitted programs CPython's traceback; a code mode
-  snippet has no file, so its frames show no source lines. LLVM-built commands, whose code has no such table, and the
-  Wasmtime host, whose Python API gives a host function no stack, print the last line alone.
+  snippet has no file, so its frames show no source lines. The Wasmtime host, whose Python API
+  gives a host function no stack, keeps a trap's instead: each new exception's raise throws an
+  exception tag that nothing catches in a small module of its own. Wasmtime reports that as a
+  trap whose backtrace also holds the guest's frames, and it raises no signal, so a host that
+  enables `faulthandler` later is safe. It costs a raise 1 unit of fuel and about 17 µs five
+  frames deep, 21 µs 500 frames deep (100,000 raises caught took 2.2 s instead of 0.6 s).
+  `Runner(tracebacks=False)` or `--no-tracebacks` turns it off. Wasmtime keeps a backtrace's innermost 20 frames, the runtime's included, so
+  about a dozen program frames fit; a deeper stack's report is the last line alone. The host
+  grants no directory, so frames show no source lines.
+  LLVM-built commands, whose code has no such table, print the last line alone.
 - **No processes, signals, users or dynamic loading.** `wasi_stubs.c` defines those calls to
   fail with `ENOSYS`, so the runtime raises the matching `OSError`.
 - **Filesystem access depends on the runner.** The CLI preopens `/` and passes Node's working

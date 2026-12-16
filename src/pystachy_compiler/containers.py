@@ -1,6 +1,6 @@
 """Containers component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.builtin_bases import BITER, BREPR, BSHOW
+from src.pystachy_compiler.builtin_bases import BITER, BREPR, BSHOW, bfamily, bfamily_held
 from src.pystachy_compiler.analysis import none_display, walrus_names
 from src.pystachy_compiler.bigints import big_tree, held, narrow_type
 from src.pystachy_compiler.conversions import ends_in_id
@@ -93,6 +93,7 @@ def gen_list_store(self, o: Val, v: Val, method: str, index: str = "") -> None:
     # v has already been coerced to the list's item type (list_coerce: a promoting int stays one
     # where the list may hold it, big_list_store). Its source box must survive
     # the store: equal payloads can name different objects, including distinct NaNs.
+    v = bfamily_held(self, v, elem(o.t))
     k = self.list_id_kind(o.t)
     if v.t == BIG and elem(o.t) == "int" and int_lists() and k == 0:
         self.big_list_store(o, v, method, index)
@@ -202,9 +203,8 @@ def gen_list_object_method(self, o: Val, m: str, args: list[Node]) -> Val:
 
 def gen_list_object_search(self, o: Val, x: Val, m: str, rest: list[Node]) -> Val:
     # list_object_method's search for x, an Any value already evaluated: also the general path's,
-    # where a call's result is one (builtins.py), with rest the bounds to evaluate after it. x is
-    # checked first, as its conversion was (search_check)
-    self.search_check(o, x)
+    # where a call's result is one (builtins.py), with rest the bounds to evaluate after it. A stored
+    # dict view has none of these methods, so the lookup need not guard against one.
     bounds: list[Val] = []
     asked: list[int] = []
     for j in range(len(rest)):
@@ -228,8 +228,8 @@ def gen_list_object_search(self, o: Val, x: Val, m: str, rest: list[Node]) -> Va
 
 
 def gen_search_check(self, o: Val, x: Val) -> None:
-    # list_scan compares x, an Any value, with each item of list o only where x is None, a bool, an
-    # int, a float, a str or a tuple of these, whose hash agrees with ==: a dict's keys() or items()
+    # When o could be a stored dict view, membership may compare x with each item only where x
+    # is None, a bool, an int, a float, a str or a tuple of these whose hash agrees with ==. A dict's keys() or items()
     # kept in a variable is a list, where CPython hashes x. Another value (a class's object, a list,
     # a tuple holding one) raises the TypeError its conversion to the item type raised (#2052). Of
     # at most 64 boxes, or the item type's count where a tuple has more: any value that converted
@@ -506,6 +506,8 @@ def gen_star_display(self, n: Node, want: str) -> Val:
     et = ew
     for i in range(len(parts)):
         t = elem(parts[i].t) if lists[i] else parts[i].t
+        if ew == "" and t != et and bfamily(self, et) != "" and t in umembers(et):
+            continue  # (a member of a list/dict subclass's family, which et holds: bfamily_item)
         if ew == "" and t != et:
             j = self.join(et, t) if et != "" else t
             if j == "" or "?" in j:
@@ -1043,6 +1045,7 @@ def gen_fromkeys(self, args: list[Node], want: str, resultsoft: bool = False) ->
     V = v.t if V == "" else V
     t = self.ctype("dict", [K, V])
     v = self.list_hold(v, targs(t)[1]) if held(targs(t)[1]) != targs(t)[1] else self.coerce(v, V)  # (a tuple of ints as the dict holds it: bigints.held)
+    v = bfamily_held(self, v, targs(t)[1])  # (V's family, where ctype gives the dict's values it)
     if t == "dict[dyn,dyn]" and (K != "dyn" or V != "dyn"):
         # (a dict of Any containers holds boxes, keys too, ctype: the keys and the value boxed first)
         if is_dict(xs.t):

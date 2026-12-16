@@ -244,20 +244,21 @@ its own where it becomes an `object` value, and those programs do not
 [track the identity](../dynamic-any.md#identity-scope) of such boxes. Searches (`in`, `count()`,
 `index()`) and `==` of such a container with a typed one still test each item for the same object
 before `==`, as CPython does: two boxes of one number are then equal objects, and only a NaN boxed
-twice is not found ([deviation](../../tests/deviations/object_nan_identity.py)). An `object` value
-that holds a number, bool, str, `None` or a tuple of these (up to 64 values in all), searched for
-in a typed list of such items, tuples of them or unions of both (`in`, `index()`, `count()`, `remove()`, and
-`values()`), is compared with each item in turn the same way, not converted to the item type;
-another value, or one searched for in another typed list, is converted first
-([deviation](compatibility.md#containers-and-evaluation-order)). Any other operation is a compile-time
+twice is not found ([deviation](../../tests/deviations/object_nan_identity.py)). In typed lists of numbers,
+bools, strs, `None`, fixed tuples of them or unions of those types, `index()`, `count()` and
+`remove()` compare each item with the `object` value, including a list or a class instance.
+Membership also accepts these values for a list display or comprehension or a name bound
+once to one. When the compiler cannot rule out a stored dict view, membership accepts
+only scalar values and bounded tuples of them
+([limitations](compatibility.md#containers-and-evaluation-order)). Any other operation is a compile-time
 error until `isinstance()` narrows a local that holds the value; a field or an item is copied
 into a local first, as another statement may change it. A value boxed from a known type, and
 `min()` or `max()` of narrowed values, need no test of their own. Modules marked
 `# pystachy: static` reject `object` storage. Tests:
 `tests/programs/inference/object_storage.py`, `object_narrowing.py`, `object_dynamic.py`,
 `object_search.py`, `object_search_typed_list*.py`, `object_search_mixed_list.py`,
-`object_search_union_list.py`,
-`object_search_dict_views.py`, `object_list_compare.py`, and
+`object_search_union_list.py`, `object_search_list_needles.py`, `object_search_deque.py`,
+`object_search_dict_aliases.py`, `object_search_dict_views.py`, `object_list_compare.py`, and
 `tests/errors/inference/object_*.py`.
 
 ### Type aliases
@@ -1218,10 +1219,13 @@ operation for its implementation.
   method, then the other operand's reflected one, then identity, where a class defines no
   `__eq__` (a protocol's value on the other side is its object in turn);
 - `hash()` is the object's, also inside a tuple, with CPython's `TypeError` for an
-  unhashable class;
-- `isinstance(x, C)` with classes of the program (or a tuple of them), not a local or parameter
-  that holds one, tests the object's class, and narrows a local, a parameter or an attribute to
-  `C` where it holds, as an `if` or an early `return` narrows a union ([test](../../tests/programs/classes/protocol_narrowing.py)).
+  unhashable class. For a list, dict or mutable set, [calling `p.__hash__()`](../../tests/programs/classes/protocol_explicit_hash.py)
+  raises `TypeError` because the attribute is `None`.
+- `isinstance(x, C)` with classes of the program (or a tuple of them) tests the object's
+  class. Naming one class narrows a local, a parameter or an attribute to `C` where the
+  test holds ([test](../../tests/programs/classes/protocol_narrowing.py)). A single
+  [local or parameter](../../tests/programs/classes/protocol_isinstance_local.py)
+  of type `type[C]` tests the class it holds at run time without narrowing `x`.
 
 A value that is `None` stays `None`, and each operation then is `None`'s. Any two
 implementations may meet at run time, so `==` and `!=` are compiled for each pair of them, as
@@ -1978,8 +1982,8 @@ Factories whose return is a class-template specialization infer that result befo
 the shared signature
 ([inferred result](../../tests/programs/classes/builtin_subclass_storage_callable_inferred.py),
 [multiple factories](../../tests/programs/classes/builtin_subclass_storage_callable_inferred_targets.py)).
-An opaque call result with an incompatible fixed item layout remains rejected
-([boundary](../../tests/errors/classes/builtin_subclass_storage_callable_fixed_origin.py)).
+An opaque call result has that layout too, as every container of the builtin type does
+([opaque result](../../tests/programs/classes/builtin_subclass_storage_callable_fixed_origin.py)).
 
 Object methods and supported string, list, dict and file methods bind their object when read:
 `handler = obj.method`, `key=str.lower`, `write=file.write`. Bound methods compare equal
@@ -2091,9 +2095,13 @@ convention.
 
 If [defaults or `*args`](../../tests/programs/classes/classvar_callable_defaults.py)
 allow the extra argument, Pystachy passes the receiver when it can compile that
-call with the declared `Callable` signature. A callback whose source is unknown,
-a closure needing captured state or a call requiring incompatible types can
-still run unbound. Use `def` for a method that needs the receiver.
+call with the declared `Callable` signature. When a [factory chooses the callback](../../tests/programs/classes/classvar_callable_factory.py),
+the selected Python function binds the receiver and a builtin stays unbound.
+A [returned closure](../../tests/programs/classes/classvar_callable_closure.py)
+keeps its captured variables. [Saving the method](../../tests/programs/classes/classvar_callable_factory_store.py)
+keeps that closure and receiver even if the class gets a new callback later.
+A call requiring incompatible types can still run unbound. Use `def` for a
+method that needs the receiver.
 
 A field or class attribute given a set display whose items all have one type takes that type
 (`KEYWORDS = {"if", "else"}` is a `set[str]`); a list display gives its first item's. One
@@ -2529,10 +2537,19 @@ arguments keep their own allocations and aliases
 [closure defaults](../../tests/programs/classes/builtin_subclass_storage_closure_default_alias.py),
 [generic defaults](../../tests/programs/classes/builtin_subclass_storage_generic_default_unannotated.py)).
 
-This inference requires a known allocation and checked writers. An arbitrary call's
-result is not proof that its storage can change, and a parameter annotation alone cannot
-reinterpret a caller's existing slots. Where provenance cannot be established, declare
-the union at the allocation, for example `list[Stack | list[int]]`; an unsupported
+Where the program stores such an object as an item of its builtin type itself, a `Stack`
+among the items of a `list[list[int]]` or the values of a `dict[str, list[int]]`, every
+container of the program whose items are that builtin type holds the whole family
+(`Stack | Queue | list[int]`) as tagged items, whatever allocated it: an arbitrary call's
+result, a parameter and an alias then share one layout, and the compiler needs no allocation's
+provenance. Reading those items tests their tag, in containers that never hold a subclass too.
+Where that wider layout would reject a program, or reach dynamic `Any` where the union has no
+box, the compiler drops it and widens only the containers that alias the stored one
+([unrelated read](../../tests/programs/classes/builtin_subclass_storage_unrelated_read.py),
+[`Any` slice](../../tests/programs/inference/dynany_builtin_subclass_storage_slice.py)).
+Items inferred as one class instead (`list[Stack]`) still require a known allocation and
+checked writers to hold another member; where provenance cannot be established, declare
+the union at the allocation, for example `list[Stack | list[int]]`. An unsupported
 conversion is reported instead of silently erasing the stored object's class.
 
 Other conversions into a declared base-container layout, dynamic `Any` storage, and

@@ -1,6 +1,6 @@
 """Variables component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.builtin_bases import BDEL, BITEM, BITER, BSTORE, bborrow, bstorage_join
+from src.pystachy_compiler.builtin_bases import BDEL, BFAMILY_OFF, BITEM, BITER, BSTORE, bborrow, bstorage_join
 from src.pystachy_compiler.utils import identity_default, is_union, typed_choice, umembers
 import os
 from src.pystachy_compiler.analysis import (
@@ -42,6 +42,7 @@ from src.pystachy_compiler.utils import (
     empty_default,
     empty_display,
     holds_no_object,
+    is_callable,
     is_const,
     is_clsval,
     is_dict,
@@ -55,6 +56,7 @@ from src.pystachy_compiler.utils import (
     is_sopt,
     is_tuple,
     is_vtuple,
+    literal,
     lt,
     numeric_identity,
     closure_default_slots,
@@ -796,7 +798,114 @@ def gen_none_values(self, st: Node, name: str, out: list[Node]) -> None:
         if kid.kind != "block" and kid.kind != "except":
             walrus_values(kid, name, out)  # (name := v)
 
-def gen_read(self, n: Node) -> Val:
+def shadowed_builtin(self, name: str) -> str:
+    # Only a lookup in the current module searches its builtins. An attribute,
+    # a from-import and an unbound function local keep their own errors.
+    if "$" in name and not self.copying and owner(name) == self.curfn.mod and name not in self.ltype:
+        base = short(name)
+        if base in PYBUILTINS and base[0].islower():
+            return base
+    return ""
+
+
+def alias_calls(n: Node, target: Node, calls: list[Node], here: bool) -> bool:
+    # Every use must be a direct call in the assigning scope. A keyword
+    # call, an escape, or a second assignment can need the exact def type.
+    if n.kind == "name":
+        return n.s != target.s or n is target
+    start = 0
+    if here and n.kind == "call" and n.kids[0].kind == "name" and n.kids[0].s == target.s:
+        calls.append(n)
+        start = 1
+    local = here and n.kind not in ["def", "class", "subclass", "lambda", "listcomp", "dictcomp", "setcomp"]
+    for i in range(start, len(n.kids)):
+        if not alias_calls(n.kids[i], target, calls, local):
+            return False
+    return True
+
+
+def inferred_builtin_alias(self, target: Node, source: Node) -> str:
+    # A saved builtin (g = len) can use a Callable inferred from its calls.
+    # Require one exact argument and result signature for both possible
+    # callees. In particular, never coerce a result to the other's type.
+    base = shadowed_builtin(self, source.s)
+    ft = f"fn[f:{source.s}]" if source.s in self.funcs else self.gtypes.get(source.s, "")
+    if base == "" or not ft.startswith("fn[f:") or self.drying > 0:
+        return ""
+    calls: list[Node] = []
+    if self.modlevel:
+        if self.globvalues.get(target.s) is not source or target.s in self.globalts:
+            return ""
+        for m in self.inits.values():
+            if not alias_calls(m.node, target, calls, m is self.curfn):
+                return ""
+    else:
+        if self.is_global(target.s) or self.curfn.node.kind != "def":
+            return ""
+        body = self.curfn.node.kids[2]
+        if bind_count(body.kids, target.s) != 1 or not alias_calls(body, target, calls, True):
+            return ""
+    if not calls:
+        return ""
+    ps: list[str] = []
+    for call in calls:
+        # Read no expression ahead of its call. A parameter's declared
+        # type is safe here only if the function never rebinds it.
+        ts: list[str] = []
+        for a in call.kids[1:]:
+            if literal(a) or a.kind == "bytes":
+                ts.append(self.guess(a, self.curfn))
+            elif not self.modlevel and a.kind == "name" and a.s in self.curfn.params and bind_count(self.curfn.node.kids[2].kids, a.s) == 0:
+                ts.append(self.ltype.get(a.s, ""))
+            else:
+                return ""
+        if not ts or any(t not in ["str", "bytes", "int", "bool", "float"] for t in ts) or (call is not calls[0] and ts != ps):
+            return ""
+        ps = ts
+    attempt = f"builtin-alias:{self.fnkey(self.curfn)}:{source.line}:{target.s}"
+    if self.is_declined(attempt):
+        return ""
+    previous = self.xtry
+    self.xtry = attempt
+    try:
+        ret = self.adapter_ret(f"fn[b:{base}]", ps)
+        t = self.ctype("callable", [ret] + ps)
+        shared = targs(t)
+        # In a python-int module Callable's int result is promoting. A builtin
+        # such as len has a native int result that the adapter can widen to it.
+        builtin_result = shared[0] if len(shared) == len(ps) + 1 and shared[1:] == ps else ""
+        if ((builtin_result != ret and not (ret == "int" and builtin_result == "int+")) or
+                self.adapter_ret(ft, ps) != builtin_result):
+            self.err("the builtin and its replacement need different Callable signatures")
+        return t
+    finally:
+        self.xtry = previous
+
+
+def builtin_or_global(self, n: Node, base: str, bad: str, want: str) -> Val:
+    # A saved read remembers the function chosen here. Only adapt to a
+    # Callable where that is already the storage or requested type: an
+    # inferred def can still be called with its own keyword names.
+    name = n.s
+    t = f"fn[f:{name}]" if name in self.funcs else self.gtypes[name]
+    if is_fn(t) and is_callable(want):
+        t = want
+    if not is_callable(t) and t != "dyn":
+        return Val("", "")
+    attempt = f"builtin-value:{self.fnkey(self.curfn)}:{n.line}:{name}:{self.stable(t)}"
+    if self.is_declined(attempt):
+        return Val("", "")
+    previous = self.xtry
+    self.xtry = attempt
+    try:
+        builtin = self.coerce(Val("null", f"fn[b:{base}]"), t)
+        bound = self.coerce(self.load_name(name), t)
+        return Val(self.select(bad, builtin, bound), t)
+    finally:
+        self.xtry = previous
+
+
+def gen_read(self, n: Node, want: str) -> Val:
     # a variable read; if flow analysis found it may be unassigned, check at run time
     name = n.s
     self.gtype(name)
@@ -812,6 +921,11 @@ def gen_read(self, n: Node) -> Val:
     elif not initialized and (n.chk or self.foreign(name)) and name in self.gflag and (name in self.gtypes or (name in self.funcs and name not in self.ltype)):
         # (a global, or a function whose def statement may not have run yet)
         bad = self.scalar('xor', [Val(self.mem_load(Val(f'@g.{name}.def', '&bool')).v, 'bool'), Val('true', 'bool')])
+        base = shadowed_builtin(self, name)
+        if base != "":
+            chosen = builtin_or_global(self, n, base, bad, want)
+            if chosen.t != "":
+                return chosen
         self.guard(bad, self.unbound(name, self.copying))
     if constant:
         # Keep a variable read dynamic for frontend rules (tuple index/length), while LLVM
@@ -834,6 +948,11 @@ def gen_modchk(self, n: Node) -> None:
         self.modchk(n.kids[0])  # builtin attributes and calls bypass expr() of their module
     for c in n.mchk.split(";") if n.mchk != "" else []:
         p = c.split(" ")
+        if p[2] == "E":
+            # After a fresh import a bare read would return the module, not
+            # the exception. Modules are not first-class values.
+            self.guard(self.mload("bool", self.imp_flag(p[0], True)), f"NotImplementedError: module '{p[1]}' cannot be used as a value")
+            continue
         if p[2] == "C":
             # (a submodule that imports this code's module, read as its package's attribute while
             # its code has started and not ended, as in a circular import: CPython's import has not
@@ -856,7 +975,26 @@ def gen_modchk(self, n: Node) -> None:
         elif p[2] == "L":
             un = f"UnboundLocalError: cannot access local variable '{p[1]}' where it is not associated with a value"
         flag = f"@init.{p[0]}$done" if p[2] == "A" else self.imp_flag(p[0], p[2] == "G" or p[2] == "M" or p[2] == "I")
-        self.guard(self.scalar('xor', [Val(self.mem_load(Val(flag, '&bool')).v, 'bool'), Val('true', 'bool')]), un)
+        bound = self.mem_load(Val(flag, '&bool'))
+        caught = ""
+        if len(p) > 3 and p[2] == "G":
+            # A module attribute inside except ... as: until a new import
+            # binds the name this is an attribute of the caught exception.
+            for i in range(len(self.exits) - 1, -1, -1):
+                x = self.exits[i]
+                if x.imported == p[0]:
+                    caught = self.excs[x.nexcs].v
+                    break
+        if caught != "":
+            ok = self.label()
+            bad = self.label()
+            self.cbr(bound.v, ok, bad)
+            self.place(bad)
+            cls = Val(self.rt("pys_exc_name", "ptr", [f"ptr {caught}"]), "str")
+            self.raise_("AttributeError", self.concat([Val(self.sconst("'"), "str"), cls, Val(self.sconst(f"' object has no attribute '{p[3]}'"), "str")]).v)
+            self.place(ok)
+        else:
+            self.guard(self.scalar('xor', [bound, Val('true', 'bool')]), un)
 
 def gen_ended_flag(self, mod: str) -> str:
     # the flag that module mod's code sets where it has run to its end (Gen.endread): False while
@@ -1458,6 +1596,19 @@ def inferred_container_item(self, source: Node, container: str, item: str) -> bo
     if old == item or not any(t in self.classes for t in members) or len(bases) == 0 or not (is_list(bases[0]) or is_dict(bases[0])) or any(t != bases[0] for t in bases):
         return False
     at = inferred_container_origin(self, source)
+    local = len(at) > 0 and all(at[i] == "local" and at[i + 2] == "inferred" for i in range(0, len(at), 3))
+    key = "items:" + self.stable(old)
+    if old == bases[0] and not local and self.hint(key, "") != BFAMILY_OFF:
+        # (storage of the builtin type itself: every container of it holds the whole family
+        # from the next pass on, so no alias needs its origin found: declarations.bfamily_item.
+        # A chain of the function's own inferred locals is retyped below, in this pass. Where
+        # an error declined that family (BFAMILY_OFF, builtin_bases.bfamily_retry), aliases are found below)
+        family = [c for c in self.bsubn if c in self.classes and self.bbase(c) == old]
+        joined = self.union_type([old] + family)
+        if self.hint_has(key) or key in self.newhints or joined.startswith("!") or not is_union(joined):
+            return False
+        self.newhints[key] = joined
+        return True
     if len(at) == 0:
         return False
     other = self.ctype("list", [item]) if is_list(container) else self.ctype("dict", [targs(container)[0], item])

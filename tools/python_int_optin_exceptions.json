@@ -1040,6 +1040,22 @@
       "diagnostic": "tests/programs/inference/union_value_operators.py:19: error: expected !int in a closed union is not supported (use scalar, list/dict or native class/file types), got int",
       "reason": "Arithmetic on a closed value union joins a promoting int result with its float result in a closed union; only scalar int-or-None promotion is supported.",
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/inference/object_search_list_needles.py",
+      "mode": "jit",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/inference/object_search_list_needles.py:46: error: tuple[int,int] of promoting ints in a closed union is not supported (a union's box holds 64-bit ints)",
+      "reason": "The object-search regression includes a union of an int and a fixed tuple of ints. Promoting tuple members cannot be stored in that closed union.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/inference/object_search_list_needles.py",
+      "mode": "aot",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/inference/object_search_list_needles.py:46: error: tuple[int,int] of promoting ints in a closed union is not supported (a union's box holds 64-bit ints)",
+      "reason": "The object-search regression includes a union of an int and a fixed tuple of ints. Promoting tuple members cannot be stored in that closed union.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     }
   ]
 }

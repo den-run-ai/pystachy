@@ -513,6 +513,11 @@ before its last line is reported (#1924), and the program then ends as before:
   found there is one the first walk passed (`an exception's unwinding reached the stack's end
   ... past a handler`). This costs one more walk per exception that nothing catches.
 
+Each report gives the reason code that the walk's end implies: 5 (`_URC_END_OF_STACK`) where
+the stop function saw the end, 2 (`_URC_FATAL_PHASE2_ERROR`) elsewhere. Where
+`_Unwind_ForcedUnwind` returned another value, the report gives that value too, as AArch64's
+libgcc 14 returns part of the exception's address instead (GCC PR target/114843).
+
 Only libgcc's walks are checked. LLVM's libunwind and the nongnu one end the stack's walk with
 another reason code, and musl's C library has almost no FDEs, so its walks would stop in their
 first frames.
@@ -521,7 +526,9 @@ A directly emitted WebAssembly program has no return addresses or DWARF. Its Nod
 the engine's stack instead: a raise of a new exception asks it to keep the stack, and the
 report asks for the program's frames, each as the module offset of its call. The emitter's
 `pystachy.lines` section maps those offsets to lines and functions ([wasm/README.md](../wasm/README.md)).
-LLVM-built WebAssembly commands and the Wasmtime host print the last line alone.
+The Wasmtime host reads the frames of an uncaught throw in a module of its own: up to 20 Wasm
+frames, about a dozen of them the program's.
+LLVM-built WebAssembly commands print the last line alone.
 
 Handlers match exception classes and rethrow unmatched exceptions. `finally` and `with`
 cleanup run on the relevant normal and exceptional exits. Nested `finally` handling avoids

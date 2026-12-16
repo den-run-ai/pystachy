@@ -1,14 +1,8 @@
-# Documented deviation (docs/language/compatibility.md#containers-and-evaluation-order): where no
-# module opts in to dynamic Any, an object value searched for in a typed list is compared with each
-# item only where the list's items and the value are numbers, bools, strs, None or tuples of them.
-# Otherwise the value is converted to the item type first, as the search's typing asks, as it is in
-# d.keys() and d.items() written in the test: a value of another type, or a list made of object
-# values, raises TypeError where CPython compares it with each item or looks it up (after the first
-# line, CPython prints False, True, False, True, False, False, False, TypeError, 1, False and
-# False), also in a list of a union with such a member (a nested list). A value of the item type is
-# found as CPython finds it (the last line: 1, as CPython's). A dict's keys() kept in a variable is a
-# list, so an object whose __hash__ disagrees with its __eq__ is not compared with each key there,
-# and nor is a tuple of more than 64 values in all.
+# Documented deviation (docs/language/compatibility.md#containers-and-evaluation-order).
+# Searches of lists of classes and nested lists, and direct tests of dict keys,
+# still convert an object to the item type. A stored keys view may need a hash,
+# so its membership test still refuses objects and lists. CPython prints True 1,
+# False, True, False, False, TypeError, False and 1.
 
 
 class C:
@@ -45,22 +39,7 @@ try:
     print(a in d.keys())
 except TypeError as e:
     print("TypeError", e)
-ints = [1, 2, 3]
 x: object = E()
-try:
-    print(x in ints)
-except TypeError as e:
-    print("TypeError", e)
-pairs = [(0, 1), (1, 2)]
-try:
-    print(inner in pairs)
-except TypeError as e:
-    print("TypeError", e)
-held: object = (x, 1)
-try:
-    print(held in pairs)
-except TypeError as e:
-    print("TypeError", e)
 ks = d.keys()
 try:
     print(x in ks)
@@ -69,17 +48,6 @@ except TypeError as e:
 u: object = [1]
 try:
     print(u in ks)
-except TypeError as e:
-    print("TypeError", e)
-try:
-    print(ints.count(x))
-except TypeError as e:
-    print("TypeError", e)
-shared: object = 0
-for _ in range(40):
-    shared = (shared, shared)
-try:
-    print(shared in ints)
 except TypeError as e:
     print("TypeError", e)
 nested: list[int | list[int]] = [1, [2]]

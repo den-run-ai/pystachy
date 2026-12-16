@@ -1,0 +1,10 @@
+False 0 False 0
+True 2 1 3
+[1, 3, 2]
+[2] is not in deque
+'a' is not in deque
+True
+deque mutated during iteration
+deque mutated during iteration
+[1, 3, 2, 9, 9, 9]
+[exit 0]

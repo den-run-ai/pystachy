@@ -3,6 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.utils import is_union, unionnames
 from src.pystachy_compiler.bigints import narrows
 from src.pystachy_compiler import diagnostics
+from src.pystachy_compiler.builtin_bases import bfamily_retry
 from src.pystachy_compiler.diagnostics import LISTSTUBS, STUBS, ClassBoxes, NeedHierarchy, NeedSelectors, Rejoin, fail, int_lists, stub_key
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.ircheck import CONSTRAINT_PARTS, held_none, native_type, placeholder, ref_type, value_view
@@ -98,6 +99,7 @@ def gen_err(self, msg: str, marks: dict[str, str] | None = None) -> None:
         for key in marks:
             self.selectors[key] = marks[key]
         raise NeedSelectors()
+    bfamily_retry(self)
     if len(self.making) > 0:
         # an error in a template's function: say which call made it compile
         for i in range(len(self.making) - 1, -1, -1):
@@ -1226,6 +1228,33 @@ def gen_primitive(self, name: str, vals: list[Val]) -> Val:
         c.a = list(vals)
         self.put(c, 1)
         return Val(tmpname(c.r[0]), "int")
+    if name == "const":
+        # const("name", w, ...): the words, int literals, of a constant of the module's own (Data
+        # "const"), as runtime.c's static const I x[] = {...}: each function naming it shares them,
+        # with the same words. Nothing writes them, so they are no state of the functions that read them
+        lit = vals[0].v[5:] if len(vals) > 0 and vals[0].v.startswith("@rec.") else ""
+        ok = lit != "" and not ("0" <= lit[0] and lit[0] <= "9") and len(vals) >= 2 and len(vals) <= 257
+        for ch in lit:
+            ok = ok and (ch == "_" or ("a" <= ch and ch <= "z") or ("A" <= ch and ch <= "Z") or ("0" <= ch and ch <= "9"))
+        words: list[str] = []
+        for v in vals[1:]:
+            digits = v.v[1:] if v.v.startswith("-") else v.v
+            ok = ok and v.t == "int" and digits.isdigit() and len(digits) <= 19 and (digits[0] != "0" or digits == "0")
+            if ok and (int(v.v) > 9223372036854775807 or int(v.v) < -9223372036854775807 - 1):
+                ok = False
+            words.append(v.v)
+        if not ok:
+            self.err("_rt.const() takes the constant's name, an identifier, as a str literal, and its words, from 1 to 256 64-bit int literals")
+        g = "@rt.const." + lit
+        text = ", ".join(words)
+        for sd in self.consts:
+            if sd.kind == "const" and sd.name == g and sd.text != text:
+                self.err(f"_rt.const(): '{lit}' has the words {sd.text} where another function names it")
+        if not any(sd.kind == "const" and sd.name == g for sd in self.consts):
+            sd = Data("const", g)
+            sd.text = text
+            self.consts.append(sd)
+        return Val(g, RTPTR)
     sig = RTL[name].split(":")
     want = sig[0].split(",") if sig[0] != "" else []
     fits = len(want) == len(vals)
