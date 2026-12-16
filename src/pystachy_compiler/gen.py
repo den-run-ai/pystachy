@@ -801,6 +801,7 @@ from src.pystachy_compiler.declarations import (
     gen_fgep as declarations_fgep,
     gen_fn_attr_read as declarations_fn_attr_read,
     gen_callback_source as declarations_callback_source,
+    gen_class_override as declarations_class_override,
     gen_glue_field as declarations_glue_field,
     gen_field as declarations_field,
     gen_field_early as declarations_field_early,
@@ -3905,6 +3906,9 @@ class Gen:
 
     def callback_source(self, ci: ClassInfo, field: str) -> tuple[str, str]:
         return declarations_callback_source(self, ci, field)
+
+    def class_override(self, ci: ClassInfo, name: str) -> bool:
+        return declarations_class_override(self, ci, name)
 
     def glue_field(self, o: Val, name: str) -> None:
         return declarations_glue_field(self, o, name)

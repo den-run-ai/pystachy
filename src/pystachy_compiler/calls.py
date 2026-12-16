@@ -647,8 +647,9 @@ def gen_instance_callback(self, o: Val, name: str, v: Val) -> Val:
     # A class function binds its object until an instance assignment shadows
     # it, even if that assignment stores the very same function. A saved
     # read keeps the adapter. Only a call, after its arguments, can raise.
+    # A subclass's own function binds where a base's object reads it too.
     ci = self.classes[o.t]
-    if self.is_dc(ci.name) or not self.set_elsewhere(ci, name):
+    if self.is_dc(ci.name) or not (self.set_elsewhere(ci, name) or self.class_override(ci, name)):
         return v
     ft, prefix = self.callback_source(ci, name)
     t = bstorage_callable(self, v.t)

@@ -1,0 +1,7 @@
+C 3
+D TypeError neg() takes 1 positional argument but 2 were given
+E TypeError E.<lambda>() takes 1 positional argument but 2 were given
+F TypeError E.<lambda>() takes 1 positional argument but 2 were given
+G -3
+-9 9 -4 8 10 5
+[exit 0]

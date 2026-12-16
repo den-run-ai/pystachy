@@ -2078,7 +2078,12 @@ module that `lib/` stands in for a C module (`dec = codecs.utf_8_decode`), CPyth
 CPython binds Python functions and lambdas to the object as methods. Pystachy rejects
 that read for inferred function attributes and for a known Python function or lambda
 stored as a `Callable`, including `ClassVar[Callable[...]]`, when no other
-assignment can change the attribute.
+assignment can change the attribute. The same holds for an unbound `str`, `list` or
+`dict` method (`low = str.lower`). Where a [subclass binds the attribute
+again](../../tests/programs/classes/classvar_callable_override_binds.py) to such a
+function, its objects hold that function bound to them, so a read through a base class's
+object binds as in CPython; one whose binding does not compile, such as a function taking
+`*args`, is rejected there.
 
 When an instance can override an annotated callback, assigning `obj.go = f` stores
 the plain function. A [callback saved before that assignment](../../tests/programs/classes/classvar_callable_shadow.py)
