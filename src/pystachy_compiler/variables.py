@@ -56,6 +56,7 @@ from src.pystachy_compiler.utils import (
     is_sopt,
     is_tuple,
     is_vtuple,
+    literal,
     lt,
     numeric_identity,
     closure_default_slots,
@@ -805,6 +806,75 @@ def shadowed_builtin(self, name: str) -> str:
         if base in PYBUILTINS and base[0].islower():
             return base
     return ""
+
+
+def alias_calls(n: Node, target: Node, calls: list[Node], here: bool) -> bool:
+    # Every use must be a direct call in the assigning scope. A keyword
+    # call, an escape, or a second assignment can need the exact def type.
+    if n.kind == "name":
+        return n.s != target.s or n is target
+    start = 0
+    if here and n.kind == "call" and n.kids[0].kind == "name" and n.kids[0].s == target.s:
+        calls.append(n)
+        start = 1
+    local = here and n.kind not in ["def", "class", "subclass", "lambda", "listcomp", "dictcomp", "setcomp"]
+    for i in range(start, len(n.kids)):
+        if not alias_calls(n.kids[i], target, calls, local):
+            return False
+    return True
+
+
+def inferred_builtin_alias(self, target: Node, source: Node) -> str:
+    # A saved builtin (g = len) can use a Callable inferred from its calls.
+    # Require one exact argument and result signature for both possible
+    # callees. In particular, never coerce a result to the other's type.
+    base = shadowed_builtin(self, source.s)
+    ft = f"fn[f:{source.s}]" if source.s in self.funcs else self.gtypes.get(source.s, "")
+    if base == "" or not ft.startswith("fn[f:") or self.drying > 0:
+        return ""
+    calls: list[Node] = []
+    if self.modlevel:
+        if self.globvalues.get(target.s) is not source or target.s in self.globalts:
+            return ""
+        for m in self.inits.values():
+            if not alias_calls(m.node, target, calls, m is self.curfn):
+                return ""
+    else:
+        if self.is_global(target.s) or self.curfn.node.kind != "def":
+            return ""
+        body = self.curfn.node.kids[2]
+        if bind_count(body.kids, target.s) != 1 or not alias_calls(body, target, calls, True):
+            return ""
+    if not calls:
+        return ""
+    ps: list[str] = []
+    for call in calls:
+        # Read no expression ahead of its call. A parameter's declared
+        # type is safe here only if the function never rebinds it.
+        ts: list[str] = []
+        for a in call.kids[1:]:
+            if literal(a) or a.kind == "bytes":
+                ts.append(self.guess(a, self.curfn))
+            elif not self.modlevel and a.kind == "name" and a.s in self.curfn.params and bind_count(self.curfn.node.kids[2].kids, a.s) == 0:
+                ts.append(self.ltype.get(a.s, ""))
+            else:
+                return ""
+        if not ts or any(t not in ["str", "bytes", "int", "bool", "float"] for t in ts) or (call is not calls[0] and ts != ps):
+            return ""
+        ps = ts
+    attempt = f"builtin-alias:{self.fnkey(self.curfn)}:{source.line}:{target.s}"
+    if self.is_declined(attempt):
+        return ""
+    previous = self.xtry
+    self.xtry = attempt
+    try:
+        ret = self.adapter_ret(f"fn[b:{base}]", ps)
+        t = self.ctype("callable", [ret] + ps)
+        if targs(t) != [ret] + ps or self.adapter_ret(ft, ps) != ret:
+            self.err("the builtin and its replacement need different Callable signatures")
+        return t
+    finally:
+        self.xtry = previous
 
 
 def builtin_or_global(self, n: Node, base: str, bad: str, want: str) -> Val:
