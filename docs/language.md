@@ -365,7 +365,7 @@ can avoid compiling unused branches that contain one. The main gaps:
 - **Values:** `memoryview`, slice objects and
   general object unions; arbitrary-precision ints and dynamic `Any` values outside their opt-in
   prototypes ([promoting ints](python-int.md), [dynamic `Any`](dynamic-any.md)).
-- **Syntax and calls:** mapping patterns, class patterns of class hierarchies, `async` /
+- **Syntax and calls:** mapping patterns of subjects other than dicts, class patterns of class hierarchies, `async` /
   `await`, `except*` and unrestricted argument expansion.
 - **Run-time code:** `eval`, `exec` and imports chosen at run time.
 - **Concurrency:** native threads and `asyncio`; CPython can run compiled extension modules in
