@@ -586,7 +586,8 @@ functions with a scalar-union argument (`abs()`, `round()`, `int()`, `float()`, 
 the tag. Each operand and argument is evaluated once, in CPython's order. Unions with a str
 member order, add and call methods by the member too
 ([operations on closed unions](#operations-on-closed-unions)); lists of numeric union items
-also order and sum, as described above. Recursive JSON-shaped types use the
+also order and sum, as described above, and so do lists of a union of numbers, a str, one list
+type and one dict type. Recursive JSON-shaped types use the
 [bounded recursive alias form](#recursive-value-aliases-prototype). Arbitrary `Any`,
 runtime compilation and speculative type assumptions are out of scope.
 Boxing may allocate; this feature expands supported programs and makes no performance
@@ -861,7 +862,8 @@ doc["count"] = 2
 | `for k, x in v.items()`, `keys()`, `values()` | the dict | `AttributeError` |
 | `v.method(...)` | each member whose type has the method | `AttributeError: 'int' object has no attribute 'upper'` |
 | `+ - * / // %`, unary `+ -`, `x += y`, `o[k] *= n` | each pair of types that has the operation | `TypeError: unsupported operand type(s) for +: 'int' and 'str'` |
-| `< <= > >=` | numbers with numbers, strs with strs | `TypeError: '<' not supported between instances of 'str' and 'int'` |
+| `< <= > >=`, `min()`, `max()`, `sorted()` | numbers with numbers, strs with strs, lists with lists (item by item) | `TypeError: '<' not supported between instances of 'str' and 'int'` |
+| `sum()` of such values | the numbers | `TypeError: unsupported operand type(s) for +: 'int' and 'str'` |
 | `x in v`, `x not in v` | list, dict or str | `TypeError: argument of type 'int' is not iterable` |
 | `int(v)`, `float(v)`, `abs(v)`, `round(v)`, `ord(v)`, `chr(v)` | the types the builtin takes | the builtin's `TypeError` |
 

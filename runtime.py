@@ -9896,18 +9896,31 @@ def opv(a: int, b: int, d: _rt.Ptr, op: int) -> bool:
         # key='s records {key, value}: their keys
         return opv(_rt.word(_rt.ptr(a), 0), _rt.word(_rt.ptr(b), 0), e, op)
     if c == ord("U"):
-        # numbers of a union (the compiler orders no other): an int and a float exactly, as CPython
+        # the members a union's two values hold (the compiler orders a union of numbers, a str, a
+        # list and a dict, one of each kind at most: conversions.py's orderable_union). Two numbers
+        # compare their values, an int and a float exactly, as CPython; two values of one other
+        # member, as that member orders them; any other pair raises CPython's TypeError
         r = _rt.words(2)
-        fx = _rt.byte_at(eq_resolve(a, d, r), 0) == ord("f")
+        x = eq_resolve(a, d, r)
         va = _rt.word(r, 0)
-        fy = _rt.byte_at(eq_resolve(b, d, r), 0) == ord("f")
+        y = eq_resolve(b, d, r)
         vb = _rt.word(r, 0)
-        if not fx and not fy:
-            return cmpop(sign(va, vb), op)
-        if fx and fy:
-            return float_op(_rt.bits_float(va), _rt.bits_float(vb), op)
-        k = pys_cmp_if(va, _rt.bits_float(vb)) if not fx else pys_cmp_if(vb, _rt.bits_float(va))
-        return k != 2 and cmpop(k if not fx else 0 - k, op)  # (2: a NaN, for which no ordering holds)
+        ca = _rt.byte_at(x, 0)
+        cb = _rt.byte_at(y, 0)
+        if (ca == ord("i") or ca == ord("b") or ca == ord("f")) and (cb == ord("i") or cb == ord("b") or cb == ord("f")):
+            fx = ca == ord("f")
+            fy = cb == ord("f")
+            if not fx and not fy:
+                return cmpop(sign(va, vb), op)
+            if fx and fy:
+                return float_op(_rt.bits_float(va), _rt.bits_float(vb), op)
+            k = pys_cmp_if(va, _rt.bits_float(vb)) if not fx else pys_cmp_if(vb, _rt.bits_float(va))
+            return k != 2 and cmpop(k if not fx else 0 - k, op)  # (2: a NaN, for which no ordering holds)
+        if ca != cb or ca == ord("n"):
+            pys_rt_order_error(op, ca, cb, _rt.nil(), _rt.nil())
+        return opv(va, vb, x, op)
+    if c == ord("R"):
+        return opv(a, b, recdesc(d), op)  # (a recursive alias's edge: a list's item of a JSONValue)
     if c == ord("D"):
         pys_rt_order_error(op, c, c, _rt.nil(), _rt.nil())
     if c == ord("?"):
