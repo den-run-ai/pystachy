@@ -165,6 +165,7 @@ class RenderTests(unittest.TestCase):
         body = build(GOOD)
         self.assertTrue(body.startswith("Pystachy v9.9.9-alpha.1 adds one feature and fixes two crashes.\n"))
         self.assertIn("\n\n## Release assets\n\n", body)
+        self.assertIn("Linux x86-64/AArch64 and macOS arm64 are attached", body)
         self.assertIn("`example/pystachy:v9.9.9-alpha.1`", body)
         self.assertIn(f"[`{COMMIT}`](https://github.com/den-run-ai/pystachy/commit/{COMMIT})", body)
         self.assertIn(f"/blob/{COMMIT}/docs/install.md", body)

@@ -11,6 +11,13 @@ KEYWORDS: dict[str, bool] = {}
 for _k in "False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield".split():
     KEYWORDS[_k] = True
 OPS: list[str] = "**= //= >>= <<= -> ** // == != <= >= += -= *= /= %= &= |= ^= @= << >> := ... + - * / % < > = ( ) [ ] { } , : . ; & | ^ ~ @".split()
+# OPS by their first character, in the order of OPS: what Lexer.op tries where that character starts a token
+OPS_AT: dict[str, list[str]] = {}
+for _o in OPS:
+    if _o[0] not in OPS_AT:
+        OPS_AT[_o[0]] = []
+    OPS_AT[_o[0]].append(_o)
+NO_OPS: list[str] = []
 ESCAPES: dict[str, str] = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", "'": "'", '"': '"', "a": "\a", "b": "\b", "f": "\f", "v": "\v"}
 PREFIXES: list[str] = ["f", "r", "u", "fr", "rf", "b", "br", "rb"]  # a string literal's, in lower case
 
@@ -294,7 +301,7 @@ class Lexer:
             self.i = 3
         bol = True
         while self.i < n:
-            c = src[self.i]
+            o = ord(src[self.i])  # (the character as a number: the branches below compare it as one)
             if bol and len(opens) == 0:
                 # the indentation, read as CPython's tokenizer reads it: spaces, tabs, form feeds and
                 # the backslashes that continue the line into the next one, whose spaces count too; the
@@ -305,24 +312,28 @@ class Lexer:
                 col = 0
                 alt = 0
                 cont = 0
-                while self.i < n and (src[self.i] == " " or src[self.i] == "\t" or src[self.i] == "\f" or (src[self.i] == "\\" and (src.startswith("\n", self.i + 1) or self.i + 1 == n))):
-                    if src[self.i] == "\\":
+                while self.i < n:
+                    o = ord(src[self.i])
+                    if o == 32:
+                        col += 1
+                        alt += 1
+                        self.i += 1
+                    elif o == 9:
+                        col = (col // 8 + 1) * 8
+                        alt += 1
+                        self.i += 1
+                    elif o == 12:
+                        col = 0  # (a form feed restarts the count, as in CPython)
+                        alt = 0
+                        self.i += 1
+                    elif o == 92 and (src.startswith("\n", self.i + 1) or self.i + 1 == n):
                         cont = col if cont == 0 else cont
                         self.i += 2
                         self.line += 1
                         if self.i >= n:
                             self.stop("unexpected EOF while parsing", self.line - 1)
                     else:
-                        if src[self.i] == " ":
-                            col += 1
-                            alt += 1
-                        elif src[self.i] == "\t":
-                            col = (col // 8 + 1) * 8
-                            alt += 1
-                        else:
-                            col = 0  # (a form feed restarts the count, as in CPython)
-                            alt = 0
-                        self.i += 1
+                        break
                 if self.i >= n:
                     break
                 c = src[self.i]
@@ -333,8 +344,9 @@ class Lexer:
                 alt = cont if cont > 0 else alt
                 if c == "\n" or c == "#" or c == "\r":
                     at = self.i
-                    while self.i < n and src[self.i] != "\n":
-                        self.i += 1
+                    self.i = src.find("\n", at)
+                    if self.i < 0:
+                        self.i = n
                     if c == "#" and diagnostics.pragma_like(src[at : self.i]):
                         self.pragmas.append(src[at : self.i].strip())
                         self.pragmalines.append(self.line)
@@ -362,31 +374,32 @@ class Lexer:
                 if alt != altindents[-1]:
                     self.stop(TABS, self.line)
                     break
-            elif c == "\n":
+            elif o == 10:
                 if len(opens) == 0:
                     self.add("nl", "")
                     bol = True
                 self.line += 1
                 self.i += 1
-            elif c == " " or c == "\t" or c == "\r" or c == "\f":
+            elif o == 32 or o == 9 or o == 13 or o == 12:
                 self.i += 1
-            elif c == "#":
+            elif o == 35:
                 at = self.i
-                while self.i < n and src[self.i] != "\n":
-                    self.i += 1
+                self.i = src.find("\n", at)
+                if self.i < 0:
+                    self.i = n
                 if diagnostics.pragma_like(src[at : self.i]):
                     self.pragmas.append(src[at : self.i].strip())
                     self.pragmalines.append(self.line)
-            elif c == "\\" and (src.startswith("\n", self.i + 1) or self.i + 1 == n):
+            elif o == 92 and (src.startswith("\n", self.i + 1) or self.i + 1 == n):
                 self.i += 2
                 self.line += 1
                 if self.i >= n and len(opens) == 0:
                     self.stop("unexpected EOF while parsing", self.line - 1)
-            elif (c >= "0" and c <= "9") or (c == "." and src[self.i + 1 : self.i + 2] >= "0" and src[self.i + 1 : self.i + 2] <= "9"):
+            elif (o >= 48 and o <= 57) or (o == 46 and src[self.i + 1 : self.i + 2] >= "0" and src[self.i + 1 : self.i + 2] <= "9"):
                 self.number()
-            elif c.isalpha() or c == "_" or ord(c) >= 128:
+            elif (o >= 97 and o <= 122) or (o >= 65 and o <= 90) or o == 95 or o >= 128:
                 self.word()
-            elif c == '"' or c == "'":
+            elif o == 34 or o == 39:
                 self.string("")
             else:
                 self.op()
@@ -539,17 +552,24 @@ class Lexer:
 
     def word(self) -> None:
         src = self.src
+        n = len(src)
         j = self.i
-        while j < len(src) and (src[j].isalnum() or src[j] == "_" or ord(src[j]) >= 128):
+        wide = False  # (a byte past ASCII: only such a word holds what the checks below look for)
+        while j < n:
+            o = ord(src[j])
+            if o >= 128:
+                wide = True
+            elif not ((o >= 97 and o <= 122) or (o >= 65 and o <= 90) or o == 95 or (o >= 48 and o <= 57)):
+                break
             j += 1
         w = src[self.i : j]
-        k = 0
+        k = 0 if wide else len(w)
         letter = False
         while k < len(w):
             # CPython's error for the first character no identifier may hold; a non-ASCII letter
             # is a Pystachy limitation
-            n = 1 if ord(w[k]) < 128 else utf8len(w, k)
-            cp = codepoint(w, k, n) if n > 1 else 0
+            m = 1 if ord(w[k]) < 128 else utf8len(w, k)
+            cp = codepoint(w, k, m) if m > 1 else 0
             if among(cp, NONPRINT):
                 self.bad(f"invalid non-printable character U+{cp:04X}", self.line)
                 return
@@ -559,16 +579,16 @@ class Lexer:
                 ch = "%c" % cp
                 self.bad(f"invalid character '{ch}' (U+{cp:04X})", self.line)
                 return
-            if n <= 0:
+            if m <= 0:
                 self.bad("(unicode error) " + utf8_error(w), self.line)  # (in a file declared UTF-8)
                 return
-            letter = letter or n != 1
-            k += n
+            letter = letter or m != 1
+            k += m
         if letter:
             self.stop("non-ASCII identifiers are not supported", self.line)
             return
         self.i = j
-        if j < len(src) and (src[j] == '"' or src[j] == "'") and w.lower() in PREFIXES:
+        if j < n and (src[j] == '"' or src[j] == "'") and w.lower() in PREFIXES:
             self.string(w.lower())
             return
         self.add(w if w in KEYWORDS else "id", w)
@@ -769,12 +789,12 @@ class Lexer:
             self.bad(msg, line)
 
     def op(self) -> None:
-        for o in OPS:
-            if self.src.startswith(o, self.i):
+        c = self.src[self.i]
+        for o in OPS_AT.get(c, NO_OPS):
+            if len(o) == 1 or self.src.startswith(o, self.i):
                 self.add(o, o)
                 self.i += len(o)
                 return
-        c = self.src[self.i]
         if c == "\\":
             self.stop("unexpected character after line continuation character", self.line)
         elif ord(c) < 32 or ord(c) == 127:

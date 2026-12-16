@@ -1,0 +1,9 @@
+getter
+getter
+done
+lookup f
+lookup f
+done
+callable getter
+True True False
+[exit 0]

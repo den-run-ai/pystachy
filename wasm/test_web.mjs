@@ -128,6 +128,17 @@ test("web compilation reports errors and refusals", async () => {
   await assert.rejects(mode.run(await mode.compile("print(1)\n"), { files: {} }), TypeError);
 });
 
+test("compilerStderr receives what the compiler writes, also when it succeeds", async () => {
+  const chunks = [];
+  const mode = createWebCodeMode({
+    runtime, compiler, library, compilerEnv: { PYSTACHY_TIMING: "1" }, compilerStderr: (b) => chunks.push(decoder.decode(b)),
+  });
+  assert.deepEqual(await captured(mode, "print(1)\n"), { status: 0, out: "1\n", err: "" });
+  const stages = chunks.join("").split("\n").filter((line) => line.startsWith("pystachy-timing\t")).map((line) => line.split("\t")[1]);
+  for (const stage of ["program.wasm.code", "program.wasm", "program.attempt"]) assert.ok(stages.includes(stage), stages.join(" "));
+  assert.throws(() => createWebCodeMode({ runtime, compiler, library, compilerStderr: "log" }), TypeError);
+});
+
 // A Chromium page that serves what wasm/build.sh web writes, cross-origin isolated if asked;
 // undefined (the test skipped) where Playwright is not installed.
 async function chromiumPage(t, isolated) {

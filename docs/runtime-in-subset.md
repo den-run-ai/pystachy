@@ -264,6 +264,13 @@ conservative scan sees it in a local as it sees a C pointer.
 | `static("name", n)`, `fn("pys_f")` | `n` words (1 to 65536, both literals) of `runtime.py`'s own storage, zero at the start, which every function naming it shares: C's `static I x[n]`, such as the sort's sentinel, the record of the sort running, the one str of each byte and the UTF-8 decoder's table. The collector does not scan it, so it holds no address or one that something else keeps alive; a function using one gets `I`. And the address of an exported function, for C code that calls it with its own signature, such as an unwind action (`pys_unwind_push`). |
 | `const("name", w, ...)` | Words of `runtime.py`'s own that nothing writes, 1 to 256 64-bit int literals, the same in every function naming them: C's `static const I x[]`, such as the sentinels of an emptied list. Its address is its identity: constants of the same words are not merged. A store there faults, in the machine and in `tools/rt_cpython`'s model, while a copy or fill of no bytes writes nothing. Reading one is no state, so it gives a function no `I`. |
 
+When adding or changing a static, update `SUBSET_STATICS` in
+[`tools/runtime_roots.py`](../tools/runtime_roots.py). `make check-runtime` compares the
+emitted word counts and direct users before inlining with that inventory. For `keep_u`,
+the current sort frame and the pending unwind action retain the undo record. The check
+requires the C root range for `unw` to remain scanned. Review the lifetime separately,
+including writes through aliases and the order of registration and removal.
+
 A word at any alignment is C's idiom: `cpy` of 8 bytes into `words(1)`, then `word`, which
 LLVM makes one load. The byte scans and the count of a str's code points read 8 or 32 bytes
 at a time so, as their C did.

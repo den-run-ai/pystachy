@@ -1,0 +1,18 @@
+list hook f
+read
+dict hook f
+read
+'Missing' object has no attribute 'f'
+'Pair' object has no attribute 'f'
+{'x': 1, 'y': 2} 1
+list hook __bool__
+list hook __bool__
+list hook __bool__
+False False True
+dict hook __bool__
+dict hook __bool__
+dict hook __bool__
+False False True
+'Missing' object has no attribute '__bool__'
+[1, 7]
+[exit 0]

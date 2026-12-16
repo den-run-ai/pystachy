@@ -233,17 +233,19 @@ def gen_lower_program(self) -> str:
     self.pipeline.begin("lower")
     phase = "runtime" if self.rtmode else "program"
     started = timing_start()
-    for fn in self.fns:
-        self.lower(fn)
+    # (lowering reads the finalized module, not the frontend: ir_module.py)
+    m = self.ir_module()
+    for fn in m.fns:
+        m.lower(fn)
         # its LLVM text is all that is left to print: its IR goes (its summary, IFn.fx, stays)
         fn.blocks = []
         fn.slots = []
         fn.loops = []
         fn.cold = {}
         fn.fa = {}
-    for op in ["eq", "cmp", "repr"] if not self.rtmode else []:
-        self.dispatch(op)  # (each program defines them: runtime.py calls them like runtime.c)
-    ir = self.lower_module()
+    for op in ["eq", "cmp", "repr"] if not m.rtmode else []:
+        m.dispatch(op)  # (each program defines them: runtime.py calls them like runtime.c)
+    ir = m.lower_module()
     timing_end(phase + ".lower", started)
     if not one_nums_intact():
         fail("internal error: an op changed the shared list of its number (one_num)", 0)

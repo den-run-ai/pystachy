@@ -352,7 +352,7 @@ class DeclinedHere(unittest.TestCase):
         import ast
         fields = {"ptypes", "dtypes", "dglob", "fglob"}
         setters = {"gen_set_param", "gen_set_fglob", "gen_set_pending", "gen_tried_back"}
-        builders = {"gen_declare_fn", "gen_class_fields", "gen_synth", "gen_adapter", "gen_adapter_ret",
+        builders = {"gen_declare_fn", "gen_class_fields", "gen_synth", "callable_adapter", "gen_adapter_ret",
                     "gen_dispatch_call", "gen_new_closure", "gen_specialize"}
         reads = {"get", "items", "keys", "values", "index", "copy", "count"}
         found = []
@@ -376,7 +376,8 @@ class DeclinedHere(unittest.TestCase):
         self.assertEqual(found, [])
 
     def test_corpus_declines_match_restarts(self):
-        for name in ["tests/programs/inference/dynany_cmp_alias_fields.py",
+        for name in ["tests/programs/classes/classvar_callable_defaults.py",
+                     "tests/programs/inference/dynany_cmp_alias_fields.py",
                      "tests/programs/inference/dynany_bytearray_eq_other.py",
                      "tests/programs/inference/dynany_class_construct_binding.py"]:
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:

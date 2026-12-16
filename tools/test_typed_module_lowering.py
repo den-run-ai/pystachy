@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from src.pystachy_compiler.gen import Gen
+from src.pystachy_compiler.ir_module import IRModule
 from src.pystachy_compiler.ir import Data, IFn, Ins, Val
 from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.loader import Loader
@@ -21,7 +22,7 @@ BACKENDS = {"lowering.py", "lower_module.py", "llvm_abi.py", "llvm_state.py", "s
 
 class ModuleLoweringTests(unittest.TestCase):
     def test_completed_functions_keep_one_output_chunk_without_rewriting_prior_output(self):
-        g = Gen()
+        g = Gen().ir_module()
         output = g.llvm.out
         output.append("; earlier output\n; preserved in order")
         expected = output.copy()
@@ -41,11 +42,11 @@ class ModuleLoweringTests(unittest.TestCase):
         extension = ["define ptr @PyInit_probe() {", "  ret ptr null", "}"]
         for mode in ("program", "runtime", "extension"):
             with self.subTest(mode=mode):
-                g = Gen()
+                g = Gen().ir_module()
                 g.rtmode = mode == "runtime"
                 g.ext = "probe" if mode == "extension" else ""
                 g.llvm.out = body.copy()
-                with patch.object(Gen, "pyext", return_value=extension):
+                with patch.object(IRModule, "pyext", return_value=extension):
                     llvm = g.lower_module()
                     self.assertEqual(g.lower_module(), llvm)
                 self.assertEqual(g.llvm.out, body)
@@ -82,9 +83,9 @@ class ModuleLoweringTests(unittest.TestCase):
                         self.assertIsNone(declaration.search(node.value),
                                           f"LLVM module template at {path.name}:{node.lineno}")
                     if isinstance(node, ast.Attribute) and node.attr == "llvm":
-                        # Gen constructs its backend owner; frontend operations cannot
-                        # read, mutate or pass that state to another stage.
-                        self.assertTrue(path.name == "gen.py" and isinstance(node.ctx, ast.Store),
+                        # The lowering boundary (IRModule) constructs its backend owner; frontend
+                        # operations cannot read, mutate or pass that state to another stage.
+                        self.assertTrue(path.name == "ir_module.py" and isinstance(node.ctx, ast.Store),
                                         f"backend state access at {path.name}:{node.lineno}")
 
     def test_frontend_records_native_globals_and_structured_constants(self):
