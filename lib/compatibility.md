@@ -1748,6 +1748,7 @@ decoding or newline translation:
   seek into a partial final buffer. A failed seek preserves the logical position.
   After a seek in append mode, `tell()` counts buffered bytes from that position
   until a flush appends them ([append test](../tests/programs/io/bfile_append_tell.py),
+  [append and truncate](../tests/programs/io/bfile_append_truncate.py),
   [truncate test](../tests/programs/io/bfile_truncate_read.py),
   [position test](../tests/programs/io/bfile_stdio_sync.py)).
   A `FileIO`'s `read(n)` is one read of the OS, which a pipe or a terminal may end short
@@ -1778,9 +1779,11 @@ and `typing.BinaryIO`. Deviations:
 - `open()` of a binary mode that the program computes (`open(p, mode)`) makes a text file here,
   whose open raises `NotImplementedError`, as the file's class must be known as the program
   compiles ([test](../tests/deviations/bfile_mode_computed.py)).
-- In a file opened `a+b`, a seek flushes pending writes to the end of the file.
-  CPython's `BufferedRandom` can seek inside its read buffer and see those
-  writes at their original positions until a flush appends them
+- In a file opened `a+b`, a seek or a switch back to reading can flush
+  pending writes to the end of the file, even for a zero-length read.
+  CPython's `BufferedRandom` can read or seek within its buffer and see
+  those writes at their original positions. The difference can affect the
+  read result, the position and the bytes appended by a later write
   ([test](../tests/deviations/bfile_append_buffer.py)).
 
 ### Path modules
