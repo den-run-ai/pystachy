@@ -2357,7 +2357,7 @@ I pys_vtuple_count(VTuple *t, I v, Str *d);
    compiler makes list[int], list[float] and list[bool] with pys_list_new_atomic, and a list's
    type never changes (lists are invariant, and only an empty result whose type is still open
    is typed later: its array is scanned). Growth, copies, slices, + and * make new arrays of
-   the kind of the arrays they copy (atomic_items), so a list keeps its kind for its lifetime,
+   the kind of the arrays they copy (pys_rt_atomic_items), so a list keeps its kind for its lifetime,
    and an emptied list keeps it in the sentinel it is left with.
    A scanned list made for at most INLINE_CAP items keeps them in its header's own object,
    right after the header (l->a == inline_items(l)): one 72-byte allocation instead of a 32-byte
@@ -2366,19 +2366,17 @@ I pys_vtuple_count(VTuple *t, I v, Str *d);
    the items to an array of their own and clears the inline ones. An emptied list is left the
    sentinel empty_inline, so that its next items go back inline. */
 #define INLINE_CAP 4                   /* the inline items' capacity, the least that any list has */
-static I empty_list[1];                /* valid even for zero-byte copies; distinct from sort's sentinel */
-static I empty_identity_int[1] = {1}, empty_identity_float[1] = {2}, empty_identity_big[1] = {3};
-static I empty_identity_optint[1] = {9}, empty_identity_optfloat[1] = {10};
-static I *empty_identity(I kind) {
-  if (kind & 8) return (kind & 3) == 1 ? empty_identity_optint : empty_identity_optfloat;
-  return (kind & 3) == 1 ? empty_identity_int : (kind & 3) == 2 ? empty_identity_float : empty_identity_big;
-}
-static I empty_atomic[1];              /* the same, for a list whose array was atomic */
-static I empty_inline[1];              /* and for one whose items were inline (scanned) */
+/* The sentinels of an emptied list and of its identity companion are runtime.py's constants
+   (pys_rt_empty_list, pys_rt_empty_atomic, pys_rt_empty_inline and pys_rt_empty_identity), which
+   nothing writes; tools/listprobe.c reads them through those */
+I *pys_rt_empty_list(void);
+I *pys_rt_empty_atomic(void);
+I *pys_rt_empty_inline(void);
+I *pys_rt_empty_identity(I kind);
 __attribute__((unused)) static I *inline_items(List *l) { return (I *)(l + 1); }   /* (runtime.py's list_inline; tools/listprobe.c checks them) */
-static int atomic_items(const I *a) {  /* is the item array a atomic? its kind, from the page map */
+static int heap_atomic(const I *a) {   /* is the item array a atomic? its kind, from the page map (runtime.py's
+                                          pys_rt_atomic_items asks this of an array that is not its sentinel) */
   uintptr_t w = (uintptr_t)a; Seg **m, *s;
-  if (a == empty_atomic) return 1;
   return w - gc_lo < gc_hi - gc_lo && (m = pmap[w >> 30]) && (s = m[w >> 12 & 0x3ffff]) && (s->k & 1);
 }
 void pys_list_empty(List *l);              /* detach an empty list's historical storage without allocating: runtime.py's */
@@ -2419,14 +2417,10 @@ static I list_box(I value, I kind) {
   }
   return (kind & 3) == BIGIDS ? 0 : (I)((kind & 3) == 1 ? pys_dyn_int(value) : pys_dyn_float(dbl(value)));
 }
-/* What runtime.py's list code takes from here (docs/runtime-in-subset.md): the sentinels' addresses,
-   an item array's kind from the page map, the opt-in test, and the companions' boxes. Each is
-   a call that the runtime's -O2 inlines, so that the code there is what it was here. */
-I *pys_rt_empty_list(void) { return empty_list; }
-I *pys_rt_empty_atomic(void) { return empty_atomic; }
-I *pys_rt_empty_inline(void) { return empty_inline; }
-I *pys_rt_empty_identity(I kind) { return empty_identity(kind); }
-I pys_rt_atomic_items(const I *a) { return atomic_items(a); }
+/* What runtime.py's list code takes from here (docs/runtime-in-subset.md): an item array's kind
+   from the page map, the opt-in test, and the companions' boxes. Each is a call that the
+   runtime's -O2 inlines, so that the code there is what it was here. */
+I pys_rt_heap_atomic(const I *a) { return heap_atomic(a); }
 I pys_rt_opt_in(void) { return opt_in(); }
 I pys_rt_list_box(I value, I kind) { return list_box(value, kind); }
 _Noreturn void pys_rt_oom(void) { oom(); }
@@ -5590,20 +5584,28 @@ static _Noreturn NOMERGE void uncaught(Exc *e) {   /* as pys_raise, pys_exit and
    walked again, as a forced unwind of a class of its own (PYS_SEEK), whose landing pads
    pys_personality notes and does not take: the first walk took none, so a frame where the second
    finds one is a handler that the first passed, which is reported with the number of frames to
-   it. That costs a walk per exception that nothing catches, as the program ends. Then the program
-   ends as it did. Only libgcc's walks are checked: LLVM's libunwind and the nongnu one
+   it. That costs a walk per exception that nothing catches, as the program ends. Which end a walk
+   came to is what its stop function saw, not what _Unwind_ForcedUnwind returns: libgcc tells the
+   stop function the stack ended (_UA_END_OF_STACK) exactly where it returns _URC_END_OF_STACK, and
+   returns _URC_FATAL_PHASE2_ERROR wherever else it comes back, but AArch64's libgcc 14 (GCC PR
+   target/114843) returns the low half of the exception's address instead, restoring its argument
+   registers on the way out (#1924). The reports give the value returned, as the reason. Then the
+   program ends as it did. Only libgcc's walks are checked: LLVM's libunwind and the nongnu one
    (libunwind.so.*, which serve the runtime's _Unwind_* calls where they are preloaded) return
    _URC_FATAL_PHASE2_ERROR at the stack's end too (the nongnu one, under lli, without telling the
    stop function that it ended). Nor are walks with musl, whose C library has almost no FDEs (each
    would end in its first frames), on macOS or in WebAssembly. */
 #define PYS_SEEK (PYS_EXC ^ 1)          /* a second walk's exception_class (uw_passed) */
 #if defined(__linux__) && defined(__LP64__) && defined(__GLIBC__)
-static struct { uintptr_t ip, cfa, inner, last, bad, pad, padcfa; I n, passed, padn; int line; } uw;
+static struct { uintptr_t ip, cfa, inner, last, bad, pad, padcfa; I n, passed, padn; int line, ended; } uw;
    /* where a walk ended, the frame before (a second walk's) and frames; the first's last frame and
-      frames; where pys_personality could not read an LSDA, at which line; where PYS_SEEK found a pad */
-static void uw_begin(void) { uw.ip = uw.cfa = uw.last = uw.bad = 0; uw.passed = 0; uw.line = 0; }
+      frames; where pys_personality could not read an LSDA, at which line; where PYS_SEEK found a pad;
+      whether the stop function saw the walk end */
+static void uw_begin(void) { uw.ip = uw.cfa = uw.last = uw.bad = 0; uw.passed = 0; uw.line = uw.ended = 0; }
 static void uw_pass(struct _Unwind_Context *ctx) { uw.last = _Unwind_GetIP(ctx); uw.passed++; }
-__attribute__((noinline, cold)) static void uw_end(struct _Unwind_Context *ctx) { uw.ip = _Unwind_GetIP(ctx); uw.cfa = _Unwind_GetCFA(ctx); }
+__attribute__((noinline, cold)) static void uw_end(struct _Unwind_Context *ctx) {
+  uw.ip = _Unwind_GetIP(ctx); uw.cfa = _Unwind_GetCFA(ctx); uw.ended = 1;
+}
 static _Unwind_Reason_Code uw_refused(struct _Unwind_Context *ctx, int line, _Unwind_Reason_Code r) {
   uw.bad = _Unwind_GetIP(ctx); uw.line = line;   /* (pys_personality cannot read ctx's LSDA) */
   return r;
@@ -5619,7 +5621,9 @@ static _Unwind_Reason_Code uw_walk(struct _Unwind_Context *ctx, void *arg) {   /
 static _Unwind_Reason_Code uw_seek(int v, _Unwind_Action a, _Unwind_Exception_Class c, struct _Unwind_Exception *ue,
                                    struct _Unwind_Context *ctx, void *arg) {   /* each frame of a PYS_SEEK walk */
   (void)v; (void)c; (void)ue;
-  return a & _UA_END_OF_STACK ? _URC_NO_REASON : uw_walk(ctx, arg);   /* (as the first walk counts them) */
+  if (!(a & _UA_END_OF_STACK)) return uw_walk(ctx, arg);   /* (as the first walk counts them) */
+  uw.ended = 1;
+  return _URC_NO_REASON;
 }
 typedef struct { uintptr_t ip; const char *name; uintptr_t base; } UwObj;
 static int uw_obj(struct dl_phdr_info *o, size_t size, void *arg) {   /* the loaded object a segment of which holds ip */
@@ -5661,7 +5665,7 @@ __attribute__((noinline, cold)) static void uw_failed(_Unwind_Reason_Code r);
 __attribute__((noinline, cold)) static void uw_passed(Exc *e);
 static void uw_check(Exc *e, _Unwind_Reason_Code r) {   /* after a forced unwind that came back */
   if (!uw_libgcc()) return;
-  if (r != _URC_END_OF_STACK) uw_failed(r);
+  if (!uw.ended) uw_failed(r);         /* (_URC_FATAL_PHASE2_ERROR, where libgcc returns it) */
   else if (uw.ip) uw_stopped(r);
   else uw_passed(e);                   /* (at the stack's end, IP 0: nothing should catch the exception) */
 }
@@ -5691,7 +5695,7 @@ static void uw_failed(_Unwind_Reason_Code r) {
 static void uw_passed(Exc *e) {
   unsigned long long passed = uw.passed;
   char at[640];
-  uw.ip = uw.inner = uw.pad = 0; uw.n = 0;
+  uw.ip = uw.inner = uw.pad = 0; uw.n = 0; uw.ended = 0;
   e->ue.exception_class = PYS_SEEK;
   _Unwind_Reason_Code r = _Unwind_ForcedUnwind(&e->ue, uw_seek, 0);   /* (takes no pad: comes back) */
   e->ue.exception_class = PYS_EXC;
@@ -5700,7 +5704,7 @@ static void uw_passed(Exc *e) {
     fprintf(stderr, "pystachy: internal error: an exception's unwinding reached the stack's end after %llu frames, "
             "past a handler: a second walk finds a landing pad for it %llu frames in, at %s, CFA %#llx (#1924)\n",
             passed, (unsigned long long)uw.padn, at, (unsigned long long)uw.padcfa);
-  } else if (r != _URC_END_OF_STACK) {
+  } else if (!uw.ended) {
     uw_place(at, sizeof at, uw.ip);
     fprintf(stderr, "pystachy: internal error: an exception's unwinding reached the stack's end after %llu frames, "
             "but a second walk failed (reason %d) after %llu frames, the last at %s (#1924)\n",
