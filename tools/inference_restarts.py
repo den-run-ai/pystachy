@@ -153,9 +153,9 @@ def observe(compile_it):
     err = Gen.err
     load = driver.Loader.program
 
-    def observed_err(gen, msg):
+    def observed_err(gen, msg, marks=None):
         try:
-            return err(gen, msg)
+            return err(gen, msg, marks)
         except diagnostics.Rejoin as retry:
             # (named only if this very exception ends the attempt: dynamic.py catches some)
             error[:] = [retry, diagnostics.where(gen.line), msg]

@@ -178,6 +178,16 @@ launches.
 They use deterministic operation or allocation limits where possible; shared CI runners do
 not gate on benchmark speed.
 
+On Linux, `python3 tools/jit_unwind_stress.py --rounds 16` replays the three programs
+from [#1924](https://github.com/den-run-ai/pystachy/issues/1924) under LLJIT, each in 16
+fresh processes and 16 more with program GC stress. It disables the program cache,
+checks that the JIT runner generated code and compares stdout, exit status and all
+non-timing stderr with the CPython recordings. CI runs this after `opt-off-1` on x86-64
+and ARM64 with normal optimizations. Code PRs run two rounds after `safety-1` on x86-64.
+The log gives failures per program and GC setting and the first mismatch for each.
+The simulated unwinder failures in `tools/test_unwind_stop.py` run in Lint on x86-64
+and after `opt-off-2` on ARM64.
+
 `make python-int-gate` enforces the reviewed promoting-int compatibility baseline across
 `tests/programs/`: a fresh pinned-CPython oracle and both JIT and AOT for each entry module
 with `# pystachy: python-int`. Its manifest, `tools/python_int_optin_exceptions.json`, names
@@ -408,9 +418,9 @@ it lists more.
 The [Coverage workflow](../.github/workflows/coverage.yml) runs both measurements daily and on
 demand, and on pushes to `main` that change its setup or the suites' runners. PRs do not launch
 this exhaustive matrix; run it manually on a PR branch when coverage detail is needed.
-The compiler's coverage runs in eighteen parallel jobs (the corpus in sixteen shards, the FFI and IR
-suites in one, the runtime-cache and unit suites in another) and the runtime's in seven (the
-corpus in six shards and the FFI suite), following one verified compiler producer; a report job
+The compiler's coverage runs in twenty parallel jobs (the corpus in sixteen shards, and the FFI,
+IR, runtime-cache and unit suites in one each) and the runtime's in seven
+(the corpus in six shards and the FFI suite), following one verified compiler producer; a report job
 for each combines its parts. As for CI's groups, each job targets under ten minutes of work
 within a 15-minute limit. A hosted shard's work varies about 1.7 times with the runner: at ten
 shards, one to three of them reached the limit in most runs, so the corpus has sixteen. Each corpus

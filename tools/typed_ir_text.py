@@ -25,7 +25,7 @@ module or functions alone. A module gives its attributes on its `module` line, a
 give their fields, the first its text's version (TEXT_VERSION), its declarations, one a line,
 before its `}`, and then its functions:
 
-    module version=3 complete opts=[fieldtbaa tupleret] exceptions {
+    module version=4 complete opts=[fieldtbaa tupleret] exceptions {
       class Both base=Storage roles=[Reader] tag=1 fields=[" class":int value:int " Storage.0":bool " Storage.box.0":dyn] flags=[value:2] boxes=[value:3]
       class Reader overlaps=[Storage] tag=2 fields=[" class":int]
       dyntype @dt.Both kind=obj cls=1 flags=[role] base=@dt.Storage role=@dt.Reader payload=Both
@@ -55,8 +55,8 @@ The other declarations, and the module's and each function's attributes (MODULE_
 FUNCTION_ATTRIBUTES), hold the rest of what LLVM lowering reads (Gen.lower_program, its
 gen_lower and gen_lower_module): a typed-after snapshot's lowering record, which
 lowering_state takes from the code generator once finalize_program has run (docs/typed-ir.md
-lists them by what lowering reads). A class also says whether it is a class template, the
-builtin exception class it derives from and its module; then come the holes' types (by number,
+lists them by what lowering reads). A class also says whether it is a class template or an
+interface (a Protocol class, Gen.ifaces: neither has a struct of its own), the builtin exception class it derives from and its module; then come the holes' types (by number,
 from 1), globals, GC roots, module data (ir.Data), runtime functions and data, extern plans
 (lower_module.ExternDecl), the key kinds of holes' dicts and sets, in the compiler's order,
 where the module has LLVM line tables (debuglines), the program's files (diagnostics.FILES, by
@@ -136,7 +136,7 @@ operand's class's struct, of that member's declared type. They are verified with
 its other tables that the verifier reads too (gen_for, verifier_state). A function list declares no class, and each hole it names has its own op's type.
 """
 import argparse
-from contextlib import redirect_stderr
+from contextlib import contextmanager, redirect_stderr
 import copy
 from io import StringIO
 import json
@@ -149,11 +149,11 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# The version of the text form, a module's first attribute (version=3): what a module text means
+# The version of the text form, a module's first attribute (version=4): what a module text means
 # changes only with it, so that a reader of module texts other than this one (the WebAssembly
 # emitter, wasm/tir_wasm.py) can tell a text it was not written for. parse refuses another
 # version; test_typed_ir_text.py's golden module holds the form, and changing that changes this.
-TEXT_VERSION = 3
+TEXT_VERSION = 4
 # runtime.c's DynType kinds (its DK_* enum, in order: a kind is its index) and flags (DF_*), by
 # the names a dyntype declaration writes them with (kind=obj, flags=[eq hash])
 DYN_KINDS = ("none", "bool", "int", "float", "str", "list", "dict", "tuple", "obj", "func", "iter", "gen", "type", "set", "fset")
@@ -176,7 +176,7 @@ LOOP_LISTS = ("tests", "indices")
 DECLARATIONS = {
     "class": ("classes", "", (("base", "atom", ""), ("roles", "list", []), ("overlaps", "list", []),
                               ("tag", "int", 0), ("fields", "typed", []), ("flags", "indexed", {}),
-                              ("boxes", "indexed", {}), ("template", "flag", False), ("exception", "atom", ""),
+                              ("boxes", "indexed", {}), ("template", "flag", False), ("interface", "flag", False), ("exception", "atom", ""),
                               ("module", "atom", ""), ("origin", "atom", ""), ("excsecond", "atom", ""),
                               ("builtin", "atom", ""), ("excluded", "flag", False), ("bad", "atom", ""))),
     "dyntype": ("dynamic_types", "symbol", (("kind", "dynkind", None), ("cls", "int", None), ("flags", "dynflags", 0),
@@ -992,7 +992,7 @@ def module_from_snapshot(snapshot):
         record = {key: c[key] for key in c if key != "tagged"}
         record.update(roles=list(c["roles"]), overlaps=list(c["overlaps"]), fields=[dict(f) for f in c["fields"]],
                       flags=dict(c["flags"]), boxes=dict(c["boxes"]))
-        record.update(extra.get(name, {"template": False, "exception": "", "module": "", "tag": numbered.get(name, 0), "origin": "",
+        record.update(extra.get(name, {"template": False, "interface": False, "exception": "", "module": "", "tag": numbered.get(name, 0), "origin": "",
                                        "excsecond": "", "builtin": "", "excluded": False, "bad": ""}))
         require((record["tag"] != 0) == c["tagged"], f"class {name}: the lowering record's tag {record['tag']} and the snapshot disagree")
         records[name] = record
@@ -1354,7 +1354,7 @@ def lowering_state(gen):
     return {
         "attributes": attributes,
         "class_order": list(gen.classes),
-        "classes": {name: {"template": name in gen.tmpl, "exception": ci.exc, "module": ci.mod, "tag": ci.tag, "origin": ci.origin,
+        "classes": {name: {"template": name in gen.tmpl, "interface": name in gen.ifaces, "exception": ci.exc, "module": ci.mod, "tag": ci.tag, "origin": ci.origin,
                            "excsecond": ci.excsecond, "builtin": builtin_text(gen, name), "excluded": ci.excluded, "bad": ci.bad}
                     for name, ci in gen.classes.items()},
         "source_files": [{"number": str(k), "path": path} for k, path in enumerate(diagnostics.FILES)] if gen.source_lines.enabled else [],
@@ -1398,6 +1398,7 @@ def gen_for_module(module):
     require(not problems, "cannot compile the module: " + "; ".join(problems))
     ir, specs, symbols, syntax, utils = compiler()
     from src.pystachy_compiler.gen import Gen
+    from src.pystachy_compiler.interfaces import Iface
     from src.pystachy_compiler.lower_module import ExternDecl, extension_entries
     from src.pystachy_compiler.source_lines import SourceLines
     a = module["attributes"]
@@ -1423,6 +1424,8 @@ def gen_for_module(module):
     for name, c in module["classes"].items():
         if c["template"]:
             g.tmpl[name] = True
+        if c["interface"]:
+            g.ifaces[name] = Iface(name)  # (lowering asks only whether a class is one)
     g.classes.update(infos)
     require([h["number"] for h in module["holes"]] == [str(k) for k in range(1, len(module["holes"]) + 1)],
             "holes are numbered from 1, in order")
@@ -1498,14 +1501,14 @@ def gen_for_module(module):
     return g
 
 
-def compile_module(module):
-    """The LLVM module that the compiler's own lowering (Gen.lower_program) prints for a module
-    record, with the program's opt-ins (dynamic Any, promoting ints) set as it reads them, once
-    the compiler's verifier (PYSTACHY_IRCHECK=1's Gen.verify, as finalize_program leaves the
-    program: after eh_ir, where the module has exceptions) accepts each of its functions."""
+@contextmanager
+def module_settings(module):
+    """Verify and lower a module using its own opt-ins and source files."""
+    if module is None:
+        yield
+        return
     compiler()
     from src.pystachy_compiler import diagnostics
-    g = gen_for_module(module)
     a = module["attributes"]
     saved = (dict(diagnostics.DYNFILES), dict(diagnostics.INTFILES), list(diagnostics.FILES))
     diagnostics.FILES[:] = [x["path"] for x in module["source_files"]]  # (the files its line tables name)
@@ -1515,10 +1518,26 @@ def compile_module(module):
         diagnostics.DYNFILES[0] = True
     if a["promoting"]:
         diagnostics.INTFILES[0] = True
+    try:
+        yield
+    finally:
+        diagnostics.DYNFILES.clear()
+        diagnostics.DYNFILES.update(saved[0])
+        diagnostics.INTFILES.clear()
+        diagnostics.INTFILES.update(saved[1])
+        diagnostics.FILES[:] = saved[2]
+
+
+def compile_module(module):
+    """The LLVM module that the compiler's own lowering (Gen.lower_program) prints for a module
+    record, with the program's opt-ins (dynamic Any, promoting ints) set as it reads them, once
+    the compiler's verifier (PYSTACHY_IRCHECK=1's Gen.verify, as finalize_program leaves the
+    program: after eh_ir, where the module has exceptions) accepts each of its functions."""
+    g = gen_for_module(module)
     errors = StringIO()
     stage = "verification"
     try:
-        with redirect_stderr(errors):
+        with module_settings(module), redirect_stderr(errors):
             # (the verifier reports a function's first error as bad IR and exits)
             for fn in g.fns:
                 g.verify(fn, g.eh)
@@ -1533,12 +1552,6 @@ def compile_module(module):
     except (KeyError, IndexError, ValueError, AttributeError) as error:
         # (a module whose declarations do not hold what its functions name)
         raise TextError(f"{stage} failed: {type(error).__name__}: {error}") from None
-    finally:
-        diagnostics.DYNFILES.clear()
-        diagnostics.DYNFILES.update(saved[0])
-        diagnostics.INTFILES.clear()
-        diagnostics.INTFILES.update(saved[1])
-        diagnostics.FILES[:] = saved[2]
     sys.stderr.write(errors.getvalue())
     return lowered
 
@@ -1573,13 +1586,18 @@ def verify_errors(text, eh=False):
     """Why the functions of a text do not verify as their expected errors say, or []. A module's
     are verified with its classes and holes, and with its functions, which their calls may call."""
     parsed = parse(text)
-    records = parsed["functions"] if isinstance(parsed, dict) else parsed
-    classes = class_infos(parsed) if isinstance(parsed, dict) else {}
-    functions = [to_ifn(r) for r in records] if isinstance(parsed, dict) else []
-    holes = [""] + [h["type"] for h in parsed["holes"]] if isinstance(parsed, dict) else None
     module = parsed if isinstance(parsed, dict) else None
+    records = module["functions"] if module is not None else parsed
+    with module_settings(module):
+        return verify_records(module, records, expectations(text), eh)
+
+
+def verify_records(module, records, expected_errors, eh):
+    classes = class_infos(module) if module is not None else {}
+    functions = [to_ifn(r) for r in records] if module is not None else []
+    holes = [""] + [h["type"] for h in module["holes"]] if module is not None else None
     problems = []
-    for record, expected in zip(records, expectations(text), strict=True):
+    for record, expected in zip(records, expected_errors, strict=True):
         name = record["symbol"]
         if len(expected) > 1:
             problems.append(f"{name}: expects {len(expected)} errors, where the verifier reports its first alone")

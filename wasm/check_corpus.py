@@ -11,11 +11,12 @@ the direct emitter refused one in wasm-tir mode (the route that WASM_TIR_LOG rec
 --routes reads for --log): tests/run.sh then builds it through LLVM, which code mode lacks.
 Entries whose programs now match are listed, and the exit status stays 0, so a fix can land
 before its entry goes. Exits 2 when the list is malformed or names a program the corpus lacks,
-or when there is no report.
+or when the report or required wasm-tir routes are incomplete or inconsistent.
 """
 import argparse
 import glob
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -27,7 +28,8 @@ MODES = ("wasm", "wasm-tir")
 REASONS = ("errno", "dev-full", "process", "descriptors", "enosys", "signal", "select", "thread",
            "closed-stdio", "gc", "libm", "platform", "unexplained")
 FAIL = re.compile(r"^FAIL (\S+) \((\S+)\)$")
-REFUSED = re.compile(r"^(\S+) refused: (.*)$")
+SUMMARY = re.compile(r"([0-9]+) passed, ([0-9]+) failed")
+ROUTE = re.compile(r"(\S+) (?:emitted|refused: (\S.*))")
 
 
 def known(text: str) -> dict:
@@ -48,17 +50,73 @@ def known(text: str) -> dict:
     return out
 
 
-def failures(report: str) -> set:
-    # the (program, mode) pairs that a tests/run.sh report names as failed
-    return {(m[1], m[2]) for m in map(FAIL.match, report.split("\n")) if m}
+def failures(report: str, names: set, modes: list, status: int | None = None) -> dict:
+    # tests/run.sh prints a failure per difference, then counts all modes and one
+    # extra compiler check for each syntax_* program. A missing worker result,
+    # import setup failure or other diagnostic cannot be a known difference.
+    checks = {(name, mode) for name in names for mode in modes}
+    checks.update((name, "check") for name in names if name.startswith("syntax_"))
+    lines = report.splitlines()
+    failed = {}
+    current = None
+    for index, line in enumerate(lines):
+        if line.startswith("FAIL"):
+            match = FAIL.fullmatch(line)
+            if not match or match.groups() not in checks or match.groups() in failed:
+                raise ValueError(f"invalid or duplicate result: {line}")
+            current = match.groups()
+            failed[current] = None
+        elif line == "  build's stderr:":
+            if current is None or failed[current] is not None or index + 1 >= len(lines):
+                raise ValueError("unmatched build diagnostic")
+            failed[current] = lines[index + 1]
+    if len(lines) < 2 or lines[-2] != f"selected {len(names)} cases" or not SUMMARY.fullmatch(lines[-1]):
+        raise ValueError(f"expected tests/run.sh summary for {len(names)} selected cases")
+    if any(line.startswith("selected ") or SUMMARY.fullmatch(line) for line in lines[:-2]):
+        raise ValueError("multiple tests/run.sh summaries")
+    expected = f"{len(checks) - len(failed)} passed, {len(failed)} failed"
+    if lines[-1] != expected:
+        raise ValueError(f"expected {expected}, got {lines[-1]}")
+    if status is not None and status != (1 if failed else 0):
+        raise ValueError(f"tests/run.sh exited {status} with {len(failed)} reported failures")
+    return failed
 
 
-def refusals(routes: str) -> list:
-    # the (program, reason) pairs that a WASM_TIR_LOG names as refused by the direct emitter
-    return sorted((m[1], m[2]) for m in map(REFUSED.match, routes.split("\n")) if m)
+def eligible(programs: list, modes: list, expected: dict, failed: dict) -> list:
+    # The native-only platform fixture fails in the frontend, before the
+    # emitter can record a route. No other known difference excuses a build error.
+    paths = {Path(p).stem: p for p in programs}
+    selected = set(programs) if "wasm-tir" in modes else set()
+    for (name, mode), diagnostic in failed.items():
+        reason = expected.get((name, mode))
+        if reason == "platform":
+            source = re.escape(paths[name])
+            if not re.match(rf"{source}:[0-9]+: error: module 'missing_platform_module' is not supported", diagnostic or ""):
+                raise ValueError(f"missing platform rejection for {name} ({mode})")
+            if mode == "wasm-tir":
+                selected.remove(paths[name])
+        elif reason and diagnostic is not None:
+            raise ValueError(f"unexpected build failure for {name} ({mode}): {diagnostic}")
+    return sorted(selected)
 
 
-def compare(expected: dict, failed: set, names: set, modes: list) -> tuple:
+def refusals(routes: str, programs: list) -> list:
+    # The route log is shared by parallel builds, so only the order may vary.
+    missing = set(programs)
+    refused = []
+    for line in routes.splitlines():
+        match = ROUTE.fullmatch(line)
+        if not match or match[1] not in missing:
+            raise ValueError(f"invalid, unexpected or duplicate route: {line}")
+        missing.remove(match[1])
+        if match[2]:
+            refused.append(match.groups())
+    if missing:
+        raise ValueError(f"missing {len(missing)} wasm-tir routes, including {min(missing)}")
+    return sorted(refused)
+
+
+def compare(expected: dict, failed: dict, names: set, modes: list) -> tuple:
     # (failures the list lacks, entries of the programs and modes run that no longer fail)
     unexpected = sorted(f for f in failed if f not in expected)
     fixed = sorted(k for k in expected if k[0] in names and k[1] in modes and k not in failed)
@@ -80,57 +138,54 @@ def main() -> int:
     ap.add_argument("--compiler", default="./pystachy")
     ap.add_argument("--modes", default=" ".join(MODES))
     ap.add_argument("--log", help="a tests/run.sh report of these programs and modes")
-    ap.add_argument("--routes", help="with --log, the WASM_TIR_LOG of the same run")
+    ap.add_argument("--routes", help="the same run's WASM_TIR_LOG, required with --log for wasm-tir")
     ap.add_argument("--shard", help="I/N: the programs of tools/shard_cases.sh's shard I of N")
     ap.add_argument("programs", nargs="*")
     args = ap.parse_args()
     modes = args.modes.split()
-    if not modes or any(m not in MODES for m in modes):
-        ap.error(f"--modes takes {' and '.join(MODES)}")
+    if not modes or len(set(modes)) != len(modes) or any(m not in MODES for m in modes):
+        ap.error(f"--modes takes {' and '.join(MODES)}, each at most once")
     if args.shard and args.programs:
         ap.error("--shard takes no programs")
     if args.routes and not args.log:
         ap.error("--routes reads the route log of the run that --log names")
+    if args.log and "wasm-tir" in modes and not args.routes:
+        ap.error("--log requires --routes in wasm-tir mode")
     try:
-        programs = args.programs or (shard(args.shard) if args.shard else corpus())
-    except subprocess.CalledProcessError:
-        return 2
-    try:
-        expected = known(open(KNOWN, encoding="utf-8").read())
-    except ValueError as e:
+        all_programs = corpus()
+        programs = args.programs or (shard(args.shard) if args.shard else all_programs)
+        programs = [p.removeprefix("./") for p in programs]
+        names = {Path(p).stem for p in programs}
+        if not programs or len(names) != len(programs) or not set(programs).issubset(all_programs):
+            raise ValueError("expected distinct tests/programs/AREA/*.py cases")
+        expected = known(Path(KNOWN).read_text(encoding="utf-8"))
+        missing = sorted({k[0] for k in expected} - {Path(p).stem for p in all_programs})
+        if missing:
+            raise ValueError(f"known_differences.txt names programs the corpus lacks: {' '.join(missing)}")
+        status = None
+        if args.log:
+            report = Path(args.log).read_text(encoding="utf-8", errors="replace")
+            routes = Path(args.routes).read_text(encoding="utf-8") if args.routes else ""
+        else:
+            with tempfile.TemporaryDirectory() as d:
+                log = Path(d, "routes")
+                log.touch()
+                run = subprocess.run(["sh", "tests/run.sh", args.compiler, " ".join(modes)] + programs, cwd=ROOT,
+                                     env=dict(os.environ, WASM_TIR_LOG=str(log)), stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, text=True, errors="replace")
+                status, report = run.returncode, run.stdout
+                sys.stdout.write(report)
+                routes = log.read_text(encoding="utf-8")
+        failed = failures(report, names, modes, status)
+        refused = refusals(routes, eligible(programs, modes, expected, failed))
+    except (OSError, ValueError, subprocess.CalledProcessError) as e:
         print(f"check_corpus: {e}", file=sys.stderr)
         return 2
-    everything = {os.path.basename(p)[:-3] for p in corpus()}
-    missing = sorted({k[0] for k in expected} - everything)
-    if missing:
-        print(f"check_corpus: known_differences.txt names programs the corpus lacks: {' '.join(missing)}", file=sys.stderr)
-        return 2
-    routes = ""
-    if args.log:
-        report = open(args.log, encoding="utf-8", errors="replace").read()
-        if args.routes:
-            routes = open(args.routes, encoding="utf-8", errors="replace").read()
-    else:
-        with tempfile.TemporaryDirectory() as d:
-            log = os.path.join(d, "routes")
-            with open(log, "w"):
-                pass
-            run = subprocess.run(["sh", "tests/run.sh", args.compiler, " ".join(modes)] + programs, cwd=ROOT,
-                                 env=dict(os.environ, WASM_TIR_LOG=log), stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, text=True, errors="replace")
-            routes = open(log, encoding="utf-8", errors="replace").read()
-        report = run.stdout
-        sys.stdout.write(report)
-    if not re.search(r"^selected \d+ cases$", report, re.MULTILINE):
-        print("check_corpus: no tests/run.sh report", file=sys.stderr)
-        return 2
-    names = {os.path.basename(p)[:-3] for p in programs}
-    unexpected, fixed = compare(expected, failures(report), names, modes)
+    unexpected, fixed = compare(expected, failed, names, modes)
     for name, mode in fixed:
         print(f"now matches CPython: {name} ({mode}); remove its entry from wasm/known_differences.txt")
     for name, mode in unexpected:
         print(f"unexpected difference: {name} ({mode})")
-    refused = refusals(routes)
     for program, reason in refused:
         print(f"refused by the direct emitter: {program}: {reason}")
     print(f"check_corpus: {len(unexpected)} unexpected, {len(fixed)} listed now match, {len(refused)} refused")

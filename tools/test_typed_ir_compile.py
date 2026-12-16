@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -43,6 +44,7 @@ SAMPLE = {
     "tests/programs/classes/dataclass_hash_keys.py": {"hashed", "objects"},
     "tests/ffi/c_ctypes_bytes.py": {"externs"},
     "tests/programs/classes/builtin_list_as_param.py": {"builtins"},
+    "tests/programs/classes/protocol_append.py": {"interfaces"},
 }
 
 
@@ -55,6 +57,7 @@ def features(module):
     found = {
         "classes": any(c["fields"] and not c["template"] for c in module["classes"].values()),
         "templates": any(c["template"] for c in module["classes"].values()),
+        "interfaces": any(c["interface"] for c in module["classes"].values()),
         "methods": any(f["class"] != "" for f in attributes),
         "closures": "icall" in ops,
         "generators": any(r["coroutine"] for r in module["functions"]),
@@ -110,7 +113,7 @@ class RoundTripTests(unittest.TestCase):
                 found = features(parsed)
                 self.assertLessEqual(expected, found)
                 covered |= found
-        self.assertEqual(covered, {"classes", "templates", "methods", "closures", "generators", "drops", "exceptions", "unions",
+        self.assertEqual(covered, {"classes", "templates", "interfaces", "methods", "closures", "generators", "drops", "exceptions", "unions",
                                    "dynamic", "promoting", "protocol", "tupleret", "closed", "constants", "keykinds", "built",
                                    "descriptors", "objects", "hashed", "externs", "builtins"})
 
@@ -309,7 +312,7 @@ class RoundTripTests(unittest.TestCase):
         # (a module written by hand declares none of lowering's state: a module's functions alone
         # print, but do not compile)
         with self.assertRaisesRegex(text.TextError, "does not declare the state that lowering reads"):
-            text.compile_module(text.parse_module("module version=3 {\n}\n"))
+            text.compile_module(text.parse_module("module version=4 {\n}\n"))
         # (a snapshot of some functions, --function, compiles none of them)
         report, snapshot, _ = self.inspections["tests/programs/exceptions/exc_as_rebind.py"]
         some = dict(snapshot, functions=snapshot["functions"][:1])
@@ -327,10 +330,72 @@ class RoundTripTests(unittest.TestCase):
                     text.compile_module(changed)
 
 
+class LocalDefinitionTests(unittest.TestCase):
+    # The flag shares the local's number. The omitted None parameter still occupies position 0.
+    MODULE = """module version=4 complete {
+}
+function @read(nothing: None, x: int) -> int {
+  %z.1 = slot name=z : int
+  %z.def.1 = slot name=z kind=1 : bool
+entry:
+  ret(int %a1)
+}
+function @main.init() -> None {
+entry:
+  ret.none
+}
+"""
+
+    def test_verifier_and_compiler_reject_undefined_parameters_and_duplicate_slots(self):
+        for old, new, message in (
+                ("%a1", "%a2", "parameter %a2"),
+                ("%a1", "%a0", "parameter %a0"),
+                ("%a1", "%a01", "parameter %a01"),
+                ("ret(int %a1)", "mem.store(&dyn %idret, dyn null)\n  ret(int %a1)", "parameter %idret"),
+                ("ret(int %a1)", "mem.store(&dyn null, dyn %aid1)\n  ret(int %a1)", "parameter %aid1"),
+                ("%z.def.1 = slot name=z kind=1 : bool", "%z.1 = slot name=z : int", "slot %z.1")):
+            with self.subTest(new=new):
+                changed = self.MODULE.replace(old, new)
+                problems = text.verify_errors(changed)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn(message, problems[0])
+                with self.assertRaisesRegex(text.TextError, "does not verify: .*" + re.escape(message)):
+                    text.compile_module(text.parse_module(changed))
+
+    def test_distinct_slots_and_passed_parameters_verify(self):
+        self.assertEqual(text.verify_errors(self.MODULE), [])
+        llvm = text.compile_module(text.parse_module(self.MODULE))
+        self.assertIn("ret i64 %a1", llvm)
+        self.assertIn("%z.1 = alloca i64", llvm)
+        self.assertIn("%z.def.1 = alloca i1", llvm)
+
+    def test_llvm_accepts_the_verified_function(self):
+        from src.pystachy_compiler.driver import llvm_dir
+        assembler = shutil.which("llvm-as", path=llvm_dir() or None)
+        if not assembler:
+            self.skipTest("LLVM assembly requires llvm-as")
+        llvm = text.compile_module(text.parse_module(self.MODULE))
+        result = subprocess.run([assembler, "-o", os.devnull, "-"], input=llvm.encode("latin-1"),
+                                capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_identity_parameters_follow_the_modules_dynamic_abi(self):
+        module = self.MODULE.replace("complete", "complete dynamic").replace(
+            "  ret(int %a1)", "  mem.store(&dyn %idret, dyn %aid1)\n  ret(int %a1)")
+        self.assertEqual(text.verify_errors(module), [])
+        llvm = text.compile_module(text.parse_module(module))
+        self.assertIn("ptr %aid1, ptr %idret", llvm)
+        for source in (module.replace(" dynamic", ""), module.replace(" -> int {", " -> int export {")):
+            with self.subTest(source=source):
+                problems = text.verify_errors(source)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn("parameter %idret", problems[0])
+
+
 class LoweringTextTests(unittest.TestCase):
     """The declarations and attributes that hold lowering's state print and read back."""
 
-    MODULE = """module version=3 complete opts=[fieldtbaa tupleret] exceptions protocol dynamic promoting extension=fast debuglines directory=/work plain=[gen[int]] objects=[Point:0 "odd name":1] compared=[Point] hashed=[Point] unequal=[Point] crossed=["odd name"] unions=[int:1 str:2 Point:3] globaltypes=[p:Point n:int] recursive=[Tree:list[rec[Tree]]] excclasses=[Box] {
+    MODULE = """module version=4 complete opts=[fieldtbaa tupleret] exceptions protocol dynamic promoting extension=fast debuglines directory=/work plain=[gen[int]] objects=[Point:0 "odd name":1] compared=[Point] hashed=[Point] unequal=[Point] crossed=["odd name"] unions=[int:1 str:2 Point:3] globaltypes=[p:Point n:int] recursive=[Tree:list[rec[Tree]]] excclasses=[Box] {
   class Point tag=1 fields=[" class":int x:int] module=m origin=Box
   class Box template exception=ValueError excsecond=OSError
   class "odd name" builtin=list[int] excluded bad="cannot be compiled"
@@ -418,10 +483,10 @@ entry:
                 (" c csym=@puts", " c=1 csym=@puts", "line 18: extern field c is a flag, written bare"),
                 ("  runtime write\n", "  runtime write\n  runtime write\n", "line 17: runtime write is declared twice"),
                 ("  global @g.p type=Point\n", "  global @g.p type=Point\n  hole 3\n", "line 8: a hole after the globals"),
-                ("version=3 complete opts", "version=3 complete complete opts", "line 1: module field complete is repeated"),
-                ("version=3 complete opts", "version=3 opts=[x] complete opts", "line 1: module field complete must come before opts"),
-                ("version=3 complete opts", "version=3 sort=1 opts", "line 1: unknown module field 'sort'"),
-                ("version=3 complete opts", "version=3 complete=1 opts", "line 1: module field complete is a flag, written bare"),
+                ("version=4 complete opts", "version=4 complete complete opts", "line 1: module field complete is repeated"),
+                ("version=4 complete opts", "version=4 opts=[x] complete opts", "line 1: module field complete must come before opts"),
+                ("version=4 complete opts", "version=4 sort=1 opts", "line 1: unknown module field 'sort'"),
+                ("version=4 complete opts", "version=4 complete=1 opts", "line 1: module field complete is a flag, written bare"),
                 ("objects=[Point:0", "objects=[Point:x", "line 1: objects=[ needs an integer after Point:")):
             with self.subTest(expected=expected):
                 changed = self.MODULE.replace(old, new, 1)

@@ -1,0 +1,14 @@
+run
+getter
+one
+11
+run
+two
+12
+run
+getattr f
+one
+11
+one
+1
+[exit 0]

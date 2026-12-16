@@ -1,0 +1,16 @@
+True False
+minus() takes 0 positional arguments but 1 was given
+minus
+-7
+False True
+minus() takes 0 positional arguments but 1 was given
+replace
+plus() takes 1 positional argument but 2 were given
+plus
+12
+C.<lambda>() takes 0 positional arguments but 1 was given
+99
+minus
+plus
+-7 9 42
+[exit 0]

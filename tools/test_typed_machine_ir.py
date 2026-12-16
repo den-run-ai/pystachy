@@ -14,6 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.pystachy_compiler.gen import Gen
+from src.pystachy_compiler.ir_module import IRModule
 from src.pystachy_compiler.ir import Blk, FnInfo, IFn, Ins, Loop, Val
 from src.pystachy_compiler.ircheck import RESULT_NUMBERS
 from src.pystachy_compiler.loader import Loader
@@ -92,7 +93,7 @@ class MachineOpsTests(unittest.TestCase):
             for value, first in (("%a0", 1), ("%t41", 42), ("@g.items", 7)):
                 with self.subTest(op=op, value=value):
                     i = read(op, value, first)
-                    g = Gen()
+                    g = Gen().ir_module()
                     fn = function([("entry", [])])
                     for machine in machine_ops(i):
                         g.lower_ins(fn, machine)
@@ -139,7 +140,7 @@ class MachineStageTests(unittest.TestCase):
         plain = [ret]
         fn = function([("entry", entry), ("reads", reads), ("plain", plain)])
         n = fn.n
-        Gen().machine_ir(fn)
+        Gen().ir_module().machine_ir(fn)
         self.assertIs(fn.blocks[0].code, entry)
         self.assertIs(fn.blocks[2].code, plain)
         self.assertIsNot(fn.blocks[1].code, reads)
@@ -153,7 +154,7 @@ class MachineStageTests(unittest.TestCase):
 
     def test_stage_is_idempotent(self):
         fn = function([("entry", [read("union.tag"), Ins("ret.none", "", "")])])
-        g = Gen()
+        g = Gen().ir_module()
         g.machine_ir(fn)
         code = fn.blocks[0].code
         g.machine_ir(fn)
@@ -164,13 +165,13 @@ class MachineStageTests(unittest.TestCase):
             with self.subTest(op=op):
                 errors = StringIO()
                 with redirect_stderr(errors), self.assertRaises(SystemExit):
-                    Gen().lower_ins(function([("entry", [])]), read(op))
+                    Gen().ir_module().lower_ins(function([("entry", [])]), read(op))
                 self.assertIn("no lowering for IR op " + op, errors.getvalue())
 
     def test_lowering_a_function_runs_the_stage_first(self):
         i = read("dyn.raw", "%a0", 1)
         fn = function([("entry", [i, Ins("ret.none", "", "")])])
-        g = Gen()
+        g = Gen().ir_module()
         g.lower(fn)
         text = "\n".join(g.llvm.out).split("\n")
         for line in legacy(i):
@@ -208,7 +209,7 @@ class CastErasureTests(unittest.TestCase):
     """Lowering erases casts with their numbers: the LLVM text is the one without them."""
 
     def lowered(self, fn):
-        g = Gen()
+        g = Gen().ir_module()
         g.lower(fn)
         return "\n".join(g.llvm.out)
 
@@ -264,7 +265,7 @@ class CastErasureTests(unittest.TestCase):
         fn = function([("entry", code)])
         fn.f.params, fn.f.ptypes, fn.ps = ["p"], ["%ptr"], [0]
         fn.casts = [2]
-        g = Gen()
+        g = Gen().ir_module()
         g.vcalls = {"@machine %t4": True, "@machine %t3": True, "@other %t3": True}
         g.erase_casts(fn)
         self.assertEqual([i.r for i in fn.blocks[0].code if i.op == "call"], [[3], [2]])
@@ -275,12 +276,12 @@ class MachineCheckTests(unittest.TestCase):
     def rejected(self, fn):
         errors = StringIO()
         with redirect_stderr(errors), self.assertRaises(SystemExit):
-            Gen().verify_machine(fn)
+            Gen().ir_module().verify_machine(fn)
         return errors.getvalue()
 
     def test_check_accepts_what_the_stage_makes(self):
         fn = function([("entry", [read(op, "%a0", 2 * n + 1) for n, op in enumerate(READS)] + [Ins("ret.none", "", "")])])
-        g = Gen()
+        g = Gen().ir_module()
         with patch.dict(os.environ, {"PYSTACHY_IRCHECK": "1"}):
             g.machine_ir(fn)
         g.verify_machine(fn)
@@ -302,7 +303,7 @@ class MachineCheckTests(unittest.TestCase):
     def test_slot_load_is_machine_ir_only(self):
         _, load = machine_ops(read("dyn.payload"))
         fn = function([("entry", [load, Ins("ret.none", "", "")])])
-        Gen().verify_machine(fn)
+        Gen().ir_module().verify_machine(fn)
         errors = StringIO()
         with redirect_stderr(errors), self.assertRaises(SystemExit):
             Gen().verify(fn, False)
@@ -313,14 +314,14 @@ class CompiledProgramTests(unittest.TestCase):
     def test_compiled_reads_are_lowered_checked_and_printed_as_before(self):
         before = {}
         after = {}
-        stage = Gen.machine_ir
+        stage = IRModule.machine_ir
 
         def capture(g, fn):
             before[fn.f.name] = [i for b in fn.blocks for i in b.code]
             stage(g, fn)
             after[fn.f.name] = [i for b in fn.blocks for i in b.code]
 
-        with patch.dict(os.environ, {"PYSTACHY_IRCHECK": "1"}), patch.object(Gen, "machine_ir", capture):
+        with patch.dict(os.environ, {"PYSTACHY_IRCHECK": "1"}), patch.object(IRModule, "machine_ir", capture):
             ir = Gen().program(Loader([]).program("machine.py", SOURCE))
         text = ir.split("\n")
         reads = [i for name in before for i in before[name] if i.op in WORD_READS]

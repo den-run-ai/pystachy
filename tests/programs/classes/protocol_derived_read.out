@@ -1,0 +1,21 @@
+'Base' object has no attribute 'f'
+'Missing' object has no attribute 'f'
+getter
+read
+getter
+read
+raises
+failed
+lookup f
+read
+read
+failed lookup
+missing
+failed lookup
+fallback f
+read
+read
+'Field' object has no attribute 'f'
+field fallback f
+read
+[exit 0]

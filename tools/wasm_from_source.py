@@ -14,8 +14,13 @@ from src.pystachy_compiler.ir import IFn, Ins, slot_register
 from src.pystachy_compiler.lexer import host_text
 from src.pystachy_compiler.specs import OPS
 from src.pystachy_compiler.syntax import NOKIDS, Node
-from src.pystachy_compiler.utils import safepoint
-from wasm.tir_wasm import Block, ClassDecl, Const, Emitter, Func, Inst, Module, Operand, Refused, standard_eh
+from src.pystachy_compiler.utils import PhaseTimes, timing_end, timing_start
+from wasm.tir_wasm import COLLECTING, Block, ClassDecl, Const, Emitter, Func, Inst, Module, Operand, Refused, standard_eh
+
+
+# each op's fields after its type, as OPS spells them ("s:key"), and their keys, read once an op
+OP_FIELDS: dict[str, list[str]] = {}
+OP_KEYS: dict[str, list[str]] = {}
 
 
 def instruction(i: Ins) -> Inst:
@@ -29,19 +34,22 @@ def instruction(i: Ins) -> Inst:
     out.line = i.line
     # OPS is also the text printer's schema for Ins.s, .k and .x. Emitter
     # operands never refer to its private lowering temporaries by name.
-    for field in OPS[i.op].split("|")[4].split():
-        if field == "t":
-            continue
-        key = field[2:]
+    if i.op not in OP_FIELDS:
+        OP_FIELDS[i.op] = [field for field in OPS[i.op].split("|")[4].split() if field != "t"]
+        OP_KEYS[i.op] = [field[2:] for field in OP_FIELDS[i.op]]
+    fields = OP_FIELDS[i.op]
+    keys = OP_KEYS[i.op]
+    for j in range(len(fields)):
+        field = fields[j]
         if field[0] == "s" and i.s != "":
-            if key == "operator":
+            if keys[j] == "operator":
                 out.operator = i.s
             else:
-                out.own_fields()[key] = i.s
+                out.own_fields()[keys[j]] = i.s
         elif field[0] == "k" and i.k != 0:
-            out.own_fields()[key] = str(i.k)
+            out.own_fields()[keys[j]] = str(i.k)
         elif field[0] == "x" and i.x != "":
-            out.own_fields()[key] = i.x
+            out.own_fields()[keys[j]] = i.x
     return out
 
 
@@ -94,7 +102,7 @@ def release_tree(n: Node) -> None:
     n.kids = NOKIDS
 
 
-def wasm_module(gen: Gen, consume: bool) -> Module:
+def wasm_module(gen: Gen, consume: bool, times: PhaseTimes) -> Module:
     # consume: nothing lowers this program after the emitter (no LLVM fallback), so the frontend's
     # syntax trees go before the conversion, and each function's typed IR once it is converted, as
     # Gen.lower_program leaves a function it has lowered. A compile that imports logging holds 32 MiB
@@ -166,7 +174,7 @@ def wasm_module(gen: Gen, consume: bool) -> Module:
             fn.loops = []
             fn.cold = {}
             fn.fa = {}
-        safepoint()
+        times.safepoint(COLLECTING)
     return m
 
 
@@ -188,14 +196,27 @@ class WasmBackend:
         # restart after that point would compile damaged trees. Nothing past typed_program raises one
         # without a fallback, which alone may lower; were that to change, this fails the compile)
         consume = not self.fallback
+        # PYSTACHY_TIMING=1: program.wasm, the backend's whole time, and its program.wasm.* phases
+        # (docs/internals.md#compiler-stage-timings), the conversion's and the emitter's
+        whole = timing_start()
+        times = PhaseTimes()
         try:
-            return Emitter(wasm_module(gen, consume), self.standard_exceptions, self.guest_roots, consume).module()
+            started = times.start()
+            m = wasm_module(gen, consume, times)
+            times.end("program.wasm.convert", started)
+            emitter = Emitter(m, self.standard_exceptions, self.guest_roots, consume)
+            emitter.times = times
+            return emitter.module()
         except Refused as exc:
-            return WasmRefusal(exc.what, gen.lower_program() if self.fallback else "")
+            refused = exc.what
         except diagnostics.Rejoin as exc:
             if consume:
                 raise RuntimeError("internal error: a compile restarted after the Wasm backend released its syntax trees") from exc
             raise
+        finally:
+            times.report()
+            timing_end("program.wasm", whole)
+        return WasmRefusal(refused, gen.lower_program() if self.fallback else "")
 
 
 def write_stdout(data: bytes) -> None:

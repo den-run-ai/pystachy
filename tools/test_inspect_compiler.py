@@ -210,7 +210,7 @@ def forbidden(*args, **kwargs):
 args = argparse.Namespace(source=sys.argv[1], output=sys.argv[2], function="",
                           typed_after_only=True, guard_evidence=True, stop_after="finalize")
 with (patch.object(Gen, "discover_program", observe_discover),
-      patch.object(Gen, "lower_program", forbidden), patch.object(Gen, "lower_module", forbidden)):
+      patch.object(Gen, "lower_program", forbidden), patch.object(Gen, "ir_module", forbidden)):
     result = worker(args)
 observed = {"attempts": len(attempts), "hierarchy_retries": retries,
             "fresh_attempts": len({id(gen) for gen in attempts}) == len(attempts)}
@@ -260,7 +260,7 @@ def forbidden(*args, **kwargs):
     raise AssertionError('backend executed during finalized inspection')
 args = argparse.Namespace(source=SOURCE, output=OUTPUT, function='',
                           typed_after_only=True, guard_evidence=True, stop_after='finalize')
-with patch.object(Gen, 'lower_program', forbidden), patch.object(Gen, 'lower_module', forbidden):
+with patch.object(Gen, 'lower_program', forbidden), patch.object(Gen, 'ir_module', forbidden):
     raise SystemExit(worker(args))
 """.replace("SOURCE", repr(str(program))).replace("OUTPUT", repr(str(output)))
         result = subprocess.run([sys.executable, "-c", script], cwd=ROOT, env=self.env,
@@ -409,10 +409,10 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path.cwd() / "tools"))
 import inspect_compiler
-from src.pystachy_compiler.gen import Gen
-def stopped_lowering(gen, fn):
+from src.pystachy_compiler.ir_module import IRModule
+def stopped_lowering(module, fn):
     raise RuntimeError("test stops lowering after typed IR capture")
-Gen.lower = stopped_lowering
+IRModule.lower = stopped_lowering
 raise SystemExit(inspect_compiler.worker(argparse.Namespace(
     source=sys.argv[1], output=sys.argv[2], function="no_matching_function")))
 '''
@@ -448,14 +448,15 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path.cwd() / "tools"))
 import inspect_compiler
-from src.pystachy_compiler.gen import Gen
-def mutate_backend(gen, fn):
-    for function in gen.fns:
+from src.pystachy_compiler.ir_module import IRModule
+def mutate_backend(module, fn):
+    # (the module holds the frontend's tables themselves, not copies)
+    for function in module.fns:
         function.blocks.clear()
-    gen.classes.clear()
-    gen.holes.clear()
+    module.classes.clear()
+    module.holes.clear()
     raise RuntimeError("test destroys backend inputs after finalization")
-Gen.lower = mutate_backend
+IRModule.lower = mutate_backend
 raise SystemExit(inspect_compiler.worker(argparse.Namespace(
     source=sys.argv[1], output=sys.argv[2], function="", guard_evidence=True)))
 '''

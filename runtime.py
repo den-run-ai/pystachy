@@ -10928,10 +10928,94 @@ def int_query_eq(lo: int, m: _rt.Ptr, q: _rt.Ptr) -> int:
     return 0  # (no other kind of value equals an int)
 
 
+@_rt.unchecked
+def dict_native_int_next(d: _rt.Ptr, h: int, last: int) -> int:
+    # the first entry after entry last of d, a dict of native int keys, whose key's CPython hash
+    # is h, or -1. A 64-bit int x of hash h is one of a few: |x| is |h| plus a multiple of
+    # 2**61 - 1, of h's sign (either sign for 0, and -1's too for -2), each looked up as itself;
+    # a key past 64 bits is stored under int_key_hash(h), as pys_rt_hbig places it (#2060)
+    b = -1
+    if h <= -2305843009213693951 or h >= 2305843009213693951:
+        return -1  # (no int has such a hash)
+    s = 0
+    while s < 3:
+        x = h if s < 2 else -1
+        if (s == 0 and h >= 0) or (s == 1 and h <= 0) or (s == 2 and h == -2):
+            while True:
+                if pys_rt_hash_long(x) == h:
+                    e = dict_entry(d, x)
+                    if e > last and (b < 0 or e < b):
+                        b = e
+                if s == 0:
+                    if x > 9223372036854775807 - 2305843009213693951:
+                        break
+                    x += 2305843009213693951
+                else:
+                    if x < -9223372036854775807 - 1 + 2305843009213693951:
+                        break
+                    x -= 2305843009213693951
+        s += 1
+    if _rt.get(d, "Dict.size") != 0 and not _rt.null(_rt.getp(d, "Dict.kb")) and pys_rt_opt_in() != 0:
+        hk = int_key_hash(h)
+        m = dict_mask(d)
+        i = hk & m
+        p = hk
+        while True:
+            pys_rt_probe()
+            e = _rt.i32_at(_rt.getp(d, "Dict.idx"), i)
+            if e == 0:
+                break
+            if e > 0 and _rt.word(_rt.getp(d, "Dict.hs"), e - 1) == hk and not _rt.null(dict_key_big(d, e - 1)):
+                if e - 1 > last and (b < 0 or e - 1 < b):
+                    b = e - 1
+            p = _rt.lshr(p, 5)
+            i = dict_step(i, p, m)
+    return b
+
+
+@_rt.unchecked
+def dict_native_int_find_any(d: _rt.Ptr, q: _rt.Ptr, h: int) -> int:
+    # pys_dict_int_find_any has handled wide ints. For native keys hashed by int_key_hash,
+    # look up a 64-bit int or a float that equals one as that int. Compare any other
+    # possible match with the keys whose CPython hash is h, in entry order. An __eq__ that changes
+    # the table, or the key it compared, starts again (#2060). (lookdict's probes follow its slots,
+    # which may compare a key again or a later key first: a hole here keeps no key)
+    k = dkind(q)
+    if k == 1 or k == 2:
+        return dict_entry(d, dval(q))
+    elif k == 3:
+        f = _rt.bits_float(dval(q))
+        if f >= -9223372036854775808.0 and f < 9223372036854775808.0:
+            return dict_entry(d, _rt.f2i(f)) if _rt.ftrunc(f) == f else -1
+    elif k != 8:
+        return -1  # (no other kind of value equals an int)
+    last = -1
+    while True:
+        e = dict_native_int_next(d, h, last)
+        if e < 0:
+            return -1
+        keys = _rt.getp(d, "Dict.keys")
+        x = _rt.word(keys, e)
+        xm = dict_key_big(d, e)
+        eq = int_query_eq(x, xm, q)
+        if e >= _rt.get(d, "Dict.n") or _rt.addr(_rt.getp(d, "Dict.keys")) != _rt.addr(keys) or not dict_live(d, e) or _rt.word(keys, e) != x or _rt.addr(dict_key_big(d, e)) != _rt.addr(xm):
+            last = -1  # (cleared, shrunk, rebuilt or replaced: entry e may be stale, past Dict.n)
+        elif eq != 0:
+            return e
+        else:
+            last = e
+
+
 @_rt.noinline
 @_rt.unchecked
 def pys_dict_int_find_any(d: _rt.Ptr, q: _rt.Ptr) -> int:
+    # An exact wide int needs no callbacks. Probe once with the table's hash scheme
+    # instead of rescanning all colliding wide keys for each candidate.
+    if dwide(q):
+        return pys_dict_big_find(d, 0, _rt.ptr(dval(q)))
     h = pys_rt_hdyn(q)
+    if _rt.get(d, "Dict.kind") & 2 == 0:
+        return dict_native_int_find_any(d, q, h)
     while True:
         if _rt.get(d, "Dict.size") == 0:
             return -1
@@ -11337,6 +11421,48 @@ def pys_dyn_list_method(o: _rt.Ptr, op: int, a: _rt.Ptr, b: _rt.Ptr, c: _rt.Ptr)
         pys_list_reverse(l)
         return pys_rt_dyn_none()
     raise TypeError("unsupported dynamic list method")
+
+
+@_rt.unchecked
+def search_plain(x: _rt.Ptr, left: int) -> int:
+    # the count of boxes left to visit after box x, of at most left, where x holds None, a bool, an
+    # int, a float, a str or a tuple of these (pys_dyn_search_check's); -1 for any other value, or
+    # one of more boxes. Visiting at most left boxes bounds the work and the depth, also for a tuple
+    # that holds another many times over
+    if left <= 0:
+        return -1
+    k = dkind(x)
+    if k <= 4:
+        return left - 1
+    if k != 7:
+        return -1
+    t = _rt.ptr(dval(x))
+    left -= 1
+    i = 0
+    while i < _rt.get(t, "VTuple.len"):
+        left = search_plain(_rt.ptr(_rt.word(vtuple_items(t), i)), left)
+        if left < 0:
+            return -1
+        i += 1
+    return left
+
+
+@_rt.cold
+@_rt.noinline
+@_rt.unchecked
+def search_refused(x: _rt.Ptr, want: str) -> None:
+    raise TypeError("expected " + want + ", got " + dname(x))
+
+
+@_rt.unchecked
+def pys_dyn_search_check(x: _rt.Ptr, want: str, most: int) -> None:
+    # x, an Any value searched for in a typed list of items of type want (#2052), is compared with
+    # each item only where it is None, a bool, an int, a float, a str or a tuple of these, of at
+    # most most boxes, whose hash agrees with ==: a dict's keys() or items() kept as a list then
+    # finds what CPython's view finds. Another value raises the TypeError that its conversion to
+    # the item type raised before (the compiler's most admits any value of the item type's shape)
+    if search_plain(x, most) < 0:
+        search_refused(x, want)
 
 
 @_rt.unchecked
