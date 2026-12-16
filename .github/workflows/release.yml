@@ -460,10 +460,10 @@ jobs:
           ref: ${{ needs.prepare.outputs.commit }}
           persist-credentials: false
 
-      - name: Pull public images without the runner's Docker Hub login
-        # A runner can arrive logged in to Docker Hub with credentials the registry refuses
-        # ("unauthorized: incorrect username or password"), which fails every public pull.
-        run: docker logout
+      - name: Drop the runner's Docker Hub login if the registry refuses it
+        # The runner's login can be refused for a while ("unauthorized: incorrect username or
+        # password"), failing every public pull; a working login keeps its higher pull limit.
+        run: docker pull --quiet moby/buildkit:buildx-stable-1 > /dev/null || docker logout
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
@@ -549,10 +549,10 @@ jobs:
           ref: ${{ needs.prepare.outputs.commit }}
           persist-credentials: false
 
-      - name: Pull public images without the runner's Docker Hub login
-        # A runner can arrive logged in to Docker Hub with credentials the registry refuses
-        # ("unauthorized: incorrect username or password"), which fails every public pull.
-        run: docker logout
+      - name: Drop the runner's Docker Hub login if the registry refuses it
+        # The runner's login can be refused for a while ("unauthorized: incorrect username or
+        # password"), failing every public pull; a working login keeps its higher pull limit.
+        run: docker pull --quiet moby/buildkit:buildx-stable-1 > /dev/null || docker logout
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
