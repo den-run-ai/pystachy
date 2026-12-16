@@ -149,7 +149,7 @@ static void inline_lists(void) {
     else if (how == 1) { pys_list_pop(m, -1); pys_list_pop(m, -1); }
     else pys_list_del_slice(m, NONE, NONE, 1);
     check_empty(m);
-    if (m->a != empty_inline || items[0] || items[1]) bad("an emptied inline list keeps its items");
+    if (m->a != pys_rt_empty_inline() || items[0] || items[1]) bad("an emptied inline list keeps its items");
     pys_list_append(m, 8);
     if (m->a != items || m->cap != INLINE_CAP || m->len != 1 || m->a[0] != 8) bad("an emptied inline list's next item is not inline");
     pys_list_clear(m);
@@ -190,7 +190,7 @@ static void ranges(void) {
     List *l = (List *)buffers->a[i];
     if (l->a[l->len - 1] != 11) bad("range-list growth lost through collection");
     pys_list_clear(l); check_empty(l);
-    if (l->a != empty_atomic) bad("a cleared range list forgets its kind");
+    if (l->a != pys_rt_empty_atomic()) bad("a cleared range list forgets its kind");
     pys_list_append(l, 13);
     kinds(l, 1);
     if (l->len != 1 || l->a[0] != 13) bad("range-list reuse after clear");
@@ -238,7 +238,7 @@ static void scalar_constants(void) {
   List *copy = pys_list_copy(b); kinds(copy, 1);
   if (copy == b || copy->a == b->a || memcmp(copy->a, data, sizeof data)) bad("constant-list copy");
   pys_list_clear(b);
-  if (b->a != empty_atomic) bad("constant-list clear forgot atomic kind");
+  if (b->a != pys_rt_empty_atomic()) bad("constant-list clear forgot atomic kind");
   pys_list_append(b, 17); kinds(b, 1);
   if (b->len != 1 || b->a[0] != 17 || copy->a[0] != INT64_MIN) bad("constant-list refill");
 }
@@ -284,10 +284,10 @@ static void numeric(void) {
     pys_list_set_slice(k, 0, 1, 1, pys_list_mul(l, 20)); kinds(k, pf);
     pys_list_sort(l, cstr("i")); kinds(l, pf); same(l, 100, 0, 1, "sort");
     pys_list_clear(k); check_empty(k);
-    if (k->a != (pf ? empty_atomic : empty_list)) bad("cleared list's sentinel");
+    if (k->a != (pf ? pys_rt_empty_atomic() : pys_rt_empty_list())) bad("cleared list's sentinel");
     pys_list_append(k, 5); kinds(k, pf);
     while (k->len) pys_list_pop(k, -1);
-    if (k->a != (pf ? empty_atomic : empty_list)) bad("emptied list's sentinel");
+    if (k->a != (pf ? pys_rt_empty_atomic() : pys_rt_empty_list())) bad("emptied list's sentinel");
     k = pys_list_copy(k); pys_list_append(buffers, (I)k); kinds(k, pf);   /* (the copy of an empty list) */
     scrub_collect();
     same(l, 100, 0, 1, "items through collection");
@@ -435,7 +435,7 @@ static void identities(void) {
   pys_list_remove_identity(l, b->v, b, cstr("f"), cstr("f"), 2); identity_slots(l);
   if (l->len != 23) bad("remove of aliased NaN");
   pys_list_clear(l); check_empty(l);
-  if (l->ids != empty_identity_float) bad("clear retains identity backing");
+  if (l->ids != pys_rt_empty_identity(2)) bad("clear retains identity backing");
   pys_list_append_identity(l, z->v, z, 2); identity_slots(l);
   pys_list_forget_identity(l); identity_slots(l);
   if (l->ids[1] == (I)z) bad("native writeback retained old float identity");
@@ -526,7 +526,7 @@ static void wide_identities(void) {
   List *empty_big = pys_list_new_atomic(0);
   pys_list_append_big(empty_big, bigint); pys_list_clear(empty_big);
   pys_list_identity(empty_big, 1);
-  if (empty_identity_big[0] != BIGIDS || empty_big->ids != empty_identity_int) bad("empty upgrade mutated shared sentinel");
+  if (pys_rt_empty_identity(3)[0] != BIGIDS || empty_big->ids != pys_rt_empty_identity(1)) bad("empty upgrade mutated shared sentinel");
 }
 static void query_mutation(void) {
   /* A comparison can call code using the raw numeric ABI. The next item needs
@@ -573,7 +573,7 @@ static void native_boundary(void) {
   if (pys_dyn_getitem(slice, pys_dyn_int(0)) != pys_dyn_getitem(o, pys_dyn_int(-1))) bad("dynamic slice loses item identity");
   I n = l->len, *raw = l->a, *ids = l->ids;
   pys_dyn_list_method(o, 8, NULL, NULL, NULL);
-  if (l->a != empty_atomic || l->ids != empty_identity_int) bad("dynamic clear loses native allocation kind");
+  if (l->a != pys_rt_empty_atomic() || l->ids != pys_rt_empty_identity(1)) bad("dynamic clear loses native allocation kind");
   for (I i = 0; i < n; i++) if (raw[i] || ids[i + 1]) bad("dynamic clear retains removed values or boxes");
   pys_dyn_list_method(o, 0, value, NULL, NULL);
   kinds(l, 1);
@@ -715,7 +715,7 @@ static void optional_identities(void) {
   if (fresh == a || DKIND(fresh) != DK_FLOAT || fresh->v != a->v)
     bad("optional raw store did not create a distinct numeric identity");
   pys_list_clear(values);
-  if (values->ids != empty_identity_optfloat) bad("optional clear lost its sentinel kind");
+  if (values->ids != pys_rt_empty_identity(10)) bad("optional clear lost its sentinel kind");
   pys_list_append(values, 0); pys_list_append(values, av);
   if (pys_list_get_identity(values, 0, 10) != DNONE || DKIND(pys_list_get_identity(values, 1, 10)) != DK_FLOAT)
     bad("optional raw refill misread nullable slots");
@@ -733,12 +733,25 @@ static void optional_identities(void) {
   Dyn *integer = pys_dyn_int(5000);
   pys_list_append_identity(integers, (I)pys_box(integer->v), integer, 9);
   pys_list_clear(integers);
-  if (integers->ids != empty_identity_optint) bad("optional int clear lost its sentinel");
+  if (integers->ids != pys_rt_empty_identity(9)) bad("optional int clear lost its sentinel");
   pys_list_append(integers, (I)pys_box(INT64_MIN));
   Dyn *minimum = pys_list_get_identity(integers, 0, 9);
   if (DKIND(minimum) != DK_INT || minimum->v != INT64_MIN || lbig(integers, 0))
     bad("optional minimum int mistaken for promoting storage");
 }
+/* The sentinels are runtime.py's constants: after every operation above each keeps its word, the
+   kind it tells, and each has an address of its own (the three of zero too) */
+static void sentinels(void) {
+  I *s[8] = {pys_rt_empty_list(), pys_rt_empty_atomic(), pys_rt_empty_inline(), pys_rt_empty_identity(1),
+             pys_rt_empty_identity(2), pys_rt_empty_identity(3), pys_rt_empty_identity(9), pys_rt_empty_identity(10)};
+  I want[8] = {0, 0, 0, 1, 2, 3, 9, 10};
+  for (int i = 0; i < 8; i++) {
+    if (s[i][0] != want[i]) bad("a sentinel's word changed");
+    for (int j = 0; j < i; j++) if (s[i] == s[j]) bad("two sentinels share an address");
+  }
+  if (pys_rt_empty_identity(1 | 4) != s[3] || pys_rt_empty_identity(2 | 8 | 4) != s[7]) bad("a pending mark picks another sentinel");
+}
+
 int main(void) {
   gc_init(__builtin_frame_address(0), roots, 1);
   budget_candidates_in_child();
@@ -775,6 +788,7 @@ int main(void) {
   tuple_box = tuple_hold(1, 1);
   scrub_collect(); tuple_alive(tuple_box, 0);
   budgets();
+  sentinels();
   puts("listprobe: empty-list reuse, inline short lists, range-list storage/mutation, pointer-free list kinds, numeric identity, promoting storage, native Any boundaries, tuple identity roots and large-object collections passed");
   return 0;
 }

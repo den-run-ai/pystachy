@@ -221,6 +221,15 @@ jobs:
                         tests/programs/inference/dynany_cmp_union_fields.py
                         tests/programs/inference/dynany_identity_typed.py
                         tests/programs/classes/protocol_append.py
+                        tests/programs/classes/classvar_callable_closure.py
+                        tests/programs/classes/classvar_callable_factory.py
+                        tests/programs/classes/protocol_special_lookup.py
+                        tests/programs/imports/import_except_as.py
+                        tests/programs/language/unbound_builtin_except.py
+                        tests/programs/inference/object_search_list_needles.py
+                        tests/programs/inference/object_search_deque.py
+                        tests/programs/inference/object_search_union_list.py
+                        tests/programs/generators/gen_expression_walrus.py
                         tests/programs/generators/iterator_join_dynamic.py
                         tests/programs/generators/dynany_generator_try_call.py
                         tests/programs/generators/dynany_generator_standin_names.py
@@ -358,6 +367,17 @@ jobs:
             echo 'Native Linux verification requires every advertised FFI mode' >&2
             exit 1
           fi
+
+      - name: Stress JIT exception unwinding in fresh processes
+        if: matrix.group == 'opt-off-1' || matrix.group == 'safety-1'
+        env:
+          ROUNDS: ${{ github.event_name == 'pull_request' && '2' || '16' }}
+        run: python3 tools/jit_unwind_stress.py --compiler build/verify/pystachy2 --rounds "$ROUNDS"
+
+      # Lint runs the diagnostic controls on x86-64.
+      - name: Exercise unwinder diagnostics on ARM64
+        if: matrix.machine == 'aarch64' && matrix.group == 'opt-off-2'
+        run: python3 -m unittest discover -s tools -p test_unwind_stop.py -v
 
       - name: Native thread stack-size edge cases, the native stack's floor and ABI controls
         if: matrix.group == 'native-aot-1' || matrix.group == 'scaling'

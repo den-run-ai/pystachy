@@ -3971,6 +3971,9 @@ def gen_dyn_body(self, key: str) -> None:
     if key == "typevalue":
         self.refl_dynamic_type(o)
         return
+    if key.startswith("callback."):
+        self.callback_body(o, ps[1], key.startswith("callback.eq."))
+        return
     if key == "callabletype":
         self.refl_callable_dyntype(o)
         return
