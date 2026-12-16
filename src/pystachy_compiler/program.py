@@ -2762,7 +2762,8 @@ def gen_admission_back(self, line: int, writes: int, reads: list[int]) -> None:
     # gen_ann; reads[3], its size there), the interfaces of bindings that its annotations made
     # (iface_of: reads[4], ifmade's size there; their classes go with the classes below), and
     # its fields as a new Gen has them, as nothing before admission writes these (templates under
-    # ordinary classes, tbases, included: subclass_problem's template_under). It keeps
+    # ordinary classes, tbases, included: subclass_problem's template_under; the builtin
+    # subclasses' bases, bsub, with the classes they are of, bsubn). It keeps
     # hierarchies and admitted_named, which it added to. tools/compiler_state_backout.py --admit
     # --state checks over the corpus that this is everything admission changes
     undo_writes_to(writes)
@@ -2789,6 +2790,7 @@ def gen_admission_back(self, line: int, writes: int, reads: list[int]) -> None:
     self.unsupported = {}
     self.deferred_hierarchies = {}
     self.bsubn = {}
+    self.bsub = {}  # (the bases typed of bsubn's classes, provisional where a base was being typed: gen_bbase)
     self.genargs = {}
     self.hasfrozen = False
     self.ntag = 0
