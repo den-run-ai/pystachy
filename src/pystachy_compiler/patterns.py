@@ -223,14 +223,14 @@ def pattern_test(pattern: Node, subject: Node, counter: list[int], captures: dic
         parts = [mk("matchmap", str(len(keys)), line, [clone(subject)])]
         for key in keys:
             parts.append(mk("matchkey", "", line, [clone(subject), clone(key)]))
-        held: list[Node] = []
+        held_values: list[Node] = []
         for key in keys:
             counter[0] += 1
             name = f"__pys_match_value_{line}.{counter[0]}"
             parts.append(mk("matchbind", "", line, [mk("walrus", name, line, [mk("index", "", line, [clone(subject), clone(key)])])]))
-            held.append(made_var(name, line))
+            held_values.append(made_var(name, line))
         for i in range(len(keys)):
-            parts.append(pattern_test(pattern.kids[2 * i + 1], held[i], counter, captures))
+            parts.append(pattern_test(pattern.kids[2 * i + 1], held_values[i], counter, captures))
         if pattern.s != "":
             rest_name = captures[pattern.s]
             copy = mk("call", "", line, [mk("attr", "copy", line, [clone(subject)])])
