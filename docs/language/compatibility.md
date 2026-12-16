@@ -136,16 +136,16 @@ applies. Bytes case methods remain ASCII-only.
   Written directly in a test, `d.keys()` or `d.items()` of a dict variable, field or
   display is looked up by `in` and compared with another such view as a set, as
   CPython does: `{1: 0, 2: 0}.keys() == {2: 0, 1: 0}.keys()` is true.
-- **An `object` value searched for in some typed lists is converted.** Where no module opts
-  in to dynamic `Any`, `in`, `index()`, `count()` and `remove()` compare an `object` value that
-  holds a number, bool, str, `None` or a tuple of these with each item of a list of such items,
-  tuples of them or unions of both (`int | tuple[int, int]`), as CPython does ([object storage](typing.md#object-storage)).
-  Another value (a class's object, a list, a tuple holding one or of more than 64 values in all),
-  a list of other items (a class's objects, bytes, sets, dicts, nested lists, or unions with one
-  of these), and `d.keys()` or
-  `d.items()` written in the test convert the value to the item type first: a value of another type, or a list made of `object` values, raises
-  `TypeError` where CPython compares it or looks it up. A dict's `keys()` kept in a variable is such a list, so an object whose `__hash__`
-  disagrees with its `__eq__` raises `TypeError` there too
+- **Some typed lists restrict searches for an `object` value.** Lists of numbers, bools,
+  strs, `None`, fixed tuples of these and unions of those types compare each item with the
+  value for `index()`, `count()` and `remove()`. Membership tests do too when the compiler
+  can identify a list display or comprehension, including a variable bound once to one.
+  A stored `dict.keys()` or `dict.items()` view also has list storage, but CPython hashes
+  the key. When the container might be a view (including a parameter or a reassigned
+  variable), membership still raises `TypeError` for a class instance, a list, or a tuple
+  containing one or more than 64 boxed values. Other list item types (including classes,
+  bytes and nested lists) and direct tests of `d.keys()` or `d.items()` still convert the
+  value to the item type and may raise `TypeError` instead of comparing it
   ([deviation](../../tests/deviations/object_search_other_items.py)).
 - **Set order differs.** String hashes are not CPython's randomized hashes;
   constant displays do not reuse CPython's frozenset constants or `.pyc` layouts.
@@ -328,9 +328,12 @@ or generator/async initializers retain eager formatting
 - **Unbound globals** read as `m.x` raise `AttributeError` without CPython's
   circular-import/renaming hints. `from m import x` raises `ImportError`, using the
   file path from compilation rather than a runtime installation.
-- **Builtin names bound on a path that does not run**, such as `len = mylen` in an `except`
-  clause or an untaken `if` branch at module level, raise `NameError` when read; CPython
-  finds the builtin ([#1512](https://github.com/den-run-ai/pystachy/issues/1512)).
+- **Unbound globals that shadow builtin functions** fall back to the builtin for
+  [calls](../../tests/programs/language/unbound_builtin_except.py) that compile for both
+  bindings and [saved reads](../../tests/programs/language/unbound_builtin_if.py) with a
+  shared `Callable` annotation. For an inferred function value or incompatible signatures, an
+  unbound read can still raise `NameError`
+  ([#1512](https://github.com/den-run-ai/pystachy/issues/1512)).
 - **Star imports** check the live `__all__` for ordinary module variables named by
   literal string lists assigned or extended with `+=`, `append()` or `extend()` in
   `if` and `try` suites. This includes packages that assign `__all__` at the top level.
@@ -339,9 +342,14 @@ or generator/async initializers retain eager formatting
   Packages without a top-level export list, conditional function or class exports, and changes outside these literal
   forms retain the top-level export rules
   ([#1513](https://github.com/den-run-ai/pystachy/issues/1513)).
-- **`except E as name` at module level**, where an import bound `name`, leaves the module
-  bound after a handler that ran; CPython unbinds `name`, so a later read raises `NameError`
-  ([#1514](https://github.com/den-run-ai/pystachy/issues/1514)).
+- **`except E as name` at module level** deletes a Python module import of that name
+  when the handler exits ([test](../../tests/programs/imports/import_except_as.py)).
+  [Reimporting](../../tests/programs/imports/import_except_rebind.py) in the handler
+  restores module attribute access until the handler exits. A bare read after that
+  import raises `NotImplementedError` because the module cannot be used as a
+  value. A function called while the exception hides the module can still raise
+  `NameError` where CPython reads the exception. Builtin module name conflicts
+  remain rejected.
 - **Module `__doc__`:** without a docstring, if its first mention is in a `def` or
   `class` and module code later assigns it, an earlier read raises `NameError`
   instead of returning `None`.
@@ -836,8 +844,14 @@ See [annotations](typing.md#annotations), [aliases](typing.md#type-aliases) and
   a [call](../../tests/errors/classes/protocol_bool_noncallable.py) or copying an incompatible
   value across blocks, are a compilation error.
   An implicit operator supplied only by a field or `__getattr__` can be rejected when it
-  needs a fallback or a subclass may supply a method. Other restrictions include an explicit
-  comparison method call through a protocol that a builtin type implements, with a parameter
+  needs a fallback or a subclass may supply a method. When a class inherits its
+  comparison or hash method from `object`, an explicit call such as
+  [`p.__eq__(x)`](../../tests/errors/classes/protocol_inherited_eq.py) or
+  [`p.__hash__()`](../../tests/errors/classes/protocol_inherited_hash.py) can be rejected.
+  [`==`, `!=` and `hash(p)`](../../tests/programs/classes/protocol_object_slots.py) use
+  the inherited method without invoking `__getattr__`.
+  Other restrictions include an explicit comparison method call through a protocol
+  that a builtin type implements, with a parameter
   of another kind, and conversions between
   protocols and to or from dynamic `Any`; a closed union's, function's or `Callable`'s value as
   an implementation; an implementation whose called method takes the protocol's parameters

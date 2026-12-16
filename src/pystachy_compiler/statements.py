@@ -638,7 +638,7 @@ def gen_leave(self, depth: int) -> bool:
             self.rt("pys_file_close", "void", [f"ptr {x.v}"])
         elif x.kind == "handler":
             self.exc_back(x.v)
-            self.unbind(x.name)
+            self.unbind(x)
         elif x.entry != "":
             # a finally block compiled once (try_): it goes on here, by its index in conts; a
             # return's value is kept in a slot, as other ways out reach the code after it too

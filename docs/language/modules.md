@@ -98,8 +98,11 @@ Builtin-module imports have a [documented scope deviation](../language.md#deviat
 | A module-level [type alias](typing.md#type-aliases), `Row = list[str]` or `type Row = ...` | Names that type in the annotations of modules that import it, as `m.Row` or by a from-import or star import. |
 
 A global that module code may leave unbound is checked when a function or another module
-reads it. A missing binding raises `NameError` or `AttributeError`. This includes a global
-assigned only in a branch, or read during a circular import before its assignment runs.
+reads it. This includes a global assigned only in a branch, or read during a circular
+import before its assignment runs. Within its own module an unbound global can still
+resolve to a [builtin function](compatibility.md#modules-and-libraries). Other missing
+names raise `NameError`. A [missing module attribute](../../tests/programs/imports/import_unbound_builtin.py)
+raises `AttributeError`, even if the name is a builtin.
 
 During a circular import, code may read only the constants of a module that is still being
 imported: its `NAME = literal` (also `Final`) assignments, and its copies of other modules'

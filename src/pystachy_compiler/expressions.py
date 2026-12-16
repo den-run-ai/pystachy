@@ -3,13 +3,13 @@ from __future__ import annotations
 from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER, BREV, BTRUTH, bborrow, bparameter
 from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
-from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, deleted, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_names
+from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_names
 from src.pystachy_compiler.diagnostics import DYNPRAGMA, LINES, dynamic_program, int_lists, shown, where
 from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
 from src.pystachy_compiler.frames import FmtArgs, IterArg
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname, one_num
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
-from src.pystachy_compiler.names import ENUMCLASSES, NESTED, own_name, short
+from src.pystachy_compiler.names import ENUMCLASSES, NESTED, own_name, owner, short
 from src.pystachy_compiler.patterns import pattern_expr, pattern_static
 from src.pystachy_compiler.reflection import VARS_USES, enum_type_of, has_hook, hook_missing, hook_of, hook_read, hook_reads, refl_annotated, refl_body, refl_fold, refl_reflective
 from src.pystachy_compiler.specs import (
@@ -1265,7 +1265,7 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
         if "?" not in want and same_kind(want, self.ltype.get(n.s, "")) and self.unfilled(n.s):
             self.refine(n.s, want)  # an empty container that nothing fills takes the type expected here
         self.modchk(n)
-        return self.read(n)
+        return self.read(n, want)
     if k == "badattr":
         self.err(n.s)  # a module attribute that does not exist, or a module used as a value
     if k == "dcfield":
@@ -6238,6 +6238,45 @@ def eq_kind(t: str) -> str:
         return "tuple"
     return ""
 
+def known_list(self, n: Node) -> bool:
+    # keys() and items() stored in a variable have list storage too. Only skip the
+    # hashability check for a display, or a name bound once to a display. In
+    # particular a parameter, a captured variable or a comprehension's target
+    # can hold a view even if a later assignment gives that name a list.
+    if n.kind in ["list", "listcomp"]:
+        return True
+    if n.kind != "name" or n.s in self.compvars:
+        return False
+    name = n.s
+    if self.globread(name):
+        # module_anns and module_values count every binding, including writes
+        # from other modules. Require the display in the defining module itself:
+        # a from-import may also appear in globvalues.
+        if (name not in self.globvalues and name not in self.globanns) or name in self.globalts or owner(name) not in self.inits:
+            return False
+        scope = self.inits[owner(name)].node
+    else:
+        f = self.curfn
+        if f.node.kind != "def" or name in f.params or name in self.nlw or name in self.cells or name not in self.assigned:
+            return False
+        scope = f.node.kids[2]
+        writes: dict[str, int] = {}
+        constant_writes(scope, writes)
+        if writes.get(name, 0) != 1:
+            return False
+    for st in scope.kids:
+        if ((st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3)) and st.kids[0].kind == "name" and st.kids[0].s == name:
+            return st.kids[-1].kind in ["list", "listcomp"]
+    return False
+
+
+def object_in(self, op: str, a: Val, b: Val, rhs: Node | None) -> Val:
+    if rhs is None or not known_list(self, rhs):
+        self.search_check(b, a)
+    found = self.list_scan(b, a, [Val("0", "int"), Val("9223372036854775807", "int")], "in")
+    return found if op == "in" else Val(self.scalar('xor', [found, Val('true', 'bool')]), "bool")
+
+
 def gen_compare(self, n: Node) -> Val:
     tc = self.refl_type_cmp(n)  # (type(a) is C, type(a) == type(b): reflection.py)
     if tc is not None:
@@ -6356,7 +6395,10 @@ def gen_compare(self, n: Node) -> Val:
             # frozenset constant (see set_display)
             return self.cmp2(ops[0], a, self.set_display(n.kids[1], "", True))
         self.soft = n.kids[1]  # (a display there may hold what may be None where a holds none)
-        return self.cmp2(ops[0], a, self.expr(n.kids[1], w, resultsoft=True))
+        b = self.expr(n.kids[1], w, resultsoft=True)
+        if a.t == "dyn" and ops[0] in ["in", "not in"] and not self.curfn.cmpops and self.list_object_searchable(b.t):
+            return object_in(self, ops[0], a, b, rhs)
+        return self.cmp2(ops[0], a, b)
     l3 = self.label()
     ph = Ins("phi", "bool", "")
     r = a
@@ -6364,7 +6406,10 @@ def gen_compare(self, n: Node) -> Val:
         self.branch += 1 if i > 0 else 0
         b = self.expr(n.kids[i + 1], a.t, resultsoft=True)
         self.branch -= 1 if i > 0 else 0
-        r = self.cmp2(ops[i], a, b)
+        if a.t == "dyn" and ops[i] in ["in", "not in"] and not self.curfn.cmpops and self.list_object_searchable(b.t):
+            r = object_in(self, ops[i], a, b, n.kids[i + 1])
+        else:
+            r = self.cmp2(ops[i], a, b)
         if i < len(ops) - 1:
             nx = self.label()
             if self.term:
@@ -6970,6 +7015,9 @@ def gen_cmp3(self, op: str, a: Val, b: Val, scan: bool = True) -> Val:
         return Val(eqv if op == "==" or op == "is" else self.scalar('xor', [Val(eqv, 'bool'), Val('true', 'bool')]), "bool")
     if is_callable(a.t) and a.t == b.t and (op == "==" or op == "!=" or op == "is" or op == "is not"):
         # one function, as Callables of one type: the same code and the same env (a closure's)
+        if op in ["==", "!="] and any(a.t in [ci.ftypes.get(n, "") for n in ci.fdefault] for ci in self.classes.values()):
+            callback_equal = self.callback_dispatch(a, b, True)
+            return callback_equal if op == "==" else Val(self.scalar("xor", [callback_equal, Val("true", "bool")]), "bool")
         ca = self.mload('%ptr', a.v)
         cb = self.mload('%ptr', b.v)
         ea = self.mload('%ptr', self.maddr('%ptr', f'{a.v}', '1', True))
@@ -7132,9 +7180,7 @@ def gen_cmp3(self, op: str, a: Val, b: Val, scan: bool = True) -> Val:
             if a.t == "dyn" and scan and self.list_object_searchable(b.t):
                 # (an object's value, of any type: each item compared with it, list_scan; not
                 # where the list is d.keys() or d.items() written in the test, dict_view_has)
-                self.search_check(b, a)
-                found = self.list_scan(b, a, [Val("0", "int"), Val("9223372036854775807", "int")], "in")
-                return found if op == "in" else Val(self.scalar('xor', [found, Val('true', 'bool')]), "bool")
+                return object_in(self, op, a, b, None)
             if a.t != elem(b.t) and (is_list(a.t) or is_dict(a.t) or is_tuple(a.t)) and self.numeric_comparable(a.t, elem(b.t)):
                 # A read-only search can compare the two item layouts directly;
                 # coercing the needle would wrongly widen mutable containers.
