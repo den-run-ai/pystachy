@@ -211,6 +211,15 @@ applies. Bytes case methods remain ASCII-only.
 - **Callables:** `is` compares the function and its environment/bound object, as
   `==` does. Two reads of `o.m` converted to `Callable` compare identical; CPython
   creates separate bound-method objects.
+- **Functions bound through a class attribute:** a function that a class attribute holds is
+  bound to the object it is read through, as in CPython, where its bound call compiles. Where
+  it does not, as for `def neg(*args: int)`, which cannot take the object, calling it through
+  such a read raises `NotImplementedError`. This covers a subclass's replacement read through
+  a base class, a default kept beside another object's own assignment, a class store and a
+  default made by a call. CPython passes the object as the first argument. Reads through the
+  replacing class itself are rejected at compile time
+  ([test](../../tests/deviations/classvar_unbindable_subclass.py),
+  [test](../../tests/deviations/classvar_unbindable_factory.py)).
 - **Missing return:** a value-returning function reaching its end raises
   `RuntimeError`. Supported optional returns and templates returning objects or
   optional values return `None`; see [typing](typing.md#function-and-method-templates).

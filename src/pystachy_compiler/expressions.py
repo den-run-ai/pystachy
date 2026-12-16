@@ -2005,6 +2005,8 @@ def gen_class_store(self, ci: ClassInfo, a: str, v: Val, initial: bool = False) 
         # A subsequent store of an unknown callback clears the binding code.
         ft, prefix = self.callback_source(ci, a) if initial else (v.t, "")
         code = self.bound_callback_code(ci.name, ci.ftypes[a], ft, prefix)
+        if code == "null":
+            code = self.unbound_callback_code(ci.name, ci.ftypes[a], ft)  # (one that raises where binding does not compile)
         self.mstore(RTPTR, code, slot + ".bound")
     if numeric_identity(ci.ftypes[a]) and self.class_identity(ci):
         self.dyn_id_store(slot + ".box", v, ci.ftypes[a])

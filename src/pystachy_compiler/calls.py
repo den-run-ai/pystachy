@@ -700,7 +700,24 @@ def gen_instance_callback(self, o: Val, name: str, v: Val) -> Val:
     if not (self.set_elsewhere(ci, name) or self.class_override(ci, name)):
         return v
     code = self.bound_callback_code(o.t, t, ft, prefix)
+    if code == "null":
+        code = self.unbound_callback_code(o.t, t, ft)
     return v if code == "null" else callable_with_env(self, o, t, code)
+
+
+def gen_unbound_callback_code(self, cls: str, t: str, ft: str) -> str:
+    # The code of a Callable of type t, for an object of cls holding function ft, that CPython
+    # binds to the object (a def's function, a closure, an unbound method) but whose bound call
+    # does not compile (bound_callback_code is null: neg(*args: int) cannot take the object). Its
+    # call raises NotImplementedError where the plain function would run unbound (#2073).
+    binds = (ft.startswith("fn[f:") and owner(ft[5:-1]) not in STANDINS) or ft.startswith("fn[c:") or ft.startswith("fn[u:")
+    if not binds or self.bound("NotImplementedError"):
+        return "null"
+    # (keyed "FT T" as every adapter is, with a source type no function value has: callback_body
+    # and callback_identity skip it, and refl_callable_source reads it as a method)
+    key = f"fn[m:{cls}.<{ft[3:-1]}>!] {t}"
+    error = f"calling {typestr(ft)} bound to a '{short(cls)}' object (a function that a class attribute holds, which CPython binds) is not supported here"
+    return callable_adapter(self, cls, t, key, error, "", "NotImplementedError")
 
 
 def gen_instance_bound(self, ci: ClassInfo, name: str) -> bool:
@@ -753,6 +770,10 @@ def gen_callback_body(self, o: Val, v: Val, equality: bool) -> None:
         ft = key[: -len(v.t) - 1]
         captured = callback_needs_env(self, ft)
         target = self.bound_callback_code(o.t, v.t, ft, "", captured)
+        if target == "null":
+            # (a function CPython binds whose bound call does not compile: one that raises)
+            target = self.unbound_callback_code(o.t, v.t, ft)
+            captured = False
         if target == "null":
             continue
         hit = self.label()
@@ -946,7 +967,7 @@ def gen_adapter(self, ft: str, t: str) -> str:
     return callable_adapter(self, ft, t, ft + " " + t, "")
 
 
-def callable_adapter(self, ft: str, t: str, key: str, error: str, target: str = "") -> str:
+def callable_adapter(self, ft: str, t: str, key: str, error: str, target: str = "", exc: str = "TypeError") -> str:
     if key in self.adapters:
         return self.adapters[key]
     ts = targs(t)
@@ -977,8 +998,8 @@ def callable_adapter(self, ft: str, t: str, key: str, error: str, target: str = 
     call = mk("call", "", line, args)
     body = [mk("return", "", line, [call]) if ts[0] != "None" else mk("expr", "", line, [call])]
     if error != "":
-        exc = mk("call", "", line, [mk("name", "TypeError", line, []), mk("str", error, line, [])])
-        body = [mk("raise", "", line, [exc])]
+        raised = mk("call", "", line, [mk("name", exc, line, []), mk("str", error, line, [])])
+        body = [mk("raise", "", line, [raised])]
     f.node.kids = [mk("params", "-1,-1", line, []), mk("noann", "", line, []), mk("block", "", line, body)]
     self.making.append(f"making a {typestr(t)} of {typestr(ft)} at {where(line)}")
     fr = self.save()
