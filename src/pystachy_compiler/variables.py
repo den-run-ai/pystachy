@@ -42,6 +42,7 @@ from src.pystachy_compiler.utils import (
     empty_default,
     empty_display,
     holds_no_object,
+    is_callable,
     is_const,
     is_clsval,
     is_dict,
@@ -796,7 +797,40 @@ def gen_none_values(self, st: Node, name: str, out: list[Node]) -> None:
         if kid.kind != "block" and kid.kind != "except":
             walrus_values(kid, name, out)  # (name := v)
 
-def gen_read(self, n: Node) -> Val:
+def shadowed_builtin(self, name: str) -> str:
+    # Only a lookup in the current module searches its builtins. An attribute,
+    # a from-import and an unbound function local keep their own errors.
+    if "$" in name and not self.copying and owner(name) == self.curfn.mod and name not in self.ltype:
+        base = short(name)
+        if base in PYBUILTINS and base[0].islower():
+            return base
+    return ""
+
+
+def builtin_or_global(self, n: Node, base: str, bad: str, want: str) -> Val:
+    # A saved read remembers the function chosen here. Only adapt to a
+    # Callable where that is already the storage or requested type: an
+    # inferred def can still be called with its own keyword names.
+    name = n.s
+    t = f"fn[f:{name}]" if name in self.funcs else self.gtypes[name]
+    if is_fn(t) and is_callable(want):
+        t = want
+    if not is_callable(t) and t != "dyn":
+        return Val("", "")
+    attempt = f"builtin-value:{self.fnkey(self.curfn)}:{n.line}:{name}:{self.stable(t)}"
+    if self.is_declined(attempt):
+        return Val("", "")
+    previous = self.xtry
+    self.xtry = attempt
+    try:
+        builtin = self.coerce(Val("null", f"fn[b:{base}]"), t)
+        bound = self.coerce(self.load_name(name), t)
+        return Val(self.select(bad, builtin, bound), t)
+    finally:
+        self.xtry = previous
+
+
+def gen_read(self, n: Node, want: str) -> Val:
     # a variable read; if flow analysis found it may be unassigned, check at run time
     name = n.s
     self.gtype(name)
@@ -812,6 +846,11 @@ def gen_read(self, n: Node) -> Val:
     elif not initialized and (n.chk or self.foreign(name)) and name in self.gflag and (name in self.gtypes or (name in self.funcs and name not in self.ltype)):
         # (a global, or a function whose def statement may not have run yet)
         bad = self.scalar('xor', [Val(self.mem_load(Val(f'@g.{name}.def', '&bool')).v, 'bool'), Val('true', 'bool')])
+        base = shadowed_builtin(self, name)
+        if base != "":
+            chosen = builtin_or_global(self, n, base, bad, want)
+            if chosen.t != "":
+                return chosen
         self.guard(bad, self.unbound(name, self.copying))
     if constant:
         # Keep a variable read dynamic for frontend rules (tuple index/length), while LLVM

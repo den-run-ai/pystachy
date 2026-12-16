@@ -164,9 +164,10 @@ def gen_try_(self, n: Node) -> None:
                 self.bind_as(h.s, e, "exc" if vals[j] else self.as_type(h))
             x = Exit("handler", old, self.handler)
             x.name = h.s
+            x.imported = h.mchk
             up = self.handler
             hu = ""
-            if h.s != "" and self.unbinds(h.s) and up != "":
+            if h.s != "" and (x.imported != "" or self.unbinds(h.s)) and up != "":
                 # an exception that leaves the clause unbinds its name too, where something may
                 # read it after (CPython deletes it in a finally block of its own): the clause
                 # has a landing block of its own, which unbinds the name and throws again (an
@@ -181,14 +182,14 @@ def gen_try_(self, n: Node) -> None:
             self.exits.pop()
             if not self.term:
                 self.exc_back(old)
-                self.unbind(h.s)
+                self.unbind(x)
                 live = True
                 ends.append(self.narrowed)
                 self.br(done)
             self.handler = up
             if hu != "":
                 ue = self.landing(hu, slot, mark)
-                self.unbind(h.s)
+                self.unbind(x)
                 self.throw(ue)
             if len(self.shadows) > 0 and self.shadows[-1][0] == h.s:
                 self.unshadow()
@@ -571,9 +572,12 @@ def gen_exc_match(self, e: Val, names: str) -> str:
     self.put(i, 2)
     return tmpname(i.r[1])
 
-def gen_unbind(self, name: str) -> None:
+def gen_unbind(self, x: Exit) -> None:
     # the end of except ... as name: name is unbound, as after del name (but nothing is read),
     # and so are the variables of that name around it (bind_as)
+    name = x.name
+    if x.imported != "":
+        self.mstore('bool', 'false', self.imp_flag(x.imported, True))
     if name in self.ltype and name in self.lflag:
         self.mstore('bool', 'false', self.lflag[name])
     elif name != "" and name not in self.ltype and name in self.gflag:

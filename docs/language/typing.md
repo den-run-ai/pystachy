@@ -244,20 +244,21 @@ its own where it becomes an `object` value, and those programs do not
 [track the identity](../dynamic-any.md#identity-scope) of such boxes. Searches (`in`, `count()`,
 `index()`) and `==` of such a container with a typed one still test each item for the same object
 before `==`, as CPython does: two boxes of one number are then equal objects, and only a NaN boxed
-twice is not found ([deviation](../../tests/deviations/object_nan_identity.py)). An `object` value
-that holds a number, bool, str, `None` or a tuple of these (up to 64 values in all), searched for
-in a typed list of such items, tuples of them or unions of both (`in`, `index()`, `count()`, `remove()`, and
-`values()`), is compared with each item in turn the same way, not converted to the item type;
-another value, or one searched for in another typed list, is converted first
-([deviation](compatibility.md#containers-and-evaluation-order)). Any other operation is a compile-time
+twice is not found ([deviation](../../tests/deviations/object_nan_identity.py)). In typed lists of numbers,
+bools, strs, `None`, fixed tuples of them or unions of those types, `index()`, `count()` and
+`remove()` compare each item with the `object` value, including a list or a class instance.
+Membership also accepts these values for a list display or comprehension or a name bound
+once to one. When the compiler cannot rule out a stored dict view, membership accepts
+only scalar values and bounded tuples of them
+([limitations](compatibility.md#containers-and-evaluation-order)). Any other operation is a compile-time
 error until `isinstance()` narrows a local that holds the value; a field or an item is copied
 into a local first, as another statement may change it. A value boxed from a known type, and
 `min()` or `max()` of narrowed values, need no test of their own. Modules marked
 `# pystachy: static` reject `object` storage. Tests:
 `tests/programs/inference/object_storage.py`, `object_narrowing.py`, `object_dynamic.py`,
 `object_search.py`, `object_search_typed_list*.py`, `object_search_mixed_list.py`,
-`object_search_union_list.py`,
-`object_search_dict_views.py`, `object_list_compare.py`, and
+`object_search_union_list.py`, `object_search_list_needles.py`, `object_search_deque.py`,
+`object_search_dict_aliases.py`, `object_search_dict_views.py`, `object_list_compare.py`, and
 `tests/errors/inference/object_*.py`.
 
 ### Type aliases
@@ -2091,9 +2092,13 @@ convention.
 
 If [defaults or `*args`](../../tests/programs/classes/classvar_callable_defaults.py)
 allow the extra argument, Pystachy passes the receiver when it can compile that
-call with the declared `Callable` signature. A callback whose source is unknown,
-a closure needing captured state or a call requiring incompatible types can
-still run unbound. Use `def` for a method that needs the receiver.
+call with the declared `Callable` signature. When a [factory chooses the callback](../../tests/programs/classes/classvar_callable_factory.py),
+the selected Python function binds the receiver and a builtin stays unbound.
+A [returned closure](../../tests/programs/classes/classvar_callable_closure.py)
+keeps its captured variables. [Saving the method](../../tests/programs/classes/classvar_callable_factory_store.py)
+keeps that closure and receiver even if the class gets a new callback later.
+A call requiring incompatible types can still run unbound. Use `def` for a
+method that needs the receiver.
 
 A field or class attribute given a set display whose items all have one type takes that type
 (`KEYWORDS = {"if", "else"}` is a `set[str]`); a list display gives its first item's. One

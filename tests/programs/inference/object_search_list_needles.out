@@ -1,0 +1,10 @@
+False False True
+True 2 1
+[1, 3, 2]
+False False
+False
+list.remove(x): x not in list
+[1, 2] is not in list
+True True
+True True
+[exit 0]

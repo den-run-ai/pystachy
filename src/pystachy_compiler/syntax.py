@@ -16,7 +16,8 @@ class Node:
         # Loader.import_binds); M checks a source module attribute and I a from-import of it.
         # Then, ";"-separated, "<submodule> <name> A" for each submodule that
         # an import in a try statement runs which the read takes as its package's attribute
-        # (Loader.trysubs); else ""
+        # (Loader.trysubs); else "". On an except node, the flag of a module
+        # import that the clause unbinds on exit (Loader.qstmts).
         self.mchk = ""
         # a read of class C.N that the program writes as C.N (Loader.nested_ref): C, which CPython
         # reads first, so that the read is checked as one of C (Gen.fl_expr); else ""

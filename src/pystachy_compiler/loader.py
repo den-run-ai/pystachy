@@ -6642,9 +6642,22 @@ class Loader:
                     elif kid.kind == "except":
                         # except E as e: E is read, and e bound, like any other name
                         self.qexpr(m, kid.kids[0], loc)
-                        if kid.s != "":
-                            kid.s = self.qname(m, kid.s, loc)
-                        self.qstmts(m, kid.kids[1].kids, loc, cls)
+                        name = kid.s
+                        key = m.name + "  " + name
+                        if name != "" and not self.qdef and not cls and key in self.fragile and m.kinds.get(name, "").startswith("m:"):
+                            # Inside the clause the exception hides the module. Outside it
+                            # reads still check the import flag, which a taken clause clears.
+                            kind = m.kinds[name]
+                            m.kinds[name] = "v"
+                            kid.mchk = self.fragile.pop(key)
+                            kid.s = self.qname(m, name, loc)
+                            self.qstmts(m, kid.kids[1].kids, loc, cls)
+                            self.fragile[key] = kid.mchk
+                            m.kinds[name] = kind
+                        else:
+                            if name != "":
+                                kid.s = self.qname(m, name, loc)
+                            self.qstmts(m, kid.kids[1].kids, loc, cls)
                     else:
                         self.qexpr(m, kid, loc)
 

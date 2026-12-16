@@ -221,6 +221,15 @@ jobs:
                         tests/programs/inference/dynany_cmp_union_fields.py
                         tests/programs/inference/dynany_identity_typed.py
                         tests/programs/classes/protocol_append.py
+                        tests/programs/classes/classvar_callable_closure.py
+                        tests/programs/classes/classvar_callable_factory.py
+                        tests/programs/classes/protocol_special_lookup.py
+                        tests/programs/imports/import_except_as.py
+                        tests/programs/language/unbound_builtin_except.py
+                        tests/programs/inference/object_search_list_needles.py
+                        tests/programs/inference/object_search_deque.py
+                        tests/programs/inference/object_search_union_list.py
+                        tests/programs/generators/gen_expression_walrus.py
                         tests/programs/generators/iterator_join_dynamic.py
                         tests/programs/generators/dynany_generator_try_call.py
                         tests/programs/generators/dynany_generator_standin_names.py
