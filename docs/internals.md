@@ -498,13 +498,24 @@ frames below its handler. The runtime and the compiler's wrappers have no lines 
 frames. Chained exceptions' tracebacks, CPython's `~^` markers, JIT code, macOS and
 `PYSTACHY_DEBUG_LINES=0` print the last line alone.
 
-On 64-bit Linux with glibc, an exception's forced unwind that stops before the stack's end is
-reported before its last line, as `pystachy: internal error: an exception's unwinding stopped short`
-with where it stopped and where a second walk stops (#1924).
-libgcc ends a walk at a frame that no FDE covers as it ends one at the stack's end, so a `try`
-past that frame would not catch the exception; the program then ends as before. Only libgcc's
-walks are checked: LLVM's libunwind and the nongnu one end the stack's walk with another reason
-code, and musl's C library has almost no FDEs, so its walks would stop in their first frames.
+On 64-bit Linux with glibc, an exception's forced unwind that ends without a handler is checked
+before its last line is reported (#1924), and the program then ends as before:
+
+- **Stopped short.** libgcc ends a walk at a frame that no FDE covers as it ends one at the
+  stack's end, so a `try` past that frame would not catch the exception. The report
+  (`an exception's unwinding stopped short`) gives where the walk stopped and where a second
+  walk stops.
+- **Failed.** A walk that libgcc gives up (`an exception's unwinding failed`) is reported with
+  the last frame it passed, and with the frame whose LSDA `pys_personality` could not read, if
+  that was the cause.
+- **Passed a handler.** A walk that reaches the stack's end is repeated as a forced unwind of
+  another exception class, whose landing pads `pys_personality` notes but does not take. A pad
+  found there is one the first walk passed (`an exception's unwinding reached the stack's end
+  ... past a handler`). This costs one more walk per exception that nothing catches.
+
+Only libgcc's walks are checked. LLVM's libunwind and the nongnu one end the stack's walk with
+another reason code, and musl's C library has almost no FDEs, so its walks would stop in their
+first frames.
 
 A directly emitted WebAssembly program has no return addresses or DWARF. Its Node host reads
 the engine's stack instead: a raise of a new exception asks it to keep the stack, and the
