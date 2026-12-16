@@ -1,8 +1,6 @@
-# Documented deviation: in a file opened "a+b", a write is at the file's end at once, as the OS
-# appends it, so tell() and reads before the next flush show the file as it will be
-# (lib/compatibility.md#binary-files). CPython's BufferedRandom keeps such a write in its buffer
-# at the position it was made: until the buffer is flushed, tell() counts from there (6 here) and
-# a read of the buffer shows the write in that place (b'hello!world'); the flush then appends it
+# In "a+b" mode, seeking within the previous read buffer flushes a write to EOF.
+# CPython can read the pending write in place (b'hello!world') before it appends
+# the byte on close. Both count the pending byte from position 5 for tell().
 import os
 import tempfile
 
