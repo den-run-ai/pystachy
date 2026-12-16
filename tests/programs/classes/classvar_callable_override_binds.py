@@ -43,3 +43,10 @@ for c in [C(), D(), E(), F(), G()]:
 g: C = G()
 kept = g.f
 print(kept(-9), C().f(-9), D.f(4), E.f(4), F.f(5), G.f(6))
+# Read through the subclass's own objects, which hold the function bound.
+print(G().f(7))
+d: D = D()
+try:
+    print(d.f(1))
+except TypeError as e:
+    print("D TypeError", e)

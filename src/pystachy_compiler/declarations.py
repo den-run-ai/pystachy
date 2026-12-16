@@ -3901,18 +3901,8 @@ def gen_fn_attr_read(self, o: Val, name: str) -> None:
     # attribute up on the object's class, so that subclass's function binds the object too.
     # Its objects hold that function bound to them (instance_callback) where it can be
     for sub in self.classes.values():
-        if sub is not ci and self.derives(sub.name, ci.name) and name in sub.fdefault and self.default_home(sub, name) is sub and default_binds(self, sub, name) and not override_bound(self, sub, name):
+        if sub is not ci and self.derives(sub.name, ci.name) and name in sub.fdefault and self.default_home(sub, name) is sub and default_binds(self, sub, name):
             self.err(f"class attribute '{name}' of '{short(sub.name)}' holds a function ({name} = ...): reading it through an object of its base '{short(o.t)}' is not supported (CPython binds the object to the function's first parameter where the object is a '{short(sub.name)}', as for a method); read it through the class ({short(sub.name)}.{name}), or define {name} with def")
-
-
-def override_bound(self, ci: ClassInfo, name: str) -> bool:
-    # do ci's objects hold the function that ci's class body binds to class attribute name over a
-    # base's bound to them (instance_callback): a Callable whose binding adapter compiles
-    t = ci.ftypes.get(name, "")
-    if self.is_dc(ci.name) or not is_callable(t):
-        return False
-    ft, prefix = self.callback_source(ci, name)
-    return self.bound_callback_code(ci.name, bstorage_callable(self, t), ft, prefix) != "null"
 
 
 def gen_class_override(self, ci: ClassInfo, name: str) -> bool:
@@ -3930,12 +3920,13 @@ def gen_class_override(self, ci: ClassInfo, name: str) -> bool:
 
 def default_binds(self, ci: ClassInfo, name: str) -> bool:
     # does the class attribute name that ci's class body binds hold a function that CPython binds
-    # to an object read through (gen_fn_attr_read)
+    # to an object read through (gen_fn_attr_read), which ci's objects do not hold bound to them
     t = ci.ftypes.get(name, "")
     if is_callable(t) and not self.is_dc(ci.name):
-        # Instance assignments shadow the descriptor (instance_callback).
+        # Instance assignments shadow the descriptor (instance_callback). Objects of a class
+        # whose function replaces a base's hold it bound to them where the binding compiles.
         source, _ = self.callback_source(ci, name)
-        return (source == "lambda" or binds_receiver(source)) and not self.set_elsewhere(ci, name)
+        return (source == "lambda" or binds_receiver(source)) and not self.set_elsewhere(ci, name) and not (self.class_override(ci, name) and self.instance_bound(ci, name))
     return binds_receiver(t)
 
 
