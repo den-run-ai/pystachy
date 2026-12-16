@@ -7,6 +7,7 @@ bound 2
 bytearray(b'GZ1CI0')
 bytearray(b'aabcc')
 bytearray(b'!abcc')
+bytearray(b'!a"#')
 bytearray(b'!A')
 bytearray(b'') 0
 bytearray(b'Hello')

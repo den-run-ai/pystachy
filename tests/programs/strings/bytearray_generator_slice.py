@@ -40,8 +40,9 @@ print(b)
 c = bytearray(b"abc")
 c[1:2] = (x for x in c)
 print(c)
-n: int | None = None
-c[n:1] = (x for x in [33])
+c[None:1] = (x for x in [33])
+print(c)
+c[2:None] = (x for x in [34, 35])
 print(c)
 k = 1
 c[k:] = (65 + i for i in range(k))
