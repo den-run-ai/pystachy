@@ -1,0 +1,176 @@
+{
+ "labels": [
+  "1121-1151_4998521d",
+  "1123-0258_e124b71e",
+  "1207-0748_1d98076f",
+  "1210-0015_858926c6",
+  "1212-1150_f96efe15"
+ ],
+ "results": {
+  "1121-1151_4998521d": {
+   "native-ir": [
+    {
+     "ok": true,
+     "wall_s": 14.19,
+     "cpu_s": 14.15
+    },
+    {
+     "ok": true,
+     "wall_s": 14.12,
+     "cpu_s": 14.05
+    }
+   ],
+   "native-build": [
+    {
+     "ok": true,
+     "wall_s": 170.79,
+     "cpu_s": 170.27
+    },
+    {
+     "ok": true,
+     "wall_s": 169.66,
+     "cpu_s": 169.24
+    }
+   ],
+   "hosted-ir": [
+    {
+     "ok": true,
+     "wall_s": 94.52,
+     "cpu_s": 94.22
+    }
+   ]
+  },
+  "1123-0258_e124b71e": {
+   "native-ir": [
+    {
+     "ok": true,
+     "wall_s": 7.4,
+     "cpu_s": 7.37
+    },
+    {
+     "ok": true,
+     "wall_s": 7.26,
+     "cpu_s": 7.22
+    }
+   ],
+   "native-build": [
+    {
+     "ok": true,
+     "wall_s": 186.53,
+     "cpu_s": 185.94
+    },
+    {
+     "ok": true,
+     "wall_s": 184.42,
+     "cpu_s": 184.03
+    }
+   ],
+   "hosted-ir": [
+    {
+     "ok": true,
+     "wall_s": 44.9,
+     "cpu_s": 44.73
+    }
+   ]
+  },
+  "1207-0748_1d98076f": {
+   "native-ir": [
+    {
+     "ok": true,
+     "wall_s": 8.4,
+     "cpu_s": 8.38
+    },
+    {
+     "ok": true,
+     "wall_s": 8.65,
+     "cpu_s": 8.59
+    }
+   ],
+   "native-build": [
+    {
+     "ok": true,
+     "wall_s": 216.35,
+     "cpu_s": 215.41
+    },
+    {
+     "ok": true,
+     "wall_s": 211.3,
+     "cpu_s": 210.74
+    }
+   ],
+   "hosted-ir": [
+    {
+     "ok": true,
+     "wall_s": 53.35,
+     "cpu_s": 53.21
+    }
+   ]
+  },
+  "1210-0015_858926c6": {
+   "native-ir": [
+    {
+     "ok": true,
+     "wall_s": 8.5,
+     "cpu_s": 8.48
+    },
+    {
+     "ok": true,
+     "wall_s": 8.51,
+     "cpu_s": 8.45
+    }
+   ],
+   "native-build": [
+    {
+     "ok": true,
+     "wall_s": 215.79,
+     "cpu_s": 215.06
+    },
+    {
+     "ok": true,
+     "wall_s": 214.56,
+     "cpu_s": 213.79
+    }
+   ],
+   "hosted-ir": [
+    {
+     "ok": true,
+     "wall_s": 52.62,
+     "cpu_s": 52.53
+    }
+   ]
+  },
+  "1212-1150_f96efe15": {
+   "native-ir": [
+    {
+     "ok": true,
+     "wall_s": 8.3,
+     "cpu_s": 8.25
+    },
+    {
+     "ok": true,
+     "wall_s": 8.34,
+     "cpu_s": 8.29
+    }
+   ],
+   "native-build": [
+    {
+     "ok": true,
+     "wall_s": 210.9,
+     "cpu_s": 210.34
+    },
+    {
+     "ok": true,
+     "wall_s": 211.78,
+     "cpu_s": 211.07
+    }
+   ],
+   "hosted-ir": [
+    {
+     "ok": true,
+     "wall_s": 51.69,
+     "cpu_s": 51.51
+    }
+   ]
+  }
+ }
+}

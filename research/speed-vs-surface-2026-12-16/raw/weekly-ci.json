@@ -1,0 +1,1000 @@
+{
+ "reference": "80840d264b2d4e76c21a8deec6db90ce6e3c5b22",
+ "runs": {
+  "9f147230": {
+   "run_id": 43933764486,
+   "workloads": {
+    "pyperformance/barnes_hut": {
+     "base_ms": 13.23,
+     "head_ms": 14.15,
+     "result": "ok"
+    },
+    "pyperformance/bpe_tokeniser": {
+     "base_ms": 630.18,
+     "head_ms": 638.31,
+     "result": "ok"
+    },
+    "pyperformance/chaos": {
+     "base_ms": 24.29,
+     "head_ms": 23.73,
+     "result": "ok"
+    },
+    "pyperformance/fannkuch": {
+     "base_ms": 133.58,
+     "head_ms": 132.67,
+     "result": "ok"
+    },
+    "pyperformance/float": {
+     "base_ms": 33.77,
+     "head_ms": 32.31,
+     "result": "ok"
+    },
+    "pyperformance/generators": {
+     "base_ms": 119.95,
+     "head_ms": 130.13,
+     "result": "ok"
+    },
+    "pyperformance/go": {
+     "base_ms": 32.03,
+     "head_ms": 32.68,
+     "result": "ok"
+    },
+    "pyperformance/hexiom": {
+     "base_ms": 62.1,
+     "head_ms": 36.77,
+     "result": "ok"
+    },
+    "pyperformance/json_dumps": {
+     "base_ms": 98.87,
+     "head_ms": 94.84,
+     "result": "ok"
+    },
+    "pyperformance/json_loads": {
+     "base_ms": 552.76,
+     "head_ms": 567.37,
+     "result": "ok"
+    },
+    "pyperformance/meteor_contest": {
+     "base_ms": 303.19,
+     "head_ms": 281.01,
+     "result": "ok"
+    },
+    "pyperformance/nbody": {
+     "base_ms": 44.03,
+     "head_ms": 44.78,
+     "result": "ok"
+    },
+    "pyperformance/nqueens": {
+     "base_ms": 145.94,
+     "head_ms": 151.79,
+     "result": "ok"
+    },
+    "pyperformance/raytrace": {
+     "base_ms": 31.49,
+     "head_ms": 29.12,
+     "result": "ok"
+    },
+    "pyperformance/regex_dna": {
+     "base_ms": 191.39,
+     "head_ms": 101.36,
+     "result": "ok"
+    },
+    "pyperformance/regex_effbot": {
+     "base_ms": 154.71,
+     "head_ms": 153.9,
+     "result": "ok"
+    },
+    "pyperformance/regex_v8": {
+     "base_ms": 228.53,
+     "head_ms": 212.11,
+     "result": "ok"
+    },
+    "pyperformance/richards": {
+     "base_ms": 8.84,
+     "head_ms": 8.97,
+     "result": "ok"
+    },
+    "pyperformance/richards_super": {
+     "base_ms": 9.04,
+     "head_ms": 9.1,
+     "result": "ok"
+    },
+    "pyperformance/scimark": {
+     "base_ms": 9.68,
+     "head_ms": 9.99,
+     "result": "ok"
+    },
+    "pyperformance/spectral_norm": {
+     "base_ms": 10.46,
+     "head_ms": 10.57,
+     "result": "ok"
+    },
+    "pyperformance/unpack_sequence": {
+     "base_ms": 0.02,
+     "head_ms": 0.02,
+     "result": "ok"
+    },
+    "bench/dictcount": {
+     "base_ms": 126.55,
+     "head_ms": 123.02,
+     "result": "ok"
+    },
+    "bench/dictkeys": {
+     "base_ms": 128.02,
+     "head_ms": 116.15,
+     "result": "ok"
+    },
+    "bench/dictlookup": {
+     "base_ms": 357.02,
+     "head_ms": 345.6,
+     "result": "ok"
+    },
+    "bench/fib": {
+     "base_ms": 36.67,
+     "head_ms": 38.28,
+     "result": "ok"
+    },
+    "bench/itertools_loops": {
+     "base_ms": 125.97,
+     "head_ms": 125.53,
+     "result": "ok"
+    },
+    "bench/json_records": {
+     "base_ms": 2.04,
+     "head_ms": 2.06,
+     "result": "ok"
+    },
+    "bench/list_reads": {
+     "base_ms": 1.82,
+     "head_ms": 1.86,
+     "result": "ok"
+    },
+    "bench/listindex": {
+     "base_ms": 4.5,
+     "head_ms": 4.55,
+     "result": "ok"
+    },
+    "bench/mandel": {
+     "base_ms": 36.18,
+     "head_ms": 36.65,
+     "result": "ok"
+    },
+    "bench/memo": {
+     "base_ms": 72.71,
+     "head_ms": 72.42,
+     "result": "ok"
+    },
+    "bench/nbody": {
+     "base_ms": 26.66,
+     "head_ms": 26.79,
+     "result": "ok"
+    },
+    "bench/optional_scalars": {
+     "base_ms": 2.0,
+     "head_ms": 1.89,
+     "result": "ok"
+    },
+    "bench/setdisplay": {
+     "base_ms": 114.62,
+     "head_ms": 118.13,
+     "result": "ok"
+    },
+    "bench/sieve": {
+     "base_ms": 112.73,
+     "head_ms": 105.83,
+     "result": "ok"
+    },
+    "bench/spectral": {
+     "base_ms": 14.74,
+     "head_ms": 14.25,
+     "result": "ok"
+    },
+    "bench/words": {
+     "base_ms": 65.77,
+     "head_ms": 62.67,
+     "result": "ok"
+    }
+   }
+  },
+  "a130cf51": {
+   "run_id": 45260566507,
+   "workloads": {
+    "pyperformance/barnes_hut": {
+     "base_ms": 13.48,
+     "head_ms": 14.14,
+     "result": "ok"
+    },
+    "pyperformance/bpe_tokeniser": {
+     "base_ms": 616.58,
+     "head_ms": 616.42,
+     "result": "ok"
+    },
+    "pyperformance/chaos": {
+     "base_ms": 23.16,
+     "head_ms": 21.24,
+     "result": "ok"
+    },
+    "pyperformance/fannkuch": {
+     "base_ms": 130.87,
+     "head_ms": 132.06,
+     "result": "ok"
+    },
+    "pyperformance/float": {
+     "base_ms": 33.44,
+     "head_ms": 32.14,
+     "result": "ok"
+    },
+    "pyperformance/generators": {
+     "base_ms": 118.24,
+     "head_ms": 124.62,
+     "result": "ok"
+    },
+    "pyperformance/go": {
+     "base_ms": 31.85,
+     "head_ms": 32.58,
+     "result": "ok"
+    },
+    "pyperformance/hexiom": {
+     "base_ms": 62.47,
+     "head_ms": 38.77,
+     "result": "ok"
+    },
+    "pyperformance/json_dumps": {
+     "base_ms": 97.19,
+     "head_ms": 92.34,
+     "result": "ok"
+    },
+    "pyperformance/json_loads": {
+     "base_ms": 541.55,
+     "head_ms": 562.62,
+     "result": "ok"
+    },
+    "pyperformance/meteor_contest": {
+     "base_ms": 296.76,
+     "head_ms": 277.53,
+     "result": "ok"
+    },
+    "pyperformance/nbody": {
+     "base_ms": 44.21,
+     "head_ms": 43.8,
+     "result": "ok"
+    },
+    "pyperformance/nqueens": {
+     "base_ms": 145.4,
+     "head_ms": 147.9,
+     "result": "ok"
+    },
+    "pyperformance/raytrace": {
+     "base_ms": 32.18,
+     "head_ms": 29.98,
+     "result": "ok"
+    },
+    "pyperformance/regex_compile": {
+     "base_ms": 152.52,
+     "head_ms": 125.64,
+     "result": "ok"
+    },
+    "pyperformance/regex_dna": {
+     "base_ms": 188.33,
+     "head_ms": 101.02,
+     "result": "ok"
+    },
+    "pyperformance/regex_effbot": {
+     "base_ms": 154.67,
+     "head_ms": 159.5,
+     "result": "ok"
+    },
+    "pyperformance/regex_v8": {
+     "base_ms": 218.95,
+     "head_ms": 200.86,
+     "result": "ok"
+    },
+    "pyperformance/richards": {
+     "base_ms": 8.63,
+     "head_ms": 8.86,
+     "result": "ok"
+    },
+    "pyperformance/richards_super": {
+     "base_ms": 9.03,
+     "head_ms": 9.21,
+     "result": "ok"
+    },
+    "pyperformance/scimark": {
+     "base_ms": 9.72,
+     "head_ms": 9.82,
+     "result": "ok"
+    },
+    "pyperformance/spectral_norm": {
+     "base_ms": 10.47,
+     "head_ms": 10.51,
+     "result": "ok"
+    },
+    "pyperformance/unpack_sequence": {
+     "base_ms": 0.02,
+     "head_ms": 0.02,
+     "result": "ok"
+    },
+    "bench/dictcount": {
+     "base_ms": 126.73,
+     "head_ms": 112.53,
+     "result": "ok"
+    },
+    "bench/dictkeys": {
+     "base_ms": 125.82,
+     "head_ms": 104.87,
+     "result": "ok"
+    },
+    "bench/dictlookup": {
+     "base_ms": 346.03,
+     "head_ms": 319.64,
+     "result": "ok"
+    },
+    "bench/fib": {
+     "base_ms": 36.55,
+     "head_ms": 37.62,
+     "result": "ok"
+    },
+    "bench/itertools_loops": {
+     "base_ms": 125.17,
+     "head_ms": 120.55,
+     "result": "ok"
+    },
+    "bench/json_records": {
+     "base_ms": 2.05,
+     "head_ms": 2.04,
+     "result": "ok"
+    },
+    "bench/list_reads": {
+     "base_ms": 1.82,
+     "head_ms": 1.83,
+     "result": "ok"
+    },
+    "bench/listindex": {
+     "base_ms": 4.49,
+     "head_ms": 4.52,
+     "result": "ok"
+    },
+    "bench/mandel": {
+     "base_ms": 36.14,
+     "head_ms": 36.46,
+     "result": "ok"
+    },
+    "bench/memo": {
+     "base_ms": 72.91,
+     "head_ms": 73.58,
+     "result": "ok"
+    },
+    "bench/nbody": {
+     "base_ms": 26.66,
+     "head_ms": 26.72,
+     "result": "ok"
+    },
+    "bench/optional_scalars": {
+     "base_ms": 2.0,
+     "head_ms": 1.89,
+     "result": "ok"
+    },
+    "bench/setdisplay": {
+     "base_ms": 112.84,
+     "head_ms": 116.23,
+     "result": "ok"
+    },
+    "bench/sieve": {
+     "base_ms": 111.43,
+     "head_ms": 103.16,
+     "result": "ok"
+    },
+    "bench/spectral": {
+     "base_ms": 14.66,
+     "head_ms": 14.13,
+     "result": "ok"
+    },
+    "bench/words": {
+     "base_ms": 65.47,
+     "head_ms": 60.44,
+     "result": "ok"
+    }
+   }
+  },
+  "32673244": {
+   "run_id": 46519103240,
+   "workloads": {
+    "pyperformance/barnes_hut": {
+     "base_ms": 17.65,
+     "head_ms": 19.43,
+     "result": "ok"
+    },
+    "pyperformance/bpe_tokeniser": {
+     "base_ms": 753.94,
+     "head_ms": 750.16,
+     "result": "ok"
+    },
+    "pyperformance/chaos": {
+     "base_ms": 31.17,
+     "head_ms": 28.44,
+     "result": "ok"
+    },
+    "pyperformance/fannkuch": {
+     "base_ms": 156.72,
+     "head_ms": 158.37,
+     "result": "ok"
+    },
+    "pyperformance/float": {
+     "base_ms": 46.75,
+     "head_ms": 43.83,
+     "result": "ok"
+    },
+    "pyperformance/generators": {
+     "base_ms": 144.34,
+     "head_ms": 137.31,
+     "result": "ok"
+    },
+    "pyperformance/go": {
+     "base_ms": 33.99,
+     "head_ms": 34.81,
+     "result": "ok"
+    },
+    "pyperformance/hexiom": {
+     "base_ms": 71.57,
+     "head_ms": 38.82,
+     "result": "ok"
+    },
+    "pyperformance/json_dumps": {
+     "base_ms": 128.54,
+     "head_ms": 110.61,
+     "result": "ok"
+    },
+    "pyperformance/json_loads": {
+     "base_ms": 589.12,
+     "head_ms": 591.69,
+     "result": "ok"
+    },
+    "pyperformance/meteor_contest": {
+     "base_ms": 309.07,
+     "head_ms": 300.12,
+     "result": "ok"
+    },
+    "pyperformance/nbody": {
+     "base_ms": 51.54,
+     "head_ms": 40.71,
+     "result": "ok"
+    },
+    "pyperformance/nqueens": {
+     "base_ms": 194.43,
+     "head_ms": 208.19,
+     "result": "ok"
+    },
+    "pyperformance/raytrace": {
+     "base_ms": 45.21,
+     "head_ms": 41.39,
+     "result": "ok"
+    },
+    "pyperformance/regex_compile": {
+     "base_ms": 218.32,
+     "head_ms": 181.6,
+     "result": "ok"
+    },
+    "pyperformance/regex_dna": {
+     "base_ms": 207.98,
+     "head_ms": 118.41,
+     "result": "ok"
+    },
+    "pyperformance/regex_effbot": {
+     "base_ms": 213.44,
+     "head_ms": 205.97,
+     "result": "ok"
+    },
+    "pyperformance/regex_v8": {
+     "base_ms": 258.23,
+     "head_ms": 238.01,
+     "result": "ok"
+    },
+    "pyperformance/richards": {
+     "base_ms": 9.77,
+     "head_ms": 9.68,
+     "result": "ok"
+    },
+    "pyperformance/richards_super": {
+     "base_ms": 9.93,
+     "head_ms": 10.03,
+     "result": "ok"
+    },
+    "pyperformance/scimark": {
+     "base_ms": 10.32,
+     "head_ms": 10.54,
+     "result": "ok"
+    },
+    "pyperformance/spectral_norm": {
+     "base_ms": 9.96,
+     "head_ms": 10.22,
+     "result": "ok"
+    },
+    "pyperformance/unpack_sequence": {
+     "base_ms": 0.03,
+     "head_ms": 0.03,
+     "result": "ok"
+    },
+    "bench/dictcount": {
+     "base_ms": 147.25,
+     "head_ms": 134.38,
+     "result": "ok"
+    },
+    "bench/dictkeys": {
+     "base_ms": 149.38,
+     "head_ms": 124.18,
+     "result": "ok"
+    },
+    "bench/dictlookup": {
+     "base_ms": 503.02,
+     "head_ms": 419.41,
+     "result": "ok"
+    },
+    "bench/fib": {
+     "base_ms": 39.64,
+     "head_ms": 43.85,
+     "result": "warning"
+    },
+    "bench/itertools_loops": {
+     "base_ms": 146.14,
+     "head_ms": 146.72,
+     "result": "ok"
+    },
+    "bench/json_records": {
+     "base_ms": 2.38,
+     "head_ms": 2.36,
+     "result": "ok"
+    },
+    "bench/list_reads": {
+     "base_ms": 2.02,
+     "head_ms": 2.06,
+     "result": "ok"
+    },
+    "bench/listindex": {
+     "base_ms": 4.78,
+     "head_ms": 4.85,
+     "result": "ok"
+    },
+    "bench/mandel": {
+     "base_ms": 45.42,
+     "head_ms": 45.44,
+     "result": "ok"
+    },
+    "bench/memo": {
+     "base_ms": 81.21,
+     "head_ms": 84.31,
+     "result": "ok"
+    },
+    "bench/nbody": {
+     "base_ms": 33.72,
+     "head_ms": 33.4,
+     "result": "ok"
+    },
+    "bench/optional_scalars": {
+     "base_ms": 2.22,
+     "head_ms": 2.07,
+     "result": "ok"
+    },
+    "bench/setdisplay": {
+     "base_ms": 134.06,
+     "head_ms": 159.26,
+     "result": "warning"
+    },
+    "bench/sieve": {
+     "base_ms": 99.11,
+     "head_ms": 85.04,
+     "result": "ok"
+    },
+    "bench/spectral": {
+     "base_ms": 14.78,
+     "head_ms": 14.69,
+     "result": "ok"
+    },
+    "bench/words": {
+     "base_ms": 78.37,
+     "head_ms": 71.59,
+     "result": "ok"
+    }
+   }
+  },
+  "554f1d0f": {
+   "run_id": 47930618673,
+   "workloads": {
+    "pyperformance/barnes_hut": {
+     "base_ms": 13.18,
+     "head_ms": 13.83,
+     "result": "ok"
+    },
+    "pyperformance/bpe_tokeniser": {
+     "base_ms": 637.44,
+     "head_ms": 615.43,
+     "result": "ok"
+    },
+    "pyperformance/chaos": {
+     "base_ms": 24.63,
+     "head_ms": 22.61,
+     "result": "ok"
+    },
+    "pyperformance/fannkuch": {
+     "base_ms": 137.4,
+     "head_ms": 131.25,
+     "result": "ok"
+    },
+    "pyperformance/float": {
+     "base_ms": 34.1,
+     "head_ms": 32.25,
+     "result": "ok"
+    },
+    "pyperformance/generators": {
+     "base_ms": 121.46,
+     "head_ms": 124.56,
+     "result": "ok"
+    },
+    "pyperformance/go": {
+     "base_ms": 32.17,
+     "head_ms": 32.52,
+     "result": "ok"
+    },
+    "pyperformance/hexiom": {
+     "base_ms": 62.62,
+     "head_ms": 37.37,
+     "result": "ok"
+    },
+    "pyperformance/json_dumps": {
+     "base_ms": 102.23,
+     "head_ms": 90.28,
+     "result": "ok"
+    },
+    "pyperformance/json_loads": {
+     "base_ms": 569.49,
+     "head_ms": 590.41,
+     "result": "ok"
+    },
+    "pyperformance/meteor_contest": {
+     "base_ms": 310.26,
+     "head_ms": 280.78,
+     "result": "ok"
+    },
+    "pyperformance/nbody": {
+     "base_ms": 44.37,
+     "head_ms": 43.65,
+     "result": "ok"
+    },
+    "pyperformance/nqueens": {
+     "base_ms": 153.62,
+     "head_ms": 154.04,
+     "result": "ok"
+    },
+    "pyperformance/raytrace": {
+     "base_ms": 31.84,
+     "head_ms": 29.9,
+     "result": "ok"
+    },
+    "pyperformance/regex_compile": {
+     "base_ms": 157.66,
+     "head_ms": 131.8,
+     "result": "ok"
+    },
+    "pyperformance/regex_dna": {
+     "base_ms": 191.61,
+     "head_ms": 98.16,
+     "result": "ok"
+    },
+    "pyperformance/regex_effbot": {
+     "base_ms": 152.88,
+     "head_ms": 155.18,
+     "result": "ok"
+    },
+    "pyperformance/regex_v8": {
+     "base_ms": 224.63,
+     "head_ms": 202.64,
+     "result": "ok"
+    },
+    "pyperformance/richards": {
+     "base_ms": 8.66,
+     "head_ms": 8.73,
+     "result": "ok"
+    },
+    "pyperformance/richards_super": {
+     "base_ms": 9.02,
+     "head_ms": 8.97,
+     "result": "ok"
+    },
+    "pyperformance/scimark": {
+     "base_ms": 9.84,
+     "head_ms": 9.78,
+     "result": "ok"
+    },
+    "pyperformance/spectral_norm": {
+     "base_ms": 10.38,
+     "head_ms": 10.12,
+     "result": "ok"
+    },
+    "pyperformance/unpack_sequence": {
+     "base_ms": 0.02,
+     "head_ms": 0.02,
+     "result": "ok"
+    },
+    "bench/dictcount": {
+     "base_ms": 126.86,
+     "head_ms": 114.82,
+     "result": "ok"
+    },
+    "bench/dictkeys": {
+     "base_ms": 132.16,
+     "head_ms": 107.14,
+     "result": "ok"
+    },
+    "bench/dictlookup": {
+     "base_ms": 366.15,
+     "head_ms": 334.93,
+     "result": "ok"
+    },
+    "bench/fib": {
+     "base_ms": 36.62,
+     "head_ms": 37.66,
+     "result": "ok"
+    },
+    "bench/itertools_loops": {
+     "base_ms": 130.28,
+     "head_ms": 121.16,
+     "result": "ok"
+    },
+    "bench/json_records": {
+     "base_ms": 2.06,
+     "head_ms": 2.05,
+     "result": "ok"
+    },
+    "bench/list_reads": {
+     "base_ms": 1.81,
+     "head_ms": 1.87,
+     "result": "ok"
+    },
+    "bench/listindex": {
+     "base_ms": 4.52,
+     "head_ms": 5.56,
+     "result": "ok"
+    },
+    "bench/mandel": {
+     "base_ms": 36.22,
+     "head_ms": 36.48,
+     "result": "ok"
+    },
+    "bench/memo": {
+     "base_ms": 72.6,
+     "head_ms": 69.16,
+     "result": "ok"
+    },
+    "bench/nbody": {
+     "base_ms": 26.63,
+     "head_ms": 26.72,
+     "result": "ok"
+    },
+    "bench/optional_scalars": {
+     "base_ms": 2.0,
+     "head_ms": 1.88,
+     "result": "ok"
+    },
+    "bench/setdisplay": {
+     "base_ms": 119.9,
+     "head_ms": 121.27,
+     "result": "ok"
+    },
+    "bench/sieve": {
+     "base_ms": 118.68,
+     "head_ms": 111.18,
+     "result": "ok"
+    },
+    "bench/spectral": {
+     "base_ms": 14.7,
+     "head_ms": 14.16,
+     "result": "ok"
+    },
+    "bench/words": {
+     "base_ms": 68.34,
+     "head_ms": 61.77,
+     "result": "ok"
+    }
+   }
+  },
+  "f96efe15": {
+   "run_id": 49472817998,
+   "workloads": {
+    "pyperformance/barnes_hut": {
+     "base_ms": 17.57,
+     "head_ms": 19.32,
+     "result": "ok"
+    },
+    "pyperformance/bpe_tokeniser": {
+     "base_ms": 710.39,
+     "head_ms": 681.31,
+     "result": "ok"
+    },
+    "pyperformance/chaos": {
+     "base_ms": 31.47,
+     "head_ms": 28.35,
+     "result": "ok"
+    },
+    "pyperformance/fannkuch": {
+     "base_ms": 153.26,
+     "head_ms": 144.48,
+     "result": "ok"
+    },
+    "pyperformance/float": {
+     "base_ms": 47.16,
+     "head_ms": 43.82,
+     "result": "ok"
+    },
+    "pyperformance/generators": {
+     "base_ms": 133.39,
+     "head_ms": 136.51,
+     "result": "ok"
+    },
+    "pyperformance/go": {
+     "base_ms": 33.69,
+     "head_ms": 34.41,
+     "result": "ok"
+    },
+    "pyperformance/hexiom": {
+     "base_ms": 65.62,
+     "head_ms": 37.48,
+     "result": "ok"
+    },
+    "pyperformance/json_dumps": {
+     "base_ms": 123.98,
+     "head_ms": 105.32,
+     "result": "ok"
+    },
+    "pyperformance/json_loads": {
+     "base_ms": 559.62,
+     "head_ms": 576.14,
+     "result": "ok"
+    },
+    "pyperformance/meteor_contest": {
+     "base_ms": 288.14,
+     "head_ms": 284.67,
+     "result": "ok"
+    },
+    "pyperformance/nbody": {
+     "base_ms": 50.71,
+     "head_ms": 40.74,
+     "result": "ok"
+    },
+    "pyperformance/nqueens": {
+     "base_ms": 180.13,
+     "head_ms": 184.89,
+     "result": "ok"
+    },
+    "pyperformance/raytrace": {
+     "base_ms": 42.89,
+     "head_ms": 39.48,
+     "result": "ok"
+    },
+    "pyperformance/regex_compile": {
+     "base_ms": 200.47,
+     "head_ms": 163.34,
+     "result": "ok"
+    },
+    "pyperformance/regex_dna": {
+     "base_ms": 203.09,
+     "head_ms": 118.85,
+     "result": "ok"
+    },
+    "pyperformance/regex_effbot": {
+     "base_ms": 214.51,
+     "head_ms": 207.62,
+     "result": "ok"
+    },
+    "pyperformance/regex_v8": {
+     "base_ms": 255.69,
+     "head_ms": 230.38,
+     "result": "ok"
+    },
+    "pyperformance/richards": {
+     "base_ms": 10.28,
+     "head_ms": 10.12,
+     "result": "ok"
+    },
+    "pyperformance/richards_super": {
+     "base_ms": 10.58,
+     "head_ms": 10.38,
+     "result": "ok"
+    },
+    "pyperformance/scimark": {
+     "base_ms": 10.99,
+     "head_ms": 11.14,
+     "result": "ok"
+    },
+    "pyperformance/spectral_norm": {
+     "base_ms": 10.44,
+     "head_ms": 10.58,
+     "result": "ok"
+    },
+    "pyperformance/unpack_sequence": {
+     "base_ms": 0.03,
+     "head_ms": 0.02,
+     "result": "ok"
+    },
+    "bench/dictcount": {
+     "base_ms": 153.38,
+     "head_ms": 133.71,
+     "result": "ok"
+    },
+    "bench/dictkeys": {
+     "base_ms": 152.32,
+     "head_ms": 123.22,
+     "result": "ok"
+    },
+    "bench/dictlookup": {
+     "base_ms": 428.9,
+     "head_ms": 366.66,
+     "result": "ok"
+    },
+    "bench/fib": {
+     "base_ms": 40.57,
+     "head_ms": 44.38,
+     "result": "ok"
+    },
+    "bench/itertools_loops": {
+     "base_ms": 142.64,
+     "head_ms": 140.54,
+     "result": "ok"
+    },
+    "bench/json_records": {
+     "base_ms": 2.35,
+     "head_ms": 2.36,
+     "result": "ok"
+    },
+    "bench/list_reads": {
+     "base_ms": 2.04,
+     "head_ms": 2.09,
+     "result": "ok"
+    },
+    "bench/listindex": {
+     "base_ms": 4.8,
+     "head_ms": 4.84,
+     "result": "ok"
+    },
+    "bench/mandel": {
+     "base_ms": 45.23,
+     "head_ms": 45.34,
+     "result": "ok"
+    },
+    "bench/memo": {
+     "base_ms": 81.43,
+     "head_ms": 81.0,
+     "result": "ok"
+    },
+    "bench/nbody": {
+     "base_ms": 33.64,
+     "head_ms": 33.97,
+     "result": "ok"
+    },
+    "bench/optional_scalars": {
+     "base_ms": 2.21,
+     "head_ms": 2.05,
+     "result": "ok"
+    },
+    "bench/setdisplay": {
+     "base_ms": 129.34,
+     "head_ms": 147.93,
+     "result": "warning"
+    },
+    "bench/sieve": {
+     "base_ms": 92.72,
+     "head_ms": 82.0,
+     "result": "ok"
+    },
+    "bench/spectral": {
+     "base_ms": 14.73,
+     "head_ms": 14.92,
+     "result": "ok"
+    },
+    "bench/words": {
+     "base_ms": 77.71,
+     "head_ms": 70.79,
+     "result": "ok"
+    }
+   }
+  }
+ }
+}

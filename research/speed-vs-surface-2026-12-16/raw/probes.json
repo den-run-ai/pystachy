@@ -1,0 +1,440 @@
+{
+ "head": "1212-1150_f96efe15",
+ "head_pass": 689,
+ "head_rejected": 5189,
+ "probes": {
+  "overlay": {
+   "pass": 680,
+   "rejected": 5198,
+   "gained": [],
+   "lost": [
+    [
+     "Lib/test/test_statistics.py",
+     "TestMultiMode.test_basics"
+    ],
+    [
+     "Lib/test/test_statistics.py",
+     "TestFMean.test_special_values"
+    ],
+    [
+     "Lib/test/test_statistics.py",
+     "TestFMean.test_weights"
+    ],
+    [
+     "Lib/test/test_statistics.py",
+     "TestSqrtHelpers.test_integer_sqrt_of_frac_rto"
+    ],
+    [
+     "Lib/test/test_statistics.py",
+     "TestGeometricMean.test_big_and_small"
+    ],
+    [
+     "Lib/test/test_statistics.py",
+     "TestGeometricMean.test_special_values"
+    ],
+    [
+     "Lib/test/test_statistics.py",
+     "TestQuantiles.test_equal_inputs"
+    ],
+    [
+     "Lib/test/test_statistics.py",
+     "TestLinearRegression.test_constant_input_error"
+    ],
+    [
+     "Lib/test/test_statistics.py",
+     "TestLinearRegression.test_proportional"
+    ]
+   ],
+   "gained_by_file": [],
+   "lost_by_file": [
+    [
+     "test_statistics.py",
+     9
+    ]
+   ],
+   "lost_how": [
+    [
+     "compile-error",
+     9
+    ]
+   ],
+   "lost_first_errors": [
+    [
+     "numbers.py: error: class numbers.Complex is not supported: parameter 'base' of method __rpow__() has no type annotation",
+     9
+    ]
+   ],
+   "status_changes": [
+    [
+     "match",
+     "compile-error",
+     9
+    ]
+   ],
+   "library_blocked": 1422,
+   "library_blocked_after": [
+    [
+     "rejected: library",
+     603
+    ],
+    [
+     "rejected: other",
+     432
+    ],
+    [
+     "rejected: dynamic",
+     302
+    ],
+    [
+     "rejected: typing",
+     67
+    ],
+    [
+     "rejected: syntax",
+     18
+    ]
+   ],
+   "library_next_errors": [
+    [
+     "configparser.py: error: @cached_property method _Line.clean() needs a return annotation: the type of the value it keeps",
+     288
+    ],
+    [
+     "locale.py: error: redefinition of 'locale.localeconv' is not supported",
+     176
+    ],
+    [
+     "numbers.py: error: class numbers.Complex is not supported: parameter 'base' of method __rpow__() has no type annotation",
+     41
+    ],
+    [
+     "queue.py: error: class '_PySimpleQueue' cannot be used as a value: it is a class template (its __init__ has a parameter without an annotation), whose objects ar",
+     23
+    ],
+    [
+     "reprlib.py: error: getattr() of a name only the run time knows is supported where its text is used (print(), str(), repr(), an f-string field without a format s",
+     8
+    ],
+    [
+     "ComparisonFullTest__test_numbers.py: error: cannot infer the type of class attribute 'meth'; annotate it (meth: T = ...)",
+     1
+    ],
+    [
+     "TestTopologicalSort__test_add_dependencies_for_same_node_incrementally.py: error: class graphlib.TopologicalSorter is not supported: cannot infer the type of fi",
+     1
+    ],
+    [
+     "TestTopologicalSort__test_calls_before_prepare.py: error: class graphlib.TopologicalSorter is not supported: cannot infer the type of field '_node2info'; annota",
+     1
+    ]
+   ]
+  },
+  "dynany": {
+   "pass": 699,
+   "rejected": 5172,
+   "gained": [
+    [
+     "Lib/test/test_bytes.py",
+     "BytesTest.test_basics"
+    ],
+    [
+     "Lib/test/test_copy.py",
+     "TestCopy.test_deepcopy_dict"
+    ],
+    [
+     "Lib/test/test_copy.py",
+     "TestCopy.test_deepcopy_list"
+    ],
+    [
+     "Lib/test/test_dictviews.py",
+     "DictSetTest.test_dict_values"
+    ],
+    [
+     "Lib/test/test_fstring.py",
+     "TestCase.test_str_format_differences"
+    ],
+    [
+     "Lib/test/test_math.py",
+     "IsCloseTests.test_identical"
+    ],
+    [
+     "Lib/test/test_print.py",
+     "TestPrint.test_print_flush"
+    ],
+    [
+     "Lib/test/test_sort.py",
+     "TestOptimizedCompares.test_not_all_tuples"
+    ],
+    [
+     "Lib/test/test_statistics.py",
+     "TestGeometricMean.test_basics"
+    ],
+    [
+     "Lib/test/test_statistics.py",
+     "TestGeometricMean.test_mixed_int_and_float"
+    ],
+    [
+     "Lib/test/test_weakref.py",
+     "ReferencesTestCase.test_ordering"
+    ]
+   ],
+   "lost": [
+    [
+     "Lib/test/test_statistics.py",
+     "TestFMean.test_special_values"
+    ]
+   ],
+   "gained_by_file": [
+    [
+     "test_copy.py",
+     2
+    ],
+    [
+     "test_statistics.py",
+     2
+    ],
+    [
+     "test_bytes.py",
+     1
+    ],
+    [
+     "test_dictviews.py",
+     1
+    ],
+    [
+     "test_fstring.py",
+     1
+    ],
+    [
+     "test_math.py",
+     1
+    ],
+    [
+     "test_print.py",
+     1
+    ],
+    [
+     "test_sort.py",
+     1
+    ],
+    [
+     "test_weakref.py",
+     1
+    ]
+   ],
+   "lost_by_file": [
+    [
+     "test_statistics.py",
+     1
+    ]
+   ],
+   "lost_how": [
+    [
+     "compile-error",
+     1
+    ]
+   ],
+   "lost_first_errors": [
+    [
+     "statistics.py: error: unsupported call math.fsum(list[dyn])",
+     1
+    ]
+   ],
+   "status_changes": [
+    [
+     "compile-error",
+     "match",
+     11
+    ],
+    [
+     "compile-error",
+     "differs",
+     7
+    ],
+    [
+     "match",
+     "compile-error",
+     1
+    ]
+   ],
+   "library_blocked": 1422,
+   "library_blocked_after": [
+    [
+     "rejected: library",
+     1421
+    ],
+    [
+     "differs",
+     1
+    ]
+   ],
+   "library_next_errors": []
+  },
+  "optin": {
+   "pass": 699,
+   "rejected": 5172,
+   "gained": [
+    [
+     "Lib/test/test_bytes.py",
+     "BytesTest.test_basics"
+    ],
+    [
+     "Lib/test/test_copy.py",
+     "TestCopy.test_deepcopy_dict"
+    ],
+    [
+     "Lib/test/test_copy.py",
+     "TestCopy.test_deepcopy_list"
+    ],
+    [
+     "Lib/test/test_dictviews.py",
+     "DictSetTest.test_dict_values"
+    ],
+    [
+     "Lib/test/test_fstring.py",
+     "TestCase.test_str_format_differences"
+    ],
+    [
+     "Lib/test/test_math.py",
+     "IsCloseTests.test_identical"
+    ],
+    [
+     "Lib/test/test_print.py",
+     "TestPrint.test_print_flush"
+    ],
+    [
+     "Lib/test/test_sort.py",
+     "TestOptimizedCompares.test_not_all_tuples"
+    ],
+    [
+     "Lib/test/test_statistics.py",
+     "TestGeometricMean.test_basics"
+    ],
+    [
+     "Lib/test/test_statistics.py",
+     "TestGeometricMean.test_mixed_int_and_float"
+    ],
+    [
+     "Lib/test/test_weakref.py",
+     "ReferencesTestCase.test_ordering"
+    ]
+   ],
+   "lost": [
+    [
+     "Lib/test/test_statistics.py",
+     "TestFMean.test_special_values"
+    ]
+   ],
+   "gained_by_file": [
+    [
+     "test_copy.py",
+     2
+    ],
+    [
+     "test_statistics.py",
+     2
+    ],
+    [
+     "test_bytes.py",
+     1
+    ],
+    [
+     "test_dictviews.py",
+     1
+    ],
+    [
+     "test_fstring.py",
+     1
+    ],
+    [
+     "test_math.py",
+     1
+    ],
+    [
+     "test_print.py",
+     1
+    ],
+    [
+     "test_sort.py",
+     1
+    ],
+    [
+     "test_weakref.py",
+     1
+    ]
+   ],
+   "lost_by_file": [
+    [
+     "test_statistics.py",
+     1
+    ]
+   ],
+   "lost_how": [
+    [
+     "compile-error",
+     1
+    ]
+   ],
+   "lost_first_errors": [
+    [
+     "statistics.py: error: unsupported call math.fsum(list[dyn])",
+     1
+    ]
+   ],
+   "status_changes": [
+    [
+     "compile-error",
+     "match",
+     11
+    ],
+    [
+     "compile-error",
+     "differs",
+     7
+    ],
+    [
+     "match",
+     "compile-error",
+     1
+    ]
+   ],
+   "library_blocked": 1422,
+   "library_blocked_after": [
+    [
+     "rejected: library",
+     1421
+    ],
+    [
+     "differs",
+     1
+    ]
+   ],
+   "library_next_errors": []
+  },
+  "fallback": {
+   "pass": 689,
+   "rejected": 5171,
+   "gained": [],
+   "lost": [],
+   "gained_by_file": [],
+   "lost_by_file": [],
+   "lost_how": [],
+   "lost_first_errors": [],
+   "status_changes": [
+    [
+     "compile-error",
+     "differs",
+     18
+    ]
+   ],
+   "library_blocked": 1422,
+   "library_blocked_after": [
+    [
+     "rejected: library",
+     1422
+    ]
+   ],
+   "library_next_errors": []
+  }
+ }
+}

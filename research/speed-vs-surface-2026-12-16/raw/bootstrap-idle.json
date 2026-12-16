@@ -1,0 +1,78 @@
+{
+ "nproc": 4,
+ "command": "make PY=/usr/local/bin/python3.13 pystachy",
+ "runs": [
+  {
+   "label": "1121-1151_4998521d",
+   "sha": "4998521d28413c6e32506105f836b6db9afeb1d7",
+   "ok": true,
+   "wall_s": 490.4,
+   "cpu_s": 487.6,
+   "load_before": [
+    1.03,
+    1.02,
+    1.0
+   ],
+   "load_after": [
+    1.0,
+    1.01,
+    1.0
+   ],
+   "at": "2026-12-16T16:54:58Z"
+  },
+  {
+   "label": "1207-0748_1d98076f",
+   "sha": "1d98076f8e6b5fa0a9e864714ed25099c6d1382a",
+   "ok": true,
+   "wall_s": 543.6,
+   "cpu_s": 540.7,
+   "load_before": [
+    1.0,
+    1.01,
+    1.0
+   ],
+   "load_after": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "at": "2026-12-16T17:04:04Z"
+  },
+  {
+   "label": "1210-0015_858926c6",
+   "sha": "858926c6cfc0f31bc816903d4dc7c4e0ba65c9d4",
+   "ok": true,
+   "wall_s": 545.2,
+   "cpu_s": 542.4,
+   "load_before": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "load_after": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "at": "2026-12-16T17:13:11Z"
+  },
+  {
+   "label": "1212-1150_f96efe15",
+   "sha": "f96efe15f6b92054e4b63cdacc8c44bcfc0a4335",
+   "ok": true,
+   "wall_s": 517.6,
+   "cpu_s": 516.2,
+   "load_before": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "load_after": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "at": "2026-12-16T17:21:51Z"
+  }
+ ]
+}

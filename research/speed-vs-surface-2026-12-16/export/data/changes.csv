@@ -1,0 +1,19 @@
+rank,benchmark,from_date,to_date,before_ms,after_ms,time_ratio,change,evidence
+1,micro_words,2026-10-17,2026-10-18,77.1,96.3,1.25,"Slower: Unicode code-point strings, stage 1 (#667)",bisected to a355c83f
+2,regex_dna,2026-10-18,2026-10-19,2055.8,284.3,0.138,"Faster: lib/re matcher work (#676, #680, #682, #683, #685)",32 merges; not bisected
+3,regex_effbot,2026-10-18,2026-10-19,1447.5,292.6,0.202,Faster: same lib/re work,same interval
+4,regex_v8,2026-10-18,2026-10-19,1394.1,314.3,0.225,Faster: same lib/re work,same interval
+5,scimark,2026-10-18,2026-10-19,27.6,13.6,0.494,Faster: likely field TBAA (#724) or tuple returns by value (#727),same interval
+6,barnes_hut,2026-10-18,2026-10-19,37.6,20.6,0.549,Faster: likely the same two changes,same interval
+7,float,2026-11-11,2026-11-11,46.4,62.6,1.349,Slower: listguard bounds-check hoisting with Lean checks (#1268),bisected to b40ee875
+8,float,2026-11-12,2026-11-12,62.7,46.9,0.748,Faster: listguard keeps sole calls inlinable in loop copies (#1336),"#1389, v0.4.0-rc.1; closes #1300"
+9,chaos,2026-11-18,2026-11-18,34.7,31.2,0.9,Faster: small ints compared with floats without trunc() (#1437) and other float fast paths,#1548; confirmed by 15 runs
+10,comprehensions,2026-11-30,2026-12-01,51.6,46.3,0.898,"Faster: v0.8.0-alpha.2 integration (runtime.py, typed IR, dynamic Any; #1828, #1840, #1848)",re-timed: 48.2 to 41.7 ms
+11,json_dumps,2026-11-30,2026-12-01,144.4,130.2,0.902,Faster: same integration,"re-timed: 139.1 ms at v0.7.0-alpha.3, 126.1 ms after"
+12,fannkuch,2026-11-30,2026-12-01,203.5,195.0,0.958,Faster: same integration,re-timed: 200.8 to 182.6 ms
+13,regex_dna,2026-11-30,2026-12-01,160.9,173.6,1.079,Slower: same integration,"re-timed: 150.7 ms on 21 Nov, 172.4 ms after"
+14,regex_dna,2026-12-02,2026-12-02,175.6,139.9,0.797,"Faster: v0.8.0-alpha.3 runtime batch (#1850, #1851, #1852, #1857, #1869)",re-timed: 172.4 to 137.1 ms
+15,regex_effbot,2026-12-02,2026-12-02,254.6,292.1,1.147,Slower: same batch,re-timed: 250.0 to 282.2 ms
+16,json_loads,2026-12-08,2026-12-09,802.4,850.9,1.06,Slower: same landings; partly undone by v0.11.0-alpha.3,"re-timed: 768.7 ms at 1d133f47, 856.8 ms after, 792.0 ms at the latest commit"
+17,regex_dna,2026-12-08,2026-12-09,139.9,151.9,1.086,"Slower: v0.10.0-alpha.1 landings (#1993, #1999)",re-timed: 134.5 to 151.3 ms
+18,regex_effbot,2026-12-08,2026-12-09,267.5,292.0,1.092,Slower: same landings,re-timed: 254.4 to 284.5 ms

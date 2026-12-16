@@ -1,0 +1,98 @@
+[
+{
+"order": 1,
+"group": "all methods",
+"outcome": "passing with Pystachy's own library",
+"methods": 690
+},
+{
+"order": 2,
+"group": "all methods",
+"outcome": "passing with CPython's pure-Python stdlib added",
+"methods": 680
+},
+{
+"order": 2.5,
+"group": "all methods",
+"outcome": "passing with every test opted in to dynamic Any",
+"methods": 699
+},
+{
+"order": 2.6,
+"group": "all methods",
+"outcome": "passing with whole programs opted in to dynamic Any (PYSTACHY_OPT_IN)",
+"methods": 699
+},
+{
+"order": 2.7,
+"group": "all methods",
+"outcome": "passing with the dynamic Any fallback (PYSTACHY_DYNAMIC_ANY_FALLBACK)",
+"methods": 689
+},
+{
+"order": 3,
+"group": "blocked by a missing library piece",
+"outcome": "total",
+"methods": 1422
+},
+{
+"order": 4,
+"group": "blocked by a missing library piece",
+"outcome": "pass once CPython's stdlib is added",
+"methods": 0
+},
+{
+"order": 5,
+"group": "now rejected inside CPython's library code",
+"outcome": "a module or name still missing",
+"methods": 162
+},
+{
+"order": 6,
+"group": "now rejected inside CPython's library code",
+"outcome": "dynamic model (generic bases, redefinitions, class-body statements)",
+"methods": 199
+},
+{
+"order": 7,
+"group": "now rejected inside CPython's library code",
+"outcome": "unimplemented syntax",
+"methods": 8
+},
+{
+"order": 8,
+"group": "now rejected inside CPython's library code",
+"outcome": "other",
+"methods": 330
+},
+{
+"order": 9,
+"group": "still rejected in the test itself",
+"outcome": "a module or name still missing",
+"methods": 441
+},
+{
+"order": 10,
+"group": "still rejected in the test itself",
+"outcome": "dynamic model (generic bases, redefinitions, class-body statements)",
+"methods": 103
+},
+{
+"order": 11,
+"group": "still rejected in the test itself",
+"outcome": "static typing (type not inferred)",
+"methods": 67
+},
+{
+"order": 12,
+"group": "still rejected in the test itself",
+"outcome": "unimplemented syntax",
+"methods": 10
+},
+{
+"order": 13,
+"group": "still rejected in the test itself",
+"outcome": "other",
+"methods": 102
+}
+]

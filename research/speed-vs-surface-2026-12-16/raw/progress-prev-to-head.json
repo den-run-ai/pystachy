@@ -1,0 +1,169 @@
+{
+ "old": "/tmp/claude-0/s/885079366924/scratchpad/v4/raw/_alpha2_methods.json",
+ "new": "/tmp/claude-0/s/885079366924/scratchpad/results/methods-1212-1150_f96efe15.json",
+ "pass_old": 683,
+ "pass_new": 690,
+ "gained": 7,
+ "gained_language": 2,
+ "lost": 0,
+ "gained_by_file": [
+  [
+   "Lib/test/test_deque.py",
+   2
+  ],
+  [
+   "Lib/test/test_baseexception.py",
+   1
+  ],
+  [
+   "Lib/test/test_bool.py",
+   1
+  ],
+  [
+   "Lib/test/test_collections.py",
+   1
+  ],
+  [
+   "Lib/test/test_random.py",
+   1
+  ],
+  [
+   "Lib/test/test_dataclasses/__init__.py",
+   1
+  ]
+ ],
+ "gained_by_old_blocker": [
+  [
+   "compile: inheritance from generic class templates",
+   3
+  ],
+  [
+   "unassigned (library)",
+   2
+  ],
+  [
+   "unassigned (typing)",
+   2
+  ]
+ ],
+ "gained_old_first_errors": [
+  [
+   "inheritance with generic class templates is not supported: an __init__ that calls iter() or takes an Iterator[",
+   3
+  ],
+  [
+   "unsupported call issubclass(exctype,fn[b:object])",
+   1
+  ],
+  [
+   "unsupported call issubclass(fn[b:bool],fn[b:int])",
+   1
+  ],
+  [
+   "integer literal does not fit in 64 bits",
+   1
+  ],
+  [
+   "expected TestEq.test_eq_type_check.<locals>.A, got TestEq.test_eq_type_check.<locals>.B",
+   1
+  ]
+ ],
+ "lost_detail": [],
+ "transitions": [
+  [
+   "rejected",
+   "pass",
+   7
+  ]
+ ],
+ "rejected_new_by_need": [
+  [
+   "library: other missing modules (configparser, decimal, _pyio, locale, ...)",
+   1044
+  ],
+  [
+   "compile: field / class-attribute types not inferred",
+   963
+  ],
+  [
+   "unassigned (typing)",
+   466
+  ],
+  [
+   "unassigned (library)",
+   379
+  ],
+  [
+   "unassigned (other)",
+   273
+  ],
+  [
+   "compile: builtin base classes (set/frozenset/bytes...)",
+   261
+  ],
+  [
+   "compile: local classes (class inside a function)",
+   247
+  ],
+  [
+   "compile: enum classes made at run time, with mixins or from ReprEnum",
+   206
+  ],
+  [
+   "reflect: pickle / copyreg / marshal",
+   188
+  ],
+  [
+   "compile: empty containers not inferred",
+   180
+  ],
+  [
+   "reflect: modules or classes as values",
+   148
+  ],
+  [
+   "compile: nested classes after a call in the enclosing class",
+   142
+  ],
+  [
+   "compile: secondary bases (super() or instance access in their methods)",
+   105
+  ],
+  [
+   "unassigned (dynamic)",
+   103
+  ],
+  [
+   "reflect: eval / exec / compile, ast, dis",
+   101
+  ],
+  [
+   "unassigned (syntax)",
+   74
+  ],
+  [
+   "compile: class-body statements (nested class, augassign...)",
+   73
+  ],
+  [
+   "compile: match patterns (mapping, starred, class, non-tuple subjects, complex)",
+   57
+  ],
+  [
+   "reflect: exception attributes (__context__, __traceback__, args)",
+   51
+  ],
+  [
+   "reflect: str.format of a computed format string",
+   49
+  ],
+  [
+   "compile: multiple inheritance",
+   40
+  ],
+  [
+   "compile: inheritance from generic class templates",
+   39
+  ]
+ ]
+}

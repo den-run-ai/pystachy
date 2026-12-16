@@ -1,0 +1,159 @@
+== 1121-1151_4998521d -> 1123-0258_e124b71e
+pass 683 -> 686: gained 3, lost 0; first error moved 70
+  + Lib/test/test_dataclasses/__init__.py TestEq.test_eq_type_check
+  + Lib/test/test_deque.py TestSubclass.test_basics
+  + Lib/test/test_deque.py TestSubclass.test_strange_subclass
+  moved by file: [('test_functools.py', 26), ('test_with.py', 26), ('test_weakref.py', 9), ('test_defaultdict.py', 3), ('test_augassign.py', 1), ('test_binop.py', 1), ('test_collections.py', 1), ('test_contains.py', 1)]
+  moved to: [("AugAssignTest__testCustomMethods1.py: error: cannot infer the type of class attribute '__iadd__'; an", 1), ('OperationOrderTests__test_comparison_orders.py: error: B.register() is not supported: isinstance() a', 1), ('TestCounter__test_helper_function.py: error: a subclass of class template collections.Counter whose ', 1), ('TestContains__test_common_tests.py: error: iterating over seq by its __getitem__ is not supported (C', 1), ('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1)]
+== 1123-0258_e124b71e -> 1123-0832_c0f7d7f6
+pass 686 -> 686: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1123-0832_c0f7d7f6 -> 1123-1404_a130cf51
+pass 686 -> 686: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1123-1404_a130cf51 -> 1123-2154_16252929
+pass 686 -> 686: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1123-2154_16252929 -> 1125-0636_4f936ff6
+pass 686 -> 686: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1125-0636_4f936ff6 -> 1126-0019_4799a9bc
+pass 686 -> 687: gained 1, lost 0; first error moved 3
+  + Lib/test/test_collections.py TestCounter.test_copy_subclass
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1126-0019_4799a9bc -> 1130-2136_32673244
+pass 687 -> 687: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1130-2136_32673244 -> 1201-2314_1d133f47
+pass 687 -> 687: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1201-2314_1d133f47 -> 1202-0110_5ba8ab86
+pass 687 -> 688: gained 1, lost 0; first error moved 3
+  + Lib/test/test_random.py MersenneTwister_TestBasicOps.test_randrange_bug_1590891
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1202-0110_5ba8ab86 -> 1202-0951_eba8fa94
+pass 688 -> 687: gained 0, lost 1; first error moved 3
+  - Lib/test/test_random.py MersenneTwister_TestBasicOps.test_randrange_bug_1590891
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1202-0951_eba8fa94 -> 1203-1136_4e26fac5
+pass 687 -> 688: gained 1, lost 0; first error moved 3
+  + Lib/test/test_random.py MersenneTwister_TestBasicOps.test_randrange_bug_1590891
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1203-1136_4e26fac5 -> 1206-1831_a9c71d60
+pass 688 -> 687: gained 0, lost 1; first error moved 3
+  - Lib/test/test_random.py MersenneTwister_TestBasicOps.test_randrange_bug_1590891
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1206-1831_a9c71d60 -> 1207-0205_5f2e23ad
+pass 687 -> 687: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1207-0205_5f2e23ad -> 1207-0748_1d98076f
+pass 687 -> 687: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1207-0748_1d98076f -> 1207-1443_61e48f74
+pass 687 -> 687: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1207-1443_61e48f74 -> 1207-2214_554f1d0f
+pass 687 -> 687: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1207-2214_554f1d0f -> 1208-0711_304452bd
+pass 687 -> 687: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1208-0711_304452bd -> 1208-1249_26e7f9c6
+pass 687 -> 687: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1208-1249_26e7f9c6 -> 1208-1632_c0d958fa
+pass 687 -> 687: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1208-1632_c0d958fa -> 1208-1919_323ec3f1
+pass 687 -> 689: gained 2, lost 0; first error moved 4
+  + Lib/test/test_baseexception.py ExceptionClassTests.test_builtins_new_style
+  + Lib/test/test_bool.py BoolTest.test_issubclass
+  moved by file: [('test_defaultdict.py', 2), ('test_statistics.py', 1), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ("statistics.py: error: name 'Fraction' is not defined", 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1208-1919_323ec3f1 -> 1208-2150_de3ed9ca
+pass 689 -> 689: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1208-2150_de3ed9ca -> 1208-2345_fc8db41f
+pass 689 -> 689: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1208-2345_fc8db41f -> 1209-0744_3fc35910
+pass 689 -> 689: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1209-0744_3fc35910 -> 1209-1251_2abee26b
+pass 689 -> 689: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1209-1251_2abee26b -> 1209-1544_670cb4f2
+pass 689 -> 690: gained 1, lost 0; first error moved 3
+  + Lib/test/test_random.py MersenneTwister_TestBasicOps.test_randrange_bug_1590891
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1209-1544_670cb4f2 -> 1209-1736_5a335f68
+pass 690 -> 689: gained 0, lost 1; first error moved 3
+  - Lib/test/test_random.py MersenneTwister_TestBasicOps.test_randrange_bug_1590891
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1209-1736_5a335f68 -> 1209-2139_43463849
+pass 689 -> 689: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1209-2139_43463849 -> 1210-0015_858926c6
+pass 689 -> 689: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1210-0015_858926c6 -> 1210-0534_48bb1b26
+pass 689 -> 690: gained 1, lost 0; first error moved 3
+  + Lib/test/test_random.py MersenneTwister_TestBasicOps.test_randrange_bug_1590891
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1210-0534_48bb1b26 -> 1210-1046_f71657cf
+pass 690 -> 689: gained 0, lost 1; first error moved 56
+  - Lib/test/test_random.py MersenneTwister_TestBasicOps.test_randrange_bug_1590891
+  moved by file: [('test_htmlparser.py', 53), ('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('HTMLParserTestCase__test_bad_nesting.py: error: cannot infer the type of an empty list; add a type a', 1), ("HTMLParserTestCase__test_bare_ampersands.py: error: cannot infer the type of field 'events'; annotat", 1), ("HTMLParserTestCase__test_bare_pointy_brackets.py: error: cannot infer the type of field 'events'; an", 1)]
+== 1210-1046_f71657cf -> 1210-1817_d3ee86c9
+pass 689 -> 689: gained 0, lost 0; first error moved 4
+  moved by file: [('test_defaultdict.py', 2), ('test_types.py', 1), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ("UnionTests__test_or_type_operator_with_Protocol.py: error: unsupported operand type(s) for |: 'type'", 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1210-1817_d3ee86c9 -> 1210-2215_35a456d5
+pass 689 -> 689: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1210-2215_35a456d5 -> 1211-0619_2ebef312
+pass 689 -> 689: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1211-0619_2ebef312 -> 1211-0718_5284e15b
+pass 689 -> 689: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1211-0718_5284e15b -> 1212-1039_6a1ba2fd
+pass 689 -> 689: gained 0, lost 0; first error moved 3
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]
+== 1212-1039_6a1ba2fd -> 1212-1150_f96efe15
+pass 689 -> 690: gained 1, lost 0; first error moved 3
+  + Lib/test/test_random.py MersenneTwister_TestBasicOps.test_randrange_bug_1590891
+  moved by file: [('test_defaultdict.py', 2), ('test_weakref.py', 1)]
+  moved to: [('__init__.py: error: expected list[int], got <built-in function list> (making a Callable[[], list[int', 1), ('__init__.py: error: expected int, got <built-in function list> (making a Callable[[], int] of <funct', 1), ('_pystachy_weakref.py: error: unsupported call id(_weakref.ReferenceType-2) (making a Callable[[Refer', 1)]

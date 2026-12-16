@@ -1,0 +1,15 @@
+{
+ "commits": 56,
+ "core_index": {
+  "n": 49,
+  "max_abs": 0.1368,
+  "median_abs": 0.0877,
+  "mean": 0.0894
+ },
+ "micro_index": {
+  "n": 56,
+  "max_abs": 0.1359,
+  "median_abs": 0.0432,
+  "mean": 0.0474
+ }
+}

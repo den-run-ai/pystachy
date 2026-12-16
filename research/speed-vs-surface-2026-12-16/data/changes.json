@@ -1,0 +1,200 @@
+[
+{
+"rank": 1,
+"benchmark": "micro_words",
+"from_date": "2026-10-17",
+"to_date": "2026-10-18",
+"before_ms": 77.1,
+"after_ms": 96.3,
+"time_ratio": 1.25,
+"change": "Slower: Unicode code-point strings, stage 1 (#667)",
+"evidence": "bisected to a355c83f"
+},
+{
+"rank": 2,
+"benchmark": "regex_dna",
+"from_date": "2026-10-18",
+"to_date": "2026-10-19",
+"before_ms": 2055.8,
+"after_ms": 284.3,
+"time_ratio": 0.138,
+"change": "Faster: lib/re matcher work (#676, #680, #682, #683, #685)",
+"evidence": "32 merges; not bisected"
+},
+{
+"rank": 3,
+"benchmark": "regex_effbot",
+"from_date": "2026-10-18",
+"to_date": "2026-10-19",
+"before_ms": 1447.5,
+"after_ms": 292.6,
+"time_ratio": 0.202,
+"change": "Faster: same lib/re work",
+"evidence": "same interval"
+},
+{
+"rank": 4,
+"benchmark": "regex_v8",
+"from_date": "2026-10-18",
+"to_date": "2026-10-19",
+"before_ms": 1394.1,
+"after_ms": 314.3,
+"time_ratio": 0.225,
+"change": "Faster: same lib/re work",
+"evidence": "same interval"
+},
+{
+"rank": 5,
+"benchmark": "scimark",
+"from_date": "2026-10-18",
+"to_date": "2026-10-19",
+"before_ms": 27.6,
+"after_ms": 13.6,
+"time_ratio": 0.494,
+"change": "Faster: likely field TBAA (#724) or tuple returns by value (#727)",
+"evidence": "same interval"
+},
+{
+"rank": 6,
+"benchmark": "barnes_hut",
+"from_date": "2026-10-18",
+"to_date": "2026-10-19",
+"before_ms": 37.6,
+"after_ms": 20.6,
+"time_ratio": 0.549,
+"change": "Faster: likely the same two changes",
+"evidence": "same interval"
+},
+{
+"rank": 7,
+"benchmark": "float",
+"from_date": "2026-11-11",
+"to_date": "2026-11-11",
+"before_ms": 46.4,
+"after_ms": 62.6,
+"time_ratio": 1.349,
+"change": "Slower: listguard bounds-check hoisting with Lean checks (#1268)",
+"evidence": "bisected to b40ee875"
+},
+{
+"rank": 8,
+"benchmark": "float",
+"from_date": "2026-11-12",
+"to_date": "2026-11-12",
+"before_ms": 62.7,
+"after_ms": 46.9,
+"time_ratio": 0.748,
+"change": "Faster: listguard keeps sole calls inlinable in loop copies (#1336)",
+"evidence": "#1389, v0.4.0-rc.1; closes #1300"
+},
+{
+"rank": 9,
+"benchmark": "chaos",
+"from_date": "2026-11-18",
+"to_date": "2026-11-18",
+"before_ms": 34.7,
+"after_ms": 31.2,
+"time_ratio": 0.9,
+"change": "Faster: small ints compared with floats without trunc() (#1437) and other float fast paths",
+"evidence": "#1548; confirmed by 15 runs"
+},
+{
+"rank": 10,
+"benchmark": "comprehensions",
+"from_date": "2026-11-30",
+"to_date": "2026-12-01",
+"before_ms": 51.6,
+"after_ms": 46.3,
+"time_ratio": 0.898,
+"change": "Faster: v0.8.0-alpha.2 integration (runtime.py, typed IR, dynamic Any; #1828, #1840, #1848)",
+"evidence": "re-timed: 48.2 to 41.7 ms"
+},
+{
+"rank": 11,
+"benchmark": "json_dumps",
+"from_date": "2026-11-30",
+"to_date": "2026-12-01",
+"before_ms": 144.4,
+"after_ms": 130.2,
+"time_ratio": 0.902,
+"change": "Faster: same integration",
+"evidence": "re-timed: 139.1 ms at v0.7.0-alpha.3, 126.1 ms after"
+},
+{
+"rank": 12,
+"benchmark": "fannkuch",
+"from_date": "2026-11-30",
+"to_date": "2026-12-01",
+"before_ms": 203.5,
+"after_ms": 195.0,
+"time_ratio": 0.958,
+"change": "Faster: same integration",
+"evidence": "re-timed: 200.8 to 182.6 ms"
+},
+{
+"rank": 13,
+"benchmark": "regex_dna",
+"from_date": "2026-11-30",
+"to_date": "2026-12-01",
+"before_ms": 160.9,
+"after_ms": 173.6,
+"time_ratio": 1.079,
+"change": "Slower: same integration",
+"evidence": "re-timed: 150.7 ms on 21 Nov, 172.4 ms after"
+},
+{
+"rank": 14,
+"benchmark": "regex_dna",
+"from_date": "2026-12-02",
+"to_date": "2026-12-02",
+"before_ms": 175.6,
+"after_ms": 139.9,
+"time_ratio": 0.797,
+"change": "Faster: v0.8.0-alpha.3 runtime batch (#1850, #1851, #1852, #1857, #1869)",
+"evidence": "re-timed: 172.4 to 137.1 ms"
+},
+{
+"rank": 15,
+"benchmark": "regex_effbot",
+"from_date": "2026-12-02",
+"to_date": "2026-12-02",
+"before_ms": 254.6,
+"after_ms": 292.1,
+"time_ratio": 1.147,
+"change": "Slower: same batch",
+"evidence": "re-timed: 250.0 to 282.2 ms"
+},
+{
+"rank": 16,
+"benchmark": "json_loads",
+"from_date": "2026-12-08",
+"to_date": "2026-12-09",
+"before_ms": 802.4,
+"after_ms": 850.9,
+"time_ratio": 1.06,
+"change": "Slower: same landings; partly undone by v0.11.0-alpha.3",
+"evidence": "re-timed: 768.7 ms at 1d133f47, 856.8 ms after, 792.0 ms at the latest commit"
+},
+{
+"rank": 17,
+"benchmark": "regex_dna",
+"from_date": "2026-12-08",
+"to_date": "2026-12-09",
+"before_ms": 139.9,
+"after_ms": 151.9,
+"time_ratio": 1.086,
+"change": "Slower: v0.10.0-alpha.1 landings (#1993, #1999)",
+"evidence": "re-timed: 134.5 to 151.3 ms"
+},
+{
+"rank": 18,
+"benchmark": "regex_effbot",
+"from_date": "2026-12-08",
+"to_date": "2026-12-09",
+"before_ms": 267.5,
+"after_ms": 292.0,
+"time_ratio": 1.092,
+"change": "Slower: same landings",
+"evidence": "re-timed: 254.4 to 284.5 ms"
+}
+]

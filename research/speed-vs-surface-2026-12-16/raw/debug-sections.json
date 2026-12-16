@@ -1,0 +1,11142 @@
+{
+ "1007-2309_4f7d51c5": {
+  "compiler_bytes": 605648,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "micro_fib": [
+    28256,
+    0
+   ],
+   "micro_mandel": [
+    28664,
+    0
+   ],
+   "micro_nbody": [
+    53720,
+    0
+   ],
+   "micro_sieve": [
+    28336,
+    0
+   ],
+   "micro_spectral": [
+    49672,
+    0
+   ],
+   "micro_words": [
+    62624,
+    0
+   ]
+  }
+ },
+ "1009-2236_caf100d8": {
+  "compiler_bytes": 1713624,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "micro_fib": [
+    28288,
+    0
+   ],
+   "micro_mandel": [
+    37024,
+    0
+   ],
+   "micro_nbody": [
+    62376,
+    0
+   ],
+   "micro_sieve": [
+    28368,
+    0
+   ],
+   "micro_spectral": [
+    62416,
+    0
+   ],
+   "micro_words": [
+    71176,
+    0
+   ],
+   "nbody": [
+    67360,
+    0
+   ],
+   "unpack_sequence": [
+    49752,
+    0
+   ]
+  }
+ },
+ "1010-1113_3542d631": {
+  "compiler_bytes": 1713664,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "micro_fib": [
+    28288,
+    0
+   ],
+   "micro_mandel": [
+    37024,
+    0
+   ],
+   "micro_nbody": [
+    62376,
+    0
+   ],
+   "micro_sieve": [
+    28368,
+    0
+   ],
+   "micro_spectral": [
+    62416,
+    0
+   ],
+   "micro_words": [
+    71176,
+    0
+   ],
+   "nbody": [
+    67360,
+    0
+   ],
+   "unpack_sequence": [
+    49752,
+    0
+   ]
+  }
+ },
+ "1011-2353_bd56b374": {
+  "compiler_bytes": 1730288,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "micro_fib": [
+    28288,
+    0
+   ],
+   "micro_mandel": [
+    37024,
+    0
+   ],
+   "micro_nbody": [
+    62376,
+    0
+   ],
+   "micro_sieve": [
+    28368,
+    0
+   ],
+   "micro_spectral": [
+    62416,
+    0
+   ],
+   "micro_words": [
+    71176,
+    0
+   ],
+   "nbody": [
+    67360,
+    0
+   ],
+   "unpack_sequence": [
+    49752,
+    0
+   ]
+  }
+ },
+ "1012-2345_535a6f14": {
+  "compiler_bytes": 2045944,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    64072,
+    0
+   ],
+   "meteor_contest": [
+    106392,
+    0
+   ],
+   "micro_fib": [
+    28432,
+    0
+   ],
+   "micro_mandel": [
+    37552,
+    0
+   ],
+   "micro_nbody": [
+    69064,
+    0
+   ],
+   "micro_sieve": [
+    28520,
+    0
+   ],
+   "micro_spectral": [
+    68688,
+    0
+   ],
+   "micro_words": [
+    76376,
+    0
+   ],
+   "nbody": [
+    71944,
+    0
+   ],
+   "regex_v8": [
+    557744,
+    0
+   ],
+   "scimark": [
+    72656,
+    0
+   ],
+   "spectral_norm": [
+    54456,
+    0
+   ],
+   "unpack_sequence": [
+    50208,
+    0
+   ]
+  }
+ },
+ "1013-1917_438565eb": {
+  "compiler_bytes": 2535280,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    68432,
+    0
+   ],
+   "meteor_contest": [
+    114704,
+    0
+   ],
+   "micro_fib": [
+    28424,
+    0
+   ],
+   "micro_mandel": [
+    37544,
+    0
+   ],
+   "micro_nbody": [
+    73464,
+    0
+   ],
+   "micro_sieve": [
+    28512,
+    0
+   ],
+   "micro_spectral": [
+    72968,
+    0
+   ],
+   "micro_words": [
+    80656,
+    0
+   ],
+   "nbody": [
+    72104,
+    0
+   ],
+   "regex_v8": [
+    542576,
+    0
+   ],
+   "scimark": [
+    77016,
+    0
+   ],
+   "spectral_norm": [
+    58704,
+    0
+   ],
+   "unpack_sequence": [
+    54456,
+    0
+   ]
+  }
+ },
+ "1014-0510_aad4f1c2": {
+  "compiler_bytes": 2535704,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    68432,
+    0
+   ],
+   "meteor_contest": [
+    114704,
+    0
+   ],
+   "micro_fib": [
+    28424,
+    0
+   ],
+   "micro_mandel": [
+    37544,
+    0
+   ],
+   "micro_nbody": [
+    73464,
+    0
+   ],
+   "micro_sieve": [
+    28512,
+    0
+   ],
+   "micro_spectral": [
+    72968,
+    0
+   ],
+   "micro_words": [
+    80656,
+    0
+   ],
+   "nbody": [
+    72104,
+    0
+   ],
+   "regex_v8": [
+    542576,
+    0
+   ],
+   "scimark": [
+    77016,
+    0
+   ],
+   "spectral_norm": [
+    58704,
+    0
+   ],
+   "unpack_sequence": [
+    54456,
+    0
+   ]
+  }
+ },
+ "1015-2123_bdc20a24": {
+  "compiler_bytes": 2888320,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    72768,
+    0
+   ],
+   "chaos": [
+    115288,
+    0
+   ],
+   "float": [
+    63568,
+    0
+   ],
+   "go": [
+    84768,
+    0
+   ],
+   "hexiom": [
+    123936,
+    0
+   ],
+   "meteor_contest": [
+    119008,
+    0
+   ],
+   "micro_fib": [
+    28424,
+    0
+   ],
+   "micro_mandel": [
+    37544,
+    0
+   ],
+   "micro_nbody": [
+    77792,
+    0
+   ],
+   "micro_sieve": [
+    28512,
+    0
+   ],
+   "micro_spectral": [
+    73208,
+    0
+   ],
+   "micro_words": [
+    84960,
+    0
+   ],
+   "nbody": [
+    76408,
+    0
+   ],
+   "nqueens": [
+    71832,
+    0
+   ],
+   "raytrace": [
+    88624,
+    0
+   ],
+   "regex_dna": [
+    312424,
+    0
+   ],
+   "regex_effbot": [
+    301536,
+    0
+   ],
+   "regex_v8": [
+    546880,
+    0
+   ],
+   "richards": [
+    94776,
+    0
+   ],
+   "richards_super": [
+    94656,
+    0
+   ],
+   "scimark": [
+    81352,
+    0
+   ],
+   "spectral_norm": [
+    63072,
+    0
+   ],
+   "unpack_sequence": [
+    62888,
+    0
+   ]
+  }
+ },
+ "1016-2056_23791590": {
+  "compiler_bytes": 4037576,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    77080,
+    0
+   ],
+   "bpe_tokeniser": [
+    341312,
+    0
+   ],
+   "chaos": [
+    119600,
+    0
+   ],
+   "fannkuch": [
+    67376,
+    0
+   ],
+   "float": [
+    67880,
+    0
+   ],
+   "generators": [
+    68072,
+    0
+   ],
+   "go": [
+    93256,
+    0
+   ],
+   "hexiom": [
+    133040,
+    0
+   ],
+   "meteor_contest": [
+    123368,
+    0
+   ],
+   "micro_fib": [
+    28424,
+    0
+   ],
+   "micro_mandel": [
+    37544,
+    0
+   ],
+   "micro_nbody": [
+    82104,
+    0
+   ],
+   "micro_sieve": [
+    28512,
+    0
+   ],
+   "micro_spectral": [
+    77520,
+    0
+   ],
+   "micro_words": [
+    89352,
+    0
+   ],
+   "nbody": [
+    80792,
+    0
+   ],
+   "nqueens": [
+    76144,
+    0
+   ],
+   "raytrace": [
+    88840,
+    0
+   ],
+   "regex_dna": [
+    322016,
+    0
+   ],
+   "regex_effbot": [
+    306936,
+    0
+   ],
+   "regex_v8": [
+    556472,
+    0
+   ],
+   "richards": [
+    103176,
+    0
+   ],
+   "richards_super": [
+    103064,
+    0
+   ],
+   "scimark": [
+    85664,
+    0
+   ],
+   "spectral_norm": [
+    67384,
+    0
+   ],
+   "unpack_sequence": [
+    67200,
+    0
+   ]
+  }
+ },
+ "1017-1821_63977813": {
+  "compiler_bytes": 3676560,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    77240,
+    0
+   ],
+   "bpe_tokeniser": [
+    300920,
+    0
+   ],
+   "chaos": [
+    110032,
+    0
+   ],
+   "fannkuch": [
+    67552,
+    0
+   ],
+   "float": [
+    68024,
+    0
+   ],
+   "generators": [
+    78136,
+    0
+   ],
+   "go": [
+    93376,
+    0
+   ],
+   "hexiom": [
+    129288,
+    0
+   ],
+   "meteor_contest": [
+    111480,
+    0
+   ],
+   "micro_fib": [
+    28552,
+    0
+   ],
+   "micro_mandel": [
+    37704,
+    0
+   ],
+   "micro_nbody": [
+    78200,
+    0
+   ],
+   "micro_sieve": [
+    28672,
+    0
+   ],
+   "micro_spectral": [
+    77752,
+    0
+   ],
+   "micro_words": [
+    85480,
+    0
+   ],
+   "nbody": [
+    76888,
+    0
+   ],
+   "nqueens": [
+    76368,
+    0
+   ],
+   "pidigits": [
+    79584,
+    0
+   ],
+   "raytrace": [
+    88960,
+    0
+   ],
+   "regex_dna": [
+    281624,
+    0
+   ],
+   "regex_effbot": [
+    270400,
+    0
+   ],
+   "regex_v8": [
+    495608,
+    0
+   ],
+   "richards": [
+    103904,
+    0
+   ],
+   "richards_super": [
+    103792,
+    0
+   ],
+   "scimark": [
+    81752,
+    0
+   ],
+   "spectral_norm": [
+    67576,
+    0
+   ],
+   "unpack_sequence": [
+    67368,
+    0
+   ]
+  }
+ },
+ "1018-1740_bb5ac4ab": {
+  "compiler_bytes": 3411904,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    77584,
+    0
+   ],
+   "bpe_tokeniser": [
+    314136,
+    0
+   ],
+   "chaos": [
+    111024,
+    0
+   ],
+   "fannkuch": [
+    67776,
+    0
+   ],
+   "float": [
+    68336,
+    0
+   ],
+   "generators": [
+    78520,
+    0
+   ],
+   "go": [
+    94064,
+    0
+   ],
+   "hexiom": [
+    134888,
+    0
+   ],
+   "meteor_contest": [
+    112384,
+    0
+   ],
+   "micro_fib": [
+    28720,
+    0
+   ],
+   "micro_mandel": [
+    38144,
+    0
+   ],
+   "micro_nbody": [
+    78968,
+    0
+   ],
+   "micro_sieve": [
+    28848,
+    0
+   ],
+   "micro_spectral": [
+    78464,
+    0
+   ],
+   "micro_words": [
+    90112,
+    0
+   ],
+   "nbody": [
+    81248,
+    0
+   ],
+   "nqueens": [
+    76608,
+    0
+   ],
+   "pidigits": [
+    80112,
+    0
+   ],
+   "raytrace": [
+    89544,
+    0
+   ],
+   "regex_dna": [
+    298456,
+    0
+   ],
+   "regex_effbot": [
+    278760,
+    0
+   ],
+   "regex_v8": [
+    514960,
+    0
+   ],
+   "richards": [
+    105288,
+    0
+   ],
+   "richards_super": [
+    105160,
+    0
+   ],
+   "scimark": [
+    82152,
+    0
+   ],
+   "spectral_norm": [
+    67800,
+    0
+   ],
+   "unpack_sequence": [
+    67592,
+    0
+   ]
+  }
+ },
+ "1019-2327_b040f45e": {
+  "compiler_bytes": 3449352,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    77448,
+    0
+   ],
+   "bpe_tokeniser": [
+    380040,
+    0
+   ],
+   "chaos": [
+    115168,
+    0
+   ],
+   "fannkuch": [
+    67816,
+    0
+   ],
+   "float": [
+    68376,
+    0
+   ],
+   "generators": [
+    78560,
+    0
+   ],
+   "go": [
+    94032,
+    0
+   ],
+   "hexiom": [
+    134960,
+    0
+   ],
+   "meteor_contest": [
+    112464,
+    0
+   ],
+   "micro_fib": [
+    28720,
+    0
+   ],
+   "micro_mandel": [
+    38176,
+    0
+   ],
+   "micro_nbody": [
+    83112,
+    0
+   ],
+   "micro_sieve": [
+    28848,
+    0
+   ],
+   "micro_spectral": [
+    78512,
+    0
+   ],
+   "micro_words": [
+    90160,
+    0
+   ],
+   "nbody": [
+    81320,
+    0
+   ],
+   "nqueens": [
+    80760,
+    0
+   ],
+   "pidigits": [
+    80152,
+    0
+   ],
+   "raytrace": [
+    93680,
+    0
+   ],
+   "regex_dna": [
+    379408,
+    0
+   ],
+   "regex_effbot": [
+    359472,
+    0
+   ],
+   "regex_v8": [
+    579432,
+    0
+   ],
+   "richards": [
+    105376,
+    0
+   ],
+   "richards_super": [
+    105208,
+    0
+   ],
+   "scimark": [
+    82192,
+    0
+   ],
+   "spectral_norm": [
+    67840,
+    0
+   ],
+   "unpack_sequence": [
+    67632,
+    0
+   ]
+  }
+ },
+ "1020-1311_afb59cd3": {
+  "compiler_bytes": 3837464,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    77616,
+    0
+   ],
+   "bpe_tokeniser": [
+    389312,
+    0
+   ],
+   "chaos": [
+    119736,
+    0
+   ],
+   "fannkuch": [
+    72088,
+    0
+   ],
+   "float": [
+    72640,
+    0
+   ],
+   "generators": [
+    82824,
+    0
+   ],
+   "go": [
+    98304,
+    0
+   ],
+   "hexiom": [
+    139616,
+    0
+   ],
+   "meteor_contest": [
+    116872,
+    0
+   ],
+   "micro_fib": [
+    28816,
+    0
+   ],
+   "micro_mandel": [
+    38280,
+    0
+   ],
+   "micro_nbody": [
+    83424,
+    0
+   ],
+   "micro_sieve": [
+    28944,
+    0
+   ],
+   "micro_spectral": [
+    82920,
+    0
+   ],
+   "micro_words": [
+    98704,
+    0
+   ],
+   "nbody": [
+    81568,
+    0
+   ],
+   "nqueens": [
+    81000,
+    0
+   ],
+   "pidigits": [
+    84456,
+    0
+   ],
+   "raytrace": [
+    97952,
+    0
+   ],
+   "regex_dna": [
+    384576,
+    0
+   ],
+   "regex_effbot": [
+    364640,
+    0
+   ],
+   "regex_v8": [
+    584600,
+    0
+   ],
+   "richards": [
+    109784,
+    0
+   ],
+   "richards_super": [
+    109616,
+    0
+   ],
+   "scimark": [
+    86456,
+    0
+   ],
+   "spectral_norm": [
+    72104,
+    0
+   ],
+   "unpack_sequence": [
+    67800,
+    0
+   ]
+  }
+ },
+ "1021-2357_11722f0c": {
+  "compiler_bytes": 3958856,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    81744,
+    0
+   ],
+   "bpe_tokeniser": [
+    393752,
+    0
+   ],
+   "chaos": [
+    119760,
+    0
+   ],
+   "fannkuch": [
+    72112,
+    0
+   ],
+   "float": [
+    72664,
+    0
+   ],
+   "generators": [
+    82848,
+    0
+   ],
+   "go": [
+    98096,
+    0
+   ],
+   "hexiom": [
+    139640,
+    0
+   ],
+   "meteor_contest": [
+    117128,
+    0
+   ],
+   "micro_fib": [
+    28816,
+    0
+   ],
+   "micro_mandel": [
+    38280,
+    0
+   ],
+   "micro_nbody": [
+    87552,
+    0
+   ],
+   "micro_sieve": [
+    28944,
+    0
+   ],
+   "micro_spectral": [
+    82952,
+    0
+   ],
+   "micro_words": [
+    98728,
+    0
+   ],
+   "nbody": [
+    85688,
+    0
+   ],
+   "nqueens": [
+    81032,
+    0
+   ],
+   "pidigits": [
+    84480,
+    0
+   ],
+   "raytrace": [
+    97976,
+    0
+   ],
+   "regex_dna": [
+    389200,
+    0
+   ],
+   "regex_effbot": [
+    365056,
+    0
+   ],
+   "regex_v8": [
+    589112,
+    0
+   ],
+   "richards": [
+    113792,
+    0
+   ],
+   "richards_super": [
+    109528,
+    0
+   ],
+   "scimark": [
+    86480,
+    0
+   ],
+   "spectral_norm": [
+    72136,
+    0
+   ],
+   "unpack_sequence": [
+    71928,
+    0
+   ]
+  }
+ },
+ "1022-2219_7514bef7": {
+  "compiler_bytes": 4121680,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    81744,
+    0
+   ],
+   "bpe_tokeniser": [
+    393752,
+    0
+   ],
+   "chaos": [
+    119760,
+    0
+   ],
+   "fannkuch": [
+    72112,
+    0
+   ],
+   "float": [
+    72664,
+    0
+   ],
+   "generators": [
+    82848,
+    0
+   ],
+   "go": [
+    98096,
+    0
+   ],
+   "hexiom": [
+    139640,
+    0
+   ],
+   "json_dumps": [
+    171592,
+    0
+   ],
+   "json_loads": [
+    224376,
+    0
+   ],
+   "meteor_contest": [
+    117128,
+    0
+   ],
+   "micro_fib": [
+    28816,
+    0
+   ],
+   "micro_mandel": [
+    38280,
+    0
+   ],
+   "micro_nbody": [
+    87552,
+    0
+   ],
+   "micro_sieve": [
+    28944,
+    0
+   ],
+   "micro_spectral": [
+    82952,
+    0
+   ],
+   "micro_words": [
+    98728,
+    0
+   ],
+   "nbody": [
+    85688,
+    0
+   ],
+   "nqueens": [
+    81032,
+    0
+   ],
+   "pidigits": [
+    84480,
+    0
+   ],
+   "raytrace": [
+    97976,
+    0
+   ],
+   "regex_dna": [
+    389200,
+    0
+   ],
+   "regex_effbot": [
+    365056,
+    0
+   ],
+   "regex_v8": [
+    589112,
+    0
+   ],
+   "richards": [
+    113792,
+    0
+   ],
+   "richards_super": [
+    109528,
+    0
+   ],
+   "scimark": [
+    86480,
+    0
+   ],
+   "spectral_norm": [
+    72136,
+    0
+   ],
+   "unpack_sequence": [
+    71928,
+    0
+   ]
+  }
+ },
+ "1023-0733_f5a09d42": {
+  "compiler_bytes": 4148808,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    81744,
+    0
+   ],
+   "bpe_tokeniser": [
+    393752,
+    0
+   ],
+   "chaos": [
+    119760,
+    0
+   ],
+   "fannkuch": [
+    72112,
+    0
+   ],
+   "float": [
+    72664,
+    0
+   ],
+   "generators": [
+    82848,
+    0
+   ],
+   "go": [
+    98096,
+    0
+   ],
+   "hexiom": [
+    139640,
+    0
+   ],
+   "json_dumps": [
+    171624,
+    0
+   ],
+   "json_loads": [
+    224376,
+    0
+   ],
+   "meteor_contest": [
+    117128,
+    0
+   ],
+   "micro_fib": [
+    28816,
+    0
+   ],
+   "micro_mandel": [
+    38280,
+    0
+   ],
+   "micro_nbody": [
+    87552,
+    0
+   ],
+   "micro_sieve": [
+    28944,
+    0
+   ],
+   "micro_spectral": [
+    82952,
+    0
+   ],
+   "micro_words": [
+    98728,
+    0
+   ],
+   "nbody": [
+    85688,
+    0
+   ],
+   "nqueens": [
+    81032,
+    0
+   ],
+   "pidigits": [
+    84480,
+    0
+   ],
+   "raytrace": [
+    97976,
+    0
+   ],
+   "regex_dna": [
+    389200,
+    0
+   ],
+   "regex_effbot": [
+    365056,
+    0
+   ],
+   "regex_v8": [
+    589112,
+    0
+   ],
+   "richards": [
+    113792,
+    0
+   ],
+   "richards_super": [
+    109528,
+    0
+   ],
+   "scimark": [
+    86480,
+    0
+   ],
+   "spectral_norm": [
+    72136,
+    0
+   ],
+   "unpack_sequence": [
+    71928,
+    0
+   ]
+  }
+ },
+ "1024-1743_6f5b169b": {
+  "compiler_bytes": 4107304,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    90304,
+    0
+   ],
+   "bpe_tokeniser": [
+    410648,
+    0
+   ],
+   "chaos": [
+    132464,
+    0
+   ],
+   "fannkuch": [
+    80896,
+    0
+   ],
+   "float": [
+    81272,
+    0
+   ],
+   "generators": [
+    95512,
+    0
+   ],
+   "go": [
+    106760,
+    0
+   ],
+   "hexiom": [
+    148320,
+    0
+   ],
+   "json_dumps": [
+    171896,
+    0
+   ],
+   "json_loads": [
+    238712,
+    0
+   ],
+   "meteor_contest": [
+    125448,
+    0
+   ],
+   "micro_fib": [
+    41552,
+    0
+   ],
+   "micro_mandel": [
+    55032,
+    0
+   ],
+   "micro_nbody": [
+    96112,
+    0
+   ],
+   "micro_sieve": [
+    49912,
+    0
+   ],
+   "micro_spectral": [
+    95648,
+    0
+   ],
+   "micro_words": [
+    111440,
+    0
+   ],
+   "nbody": [
+    98392,
+    0
+   ],
+   "nqueens": [
+    89680,
+    0
+   ],
+   "pidigits": [
+    97224,
+    0
+   ],
+   "raytrace": [
+    110680,
+    0
+   ],
+   "regex_dna": [
+    414296,
+    0
+   ],
+   "regex_effbot": [
+    386208,
+    0
+   ],
+   "regex_v8": [
+    606016,
+    0
+   ],
+   "richards": [
+    122400,
+    0
+   ],
+   "richards_super": [
+    122232,
+    0
+   ],
+   "scimark": [
+    99288,
+    0
+   ],
+   "spectral_norm": [
+    80784,
+    0
+   ],
+   "unpack_sequence": [
+    80488,
+    0
+   ]
+  }
+ },
+ "1025-2124_de65c6fb": {
+  "compiler_bytes": 4199016,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    86184,
+    0
+   ],
+   "bpe_tokeniser": [
+    406528,
+    0
+   ],
+   "chaos": [
+    132432,
+    0
+   ],
+   "fannkuch": [
+    80872,
+    0
+   ],
+   "float": [
+    81248,
+    0
+   ],
+   "generators": [
+    95480,
+    0
+   ],
+   "go": [
+    106768,
+    0
+   ],
+   "hexiom": [
+    148288,
+    0
+   ],
+   "json_dumps": [
+    171864,
+    0
+   ],
+   "json_loads": [
+    238744,
+    0
+   ],
+   "meteor_contest": [
+    121352,
+    0
+   ],
+   "micro_fib": [
+    41552,
+    0
+   ],
+   "micro_mandel": [
+    55032,
+    0
+   ],
+   "micro_nbody": [
+    96088,
+    0
+   ],
+   "micro_sieve": [
+    49912,
+    0
+   ],
+   "micro_spectral": [
+    95624,
+    0
+   ],
+   "micro_words": [
+    107312,
+    0
+   ],
+   "nbody": [
+    98360,
+    0
+   ],
+   "nqueens": [
+    89648,
+    0
+   ],
+   "pidigits": [
+    97192,
+    0
+   ],
+   "raytrace": [
+    110648,
+    0
+   ],
+   "regex_dna": [
+    410168,
+    0
+   ],
+   "regex_effbot": [
+    386176,
+    0
+   ],
+   "regex_v8": [
+    605992,
+    0
+   ],
+   "richards": [
+    122368,
+    0
+   ],
+   "richards_super": [
+    122200,
+    0
+   ],
+   "scimark": [
+    99256,
+    0
+   ],
+   "spectral_norm": [
+    80752,
+    0
+   ],
+   "unpack_sequence": [
+    80456,
+    0
+   ]
+  }
+ },
+ "1026-2250_368b12a5": {
+  "compiler_bytes": 4306368,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    86184,
+    0
+   ],
+   "bpe_tokeniser": [
+    406560,
+    0
+   ],
+   "chaos": [
+    132472,
+    0
+   ],
+   "fannkuch": [
+    80872,
+    0
+   ],
+   "float": [
+    81248,
+    0
+   ],
+   "generators": [
+    95480,
+    0
+   ],
+   "go": [
+    106768,
+    0
+   ],
+   "hexiom": [
+    148320,
+    0
+   ],
+   "json_dumps": [
+    171864,
+    0
+   ],
+   "json_loads": [
+    238744,
+    0
+   ],
+   "meteor_contest": [
+    121352,
+    0
+   ],
+   "micro_fib": [
+    41552,
+    0
+   ],
+   "micro_mandel": [
+    55032,
+    0
+   ],
+   "micro_nbody": [
+    96112,
+    0
+   ],
+   "micro_sieve": [
+    49912,
+    0
+   ],
+   "micro_spectral": [
+    95648,
+    0
+   ],
+   "micro_words": [
+    107312,
+    0
+   ],
+   "nbody": [
+    98360,
+    0
+   ],
+   "nqueens": [
+    89648,
+    0
+   ],
+   "pidigits": [
+    118208,
+    0
+   ],
+   "raytrace": [
+    106608,
+    0
+   ],
+   "regex_dna": [
+    410208,
+    0
+   ],
+   "regex_effbot": [
+    382112,
+    0
+   ],
+   "regex_v8": [
+    606024,
+    0
+   ],
+   "richards": [
+    122392,
+    0
+   ],
+   "richards_super": [
+    122224,
+    0
+   ],
+   "scimark": [
+    99256,
+    0
+   ],
+   "spectral_norm": [
+    80752,
+    0
+   ],
+   "unpack_sequence": [
+    80456,
+    0
+   ]
+  }
+ },
+ "1027-2350_48b28bb1": {
+  "compiler_bytes": 4443960,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    90464,
+    0
+   ],
+   "bpe_tokeniser": [
+    419344,
+    0
+   ],
+   "chaos": [
+    145464,
+    0
+   ],
+   "fannkuch": [
+    85256,
+    0
+   ],
+   "float": [
+    85576,
+    0
+   ],
+   "generators": [
+    99816,
+    0
+   ],
+   "go": [
+    111168,
+    0
+   ],
+   "hexiom": [
+    156864,
+    0
+   ],
+   "json_dumps": [
+    184648,
+    0
+   ],
+   "json_loads": [
+    251480,
+    0
+   ],
+   "meteor_contest": [
+    130056,
+    0
+   ],
+   "micro_fib": [
+    41552,
+    0
+   ],
+   "micro_mandel": [
+    55032,
+    0
+   ],
+   "micro_nbody": [
+    104608,
+    0
+   ],
+   "micro_sieve": [
+    49912,
+    0
+   ],
+   "micro_spectral": [
+    104144,
+    0
+   ],
+   "micro_words": [
+    120048,
+    0
+   ],
+   "nbody": [
+    102768,
+    0
+   ],
+   "nqueens": [
+    102296,
+    0
+   ],
+   "pidigits": [
+    118528,
+    0
+   ],
+   "raytrace": [
+    115040,
+    0
+   ],
+   "regex_dna": [
+    422992,
+    0
+   ],
+   "regex_effbot": [
+    394864,
+    0
+   ],
+   "regex_v8": [
+    614672,
+    0
+   ],
+   "richards": [
+    126800,
+    0
+   ],
+   "richards_super": [
+    126632,
+    0
+   ],
+   "scimark": [
+    103592,
+    0
+   ],
+   "spectral_norm": [
+    85080,
+    0
+   ],
+   "unpack_sequence": [
+    84792,
+    0
+   ]
+  }
+ },
+ "1028-2337_5e553e10": {
+  "compiler_bytes": 4500040,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    94584,
+    0
+   ],
+   "bpe_tokeniser": [
+    419376,
+    0
+   ],
+   "chaos": [
+    145488,
+    0
+   ],
+   "fannkuch": [
+    89376,
+    0
+   ],
+   "float": [
+    85600,
+    0
+   ],
+   "generators": [
+    99840,
+    0
+   ],
+   "go": [
+    111224,
+    0
+   ],
+   "hexiom": [
+    160992,
+    0
+   ],
+   "json_dumps": [
+    193840,
+    0
+   ],
+   "json_loads": [
+    252440,
+    0
+   ],
+   "meteor_contest": [
+    130112,
+    0
+   ],
+   "micro_fib": [
+    41584,
+    0
+   ],
+   "micro_mandel": [
+    55056,
+    0
+   ],
+   "micro_nbody": [
+    104640,
+    0
+   ],
+   "micro_sieve": [
+    49944,
+    0
+   ],
+   "micro_spectral": [
+    108272,
+    0
+   ],
+   "micro_words": [
+    124168,
+    0
+   ],
+   "nbody": [
+    106888,
+    0
+   ],
+   "nqueens": [
+    102352,
+    0
+   ],
+   "pidigits": [
+    122648,
+    0
+   ],
+   "raytrace": [
+    115064,
+    0
+   ],
+   "regex_dna": [
+    423016,
+    0
+   ],
+   "regex_effbot": [
+    394888,
+    0
+   ],
+   "regex_v8": [
+    618800,
+    0
+   ],
+   "richards": [
+    130920,
+    0
+   ],
+   "richards_super": [
+    130752,
+    0
+   ],
+   "scimark": [
+    103616,
+    0
+   ],
+   "spectral_norm": [
+    85112,
+    0
+   ],
+   "unpack_sequence": [
+    84816,
+    0
+   ]
+  }
+ },
+ "1029-2037_d9de6b18": {
+  "compiler_bytes": 4786152,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    82328,
+    0
+   ],
+   "bpe_tokeniser": [
+    406928,
+    0
+   ],
+   "chaos": [
+    129032,
+    0
+   ],
+   "fannkuch": [
+    77072,
+    0
+   ],
+   "float": [
+    77392,
+    0
+   ],
+   "generators": [
+    91632,
+    0
+   ],
+   "go": [
+    103064,
+    0
+   ],
+   "hexiom": [
+    148680,
+    0
+   ],
+   "json_dumps": [
+    202480,
+    0
+   ],
+   "json_loads": [
+    257144,
+    0
+   ],
+   "meteor_contest": [
+    126256,
+    0
+   ],
+   "micro_fib": [
+    29472,
+    0
+   ],
+   "micro_mandel": [
+    47048,
+    0
+   ],
+   "micro_nbody": [
+    88168,
+    0
+   ],
+   "micro_sieve": [
+    37832,
+    0
+   ],
+   "micro_spectral": [
+    91800,
+    0
+   ],
+   "micro_words": [
+    107664,
+    0
+   ],
+   "nbody": [
+    94512,
+    0
+   ],
+   "nqueens": [
+    89904,
+    0
+   ],
+   "pidigits": [
+    122760,
+    0
+   ],
+   "raytrace": [
+    102760,
+    0
+   ],
+   "regex_dna": [
+    410576,
+    0
+   ],
+   "regex_effbot": [
+    382432,
+    0
+   ],
+   "regex_v8": [
+    614584,
+    0
+   ],
+   "richards": [
+    114448,
+    0
+   ],
+   "richards_super": [
+    114280,
+    0
+   ],
+   "scimark": [
+    91368,
+    0
+   ],
+   "spectral_norm": [
+    76904,
+    0
+   ],
+   "unpack_sequence": [
+    72512,
+    0
+   ]
+  }
+ },
+ "1030-1548_06e3ad5d": {
+  "compiler_bytes": 4842824,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    86736,
+    0
+   ],
+   "bpe_tokeniser": [
+    415664,
+    0
+   ],
+   "chaos": [
+    137680,
+    0
+   ],
+   "fannkuch": [
+    81520,
+    0
+   ],
+   "float": [
+    77752,
+    0
+   ],
+   "generators": [
+    96080,
+    0
+   ],
+   "go": [
+    107464,
+    0
+   ],
+   "hexiom": [
+    161472,
+    0
+   ],
+   "json_dumps": [
+    206904,
+    0
+   ],
+   "json_loads": [
+    261568,
+    0
+   ],
+   "meteor_contest": [
+    130744,
+    0
+   ],
+   "micro_fib": [
+    29472,
+    0
+   ],
+   "micro_mandel": [
+    47152,
+    0
+   ],
+   "micro_nbody": [
+    100960,
+    0
+   ],
+   "micro_sieve": [
+    42040,
+    0
+   ],
+   "micro_spectral": [
+    100496,
+    0
+   ],
+   "micro_words": [
+    112112,
+    0
+   ],
+   "nbody": [
+    98968,
+    0
+   ],
+   "nqueens": [
+    94360,
+    0
+   ],
+   "pidigits": [
+    127088,
+    0
+   ],
+   "raytrace": [
+    107208,
+    0
+   ],
+   "regex_dna": [
+    415216,
+    0
+   ],
+   "regex_effbot": [
+    391168,
+    0
+   ],
+   "regex_v8": [
+    623320,
+    0
+   ],
+   "richards": [
+    123144,
+    0
+   ],
+   "richards_super": [
+    122976,
+    0
+   ],
+   "scimark": [
+    99864,
+    0
+   ],
+   "spectral_norm": [
+    81352,
+    0
+   ],
+   "unpack_sequence": [
+    76968,
+    0
+   ]
+  }
+ },
+ "1031-1436_07b26e02": {
+  "compiler_bytes": 4843088,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    86736,
+    0
+   ],
+   "bpe_tokeniser": [
+    415664,
+    0
+   ],
+   "chaos": [
+    137680,
+    0
+   ],
+   "fannkuch": [
+    81520,
+    0
+   ],
+   "float": [
+    77752,
+    0
+   ],
+   "generators": [
+    96080,
+    0
+   ],
+   "go": [
+    107464,
+    0
+   ],
+   "hexiom": [
+    161472,
+    0
+   ],
+   "json_dumps": [
+    206904,
+    0
+   ],
+   "json_loads": [
+    261568,
+    0
+   ],
+   "meteor_contest": [
+    130744,
+    0
+   ],
+   "micro_fib": [
+    29472,
+    0
+   ],
+   "micro_mandel": [
+    47152,
+    0
+   ],
+   "micro_nbody": [
+    100960,
+    0
+   ],
+   "micro_sieve": [
+    42040,
+    0
+   ],
+   "micro_spectral": [
+    100496,
+    0
+   ],
+   "micro_words": [
+    112112,
+    0
+   ],
+   "nbody": [
+    98968,
+    0
+   ],
+   "nqueens": [
+    94360,
+    0
+   ],
+   "pidigits": [
+    127088,
+    0
+   ],
+   "raytrace": [
+    107208,
+    0
+   ],
+   "regex_dna": [
+    415216,
+    0
+   ],
+   "regex_effbot": [
+    391168,
+    0
+   ],
+   "regex_v8": [
+    623320,
+    0
+   ],
+   "richards": [
+    123144,
+    0
+   ],
+   "richards_super": [
+    122976,
+    0
+   ],
+   "scimark": [
+    99864,
+    0
+   ],
+   "spectral_norm": [
+    81352,
+    0
+   ],
+   "unpack_sequence": [
+    76968,
+    0
+   ]
+  }
+ },
+ "1101-2341_14d4eb15": {
+  "compiler_bytes": 4988456,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    86968,
+    0
+   ],
+   "bpe_tokeniser": [
+    416120,
+    0
+   ],
+   "chaos": [
+    137776,
+    0
+   ],
+   "fannkuch": [
+    81616,
+    0
+   ],
+   "float": [
+    77848,
+    0
+   ],
+   "generators": [
+    96264,
+    0
+   ],
+   "go": [
+    107696,
+    0
+   ],
+   "hexiom": [
+    157608,
+    0
+   ],
+   "json_dumps": [
+    207296,
+    0
+   ],
+   "json_loads": [
+    270448,
+    0
+   ],
+   "meteor_contest": [
+    130976,
+    0
+   ],
+   "micro_fib": [
+    37896,
+    0
+   ],
+   "micro_mandel": [
+    47248,
+    0
+   ],
+   "micro_nbody": [
+    101056,
+    0
+   ],
+   "micro_sieve": [
+    42136,
+    0
+   ],
+   "micro_spectral": [
+    100592,
+    0
+   ],
+   "micro_words": [
+    112208,
+    0
+   ],
+   "nbody": [
+    99056,
+    0
+   ],
+   "nqueens": [
+    94456,
+    0
+   ],
+   "pidigits": [
+    127304,
+    0
+   ],
+   "raytrace": [
+    107480,
+    0
+   ],
+   "regex_dna": [
+    415688,
+    0
+   ],
+   "regex_effbot": [
+    395728,
+    0
+   ],
+   "regex_v8": [
+    623784,
+    0
+   ],
+   "richards": [
+    123240,
+    0
+   ],
+   "richards_super": [
+    123072,
+    0
+   ],
+   "scimark": [
+    95864,
+    0
+   ],
+   "spectral_norm": [
+    77352,
+    0
+   ],
+   "unpack_sequence": [
+    77024,
+    0
+   ]
+  }
+ },
+ "1102-1432_9c8bc746": {
+  "compiler_bytes": 5020248,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    87352,
+    0
+   ],
+   "bpe_tokeniser": [
+    416328,
+    0
+   ],
+   "chaos": [
+    137728,
+    0
+   ],
+   "fannkuch": [
+    81880,
+    0
+   ],
+   "float": [
+    78224,
+    0
+   ],
+   "generators": [
+    96720,
+    0
+   ],
+   "go": [
+    107960,
+    0
+   ],
+   "hexiom": [
+    157848,
+    0
+   ],
+   "json_dumps": [
+    207816,
+    0
+   ],
+   "json_loads": [
+    275512,
+    0
+   ],
+   "meteor_contest": [
+    131168,
+    0
+   ],
+   "micro_fib": [
+    34224,
+    0
+   ],
+   "micro_mandel": [
+    47648,
+    0
+   ],
+   "micro_nbody": [
+    101464,
+    0
+   ],
+   "micro_sieve": [
+    38432,
+    0
+   ],
+   "micro_spectral": [
+    100976,
+    0
+   ],
+   "micro_words": [
+    112568,
+    0
+   ],
+   "nbody": [
+    99432,
+    0
+   ],
+   "nqueens": [
+    94816,
+    0
+   ],
+   "pidigits": [
+    131896,
+    0
+   ],
+   "raytrace": [
+    107856,
+    0
+   ],
+   "regex_dna": [
+    415880,
+    0
+   ],
+   "regex_effbot": [
+    387680,
+    0
+   ],
+   "regex_v8": [
+    619912,
+    0
+   ],
+   "richards": [
+    123048,
+    0
+   ],
+   "richards_super": [
+    122880,
+    0
+   ],
+   "scimark": [
+    96128,
+    0
+   ],
+   "spectral_norm": [
+    77712,
+    0
+   ],
+   "unpack_sequence": [
+    77432,
+    0
+   ]
+  }
+ },
+ "1103-2351_a1436c85": {
+  "compiler_bytes": 5132728,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    100432,
+    0
+   ],
+   "bpe_tokeniser": [
+    425248,
+    0
+   ],
+   "chaos": [
+    142536,
+    0
+   ],
+   "comprehensions": [
+    132072,
+    0
+   ],
+   "fannkuch": [
+    86736,
+    0
+   ],
+   "float": [
+    87208,
+    0
+   ],
+   "generators": [
+    101608,
+    0
+   ],
+   "go": [
+    112808,
+    0
+   ],
+   "hexiom": [
+    166752,
+    0
+   ],
+   "json_dumps": [
+    216720,
+    0
+   ],
+   "json_loads": [
+    284448,
+    0
+   ],
+   "logging": [
+    952088,
+    0
+   ],
+   "meteor_contest": [
+    144200,
+    0
+   ],
+   "micro_fib": [
+    47272,
+    0
+   ],
+   "micro_mandel": [
+    52536,
+    0
+   ],
+   "micro_nbody": [
+    110400,
+    0
+   ],
+   "micro_sieve": [
+    47384,
+    0
+   ],
+   "micro_spectral": [
+    109920,
+    0
+   ],
+   "micro_words": [
+    117408,
+    0
+   ],
+   "nbody": [
+    104272,
+    0
+   ],
+   "nqueens": [
+    99704,
+    0
+   ],
+   "pidigits": [
+    140840,
+    0
+   ],
+   "raytrace": [
+    112792,
+    0
+   ],
+   "regex_dna": [
+    424816,
+    0
+   ],
+   "regex_effbot": [
+    400688,
+    0
+   ],
+   "regex_v8": [
+    628816,
+    0
+   ],
+   "richards": [
+    127864,
+    0
+   ],
+   "richards_super": [
+    127696,
+    0
+   ],
+   "scimark": [
+    105104,
+    0
+   ],
+   "spectral_norm": [
+    86696,
+    0
+   ],
+   "unpack_sequence": [
+    86416,
+    0
+   ]
+  }
+ },
+ "1104-2259_d8127936": {
+  "compiler_bytes": 5219256,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    105096,
+    0
+   ],
+   "bpe_tokeniser": [
+    425376,
+    0
+   ],
+   "chaos": [
+    142760,
+    0
+   ],
+   "comprehensions": [
+    132296,
+    0
+   ],
+   "fannkuch": [
+    95528,
+    0
+   ],
+   "float": [
+    95968,
+    0
+   ],
+   "generators": [
+    106272,
+    0
+   ],
+   "go": [
+    117440,
+    0
+   ],
+   "hexiom": [
+    171392,
+    0
+   ],
+   "json_dumps": [
+    216888,
+    0
+   ],
+   "json_loads": [
+    284616,
+    0
+   ],
+   "logging": [
+    964656,
+    0
+   ],
+   "meteor_contest": [
+    144424,
+    0
+   ],
+   "micro_fib": [
+    47272,
+    0
+   ],
+   "micro_mandel": [
+    52536,
+    0
+   ],
+   "micro_nbody": [
+    115072,
+    0
+   ],
+   "micro_sieve": [
+    47384,
+    0
+   ],
+   "micro_spectral": [
+    114584,
+    0
+   ],
+   "micro_words": [
+    117632,
+    0
+   ],
+   "nbody": [
+    108936,
+    0
+   ],
+   "nqueens": [
+    104368,
+    0
+   ],
+   "pidigits": [
+    149664,
+    0
+   ],
+   "raytrace": [
+    121552,
+    0
+   ],
+   "regex_dna": [
+    425016,
+    0
+   ],
+   "regex_effbot": [
+    400816,
+    0
+   ],
+   "regex_v8": [
+    628992,
+    0
+   ],
+   "richards": [
+    132464,
+    0
+   ],
+   "richards_super": [
+    132296,
+    0
+   ],
+   "scimark": [
+    109776,
+    0
+   ],
+   "spectral_norm": [
+    95456,
+    0
+   ],
+   "unpack_sequence": [
+    95176,
+    0
+   ]
+  }
+ },
+ "1105-1804_e7513fd5": {
+  "compiler_bytes": 5219256,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    105096,
+    0
+   ],
+   "bpe_tokeniser": [
+    425376,
+    0
+   ],
+   "chaos": [
+    142760,
+    0
+   ],
+   "comprehensions": [
+    132296,
+    0
+   ],
+   "fannkuch": [
+    95528,
+    0
+   ],
+   "float": [
+    95968,
+    0
+   ],
+   "generators": [
+    106272,
+    0
+   ],
+   "go": [
+    117440,
+    0
+   ],
+   "hexiom": [
+    171392,
+    0
+   ],
+   "json_dumps": [
+    216888,
+    0
+   ],
+   "json_loads": [
+    284616,
+    0
+   ],
+   "logging": [
+    964656,
+    0
+   ],
+   "meteor_contest": [
+    144424,
+    0
+   ],
+   "micro_fib": [
+    47272,
+    0
+   ],
+   "micro_mandel": [
+    52536,
+    0
+   ],
+   "micro_nbody": [
+    115072,
+    0
+   ],
+   "micro_sieve": [
+    47384,
+    0
+   ],
+   "micro_spectral": [
+    114584,
+    0
+   ],
+   "micro_words": [
+    117632,
+    0
+   ],
+   "nbody": [
+    108936,
+    0
+   ],
+   "nqueens": [
+    104368,
+    0
+   ],
+   "pidigits": [
+    149664,
+    0
+   ],
+   "raytrace": [
+    121552,
+    0
+   ],
+   "regex_dna": [
+    425016,
+    0
+   ],
+   "regex_effbot": [
+    400816,
+    0
+   ],
+   "regex_v8": [
+    628992,
+    0
+   ],
+   "richards": [
+    132464,
+    0
+   ],
+   "richards_super": [
+    132296,
+    0
+   ],
+   "scimark": [
+    109776,
+    0
+   ],
+   "spectral_norm": [
+    95456,
+    0
+   ],
+   "unpack_sequence": [
+    95176,
+    0
+   ]
+  }
+ },
+ "1107-1222_c5b8b4fc": {
+  "compiler_bytes": 5526648,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    105192,
+    0
+   ],
+   "bpe_tokeniser": [
+    425584,
+    0
+   ],
+   "chaos": [
+    146856,
+    0
+   ],
+   "comprehensions": [
+    132296,
+    0
+   ],
+   "fannkuch": [
+    95624,
+    0
+   ],
+   "float": [
+    95968,
+    0
+   ],
+   "generators": [
+    106368,
+    0
+   ],
+   "go": [
+    117536,
+    0
+   ],
+   "hexiom": [
+    171456,
+    0
+   ],
+   "json_dumps": [
+    217184,
+    0
+   ],
+   "json_loads": [
+    284912,
+    0
+   ],
+   "logging": [
+    974552,
+    0
+   ],
+   "meteor_contest": [
+    144520,
+    0
+   ],
+   "micro_fib": [
+    47272,
+    0
+   ],
+   "micro_mandel": [
+    52536,
+    0
+   ],
+   "micro_nbody": [
+    115072,
+    0
+   ],
+   "micro_sieve": [
+    47384,
+    0
+   ],
+   "micro_spectral": [
+    114584,
+    0
+   ],
+   "micro_words": [
+    117632,
+    0
+   ],
+   "nbody": [
+    109032,
+    0
+   ],
+   "nqueens": [
+    104464,
+    0
+   ],
+   "pidigits": [
+    149664,
+    0
+   ],
+   "raytrace": [
+    121840,
+    0
+   ],
+   "regex_dna": [
+    425048,
+    0
+   ],
+   "regex_effbot": [
+    404976,
+    0
+   ],
+   "regex_v8": [
+    628992,
+    0
+   ],
+   "richards": [
+    136784,
+    0
+   ],
+   "richards_super": [
+    132520,
+    0
+   ],
+   "scimark": [
+    109872,
+    0
+   ],
+   "spectral_norm": [
+    95552,
+    0
+   ],
+   "unpack_sequence": [
+    95272,
+    0
+   ]
+  }
+ },
+ "1108-2211_d6b9b3f1": {
+  "compiler_bytes": 5558424,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    105872,
+    0
+   ],
+   "bpe_tokeniser": [
+    430248,
+    0
+   ],
+   "chaos": [
+    147496,
+    0
+   ],
+   "comprehensions": [
+    132928,
+    0
+   ],
+   "fannkuch": [
+    100400,
+    0
+   ],
+   "float": [
+    96648,
+    0
+   ],
+   "generators": [
+    111104,
+    0
+   ],
+   "go": [
+    122312,
+    0
+   ],
+   "hexiom": [
+    172064,
+    0
+   ],
+   "json_dumps": [
+    217824,
+    0
+   ],
+   "json_loads": [
+    285472,
+    0
+   ],
+   "logging": [
+    975072,
+    0
+   ],
+   "meteor_contest": [
+    145208,
+    0
+   ],
+   "micro_fib": [
+    47952,
+    0
+   ],
+   "micro_mandel": [
+    57312,
+    0
+   ],
+   "micro_nbody": [
+    115752,
+    0
+   ],
+   "micro_sieve": [
+    48064,
+    0
+   ],
+   "micro_spectral": [
+    115264,
+    0
+   ],
+   "micro_words": [
+    118312,
+    0
+   ],
+   "nbody": [
+    113816,
+    0
+   ],
+   "nqueens": [
+    109240,
+    0
+   ],
+   "pidigits": [
+    154368,
+    0
+   ],
+   "raytrace": [
+    122480,
+    0
+   ],
+   "regex_dna": [
+    429752,
+    0
+   ],
+   "regex_effbot": [
+    409712,
+    0
+   ],
+   "regex_v8": [
+    633728,
+    0
+   ],
+   "richards": [
+    137472,
+    0
+   ],
+   "richards_super": [
+    137304,
+    0
+   ],
+   "scimark": [
+    114648,
+    0
+   ],
+   "spectral_norm": [
+    96240,
+    0
+   ],
+   "unpack_sequence": [
+    95952,
+    0
+   ]
+  }
+ },
+ "1109-2159_070c8137": {
+  "compiler_bytes": 6385696,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    105440,
+    0
+   ],
+   "bpe_tokeniser": [
+    433896,
+    0
+   ],
+   "chaos": [
+    147104,
+    0
+   ],
+   "comprehensions": [
+    132560,
+    0
+   ],
+   "fannkuch": [
+    95840,
+    0
+   ],
+   "float": [
+    96208,
+    0
+   ],
+   "generators": [
+    110672,
+    0
+   ],
+   "go": [
+    121872,
+    0
+   ],
+   "hexiom": [
+    171624,
+    0
+   ],
+   "json_dumps": [
+    217424,
+    0
+   ],
+   "json_loads": [
+    285112,
+    0
+   ],
+   "logging": [
+    982952,
+    0
+   ],
+   "meteor_contest": [
+    144736,
+    0
+   ],
+   "micro_fib": [
+    47512,
+    0
+   ],
+   "micro_mandel": [
+    52776,
+    0
+   ],
+   "micro_nbody": [
+    115280,
+    0
+   ],
+   "micro_sieve": [
+    47648,
+    0
+   ],
+   "micro_spectral": [
+    114816,
+    0
+   ],
+   "micro_words": [
+    117872,
+    0
+   ],
+   "nbody": [
+    113344,
+    0
+   ],
+   "nqueens": [
+    104704,
+    0
+   ],
+   "pidigits": [
+    149904,
+    0
+   ],
+   "raytrace": [
+    122112,
+    0
+   ],
+   "regex_dna": [
+    433288,
+    0
+   ],
+   "regex_effbot": [
+    409264,
+    0
+   ],
+   "regex_v8": [
+    633168,
+    0
+   ],
+   "richards": [
+    137024,
+    0
+   ],
+   "richards_super": [
+    136856,
+    0
+   ],
+   "scimark": [
+    114176,
+    0
+   ],
+   "spectral_norm": [
+    95800,
+    0
+   ],
+   "unpack_sequence": [
+    95512,
+    0
+   ]
+  }
+ },
+ "1110-2331_d02995cb": {
+  "compiler_bytes": 6417088,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    105440,
+    0
+   ],
+   "bpe_tokeniser": [
+    433896,
+    0
+   ],
+   "chaos": [
+    147104,
+    0
+   ],
+   "comprehensions": [
+    132560,
+    0
+   ],
+   "fannkuch": [
+    95840,
+    0
+   ],
+   "float": [
+    96208,
+    0
+   ],
+   "generators": [
+    110672,
+    0
+   ],
+   "go": [
+    121872,
+    0
+   ],
+   "hexiom": [
+    171624,
+    0
+   ],
+   "json_dumps": [
+    217424,
+    0
+   ],
+   "json_loads": [
+    285112,
+    0
+   ],
+   "logging": [
+    982952,
+    0
+   ],
+   "meteor_contest": [
+    144736,
+    0
+   ],
+   "micro_fib": [
+    47512,
+    0
+   ],
+   "micro_mandel": [
+    52776,
+    0
+   ],
+   "micro_nbody": [
+    115280,
+    0
+   ],
+   "micro_sieve": [
+    47648,
+    0
+   ],
+   "micro_spectral": [
+    114816,
+    0
+   ],
+   "micro_words": [
+    117872,
+    0
+   ],
+   "nbody": [
+    113344,
+    0
+   ],
+   "nqueens": [
+    104704,
+    0
+   ],
+   "pidigits": [
+    149904,
+    0
+   ],
+   "raytrace": [
+    122112,
+    0
+   ],
+   "regex_dna": [
+    433288,
+    0
+   ],
+   "regex_effbot": [
+    409264,
+    0
+   ],
+   "regex_v8": [
+    633168,
+    0
+   ],
+   "richards": [
+    137024,
+    0
+   ],
+   "richards_super": [
+    136856,
+    0
+   ],
+   "scimark": [
+    114176,
+    0
+   ],
+   "spectral_norm": [
+    95800,
+    0
+   ],
+   "unpack_sequence": [
+    95512,
+    0
+   ]
+  }
+ },
+ "1111-1528_b2182a4f": {
+  "compiler_bytes": 6484056,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    105440,
+    0
+   ],
+   "bpe_tokeniser": [
+    429800,
+    0
+   ],
+   "chaos": [
+    147104,
+    0
+   ],
+   "comprehensions": [
+    132560,
+    0
+   ],
+   "fannkuch": [
+    95840,
+    0
+   ],
+   "float": [
+    96416,
+    0
+   ],
+   "generators": [
+    110672,
+    0
+   ],
+   "go": [
+    121872,
+    0
+   ],
+   "hexiom": [
+    171624,
+    0
+   ],
+   "json_dumps": [
+    217424,
+    0
+   ],
+   "json_loads": [
+    285112,
+    0
+   ],
+   "logging": [
+    982952,
+    0
+   ],
+   "meteor_contest": [
+    144736,
+    0
+   ],
+   "micro_fib": [
+    47512,
+    0
+   ],
+   "micro_mandel": [
+    52776,
+    0
+   ],
+   "micro_nbody": [
+    115280,
+    0
+   ],
+   "micro_sieve": [
+    47648,
+    0
+   ],
+   "micro_spectral": [
+    114816,
+    0
+   ],
+   "micro_words": [
+    117872,
+    0
+   ],
+   "nbody": [
+    113344,
+    0
+   ],
+   "nqueens": [
+    104704,
+    0
+   ],
+   "pidigits": [
+    149904,
+    0
+   ],
+   "raytrace": [
+    122112,
+    0
+   ],
+   "regex_dna": [
+    433288,
+    0
+   ],
+   "regex_effbot": [
+    409264,
+    0
+   ],
+   "regex_v8": [
+    633168,
+    0
+   ],
+   "richards": [
+    137024,
+    0
+   ],
+   "richards_super": [
+    136856,
+    0
+   ],
+   "scimark": [
+    114176,
+    0
+   ],
+   "spectral_norm": [
+    95800,
+    0
+   ],
+   "unpack_sequence": [
+    95512,
+    0
+   ]
+  }
+ },
+ "1111-1943_8434a911": {
+  "compiler_bytes": 6514024,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    105440,
+    0
+   ],
+   "bpe_tokeniser": [
+    429800,
+    0
+   ],
+   "chaos": [
+    147104,
+    0
+   ],
+   "comprehensions": [
+    132560,
+    0
+   ],
+   "fannkuch": [
+    95840,
+    0
+   ],
+   "float": [
+    96416,
+    0
+   ],
+   "generators": [
+    110672,
+    0
+   ],
+   "go": [
+    121872,
+    0
+   ],
+   "hexiom": [
+    171624,
+    0
+   ],
+   "json_dumps": [
+    217424,
+    0
+   ],
+   "json_loads": [
+    285112,
+    0
+   ],
+   "logging": [
+    982952,
+    0
+   ],
+   "meteor_contest": [
+    144736,
+    0
+   ],
+   "micro_fib": [
+    47512,
+    0
+   ],
+   "micro_mandel": [
+    52776,
+    0
+   ],
+   "micro_nbody": [
+    115280,
+    0
+   ],
+   "micro_sieve": [
+    47648,
+    0
+   ],
+   "micro_spectral": [
+    114816,
+    0
+   ],
+   "micro_words": [
+    117872,
+    0
+   ],
+   "nbody": [
+    113344,
+    0
+   ],
+   "nqueens": [
+    104704,
+    0
+   ],
+   "pidigits": [
+    149904,
+    0
+   ],
+   "raytrace": [
+    122112,
+    0
+   ],
+   "regex_dna": [
+    433288,
+    0
+   ],
+   "regex_effbot": [
+    409264,
+    0
+   ],
+   "regex_v8": [
+    633168,
+    0
+   ],
+   "richards": [
+    137024,
+    0
+   ],
+   "richards_super": [
+    136856,
+    0
+   ],
+   "scimark": [
+    114176,
+    0
+   ],
+   "spectral_norm": [
+    95800,
+    0
+   ],
+   "unpack_sequence": [
+    95512,
+    0
+   ]
+  }
+ },
+ "1112-0850_0b13a212": {
+  "compiler_bytes": 6514056,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    105440,
+    0
+   ],
+   "bpe_tokeniser": [
+    429800,
+    0
+   ],
+   "chaos": [
+    147104,
+    0
+   ],
+   "comprehensions": [
+    132560,
+    0
+   ],
+   "fannkuch": [
+    95840,
+    0
+   ],
+   "float": [
+    96416,
+    0
+   ],
+   "generators": [
+    110672,
+    0
+   ],
+   "go": [
+    121872,
+    0
+   ],
+   "hexiom": [
+    171624,
+    0
+   ],
+   "json_dumps": [
+    217424,
+    0
+   ],
+   "json_loads": [
+    285112,
+    0
+   ],
+   "logging": [
+    982952,
+    0
+   ],
+   "meteor_contest": [
+    144736,
+    0
+   ],
+   "micro_fib": [
+    47512,
+    0
+   ],
+   "micro_mandel": [
+    52776,
+    0
+   ],
+   "micro_nbody": [
+    115280,
+    0
+   ],
+   "micro_sieve": [
+    47648,
+    0
+   ],
+   "micro_spectral": [
+    114816,
+    0
+   ],
+   "micro_words": [
+    117872,
+    0
+   ],
+   "nbody": [
+    113344,
+    0
+   ],
+   "nqueens": [
+    104704,
+    0
+   ],
+   "pidigits": [
+    149904,
+    0
+   ],
+   "raytrace": [
+    122112,
+    0
+   ],
+   "regex_dna": [
+    433288,
+    0
+   ],
+   "regex_effbot": [
+    409264,
+    0
+   ],
+   "regex_v8": [
+    633168,
+    0
+   ],
+   "richards": [
+    137024,
+    0
+   ],
+   "richards_super": [
+    136856,
+    0
+   ],
+   "scimark": [
+    114176,
+    0
+   ],
+   "spectral_norm": [
+    95800,
+    0
+   ],
+   "unpack_sequence": [
+    95512,
+    0
+   ]
+  }
+ },
+ "1112-1351_30822255": {
+  "compiler_bytes": 6522992,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    105440,
+    0
+   ],
+   "bpe_tokeniser": [
+    429800,
+    0
+   ],
+   "chaos": [
+    147104,
+    0
+   ],
+   "comprehensions": [
+    132560,
+    0
+   ],
+   "fannkuch": [
+    95840,
+    0
+   ],
+   "float": [
+    96208,
+    0
+   ],
+   "generators": [
+    110672,
+    0
+   ],
+   "go": [
+    121872,
+    0
+   ],
+   "hexiom": [
+    171624,
+    0
+   ],
+   "json_dumps": [
+    217424,
+    0
+   ],
+   "json_loads": [
+    285112,
+    0
+   ],
+   "logging": [
+    982952,
+    0
+   ],
+   "meteor_contest": [
+    144736,
+    0
+   ],
+   "micro_fib": [
+    47512,
+    0
+   ],
+   "micro_mandel": [
+    52776,
+    0
+   ],
+   "micro_nbody": [
+    115280,
+    0
+   ],
+   "micro_sieve": [
+    47648,
+    0
+   ],
+   "micro_spectral": [
+    114816,
+    0
+   ],
+   "micro_words": [
+    117872,
+    0
+   ],
+   "nbody": [
+    113344,
+    0
+   ],
+   "nqueens": [
+    104704,
+    0
+   ],
+   "pidigits": [
+    149904,
+    0
+   ],
+   "raytrace": [
+    122112,
+    0
+   ],
+   "regex_dna": [
+    433288,
+    0
+   ],
+   "regex_effbot": [
+    409264,
+    0
+   ],
+   "regex_v8": [
+    633168,
+    0
+   ],
+   "richards": [
+    137024,
+    0
+   ],
+   "richards_super": [
+    136856,
+    0
+   ],
+   "scimark": [
+    114176,
+    0
+   ],
+   "spectral_norm": [
+    95800,
+    0
+   ],
+   "unpack_sequence": [
+    95512,
+    0
+   ]
+  }
+ },
+ "1112-2100_bf699eb5": {
+  "compiler_bytes": 6585368,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    105440,
+    0
+   ],
+   "bpe_tokeniser": [
+    429800,
+    0
+   ],
+   "chaos": [
+    147104,
+    0
+   ],
+   "comprehensions": [
+    132560,
+    0
+   ],
+   "fannkuch": [
+    95840,
+    0
+   ],
+   "float": [
+    96208,
+    0
+   ],
+   "generators": [
+    110672,
+    0
+   ],
+   "go": [
+    121872,
+    0
+   ],
+   "hexiom": [
+    171624,
+    0
+   ],
+   "json_dumps": [
+    217424,
+    0
+   ],
+   "json_loads": [
+    285112,
+    0
+   ],
+   "logging": [
+    982984,
+    0
+   ],
+   "meteor_contest": [
+    144736,
+    0
+   ],
+   "micro_fib": [
+    47512,
+    0
+   ],
+   "micro_mandel": [
+    52776,
+    0
+   ],
+   "micro_nbody": [
+    115280,
+    0
+   ],
+   "micro_sieve": [
+    47648,
+    0
+   ],
+   "micro_spectral": [
+    114816,
+    0
+   ],
+   "micro_words": [
+    117904,
+    0
+   ],
+   "nbody": [
+    113344,
+    0
+   ],
+   "nqueens": [
+    104704,
+    0
+   ],
+   "pidigits": [
+    149904,
+    0
+   ],
+   "raytrace": [
+    122112,
+    0
+   ],
+   "regex_dna": [
+    433288,
+    0
+   ],
+   "regex_effbot": [
+    409264,
+    0
+   ],
+   "regex_v8": [
+    633200,
+    0
+   ],
+   "richards": [
+    137024,
+    0
+   ],
+   "richards_super": [
+    136856,
+    0
+   ],
+   "scimark": [
+    114176,
+    0
+   ],
+   "spectral_norm": [
+    95800,
+    0
+   ],
+   "unpack_sequence": [
+    95512,
+    0
+   ]
+  }
+ },
+ "1113-1037_5f81cc25": {
+  "compiler_bytes": 6589776,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    105440,
+    0
+   ],
+   "bpe_tokeniser": [
+    429800,
+    0
+   ],
+   "chaos": [
+    147104,
+    0
+   ],
+   "comprehensions": [
+    132560,
+    0
+   ],
+   "fannkuch": [
+    95840,
+    0
+   ],
+   "float": [
+    96208,
+    0
+   ],
+   "generators": [
+    110672,
+    0
+   ],
+   "go": [
+    121872,
+    0
+   ],
+   "hexiom": [
+    171624,
+    0
+   ],
+   "json_dumps": [
+    217424,
+    0
+   ],
+   "json_loads": [
+    285112,
+    0
+   ],
+   "logging": [
+    982984,
+    0
+   ],
+   "meteor_contest": [
+    144736,
+    0
+   ],
+   "micro_fib": [
+    47512,
+    0
+   ],
+   "micro_mandel": [
+    52776,
+    0
+   ],
+   "micro_nbody": [
+    115280,
+    0
+   ],
+   "micro_sieve": [
+    47648,
+    0
+   ],
+   "micro_spectral": [
+    114816,
+    0
+   ],
+   "micro_words": [
+    117904,
+    0
+   ],
+   "nbody": [
+    113344,
+    0
+   ],
+   "nqueens": [
+    104704,
+    0
+   ],
+   "pidigits": [
+    149904,
+    0
+   ],
+   "raytrace": [
+    122112,
+    0
+   ],
+   "regex_dna": [
+    433288,
+    0
+   ],
+   "regex_effbot": [
+    409264,
+    0
+   ],
+   "regex_v8": [
+    633200,
+    0
+   ],
+   "richards": [
+    137024,
+    0
+   ],
+   "richards_super": [
+    136856,
+    0
+   ],
+   "scimark": [
+    114176,
+    0
+   ],
+   "spectral_norm": [
+    95800,
+    0
+   ],
+   "unpack_sequence": [
+    95512,
+    0
+   ]
+  }
+ },
+ "1114-0748_a73c56c9": {
+  "compiler_bytes": 6634704,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    105440,
+    0
+   ],
+   "bpe_tokeniser": [
+    429800,
+    0
+   ],
+   "chaos": [
+    147104,
+    0
+   ],
+   "comprehensions": [
+    132560,
+    0
+   ],
+   "fannkuch": [
+    95840,
+    0
+   ],
+   "float": [
+    96208,
+    0
+   ],
+   "generators": [
+    110672,
+    0
+   ],
+   "go": [
+    121872,
+    0
+   ],
+   "hexiom": [
+    171624,
+    0
+   ],
+   "json_dumps": [
+    217424,
+    0
+   ],
+   "json_loads": [
+    285112,
+    0
+   ],
+   "logging": [
+    982984,
+    0
+   ],
+   "meteor_contest": [
+    144736,
+    0
+   ],
+   "micro_fib": [
+    47512,
+    0
+   ],
+   "micro_mandel": [
+    52776,
+    0
+   ],
+   "micro_nbody": [
+    115280,
+    0
+   ],
+   "micro_sieve": [
+    47648,
+    0
+   ],
+   "micro_spectral": [
+    114816,
+    0
+   ],
+   "micro_words": [
+    117904,
+    0
+   ],
+   "nbody": [
+    113344,
+    0
+   ],
+   "nqueens": [
+    104704,
+    0
+   ],
+   "pidigits": [
+    149904,
+    0
+   ],
+   "raytrace": [
+    122112,
+    0
+   ],
+   "regex_dna": [
+    433288,
+    0
+   ],
+   "regex_effbot": [
+    409264,
+    0
+   ],
+   "regex_v8": [
+    633200,
+    0
+   ],
+   "richards": [
+    137024,
+    0
+   ],
+   "richards_super": [
+    136856,
+    0
+   ],
+   "scimark": [
+    114176,
+    0
+   ],
+   "spectral_norm": [
+    95800,
+    0
+   ],
+   "unpack_sequence": [
+    95512,
+    0
+   ]
+  }
+ },
+ "1114-1000_80490143": {
+  "compiler_bytes": 6712720,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    143536,
+    0
+   ],
+   "bpe_tokeniser": [
+    457784,
+    0
+   ],
+   "chaos": [
+    177976,
+    0
+   ],
+   "comprehensions": [
+    170304,
+    0
+   ],
+   "fannkuch": [
+    134216,
+    0
+   ],
+   "float": [
+    134408,
+    0
+   ],
+   "generators": [
+    148560,
+    0
+   ],
+   "go": [
+    159792,
+    0
+   ],
+   "hexiom": [
+    202840,
+    0
+   ],
+   "json_dumps": [
+    253952,
+    0
+   ],
+   "json_loads": [
+    320520,
+    0
+   ],
+   "logging": [
+    974312,
+    0
+   ],
+   "meteor_contest": [
+    179000,
+    0
+   ],
+   "micro_fib": [
+    94128,
+    0
+   ],
+   "micro_mandel": [
+    99520,
+    0
+   ],
+   "micro_nbody": [
+    151048,
+    0
+   ],
+   "micro_sieve": [
+    94016,
+    0
+   ],
+   "micro_spectral": [
+    150520,
+    0
+   ],
+   "micro_words": [
+    164840,
+    0
+   ],
+   "nbody": [
+    147544,
+    0
+   ],
+   "nqueens": [
+    143032,
+    0
+   ],
+   "pidigits": [
+    184336,
+    0
+   ],
+   "raytrace": [
+    159920,
+    0
+   ],
+   "regex_dna": [
+    461600,
+    0
+   ],
+   "regex_effbot": [
+    437760,
+    0
+   ],
+   "regex_v8": [
+    669752,
+    0
+   ],
+   "richards": [
+    172592,
+    0
+   ],
+   "richards_super": [
+    172424,
+    0
+   ],
+   "scimark": [
+    147976,
+    0
+   ],
+   "spectral_norm": [
+    134072,
+    0
+   ],
+   "unpack_sequence": [
+    133912,
+    0
+   ]
+  }
+ },
+ "1115-1159_49a149ad": {
+  "compiler_bytes": 7077536,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    143672,
+    0
+   ],
+   "bpe_tokeniser": [
+    457912,
+    0
+   ],
+   "chaos": [
+    178104,
+    0
+   ],
+   "comprehensions": [
+    170440,
+    0
+   ],
+   "fannkuch": [
+    134352,
+    0
+   ],
+   "float": [
+    134536,
+    0
+   ],
+   "generators": [
+    148688,
+    0
+   ],
+   "go": [
+    159928,
+    0
+   ],
+   "hexiom": [
+    202968,
+    0
+   ],
+   "json_dumps": [
+    258384,
+    0
+   ],
+   "json_loads": [
+    320864,
+    0
+   ],
+   "logging": [
+    974624,
+    0
+   ],
+   "meteor_contest": [
+    179128,
+    0
+   ],
+   "micro_fib": [
+    94264,
+    0
+   ],
+   "micro_mandel": [
+    99656,
+    0
+   ],
+   "micro_nbody": [
+    155280,
+    0
+   ],
+   "micro_sieve": [
+    94152,
+    0
+   ],
+   "micro_spectral": [
+    154744,
+    0
+   ],
+   "micro_words": [
+    164968,
+    0
+   ],
+   "nbody": [
+    151768,
+    0
+   ],
+   "nqueens": [
+    147256,
+    0
+   ],
+   "pidigits": [
+    188800,
+    0
+   ],
+   "raytrace": [
+    160056,
+    0
+   ],
+   "regex_dna": [
+    461728,
+    0
+   ],
+   "regex_effbot": [
+    437888,
+    0
+   ],
+   "regex_v8": [
+    669880,
+    0
+   ],
+   "richards": [
+    172720,
+    0
+   ],
+   "richards_super": [
+    172552,
+    0
+   ],
+   "scimark": [
+    148112,
+    0
+   ],
+   "spectral_norm": [
+    134208,
+    0
+   ],
+   "unpack_sequence": [
+    134048,
+    0
+   ]
+  }
+ },
+ "1115-1340_3da553ee": {
+  "compiler_bytes": 7081632,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    143672,
+    0
+   ],
+   "bpe_tokeniser": [
+    457912,
+    0
+   ],
+   "chaos": [
+    178104,
+    0
+   ],
+   "comprehensions": [
+    170440,
+    0
+   ],
+   "fannkuch": [
+    134352,
+    0
+   ],
+   "float": [
+    134536,
+    0
+   ],
+   "generators": [
+    148688,
+    0
+   ],
+   "go": [
+    159928,
+    0
+   ],
+   "hexiom": [
+    202968,
+    0
+   ],
+   "json_dumps": [
+    258384,
+    0
+   ],
+   "json_loads": [
+    320864,
+    0
+   ],
+   "logging": [
+    974624,
+    0
+   ],
+   "meteor_contest": [
+    179128,
+    0
+   ],
+   "micro_fib": [
+    94264,
+    0
+   ],
+   "micro_mandel": [
+    99656,
+    0
+   ],
+   "micro_nbody": [
+    155280,
+    0
+   ],
+   "micro_sieve": [
+    94152,
+    0
+   ],
+   "micro_spectral": [
+    154744,
+    0
+   ],
+   "micro_words": [
+    164968,
+    0
+   ],
+   "nbody": [
+    151768,
+    0
+   ],
+   "nqueens": [
+    147256,
+    0
+   ],
+   "pidigits": [
+    188800,
+    0
+   ],
+   "raytrace": [
+    160056,
+    0
+   ],
+   "regex_dna": [
+    461728,
+    0
+   ],
+   "regex_effbot": [
+    437888,
+    0
+   ],
+   "regex_v8": [
+    669880,
+    0
+   ],
+   "richards": [
+    172720,
+    0
+   ],
+   "richards_super": [
+    172552,
+    0
+   ],
+   "scimark": [
+    148112,
+    0
+   ],
+   "spectral_norm": [
+    134208,
+    0
+   ],
+   "unpack_sequence": [
+    134048,
+    0
+   ]
+  }
+ },
+ "1116-0627_9f147230": {
+  "compiler_bytes": 7098168,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    143672,
+    0
+   ],
+   "bpe_tokeniser": [
+    457912,
+    0
+   ],
+   "chaos": [
+    178104,
+    0
+   ],
+   "comprehensions": [
+    170440,
+    0
+   ],
+   "fannkuch": [
+    134352,
+    0
+   ],
+   "float": [
+    134536,
+    0
+   ],
+   "generators": [
+    148688,
+    0
+   ],
+   "go": [
+    159928,
+    0
+   ],
+   "hexiom": [
+    202968,
+    0
+   ],
+   "json_dumps": [
+    258384,
+    0
+   ],
+   "json_loads": [
+    320864,
+    0
+   ],
+   "logging": [
+    974624,
+    0
+   ],
+   "meteor_contest": [
+    179128,
+    0
+   ],
+   "micro_fib": [
+    94264,
+    0
+   ],
+   "micro_mandel": [
+    99656,
+    0
+   ],
+   "micro_nbody": [
+    155280,
+    0
+   ],
+   "micro_sieve": [
+    94152,
+    0
+   ],
+   "micro_spectral": [
+    154744,
+    0
+   ],
+   "micro_words": [
+    164968,
+    0
+   ],
+   "nbody": [
+    151768,
+    0
+   ],
+   "nqueens": [
+    147256,
+    0
+   ],
+   "pidigits": [
+    188800,
+    0
+   ],
+   "raytrace": [
+    160056,
+    0
+   ],
+   "regex_dna": [
+    461728,
+    0
+   ],
+   "regex_effbot": [
+    437888,
+    0
+   ],
+   "regex_v8": [
+    669880,
+    0
+   ],
+   "richards": [
+    172720,
+    0
+   ],
+   "richards_super": [
+    172552,
+    0
+   ],
+   "scimark": [
+    148112,
+    0
+   ],
+   "spectral_norm": [
+    134208,
+    0
+   ],
+   "unpack_sequence": [
+    134048,
+    0
+   ]
+  }
+ },
+ "1116-2008_9cb9cc72": {
+  "compiler_bytes": 7113312,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    143672,
+    0
+   ],
+   "bpe_tokeniser": [
+    457912,
+    0
+   ],
+   "chaos": [
+    178104,
+    0
+   ],
+   "comprehensions": [
+    170440,
+    0
+   ],
+   "fannkuch": [
+    134352,
+    0
+   ],
+   "float": [
+    134536,
+    0
+   ],
+   "generators": [
+    148688,
+    0
+   ],
+   "go": [
+    159928,
+    0
+   ],
+   "hexiom": [
+    202968,
+    0
+   ],
+   "json_dumps": [
+    258384,
+    0
+   ],
+   "json_loads": [
+    320864,
+    0
+   ],
+   "logging": [
+    974624,
+    0
+   ],
+   "meteor_contest": [
+    179128,
+    0
+   ],
+   "micro_fib": [
+    94264,
+    0
+   ],
+   "micro_mandel": [
+    99656,
+    0
+   ],
+   "micro_nbody": [
+    155280,
+    0
+   ],
+   "micro_sieve": [
+    94152,
+    0
+   ],
+   "micro_spectral": [
+    154744,
+    0
+   ],
+   "micro_words": [
+    164968,
+    0
+   ],
+   "nbody": [
+    151768,
+    0
+   ],
+   "nqueens": [
+    147256,
+    0
+   ],
+   "pidigits": [
+    188800,
+    0
+   ],
+   "raytrace": [
+    160056,
+    0
+   ],
+   "regex_dna": [
+    461728,
+    0
+   ],
+   "regex_effbot": [
+    437888,
+    0
+   ],
+   "regex_v8": [
+    669880,
+    0
+   ],
+   "richards": [
+    172720,
+    0
+   ],
+   "richards_super": [
+    172552,
+    0
+   ],
+   "scimark": [
+    148112,
+    0
+   ],
+   "spectral_norm": [
+    134208,
+    0
+   ],
+   "unpack_sequence": [
+    134048,
+    0
+   ]
+  }
+ },
+ "1116-2350_d58034c1": {
+  "compiler_bytes": 7113312,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    143672,
+    0
+   ],
+   "bpe_tokeniser": [
+    457912,
+    0
+   ],
+   "chaos": [
+    178104,
+    0
+   ],
+   "comprehensions": [
+    170440,
+    0
+   ],
+   "fannkuch": [
+    134352,
+    0
+   ],
+   "float": [
+    134536,
+    0
+   ],
+   "generators": [
+    148688,
+    0
+   ],
+   "go": [
+    159928,
+    0
+   ],
+   "hexiom": [
+    202968,
+    0
+   ],
+   "json_dumps": [
+    258384,
+    0
+   ],
+   "json_loads": [
+    320864,
+    0
+   ],
+   "logging": [
+    974624,
+    0
+   ],
+   "meteor_contest": [
+    179128,
+    0
+   ],
+   "micro_fib": [
+    94264,
+    0
+   ],
+   "micro_mandel": [
+    99656,
+    0
+   ],
+   "micro_nbody": [
+    155280,
+    0
+   ],
+   "micro_sieve": [
+    94152,
+    0
+   ],
+   "micro_spectral": [
+    154744,
+    0
+   ],
+   "micro_words": [
+    164968,
+    0
+   ],
+   "nbody": [
+    151768,
+    0
+   ],
+   "nqueens": [
+    147256,
+    0
+   ],
+   "pidigits": [
+    188800,
+    0
+   ],
+   "raytrace": [
+    160056,
+    0
+   ],
+   "regex_dna": [
+    461728,
+    0
+   ],
+   "regex_effbot": [
+    437888,
+    0
+   ],
+   "regex_v8": [
+    669880,
+    0
+   ],
+   "richards": [
+    172720,
+    0
+   ],
+   "richards_super": [
+    172552,
+    0
+   ],
+   "scimark": [
+    148112,
+    0
+   ],
+   "spectral_norm": [
+    134208,
+    0
+   ],
+   "unpack_sequence": [
+    134048,
+    0
+   ]
+  }
+ },
+ "1117-0158_71e14a88": {
+  "compiler_bytes": 7163200,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    143672,
+    0
+   ],
+   "bpe_tokeniser": [
+    457912,
+    0
+   ],
+   "chaos": [
+    178104,
+    0
+   ],
+   "comprehensions": [
+    170440,
+    0
+   ],
+   "fannkuch": [
+    134352,
+    0
+   ],
+   "float": [
+    134536,
+    0
+   ],
+   "generators": [
+    148688,
+    0
+   ],
+   "go": [
+    159928,
+    0
+   ],
+   "hexiom": [
+    202968,
+    0
+   ],
+   "json_dumps": [
+    258384,
+    0
+   ],
+   "json_loads": [
+    320864,
+    0
+   ],
+   "logging": [
+    976192,
+    0
+   ],
+   "meteor_contest": [
+    179128,
+    0
+   ],
+   "micro_fib": [
+    94264,
+    0
+   ],
+   "micro_mandel": [
+    99656,
+    0
+   ],
+   "micro_nbody": [
+    155280,
+    0
+   ],
+   "micro_sieve": [
+    94152,
+    0
+   ],
+   "micro_spectral": [
+    154744,
+    0
+   ],
+   "micro_words": [
+    164968,
+    0
+   ],
+   "nbody": [
+    151768,
+    0
+   ],
+   "nqueens": [
+    147256,
+    0
+   ],
+   "pidigits": [
+    188800,
+    0
+   ],
+   "raytrace": [
+    160056,
+    0
+   ],
+   "regex_dna": [
+    461728,
+    0
+   ],
+   "regex_effbot": [
+    437888,
+    0
+   ],
+   "regex_v8": [
+    669880,
+    0
+   ],
+   "richards": [
+    172720,
+    0
+   ],
+   "richards_super": [
+    172552,
+    0
+   ],
+   "scimark": [
+    148112,
+    0
+   ],
+   "spectral_norm": [
+    134208,
+    0
+   ],
+   "unpack_sequence": [
+    134048,
+    0
+   ]
+  }
+ },
+ "1117-1034_3cf23d20": {
+  "compiler_bytes": 7218520,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    143672,
+    0
+   ],
+   "bpe_tokeniser": [
+    457912,
+    0
+   ],
+   "chaos": [
+    178104,
+    0
+   ],
+   "comprehensions": [
+    170440,
+    0
+   ],
+   "fannkuch": [
+    134352,
+    0
+   ],
+   "float": [
+    134536,
+    0
+   ],
+   "generators": [
+    148688,
+    0
+   ],
+   "go": [
+    159928,
+    0
+   ],
+   "hexiom": [
+    202968,
+    0
+   ],
+   "json_dumps": [
+    258384,
+    0
+   ],
+   "json_loads": [
+    320864,
+    0
+   ],
+   "logging": [
+    976192,
+    0
+   ],
+   "meteor_contest": [
+    179128,
+    0
+   ],
+   "micro_fib": [
+    94264,
+    0
+   ],
+   "micro_mandel": [
+    99656,
+    0
+   ],
+   "micro_nbody": [
+    155280,
+    0
+   ],
+   "micro_sieve": [
+    94152,
+    0
+   ],
+   "micro_spectral": [
+    154744,
+    0
+   ],
+   "micro_words": [
+    164968,
+    0
+   ],
+   "nbody": [
+    151768,
+    0
+   ],
+   "nqueens": [
+    147256,
+    0
+   ],
+   "pidigits": [
+    188800,
+    0
+   ],
+   "raytrace": [
+    160056,
+    0
+   ],
+   "regex_dna": [
+    461728,
+    0
+   ],
+   "regex_effbot": [
+    437888,
+    0
+   ],
+   "regex_v8": [
+    669880,
+    0
+   ],
+   "richards": [
+    172720,
+    0
+   ],
+   "richards_super": [
+    172552,
+    0
+   ],
+   "scimark": [
+    148112,
+    0
+   ],
+   "spectral_norm": [
+    134208,
+    0
+   ],
+   "unpack_sequence": [
+    134048,
+    0
+   ]
+  }
+ },
+ "1117-2325_e2b97bb4": {
+  "compiler_bytes": 7634664,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    143672,
+    0
+   ],
+   "bpe_tokeniser": [
+    462008,
+    0
+   ],
+   "chaos": [
+    178104,
+    0
+   ],
+   "comprehensions": [
+    170472,
+    0
+   ],
+   "fannkuch": [
+    134352,
+    0
+   ],
+   "float": [
+    134536,
+    0
+   ],
+   "generators": [
+    148688,
+    0
+   ],
+   "go": [
+    159952,
+    0
+   ],
+   "hexiom": [
+    202968,
+    0
+   ],
+   "json_dumps": [
+    262520,
+    0
+   ],
+   "json_loads": [
+    320896,
+    0
+   ],
+   "logging": [
+    997160,
+    0
+   ],
+   "meteor_contest": [
+    179160,
+    0
+   ],
+   "micro_fib": [
+    94264,
+    0
+   ],
+   "micro_mandel": [
+    99656,
+    0
+   ],
+   "micro_nbody": [
+    155280,
+    0
+   ],
+   "micro_sieve": [
+    94152,
+    0
+   ],
+   "micro_spectral": [
+    154744,
+    0
+   ],
+   "micro_words": [
+    181792,
+    0
+   ],
+   "nbody": [
+    151768,
+    0
+   ],
+   "nqueens": [
+    147288,
+    0
+   ],
+   "pidigits": [
+    188840,
+    0
+   ],
+   "raytrace": [
+    160056,
+    0
+   ],
+   "regex_dna": [
+    465824,
+    0
+   ],
+   "regex_effbot": [
+    442048,
+    0
+   ],
+   "regex_v8": [
+    669880,
+    0
+   ],
+   "richards": [
+    172720,
+    0
+   ],
+   "richards_super": [
+    172552,
+    0
+   ],
+   "scimark": [
+    148112,
+    0
+   ],
+   "spectral_norm": [
+    134208,
+    0
+   ],
+   "unpack_sequence": [
+    134048,
+    0
+   ]
+  }
+ },
+ "1118-1050_8259611e": {
+  "compiler_bytes": 7792368,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    145128,
+    0
+   ],
+   "bpe_tokeniser": [
+    463464,
+    0
+   ],
+   "chaos": [
+    179632,
+    0
+   ],
+   "comprehensions": [
+    176024,
+    0
+   ],
+   "fannkuch": [
+    139904,
+    0
+   ],
+   "float": [
+    135992,
+    0
+   ],
+   "generators": [
+    150144,
+    0
+   ],
+   "go": [
+    161408,
+    0
+   ],
+   "hexiom": [
+    208520,
+    0
+   ],
+   "json_dumps": [
+    259880,
+    0
+   ],
+   "json_loads": [
+    328592,
+    0
+   ],
+   "logging": [
+    1011320,
+    0
+   ],
+   "meteor_contest": [
+    184712,
+    0
+   ],
+   "micro_fib": [
+    95648,
+    0
+   ],
+   "micro_mandel": [
+    101040,
+    0
+   ],
+   "micro_nbody": [
+    152640,
+    0
+   ],
+   "micro_sieve": [
+    95528,
+    0
+   ],
+   "micro_spectral": [
+    152104,
+    0
+   ],
+   "micro_words": [
+    187560,
+    0
+   ],
+   "nbody": [
+    153296,
+    0
+   ],
+   "nqueens": [
+    148744,
+    0
+   ],
+   "pidigits": [
+    190288,
+    0
+   ],
+   "raytrace": [
+    161512,
+    0
+   ],
+   "regex_dna": [
+    471416,
+    0
+   ],
+   "regex_effbot": [
+    443504,
+    0
+   ],
+   "regex_v8": [
+    675432,
+    0
+   ],
+   "richards": [
+    174176,
+    0
+   ],
+   "richards_super": [
+    174008,
+    0
+   ],
+   "scimark": [
+    153696,
+    0
+   ],
+   "spectral_norm": [
+    139752,
+    0
+   ],
+   "unpack_sequence": [
+    135504,
+    0
+   ]
+  }
+ },
+ "1118-2319_d35417c9": {
+  "compiler_bytes": 7801120,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    145128,
+    0
+   ],
+   "bpe_tokeniser": [
+    463464,
+    0
+   ],
+   "chaos": [
+    179632,
+    0
+   ],
+   "comprehensions": [
+    176024,
+    0
+   ],
+   "fannkuch": [
+    139904,
+    0
+   ],
+   "float": [
+    135992,
+    0
+   ],
+   "generators": [
+    150144,
+    0
+   ],
+   "go": [
+    161408,
+    0
+   ],
+   "hexiom": [
+    208520,
+    0
+   ],
+   "json_dumps": [
+    259880,
+    0
+   ],
+   "json_loads": [
+    328592,
+    0
+   ],
+   "logging": [
+    1011320,
+    0
+   ],
+   "meteor_contest": [
+    184712,
+    0
+   ],
+   "micro_fib": [
+    95648,
+    0
+   ],
+   "micro_mandel": [
+    101040,
+    0
+   ],
+   "micro_nbody": [
+    152640,
+    0
+   ],
+   "micro_sieve": [
+    95528,
+    0
+   ],
+   "micro_spectral": [
+    152104,
+    0
+   ],
+   "micro_words": [
+    187560,
+    0
+   ],
+   "nbody": [
+    153296,
+    0
+   ],
+   "nqueens": [
+    148744,
+    0
+   ],
+   "pidigits": [
+    190288,
+    0
+   ],
+   "raytrace": [
+    161512,
+    0
+   ],
+   "regex_dna": [
+    471416,
+    0
+   ],
+   "regex_effbot": [
+    443504,
+    0
+   ],
+   "regex_v8": [
+    675432,
+    0
+   ],
+   "richards": [
+    174176,
+    0
+   ],
+   "richards_super": [
+    174008,
+    0
+   ],
+   "scimark": [
+    153696,
+    0
+   ],
+   "spectral_norm": [
+    139752,
+    0
+   ],
+   "unpack_sequence": [
+    135504,
+    0
+   ]
+  }
+ },
+ "1119-1826_299d12ad": {
+  "compiler_bytes": 7801152,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    145160,
+    0
+   ],
+   "bpe_tokeniser": [
+    463496,
+    0
+   ],
+   "chaos": [
+    179664,
+    0
+   ],
+   "comprehensions": [
+    176056,
+    0
+   ],
+   "fannkuch": [
+    139936,
+    0
+   ],
+   "float": [
+    140120,
+    0
+   ],
+   "generators": [
+    150176,
+    0
+   ],
+   "go": [
+    161440,
+    0
+   ],
+   "hexiom": [
+    208552,
+    0
+   ],
+   "json_dumps": [
+    259912,
+    0
+   ],
+   "json_loads": [
+    328624,
+    0
+   ],
+   "logging": [
+    1011352,
+    0
+   ],
+   "meteor_contest": [
+    184744,
+    0
+   ],
+   "micro_fib": [
+    95648,
+    0
+   ],
+   "micro_mandel": [
+    101040,
+    0
+   ],
+   "micro_nbody": [
+    156760,
+    0
+   ],
+   "micro_sieve": [
+    95528,
+    0
+   ],
+   "micro_spectral": [
+    152136,
+    0
+   ],
+   "micro_words": [
+    191688,
+    0
+   ],
+   "nbody": [
+    153320,
+    0
+   ],
+   "nqueens": [
+    148776,
+    0
+   ],
+   "pidigits": [
+    190320,
+    0
+   ],
+   "raytrace": [
+    161544,
+    0
+   ],
+   "regex_dna": [
+    471448,
+    0
+   ],
+   "regex_effbot": [
+    443536,
+    0
+   ],
+   "regex_v8": [
+    675464,
+    0
+   ],
+   "richards": [
+    174208,
+    0
+   ],
+   "richards_super": [
+    174040,
+    0
+   ],
+   "scimark": [
+    153728,
+    0
+   ],
+   "spectral_norm": [
+    139784,
+    0
+   ],
+   "unpack_sequence": [
+    135536,
+    0
+   ]
+  }
+ },
+ "1119-2044_817c9cd9": {
+  "compiler_bytes": 7801152,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    145160,
+    0
+   ],
+   "bpe_tokeniser": [
+    463496,
+    0
+   ],
+   "chaos": [
+    179664,
+    0
+   ],
+   "comprehensions": [
+    176056,
+    0
+   ],
+   "fannkuch": [
+    139936,
+    0
+   ],
+   "float": [
+    140120,
+    0
+   ],
+   "generators": [
+    150176,
+    0
+   ],
+   "go": [
+    161440,
+    0
+   ],
+   "hexiom": [
+    208552,
+    0
+   ],
+   "json_dumps": [
+    259912,
+    0
+   ],
+   "json_loads": [
+    328624,
+    0
+   ],
+   "logging": [
+    1011352,
+    0
+   ],
+   "meteor_contest": [
+    184744,
+    0
+   ],
+   "micro_fib": [
+    95648,
+    0
+   ],
+   "micro_mandel": [
+    101040,
+    0
+   ],
+   "micro_nbody": [
+    156760,
+    0
+   ],
+   "micro_sieve": [
+    95528,
+    0
+   ],
+   "micro_spectral": [
+    152136,
+    0
+   ],
+   "micro_words": [
+    191688,
+    0
+   ],
+   "nbody": [
+    153320,
+    0
+   ],
+   "nqueens": [
+    148776,
+    0
+   ],
+   "pidigits": [
+    190320,
+    0
+   ],
+   "raytrace": [
+    161544,
+    0
+   ],
+   "regex_dna": [
+    471448,
+    0
+   ],
+   "regex_effbot": [
+    443536,
+    0
+   ],
+   "regex_v8": [
+    675464,
+    0
+   ],
+   "richards": [
+    174208,
+    0
+   ],
+   "richards_super": [
+    174040,
+    0
+   ],
+   "scimark": [
+    153728,
+    0
+   ],
+   "spectral_norm": [
+    139784,
+    0
+   ],
+   "unpack_sequence": [
+    135536,
+    0
+   ]
+  }
+ },
+ "1119-2352_37512410": {
+  "compiler_bytes": 7794424,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    145288,
+    0
+   ],
+   "bpe_tokeniser": [
+    463632,
+    0
+   ],
+   "chaos": [
+    179792,
+    0
+   ],
+   "comprehensions": [
+    176184,
+    0
+   ],
+   "fannkuch": [
+    140064,
+    0
+   ],
+   "float": [
+    136152,
+    0
+   ],
+   "generators": [
+    150304,
+    0
+   ],
+   "go": [
+    161576,
+    0
+   ],
+   "hexiom": [
+    208688,
+    0
+   ],
+   "json_dumps": [
+    264136,
+    0
+   ],
+   "json_loads": [
+    328752,
+    0
+   ],
+   "logging": [
+    1011480,
+    0
+   ],
+   "meteor_contest": [
+    184872,
+    0
+   ],
+   "micro_fib": [
+    95776,
+    0
+   ],
+   "micro_mandel": [
+    101168,
+    0
+   ],
+   "micro_nbody": [
+    156896,
+    0
+   ],
+   "micro_sieve": [
+    95664,
+    0
+   ],
+   "micro_spectral": [
+    152264,
+    0
+   ],
+   "micro_words": [
+    191824,
+    0
+   ],
+   "nbody": [
+    153456,
+    0
+   ],
+   "nqueens": [
+    148912,
+    0
+   ],
+   "pidigits": [
+    190448,
+    0
+   ],
+   "raytrace": [
+    161672,
+    0
+   ],
+   "regex_dna": [
+    471576,
+    0
+   ],
+   "regex_effbot": [
+    443664,
+    0
+   ],
+   "regex_v8": [
+    675592,
+    0
+   ],
+   "richards": [
+    174336,
+    0
+   ],
+   "richards_super": [
+    174168,
+    0
+   ],
+   "scimark": [
+    153856,
+    0
+   ],
+   "spectral_norm": [
+    139920,
+    0
+   ],
+   "unpack_sequence": [
+    135664,
+    0
+   ]
+  }
+ },
+ "1120-1407_41dffd36": {
+  "compiler_bytes": 8196784,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    145288,
+    0
+   ],
+   "bpe_tokeniser": [
+    463632,
+    0
+   ],
+   "chaos": [
+    179792,
+    0
+   ],
+   "comprehensions": [
+    176440,
+    0
+   ],
+   "fannkuch": [
+    140064,
+    0
+   ],
+   "float": [
+    136152,
+    0
+   ],
+   "generators": [
+    150304,
+    0
+   ],
+   "go": [
+    161576,
+    0
+   ],
+   "hexiom": [
+    208688,
+    0
+   ],
+   "json_dumps": [
+    264136,
+    0
+   ],
+   "json_loads": [
+    328752,
+    0
+   ],
+   "logging": [
+    1011520,
+    0
+   ],
+   "meteor_contest": [
+    184872,
+    0
+   ],
+   "micro_fib": [
+    95776,
+    0
+   ],
+   "micro_mandel": [
+    101168,
+    0
+   ],
+   "micro_nbody": [
+    156896,
+    0
+   ],
+   "micro_sieve": [
+    95664,
+    0
+   ],
+   "micro_spectral": [
+    152264,
+    0
+   ],
+   "micro_words": [
+    191824,
+    0
+   ],
+   "nbody": [
+    153456,
+    0
+   ],
+   "nqueens": [
+    148912,
+    0
+   ],
+   "pidigits": [
+    190448,
+    0
+   ],
+   "raytrace": [
+    161672,
+    0
+   ],
+   "regex_dna": [
+    471576,
+    0
+   ],
+   "regex_effbot": [
+    443664,
+    0
+   ],
+   "regex_v8": [
+    675592,
+    0
+   ],
+   "richards": [
+    174336,
+    0
+   ],
+   "richards_super": [
+    174168,
+    0
+   ],
+   "scimark": [
+    153856,
+    0
+   ],
+   "spectral_norm": [
+    139920,
+    0
+   ],
+   "unpack_sequence": [
+    135664,
+    0
+   ]
+  }
+ },
+ "1121-1151_4998521d": {
+  "compiler_bytes": 8316576,
+  "compiler_debug_bytes": 0,
+  "executables": {
+   "barnes_hut": [
+    150000,
+    0
+   ],
+   "bpe_tokeniser": [
+    468096,
+    0
+   ],
+   "chaos": [
+    184408,
+    0
+   ],
+   "comprehensions": [
+    177152,
+    0
+   ],
+   "fannkuch": [
+    140680,
+    0
+   ],
+   "float": [
+    140888,
+    0
+   ],
+   "generators": [
+    155024,
+    0
+   ],
+   "go": [
+    166344,
+    0
+   ],
+   "hexiom": [
+    209048,
+    0
+   ],
+   "json_dumps": [
+    264352,
+    0
+   ],
+   "json_loads": [
+    329000,
+    0
+   ],
+   "logging": [
+    1016016,
+    0
+   ],
+   "meteor_contest": [
+    185064,
+    0
+   ],
+   "micro_fib": [
+    95736,
+    0
+   ],
+   "micro_mandel": [
+    104920,
+    0
+   ],
+   "micro_nbody": [
+    156792,
+    0
+   ],
+   "micro_sieve": [
+    99720,
+    0
+   ],
+   "micro_spectral": [
+    156264,
+    0
+   ],
+   "micro_words": [
+    191624,
+    0
+   ],
+   "nbody": [
+    158168,
+    0
+   ],
+   "nqueens": [
+    153624,
+    0
+   ],
+   "pidigits": [
+    194592,
+    0
+   ],
+   "raytrace": [
+    166352,
+    0
+   ],
+   "regex_dna": [
+    472008,
+    0
+   ],
+   "regex_effbot": [
+    448136,
+    0
+   ],
+   "regex_v8": [
+    671872,
+    0
+   ],
+   "richards": [
+    178800,
+    0
+   ],
+   "richards_super": [
+    178632,
+    0
+   ],
+   "scimark": [
+    154688,
+    0
+   ],
+   "spectral_norm": [
+    140536,
+    0
+   ],
+   "unpack_sequence": [
+    140376,
+    0
+   ]
+  }
+ },
+ "1123-0258_e124b71e": {
+  "compiler_bytes": 11523624,
+  "compiler_debug_bytes": 2578646,
+  "executables": {
+   "barnes_hut": [
+    168984,
+    5128
+   ],
+   "bpe_tokeniser": [
+    586480,
+    71897
+   ],
+   "chaos": [
+    205112,
+    6528
+   ],
+   "comprehensions": [
+    194104,
+    3188
+   ],
+   "fannkuch": [
+    155560,
+    1060
+   ],
+   "float": [
+    152328,
+    1680
+   ],
+   "generators": [
+    168880,
+    4153
+   ],
+   "go": [
+    182680,
+    6582
+   ],
+   "hexiom": [
+    237952,
+    10951
+   ],
+   "json_dumps": [
+    283856,
+    5706
+   ],
+   "json_loads": [
+    363952,
+    17090
+   ],
+   "logging": [
+    1231616,
+    160489
+   ],
+   "meteor_contest": [
+    203104,
+    4214
+   ],
+   "micro_fib": [
+    106456,
+    995
+   ],
+   "micro_mandel": [
+    115616,
+    939
+   ],
+   "micro_nbody": [
+    172112,
+    1467
+   ],
+   "micro_sieve": [
+    110344,
+    898
+   ],
+   "micro_spectral": [
+    171664,
+    1549
+   ],
+   "micro_words": [
+    202368,
+    982
+   ],
+   "nbody": [
+    174152,
+    2130
+   ],
+   "nqueens": [
+    169056,
+    1583
+   ],
+   "pidigits": [
+    208976,
+    4677
+   ],
+   "raytrace": [
+    186512,
+    10486
+   ],
+   "regex_dna": [
+    599296,
+    76628
+   ],
+   "regex_effbot": [
+    565576,
+    70751
+   ],
+   "regex_v8": [
+    900592,
+    108393
+   ],
+   "richards": [
+    199704,
+    11150
+   ],
+   "richards_super": [
+    199536,
+    11141
+   ],
+   "scimark": [
+    180200,
+    7567
+   ],
+   "spectral_norm": [
+    156600,
+    2216
+   ],
+   "unpack_sequence": [
+    151816,
+    1677
+   ]
+  }
+ },
+ "1123-0832_c0f7d7f6": {
+  "compiler_bytes": 11533280,
+  "compiler_debug_bytes": 2579699,
+  "executables": {
+   "barnes_hut": [
+    168984,
+    5128
+   ],
+   "bpe_tokeniser": [
+    586480,
+    71897
+   ],
+   "chaos": [
+    205112,
+    6528
+   ],
+   "comprehensions": [
+    194104,
+    3188
+   ],
+   "fannkuch": [
+    155560,
+    1060
+   ],
+   "float": [
+    152328,
+    1680
+   ],
+   "generators": [
+    168880,
+    4153
+   ],
+   "go": [
+    182680,
+    6582
+   ],
+   "hexiom": [
+    237952,
+    10951
+   ],
+   "json_dumps": [
+    283856,
+    5706
+   ],
+   "json_loads": [
+    363952,
+    17090
+   ],
+   "logging": [
+    1231616,
+    160489
+   ],
+   "meteor_contest": [
+    203104,
+    4214
+   ],
+   "micro_fib": [
+    106456,
+    995
+   ],
+   "micro_mandel": [
+    115616,
+    939
+   ],
+   "micro_nbody": [
+    172112,
+    1467
+   ],
+   "micro_sieve": [
+    110344,
+    898
+   ],
+   "micro_spectral": [
+    171664,
+    1549
+   ],
+   "micro_words": [
+    202368,
+    982
+   ],
+   "nbody": [
+    174152,
+    2130
+   ],
+   "nqueens": [
+    169056,
+    1583
+   ],
+   "pidigits": [
+    208976,
+    4677
+   ],
+   "raytrace": [
+    186512,
+    10486
+   ],
+   "regex_dna": [
+    599296,
+    76628
+   ],
+   "regex_effbot": [
+    565576,
+    70751
+   ],
+   "regex_v8": [
+    900592,
+    108393
+   ],
+   "richards": [
+    199704,
+    11150
+   ],
+   "richards_super": [
+    199536,
+    11141
+   ],
+   "scimark": [
+    180200,
+    7567
+   ],
+   "spectral_norm": [
+    156600,
+    2216
+   ],
+   "unpack_sequence": [
+    151816,
+    1677
+   ]
+  }
+ },
+ "1123-1404_a130cf51": {
+  "compiler_bytes": 11541464,
+  "compiler_debug_bytes": 2582720,
+  "executables": {
+   "barnes_hut": [
+    168984,
+    5128
+   ],
+   "bpe_tokeniser": [
+    586480,
+    71897
+   ],
+   "chaos": [
+    205112,
+    6528
+   ],
+   "comprehensions": [
+    194104,
+    3188
+   ],
+   "fannkuch": [
+    155560,
+    1060
+   ],
+   "float": [
+    152328,
+    1680
+   ],
+   "generators": [
+    168880,
+    4153
+   ],
+   "go": [
+    182680,
+    6582
+   ],
+   "hexiom": [
+    237952,
+    10951
+   ],
+   "json_dumps": [
+    283856,
+    5706
+   ],
+   "json_loads": [
+    363952,
+    17090
+   ],
+   "logging": [
+    1231616,
+    160489
+   ],
+   "meteor_contest": [
+    203104,
+    4214
+   ],
+   "micro_fib": [
+    106456,
+    995
+   ],
+   "micro_mandel": [
+    115616,
+    939
+   ],
+   "micro_nbody": [
+    172112,
+    1467
+   ],
+   "micro_sieve": [
+    110344,
+    898
+   ],
+   "micro_spectral": [
+    171664,
+    1549
+   ],
+   "micro_words": [
+    202368,
+    982
+   ],
+   "nbody": [
+    174152,
+    2130
+   ],
+   "nqueens": [
+    169056,
+    1583
+   ],
+   "pidigits": [
+    208976,
+    4677
+   ],
+   "raytrace": [
+    186512,
+    10486
+   ],
+   "regex_dna": [
+    599296,
+    76628
+   ],
+   "regex_effbot": [
+    565576,
+    70751
+   ],
+   "regex_v8": [
+    900592,
+    108393
+   ],
+   "richards": [
+    199704,
+    11150
+   ],
+   "richards_super": [
+    199536,
+    11141
+   ],
+   "scimark": [
+    180200,
+    7567
+   ],
+   "spectral_norm": [
+    156600,
+    2216
+   ],
+   "unpack_sequence": [
+    151816,
+    1677
+   ]
+  }
+ },
+ "1123-2154_16252929": {
+  "compiler_bytes": 11541464,
+  "compiler_debug_bytes": 2582720,
+  "executables": {
+   "barnes_hut": [
+    168984,
+    5128
+   ],
+   "bpe_tokeniser": [
+    586480,
+    71897
+   ],
+   "chaos": [
+    205112,
+    6528
+   ],
+   "comprehensions": [
+    194104,
+    3188
+   ],
+   "fannkuch": [
+    155560,
+    1060
+   ],
+   "float": [
+    152328,
+    1680
+   ],
+   "generators": [
+    168880,
+    4153
+   ],
+   "go": [
+    182680,
+    6582
+   ],
+   "hexiom": [
+    237952,
+    10951
+   ],
+   "json_dumps": [
+    283856,
+    5706
+   ],
+   "json_loads": [
+    363952,
+    17090
+   ],
+   "logging": [
+    1231616,
+    160489
+   ],
+   "meteor_contest": [
+    203104,
+    4214
+   ],
+   "micro_fib": [
+    106456,
+    995
+   ],
+   "micro_mandel": [
+    115616,
+    939
+   ],
+   "micro_nbody": [
+    172112,
+    1467
+   ],
+   "micro_sieve": [
+    110344,
+    898
+   ],
+   "micro_spectral": [
+    171664,
+    1549
+   ],
+   "micro_words": [
+    202368,
+    982
+   ],
+   "nbody": [
+    174152,
+    2130
+   ],
+   "nqueens": [
+    169056,
+    1583
+   ],
+   "pidigits": [
+    208976,
+    4677
+   ],
+   "raytrace": [
+    186512,
+    10486
+   ],
+   "regex_dna": [
+    599296,
+    76628
+   ],
+   "regex_effbot": [
+    565576,
+    70751
+   ],
+   "regex_v8": [
+    900592,
+    108393
+   ],
+   "richards": [
+    199704,
+    11150
+   ],
+   "richards_super": [
+    199536,
+    11141
+   ],
+   "scimark": [
+    180200,
+    7567
+   ],
+   "spectral_norm": [
+    156600,
+    2216
+   ],
+   "unpack_sequence": [
+    151816,
+    1677
+   ]
+  }
+ },
+ "1125-0636_4f936ff6": {
+  "compiler_bytes": 11547552,
+  "compiler_debug_bytes": 2584496,
+  "executables": {
+   "barnes_hut": [
+    168984,
+    5128
+   ],
+   "bpe_tokeniser": [
+    586480,
+    71897
+   ],
+   "chaos": [
+    205112,
+    6528
+   ],
+   "comprehensions": [
+    194104,
+    3188
+   ],
+   "fannkuch": [
+    155560,
+    1060
+   ],
+   "float": [
+    152328,
+    1680
+   ],
+   "generators": [
+    168880,
+    4153
+   ],
+   "go": [
+    182680,
+    6582
+   ],
+   "hexiom": [
+    237952,
+    10951
+   ],
+   "json_dumps": [
+    283856,
+    5706
+   ],
+   "json_loads": [
+    363952,
+    17090
+   ],
+   "logging": [
+    1231616,
+    160489
+   ],
+   "meteor_contest": [
+    203104,
+    4214
+   ],
+   "micro_fib": [
+    106456,
+    995
+   ],
+   "micro_mandel": [
+    115616,
+    939
+   ],
+   "micro_nbody": [
+    172112,
+    1467
+   ],
+   "micro_sieve": [
+    110344,
+    898
+   ],
+   "micro_spectral": [
+    171664,
+    1549
+   ],
+   "micro_words": [
+    202368,
+    982
+   ],
+   "nbody": [
+    174152,
+    2130
+   ],
+   "nqueens": [
+    169056,
+    1583
+   ],
+   "pidigits": [
+    208976,
+    4677
+   ],
+   "raytrace": [
+    186512,
+    10486
+   ],
+   "regex_dna": [
+    599296,
+    76628
+   ],
+   "regex_effbot": [
+    565576,
+    70751
+   ],
+   "regex_v8": [
+    900592,
+    108393
+   ],
+   "richards": [
+    199704,
+    11150
+   ],
+   "richards_super": [
+    199536,
+    11141
+   ],
+   "scimark": [
+    180200,
+    7567
+   ],
+   "spectral_norm": [
+    156600,
+    2216
+   ],
+   "unpack_sequence": [
+    151816,
+    1677
+   ]
+  }
+ },
+ "1126-0019_4799a9bc": {
+  "compiler_bytes": 11688576,
+  "compiler_debug_bytes": 2619151,
+  "executables": {
+   "barnes_hut": [
+    168984,
+    5128
+   ],
+   "bpe_tokeniser": [
+    586480,
+    71897
+   ],
+   "chaos": [
+    205112,
+    6528
+   ],
+   "comprehensions": [
+    194104,
+    3188
+   ],
+   "fannkuch": [
+    155560,
+    1060
+   ],
+   "float": [
+    152328,
+    1680
+   ],
+   "generators": [
+    168880,
+    4153
+   ],
+   "go": [
+    182680,
+    6582
+   ],
+   "hexiom": [
+    237952,
+    10951
+   ],
+   "json_dumps": [
+    283856,
+    5706
+   ],
+   "json_loads": [
+    363952,
+    17090
+   ],
+   "logging": [
+    1231616,
+    160489
+   ],
+   "meteor_contest": [
+    203104,
+    4214
+   ],
+   "micro_fib": [
+    106456,
+    995
+   ],
+   "micro_mandel": [
+    115616,
+    939
+   ],
+   "micro_nbody": [
+    172112,
+    1467
+   ],
+   "micro_sieve": [
+    110344,
+    898
+   ],
+   "micro_spectral": [
+    171664,
+    1549
+   ],
+   "micro_words": [
+    202368,
+    982
+   ],
+   "nbody": [
+    174152,
+    2130
+   ],
+   "nqueens": [
+    169056,
+    1583
+   ],
+   "pidigits": [
+    208976,
+    4677
+   ],
+   "raytrace": [
+    186512,
+    10486
+   ],
+   "regex_dna": [
+    599296,
+    76628
+   ],
+   "regex_effbot": [
+    565576,
+    70751
+   ],
+   "regex_v8": [
+    900592,
+    108393
+   ],
+   "richards": [
+    199704,
+    11150
+   ],
+   "richards_super": [
+    199536,
+    11141
+   ],
+   "scimark": [
+    180200,
+    7567
+   ],
+   "spectral_norm": [
+    156600,
+    2216
+   ],
+   "unpack_sequence": [
+    151816,
+    1677
+   ]
+  }
+ },
+ "1130-2136_32673244": {
+  "compiler_bytes": 11968768,
+  "compiler_debug_bytes": 2688694,
+  "executables": {
+   "barnes_hut": [
+    169080,
+    5128
+   ],
+   "bpe_tokeniser": [
+    586584,
+    71897
+   ],
+   "chaos": [
+    205216,
+    6528
+   ],
+   "comprehensions": [
+    194200,
+    3188
+   ],
+   "fannkuch": [
+    159752,
+    1060
+   ],
+   "float": [
+    152424,
+    1680
+   ],
+   "generators": [
+    168968,
+    4143
+   ],
+   "go": [
+    182784,
+    6582
+   ],
+   "hexiom": [
+    238048,
+    10951
+   ],
+   "json_dumps": [
+    283960,
+    5706
+   ],
+   "json_loads": [
+    364048,
+    17090
+   ],
+   "logging": [
+    1231712,
+    160489
+   ],
+   "meteor_contest": [
+    203200,
+    4214
+   ],
+   "micro_fib": [
+    106560,
+    995
+   ],
+   "micro_mandel": [
+    115712,
+    939
+   ],
+   "micro_nbody": [
+    172208,
+    1467
+   ],
+   "micro_sieve": [
+    110440,
+    898
+   ],
+   "micro_spectral": [
+    171760,
+    1549
+   ],
+   "micro_words": [
+    202464,
+    982
+   ],
+   "nbody": [
+    174248,
+    2130
+   ],
+   "nqueens": [
+    169160,
+    1583
+   ],
+   "pidigits": [
+    209064,
+    4675
+   ],
+   "raytrace": [
+    186616,
+    10486
+   ],
+   "regex_dna": [
+    599392,
+    76628
+   ],
+   "regex_effbot": [
+    565672,
+    70751
+   ],
+   "regex_v8": [
+    900688,
+    108393
+   ],
+   "richards": [
+    199808,
+    11150
+   ],
+   "richards_super": [
+    199632,
+    11141
+   ],
+   "scimark": [
+    180304,
+    7567
+   ],
+   "spectral_norm": [
+    160800,
+    2216
+   ],
+   "unpack_sequence": [
+    151912,
+    1677
+   ]
+  }
+ },
+ "1201-2314_1d133f47": {
+  "compiler_bytes": 12072824,
+  "compiler_debug_bytes": 2760589,
+  "executables": {
+   "barnes_hut": [
+    169248,
+    5138
+   ],
+   "bpe_tokeniser": [
+    578360,
+    69539
+   ],
+   "chaos": [
+    207272,
+    6561
+   ],
+   "comprehensions": [
+    199968,
+    3283
+   ],
+   "fannkuch": [
+    155976,
+    1055
+   ],
+   "float": [
+    156488,
+    1683
+   ],
+   "generators": [
+    168784,
+    4146
+   ],
+   "go": [
+    183720,
+    6596
+   ],
+   "hexiom": [
+    239288,
+    10331
+   ],
+   "json_dumps": [
+    290832,
+    5641
+   ],
+   "json_loads": [
+    370768,
+    16266
+   ],
+   "logging": [
+    1229912,
+    158489
+   ],
+   "meteor_contest": [
+    205136,
+    4233
+   ],
+   "micro_fib": [
+    104336,
+    995
+   ],
+   "micro_mandel": [
+    113600,
+    939
+   ],
+   "micro_nbody": [
+    173672,
+    1468
+   ],
+   "micro_sieve": [
+    104320,
+    898
+   ],
+   "micro_spectral": [
+    173192,
+    1458
+   ],
+   "micro_words": [
+    208240,
+    1001
+   ],
+   "nbody": [
+    176072,
+    2164
+   ],
+   "nqueens": [
+    170992,
+    1534
+   ],
+   "pidigits": [
+    208672,
+    4652
+   ],
+   "raytrace": [
+    187040,
+    10580
+   ],
+   "regex_dna": [
+    590256,
+    73188
+   ],
+   "regex_effbot": [
+    552936,
+    67817
+   ],
+   "regex_v8": [
+    863744,
+    105922
+   ],
+   "richards": [
+    201176,
+    11056
+   ],
+   "richards_super": [
+    201128,
+    11174
+   ],
+   "scimark": [
+    175576,
+    6937
+   ],
+   "spectral_norm": [
+    156672,
+    2220
+   ],
+   "unpack_sequence": [
+    155824,
+    1679
+   ]
+  }
+ },
+ "1202-0110_5ba8ab86": {
+  "compiler_bytes": 12072824,
+  "compiler_debug_bytes": 2760589,
+  "executables": {
+   "barnes_hut": [
+    169248,
+    5138
+   ],
+   "bpe_tokeniser": [
+    578360,
+    69539
+   ],
+   "chaos": [
+    207272,
+    6561
+   ],
+   "comprehensions": [
+    199968,
+    3283
+   ],
+   "fannkuch": [
+    155976,
+    1055
+   ],
+   "float": [
+    156488,
+    1683
+   ],
+   "generators": [
+    168784,
+    4146
+   ],
+   "go": [
+    183720,
+    6596
+   ],
+   "hexiom": [
+    239288,
+    10331
+   ],
+   "json_dumps": [
+    290832,
+    5641
+   ],
+   "json_loads": [
+    370768,
+    16266
+   ],
+   "logging": [
+    1229912,
+    158489
+   ],
+   "meteor_contest": [
+    205136,
+    4233
+   ],
+   "micro_fib": [
+    104336,
+    995
+   ],
+   "micro_mandel": [
+    113600,
+    939
+   ],
+   "micro_nbody": [
+    173672,
+    1468
+   ],
+   "micro_sieve": [
+    104320,
+    898
+   ],
+   "micro_spectral": [
+    173192,
+    1458
+   ],
+   "micro_words": [
+    208240,
+    1001
+   ],
+   "nbody": [
+    176072,
+    2164
+   ],
+   "nqueens": [
+    170992,
+    1534
+   ],
+   "pidigits": [
+    208672,
+    4652
+   ],
+   "raytrace": [
+    187040,
+    10580
+   ],
+   "regex_dna": [
+    590256,
+    73188
+   ],
+   "regex_effbot": [
+    552936,
+    67817
+   ],
+   "regex_v8": [
+    863744,
+    105922
+   ],
+   "richards": [
+    201176,
+    11056
+   ],
+   "richards_super": [
+    201128,
+    11174
+   ],
+   "scimark": [
+    175576,
+    6937
+   ],
+   "spectral_norm": [
+    156672,
+    2220
+   ],
+   "unpack_sequence": [
+    155824,
+    1679
+   ]
+  }
+ },
+ "1202-0951_eba8fa94": {
+  "compiler_bytes": 12134992,
+  "compiler_debug_bytes": 2773792,
+  "executables": {
+   "barnes_hut": [
+    168024,
+    5138
+   ],
+   "bpe_tokeniser": [
+    573072,
+    69539
+   ],
+   "chaos": [
+    201952,
+    6561
+   ],
+   "comprehensions": [
+    194680,
+    3283
+   ],
+   "fannkuch": [
+    154784,
+    1055
+   ],
+   "float": [
+    155264,
+    1683
+   ],
+   "generators": [
+    167560,
+    4146
+   ],
+   "go": [
+    182496,
+    6596
+   ],
+   "hexiom": [
+    238096,
+    10331
+   ],
+   "json_dumps": [
+    294288,
+    5641
+   ],
+   "json_loads": [
+    378352,
+    16258
+   ],
+   "logging": [
+    1224800,
+    158489
+   ],
+   "meteor_contest": [
+    199848,
+    4233
+   ],
+   "micro_fib": [
+    103152,
+    995
+   ],
+   "micro_mandel": [
+    108320,
+    939
+   ],
+   "micro_nbody": [
+    172448,
+    1468
+   ],
+   "micro_sieve": [
+    103128,
+    898
+   ],
+   "micro_spectral": [
+    171968,
+    1458
+   ],
+   "micro_words": [
+    202920,
+    1001
+   ],
+   "nbody": [
+    174848,
+    2164
+   ],
+   "nqueens": [
+    169800,
+    1534
+   ],
+   "pidigits": [
+    203608,
+    4505
+   ],
+   "raytrace": [
+    185848,
+    10580
+   ],
+   "regex_dna": [
+    589032,
+    73188
+   ],
+   "regex_effbot": [
+    551712,
+    67817
+   ],
+   "regex_v8": [
+    862520,
+    105922
+   ],
+   "richards": [
+    199952,
+    11056
+   ],
+   "richards_super": [
+    199904,
+    11174
+   ],
+   "scimark": [
+    174352,
+    6937
+   ],
+   "spectral_norm": [
+    155480,
+    2220
+   ],
+   "unpack_sequence": [
+    154632,
+    1679
+   ]
+  }
+ },
+ "1203-1136_4e26fac5": {
+  "compiler_bytes": 12135536,
+  "compiler_debug_bytes": 2774311,
+  "executables": {
+   "barnes_hut": [
+    167792,
+    5138
+   ],
+   "bpe_tokeniser": [
+    572840,
+    69539
+   ],
+   "chaos": [
+    201720,
+    6561
+   ],
+   "comprehensions": [
+    194448,
+    3283
+   ],
+   "fannkuch": [
+    154552,
+    1055
+   ],
+   "float": [
+    155040,
+    1683
+   ],
+   "generators": [
+    167328,
+    4146
+   ],
+   "go": [
+    182264,
+    6596
+   ],
+   "hexiom": [
+    237864,
+    10331
+   ],
+   "json_dumps": [
+    294056,
+    5641
+   ],
+   "json_loads": [
+    374032,
+    16258
+   ],
+   "logging": [
+    1224744,
+    158411
+   ],
+   "meteor_contest": [
+    199624,
+    4233
+   ],
+   "micro_fib": [
+    102920,
+    995
+   ],
+   "micro_mandel": [
+    108088,
+    939
+   ],
+   "micro_nbody": [
+    172216,
+    1468
+   ],
+   "micro_sieve": [
+    102896,
+    898
+   ],
+   "micro_spectral": [
+    171736,
+    1458
+   ],
+   "micro_words": [
+    202688,
+    1001
+   ],
+   "nbody": [
+    174616,
+    2164
+   ],
+   "nqueens": [
+    169568,
+    1534
+   ],
+   "pidigits": [
+    203376,
+    4505
+   ],
+   "raytrace": [
+    185616,
+    10580
+   ],
+   "regex_dna": [
+    584704,
+    73188
+   ],
+   "regex_effbot": [
+    551480,
+    67817
+   ],
+   "regex_v8": [
+    862296,
+    105922
+   ],
+   "richards": [
+    199720,
+    11056
+   ],
+   "richards_super": [
+    199672,
+    11174
+   ],
+   "scimark": [
+    174120,
+    6937
+   ],
+   "spectral_norm": [
+    155248,
+    2220
+   ],
+   "unpack_sequence": [
+    154400,
+    1679
+   ]
+  }
+ },
+ "1206-1831_a9c71d60": {
+  "compiler_bytes": 12140808,
+  "compiler_debug_bytes": 2775288,
+  "executables": {
+   "barnes_hut": [
+    167792,
+    5138
+   ],
+   "bpe_tokeniser": [
+    572840,
+    69539
+   ],
+   "chaos": [
+    201720,
+    6561
+   ],
+   "comprehensions": [
+    194448,
+    3283
+   ],
+   "fannkuch": [
+    154552,
+    1055
+   ],
+   "float": [
+    155040,
+    1683
+   ],
+   "generators": [
+    167328,
+    4146
+   ],
+   "go": [
+    182264,
+    6596
+   ],
+   "hexiom": [
+    237864,
+    10331
+   ],
+   "json_dumps": [
+    294056,
+    5641
+   ],
+   "json_loads": [
+    374032,
+    16258
+   ],
+   "logging": [
+    1224744,
+    158411
+   ],
+   "meteor_contest": [
+    199624,
+    4233
+   ],
+   "micro_fib": [
+    102920,
+    995
+   ],
+   "micro_mandel": [
+    108088,
+    939
+   ],
+   "micro_nbody": [
+    172216,
+    1468
+   ],
+   "micro_sieve": [
+    102896,
+    898
+   ],
+   "micro_spectral": [
+    171736,
+    1458
+   ],
+   "micro_words": [
+    202688,
+    1001
+   ],
+   "nbody": [
+    174616,
+    2164
+   ],
+   "nqueens": [
+    169568,
+    1534
+   ],
+   "pidigits": [
+    203376,
+    4505
+   ],
+   "raytrace": [
+    185616,
+    10580
+   ],
+   "regex_dna": [
+    584704,
+    73188
+   ],
+   "regex_effbot": [
+    551480,
+    67817
+   ],
+   "regex_v8": [
+    862296,
+    105922
+   ],
+   "richards": [
+    199720,
+    11056
+   ],
+   "richards_super": [
+    199672,
+    11174
+   ],
+   "scimark": [
+    174120,
+    6937
+   ],
+   "spectral_norm": [
+    155248,
+    2220
+   ],
+   "unpack_sequence": [
+    154400,
+    1679
+   ]
+  }
+ },
+ "1207-0205_5f2e23ad": {
+  "compiler_bytes": 12140808,
+  "compiler_debug_bytes": 2775288,
+  "executables": {
+   "barnes_hut": [
+    167792,
+    5138
+   ],
+   "bpe_tokeniser": [
+    572840,
+    69539
+   ],
+   "chaos": [
+    201720,
+    6561
+   ],
+   "comprehensions": [
+    194448,
+    3283
+   ],
+   "fannkuch": [
+    154552,
+    1055
+   ],
+   "float": [
+    155040,
+    1683
+   ],
+   "generators": [
+    167328,
+    4146
+   ],
+   "go": [
+    182264,
+    6596
+   ],
+   "hexiom": [
+    237864,
+    10331
+   ],
+   "json_dumps": [
+    294056,
+    5641
+   ],
+   "json_loads": [
+    374032,
+    16258
+   ],
+   "logging": [
+    1224744,
+    158411
+   ],
+   "meteor_contest": [
+    199624,
+    4233
+   ],
+   "micro_fib": [
+    102920,
+    995
+   ],
+   "micro_mandel": [
+    108088,
+    939
+   ],
+   "micro_nbody": [
+    172216,
+    1468
+   ],
+   "micro_sieve": [
+    102896,
+    898
+   ],
+   "micro_spectral": [
+    171736,
+    1458
+   ],
+   "micro_words": [
+    202688,
+    1001
+   ],
+   "nbody": [
+    174616,
+    2164
+   ],
+   "nqueens": [
+    169568,
+    1534
+   ],
+   "pidigits": [
+    203376,
+    4505
+   ],
+   "raytrace": [
+    185616,
+    10580
+   ],
+   "regex_dna": [
+    584704,
+    73188
+   ],
+   "regex_effbot": [
+    551480,
+    67817
+   ],
+   "regex_v8": [
+    862296,
+    105922
+   ],
+   "richards": [
+    199720,
+    11056
+   ],
+   "richards_super": [
+    199672,
+    11174
+   ],
+   "scimark": [
+    174120,
+    6937
+   ],
+   "spectral_norm": [
+    155248,
+    2220
+   ],
+   "unpack_sequence": [
+    154400,
+    1679
+   ]
+  }
+ },
+ "1207-0748_1d98076f": {
+  "compiler_bytes": 12140808,
+  "compiler_debug_bytes": 2775288,
+  "executables": {
+   "barnes_hut": [
+    167792,
+    5138
+   ],
+   "bpe_tokeniser": [
+    572840,
+    69539
+   ],
+   "chaos": [
+    201720,
+    6561
+   ],
+   "comprehensions": [
+    194448,
+    3283
+   ],
+   "fannkuch": [
+    154552,
+    1055
+   ],
+   "float": [
+    155040,
+    1683
+   ],
+   "generators": [
+    167328,
+    4146
+   ],
+   "go": [
+    182264,
+    6596
+   ],
+   "hexiom": [
+    237864,
+    10331
+   ],
+   "json_dumps": [
+    294056,
+    5641
+   ],
+   "json_loads": [
+    374032,
+    16258
+   ],
+   "logging": [
+    1224744,
+    158411
+   ],
+   "meteor_contest": [
+    199624,
+    4233
+   ],
+   "micro_fib": [
+    102920,
+    995
+   ],
+   "micro_mandel": [
+    108088,
+    939
+   ],
+   "micro_nbody": [
+    172216,
+    1468
+   ],
+   "micro_sieve": [
+    102896,
+    898
+   ],
+   "micro_spectral": [
+    171736,
+    1458
+   ],
+   "micro_words": [
+    202688,
+    1001
+   ],
+   "nbody": [
+    174616,
+    2164
+   ],
+   "nqueens": [
+    169568,
+    1534
+   ],
+   "pidigits": [
+    203376,
+    4505
+   ],
+   "raytrace": [
+    185616,
+    10580
+   ],
+   "regex_dna": [
+    584704,
+    73188
+   ],
+   "regex_effbot": [
+    551480,
+    67817
+   ],
+   "regex_v8": [
+    862296,
+    105922
+   ],
+   "richards": [
+    199720,
+    11056
+   ],
+   "richards_super": [
+    199672,
+    11174
+   ],
+   "scimark": [
+    174120,
+    6937
+   ],
+   "spectral_norm": [
+    155248,
+    2220
+   ],
+   "unpack_sequence": [
+    154400,
+    1679
+   ]
+  }
+ },
+ "1207-1443_61e48f74": {
+  "compiler_bytes": 12188136,
+  "compiler_debug_bytes": 2789039,
+  "executables": {
+   "barnes_hut": [
+    167792,
+    5138
+   ],
+   "bpe_tokeniser": [
+    572840,
+    69539
+   ],
+   "chaos": [
+    201720,
+    6561
+   ],
+   "comprehensions": [
+    194448,
+    3283
+   ],
+   "fannkuch": [
+    154552,
+    1055
+   ],
+   "float": [
+    155040,
+    1683
+   ],
+   "generators": [
+    167328,
+    4146
+   ],
+   "go": [
+    182264,
+    6596
+   ],
+   "hexiom": [
+    237864,
+    10331
+   ],
+   "json_dumps": [
+    294056,
+    5641
+   ],
+   "json_loads": [
+    374032,
+    16258
+   ],
+   "logging": [
+    1224744,
+    158411
+   ],
+   "meteor_contest": [
+    199624,
+    4233
+   ],
+   "micro_fib": [
+    102920,
+    995
+   ],
+   "micro_mandel": [
+    108088,
+    939
+   ],
+   "micro_nbody": [
+    172216,
+    1468
+   ],
+   "micro_sieve": [
+    102896,
+    898
+   ],
+   "micro_spectral": [
+    171736,
+    1458
+   ],
+   "micro_words": [
+    202688,
+    1001
+   ],
+   "nbody": [
+    174616,
+    2164
+   ],
+   "nqueens": [
+    169568,
+    1534
+   ],
+   "pidigits": [
+    203376,
+    4505
+   ],
+   "raytrace": [
+    185616,
+    10580
+   ],
+   "regex_dna": [
+    584704,
+    73188
+   ],
+   "regex_effbot": [
+    551480,
+    67817
+   ],
+   "regex_v8": [
+    862296,
+    105922
+   ],
+   "richards": [
+    199720,
+    11056
+   ],
+   "richards_super": [
+    199672,
+    11174
+   ],
+   "scimark": [
+    174120,
+    6937
+   ],
+   "spectral_norm": [
+    155248,
+    2220
+   ],
+   "unpack_sequence": [
+    154400,
+    1679
+   ]
+  }
+ },
+ "1207-2214_554f1d0f": {
+  "compiler_bytes": 12200280,
+  "compiler_debug_bytes": 2792810,
+  "executables": {
+   "barnes_hut": [
+    162808,
+    5138
+   ],
+   "bpe_tokeniser": [
+    572024,
+    69520
+   ],
+   "chaos": [
+    200832,
+    6561
+   ],
+   "comprehensions": [
+    193560,
+    3283
+   ],
+   "fannkuch": [
+    149568,
+    1055
+   ],
+   "float": [
+    150048,
+    1683
+   ],
+   "generators": [
+    166440,
+    4146
+   ],
+   "go": [
+    181376,
+    6596
+   ],
+   "hexiom": [
+    232880,
+    10331
+   ],
+   "json_dumps": [
+    293168,
+    5641
+   ],
+   "json_loads": [
+    373216,
+    16258
+   ],
+   "logging": [
+    1219560,
+    158244
+   ],
+   "meteor_contest": [
+    198728,
+    4233
+   ],
+   "micro_fib": [
+    102032,
+    995
+   ],
+   "micro_mandel": [
+    107200,
+    939
+   ],
+   "micro_nbody": [
+    171328,
+    1468
+   ],
+   "micro_sieve": [
+    102008,
+    898
+   ],
+   "micro_spectral": [
+    170848,
+    1458
+   ],
+   "micro_words": [
+    201800,
+    1001
+   ],
+   "nbody": [
+    173728,
+    2164
+   ],
+   "nqueens": [
+    168680,
+    1534
+   ],
+   "pidigits": [
+    202488,
+    4505
+   ],
+   "raytrace": [
+    184728,
+    10580
+   ],
+   "regex_dna": [
+    583864,
+    73191
+   ],
+   "regex_effbot": [
+    550632,
+    67818
+   ],
+   "regex_v8": [
+    861448,
+    105925
+   ],
+   "richards": [
+    198832,
+    11056
+   ],
+   "richards_super": [
+    198784,
+    11174
+   ],
+   "scimark": [
+    169136,
+    6937
+   ],
+   "spectral_norm": [
+    150264,
+    2220
+   ],
+   "unpack_sequence": [
+    149416,
+    1679
+   ]
+  }
+ },
+ "1208-0711_304452bd": {
+  "compiler_bytes": 12415856,
+  "compiler_debug_bytes": 2884190,
+  "executables": {
+   "barnes_hut": [
+    162808,
+    5138
+   ],
+   "bpe_tokeniser": [
+    572024,
+    69520
+   ],
+   "chaos": [
+    200832,
+    6561
+   ],
+   "comprehensions": [
+    193560,
+    3283
+   ],
+   "fannkuch": [
+    149568,
+    1055
+   ],
+   "float": [
+    150048,
+    1683
+   ],
+   "generators": [
+    166440,
+    4146
+   ],
+   "go": [
+    181376,
+    6596
+   ],
+   "hexiom": [
+    232880,
+    10331
+   ],
+   "json_dumps": [
+    293168,
+    5641
+   ],
+   "json_loads": [
+    373216,
+    16258
+   ],
+   "logging": [
+    1219552,
+    158244
+   ],
+   "meteor_contest": [
+    198728,
+    4233
+   ],
+   "micro_fib": [
+    102032,
+    995
+   ],
+   "micro_mandel": [
+    107200,
+    939
+   ],
+   "micro_nbody": [
+    171328,
+    1468
+   ],
+   "micro_sieve": [
+    102008,
+    898
+   ],
+   "micro_spectral": [
+    170848,
+    1458
+   ],
+   "micro_words": [
+    201800,
+    1001
+   ],
+   "nbody": [
+    173728,
+    2164
+   ],
+   "nqueens": [
+    168680,
+    1534
+   ],
+   "pidigits": [
+    202488,
+    4505
+   ],
+   "raytrace": [
+    184728,
+    10580
+   ],
+   "regex_dna": [
+    583864,
+    73191
+   ],
+   "regex_effbot": [
+    550632,
+    67818
+   ],
+   "regex_v8": [
+    861448,
+    105925
+   ],
+   "richards": [
+    198832,
+    11056
+   ],
+   "richards_super": [
+    198784,
+    11174
+   ],
+   "scimark": [
+    169136,
+    6937
+   ],
+   "spectral_norm": [
+    150264,
+    2220
+   ],
+   "unpack_sequence": [
+    149416,
+    1679
+   ]
+  }
+ },
+ "1208-1249_26e7f9c6": {
+  "compiler_bytes": 12493976,
+  "compiler_debug_bytes": 2910097,
+  "executables": {
+   "barnes_hut": [
+    162968,
+    5138
+   ],
+   "bpe_tokeniser": [
+    576656,
+    69520
+   ],
+   "chaos": [
+    205496,
+    6561
+   ],
+   "comprehensions": [
+    194096,
+    3283
+   ],
+   "fannkuch": [
+    149728,
+    1055
+   ],
+   "float": [
+    150216,
+    1683
+   ],
+   "generators": [
+    167008,
+    4146
+   ],
+   "go": [
+    181536,
+    6596
+   ],
+   "hexiom": [
+    233416,
+    10331
+   ],
+   "json_dumps": [
+    293704,
+    5641
+   ],
+   "json_loads": [
+    373784,
+    16258
+   ],
+   "logging": [
+    1220168,
+    158320
+   ],
+   "meteor_contest": [
+    198896,
+    4233
+   ],
+   "micro_fib": [
+    102192,
+    995
+   ],
+   "micro_mandel": [
+    107360,
+    939
+   ],
+   "micro_nbody": [
+    171488,
+    1468
+   ],
+   "micro_sieve": [
+    102176,
+    898
+   ],
+   "micro_spectral": [
+    171016,
+    1458
+   ],
+   "micro_words": [
+    201960,
+    1001
+   ],
+   "nbody": [
+    173896,
+    2164
+   ],
+   "nqueens": [
+    168848,
+    1534
+   ],
+   "pidigits": [
+    207120,
+    4505
+   ],
+   "raytrace": [
+    185264,
+    10580
+   ],
+   "regex_dna": [
+    584432,
+    73191
+   ],
+   "regex_effbot": [
+    551200,
+    67818
+   ],
+   "regex_v8": [
+    862016,
+    105925
+   ],
+   "richards": [
+    198992,
+    11056
+   ],
+   "richards_super": [
+    198944,
+    11174
+   ],
+   "scimark": [
+    169304,
+    6937
+   ],
+   "spectral_norm": [
+    150432,
+    2220
+   ],
+   "unpack_sequence": [
+    149584,
+    1679
+   ]
+  }
+ },
+ "1208-1632_c0d958fa": {
+  "compiler_bytes": 12520816,
+  "compiler_debug_bytes": 2919029,
+  "executables": {
+   "barnes_hut": [
+    162968,
+    5138
+   ],
+   "bpe_tokeniser": [
+    576656,
+    69520
+   ],
+   "chaos": [
+    205496,
+    6561
+   ],
+   "comprehensions": [
+    194096,
+    3283
+   ],
+   "fannkuch": [
+    149728,
+    1055
+   ],
+   "float": [
+    150216,
+    1683
+   ],
+   "generators": [
+    167008,
+    4146
+   ],
+   "go": [
+    181536,
+    6596
+   ],
+   "hexiom": [
+    233416,
+    10331
+   ],
+   "json_dumps": [
+    293704,
+    5641
+   ],
+   "json_loads": [
+    373784,
+    16258
+   ],
+   "logging": [
+    1220168,
+    158320
+   ],
+   "meteor_contest": [
+    198896,
+    4233
+   ],
+   "micro_fib": [
+    102192,
+    995
+   ],
+   "micro_mandel": [
+    107360,
+    939
+   ],
+   "micro_nbody": [
+    171488,
+    1468
+   ],
+   "micro_sieve": [
+    102176,
+    898
+   ],
+   "micro_spectral": [
+    171016,
+    1458
+   ],
+   "micro_words": [
+    201960,
+    1001
+   ],
+   "nbody": [
+    173896,
+    2164
+   ],
+   "nqueens": [
+    168848,
+    1534
+   ],
+   "pidigits": [
+    207120,
+    4505
+   ],
+   "raytrace": [
+    185264,
+    10580
+   ],
+   "regex_dna": [
+    584432,
+    73191
+   ],
+   "regex_effbot": [
+    551200,
+    67818
+   ],
+   "regex_v8": [
+    862016,
+    105925
+   ],
+   "richards": [
+    198992,
+    11056
+   ],
+   "richards_super": [
+    198944,
+    11174
+   ],
+   "scimark": [
+    169304,
+    6937
+   ],
+   "spectral_norm": [
+    150432,
+    2220
+   ],
+   "unpack_sequence": [
+    149584,
+    1679
+   ]
+  }
+ },
+ "1208-1919_323ec3f1": {
+  "compiler_bytes": 12544432,
+  "compiler_debug_bytes": 2924504,
+  "executables": {
+   "barnes_hut": [
+    162968,
+    5138
+   ],
+   "bpe_tokeniser": [
+    576656,
+    69520
+   ],
+   "chaos": [
+    205496,
+    6561
+   ],
+   "comprehensions": [
+    194096,
+    3283
+   ],
+   "fannkuch": [
+    149728,
+    1055
+   ],
+   "float": [
+    150216,
+    1683
+   ],
+   "generators": [
+    167008,
+    4146
+   ],
+   "go": [
+    181536,
+    6596
+   ],
+   "hexiom": [
+    233416,
+    10331
+   ],
+   "json_dumps": [
+    293704,
+    5641
+   ],
+   "json_loads": [
+    373784,
+    16258
+   ],
+   "logging": [
+    1220168,
+    158320
+   ],
+   "meteor_contest": [
+    198896,
+    4233
+   ],
+   "micro_fib": [
+    102192,
+    995
+   ],
+   "micro_mandel": [
+    107360,
+    939
+   ],
+   "micro_nbody": [
+    171488,
+    1468
+   ],
+   "micro_sieve": [
+    102176,
+    898
+   ],
+   "micro_spectral": [
+    171016,
+    1458
+   ],
+   "micro_words": [
+    201960,
+    1001
+   ],
+   "nbody": [
+    173896,
+    2164
+   ],
+   "nqueens": [
+    168848,
+    1534
+   ],
+   "pidigits": [
+    207120,
+    4505
+   ],
+   "raytrace": [
+    185264,
+    10580
+   ],
+   "regex_dna": [
+    584432,
+    73191
+   ],
+   "regex_effbot": [
+    551200,
+    67818
+   ],
+   "regex_v8": [
+    862016,
+    105925
+   ],
+   "richards": [
+    198992,
+    11056
+   ],
+   "richards_super": [
+    198944,
+    11174
+   ],
+   "scimark": [
+    169304,
+    6937
+   ],
+   "spectral_norm": [
+    150432,
+    2220
+   ],
+   "unpack_sequence": [
+    149584,
+    1679
+   ]
+  }
+ },
+ "1208-2150_de3ed9ca": {
+  "compiler_bytes": 12544432,
+  "compiler_debug_bytes": 2924504,
+  "executables": {
+   "barnes_hut": [
+    162968,
+    5138
+   ],
+   "bpe_tokeniser": [
+    576656,
+    69520
+   ],
+   "chaos": [
+    205496,
+    6561
+   ],
+   "comprehensions": [
+    194096,
+    3283
+   ],
+   "fannkuch": [
+    149728,
+    1055
+   ],
+   "float": [
+    150216,
+    1683
+   ],
+   "generators": [
+    167008,
+    4146
+   ],
+   "go": [
+    181536,
+    6596
+   ],
+   "hexiom": [
+    233416,
+    10331
+   ],
+   "json_dumps": [
+    293704,
+    5641
+   ],
+   "json_loads": [
+    373784,
+    16258
+   ],
+   "logging": [
+    1220168,
+    158320
+   ],
+   "meteor_contest": [
+    198896,
+    4233
+   ],
+   "micro_fib": [
+    102192,
+    995
+   ],
+   "micro_mandel": [
+    107360,
+    939
+   ],
+   "micro_nbody": [
+    171488,
+    1468
+   ],
+   "micro_sieve": [
+    102176,
+    898
+   ],
+   "micro_spectral": [
+    171016,
+    1458
+   ],
+   "micro_words": [
+    201960,
+    1001
+   ],
+   "nbody": [
+    173896,
+    2164
+   ],
+   "nqueens": [
+    168848,
+    1534
+   ],
+   "pidigits": [
+    207120,
+    4505
+   ],
+   "raytrace": [
+    185264,
+    10580
+   ],
+   "regex_dna": [
+    584432,
+    73191
+   ],
+   "regex_effbot": [
+    551200,
+    67818
+   ],
+   "regex_v8": [
+    862016,
+    105925
+   ],
+   "richards": [
+    198992,
+    11056
+   ],
+   "richards_super": [
+    198944,
+    11174
+   ],
+   "scimark": [
+    169304,
+    6937
+   ],
+   "spectral_norm": [
+    150432,
+    2220
+   ],
+   "unpack_sequence": [
+    149584,
+    1679
+   ]
+  }
+ },
+ "1208-2345_fc8db41f": {
+  "compiler_bytes": 12564008,
+  "compiler_debug_bytes": 2930576,
+  "executables": {
+   "barnes_hut": [
+    162968,
+    5138
+   ],
+   "bpe_tokeniser": [
+    576656,
+    69520
+   ],
+   "chaos": [
+    205496,
+    6561
+   ],
+   "comprehensions": [
+    194096,
+    3283
+   ],
+   "fannkuch": [
+    149728,
+    1055
+   ],
+   "float": [
+    150216,
+    1683
+   ],
+   "generators": [
+    167008,
+    4146
+   ],
+   "go": [
+    181536,
+    6596
+   ],
+   "hexiom": [
+    233416,
+    10331
+   ],
+   "json_dumps": [
+    293704,
+    5641
+   ],
+   "json_loads": [
+    373784,
+    16258
+   ],
+   "logging": [
+    1220168,
+    158320
+   ],
+   "meteor_contest": [
+    198896,
+    4233
+   ],
+   "micro_fib": [
+    102192,
+    995
+   ],
+   "micro_mandel": [
+    107360,
+    939
+   ],
+   "micro_nbody": [
+    171488,
+    1468
+   ],
+   "micro_sieve": [
+    102176,
+    898
+   ],
+   "micro_spectral": [
+    171016,
+    1458
+   ],
+   "micro_words": [
+    201960,
+    1001
+   ],
+   "nbody": [
+    173896,
+    2164
+   ],
+   "nqueens": [
+    168848,
+    1534
+   ],
+   "pidigits": [
+    207120,
+    4505
+   ],
+   "raytrace": [
+    185264,
+    10580
+   ],
+   "regex_dna": [
+    584432,
+    73191
+   ],
+   "regex_effbot": [
+    551200,
+    67818
+   ],
+   "regex_v8": [
+    862016,
+    105925
+   ],
+   "richards": [
+    198992,
+    11056
+   ],
+   "richards_super": [
+    198944,
+    11174
+   ],
+   "scimark": [
+    169304,
+    6937
+   ],
+   "spectral_norm": [
+    150432,
+    2220
+   ],
+   "unpack_sequence": [
+    149584,
+    1679
+   ]
+  }
+ },
+ "1209-0744_3fc35910": {
+  "compiler_bytes": 12616360,
+  "compiler_debug_bytes": 2955074,
+  "executables": {
+   "barnes_hut": [
+    175488,
+    5138
+   ],
+   "bpe_tokeniser": [
+    585016,
+    69520
+   ],
+   "chaos": [
+    213864,
+    6561
+   ],
+   "comprehensions": [
+    206552,
+    3283
+   ],
+   "fannkuch": [
+    162248,
+    1055
+   ],
+   "float": [
+    162736,
+    1683
+   ],
+   "generators": [
+    175432,
+    4146
+   ],
+   "go": [
+    189968,
+    6596
+   ],
+   "hexiom": [
+    245872,
+    10331
+   ],
+   "json_dumps": [
+    302384,
+    5709
+   ],
+   "json_loads": [
+    386336,
+    15988
+   ],
+   "logging": [
+    1223568,
+    157350
+   ],
+   "meteor_contest": [
+    207256,
+    4233
+   ],
+   "micro_fib": [
+    102096,
+    995
+   ],
+   "micro_mandel": [
+    107264,
+    939
+   ],
+   "micro_nbody": [
+    171392,
+    1468
+   ],
+   "micro_sieve": [
+    102072,
+    898
+   ],
+   "micro_spectral": [
+    170912,
+    1458
+   ],
+   "micro_words": [
+    201864,
+    1001
+   ],
+   "nbody": [
+    182256,
+    2164
+   ],
+   "nqueens": [
+    177208,
+    1534
+   ],
+   "pidigits": [
+    215616,
+    4505
+   ],
+   "raytrace": [
+    193688,
+    10580
+   ],
+   "regex_dna": [
+    596888,
+    73191
+   ],
+   "regex_effbot": [
+    559560,
+    67818
+   ],
+   "regex_v8": [
+    874480,
+    105925
+   ],
+   "richards": [
+    207360,
+    11056
+   ],
+   "richards_super": [
+    207312,
+    11174
+   ],
+   "scimark": [
+    181824,
+    6937
+   ],
+   "spectral_norm": [
+    162952,
+    2220
+   ],
+   "unpack_sequence": [
+    158008,
+    1679
+   ]
+  }
+ },
+ "1209-1251_2abee26b": {
+  "compiler_bytes": 12640160,
+  "compiler_debug_bytes": 2961277,
+  "executables": {
+   "barnes_hut": [
+    175488,
+    5138
+   ],
+   "bpe_tokeniser": [
+    585016,
+    69521
+   ],
+   "chaos": [
+    213864,
+    6561
+   ],
+   "comprehensions": [
+    206552,
+    3283
+   ],
+   "fannkuch": [
+    162248,
+    1055
+   ],
+   "float": [
+    162736,
+    1683
+   ],
+   "generators": [
+    175432,
+    4146
+   ],
+   "go": [
+    189968,
+    6596
+   ],
+   "hexiom": [
+    245872,
+    10331
+   ],
+   "json_dumps": [
+    302384,
+    5709
+   ],
+   "json_loads": [
+    386336,
+    15988
+   ],
+   "logging": [
+    1223576,
+    157351
+   ],
+   "meteor_contest": [
+    207256,
+    4233
+   ],
+   "micro_fib": [
+    102096,
+    995
+   ],
+   "micro_mandel": [
+    107264,
+    939
+   ],
+   "micro_nbody": [
+    171392,
+    1468
+   ],
+   "micro_sieve": [
+    102072,
+    898
+   ],
+   "micro_spectral": [
+    170912,
+    1458
+   ],
+   "micro_words": [
+    201864,
+    1001
+   ],
+   "nbody": [
+    182256,
+    2164
+   ],
+   "nqueens": [
+    177208,
+    1534
+   ],
+   "pidigits": [
+    215616,
+    4505
+   ],
+   "raytrace": [
+    193688,
+    10580
+   ],
+   "regex_dna": [
+    596888,
+    73191
+   ],
+   "regex_effbot": [
+    559560,
+    67818
+   ],
+   "regex_v8": [
+    874480,
+    105925
+   ],
+   "richards": [
+    207360,
+    11056
+   ],
+   "richards_super": [
+    207312,
+    11174
+   ],
+   "scimark": [
+    181824,
+    6937
+   ],
+   "spectral_norm": [
+    162952,
+    2220
+   ],
+   "unpack_sequence": [
+    158008,
+    1679
+   ]
+  }
+ },
+ "1209-1544_670cb4f2": {
+  "compiler_bytes": 12640192,
+  "compiler_debug_bytes": 2961343,
+  "executables": {
+   "barnes_hut": [
+    175488,
+    5138
+   ],
+   "bpe_tokeniser": [
+    585016,
+    69521
+   ],
+   "chaos": [
+    213864,
+    6561
+   ],
+   "comprehensions": [
+    206552,
+    3283
+   ],
+   "fannkuch": [
+    162248,
+    1055
+   ],
+   "float": [
+    162736,
+    1683
+   ],
+   "generators": [
+    175432,
+    4146
+   ],
+   "go": [
+    189968,
+    6596
+   ],
+   "hexiom": [
+    245872,
+    10331
+   ],
+   "json_dumps": [
+    302384,
+    5709
+   ],
+   "json_loads": [
+    386336,
+    15988
+   ],
+   "logging": [
+    1223576,
+    157351
+   ],
+   "meteor_contest": [
+    207256,
+    4233
+   ],
+   "micro_fib": [
+    102096,
+    995
+   ],
+   "micro_mandel": [
+    107264,
+    939
+   ],
+   "micro_nbody": [
+    171392,
+    1468
+   ],
+   "micro_sieve": [
+    102072,
+    898
+   ],
+   "micro_spectral": [
+    170912,
+    1458
+   ],
+   "micro_words": [
+    201864,
+    1001
+   ],
+   "nbody": [
+    182256,
+    2164
+   ],
+   "nqueens": [
+    177208,
+    1534
+   ],
+   "pidigits": [
+    215616,
+    4505
+   ],
+   "raytrace": [
+    193688,
+    10580
+   ],
+   "regex_dna": [
+    596888,
+    73191
+   ],
+   "regex_effbot": [
+    559560,
+    67818
+   ],
+   "regex_v8": [
+    874480,
+    105925
+   ],
+   "richards": [
+    207360,
+    11056
+   ],
+   "richards_super": [
+    207312,
+    11174
+   ],
+   "scimark": [
+    181824,
+    6937
+   ],
+   "spectral_norm": [
+    162952,
+    2220
+   ],
+   "unpack_sequence": [
+    158008,
+    1679
+   ]
+  }
+ },
+ "1209-1736_5a335f68": {
+  "compiler_bytes": 12640192,
+  "compiler_debug_bytes": 2961343,
+  "executables": {
+   "barnes_hut": [
+    175488,
+    5138
+   ],
+   "bpe_tokeniser": [
+    585016,
+    69521
+   ],
+   "chaos": [
+    213864,
+    6561
+   ],
+   "comprehensions": [
+    206552,
+    3283
+   ],
+   "fannkuch": [
+    162248,
+    1055
+   ],
+   "float": [
+    162736,
+    1683
+   ],
+   "generators": [
+    175432,
+    4146
+   ],
+   "go": [
+    189968,
+    6596
+   ],
+   "hexiom": [
+    245872,
+    10331
+   ],
+   "json_dumps": [
+    302384,
+    5709
+   ],
+   "json_loads": [
+    386336,
+    15988
+   ],
+   "logging": [
+    1223576,
+    157351
+   ],
+   "meteor_contest": [
+    207256,
+    4233
+   ],
+   "micro_fib": [
+    102096,
+    995
+   ],
+   "micro_mandel": [
+    107264,
+    939
+   ],
+   "micro_nbody": [
+    171392,
+    1468
+   ],
+   "micro_sieve": [
+    102072,
+    898
+   ],
+   "micro_spectral": [
+    170912,
+    1458
+   ],
+   "micro_words": [
+    201864,
+    1001
+   ],
+   "nbody": [
+    182256,
+    2164
+   ],
+   "nqueens": [
+    177208,
+    1534
+   ],
+   "pidigits": [
+    215616,
+    4505
+   ],
+   "raytrace": [
+    193688,
+    10580
+   ],
+   "regex_dna": [
+    596888,
+    73191
+   ],
+   "regex_effbot": [
+    559560,
+    67818
+   ],
+   "regex_v8": [
+    874480,
+    105925
+   ],
+   "richards": [
+    207360,
+    11056
+   ],
+   "richards_super": [
+    207312,
+    11174
+   ],
+   "scimark": [
+    181824,
+    6937
+   ],
+   "spectral_norm": [
+    162952,
+    2220
+   ],
+   "unpack_sequence": [
+    158008,
+    1679
+   ]
+  }
+ },
+ "1209-2139_43463849": {
+  "compiler_bytes": 12645112,
+  "compiler_debug_bytes": 2962009,
+  "executables": {
+   "barnes_hut": [
+    175488,
+    5138
+   ],
+   "bpe_tokeniser": [
+    585016,
+    69521
+   ],
+   "chaos": [
+    213864,
+    6561
+   ],
+   "comprehensions": [
+    206552,
+    3283
+   ],
+   "fannkuch": [
+    162248,
+    1055
+   ],
+   "float": [
+    162736,
+    1683
+   ],
+   "generators": [
+    175432,
+    4146
+   ],
+   "go": [
+    189968,
+    6596
+   ],
+   "hexiom": [
+    245872,
+    10331
+   ],
+   "json_dumps": [
+    302384,
+    5709
+   ],
+   "json_loads": [
+    386336,
+    15988
+   ],
+   "logging": [
+    1223576,
+    157351
+   ],
+   "meteor_contest": [
+    207256,
+    4233
+   ],
+   "micro_fib": [
+    102096,
+    995
+   ],
+   "micro_mandel": [
+    107264,
+    939
+   ],
+   "micro_nbody": [
+    171392,
+    1468
+   ],
+   "micro_sieve": [
+    102072,
+    898
+   ],
+   "micro_spectral": [
+    170912,
+    1458
+   ],
+   "micro_words": [
+    201864,
+    1001
+   ],
+   "nbody": [
+    182256,
+    2164
+   ],
+   "nqueens": [
+    177208,
+    1534
+   ],
+   "pidigits": [
+    215616,
+    4505
+   ],
+   "raytrace": [
+    193688,
+    10580
+   ],
+   "regex_dna": [
+    596888,
+    73191
+   ],
+   "regex_effbot": [
+    559560,
+    67818
+   ],
+   "regex_v8": [
+    874480,
+    105925
+   ],
+   "richards": [
+    207360,
+    11056
+   ],
+   "richards_super": [
+    207312,
+    11174
+   ],
+   "scimark": [
+    181824,
+    6937
+   ],
+   "spectral_norm": [
+    162952,
+    2220
+   ],
+   "unpack_sequence": [
+    158008,
+    1679
+   ]
+  }
+ },
+ "1210-0015_858926c6": {
+  "compiler_bytes": 12645112,
+  "compiler_debug_bytes": 2962009,
+  "executables": {
+   "barnes_hut": [
+    175488,
+    5138
+   ],
+   "bpe_tokeniser": [
+    585016,
+    69521
+   ],
+   "chaos": [
+    213864,
+    6561
+   ],
+   "comprehensions": [
+    206552,
+    3283
+   ],
+   "fannkuch": [
+    162248,
+    1055
+   ],
+   "float": [
+    162736,
+    1683
+   ],
+   "generators": [
+    175432,
+    4146
+   ],
+   "go": [
+    189968,
+    6596
+   ],
+   "hexiom": [
+    245872,
+    10331
+   ],
+   "json_dumps": [
+    302384,
+    5709
+   ],
+   "json_loads": [
+    386336,
+    15988
+   ],
+   "logging": [
+    1223576,
+    157351
+   ],
+   "meteor_contest": [
+    207256,
+    4233
+   ],
+   "micro_fib": [
+    102096,
+    995
+   ],
+   "micro_mandel": [
+    107264,
+    939
+   ],
+   "micro_nbody": [
+    171392,
+    1468
+   ],
+   "micro_sieve": [
+    102072,
+    898
+   ],
+   "micro_spectral": [
+    170912,
+    1458
+   ],
+   "micro_words": [
+    201864,
+    1001
+   ],
+   "nbody": [
+    182256,
+    2164
+   ],
+   "nqueens": [
+    177208,
+    1534
+   ],
+   "pidigits": [
+    215616,
+    4505
+   ],
+   "raytrace": [
+    193688,
+    10580
+   ],
+   "regex_dna": [
+    596888,
+    73191
+   ],
+   "regex_effbot": [
+    559560,
+    67818
+   ],
+   "regex_v8": [
+    874480,
+    105925
+   ],
+   "richards": [
+    207360,
+    11056
+   ],
+   "richards_super": [
+    207312,
+    11174
+   ],
+   "scimark": [
+    181824,
+    6937
+   ],
+   "spectral_norm": [
+    162952,
+    2220
+   ],
+   "unpack_sequence": [
+    158008,
+    1679
+   ]
+  }
+ },
+ "1210-0534_48bb1b26": {
+  "compiler_bytes": 12654336,
+  "compiler_debug_bytes": 2955309,
+  "executables": {
+   "barnes_hut": [
+    175488,
+    5138
+   ],
+   "bpe_tokeniser": [
+    589352,
+    69521
+   ],
+   "chaos": [
+    213864,
+    6561
+   ],
+   "comprehensions": [
+    206552,
+    3283
+   ],
+   "fannkuch": [
+    162248,
+    1055
+   ],
+   "float": [
+    162736,
+    1683
+   ],
+   "generators": [
+    175432,
+    4146
+   ],
+   "go": [
+    189968,
+    6596
+   ],
+   "hexiom": [
+    245872,
+    10331
+   ],
+   "json_dumps": [
+    302432,
+    5709
+   ],
+   "json_loads": [
+    390472,
+    15988
+   ],
+   "logging": [
+    1227672,
+    157351
+   ],
+   "meteor_contest": [
+    211352,
+    4233
+   ],
+   "micro_fib": [
+    102096,
+    995
+   ],
+   "micro_mandel": [
+    107264,
+    939
+   ],
+   "micro_nbody": [
+    171392,
+    1468
+   ],
+   "micro_sieve": [
+    102072,
+    898
+   ],
+   "micro_spectral": [
+    170912,
+    1458
+   ],
+   "micro_words": [
+    201864,
+    1001
+   ],
+   "nbody": [
+    182256,
+    2164
+   ],
+   "nqueens": [
+    177208,
+    1534
+   ],
+   "pidigits": [
+    215616,
+    4505
+   ],
+   "raytrace": [
+    193688,
+    10580
+   ],
+   "regex_dna": [
+    596888,
+    73191
+   ],
+   "regex_effbot": [
+    559560,
+    67818
+   ],
+   "regex_v8": [
+    874480,
+    105925
+   ],
+   "richards": [
+    207360,
+    11056
+   ],
+   "richards_super": [
+    207312,
+    11174
+   ],
+   "scimark": [
+    181824,
+    6937
+   ],
+   "spectral_norm": [
+    162952,
+    2220
+   ],
+   "unpack_sequence": [
+    158008,
+    1679
+   ]
+  }
+ },
+ "1210-1046_f71657cf": {
+  "compiler_bytes": 12402304,
+  "compiler_debug_bytes": 2777392,
+  "executables": {
+   "barnes_hut": [
+    175488,
+    5138
+   ],
+   "bpe_tokeniser": [
+    589352,
+    69521
+   ],
+   "chaos": [
+    213864,
+    6561
+   ],
+   "comprehensions": [
+    206552,
+    3283
+   ],
+   "fannkuch": [
+    162248,
+    1055
+   ],
+   "float": [
+    162736,
+    1683
+   ],
+   "generators": [
+    175432,
+    4146
+   ],
+   "go": [
+    189968,
+    6596
+   ],
+   "hexiom": [
+    245872,
+    10331
+   ],
+   "json_dumps": [
+    302432,
+    5709
+   ],
+   "json_loads": [
+    390472,
+    15988
+   ],
+   "logging": [
+    1227672,
+    157351
+   ],
+   "meteor_contest": [
+    211352,
+    4233
+   ],
+   "micro_fib": [
+    102096,
+    995
+   ],
+   "micro_mandel": [
+    107264,
+    939
+   ],
+   "micro_nbody": [
+    171392,
+    1468
+   ],
+   "micro_sieve": [
+    102072,
+    898
+   ],
+   "micro_spectral": [
+    170912,
+    1458
+   ],
+   "micro_words": [
+    201864,
+    1001
+   ],
+   "nbody": [
+    182256,
+    2164
+   ],
+   "nqueens": [
+    177208,
+    1534
+   ],
+   "pidigits": [
+    215616,
+    4505
+   ],
+   "raytrace": [
+    193688,
+    10580
+   ],
+   "regex_dna": [
+    596888,
+    73191
+   ],
+   "regex_effbot": [
+    559560,
+    67818
+   ],
+   "regex_v8": [
+    874480,
+    105925
+   ],
+   "richards": [
+    207360,
+    11056
+   ],
+   "richards_super": [
+    207312,
+    11174
+   ],
+   "scimark": [
+    181824,
+    6937
+   ],
+   "spectral_norm": [
+    162952,
+    2220
+   ],
+   "unpack_sequence": [
+    158008,
+    1679
+   ]
+  }
+ },
+ "1210-1817_d3ee86c9": {
+  "compiler_bytes": 12659560,
+  "compiler_debug_bytes": 2846127,
+  "executables": {
+   "barnes_hut": [
+    175368,
+    5138
+   ],
+   "bpe_tokeniser": [
+    589232,
+    69485
+   ],
+   "chaos": [
+    213784,
+    6561
+   ],
+   "comprehensions": [
+    206456,
+    3283
+   ],
+   "fannkuch": [
+    162128,
+    1055
+   ],
+   "float": [
+    158512,
+    1683
+   ],
+   "generators": [
+    175304,
+    4146
+   ],
+   "go": [
+    189840,
+    6596
+   ],
+   "hexiom": [
+    245816,
+    10341
+   ],
+   "json_dumps": [
+    302368,
+    5731
+   ],
+   "json_loads": [
+    386256,
+    15942
+   ],
+   "logging": [
+    1222688,
+    156584
+   ],
+   "meteor_contest": [
+    207160,
+    4224
+   ],
+   "micro_fib": [
+    101968,
+    995
+   ],
+   "micro_mandel": [
+    107152,
+    953
+   ],
+   "micro_nbody": [
+    171312,
+    1468
+   ],
+   "micro_sieve": [
+    101944,
+    898
+   ],
+   "micro_spectral": [
+    170832,
+    1458
+   ],
+   "micro_words": [
+    201816,
+    1001
+   ],
+   "nbody": [
+    182128,
+    2164
+   ],
+   "nqueens": [
+    177080,
+    1534
+   ],
+   "pidigits": [
+    215448,
+    4505
+   ],
+   "raytrace": [
+    193560,
+    10580
+   ],
+   "regex_dna": [
+    592720,
+    73203
+   ],
+   "regex_effbot": [
+    559552,
+    67887
+   ],
+   "regex_v8": [
+    874424,
+    105949
+   ],
+   "richards": [
+    207280,
+    11056
+   ],
+   "richards_super": [
+    207232,
+    11174
+   ],
+   "scimark": [
+    181696,
+    6937
+   ],
+   "spectral_norm": [
+    162824,
+    2220
+   ],
+   "unpack_sequence": [
+    157880,
+    1679
+   ]
+  }
+ },
+ "1210-2215_35a456d5": {
+  "compiler_bytes": 12659792,
+  "compiler_debug_bytes": 2846136,
+  "executables": {
+   "barnes_hut": [
+    175368,
+    5138
+   ],
+   "bpe_tokeniser": [
+    589232,
+    69485
+   ],
+   "chaos": [
+    213784,
+    6561
+   ],
+   "comprehensions": [
+    206456,
+    3283
+   ],
+   "fannkuch": [
+    162128,
+    1055
+   ],
+   "float": [
+    158512,
+    1683
+   ],
+   "generators": [
+    175304,
+    4146
+   ],
+   "go": [
+    189840,
+    6596
+   ],
+   "hexiom": [
+    245816,
+    10341
+   ],
+   "json_dumps": [
+    302368,
+    5731
+   ],
+   "json_loads": [
+    386256,
+    15942
+   ],
+   "logging": [
+    1222688,
+    156584
+   ],
+   "meteor_contest": [
+    207160,
+    4224
+   ],
+   "micro_fib": [
+    101968,
+    995
+   ],
+   "micro_mandel": [
+    107152,
+    953
+   ],
+   "micro_nbody": [
+    171312,
+    1468
+   ],
+   "micro_sieve": [
+    101944,
+    898
+   ],
+   "micro_spectral": [
+    170832,
+    1458
+   ],
+   "micro_words": [
+    201816,
+    1001
+   ],
+   "nbody": [
+    182128,
+    2164
+   ],
+   "nqueens": [
+    177080,
+    1534
+   ],
+   "pidigits": [
+    215448,
+    4505
+   ],
+   "raytrace": [
+    193560,
+    10580
+   ],
+   "regex_dna": [
+    592720,
+    73203
+   ],
+   "regex_effbot": [
+    559552,
+    67887
+   ],
+   "regex_v8": [
+    874424,
+    105949
+   ],
+   "richards": [
+    207280,
+    11056
+   ],
+   "richards_super": [
+    207232,
+    11174
+   ],
+   "scimark": [
+    181696,
+    6937
+   ],
+   "spectral_norm": [
+    162824,
+    2220
+   ],
+   "unpack_sequence": [
+    157880,
+    1679
+   ]
+  }
+ },
+ "1211-0619_2ebef312": {
+  "compiler_bytes": 12702576,
+  "compiler_debug_bytes": 2856475,
+  "executables": {
+   "barnes_hut": [
+    175368,
+    5138
+   ],
+   "bpe_tokeniser": [
+    589232,
+    69485
+   ],
+   "chaos": [
+    213784,
+    6561
+   ],
+   "comprehensions": [
+    206456,
+    3283
+   ],
+   "fannkuch": [
+    162128,
+    1055
+   ],
+   "float": [
+    158512,
+    1683
+   ],
+   "generators": [
+    175304,
+    4146
+   ],
+   "go": [
+    189840,
+    6596
+   ],
+   "hexiom": [
+    245816,
+    10341
+   ],
+   "json_dumps": [
+    302368,
+    5731
+   ],
+   "json_loads": [
+    386256,
+    15942
+   ],
+   "logging": [
+    1222688,
+    156584
+   ],
+   "meteor_contest": [
+    207160,
+    4224
+   ],
+   "micro_fib": [
+    101968,
+    995
+   ],
+   "micro_mandel": [
+    107152,
+    953
+   ],
+   "micro_nbody": [
+    171312,
+    1468
+   ],
+   "micro_sieve": [
+    101944,
+    898
+   ],
+   "micro_spectral": [
+    170832,
+    1458
+   ],
+   "micro_words": [
+    201816,
+    1001
+   ],
+   "nbody": [
+    182128,
+    2164
+   ],
+   "nqueens": [
+    177080,
+    1534
+   ],
+   "pidigits": [
+    215448,
+    4505
+   ],
+   "raytrace": [
+    193560,
+    10580
+   ],
+   "regex_dna": [
+    592720,
+    73203
+   ],
+   "regex_effbot": [
+    559552,
+    67887
+   ],
+   "regex_v8": [
+    874424,
+    105949
+   ],
+   "richards": [
+    207280,
+    11056
+   ],
+   "richards_super": [
+    207232,
+    11174
+   ],
+   "scimark": [
+    181696,
+    6937
+   ],
+   "spectral_norm": [
+    162824,
+    2220
+   ],
+   "unpack_sequence": [
+    157880,
+    1679
+   ]
+  }
+ },
+ "1211-0718_5284e15b": {
+  "compiler_bytes": 12702576,
+  "compiler_debug_bytes": 2856475,
+  "executables": {
+   "barnes_hut": [
+    175368,
+    5138
+   ],
+   "bpe_tokeniser": [
+    589232,
+    69485
+   ],
+   "chaos": [
+    213784,
+    6561
+   ],
+   "comprehensions": [
+    206456,
+    3283
+   ],
+   "fannkuch": [
+    162128,
+    1055
+   ],
+   "float": [
+    158512,
+    1683
+   ],
+   "generators": [
+    175304,
+    4146
+   ],
+   "go": [
+    189840,
+    6596
+   ],
+   "hexiom": [
+    245816,
+    10341
+   ],
+   "json_dumps": [
+    302368,
+    5731
+   ],
+   "json_loads": [
+    386256,
+    15942
+   ],
+   "logging": [
+    1226784,
+    156584
+   ],
+   "meteor_contest": [
+    207160,
+    4224
+   ],
+   "micro_fib": [
+    101968,
+    995
+   ],
+   "micro_mandel": [
+    107152,
+    953
+   ],
+   "micro_nbody": [
+    171312,
+    1468
+   ],
+   "micro_sieve": [
+    101944,
+    898
+   ],
+   "micro_spectral": [
+    170832,
+    1458
+   ],
+   "micro_words": [
+    201816,
+    1001
+   ],
+   "nbody": [
+    182128,
+    2164
+   ],
+   "nqueens": [
+    177080,
+    1534
+   ],
+   "pidigits": [
+    215448,
+    4505
+   ],
+   "raytrace": [
+    193560,
+    10580
+   ],
+   "regex_dna": [
+    592720,
+    73203
+   ],
+   "regex_effbot": [
+    559552,
+    67887
+   ],
+   "regex_v8": [
+    874424,
+    105949
+   ],
+   "richards": [
+    207280,
+    11056
+   ],
+   "richards_super": [
+    207232,
+    11174
+   ],
+   "scimark": [
+    181696,
+    6937
+   ],
+   "spectral_norm": [
+    162824,
+    2220
+   ],
+   "unpack_sequence": [
+    157880,
+    1679
+   ]
+  }
+ },
+ "1212-1039_6a1ba2fd": {
+  "compiler_bytes": 12723024,
+  "compiler_debug_bytes": 2856601,
+  "executables": {
+   "barnes_hut": [
+    175368,
+    5138
+   ],
+   "bpe_tokeniser": [
+    589232,
+    69485
+   ],
+   "chaos": [
+    213784,
+    6561
+   ],
+   "comprehensions": [
+    206456,
+    3283
+   ],
+   "fannkuch": [
+    162128,
+    1055
+   ],
+   "float": [
+    158512,
+    1683
+   ],
+   "generators": [
+    175304,
+    4146
+   ],
+   "go": [
+    189840,
+    6596
+   ],
+   "hexiom": [
+    245816,
+    10341
+   ],
+   "json_dumps": [
+    302368,
+    5731
+   ],
+   "json_loads": [
+    386256,
+    15942
+   ],
+   "logging": [
+    1226784,
+    156584
+   ],
+   "meteor_contest": [
+    207160,
+    4224
+   ],
+   "micro_fib": [
+    101968,
+    995
+   ],
+   "micro_mandel": [
+    107152,
+    953
+   ],
+   "micro_nbody": [
+    171312,
+    1468
+   ],
+   "micro_sieve": [
+    101944,
+    898
+   ],
+   "micro_spectral": [
+    170832,
+    1458
+   ],
+   "micro_words": [
+    201816,
+    1001
+   ],
+   "nbody": [
+    182128,
+    2164
+   ],
+   "nqueens": [
+    177080,
+    1534
+   ],
+   "pidigits": [
+    215448,
+    4505
+   ],
+   "raytrace": [
+    193560,
+    10580
+   ],
+   "regex_dna": [
+    592720,
+    73203
+   ],
+   "regex_effbot": [
+    559552,
+    67887
+   ],
+   "regex_v8": [
+    874424,
+    105949
+   ],
+   "richards": [
+    207280,
+    11056
+   ],
+   "richards_super": [
+    207232,
+    11174
+   ],
+   "scimark": [
+    181696,
+    6937
+   ],
+   "spectral_norm": [
+    162824,
+    2220
+   ],
+   "unpack_sequence": [
+    157880,
+    1679
+   ]
+  }
+ },
+ "1212-1150_f96efe15": {
+  "compiler_bytes": 12793216,
+  "compiler_debug_bytes": 2876447,
+  "executables": {
+   "barnes_hut": [
+    175368,
+    5138
+   ],
+   "bpe_tokeniser": [
+    589232,
+    69485
+   ],
+   "chaos": [
+    213784,
+    6561
+   ],
+   "comprehensions": [
+    206456,
+    3283
+   ],
+   "fannkuch": [
+    162128,
+    1055
+   ],
+   "float": [
+    158512,
+    1683
+   ],
+   "generators": [
+    175304,
+    4146
+   ],
+   "go": [
+    189840,
+    6596
+   ],
+   "hexiom": [
+    245816,
+    10341
+   ],
+   "json_dumps": [
+    302368,
+    5731
+   ],
+   "json_loads": [
+    386256,
+    15942
+   ],
+   "logging": [
+    1226856,
+    156584
+   ],
+   "meteor_contest": [
+    207160,
+    4224
+   ],
+   "micro_fib": [
+    101968,
+    995
+   ],
+   "micro_mandel": [
+    107152,
+    953
+   ],
+   "micro_nbody": [
+    171312,
+    1468
+   ],
+   "micro_sieve": [
+    101944,
+    898
+   ],
+   "micro_spectral": [
+    170832,
+    1458
+   ],
+   "micro_words": [
+    201816,
+    1001
+   ],
+   "nbody": [
+    182128,
+    2164
+   ],
+   "nqueens": [
+    177080,
+    1534
+   ],
+   "pidigits": [
+    215448,
+    4505
+   ],
+   "raytrace": [
+    193560,
+    10580
+   ],
+   "regex_dna": [
+    592720,
+    73203
+   ],
+   "regex_effbot": [
+    559552,
+    67887
+   ],
+   "regex_v8": [
+    874424,
+    105949
+   ],
+   "richards": [
+    207280,
+    11056
+   ],
+   "richards_super": [
+    207232,
+    11174
+   ],
+   "scimark": [
+    181696,
+    6937
+   ],
+   "spectral_norm": [
+    162824,
+    2220
+   ],
+   "unpack_sequence": [
+    157880,
+    1679
+   ]
+  }
+ }
+}

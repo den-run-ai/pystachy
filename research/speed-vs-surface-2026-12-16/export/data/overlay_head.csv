@@ -1,0 +1,17 @@
+order,group,outcome,methods
+1,all methods,passing with Pystachy's own library,690
+2,all methods,passing with CPython's pure-Python stdlib added,680
+2.5,all methods,passing with every test opted in to dynamic Any,699
+2.6,all methods,passing with whole programs opted in to dynamic Any (PYSTACHY_OPT_IN),699
+2.7,all methods,passing with the dynamic Any fallback (PYSTACHY_DYNAMIC_ANY_FALLBACK),689
+3,blocked by a missing library piece,total,1422
+4,blocked by a missing library piece,pass once CPython's stdlib is added,0
+5,now rejected inside CPython's library code,a module or name still missing,162
+6,now rejected inside CPython's library code,"dynamic model (generic bases, redefinitions, class-body statements)",199
+7,now rejected inside CPython's library code,unimplemented syntax,8
+8,now rejected inside CPython's library code,other,330
+9,still rejected in the test itself,a module or name still missing,441
+10,still rejected in the test itself,"dynamic model (generic bases, redefinitions, class-body statements)",103
+11,still rejected in the test itself,static typing (type not inferred),67
+12,still rejected in the test itself,unimplemented syntax,10
+13,still rejected in the test itself,other,102
