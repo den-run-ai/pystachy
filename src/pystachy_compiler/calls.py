@@ -748,28 +748,52 @@ def gen_callback_body(self, o: Val, v: Val, equality: bool) -> None:
     self.ret_(v)
 
 
-def callback_equality(self, a: Val, b: Val) -> None:
-    # A fresh (receiver, closure) pair compares by both identities. Test
-    # both adapters before loading the environment with that exact layout.
-    ca = Val(self.mload("%ptr", a.v), "%ptr")
-    cb = Val(self.mload("%ptr", b.v), "%ptr")
-    same = Val(self.scalar_cmp("eq", ca, cb), "bool")
-    ea = Val(self.mload("%ptr", self.maddr("%ptr", a.v, "1", True)), "%ptr")
-    eb = Val(self.mload("%ptr", self.maddr("%ptr", b.v, "1", True)), "%ptr")
-    for fn in self.fns:
-        if not fn.f.ll.startswith("@cv.") or fn.f.storage_callable != a.t or not is_tuple(fn.f.ptypes[0]):
+def callback_identity(self, v: Val) -> list[Val]:
+    # Reads of one receiver through a base and a subclass use separate
+    # adapters. Compare their original function, receiver and closure.
+    code = Val(self.mload("%ptr", v.v), "%ptr")
+    env = Val(self.mload("%ptr", self.maddr("%ptr", v.v, "1", True)), "%ptr")
+    pairs = {fn.f.ll: fn.f.ptypes[0] for fn in self.fns if fn.f.ll.startswith("@cv.") and fn.f.storage_callable == v.t and is_tuple(fn.f.ptypes[0])}
+    first: dict[str, str] = {}
+    parts = [Ins("phi", "%ptr", "") for i in range(3)]
+    end = self.label()
+    for key in self.adapters:
+        # bound_callback_code keys a method by its class and <source>.
+        if not key.startswith("fn[m:") or ".<" not in key or not key.endswith(">] " + v.t):
             continue
-        match = Val(self.scalar_cmp("eq", ca, Val(fn.f.ll, "%ptr")), "bool")
+        source = key[key.find(".<"):]
+        ll = self.adapters[key]
+        if source not in first:
+            first[source] = ll
         hit = self.label()
         miss = self.label()
-        self.cbr(self.scalar("and", [same, match]), hit, miss)
+        self.cbr(self.scalar_cmp("eq", code, Val(ll, "%ptr")), hit, miss)
         self.place(hit)
-        x = self.cast(ea, fn.f.ptypes[0], "bits")
-        y = self.cast(eb, fn.f.ptypes[0], "bits")
-        parts = [self.ptr_cmp("==", self.tget(x, i), self.tget(y, i)) for i in range(2)]
-        self.ret_(Val(self.scalar("and", parts), "bool"))
+        self.incoming(parts[0], first[source], self.cur)
+        if ll in pairs:
+            # Unpack only the layout of the adapter whose address matched.
+            pair = self.cast(env, pairs[ll], "bits")
+            self.incoming(parts[1], self.tget(pair, 0).v, self.cur)
+            self.incoming(parts[2], self.tget(pair, 1).v, self.cur)
+        else:
+            self.incoming(parts[1], env.v, self.cur)
+            self.incoming(parts[2], "null", self.cur)
+        self.br(end)
         self.place(miss)
-    self.ret_(Val(self.scalar("and", [same, Val(self.scalar_cmp("eq", ea, eb), "bool")]), "bool"))
+    self.incoming(parts[0], code.v, self.cur)
+    self.incoming(parts[1], env.v, self.cur)
+    self.incoming(parts[2], "null", self.cur)
+    self.br(end)
+    self.place(end)
+    return [Val(self.phi(ph), "%ptr") for ph in parts]
+
+
+def callback_equality(self, a: Val, b: Val) -> None:
+    x = callback_identity(self, a)
+    y = callback_identity(self, b)
+    same = [Val(self.scalar_cmp("eq", x[i], y[i]), "bool") for i in range(3)]
+    pair = Val(self.scalar("and", same[:2]), "bool")
+    self.ret_(Val(self.scalar("and", [pair, same[2]]), "bool"))
 
 
 def gen_bound_callback_code(self, cls: str, t: str, ft: str, prefix: str, captured: bool = False) -> str:

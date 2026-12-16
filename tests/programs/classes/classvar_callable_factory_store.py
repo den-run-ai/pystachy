@@ -19,11 +19,16 @@ class D(C):
     pass
 
 
+def same_receiver(x: C, y: D) -> bool:
+    return x.go == y.go
+
+
 c = D()
 saved = c.go
 print(saved(), C.go(), c.go(), saved == c.go, c.go == c.go, c.go == D().go)
 C.go = make(20)
 c.x = 5
+print(same_receiver(c, c), same_receiver(D(), c))
 print(saved(), C.go(), c.go(), saved == c.go, c.go == c.go, c.go == D().go)
 c.go = make(30)
 print(saved(), C.go(), c.go(), C().go())
