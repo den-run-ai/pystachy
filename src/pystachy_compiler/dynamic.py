@@ -44,6 +44,9 @@ DYNTESTED = "dyn[tested]"  # (an object local that an isinstance() test narrowed
 NTBOX = "%namedtuple"
 NOTYPE = "%notatype"
 # runtime.c's DynType kinds (DK_*) and the flags of a class's (DF_*)
+DK_STR = 4
+DK_LIST = 5
+DK_TUPLE = 7
 DK_OBJ = 8
 DK_FUNC = 9
 DK_GEN = 11
@@ -3925,6 +3928,89 @@ def index_bound(self, v: Val, bound: bool) -> str:
     return self.phi(ph)
 
 
+def written_bound(self, v: Val, bound: bool) -> Val:
+    # Any value v as a bound (or, not bound, the step) of a slice that a class of lib's takes as
+    # written (a bytearray's _getslice): None stays None; an int, a bool or an object's
+    # __index__() is an int; any other value raises CPython's TypeError, and a zero step its
+    # ValueError
+    c = index_value(self, v)
+    n = Val(index_bound(self, c, bound), "int")
+    if not bound:
+        self.guard(self.num_cmp("==", n, Val("0", "int")).v, "ValueError: slice step cannot be zero")
+    some = self.label()
+    end = self.label()
+    start = self.cur
+    self.cbr(self.dyn_test(c, ["None"]), end, some)
+    self.place(some)
+    x = self.coerce(n, "opt[int]")
+    got = self.cur
+    self.br(end)
+    self.place(end)
+    ph = Ins("phi", "opt[int]", "")
+    self.incoming(ph, "null", start)
+    self.incoming(ph, x.v, got)
+    return Val(self.phi(ph), "opt[int]")
+
+
+def dyn_sequence(self, v: Val) -> str:
+    # i1: does box v hold a str, a list or a tuple (runtime.py's dseq: the builtin sequences that
+    # repeat)
+    kind = Val(self.mload("int", self.dyn_typeof(v)), "int")
+    text = self.scalar("or", [self.num_cmp("==", kind, Val(str(DK_STR), "int")), self.num_cmp("==", kind, Val(str(DK_LIST), "int"))])
+    return self.scalar("or", [Val(text, "bool"), self.num_cmp("==", kind, Val(str(DK_TUPLE), "int"))])
+
+
+def repeat_count(self, v: Val) -> Val:
+    # object v's __index__() as a repeat count: past 64 bits (a promoting program's), CPython's
+    # OverflowError names v's own type, as PyNumber_AsSsize_t does, not int's
+    c = index_value(self, v)
+    if int_program():
+        wide = self.label()
+        fits = self.label()
+        self.cbr(self.ptr_cmp("==", Val(self.dyn_typeof(c), "dyntype"), Val(self.rtdata("pys_dyntype_bigint"), "dyntype")).v, wide, fits)
+        self.place(wide)
+        msg = self.concat([Val(self.sconst("cannot fit '"), "str"), self.dyn_type_name(v), Val(self.sconst("' into an index-sized integer"), "str")])
+        self.raise_("OverflowError", msg.v)
+        self.place(fits)
+    return c
+
+
+def repeat_counts(self, a: Val, b: Val, inplace: bool) -> list[Val]:
+    # a * b where no class's method took it: CPython's sequence_repeat, whose count is the other
+    # operand's __index__() where one operand is a str, a list or a tuple and the other an object
+    # (one with no __index__ stays as it is, for the runtime's TypeError). In place only the right
+    # operand counts: an object on the left has sequence methods but no repeat, and so raises
+    # (PyNumber_InPlaceMultiply)
+    left = self.label()
+    other = self.label()
+    end = self.label()
+    pa = Ins("phi", DYN, "")
+    pb = Ins("phi", DYN, "")
+    obj = Val(str(DK_OBJ), "int")
+    self.cbr(self.scalar("and", [Val(dyn_sequence(self, a), "bool"), self.num_cmp("==", Val(self.mload("int", self.dyn_typeof(b)), "int"), obj)]), left, other)
+    self.place(left)
+    nb = repeat_count(self, b)
+    self.incoming(pa, a.v, self.cur)
+    self.incoming(pb, nb.v, self.cur)
+    self.br(end)
+    self.place(other)
+    if not inplace:
+        right = self.label()
+        rest = self.label()
+        self.cbr(self.scalar("and", [Val(dyn_sequence(self, b), "bool"), self.num_cmp("==", Val(self.mload("int", self.dyn_typeof(a)), "int"), obj)]), right, rest)
+        self.place(right)
+        na = repeat_count(self, a)
+        self.incoming(pa, na.v, self.cur)
+        self.incoming(pb, b.v, self.cur)
+        self.br(end)
+        self.place(rest)
+    self.incoming(pa, a.v, self.cur)
+    self.incoming(pb, b.v, self.cur)
+    self.br(end)
+    self.place(end)
+    return [Val(self.phi(pa), DYN), Val(self.phi(pb), DYN)]
+
+
 def gen_dyn_slice(self, o: Val, bs: list[Node]) -> Val:
     gen_dyn_object_only(self, "a slice", [o])
     # o[lo:hi:st] for a dyn o, bs its bounds and step (omit nodes where omitted, no step where no
@@ -5165,6 +5251,14 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
             r = self.expr(mk("call", "", line, [mk("attr", key[5 : key.rfind(".")], line, [xn])] + an), "")
     elif key == "callable":
         r = Val("true", "bool")
+    elif key == "slice" and x.t == BYTEARRAYC:
+        # a bytearray's slice: lib/_pystachy_bytearray.py's _getslice, of its bounds converted as
+        # CPython's PySlice_Unpack converts them: the step first (a zero step's ValueError before
+        # either bound), then start and stop, None where one was left out
+        st = written_bound(self, args[2], False)
+        lo = written_bound(self, args[0], True)
+        hi = written_bound(self, args[1], True)
+        r = self.protocol(x, "_getslice", [lo, hi, st])
     elif key == "slice":
         self.raise_("TypeError", self.sconst(f"slicing an object is not supported: {short(x.t)}.__getitem__ would take a slice object, which Pystachy does not have"))
         return
@@ -6222,7 +6316,10 @@ def gen_dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
         fn = "pys_dyn_binop" if key.startswith("op") else "pys_dyn_inplace"
         if promote:
             fn = "pys_dyn_binop_promote" if key.startswith("op") else "pys_dyn_inplace_promote"
-        self.ret_(Val(self.rt(fn, "ptr", [f"ptr {o.v}", f"ptr {ps[1].v}", f"i64 {n}"]), DYN))
+        operands = [o, ps[1]]
+        if n == str(BINOPS["*"]) and any("__index__" in self.classes[c].methods for c in self.dynclasses):
+            operands = repeat_counts(self, o, ps[1], key.startswith("iop"))
+        self.ret_(Val(self.rt(fn, "ptr", [f"ptr {operands[0].v}", f"ptr {operands[1].v}", f"i64 {n}"]), DYN))
     elif key.startswith("un"):
         self.ret_(Val(self.rt("pys_dyn_unary_promote" if promote else "pys_dyn_unary", "ptr", [f"ptr {o.v}", f"i64 {key[2:]}"]), DYN))
     elif key == "round" or key == "roundn":
