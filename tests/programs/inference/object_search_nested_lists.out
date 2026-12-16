@@ -1,0 +1,27 @@
+True False 1 1
+[[1]]
+False 0
+True 1
+True 1
+False 0
+False 0
+False 0
+False 0
+False 0
+True 1
+True 1
+True 2
+ValueError [9] is not in list
+ValueError list.remove(x): x not in list
+True 1 1
+[[1], [1, 2, 3]]
+eq [1] 2
+False []
+eq [4] 2
+ValueError list.remove(x): x not in list
+[]
+True False False
+True True 1 1
+False 0 False
+[True, False, False] [1, 0, 0]
+[exit 0]

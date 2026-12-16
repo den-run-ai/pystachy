@@ -143,8 +143,9 @@ applies. Bytes case methods remain ASCII-only.
   A stored `dict.keys()` or `dict.items()` view also has list storage, but CPython hashes
   the key. When the container might be a view (including a parameter or a reassigned
   variable), membership still raises `TypeError` for a class instance, a list, or a tuple
-  containing one or more than 64 boxed values. Other list item types (including classes,
-  bytes and nested lists) and direct tests of `d.keys()` or `d.items()` still convert the
+  containing one or more than 64 boxed values. Lists of `list[int]` items compare each item
+  with the value in all four operations. Other list item types (including classes, bytes
+  and other nested lists) and direct tests of `d.keys()` or `d.items()` still convert the
   value to the item type and may raise `TypeError` instead of comparing it
   ([deviation](../../tests/deviations/object_search_other_items.py)).
 - **Set order differs.** String hashes are not CPython's randomized hashes;

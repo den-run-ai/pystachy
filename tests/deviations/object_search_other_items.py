@@ -1,8 +1,8 @@
 # Documented deviation (docs/language/compatibility.md#containers-and-evaluation-order).
-# Searches of lists of classes and nested lists, and direct tests of dict keys,
-# still convert an object to the item type. A stored keys view may need a hash,
-# so its membership test still refuses objects and lists. CPython prints True 1,
-# False, True, False, False, TypeError, False and 1.
+# Searches of lists of classes, and direct tests of dict keys, still convert an
+# object to the item type. A stored keys view may need a hash, so its membership
+# test still refuses objects and lists. CPython prints True 1, False, False, False
+# and TypeError.
 
 
 class C:
@@ -27,12 +27,6 @@ try:
     print(two in cs)
 except TypeError as e:
     print("TypeError", e)
-inner: object = [1, 2]
-lists = [[0], [1, 2]]
-try:
-    print(inner in lists)
-except TypeError as e:
-    print("TypeError", e)
 d = {1: "a"}
 a: object = "a"
 try:
@@ -50,11 +44,3 @@ try:
     print(u in ks)
 except TypeError as e:
     print("TypeError", e)
-nested: list[int | list[int]] = [1, [2]]
-word: object = "w"
-try:
-    print(word in nested)
-except TypeError as e:
-    print("TypeError", e)
-one: object = 1
-print(nested.count(one))
