@@ -2,6 +2,7 @@
 
 import argparse
 import io
+import struct
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
@@ -60,6 +61,35 @@ BRIDGE = """(module
       (i32.const 0))
     (local.get $status)))"""
 
+# runtime.c's tracebacks read the guest's stack, which wasmtime-py 51 gives no host function.
+# A trap's backtrace holds every activation's frames, so the host traps in this module, called
+# from its trace import, and keeps the frames of the module that compile() names PROGRAM. Wasmtime
+# keeps a backtrace's innermost 20 frames, and its C API cannot raise that: a stack that fills
+# them may be deeper, so its report is the last line alone rather than a traceback without its
+# outer frames.
+TRAPPER = '(module $pystachy.trapper (func (export "trap") unreachable))'
+PROGRAM = "pystachy.program"
+BACKTRACE_FRAMES = 20
+
+
+def leb(value: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte = value & 127
+        value >>= 7
+        out.append(byte | (128 if value else 0))
+        if not value:
+            return bytes(out)
+
+
+def named(binary: bytes, name: str) -> bytes:
+    # binary with a name section that names only the module, after its other sections; the code's
+    # offsets do not move
+    text = name.encode()
+    module = leb(len(text)) + text
+    body = leb(4) + b"name" + b"\0" + leb(len(module)) + module
+    return binary + b"\0" + leb(len(body)) + body
+
 
 def u32(reader: io.BytesIO) -> int:
     value = 0
@@ -79,25 +109,31 @@ class Program:
     data_size: int | None
     relocs: tuple[int, ...]
     has_handlers: bool
+    lines: bytes = b""     # its pystachy.lines section (tir_wasm.py), where it has one and is PROGRAM
 
 
-def metadata(binary: bytes) -> tuple[int | None, tuple[int, ...], bool]:
-    # Module() already validated the core binary. wasmtime-py 51 does not expose
-    # custom sections. Read only our own section bodies, skipping code and data.
+def metadata(binary: bytes) -> tuple[int | None, tuple[int, ...], bool, bytes, bool]:
+    # The data, relocations and handlers a directly emitted program asks for, its line table and
+    # whether it has a name section. Module.validate() already checked the core binary.
+    # wasmtime-py 51 does not expose custom sections. Read only our own section bodies, skipping
+    # code and data.
     stream = io.BytesIO(binary)
     stream.seek(8)
     sections = {}
+    has_names = False
     while kind := stream.read(1):
         end = u32(stream) + stream.tell()
         if kind == b"\0":
             name = stream.read(u32(stream))
-            if name in {b"pystachy.data", b"pystachy.reloc", b"pystachy.eh"}:
+            has_names |= name == b"name"
+            if name in {b"pystachy.data", b"pystachy.reloc", b"pystachy.eh", b"pystachy.lines"}:
                 if name in sections:
                     raise ValueError(f"duplicate section {name!r}")
                 sections[name] = io.BytesIO(stream.read(end - stream.tell()))
         stream.seek(end)
+    lines = sections[b"pystachy.lines"].getvalue() if b"pystachy.lines" in sections else b""
     if b"pystachy.data" not in sections:
-        return None, (), False
+        return None, (), False, lines, has_names
     data_size = u32(sections[b"pystachy.data"])
     relocs = []
     if reloc := sections.get(b"pystachy.reloc"):
@@ -106,7 +142,7 @@ def metadata(binary: bytes) -> tuple[int | None, tuple[int, ...], bool]:
             if offset + 4 > data_size:
                 raise ValueError("relocation outside Pystachy data")
             relocs.append(offset)
-    return data_size, tuple(relocs), b"pystachy.eh" in sections
+    return data_size, tuple(relocs), b"pystachy.eh" in sections, lines, has_names
 
 
 def install_tools(linker: wt.Linker, tools: Mapping[str, Callable[[str], str]]) -> None:
@@ -153,7 +189,8 @@ def install_tools(linker: wt.Linker, tools: Mapping[str, Callable[[str], str]]) 
 
 
 class Runner:
-    def __init__(self, runtime: Path = DEFAULT_RUNTIME, *, max_wasm_stack: int | None = None):
+    def __init__(self, runtime: Path = DEFAULT_RUNTIME, *, max_wasm_stack: int | None = None,
+                 tracebacks: bool = True):
         config = wt.Config()
         if max_wasm_stack is not None:
             # Engine creation requires 0 < max_wasm_stack <= async_stack_size.
@@ -169,12 +206,19 @@ class Runner:
         self.dispatchers = []
         self.catchable_runtime = False
         self.bridge = None
+        self.trapper = None
+        self.tracebacks = tracebacks
 
     def compile(self, binary: bytes) -> Program:
         if binary[:4] != b"\0asm":
             raise ValueError("expected a compiled Wasm binary")
-        module = wt.Module(self.engine, binary)
-        return Program(module, *metadata(binary))
+        wt.Module.validate(self.engine, binary)
+        data_size, relocs, has_handlers, lines, has_names = metadata(binary)
+        if self.tracebacks and lines and not has_names:
+            binary = named(binary, PROGRAM)   # (so that its frames can be told from the runtime's)
+        else:
+            lines = b""
+        return Program(wt.Module(self.engine, binary), data_size, relocs, has_handlers, lines)
 
     def run(self, program: Program, *, tools: Mapping[str, Callable[[str], str]] | None = None,
             args: Sequence[str] = ("program",), env: Mapping[str, str] | None = None,
@@ -215,12 +259,7 @@ class Runner:
             linker.define_func("wasi_snapshot_preview1", "proc_exit", wt.FuncType([wt.ValType.i32()], []), proc_exit)
             linker.allow_shadowing = False
             install_tools(linker, tools or {})
-            # runtime.c's tracebacks ask the host for the engine's stack, which wasmtime-py does not
-            # give a host function: an uncaught error shows its last line alone
-            i32 = wt.ValType.i32()
-            linker.define_func("pystachy", "trace", wt.FuncType([], []), lambda: None)
-            linker.define_func("pystachy", "frames", wt.FuncType([i32] * 3, [i32]), lambda *_: 0)
-            linker.define_func("pystachy", "lines", wt.FuncType([i32] * 2, [i32]), lambda *_: 0)
+            self.install_trace(store, linker, program.lines)
             try:
                 if program.data_size is None:
                     command = linker.instantiate(store, program.module)
@@ -229,6 +268,54 @@ class Runner:
                 return self._run_direct(store, linker, program)
             except GuestExit as exit_status:
                 return exit_status.args[0]
+
+    def install_trace(self, store, linker, lines):
+        # runtime.c's tracebacks, as link.mjs's traceImports gives them: trace keeps the stack of a
+        # raise, frames gives the kept one's or the current stack's program frames, innermost first,
+        # each as its call's offset in the program's module, and lines copies the program's
+        # pystachy.lines. Without that section (or with tracebacks=False) the report is the last line
+        # alone, and a raise costs nothing more; with it, keeping a stack costs a raise about 35 µs.
+        i32 = wt.ValType.i32()
+        kept = None
+        if lines:
+            if self.trapper is None:
+                self.trapper = wt.Module(self.engine, TRAPPER)
+            trap = wt.Instance(store, self.trapper, []).exports(store)["trap"]
+
+        def stack():   # (the trap, whose frames are read only for a report)
+            try:
+                trap(store)
+            except wt.Trap as trapped:
+                return trapped
+            raise RuntimeError("the trapper returned")
+
+        def offsets(trapped):
+            found = trapped.frames
+            if len(found) >= BACKTRACE_FRAMES:
+                return []
+            return [frame.module_offset for frame in found if frame.module_name == PROGRAM]
+
+        def trace():
+            nonlocal kept
+            if lines:
+                kept = stack()
+
+        def frames(caller, from_kept, at, most):
+            if not lines:
+                return 0
+            found = offsets(kept if from_kept and kept is not None else stack())[:most & U32_MAX]
+            if found:
+                caller["memory"].write(caller, struct.pack(f"<{len(found)}I", *found), at & U32_MAX)
+            return len(found)
+
+        def copy(caller, to, size):
+            if lines and to and size & U32_MAX == len(lines):
+                caller["memory"].write(caller, lines, to & U32_MAX)
+            return len(lines)
+
+        linker.define_func("pystachy", "trace", wt.FuncType([], []), trace)
+        linker.define_func("pystachy", "frames", wt.FuncType([i32] * 3, [i32]), frames, access_caller=True)
+        linker.define_func("pystachy", "lines", wt.FuncType([i32] * 2, [i32]), copy, access_caller=True)
 
     def _run_direct(self, store, linker, program):
         if self.runtime is None:

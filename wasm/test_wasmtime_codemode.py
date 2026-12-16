@@ -1,12 +1,54 @@
 """End-to-end Wasmtime host tests using the built native emitter and WASI runtime."""
 
 import os
+import re
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 from wasm.run_wasmtime import Runner
+
+
+# tests/run.sh's untraced(): recordings keep an uncaught error's last line alone
+TRACEBACK = re.compile(rb"^Traceback \(most recent call last\):\n(?:  .*\n)*", re.MULTILINE)
+
+# wasm/test_codemode.mjs's traced program, whose uncaught errors run.mjs reports with CPython's
+# tracebacks
+TRACED = """import sys
+
+
+def divide(a: int, b: int, c: int) -> int:
+    x = a // b
+    y = a // c
+    return x + y
+
+
+def lookup(d: dict[str, int], k: str) -> int:
+    return d[k]
+
+
+def down(n: int) -> int:
+    return down(n + 1) + 1
+
+
+def chain(k: str) -> int:
+    try:
+        return lookup({"a": 1}, k)
+    finally:
+        print("finally")
+
+
+if sys.argv[1] == "divide":
+    print(divide(6, 2, 3))
+    print(divide(6, 2, 0))
+elif sys.argv[1] == "lookup":
+    print(lookup({"a": 1}, "b"))
+elif sys.argv[1] == "down":
+    print(down(0))
+else:
+    print(chain("b"))
+"""
 
 
 class CodeModeTests(unittest.TestCase):
@@ -67,4 +109,37 @@ except ValueError:
                     if source.stem == "lib_atexit":
                         expected = (b"Exception ignored in atexit callback:\nSystemExit: 3\n"
                                     b"Exception ignored in atexit callback:\n" + expected)
-                    self.assertEqual(err.read_bytes(), expected)
+                    self.assertEqual(TRACEBACK.sub(b"", err.read_bytes()), expected)
+
+    def test_tracebacks(self):
+        # Each frame from a trap's backtrace and the module's pystachy.lines, without source lines
+        # (no directory mounts). Wasmtime keeps 20 frames: the recursion's report is its last line.
+        cases = {
+            "divide": ("5\n", [(27, "<module>"), (6, "divide")], "ZeroDivisionError: integer division or modulo by zero"),
+            "lookup": ("", [(29, "<module>"), (11, "lookup")], "KeyError: 'b'"),
+            "down": ("", [], "RecursionError: maximum recursion depth exceeded"),
+            "chain": ("finally\n", [(33, "<module>"), (20, "chain"), (11, "lookup")], "KeyError: 'b'"),
+        }
+        plain = TRACED.replace("    try:\n", '    if k == "":\n').replace("    finally:\n", "    else:\n")
+        runtime = Path(os.environ.get("WASM_RUNTIME", "build/wasm")) / "runtime.wasm"
+        traced, untraced = Runner(runtime), Runner(runtime, tracebacks=False)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            out, err = root / "out", root / "err"
+            for name, text in (("try", TRACED), ("plain", plain)):
+                source, binary = root / f"{name}.py", root / f"{name}.wasm"
+                source.write_text(text, encoding="utf-8")
+                subprocess.run(["wasm/build.sh", "direct", source, binary], check=True,
+                               env={**os.environ, "WASM_EH": "standard"})
+                for runner in (traced, untraced):
+                    program = runner.compile(binary.read_bytes())
+                    for arg, (printed, frames, last) in cases.items():
+                        if name == "plain" and arg == "chain":
+                            continue
+                        with self.subTest(program=name, case=arg, tracebacks=runner.tracebacks):
+                            self.assertEqual(runner.run(program, args=("program", arg), stdout=out, stderr=err), 1)
+                            self.assertEqual(out.read_text(), printed)
+                            expected = ["Traceback (most recent call last):"] if frames and runner.tracebacks else []
+                            for line, function in frames if runner.tracebacks else []:
+                                expected.append(f'  File "{source}", line {line}, in {function}')
+                            self.assertEqual(err.read_text(), "\n".join([*expected, last, ""]))
