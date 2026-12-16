@@ -18,6 +18,9 @@ class LLVMFunctionState:
         self.vtuples: dict[str, bool] = {}
         self.vslots: dict[str, str] = {}
         self.vaggs: dict[str, str] = {}
+        # Slots packed from str constants (slot.pack of an @s. symbol), whose str == str
+        # calls go through pys.streq
+        self.strconsts: dict[str, bool] = {}
 
 
 class LLVMState:
@@ -36,6 +39,8 @@ class LLVMState:
         self.entries = False
         self.resumes_counted = False
         self.coros = False
+        # Whether a str == str call against a str constant used the pys.streq helper.
+        self.streq = False
         # Module-wide TBAA numbers, by "<class> <index>" of the class that lays
         # out the field, and whether each class's members all have known sizes.
         self.tbaa: dict[str, int] = {}
