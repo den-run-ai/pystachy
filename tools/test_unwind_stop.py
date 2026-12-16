@@ -9,7 +9,8 @@ end, reports its line alone. A preloaded library that serves the runtime's _Unwi
 and _Unwind_GetLanguageSpecificData stands in for the other ends a walk can come to: libgcc gives
 up (its result, without a walk, or an LSDA that pys_personality cannot read), or the walk reaches
 the stack's end past a handler (a walk that no landing pad takes), which a second walk finds, also
-where the walk's result is lost, as AArch64's libgcc 14 loses it (GCC PR target/114843).
+where the walk's result is lost, as AArch64's libgcc 14 loses it (GCC PR target/114843). A report
+gives the reason that the walk's end implies, and the result where that differs.
 """
 from __future__ import annotations
 
@@ -48,8 +49,10 @@ except ValueError:
     print("not here")
 raise ValueError("nothing catches " + sys.argv[1])
 '''
+RETURNED = r"(?P<returned>; _Unwind_ForcedUnwind returned -?\d+)?"
+LOST = platform.machine() in ('aarch64', 'arm64')   # (libgcc 14 there returns no reason: GCC PR target/114843)
 STOPPED = re.compile(
-    r"pystachy: internal error: an exception's unwinding stopped short \(reason 5\) at 0x[0-9a-f]+ \((?P<at>[^)]*)\), "
+    r"pystachy: internal error: an exception's unwinding stopped short \(reason 5" + RETURNED + r"\) at 0x[0-9a-f]+ \((?P<at>[^)]*)\), "
     r"CFA 0x[0-9a-f]+; a second walk \(reason 5\) stopped after \d+ frames at 0x[0-9a-f]+ \((?P<again>[^)]*)\), "
     r"the caller of 0x[0-9a-f]+ \([^)]*\) \(#1924\)")
 
@@ -118,7 +121,7 @@ PASSED = re.compile(
     r"pystachy: internal error: an exception's unwinding reached the stack's end after \d+ frames, past a handler: "
     r"a second walk finds a landing pad for it \d+ frames in, at 0x[0-9a-f]+ \((?P<at>[^)]*)\), CFA 0x[0-9a-f]+ \(#1924\)")
 FAILED = re.compile(
-    r"pystachy: internal error: an exception's unwinding failed \(reason 2\) (?:at its first frame|after \d+ frames, the last at "
+    r"pystachy: internal error: an exception's unwinding failed \(reason 2" + RETURNED + r"\) (?:at its first frame|after \d+ frames, the last at "
     r"(?P<last>0x[0-9a-f]+) \([^)]*\))(?:; pys_personality could not read the LSDA of the frame at (?P<bad>0x[0-9a-f]+) "
     r"\([^)]*\) \(runtime\.c:\d+\))?; a second walk \(reason 5\) stopped after \d+ frames at the stack's end, the caller of "
     + PLACE + r" \(#1924\)")
@@ -160,21 +163,14 @@ class UnwindStopTests(unittest.TestCase):
             found += [directory / name for directory in directories if (directory / name).is_file()][:1]
         return found
 
-    def through(self, name, flags):
+    def through(self, name, flags, preload=None, **extra):
         library = self.directory / f'lib{name}.so'
         (self.directory / 'raise.c').write_text(LIBRARY)
         subprocess.run([self.tool('clang'), '-shared', '-fPIC', '-O0', *flags, str(self.directory / 'raise.c'),
                         '-o', str(library)], capture_output=True, check=True, timeout=120)
-        return self.run_program(name, PROGRAM.format(library=str(library))), library
+        return self.run_program(name, PROGRAM.format(library=str(library)), preload=preload, **extra), library
 
-    def test_a_try_catches_what_a_library_with_unwind_tables_raises(self):
-        self.tool('lli')
-        result, _ = self.through('tables', [])
-        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, 'caught raised in C\n', ''))
-
-    def test_an_unwinding_stopped_in_a_frame_without_unwind_tables_names_it(self):
-        self.tool('lli')
-        result, library = self.through('notables', ['-fno-asynchronous-unwind-tables', '-fno-unwind-tables'])
+    def stopped_in(self, result, library):
         # the try is past the frame that cannot be unwound: the program ends as though nothing caught it
         self.assertEqual((result.returncode, result.stdout), (1, ''), result.stderr)
         lines = result.stderr.splitlines()
@@ -186,6 +182,25 @@ class UnwindStopTests(unittest.TestCase):
         for where in (stopped['at'], stopped['again']):
             self.assertRegex(where, '^' + re.escape(str(library)) + r'\+0x[0-9a-f]+$')
         self.assertEqual(lines[1], 'ValueError: raised in C')
+        return stopped
+
+    def test_a_try_catches_what_a_library_with_unwind_tables_raises(self):
+        self.tool('lli')
+        result, _ = self.through('tables', [])
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, 'caught raised in C\n', ''))
+
+    def test_an_unwinding_stopped_in_a_frame_without_unwind_tables_names_it(self):
+        self.tool('lli')
+        stopped = self.stopped_in(*self.through('notables', ['-fno-asynchronous-unwind-tables', '-fno-unwind-tables']))
+        if not LOST:
+            self.assertIsNone(stopped['returned'], stopped[0])
+
+    def test_an_unwinding_stopped_whose_result_is_lost_gives_the_reason_its_end_implies(self):
+        # (as AArch64's libgcc 14 returns the low half of the exception's address)
+        self.tool('lli')
+        stopped = self.stopped_in(*self.through('notables', ['-fno-asynchronous-unwind-tables', '-fno-unwind-tables'],
+                                                preload=self.shim(), UW_RESULT='-909967152', UW_WALK='1'))
+        self.assertEqual(stopped['returned'], '; _Unwind_ForcedUnwind returned -909967152', stopped[0])
 
     def test_an_exception_that_nothing_catches_reports_its_line_alone(self):
         self.tool('lli')
@@ -250,6 +265,19 @@ class UnwindStopTests(unittest.TestCase):
         self.assertIsNotNone(failed, lines[0])
         self.assertIn('at its first frame', lines[0])
         self.assertIsNone(failed['bad'], lines[0])
+        self.assertIsNone(failed['returned'], lines[0])
+        self.assertEqual(lines[1], 'ValueError: caught here')
+
+    def test_a_walk_that_fails_whose_result_is_lost_gives_the_reason_its_end_implies(self):
+        self.tool('lli')
+        result = self.run_program('caught', CAUGHT, 'here', preload=self.shim(), UW_RESULT='-274464560')
+        self.assertEqual((result.returncode, result.stdout), (1, ''), result.stderr)
+        lines = result.stderr.splitlines()
+        self.assertEqual(len(lines), 2, result.stderr)
+        failed = FAILED.fullmatch(lines[0])
+        self.assertIsNotNone(failed, lines[0])
+        self.assertEqual(failed['returned'], '; _Unwind_ForcedUnwind returned -274464560', lines[0])
+        self.assertIn('at its first frame', lines[0])
         self.assertEqual(lines[1], 'ValueError: caught here')
 
     def test_a_walk_whose_result_is_lost_is_known_by_its_end(self):
@@ -280,6 +308,8 @@ class UnwindStopTests(unittest.TestCase):
         # libgcc calls the stop function and then the personality routine for each frame: the walk
         # gave up at the last frame it passed
         self.assertEqual(failed['bad'], failed['last'], lines[0])
+        if not LOST:
+            self.assertIsNone(failed['returned'], lines[0])
         self.assertEqual(lines[1], 'ValueError: caught here')
 
     def test_handlers_that_raise_again_leave_an_uncaught_exception_its_line(self):
