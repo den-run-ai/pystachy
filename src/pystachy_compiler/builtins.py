@@ -853,11 +853,11 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             # A local class object can shadow a class. Read the whole tuple in order here,
             # before isinst_reads could read a global class in its place.
             return class_tuple_isinst(self, v, args[1], self.knownobj(args[0]))
+        if self.is_iface(unopt(v.t)):
+            return self.iface_isinst(v, args[1])  # (by its object's class: interfaces.py)
         self.isinst_reads(args[1])
         if v.t == "dyn":
             return self.dyn_isinst(v, args[1])  # (by its box's type: dynamic.py)
-        if self.is_iface(unopt(v.t)):
-            return self.iface_isinst(v, args[1])  # (by its object's class: interfaces.py)
         if (v.t == "exc" or (v.t in self.classes and self.classes[v.t].exc != "")) and self.exc_classes(args[1]):
             return self.exc_isinst(v, args[1])
         if v.t == "opt[exc]" and self.exc_classes(args[1]):

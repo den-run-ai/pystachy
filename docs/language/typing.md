@@ -1218,10 +1218,13 @@ operation for its implementation.
   method, then the other operand's reflected one, then identity, where a class defines no
   `__eq__` (a protocol's value on the other side is its object in turn);
 - `hash()` is the object's, also inside a tuple, with CPython's `TypeError` for an
-  unhashable class;
-- `isinstance(x, C)` with classes of the program (or a tuple of them), not a local or parameter
-  that holds one, tests the object's class, and narrows a local, a parameter or an attribute to
-  `C` where it holds, as an `if` or an early `return` narrows a union ([test](../../tests/programs/classes/protocol_narrowing.py)).
+  unhashable class. For a list, dict or mutable set, [calling `p.__hash__()`](../../tests/programs/classes/protocol_explicit_hash.py)
+  raises `TypeError` because the attribute is `None`.
+- `isinstance(x, C)` with classes of the program (or a tuple of them) tests the object's
+  class. Naming one class narrows a local, a parameter or an attribute to `C` where the
+  test holds ([test](../../tests/programs/classes/protocol_narrowing.py)). A single
+  [local or parameter](../../tests/programs/classes/protocol_isinstance_local.py)
+  of type `type[C]` tests the class it holds at run time without narrowing `x`.
 
 A value that is `None` stays `None`, and each operation then is `None`'s. Any two
 implementations may meet at run time, so `==` and `!=` are compiled for each pair of them, as
