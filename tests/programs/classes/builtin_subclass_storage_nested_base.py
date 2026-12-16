@@ -22,4 +22,5 @@ t = Table()
 t["a"] = [1, 2]
 r = Rows()
 r.append([3])
-print(t, len(r), r[0], len(held), type(held[1]).__name__)
+r2 = Rows([[4]])
+print(t, len(r), r[0], r2, len(held), type(held[1]).__name__)
