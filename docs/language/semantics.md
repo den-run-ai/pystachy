@@ -61,17 +61,22 @@ Tuple lengths and known subject types select branches during compilation. Datacl
 positional fields follow generated `__match_args__`, including `init=False`, `kw_only`
 and `match_args=False`; keywords can select initialized plain fields. Field values are
 obtained before their subpatterns run, so an equality callback cannot change a later
-field's already selected value. Captures retain their concrete storage; the lowering
+field's already selected value. A class that is not a dataclass matches the same way when it
+has no base class, no subclasses and no attribute hooks: positional subpatterns follow its
+`__match_args__`, a literal tuple of attribute names, and keywords select attributes that every
+object of it has ([test](../../tests/programs/language/match_plain_class.py)). Captures retain their concrete storage; the lowering
 uses ordinary assignments and branches, without a runtime pattern matcher. Where a case's
 test is true its captures are bound, so its guard and body read them without an
 unbound-local check.
 
-Mapping patterns, complex literals, arbitrary class patterns, dataclass hierarchies, custom
-`__match_args__` and classes with attribute hooks (also `__getattr__`) remain unsupported; the
+Mapping patterns, complex literals, class patterns of a class hierarchy, a class template or a
+class with a base, a dataclass's custom `__match_args__`, another class's `__match_args__` that is
+no literal tuple of names, and classes with attribute hooks (also `__getattr__`) remain unsupported; the
 error names the statement's first such pattern.
-A class body rejects a `match` statement as it rejects an `if` statement there. A dataclass
-pattern of a dynamic `Any` subject tests `isinstance()` and reads the fields of the object it
-finds, which keep their types; a union subject is rejected rather than treated as a mismatch.
+A class body rejects a `match` statement as it rejects an `if` statement there. For a dynamic
+`Any` or [`Protocol` subject](../../tests/programs/language/match_protocol_class.py), a class
+pattern tests `isinstance()` and reads the typed fields of the object it finds. A union
+subject or a pattern naming a protocol as its class is rejected.
 A sequence pattern decides a fixed tuple's length during compilation and tests a list's, a
 runtime-length tuple's or a `range`'s where the match runs. `*rest` captures a new list of the items between
 those before and after it, and `*_` captures nothing. A dict, set, string, bytes or scalar subject,
