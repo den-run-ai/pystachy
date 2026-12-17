@@ -4621,7 +4621,7 @@ class TypeAlias(SymbolNode):
         self._is_recursive: bool | None = None
         self.eager = eager
         self.python_3_12_type_alias = python_3_12_type_alias
-        self.tvar_tuple_index = None
+        self.tvar_tuple_index: int | None = None
         # This plays the same role as TypeInfo.default_depends attribute.
         self.default_depends: dict[str, set[TypeAlias | TypeInfo]] = {}
         for i, t in enumerate(alias_tvars):
