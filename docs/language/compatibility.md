@@ -948,7 +948,8 @@ See [user exception classes](semantics.md#user-exception-classes) and
 ### Builtins
 
 - **Iterator wrappers:** nested `enumerate`, `zip` or `reversed` wrappers; `zip(strict=...)`.
-  Materialize the inner iterator first. `reversed(range(...))` works.
+  Materialize the inner iterator first. `reversed(range(...))` works, and so does
+  `enumerate(zip(...))` in a `for` loop or a comprehension.
 - **Ranges:** ordering, attribute assignment, non-int/bool membership, non-int indexing /
   `index` / `count`, equality with optional nonranges, `dir` and `vars`.
 - **Sentinels:** `object()` arguments, attribute assignment, equality with user/exception
