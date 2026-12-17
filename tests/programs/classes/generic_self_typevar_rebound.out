@@ -1,0 +1,6 @@
+1 d0 str
+2 d1 str
+1 0 int
+2 1 int
+d2 str 2 int
+[exit 0]

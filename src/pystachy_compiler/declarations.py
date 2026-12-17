@@ -1679,6 +1679,13 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
         self.err(f"unsupported decorator @{deco}")
     if cls != "" and len(ps) == 0 and f.deco != "staticmethod":
         self.err(f"method '{d.s}' of class '{cls}' must take {'cls' if f.deco != '' else 'self'} as its first parameter")
+    if cls in self.tparams and f.deco == "" and not f.prop and f.acc == "":
+        for i in range(len(held)):
+            # def query(self, xs) -> T, of generic class cls's own T: tv_self
+            r = self.parse_expr(anns[i].s) if anns[i].kind == "str" else anns[i]
+            if held[i] is d and r.kind == "name" and r.s in self.tparams[cls]:
+                f.tvself = cls
+                f.tvselfpos = self.tparams[cls].index(r.s)
     tv = self.typevar_in([p.kids[0] for p in ps] + [d.kids[1]], tvs)
     if tv != "" and (cls == "" or tok):
         # def f(x: T) with T = TypeVar("T"): what mentions a TypeVar is left unannotated, as in
@@ -1983,6 +1990,20 @@ def gen_tv_bound(self, f: FnInfo, ts: list[str]) -> str:
             if x != "" and not x.startswith("~"):
                 return x
             c = self.classes[c].base
+    return ""
+
+def gen_tv_self(self, f: FnInfo, ts: list[str]) -> str:
+    # what a method of generic class G that returns G's own type variable (f.tvself: declare_fn)
+    # returns for a receiver of type ts[0]: X, where the receiver's class derives from
+    # G[..., X, ...] (class V(G[X]), also through generic bases that pass their type variables
+    # on: tv_through), else "" (its return statements decide, as for any method without a
+    # return annotation)
+    c = unopt(ts[0]) if f.tvself != "" and len(ts) > 0 else ""
+    while c in self.classes:
+        x = self.tv_through(c, f.tvself, f.tvselfpos)
+        if x != "" and not x.startswith("~"):
+            return x
+        c = self.classes[c].base
     return ""
 
 def gen_tv_through(self, c: str, g: str, k: int) -> str:

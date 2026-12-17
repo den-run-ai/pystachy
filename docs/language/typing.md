@@ -1962,6 +1962,24 @@ also with an `__init__` of its own that names none of its type variables; one wh
 names them is a class template
 ([error test](../../tests/errors/generics/generic_implicit_init.py)).
 
+A method of such a class that returns the class's own type variable, `def query_types(self,
+types: Iterable[Type]) -> T`, returns what its return statements give, as a method without a
+return annotation does. Where it calls itself before a return statement does, as a visitor's
+helpers do through `accept()`, the call returns what the receiver's class binds `T` to:
+`list[int]` for `class Collect(TypeQuery[list[int]])`, through each generic base in turn
+([visitor](../../tests/programs/classes/generic_visitor_query.py),
+[direct](../../tests/programs/classes/generic_self_typevar_recursive.py),
+[positions](../../tests/programs/classes/generic_self_typevar_positions.py)). The method's
+returns then give that type as an annotation would, each subclass its own
+([forwarded](../../tests/programs/classes/generic_self_typevar_forwarded.py),
+[optional and union bindings](../../tests/programs/classes/generic_self_typevar_optional.py)).
+A class that binds one type and returns another is compiled again returning what it returns,
+and a later return of another type joins the first
+([rebound](../../tests/programs/classes/generic_self_typevar_rebound.py),
+[later return](../../tests/programs/classes/generic_self_typevar_later_return.py)). An object of the generic
+class itself binds nothing, so such a method needs a return statement before it calls itself
+([error test](../../tests/errors/classes/generic_self_typevar_unbound.py)).
+
 Function and class specializations share a limit of 4,096 per compilation. Additional
 nesting and size limits are listed in [compatibility](compatibility.md#templates-and-empty-containers).
 
