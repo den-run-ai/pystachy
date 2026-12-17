@@ -112,6 +112,9 @@ RETAINED = {
     "ir.TMPNAMES": "process-lifetime memo of %t<n> value names; entry n is always '%t<n>'",
     "ir.LABELNAMES": "process-lifetime memo of L<n> block labels; entry n is always 'L<n>'",
     "ir.ONENUMS": "process-lifetime memo of single-number lists; entry n is always [n], checked after lowering",
+    # The plain operands of completed functions (#1181): the compiler compares operands by value,
+    # never by identity, and no pass changes one in place (Val.renamed); lowering checks and clears it.
+    "ir.OPERANDS": "memo of plain operands; entry [t][v] is always a Val v of type t with no other fact, checked and cleared after lowering",
     # The IR proofs' key strings, each a pure function of its entry's key like the fragments above.
     "union_state.KEY_VALUES": "process-lifetime memo of proof keys' values; entry k is always k[k.find(':') + 1:]",
     "union_state.CONSTANT_REPS": "process-lifetime memo of a join's constant representatives; entry n is always 'c:' + n",
@@ -182,6 +185,7 @@ WRITERS = {
     "ir.TMPNAMES": {"ir.tmpname"},
     "ir.LABELNAMES": {"ir.labelname"},
     "ir.ONENUMS": {"ir.one_num"},
+    "ir.OPERANDS": {"ir.share_operands", "pipeline.gen_lower_program"},
     "union_state.KEY_VALUES": {"union_state.key_value"},
     "union_state.CONSTANT_REPS": {"union_state.join_rep"},
     "union_state.VALUE_REPS": {"union_state.join_rep"},

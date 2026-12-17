@@ -257,10 +257,9 @@ def share_operands(fn: IFn) -> None:
                     continue
                 if v.t not in OPERANDS:
                     OPERANDS[v.t] = {}
-                byv = OPERANDS[v.t]
-                if v.v not in byv:
-                    byv[v.v] = Val(v.v, v.t)
-                a[j] = byv[v.v]
+                if v.v not in OPERANDS[v.t]:
+                    OPERANDS[v.t][v.v] = Val(v.v, v.t)
+                a[j] = OPERANDS[v.t][v.v]
 
 
 def rename_loops(fn: IFn, names: dict[str, str]) -> None:
