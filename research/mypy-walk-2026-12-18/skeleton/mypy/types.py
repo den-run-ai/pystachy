@@ -4414,13 +4414,7 @@ def is_unannotated_any(t: Type) -> bool:
     return isinstance(t, AnyType) and t.type_of_any == TypeOfAny.unannotated
 
 
-names: Final = globals().copy()
-names.pop("NOT_READY", None)
-deserialize_map: Final = {
-    key: obj.deserialize
-    for key, obj in names.items()
-    if isinstance(obj, type) and issubclass(obj, Type) and obj is not Type
-}
+deserialize_map: Final[dict[str, Callable[[JsonDict], Type]]] = {}
 
 
 def callable_with_ellipsis(any_type: AnyType, ret_type: Type, fallback: Instance) -> CallableType:
