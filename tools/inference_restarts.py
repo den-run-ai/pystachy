@@ -31,7 +31,11 @@ optional-import choices. That final state is what one inference pass must find.
                                     their share of time
   --oracle OUT.json [FILE.py ...]   compile each FILE that restarts once more, in one attempt from
                                     the facts its last attempt compiled with (driver.Facts), and
-                                    compare the IR; exits 1 if one differs or needs more attempts
+                                    compare the IR, or for a FILE rejected after a restart its
+                                    status and messages; both with the IR checked
+                                    (PYSTACHY_IRCHECK=1); exits 1 if one differs, needs more
+                                    attempts or was not compared. --counts FILE.json writes
+                                    the totals, which tests/verify.sh's backout groups record
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -401,11 +405,13 @@ def oracle_one(name, directory, seed):
 
 
 def oracle_file(name, timeout):
-    """Whether NAME, compiled once from the facts its inference ended with, gives the IR that its
-    attempts gave: each compilation by a fresh interpreter, as record_file runs one."""
+    """Whether NAME, compiled once from the facts its inference ended with, gives what its attempts
+    gave: the same IR, or where they rejected it the same status and messages. Each compilation is
+    by a fresh interpreter, as record_file runs one, and checks the IR it builds (PYSTACHY_IRCHECK=1,
+    as tests and verification compile)."""
     with tempfile.TemporaryDirectory() as directory:
         env = {key: value for key, value in os.environ.items() if not key.startswith("PYSTACHY_")}
-        env["PYSTACHY_IRCHECK"] = "0"
+        env["PYSTACHY_IRCHECK"] = "1"
         if (ROOT / name).with_suffix(".path").exists():
             prepared = subprocess.run(["sh", "tests/prepare_path.sh", name, directory], cwd=ROOT,
                                       capture_output=True, text=True)
@@ -426,44 +432,56 @@ def oracle_file(name, timeout):
                 lines = done.stderr.strip().splitlines()
                 return {"status": "crashed", "error": lines[-1] if lines else f"exit {done.returncode}"}
             run = json.loads(done.stdout)
+            run["errors"] = [line for line in done.stderr.splitlines() if ": error: " in line]
             runs.append(run)
-            if not seeded and (run["status"] != 0 or run["attempts"] == 1):
-                # (a program that fails, or that compiles in one attempt, has nothing to compare)
+            if not seeded and run["attempts"] == 1:
+                # (a program that compiles, or is rejected, in one attempt has nothing to compare)
                 return {"status": run["status"], "attempts": run["attempts"]}
             if not seeded:
                 Path(seed).write_text(json.dumps(run["facts"]))
-        if runs[1]["status"] != 0:
-            return {"status": 0, "attempts": runs[0]["attempts"], "seeded_attempts": runs[1]["attempts"],
-                    "seeded_status": runs[1]["status"], "same": False, "facts": runs[0]["facts"]}
-        inferred = Path(directory, "inferred.ll").read_text()
-        seeded_ir = Path(directory, "seeded.ll").read_text()
-    return {"status": 0, "attempts": runs[0]["attempts"], "seeded_attempts": runs[1]["attempts"],
-            "same": inferred == seeded_ir, "facts": runs[0]["facts"]}
+        inferred, again = runs
+        result = {"status": inferred["status"], "attempts": inferred["attempts"],
+                  "seeded_attempts": again["attempts"], "seeded_status": again["status"], "facts": inferred["facts"]}
+        if inferred["status"] != 0:
+            # (rejected after a restart: rejected again from the facts, with the same messages)
+            result["errors"], result["seeded_errors"] = inferred["errors"], again["errors"]
+            result["same"] = again["status"] == inferred["status"] and again["errors"] == inferred["errors"]
+        elif again["status"] != 0:
+            result["same"] = False
+        else:
+            result["same"] = Path(directory, "inferred.ll").read_text() == Path(directory, "seeded.ll").read_text()
+    return result
 
 
-def oracle(out, names, jobs, timeout):
-    """Lines that say which of NAMES compile once, and to the same IR, from their final facts."""
+def oracle(out, names, jobs, timeout, counts=None):
+    """Lines that say which of NAMES compile once, and to the same IR, from their final facts, and
+    which of those rejected after a restart are rejected once from them with the same messages;
+    with COUNTS, a file for the totals."""
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         results = list(pool.map(lambda name: oracle_file(name, timeout), names))
     rec = dict(zip(names, results, strict=True))
     Path(out).write_text(json.dumps(rec, indent=1, sort_keys=True) + "\n")
-    # (a program that restarted and then failed has no seeded compilation to compare; one whose
-    # compilation crashed or timed out was not compared, which fails the oracle)
+    # (one whose compilation crashed or timed out was not compared, which fails the oracle)
     restarted = {name: result for name, result in rec.items() if result.get("attempts", 0) > 1}
-    compared = {name: result for name, result in restarted.items() if result["status"] == 0}
+    compiled = {name: result for name, result in restarted.items() if result["status"] == 0}
+    rejected = {name: result for name, result in restarted.items() if result["status"] != 0}
     unfinished = {name: result for name, result in rec.items() if not isinstance(result["status"], int)}
+    good = [name for name, result in restarted.items() if result["seeded_attempts"] == 1 and result["same"]]
     lines = [f"{len(rec)} programs, {len(restarted)} restarted"]
-    good = [name for name, result in compared.items() if result["seeded_attempts"] == 1 and result["same"]]
-    lines.append(f"{len(good)} of {len(compared)} compile once from their final facts to the same IR")
-    for name, result in sorted(compared.items()):
+    lines.append(f"{len([name for name in good if name in compiled])} of {len(compiled)} compile once from their final facts to the same IR")
+    lines.append(f"{len([name for name in good if name in rejected])} of {len(rejected)} rejected after a restart are "
+                 "rejected once from their final facts with the same messages")
+    for name, result in sorted(restarted.items()):
         if name not in good:
+            what = "IR" if name in compiled else f"status {result['seeded_status']} and messages"
             lines.append(f"  {name}: {result['seeded_attempts']} attempts from its facts, "
-                         f"{'same' if result['same'] else 'different'} IR")
-    lines += [f"  {name}: status {result['status']} after {result['attempts']} attempts, nothing to compare"
-              for name, result in sorted(restarted.items()) if name not in compared]
+                         f"{'same' if result['same'] else 'different'} {what}")
     lines += [f"not compared: {name}: {result['status']} {result.get('error', '')}".rstrip()
               for name, result in sorted(unfinished.items())]
-    return lines, len(good) < len(compared) or len(unfinished) > 0
+    if counts is not None:
+        Path(counts).write_text(json.dumps({"programs": len(rec), "restarted": len(restarted), "rejected": len(rejected),
+                                            "same": len(good), "unfinished": len(unfinished)}) + "\n")
+    return lines, len(good) < len(restarted) or len(unfinished) > 0
 
 
 def main(argv=None):
@@ -474,10 +492,13 @@ def main(argv=None):
     parser.add_argument("--compare", nargs=2, metavar=("BASE.json", "HEAD.json"))
     parser.add_argument("--summary", metavar="REC.json")
     parser.add_argument("--oracle", metavar="OUT.json")
+    parser.add_argument("--counts", metavar="COUNTS.json", help="with --oracle: its totals, as JSON")
     parser.add_argument("--oracle-one", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1))
     parser.add_argument("--timeout", type=int, default=900, help="seconds for each program")
     args = parser.parse_args(argv)
+    if args.counts and not args.oracle:
+        parser.error("--counts needs --oracle")
     # (the compiler recurses for each level of nesting, as driver.main allows)
     sys.setrecursionlimit(driver.MAXNEST * 40)
     if args.one:
@@ -488,7 +509,7 @@ def main(argv=None):
         print(json.dumps(oracle_one(args.program[0], args.program[1], seed)))
         return 0
     if args.oracle:
-        lines, wrong = oracle(args.oracle, args.program or corpus(), args.jobs, args.timeout)
+        lines, wrong = oracle(args.oracle, args.program or corpus(), args.jobs, args.timeout, args.counts)
         print("\n".join(lines))
         return 1 if wrong else 0
     if args.record:

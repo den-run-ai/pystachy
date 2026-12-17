@@ -130,9 +130,11 @@
 #   backout-0..7   tools/compiler_state_backout.py --all, on the cases at positions I modulo
 #                  BACKOUT_SHARDS of the corpus (sample_cases): a function body backed out, an admission
 #                  taken back and a round from mark A each compile as the compiler does, with the same
-#                  IR, messages, status and state (hosted, so one architecture's); a PR runs backout-0
-#                  alone, in its opt-in group, on the PR sample (pr-cases.log), which holds the
-#                  PR's new and changed cases
+#                  IR, messages, status and state (hosted, so one architecture's); and each of those
+#                  cases that restarts compiles once from the facts its last attempt compiled with to
+#                  the same IR, or is rejected so with the same messages, its IR checked
+#                  (tools/inference_restarts.py --oracle); a PR runs backout-0 alone, in its opt-in
+#                  group, on the PR sample (pr-cases.log), which holds the PR's new and changed cases
 #   scaling-0/-1   tools/scaling.py --check: both compilers compile its generated programs (500 and 1000
 #                  functions, globals, classes, modules, chained imports, breaks, elifs, ...), and the
 #                  lines the CPython-hosted compiler executes, and the items its builtin calls copy or
@@ -1379,7 +1381,7 @@ done
 # leave nothing behind (tools/compiler_state_backout.py --all: every mode against one plain compile
 # of each case, all hosted). Each shard is the cases at positions I modulo BACKOUT_SHARDS of the corpus
 # (sample_cases), a PR's one the PR sample; the tool's report counts each mode's programs, which must
-# be the shard's cases
+# be the shard's cases. The restart oracle (tools/inference_restarts.py --oracle) runs on the same cases
 backout_jobs=${PYSTACHY_JOBS:-$( (nproc || getconf _NPROCESSORS_ONLN) 2> /dev/null)}
 shard=0
 while [ "$shard" -lt "$BACKOUT_SHARDS" ]; do
@@ -1388,13 +1390,21 @@ while [ "$shard" -lt "$BACKOUT_SHARDS" ]; do
     if [ "$PROFILE" = pr ]; then cp "$V/pr-cases.log" "$V/backout-$shard-cases.log"
     else sample_cases $shard "$BACKOUT_SHARDS" "$V/backout-$shard-cases.log"; fi
     n=$(lines "$V/backout-$shard-cases.log")
-    rm -f "$V/backout-$shard.json"
+    rm -f "$V/backout-$shard.json" "$V/oracle-$shard.json"
     # shellcheck disable=SC2046 # (one case per line; no case's path has a space)
     if [ "$n" -gt 0 ] && $PY -I tools/compiler_state_backout.py --all --jobs "${backout_jobs:-4}" --report "$V/backout-$shard.json" \
         $(cat "$V/backout-$shard-cases.log") > "$L" 2>&1 && [ -s "$V/backout-$shard.json" ]; then
       r=pass
     fi
+    # shellcheck disable=SC2046 # (as above)
+    if [ "$n" -gt 0 ] && $PY -I tools/inference_restarts.py --oracle "$V/oracle-$shard-programs.json" --counts "$V/oracle-$shard.json" \
+        --jobs "${backout_jobs:-4}" $(cat "$V/backout-$shard-cases.log") >> "$L" 2>&1 && [ -s "$V/oracle-$shard.json" ]; then
+      :
+    else
+      r=fail
+    fi
     [ ! -s "$V/backout-$shard.json" ] || fields=", \"backout\": $(cat "$V/backout-$shard.json")"
+    [ ! -s "$V/oracle-$shard.json" ] || fields="$fields, \"oracle\": $(cat "$V/oracle-$shard.json")"
     step backout-$shard $r "$s" "$L" ", \"shard_index\": $shard, \"shard_count\": $BACKOUT_SHARDS, \"cases\": $n$fields$(case_fields "$V/backout-$shard-cases.log")"
   fi
   shard=$((shard + 1))
