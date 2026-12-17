@@ -100,11 +100,22 @@ def numeric_statement(n: Node, names: dict[str, bool], blocked: dict[str, bool],
     return False
 
 
+def short_modulus(m: Node) -> bool:
+    # an int literal of one 30-bit digit, as most moduli are: x % m is never x itself, which
+    # CPython's remainder of ints may be where m has more digits (expressions.mod_identity)
+    return m.kind == "int" and m.s.isdigit() and int(m.s) < (1 << 30)
+
+
+def kept_remainder(n: Node) -> bool:
+    # may binop n, x % m, be x itself
+    return n.kind == "binop" and n.s == "%" and len(n.kids) == 2 and not short_modulus(n.kids[1])
+
+
 def numeric_aliases(n: Node, out: dict[str, bool]) -> None:
     # Names whose object (rather than only numeric payload) can be the expression's value.
     if n.kind == "name":
         out[n.s] = True
-    elif n.kind == "walrus" or (n.kind == "unary" and n.s == "+"):
+    elif n.kind == "walrus" or (n.kind == "unary" and n.s == "+") or kept_remainder(n):
         numeric_aliases(n.kids[0], out)
     elif n.kind == "ifexp":
         for k in n.kids[1:]:
@@ -149,7 +160,8 @@ def numeric_lists(body: list[Node], params: list[str], names: dict[str, bool], o
 
 def numeric_return_names(body: list[Node]) -> dict[str, bool]:
     # Backward closure of aliases that may leave a closed numeric function. Arithmetic
-    # breaks provenance; assignments/branches and same-type conversions preserve it.
+    # breaks provenance but for x % m's x; assignments/branches and same-type conversions
+    # preserve it.
     pending = list(body)
     stores: list[Node] = []
     out: dict[str, bool] = {}
