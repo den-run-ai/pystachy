@@ -570,6 +570,7 @@ from src.pystachy_compiler.calls import (
     gen_callback_dispatch as calls_callback_dispatch,
     gen_callback_body as calls_callback_body,
     gen_bound_callback_code as calls_bound_callback_code,
+    gen_unbound_callback_code as calls_unbound_callback_code,
     gen_bind_callback as calls_bind_callback,
     gen_method_family as calls_method_family,
     gen_adapter_ret as calls_adapter_ret,
@@ -6064,6 +6065,9 @@ class Gen:
 
     def bound_callback_code(self, cls: str, t: str, ft: str, prefix: str, captured: bool = False) -> str:
         return calls_bound_callback_code(self, cls, t, ft, prefix, captured)
+
+    def unbound_callback_code(self, cls: str, t: str, ft: str, captured: bool = False) -> str:
+        return calls_unbound_callback_code(self, cls, t, ft, captured)
 
     def bind_callback(self, o: Val, t: str, own: str, code: str, raw: str) -> str:
         return calls_bind_callback(self, o, t, own, code, raw)

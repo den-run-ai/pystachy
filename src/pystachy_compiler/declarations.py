@@ -3918,7 +3918,13 @@ def gen_fn_attr_read(self, o: Val, name: str) -> None:
     # function taking *args, a read through a base's object is not checked here: that object may
     # never be one of the subclass's)
     source, _ = self.callback_source(ci, name)
-    if source.startswith("fn[u:"):
+    held = source[5:-1].split(".") if source.startswith("fn[u:") else []
+    if len(held) == 2 and held[0] == self.bkind(o.t):
+        # (list.append in a class deriving from list: CPython's method descriptor applies to the
+        # object, which it binds as for a method; not supported here, as such an object is not
+        # passed as its base yet, so neither is a read through the class)
+        self.err(f"class attribute '{name}' of '{short(o.t)}' holds a method of its base {held[0]} ({name} = {held[0]}.{held[1]}): reading it through an object is not supported (CPython binds the object to the method, as for a method defined with def); call the method itself (x.{held[1]}(...))")
+    elif source.startswith("fn[u:"):
         # (str.lower: CPython's method descriptor, which raises where an object of another class
         # reads it, and there is no def to suggest)
         self.err(f"class attribute '{name}' of '{short(o.t)}' holds an unbound method ({name} = {source[5:-1]}): reading it through an object is not supported (CPython raises TypeError, as the method does not apply to a '{short(o.t)}' object); read it through the class ({short(o.t)}.{name})")
