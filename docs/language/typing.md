@@ -2077,7 +2077,10 @@ A class attribute may hold a function (`encode = enc`, as CPython's `encodings` 
 their codec functions). It is read and called through its class or a subclass
 (`Codec.encode(s)`, `f = Codec.encode`). Through an object, a builtin function that a class
 attribute holds (`size = len`) is read as itself, as in CPython, and so is a function of a
-module that `lib/` stands in for a C module (`dec = codecs.utf_8_decode`), CPython's builtin.
+module that `lib/` stands in for a C module (`dec = codecs.utf_8_decode`), CPython's builtin,
+and one of `lib/` whose CPython counterpart is a builtin or a class (`step = operator.add`,
+`locate = bisect.bisect_left`): `NOBIND` in `specs.py` lists them, checked against CPython by
+`tools/test_nobind.py`.
 
 CPython binds Python functions and lambdas to the object as methods. Pystachy rejects
 that read for inferred function attributes and for a known Python function or lambda

@@ -44,7 +44,6 @@ from src.pystachy_compiler.specs import (
     RANGES,
     RTPTR,
     SPECIAL,
-    STANDINS,
     STUB,
     TYPEARGS,
     TYPEMODS,
@@ -56,6 +55,7 @@ from src.pystachy_compiler.specs import (
     VTUPLE_ITEMS,
     exc_derives,
     is_excname,
+    builtin_standin,
 )
 from src.pystachy_compiler.syntax import Node, has_kind, has_value_return, mentions, mk, other_return, put_kid, put_kids, put_kind, put_s
 from src.pystachy_compiler.unions import ANNTYPES, ann_site, field_home
@@ -3848,7 +3848,7 @@ def gen_glue_field(self, o: Val, name: str) -> None:
         self.err(f"'{tshown}' object has no attribute '{name}'")
 
 def binds_receiver(t: str) -> bool:
-    return (t.startswith("fn[f:") and owner(t[5:-1]) not in STANDINS) or t.startswith("fn[c:") or t.startswith("fn[u:")
+    return (t.startswith("fn[f:") and not builtin_standin(t[5:-1])) or t.startswith("fn[c:") or t.startswith("fn[u:")
 
 
 def gen_callback_source(self, ci: ClassInfo, field: str) -> tuple[str, str]:
@@ -3906,8 +3906,8 @@ def gen_fn_attr_read(self, o: Val, name: str) -> None:
     # (name = f): CPython binds o to the function's first parameter there, as for a method, which
     # is not supported. A builtin function (fn[b:...]) or a bound method that a class attribute
     # holds is read as itself through an object, as in CPython, and so is a function of a
-    # stand-in for a C module (STANDINS: encodings.utf_8's _buffer_decode = codecs.utf_8_decode),
-    # which is CPython's builtin
+    # stand-in for a C module (STANDINS: encodings.utf_8's _buffer_decode = codecs.utf_8_decode)
+    # or one of NOBIND (operator.add), which are CPython's builtins (builtin_standin)
     ci = self.classes[o.t]
     if name not in ci.fdefault:
         return
