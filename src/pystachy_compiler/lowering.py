@@ -782,6 +782,15 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
             o.append(f"  store ptr {i.a[1].v}, ptr {tmpname(i.r[0])}.hi")
         o.append(f"  {tmpname(i.r[1])} = getelementptr i64, ptr %coro.promise, i64 {GENSTATE}")
         o.append(f"  store i64 {GENDONE}, ptr {tmpname(i.r[1])}")
+        if not self.rtmode and self.lifetimes:
+            # (a finished generator's frame keeps each slot LLVM left in memory, at -O0 all of
+            # them, while the generator object stays bound: zeroed, it holds no local's object, as
+            # CPython's finished frame holds none. Only where a lifetime is observable, as
+            # keep_bindings; optimized, these stores die with the slots LLVM promotes)
+            for zs in fn.slots:
+                if zs.k != 1:
+                    zt = "[" + str(tslots(zs.t)) + " x i64]" if zs.k == 2 else lt(zs.t)
+                    o.append(f"  store {zt} zeroinitializer, ptr {slot_register(zs)}")
         o.append("  br label %coro.final")
     elif op == "gen.promise":
         if len(i.a) == 0:

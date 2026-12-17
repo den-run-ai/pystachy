@@ -596,7 +596,11 @@ suspend that makes a call run none of the body), `gen.yield` and `gen.ret` suspe
 returns share the one final suspend), `gen.promise` addresses a promise, `gen.resume` resumes
 a handle (an `invoke` in a `try`), and `gen.drop` closes and destroys a generator a loop owns.
 `coro.free` frees nothing: the collector reclaims an unreachable frame, and an elided frame
-lives in a scanned stack frame.
+lives in a scanned stack frame. A finished generator's frame stays while its object is
+reachable, with each slot LLVM left in memory (at `-O0`, all of them): in a program that can
+observe when an object dies (a weak reference or an `id()` of an `Any` value, the programs
+[`keep`](typed-ir.md#binding-lifetime) serves), `gen.ret` zeroes the slots before the final
+suspend, as CPython's finished frame holds no local.
 
 A generator object is the coroutine's handle, so every generator that yields `Y` has the type
 `gen[Y]` (shown as `Generator[Y]`), whatever function made it; one whose function takes `S` from
