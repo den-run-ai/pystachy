@@ -7082,6 +7082,7 @@ def gen_dyn_builtin(self, name: str, vals: list[Val]) -> Val:
         return self.dyn_float(v)
     if name == "id":
         gen_dyn_object_identity(self, v, v, "id()")
+        self.idseen["id"] = True  # (an object's address is observable: keep_bindings)
         return Val(self.rt("pys_dyn_id", "i64", [f"ptr {v.v}"]), "int")
     if name == "abs":
         gen_dyn_object_only(self, "abs()", [v])

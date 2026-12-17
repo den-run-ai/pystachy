@@ -1629,6 +1629,15 @@ Coverage: [dynany_identity.py](../tests/programs/inference/dynany_identity.py),
 
 ### Numeric variables, globals and closure cells
 
+In a program that takes `id()` of an `Any` value, a function keeps each local's
+object, and its box slot's box, until it returns, as CPython's frame keeps a
+local's object until the name is bound again or the function returns. So no later
+object takes an `id()` that a bound local's value gave
+([#2143](https://github.com/den-run-ai/pystachy/issues/2143),
+[dynany_identity_bound_box.py](../tests/programs/inference/dynany_identity_bound_box.py)).
+Comprehension variables, names that `del` or the end of an `except ... as` clause
+unbinds, and a generator function's locals are not kept.
+
 In a program that [tracks identity](#identity-scope), each typed numeric binding has
 a companion box slot. This covers locals, parameters, closure and comprehension
 variables, and module variables. The slot starts null. Crossing into `Any` reuses

@@ -1,7 +1,7 @@
 """Lowering component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
 from src.pystachy_compiler.diagnostics import dynamic_program, fail, int_program
-from src.pystachy_compiler.ir import Blk, IFn, Ins, Val, slot_register, tmpname, one_num
+from src.pystachy_compiler.ir import Blk, IFn, Ins, Val, param_name, slot_register, tmpname, one_num
 from src.pystachy_compiler.symbols import ClassInfo
 from src.pystachy_compiler.lower_module import const_slot, struct_types
 from src.pystachy_compiler.specs import BIGLL, RTSYM, CHECKED, CLASSREC_LL, COMPLEXC, CONTAINER_HEADERS, DYNTYPE_LL, FCMP, FXBIT, GENDONE, GENNAME, GENNEW, GENRET, GENRETP, GENSTATE, GENVALP, ICMP, LIST_ITEMS, LIST_ITEMS_LL, OBJECTC, RANGEC, RTRECORDS, RT_TBAA, STRLEN_RANGE, TBAA_BYTES, TBAA_DEPTH, TBAA_FIELDS, TBAA_LEN, TBAA_SIZES, rt_record_ll
@@ -232,6 +232,130 @@ def gen_tuple_rets(self, all: bool = True) -> None:
             elif calls[v] in two:
                 fail(f"{fn.f.name}() uses the result of {calls[v][1:]}() as a tuple: a result of two words may only be unpacked", fn.f.node.line)
 
+# the type names that hold no object of the program's but through the types they take, each
+# between spaces (keep_reaches: list[C] holds a C, int holds none)
+KEEP_NEUTRAL = " int float bool str bytes bytearray None int+ list dict set frozenset tuple vtuple opt union "
+
+
+def gen_keep_bindings(self) -> None:
+    # Keep each local binding that may hold an object whose lifetime the program observes until
+    # its function returns, as CPython's frame holds it until then or until it is bound again
+    # (#2148): the collector scans the stack, so an object that optimized code no longer reads
+    # could be collected while its name is still bound. Weak references observe it (a weakref.ref
+    # or WeakValueDictionary of its class goes dead, its callback runs), as does id() of an Any
+    # value, whose address a later object could take (#2143). So each return of a function that
+    # may collect (A, or U; or R where a handler here takes what it raises, whose exception is
+    # made then) loads its parameters and local slots that may hold such an object and keeps
+    # them there (op keep, as Go's runtime.KeepAlive): a value live at the return is live, in a
+    # register or spilled to the stack, at every call before it, and its loop phis carry it. A
+    # program that makes no weak reference and takes no id() of an Any value keeps nothing.
+    # Runtime mode's functions keep nothing: no Python binding is theirs. Nor does a generator
+    # function: a value kept to its end would be spilled to its frame, which keeps it once the
+    # generator has finished, while the generator object is held (coro.free frees nothing), where
+    # CPython's finished frame holds no local.
+    if self.rtmode or (len(self.weakcls) == 0 and len(self.idseen) == 0):
+        return
+    related = keep_related(self)
+    every = "id" in self.idseen  # (any object's address may be taken)
+    collects = FXBIT["A"] | FXBIT["U"]
+    for fn in self.fns:
+        if fn.f.gen or (fn.fx & collects == 0 and not (fn.fx & FXBIT["R"] != 0 and len(fn.tries) > 0)):
+            continue
+        # (a local's slot, or under id() its identity box's; not the compiler's own slots, and not
+        # those of names whose bindings end before a return: IFn.unkept)
+        slots: list[Ins] = []
+        named: dict[str, bool] = {}
+        for s in fn.slots:
+            if s.k != 0 or s.s == "":
+                continue
+            named[s.s] = True
+            if ("." not in s.s or (every and s.s.endswith(".box"))) and slot_register(s) not in fn.unkept and lt(s.t) == "ptr" and (every or keep_reaches(self, s.t, related)):
+                slots.append(s)
+        # (a parameter is kept by its local's slot, which holds it until it is bound again, as
+        # CPython's frame does: the argument is then kept only where no slot holds the name)
+        kept: list[Val] = []
+        for j in fn.ps:
+            t = fn.f.ptypes[j]
+            if j < len(fn.f.params) and fn.f.params[j] not in named and lt(t) == "ptr" and (every or keep_reaches(self, t, related)):
+                kept.append(Val(param_name(j, False), t))
+        if len(kept) == 0 and len(slots) == 0:
+            continue
+        for b in fn.blocks:
+            last = b.code[len(b.code) - 1] if len(b.code) > 0 else None
+            if last is None or not (last.op == "ret" or last.op == "ret.none"):
+                continue
+            code: list[Ins] = b.code[: len(b.code) - 1]
+            for s in slots:
+                load = Ins("mem.load", s.t, "")
+                load.line = last.line
+                load.a = [Val(slot_register(s), "&" + s.t)]
+                fn.n += 1
+                load.r = one_num(fn.n)
+                code.append(load)
+                keep = Ins("keep", "", "")
+                keep.line = last.line
+                keep.a = [Val(tmpname(fn.n), s.t)]
+                code.append(keep)
+            for v in kept:
+                keep = Ins("keep", "", "")
+                keep.line = last.line
+                keep.a = [v]
+                code.append(keep)
+            code.append(last)
+            b.code = code
+
+
+def keep_related(self) -> dict[str, bool]:
+    # the classes whose objects a binding keep_bindings keeps may hold or reach: those the program
+    # makes a weak reference to, their bases and secondary bases and their subclasses (a local of
+    # one may hold such an object), every interface class (which may hold any), and then each
+    # class with a field that may hold or reach one, until no class is added
+    out: dict[str, bool] = {}
+    for c in self.classes:
+        ci = self.classes[c]
+        if ci.isiface or ci.isrole or len(ci.overlaps) > 0:
+            out[c] = True
+        chain: list[str] = []  # (c and its bases, c first)
+        x = c
+        while x in self.classes and x not in chain:
+            chain.append(x)
+            x = self.classes[x].base
+        for k in range(len(chain)):
+            if chain[k] in self.weakcls:
+                out[c] = True
+                for y in chain[k:]:
+                    out[y] = True
+                    for r in self.classes[y].roles:
+                        out[r] = True
+    grew = True
+    while grew:
+        grew = False
+        for c in self.classes:
+            if c not in out and any([keep_reaches(self, t, out) for t in self.classes[c].ftypes.values()]):
+                out[c] = True
+                grew = True
+    for c in self.classes:
+        if c in out and self.classes[c].exc != "":
+            out["exc"] = True  # (an exception being handled may be of such a class)
+    return out
+
+
+def keep_reaches(self, t: str, related: dict[str, bool]) -> bool:
+    # may a value of type t hold an object of a related class (keep_related), as itself or as
+    # one of the types it takes (list[C], opt[C], tuple[int,C])? Any value, a callable, a
+    # generator, an iterator and what else holds what its type does not say may hold any
+    word = ""
+    for c in t + "]":
+        if c == "[" or c == "]" or c == "," or c == " " or c == ":":
+            if word != "" and " " + word + " " not in KEEP_NEUTRAL and not word.startswith("%") and (word != "exc" or "exc" in related):
+                if word not in self.classes or word in related:
+                    return True
+            word = ""
+        else:
+            word += c
+    return False
+
+
 def gen_key_kinds(self) -> None:
     # The key kinds that lowering stores for the dicts and sets of holes, whose types a later use
     # decided (Gen.keykinds: a new one's, rt dict.new and set.new; Gen.builtkinds: a result's,
@@ -424,6 +548,10 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
         o.append(f"  {tmpname(i.r[0])} = {c}")
         if v.t == "str" and v.v.startswith("@s."):
             self.llvm.function.strconsts[tmpname(i.r[0])] = True
+    elif op == "keep":
+        # (an empty asm statement that reads it: the value is live here, so in a register or a stack
+        # slot that the collector scans at every call before it, and LLVM drops none of its loads)
+        o.append(f"  call void asm sideeffect \"\", \"r\"(ptr {i.a[0].v})")
     elif op == "slot.unpack":
         v = i.a[0]
         c = f"bitcast i64 {v.v} to double" if i.t == "float" else f"trunc i64 {v.v} to i1" if i.t == "bool" else f"bitcast i64 {v.v} to i64" if i.t == "int" else f"inttoptr i64 {v.v} to ptr"

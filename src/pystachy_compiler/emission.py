@@ -1688,6 +1688,8 @@ def gen_alloca(self, t: str, name: str) -> str:
     i = Ins("slot", t, name)
     i.r = one_num(self.n)
     self.slot(i)
+    if name != "" and name in self.compvars:
+        self.fn.unkept[r] = True  # (its binding ends with its comprehension: keep_bindings)
     if name != "":
         self.ltype[name] = t
         self.lreg[name] = r

@@ -397,6 +397,11 @@ or generator/async initializers retain eager formatting
   `__del__` execution. Allocation elision can delay collection, file closing,
   weak-reference clearing and `ffi.track` release; only unretained objects/fixed
   tuples containing `int`, `float` and `bool` are eligible. See [optimization](../internals.md#whole-program-optimization).
+- **Locals keep their objects until return** in a program that makes weak
+  references or takes `id()` of an `Any` value, as CPython keeps them until the
+  name is rebound or the function returns. Comprehension variables, names unbound
+  by `del` or `except ... as`, and generator locals are not kept and may be
+  collected earlier; see [weak references](../weakref.md#collection-timing).
 - **Close files explicitly.** Dropped files close on collection or exit; buffers
   contribute to collection pressure. Temporary files used in one expression close
   immediately, and opening a file with an existing writer first triggers collection.

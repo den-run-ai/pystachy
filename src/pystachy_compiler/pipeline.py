@@ -205,6 +205,9 @@ def gen_finalize_program(self) -> None:
     chk = self.pipeline.checks
     dump = self.pipeline.dump
     started = timing_start()
+    # (each local that may hold an object whose lifetime the program observes is kept until its
+    # function returns, as CPython's frame holds it: the optimized IR's last use need not be)
+    self.keep_bindings()
     for fn in self.fns if self.eh else self.fns[:0]:
         if len(fn.tries) > 0:
             self.eh_ir(fn)

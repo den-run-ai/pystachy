@@ -434,6 +434,10 @@ class IFn:
         # IR written by hand (tools/typed_ir_text.py) may leave lines unknown, as MLIR's
         # verifier accepts an unknown location
         self.located = False
+        # the registers of its slots that Gen.keep_bindings leaves alone: a comprehension
+        # variable's, whose binding ends with its comprehension, and those of names that del or
+        # the end of an except clause unbinds, whose slots still hold what they held (#2148)
+        self.unkept: dict[str, bool] = {}
 
 
 def cast_number(fn: IFn) -> int:
