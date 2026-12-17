@@ -2661,6 +2661,8 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
             elif self.qtype(t.kids[0].s) == "list[dyn]":
                 v = self.coerce(v, "dyn")  # (an Any container's box, which a list of them holds: ctype)
             self.list_store(Val(o.v, self.qtype(t.kids[0].s)), self.list_hold(v, v.t), "set", ix.v)
+    elif k == "index" and self.hole_field(t.kids[0]) != "":
+        self.field_hole_store(t, v)  # (o.name[k] = v of a field that held an empty dict or None items so far)
     elif k == "index":
         o = self.expr(t.kids[0], self.default_want(t.kids[0], "[]", [t.kids[1]], v.t))
         o = bborrow(self, o, BSTORE)

@@ -8211,7 +8211,7 @@ def gen_tried(self) -> Tried:
                len(self.bsub), len(self.adapters), len(self.wide), len(self.dynrets), len(self.dynrline), len(self.dynseen), len(self.dynwlog),
                len(self.reclog_f), len(self.clslog_ci), len(self.pendlog_key), len(self.scalog_f), len(self.ftlog_ci),
                len(self.lklog_f), len(self.rflog_d), len(self.hintread), len(self.hintscan), len(self.joinspans),
-               len(self.nonereads), len(self.attrvals), len(self.itabs)]
+               len(self.nonereads), len(self.attrvals), len(self.itabs), len(self.fklog_key)]
     t.counts = [self.template_instances, self.template_retained, self.pdry, self.ncasts, self.template_bytes, self.ngenexp, 1 if self.fieldnames else 0,
                 self.pseq, self.pcall, self.ncv]
     t.soft = self.soft
@@ -8440,6 +8440,13 @@ def gen_tried_back(self, t: Tried) -> None:
         ci.ftypes[self.ftlog_key.pop()] = self.ftlog_old.pop()
     while len(self.lklog_f) > z[80]:
         self.lklog_f.pop().lastikey = self.lklog_old.pop()
+    while len(self.fklog_key) > z[88]:
+        key = self.fklog_key.pop()
+        was = self.fklog_old.pop()
+        if was != "\x00":
+            self.fkk[key] = was
+        elif key in self.fkk:
+            del self.fkk[key]
     while len(self.rflog_d) > z[81]:
         # (a record made before, whose table, in consts, was trimmed above)
         d = self.rflog_d.pop()

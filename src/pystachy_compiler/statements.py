@@ -826,6 +826,8 @@ def gen_stmt_main(self, n: Node) -> None:
             self.str_append(t0, val.kids[1], "")
         elif len(n.kids) == 2 and t0.kind == "name" and ekind != "" and (self.target_type(t0) == "" or "?" in self.target_type(t0)):
             self.assign(t0, self.empty(ekind, t0.s))
+        elif len(n.kids) == 2 and t0.kind == "attr" and (ekind != "" or none_display(val) == "list" or (val.kind == "listcomp" and val.s == "" and val.kids[0].kind == "None")) and self.hole_field(t0) != "":
+            self.assign(t0, self.field_empty(t0, val))  # (its first fill types it: refine_field_hole)
         elif len(n.kids) == 2 and t0.kind == "name" and none_display(val) != "" and self.target_type(t0) == "" and (t0.s not in self.gtypes and t0.s not in self.noneglobals if self.is_global(t0.s) else t0.s not in self.ltype):
             self.assign(t0, self.none_container(val))  # ([None] * n: its first fill types it)
         elif len(n.kids) == 2 and t0.kind == "name" and val.kind == "call" and len(val.kids) == 2 and val.kids[0].kind == "name" and val.kids[0].s == "dict" and not self.bound("dict") and val.kids[1].kind == "name" and self.static_type(val.kids[1]) == "kw[]" and (self.target_type(t0) == "" or "?" in self.target_type(t0)):
