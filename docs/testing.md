@@ -1184,10 +1184,10 @@ rewrites a program's entries, and `--from-records build/lean-report.jsonl` rewri
 whole baseline after a complete `make lean-report` of the same compiler and checkers.
 Full runs check the corpus in sixteen shards (`--shard I/16`), each after the verify
 group of one of the x86-64 workers with the most time to spare, and adds two to four minutes
-to it: `backout-0`, `-1` and `-7`, `dynany-optin-2`, `gc-aot-0`, `gc-ir-0` to `-2`, `hosted`,
-`hosted-1`, `native-0`, `native-1`, `opt-off-2`, `python-int-optin-0` and `-1`, and `ubsan-4`. A PR's x86 `native-aot-1`
-checks the programs of its sample (`--cases build/verify/pr-cases.log`). Each uploads
-`lean-ratchet.json`. Arithmetic reports separately
+to it: `backout-0` and `-1`, `dynany-optin-2`, `gc-aot-2`, `gc-ir-0` to `-2`, `hosted`,
+`hosted-1`, `native-0`, `native-1`, `opt-off-2`, `python-free-1`, `python-int-optin-0`,
+`ubsan-1` and `ubsan-2`. A PR's x86 `native-aot-1` checks the programs of its sample
+(`--cases build/verify/pr-cases.log`). Each uploads `lean-ratchet.json`. Arithmetic reports separately
 count actual checked overflow reconstructions and other observed arithmetic.
 All sweeps use two local processes within existing jobs and their 15-minute limits.
 On full runs, the corpus and integer proofs start after `gc-jit-1` finishes;
