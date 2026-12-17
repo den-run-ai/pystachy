@@ -753,7 +753,8 @@ See [fields and records](typing.md#fields-dataclasses-and-namedtuples) and
   nonconstant defaults; changing field types; derived-only fields without supported narrowing;
   `super` outside supported instance-method contexts, with an unrelated class or a different receiver.
 - **Methods and hooks:** assigning `cls`; static/class decorators on special
-  methods; `C.__init__(o)` outside ordinary inheritance; decorators beyond staticmethod, classmethod,
+  methods; a class-body alias of a decorated method or property, and a subclass defining
+  either name of a [method alias](typing.md#fields-dataclasses-and-namedtuples) again; `C.__init__(o)` outside ordinary inheritance; decorators beyond staticmethod, classmethod,
   property/setter/deleter, abstractmethod, contextmanager, functools.cached_property,
   functools.total_ordering, dataclass and overload. Defining or inheriting `__new__` (but in an
   [enum class](../../lib/compatibility.md#enum), in the form CPython's documentation gives),

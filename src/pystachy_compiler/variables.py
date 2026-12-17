@@ -2381,8 +2381,9 @@ def gen_store_name(self, name: str, v: Val, retype: bool = False) -> None:
             self.mem_store(Val(self.owned[name], "&int"), Val("0", "int"))  # (a value others may hold: str_append)
         if name in self.idbox and numeric_identity(t):
             self.dyn_id_store(self.idbox[name], v, t)  # (the object it now holds: dyn_box)
-        if name in self.fn.build.lazyflag:
-            self.mem_store(Val(self.fn.build.lazyflag[name], "&bool"), Val("false", "bool"))  # (no longer a field's object)
+        if name in self.fn.build.lazyrev:
+            rev = Val(self.fn.build.lazyrev[name], "&int")  # (no longer a field's object: lazy_on)
+            self.mem_store(rev, Val(self.scalar("add", [self.mem_load(rev), Val("1", "int")]), "int"))
         # (a local a closure assigns (nonlocal) keeps its declared type: a call may run the
         # closure, as narrowable says)
         u = unopt(t)

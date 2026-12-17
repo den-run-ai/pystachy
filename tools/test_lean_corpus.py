@@ -278,6 +278,22 @@ class CommandTests(unittest.TestCase):
                                            cwd=ROOT, capture_output=True, text=True, timeout=60)
                 self.assertEqual(completed.returncode, code, completed.stdout + completed.stderr)
 
+    def test_shards_split_the_selection_into_disjoint_complete_parts(self):
+        programs = [f"tests/programs/p{i}.py" for i in range(7)]
+        parts = []
+        for index in range(3):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(corpus.main(["--list", "--shard", f"{index}/3", *programs]), 0)
+            parts.append(output.getvalue().split())
+        self.assertEqual(parts, [programs[0::3], programs[1::3], programs[2::3]])
+        self.assertEqual(sorted(sum(parts, [])), sorted(programs))
+        for shard in ("3/3", "-1/2", "1", "a/2", "1/0"):
+            with self.subTest(shard=shard), redirect_stdout(io.StringIO()), \
+                    mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as raised:
+                corpus.main(["--list", "--shard", shard, *programs])
+            self.assertEqual(raised.exception.code, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

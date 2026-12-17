@@ -1380,6 +1380,31 @@ def gen_big_literal(self, text: str) -> Val:
     return self.big_parse(Val(self.sconst(text), "str"), Val("0" if digits.startswith("0") and len(digits) > 1 else "10", "int"))
 
 
+def big_mod_identity(self, a: Val, b: Val, r: Val) -> Val:
+    # a % b of promoting ints (or of ints, in a module that opts in), r its value: a itself where
+    # runtime.py's pys_big_mod_keeps holds, as expressions.mod_identity keeps a 64-bit int's
+    # object (a bool's remainder is a new int, and a constant b of one digit never keeps a)
+    if not self.idhere() or a.t == "bool" or (a.idfrom == "" and a.idslot == "" and not a.lit):
+        return r
+    if b.t == "int" and b.v.lstrip("-").isdigit() and -(1 << 30) < int(b.v) < (1 << 30):
+        return r
+    x = self.to_big(a)
+    y = self.to_big(b)
+    k = self.rt("pys_big_mod_keeps", "i64", [f"i64 {self.big_lo(x).v}", f"ptr {self.big_hi(x).v}", f"i64 {self.big_lo(y).v}", f"ptr {self.big_hi(y).v}"])
+    yes = self.label()
+    end = self.label()
+    ph = Ins("phi", BIG, "")
+    fresh = self.cur
+    self.incoming(ph, r.v, fresh)
+    self.cbr(self.scalar_cmp("ne", Val(k, "int"), Val("0", "int")), yes, end)
+    self.place(yes)
+    kept = self.cur
+    self.incoming(ph, x.v, kept)
+    self.br(end)
+    self.place(end)
+    return self.numeric_phi(Val(self.phi(ph), BIG), [r, x], [fresh, kept])
+
+
 def gen_big_binop(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
     # a op b where an operand is a promoting int, or both are ints of a module that opts in: the
     # result, or Val("", "") where the 64-bit operation is CPython's (% & | ^ >> never overflow,
@@ -1390,7 +1415,8 @@ def gen_big_binop(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
             return Val("", "")
         if a.t == "bool" and b.t == "bool" and op in IOPS:
             return Val("", "")
-        return self.big_arith(op, a, b)
+        r = self.big_arith(op, a, b)
+        return big_mod_identity(self, a, b, r) if op == "%" else r
     if a.t == "float" or b.t == "float":
         # (the int converted to float first, as CPython does; OverflowError past the float range)
         return self.arith(op, self.as_float(a), self.as_float(b), shown)

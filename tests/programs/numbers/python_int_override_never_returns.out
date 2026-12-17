@@ -1,0 +1,5 @@
+(22539340290692258087863249, 'ok')
+ValueError shape: negative
+(22539340290692258087863249, 'ok')
+KeyError 'square: negative'
+[exit 0]
