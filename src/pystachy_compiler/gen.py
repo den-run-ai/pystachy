@@ -816,6 +816,14 @@ from src.pystachy_compiler.declarations import (
     gen_field_type as declarations_field_type,
     gen_none_field as declarations_none_field,
     gen_none_field_store as declarations_none_field_store,
+    gen_hole_field as declarations_hole_field,
+    gen_hole_early as declarations_hole_early,
+    gen_field_lookahead as declarations_field_lookahead,
+    gen_set_fkk as declarations_set_fkk,
+    gen_field_empty as declarations_field_empty,
+    gen_refine_field_hole as declarations_refine_field_hole,
+    gen_field_hole_fill as declarations_field_hole_fill,
+    gen_field_hole_store as declarations_field_hole_store,
     gen_refine_field as declarations_refine_field,
     gen_holds_union as declarations_holds_union,
     gen_set_elsewhere as declarations_set_elsewhere,
@@ -1886,6 +1894,8 @@ class Gen:
         self.ftlog_old: list[str] = []
         self.lklog_f: list[FnInfo] = []  # templates whose last instance key changed, and what it was (set_lastikey)
         self.lklog_old: list[str] = []
+        self.fklog_key: list[str] = []  # fields whose holes' tokens changed (fkk), and what they held ("\x00": none; set_fkk)
+        self.fklog_old: list[str] = []
         # reflection records whose name or field table was attached, with the slots it held (set_refl)
         self.rflog_d: list[Data] = []
         self.rflog_ref: list[int] = []
@@ -2108,6 +2118,8 @@ class Gen:
         self.allowq = False  # the read being compiled may see such a type (len(), a truth test)
         self.lkk: dict[str, str] = {}  # a local's holes, space-separated
         self.gkk: dict[str, str] = {}  # a global's
+        self.fkk: dict[str, str] = {}  # a field's (its root class's "Class.name": Gen.field_root)
+        self.fholes: dict[str, bool] = {}  # the names of fields that held no type yet (scan_fields)
         self.holes: list[str] = [""]  # each hole's type, "" until a use shows it (0: no hole)
         # the op that holds each hole (Gen.hole's rt op, typed_empty's empty.kind), which Gen.decide_hole
         # gives the hole's type as it is decided; like holes, it only grows (dry() and a discarded
@@ -3901,6 +3913,30 @@ class Gen:
 
     def none_field_store(self, o: Val, name: str, v: Val) -> None:
         return declarations_none_field_store(self, o, name, v)
+
+    def hole_field(self, x: Node) -> str:
+        return declarations_hole_field(self, x)
+
+    def hole_early(self, cls: str, name: str) -> None:
+        return declarations_hole_early(self, cls, name)
+
+    def field_lookahead(self, cls: str, name: str) -> None:
+        return declarations_field_lookahead(self, cls, name)
+
+    def set_fkk(self, key: str, toks: str) -> None:
+        return declarations_set_fkk(self, key, toks)
+
+    def field_empty(self, x: Node, val: Node) -> Val:
+        return declarations_field_empty(self, x, val)
+
+    def refine_field_hole(self, c: str, name: str, t: str) -> None:
+        return declarations_refine_field_hole(self, c, name, t)
+
+    def field_hole_fill(self, x: Node, m: str, args: list[Node]) -> Val:
+        return declarations_field_hole_fill(self, x, m, args)
+
+    def field_hole_store(self, t: Node, v: Val) -> None:
+        return declarations_field_hole_store(self, t, v)
 
     def fgep(self, o: Val, i: int) -> str:
         return declarations_fgep(self, o, i)

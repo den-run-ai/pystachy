@@ -405,6 +405,15 @@ may obtain its type from a later operation when that operation's item type is kn
 In a template, only code that runs for the selected argument types contributes to inference.
 If a local container is never filled, its use context may supply its type.
 
+A field of a main-module class works the same way when the class assigns it an unannotated
+`[]`, `{}`, `set()` or list of `None` items: the first fill of the field that the program
+compiles (`append`, `insert`, `extend`, `add` or item assignment, through `self` or another
+object of the class) types it, also from a later method or function. A read that needs the
+type before any code fills the field, or a fill with an empty display, is rejected; annotate the
+field then (`self.items: list[int] = []`)
+([test](../../tests/programs/classes/field_empty_list_fill.py),
+[rejection](../../tests/errors/inference/field_empty_list_unfilled.py)).
+
 A global container can be typed by a function's first use, including a function in another
 module. From-imports and module-level aliases share that inferred type. Explicit annotations
 are useful when a closure fills an initially empty container, or inference depends on code
