@@ -1090,6 +1090,10 @@ shapes: list[Shape] = [Square(2.0), Circle(1.0)]  # Circle defines area() too
 print(sum(s.area() for s in shapes))
 ```
 
+Where a protocol is expected, a conditional expression may give objects of such classes
+(`return Square(2.0) if big else Circle(1.0)` in a function that returns `Shape`): each arm's
+object becomes the protocol's value ([test](../../tests/programs/classes/protocol_ifexp_arms.py)).
+
 A protocol's methods and properties need annotated parameters and results. Calls through the
 protocol pass and return these types for every implementation. A protocol method passes an
 `object` argument as [`object` storage](#object-storage). Its implementations may annotate
