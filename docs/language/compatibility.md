@@ -632,9 +632,8 @@ Diagnostics summarize large types; retained-size errors name the largest templat
 Other rejections:
 
 - **Empty containers:** first filling one with `[]` / `{}` (`d[k] = []`); unresolved empty
-  literals; an empty field of a class in an imported module, or one read
-  before code that fills it; empty template returns whose default `list[int]` /
-  `dict[int, int]` type does not fit and whose context supplies none. See
+  literals; an empty field read before code that fills it; empty template returns whose
+  default `list[int]` / `dict[int, int]` type does not fit and whose context supplies none. See
   [inference](typing.md#variables-and-empty-containers) and
   [contextual results](typing.md#contextual-template-results).
 - **Type joins:** incompatible storage/return types, a joined union used where it is not
