@@ -1487,6 +1487,11 @@ CPython's `math.sumprod` algorithm; unsupported iterators are materialized first
 - `mode` and `multimode` cannot use float keys. String inputs iterate code points.
 - `Decimal` data is not accepted: natively the module does not load `decimal`, so a program
   that imports `statistics` compiles none of it.
+- Nor does it load `fractions`. Of `Fraction` data, `median`, `median_low`, `median_high`,
+  `median_grouped`, `mode`, `multimode` and `quantiles` return CPython's results
+  ([test](../tests/programs/library/lib_fractions_statistics.py)); the functions that sum the
+  data, `mean` and the variances among them, are compile-time errors
+  ([error test](../tests/errors/library/lib_fractions_statistics_mean.py)).
 - Integer products in weighted `fmean` and in `linear_regression(..., proportional=True)`
   can raise `OverflowError` beyond 64 bits; CPython's integers continue growing.
 - The port's `sumprod` returns a float, including `11.0` for integer inputs and
