@@ -1249,6 +1249,8 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
         # body runs, so that a recursive call knows it: tv_bound)
         g.ret = self.tv_bound(f, ts)
         g.infer = g.ret == ""
+        if g.ret != "":
+            g.tvars[f.tvret] = g.ret  # (a local annotated with it too, ret: T = visitor.visit(self): fn_typevar)
     g.rctx = "" if yield_context else want
     g.rsoft = resultsoft and want != ""
     g.rlocals = locals if want != "" else []
