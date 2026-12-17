@@ -34,6 +34,7 @@ from src.pystachy_compiler.symbols import Closure, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, local_class, owner, short
 from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, INERT_DECOS, NONEVAR, NONE_ITEM, OPTTYPES, PYBUILTINS, RANGEC, RANGES, UNSUPPORTED, is_excname
 from src.pystachy_compiler.syntax import NOKIDS, Node, comp_names, made_var, mk, name_targets, starred_target
+from src.pystachy_compiler.unions import global_fact
 from src.pystachy_compiler.utils import (
     clone,
     elem,
@@ -165,6 +166,8 @@ def gen_load_name(self, name: str) -> Val:
         val = Val(r, t)
         if name in self.gidbox and numeric_identity(t) and self.idhere():
             self.dyn_id_read(val, self.gidbox[name])
+        if self.modlevel and len(self.narrowed) > 0:
+            return global_fact(self, name, val)  # (a match statement's class pattern narrowed it: unions.py)
         return val
     if name == "__name__":
         return Val(self.sconst("__main__"), "str")
