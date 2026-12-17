@@ -1,2 +1,6 @@
 now a str 6 [1, 'a', 2.5] {'k': 1, 's': 't'} Box 3 s
+text str str text str str
+5 int int 5 int int
+[1, 2] list list [1, 2] list list
+8 int 3.5 float
 [exit 0]
