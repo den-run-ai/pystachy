@@ -26,6 +26,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import time
@@ -168,6 +169,41 @@ def rewrite(baseline, found, path, whole=False):
     return lines
 
 
+def corpus_specs():
+    """Pathspecs of the Python sources and import path files that the corpus's programs may
+    read besides the compiler's (lean_report's compiler group): those in the directories of the
+    programs and of their NAME.path entries (tests/, tools/rt_cpython, a port's directory, ...)
+    and below them, and at the top of the checkout where an entry names it."""
+    directories = set()
+    for program in corpus.corpus():
+        directories.add(Path(program).parent.as_posix())
+        sidecar = (ROOT / program).with_suffix(".path")
+        for entry in sidecar.read_text().strip().split(":") if sidecar.is_file() else []:
+            if entry:
+                directories.add(Path(os.path.normpath(entry)).as_posix())
+    specs = []
+    for directory in sorted(directories):
+        prefix = "" if directory == "." else directory + "/**/"
+        specs += [f":(glob){prefix}*.py", f":(glob){prefix}*.path"]
+    return specs
+
+
+def corpus_changes(commit):
+    """Why the corpus's sources (corpus_specs) here are not those of commit, the one a record
+    file was made from: "" when they are the same, committed and unmodified."""
+    if not isinstance(commit, str) or not commit or subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}"], cwd=ROOT,
+            capture_output=True).returncode != 0:
+        return f"its commit {commit!r} is not in this clone (fetch it)"
+    specs = corpus_specs()
+    if subprocess.run(["git", "diff", "--cached", "--quiet", commit, "--", *specs], cwd=ROOT).returncode != 0:
+        return f"the corpus's programs or the files they import changed since its commit {commit}"
+    listed = lean_report.git("ls-files", "--stage", "-z", "--", *specs)
+    if lean_report.git("ls-files", "--others", "-z", "--", *specs) or not lean_report.working_matches_index(listed):
+        return "the corpus's programs or the files they import have uncommitted changes"
+    return ""
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("programs", nargs="*", help="check these instead of the corpus")
@@ -192,13 +228,19 @@ def main(argv=None):
     baseline = load(args.baseline) if args.baseline.is_file() or not args.from_records else {}
     if args.from_records:
         header, records = lean_report.load(args.from_records)
-        # (made from this checkout's compiler and checkers, without changes; the corpus's
-        # programs are compared below, as its digest also covers every other Python file)
+        # (made from this checkout's compiler and checkers, without changes, and from its
+        # corpus's programs and the files they import, at the commit the records name: the
+        # corpus group's digest also covers every other Python file, this tool's own among them)
         current = lean_report.inputs()
         if any(header.get("inputs", {}).get(group) != {"digest": current[group]["digest"], "clean": True}
                or not current[group]["clean"] for group in ("compiler", "checkers")):
             raise SystemExit(f"{args.from_records} was not made from this checkout's compiler and checkers, "
                              "without changes: run make lean-report again")
+        changed = corpus_changes(header.get("commit")) or (
+            "" if header.get("inputs", {}).get("corpus", {}).get("clean") is True
+            else "its corpus had uncommitted changes")
+        if changed:
+            raise SystemExit(f"{args.from_records} does not describe this checkout's corpus: {changed}")
         problems = [item for record in records for item in lean_report.failures(record)]
         missing = set(corpus.corpus()) - {record["program"] for record in records}
         if problems or missing or len(records) != len({record["program"] for record in records}):

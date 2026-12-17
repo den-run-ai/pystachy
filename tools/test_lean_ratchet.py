@@ -8,6 +8,7 @@ import io
 import json
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -173,8 +174,9 @@ class CommandTests(unittest.TestCase):
     def test_from_records_needs_a_complete_run_of_this_compiler_and_these_checkers(self):
         programs = corpus.corpus()
         current = report.inputs()
-        header = {"inputs": {group: {"digest": current[group]["digest"], "clean": True}
-                             for group in ("compiler", "checkers")}}
+        header = {"commit": report.git("rev-parse", "--short=12", "HEAD").strip(),
+                  "inputs": {**{group: {"digest": current[group]["digest"], "clean": True}
+                                for group in ("compiler", "checkers")}, "corpus": {"clean": True}}}
         with tempfile.TemporaryDirectory() as directory:
             records, path = Path(directory, "records.jsonl"), Path(directory, "BASELINE.json")
 
@@ -189,10 +191,29 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(ratchet.load(path), {programs[3]: {"gc": [["@f.x", "rejected"]]}})
             stale = dict(header, inputs={"compiler": {"digest": "0" * 16, "clean": True},
                                          "checkers": header["inputs"]["checkers"]})
+            # (records of another commit's corpus, of one this clone lacks, or of a corpus with
+            # uncommitted changes describe other programs, whatever their names)
+            unknown = dict(header, commit="0" * 12)
+            dirty = dict(header, inputs={**header["inputs"], "corpus": {"clean": False}})
             for changed, partial in ((stale, rows), (header, rows[1:]),
-                                     (header, rows[:-1] + [{"program": programs[-1], "error": "timed out"}])):
+                                     (header, rows[:-1] + [{"program": programs[-1], "error": "timed out"}]),
+                                     (unknown, rows), (dirty, rows)):
                 with self.subTest(rows=len(partial)), self.assertRaises(SystemExit):
                     run(changed, partial)
+
+    def test_from_records_needs_the_corpus_of_the_records_commit(self):
+        self.assertEqual(ratchet.corpus_changes("HEAD"), "")
+        self.assertIn("not in this clone", ratchet.corpus_changes("0" * 12))
+        specs = ratchet.corpus_specs()
+        self.assertIn(":(glob)tests/**/*.py", specs)
+        self.assertIn(":(glob)tools/rt_cpython/**/*.path", specs)
+        self.assertFalse([spec for spec in specs if spec.startswith(":(glob)tools/**")])  # (not this tool's own)
+        # the parent of the last commit that changed a program has another corpus
+        last = report.git("log", "-n1", "--format=%H", "--", "tests/programs").strip()
+        if not last or subprocess.run(["git", "rev-parse", "--verify", "--quiet", last + "^"], cwd=ratchet.ROOT,
+                                      capture_output=True).returncode != 0:
+            self.skipTest("this clone lacks the history before the last change to a program")
+        self.assertIn("changed since", ratchet.corpus_changes(last + "^"))
 
 
 class CommittedTests(unittest.TestCase):

@@ -1181,10 +1181,11 @@ number. A function it does not list, a program that does not compile or a check 
 not complete fails the job. A listed function that is now proved is only reported, so a
 change that proves functions outside a PR's sample does not fail main; `--update PROGRAM.py`
 rewrites a program's entries, and `--from-records build/lean-report.jsonl` rewrites the
-whole baseline after a complete `make lean-report` of the same compiler and checkers.
+whole baseline after a complete `make lean-report` of the same compiler and checkers, whose
+commit has the same corpus programs and files they import (`.path` directories included).
 Full runs check the corpus in sixteen shards (`--shard I/16`), each after the verify
 group of one of the x86-64 workers with the most time to spare, and adds two to four minutes
-to it: `backout-0` and `-1`, `dynany-optin-2`, `gc-aot-2`, `gc-ir-0` to `-2`, `hosted`,
+to it: `backout-0` and `-1`, `dynany-optin-2`, `gc-aot-1`, `gc-ir-0` to `-2`, `hosted`,
 `hosted-1`, `native-0`, `native-1`, `opt-off-2`, `python-free-1`, `python-int-optin-0`,
 `ubsan-1` and `ubsan-2`. A PR's x86 `native-aot-1` checks the programs of its sample
 (`--cases build/verify/pr-cases.log`). Each uploads `lean-ratchet.json`. Arithmetic reports separately
