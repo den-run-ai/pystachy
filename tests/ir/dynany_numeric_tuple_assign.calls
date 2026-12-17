@@ -1,0 +1,10 @@
+@init._pystachy_percent: pys_try_mark pys_list_new pys_list_append pys_dyn_int pys_dyn_int pys_dyn_int pys_dyn_int pys_dyn_int pys_exc_begin pys_throw
+@main.init: pys_dyn_int pys_dyn_int pys_dyn_int pys_dyn_int pys_str_int pys_write pys_write pys_str_int pys_write pys_write pys_str_float pys_write pys_write pys_write pys_write
+@f.fib: pys_mod pys_raise
+@f.gcd: pys_mod
+@f.swap:
+@f.same:
+@pys_obj_eq:
+@pys_obj_cmp:
+@pys_obj_repr:
+@main: pys_init pys_eh_on pys_finish

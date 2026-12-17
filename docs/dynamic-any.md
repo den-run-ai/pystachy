@@ -1907,9 +1907,10 @@ Coverage: [dynany_identity_folded_ints.py](../tests/programs/inference/dynany_id
 
 A closed function with explicit numeric parameters and return type can omit local
 box slots unrelated to return identity when its entire body uses only scalar
-arithmetic, comparisons, control flow, `range` and numeric conversions. A backward
-alias proof keeps slots and argument boxes for names returned unchanged; arithmetic
-breaks that dependency.
+arithmetic, comparisons, control flow, `range`, numeric conversions and tuple
+assignments of numeric names (`a, b = b, a + b`). A backward alias proof keeps slots
+and argument boxes for names returned unchanged, pairing each tuple target with its
+item; arithmetic breaks that dependency.
 
 A separate numeric-body proof can omit unreturned argument boxes through explicitly
 annotated numeric/union locals. Functions proven to return only `None`, including
@@ -1946,6 +1947,8 @@ that keeps the result, are unchanged.
 Coverage: [dynany_identity_quiet_results.py](../tests/programs/inference/dynany_identity_quiet_results.py),
 [dynany_identity_scalar_expressions.py](../tests/ir/dynany_identity_scalar_expressions.py),
 [dynany_numeric_locals.py](../tests/ir/dynany_numeric_locals.py),
+[dynany_numeric_tuple_assign.py](../tests/ir/dynany_numeric_tuple_assign.py),
+[dynany_identity_tuple_assign.py](../tests/programs/inference/dynany_identity_tuple_assign.py),
 [dynany_numeric_lists.py](../tests/ir/dynany_numeric_lists.py),
 [dynany_identity_list_numeric_proof.py](../tests/programs/inference/dynany_identity_list_numeric_proof.py),
 [dynany_dict_store_values.py](../tests/ir/dynany_dict_store_values.py),
