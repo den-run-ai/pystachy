@@ -3305,7 +3305,7 @@ class RawExpressionType(ProperType):
         assert False, "Synthetic types don't serialize"
 
     def __hash__(self) -> int:
-        return hash((self.literal_value, self.base_type_name))
+        return hash((str(self.literal_value), self.base_type_name))
 
     def __eq__(self, other: object) -> bool:
         if isinstance(other, RawExpressionType):
