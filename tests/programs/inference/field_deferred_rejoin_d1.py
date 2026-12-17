@@ -1,18 +1,17 @@
-# A field typed by its first compiled store, in a function compiled again for a join (depth 1).
+# A field typed by its first compiled store, in a function compiled again for its result's join
+# (depth 1): the store decides the field again.
 class Box:
     def __init__(self):
-        self.items = []
         self.last = pick(0)
 
 def pick(k):
     return k * 2
 
-def fill1(b):
-    n = 1
-    b.items.append(n)
-    b.last = n
-    n = 2.5
-    return n
+def fill1(b, k):
+    b.last = k
+    if k > 0:
+        return k
+    return "none"
 
 b = Box()
-print(fill1(b), b.items, b.last, type(b.items[0]).__name__, type(b.last).__name__)
+print(fill1(b, 1), fill1(b, 0), b.last, type(b.last).__name__)

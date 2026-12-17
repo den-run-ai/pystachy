@@ -2055,7 +2055,10 @@ In a class of the main module, a field that no rule here types (a helper called 
 argument, an operator method's result, a global bound to values of different types) takes the
 type of the value that the first store of it the program compiles gives it, as a variable's
 first assignment does, and later stores join it as for other inferred fields
-([test](../../tests/programs/inference/field_deferred_joins.py)). A read compiled before any
+([test](../../tests/programs/inference/field_deferred_joins.py)). A class template's calls with
+different argument types make different specializations, whose fields each call's `__init__`
+types, and messages name such a specialization by those types, `Box(int)`
+([test](../../tests/programs/inference/field_deferred_template_args.py)). A read compiled before any
 store first compiles the functions and methods that store the field
 ([test](../../tests/programs/inference/field_deferred_read_first.py)); where none can, as in a
 class template's specialization whose methods read it first, the read is rejected
