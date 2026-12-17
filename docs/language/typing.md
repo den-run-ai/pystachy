@@ -2073,6 +2073,13 @@ or method default may read a name the body binds once to a constant (`op_str = {
 as CPython reads the class namespace; lambdas and comprehensions past their first iterable
 do not see it.
 
+A class-body assignment of a method defined earlier in the same body (`__rmul__ = __mul__`,
+`grow = scale`) names that method twice: either name calls it, through the class, an object or
+`Any` ([test](../../tests/programs/classes/method_alias.py)). The method must be a plain instance
+method (no decorator or property). A subclass that defines either name again is rejected, as
+CPython would look each name up by itself
+([rejection](../../tests/errors/classes/method_alias_override_source.py)).
+
 A class attribute may hold a function (`encode = enc`, as CPython's `encodings` modules bind
 their codec functions). It is read and called through its class or a subclass
 (`Codec.encode(s)`, `f = Codec.encode`). Through an object, a builtin function that a class

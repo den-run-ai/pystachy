@@ -272,3 +272,25 @@ class ClassInfo:
         # literal nodes of their values (see Gen.const_of)
         self.lits: dict[str, Node] = {}
         self.fconst: dict[str, Node] = {}
+
+
+def method_alias(ci: ClassInfo, d: Node) -> bool:
+    # statement d of class ci's body is name = m, after def m there: CPython binds the function
+    # object m to name too (__rmul__ = __mul__), so name is another name of method m. Only of an
+    # instance method that is no property, accessor, __init__ or __new__, to a name the body has
+    # not bound yet and that no __slots__ of it lists (CPython's ValueError where it creates the
+    # class); else a class attribute, as before
+    if d.kind != "assign" or len(d.kids) != 2 or d.kids[0].kind != "name" or d.kids[1].kind != "name":
+        return False
+    name = d.kids[0].s
+    m = ci.methods.get(d.kids[1].s, None)
+    if m is None or m.cls != ci.name or m.deco != "" or m.prop or m.acc != "" or m.name == "__init__" or m.name == "__new__":
+        return False
+    if name in ci.methods or (name.startswith("__") and not name.endswith("__")):
+        return False
+    for st in ci.node.kids[0].kids:
+        if st.kind in ["assign", "annassign"] and st.kids[0].kind == "name" and st.kids[0].s == "__slots__":
+            v = st.kids[-1]
+            if len([n for n in ([v] if v.kind == "str" else v.kids if v.kind in ["tuple", "list"] else []) if n.kind == "str" and n.s == name]) > 0:
+                return False
+    return True

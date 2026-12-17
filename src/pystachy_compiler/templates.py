@@ -5,7 +5,7 @@ from src.pystachy_compiler.builtin_bases import bparameter
 from src.pystachy_compiler.diagnostics import int_lists, shown, where
 from src.pystachy_compiler.dynamic import comparison_aliases, comparison_properties, comparison_rebinds, comparison_reserve_fields
 from src.pystachy_compiler.generators import fresh_yield_context
-from src.pystachy_compiler.symbols import ClassInfo, FnInfo
+from src.pystachy_compiler.symbols import ClassInfo, FnInfo, method_alias
 from src.pystachy_compiler.names import retoken, short
 from src.pystachy_compiler.specs import (
     BIG,
@@ -307,6 +307,8 @@ def gen_specialize(self, c: str, ts: list[str], given: dict[str, str], named: bo
                     g.node = Node(d.kind, d.s, d.line, [body if i == 2 else d.kids[i] for i in range(len(d.kids))])
                 cls_shared(t, g)
                 s.methods[g.name] = g  # (x.setter: a property's setter)
+            elif method_alias(s, d):
+                s.methods[d.kids[0].s] = s.methods[d.kids[1].s]  # (another name of the method: program.py's)
         if p != "":
             self.inherit(s)  # (then its base's others, as member_spec's)
         s.hook = t.hook
