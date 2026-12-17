@@ -191,6 +191,9 @@ from src.pystachy_compiler.dynamic import (
     gen_lazy_field as dynamic_lazy_field,
     gen_proven_call as dynamic_proven_call,
     gen_id_move as dynamic_id_move,
+    gen_id_live as dynamic_id_live,
+    gen_id_dead as dynamic_id_dead,
+    gen_id_quiet_copy as dynamic_id_quiet_copy,
     gen_id_stmt as dynamic_id_stmt,
     gen_lazy_fields as dynamic_lazy_fields,
     gen_lazy_test as dynamic_lazy_test,
@@ -2561,6 +2564,15 @@ class Gen:
 
     def id_move(self, e: Node) -> bool:
         return dynamic_id_move(self, e)
+
+    def id_live(self, f: FnInfo, body: list[Node], odd: dict[str, bool]) -> None:
+        return dynamic_id_live(self, f, body, odd)
+
+    def id_dead(self, n: Node, x: str, start: bool) -> bool:
+        return dynamic_id_dead(self, n, x, start)
+
+    def id_quiet_copy(self, n: Node) -> bool:
+        return dynamic_id_quiet_copy(self, n)
 
     def id_stmt(self, n: Node) -> None:
         return dynamic_id_stmt(self, n)

@@ -2507,3 +2507,208 @@ def lazy_stmt(n: Node, bits: dict[str, int], out: int, brk: int, cont: int, line
         masks[n.line].append(live)
         masks[n.line].append(out)
     return live
+
+
+# Identity liveness (Gen.id_live): where an int or float local's object may still be observed,
+# as itself, by a later read, before the local is assigned again: passed to code, stored,
+# returned, compared with is, or copied into a local where it may be. Reads that only compute
+# with its number (an operand of arithmetic or of a comparison of numbers, an index or slice
+# bound of a bytes, str or list, a truth test) observe nothing. ty types the names that matter,
+# from their bindings alone: "x" an int or float local or parameter, or one that holds a bytes,
+# str, list[int] or list[float]; "o.f" a plain field (read without code: Gen.plain_field) of a
+# parameter o; "len()" where len is the builtin.
+
+ID_ARITH = ["+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^"]
+ID_FRESH = ["+", "-"]  # (an int's or float's sum or difference is never an operand's object)
+ID_CMP = ["==", "!=", "<", "<=", ">", ">="]
+ID_SEQ = ["bytes", "str", "list[int]", "list[float]"]
+
+
+def id_seq(e: Node, ty: dict[str, str]) -> str:
+    # the type of e, where it is a name or plain field that holds a bytes, str or list of numbers
+    t = ""
+    if e.kind == "name":
+        t = ty.get(e.s, "")
+    elif e.kind == "attr" and len(e.kids) == 1 and e.kids[0].kind == "name":
+        t = ty.get(e.kids[0].s + "." + e.s, "")
+    return t if t in ID_SEQ else ""
+
+
+def id_num(e: Node, ty: dict[str, str]) -> bool:
+    # is e an int or float whose evaluation runs no code of the program
+    k = e.kind
+    if k == "int" or k == "float":
+        return True
+    if k == "name":
+        return ty.get(e.s, "") in ["int", "float"]
+    if k == "attr":
+        return len(e.kids) == 1 and e.kids[0].kind == "name" and ty.get(e.kids[0].s + "." + e.s, "") in ["int", "float"]
+    if k == "binop":
+        return e.s in ID_ARITH and id_num(e.kids[0], ty) and id_num(e.kids[1], ty)
+    if k == "unary":
+        return (e.s == "-" or e.s == "+" or e.s == "~") and id_num(e.kids[0], ty)
+    if k == "index":
+        t = id_seq(e.kids[0], ty)
+        return len(e.kids) == 2 and (t == "bytes" or t == "list[int]" or t == "list[float]") and id_num(e.kids[1], ty)
+    if k == "call":
+        return "len()" in ty and len(e.kids) == 2 and e.kids[0].kind == "name" and e.kids[0].s == "len" and id_seq(e.kids[1], ty) != ""
+    if k == "ifexp":
+        return id_num(e.kids[1], ty) and id_num(e.kids[2], ty)
+    return False
+
+
+def id_cmp(e: Node, ty: dict[str, str]) -> bool:
+    # is e a comparison of numbers (id_num): a bool, which runs no code
+    return e.kind == "cmp" and all(op in ID_CMP for op in e.s.split(",")) and all(id_num(x, ty) for x in e.kids)
+
+
+def id_bool(e: Node, ty: dict[str, str]) -> bool:
+    # does the truth of e's value run no code
+    k = e.kind
+    if k == "True" or k == "False" or (k == "unary" and e.s == "not"):
+        return True
+    if k == "boolop":
+        return all(id_bool(x, ty) for x in e.kids)
+    return id_cmp(e, ty) or id_num(e, ty)
+
+
+def id_expr(e: Node, bits: dict[str, int], ty: dict[str, str], acc: list[int]) -> None:
+    # adds to acc[0] the bits of the locals whose objects evaluating e may observe, and to acc[1]
+    # those whose object e's value may be. Unknown code observes every local it names
+    k = e.kind
+    sub = [0, 0]
+    if k == "name":
+        if e.s in bits:
+            acc[1] = acc[1] | bits[e.s]
+        return
+    if k in ["int", "float", "str", "bytes", "True", "False", "None", "ellipsis", "omit"]:
+        return
+    if k == "attr" and len(e.kids) == 1 and e.kids[0].kind == "name" and (e.kids[0].s + "." + e.s) in ty:
+        return  # (a plain field's object)
+    if (k == "binop" and e.s in ID_ARITH and id_num(e.kids[0], ty) and id_num(e.kids[1], ty)) or (k == "unary" and e.s in ["-", "+", "~"] and id_num(e.kids[0], ty)):
+        for x in e.kids:
+            id_expr(x, bits, ty, sub)
+        acc[0] = acc[0] | sub[0]
+        if not ((k == "binop" and e.s in ID_FRESH) or (k == "unary" and e.s == "-")):
+            acc[1] = acc[1] | sub[1]  # (x % m, x << 0, +x may be x itself)
+        return
+    if id_cmp(e, ty) or (k == "index" and len(e.kids) == 2 and id_seq(e.kids[0], ty) != "" and id_num(e.kids[1], ty)) or (k == "slice" and id_seq(e.kids[0], ty) != "" and all(x.kind == "omit" or id_num(x, ty) for x in e.kids[1:])) or (k == "call" and id_num(e, ty)):
+        for x in e.kids:
+            id_expr(x, bits, ty, sub)
+        acc[0] = acc[0] | sub[0]  # (a bool, an item, a new sequence or a length)
+        return
+    if (k == "unary" and e.s == "not") or k == "boolop" or k == "ifexp":
+        for j in range(len(e.kids)):
+            x = e.kids[j]
+            part = [0, 0]
+            id_expr(x, bits, ty, part)
+            tested = k != "ifexp" or j == 0
+            acc[0] = acc[0] | part[0] | (part[1] if tested and not id_bool(x, ty) else 0)
+            if k == "boolop" or (k == "ifexp" and j > 0):
+                acc[1] = acc[1] | part[1]  # (and/or give an operand, a conditional a branch)
+        return
+    if k == "attr" and len(e.kids) == 1:
+        id_expr(e.kids[0], bits, ty, sub)
+        acc[0] = acc[0] | sub[0] | sub[1]
+        acc[1] = acc[1] | sub[1]  # (an attribute's code sees its object, and may give it)
+        return
+    if k == "call" and all(a.kind != "starred" and a.kind != "dstar" for a in e.kids[1:]):
+        for a in e.kids:
+            id_expr(a.kids[0] if a.kind == "kw" and len(a.kids) == 1 else a, bits, ty, sub)
+        acc[0] = acc[0] | sub[0] | sub[1]
+        acc[1] = acc[1] | sub[1]  # (code sees its arguments, and may return one)
+        return
+    m = name_bits(e, bits)
+    acc[0] = acc[0] | m
+    acc[1] = acc[1] | m
+
+
+def id_test(e: Node, bits: dict[str, int], ty: dict[str, str]) -> int:
+    # the bits of the locals whose objects evaluating e and testing its truth may observe
+    acc = [0, 0]
+    id_expr(e, bits, ty, acc)
+    return acc[0] | (0 if id_bool(e, ty) else acc[1])
+
+
+def id_block(body: list[Node], bits: dict[str, int], ty: dict[str, str], out: int, brk: int, cont: int, lines: dict[int, list[Node]], masks: dict[int, list[int]], record: bool) -> int:
+    # the bits of the locals whose objects may be observed (id_expr) after body starts, before
+    # they are assigned again: lazy_block's liveness of objects, not of names
+    live = out
+    i = len(body) - 1
+    while i >= 0:
+        live = id_stmt(body[i], bits, ty, live, brk, cont, lines, masks, record)
+        i -= 1
+    return live
+
+
+def id_stmt(n: Node, bits: dict[str, int], ty: dict[str, str], out: int, brk: int, cont: int, lines: dict[int, list[Node]], masks: dict[int, list[int]], record: bool) -> int:
+    # id_block for statement n, followed as lazy_stmt follows it. A copy x = e observes e's
+    # locals only where x's object may be observed after it; a local's x += e computes a new
+    # number. Recorded for n: masks[line][2j], [2j + 1] as lazy_stmt's
+    k = n.kind
+    live = 0
+    acc = [0, 0]
+    if k == "block":
+        live = id_block(n.kids, bits, ty, out, brk, cont, lines, masks, record)
+    elif (k == "assign" and len(n.kids) >= 2) or (k == "annassign" and len(n.kids) == 3):
+        id_expr(n.kids[-1], bits, ty, acc)
+        t = n.kids[0]
+        if (k == "annassign" or len(n.kids) == 2) and t.kind == "name" and t.s in bits:
+            b = bits[t.s]
+            live = (out & ~b) | acc[0] | (acc[1] if (out & b) != 0 else 0)
+        else:
+            kill = [0, 0]
+            for tg in n.kids[:-1] if k == "assign" else [t]:
+                lazy_targets(tg, bits, kill)
+            live = (out & ~kill[0]) | kill[1] | acc[0] | acc[1]
+    elif k == "augassign" and len(n.kids) == 2 and n.s in ID_ARITH and id_num(n.kids[0], ty) and id_num(n.kids[1], ty):
+        t = n.kids[0]
+        id_expr(n.kids[1], bits, ty, acc)
+        if t.kind == "name" and t.s in bits:
+            b = bits[t.s]
+            live = (out & ~b) | acc[0]
+            if n.s not in ID_FRESH and (out & b) != 0:
+                live = live | acc[1] | b  # (x %= m may keep x's object, x |= y take y's)
+        else:
+            live = out | acc[0] | (acc[1] if n.s not in ID_FRESH else 0) | name_bits(t, bits)
+    elif k == "expr" and len(n.kids) == 1:
+        id_expr(n.kids[0], bits, ty, acc)
+        live = out | acc[0]
+    elif k == "if" and len(n.kids) == 3:
+        live = id_test(n.kids[0], bits, ty) | id_stmt(n.kids[1], bits, ty, out, brk, cont, lines, masks, record) | id_stmt(n.kids[2], bits, ty, out, brk, cont, lines, masks, record)
+    elif k == "while" and (len(n.kids) == 2 or len(n.kids) == 3):
+        after = out
+        if len(n.kids) == 3:
+            after = id_stmt(n.kids[2], bits, ty, out, brk, cont, lines, masks, record)  # (else: where the test fails)
+        test = id_test(n.kids[0], bits, ty)
+        head = test | after
+        while True:
+            again = test | after | id_stmt(n.kids[1], bits, ty, head, out, head, lines, masks, False)
+            if again == head:
+                break
+            head = again
+        if record:
+            id_stmt(n.kids[1], bits, ty, head, out, head, lines, masks, True)
+        live = head
+    elif k == "return":
+        for x in n.kids:
+            id_expr(x, bits, ty, acc)
+        live = acc[0] | acc[1]
+    elif k == "raise":
+        live = name_bits(n, bits)
+    elif k == "break":
+        live = brk
+    elif k == "continue":
+        live = cont
+    elif k == "pass":
+        live = out
+    else:
+        live = out | name_bits(n, bits) | brk | cont
+    if record:
+        if n.line not in lines:
+            lines[n.line] = []
+            masks[n.line] = []
+        lines[n.line].append(n)
+        masks[n.line].append(live)
+        masks[n.line].append(out)
+    return live

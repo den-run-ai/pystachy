@@ -859,7 +859,13 @@ def gen_stmt_main(self, n: Node) -> None:
                         storage_want = shared
                 if storage_want == "" and len(n.kids) == 2 and t0.kind == "name" and val.kind == "name" and val.chk and val.s in self.gflag:
                     storage_want = inferred_builtin_alias(self, t0, val)
-                v = self.expr(val, storage_want)
+                quiet = self.fn.build.scalar_reads
+                if len(self.fn.build.idbit) > 0 and self.id_quiet_copy(n):
+                    self.fn.build.scalar_reads = True  # (x = y, where x's object is never observed: id_live)
+                try:
+                    v = self.expr(val, storage_want)
+                finally:
+                    self.fn.build.scalar_reads = quiet
             src = self.joinsrc
             moving = self.fn.build.idmove
             passing = self.fn.build.idpass
