@@ -1980,6 +1980,15 @@ class Gen:
         # Program-wide names only: retained by fresh-Gen retries, never speculative layouts.
         self.hierarchies: dict[str, bool] = {}
         self.deferred_hierarchies: dict[str, bool] = {}
+        # the classes that wait for a class that an import cycle's module declares first, their
+        # base or a generic base's type argument, or for a class that waits so, with the name
+        # that reads it in their bases: left out until a use requests them (program.late_chain),
+        # then admitted after it (program.late_classes); prep_admit's, as unsupported is
+        self.latebase: dict[str, Node] = {}
+        # the imported modules' classes whose statements check the classes their bases name
+        # where they run, with those names' nodes (statements' base_bound): all of them, in a
+        # program where prep_admit admitted a class of latebase; prep_admit's too
+        self.basereads: dict[str, list[Node]] = {}
         # admit_named_hierarchies: whether an earlier attempt's admissions failed (then it admits
         # nothing), and whether this pass admitted (the driver then compiles the passes after it
         # as a trial)

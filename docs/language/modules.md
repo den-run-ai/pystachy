@@ -117,6 +117,18 @@ import of it has run, as a function called earlier may read it, or after its imp
 package has no such attribute: `AttributeError: module 'pkg' has no attribute 'sub'`
 ([test](../../tests/programs/imports/import_submodule_read_early.py)).
 
+A class may derive from a class of a module that is still being imported where that module
+declared the class above the import that runs the deriving class's module, as mypy's
+`expandtype` derives from classes of `types.py`, which imports it last
+([test](../../tests/programs/imports/import_cycle_base.py)). A generic base may take such a
+class as its type argument, as mypy's `class TypeTranslator(TypeVisitor[Type])` does
+([test](../../tests/programs/imports/import_cycle_base_arg.py)). CPython has made that class by
+then. In a program that uses such a class, the imported modules' class statements read their
+bases when they run: a function's import that runs a module earlier, before a base's statement,
+raises `AttributeError`
+([test](../../tests/programs/imports/import_cycle_base_early.py)). A class declared below that
+import is no base there ([test](../../tests/errors/imports/import_cycle_base_below.py)).
+
 When a template is compiled before module code has assigned a global it reads, Pystachy
 infers the global's type from its first binding in the module-level branches retained by
 the compiler: an annotation, a value whose type is known, or an empty container later filled

@@ -1114,6 +1114,8 @@ def gen_request_hierarchy(self, name: str) -> None:
     if name in self.hierarchies:
         return
     self.hierarchy_chain(name, chain, [])
+    if name not in chain:
+        chain += late_chain(self, name)
     # A constructor parameter or field may name its still-templated base or dependency.
     # Admit verified names first, then re-evaluate the child's annotation in a fresh Gen.
     # Incomplete chains retain no unverified child; retries must add a new name.
@@ -1284,6 +1286,8 @@ def gen_admit_named_hierarchies(self, mods: list[Mod]) -> None:
             continue
         chain: list[str] = []
         self.hierarchy_chain(name, chain, [])
+        if name not in chain:
+            chain += late_chain(self, name)
         for c in chain:
             if c not in self.hierarchies:
                 self.hierarchies[c] = True
@@ -2799,12 +2803,136 @@ def gen_admission_back(self, line: int, writes: int, reads: list[int]) -> None:
     self.tbases = {}
     self.unsupported = {}
     self.deferred_hierarchies = {}
+    self.latebase = {}
+    self.basereads = {}
     self.bsubn = {}
     self.bsub = {}  # (the bases typed of bsubn's classes, provisional where a base was being typed: gen_bbase)
     self.genargs = {}
     self.hasfrozen = False
     self.ntag = 0
     self.sentinelglobals = {}
+
+
+def late_reads(b: Node, generic: dict[str, list[str]], out: list[Node]) -> None:
+    # (late_base) the class names that base b of a class statement needs admitted before it:
+    # the base's own, a subscripted one's, and the types a generic class's subscript names as
+    # its arguments (Visitor[Type], generic_subclass: generic, Gen.tparams)
+    if b.kind == "name":
+        out.append(b)
+    elif b.kind == "index" and b.kids[0].kind == "name":
+        out.append(b.kids[0])
+        for x in (b.kids[1].kids if b.kids[1].kind == "tuple" else [b.kids[1]]) if b.kids[0].s in generic else []:
+            if x.kind == "name":
+                out.append(x)
+
+
+def late_base(self, m: Mod, st: Node, tops: dict[str, Node]) -> Node | None:
+    # The name in the bases of class statement st, of imported module m, of a class that
+    # prep_admit has not admitted where it reaches st though CPython has run that class's
+    # statement by then (#2152): a class of a module whose code was running where m's began, an
+    # import cycle's, declared above the statement it had reached (Mod.midway: types.py's
+    # classes, for the module that its last import runs), or a class that waits for such a
+    # class itself (Gen.latebase), whose statement the loop reached before st. The base, or a
+    # type that a generic base's subscript names (class TypeTranslator(TypeVisitor[Type]),
+    # late_reads): st is no class without it either way. None if st names none, or two.
+    # prep_admit reaches the modules in the order their code ends, so such a module's classes
+    # come after m's. tops: the imported modules' classes
+    found: Node | None = None
+    reads: list[Node] = []
+    for b in st.kids[1:] if st.kind == "subclass" and m.name != "" else []:
+        late_reads(b, self.tparams, reads)
+    for b in reads:
+        if b.s == st.s or b.s in self.classes:
+            continue
+        p = owner(b.s)
+        if b.s in self.latebase or (b.s in tops and p != "" and p != m.name and p in m.midway and tops[b.s].line < m.midway[p]):
+            if found is not None and found.s != b.s:
+                return None
+            found = b
+    return found
+
+
+def late_classes(self, mods: list[Mod], tops: dict[str, Node], home: dict[int, Mod]) -> dict[str, list[Node]]:
+    # The class statements that prep_admit admits after their base's (late_base) and not where
+    # they stand, by that base, with each one's module (home, by its line): those a use
+    # requested (Gen.hierarchies: late_chain), so that a program that names none of them is
+    # admitted as before, and the classes that derive from those. The loader read the imports
+    # in the order their statements stand, which CPython may not run them in (an import in a
+    # branch not taken, a function's import): the program's class statements then check their
+    # bases where they run (Gen.basereads, base_bound)
+    after: dict[str, list[Node]] = {}
+    if len(self.hierarchies) == 0:
+        return after
+    for m in mods:
+        for st in m.body.kids if m.name != "" else []:
+            if st.kind != "subclass" or st.s not in tops:
+                continue
+            b = late_base(self, m, st, tops)
+            if b is None or (b.s not in self.latebase and st.s not in self.hierarchies):
+                continue  # (a class that derives from one admitted late follows it, as its statement does)
+            c = b.s
+            while c in self.latebase and c != st.s:
+                c = self.latebase[c].s
+            if c == st.s:
+                continue  # (bases that name each other in a ring: each stays where it stands, rejected)
+            self.latebase[st.s] = b
+            home[st.line] = m
+            if b.s not in after:
+                after[b.s] = []
+            after[b.s].append(st)
+    return after
+
+
+def late_chain(self, name: str) -> list[str]:
+    # (request_hierarchy, admit_named_hierarchies) class name where it waits for a base that an
+    # import cycle's module declares first (Gen.latebase), with those of its bases that wait
+    # so: the classes that prep_admit then admits after their bases (late_classes). Their own
+    # bases are classes already, which hierarchy_chain need not verify (a generic visitor's,
+    # as mypy's ExpandTypeVisitor has)
+    chain: list[str] = []
+    while name in self.latebase and name not in self.classes and name not in chain:
+        chain.append(name)
+        name = self.latebase[name].s
+    return chain
+
+
+def admission_order(self, body: list[Node], after: dict[str, list[Node]], home: dict[int, Mod], seen: dict[str, bool], passed: dict[int, bool]) -> list[Node]:
+    # (prep_admit) a module's statements body as it admits their classes: a class that waits
+    # for another (home, Gen.latebase) is passed over where that class's statement has not
+    # come yet (passed), and admitted after it (after: released); where it has come (seen, the
+    # classes whose statements prep_admit has reached, in all modules), it stays where it
+    # stands, after its other bases as CPython made it (class Child(b.Mid, Role))
+    out: list[Node] = []
+    for st in body:
+        if st.line in home and self.latebase[st.s].s not in seen:
+            passed[st.line] = True
+            continue
+        out.append(st)
+        if st.kind == "class" or st.kind == "subclass":
+            seen[st.s] = True
+            released(st.s, after, out, seen, passed)
+    return out
+
+
+def released(name: str, after: dict[str, list[Node]], out: list[Node], seen: dict[str, bool], passed: dict[int, bool]) -> None:
+    # (admission_order) the class statements passed over that waited for class name's, and
+    # those that waited for each of them
+    for st in after.get(name, []):
+        if st.line in passed and st.s not in seen:
+            out.append(st)
+            seen[st.s] = True
+            released(st.s, after, out, seen, passed)
+
+
+def base_reads(b: Node, out: list[Node]) -> None:
+    # (prep_admit) the names that base b of a class statement reads where the statement runs,
+    # in the order CPython reads them: the base's own, a subscript's (Visitor[Type]: both), a
+    # keyword's value; not a string's, which nothing evaluates there
+    if b.kind == "name":
+        out.append(b)
+    elif b.kind != "str":
+        for k in b.kids:
+            base_reads(k, out)
 
 
 def gen_prep_admit(self, mods: list[Mod], own: list[Mod]) -> None:
@@ -2815,14 +2943,27 @@ def gen_prep_admit(self, mods: list[Mod], own: list[Mod]) -> None:
     # items' (bstorage_callable), whose first read the log keeps (gen_admission_back)
     self.fact_read("hierarchies")
     class_counts: dict[str, int] = {}
+    tops: dict[str, Node] = {}  # (the imported modules' classes, by name: late_base)
     for m in mods:
         for st in m.body.kids:
             if st.kind == "class" or st.kind == "subclass":
                 self.cnodes[st.line] = st
                 if m.name != "":
                     class_counts[st.s] = class_counts.get(st.s, 0) + 1
-    for m in mods:
-        for st in m.body.kids:
+                    tops[st.s] = st
+    for name in list(tops.keys()):
+        if class_counts[name] > 1:
+            del tops[name]
+    # (the requested classes that wait for a class an import cycle's module declares first, each
+    # admitted after that class where the loop reaches its own statement before: late_classes)
+    latemod: dict[int, Mod] = {}
+    after = late_classes(self, mods, tops, latemod)
+    reached: dict[str, bool] = {}
+    passed: dict[int, bool] = {}
+    reads: dict[str, list[Node]] = {}  # (the names that the imported modules' class statements read in their bases, as written: base_reads)
+    for pm in mods:
+        for st in admission_order(self, pm.body.kids, after, latemod, reached, passed) if len(after) > 0 else pm.body.kids:
+            m = latemod[st.line] if st.line in latemod else pm
             self.line = st.line
             why = ""
             if st.kind == "class" or st.kind == "subclass":
@@ -2833,6 +2974,10 @@ def gen_prep_admit(self, mods: list[Mod], own: list[Mod]) -> None:
                 # keeping the earlier ClassInfo would silently construct the stale class.
                 why = f"redefinition of class '{st.s}' is not supported"
             elif st.kind == "subclass":
+                if m.name != "":
+                    reads[st.s] = []
+                    for b in st.kids[1:]:
+                        base_reads(b, reads[st.s])  # (before generic_subclass makes Visitor[Type] Visitor)
                 why = self.generic_subclass(st)
                 if why == "":
                     why = self.subclass_problem(st)
@@ -2841,6 +2986,12 @@ def gen_prep_admit(self, mods: list[Mod], own: list[Mod]) -> None:
             elif st.kind == "class" and m.name != "":
                 why = self.class_problem(m, st, False)
             deferred = st.kind == "subclass" and (why.startswith("inheritance with generic class templates") or any(b.kind == "name" and b.s in self.deferred_hierarchies for b in st.kids[1:]))
+            # (... or one whose base an import cycle's module declares first, which no class is
+            # yet where the loop reaches this statement: admitted after it where a use requests it)
+            late = late_base(self, m, st, tops) if why != "" and st.kind == "subclass" else None
+            if late is not None:
+                self.latebase[st.s] = late  # (the class it waits for: late_chain)
+                deferred = True
             if deferred:
                 self.deferred_hierarchies[st.s] = True
             for x in (st.kids[0] if st.kind == "subclass" else st).kids[0].kids if why != "" else []:
@@ -2893,6 +3044,16 @@ def gen_prep_admit(self, mods: list[Mod], own: list[Mod]) -> None:
                 self.classes[st.s] = ClassInfo(st.s, st)
                 self.classes[st.s].mod = m.name
                 self.dc_options(self.classes[st.s])
+    if any(c in self.classes for c in self.latebase):
+        # A hierarchy admitted after its base's module (late_classes): the program's code may
+        # run in another order than the loader read its imports in, which admission followed (a
+        # function's import, an import in a branch not taken), so each class statement of the
+        # imported modules checks the classes its bases name where it runs, as CPython reads
+        # them there (statements' base_bound). Only in such a program, which was rejected
+        # before: the others' class statements are compiled as they were (#2155)
+        for c in reads:
+            if c in self.classes:
+                self.basereads[c] = reads[c]
     for ci in list(self.classes.values()):
         if ci.node.line in ORDERED:
             self.ordered_class(ci)  # (before the methods of the class bodies are declared)
