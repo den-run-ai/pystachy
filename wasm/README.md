@@ -1,4 +1,4 @@
-# WebAssembly (experimental)
+# WebAssembly
 
 This directory builds Pystachy programs for `wasm32-wasi` (WASI preview 1) and runs them
 under Node or Wasmtime. Short typed programs can reach WebAssembly directly from finalized typed IR or
