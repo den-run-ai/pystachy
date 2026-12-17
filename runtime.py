@@ -12927,6 +12927,58 @@ def pys_fmod(a: float, b: float) -> float: ...
 def pys_round_n(x: float, n: int) -> float: ...
 
 
+@_rt.inline
+def int_mod_keeps(x: int, m: int) -> bool:
+    # does CPython's x % m, as divmod(x, m)'s remainder too, give the exact int x itself, for x and
+    # m of 64 bits: long_rem returns x where |x| has fewer 30-bit digits than |m|, or as many and a
+    # smaller top digit, but for two one-digit operands (fast_mod), and l_mod then adds m to a
+    # remainder of the other sign. That is |x| below |m| with its low 30 bits cleared (60 where
+    # |m| has three digits) and x of m's sign: compared unsigned, an x of the other sign is no
+    # such magnitude (an x of 0 is the small int 0 either way)
+    ux = _rt.wrap_sub(0, x) if m < 0 else x
+    um = _rt.wrap_sub(0, m) if m < 0 else m
+    low = -1152921504606846976 if _rt.ult(1152921504606846975, um) else -1073741824
+    return _rt.ult(ux, um & low)
+
+
+@_rt.unchecked
+def big_digit(lo: int, hi: _rt.Ptr, i: int) -> int:
+    # 30-bit digit i of |v|, for promoting int v (lo, hi) as CPython stores it (an Mpz's digits are
+    # CPython's): 0 past the last
+    if not _rt.null(hi):
+        return _rt.i32_at(zdigits(hi), i) if i < zn(hi) else 0
+    u = _rt.wrap_sub(0, lo) if lo < 0 else lo
+    return _rt.lshr(u, 30 * i) & 1073741823 if i < 3 else 0
+
+
+@_rt.unchecked
+def big_digits(lo: int, hi: _rt.Ptr) -> int:
+    # the count of |v|'s 30-bit digits, for promoting int v (lo, hi)
+    if not _rt.null(hi):
+        return zn(hi)
+    n = 3
+    while n > 0 and big_digit(lo, hi, n - 1) == 0:
+        n -= 1
+    return n
+
+
+@_rt.unchecked
+def pys_big_mod_keeps(xlo: int, xhi: _rt.Ptr, mlo: int, mhi: _rt.Ptr) -> int:
+    # int_mod_keeps of promoting ints x and m (1 or 0), by the digits long_rem compares; an operand
+    # past 64 bits has three digits or more, so no two such operands are both one digit long
+    if _rt.null(xhi) and _rt.null(mhi):
+        return 1 if int_mod_keeps(xlo, mlo) else 0
+    xneg = zneg(xhi) if not _rt.null(xhi) else xlo < 0
+    mneg = zneg(mhi) if not _rt.null(mhi) else mlo < 0
+    if xneg != mneg:
+        return 0
+    dx = big_digits(xlo, xhi)
+    dm = big_digits(mlo, mhi)
+    if dx != dm:
+        return 1 if dx < dm else 0
+    return 1 if big_digit(xlo, xhi, dm - 1) < big_digit(mlo, mhi, dm - 1) else 0
+
+
 @_rt.unchecked
 def dyn_big_binop(a: _rt.Ptr, b: _rt.Ptr, op: int) -> _rt.Ptr:
     # a OP b of two ints or bools, op 0..12 as pys_dyn_binop's
@@ -13184,6 +13236,9 @@ def dyn_binop(a: _rt.Ptr, b: _rt.Ptr, op: int, inplace: int, promote: int) -> _r
     ka = dkind(a)
     kb = dkind(b)
     if dnum(a) and dnum(b):
+        if (op == 5 or op == 12) and ka == 2 and pys_big_mod_keeps(dlo(a), dhi(a), dlo(b), dhi(b)) != 0:
+            # (an exact int that CPython's remainder keeps: a itself, after a quotient of 0)
+            return a if op == 5 else dyn_pair(pys_dyn_int(0), a)
         if promote != 0 or dwide(a) or dwide(b):
             return dyn_big_binop(a, b, op)
         return dyn_intop(dval(a), dval(b), op, ka == 1 and kb == 1)

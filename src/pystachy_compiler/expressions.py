@@ -3,7 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER, BREV, BTRUTH, bborrow, bfamily, bparameter
 from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
-from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_names
+from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, kept_remainder, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_names
 from src.pystachy_compiler.diagnostics import DYNPRAGMA, LINES, dynamic_program, int_lists, shown, where
 from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_memo, dyn_memo_of, dyn_narrowing, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
 from src.pystachy_compiler.frames import FmtArgs, IterArg
@@ -1115,9 +1115,21 @@ def gen_scalar_read_value(self, n: Node) -> bool:
         if len(n.kids) != 2 or n.kids[0].kind != "name":
             return False
         callee = n.kids[0].s
+        if callee == "len":
+            # The length of a builtin sequence, set or dict, a plain name or plain field: its
+            # operation is the builtin's, decided by the static type (builtin_bases), and runs
+            # no code of the program
+            return callee not in self.assigned and callee not in self.aliases and callee not in self.fglobals and callee not in self.gtypes and not self.bound(callee) and self.sized_receiver(n.kids[1])
         return callee in ["int", "float", "bool"] and callee not in self.assigned and callee not in self.aliases and callee not in self.fglobals and callee not in self.gtypes and not self.bound(callee) and self.scalar_read_value(n.kids[1])
     allowed = (k == "binop" and n.s in ["+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^"]) or (k == "unary" and n.s in ["+", "-", "~", "not"])
     return allowed and all(self.scalar_read_value(x) for x in n.kids)
+
+
+def gen_sized_receiver(self, n: Node) -> bool:
+    # is n a plain name or plain field (scalar_receiver) of a str, bytes, list, dict, set or tuple,
+    # whose len() runs no code of the program
+    t = self.scalar_receiver(n)
+    return t == "str" or t == "bytes" or is_list(t) or is_dict(t) or is_set(t) or is_tuple(t)
 
 
 def gen_scalar_read_index(self, n: Node) -> bool:
@@ -1357,23 +1369,30 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
         scalar_fn = self.fn
         scalar_held = scalar_fn.build.scalar_reads
         quiet_held = scalar_fn.build.idquiet
+        # (x % m may be x itself, as CPython's remainder is: mod_identity. Its left operand is no
+        # operand that only arithmetic reads, unless it is a new number itself)
+        left_kept = kept_remainder(n) and keeps_operand(n.kids[0])
         if not scalar_held and self.idhere() and self.scalar_read_value(n):
             scalar_fn.build.scalar_reads = True
         elif self.idhere() and n.s in ARITH_OPS and len(n.kids) == 2:
             # a call beside a proven scalar: only this arithmetic reads its number (idquiet)
             for j in range(2):
-                if n.kids[j].kind == "call" and self.scalar_read_value(n.kids[1 - j]):
+                if n.kids[j].kind == "call" and self.scalar_read_value(n.kids[1 - j]) and not (left_kept and j == 0):
                     scalar_fn.build.idquiet = n.kids[j]
+        tree = scalar_fn.build.scalar_reads
         try:
             if n.s == "&" and (wraps(n.kids[0]) or wraps(n.kids[1])) and not self.int_policy(n.line):
                 return self.masked(n, want, resultsoft)
+            scalar_fn.build.scalar_reads = scalar_held if left_kept else tree
             if not operand_held(self, n.s, want):
                 a = self.expr(n.kids[0], want if want != "" else set_beside_any(self, n.kids[0], n.kids[1]), resultsoft=resultsoft)
+                scalar_fn.build.scalar_reads = tree
                 # ({None} | {x}: a set of None alone does not type the display beside it)
                 bw = "" if is_set(a.t) and selem(a.t) == "None" and n.kids[1].kind == "set" else a.t
                 return fresh_arith(self, n.s, want, resultsoft, a, self.expr(n.kids[1], bw, resultsoft=resultsoft))
             ka: list[str] = []
             a = left_operand(self, n.kids[0], want, resultsoft, ka)  # (an operand is not the result)
+            scalar_fn.build.scalar_reads = tree
             if len(ka) == 0:
                 return fresh_arith(self, n.s, want, resultsoft, a, self.expr(n.kids[1], a.t, resultsoft=resultsoft))
             kb: list[str] = []
@@ -4356,6 +4375,12 @@ def set_beside_any(self, left: Node, right: Node) -> str:
     return "set[dyn]" if self.dyn_dry(right) == "dyn" else ""
 
 
+def keeps_operand(n: Node) -> bool:
+    # may expression n's value be an object that it reads, rather than a new number (a literal's,
+    # an operation's that makes one): the left operand of x % m, whose result may be it
+    return not (n.kind in ["int", "float", "True", "False", "cmp"] or (n.kind == "binop" and n.s != "%") or (n.kind == "unary" and n.s != "+"))
+
+
 def operand_held(self, op: str, want: str) -> bool:
     # may an operand of binary operator op, whose result is wanted as want, be compiled by
     # left_operand: want is a closed union that gen_unumeric compiles no op of (unarith), so the
@@ -6024,6 +6049,27 @@ def fresh_arith(self, op: str, want: str, resultsoft: bool, a: Val, b: Val) -> V
         return self.dyn_fresh_items(r)
     return r
 
+def mod_identity(self, x: Val, m: Val, r: Val) -> Val:
+    # x % m of ints (divmod()'s remainder too), r its value: CPython's remainder is x itself where
+    # runtime.py's int_mod_keeps holds (|x| below |m| with its low 30 or 60 bits cleared, compared
+    # unsigned, x taken of m's sign). Where x carries its object, the result is the conditional of
+    # x and r, whose identity joins x's with a new number's, as abs()'s does (a constant m of one
+    # digit, as most are, never keeps x). Where it keeps x, r is x's value: that arm reads r with
+    # x's identity, not x, which may be a union's payload whose tag proof stops at the join
+    if not self.idhere() or (x.idfrom == "" and x.idslot == "" and not x.lit):
+        return r
+    if m.v.lstrip("-").isdigit() and -(1 << 30) < int(m.v) < (1 << 30):
+        return r
+    zero = Val("0", "int")
+    neg = self.num_cmp("<", m, zero).v
+    ux = Val(self.select(neg, Val(self.scalar("sub", [zero, Val(x.v, "int")]), "int"), Val(x.v, "int")), "int")
+    um = Val(self.select(neg, Val(self.scalar("sub", [zero, Val(m.v, "int")]), "int"), Val(m.v, "int")), "int")
+    low = self.select(self.int_ucmp(">", um, Val(str((1 << 60) - 1), "int")).v, Val(str(-(1 << 60)), "int"), Val(str(-(1 << 30)), "int"))
+    keeps = self.int_ucmp("<", ux, Val(self.scalar("and", [um, Val(low, "int")]), "int"))
+    same = x if x.lit else Val(r.v, r.t).identity(x)
+    return self.ifexp(mk("ifexp", "", self.line, [self.vnode(keeps), self.vnode(same), self.vnode(r)]), r.t)
+
+
 def gen_arith(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
     if a.t == EMPTYFS or b.t == EMPTYFS:
         ab = self.emptyfs_pair(a, b)
@@ -6083,7 +6129,8 @@ def gen_arith(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
             # (runtime mode's @_rt.unchecked: by the count modulo 64, the right shift an arithmetic one)
             return Val(self.scalar("shl" if op == "<<" else "ashr", [Val(a.v, "int"), Val(self.scalar("and", [Val(b.v, "int"), Val("63", "int")]), "int")]), "int")
         if op in IRT:
-            return Val(self.rt(IRT[op], "i64", [f"i64 {a.v}", f"i64 {b.v}"]), "int")
+            irem = Val(self.rt(IRT[op], "i64", [f"i64 {a.v}", f"i64 {b.v}"]), "int")
+            return mod_identity(self, a, b, irem) if op == "%" else irem
     if (a.t == "int" or a.t == "float") and (b.t == "int" or b.t == "float"):
         x = self.as_float(a)
         y = self.as_float(b)
