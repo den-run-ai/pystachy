@@ -2281,6 +2281,10 @@ def gen_class_fields(self, ci: ClassInfo) -> None:
             ci.bad = ci.bad if ci.bad != "" else f"class {shown(ci.name)} is not supported: {why}"
         if st.kind in ["assign", "annassign"] and st.kids[0].kind == "name" and st.kids[0].s == "__slots__":
             continue
+        if st.kind == "assign" and len(st.kids) == 2 and st.kids[0].kind == "name" and st.kids[1].kind == "name" and ci.aliases.get(st.kids[0].s, "") == st.kids[1].s:
+            # (name = m that method_alias made another name of method m: not f = f, nor g = f of an
+            # inherited f, where CPython reads f from the module and binds a class attribute)
+            continue
         if dc and st.kind == "annassign" and st.kids[0].kind == "name" and self.imported_ref(st.kids[1]) == "dataclasses.KW_ONLY":
             # _: KW_ONLY is no field: the fields after it are keyword-only parameters of __init__
             if kwseen:

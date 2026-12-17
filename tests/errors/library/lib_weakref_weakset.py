@@ -1,4 +1,4 @@
-# error: class _weakrefset.WeakSet is not supported: cannot infer the type of class attribute '__sub__'
+# error: class _weakrefset.WeakSet is not supported: cannot infer the type of field 'data'
 import weakref
 
 

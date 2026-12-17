@@ -3872,13 +3872,14 @@ def index_value(self, v: Val) -> Val:
     return self.dyn_call(self.dyn_dispatcher("index", [DYN], DYN, "__index__"), [v])
 
 
-def gen_dyn_index(self, v: Val, none: str, wide: bool = False) -> Val:
+def gen_dyn_index(self, v: Val, none: str, wide: bool = False, keep: bool = False) -> Val:
     # an Any value where a typed sequence's subscript or range() takes an index: an int's value,
     # a bool's 0 or 1 and an object's __index__(), as CPython's index protocol gives them (no
     # annotation is checked here); any other value raises CPython's TypeError, none's ("Kind:
     # text", the one for None) with the value's type where that names NoneType. wide: as a
     # promoting int where a module of the program promotes ints (an Any value can then hold one
-    # past 64 bits, which chr() and hex() take as they are)
+    # past 64 bits, which chr() and hex() take as they are). keep: the int keeps its object (an
+    # exact int's, or __index__()'s result), which range() holds as CPython's does
     big = wide and int_program()
     unbox = self.label()
     convert = self.label()
@@ -3916,7 +3917,8 @@ def gen_dyn_index(self, v: Val, none: str, wide: bool = False) -> Val:
     ph = Ins("phi", BIG if big else "int", "")
     self.incoming(ph, number.v, numbered)
     self.incoming(ph, flag.v, flagged)
-    return Val(self.phi(ph), BIG if big else "int")
+    r = Val(self.phi(ph), BIG if big else "int")
+    return self.numeric_phi(r, [number, flag], [numbered, flagged]) if keep else r
 
 
 def numeric_result(self, r: Val, method: str, owner: str) -> Val:

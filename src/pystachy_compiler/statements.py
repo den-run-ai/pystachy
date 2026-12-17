@@ -3,7 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.builtin_bases import BDEL, BITEM, BITER, BREV, BSTORE, bborrow, bfamily, boverrides, bparameter_type, bstorage_join
 from src.pystachy_compiler.bigints import narrows
 from src.pystachy_compiler.utils import identity_abi, identity_default, is_union, safepoint, umembers
-from src.pystachy_compiler.analysis import appends_to, builtin_has, local_names, none_display
+from src.pystachy_compiler.analysis import appends_to, builtin_has, local_names, none_display, short_modulus
 from src.pystachy_compiler.diagnostics import Rejoin, shown
 from src.pystachy_compiler.frames import Exit, IterArg, SeqStart, StopCatch
 from src.pystachy_compiler.interfaces import iface_read
@@ -206,36 +206,42 @@ def gen_hash_helper(self, c: str) -> None:
     self.function(f, [mk("return", "", line, [mk("call", "", line, [mk("name", "__pys_hash", line, []), a])])])
     self.lenient = False
 
-def gen_check_special(self, f: FnInfo) -> None:
+def gen_check_special(self, f: FnInfo, name: str) -> None:
     # the special methods Pystachy calls implicitly must have the shape it relies on; in an
     # imported module's class, a wrong one is an error where the method is called, as is a
-    # method whose declaration failed (f.bad: its types are placeholders)
-    if (f.name == "__pow__" or f.name == "__ipow__") and f.bad == "" and f.npos < 1:
+    # method whose declaration failed (f.bad: its types are placeholders). name is the class's
+    # methods key for f: its own name, x.setter for its property's accessor (as its own), or
+    # another name, of name = m in the class body (method_alias), which asks the same of m as a
+    # def name would (__len__ = size: size must return an int)
+    name = f.name if "." in name else name
+    alias = f" ({name} = {f.name})" if name != f.name else ""
+    if (name == "__pow__" or name == "__ipow__") and f.bad == "" and f.npos < 1:
         # Power uses normal argument binding after its prebound receiver, including
         # *args exponents. A variadic receiver cannot take that prebound self.
         self.line = f.node.line
-        f.bad = f"{f.name} must take self as a positional argument"
+        f.bad = f"{name} must take self as a positional argument{alias}"
         if self.classes[f.cls].mod == "":
             self.err(f.bad)
-    if f.name not in SPECIAL or f.bad != "":
+    if name not in SPECIAL or f.bad != "":
         return
     self.line = f.node.line
-    spec = SPECIAL[f.name]
+    spec = SPECIAL[name]
     n = int(spec[: spec.find(":")])
     ret = spec[spec.find(":") + 1 :]
     if len(f.params) != n or f.vararg >= 0 or f.kwarg >= 0:
         # (an operator passes its operand by position: a template's *args would not take it)
-        f.bad = f"{f.name} must take {n - 1} argument{'s' if n != 2 else ''} besides self"
+        f.bad = f"{name} must take {n - 1} argument{'s' if n != 2 else ''} besides self"
     elif f.generic:
         pass  # (a template: each instance's return type is checked where it is compiled, see instance)
-    elif f.name == "__bool__" and f.ret != "bool":
+    elif name == "__bool__" and f.ret != "bool":
         f.bad = f"__bool__ should return bool, returned {tname(f.ret)}"  # (CPython's TypeError)
-    elif ret != "" and f.ret != ret and not ((f.name == "__len__" or f.name == "__hash__") and f.ret == "bool") and not (ret == "int" and f.ret == BIG):
+    elif ret != "" and f.ret != ret and not ((name == "__len__" or name == "__hash__") and f.ret == "bool") and not (ret == "int" and f.ret == BIG):
         # (a bool is an int to len() and hash(); a promoting int, of a module that opts in, is one
         # that they take as CPython does: big_len, big_hashed)
-        f.bad = f"{f.name} must return {ret}"
-    elif f.name == "__format__" and f.ptypes[1] != "str":
+        f.bad = f"{name} must return {ret}"
+    elif name == "__format__" and f.ptypes[1] != "str":
         f.bad = "__format__ takes the format spec as a str"
+    f.bad += alias if f.bad != "" else ""
     if f.bad != "" and self.classes[f.cls].mod == "":
         self.err(f.bad)
 
@@ -1559,11 +1565,14 @@ def gen_augassign(self, n: Node) -> None:
     elif t.kind == "name":
         fn = self.fn
         held = fn.build.scalar_reads
-        if (len(self.gidbox) > 0 or len(self.idbox) > 0) and op in ["+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^"] and self.scalar_read_value(t) and self.scalar_read_value(n.kids[1]):
-            fn.build.scalar_reads = True
+        scalar = (len(self.gidbox) > 0 or len(self.idbox) > 0) and op in ["+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^"] and self.scalar_read_value(t) and self.scalar_read_value(n.kids[1])
+        if scalar and (op != "%" or short_modulus(n.kids[1])):
+            fn.build.scalar_reads = True  # (x %= m may keep x's object: expressions.mod_identity)
         quiet = fn.build.idquiet
         try:
             cur = self.read(t)
+            if scalar:
+                fn.build.scalar_reads = True
             if self.idhere() and op in ARITH_OPS and n.kids[1].kind == "call" and self.scalar_read_value(t):
                 fn.build.idquiet = n.kids[1]  # (x op= f() of a number x: only op reads f's number)
             value = self.inplace(op, cur, n.kids[1])
@@ -1595,13 +1604,16 @@ def gen_augassign(self, n: Node) -> None:
         self.frozen(o.t, t.s)
         fn = self.fn
         held = fn.build.scalar_reads
-        if not held and self.idhere() and op in ["+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^"] and self.plain_field(t) in ["int", "float", "bool"] and self.scalar_read_value(n.kids[1]):
+        scalar = not held and self.idhere() and op in ["+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^"] and self.plain_field(t) in ["int", "float", "bool"] and self.scalar_read_value(n.kids[1])
+        if scalar and (op != "%" or short_modulus(n.kids[1])):
             # o.f op= v of a plain numeric field: as for a local (above), the old object
             # is an arithmetic operand only, and the store keeps the result's provenance
             fn.build.scalar_reads = True
         quiet = fn.build.idquiet
         try:
             cur = self.getfield(o, p, t.s)
+            if scalar:
+                fn.build.scalar_reads = True
             ci = self.classes[o.t]
             if ci.slotlimit and t.s not in ci.slots:
                 self.err(f"field '{t.s}' is outside __slots__ of '{short(ci.name)}'")
@@ -2296,18 +2308,27 @@ def gen_ival(self, n: Node, none: str = "", index: bool = True, recv: Val | None
     return self.coerce(self.as_int(v), "int")
 
 def gen_range_args(self, args: list[Node]) -> list[str]:
-    # A call evaluates every argument before checking their index types.
+    return [v.v for v in self.range_vals(args)]
+
+
+def gen_range_vals(self, args: list[Node]) -> list[Val]:
+    # start, stop and step of range(*args), as ints. A call evaluates every argument before
+    # checking their index types. An int argument keeps its object, which a range object holds
+    # (range(x).stop is x, as PyNumber_Index gives an exact int itself)
     vals = [self.expr(a, "int") for a in args]
-    vs: list[str] = []
+    vs: list[Val] = []
     for v in vals:
         if is_sopt(v.t):
             v = self.unwrap(v, "TypeError: 'NoneType' object cannot be interpreted as an integer")
-        v = self.index_of(v, "TypeError: 'NoneType' object cannot be interpreted as an integer")
-        vs.append(self.coerce(self.as_int(v), "int").v)
+        if v.t == "dyn":
+            v = self.dyn_index(v, "TypeError: 'NoneType' object cannot be interpreted as an integer", keep=True)
+        else:
+            v = self.index_of(v, "TypeError: 'NoneType' object cannot be interpreted as an integer")
+        vs.append(self.coerce(self.as_int(v), "int"))
     if len(vs) == 1:
-        vs.insert(0, "0")
+        vs.insert(0, Val("0", "int"))
     if len(vs) == 2:
-        vs.append("1")
+        vs.append(Val("1", "int"))
     if len(vs) != 3:
         self.err("range() takes 1 to 3 arguments")
     return vs
