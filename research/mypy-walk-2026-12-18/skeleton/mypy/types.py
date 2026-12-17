@@ -390,7 +390,7 @@ class TypeAliasType(Type):
             }
         else:
             prefix = self.alias.tvar_tuple_index
-            suffix = len(self.alias.alias_tvars) - self.alias.tvar_tuple_index - 1
+            suffix = len(self.alias.alias_tvars) - prefix - 1
             start, middle, end = split_with_prefix_and_suffix(tuple(self.args), prefix, suffix)
             tvar = self.alias.alias_tvars[prefix]
             assert isinstance(tvar, TypeVarTupleType)
