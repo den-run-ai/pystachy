@@ -1,4 +1,4 @@
-# error: cannot infer the type of field 'last'; annotate it
+# A field that holds a future takes its type from its first compiled store.
 from concurrent.futures import ThreadPoolExecutor
 
 

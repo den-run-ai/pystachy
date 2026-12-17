@@ -2632,6 +2632,7 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
                     comparison_record_write(self, t.s, ty)
                     raise Rejoin()
         self.glue_field(o, t.s)
+        self.deferred_field_store(o, t.s, v)
         self.none_field_store(o, t.s, v)
         p = self.field(o, t.s, True)
         self.frozen(o.t, t.s)

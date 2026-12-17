@@ -35,6 +35,7 @@ from src.pystachy_compiler.specs import (
     ITERS,
     METHODS,
     MODFUNCS,
+    FIELDVAR,
     HOLE_FILLS,
     NONE_ITEM,
     NONEVAR,
@@ -2798,6 +2799,11 @@ def gen_scan_fields(self, ci: ClassInfo, f: FnInfo, body: list[Node], known: dic
                     # gives it its type, T | None, as for a variable (see none_field)
                     t = NONEVAR
                     ci.fnone[name] = st.kids[-1]
+                if t == "" and why == "" and k == "assign" and ci.origin not in self.cnts and ci.mod == "":
+                    # a value whose syntax shows no type: the first store of the field that the
+                    # program compiles, which types its value, gives the field its type
+                    # (deferred_field_store)
+                    t = FIELDVAR
                 if t == "" and why == "":
                     why = f"cannot infer the type of field '{name}'; annotate it (self.{name}: T = ...)"
                 if t == "" and ci.mod == "":
@@ -3676,8 +3682,9 @@ def gen_field_early(self, root: ClassInfo, name: str) -> str:
         if c.name not in self.tmpl and c.origin == "" and len([x for x in fam if x is c]) == 0:
             fs.extend([m for m in c.methods.values() if m.cls == c.name])
     fs.extend([f for f in self.funcs.values()])
+    pending = root.ftypes[name]  # (NONEVAR, or FIELDVAR: deferred_field)
     for m in fs:
-        if root.ftypes[name] != NONEVAR:
+        if root.ftypes[name] != pending:
             return root.ftypes[name]
         if m.generic or m.bad != "" or m.ll in self.compiled or m.node.kind != "def":
             continue
@@ -3694,7 +3701,7 @@ def gen_field_early(self, root: ClassInfo, name: str) -> str:
         self.function(m, m.node.kids[2].kids)
         self.restore(fr)
         self.making.pop()
-    return root.ftypes[name] if root.ftypes[name] != NONEVAR else ""
+    return root.ftypes[name] if root.ftypes[name] != pending else ""
 
 def gen_field_type(self, c: str, name: str) -> str:
     # the type that field name of class c is read as here: none_field's, where only None has
@@ -3992,6 +3999,38 @@ def gen_field_hole_store(self, t: Node, v: Val) -> None:
     v = self.coerce(v, elem(ft)) if NONE_ITEM in o.t else v
     self.list_store(Val(o.v, ft), self.list_hold(v, v.t), "set", ix.v)
 
+def gen_deferred_field(self, cls: str, name: str) -> None:
+    # field name of class cls, which no compiled store has given a type yet, read here: each
+    # function that stores it and is no template is compiled now (field_early), until one does;
+    # else an error
+    ci = self.classes[cls]
+    root = self.field_root(ci, name)
+    key = "defer " + root.name + "." + name
+    if key not in self.fieldbusy:
+        self.fieldbusy[key] = True
+        self.field_early(root, name)
+        del self.fieldbusy[key]
+    if ci.ftypes[name] == FIELDVAR:
+        self.err(f"cannot infer the type of field '{name}' here, before the program assigns it; annotate it (self.{name}: T = ...)")
+
+def gen_deferred_field_store(self, o: Val, name: str, v: Val) -> None:
+    # o.name = v, where field name of o's class has no type yet (FIELDVAR): v's type is its type
+    # from here on, for the field of its root class and of each class deriving from it (None's:
+    # a first None's, NONEVAR, which none_field_store refines)
+    if o.t not in self.classes or self.classes[o.t].ftypes.get(name, "") != FIELDVAR:
+        return
+    t = NONEVAR if v.t == "None" or v.t == NONEVAR else v.t
+    if t != NONEVAR and "?" in t:
+        self.err(f"cannot infer the type of field '{name}' from an empty container; annotate it (self.{name}: T = ...)")
+    if self.xtry.startswith("narrow:") and self.holds_union(t, []):
+        self.err(f"field '{name}' would take a union that a narrowing made")
+    root = self.field_root(self.classes[o.t], name)
+    for c in self.classes.values():
+        if c.ftypes.get(name, "") == FIELDVAR and (c is root or self.derives(c.name, root.name)):
+            self.set_ftype(c, name, t)
+    if t == NONEVAR:
+        root.fnone[name] = self.nokey
+
 def gen_none_field_store(self, o: Val, name: str, v: Val) -> None:
     # o.name = v, where only None has been given to field name of o's class so far: a value of
     # another type gives the field its type from here on, T | None, as a variable's first other
@@ -4082,6 +4121,8 @@ def gen_field(self, o: Val, name: str, store: bool = False) -> Val:
             self.err("rebinding __slots__ through an instance is not supported")
         self.class_default(ci, name)
         return Val(ci.fglob[name], ci.ftypes[name])
+    if not store and ci.ftypes[name] == FIELDVAR:
+        self.deferred_field(o.t, name)
     if not store and ci.ftypes[name] == NONEVAR:
         self.none_field(o.t, name, self.fieldcmp)  # (a field only None has been given so far)
     if not store and not self.allowq and name in self.fholes and "?" in ci.ftypes[name]:

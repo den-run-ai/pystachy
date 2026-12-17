@@ -2126,8 +2126,8 @@ the futures in a list, `wait(futures).done` and `result()`
   `Future[int]`, and of one that returns `None` a `Future[None]`; annotations name these types
   ([test](../tests/programs/library/lib_concurrent_futures_names.py)). A list, set or dict holds
   futures of one type ([error test](../tests/errors/library/lib_concurrent_futures_two_types.py)),
-  and a field that holds a future needs its annotation
-  ([error test](../tests/errors/library/lib_concurrent_futures_field.py)). A program that makes a
+  and a field that holds a future takes its type from its first store in a class of the main
+  module ([test](../tests/programs/library/lib_concurrent_futures_field.py)). A program that makes a
   future itself names its type, `Future[int]()` or `f: Future[int] = Future()`
   ([test](../tests/programs/library/lib_concurrent_futures_future.py)); a bare `Future()` is
   rejected ([error test](../tests/errors/library/lib_concurrent_futures_bare.py)), and so is

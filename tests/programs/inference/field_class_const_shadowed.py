@@ -1,5 +1,5 @@
-# error: cannot infer the type of field 'kind'; annotate it (self.kind: T = ...)
-# A local with the class's name hides it: the field is not typed by the class's attribute.
+# A local with the class's name hides it: the field is typed by the value its first compiled
+# store gives it, not by the class's attribute.
 class Branch:
     BOOL = 100
 

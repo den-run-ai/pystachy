@@ -816,6 +816,8 @@ from src.pystachy_compiler.declarations import (
     gen_field_type as declarations_field_type,
     gen_none_field as declarations_none_field,
     gen_none_field_store as declarations_none_field_store,
+    gen_deferred_field_store as declarations_deferred_field_store,
+    gen_deferred_field as declarations_deferred_field,
     gen_hole_field as declarations_hole_field,
     gen_hole_early as declarations_hole_early,
     gen_field_lookahead as declarations_field_lookahead,
@@ -1454,7 +1456,7 @@ from src.pystachy_compiler.pipeline import (
     gen_typed_program as pipeline_typed_program,
     gen_program as pipeline_program,
 )
-from src.pystachy_compiler.specs import IROPS
+from src.pystachy_compiler.specs import FIELDVAR, IROPS
 from src.pystachy_compiler.statements import (
     gen_augassign as statements_augassign,
     gen_callable_guard as statements_callable_guard,
@@ -3870,7 +3872,8 @@ class Gen:
         return declarations_guess_args(self, init, args, f)
 
     def guess(self, e: Node, f: FnInfo) -> str:
-        return declarations_guess(self, e, f)
+        t = declarations_guess(self, e, f)
+        return "" if FIELDVAR in t else t  # (a field whose type no store has decided yet: unknown here)
 
     def guess_iter(self, a: Node, f: FnInfo) -> str:
         return declarations_guess_iter(self, a, f)
@@ -3913,6 +3916,12 @@ class Gen:
 
     def none_field_store(self, o: Val, name: str, v: Val) -> None:
         return declarations_none_field_store(self, o, name, v)
+
+    def deferred_field_store(self, o: Val, name: str, v: Val) -> None:
+        return declarations_deferred_field_store(self, o, name, v)
+
+    def deferred_field(self, cls: str, name: str) -> None:
+        return declarations_deferred_field(self, cls, name)
 
     def hole_field(self, x: Node) -> str:
         return declarations_hole_field(self, x)
