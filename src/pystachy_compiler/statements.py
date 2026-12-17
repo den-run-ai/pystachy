@@ -3,7 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.builtin_bases import BDEL, BITEM, BITER, BREV, BSTORE, bborrow, bfamily, boverrides, bparameter_type, bstorage_join
 from src.pystachy_compiler.bigints import narrows
 from src.pystachy_compiler.utils import identity_abi, identity_default, is_union, safepoint, umembers
-from src.pystachy_compiler.analysis import appends_to, builtin_has, local_names, none_display
+from src.pystachy_compiler.analysis import appends_to, builtin_has, local_names, none_display, short_modulus
 from src.pystachy_compiler.diagnostics import Rejoin, shown
 from src.pystachy_compiler.frames import Exit, IterArg, SeqStart, StopCatch
 from src.pystachy_compiler.interfaces import iface_read
@@ -1536,11 +1536,14 @@ def gen_augassign(self, n: Node) -> None:
     elif t.kind == "name":
         fn = self.fn
         held = fn.build.scalar_reads
-        if (len(self.gidbox) > 0 or len(self.idbox) > 0) and op in ["+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^"] and self.scalar_read_value(t) and self.scalar_read_value(n.kids[1]):
-            fn.build.scalar_reads = True
+        scalar = (len(self.gidbox) > 0 or len(self.idbox) > 0) and op in ["+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^"] and self.scalar_read_value(t) and self.scalar_read_value(n.kids[1])
+        if scalar and (op != "%" or short_modulus(n.kids[1])):
+            fn.build.scalar_reads = True  # (x %= m may keep x's object: expressions.mod_identity)
         quiet = fn.build.idquiet
         try:
             cur = self.read(t)
+            if scalar:
+                fn.build.scalar_reads = True
             if self.idhere() and op in ARITH_OPS and n.kids[1].kind == "call" and self.scalar_read_value(t):
                 fn.build.idquiet = n.kids[1]  # (x op= f() of a number x: only op reads f's number)
             value = self.inplace(op, cur, n.kids[1])
@@ -1572,13 +1575,16 @@ def gen_augassign(self, n: Node) -> None:
         self.frozen(o.t, t.s)
         fn = self.fn
         held = fn.build.scalar_reads
-        if not held and self.idhere() and op in ["+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^"] and self.plain_field(t) in ["int", "float", "bool"] and self.scalar_read_value(n.kids[1]):
+        scalar = not held and self.idhere() and op in ["+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^"] and self.plain_field(t) in ["int", "float", "bool"] and self.scalar_read_value(n.kids[1])
+        if scalar and (op != "%" or short_modulus(n.kids[1])):
             # o.f op= v of a plain numeric field: as for a local (above), the old object
             # is an arithmetic operand only, and the store keeps the result's provenance
             fn.build.scalar_reads = True
         quiet = fn.build.idquiet
         try:
             cur = self.getfield(o, p, t.s)
+            if scalar:
+                fn.build.scalar_reads = True
             ci = self.classes[o.t]
             if ci.slotlimit and t.s not in ci.slots:
                 self.err(f"field '{t.s}' is outside __slots__ of '{short(ci.name)}'")
@@ -2273,18 +2279,27 @@ def gen_ival(self, n: Node, none: str = "", index: bool = True, recv: Val | None
     return self.coerce(self.as_int(v), "int")
 
 def gen_range_args(self, args: list[Node]) -> list[str]:
-    # A call evaluates every argument before checking their index types.
+    return [v.v for v in self.range_vals(args)]
+
+
+def gen_range_vals(self, args: list[Node]) -> list[Val]:
+    # start, stop and step of range(*args), as ints. A call evaluates every argument before
+    # checking their index types. An int argument keeps its object, which a range object holds
+    # (range(x).stop is x, as PyNumber_Index gives an exact int itself)
     vals = [self.expr(a, "int") for a in args]
-    vs: list[str] = []
+    vs: list[Val] = []
     for v in vals:
         if is_sopt(v.t):
             v = self.unwrap(v, "TypeError: 'NoneType' object cannot be interpreted as an integer")
-        v = self.index_of(v, "TypeError: 'NoneType' object cannot be interpreted as an integer")
-        vs.append(self.coerce(self.as_int(v), "int").v)
+        if v.t == "dyn":
+            v = self.dyn_index(v, "TypeError: 'NoneType' object cannot be interpreted as an integer", keep=True)
+        else:
+            v = self.index_of(v, "TypeError: 'NoneType' object cannot be interpreted as an integer")
+        vs.append(self.coerce(self.as_int(v), "int"))
     if len(vs) == 1:
-        vs.insert(0, "0")
+        vs.insert(0, Val("0", "int"))
     if len(vs) == 2:
-        vs.append("1")
+        vs.append(Val("1", "int"))
     if len(vs) != 3:
         self.err("range() takes 1 to 3 arguments")
     return vs

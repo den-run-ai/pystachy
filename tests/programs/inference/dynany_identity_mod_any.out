@@ -1,0 +1,11 @@
+1125899906842624 True True True 0 10000000000
+-1125899906842624 False False False -1 -1125889906842624
+10000000001 False False False 0 10000000000
+2147483648 False False False 4 1410065408
+7 False False False 1428571428 4
+True False False False 10000000000 0
+True True False
+int 1 False
+True 0.0 float
+True False
+[exit 0]
