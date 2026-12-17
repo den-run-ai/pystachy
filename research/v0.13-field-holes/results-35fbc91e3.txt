@@ -1,0 +1,76 @@
+== a01.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: [1, 2.5]|float|[exit 0]
+   got: [1, 4612811918334230528]|int|[exit 0]
+== a02.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: Item|[exit 0]
+   got: int|[exit 0]
+== a03.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: {'first': 1, 2: 'second'}|[exit 0]
+   got: [exit 139]
+== a04.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: ['ok'] [4]|[exit 0]
+   got: a04.py:14: error: expected int, got str (compiling run(Box, int) for the call at a04.py:19)|[exit 1]
+== a05.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: [1]|[exit 0]
+   got: d(self, n, want)|  File "$S/s2.0WtR/wt/src/pystachy_compiler/variables.py", line 939, in gen_read|    return self.load_name(name)|RecursionError: maximum recursion depth exceeded (the native stack is nearly full)|[exit 1]
+== a06.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: [] [7]|[exit 0]
+   got: returnctx, resultsoft)|  File "$S/s2.0WtR/wt/src/pystachy_compiler/expressions.py", line 1322, in gen_expr_now|    self.modchk(n)|RecursionError: maximum recursion depth exceeded (the native stack is nearly full)|[exit 1]
+== a07.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: [42]|[exit 0]
+   got: a07.py:13: error: expected str, got int (compiling fill(Bag, int) for the call at a07.py:17)|[exit 1]
+== a08.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: 3|[0, 1, 2]|[exit 0]
+   got: a08.py:9: error: expected str, got int (compiling fill() for the type of field 'xs' at a08.py:15)|[exit 1]
+== a09.py jit=ok aot=ok gc=ok v0120=DIFF
+== a10.py jit=ok aot=ok gc=ok v0120=DIFF
+== a11.py jit=ok aot=ok gc=ok v0120=DIFF
+== a12.py jit=ok aot=ok gc=ok v0120=DIFF
+== a13.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: 0 42|[exit 0]
+   got: a13.py:6: error: cannot infer the type of field 'd', an empty dict so far, from .get(); annotate it (self.d: T = ...)|[exit 1]
+== a14.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: [1]|[exit 0]
+   got: a14.py:6: error: cannot infer the type of field 'xs', an empty list so far, from .clear(); annotate it (self.xs: T = ...) (compiling Bag.fill() for the type of field 'xs' at a14.py:12)|[exit 1]
+== a15.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: [1, 2, 3]|[exit 0]
+   got: a15.py:7: error: cannot infer the type of field 'xs', an empty list so far, from the items of tuple[int,int,int]; annotate it (self.xs: list[T] = [])|[exit 1]
+== a16.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: [0, 1, 4, 9]|[exit 0]
+   got: a16.py:7: error: cannot infer the type of field 'xs', an empty list so far, from the items of Generator[int]; annotate it (self.xs: list[T] = [])|[exit 1]
+== a17.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: 1|[1, 2]|[exit 0]
+   got: a17.py:8: error: cannot infer the type of field 'xs', an empty list so far, where it is read here before code that fills it; annotate it (self.xs: T = ...) (compiling values(Bag) for the call at a17.py:13)|[exit 1]
+== a18.py jit=ok aot=ok gc=ok v0120=DIFF
+== a19.py jit=ok aot=ok gc=ok v0120=DIFF
+== a20.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: [1] ['a']|[exit 0]
+   got: a20.py:13: error: expected int, got str (compiling Right.put() for the call at a20.py:19)|[exit 1]
+== a21.py jit=ok aot=ok gc=ok v0120=DIFF
+== a22.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: ['hello']|[exit 0]
+   got: a22.py:7: error: cannot infer the type of field 'xs', an empty list so far, where it is read here before code that fills it; annotate it (self.xs: T = ...)|[exit 1]
+== a23.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: [1, 'x'] [1, 'x']|[exit 0]
+   got: a23.py:8: error: cannot infer the type of an empty list; add a type annotation (xs: list[T] = [], or -> list[T] on a function returning the list)|[exit 1]
+== a24.py jit=ok aot=ok gc=ok v0120=DIFF
+== a25.py jit=ok aot=ok gc=ok v0120=DIFF
+== a26.py jit=ok aot=ok gc=ok v0120=ok
+== p01_gc_str.py jit=ok aot=ok gc=ok v0120=DIFF
+== p02_subclass_fill.py jit=ok aot=ok gc=ok v0120=DIFF
+== p03_read_first.py jit=ok aot=ok gc=ok v0120=DIFF
+== p04_reset.py jit=ok aot=ok gc=ok v0120=DIFF
+== p05_other_instance.py jit=ok aot=ok gc=ok v0120=DIFF
+== p06_none_slots.py jit=ok aot=ok gc=ok v0120=DIFF
+== p07_alias.py jit=ok aot=ok gc=ok v0120=DIFF
+== p08_closure.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: ['a', 'b']|[exit 0]
+   got: p08_closure.py:14: error: cannot infer the type of field 'seen', an empty set so far, where it is read here before code that fills it; annotate it (self.seen: T = ...)|[exit 1]
+== p09_print_before.py jit=ok aot=ok gc=ok v0120=DIFF
+== p10_template_fill.py jit=ok aot=ok gc=ok v0120=DIFF
+== p11_two_classes.py jit=ok aot=ok gc=ok v0120=DIFF
+== p12_generator.py jit=ok aot=ok gc=ok v0120=DIFF
+== p13_insert_extend.py jit=ok aot=ok gc=ok v0120=DIFF
+== p14_dict_of_list_gc.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: ['0', '1', '2', '3', '4', '5', '6'] 286 w1998|[exit 0]
+   got: p14_dict_of_list_gc.py:6: error: cannot infer the type of field 'by', an empty dict so far, where it is read here before code that fills it; annotate it (self.by: T = ...) (compiling Index.add() for the type of field 'by' at p14_dict_of_list_gc.py:14)|[exit 1]
