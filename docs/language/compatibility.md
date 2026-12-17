@@ -220,8 +220,10 @@ applies. Bytes case methods remain ASCII-only.
   a base class, a default kept beside another object's own assignment, a class store and a
   default made by a call. CPython passes the object as the first argument. Such a read
   compares with `==` as CPython's bound function does, closures included; `is` follows the
-  Callables entry above, except that each read of a closure a `ClassVar` holds is distinct, as
-  in CPython. Reads through the replacing class itself are rejected at compile time
+  Callables entry above, except that reads of a closure a `ClassVar` holds through different
+  objects, or after a store to the class attribute, are distinct, as in CPython. Two reads
+  through one object otherwise compare identical. Reads through the replacing class itself are
+  rejected at compile time
   ([test](../../tests/deviations/classvar_unbindable_subclass.py),
   [test](../../tests/deviations/classvar_unbindable_factory.py),
   [test](../../tests/deviations/classvar_unbindable_closure.py)).
