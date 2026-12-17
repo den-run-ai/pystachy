@@ -6066,8 +6066,8 @@ class Gen:
     def bound_callback_code(self, cls: str, t: str, ft: str, prefix: str, captured: bool = False) -> str:
         return calls_bound_callback_code(self, cls, t, ft, prefix, captured)
 
-    def unbound_callback_code(self, cls: str, t: str, ft: str) -> str:
-        return calls_unbound_callback_code(self, cls, t, ft)
+    def unbound_callback_code(self, cls: str, t: str, ft: str, captured: bool = False) -> str:
+        return calls_unbound_callback_code(self, cls, t, ft, captured)
 
     def bind_callback(self, o: Val, t: str, own: str, code: str, raw: str) -> str:
         return calls_bind_callback(self, o, t, own, code, raw)

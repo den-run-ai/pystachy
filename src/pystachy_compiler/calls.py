@@ -705,7 +705,7 @@ def gen_instance_callback(self, o: Val, name: str, v: Val) -> Val:
     return v if code == "null" else callable_with_env(self, o, t, code)
 
 
-def gen_unbound_callback_code(self, cls: str, t: str, ft: str) -> str:
+def gen_unbound_callback_code(self, cls: str, t: str, ft: str, captured: bool = False) -> str:
     # The code of a Callable of type t, for an object of cls holding function ft, that CPython
     # binds to the object (a def's function, a closure, an unbound method) but whose bound call
     # does not compile (bound_callback_code is null: neg(*args: int) cannot take the object). Its
@@ -713,11 +713,18 @@ def gen_unbound_callback_code(self, cls: str, t: str, ft: str) -> str:
     binds = (ft.startswith("fn[f:") and owner(ft[5:-1]) not in STANDINS) or ft.startswith("fn[c:") or ft.startswith("fn[u:")
     if not binds or self.bound("NotImplementedError"):
         return "null"
+    # A closure needing its own env keeps it in a (receiver, closure) pair, as bound_callback_code
+    # does: two closures of one factory bound to one object must not compare equal before the call
+    # raises. Only callback_body, which reads the closure, can build that pair.
+    if not captured and callback_needs_env(self, ft):
+        return "null"
+    env = self.ctype("tuple", [cls, ft]) if captured else cls
     # (keyed "FT T" as every adapter is, with a source type no function value has: callback_body
-    # and callback_identity skip it, and refl_callable_source reads it as a method)
+    # skips it, callback_identity reads it as bound_callback_code's, and refl_callable_source
+    # reads it as a method)
     key = f"fn[m:{cls}.<{ft[3:-1]}>!] {t}"
     error = f"calling {typestr(ft)} bound to a '{short(cls)}' object (a function that a class attribute holds, which CPython binds) is not supported here"
-    return callable_adapter(self, cls, t, key, error, "", "NotImplementedError")
+    return callable_adapter(self, env, t, key, error, "", "NotImplementedError")
 
 
 def gen_instance_bound(self, ci: ClassInfo, name: str) -> bool:
@@ -772,8 +779,7 @@ def gen_callback_body(self, o: Val, v: Val, equality: bool) -> None:
         target = self.bound_callback_code(o.t, v.t, ft, "", captured)
         if target == "null":
             # (a function CPython binds whose bound call does not compile: one that raises)
-            target = self.unbound_callback_code(o.t, v.t, ft)
-            captured = False
+            target = self.unbound_callback_code(o.t, v.t, ft, captured)
         if target == "null":
             continue
         hit = self.label()
@@ -801,10 +807,13 @@ def callback_identity(self, v: Val) -> list[Val]:
     parts = [Ins("phi", "%ptr", "") for i in range(3)]
     end = self.label()
     for key in self.adapters:
-        # bound_callback_code keys a method by its class and <source>.
-        if not key.startswith("fn[m:") or ".<" not in key or not key.endswith(">] " + v.t):
+        # bound_callback_code keys a method by its class and <source>, unbound_callback_code a
+        # raising one by its class and <source>! (the same function bound to the same object).
+        if not key.startswith("fn[m:") or ".<" not in key or not (key.endswith(">] " + v.t) or key.endswith(">!] " + v.t)):
             continue
-        source = key[key.find(".<"):]
+        source = key[key.find(".<") :]
+        if source.endswith(">!] " + v.t):
+            source = source[: -len(v.t) - 3] + "] " + v.t
         ll = self.adapters[key]
         if source not in first:
             first[source] = ll
