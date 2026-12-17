@@ -3686,7 +3686,8 @@ def gen_field_early(self, root: ClassInfo, name: str) -> str:
     for m in fs:
         if root.ftypes[name] != pending:
             return root.ftypes[name]
-        if m.generic or m.bad != "" or m.ll in self.compiled or m.node.kind != "def":
+        spec = spec_init_types(self, m) if pending == FIELDVAR else []
+        if (m.generic and len(spec) == 0) or m.bad != "" or m.ll in self.compiled or m.node.kind != "def":
             continue
         found: list[Node] = []
         attr_fills(m.node.kids[2].kids, name, found)
@@ -3698,10 +3699,27 @@ def gen_field_early(self, root: ClassInfo, name: str) -> str:
         self.nonecmp = False  # (the read being compiled may be compared with None, not that function's)
         self.modlevel = False
         self.lenient = False
-        self.function(m, m.node.kids[2].kids)
+        if len(spec) > 0:
+            # (the __init__ of a class template's specialization, whose instance for the types
+            # that made it the call that makes the object compiles; its special methods compile
+            # as it is made, specialize, before that call)
+            self.instance(m, spec, [m.params[0]] if self.dispatches(m, m.params[0]) else [])
+        else:
+            self.function(m, m.node.kids[2].kids)
         self.restore(fr)
         self.making.pop()
     return root.ftypes[name] if root.ftypes[name] != pending else ""
+
+def spec_init_types(self, m: FnInfo) -> list[str]:
+    # the types of the call that made m's class, where m is the __init__ of a class template's
+    # specialization made by a call of the template itself (not an annotation's, a factory's or
+    # a template hierarchy member's) and is a template: [its class] + those types; else []
+    ci = self.classes.get(m.cls, None)
+    if not m.generic or m.name != "__init__" or ci is None or ci.origin not in self.tmpl or ci.specnamed:
+        return []
+    if "<factory>(" in ci.speckey or self.tmpl_member(self.classes[ci.origin]) or len(m.params) != len(ci.specargs) + 1:
+        return []
+    return [ci.name] + ci.specargs
 
 def gen_field_type(self, c: str, name: str) -> str:
     # the type that field name of class c is read as here: none_field's, where only None has

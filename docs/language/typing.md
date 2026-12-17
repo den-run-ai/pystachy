@@ -2060,9 +2060,12 @@ different argument types make different specializations, whose fields each call'
 types, and messages name such a specialization by those types, `Box(int)`
 ([test](../../tests/programs/inference/field_deferred_template_args.py)). A read compiled before any
 store first compiles the functions and methods that store the field
-([test](../../tests/programs/inference/field_deferred_read_first.py)); where none can, as in a
-class template's specialization whose methods read it first, the read is rejected
-([rejection](../../tests/errors/inference/field_deferred_template_read.py)). The value must
+([test](../../tests/programs/inference/field_deferred_read_first.py)), also a specialization's
+`__init__` for the types of the call that made it, where a special method that the
+specialization compiles as it is made reads the field
+([test](../../tests/programs/inference/field_deferred_template.py)). Where none can, as where
+`__init__` reads the field, through a method, before it stores it, the read is rejected
+([rejection](../../tests/errors/inference/field_deferred_template_initread.py)). The value must
 have a type of its own at that store: a mix of types (`n or s` of an `int` and a `str`), or an
 object whose type only a later use gives (`defaultdict(set)`), is rejected; annotate the field
 then ([rejection](../../tests/errors/inference/field_boolop_mixed.py)). In a class of an
