@@ -420,7 +420,7 @@ def gen_plain_desc(self, t: str, use: str) -> str:
         return f"O{self.ocls[t]:03d}"
     if is_union(unopt(t)):
         # (a union of numbers also orders, as runtime.py's opv compares its members' values, and
-        # so does a union of values that orderable_union admits)
+        # so does a union of values that union_ordering admits)
         if not ((use == "repr" and (self.value_union(t) or self.tuple_union(t))) or (use == "==" and self.ueq_type(t)) or (self.num_union(unopt(t)) and all([op in ORDOP or op == "==" for op in use.split()])) or union_ordering(self, t, use)):
             self.err("closed union operations require narrowing with isinstance() first")
         members = umembers(unopt(t))

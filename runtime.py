@@ -9897,7 +9897,7 @@ def opv(a: int, b: int, d: _rt.Ptr, op: int) -> bool:
         return opv(_rt.word(_rt.ptr(a), 0), _rt.word(_rt.ptr(b), 0), e, op)
     if c == ord("U"):
         # the members a union's two values hold (the compiler orders a union of numbers, a str, a
-        # list and a dict, one of each kind at most: conversions.py's orderable_union). Two numbers
+        # list and a dict, one of each kind at most: conversions.py's union_ordering). Two numbers
         # compare their values, an int and a float exactly, as CPython; two values of one other
         # member, as that member orders them; any other pair raises CPython's TypeError
         r = _rt.words(2)
