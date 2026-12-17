@@ -126,6 +126,7 @@
   "tests/programs/inference/dynany_builtin_subclass_storage_slice.py": {"union": [["@f.keep", "unsupported"]]},
   "tests/programs/inference/dynany_cmp_missing_write_union.py": {"union": [["@m.A.__eq__", "rejected"], ["@m.C.__eq__", "rejected"]]},
   "tests/programs/inference/dynany_complex_union_identity.py": {"union": [["@f.check", "rejected"], ["@m._pystachy_complex$complex.__eq__", "rejected"]]},
+  "tests/programs/inference/dynany_deep_mixed_displays.py": {"union": [["@f.built", "rejected"], ["@main.init", "unsupported"]]},
   "tests/programs/inference/dynany_field_constants.py": {"null": [["@main.init", "rejected"]]},
   "tests/programs/inference/dynany_forward_cycle_dict.py": {"gc": [["@f.a", "rejected"], ["@f.b", "rejected"], ["@f.e", "rejected"]]},
   "tests/programs/inference/dynany_graph.py": {"null": [["@f.checksum", "rejected"], ["@f.render", "rejected"]]},
