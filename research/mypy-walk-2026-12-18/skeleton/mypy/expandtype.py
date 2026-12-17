@@ -380,8 +380,9 @@ class ExpandTypeVisitor(TrivialSyntheticTypeTranslator):
         return UnpackType(t.type.accept(self))
 
     def expand_unpack(self, t: UnpackType) -> list[Type]:
-        assert isinstance(t.type, TypeVarTupleType)
-        repl = get_proper_type(self.variables.get(t.type.id, t.type))
+        tvt = t.type
+        assert isinstance(tvt, TypeVarTupleType)
+        repl = get_proper_type(self.variables.get(tvt.id, tvt))
         if isinstance(repl, UnpackType):
             repl = get_proper_type(repl.type)
         if isinstance(repl, TupleType):
