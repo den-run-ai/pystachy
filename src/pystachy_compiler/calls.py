@@ -19,6 +19,7 @@ from src.pystachy_compiler.variables import inferred_container_arguments, inferr
 from src.pystachy_compiler.utils import (
     is_clsval,
     clsof,
+    lib_file,
     lib_source,
     lib_standin,
     opaque_class,
@@ -1406,6 +1407,12 @@ def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsof
                 self.err(f"a call of __init__ on an object of {short(o.t)} is not supported where {short(c.name)}, deriving from it, defines __init__ again (calls are not dispatched on the object's class)")
     if o.t in self.classes:
         ci = self.classes[o.t]
+        if m.startswith("__r") and m not in ci.methods and m in ["__radd__", "__rsub__", "__rmul__", "__rmatmul__", "__rtruediv__", "__rfloordiv__", "__rmod__", "__rdivmod__", "__rpow__", "__rlshift__", "__rrshift__", "__rand__", "__rxor__", "__ror__"] and lib_file(self.line, self.libdir) and (m in ci.ftypes or (has_hook(self, o.t) and hook_missing(self, o.t, m))):
+            # o.__radd__(x) in lib/ is an operator's reflected call (lib/fractions.py's, after the
+            # class declines): CPython looks the method up on o's class and raises TypeError
+            # where it has none, never calling a field's callable or what __getattr__ gives (#2071)
+            got = f"the callable in field {short(o.t)}.{m}" if m in ci.ftypes else f"what {short(o.t)}.__getattr__() gives for '{m}'"
+            self.err(f"{short(o.t)} has no method {m}(), which the operator's reflected call needs: CPython looks it up on the class and raises TypeError, where this would call {got} (define a method {m}())")
         if m == "__call__" and self.cached_wrapper(o.t):
             self.notnone(o, "AttributeError: 'NoneType' object has no attribute '__call__'")
             return self.call_cache(o, args, want, resultsoft)

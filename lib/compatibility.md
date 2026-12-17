@@ -1604,7 +1604,10 @@ reflected method (`__radd__` and the others) calls it, as CPython does after `Fr
   ([error test](../tests/errors/library/lib_fractions_complex.py)): `f.__complex__()` gives the
   value. An operator whose other operand is a dynamic `Any` value is a compile-time error
   ([error test](../tests/errors/library/lib_fractions_any_operand.py)): `Fraction(v)` converts it
-  first.
+  first. So is one whose class supplies the reflected method only as an instance field or
+  through `__getattr__()` ([field](../tests/errors/library/lib_fractions_field_reflected.py),
+  [`__getattr__`](../tests/errors/library/lib_fractions_getattr_reflected.py)), where CPython
+  looks it up on the class, finds none and raises `TypeError`.
 - **Integers beyond 64 bits.** An `int` operand of an operator is 64-bit, as of any object's
   operator, so a larger one raises `OverflowError`
   ([deviation](../tests/deviations/lib_fractions_big_int_operand.py)): `Fraction(n)` converts
