@@ -1,6 +1,6 @@
 """Expressions component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER, BREV, BTRUTH, bborrow, bparameter
+from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER, BREV, BTRUTH, bborrow, bfamily, bparameter
 from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
 from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_names
@@ -2930,8 +2930,9 @@ def gen_format_(self, v: Val, spec: Node) -> Val:
                 arm = self.label()
                 self.cbr(self.utest(Val(v.v, unopt(v.t)), [members[i]], False), arm, nxt)
                 self.place(arm)
-            # (an object formats itself; a scalar's box goes whole to the runtime: scalar_view)
-            member = self.uget(Val(v.v, unopt(v.t)), members[i]) if members[i] in self.classes else self.scalar_view(v)
+            # (an object formats itself, and so does a builtin family's plain list or dict, which
+            # is no scalar (#2118); a scalar's box goes whole to the runtime: scalar_view)
+            member = self.uget(Val(v.v, unopt(v.t)), members[i]) if members[i] in self.classes or bfamily(self, v.t) != "" else self.scalar_view(v)
             text = self.format_(member, spec if empty else self.vnode(sv))
             if not self.term:
                 self.incoming(ph, text.v, self.cur)

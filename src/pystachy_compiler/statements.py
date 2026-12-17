@@ -1,6 +1,6 @@
 """Statements component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.builtin_bases import BDEL, BITEM, BITER, BREV, BSTORE, bborrow, bparameter_type, bstorage_join
+from src.pystachy_compiler.builtin_bases import BDEL, BITEM, BITER, BREV, BSTORE, bborrow, bfamily, bparameter_type, bstorage_join
 from src.pystachy_compiler.utils import identity_abi, identity_default, is_union, safepoint, umembers
 from src.pystachy_compiler.analysis import appends_to, builtin_has, local_names, none_display
 from src.pystachy_compiler.diagnostics import Rejoin, shown
@@ -1766,6 +1766,16 @@ def gen_inplace(self, op: str, cur: Val, rhs: Node) -> Val:
         self.bfill(cur.t, "update", [rhs])
         gen_inplace(self, op, self.bview(cur), rhs)
         return cur
+    family = bfamily(self, cur.t)
+    if (is_list(family) and (op == "+" or op == "*")) or (is_dict(family) and op == "|"):
+        # o += xs, o *= n, o |= m of a builtin family's union (a plain list or dict, or an object
+        # of a class deriving from it): the payload they share changes in place, as list's and
+        # dict's own in-place methods change it, and o stays the object it is (#2119, #2110).
+        # A member that overrides the method keeps cur op rhs below (bborrow returns cur)
+        payload = bborrow(self, cur, ["__i" + DUNDER[op][2:]])
+        if payload is not cur:
+            gen_inplace(self, op, payload, rhs)
+            return cur
     if is_list(unopt(cur.t)) and op == "+":
         b = self.expr(rhs, cur.t)
         if is_opt(cur.t) or is_opt(b.t):
