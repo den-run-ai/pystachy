@@ -4,6 +4,7 @@ from src.pystachy_compiler.diagnostics import dynamic_program, fail, int_program
 from src.pystachy_compiler.ir import Blk, IFn, Ins, Val, param_name, slot_register, tmpname, one_num
 from src.pystachy_compiler.symbols import ClassInfo
 from src.pystachy_compiler.lower_module import const_slot, struct_types
+from src.pystachy_compiler.structure import Structure
 from src.pystachy_compiler.specs import BIGLL, RTSYM, CHECKED, CLASSREC_LL, COMPLEXC, CONTAINER_HEADERS, DYNTYPE_LL, FCMP, FXBIT, GENDONE, GENNAME, GENNEW, GENRET, GENRETP, GENSTATE, GENVALP, ICMP, LIST_ITEMS, LIST_ITEMS_LL, OBJECTC, RANGEC, RTRECORDS, RT_TBAA, STRLEN_RANGE, TBAA_BYTES, TBAA_DEPTH, TBAA_FIELDS, TBAA_LEN, TBAA_SIZES, rt_record_ll
 from src.pystachy_compiler.utils import two_words, atomic_dict, atomic_list, gelem, generator_identity, generator_slots, identity_abi, numeric_identity, is_dict, is_tuple, lt, selem, takes_self, targs, tslots
 
@@ -283,6 +284,7 @@ def gen_keep_bindings(self) -> list[IFn]:
         if len(kept) == 0 and len(slots) == 0:
             continue
         out.append(fn)
+        clear_retired(fn, slots)
         for b in fn.blocks:
             last = b.code[len(b.code) - 1] if len(b.code) > 0 else None
             if last is None or not (last.op == "ret" or last.op == "ret.none"):
@@ -307,6 +309,54 @@ def gen_keep_bindings(self) -> list[IFn]:
             code.append(last)
             b.code = code
     return out
+
+
+def clear_retired(fn: IFn, slots: list[Ins]) -> None:
+    # A name bound again to another type takes a new slot there (IFn.retired), and that store
+    # ends the binding of its old one, as CPython's store drops the object the name held: so the
+    # first store into the new slot on a path (one that no other store into it dominates) clears
+    # the old slot, of those that keep_bindings keeps, which no read names after it. A return
+    # before that store keeps the old slot's object; one after it keeps the slot empty. (Nothing
+    # keeps the object from its last read to that store, as before keep_bindings, #2164: a keep
+    # there holds it in a callee-saved register, which still holds it after the store)
+    ends: dict[str, Ins] = {}
+    for s in slots:
+        for r in fn.retired:
+            if fn.retired[r] == slot_register(s):
+                ends[r] = s
+    if len(ends) == 0:
+        return
+    flow = Structure(fn)
+    at: list[int] = []  # (each store into a new slot: its block's position, then its own)
+    for j in range(len(fn.blocks)):
+        code = fn.blocks[j].code
+        for k in range(len(code)):
+            if code[k].op == "mem.store" and code[k].a[0].v in ends:
+                at.append(j)
+                at.append(k)
+    firsts: dict[str, bool] = {}
+    for x in range(0, len(at), 2):
+        r = fn.blocks[at[x]].code[at[x + 1]].a[0].v
+        first = True
+        for y in range(0, len(at), 2):
+            if y != x and fn.blocks[at[y]].code[at[y + 1]].a[0].v == r:
+                if (at[y] == at[x] and at[y + 1] < at[x + 1]) or (at[y] != at[x] and flow.dominates(at[y], at[x])):
+                    first = False
+        if first:
+            firsts[str(at[x]) + " " + str(at[x + 1])] = True
+    for j in range(len(fn.blocks)):
+        b = fn.blocks[j]
+        out: list[Ins] = []
+        for k in range(len(b.code)):
+            i = b.code[k]
+            if str(j) + " " + str(k) in firsts:
+                s = ends[i.a[0].v]
+                clear = Ins("mem.store", "", "")
+                clear.line = i.line
+                clear.a = [Val(slot_register(s), "&" + s.t), Val("null", s.t)]
+                out.append(clear)
+            out.append(i)
+        b.code = out
 
 
 def keep_related(self) -> dict[str, bool]:

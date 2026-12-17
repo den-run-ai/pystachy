@@ -214,7 +214,7 @@ SNAPSHOT_TABLES = ("classes", "dynamic_types", "dynamic_layouts")
 MODULE_ATTRIBUTES = (("version", "int", None), ("complete", "flag", False), ("opts", "list", []), ("exceptions", "flag", False),
                      ("protocol", "flag", False), ("dynamic", "flag", False), ("promoting", "flag", False),
                      ("extension", "atom", ""), ("rtmode", "flag", False), ("debuglines", "flag", False), ("directory", "atom", ""),
-                     ("plain", "list", []), ("objects", "indexed", {}),
+                     ("plain", "list", []), ("weakrefs", "list", []), ("ids", "list", []), ("objects", "indexed", {}),
                      ("compared", "list", []), ("hashed", "list", []), ("unequal", "list", []),
                      ("crossed", "list", []), ("unions", "indexed", {}), ("globaltypes", "typed", []),
                      ("recursive", "typed", []), ("excclasses", "list", []), ("unsupported", "list", []))
@@ -1343,6 +1343,7 @@ def lowering_state(gen):
         "complete": True, "opts": list(gen.opts), "exceptions": gen.eh, "protocol": gen.gproto,
         "dynamic": diagnostics.dynamic_program(), "promoting": diagnostics.int_program(), "extension": gen.ext,
         "rtmode": gen.rtmode, "debuglines": gen.source_lines.enabled, "plain": list(gen.genplain),
+        "weakrefs": list(gen.weakcls), "ids": list(gen.idseen),
         "directory": os.getcwd() if gen.source_lines.enabled else "",
         "objects": dict(gen.ocls), "compared": list(gen.ocmp), "hashed": list(gen.hcls),
         "unequal": list(gen.one), "crossed": list(gen.xobj), "unions": dict(gen.utags),
@@ -1415,6 +1416,9 @@ def gen_for_module(module):
     g.eh = a["exceptions"]
     g.gproto = a["protocol"]
     g.genplain = {t: True for t in a["plain"]}
+    # (whether the program can observe when an object dies: gen_ir_module's IRModule.lifetimes)
+    g.weakcls = {c: True for c in a["weakrefs"]}
+    g.idseen = {k: True for k in a["ids"]}
     g.ocls = dict(a["objects"])
     g.ocmp = {c: True for c in a["compared"]}
     g.hcls = {c: True for c in a["hashed"]}

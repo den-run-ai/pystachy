@@ -1236,7 +1236,11 @@ program's own modules (`Gen.idseen`; not `lib/`'s), every pointer slot and box s
 kept. A program that makes no weak reference (`Gen.weakcls`) and has no such `id()` gets
 no keep, nor do runtime mode, generator functions (a value kept to `gen.ret` would stay
 in the finished frame) and slots that `IFn.unkept` names (comprehension variables, and
-names that `del` or an `except ... as` clause's end unbinds). It runs in
+names that `del` or an `except ... as` clause's end unbinds). A name bound again to a
+value of another type takes a new slot there (`IFn.retired`), whose first store on each
+path ends the old slot's binding: `clear_retired` stores null into the old slot before
+it, so a return after it keeps no object. Nothing keeps the old object from its last read
+to that store ([#2164](https://github.com/den-run-ai/pystachy/issues/2164)). It runs in
 `finalize_program()` after the passes and `eh_ir`, so no pass moves or drops a keep and
 no label is renumbered; `PYSTACHY_IRCHECK` verifies each function it changes. LLVM
 lowers `keep` to an empty `asm sideeffect` that reads the value, which keeps it in a
@@ -1411,6 +1415,7 @@ function @f.fact(n: int) -> int effects="R I" name=fact rdepth=%t1 closed {
 | Extern and C ABI plans (`Gen.externs`: `ExternDecl`) | `extern KEY symbol=... params=[...] result=...` and the plan's fields |
 | The object dispatchers' classes (`Gen.ocls`, `ocmp`, `hcls`, `one`, `xobj`: `gen_dispatch`) | module attributes `objects`, `compared`, `hashed`, `unequal`, `crossed` |
 | Generator types that never recur (`Gen.genplain`) | module attribute `plain` |
+| Whether the program can observe when an object dies (`IRModule.lifetimes`, where a finished generator zeroes its slots): the classes it makes weak references to and its `id()` of an `Any` value (`Gen.weakcls`, `idseen`) | module attributes `weakrefs`, `ids` |
 | Closed recursion (`Gen.rdpass`, `IFn.rdepth`) and tuples returned by value (`vrets`, `vconst`, `vcalls`) | function attributes `closed`, `rdepth`, `tupleret`, `tupleconst`, `tuplecalls` |
 | A function's `FnInfo` (`name`, `cls`, `deco`, `nullable_self`, `mod`, `node.kind`, `export`, `pyexport`, `extern`, `gret`) and its casts' numbers (`IFn.casts`, which `erase_casts` renumbers by) | function attributes `name`, `class`, `decorator`, `nullable`, `module`, `kind`, `export`, `pyexport`, `extern`, `gret`, `casts` |
 | `IFn.ps`, `pads` and `n` | derived from the parameters not typed `None`, the landing ops and the largest number the function names (its casts' too); the printer names a function whose `ps` or `pads` differ `unsupported` |

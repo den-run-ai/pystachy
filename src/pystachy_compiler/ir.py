@@ -438,6 +438,10 @@ class IFn:
         # variable's, whose binding ends with its comprehension, and those of names that del or
         # the end of an except clause unbinds, whose slots still hold what they held (#2148)
         self.unkept: dict[str, bool] = {}
+        # the slot whose binding each rebinding of a name to another type ends (local_versions),
+        # by the register of the name's new slot: keep_bindings clears the old slot at the first
+        # store into the new one, as CPython's store drops the object it held
+        self.retired: dict[str, str] = {}
 
 
 def cast_number(fn: IFn) -> int:

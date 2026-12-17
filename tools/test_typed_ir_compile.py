@@ -45,6 +45,8 @@ SAMPLE = {
     "tests/ffi/c_ctypes_bytes.py": {"externs"},
     "tests/programs/classes/builtin_list_as_param.py": {"builtins"},
     "tests/programs/classes/protocol_append.py": {"interfaces"},
+    "tests/programs/library/lib_weakref_generator_done.py": {"generators", "lifetimes"},
+    "tests/programs/library/lib_weakref_bound_rebind.py": {"lifetimes"},
 }
 
 
@@ -74,6 +76,7 @@ def features(module):
         "objects": len(a["objects"]) > 0, "hashed": len(a["hashed"]) > 0,
         "externs": any(x["c"] for x in module["externs"]),
         "builtins": any(c["builtin"] != "" for c in module["classes"].values()),
+        "lifetimes": len(a["weakrefs"]) > 0 or len(a["ids"]) > 0,
     }
     return {name for name, present in found.items() if present}
 
@@ -115,7 +118,30 @@ class RoundTripTests(unittest.TestCase):
                 covered |= found
         self.assertEqual(covered, {"classes", "templates", "interfaces", "methods", "closures", "generators", "drops", "exceptions", "unions",
                                    "dynamic", "promoting", "protocol", "tupleret", "closed", "constants", "keykinds", "built",
-                                   "descriptors", "objects", "hashed", "externs", "builtins"})
+                                   "descriptors", "objects", "hashed", "externs", "builtins", "lifetimes"})
+
+    def test_a_local_bound_again_to_another_type_clears_its_old_slot(self):
+        # (keep_bindings: the store into the name's new slot first clears its old one, so that the
+        # keep of the old slot at each return holds its object only where the return comes first)
+        module, _ = self.module("tests/programs/library/lib_weakref_bound_rebind.py")
+        for symbol, fresh_type in (("@f.rebound", "int"), ("@f.to_class", "Other")):
+            with self.subTest(function=symbol):
+                record = next(r for r in module["functions"] if r["symbol"] == symbol)
+                slots = {x["type"]: f"%a.{x['results'][0]}" for x in record["slots"] if x["text"] == "a"}
+                old, fresh = slots["Node"], slots[fresh_type]
+                rebinds, returns = 0, 0
+                for block in record["blocks"]:
+                    ops = block["operations"]
+                    for k, i in enumerate(ops):
+                        if i["op"] == "mem.store" and i["operands"][0]["value"] == fresh:
+                            rebinds += 1
+                            self.assertEqual([(x["value"], x["type"]) for x in ops[k - 1]["operands"]] if ops[k - 1]["op"] == "mem.store" else [],
+                                             [(old, "&Node"), ("null", "Node")])
+                        if i["op"] in ("ret", "ret.none"):
+                            returns += 1
+                            loads = {f"%t{x['results'][0]}" for x in ops[:k] if x["op"] == "mem.load" and x["operands"][0]["value"] == old}
+                            self.assertEqual(len([x for x in ops[:k] if x["op"] == "keep" and x["operands"][0]["value"] in loads]), 1)
+                self.assertEqual((rebinds, returns), (1, 2 if symbol == "@f.rebound" else 1))
 
     def test_compile_mode_writes_the_compilers_llvm(self):
         program = "tests/programs/classes/inheritance_union_family.py"
@@ -395,7 +421,7 @@ entry:
 class LoweringTextTests(unittest.TestCase):
     """The declarations and attributes that hold lowering's state print and read back."""
 
-    MODULE = """module version=4 complete opts=[fieldtbaa tupleret] exceptions protocol dynamic promoting extension=fast debuglines directory=/work plain=[gen[int]] objects=[Point:0 "odd name":1] compared=[Point] hashed=[Point] unequal=[Point] crossed=["odd name"] unions=[int:1 str:2 Point:3] globaltypes=[p:Point n:int] recursive=[Tree:list[rec[Tree]]] excclasses=[Box] {
+    MODULE = """module version=4 complete opts=[fieldtbaa tupleret] exceptions protocol dynamic promoting extension=fast debuglines directory=/work plain=[gen[int]] weakrefs=[Point] ids=[id] objects=[Point:0 "odd name":1] compared=[Point] hashed=[Point] unequal=[Point] crossed=["odd name"] unions=[int:1 str:2 Point:3] globaltypes=[p:Point n:int] recursive=[Tree:list[rec[Tree]]] excclasses=[Box] {
   class Point tag=1 fields=[" class":int x:int] module=m origin=Box
   class Box template exception=ValueError excsecond=OSError
   class "odd name" builtin=list[int] excluded bad="cannot be compiled"
@@ -448,6 +474,7 @@ entry:
         self.assertEqual((a["unions"], a["excclasses"]), ({"int": 1, "str": 2, "Point": 3}, ["Box"]))
         self.assertEqual(a["globaltypes"], [{"name": "p", "type": "Point"}, {"name": "n", "type": "int"}])
         self.assertEqual(a["recursive"], [{"name": "Tree", "type": "list[rec[Tree]]"}])
+        self.assertEqual((a["weakrefs"], a["ids"]), (["Point"], ["id"]))
         self.assertEqual([module["classes"][c][k] for c, k in (("Point", "origin"), ("Box", "excsecond"), ("odd name", "builtin"),
                                                                 ("odd name", "excluded"), ("odd name", "bad"))],
                          ["Box", "OSError", "list[int]", True, "cannot be compiled"])

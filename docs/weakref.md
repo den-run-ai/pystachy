@@ -120,7 +120,10 @@ class, its bases and subclasses, and anything that can hold one: a list, dict or
 tuple of one, a class with such a field, `Any`, `object`, a callable (its cells)
 and a Protocol value
 ([lib_weakref_bound_holder.py](../tests/programs/library/lib_weakref_bound_holder.py)). Comprehension
-variables, names that `del` or the end of an `except ... as` clause unbinds, and
+variables, names that `del` or the end of an `except ... as` clause unbinds, a
+name's binding that a value of another type ends
+([#2164](https://github.com/den-run-ai/pystachy/issues/2164),
+[lib_weakref_bound_rebind.py](../tests/programs/library/lib_weakref_bound_rebind.py)) and
 a generator function's locals
 ([#2154](https://github.com/den-run-ai/pystachy/issues/2154)) are not kept: once code no longer reads them,
 their objects may be collected before CPython would collect them. An
