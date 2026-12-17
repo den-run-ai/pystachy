@@ -310,6 +310,9 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # in, once per module, and a warning names it with the error (diagnostics.Fallback, #1529); a
     # program that compiles without it compiles as before.
     fallback = os.getenv("PYSTACHY_DYNAMIC_ANY_FALLBACK", "") == "1"
+    # (with PYSTACHY_IRCHECK=1, a trial's internal error, or an exception that is not its own
+    # failure, Untried, ends the compilation as it would without the trial: diagnostics.STRICT_TRIALS)
+    diagnostics.STRICT_TRIALS = os.getenv("PYSTACHY_IRCHECK", "") == "1"
     FORCEDYN.clear()
     STUBS.clear()
     PRAGMAWARNED.clear()  # (each misplaced or misspelt pragma warns once a compilation)
@@ -415,10 +418,10 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                     admit_trial = True
                     diagnostics.TRIAL = True
                 around = g.normal  # (None where normalizing raised it, or took no mark)
-        except Exception:
+        except Exception as failed:
             around = None
             WRITES.clear()
-            if not diagnostics.TRIAL:
+            if not diagnostics.TRIAL or (diagnostics.STRICT_TRIALS and not isinstance(failed, Untried)):
                 raise
             reload = True
             admit_trial = admit_trial or g.admitted_here

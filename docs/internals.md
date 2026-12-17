@@ -194,6 +194,12 @@ syntax, so it may still reach code that never compiles (a loop over `()`); the a
 it are a trial, and if one fails, or turns a failure into a declined `Any` adapter, a
 narrowing or class boxes, the program is compiled from the start without its admissions,
 which that compilation reports as before.
+A trial ends only where it fails as the program would: an error it reports. With
+`PYSTACHY_IRCHECK=1`, which tests and verification set, an internal error (a message that
+begins `internal error`, such as the IR verifier's) or an exception the compiler did not raise
+as a trial's failure (`diagnostics.Untried`) ends the compilation instead, as it would without
+the trial (`diagnostics.STRICT_TRIALS`), so that a compiler bug only a trial reaches fails a test
+rather than being compiled around. Without it the program compiles without the trial, as before.
 Unrelated imported descendants stay deferred. A speculative adapter can still decline
 without admitting any of its constructor dependencies.
 A self-reference names the prospective nominal layout, including a subclass not yet
@@ -1164,7 +1170,7 @@ are required before promotion. `make verify` keeps the standard tier.
 | `PYSTACHY_PROFILE_USE=FILE` | Make `build` optimize with the indexed profile `FILE`; not together with `PYSTACHY_PROFILE_GENERATE` |
 | `PYSTACHY_DEBUG_LINES=0\|1` | Deterministic Python file, function and instruction line metadata in LLVM IR, which executables keep as DWARF line tables; no local variable descriptions. Unset, `build` and cached `run` give the program's functions line tables, which [tracebacks](#errors-and-cleanup) read, and `ir`, JIT code and `runtime.py` have none; `1` gives all of them line tables; `0` gives none. `build -g` sets `1` for one build. Part of the runtime and program cache keys. See [source attribution](../bench/source_attribution/README.md) for JIT and profiler limits. |
 | `PYSTACHY_TIMING=1` | Print monotonic compiler [stage durations](#compiler-stage-timings) to stderr; nested totals overlap |
-| `PYSTACHY_IRCHECK=1` | Verify typed IR before lowering and after transforming passes |
+| `PYSTACHY_IRCHECK=1` | Verify typed IR before lowering and after transforming passes, and report an internal error or compiler exception that a [trial](#frontend-and-specialization) meets instead of compiling without the trial |
 | `PYSTACHY_IRFX=1` | Print function effect summaries to stderr |
 | `PYSTACHY_DYNAMIC_ANY_FALLBACK=1` | Compile a module whose code is rejected again with [dynamic `Any`](dynamic-any.md#falling-back-to-dynamic-any), with a warning; bypasses the program cache |
 | `PYSTACHY_OPT_IN` | Opt every module of the program in, as if its source began with the comments: `dynamic-any`, `python-int` or both, comma-separated, adding `lib` for Pystachy's own `lib/` modules; see [opting in a whole program](dynamic-any.md#opting-in-a-whole-program). Bypasses the program cache |

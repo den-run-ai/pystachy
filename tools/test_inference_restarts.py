@@ -320,5 +320,65 @@ class CorpusRecord(unittest.TestCase):
         self.assertEqual(same.stdout, "no program's attempts or final state changed\n")
 
 
+# A failure that a trial meets (here at the start of the attempt that keeps optional imports' except
+# clauses, optional_subclass_call.py's first) ends the trial, and the program compiles from the start
+# without it (driver.compile_program), unless PYSTACHY_IRCHECK=1, as in tests and verification: then
+# an internal error or an exception other than the trial's own failure (diagnostics.Untried) ends the
+# compilation as it would without the trial (diagnostics.STRICT_TRIALS), so a compiler bug that only
+# a trial reaches is not compiled around
+INJECT = """\
+import sys
+sys.path.insert(0, sys.argv[1])
+from src.pystachy_compiler import diagnostics, driver
+from src.pystachy_compiler.gen import Gen
+program, injected = Gen.program, []
+
+
+def failing(gen, mods):
+    if diagnostics.TRIAL and not injected:
+        injected.append(sys.argv[3])
+        if sys.argv[3] == "internal":
+            diagnostics.fail("internal error: injected", 0)
+        elif sys.argv[3] == "user":
+            diagnostics.fail("an error the trial makes", 0)
+        else:
+            raise KeyError("injected")
+    return program(gen, mods)
+
+
+Gen.program = failing
+path = sys.argv[2]
+diagnostics.SRC = path
+driver.compile_program(path, open(path).read(), driver.program_dirs(path, sys.argv[1]), "")
+print("compiled after", injected)
+"""
+
+
+class TrialFailures(unittest.TestCase):
+    def compile(self, failure, **extra):
+        program = ROOT / "tests/programs/optional/optional_subclass_call.py"
+        return subprocess.run([sys.executable, "-c", INJECT, str(ROOT), str(program), failure], cwd=ROOT,
+                              env=environment(**extra), capture_output=True, text=True, timeout=300)
+
+    def test_a_trial_failure_compiles_without_the_trial(self):
+        for failure in ("internal", "user", "exception"):
+            with self.subTest(failure=failure):
+                result = self.compile(failure)
+                self.assertEqual((result.returncode, result.stdout), (0, f"compiled after ['{failure}']\n"),
+                                 result.stdout + result.stderr)
+
+    def test_checked_compilations_report_a_trial_internal_error(self):
+        result = self.compile("internal", PYSTACHY_IRCHECK="1")
+        self.assertEqual((result.returncode, result.stdout), (1, ""), result.stdout + result.stderr)
+        self.assertIn("error: internal error: injected", result.stderr)
+        result = self.compile("exception", PYSTACHY_IRCHECK="1")
+        self.assertEqual((result.returncode, result.stdout), (1, ""), result.stdout + result.stderr)
+        self.assertIn("KeyError: 'injected'", result.stderr)
+        # (the trial's own failure still compiles without it)
+        result = self.compile("user", PYSTACHY_IRCHECK="1")
+        self.assertEqual((result.returncode, result.stdout), (0, "compiled after ['user']\n"),
+                         result.stdout + result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
