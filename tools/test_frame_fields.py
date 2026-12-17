@@ -84,6 +84,8 @@ NOT_RESET = {
 # fholes names the fields that scan_fields left with no type yet, and fkk the holes of the empty
 # containers stored to each so far, which its first fill decides (field_hole_fill): a field is its
 # class's, whichever function fills it first. fklog_key and fklog_old are fkk's undo log.
+# latelog_ci, latelog_key and latelog_old are the undo log of each class's late fields' states
+# (ClassInfo.flate, late_state), which are the program's as the classes are.
 PROGRAM = """
     pipeline normal normalizing normalfact classes tmpl compiling utags specdone funcs aliases imports fglobals mvars gtypes globs gcroots
     consts fieldnames bconsts tconsts tconstdata lconsts strs bstrs strvals vnodes cmexit rtfns opfxs source_lines fns fll callsites summaries xcls xvals
@@ -102,7 +104,7 @@ PROGRAM = """
     genplain rdpass
     genargs genreads earlycopies sentinelglobals globvalues globowners globalts pseq pcall pstamps plogk plogv pdry
     implicitgen iterabc clsany clsused clsbodies clsannfiles clsann bsubn bsub
-    selectors fholes fkk fklog_key fklog_old
+    selectors fholes fkk fklog_key fklog_old latelog_ci latelog_key latelog_old
     ifaces itabs ifgeneric ifnodes ifmods ifmade ifspecs ifbad
 """.split()
 # Gen's fields that hold a module's state, one lowering's, or one operation's, which the operation
