@@ -18,15 +18,16 @@ Nothing found: 116 probes, no regression from v0.11.0 and no new wrong result.
 | REGRESS, NEWREJECT, NEWWRONG | 0 | |
 
 The 57 probes that match CPython under JIT also match it under AOT (`pystachy build`) and
-under JIT with `PYSTACHY_GC_STRESS_PROGRAM=1`. Per-probe classes are in
+under JIT with `PYSTACHY_GC_STRESS_PROGRAM=1`, using the rc.2 archive and the local build. Per-probe classes are in
 [results.txt](results.txt). [run.sh](run.sh) reruns a set: `run.sh OLD NEW probes/*.py`.
 
 ## Compilers
 
 - v0.11.0: release archive `pystachy-v0.11.0-linux-x86_64`, sha256 `636a09bb…`, commit
   6a1ba2fda.
-- v0.12.0: main 8965d0df7 (the v0.12.0-rc.2 release commit), built locally with LLVM 18.
-  Rerunning against the published rc.2 archive is pending.
+- v0.12.0-rc.2: release archive `pystachy-v0.12.0-rc.2-linux-x86_64`, sha256 `ce49ff5e…`
+  (matches SHA256SUMS), commit 8965d0df7. A local build of that commit gave the same classes
+  and the same output for all 116 probes; only the file paths in tracebacks differed.
 - CPython 3.13.18.
 
 ## The nine run-time differences (all in v0.11.0 too)
@@ -55,4 +56,6 @@ print(type(xs[1]).__name__, xs[1] is s, s)
 
 CPython 3.13 prints `Stack True [4, 6, 4, 6]`. v0.11.0 and v0.12.0-rc.2 print
 `list False [4]`. `d[k] += [...]` and `xs[i] |= {...}` on a dict subclass behave the same way.
-No open issue covers this. As a v0.11.0 behavior, it falls outside v0.12.0 stable.
+A local read back from such a container has the same bug (`u = ys[1]; u += [7]` prints
+`Stack False [4]`). It predates v0.12.0, so it does not block v0.12.0 stable. Filed as
+[#2110](https://github.com/den-run-ai/pystachy/issues/2110) for the v0.13 alphas.
