@@ -2861,6 +2861,7 @@ def late_classes(self, mods: list[Mod], tops: dict[str, Node], home: dict[int, M
     # branch not taken, a function's import): the program's class statements then check their
     # bases where they run (Gen.basereads, base_bound)
     after: dict[str, list[Node]] = {}
+    self.fact_read("hierarchies")
     if len(self.hierarchies) == 0:
         return after
     for m in mods:

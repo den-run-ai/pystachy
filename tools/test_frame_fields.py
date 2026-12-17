@@ -79,6 +79,9 @@ NOT_RESET = {
 # the package), which program preparation fills from the load before any code compiles.
 # uninferred says the attempt started with no fact inferred from code, and admitted_here that its
 # admission ran again in place (program.py's gen_admit_program): both are the attempt's (attempt_gen, prepare).
+# latebase and basereads are admission's record of the classes that wait for a base an import
+# cycle's module declares first, and of the names such bases read (program.py's late_classes and
+# base_reads): prep_admit fills them before any function compiles, gen_admission_back empties them.
 # selectors is the driver's record of templates keyed by literal arguments: every pass reads it, and
 # only an error that would end the compilation extends it (gen_err, NeedSelectors).
 PROGRAM = """
@@ -86,7 +89,7 @@ PROGRAM = """
     consts fieldnames bconsts tconsts tconstdata lconsts strs bstrs strvals vnodes cmexit rtfns opfxs source_lines fns fll callsites summaries xcls xvals
     xmods xsigs xctors xtypes exctree eh opts reds lazy lazyat wake called gflag ocls ocmp hcls one
     xobj impg wide nokey nonereads noneglobalpending attrvals attrown hints newhints hintread hintscan hintn hintwhere joinspans joinreplays replaying materialized dynwlog reclog_f reclog_field reclog_j reclog_old clslog_ci clslog_key clslog_old pendlog_key pendlog_old scalog_f scalog_old ftlog_ci ftlog_key ftlog_old lklog_f lklog_old rflog_d rflog_ref rflog_was rflog_item rflog_count final xnot newx declined_here wanted_here undo_names undo_types undo_kinds undo_holes undo_holetypes undo_holeops undo_optypes undo_closed compiled_fns compiled_ret compiled_noret compiled_node compiled_scalar compiled_only instfns instkeys instwho instsize xwant newwant ncand retseen
-    template_instances template_retained retainers unsupported hierarchies deferred_hierarchies noadmit admitted_named uninferred admitted_here tlate newlate tbases ntag cnodes hooks chooks flagged unraised
+    template_instances template_retained retainers unsupported hierarchies deferred_hierarchies noadmit admitted_named latebase basereads uninferred admitted_here tlate newlate tbases ntag cnodes hooks chooks flagged unraised
     noneglobals intglobals abcsets declflag intat strglobals globanns strtuples abstracts abcmeta
     constflags late ext libdir prefix moddirs csyms csymline cdirect extvars rtmode rtdefs
     rtcache externs deps comp flowctx closures clokeys adapters adrets ncv dispatchers cacheforms decorated
