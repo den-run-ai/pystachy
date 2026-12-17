@@ -3884,8 +3884,8 @@ def gen_field_lookahead(self, cls: str, name: str) -> None:
         s = sites[i]
         x = fill_target(s)
         v = sites[i + 1]
-        if not self.typed_now(x.kids[0]):
-            continue
+        if not hole_receiver(x.kids[0]) or not self.typed_now(x.kids[0]):
+            continue  # (not a fill that types the field: hole_field)
         self.fieldbusy[key] = True
         c = unopt(self.dry(x.kids[0]))
         del self.fieldbusy[key]
@@ -3923,10 +3923,22 @@ def gen_field_lookahead(self, cls: str, name: str) -> None:
         return
 
 
+def hole_receiver(e: Node) -> bool:
+    # is e an object whose field a fill may type (hole_field): a name, or an attribute or a constant
+    # or name index of one (o, self.child, items[0]), which typing compiles nothing else for. Not a
+    # call or another expression, which typing compiles whole, holes and all: b.xs.pop().xs.pop()
+    # would type each receiver once more for every call around it
+    if e.kind == "name":
+        return True
+    if e.kind == "attr":
+        return hole_receiver(e.kids[0])
+    return e.kind == "index" and len(e.kids) == 2 and hole_receiver(e.kids[0]) and (e.kids[1].kind == "name" or e.kids[1].kind == "int" or e.kids[1].kind == "str")
+
+
 def gen_hole_field(self, x: Node) -> str:
     # the class of the object whose field attribute x (o.name) reads, where that field holds an
     # empty container or a list of None items so far (its type has a "?": scan_fields), else ""
-    if x.kind != "attr" or x.s not in self.fholes or not self.typed_now(x.kids[0]):
+    if x.kind != "attr" or x.s not in self.fholes or not hole_receiver(x.kids[0]) or not self.typed_now(x.kids[0]):
         return ""
     c = unopt(self.dry(x.kids[0]))
     return c if c in self.classes and "?" in self.classes[c].ftypes.get(x.s, "") else ""
