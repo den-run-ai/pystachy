@@ -2,6 +2,7 @@
 from __future__ import annotations
 import sys
 from src.pystachy_compiler.diagnostics import MODDUNDERS
+from src.pystachy_compiler.names import owner
 
 
 PYBUILTINS: dict[str, bool] = {}  # dir(builtins) of CPython 3.13, but the module dunders (MODNAMES)
@@ -50,6 +51,55 @@ STANDINS: dict[str, str] = {"zlib": "_pystachy_zlib", "binascii": "_pystachy_bin
                             "_io": "_pystachy__io",
                             "unicodedata": "_pystachy_unicodedata", "itertools": "_pystachy_itertools",
                             "_weakref": "_pystachy_weakref", "gc": "_pystachy_gc"}
+# lib/'s module-level functions whose CPython counterpart is no Python function, by module and
+# name: a builtin (operator.add, which _operator implements in C) or a class (argparse's
+# ArgumentParser), neither of which binds to an object it is read through, as a def does (#2117).
+# tools/test_nobind.py checks it against CPython's standard library
+NOBIND: dict[str, bool] = {"argparse.ArgumentParser": True, "bisect.bisect_left": True, "bisect.bisect_right": True,
+                           "bisect.insort_left": True, "bisect.insort_right": True,
+                           "collections._count_elements": True, "contextlib.nullcontext": True,
+                           "csv.field_size_limit": True, "csv.get_dialect": True, "csv.list_dialects": True,
+                           "csv.reader": True, "csv.register_dialect": True, "csv.unregister_dialect": True,
+                           "csv.writer": True, "ctypes.byref": True, "decimal.getcontext": True,
+                           "decimal.localcontext": True, "decimal.setcontext": True,
+                           "functools.cached_property": True, "functools.cmp_to_key": True, "functools.reduce": True,
+                           "hashlib.md5": True, "hashlib.sha1": True, "hashlib.sha224": True, "hashlib.sha256": True,
+                           "heapq._heapify_max": True, "heapq._heappop_max": True, "heapq._heapreplace_max": True,
+                           "heapq.heapify": True, "heapq.heappop": True, "heapq.heappush": True,
+                           "heapq.heappushpop": True, "heapq.heapreplace": True, "hmac.compare_digest": True,
+                           "io.text_encoding": True, "keyword.iskeyword": True, "keyword.issoftkeyword": True,
+                           "operator.abs": True, "operator.add": True, "operator.and_": True, "operator.call": True,
+                           "operator.concat": True, "operator.contains": True, "operator.countOf": True,
+                           "operator.delitem": True, "operator.eq": True, "operator.floordiv": True,
+                           "operator.ge": True, "operator.getitem": True, "operator.gt": True, "operator.iadd": True,
+                           "operator.iand": True, "operator.iconcat": True, "operator.ifloordiv": True,
+                           "operator.ilshift": True, "operator.imatmul": True, "operator.imod": True,
+                           "operator.imul": True, "operator.index": True, "operator.indexOf": True,
+                           "operator.inv": True, "operator.ior": True, "operator.ipow": True,
+                           "operator.irshift": True, "operator.is_": True, "operator.is_not": True,
+                           "operator.isub": True, "operator.itruediv": True, "operator.ixor": True,
+                           "operator.le": True, "operator.length_hint": True, "operator.lshift": True,
+                           "operator.lt": True, "operator.matmul": True, "operator.mod": True, "operator.mul": True,
+                           "operator.ne": True, "operator.neg": True, "operator.not_": True, "operator.or_": True,
+                           "operator.pos": True, "operator.pow": True, "operator.rshift": True,
+                           "operator.setitem": True, "operator.sub": True, "operator.truediv": True,
+                           "operator.truth": True, "operator.xor": True, "stat.S_IFMT": True, "stat.S_IMODE": True,
+                           "stat.S_ISBLK": True, "stat.S_ISCHR": True, "stat.S_ISDIR": True, "stat.S_ISDOOR": True,
+                           "stat.S_ISFIFO": True, "stat.S_ISLNK": True, "stat.S_ISPORT": True, "stat.S_ISREG": True,
+                           "stat.S_ISSOCK": True, "stat.S_ISWHT": True, "stat.filemode": True,
+                           "statistics._normal_dist_inv_cdf": True, "threading._counter": True,
+                           "warnings.warn": True, "warnings.warn_explicit": True,
+                           "weakref._remove_dead_weakref": True}
+
+
+def builtin_standin(fname: str) -> bool:
+    # does lib's function of qualified name fname (heapq$heappush) stand in for one that CPython
+    # never binds to an object it is read through: a function of a stand-in for a C module
+    # (STANDINS), or one of NOBIND
+    m = owner(fname)
+    return m in STANDINS or m + "." + fname[fname.rfind("$") + 1:] in NOBIND
+
+
 # the stand-ins whose objects have no attributes in CPython (a weak reference's C struct, and a
 # mapping proxy's, whose dict code given only the proxy must not reach): their classes' fields
 # are the module's own, which a program can neither read, assign, find by hasattr() nor reflect
