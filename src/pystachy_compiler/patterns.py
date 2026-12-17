@@ -1,5 +1,6 @@
 """Bounded structural patterns lowered to ordinary typed branches."""
 from __future__ import annotations
+from src.pystachy_compiler.analysis import walrus_names
 from src.pystachy_compiler.ir import Ins, Val
 from src.pystachy_compiler.specs import RANGEC
 from src.pystachy_compiler.syntax import Node, made_var, mk
@@ -243,6 +244,33 @@ def pattern_test(pattern: Node, subject: Node, counter: list[int], captures: dic
     return mk("matchunsupported", unsupported_reason(pattern) if k == "pmap" else "unsupported pattern", line, [])
 
 
+def alias_cases(st: Node) -> list[str]:
+    # for match statement st, by the index of each case's pattern in st.kids: the name of the local
+    # that st's subject reads (match p:) where the cases before can have bound no other value to
+    # it, else "". A case's captures bind once its pattern matches, and its guard may then fail
+    alias = ["" for _ in st.kids]
+    if st.kids[0].kind != "name":
+        return alias
+    for i in range(1, len(st.kids) - 1, 2):
+        alias[i] = st.kids[0].s
+        bound: list[str] = []
+        pattern_captures(st.kids[i].kids[-1], bound)
+        w: dict[str, bool] = {}
+        walrus_names(st.kids[i].kids[0], w)
+        if st.kids[0].s in bound or st.kids[0].s in w:
+            break
+    return alias
+
+
+def mark_alias(test: Node, subject: str, alias: str) -> None:
+    # A class test of the subject itself (match p: case Point(), case Point() as q) also proves
+    # the class of the object in alias: "=alias" ends its labels (pattern_expr, gen_narrows)
+    if test.kind == "matchclass" and test.kids[0].kind == "name" and test.kids[0].s == subject:
+        test.s = (test.s + " =" + alias).strip()
+    for k in test.kids:
+        mark_alias(k, subject, alias)
+
+
 def lower_matches(node: Node, counter: list[int], class_body: bool = False) -> None:
     # Parsing and symbol-table checks still see the original patterns. Afterwards,
     # rewrite each match to one subject assignment and an if/elif chain. No runtime
@@ -268,6 +296,10 @@ def lower_matches(node: Node, counter: list[int], class_body: bool = False) -> N
         counter[0] += 1
         name = f"__pys_match_subject_{st.line}.{counter[0]}"
         body.append(mk("assign", "", st.line, [made_var(name, st.line), st.kids[0]]))
+        # A case whose class pattern matches the subject also narrows the local the subject was
+        # read from (match p: case Point(): p.x), where no earlier case can have bound it again:
+        # captures and a guard's := bind before a guard may fail (alias_cases, gen_narrows)
+        alias = alias_cases(st)
         tail = mk("block", "", st.line, [])
         for i in range(len(st.kids) - 2, 0, -2):
             pattern = st.kids[i]
@@ -278,6 +310,8 @@ def lower_matches(node: Node, counter: list[int], class_body: bool = False) -> N
                 counter[0] += 1
                 captures[capture] = f"__pys_match_capture_{pattern.line}.{counter[0]}"
             tests = [pattern_test(pattern.kids[-1], made_var(name, st.line), counter, captures)]
+            if alias[i] != "":
+                mark_alias(tests[0], name, alias[i])
             for capture in names:
                 tests.append(mk("matchbind", "", pattern.line, [mk("walrus", capture, pattern.line, [made_var(captures[capture], pattern.line)])]))
             test = conjunction(tests, pattern.line)
@@ -562,6 +596,8 @@ def pattern_expr(self, node: Node) -> Val:
     if k == "matchclass":
         names: list[str] = []
         for label in node.s.split():
+            if label.startswith("="):
+                continue  # (the local the subject was read from: mark_alias)
             name = pattern_field(self, cls, label)
             if name in names:
                 self.err(f"{cls}() got multiple sub-patterns for attribute '{name}'")

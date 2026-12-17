@@ -40,6 +40,7 @@ from src.pystachy_compiler.specs import (
     RTPTR,
     RTRECORDS,
     RTSYM,
+    builtin_standin,
 )
 from src.pystachy_compiler.syntax import LEAVES, NOKIDS, Node, put_s
 
@@ -140,6 +141,13 @@ def lib_file(line: int, libdir: str) -> bool:
     # is line in a file of Pystachy's own lib/, any of its modules (as lib_source)
     lib = libdir[2:] if libdir.startswith("./") else libdir
     return lib != "" and FILES[line // LINES].startswith(lib + "/")
+
+
+def lib_standin(fname: str, funcs: dict[str, FnInfo], libdir: str) -> bool:
+    # is the function of qualified name fname one of lib/'s that stands in for one CPython never
+    # binds to an object it is read through (specs.builtin_standin): a program's own module of that
+    # name (its heapq.py, found before lib/'s) defines Python functions, which bind as in CPython
+    return builtin_standin(fname) and (fname not in funcs or lib_file(funcs[fname].node.line, libdir))
 
 
 def opaque_class(ci: ClassInfo, libdir: str) -> bool:

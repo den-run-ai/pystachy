@@ -1,0 +1,15 @@
+[1, 1] list
+[2, 2] Stack
+[[1, 1], [2, 2]] True
+[1, 1, 5, 9] list
+[2, 2, 6, 9] Stack
+[[1, 1, 5, 9], [2, 2, 6, 9]] [[5], [6]]
+[1, 1, 5, 9, 4]
+TypeError: 'NoneType' object is not iterable
+[[1, 1, 5, 9, 4], [2, 2, 6, 9]]
+{'a': 1} dict
+{'b': 2} Reg
+{'a': 1, 'c': 3, 'z': 0} dict
+{'b': 2, 'd': 4, 'z': 0} Reg
+[{'a': 1, 'c': 3, 'z': 0}, {'b': 2, 'd': 4, 'z': 0}] True
+[exit 0]
