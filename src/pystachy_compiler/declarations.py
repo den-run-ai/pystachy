@@ -4043,8 +4043,10 @@ def gen_field_hole_fill(self, x: Node, m: str, args: list[Node]) -> Val:
             if m == "extend":
                 v = self.coerce(v, t)
             else:
-                v = self.coerce(v, elem(t))  # (T | None into a list of None, an Any value's box: ctype)
-                v = self.list_hold(v, v.t)
+                # (as the list holds it: a promoting int as it is where the list may hold one, a
+                # tuple of ints in the held layout, T | None into a list of None, an Any value's
+                # box: list_hold, as a list whose type is known stores an item)
+                v = self.list_hold(v, elem(t))
             if m == "append":
                 self.list_store(Val(o.v, t), v, "append")
             elif m == "insert":
@@ -4077,7 +4079,12 @@ def gen_field_hole_store(self, t: Node, v: Val) -> None:
             self.refine_field_hole(c, x.s, self.ctype("dict", [kval.t, v.t], NONE_ITEM not in o.t))
         # (else the key's code decided it: b.d[f(b)] = v, where f fills b.d)
         ft = self.classes[c].ftypes[x.s]
-        self.dict_store(o.v, self.to_slot(self.coerce(kval, targs(ft)[0])), self.coerce(v, targs(ft)[1]), targs(ft))
+        kv = targs(ft)
+        # (k and v as the dict holds them, as d[k] = v stores them where d's type is known: a
+        # promoting int key by its entry, a promoting int value as it is, a tuple of ints in the
+        # held layout: key_coerce, list_hold)
+        kc = self.key_coerce(kval, kv[0])
+        self.dict_put(Val(o.v, ft), kc, self.key_slot(kc), self.list_hold(v, kv[1]), kv)
         return
     if not is_list(o.t):
         self.err(f"cannot infer the type of field '{x.s}', an empty set so far, from an item assignment; annotate it (self.{x.s}: T = ...)")
@@ -4085,8 +4092,7 @@ def gen_field_hole_store(self, t: Node, v: Val) -> None:
     if "?" in self.classes[c].ftypes[x.s]:
         self.refine_field_hole(c, x.s, self.ctype("list", [v.t], NONE_ITEM not in o.t))
     ft = self.classes[c].ftypes[x.s]
-    v = self.coerce(v, elem(ft))
-    self.list_store(Val(o.v, ft), self.list_hold(v, v.t), "set", ix.v)
+    self.list_store(Val(o.v, ft), self.list_hold(v, elem(ft)), "set", ix.v)
 
 def gen_none_field_store(self, o: Val, name: str, v: Val) -> None:
     # o.name = v, where only None has been given to field name of o's class so far: a value of
