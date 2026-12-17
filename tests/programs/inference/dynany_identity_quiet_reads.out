@@ -1,0 +1,41 @@
+copy observed True True
+copy and field True True
+start and field True True
+rebound False False
+span 1 b' '
+field after store True True
+numbers 0 3
+stored and local True True
+argument True
+kept twice True True
+argument observed True True
+across call True -1
+old field object True True
+or alias True True
+conditional alias True True
+loop alias True True
+previous False True
+previous False True
+float copy True True
+float rebound False False
+copy observed True True
+copy and field True True
+start and field True True
+rebound False False
+span 1 b' '
+field after store True True
+numbers 0 3
+stored and local True True
+argument True
+kept twice True True
+argument observed True True
+across call True -1
+old field object True True
+or alias True True
+conditional alias True True
+loop alias True True
+previous False True
+previous False True
+float copy True True
+float rebound False False
+[exit 0]

@@ -1,0 +1,5 @@
+Fraction(13, 24) Fraction(1, 3)
+Fraction(1, 3) Fraction(3, 4) 0.25
+Fraction(1, 3) [Fraction(1, 3)]
+[Fraction(1, 3), Fraction(13, 24), Fraction(13, 16)] [Fraction(1, 3), Fraction(3, 4)]
+[exit 0]

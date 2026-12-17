@@ -44,6 +44,9 @@ for its outward actions: merging, dispatching workflows and publishing.
    **Performance smoke** from the push, and dispatch **Variants** and **Coverage** with
    `base` set to the previous release's commit. Read every job page (`per_page=100`) and
    tell expected conditional skips from missing or cancelled jobs.
+   For a candidate or stable version, also run the CPython method census on the release
+   archive and [gate it on the baseline](../../../tests/upstream/core-sweep.md#gate-a-release-on-the-baseline);
+   after a stable release, raise the baseline to that release's census.
 
 ## Publish
 

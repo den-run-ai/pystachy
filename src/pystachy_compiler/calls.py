@@ -19,6 +19,7 @@ from src.pystachy_compiler.variables import inferred_container_arguments, inferr
 from src.pystachy_compiler.utils import (
     is_clsval,
     clsof,
+    lib_file,
     lib_source,
     lib_standin,
     opaque_class,
@@ -57,6 +58,13 @@ from src.pystachy_compiler.utils import (
     unopt,
 )
 
+
+def unreached(want: str) -> Val:
+    # the value of a call that never returns, after its unreachable: of the type its context
+    # expects (return fail("bad") in a function returning int), else None. A promoting int is an
+    # aggregate, so its placeholder cannot be null
+    t = want if want != "" and "?" not in want else "None"
+    return Val("undef" if t == BIG else "0" if t == "int" else fbits("0.0") if t == "float" else "false" if t == "bool" else "null", t)
 
 def call_shadowed_builtin(self, n: Node, base: str, bad: str, want: str, resultsoft: bool) -> Val:
     # Preserve the original call shape even for unannotated functions. Capture
@@ -1399,6 +1407,12 @@ def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsof
                 self.err(f"a call of __init__ on an object of {short(o.t)} is not supported where {short(c.name)}, deriving from it, defines __init__ again (calls are not dispatched on the object's class)")
     if o.t in self.classes:
         ci = self.classes[o.t]
+        if m.startswith("__r") and m not in ci.methods and m in ["__radd__", "__rsub__", "__rmul__", "__rmatmul__", "__rtruediv__", "__rfloordiv__", "__rmod__", "__rdivmod__", "__rpow__", "__rlshift__", "__rrshift__", "__rand__", "__rxor__", "__ror__"] and lib_file(self.line, self.libdir) and (m in ci.ftypes or (has_hook(self, o.t) and hook_missing(self, o.t, m))):
+            # o.__radd__(x) in lib/ is an operator's reflected call (lib/fractions.py's, after the
+            # class declines): CPython looks the method up on o's class and raises TypeError
+            # where it has none, never calling a field's callable or what __getattr__ gives (#2071)
+            got = f"the callable in field {short(o.t)}.{m}" if m in ci.ftypes else f"what {short(o.t)}.__getattr__() gives for '{m}'"
+            self.err(f"{short(o.t)} has no method {m}(), which the operator's reflected call needs: CPython looks it up on the class and raises TypeError, where this would call {got} (define a method {m}())")
         if m == "__call__" and self.cached_wrapper(o.t):
             self.notnone(o, "AttributeError: 'NoneType' object has no attribute '__call__'")
             return self.call_cache(o, args, want, resultsoft)
@@ -1600,6 +1614,8 @@ def gen_method_value(self, o: Val, name: str, dropped: bool = False) -> Val:
             key = "read|" if dropped else "value|"
             self.iface_op(Val(o.v, t), key + name, [], "None", read, name, [])
             self.iface_early(t, name)
+        if t not in self.ifaces and f.name != name and ci.methods.get(f.name, None) is f:
+            name = f.name  # (another name of the method, name = m in the class body: m's, so c.m == c.name)
         return Val(o.v, f"fn[m:{t}.{name}]")
     base = "list" if is_list(t) else "dict" if is_dict(t) else "frozenset" if is_fset(t) else "set" if is_set(t) else t
     if has_method(base, name) and (t == "str" or t == "file" or is_list(t) or is_dict(t) or is_set(t)):
@@ -1899,7 +1915,10 @@ def gen_virtual_call(self, f: FnInfo, pre: list[Val], args: list[Node], want: st
         self.incoming(ph, r.v, self.convedge)
     self.place(end)
     if len(vals) == 0:
+        # no override returns: as a direct call of one that never returns (call_fn), so that
+        # return o.fail() joins nothing into what its function returns
         self.unreachable()
+        return unreached(want)
     result = Val("null", "None") if t == "None" else Val(self.phi(ph), t)
     if self.idhere() and numeric_identity(t):
         identity = Ins("phi", "dyn", "")
@@ -2329,9 +2348,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         # type its context expects (return fail("bad") in a function returning int)
         self.add(c)
         self.unreachable()
-        t = want if want != "" and "?" not in want else "None"
-        # A promoting int is an aggregate, so the unreachable placeholder cannot be null.
-        return Val("undef" if t == BIG else "0" if t == "int" else fbits("0.0") if t == "float" else "false" if t == "bool" else "null", t)
+        return unreached(want)
     if f.ret == "None":
         self.add(c)
         v = Val("null", "None")

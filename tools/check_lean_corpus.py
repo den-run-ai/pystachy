@@ -192,10 +192,18 @@ def main(argv=None):
     parser.add_argument("--timeout", type=float, default=600.0, help="seconds per inspection")
     parser.add_argument("--report", type=Path, help="write the full JSON report to this new file")
     parser.add_argument("--list", action="store_true", help="only print the selected programs")
+    parser.add_argument("--shard", metavar="I/N",
+                        help="check programs I, I+N, I+2N, ... of the selection only: N jobs, given "
+                             "I = 0 to N-1, together check every program once")
     args = parser.parse_args(argv)
     if args.jobs < 1:
         parser.error("--jobs must be positive")
     programs = args.programs or select()
+    if args.shard is not None:
+        index, _, count = args.shard.partition("/")
+        if not (index.isdigit() and count.isdigit() and int(index) < int(count)):
+            parser.error("--shard must be I/N with 0 <= I < N")
+        programs = programs[int(index)::int(count)]
     if args.list:
         print("\n".join(programs))
         return 0
@@ -228,6 +236,7 @@ def main(argv=None):
     if inventory_errors:
         worst = "error"
     summary = {"status": worst, "totals": totals, "seconds": round(time.monotonic() - started, 1),
+               "shard": args.shard,
                "programs": records, "inventory_errors": inventory_errors,
                "scope": "dyn.payload guards and unchecked accesses of the dynamic-Any test programs",
                "limitations": bridge.LIMITATIONS + access.LIMITATIONS}
@@ -242,7 +251,8 @@ def main(argv=None):
                 print(f"  {function['status']}: {function['function']}: {function.get('message', '')}")
     for message in inventory_errors:
         print(f"error: {message}")
-    print(f"check_lean_corpus: {worst}: {totals['programs']} programs, {totals['payload_functions']} "
+    shard = f" (shard {args.shard})" if args.shard is not None else ""
+    print(f"check_lean_corpus: {worst}{shard}: {totals['programs']} programs, {totals['payload_functions']} "
           f"functions reading payloads, {totals['proved_reads']} of {totals['reads']} reads proved; "
           f"{totals['proved_accesses']} of {totals['accesses']} unchecked accesses proved "
           f"({summary['seconds']} s)")

@@ -459,9 +459,9 @@ this needed: slice bounds of an `Any` value and `sum()` of `Any` values read int
 payloads that no tag test guarded (their compiler guards are
 [#1227](https://github.com/den-run-ai/pystachy/pull/1227)), and two length-hint
 and iterator helpers kept the names of landing blocks that lowering dropped.
-Main and manual CI runs the same check (the x86-64 `gc-jit-1` group), so a compiler
-change that leaves a payload read unproved fails there; [REPORT.md](REPORT.md) has the
-current counts.
+Main and manual CI runs the same check (in thirds, in the x86-64 `gc-jit-1`, `gc-ir-0` and
+`gc-ir-1` groups), so a compiler change that leaves a payload read unproved fails there;
+[REPORT.md](REPORT.md) has the current counts.
 
 ## Trust and coverage limits
 
@@ -507,7 +507,8 @@ build/workflow files or development tool pins; it also runs on every main push
 and manual dispatch. PR selection uses the cumulative merge diff and runs
 conservatively if its history is missing. Five workflow tests exercise the
 actual selector against temporary Git histories. `make check-lean-corpus` runs in
-the x86-64 verification group `gc-jit-1` on main and manual runs, and code PRs check
+thirds in the x86-64 verification groups `gc-jit-1`, `gc-ir-0` and `gc-ir-1` on main and
+manual runs, and code PRs check
 the bounded examples in `contracts` ([GUARDS.md](GUARDS.md)); a sixth test keeps Lint
 and verification on one Lean archive; that target first runs the corpus tool's own
 tests (`tools/test_lean_corpus.py`). Both download the pinned, SHA-256-checked
