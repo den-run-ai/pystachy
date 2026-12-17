@@ -12,12 +12,17 @@ class DMemo:
     # expressions bind (Gen.dyn_walrus, once walked). A display nested n deep asks each of these
     # of its items again at each level that compiles it, which without them took time cubic in n.
     # The dry run's narrowing is kept with its type (Gen.dyn_narrowing): only where that holds
-    # again does a dry run take the type for the item's compilation (Gen.dyn_dried)
+    # again does a dry run take the type for the item's compilation (Gen.dyn_dried). Its type
+    # where an Any value is expected (as a display of Any values compiles its items) is kept
+    # with its own narrowing (gen_expr), once a dry run has compiled it so
     def __init__(self, n: Node) -> None:
         self.n = n
         self.dry = ""
         self.dried = False
         self.narrowing = "\t"
+        self.anydry = ""
+        self.anydried = False
+        self.anynarrowing = "\t"
         self.empty = -1
         self.walrus: list[str] = []
         self.walked = False
