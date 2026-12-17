@@ -193,6 +193,30 @@ needs triage against documented deviations; it does not by itself establish a ne
 compiler bug. Both reports must qualify every method selected by the file. Without
 `--qualification`, the two reports must qualify exactly the same method identities.
 
+### Gate a release on the baseline
+
+[core-baseline.txt](core-baseline.txt) names the methods of the 5,905-method selection that the
+last stable release passed (`PASS`, a match or a promoting-integer match) and those it ran with
+a different result (`DIFFERS`). Gate a candidate's census report on it:
+
+```sh
+python3 tools/compare_cpython_methods.py --baseline tests/upstream/core-baseline.txt \
+    build/candidate-triage.json --qualification qualified.json >build/method-gate.json
+```
+
+Exit status 3 means `no_longer_matching` or `newly_differing` is not empty. A rejection,
+timeout or difference in place of a `PASS` method is a regression until shown otherwise.
+`newly_matching` and `no_longer_differing` list what the baseline can gain. After a stable
+release, write the baseline from that release's census, with comment lines naming the
+release, its commit, the interpreter and the qualification file:
+
+```sh
+python3 tools/compare_cpython_methods.py --write-baseline tests/upstream/core-baseline.txt \
+    build/stable-triage.json --qualification qualified.json --header "..."
+```
+
+Review the diff of the baseline like code: every removed `PASS` line needs a reason.
+
 ### v0.6.0-alpha.2 to v0.7.0-alpha.1
 
 The checksum-verified Linux x86_64 release binaries at `e2b97bb4` and `41dffd36`
