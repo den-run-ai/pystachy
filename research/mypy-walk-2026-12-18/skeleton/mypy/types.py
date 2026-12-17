@@ -1432,7 +1432,7 @@ class UninhabitedType(ProperType):
         return visitor.visit_uninhabited_type(self)
 
     def __hash__(self) -> int:
-        return hash((UninhabitedType, self.ambiguous))
+        return hash(("UninhabitedType", self.ambiguous))
 
     def __eq__(self, other: object) -> bool:
         return isinstance(other, UninhabitedType) and other.ambiguous == self.ambiguous
