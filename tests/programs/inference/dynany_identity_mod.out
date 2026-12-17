@@ -1,0 +1,100 @@
+10000000000 % 1125899906842624 = 10000000000
+  local True True
+  two reads True True
+  param True True
+  field True True
+  field reads True True
+  aug local True True
+  aug field True True
+-10000000000 % -1125899906842624 = -10000000000
+  local True True
+  two reads True True
+  param True True
+  field True True
+  field reads True True
+  aug local True True
+  aug field True True
+-10000000000 % 1125899906842624 = 1125889906842624
+  local False False
+  two reads False True
+  param False False
+  field False False
+  field reads False True
+  aug local False False
+  aug field False False
+10000000000 % -1125899906842624 = -1125889906842624
+  local False False
+  two reads False True
+  param False False
+  field False False
+  field reads False True
+  aug local False False
+  aug field False False
+1000 % 2000 = 1000
+  local False True
+  two reads False True
+  param False True
+  field False True
+  field reads False True
+  aug local False True
+  aug field False True
+2147483648 % 2147483653 = 2147483648
+  local False True
+  two reads False True
+  param False True
+  field False True
+  field reads False True
+  aug local False True
+  aug field False True
+2147483648 % 4294967296 = 2147483648
+  local True True
+  two reads True True
+  param True True
+  field True True
+  field reads True True
+  aug local True True
+  aug field True True
+10000000000 % 10000000001 = 10000000000
+  local False True
+  two reads False True
+  param False True
+  field False True
+  field reads False True
+  aug local False True
+  aug field False True
+1500 % 1099511627776 = 1500
+  local True True
+  two reads True True
+  param True True
+  field True True
+  field reads True True
+  aug local True True
+  aug field True True
+2305843009213693952 % 4611686018427387904 = 2305843009213693952
+  local True True
+  two reads True True
+  param True True
+  field True True
+  field reads True True
+  aug local True True
+  aug field True True
+-9223372036854775808 % -9223372036854775807 = -1
+  local False False
+  two reads True True
+  param False False
+  field False False
+  field reads True True
+  aug local False False
+  aug field False False
+9223372036854775807 % -9223372036854775808 = -1
+  local False False
+  two reads True True
+  param False False
+  field False False
+  field reads True True
+  aug local False False
+  aug field False False
+literal True
+bool int 1 False
+short modulus False 4
+[exit 0]

@@ -1,0 +1,82 @@
+1180591620717411303424 % 1208925819614629174706176 = 1180591620717411303424
+  local True True
+  param True True
+  result True True
+  field True True
+  aug local True True
+  aug field True True
+  any True True
+  divmod any True True
+36893488147419103232 % 1180591620717411303424 = 36893488147419103232
+  local True True
+  param True True
+  result True True
+  field True True
+  aug local True True
+  aug field True True
+  any True True
+  divmod any True True
+1180591620717411303425 % 1180591620717411303429 = 1180591620717411303425
+  local False True
+  param False True
+  result False True
+  field False True
+  aug local False True
+  aug field False True
+  any False True
+  divmod any False True
+-1180591620717411303424 % -1208925819614629174706176 = -1180591620717411303424
+  local True True
+  param True True
+  result True True
+  field True True
+  aug local True True
+  aug field True True
+  any True True
+  divmod any True True
+-1180591620717411303424 % 1208925819614629174706176 = 1207745227993911763402752
+  local False False
+  param False False
+  result False False
+  field False False
+  aug local False False
+  aug field False False
+  any False False
+  divmod any False False
+2305843009213693952 % 9223372036854775808 = 2305843009213693952
+  local True True
+  param True True
+  result True True
+  field True True
+  aug local True True
+  aug field True True
+  any True True
+  divmod any True True
+10000000000 % 18446744073709551616 = 10000000000
+  local True True
+  param True True
+  result True True
+  field True True
+  aug local True True
+  aug field True True
+  any True True
+  divmod any True True
+18446744073709551616 % 10000000000 = 3709551616
+  local False False
+  param False False
+  result False False
+  field False False
+  aug local False False
+  aug field False False
+  any False False
+  divmod any False False
+-9223372036854775808 % -18446744073709551616 = -9223372036854775808
+  local True True
+  param True True
+  result True True
+  field True True
+  aug local True True
+  aug field True True
+  any True True
+  divmod any True True
+[exit 0]

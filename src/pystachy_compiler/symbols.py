@@ -19,6 +19,10 @@ class FnBuild:
         self.lazyfield: dict[str, str] = {}
         self.lazybit: dict[str, int] = {}
         self.lazyflag: dict[str, str] = {}
+        # its bindings so far (store_name counts them), and their count where it began to share:
+        # a rebinding ends sharing without storing to the flag, which would make a loop peel
+        self.lazyrev: dict[str, str] = {}
+        self.lazygen: dict[str, str] = {}
         self.lazyreads: list[Node] = []  # the x = o.f statements that share without a box
         self.lazywbs: list[Node] = []  # the o.f = x statements that write such a local back
         self.lazylines: dict[int, list[Node]] = {}  # statements by line, and the lazy locals
@@ -28,6 +32,11 @@ class FnBuild:
         self.idmove = False  # a lone assignment stores a call's result (dyn_id_store)
         self.idpass = False  # a copy or argument moves a local (Gen.id_move)
         self.movebit: dict[str, int] = {}  # locals a read may move: their bits in lazymasks
+        # Identity liveness (Gen.id_live): the int and float locals' bits, and where each statement
+        # starts and ends, whose objects may still be observed (analysis.id_block)
+        self.idbit: dict[str, int] = {}
+        self.idlines: dict[int, list[Node]] = {}
+        self.idmasks: dict[int, list[int]] = {}
         self.idstmt: Node | None = None  # the statement being compiled, where movebit has any
         # a call whose numeric result only native arithmetic reads: an operand of a binary
         # operator or augmented assignment whose other operand is a proven scalar
@@ -229,6 +238,7 @@ class ClassInfo:
         self.fsure: dict[str, bool] = {}  # the flagged fields that no read finds unassigned (hasattr tests them)
         self.funset: dict[str, bool] = {}  # the fields an object of exactly this class may be read without (fl_fields)
         self.methods: dict[str, FnInfo] = {}
+        self.aliases: dict[str, str] = {}  # name = m of its body that method_alias made another name of method m: name -> m
         self.mod = ""
         self.bad = ""  # why a class of an imported module cannot be compiled: an error where it is used
         self.hook = ""  # the same for a special method Pystachy never calls (UNCALLED): its class statement compiles
@@ -273,3 +283,62 @@ class ClassInfo:
         # literal nodes of their values (see Gen.const_of)
         self.lits: dict[str, Node] = {}
         self.fconst: dict[str, Node] = {}
+
+
+def names(n: Node, name: str) -> bool:
+    # does name appear in class-body statement n as any node's name or text (a read, a binding, an
+    # attribute, a string), outside the bodies of the functions it defines, which run elsewhere
+    if n.kind == "lambda":
+        return False
+    if n.kind == "def":
+        return n.s == name or len([n.kids[i] for i in range(len(n.kids)) if i != 2 and names(n.kids[i], name)]) > 0
+    return n.s == name or len([k for k in n.kids if names(k, name)]) > 0
+
+
+def plain_alias(st: Node, name: str) -> bool:
+    # is statement st x = name, binding another name x to what name holds
+    return st.kind == "assign" and len(st.kids) == 2 and st.kids[0].kind == "name" and st.kids[0].s != name and st.kids[1].kind == "name" and st.kids[1].s == name
+
+
+def method_alias(ci: ClassInfo, body: list[Node], d: Node) -> bool:
+    # statement d of class ci's body is name = m, after def m there: CPython binds the function
+    # object m to name too (__rmul__ = __mul__), so name is another name of method m. Only of an
+    # instance method that is no property, accessor, __init__ or __new__, to a name the body has
+    # not bound yet and that no __slots__ of it lists (CPython's ValueError where it creates the
+    # class); else a class attribute, as before. Where a statement between def m and d names m
+    # other than as another such alias, one before d names name (name = 42 there, a field the
+    # class would keep), or one after d names name other than as the source of one, it may bind
+    # it (m = 42; name = m): not an alias either
+    if d.kind != "assign" or len(d.kids) != 2 or d.kids[0].kind != "name" or d.kids[1].kind != "name":
+        return False
+    name = d.kids[0].s
+    src = d.kids[1].s
+    m = ci.methods.get(src, None)
+    if m is None or m.cls != ci.name or m.deco != "" or m.prop or m.acc != "" or m.name == "__init__" or m.name == "__new__":
+        return False
+    if name in ci.methods or (name.startswith("__") and not name.endswith("__")):
+        return False
+    at = -1
+    end = -1
+    for i in range(len(body)):
+        if body[i] is d:
+            end = i
+        elif end < 0 and body[i].kind == "def" and body[i].s == src:
+            at = i
+    if at < 0 or end < 0:
+        return False
+    for i in range(at + 1, end):
+        if names(body[i], src) and not plain_alias(body[i], src):
+            return False
+    for i in range(end):
+        if names(body[i], name):
+            return False
+    for i in range(end + 1, len(body)):
+        if names(body[i], name) and not plain_alias(body[i], name):
+            return False
+    for st in body:
+        if st.kind in ["assign", "annassign"] and st.kids[0].kind == "name" and st.kids[0].s == "__slots__":
+            v = st.kids[-1]
+            if len([n for n in ([v] if v.kind == "str" else v.kids if v.kind in ["tuple", "list"] else []) if n.kind == "str" and n.s == name]) > 0:
+                return False
+    return True
