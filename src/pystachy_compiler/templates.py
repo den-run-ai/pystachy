@@ -307,7 +307,7 @@ def gen_specialize(self, c: str, ts: list[str], given: dict[str, str], named: bo
                     g.node = Node(d.kind, d.s, d.line, [body if i == 2 else d.kids[i] for i in range(len(d.kids))])
                 cls_shared(t, g)
                 s.methods[g.name] = g  # (x.setter: a property's setter)
-            elif method_alias(s, d):
+            elif method_alias(s, t.node.kids[0].kids, d):
                 s.methods[d.kids[0].s] = s.methods[d.kids[1].s]  # (another name of the method: program.py's)
         if p != "":
             self.inherit(s)  # (then its base's others, as member_spec's)

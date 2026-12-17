@@ -274,21 +274,54 @@ class ClassInfo:
         self.fconst: dict[str, Node] = {}
 
 
-def method_alias(ci: ClassInfo, d: Node) -> bool:
+def names(n: Node, name: str) -> bool:
+    # does name appear in class-body statement n as any node's name or text (a read, a binding, an
+    # attribute, a string), outside the bodies of the functions it defines, which run elsewhere
+    if n.kind == "lambda":
+        return False
+    if n.kind == "def":
+        return n.s == name or len([n.kids[i] for i in range(len(n.kids)) if i != 2 and names(n.kids[i], name)]) > 0
+    return n.s == name or len([k for k in n.kids if names(k, name)]) > 0
+
+
+def plain_alias(st: Node, name: str) -> bool:
+    # is statement st x = name, binding another name x to what name holds
+    return st.kind == "assign" and len(st.kids) == 2 and st.kids[0].kind == "name" and st.kids[0].s != name and st.kids[1].kind == "name" and st.kids[1].s == name
+
+
+def method_alias(ci: ClassInfo, body: list[Node], d: Node) -> bool:
     # statement d of class ci's body is name = m, after def m there: CPython binds the function
     # object m to name too (__rmul__ = __mul__), so name is another name of method m. Only of an
     # instance method that is no property, accessor, __init__ or __new__, to a name the body has
     # not bound yet and that no __slots__ of it lists (CPython's ValueError where it creates the
-    # class); else a class attribute, as before
+    # class); else a class attribute, as before. Where a statement between def m and d names m
+    # other than as another such alias, or one after d names name other than as the source of
+    # one, it may bind it (m = 42; name = m): not an alias either
     if d.kind != "assign" or len(d.kids) != 2 or d.kids[0].kind != "name" or d.kids[1].kind != "name":
         return False
     name = d.kids[0].s
-    m = ci.methods.get(d.kids[1].s, None)
+    src = d.kids[1].s
+    m = ci.methods.get(src, None)
     if m is None or m.cls != ci.name or m.deco != "" or m.prop or m.acc != "" or m.name == "__init__" or m.name == "__new__":
         return False
     if name in ci.methods or (name.startswith("__") and not name.endswith("__")):
         return False
-    for st in ci.node.kids[0].kids:
+    at = -1
+    end = -1
+    for i in range(len(body)):
+        if body[i] is d:
+            end = i
+        elif end < 0 and body[i].kind == "def" and body[i].s == src:
+            at = i
+    if at < 0 or end < 0:
+        return False
+    for i in range(at + 1, end):
+        if names(body[i], src) and not plain_alias(body[i], src):
+            return False
+    for i in range(end + 1, len(body)):
+        if names(body[i], name) and not plain_alias(body[i], name):
+            return False
+    for st in body:
         if st.kind in ["assign", "annassign"] and st.kids[0].kind == "name" and st.kids[0].s == "__slots__":
             v = st.kids[-1]
             if len([n for n in ([v] if v.kind == "str" else v.kids if v.kind in ["tuple", "list"] else []) if n.kind == "str" and n.s == name]) > 0:

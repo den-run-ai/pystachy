@@ -3070,7 +3070,7 @@ def gen_prep_declare(self, mods: list[Mod], tvdefs: list[Node]) -> list[list[Nod
                         if "." in g.accof:
                             g.accof = self.class_ref(m, g.accof[: g.accof.rfind(".")]) + g.accof[g.accof.rfind(".") :]  # (@Base.x.setter)
                         self.classes[st.s].methods[key] = g
-                    elif method_alias(self.classes[st.s], d):
+                    elif method_alias(self.classes[st.s], self.classes[st.s].node.kids[0].kids, d):
                         # (name = m after def m: the function object m under another name too)
                         self.classes[st.s].methods[d.kids[0].s] = self.classes[st.s].methods[d.kids[1].s]
                 cd = mk("cdefaults", st.s, st.line, [])

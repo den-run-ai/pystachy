@@ -1600,6 +1600,8 @@ def gen_method_value(self, o: Val, name: str, dropped: bool = False) -> Val:
             key = "read|" if dropped else "value|"
             self.iface_op(Val(o.v, t), key + name, [], "None", read, name, [])
             self.iface_early(t, name)
+        if t not in self.ifaces and f.name != name and ci.methods.get(f.name, None) is f:
+            name = f.name  # (another name of the method, name = m in the class body: m's, so c.m == c.name)
         return Val(o.v, f"fn[m:{t}.{name}]")
     base = "list" if is_list(t) else "dict" if is_dict(t) else "frozenset" if is_fset(t) else "set" if is_set(t) else t
     if has_method(base, name) and (t == "str" or t == "file" or is_list(t) or is_dict(t) or is_set(t)):
