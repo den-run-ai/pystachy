@@ -1202,7 +1202,7 @@ class CallableArgument(ProperType):
 
     def accept(self, visitor: TypeVisitor[T]) -> T:
         assert isinstance(visitor, SyntheticTypeVisitor)
-        ret: T = visitor.visit_callable_argument(self)
+        ret = visitor.visit_callable_argument(self)
         return ret
 
     def serialize(self) -> JsonDict:
@@ -1228,7 +1228,7 @@ class TypeList(ProperType):
 
     def accept(self, visitor: TypeVisitor[T]) -> T:
         assert isinstance(visitor, SyntheticTypeVisitor)
-        ret: T = visitor.visit_type_list(self)
+        ret = visitor.visit_type_list(self)
         return ret
 
     def serialize(self) -> JsonDict:
@@ -3298,7 +3298,7 @@ class RawExpressionType(ProperType):
 
     def accept(self, visitor: TypeVisitor[T]) -> T:
         assert isinstance(visitor, SyntheticTypeVisitor)
-        ret: T = visitor.visit_raw_expression_type(self)
+        ret = visitor.visit_raw_expression_type(self)
         return ret
 
     def serialize(self) -> JsonDict:
@@ -3609,7 +3609,7 @@ class EllipsisType(ProperType):
 
     def accept(self, visitor: TypeVisitor[T]) -> T:
         assert isinstance(visitor, SyntheticTypeVisitor)
-        ret: T = visitor.visit_ellipsis_type(self)
+        ret = visitor.visit_ellipsis_type(self)
         return ret
 
     def serialize(self) -> JsonDict:
@@ -3752,7 +3752,7 @@ class PlaceholderType(ProperType):
 
     def accept(self, visitor: TypeVisitor[T]) -> T:
         assert isinstance(visitor, SyntheticTypeVisitor)
-        ret: T = visitor.visit_placeholder_type(self)
+        ret = visitor.visit_placeholder_type(self)
         return ret
 
     def __hash__(self) -> int:
