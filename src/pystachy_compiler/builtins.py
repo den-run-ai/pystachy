@@ -14,6 +14,7 @@ from src.pystachy_compiler.parser import Parser
 from src.pystachy_compiler.reflection import VARS_USES, hook_of
 from src.pystachy_compiler.bigints import held, narrow_type, search_type
 from src.pystachy_compiler.specs import (
+    is_excname,
     ARITY,
     BIG,
     BIGLL,
@@ -63,6 +64,7 @@ from src.pystachy_compiler.syntax import Node, made_var, mentions, mk
 from src.pystachy_compiler.variables import inferred_container_item
 from src.pystachy_compiler.utils import (
     is_clsval,
+    is_const,
     atomic_dict,
     atomic_list,
     bool_for_int,
@@ -580,6 +582,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         return Val(self.rt("pys_ascii", "ptr", [f"ptr {rtext.v}"]), "str") if name == "ascii" else rtext
     if name == "bytes":
         return self.bytes_(args)
+    if name == "typing.cast":
+        return typing_cast(self, args, want, resultsoft)
     if name == "tuple":
         if len(args) > 1 or any(a.kind == "kw" for a in args):
             self.err("tuple() takes zero or one positional iterable argument")
@@ -2841,6 +2845,128 @@ def gen_reverse_val(self, r: Val, name: str) -> str:
     if r.t != "bool" and r.t != "int" and r.t != BIG:
         self.err(f"{name}() argument 'reverse' must be a bool, not {tname(r.t)}")
     return self.scalar_cast('zext', Val(self.truth(r), 'bool'), 'int')
+
+CASTBUILTINS = "int float bool str bytes list dict set frozenset tuple type object complex bytearray range".split()
+# typing's generics that take one argument, and two: CPython raises TypeError for another number
+CASTONE = "Optional List Set FrozenSet Sequence MutableSequence Iterable Iterator Collection Deque Type AbstractSet MutableSet Reversible Container".split()
+CASTTWO = "Dict Mapping MutableMapping DefaultDict OrderedDict Callable".split()
+CASTUSE = "typing.cast() is only supported with a type as its first argument: a class, a builtin type, typing's names, their subscripts and '|' of them, or a string"
+
+def cast_form(self, n: Node) -> str:
+    # why Pystachy does not compile n, typing.cast()'s first argument or a part of it, or "".
+    # CPython builds it when the call runs, before it reads the value: the names of types that
+    # are bound there, their subscripts and their unions, which run none of the program's code.
+    # A string is not evaluated (Loader.qcast keeps the type it spells as its kid)
+    k = n.kind
+    if k == "str" or k == "None":
+        return ""
+    if k == "name":
+        s = n.s
+        if s in self.ltype:
+            return f"{CASTUSE} ('{short(s)}' is a variable)"
+        if s in self.classes or is_excname(s):
+            return ""
+        if s in self.typevars or s in self.taliases:
+            # (which no code checks where the call reads it: its statement, or the import that
+            # binds it here, may not have run yet, where CPython raises NameError: a deviation,
+            # docs/language/compatibility.md)
+            return ""
+        if s in CASTBUILTINS and not self.bound(s) and self.imported(s) == "":
+            return ""
+        t = self.typing_name(s)
+        if t != "" and not t.startswith("!"):
+            return ""
+        if s in self.tmpl or s in self.unsupported:
+            return f"typing.cast() to class {short(s)}, which Pystachy does not compile as a class of one layout, is only supported quoted: cast(\"{short(s)}\", v)"
+        return f"{CASTUSE} (not '{short(s)}')"
+    if k == "attr":
+        if self.typing_attr(n) != "":
+            return ""
+        t = self.ann(n)
+        return "" if not t.startswith("!") else f"{CASTUSE} ({t[1:]})"
+    if k == "index" and (n.kids[0].kind == "name" or n.kids[0].kind == "attr"):
+        b = n.kids[0]
+        xs = n.kids[1].kids if n.kids[1].kind == "tuple" else [n.kids[1]]
+        tn = self.typing_ref(b)
+        if tn == "Literal":
+            return "" if all([is_const(x) or x.kind == "None" for x in xs]) else f"{CASTUSE} (Literal[...] of what is no constant)"
+        builtin = b.kind == "name" and b.s in ["list", "dict", "set", "frozenset", "tuple", "type"] and not self.bound(b.s) and self.imported(b.s) == ""
+        if builtin or tn != "":
+            if (tn in CASTONE and len(xs) != 1) or (tn in CASTTWO and len(xs) != 2):
+                return f"typing.{tn}[...] takes {'one argument' if tn in CASTONE else 'two arguments'}: CPython raises TypeError where typing.cast() builds it"
+            for x in xs:
+                for y in x.kids if x.kind == "list" else [x]:
+                    why = "" if y.kind == "ellipsis" else cast_form(self, y)
+                    if why != "":
+                        return why
+            return ""
+        t = self.ann(n)  # (a generic class of the program, a generic alias: as an annotation names it)
+        return "" if not t.startswith("!") else f"{CASTUSE} ({t[1:]})"
+    if k == "binop" and n.s == "|":
+        if n.kids[0].kind == "None" and n.kids[1].kind == "None":
+            return "None | None raises TypeError where typing.cast() builds it"
+        for x in n.kids:
+            if x.kind == "str":
+                return "a string in a union raises TypeError where typing.cast() builds it: quote the whole type"
+            why = cast_form(self, x)
+            if why != "":
+                return why
+        return ""
+    return CASTUSE
+
+def cast_reads(self, n: Node) -> None:
+    # the names n, typing.cast()'s first argument, reads where the call runs: a class as
+    # isinstance()'s second argument reads it (isinst_reads), whose statement may not have run,
+    # and a name that an import binds, which may not have run either (NameError). A string
+    # reads none
+    if n.kind == "name":
+        if n.s in self.classes:
+            self.isinst_reads(n)
+        else:
+            self.modchk(n)
+    elif n.kind != "str":
+        for x in n.kids:
+            cast_reads(self, x)
+
+def cast_object(n: Node) -> bool:
+    # does type n name object: Gen.ann would make the program's values dynamic for it
+    return (n.kind == "name" and n.s == "object") or any([cast_object(x) for x in n.kids])
+
+def typing_cast(self, args: list[Node], want: str, resultsoft: bool) -> Val:
+    # typing.cast(T, v): v itself, as CPython returns it, whatever T says: it is neither checked
+    # nor converted (#509). T is a type for checkers. Here it types what v leaves open (an empty
+    # display, a call that makes a container), and it is the type of the result where v is a
+    # value of T as it is: an object as one of a base class, a T as a T | None, a member as its
+    # union, any value as Any. Otherwise the result has v's own type, as the value has
+    if len(args) != 2 or any([a.kind in ["kw", "starred", "dstar"] for a in args]):
+        self.err("typing.cast() takes a type and a value by position: cast(T, v)")
+    why = cast_form(self, args[0])
+    if why != "":
+        self.err(why)
+    cast_reads(self, args[0])
+    form = args[0]
+    t = ""
+    if form.kind == "str":
+        t = "!" if len(form.kids) != 1 else ""
+        form = form.kids[0] if len(form.kids) == 1 else form
+    if t == "" and not cast_object(form):
+        t = self.ann(form)
+    if t.startswith("!") or t == "None":
+        t = ""
+    open_ = args[1].kind in ["list", "dict", "set", "tuple", "listcomp", "dictcomp", "setcomp", "call"]
+    held = unopt(t)
+    v = self.expr(args[1], t if open_ and (is_list(held) or is_dict(held) or is_set(held) or is_tuple(held) or is_vtuple(held)) else want, resultsoft=resultsoft)
+    if t == "" or v.t == t:
+        return v
+    if t == "dyn":
+        return self.coerce(v, t)  # (an Any value of a module that compiles Any so: its box)
+    if "?" in v.t and (is_list(held) or is_dict(held) or is_set(held)):
+        return self.coerce(v, t)  # (an empty container that nothing has typed yet)
+    if self.widens(v.t, t):
+        return Val(v.v, t).identity(v)
+    if v.t != "None" and ((is_union(held) and v.t in umembers(held)) or (is_sopt(t) and v.t == held)):
+        return self.coerce(v, t)  # (the box an annotated variable of that type would hold it in)
+    return v
 
 def gen_parse_expr(self, text: str) -> Node:
     return Parser(Lexer(text, self.line).run()).test()

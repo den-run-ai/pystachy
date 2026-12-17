@@ -1,0 +1,5 @@
+5 a [1.5] [2.5] 8 1 int {'k': [1]} None {'a': None, 'b': None} 4
+C 5 2 b
+4 None 3 9
+s [1, 2] 3
+[exit 0]
