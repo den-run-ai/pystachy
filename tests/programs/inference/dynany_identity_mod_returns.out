@@ -1,0 +1,19 @@
+1125899906842624
+  rem True True
+  alias True True
+  aug True True
+  short False False
+  left True
+10000000001
+  rem False True
+  alias False True
+  aug False True
+  short False False
+  left True
+-1125899906842624
+  rem False False
+  alias False False
+  aug False False
+  short False False
+  left False
+[exit 0]
