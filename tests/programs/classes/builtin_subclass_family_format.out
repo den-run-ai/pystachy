@@ -1,0 +1,19 @@
+row [1, 2] [1, 2] [1, 2] [1, 2]     [1, 2]|
+row [3] [3] [3] [3]        [3]|
+first: [1, 2] [3] [1, 2][3]
+p=[4] s=[5] t=[1, 2]
+[0] [0] [0] [0] list
+[1] [1] [1] [1] Stack
+Shown<> Shown<> Shown<> [2] Shown
+Shown<abc> Shown<xy> Shown<z>
+plain: {'y': 2} {'y': 2} {'y': 2} {'y': 2}
+sub: {'x': 1} {'x': 1} {'x': 1} {'x': 1}
+a: {'k': 1} {'k': 1} {'k': 1} {'k': 1}
+b: {} {} {} {}
+['[0]', '[1]', '[1, 2]'] ['[0]', '[1]', '[1, 2]'] ['[0]', '[1]', '[1, 2]']
+TypeError: unsupported format string passed to list.__format__
+TypeError: unsupported format string passed to list.__format__
+TypeError: unsupported format string passed to Stack.__format__
+{'y': 2} {'x': 1}
+TypeError: unsupported format string passed to dict.__format__
+[exit 0]
