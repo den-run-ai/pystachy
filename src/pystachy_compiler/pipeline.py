@@ -205,15 +205,18 @@ def gen_finalize_program(self) -> None:
     chk = self.pipeline.checks
     dump = self.pipeline.dump
     started = timing_start()
-    # (each local that may hold an object whose lifetime the program observes is kept until its
-    # function returns, as CPython's frame holds it: the optimized IR's last use need not be)
-    self.keep_bindings()
     for fn in self.fns if self.eh else self.fns[:0]:
         if len(fn.tries) > 0:
             self.eh_ir(fn)
             if chk:
                 self.verify(fn, True)
             safepoint()
+    # (then each local that may hold an object whose lifetime the program observes is kept until
+    # its function returns, as CPython's frame holds it: the optimized IR's last use need not be.
+    # After eh_ir, whose labels its loads' numbers would otherwise shift)
+    for fn in self.keep_bindings():
+        if chk:
+            self.verify(fn, self.eh and len(fn.tries) > 0)
     if dump:
         for fn in self.fns:
             print(f"{fn.f.ll}: {fxs(fn.fx)}".rstrip(), file=sys.stderr)

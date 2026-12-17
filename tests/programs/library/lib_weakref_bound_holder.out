@@ -1,0 +1,8 @@
+list False 50000
+dict False 50000
+tuple False 50000
+field False 50000
+closure False 50000
+object False 50000
+protocol False 50000
+[exit 0]

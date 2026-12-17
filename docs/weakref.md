@@ -113,9 +113,13 @@ reference pointing to its original referent.
 A local variable or parameter keeps its object alive until its function returns,
 though no later code reads it. CPython's frame keeps it until the name is bound
 again or the function returns. Pystachy keeps each local and parameter whose type
-can hold an object of a weakly referenced class (its subclasses, bases and
-containers of them included) to every return of a function that may collect
-([#2148](https://github.com/den-run-ai/pystachy/issues/2148)). Comprehension
+can hold or reach an object of a weakly referenced class to every return of a
+function that may collect
+([#2148](https://github.com/den-run-ai/pystachy/issues/2148)). Such types are the
+class, its bases and subclasses, and anything that can hold one: a list, dict or
+tuple of one, a class with such a field, `Any`, `object`, a callable (its cells)
+and a Protocol value
+([lib_weakref_bound_holder.py](../tests/programs/library/lib_weakref_bound_holder.py)). Comprehension
 variables, names that `del` or the end of an `except ... as` clause unbinds, and
 a generator function's locals are not kept: once code no longer reads them,
 their objects may be collected before CPython would collect them. An

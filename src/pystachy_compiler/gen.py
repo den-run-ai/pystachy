@@ -4716,7 +4716,7 @@ class Gen:
     def eh_ir(self, fn: IFn) -> None:
         return lowering_eh_ir(self, fn)
 
-    def keep_bindings(self) -> None:
+    def keep_bindings(self) -> list[IFn]:
         return lowering_keep_bindings(self)
 
     def subclass_problem(self, st: Node) -> str:

@@ -237,7 +237,7 @@ def gen_tuple_rets(self, all: bool = True) -> None:
 KEEP_NEUTRAL = " int float bool str bytes bytearray None int+ list dict set frozenset tuple vtuple opt union "
 
 
-def gen_keep_bindings(self) -> None:
+def gen_keep_bindings(self) -> list[IFn]:
     # Keep each local binding that may hold an object whose lifetime the program observes until
     # its function returns, as CPython's frame holds it until then or until it is bound again
     # (#2148): the collector scans the stack, so an object that optimized code no longer reads
@@ -252,9 +252,11 @@ def gen_keep_bindings(self) -> None:
     # Runtime mode's functions keep nothing: no Python binding is theirs. Nor does a generator
     # function: a value kept to its end would be spilled to its frame, which keeps it once the
     # generator has finished, while the generator object is held (coro.free frees nothing), where
-    # CPython's finished frame holds no local.
+    # CPython's finished frame holds no local. (The functions it changed: finalize_program verifies
+    # them.)
+    out: list[IFn] = []
     if self.rtmode or (len(self.weakcls) == 0 and len(self.idseen) == 0):
-        return
+        return out
     related = keep_related(self)
     every = "id" in self.idseen  # (any object's address may be taken)
     collects = FXBIT["A"] | FXBIT["U"]
@@ -280,6 +282,7 @@ def gen_keep_bindings(self) -> None:
                 kept.append(Val(param_name(j, False), t))
         if len(kept) == 0 and len(slots) == 0:
             continue
+        out.append(fn)
         for b in fn.blocks:
             last = b.code[len(b.code) - 1] if len(b.code) > 0 else None
             if last is None or not (last.op == "ret" or last.op == "ret.none"):
@@ -303,17 +306,20 @@ def gen_keep_bindings(self) -> None:
                 code.append(keep)
             code.append(last)
             b.code = code
+    return out
 
 
 def keep_related(self) -> dict[str, bool]:
     # the classes whose objects a binding keep_bindings keeps may hold or reach: those the program
     # makes a weak reference to, their bases and secondary bases and their subclasses (a local of
-    # one may hold such an object), every interface class (which may hold any), and then each
-    # class with a field that may hold or reach one, until no class is added
+    # one may hold such an object), every role and Protocol class (which may hold any: a Protocol
+    # value's box holds its implementation's object, and trimmed tables leave no complete list of
+    # implementations), and then each class with a field that may hold or reach one, until no
+    # class is added
     out: dict[str, bool] = {}
     for c in self.classes:
         ci = self.classes[c]
-        if ci.isiface or ci.isrole or len(ci.overlaps) > 0:
+        if ci.isiface or ci.isrole or len(ci.overlaps) > 0 or c in self.ifaces:
             out[c] = True
         chain: list[str] = []  # (c and its bases, c first)
         x = c

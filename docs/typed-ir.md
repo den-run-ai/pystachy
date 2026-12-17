@@ -1228,14 +1228,23 @@ before each `ret` and `ret.none` of a function that may collect (`A` or `U`, or 
 with a handler of its own), a `mem.load` and a `keep` of each local slot and of each
 parameter that no slot holds whose type may hold or reach such an object, as Go's
 `runtime.KeepAlive` does ([#2148](https://github.com/den-run-ai/pystachy/issues/2148)).
-It runs first in `finalize_program()`, after the passes, so no pass moves or drops a
-keep. A program that makes no weak reference (`Gen.weakcls`) and takes no `id()` of an
-`Any` value (`Gen.idseen`) gets none. Runtime mode, generator functions (a value kept
-to `gen.ret` would stay in the finished frame) and slots that `IFn.unkept` names
-(comprehension variables, and names that `del` or an `except ... as` clause's end
-unbinds) get none either. LLVM lowers `keep` to an empty `asm sideeffect` that reads
-the value; the direct Wasm backend emits nothing and counts it as a use, which keeps
-the value in the frame of each collecting call before it.
+Reaching is a closure over the type graph (`keep_related`, `keep_reaches`): the weakly
+referenced classes, their bases and subclasses, roles and Protocol classes, then every
+class with a field that reaches one; a container, tuple, `Any`, callable or other type
+that does not say what it holds reaches any. With an `id()` of an `Any` value in the
+program's own modules (`Gen.idseen`; not `lib/`'s), every pointer slot and box slot is
+kept. A program that makes no weak reference (`Gen.weakcls`) and has no such `id()` gets
+no keep, nor do runtime mode, generator functions (a value kept to `gen.ret` would stay
+in the finished frame) and slots that `IFn.unkept` names (comprehension variables, and
+names that `del` or an `except ... as` clause's end unbinds). It runs in
+`finalize_program()` after the passes and `eh_ir`, so no pass moves or drops a keep and
+no label is renumbered; `PYSTACHY_IRCHECK` verifies each function it changes. LLVM
+lowers `keep` to an empty `asm sideeffect` that reads the value, which keeps it in a
+register or stack slot the collector scans, and on the LLVM Wasm route in a local that
+`spill_roots.py` stores at each collecting call. The direct Wasm backend emits nothing
+for it and counts it as a use, so its typed-IR liveness keeps the value in the frame of
+each collecting call before the return; an op is needed for that, which a keep added
+only at LLVM lowering would not give.
 
 ## Machine lowering
 
