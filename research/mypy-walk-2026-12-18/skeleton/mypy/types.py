@@ -1973,7 +1973,7 @@ class Parameters(ProperType):
         self.arg_names = list(arg_names)
         assert len(arg_types) == len(arg_kinds) == len(arg_names)
         assert not any(isinstance(t, Parameters) for t in arg_types)
-        self.min_args = arg_kinds.count(ARG_POS)
+        self.min_args: int = arg_kinds.count(ARG_POS)
         self.is_ellipsis_args = is_ellipsis_args
         self.variables = variables or []
         self.imprecise_arg_kinds = imprecise_arg_kinds
