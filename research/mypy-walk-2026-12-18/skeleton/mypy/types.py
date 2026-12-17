@@ -3375,7 +3375,7 @@ class LiteralType(ProperType):
 
     def __hash__(self) -> int:
         # Intentionally a subset of __eq__ for perf
-        return hash(self.value)
+        return hash(str(self.value))
 
     def __eq__(self, other: object) -> bool:
         if isinstance(other, LiteralType):
