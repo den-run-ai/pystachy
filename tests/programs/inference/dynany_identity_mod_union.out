@@ -1,0 +1,19 @@
+10000000000 1125899906842624
+  rem True True
+  (0, 10000000000)
+  aug True True
+-10000000000 1125899906842624
+  rem False False
+  (-1, 1125889906842624)
+  aug False False
+10000000000 7
+  rem False False
+  (1428571428, 4)
+  aug False False
+1000 2000
+  rem False True
+  (0, 1000)
+  aug False True
+  float 2.5
+(1, 10000000000) (15, 0) (2, 1)
+[exit 0]

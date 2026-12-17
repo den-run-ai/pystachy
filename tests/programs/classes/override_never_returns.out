@@ -1,0 +1,5 @@
+16 (4, 'ok') 2.0
+ValueError shape: negative
+16 (4, 'ok') 2.0
+KeyError 'square: negative'
+[exit 0]

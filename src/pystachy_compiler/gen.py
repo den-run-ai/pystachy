@@ -191,6 +191,9 @@ from src.pystachy_compiler.dynamic import (
     gen_lazy_field as dynamic_lazy_field,
     gen_proven_call as dynamic_proven_call,
     gen_id_move as dynamic_id_move,
+    gen_id_live as dynamic_id_live,
+    gen_id_dead as dynamic_id_dead,
+    gen_id_quiet_copy as dynamic_id_quiet_copy,
     gen_id_stmt as dynamic_id_stmt,
     gen_lazy_fields as dynamic_lazy_fields,
     gen_lazy_test as dynamic_lazy_test,
@@ -200,6 +203,8 @@ from src.pystachy_compiler.dynamic import (
     gen_lazy_resolve as dynamic_lazy_resolve,
     gen_lazy_store as dynamic_lazy_store,
     gen_lazy_assign as dynamic_lazy_assign,
+    gen_lazy_on as dynamic_lazy_on,
+    gen_lazy_share as dynamic_lazy_share,
     gen_lazy_while as dynamic_lazy_while,
     gen_dyn_id_read as dynamic_dyn_id_read,
     gen_dyn_id_fresh as dynamic_dyn_id_fresh,
@@ -1107,6 +1112,7 @@ from src.pystachy_compiler.expressions import (
     gen_plain_field as expressions_plain_field,
     gen_class_field as expressions_class_field,
     gen_scalar_receiver as expressions_scalar_receiver,
+    gen_sized_receiver as expressions_sized_receiver,
     gen_seq_index as expressions_seq_index,
     gen_fmt_error as expressions_fmt_error,
     gen_fmt_raise as expressions_fmt_raise,
@@ -1498,6 +1504,7 @@ from src.pystachy_compiler.statements import (
     gen_objlen as statements_objlen,
     gen_owns as statements_owns,
     gen_range_args as statements_range_args,
+    gen_range_vals as statements_range_vals,
     gen_reopt as statements_reopt,
     gen_scan_imports as statements_scan_imports,
     gen_seq_start as statements_seq_start,
@@ -2576,6 +2583,15 @@ class Gen:
     def id_move(self, e: Node) -> bool:
         return dynamic_id_move(self, e)
 
+    def id_live(self, f: FnInfo, body: list[Node], odd: dict[str, bool]) -> None:
+        return dynamic_id_live(self, f, body, odd)
+
+    def id_dead(self, n: Node, x: str, start: bool) -> bool:
+        return dynamic_id_dead(self, n, x, start)
+
+    def id_quiet_copy(self, n: Node) -> bool:
+        return dynamic_id_quiet_copy(self, n)
+
     def id_stmt(self, n: Node) -> None:
         return dynamic_id_stmt(self, n)
 
@@ -2602,6 +2618,12 @@ class Gen:
 
     def lazy_assign(self, n: Node) -> bool:
         return dynamic_lazy_assign(self, n)
+
+    def lazy_on(self, x: str) -> Val:
+        return dynamic_lazy_on(self, x)
+
+    def lazy_share(self, x: str) -> None:
+        return dynamic_lazy_share(self, x)
 
     def lazy_while(self, n: Node) -> None:
         return dynamic_lazy_while(self, n)
@@ -2934,8 +2956,8 @@ class Gen:
     def dyn_bound(self, v: Val, bound: bool) -> str:
         return dynamic_dyn_bound(self, v, bound)
 
-    def dyn_index(self, v: Val, none: str, wide: bool = False) -> Val:
-        return dynamic_dyn_index(self, v, none, wide)
+    def dyn_index(self, v: Val, none: str, wide: bool = False, keep: bool = False) -> Val:
+        return dynamic_dyn_index(self, v, none, wide, keep)
 
     def dyn_slice(self, o: Val, bs: list[Node]) -> Val:
         return dynamic_dyn_slice(self, o, bs)
@@ -5063,8 +5085,8 @@ class Gen:
     def hash_helper(self, c: str) -> None:
         return statements_hash_helper(self, c)
 
-    def check_special(self, f: FnInfo) -> None:
-        return statements_check_special(self, f)
+    def check_special(self, f: FnInfo, name: str) -> None:
+        return statements_check_special(self, f, name)
 
     def scan_imports(self, body: list[Node]) -> None:
         return statements_scan_imports(self, body)
@@ -5396,6 +5418,9 @@ class Gen:
     def range_args(self, args: list[Node]) -> list[str]:
         return statements_range_args(self, args)
 
+    def range_vals(self, args: list[Node]) -> list[Val]:
+        return statements_range_vals(self, args)
+
     def for_range(self, tgt: Node, start: str, stop: str, step: str, body: list[Node], hide: list[str], arg: IterArg | None=None, check: bool=True) -> None:
         return statements_for_range(self, tgt, start, stop, step, body, hide, arg, check)
 
@@ -5538,6 +5563,9 @@ class Gen:
 
     def scalar_receiver(self, n: Node) -> str:
         return expressions_scalar_receiver(self, n)
+
+    def sized_receiver(self, n: Node) -> bool:
+        return expressions_sized_receiver(self, n)
 
     def seq_index(self, n: Node, msg: str, recv: Val | None=None, recvnone: str='') -> Val:
         return expressions_seq_index(self, n, msg, recv, recvnone)

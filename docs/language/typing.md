@@ -1342,7 +1342,8 @@ Ordinary methods with unannotated parameters, `*args` or `**kwargs` also special
 `self` or `cls`. A parameter annotated `object` is such a parameter too, as in
 `def __eq__(self, other: object) -> bool`, which `isinstance()` narrows; a class template's
 `__init__` can take one too. Other non-template methods cannot. The supported binary operator, comparison, `__call__`,
-`__getitem__`, `__setitem__`, `__delitem__`, `__contains__` and `__round__` methods can be templates.
+`__getitem__`, `__setitem__`, `__delitem__`, `__contains__`, `__round__`, `__divmod__`, `__rdivmod__` and
+`__rpow__` methods can be templates.
 `__iter__` and `__next__` also infer omitted return annotations; other special methods require
 concrete annotations. `__init__` is handled by class specialization below. A template method cannot change a field's
 established type, and comparison methods must return `bool`.
@@ -2107,6 +2108,13 @@ In a module-level class without decorators or a `NamedTuple` base, a later class
 or method default may read a name the body binds once to a constant (`op_str = {ADD: "+"}`),
 as CPython reads the class namespace; lambdas and comprehensions past their first iterable
 do not see it.
+
+A class-body assignment of a method defined earlier in the same body (`__rmul__ = __mul__`,
+`grow = scale`) names that method twice: either name calls it, through the class, an object or
+`Any` ([test](../../tests/programs/classes/method_alias.py)). The method must be a plain instance
+method (no decorator or property). A subclass that defines either name again is rejected, as
+CPython would look each name up by itself
+([rejection](../../tests/errors/classes/method_alias_override_source.py)).
 
 A class attribute may hold a function (`encode = enc`, as CPython's `encodings` modules bind
 their codec functions). It is read and called through its class or a subclass
