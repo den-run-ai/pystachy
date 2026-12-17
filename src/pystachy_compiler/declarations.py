@@ -59,7 +59,7 @@ from src.pystachy_compiler.specs import (
     exc_derives,
     is_excname,
 )
-from src.pystachy_compiler.syntax import Node, has_kind, has_value_return, mentions, mk, other_return, put_kid, put_kids, put_kind, put_s
+from src.pystachy_compiler.syntax import Node, comp_names, has_kind, has_value_return, mentions, mk, other_return, put_kid, put_kids, put_kind, put_s
 from src.pystachy_compiler.unions import ANNTYPES, ann_site, field_home
 from src.pystachy_compiler.utils import (
     holds_no_object,
@@ -3951,24 +3951,29 @@ def none_comp(e: Node) -> bool:
     # is e a list comprehension of None items ([None for _ in range(n)])
     return e.kind == "listcomp" and e.s == "" and e.kids[0].kind == "None"
 
-def attr_fill_sites(n: Node, name: str, out: list[Node], comp: bool = False) -> None:
+def attr_fill_sites(n: Node, name: str, out: list[Node], comp: bool = False, own: list[str] | None = None) -> None:
     # the fills of attribute name in n, in source order (outside the functions and classes it
     # defines), as field_hole_fill and field_hole_store decide a field's hole: for o.name[k] = v
     # the index target and v, for o.name.append(v), insert(i, v), extend(xs) and add(v) the call
-    # and its last argument. In a comprehension (comp), whose names are its own, the item is a
-    # lambda, which no look-ahead types (field_lookahead)
+    # and its last argument. In a comprehension (comp), whose names (own) are its own, the item is
+    # a lambda, which no look-ahead types (field_lookahead), "own" if the fill's object reads one
+    # of them, which nothing outside the comprehension can type either
     if n.kind == "def" or n.kind == "class" or n.kind == "subclass" or n.kind == "lambda":
         return
+    names: list[str] = [] if own is None else own
     if n.kind == "assign":
         for t in n.kids[:-1]:
             if t.kind == "index" and t.kids[0].kind == "attr" and t.kids[0].s == name:
                 out.append(t)
-                out.append(mk("lambda", "", n.line, []) if comp else n.kids[-1])
+                out.append(mk("lambda", "own" if mentions(t.kids[0].kids[0], names) else "", n.line, []) if comp else n.kids[-1])
     elif n.kind == "call" and n.kids[0].kind == "attr" and n.kids[0].s in HOLE_FILLS and n.kids[0].kids[0].kind == "attr" and n.kids[0].kids[0].s == name and len(n.kids) == (3 if n.kids[0].s == "insert" else 2) and len([a for a in n.kids[1:] if a.kind == "kw" or a.kind == "starred" or a.kind == "dstar"]) == 0:
         out.append(n)
-        out.append(mk("lambda", "", n.line, []) if comp else n.kids[-1])
+        out.append(mk("lambda", "own" if mentions(n.kids[0].kids[0].kids[0], names) else "", n.line, []) if comp else n.kids[-1])
+    if n.kind == "listcomp" or n.kind == "asynccomp":
+        names = list(names)
+        comp_names(n, names)
     for k in n.kids:
-        attr_fill_sites(k, name, out, comp or n.kind == "listcomp")
+        attr_fill_sites(k, name, out, comp or n.kind == "listcomp" or n.kind == "asynccomp", names)
 
 
 def gen_field_fills(self, body: list[Node], name: str, out: list[Node]) -> bool:
@@ -3993,7 +3998,7 @@ def gen_field_fills(self, body: list[Node], name: str, out: list[Node]) -> bool:
             attr_fill_sites(st, name, sites)
             if len(sites) > 0:
                 out.append(sites[0])
-                out.append(mk("lambda", "", st.line, []))
+                out.append(mk("lambda", sites[1].s if sites[1].kind == "lambda" else "", st.line, []))
         elif (k == "for" and st.kids[1].kind == "name" and self.qtype(st.kids[1].s) == "tuple[]") or (k == "while" and s == 0):
             if st.kids[-1].s == "else":
                 self.field_fills(st.kids[-1].kids, name, out)
@@ -4081,6 +4086,8 @@ def gen_field_lookahead(self, cls: str, name: str) -> None:
         s = sites[i]
         x = fill_target(s)
         v = sites[i + 1]
+        if v.kind == "lambda" and v.s == "own":
+            return  # (a comprehension's fill of an object its own variables name: [o.xs.append(1) for o in os])
         if not hole_receiver(x.kids[0]) or not self.typed_now(x.kids[0]):
             continue  # (not a fill that types the field: hole_field)
         self.fieldbusy[key] = True
