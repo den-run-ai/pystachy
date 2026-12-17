@@ -152,6 +152,17 @@ def wratio(run, k):
     return x["head_ms"] / x["base_ms"]
 
 
+# The reference is the same commit in every run, so its own times measure the machine: the geometric mean of its
+# times against the first run's. Runs whose reference times differ by more than 5% ran on another kind of runner.
+def wref(run):
+    import math
+    w0, ws = W["runs"][wruns[0]]["workloads"], W["runs"][run]["workloads"]
+    return math.exp(sum(math.log(ws[k]["base_ms"] / w0[k]["base_ms"]) for k in wcommon) / len(wcommon))
+
+
+wsame = lambda a, b: abs(wref(a) / wref(b) - 1) < 0.05
+
+
 # --- gc-self on CI ------------------------------------------------------------------------------------------------
 GCS = {}
 for line in open(V / "raw/gcself-ci.txt"):
@@ -178,10 +189,21 @@ I1, A1, E1 = "1130-2136_32673244", "1201-2314_1d133f47", "1202-0951_eba8fa94"   
 F1, J1, D1, A3 = "1208-2345_fc8db41f", "1209-0744_3fc35910", "1210-1817_d3ee86c9", "1123-0258_e124b71e"
 # The third edition's run (committed beside this folder) against this one: CPython and v0.7.0-alpha.2 on `float`
 T3 = json.load(open(Path(REPO) / "research/speed-vs-surface-2026-11-22/raw/timing.json"))
-# Weekly CI: from its first run after the third edition (head a130cf51, 23 November) to its run at f96efe15
+# Weekly CI: its five runs used two kinds of runner (wref), so only runs of one kind are compared: 32673244 (30
+# November) to f96efe15, and a130cf51 (23 November) to 554f1d0f (7 December). a130cf51 to f96efe15 crosses kinds.
 wa, wz = "a130cf51", "f96efe15"
-wmove = lambda k: pct(wratio(wz, k) / wratio(wa, k) - 1)
+wkz = [r for r in wruns if wsame(r, wz)]
+wka = [r for r in wruns if not wsame(r, wz)]
+wz0, wa1 = wkz[0], wka[-1]
+assert (wz0, wa1) == ("32673244", "554f1d0f") and wa in wka, (wkz, wka)
 wg = lambda r, p: wgeo(r, p)[0]
+pct1 = lambda v: f"{100 * v:+.1f}%".replace("-", "−")
+wgm = lambda a, z, p, f=pct1: f(wg(z, p) / wg(a, p) - 1)
+wmv = lambda a, z, k, f=pct1: f(wratio(z, k) / wratio(a, k) - 1)
+wrefk = lambda rs: (min(wref(r) for r in rs), max(wref(r) for r in rs))
+wperk = sorted(W["runs"][wz]["workloads"][k]["base_ms"] / W["runs"][wa1]["workloads"][k]["base_ms"] for k in wcommon)
+wnb = lambda rs: [wratio(r, "pyperformance/nbody") for r in rs]
+wcode = lambda rs: ", ".join(f"`{r}`" for r in rs[:-1]) + f" and `{rs[-1]}`"
 import math  # noqa: E402
 bn_share = (sum(math.log(tmed(b, HEAD) / tmed(b, PREV)) for b in ("barnes_hut", "nbody")) / len(core)
             / -math.log(fi(HEAD, "core_index") / fi(PREV, "core_index")))
@@ -206,12 +228,22 @@ v0.10.0-alpha.1's landings (9 December; #1993, #1999) made `regex_dna` {rtu('reg
 {rtc('bpe_tokeniser', PREV, HEAD)} (within its spread), `regex_dna` {rtc('regex_dna', PREV, HEAD)}, `regex_effbot` {rtc('regex_effbot', PREV, HEAD)}
 and `json_loads` {rtc('json_loads', PREV, HEAD)}; of these, only `regex_dna` and `regex_effbot` are in the core index.
 
-The project's weekly performance workflow, which times main against the fixed commit
-`{W['reference'][:8]}` on GitHub runners (`raw/weekly-ci.json`), also moved little: from its run at `{wa}` (23
-November) to its run at `{wz}`, main's time relative to the reference changed by
-{pct(wg(wz, 'pyperformance/') / wg(wa, 'pyperformance/') - 1)} over {wgeo(wz, 'pyperformance/')[1]} ports and {pct(wg(wz, 'bench/') / wg(wa, 'bench/') - 1)} over {wgeo(wz, 'bench/')[1]} other benchmarks. It agrees
-on `fannkuch` ({wmove('pyperformance/fannkuch')}) and `json_dumps` ({wmove('pyperformance/json_dumps')}) but not on `nbody`
-({wmove('pyperformance/nbody')}) or `regex_effbot` ({wmove('pyperformance/regex_effbot')}). The microbenchmarks did not move: `words`
+The project's weekly performance workflow times main against the fixed commit `{W['reference'][:8]}`, which it rebuilds
+in every run, on GitHub runners (`raw/weekly-ci.json`). Its {['no', 'one', 'two', 'three', 'four', 'five', 'six'][len(wruns)]} runs did not all get the same kind of machine.
+The reference's own times, which only the machine changes, were within
+{100 * (wrefk(wka)[1] / wrefk(wka)[0] - 1):.0f}% of each other in the runs at {wcode(wka)} and
+{100 * (wrefk(wkz)[0] / wrefk(wka)[1] - 1):.0f} to {100 * (wrefk(wkz)[1] / wrefk(wka)[0] - 1):.0f}% longer in the runs at {wcode(wkz)}, by
+{wperk[0]:.2f}× to {wperk[-1]:.2f}× depending on the workload, and main's time relative to the reference moves with
+them (`nbody` {min(wnb(wka)):.2f} to {max(wnb(wka)):.2f} on the first kind of runner, {min(wnb(wkz)):.2f} and {max(wnb(wkz)):.2f} on the second).
+On one kind of runner main moved little: from `{wz0}` (30 November) to `{wz}` by {wgm(wz0, wz, 'pyperformance/')} over
+{wgeo(wz, 'pyperformance/')[1]} ports and {wgm(wz0, wz, 'bench/')} over {wgeo(wz, 'bench/')[1]} other benchmarks, and from `{wa}` (23 November) to `{wa1}`
+(7 December) by {wgm(wa, wa1, 'pyperformance/')} and {wgm(wa, wa1, 'bench/')}. From 30 November it agrees with the re-timings on
+`fannkuch` ({wmv(wz0, wz, 'pyperformance/fannkuch', pct)}, against {rtc('fannkuch', I1, HEAD)} re-timed) and `nbody` ({wmv(wz0, wz, 'pyperformance/nbody')}; re-timed
+{rt('nbody', PREV):.1f} ms on 21 November and {rt('nbody', HEAD):.1f} ms at {last['release']}) but not on `regex_effbot`
+({wmv(wz0, wz, 'pyperformance/regex_effbot')}; re-timed {rt('regex_effbot', A1):.1f} ms on 1 December and {rt('regex_effbot', HEAD):.1f} ms). Compared across
+kinds, from `{wa}` to `{wz}`, the workflow reads {wgm(wa, wz, 'pyperformance/', pct)} and {wgm(wa, wz, 'bench/', pct)}, with `nbody` at
+{wmv(wa, wz, 'pyperformance/nbody', pct)}; the first version of this edition (`feaddf1e`) took that comparison as disagreement
+with the re-timings. The microbenchmarks did not move: `words`
 took {tmed('micro_words', PREV):.1f} ms at v0.7.0-alpha.2 and {tmed('micro_words', HEAD):.1f} ms at {last['release']} (#1301 stays
 open), `fib` {tmed('micro_fib', PREV):.1f} and {tmed('micro_fib', HEAD):.1f} ms, and JIT runs of the six took a median of
 {prev['jit_micro_median_s']:.2f} s and {last['jit_micro_median_s']:.2f} s."""
@@ -484,7 +516,8 @@ compare directly.
   binary size. `raw/retime-*.json`: re-timings of the benchmarks that moved. `raw/bootstrap-idle.json`: the four
   idle-machine bootstraps. `raw/selfcompile.json`: each compiler compiling its own source.
   `raw/edition-agreement.json`: this run against the third edition's. `raw/weekly-ci.json`: the project's weekly
-  performance workflow, five runs. `raw/gcself-ci.txt`: CI's stressed self-compilation per release.
+  performance workflow, five runs on two kinds of runner.
+  `raw/gcself-ci.txt`: CI's stressed self-compilation per release.
   `raw/debug-sections.json`: executable and DWARF section sizes. `raw/verify-old.json`: the rebuilt earlier
   commits against the third edition.
 - `raw/progress-prev-to-head.json`, `raw/progress-steps.txt` (`.json`): methods gained and lost since the third

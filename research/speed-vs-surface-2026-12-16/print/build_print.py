@@ -193,8 +193,26 @@ def wratio(run, k):
 wsample = {r: next((s for s in rows if s["sha"].startswith(r[:8])), None) for r in wruns}
 n_wp = sum(1 for k in wcommon if k.startswith("pyperformance/"))
 n_wb = sum(1 for k in wcommon if k.startswith("bench/"))
-w_first, w_last = (wruns[1], wruns[-1]) if len(wruns) > 1 else (None, None)
+
+
+# The reference is the same commit in every run, so its own times measure the machine (geometric mean against the
+# first run). Runs whose reference times differ by more than 5% ran on another kind of runner; only runs of one kind
+# are compared: the first run of the latest run's kind to the latest run.
+def wref(run):
+    w0, ws = WCI["runs"][wruns[0]]["workloads"], WCI["runs"][run]["workloads"]
+    return geo([ws[k]["base_ms"] / w0[k]["base_ms"] for k in wcommon])
+
+
+wkind = {}
+for r in wruns:
+    wkind[r] = next((wkind[q] for q in wkind if abs(wref(r) / wref(q) - 1) < 0.05), len(set(wkind.values())) + 1)
+w_last = wruns[-1] if len(wruns) > 1 else None
+w_first = next((r for r in wruns if wkind[r] == wkind[w_last] and r != w_last), None) if w_last else None
+w_cross = wruns[1] if len(wruns) > 1 and wkind[wruns[1]] != wkind[w_last] else None
 wmov = sorted(((wratio(w_last, k) / wratio(w_first, k) - 1, k) for k in wcommon), key=lambda t: t[0]) if w_first else []
+w_other = next((r for r in wruns[::-1] if w_last and wkind[r] != wkind[w_last]), None)   # latest run of another kind
+wperk = ([WCI["runs"][w_last]["workloads"][k]["base_ms"] / WCI["runs"][w_other]["workloads"][k]["base_ms"] for k in wcommon]
+         if w_other else [1.0])
 
 # ---------- page 1: summary ----------
 glance = table(
@@ -516,8 +534,9 @@ wrows = []
 for r in wruns:
     s = wsample[r]
     wrows.append([day(s["date"]) if s else "—", f"<code>{r[:8]}</code>", esc(s["release"] or "main") if s else "—",
-                  f"{wgeo(r, 'pyperformance/'):.3f}", f"{wgeo(r, 'bench/'):.3f}"])
-wtab = table(["Head date", "Commit", "Release", f"Ports ({n_wp})", f"Benchmarks ({n_wb})"], wrows, cls="compact", num=(3, 4))
+                  f"{wref(r):.2f}", f"{wkind[r]}", f"{wgeo(r, 'pyperformance/'):.3f}", f"{wgeo(r, 'bench/'):.3f}"])
+wtab = table(["Head date", "Commit", "Release", "Reference", "Kind", f"Ports ({n_wp})", f"Benchmarks ({n_wb})"],
+             wrows, cls="compact", num=(3, 4, 5, 6))
 p9 = f"""
 <section class="page" id="since">
   <p class="eyebrow">Speed</p>
@@ -529,10 +548,11 @@ p9 = f"""
   <p>MOVERS_TEXT</p>
   <h2>The weekly CI timing</h2>
   {wtab}
-  <p class="note">Weekly performance workflow (#1339): each run times main against the fixed reference commit
-  <code>{WCI.get('reference', '80840d26')[:8]}</code> on a GitHub runner. Geometric mean of main's time over the reference's
-  (below 1 is faster) for the workloads that ran cleanly in all {len(wruns)} runs.</p>
-  <p>{'' if not w_first else f"From the run on {day(wsample[w_first]['date'])} to the run on {day(wsample[w_last]['date'])}, the CI's ratio for the ports went from {wgeo(w_first, 'pyperformance/'):.3f} to {wgeo(w_last, 'pyperformance/'):.3f} and for the benchmarks from {wgeo(w_first, 'bench/'):.3f} to {wgeo(w_last, 'bench/'):.3f}. Its largest single moves: " + ', '.join(f'<code>{k.split("/")[-1]}</code> {signed(v)}' for v, k in wmov[:4]) + '; ' + ', '.join(f'<code>{k.split("/")[-1]}</code> {signed(v)}' for v, k in wmov[-2:][::-1]) + '.'}</p>
+  <p class="note">Weekly performance workflow (#1339): main against the fixed commit
+  <code>{WCI.get('reference', '80840d26')[:8]}</code>, rebuilt in every run on a GitHub runner. Ports, benchmarks: geometric mean
+  of main's time over the reference's (below 1 is faster), workloads clean in all runs. Reference: the reference's own
+  times against the first run's, which only the machine changes; runs over 5% apart are another kind of runner.</p>
+  <p>{'' if not w_first else f"The reference's times differ by {min(wperk):.2f}× to {max(wperk):.2f}× between kinds of runner, so only runs of one kind compare: from {day(wsample[w_first]['date'])} to {day(wsample[w_last]['date'])}, the ports' ratio went from {wgeo(w_first, 'pyperformance/'):.3f} to {wgeo(w_last, 'pyperformance/'):.3f} and the benchmarks' from {wgeo(w_first, 'bench/'):.3f} to {wgeo(w_last, 'bench/'):.3f}; largest moves " + ', '.join(f'<code>{k.split("/")[-1]}</code> {signed(v)}' for v, k in wmov[:3]) + '; ' + ', '.join(f'<code>{k.split("/")[-1]}</code> {signed(v)}' for v, k in wmov[-2:][::-1]) + '.' + ('' if not w_cross else f" Across kinds, from {day(wsample[w_cross]['date'])}, <code>nbody</code> would read {signed(wratio(w_last, 'pyperformance/nbody') / wratio(w_cross, 'pyperformance/nbody') - 1)}; the re-timings show it flat.")}</p>
 </section>"""
 
 # ---------- page 10: compile cost ----------
@@ -739,8 +759,8 @@ movers_text = (
     f"Re-timed, <code>barnes_hut</code> and <code>nbody</code>, the run's largest movers in the core set, kept their "
     f"21 November times ({rtv('barnes_hut', P0):.1f} and {rtv('barnes_hut', HEADL):.1f} ms; {rtv('nbody', P0):.1f} and "
     f"{rtv('nbody', HEADL):.1f} ms). Real steps came at three integration merges that moved runtime code from "
-    f"<code>runtime.c</code> into compiled <code>runtime.py</code>, with <code>lib/re</code> and the JSON modules "
-    f"unchanged: v0.8.0-alpha.2's (1 December) made <code>comprehensions</code> {rtp('comprehensions', I1, A1, False)}, "
+    f"<code>runtime.c</code> into compiled <code>runtime.py</code>, with <code>lib/re</code> unchanged and "
+    f"<code>json.py</code> changed by six lines on 9 December: v0.8.0-alpha.2's (1 December) made <code>comprehensions</code> {rtp('comprehensions', I1, A1, False)}, "
     f"<code>fannkuch</code> {rtp('fannkuch', I1, A1, False)} and <code>json_dumps</code> {rtp('json_dumps', A3L, A1, False)} "
     f"faster and <code>regex_dna</code> {rtp('regex_dna', P0, A1, False)} slower; v0.8.0-alpha.3's runtime batch "
     f"(2 December) moved <code>regex_dna</code> {rtp('regex_dna', A1, E1)} and <code>regex_effbot</code> "
@@ -750,7 +770,7 @@ movers_text = (
     f"<code>comprehensions</code> {rtp('comprehensions', P0, HEADL)}, <code>fannkuch</code> {rtp('fannkuch', P0, HEADL)}, "
     f"<code>json_dumps</code> {rtp('json_dumps', P0, HEADL)}, <code>regex_dna</code> {rtp('regex_dna', P0, HEADL)}, "
     f"<code>regex_effbot</code> {rtp('regex_effbot', P0, HEADL)} and <code>json_loads</code> {rtp('json_loads', P0, HEADL)} "
-    f"(15 interleaved runs each, <code>raw/retime-*.json</code>; the merges were not bisected)."
+    f"(not bisected)."
     if RT else "")
 STEPS_RT = [("comprehensions", I1, A1), ("fannkuch", I1, A1), ("json_dumps", A3L, A1), ("regex_dna", P0, A1),
             ("regex_dna", A1, E1), ("regex_effbot", A1, E1), ("regex_dna", F1, J1), ("regex_effbot", F1, J1),
@@ -761,7 +781,7 @@ speed_summary = (f"Run-time speed {trend(pc, hc)}: the core index went from {pc:
                  f"{hc:.1f}× at {HREL} and the microbenchmark index from {pm:.1f}× to {hm:.1f}×, both within this run's "
                  f"noise. Re-timed, the benchmarks behind the core index's dip did not move, while {len({b for b, _, _ in STEPS_RT})} others moved by "
                  f"up to {step_max:.0f}% at three integration merges (page 9)." +
-                 (f" The weekly CI timing on GitHub runners moved by {signed(ci_p)} for the ports from {day(wsample[w_first]['date'])} to {day(wsample[w_last]['date'])}."
+                 (f" On one kind of GitHub runner, the weekly CI timing moved by {signed(ci_p, 1)} for the ports from {day(wsample[w_first]['date'])} to {day(wsample[w_last]['date'])}."
                   if ci_p is not None else ""))
 
 

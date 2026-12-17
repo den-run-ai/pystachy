@@ -100,12 +100,20 @@ From 21 November to v0.12.0-alpha.1, net: `comprehensions` −14%, `fannkuch` �
 `bpe_tokeniser` −4% (within its spread), `regex_dna` +1%, `regex_effbot` +5% and `json_loads` +4%; of these,
 only `regex_dna` and `regex_effbot` are in the core index.
 
-The project's weekly performance workflow, which times main against the fixed commit `80840d26` on GitHub
-runners (`raw/weekly-ci.json`), also moved little: from its run at `a130cf51` (23 November) to its run at
-`f96efe15`, main's time relative to the reference changed by −3% over 21 ports and −1% over 14 other
-benchmarks. It agrees on `fannkuch` (−7%) and `json_dumps` (−11%) but not on `nbody` (−19%) or `regex_effbot`
-(−6%). The microbenchmarks did not move: `words` took 87.7 ms at v0.7.0-alpha.2 and 87.4 ms at v0.12.0-alpha.1
-(#1301 stays open), `fib` 56.7 and 57.2 ms, and JIT runs of the six took a median of 0.12 s and 0.12 s.
+The project's weekly performance workflow times main against the fixed commit `80840d26`, which it rebuilds in
+every run, on GitHub runners (`raw/weekly-ci.json`). Its five runs did not all get the same kind of machine.
+The reference's own times, which only the machine changes, were within 2% of each other in the runs at
+`9f147230`, `a130cf51` and `554f1d0f` and 13 to 17% longer in the runs at `32673244` and `f96efe15`, by 0.78×
+to 1.40× depending on the workload, and main's time relative to the reference moves with them (`nbody` 0.98 to
+1.02 on the first kind of runner, 0.79 and 0.80 on the second). On one kind of runner main moved little: from
+`32673244` (30 November) to `f96efe15` by −0.2% over 21 ports and −0.3% over 14 other benchmarks, and from
+`a130cf51` (23 November) to `554f1d0f` (7 December) by −2.2% and +0.7%. From 30 November it agrees with the
+re-timings on `fannkuch` (−7%, against −9% re-timed) and `nbody` (+1.7%; re-timed 61.6 ms on 21 November and
+61.5 ms at v0.12.0-alpha.1) but not on `regex_effbot` (+0.3%; re-timed 250.0 ms on 1 December and 271.5 ms).
+Compared across kinds, from `a130cf51` to `f96efe15`, the workflow reads −3% and −1%, with `nbody` at −19%;
+the first version of this edition (`feaddf1e`) took that comparison as disagreement with the re-timings. The
+microbenchmarks did not move: `words` took 87.7 ms at v0.7.0-alpha.2 and 87.4 ms at v0.12.0-alpha.1 (#1301
+stays open), `fib` 56.7 and 57.2 ms, and JIT runs of the six took a median of 0.12 s and 0.12 s.
 
 Executables grew when `pystachy build` began to keep line tables for tracebacks (#1710, v0.7.0-alpha.3):
 `bench/nbody.py` went from 156,792 to 172,112 bytes, of which 1,467 are DWARF sections, and the
@@ -259,7 +267,8 @@ compare directly.
   binary size. `raw/retime-*.json`: re-timings of the benchmarks that moved. `raw/bootstrap-idle.json`: the four
   idle-machine bootstraps. `raw/selfcompile.json`: each compiler compiling its own source.
   `raw/edition-agreement.json`: this run against the third edition's. `raw/weekly-ci.json`: the project's weekly
-  performance workflow, five runs. `raw/gcself-ci.txt`: CI's stressed self-compilation per release.
+  performance workflow, five runs on two kinds of runner.
+  `raw/gcself-ci.txt`: CI's stressed self-compilation per release.
   `raw/debug-sections.json`: executable and DWARF section sizes. `raw/verify-old.json`: the rebuilt earlier
   commits against the third edition.
 - `raw/progress-prev-to-head.json`, `raw/progress-steps.txt` (`.json`): methods gained and lost since the third
