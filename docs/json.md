@@ -83,7 +83,7 @@ Recursive values support the existing truth, representation and builtin-value
 equality paths, including numeric cross-type comparison. Comparisons retain
 separate descriptors for both operands. Shared container identity is recognized;
 distinct cyclic structures eventually raise `RecursionError`. `repr()` uses
-cycle markers. Runtime representation and comparison follow at most 512
+cycle markers. Runtime representation, equality and ordering follow at most 512
 recursive alias edges before raising `RecursionError`; the edges are counted
 independently of the JSON codec's bound on nesting, and other reprs (a
 class's own `__repr__`, say) remain limited by the recursion limit and the native stack's floor.
