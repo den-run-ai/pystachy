@@ -1487,6 +1487,11 @@ CPython's `math.sumprod` algorithm; unsupported iterators are materialized first
 - `mode` and `multimode` cannot use float keys. String inputs iterate code points.
 - `Decimal` data is not accepted: natively the module does not load `decimal`, so a program
   that imports `statistics` compiles none of it.
+- Nor does it load `fractions`. Of `Fraction` data, `median`, `median_low`, `median_high`,
+  `median_grouped`, `mode`, `multimode` and `quantiles` return CPython's results
+  ([test](../tests/programs/library/lib_fractions_statistics.py)); the functions that sum the
+  data, `mean` and the variances among them, are compile-time errors
+  ([error test](../tests/errors/library/lib_fractions_statistics_mean.py)).
 - Integer products in weighted `fmean` and in `linear_regression(..., proportional=True)`
   can raise `OverflowError` beyond 64 bits; CPython's integers continue growing.
 - The port's `sumprod` returns a float, including `11.0` for integer inputs and
@@ -1497,8 +1502,9 @@ CPython's `math.sumprod` algorithm; unsupported iterators are materialized first
   that starts as floats, where CPython's starts as ints and holds the same float ranks.
 
 Unsupported APIs are `mean`, `harmonic_mean`, variance/stdev and their population
-variants, `kde`, `kde_random` and `NormalDist`. These depend on exact fractions, decimal/long integers,
-iterators, properties or other features beyond the port's compiled paths. Only
+variants, `kde`, `kde_random` and `NormalDist`. `mean` and variance/stdev compile as far as
+`_sum()`, whose set of value types starts empty without an annotation; the others depend on
+decimal/long integers, iterators, properties or other features beyond the port's compiled paths. Only
 CPython runs the module's import of `random`, which `kde_random` and
 `NormalDist.samples` use ([CPython-only code](#cpython-only-code)). Bounded pattern
 matching now lowers `kde`'s kernel selection, but its distinct lambda values cannot
@@ -1559,6 +1565,64 @@ that could return `NotImplemented` retain the compiler's
   A NaN hashes to 0, and one context is shared by all threads.
 - **Formatting.** The `n` type uses the C locale's format, and a value whose coefficient has
   more than 4,300 digits cannot be converted to text.
+
+### `fractions`
+
+`fractions` is CPython 3.13's module adapted to the typed subset (`lib/fractions.py`), on
+[promoting ints](../docs/python-int.md): a `Fraction`'s numerator and denominator have any size,
+with CPython's results, text, hashes and messages
+([API walk](../tests/programs/library/lib_fractions.py),
+[large values](../tests/programs/library/lib_fractions_python_int.py),
+[formatting](../tests/programs/library/lib_fractions_format.py),
+[exceptions](../tests/programs/library/lib_fractions_errors.py),
+[Decimals](../tests/programs/library/lib_fractions_decimal.py),
+[complex numbers](../tests/programs/library/lib_fractions_complex.py),
+[dynamic `Any` storage](../tests/programs/library/lib_fractions_dynamic.py)).
+
+Supported: `Fraction()` of an `int`, `bool`, `str` (CPython's forms: `"3/4"`, `"-1.5e-3"`,
+underscores), `float`, `Decimal` or `Fraction`, and of two of `int`, `bool` and `Fraction`, also
+by keyword; `+ - * / // % **` and `divmod()` with a `Fraction`, `int`, `bool` or `float` on either
+side and `+ - * / **` with a `complex` number on the right; comparisons with these numbers,
+equality with `complex` numbers too; `hash()`, equal to CPython's and to an equal `int`'s or
+`float`'s; `int()`, `float()`, `round()` (also with `ndigits`), `math.floor()`,
+`math.ceil()`, `math.trunc()`, `abs()`, `bool()`, `str()`, `repr()` and `format()` with
+CPython's general and `e`, `f`, `g`, `%` forms; `numerator`, `denominator`, `real`, `imag`,
+`conjugate()`, `is_integer()`, `as_integer_ratio()`, `limit_denominator()`, `from_float()` and
+`from_decimal()`; `sum()`, `sorted()`, `min()`, `max()`, dict keys, set elements and
+`copy.copy()`/`copy.deepcopy()`; subclasses. An operator whose other operand's class has the
+reflected method (`__radd__` and the others) calls it, as CPython does after `Fraction` declines.
+
+- **No `numbers`.** `Fraction` has no `numbers.Rational` base, as Pystachy has no `numbers`
+  module; the methods it inherits there (`__float__`, `__complex__`, `real`, `imag`,
+  `conjugate()`) are its own.
+- **Decimals.** `fractions` does not import `decimal`, so that a program that imports it
+  (`statistics` does) does not compile it: an object with `quantize()` and `as_integer_ratio()`
+  is taken for a `Decimal`.
+- **Other operands.** An operand of another type raises CPython's `TypeError` at once where
+  its class has no reflected method, without `NotImplemented`; `complex(f)` and a `complex`
+  number on the left of an operator are compile-time errors
+  ([error test](../tests/errors/library/lib_fractions_complex.py)): `f.__complex__()` gives the
+  value. An operator whose other operand is a dynamic `Any` value is a compile-time error
+  ([error test](../tests/errors/library/lib_fractions_any_operand.py)): `Fraction(v)` converts it
+  first. So is one whose class supplies the reflected method only as an instance field or
+  through `__getattr__()` ([field](../tests/errors/library/lib_fractions_field_reflected.py),
+  [`__getattr__`](../tests/errors/library/lib_fractions_getattr_reflected.py)), where CPython
+  looks it up on the class, finds none and raises `TypeError`.
+- **Integers beyond 64 bits.** An `int` operand of an operator is 64-bit, as of any object's
+  operator, so a larger one raises `OverflowError`
+  ([deviation](../tests/deviations/lib_fractions_big_int_operand.py)): `Fraction(n)` converts
+  it first. An `int` raised to a `Fraction` is an `int | Fraction | float`, whose `int` is
+  64-bit ([deviation](../tests/deviations/lib_fractions_int_power.py)).
+- **Subclasses.** A subclass's objects take every operator and method, whose results are
+  `Fraction`s, as in CPython, and `copy.deepcopy()`. `from_float()` and `from_decimal()` called
+  on a subclass, and `copy.copy()` of a subclass's object, are compile-time errors: a class
+  method that uses `cls` is compiled only for `Fraction`, which defines it, as for any subclass
+  in another module.
+- **Powers.** A negative `Fraction` or `float` to a fractional power raises `ValueError`, where
+  CPython returns a `complex` number, as for floats (see
+  [numbers](../docs/language/compatibility.md#numbers)).
+- **Pickling and caching.** `pickle` is not shipped, so `__reduce__()` is unused, and hashes
+  are not cached (CPython's `functools.lru_cache`).
 
 ### `mpz`
 

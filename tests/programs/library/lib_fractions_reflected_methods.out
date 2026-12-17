@@ -1,0 +1,4 @@
+Base.__radd__(1/2)
+Hooked.__rmul__(2/3)
+TypeError unsupported operand type(s) for +: 'Fraction' and 'Plain'
+[exit 0]
