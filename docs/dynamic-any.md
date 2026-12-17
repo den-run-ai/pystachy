@@ -1329,6 +1329,8 @@ object. This affects numeric items of fixed typed tuples, dicts and sets, includ
 variadic argument tuples represented as fixed shapes; typed lists and runtime-length
 tuples with numeric union item types (`list[int | float]`); and general numeric union generator
 yields. Scalar and optional `int` and `float` generator yields retain their source objects.
+`divmod()` of typed ints is such a tuple, so its remainder is a new object where CPython's is
+the left operand itself ([deviation](../tests/deviations/dynany_identity_divmod.py)).
 
 Yielding into dynamic item storage (`Iterator[Any]`) also retains the source box.
 Numeric and optional-numeric runtime-length tuple items retain their source boxes
@@ -1622,7 +1624,23 @@ nonnegative integer's `abs()` preserves its object. Separate `int("1000")` calls
 produce distinct objects, while separate `int("100")` calls share the cached small
 int, as in CPython.
 
+`x % m`, `x %= m` and an `Any` operand's `divmod(x, m)[1]` are `x` itself where
+CPython's remainder is: `x` has `m`'s sign and fewer 30-bit digits, or as many and a
+smaller top digit, and the operands are not both one digit long. Typed code selects
+between `x` and the new remainder, as for `abs()`; a function that returns `x % m`
+keeps its argument's box. A `range` holds its `int` arguments themselves, so
+`range(x).stop is x`. `divmod()` of typed ints is a
+[fixed tuple](#numeric-identity-gaps).
+
 Coverage: [dynany_identity.py](../tests/programs/inference/dynany_identity.py),
+[dynany_identity_mod.py](../tests/programs/inference/dynany_identity_mod.py),
+[dynany_identity_mod_any.py](../tests/programs/inference/dynany_identity_mod_any.py),
+[dynany_identity_mod_returns.py](../tests/programs/inference/dynany_identity_mod_returns.py),
+[dynany_identity_mod_grid.py](../tests/programs/inference/dynany_identity_mod_grid.py),
+[dynany_identity_mod_union.py](../tests/programs/inference/dynany_identity_mod_union.py),
+[dynany_identity_range.py](../tests/programs/inference/dynany_identity_range.py),
+[python_int_mod_identity.py](../tests/programs/numbers/python_int_mod_identity.py),
+[python_int_mod_identity_grid.py](../tests/programs/numbers/python_int_mod_identity_grid.py),
 [dynany_identity_modules.py](../tests/programs/inference/dynany_identity_modules.py),
 [python_int_any_constants.py](../tests/programs/numbers/python_int_any_constants.py),
 [dynany_float_identity.py](../tests/programs/inference/dynany_float_identity.py).

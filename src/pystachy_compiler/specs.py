@@ -1304,7 +1304,7 @@ RUNTIME: dict[str, str] = {
     "big.from_str": "int+:str,int|R A|", "big.from_float": "int+:float|R A|", "big.hash": "int:int,%ptr||",
     "big.round": "int+:float|R A|", "big.round_int": "int+:int,%ptr,int|R A|",
     "big.float": "float:int,%ptr|R|", "big.truediv": "float:int,%ptr,int,%ptr|R A|",
-    "big.bit_length": "int:int,%ptr||", "big.bit_count": "int:int,%ptr||", "big.format": "str:int,%ptr,str|R A|",
+    "big.bit_length": "int:int,%ptr||", "big.mod_keeps": "int:int,%ptr,int,%ptr||", "big.bit_count": "int:int,%ptr||", "big.format": "str:int,%ptr,str|R A|",
     "big.powmod": "int+:int,%ptr,int,%ptr,int,%ptr|R A|", "big.sum": "int+:list[T],int,%ptr|R A rL|",
     "big.box": "opt[int+]:int,%ptr|A|",
     # a list of ints whose items may be promoting ints past 64 bits (runtime.c's BIGIDS: -2**63 in
