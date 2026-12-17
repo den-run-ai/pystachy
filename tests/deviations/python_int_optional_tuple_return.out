@@ -1,0 +1,7 @@
+(9, 'big') None (9, 'big') None
+((9, 1), 'n') None
+(4611686018427387904, 'big') ((9223372030926249001, 1), 'n')
+pair: Python int too large to convert to C long
+pair_late: Python int too large to convert to C long
+nested: Python int too large to convert to C long
+[exit 0]

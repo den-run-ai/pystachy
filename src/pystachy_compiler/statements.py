@@ -1,6 +1,7 @@
 """Statements component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
 from src.pystachy_compiler.builtin_bases import BDEL, BITEM, BITER, BREV, BSTORE, bborrow, bparameter_type, bstorage_join
+from src.pystachy_compiler.bigints import narrows
 from src.pystachy_compiler.utils import identity_abi, identity_default, is_union, safepoint, umembers
 from src.pystachy_compiler.analysis import appends_to, builtin_has, local_names, none_display
 from src.pystachy_compiler.diagnostics import Rejoin, shown
@@ -1460,11 +1461,14 @@ def gen_reopt(self, t: str) -> None:
     # the template's function being compiled, which returned a T, returns None too: T | None
     if self.curfn.ll in self.retseen:
         self.err(f"cannot infer what {short(self.curfn.name)}() returns: it calls itself before a return of None shows that it returns {typestr(t)}; annotate its return type")
-    if is_sopt(t) or self.reboxes(self.ret, t):
-        # its returns of an int so far return its box: each gets one before its ret
-        for b in self.fn.blocks:
+    if is_sopt(t) or self.reboxes(self.ret, t) or narrows(self.ret, t):
+        # its returns of an int so far return its box: each gets one before its ret. A tuple of a
+        # promoting int is narrowed into the 64-bit T | None (gen_ctype), whose test raises
+        # OverflowError (big_narrow) and adds blocks
+        for b in list(self.fn.blocks):
             if len(b.code) > 0 and b.code[-1].op == "ret" and len(b.code[-1].a) == 1 and b.code[-1].a[0].t != t:
-                b.code[-1].a = [self.convert_in(b.code[-1].a[0], t, b)]
+                r = b.code[-1]  # (which a narrowing's test moves to the block it ends in: convert_in)
+                r.a = [self.convert_in(r.a[0], t, b)]
     self.ret = t
     self.curfn.ret = t
 
