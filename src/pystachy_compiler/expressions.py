@@ -1,6 +1,6 @@
 """Expressions component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER, BREV, BTRUTH, bborrow, bparameter
+from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER, BREV, BTRUTH, bborrow, bfamily, bparameter
 from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
 from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_names
@@ -215,6 +215,37 @@ def gen_narrows(self, n: Node, truth: bool, out: dict[str, str]) -> None:
         nt = self.callable_narrow(t, truth) if is_union(unopt(t)) else ""
         if nt != "":
             out[nm] = nt  # (a union's Callable member, or the others)
+    elif k == "matchclass" and truth:
+        # A class pattern that matched a Protocol subject proved its object of that class, as
+        # isinstance() does: the subject's, and the local it was read from where no earlier case
+        # may have bound that again (=NAME, mark_alias). A value of the class does not go where
+        # one of the Protocol did ([p, q] with q another Reader), so this is an attempt, as for
+        # isinstance() of a class tuple above: made only where the function does not compile
+        # without it, and declined by any error it meets, which a program that compiles without
+        # it never reaches
+        names = ([n.kids[0].s] if n.kids[0].kind == "name" else []) + [w[1:] for w in n.s.split() if w.startswith("=")]
+        hit: list[str] = []
+        for nm in names:
+            t = out[nm] if nm in out else self.now_type(nm) if nm in self.ltype else ""
+            if self.narrowable(nm) and self.is_iface(t):
+                hit.append(nm)
+        nt = self.iface_narrow(n.kids[1]) if len(hit) > 0 else ""
+        if nt == "":
+            return
+        attempt = f"narrow:{self.fnkey(self.curfn)}:{n.line}:{hit[0]}:{nt}"
+        if self.is_declined(attempt) or self.curfn.infer or self.curfn.ret == "" or self.modlevel or (dynamic_program() and self.xtry != "" and not self.xtry.startswith("narrow:")):
+            return
+        if not self.is_wanted(attempt):
+            self.ncand[attempt] = True
+            return
+        for nm in hit:
+            out[nm] = nt
+        self.xtry = attempt
+    elif k == "matchbind" and truth and n.kids[0].kind == "walrus" and n.kids[0].kids[0].kind == "name" and n.kids[0].kids[0].s in out and self.narrowable(n.kids[0].s):
+        # (case C() as q: the capture, and then q, of a subject that the class test narrowed)
+        t = self.ltype[n.kids[0].s]
+        if self.is_iface(t) and out[n.kids[0].kids[0].s] in self.classes and not self.is_iface(out[n.kids[0].kids[0].s]):
+            out[n.kids[0].s] = out[n.kids[0].kids[0].s]
     elif len(self.preadn) > 0:
         self.narrows_leaf(n, truth, out)  # (a test of an attribute path the statement has read: unions.py)
 
@@ -2930,8 +2961,9 @@ def gen_format_(self, v: Val, spec: Node) -> Val:
                 arm = self.label()
                 self.cbr(self.utest(Val(v.v, unopt(v.t)), [members[i]], False), arm, nxt)
                 self.place(arm)
-            # (an object formats itself; a scalar's box goes whole to the runtime: scalar_view)
-            member = self.uget(Val(v.v, unopt(v.t)), members[i]) if members[i] in self.classes else self.scalar_view(v)
+            # (an object formats itself, and so does a builtin family's plain list or dict, which
+            # is no scalar (#2118); a scalar's box goes whole to the runtime: scalar_view)
+            member = self.uget(Val(v.v, unopt(v.t)), members[i]) if members[i] in self.classes or bfamily(self, v.t) != "" else self.scalar_view(v)
             text = self.format_(member, spec if empty else self.vnode(sv))
             if not self.term:
                 self.incoming(ph, text.v, self.cur)
