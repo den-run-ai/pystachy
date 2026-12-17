@@ -280,7 +280,8 @@ def report(group, steps):
             cases = merge.backout_cases(CORPUS_CASES, int(name[-1]))
             step.update(shard_index=int(name[-1]), shard_count=merge.BACKOUT_SHARDS, cases=cases, backout={
                 "programs": cases, "modes": {mode: {"programs": cases, "same": cases, "backouts": 3}
-                                             for mode in merge.BACKOUT_MODES}})
+                                             for mode in merge.BACKOUT_MODES}},
+                        oracle={"programs": cases, "restarted": 2, "rejected": 1, "same": 2, "unfinished": 0})
         checks.append(step)
     return {"project": "Pystachy", "group": group, "result": "pass",
             "summary": {"steps": len(steps), "passed": len(steps), "failed": 0, "seconds": 6.0},
@@ -610,7 +611,14 @@ class ContractTests(unittest.TestCase):
                            lambda step: step["backout"].update(modes=dict(reversed(step["backout"]["modes"].items()))),
                            lambda step: step["backout"]["modes"]["admit"].update(same=cases - 1),
                            lambda step: step["backout"]["modes"]["bodies"].update(programs=cases - 1, same=cases - 1),
-                           lambda step: step["backout"]["modes"]["decl"].pop("backouts")):
+                           lambda step: step["backout"]["modes"]["decl"].pop("backouts"),
+                           # (and its cases that restart compile once from their final facts as before)
+                           lambda step: step.pop("oracle"),
+                           lambda step: step["oracle"].update(programs=cases - 1),
+                           lambda step: step["oracle"].update(same=1),
+                           lambda step: step["oracle"].update(unfinished=1),
+                           lambda step: step["oracle"].update(restarted=0, rejected=0, same=0),
+                           lambda step: step["oracle"].pop("rejected")):
                 data = report("backout-1", groups["backout-1"])
                 mutate(data["steps"][-1])
                 path.write_text(json.dumps(data))
@@ -1373,7 +1381,9 @@ class PullRequestProfileTests(unittest.TestCase):
                     cases = len(self.selection["cases"])
                     step.update(selected_cases=list(self.selection["cases"]), shard_count=1, cases=cases, backout={
                         "programs": cases, "modes": {mode: {"programs": cases, "same": cases, "backouts": 3}
-                                                     for mode in merge.BACKOUT_MODES}})
+                                                     for mode in merge.BACKOUT_MODES}},
+                                # (a PR's sample may hold no case that restarts)
+                                oracle={"programs": cases, "restarted": 0, "rejected": 0, "same": 0, "unfinished": 0})
                 if name in merge.PR_SHARDED_STEPS:
                     cases = (self.native[merge.PR_NATIVE_STEPS[name]][int(name[-1])] if name.startswith("tests-native-")
                              else self.selection["cases"])

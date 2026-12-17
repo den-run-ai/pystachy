@@ -270,16 +270,37 @@ class CorpusRecord(unittest.TestCase):
             "1 of 1 compile once from their final facts to the same IR",
         ])
 
+    def test_oracle_rejects_once_from_the_final_facts_with_the_same_messages(self):
+        # (a program rejected after a restart, a join: rejected again from the facts, in one attempt
+        # and with the same message; --counts writes the totals the backout groups record)
+        name = "tests/errors/numbers/float_field_str.py"
+        with tempfile.TemporaryDirectory() as directory:
+            out, counts = Path(directory) / "oracle.json", Path(directory) / "counts.json"
+            result = subprocess.run([sys.executable, str(TOOL), "--oracle", str(out), "--counts", str(counts), name],
+                                    cwd=ROOT, env=environment(), capture_output=True, text=True, timeout=300)
+            rec, totals = json.loads(out.read_text())[name], json.loads(counts.read_text())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((rec["status"], rec["attempts"], rec["seeded_status"], rec["seeded_attempts"], rec["same"]),
+                         (1, 2, 1, 1, True))
+        self.assertEqual(len(rec["errors"]), 1)
+        self.assertEqual(rec["seeded_errors"], rec["errors"])
+        self.assertEqual(totals, {"programs": 1, "restarted": 1, "rejected": 1, "same": 1, "unfinished": 0})
+        self.assertIn("1 of 1 rejected after a restart are rejected once from their final facts with the same messages",
+                      result.stdout)
+
     def test_oracle_reports_a_failed_restart_and_fails_an_unfinished_comparison(self):
         import importlib.util
         from unittest.mock import patch
         spec = importlib.util.spec_from_file_location("inference_restarts_tool", TOOL)
         tool = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(tool)
-        same = {"status": 0, "attempts": 2, "seeded_attempts": 1, "same": True}
+        same = {"status": 0, "attempts": 2, "seeded_attempts": 1, "seeded_status": 0, "same": True}
+        rejected = {"status": 1, "attempts": 2, "seeded_attempts": 1, "seeded_status": 1, "same": True}
         cases = {
-            # (a program rejected after a restart has nothing to compare: reported, not a crash)
-            "failed": ({"a.py": same, "b.py": {"status": 1, "attempts": 2}}, False),
+            # (a program rejected after a restart is compared too: by its status and messages)
+            "failed": ({"a.py": same, "b.py": rejected}, False),
+            "failed differently": ({"a.py": same, "b.py": rejected | {"same": False}}, True),
+            "failed in more attempts": ({"a.py": same, "b.py": rejected | {"seeded_attempts": 2}}, True),
             # (a comparison that timed out or crashed is no evidence: the oracle fails)
             "timeout": ({"a.py": same, "b.py": {"status": "timeout"}}, True),
             "crashed": ({"a.py": same, "b.py": {"status": "crashed", "error": "boom"}}, True),
@@ -290,7 +311,8 @@ class CorpusRecord(unittest.TestCase):
                     lines, failed = tool.oracle(str(Path(directory) / "oracle.json"), list(results), 1, 60)
                 self.assertEqual(failed, wrong, lines)
                 self.assertIn("1 of 1 compile once from their final facts to the same IR", lines)
-                self.assertTrue(any("b.py" in line for line in lines), lines)
+                # (and a comparison that failed, or did not finish, names its program)
+                self.assertEqual(any("b.py" in line for line in lines), wrong, lines)
 
     def test_compare_fails_only_where_a_program_needs_more_attempts(self):
         def run(attempts, joins, rounds=0):
