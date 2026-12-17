@@ -1,0 +1,12 @@
+== f01_arith.py jit=ok aot=ok gc=ok v0120=DIFF
+== f02_compare_hash.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+== f03_construct.py jit=ok aot=ok gc=ok v0120=DIFF
+== f04_format.py jit=ok aot=ok gc=ok v0120=DIFF
+== f05_round.py jit=ok aot=ok gc=ok v0120=DIFF
+== f06_bigint.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+== f07_stats.py jit=ok aot=ok gc=ok v0120=DIFF
+== f08_mixed_float.py jit=ok aot=ok gc=ok v0120=DIFF
+== f02_compare_hash.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+== f02b_compare_hash.py jit=ok aot=ok gc=ok v0120=DIFF
+== f09_big_plain.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+== f10_big_frac.py jit=ok aot=ok gc=ok v0120=DIFF
