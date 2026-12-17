@@ -563,6 +563,10 @@ def gen_member_spec(self, p: str, m: str) -> str:
                 g.mod = s.mod
                 cls_shared(t, g)
                 s.methods[g.name] = g
+            elif method_alias(s, t.node.kids[0].kids, d):
+                # (another name of the method, as specialize's: before inherit, else the name
+                # would be the base's method of that name, or no method at all)
+                s.methods[d.kids[0].s] = s.methods[d.kids[1].s]
         self.inherit(s)
         s.hook = t.hook
         for k in s.methods:
