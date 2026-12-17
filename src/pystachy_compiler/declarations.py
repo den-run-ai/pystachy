@@ -3951,23 +3951,63 @@ def none_comp(e: Node) -> bool:
     # is e a list comprehension of None items ([None for _ in range(n)])
     return e.kind == "listcomp" and e.s == "" and e.kids[0].kind == "None"
 
-def attr_fill_sites(n: Node, name: str, out: list[Node]) -> None:
+def attr_fill_sites(n: Node, name: str, out: list[Node], comp: bool = False) -> None:
     # the fills of attribute name in n, in source order (outside the functions and classes it
     # defines), as field_hole_fill and field_hole_store decide a field's hole: for o.name[k] = v
     # the index target and v, for o.name.append(v), insert(i, v), extend(xs) and add(v) the call
-    # and its last argument
+    # and its last argument. In a comprehension (comp), whose names are its own, the item is a
+    # lambda, which no look-ahead types (field_lookahead)
     if n.kind == "def" or n.kind == "class" or n.kind == "subclass" or n.kind == "lambda":
         return
     if n.kind == "assign":
         for t in n.kids[:-1]:
             if t.kind == "index" and t.kids[0].kind == "attr" and t.kids[0].s == name:
                 out.append(t)
-                out.append(n.kids[-1])
+                out.append(mk("lambda", "", n.line, []) if comp else n.kids[-1])
     elif n.kind == "call" and n.kids[0].kind == "attr" and n.kids[0].s in HOLE_FILLS and n.kids[0].kids[0].kind == "attr" and n.kids[0].kids[0].s == name and len(n.kids) == (3 if n.kids[0].s == "insert" else 2) and len([a for a in n.kids[1:] if a.kind == "kw" or a.kind == "starred" or a.kind == "dstar"]) == 0:
         out.append(n)
-        out.append(n.kids[-1])
+        out.append(mk("lambda", "", n.line, []) if comp else n.kids[-1])
     for k in n.kids:
-        attr_fill_sites(k, name, out)
+        attr_fill_sites(k, name, out, comp or n.kind == "listcomp")
+
+
+def gen_field_fills(self, body: list[Node], name: str, out: list[Node]) -> bool:
+    # field_lookahead's fills of attribute name in body: attr_fill_sites of each statement in
+    # order, into blocks, but in the branch of an if (or the else block of a while or a for over
+    # the empty tuple) that the types decide only, as fills searches a local's. True if body ends
+    # in a return, raise, break or continue (also in such a branch), after which nothing runs
+    for st in body:
+        if st.kind == "def" or st.kind == "class" or st.kind == "subclass":
+            continue
+        k = st.kind
+        s = self.static_whole(st.kids[0], st.line) if k == "if" or k == "while" else -1
+        if k == "return" or k == "raise" or k == "break" or k == "continue":
+            attr_fill_sites(st, name, out)
+            return True
+        if k == "if" and s >= 0:
+            if self.field_fills(st.kids[1 if s == 1 else 2].kids, name, out):
+                return True
+        elif (k == "if" or k == "while") and self.unsure:
+            # (a test that types not known yet may decide: which branch runs is not known)
+            sites: list[Node] = []
+            attr_fill_sites(st, name, sites)
+            if len(sites) > 0:
+                out.append(sites[0])
+                out.append(mk("lambda", "", st.line, []))
+        elif (k == "for" and st.kids[1].kind == "name" and self.qtype(st.kids[1].s) == "tuple[]") or (k == "while" and s == 0):
+            if st.kids[-1].s == "else":
+                self.field_fills(st.kids[-1].kids, name, out)
+        elif len([kid for kid in st.kids if kid.kind == "block" or kid.kind == "except"]) == 0:
+            attr_fill_sites(st, name, out)
+        else:
+            for kid in st.kids:
+                if kid.kind == "block":
+                    self.field_fills(kid.kids, name, out)
+                elif kid.kind == "except":
+                    self.field_fills(kid.kids[1].kids, name, out)
+                else:
+                    attr_fill_sites(kid, name, out)
+    return False
 
 
 def fill_target(site: Node) -> Node:
@@ -4029,32 +4069,46 @@ def gen_field_lookahead(self, cls: str, name: str) -> None:
     # read in this function before the fill that types it (if x not in self.xs: self.xs.append(x)):
     # the first fill in this function's source of the field of an object of its class family
     # decides it now, where the expressions it reads have types here, as lookahead does a local's
-    if self.curfn.node.kind != "def":
-        return
     root = self.field_root(self.classes[cls], name)
+    key = "look " + root.name + "." + name
+    if self.curfn.node.kind != "def" or key in self.fieldbusy:
+        return  # (typing a fill's operands reads the field again: xs.extend(ys), ys.extend(xs))
+    self.fieldbusy[key] = True
     sites: list[Node] = []
-    attr_fill_sites(mk("block", "", 0, self.curfn.node.kids[2].kids), name, sites)
+    self.field_fills(self.curfn.node.kids[2].kids, name, sites)
+    del self.fieldbusy[key]
     for i in range(0, len(sites), 2):
         s = sites[i]
         x = fill_target(s)
+        v = sites[i + 1]
         if not self.typed_now(x.kids[0]):
             continue
+        self.fieldbusy[key] = True
         c = unopt(self.dry(x.kids[0]))
+        del self.fieldbusy[key]
         if c not in self.classes or name not in self.classes[c].ftypes or self.field_root(self.classes[c], name) is not root:
             continue
-        v = sites[i + 1]
+        if v.kind == "lambda":
+            return  # (a comprehension's fill, or one in a branch that types not known yet decide)
+        if s.kind == "call" and s.kids[0].s == "extend" and v.kind == "attr" and v.s == name:
+            continue  # (o.name.extend(o.name) adds items of the type it holds)
         if empty_display(v) or v.kind == "None" or not self.typed_now(v) or self.calls_open(v, {}) or (s.kind == "index" and (not self.typed_now(s.kids[1]) or self.calls_open(s.kids[1], {}))):
             return
+        self.fieldbusy[key] = True
         cur = root.ftypes[name]
         m = "set" if s.kind == "index" else s.kids[0].s
         vt = self.dry(v)
+        kt = self.dry(s.kids[1]) if s.kind == "index" and is_dict(cur) else ""
+        del self.fieldbusy[key]
+        if "?" not in root.ftypes[name]:
+            return  # (decided by what typing the fill's operands compiled)
         t = ""
         if is_list(cur) and (m == "append" or m == "insert" or (m == "set" and NONE_ITEM in cur)):
             t = self.ctype("list", [vt], NONE_ITEM not in cur)
         elif is_list(cur) and m == "extend" and NONE_ITEM not in cur and is_list(vt):
             t = vt
         elif is_dict(cur) and m == "set":
-            t = self.ctype("dict", [self.dry(s.kids[1]), vt])
+            t = self.ctype("dict", [kt, vt])
         elif is_set(cur) and m == "add":
             t = self.ctype("set", [vt])
         if t == "" or "?" in t or "None" in targs(t):
@@ -4133,6 +4187,8 @@ def gen_field_hole_fill(self, x: Node, m: str, args: list[Node]) -> Val:
     # x.append(v), x.insert(i, v), x.extend(xs) or x.add(v) on field x (o.name) that holds an
     # empty container or a list of None items so far: the items decide its type, as fill's do a
     # variable's
+    if self.drying > 0:
+        return Val("null", "None")  # (dry() types the call: what it decides is the compiled fill's)
     c = self.hole_field(x)
     self.allowq = True
     o = self.expr(x, "")
@@ -4146,10 +4202,15 @@ def gen_field_hole_fill(self, x: Node, m: str, args: list[Node]) -> Val:
             if m == "extend" and not is_list(v.t):
                 self.err(f"cannot infer the type of field '{x.s}', an empty list so far, from the items of {typestr(v.t)}; annotate it (self.{x.s}: list[T] = [])")
             nones = NONE_ITEM in o.t
-            self.refine_field_hole(c, x.s, v.t if m == "extend" else self.ctype("list", [v.t], not nones))
+            if "?" in self.classes[c].ftypes[x.s]:
+                self.refine_field_hole(c, x.s, v.t if m == "extend" else self.ctype("list", [v.t], not nones))
+            # (else code in the operands decided it: b.xs.extend(f(b)), where f fills b.xs)
             t = self.classes[c].ftypes[x.s]
-            if m != "extend":
-                v = self.list_hold(self.coerce(v, elem(t)) if nones else v, elem(t) if nones else v.t)
+            if m == "extend":
+                v = self.coerce(v, t)
+            else:
+                v = self.coerce(v, elem(t))  # (T | None into a list of None, an Any value's box: ctype)
+                v = self.list_hold(v, v.t)
             if m == "append":
                 self.list_store(Val(o.v, t), v, "append")
             elif m == "insert":
@@ -4159,7 +4220,8 @@ def gen_field_hole_fill(self, x: Node, m: str, args: list[Node]) -> Val:
             return Val("null", "None")
         if is_set(o.t) and m == "add" and len(args) == 1:
             v = self.expr(args[0], "")
-            self.refine_field_hole(c, x.s, self.ctype("set", [v.t]))
+            if "?" in self.classes[c].ftypes[x.s]:
+                self.refine_field_hole(c, x.s, self.ctype("set", [v.t]))
             t = self.classes[c].ftypes[x.s]
             self.set_store(o.v, self.set_coerce(v, selem(t)), selem(t))
             return Val("null", "None")
@@ -4177,16 +4239,19 @@ def gen_field_hole_store(self, t: Node, v: Val) -> None:
     self.allowq = False
     if is_dict(o.t):
         kval = self.expr(t.kids[1], "")
-        self.refine_field_hole(c, x.s, self.ctype("dict", [kval.t, v.t], NONE_ITEM not in o.t))
+        if "?" in self.classes[c].ftypes[x.s]:
+            self.refine_field_hole(c, x.s, self.ctype("dict", [kval.t, v.t], NONE_ITEM not in o.t))
+        # (else the key's code decided it: b.d[f(b)] = v, where f fills b.d)
         ft = self.classes[c].ftypes[x.s]
-        self.dict_store(o.v, self.to_slot(kval), self.coerce(v, targs(ft)[1]) if NONE_ITEM in o.t else v, targs(ft))
+        self.dict_store(o.v, self.to_slot(self.coerce(kval, targs(ft)[0])), self.coerce(v, targs(ft)[1]), targs(ft))
         return
     if not is_list(o.t):
         self.err(f"cannot infer the type of field '{x.s}', an empty set so far, from an item assignment; annotate it (self.{x.s}: T = ...)")
     ix = self.ival(t.kids[1])
-    self.refine_field_hole(c, x.s, self.ctype("list", [v.t], NONE_ITEM not in o.t))
+    if "?" in self.classes[c].ftypes[x.s]:
+        self.refine_field_hole(c, x.s, self.ctype("list", [v.t], NONE_ITEM not in o.t))
     ft = self.classes[c].ftypes[x.s]
-    v = self.coerce(v, elem(ft)) if NONE_ITEM in o.t else v
+    v = self.coerce(v, elem(ft))
     self.list_store(Val(o.v, ft), self.list_hold(v, v.t), "set", ix.v)
 
 def gen_deferred_field(self, cls: str, name: str) -> None:
