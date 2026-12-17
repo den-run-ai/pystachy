@@ -617,6 +617,24 @@ class BaselineGateTests(unittest.TestCase):
                 for name in (lost, new, gained, left):
                     self.assertEqual([c["test"] for c in result[name]], [method] if name in lists else [], name)
 
+    def test_unstable_methods_are_listed_but_never_gated(self):
+        text = comparison.write_baseline(self.report(self.ROWS), [], unstable=[("Lib/test/test_b.py", "B.pass")])
+        self.assertEqual(text, "PASS Lib/test/test_a.py A.wide\nDIFFERS Lib/test/test_a.py A.differs\n"
+                               "UNSTABLE Lib/test/test_b.py B.pass\n")
+        baseline = comparison.read_baseline(text)
+        for status in ("match", "compile-error", "differs", "timeout"):
+            with self.subTest(status=status):
+                rows = [(f, n, status if n == "B.pass" else s) for f, n, s in self.ROWS]
+                result = comparison.gate(baseline, self.report(rows))
+                self.assertTrue(result["passed"])
+                self.assertEqual([(c["test"], c["after"]) for c in result["unstable"]], [("B.pass", status)])
+                for name in ("no_longer_matching", "newly_differing", "newly_matching", "no_longer_differing"):
+                    self.assertEqual(result[name], [], name)
+        with self.assertRaisesRegex(ValueError, "unstable methods not in the report: Lib/test/test_b.py B.gone"):
+            comparison.write_baseline(self.report(self.ROWS), [], unstable=[("Lib/test/test_b.py", "B.gone")])
+        with self.assertRaisesRegex(ValueError, "candidate lacks 1 qualified methods"):
+            comparison.gate(baseline, self.report([r for r in self.ROWS if r[1] != "B.pass"]))
+
     def test_gate_requires_every_baseline_method(self):
         baseline = comparison.read_baseline(comparison.write_baseline(self.report(self.ROWS), []))
         with self.assertRaisesRegex(ValueError, "candidate lacks 1 qualified methods"):
@@ -642,6 +660,10 @@ class BaselineGateTests(unittest.TestCase):
             self.assertIn("1 baseline methods no longer match", failed.stderr)
             self.assertEqual(json.loads(failed.stdout)["no_longer_matching"][0]["test"], "B.pass")
             self.assertEqual(run("--baseline", baseline, good, bad).returncode, 2)
+            self.assertEqual(run("--baseline", baseline, good, "--unstable", "f", "t").returncode, 2)
+            self.assertEqual(run("--write-baseline", baseline, good, "--unstable", "Lib/test/test_b.py", "B.pass").returncode, 0)
+            self.assertTrue(baseline.read_text().endswith("UNSTABLE Lib/test/test_b.py B.pass\n"))
+            self.assertEqual(run("--baseline", baseline, bad).returncode, 0)
 
 
 if __name__ == "__main__":

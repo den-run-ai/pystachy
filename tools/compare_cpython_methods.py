@@ -82,14 +82,21 @@ def compare(before, after, qualification=None):
 BASELINE_KINDS = {"PASS": MATCHES, "DIFFERS": {"differs"}}
 
 
-def write_baseline(report, header, qualification=None):
-    """The baseline text of a report: one PASS or DIFFERS line per method, sorted by kind and identity."""
+def write_baseline(report, header, qualification=None, unstable=()):
+    """The baseline text of a report: one PASS or DIFFERS line per method, sorted by kind and identity.
+    An UNSTABLE method, whose outcome varies between runs of one compiler, is named but never gated."""
     methods = qualified_methods(report)
     if qualification is not None:
         methods = select_cohort(methods, qualified_methods(qualification, oracle=True), "report")
+    unstable = sorted(set(unstable))
+    missing = [f"{file} {name}" for file, name in unstable if (file, name) not in methods]
+    if missing:
+        raise ValueError(f"unstable methods not in the report: {', '.join(missing)}")
     lines = [f"# {line}" if line else "#" for line in header]
     for kind, statuses in BASELINE_KINDS.items():
-        lines += [f"{kind} {file} {name}" for (file, name), status in sorted(methods.items()) if status in statuses]
+        lines += [f"{kind} {file} {name}" for (file, name), status in sorted(methods.items())
+                  if status in statuses and (file, name) not in unstable]
+    lines += [f"UNSTABLE {file} {name}" for file, name in unstable]
     return "\n".join(lines) + "\n"
 
 
@@ -99,8 +106,8 @@ def read_baseline(text):
         if not line.strip() or line.startswith("#"):
             continue
         row = line.split()
-        if len(row) != 3 or row[0] not in BASELINE_KINDS:
-            raise ValueError(f"baseline line {number}: expected PASS or DIFFERS, a file and a test")
+        if len(row) != 3 or row[0] not in (*BASELINE_KINDS, "UNSTABLE"):
+            raise ValueError(f"baseline line {number}: expected PASS, DIFFERS or UNSTABLE, a file and a test")
         key = row[1], row[2]
         if key in seen:
             raise ValueError(f"baseline line {number}: duplicate method {row[1]} {row[2]}")
@@ -113,15 +120,19 @@ def read_baseline(text):
 
 def gate(baseline, report, qualification=None):
     """Methods that left the baseline: a PASS method that no longer matches, or a method that
-    differs without a DIFFERS line. Gains are listed so that the baseline can be raised."""
+    differs without a DIFFERS line. Gains are listed so that the baseline can be raised.
+    UNSTABLE methods are listed with their outcome and never fail the gate."""
     current = qualified_methods(report)
     if qualification is not None:
         current = select_cohort(current, qualified_methods(qualification, oracle=True), "candidate")
     select_cohort(current, baseline, "candidate")
-    no_longer_matching, newly_differing, newly_matching, no_longer_differing = [], [], [], []
+    no_longer_matching, newly_differing, newly_matching, no_longer_differing, unstable = [], [], [], [], []
     for key in sorted(current):
         kind, status = baseline.get(key), current[key]
         change = {"file": key[0], "test": key[1], "baseline": kind, "after": status}
+        if kind == "UNSTABLE":
+            unstable.append(change)
+            continue
         if kind == "PASS" and status not in MATCHES:
             no_longer_matching.append(change)
         if kind != "PASS" and status in MATCHES:
@@ -133,7 +144,7 @@ def gate(baseline, report, qualification=None):
     return {"qualified": len(current), "baseline": dict(Counter(baseline.values())), "after": dict(Counter(current.values())),
             "passed": not no_longer_matching and not newly_differing,
             "no_longer_matching": no_longer_matching, "newly_differing": newly_differing,
-            "newly_matching": newly_matching, "no_longer_differing": no_longer_differing}
+            "newly_matching": newly_matching, "no_longer_differing": no_longer_differing, "unstable": unstable}
 
 
 def main():
@@ -144,14 +155,18 @@ def main():
     mode.add_argument("--baseline", type=Path, help="fail (exit 3) when the report loses a PASS method or newly differs")
     mode.add_argument("--write-baseline", type=Path, metavar="BASELINE", help="write the report's PASS and DIFFERS methods")
     parser.add_argument("--header", action="append", default=[], help="a comment line for --write-baseline (repeatable)")
+    parser.add_argument("--unstable", nargs=2, action="append", default=[], metavar=("FILE", "TEST"),
+                        help="with --write-baseline, name a method whose outcome varies between runs; the gate reports it only")
     args = parser.parse_args()
+    if (args.header or args.unstable) and not args.write_baseline:
+        parser.error("--header and --unstable need --write-baseline")
     if len(args.reports) != (1 if args.baseline or args.write_baseline else 2):
         parser.error("give BEFORE and AFTER, or one report with --baseline or --write-baseline")
     try:
         qualification = json.loads(args.qualification.read_text()) if args.qualification else None
         reports = [json.loads(path.read_text()) for path in args.reports]
         if args.write_baseline:
-            args.write_baseline.write_text(write_baseline(reports[0], args.header, qualification))
+            args.write_baseline.write_text(write_baseline(reports[0], args.header, qualification, map(tuple, args.unstable)))
             return
         if args.baseline:
             result = gate(read_baseline(args.baseline.read_text()), reports[0], qualification)
