@@ -1,0 +1,5 @@
+3 False C(3) C(3) C(3) [C(3)]
+True False True False False
+0.5 [3, -3] [6, -6]
+TypeError unhashable type: 'C'
+[exit 0]

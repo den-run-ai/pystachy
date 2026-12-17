@@ -5036,8 +5036,8 @@ class Gen:
     def hash_helper(self, c: str) -> None:
         return statements_hash_helper(self, c)
 
-    def check_special(self, f: FnInfo) -> None:
-        return statements_check_special(self, f)
+    def check_special(self, f: FnInfo, name: str) -> None:
+        return statements_check_special(self, f, name)
 
     def scan_imports(self, body: list[Node]) -> None:
         return statements_scan_imports(self, body)

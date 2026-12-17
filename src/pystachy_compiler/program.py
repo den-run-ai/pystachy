@@ -8,7 +8,7 @@ from src.pystachy_compiler.diagnostics import OBJSTORE, NeedHierarchy, Rejoin, d
 from src.pystachy_compiler.dynamic import comparison_properties, comparison_storage
 from src.pystachy_compiler.generators import reads_cause, reads_handled, uses_protocol
 from src.pystachy_compiler.ir import Val
-from src.pystachy_compiler.symbols import ClassInfo, FnInfo
+from src.pystachy_compiler.symbols import ClassInfo, FnInfo, method_alias
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, LOCALS, ORDERED, RENAMED, local_class, owner, short
 from src.pystachy_compiler.interfaces import iface_copies
@@ -536,6 +536,16 @@ def gen_inherit(self, ci: ClassInfo) -> None:
         elif ci.exc != "" and m != "__init__" and m != "__str__" and m != "__repr__":
             self.line = ci.methods[m].node.line
             self.err(f"method '{m}' of '{short(ci.name)}' overrides that of '{short(b.methods[m].cls)}': only __init__, __str__ and __repr__ may be overridden")
+    for m in b.methods:
+        f = b.methods[m]
+        name = f.name  # (read before the identity tests below, by which mypy would narrow f)
+        if name != m and f.acc == "" and not f.synthetic and (ci.methods.get(m, None) is not f or ci.methods.get(name, None) is not b.methods.get(name, None)):
+            # (another name of a method, m = f in the base's class body: a call dispatches on the
+            # function's own name, where CPython looks each name up by itself, so a class that
+            # defines either of them again is not supported)
+            self.line = ci.node.line
+            again = m if ci.methods.get(m, None) is not f else name
+            self.bad_class(ci, f"defining '{again}' again in a class deriving from '{short(b.name)}', whose body binds {m} = {name}, is not supported")
     seen: dict[str, str] = {}  # (the secondary base whose method of each name comes first)
     order = self.mro(ci.name) if len(ci.roles) > 0 else []  # (CPython's method resolution order)
     if len(ci.roles) > 0 and len(order) == 0:
@@ -3060,6 +3070,9 @@ def gen_prep_declare(self, mods: list[Mod], tvdefs: list[Node]) -> list[list[Nod
                         if "." in g.accof:
                             g.accof = self.class_ref(m, g.accof[: g.accof.rfind(".")]) + g.accof[g.accof.rfind(".") :]  # (@Base.x.setter)
                         self.classes[st.s].methods[key] = g
+                    elif method_alias(self.classes[st.s], self.classes[st.s].node.kids[0].kids, d):
+                        # (name = m after def m: the function object m under another name too)
+                        self.classes[st.s].methods[d.kids[0].s] = self.classes[st.s].methods[d.kids[1].s]
                 cd = mk("cdefaults", st.s, st.line, [])
                 cd.mchk = (st.kids[0] if st.kind == "subclass" else st).mchk  # (its identity decorators' reads: Loader.identity_decos)
                 top.append(cd)
@@ -3088,8 +3101,8 @@ def gen_prep_declare(self, mods: list[Mod], tvdefs: list[Node]) -> list[list[Nod
             comparison_properties(ci)
         self.selfcls = ""
         ci.bad = ci.bad if ci.bad != "" else ci.hook  # (after the problems declare_fields finds, see hoist_class)
-        for f in ci.methods.values():
-            self.check_special(f)
+        for k in ci.methods:
+            self.check_special(ci.methods[k], k)  # (under each name the class gives it: method_alias)
     comparison_storage(self)
     for m in mods:
         self.cvar_stores(m.body.kids)
