@@ -51,6 +51,18 @@ def gen_err(self, msg: str, marks: dict[str, str] | None = None) -> None:
     # other retry below explains (templates.py's selector_fail)
     said = msg  # (as a declaration's deferred error spells it: bad_declaration)
     if self.xtry != "":
+        key = f"narrow:{self.fnkey(self.curfn)}:" if self.curfn is not None else ""
+        if key != "" and self.xtry.startswith(key):
+            # (an error after a narrowing attempt of this function began, where a test on a later
+            # line has since left a narrowing that no pass asked for yet (ncand), as a second
+            # match statement's class pattern may: the error may be what the last of those
+            # narrows, which it asks for first, keeping the attempt. An error that stays declines
+            # the last attempt made, as this does where none is left to ask for)
+            began = int(self.xtry[len(key):].split(":")[0])
+            want = [c for c in self.ncand if c.startswith(key) and int(c[len(key):].split(":")[0]) > began and not self.is_wanted(c) and not self.is_declined(c)]
+            if len(want) > 0:
+                self.newwant[want[len(want) - 1]] = True
+                raise Rejoin()
         # A comparison specialization may decline on the next pass. An unsupported
         # iteration protocol instead gets an explicit runtime-error arm; unused
         # methods must not make an otherwise accepted program fail to compile.

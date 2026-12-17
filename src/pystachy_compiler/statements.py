@@ -42,7 +42,7 @@ from src.pystachy_compiler.specs import (
 )
 from src.pystachy_compiler.patterns import unsupported_match, unsupported_reason
 from src.pystachy_compiler.syntax import Node, mk, names_in, starred_target
-from src.pystachy_compiler.unions import ANNTYPES, ann_returns, ann_site, ann_takes
+from src.pystachy_compiler.unions import ANNTYPES, ann_returns, ann_site, ann_takes, match_subject
 from src.pystachy_compiler.variables import inferred_builtin_alias, inferred_container_assignment, inferred_container_default_type, inferred_container_item, inferred_container_signature
 from src.pystachy_compiler.utils import (
     clsof,
@@ -759,6 +759,8 @@ def gen_stmt(self, n: Node) -> None:
         self.id_stmt(n)  # (lazy field locals and moves: dynamic.py)
     else:
         self.stmt_main(n)
+    if n.kind == "assign" and n.kids[0].kind == "name" and n.kids[0].s.startswith("__pys_match_subject_"):
+        match_subject(self, n)  # (a match statement's subject, which its class patterns may narrow: unions.py)
 
 
 def gen_stmt_main(self, n: Node) -> None:
