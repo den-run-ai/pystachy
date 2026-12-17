@@ -215,6 +215,22 @@ def gen_narrows(self, n: Node, truth: bool, out: dict[str, str]) -> None:
         nt = self.callable_narrow(t, truth) if is_union(unopt(t)) else ""
         if nt != "":
             out[nm] = nt  # (a union's Callable member, or the others)
+    elif k == "matchclass" and truth:
+        # A class pattern that matched a Protocol subject proved its object of that class, as
+        # isinstance() does: the subject's, and the local it was read from where no earlier case
+        # may have bound that again (=NAME, mark_alias)
+        names = ([n.kids[0].s] if n.kids[0].kind == "name" else []) + [w[1:] for w in n.s.split() if w.startswith("=")]
+        for nm in names:
+            t = out[nm] if nm in out else self.now_type(nm) if nm in self.ltype else ""
+            if self.narrowable(nm) and self.is_iface(t):
+                nt = self.iface_narrow(n.kids[1])
+                if nt != "":
+                    out[nm] = nt
+    elif k == "matchbind" and truth and n.kids[0].kind == "walrus" and n.kids[0].kids[0].kind == "name" and n.kids[0].kids[0].s in out and self.narrowable(n.kids[0].s):
+        # (case C() as q: the capture, and then q, of a subject that the class test narrowed)
+        t = self.ltype[n.kids[0].s]
+        if self.is_iface(t) and out[n.kids[0].kids[0].s] in self.classes and not self.is_iface(out[n.kids[0].kids[0].s]):
+            out[n.kids[0].s] = out[n.kids[0].kids[0].s]
     elif len(self.preadn) > 0:
         self.narrows_leaf(n, truth, out)  # (a test of an attribute path the statement has read: unions.py)
 
