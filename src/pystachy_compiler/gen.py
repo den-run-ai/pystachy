@@ -819,6 +819,7 @@ from src.pystachy_compiler.declarations import (
     gen_hole_field as declarations_hole_field,
     gen_hole_early as declarations_hole_early,
     gen_field_lookahead as declarations_field_lookahead,
+    gen_field_fills as declarations_field_fills,
     gen_set_fkk as declarations_set_fkk,
     gen_field_empty as declarations_field_empty,
     gen_refine_field_hole as declarations_refine_field_hole,
@@ -3922,6 +3923,9 @@ class Gen:
 
     def field_lookahead(self, cls: str, name: str) -> None:
         return declarations_field_lookahead(self, cls, name)
+
+    def field_fills(self, body: list[Node], name: str, out: list[Node]) -> bool:
+        return declarations_field_fills(self, body, name, out)
 
     def set_fkk(self, key: str, toks: str) -> None:
         return declarations_set_fkk(self, key, toks)
