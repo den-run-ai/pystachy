@@ -1,0 +1,59 @@
+== b01_insert.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: []|9007199254740993 2|[exit 0]
+   got: b01_insert.py:7: error: expected float, got int (write a float literal like 1.0, or use float())|[exit 1]
+== b01b_insert.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: 9007199254740993 2|[exit 0]
+   got: b01b_insert.py:6: error: expected int, got float|[exit 1]
+== b02_comp.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: []|9007199254740993 1|[exit 0]
+   got: b02_comp.py:7: error: name 'other' is not defined|[exit 1]
+== b02b_comp_shadow.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: [] [0]|9007199254740993 1|[exit 0]
+   got: b02b_comp_shadow.py:13: error: expected float, got int (write a float literal like 1.0, or use float())|[exit 1]
+== b03_dry_read.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: []|9007199254740993 [9007199254740993]|[exit 0]
+   got: b03_dry_read.py:8: error: expected float, got int (write a float literal like 1.0, or use float()) (compiling put(B, int) for the call at b03_dry_read.py:13)|[exit 1]
+== b04_chain.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: True|[exit 0]
+   got: [exit 137]
+== b05_try_return.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: []|9007199254740993|[exit 0]
+   got: b05_try_return.py:7: error: expected float, got int (write a float literal like 1.0, or use float()) (compiling put(B, int) for the call at b05_try_return.py:13)|[exit 1]
+== b05b_if_return.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: []|9007199254740993|[exit 0]
+   got: b05b_if_return.py:7: error: expected float, got int (write a float literal like 1.0, or use float()) (compiling put(B, int) for the call at b05b_if_return.py:13; compiling run() for the type of field 'xs' at b05b_if_return.py:23)|[exit 1]
+== b06_extend_other.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: []|9007199254740993|[exit 0]
+   got: b06_extend_other.py:12: error: expected list[float], got list[int]|[exit 1]
+== b06b_extend_other.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: []|[42]|[exit 0]
+   got: b06b_extend_other.py:11: error: cannot infer the type of field 'xs', an empty list so far, where it is read here before code that fills it; annotate it (self.xs: T = ...)|[exit 1]
+== b07_copy.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: [1]|[exit 0]
+   got: b07_copy.py:6: error: cannot infer the type of field 'xs', an empty list so far, from .copy(); annotate it (self.xs: T = ...)|[exit 1]
+== b07b_pop.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: empty|[1]|[exit 0]
+   got: b07b_pop.py:7: error: cannot infer the type of field 'xs', an empty list so far, from .pop(); annotate it (self.xs: T = ...)|[exit 1]
+== b08_rebind.py jit=ok aot=ok gc=ok v0120=DIFF
+== b08b_walrus.py jit=ok aot=ok gc=ok v0120=DIFF
+== b09_hash.py jit=ok aot=ok gc=ok v0120=DIFF
+== b10_spec.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: 1|2|[exit 0]
+   got: b10_spec.py:7: error: dict keys must be int or str, objects, or tuples of int, bool, str, str | None and objects, not float (compiling put(B, float, int) for the call at b10_spec.py:12)|[exit 1]
+== b10b_spec_list.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: [1.5] [9007199254740993]|[exit 0]
+   got: b10b_spec_list.py:7: error: expected float, got int (write a float literal like 1.0, or use float()) (compiling put(B, int) for the call at b10b_spec_list.py:13)|[exit 1]
+== b11_derived_dict.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: [1]|{}|[exit 0]
+   got: b11_derived_dict.py:8: error: expected list, got dict (compiling Derived.__init__() for the call at b11_derived_dict.py:12)|[exit 1]
+== b11b_derived_none.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: True [7]|[exit 0]
+   got: b11b_derived_none.py:8: error: expected list, got list[opt] (compiling Derived.__init__() for the call at b11b_derived_none.py:12)|[exit 1]
+== b11c_reassign_none.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: True [None, 7]|[exit 0]
+   got: b11c_reassign_none.py:7: error: expected list, got list[opt]|[exit 1]
+== b12_optional.py jit=ok aot=ok gc=ok v0120=DIFF
+== b13_gc_nested.py jit=ok aot=ok gc=ok v0120=DIFF
+== b13b_gc_intlist.py jit=ok aot=ok gc=ok v0120=DIFF
+== b14_loop_read.py jit=ok aot=ok gc=ok v0120=DIFF
+== b15_generator.py jit=ok aot=ok gc=ok v0120=DIFF
