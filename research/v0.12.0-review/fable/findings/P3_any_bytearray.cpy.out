@@ -1,0 +1,4 @@
+bytearray(b'zzz')
+bytearray(b'zzz')
+bytearray(b'AXYZdef')
+exit 0

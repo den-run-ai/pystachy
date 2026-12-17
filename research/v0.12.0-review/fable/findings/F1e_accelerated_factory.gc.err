@@ -1,0 +1,6 @@
+Traceback (most recent call last):
+  File "/tmp/claude-0/-home-user-pystachy/f4b44ad3-2276-588f-9479-9c5df06e1022/scratchpad/review/v012.9KmZ/fable/findings/F1e_accelerated_factory.py", line 27, in <module>
+    print(Plus().apply(6, 7), Times().apply(6, 7))
+  File "/tmp/claude-0/-home-user-pystachy/f4b44ad3-2276-588f-9479-9c5df06e1022/scratchpad/review/v012.9KmZ/fable/findings/F1e_accelerated_factory.py", line 27, in <callable>
+    print(Plus().apply(6, 7), Times().apply(6, 7))
+TypeError: add() takes 2 positional arguments but 3 were given

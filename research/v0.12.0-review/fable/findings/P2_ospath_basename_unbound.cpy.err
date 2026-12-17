@@ -1,0 +1,5 @@
+Traceback (most recent call last):
+  File "/tmp/claude-0/-home-user-pystachy/f4b44ad3-2276-588f-9479-9c5df06e1022/scratchpad/review/v012.9KmZ/fable/findings/P2_ospath_basename_unbound.py", line 12, in <module>
+    print(a.f("a/b"), b.f("a/b"), H.f("a/b"))
+          ~~~^^^^^^^
+TypeError: basename() takes 1 positional argument but 2 were given

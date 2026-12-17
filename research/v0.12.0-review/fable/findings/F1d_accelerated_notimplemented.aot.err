@@ -1,0 +1,6 @@
+Traceback (most recent call last):
+  File "/tmp/claude-0/-home-user-pystachy/f4b44ad3-2276-588f-9479-9c5df06e1022/scratchpad/review/v012.9KmZ/fable/findings/F1d_accelerated_notimplemented.py", line 20, in <module>
+    print(a.fold(max, xs), b.fold(min, xs))
+  File "/tmp/claude-0/-home-user-pystachy/f4b44ad3-2276-588f-9479-9c5df06e1022/scratchpad/review/v012.9KmZ/fable/findings/F1d_accelerated_notimplemented.py", line 11, in <callable>
+    a = H()
+NotImplementedError: calling <function reduce> bound to a 'H' object (a function that a class attribute holds, which CPython binds) is not supported here

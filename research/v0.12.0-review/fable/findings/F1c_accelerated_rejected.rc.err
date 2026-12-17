@@ -1,0 +1,1 @@
+F1c_accelerated_rejected.py:12: error: class attribute 'locate' of 'Index' holds a function (locate = ...): reading it through an object is not supported (CPython binds the object to the function's first parameter, as for a method); read it through the class (Index.locate), or define locate with def

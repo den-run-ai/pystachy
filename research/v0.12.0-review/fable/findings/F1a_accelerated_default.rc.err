@@ -1,0 +1,6 @@
+Traceback (most recent call last):
+  File "/tmp/claude-0/-home-user-pystachy/f4b44ad3-2276-588f-9479-9c5df06e1022/scratchpad/review/v012.9KmZ/fable/findings/F1a_accelerated_default.py", line 16, in <module>
+    print(op.name, op.apply(6, 7))
+  File "/tmp/claude-0/-home-user-pystachy/f4b44ad3-2276-588f-9479-9c5df06e1022/scratchpad/review/v012.9KmZ/fable/findings/F1a_accelerated_default.py", line 12, in <callable>
+    plus = Op("+")
+TypeError: add() takes 2 positional arguments but 3 were given

@@ -1,0 +1,2 @@
+NotImplementedError calling <function bisect_left> bound to a 'H' object (a function that a class attribute holds, which CPython binds) is not supported here
+exit 1

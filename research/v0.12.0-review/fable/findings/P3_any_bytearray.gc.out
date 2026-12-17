@@ -1,0 +1,5 @@
+TypeError expected int, got Idx
+TypeError unsupported operand type(s) for *: 'Idx' and 'bytearray'
+TypeError 'bytearray' object does not support item assignment
+bytearray(b'Abcdef')
+exit 0
