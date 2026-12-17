@@ -1,6 +1,6 @@
 """Statements component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.builtin_bases import BDEL, BITEM, BITER, BREV, BSTORE, bborrow, bparameter_type, bstorage_join
+from src.pystachy_compiler.builtin_bases import BDEL, BITEM, BITER, BREV, BSTORE, bborrow, bfamily, boverrides, bparameter_type, bstorage_join
 from src.pystachy_compiler.utils import identity_abi, identity_default, is_union, safepoint, umembers
 from src.pystachy_compiler.analysis import appends_to, builtin_has, local_names, none_display
 from src.pystachy_compiler.diagnostics import Rejoin, shown
@@ -1768,6 +1768,29 @@ def gen_inplace(self, op: str, cur: Val, rhs: Node) -> Val:
         self.bfill(cur.t, "update", [rhs])
         gen_inplace(self, op, self.bview(cur), rhs)
         return cur
+    family = bfamily(self, cur.t)
+    if (is_list(family) and (op == "+" or op == "*")) or (is_dict(family) and op == "|"):
+        # o += xs, o *= n, o |= m of a builtin family's union (a plain list or dict, or an object
+        # of a class deriving from it): the payload they share changes in place, as list's and
+        # dict's own in-place methods change it, and o stays the object it is (#2119, #2110).
+        # A member that overrides the method keeps cur op rhs below (bborrow returns cur), and so
+        # does a right operand that the payload's own method may not read as CPython's does (the
+        # union's arms then take it: union_arithmetic.py). One of the same family, a union or an
+        # object of a class deriving from the builtin type that leaves the iteration list.extend
+        # or dict.update reads to it (o += o, m |= m), lends its payload too
+        want = self.dry(rhs, family)
+        rt = unopt(want)
+        reads = ["__iter__", "__len__"] if is_list(family) else ["__iter__"]
+        lends = op != "*" and (bfamily(self, rt) == family or (not is_opt(want) and self.bkind(rt) != "" and self.bbase(rt) == family)) and not boverrides(self, rt, reads)
+        pairs = is_dict(family) and rt == "list[tuple[" + ",".join(targs(family)) + "]]"  # (update's other form)
+        if lends or rt == family or pairs or (op == "*" and rt in ["int", "bool"]):
+            payload = bborrow(self, cur, ["__i" + DUNDER[op][2:]])
+            if payload is not cur:
+                if lends:
+                    b = self.expr(rhs, family)
+                    rhs = self.vnode(bborrow(self, b, reads) if is_union(unopt(b.t)) else self.bview(b))
+                gen_inplace(self, op, payload, rhs)
+                return cur
     if is_list(unopt(cur.t)) and op == "+":
         b = self.expr(rhs, cur.t)
         if is_opt(cur.t) or is_opt(b.t):

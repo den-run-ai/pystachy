@@ -1,0 +1,3 @@
+7 1
+NotImplementedError calling <function count> bound to a 'Child' object (a function that a class attribute holds, which CPython binds) is not supported here
+[exit 0]

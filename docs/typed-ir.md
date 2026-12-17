@@ -30,7 +30,7 @@ building IR. Every function instruction is a registered typed operation, includi
 arithmetic, internal storage, closure pointers and runtime byte accesses. There is no
 `raw` instruction or instruction-text builder. Module declarations, constants and ABI
 wrappers are serialized by the LLVM backend. This completes instruction coverage for the
-LLVM backend. An experimental [WebAssembly backend](../wasm/README.md) compiles a program from
+LLVM backend. A [WebAssembly backend](../wasm/README.md) compiles a program from
 its finalized typed IR or its module [text](#text-form), refusing by name what it does not
 lower yet, and dynamic `Any` values are a [prototype](dynamic-any.md) that a module opts in to.
 
