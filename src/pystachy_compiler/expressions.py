@@ -1115,9 +1115,21 @@ def gen_scalar_read_value(self, n: Node) -> bool:
         if len(n.kids) != 2 or n.kids[0].kind != "name":
             return False
         callee = n.kids[0].s
+        if callee == "len":
+            # The length of a builtin sequence, set or dict, a plain name or plain field: its
+            # operation is the builtin's, decided by the static type (builtin_bases), and runs
+            # no code of the program
+            return callee not in self.assigned and callee not in self.aliases and callee not in self.fglobals and callee not in self.gtypes and not self.bound(callee) and self.sized_receiver(n.kids[1])
         return callee in ["int", "float", "bool"] and callee not in self.assigned and callee not in self.aliases and callee not in self.fglobals and callee not in self.gtypes and not self.bound(callee) and self.scalar_read_value(n.kids[1])
     allowed = (k == "binop" and n.s in ["+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^"]) or (k == "unary" and n.s in ["+", "-", "~", "not"])
     return allowed and all(self.scalar_read_value(x) for x in n.kids)
+
+
+def gen_sized_receiver(self, n: Node) -> bool:
+    # is n a plain name or plain field (scalar_receiver) of a str, bytes, list, dict, set or tuple,
+    # whose len() runs no code of the program
+    t = self.scalar_receiver(n)
+    return t == "str" or t == "bytes" or is_list(t) or is_dict(t) or is_set(t) or is_tuple(t)
 
 
 def gen_scalar_read_index(self, n: Node) -> bool:

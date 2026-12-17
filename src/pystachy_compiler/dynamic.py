@@ -2352,11 +2352,7 @@ def gen_lazy_value(self, e: Node) -> bool:
         return (t == "bytes" or t == "str" or is_list(t)) and self.scalar_read_index(e.kids[1])
     if k == "call" and self.proven_call(e):
         return True
-    if k == "call" and len(e.kids) == 2 and e.kids[0].kind == "name" and e.kids[0].s == "len" and e.kids[1].kind == "name":
-        callee = "len"
-        t = self.qtype(e.kids[1].s)
-        return (t == "str" or t == "bytes" or is_list(t) or is_dict(t) or is_set(t) or is_tuple(t)) and callee not in self.assigned and callee not in self.aliases and callee not in self.fglobals and callee not in self.gtypes and not self.bound(callee)
-    return self.lazy_test(e)
+    return self.lazy_test(e)  # (also len() of a builtin's plain name or field: scalar_read_value)
 
 
 def gen_proven_call(self, e: Node) -> bool:

@@ -1096,6 +1096,7 @@ from src.pystachy_compiler.expressions import (
     gen_plain_field as expressions_plain_field,
     gen_class_field as expressions_class_field,
     gen_scalar_receiver as expressions_scalar_receiver,
+    gen_sized_receiver as expressions_sized_receiver,
     gen_seq_index as expressions_seq_index,
     gen_fmt_error as expressions_fmt_error,
     gen_fmt_raise as expressions_fmt_raise,
@@ -5489,6 +5490,9 @@ class Gen:
 
     def scalar_receiver(self, n: Node) -> str:
         return expressions_scalar_receiver(self, n)
+
+    def sized_receiver(self, n: Node) -> bool:
+        return expressions_sized_receiver(self, n)
 
     def seq_index(self, n: Node, msg: str, recv: Val | None=None, recvnone: str='') -> Val:
         return expressions_seq_index(self, n, msg, recv, recvnone)
