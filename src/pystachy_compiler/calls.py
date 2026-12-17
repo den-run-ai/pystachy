@@ -57,6 +57,13 @@ from src.pystachy_compiler.utils import (
 )
 
 
+def unreached(want: str) -> Val:
+    # the value of a call that never returns, after its unreachable: of the type its context
+    # expects (return fail("bad") in a function returning int), else None. A promoting int is an
+    # aggregate, so its placeholder cannot be null
+    t = want if want != "" and "?" not in want else "None"
+    return Val("undef" if t == BIG else "0" if t == "int" else fbits("0.0") if t == "float" else "false" if t == "bool" else "null", t)
+
 def call_shadowed_builtin(self, n: Node, base: str, bad: str, want: str, resultsoft: bool) -> Val:
     # Preserve the original call shape even for unannotated functions. Capture
     # the callee before any argument can rebind the name, then evaluate each
@@ -1896,7 +1903,10 @@ def gen_virtual_call(self, f: FnInfo, pre: list[Val], args: list[Node], want: st
         self.incoming(ph, r.v, self.convedge)
     self.place(end)
     if len(vals) == 0:
+        # no override returns: as a direct call of one that never returns (call_fn), so that
+        # return o.fail() joins nothing into what its function returns
         self.unreachable()
+        return unreached(want)
     result = Val("null", "None") if t == "None" else Val(self.phi(ph), t)
     if self.idhere() and numeric_identity(t):
         identity = Ins("phi", "dyn", "")
@@ -2326,9 +2336,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         # type its context expects (return fail("bad") in a function returning int)
         self.add(c)
         self.unreachable()
-        t = want if want != "" and "?" not in want else "None"
-        # A promoting int is an aggregate, so the unreachable placeholder cannot be null.
-        return Val("undef" if t == BIG else "0" if t == "int" else fbits("0.0") if t == "float" else "false" if t == "bool" else "null", t)
+        return unreached(want)
     if f.ret == "None":
         self.add(c)
         v = Val("null", "None")
