@@ -81,6 +81,9 @@ NOT_RESET = {
 # admission ran again in place (program.py's gen_admit_program): both are the attempt's (attempt_gen, prepare).
 # selectors is the driver's record of templates keyed by literal arguments: every pass reads it, and
 # only an error that would end the compilation extends it (gen_err, NeedSelectors).
+# weakcls and idseen say what makes a local's object's lifetime observable (weakly referenced
+# classes, an id() of an Any value), which keep_bindings reads once every function is built: any
+# compile adds to them, dry() too, and an entry a speculative pass adds only keeps more bindings.
 PROGRAM = """
     pipeline normal normalizing normalfact classes tmpl compiling utags specdone funcs aliases imports fglobals mvars gtypes globs gcroots
     consts fieldnames bconsts tconsts tconstdata lconsts strs bstrs strvals vnodes cmexit rtfns opfxs source_lines fns fll callsites summaries xcls xvals
@@ -96,6 +99,7 @@ PROGRAM = """
     tparams
     pep695 taliases recursive reflrecs reflstores refllate refltexts rtdatas dyntypes dynclasses
     dynfns dynkeys dynlines dynsig dynfuncs dynfnt dynboxes dynwide dynrets dynrline dynseen gidbox
+    weakcls idseen
     genplain rdpass
     genargs genreads earlycopies sentinelglobals globvalues globowners globalts pseq pcall pstamps plogk plogv pdry
     implicitgen iterabc clsany clsused clsbodies clsannfiles clsann bsubn bsub
