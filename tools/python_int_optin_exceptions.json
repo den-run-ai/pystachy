@@ -1061,7 +1061,7 @@
       "case": "tests/programs/inference/recursive_alias_order.py",
       "mode": "jit",
       "category": "unsupported-storage",
-      "diagnostic": "tests/programs/inference/recursive_alias_order.py:7: error: expected !int in a closed union is not supported (use scalar, list/dict or native class/file types), got int",
+      "diagnostic": "tests/programs/inference/recursive_alias_order.py:13: error: expected !int in a closed union is not supported (use scalar, list/dict or native class/file types), got int",
       "reason": "Arithmetic on a closed value union joins a promoting int result with its float result in a closed union; only scalar int-or-None promotion is supported.",
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     },
@@ -1069,7 +1069,7 @@
       "case": "tests/programs/inference/recursive_alias_order.py",
       "mode": "aot",
       "category": "unsupported-storage",
-      "diagnostic": "tests/programs/inference/recursive_alias_order.py:7: error: expected !int in a closed union is not supported (use scalar, list/dict or native class/file types), got int",
+      "diagnostic": "tests/programs/inference/recursive_alias_order.py:13: error: expected !int in a closed union is not supported (use scalar, list/dict or native class/file types), got int",
       "reason": "Arithmetic on a closed value union joins a promoting int result with its float result in a closed union; only scalar int-or-None promotion is supported.",
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     },
