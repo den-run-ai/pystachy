@@ -86,9 +86,12 @@ distinct cyclic structures eventually raise `RecursionError`. `repr()` uses
 cycle markers. Runtime representation and comparison follow at most 512
 recursive alias edges before raising `RecursionError`; the edges are counted
 independently of the JSON codec's bound on nesting, and other reprs (a
-class's own `__repr__`, say) remain limited by the recursion limit and the native stack's floor. Ordering
-two values that may both be lists requires narrowing, and so does `==` on a union that holds a
-recursive alias beside members holding objects or sets. These are bounded
+class's own `__repr__`, say) remain limited by the recursion limit and the native stack's floor.
+Orderings of parsed values, and `min()`, `max()`, `sorted()` and `sum()` over a sequence or
+generator of them, need no narrowing: numbers
+compare by value, strs and lists as they order, and any other pair raises CPython's `TypeError`
+([cases](../tests/programs/inference/recursive_alias_order.py)). `==` on a union that holds a
+recursive alias beside members holding objects or sets requires narrowing. These are bounded
 builtin-value operations, not general user-defined dynamic dispatch.
 
 Two recursive aliases with the same members are one type, so a program's own JSON

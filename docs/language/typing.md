@@ -886,10 +886,11 @@ or a str, raise CPython's error for arguments the selected type does not take.
 
 Narrowing is still needed for:
 
-- the ordering of two values that may both be lists, whose items are the union's;
+- orderings, and `min()`, `max()` and `sorted()` of the union's values, where the union holds
+  two list types, two dict types, or a member that is no number, str, list or dict;
 - `**`, bit operations and shifts;
-- `reversed()`, `str.join()` of a union value, and `sum()`, `min()`, `max()` and
-  `sorted()` of the union's values;
+- `reversed()`, `str.join()` of a union value, and `sum()` of the union's values where no
+  member is a number;
 - `is` where both operands may hold a number or a str (`held is rows` is compiled for a list
   `rows`: a number or str is never that list);
 - methods of unions that hold two list types or two dict types, objects or tuples.

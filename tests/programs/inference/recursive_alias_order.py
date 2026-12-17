@@ -30,3 +30,18 @@ for row in rows:
         print(max(row[i] for i in range(len(row))))
     except (TypeError, ValueError) as e:
         print(type(e).__name__, e)
+for row in rows:
+    try:
+        print(min(row[i] for i in range(len(row))))
+    except (TypeError, ValueError) as e:
+        print(type(e).__name__, e)
+for row in rows:
+    try:
+        print(sorted([row[i] for i in range(len(row))]))
+    except TypeError as e:
+        print("TypeError", e)
+for p in pairs:
+    try:
+        print(p[0] <= p[1], p[0] > p[1])
+    except TypeError as e:
+        print("TypeError", e)
