@@ -9,9 +9,9 @@ from src.pystachy_compiler.generators import fresh_yield_context
 from src.pystachy_compiler.interfaces import IFACE_CALL, iface_special
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
-from src.pystachy_compiler.names import ENUMCLASSES, owner, short
+from src.pystachy_compiler.names import ENUMCLASSES, short
 from src.pystachy_compiler.reflection import VARS_USES, has_hook, hook_missing, hook_prop, hook_read, refl_attr_fields, refl_formatter
-from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, MODATTRS, OBJECTC, PYBUILTINS, RANGEC, RTPTR, STANDINS
+from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, MODATTRS, OBJECTC, PYBUILTINS, RANGEC, RTPTR
 from src.pystachy_compiler.structs import STRUCT_FNS
 from src.pystachy_compiler.syntax import Node, made_var, mk
 from src.pystachy_compiler.unions import ANNTYPES, ann_open, ann_returns, ann_site, ann_takes, field_value
@@ -20,6 +20,7 @@ from src.pystachy_compiler.utils import (
     is_clsval,
     clsof,
     lib_source,
+    lib_standin,
     opaque_class,
     atomic_dict,
     identity_abi,
@@ -56,6 +57,13 @@ from src.pystachy_compiler.utils import (
     unopt,
 )
 
+
+def unreached(want: str) -> Val:
+    # the value of a call that never returns, after its unreachable: of the type its context
+    # expects (return fail("bad") in a function returning int), else None. A promoting int is an
+    # aggregate, so its placeholder cannot be null
+    t = want if want != "" and "?" not in want else "None"
+    return Val("undef" if t == BIG else "0" if t == "int" else fbits("0.0") if t == "float" else "false" if t == "bool" else "null", t)
 
 def call_shadowed_builtin(self, n: Node, base: str, bad: str, want: str, resultsoft: bool) -> Val:
     # Preserve the original call shape even for unannotated functions. Capture
@@ -710,8 +718,10 @@ def gen_unbound_callback_code(self, cls: str, t: str, ft: str, captured: bool = 
     # binds to the object (a def's function, a closure, an unbound method) but whose bound call
     # does not compile (bound_callback_code is null: neg(*args: int) cannot take the object). Its
     # call raises NotImplementedError where the plain function would run unbound (#2073).
-    binds = (ft.startswith("fn[f:") and owner(ft[5:-1]) not in STANDINS) or ft.startswith("fn[c:") or ft.startswith("fn[u:")
-    if not binds or self.bound("NotImplementedError"):
+    binds = (ft.startswith("fn[f:") and not lib_standin(ft[5:-1], self.funcs, self.libdir)) or ft.startswith("fn[c:") or ft.startswith("fn[u:")
+    # (not where the program binds NotImplementedError where the adapter's raise would read it: a
+    # def, class or module-level variable. A local here is not in the adapter's scope)
+    if not binds or "NotImplementedError" in self.funcs or "NotImplementedError" in self.classes or "NotImplementedError" in self.mvars:
         return "null"
     # A closure needing its own env keeps it in a (receiver, closure) pair, as bound_callback_code
     # does: two closures of one factory bound to one object must not compare equal before the call
@@ -853,7 +863,7 @@ def gen_bound_callback_code(self, cls: str, t: str, ft: str, prefix: str, captur
     # Builtins and callbacks already bound to an object keep their original env.
     given = len(targs(t))  # receiver plus each argument of the Callable
     offset = 0
-    if ft.startswith("fn[f:") and owner(ft[5:-1]) not in STANDINS:
+    if ft.startswith("fn[f:") and not lib_standin(ft[5:-1], self.funcs, self.libdir):
         f = self.funcs[ft[5:-1]]
     elif ft.startswith("fn[c:"):
         c = self.closures[int(ft[5 : ft.find(":", 5)])]
@@ -1896,7 +1906,10 @@ def gen_virtual_call(self, f: FnInfo, pre: list[Val], args: list[Node], want: st
         self.incoming(ph, r.v, self.convedge)
     self.place(end)
     if len(vals) == 0:
+        # no override returns: as a direct call of one that never returns (call_fn), so that
+        # return o.fail() joins nothing into what its function returns
         self.unreachable()
+        return unreached(want)
     result = Val("null", "None") if t == "None" else Val(self.phi(ph), t)
     if self.idhere() and numeric_identity(t):
         identity = Ins("phi", "dyn", "")
@@ -2326,9 +2339,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         # type its context expects (return fail("bad") in a function returning int)
         self.add(c)
         self.unreachable()
-        t = want if want != "" and "?" not in want else "None"
-        # A promoting int is an aggregate, so the unreachable placeholder cannot be null.
-        return Val("undef" if t == BIG else "0" if t == "int" else fbits("0.0") if t == "float" else "false" if t == "bool" else "null", t)
+        return unreached(want)
     if f.ret == "None":
         self.add(c)
         v = Val("null", "None")
