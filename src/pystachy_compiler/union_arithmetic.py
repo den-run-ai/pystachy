@@ -123,17 +123,18 @@ def gen_unumeric_case(self, op: str, a: Val, b: Val, shown: str, unary: bool) ->
             r = self.inplace_subclasses(op, a, b)  # (one its subclass defines: statements.py)
             if r is not None:
                 return r
-            if self.bkind(a.t) != "" and ((is_list(self.bbase(a.t)) and (op == "+" or op == "*")) or (is_dict(self.bbase(a.t)) and op == "|")):
+            if self.bkind(a.t) != "" and ((is_list(self.bbase(a.t)) and (op == "+" or op == "*")) or (is_dict(self.bbase(a.t)) and op == "|" and dict_merged(self, self.bbase(a.t), b))):
                 # (an object of a class deriving from list or dict, without an in-place method of
                 # its own: list's or dict's changes its payload in place, below, and the variable
-                # keeps the object, as gen_inplace does for a variable of its class's type: #2110)
+                # keeps the object, as gen_inplace does for a variable of its class's type: #2110.
+                # A dict's only where its update reads b in place: dict_merged)
                 view = self.bview(a)
                 self.unumeric_case(op, Val(view.v, unopt(view.t)), b, shown, unary)  # (its tag's arm: not None)
                 return a
-        if not unary and shown == op + "=" and is_dict(a.t) and op == "|" and (is_dict(b.t) or (b.t in self.classes and is_dict(self.bbase(b.t)))):
+        if not unary and shown == op + "=" and is_dict(a.t) and op == "|" and dict_merged(self, a.t, b):
             # A union's dict on the left of |= changes in place, as a dict variable's does
             # (gen_inplace: dict.update), and stays the variable's value (#2119)
-            return self.inplace(op, a, self.vnode(b))
+            return self.inplace(op, a, self.vnode(b if is_dict(b.t) else self.bview(b)))
         if not unary and shown == op + "=" and is_list(a.t) and (op == "+" or op == "*"):
             # A union's list on the left of += or *= changes in place, as a list variable's
             # does (gen_inplace), and stays the variable's value: another reference to it sees
@@ -525,3 +526,12 @@ def gen_ucmp(self, op: str, a: Val, b: Val, nonnull: bool = False) -> Val:
         self.unreachable()  # (every member's comparison raises)
         return Val("false", "bool")
     return Val(self.phi(ph), "bool")
+
+
+def dict_merged(self, t: str, b: Val) -> bool:
+    # whether d |= b, of a dict of type t, is dict.update(b) changing d in place: b a dict of that
+    # type, or an object of a class deriving from it that leaves __iter__ to dict, whose entries
+    # CPython's dict_merge then reads directly (bview). Another b keeps d | b
+    if b.t == t:
+        return True
+    return self.bkind(b.t) != "" and self.bbase(b.t) == t and "__iter__" not in self.classes[b.t].methods
