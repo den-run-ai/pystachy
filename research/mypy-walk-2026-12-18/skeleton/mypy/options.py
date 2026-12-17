@@ -407,7 +407,7 @@ class Options:
         self.allow_empty_bodies = False
         # Used to transform source code before parsing if not None
         # TODO: Make the type precise (AnyStr -> AnyStr)
-        self.transform_source: Callable[[str], str] | None = None
+        self.transform_source: Callable[[Any], Any] | None = None
         # Print full path to each file in the report.
         self.show_absolute_path: bool = False
         # Install missing stub packages if True
