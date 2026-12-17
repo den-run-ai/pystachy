@@ -11,7 +11,7 @@ from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, short
 from src.pystachy_compiler.reflection import VARS_USES, has_hook, hook_missing, hook_prop, hook_read, refl_attr_fields, refl_formatter
-from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, MODATTRS, OBJECTC, PYBUILTINS, RANGEC, RTPTR, builtin_standin
+from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, MODATTRS, OBJECTC, PYBUILTINS, RANGEC, RTPTR
 from src.pystachy_compiler.structs import STRUCT_FNS
 from src.pystachy_compiler.syntax import Node, made_var, mk
 from src.pystachy_compiler.unions import ANNTYPES, ann_open, ann_returns, ann_site, ann_takes, field_value
@@ -20,6 +20,7 @@ from src.pystachy_compiler.utils import (
     is_clsval,
     clsof,
     lib_source,
+    lib_standin,
     opaque_class,
     atomic_dict,
     identity_abi,
@@ -710,7 +711,7 @@ def gen_unbound_callback_code(self, cls: str, t: str, ft: str, captured: bool = 
     # binds to the object (a def's function, a closure, an unbound method) but whose bound call
     # does not compile (bound_callback_code is null: neg(*args: int) cannot take the object). Its
     # call raises NotImplementedError where the plain function would run unbound (#2073).
-    binds = (ft.startswith("fn[f:") and not builtin_standin(ft[5:-1])) or ft.startswith("fn[c:") or ft.startswith("fn[u:")
+    binds = (ft.startswith("fn[f:") and not lib_standin(ft[5:-1], self.funcs, self.libdir)) or ft.startswith("fn[c:") or ft.startswith("fn[u:")
     if not binds or self.bound("NotImplementedError"):
         return "null"
     # A closure needing its own env keeps it in a (receiver, closure) pair, as bound_callback_code
@@ -853,7 +854,7 @@ def gen_bound_callback_code(self, cls: str, t: str, ft: str, prefix: str, captur
     # Builtins and callbacks already bound to an object keep their original env.
     given = len(targs(t))  # receiver plus each argument of the Callable
     offset = 0
-    if ft.startswith("fn[f:") and not builtin_standin(ft[5:-1]):
+    if ft.startswith("fn[f:") and not lib_standin(ft[5:-1], self.funcs, self.libdir):
         f = self.funcs[ft[5:-1]]
     elif ft.startswith("fn[c:"):
         c = self.closures[int(ft[5 : ft.find(":", 5)])]

@@ -2080,7 +2080,8 @@ attribute holds (`size = len`) is read as itself, as in CPython, and so is a fun
 module that `lib/` stands in for a C module (`dec = codecs.utf_8_decode`), CPython's builtin,
 and one of `lib/` whose CPython counterpart is a builtin or a class (`step = operator.add`,
 `locate = bisect.bisect_left`): `NOBIND` in `specs.py` lists them, checked against CPython by
-`tools/test_nobind.py`.
+`tools/test_nobind.py`. A program's own module of such a name (a `heapq.py` found before `lib/`'s)
+defines Python functions, which bind as in CPython.
 
 CPython binds Python functions and lambdas to the object as methods. Pystachy rejects
 that read for inferred function attributes and for a known Python function or lambda

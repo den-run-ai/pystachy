@@ -55,7 +55,6 @@ from src.pystachy_compiler.specs import (
     VTUPLE_ITEMS,
     exc_derives,
     is_excname,
-    builtin_standin,
 )
 from src.pystachy_compiler.syntax import Node, has_kind, has_value_return, mentions, mk, other_return, put_kid, put_kids, put_kind, put_s
 from src.pystachy_compiler.unions import ANNTYPES, ann_site, field_home
@@ -65,6 +64,7 @@ from src.pystachy_compiler.utils import (
     clsof,
     opaque_class,
     lib_source,
+    lib_standin,
     clone,
     elem,
     empty_display,
@@ -3847,8 +3847,8 @@ def gen_glue_field(self, o: Val, name: str) -> None:
         tshown = TYPEMODS[ci.mod] + "." + short(ci.name) if TYPEMODS.get(ci.mod, "builtins") != "builtins" else short(ci.name)
         self.err(f"'{tshown}' object has no attribute '{name}'")
 
-def binds_receiver(t: str) -> bool:
-    return (t.startswith("fn[f:") and not builtin_standin(t[5:-1])) or t.startswith("fn[c:") or t.startswith("fn[u:")
+def binds_receiver(self, t: str) -> bool:
+    return (t.startswith("fn[f:") and not lib_standin(t[5:-1], self.funcs, self.libdir)) or t.startswith("fn[c:") or t.startswith("fn[u:")
 
 
 def gen_callback_source(self, ci: ClassInfo, field: str) -> tuple[str, str]:
@@ -3907,7 +3907,8 @@ def gen_fn_attr_read(self, o: Val, name: str) -> None:
     # is not supported. A builtin function (fn[b:...]) or a bound method that a class attribute
     # holds is read as itself through an object, as in CPython, and so is a function of a
     # stand-in for a C module (STANDINS: encodings.utf_8's _buffer_decode = codecs.utf_8_decode)
-    # or one of NOBIND (operator.add), which are CPython's builtins (builtin_standin)
+    # or one of NOBIND (operator.add), which are CPython's builtins (lib_standin: those of lib/, not of
+    # a program's own module of that name)
     ci = self.classes[o.t]
     if name not in ci.fdefault:
         return
@@ -3953,8 +3954,8 @@ def default_binds(self, ci: ClassInfo, name: str) -> bool:
         # Instance assignments shadow the descriptor (instance_callback). Objects of a class
         # whose function replaces a base's hold it bound to them where the binding compiles.
         source, _ = self.callback_source(ci, name)
-        return (source == "lambda" or binds_receiver(source)) and not self.set_elsewhere(ci, name) and not (self.class_override(ci, name) and self.instance_bound(ci, name))
-    return binds_receiver(t)
+        return (source == "lambda" or binds_receiver(self, source)) and not self.set_elsewhere(ci, name) and not (self.class_override(ci, name) and self.instance_bound(ci, name))
+    return binds_receiver(self, t)
 
 
 def gen_fgep(self, o: Val, i: int) -> str:
