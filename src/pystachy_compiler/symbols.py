@@ -295,8 +295,9 @@ def method_alias(ci: ClassInfo, body: list[Node], d: Node) -> bool:
     # instance method that is no property, accessor, __init__ or __new__, to a name the body has
     # not bound yet and that no __slots__ of it lists (CPython's ValueError where it creates the
     # class); else a class attribute, as before. Where a statement between def m and d names m
-    # other than as another such alias, or one after d names name other than as the source of
-    # one, it may bind it (m = 42; name = m): not an alias either
+    # other than as another such alias, one before d names name (name = 42 there, a field the
+    # class would keep), or one after d names name other than as the source of one, it may bind
+    # it (m = 42; name = m): not an alias either
     if d.kind != "assign" or len(d.kids) != 2 or d.kids[0].kind != "name" or d.kids[1].kind != "name":
         return False
     name = d.kids[0].s
@@ -317,6 +318,9 @@ def method_alias(ci: ClassInfo, body: list[Node], d: Node) -> bool:
         return False
     for i in range(at + 1, end):
         if names(body[i], src) and not plain_alias(body[i], src):
+            return False
+    for i in range(end):
+        if names(body[i], name):
             return False
     for i in range(end + 1, len(body)):
         if names(body[i], name) and not plain_alias(body[i], name):

@@ -314,8 +314,8 @@ def gen_specialize(self, c: str, ts: list[str], given: dict[str, str], named: bo
         s.hook = t.hook
         if c in self.cnts:
             self.dc_methods(s)  # (its __repr__)
-        for f in s.methods.values():
-            self.check_special(f)
+        for k in s.methods:
+            self.check_special(s.methods[k], k)
         self.fl_fields(s)
         if self.dyn_policy(s.node.line):
             comparison_properties(s)
@@ -565,8 +565,8 @@ def gen_member_spec(self, p: str, m: str) -> str:
                 s.methods[g.name] = g
         self.inherit(s)
         s.hook = t.hook
-        for f in s.methods.values():
-            self.check_special(f)
+        for k in s.methods:
+            self.check_special(s.methods[k], k)
         self.fl_fields(s)
         if self.dyn_policy(s.node.line):
             comparison_properties(s)
@@ -1321,9 +1321,12 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
     self.lenient = False
     self.function(g, g.node.kids[2].kids)
     self.restore(fr)
-    ret = SPECIAL[f.name][SPECIAL[f.name].find(":") + 1 :] if f.cls != "" and f.name in SPECIAL and not raw_hint else ""
-    if ret != "" and g.ret != ret and not ((f.name == "__len__" or f.name == "__hash__") and g.ret == "bool") and not (ret == "int" and g.ret == BIG):
-        self.err(f"{f.name} must return {ret}, and {shown(f.cls)}.{f.name}() returns {typestr(g.ret)}")
+    # (under each name its class gives it: name = f in the class body asks of it what a def name
+    # would, method_alias)
+    for k in [f.name] + ([n for n in self.classes[f.cls].methods if n != f.name and self.classes[f.cls].methods[n] is f] if f.cls in self.classes else []):
+        ret = SPECIAL[k][SPECIAL[k].find(":") + 1 :] if f.cls != "" and k in SPECIAL and not raw_hint else ""
+        if ret != "" and g.ret != ret and not ((k == "__len__" or k == "__hash__") and g.ret == "bool") and not (ret == "int" and g.ret == BIG):
+            self.err(f"{k} must return {ret}, and {shown(f.cls)}.{f.name}() returns {typestr(g.ret)}")
     self.making.pop()
     self.template_bytes -= size
     self.set_lastikey(f, key)

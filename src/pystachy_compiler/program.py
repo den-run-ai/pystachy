@@ -3101,8 +3101,8 @@ def gen_prep_declare(self, mods: list[Mod], tvdefs: list[Node]) -> list[list[Nod
             comparison_properties(ci)
         self.selfcls = ""
         ci.bad = ci.bad if ci.bad != "" else ci.hook  # (after the problems declare_fields finds, see hoist_class)
-        for f in ci.methods.values():
-            self.check_special(f)
+        for k in ci.methods:
+            self.check_special(ci.methods[k], k)  # (under each name the class gives it: method_alias)
     comparison_storage(self)
     for m in mods:
         self.cvar_stores(m.body.kids)

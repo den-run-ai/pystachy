@@ -205,36 +205,42 @@ def gen_hash_helper(self, c: str) -> None:
     self.function(f, [mk("return", "", line, [mk("call", "", line, [mk("name", "__pys_hash", line, []), a])])])
     self.lenient = False
 
-def gen_check_special(self, f: FnInfo) -> None:
+def gen_check_special(self, f: FnInfo, name: str) -> None:
     # the special methods Pystachy calls implicitly must have the shape it relies on; in an
     # imported module's class, a wrong one is an error where the method is called, as is a
-    # method whose declaration failed (f.bad: its types are placeholders)
-    if (f.name == "__pow__" or f.name == "__ipow__") and f.bad == "" and f.npos < 1:
+    # method whose declaration failed (f.bad: its types are placeholders). name is the class's
+    # methods key for f: its own name, x.setter for its property's accessor (as its own), or
+    # another name, of name = m in the class body (method_alias), which asks the same of m as a
+    # def name would (__len__ = size: size must return an int)
+    name = f.name if "." in name else name
+    alias = f" ({name} = {f.name})" if name != f.name else ""
+    if (name == "__pow__" or name == "__ipow__") and f.bad == "" and f.npos < 1:
         # Power uses normal argument binding after its prebound receiver, including
         # *args exponents. A variadic receiver cannot take that prebound self.
         self.line = f.node.line
-        f.bad = f"{f.name} must take self as a positional argument"
+        f.bad = f"{name} must take self as a positional argument{alias}"
         if self.classes[f.cls].mod == "":
             self.err(f.bad)
-    if f.name not in SPECIAL or f.bad != "":
+    if name not in SPECIAL or f.bad != "":
         return
     self.line = f.node.line
-    spec = SPECIAL[f.name]
+    spec = SPECIAL[name]
     n = int(spec[: spec.find(":")])
     ret = spec[spec.find(":") + 1 :]
     if len(f.params) != n or f.vararg >= 0 or f.kwarg >= 0:
         # (an operator passes its operand by position: a template's *args would not take it)
-        f.bad = f"{f.name} must take {n - 1} argument{'s' if n != 2 else ''} besides self"
+        f.bad = f"{name} must take {n - 1} argument{'s' if n != 2 else ''} besides self"
     elif f.generic:
         pass  # (a template: each instance's return type is checked where it is compiled, see instance)
-    elif f.name == "__bool__" and f.ret != "bool":
+    elif name == "__bool__" and f.ret != "bool":
         f.bad = f"__bool__ should return bool, returned {tname(f.ret)}"  # (CPython's TypeError)
-    elif ret != "" and f.ret != ret and not ((f.name == "__len__" or f.name == "__hash__") and f.ret == "bool") and not (ret == "int" and f.ret == BIG):
+    elif ret != "" and f.ret != ret and not ((name == "__len__" or name == "__hash__") and f.ret == "bool") and not (ret == "int" and f.ret == BIG):
         # (a bool is an int to len() and hash(); a promoting int, of a module that opts in, is one
         # that they take as CPython does: big_len, big_hashed)
-        f.bad = f"{f.name} must return {ret}"
-    elif f.name == "__format__" and f.ptypes[1] != "str":
+        f.bad = f"{name} must return {ret}"
+    elif name == "__format__" and f.ptypes[1] != "str":
         f.bad = "__format__ takes the format spec as a str"
+    f.bad += alias if f.bad != "" else ""
     if f.bad != "" and self.classes[f.cls].mod == "":
         self.err(f.bad)
 
