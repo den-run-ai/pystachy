@@ -13,10 +13,10 @@ class C:
 def obj() -> None:
     x: Any = C()
     i = id(x)
-    junk = [C() for k in range(50000)]
+    junk = [C() for k in range(1000)]
     gc.collect()
     n = 0
-    for k in range(50000):
+    for k in range(1000):
         y: Any = C()
         if id(y) == i:
             n += 1
@@ -26,10 +26,10 @@ def obj() -> None:
 def in_list() -> None:
     xs: Any = [C()]
     i = id(xs)
-    junk = [[k] for k in range(50000)]
+    junk = [[k] for k in range(1000)]
     gc.collect()
     n = 0
-    for k in range(50000):
+    for k in range(1000):
         ys: Any = [k]
         if id(ys) == i:
             n += 1

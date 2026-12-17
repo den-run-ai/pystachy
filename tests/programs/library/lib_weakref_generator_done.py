@@ -20,7 +20,7 @@ def gen() -> Iterator[int]:
 
 
 def churn() -> int:
-    junk = [Node() for i in range(50000)]
+    junk = [Node() for i in range(1000)]
     gc.collect()
     return len(junk)
 

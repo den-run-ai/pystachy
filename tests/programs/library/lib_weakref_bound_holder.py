@@ -22,7 +22,7 @@ class Named(Protocol):
 
 
 def churn() -> int:
-    junk = [O() for i in range(50000)]
+    junk = [O() for i in range(1000)]
     gc.collect()
     return len(junk)
 

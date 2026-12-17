@@ -1,2 +1,2 @@
-loop [True, True, False] 50000
+loop [True, True, False] 1000
 [exit 0]

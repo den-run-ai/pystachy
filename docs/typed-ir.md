@@ -1241,7 +1241,8 @@ names that `del` or an `except ... as` clause's end unbinds). It runs in
 no label is renumbered; `PYSTACHY_IRCHECK` verifies each function it changes. LLVM
 lowers `keep` to an empty `asm sideeffect` that reads the value, which keeps it in a
 register or stack slot the collector scans, and on the LLVM Wasm route in a local that
-`spill_roots.py` stores at each collecting call. The direct Wasm backend emits nothing
+`spill_roots.py` stores at each collecting call (`wasm32_ir.py` gives the asm a `local.get`
+of it, which an empty asm would not emit). The direct Wasm backend emits nothing
 for it and counts it as a use, so its typed-IR liveness keeps the value in the frame of
 each collecting call before the return; an op is needed for that, which a keep added
 only at LLVM lowering would not give.

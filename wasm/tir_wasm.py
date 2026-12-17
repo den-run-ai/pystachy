@@ -1359,6 +1359,21 @@ def generator_spills(fn: Func, labels: dict[str, int]) -> dict[str, list[Operand
     return spills
 
 
+def clear_generator_slots(block: Block, fn: Func) -> None:
+    # A finished generator's frame holds none of its locals, as CPython's finished frame holds
+    # none: the generator object may stay bound (a caller keeps its local to its return, #2148)
+    # while the objects its locals held are collected. Nothing reads a slot once the state is
+    # GENDONE.
+    for slot in fn.slots:
+        frame_store(block, slot, Operand("int", "0"))
+        if fn.slots[slot] == BIG:
+            hi = f"%wasm.clear.{block.label}.{slot[1:]}"
+            addr = frame_inst("mach.addr", [Operand("%ptr", slot), Operand("int", "1")], hi, "%ptr")
+            addr.fields["element"] = "int"
+            block.code.append(addr)
+            frame_store(block, hi, Operand("int", "0"))
+
+
 def save_generator_position(block: Block, saved: list[Operand], words: dict[str, int], position: int) -> None:
     for value in saved:
         address = "%wasm.spill." + value.v
@@ -1562,6 +1577,7 @@ def split_generator(fn: Func, resume: Func, target_slot: str, m: Module) -> Func
                     frame_store(out, "%wasm.return", Operand("dyn", "@pys_dyn_none_box"))
                 if len(i.args) == 2:
                     frame_store(out, "%wasm.return.hi", i.args[1])
+                clear_generator_slots(out, fn)
                 frame_store(out, "%wasm.state", Operand("int", str(GENDONE)))
                 out.code.append(frame_inst("ret", []))
             elif i.op == "gen.promise" and not i.args:
