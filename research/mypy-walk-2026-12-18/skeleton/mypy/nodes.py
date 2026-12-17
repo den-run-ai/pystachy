@@ -1531,7 +1531,7 @@ class Var(SymbolNode):
 
     def __repr__(self) -> str:
         name = self.fullname or self.name
-        return f"<Var {name!r} at {hex(id(self))}>"
+        return f"<Var {name!r} at 0x0>"
 
     def accept(self, visitor: NodeVisitor[T]) -> T:
         return visitor.visit_var(self)
