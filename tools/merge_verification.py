@@ -67,7 +67,10 @@ HOSTED_IR_SHARDS = 2
 # which no target changes (the compiler's PLATFORM is the system, and both are little-endian Linux):
 # the groups run on x86-64 alone, and an aarch64 merge requires the rest (X86_ONLY_GROUPS). A PR's
 # opt-in group runs backout-0 alone on the PR sample, which holds the PR's new and changed cases, so
-# that state a change adds to the compiler is taken back with the rest before it merges
+# that state a change adds to the compiler is taken back with the rest before it merges. Each step also
+# runs tools/inference_restarts.py --oracle on its cases: every case that restarts must compile once
+# from the facts its last attempt compiled with to the same IR, or be rejected so with the same
+# messages, its IR checked; a whole shard of the corpus holds some that restart
 BACKOUT_SHARDS = 8
 BACKOUT_STEPS = tuple(f"backout-{index}" for index in range(BACKOUT_SHARDS))
 BACKOUT_MODES = ("bodies", "admit", "decl")
@@ -104,6 +107,14 @@ def validate_backout_step(step, sources, label, selection=None):
                 integer(counts.get("same"), f"{label}.{mode}.same") != cases):
             raise ValueError(f"{label}: {mode}: every one of the shard's {cases} cases must compile the same")
         integer(counts.get("backouts"), f"{label}.{mode}.backouts")
+    oracle = step.get("oracle")
+    if not isinstance(oracle, dict) or integer(oracle.get("programs"), f"{label}.oracle.programs") != cases:
+        raise ValueError(f"{label}: expected the restart oracle on the shard's {cases} cases")
+    restarted = integer(oracle.get("restarted"), f"{label}.oracle.restarted", 0 if selection is not None else 1)
+    integer(oracle.get("rejected"), f"{label}.oracle.rejected")
+    if (integer(oracle.get("same"), f"{label}.oracle.same") != restarted or
+            integer(oracle.get("unfinished"), f"{label}.oracle.unfinished") != 0):
+        raise ValueError(f"{label}: every case that restarts must compile once from its final facts as its attempts did")
 
 
 def hosted_ir_cases(corpus_cases, index):
