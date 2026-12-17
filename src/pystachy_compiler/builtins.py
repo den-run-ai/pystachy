@@ -58,7 +58,8 @@ from src.pystachy_compiler.specs import (
     VERSIONINFO,
     VTUPLE_ITEMS,
 )
-from src.pystachy_compiler.syntax import Node, made_var, mk
+from src.pystachy_compiler.analysis import walrus_names
+from src.pystachy_compiler.syntax import Node, made_var, mentions, mk
 from src.pystachy_compiler.variables import inferred_container_item
 from src.pystachy_compiler.utils import (
     is_clsval,
@@ -560,9 +561,9 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         for a in args:
             if a.kind == "kw" or a.kind == "dstar":
                 self.err("range() takes no keyword arguments")
-        vs = self.range_args(args)
+        rvs = self.range_vals(args)
         o = self.new_obj(RANGEC)
-        self.call_fn(self.classes[RANGEC].methods["__init__"], [o], [self.vnode(Val(x, "int")) for x in vs], direct=True)
+        self.call_fn(self.classes[RANGEC].methods["__init__"], [o], [self.vnode(x) for x in rvs], direct=True)
         return o
     if name == "complex" and COMPLEXC in self.classes:
         return self.complex_new(args)
@@ -3251,6 +3252,15 @@ def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> 
         if om.t != "":
             return om
     if is_list(o.t) and elem(o.t) == "int" and int_lists() and m in ["pop", "append", "insert", "index", "count", "remove"]:
+        bound: dict[str, bool] = {}
+        for a in args:
+            walrus_names(a, bound)
+        fresh = [nm for nm in bound if nm not in self.ltype and not (self.is_global(nm) and nm in self.gtypes)]
+        if len(fresh) > 0 and all([a.kind not in ["kw", "starred", "dstar"] for a in args]) and any([mentions(a, fresh) for a in args]):
+            # (an argument reads a name that a := of the arguments binds, which big_list_method's
+            # dry runs do not bind: the arguments are compiled first, in order, and their values
+            # decide, #1381)
+            return self.bmethod(o, m, [self.vnode(self.expr(a, "")) for a in args], first)
         lm = self.big_list_method(o, m, args)  # (items past 64 bits: bigints.py)
         if lm.t != "":
             return lm

@@ -698,7 +698,11 @@ sampled; the normal native suite is not. PR reports explicitly identify the
 The opt-in worker also runs `backout-0`: [`compiler_state_backout.py --all`](../tools/compiler_state_backout.py)
 on the selected cases, which hold the PR's new and changed tests. Compiler state that a change adds must
 be backed out with the rest before the change merges; the gate requires exactly the selected cases,
-each compiling the same in every mode. Full runs still check the whole corpus in eight groups.
+each compiling the same in every mode. The same step runs the restart oracle,
+[`inference_restarts.py --oracle`](../tools/inference_restarts.py), on those cases: each that restarts
+must compile in one attempt from the facts its last attempt compiled with, to the same IR, or be
+rejected so with the same status and messages, with `PYSTACHY_IRCHECK=1`.
+Full runs still check the whole corpus in eight groups.
 
 The two JIT/variant workers reuse the same verified bootstrap as the verification groups.
 Every consumer checks source bytes, commit, architecture, toolchain,
@@ -746,7 +750,7 @@ benchmark correctness, and Lint checks CPython port preservation. The full group
 | `python-free-0`, `python-free-1`, `python-free-2`, `python-free-3` | Rebuild with no Python on `PATH`; four disjoint quarters of the suite with that compiler. |
 | `ubsan-0`, `ubsan-1`, `ubsan-2`, `ubsan-3`, `ubsan-4` | Sanitized compiler/runtime; five disjoint fifths of the JIT/AOT suite. |
 | `gc-self` | Collector-stressed self-compilation and identical-IR check. |
-| `gc-ir-0`, `gc-ir-1`, `gc-ir-2` | Three disjoint thirds of the corpus: the compiler collecting every 1,000 allocations gives stage 2's IR, messages and exit status for every case and stage 2's `check` results. Each third also compares `runtime.py`. |
+| `gc-ir-0`, `gc-ir-1`, `gc-ir-2` | Three disjoint thirds of the corpus: the compiler collecting every 1,000 allocations gives stage 2's IR, messages and exit status for every case and stage 2's `check` results. Each third also compares `runtime.py`. The x86-64 `gc-ir-0` and `gc-ir-1` jobs then each check a third of the Lean corpus. |
 | `gc-jit-0`, `gc-jit-1` | Two disjoint halves of the JIT suite with program GC stress, one case in 16 of each half with the compiler stressed too. Execution uses its own weighted partition, independently of the identity thirds. The x86-64 `gc-jit-0` job then runs runtime ABI, cache, GC and generated-code ASan controls. |
 | `gc-aot-0`, `gc-aot-1`, `gc-aot-2` | Three disjoint thirds of the AOT suite with program GC stress, one case in 16 of each third with the compiler stressed too. |
 | `dynany-optin-0` through `dynany-optin-2` | Three disjoint thirds of `tests/programs/`, opted into dynamic `Any`, compared with a fresh pinned-CPython oracle in JIT and AOT. |
@@ -755,7 +759,7 @@ benchmark correctness, and Lint checks CPython port preservation. The full group
 | `contracts` | Runtime, IR, library and resource-bound checks, including 540 seeded dynamic-`Any` cases (90 typed/Any pairs) in JIT/AOT, normally and with program GC stress; independent steps run side by side. |
 | `benchmarks` | Benchmark correctness/timings, real example CLI parity, JSON repair process cases and agent loopback HTTP; extended correctness checks reuse the verified compiler. |
 | `scaling` | Every compiler-scaling shape, in two steps, shapes measured side by side; then native thread-stack controls and, on x86-64, the bounded Lean null/union proofs. |
-| `backout-0` through `backout-7` | Each checks an eighth of the corpus with [`compiler_state_backout.py --all`](../tools/compiler_state_backout.py): backing out compiler state must leave every compile unchanged. x86-64 only, since they compare the hosted frontend, which no target changes. A PR runs `backout-0` on its selected cases instead, in the opt-in worker. |
+| `backout-0` through `backout-7` | Each checks an eighth of the corpus with [`compiler_state_backout.py --all`](../tools/compiler_state_backout.py): backing out compiler state must leave every compile unchanged. Each also runs the restart oracle ([`inference_restarts.py --oracle`](../tools/inference_restarts.py)) on its cases: every case that restarts compiles once from its final facts as its attempts did, and a shard holds at least one. x86-64 only, since they compare the hosted frontend, which no target changes. A PR runs `backout-0` on its selected cases instead, in the opt-in worker. |
 
 GC identity and JIT execution have separate job budgets. The aggregate still requires
 all three identity thirds and every execution shard; case selection and stress intervals
@@ -1147,12 +1151,14 @@ Lint and verification cache only the pinned release archive. `tools/setup_lean.p
 its SHA-256 on every restore, downloads a verified replacement for a missing or corrupt
 archive, and extracts a fresh toolchain. Compiled checkers and proof results are not cached.
 
-Complete Lean corpus sweeps run on main and manual CI. The x86-64 `gc-jit-1` group runs
-`make check-lean-corpus` in four workers after its verify group: the corpus tool's tests
+Complete Lean corpus sweeps run on main and manual CI. The x86-64 `gc-jit-1`, `gc-ir-0` and
+`gc-ir-1` groups each run a third of `make check-lean-corpus` (`--shard 0/3`, `1/3` and `2/3`,
+every third program of one sorted selection) in four workers after their verify groups: the
+corpus tool's tests
 (`tools/test_lean_corpus.py`), then each dynamic-`Any` test program compiled by
 the hosted compiler, failing unless Lean proves every dynamic payload read guarded
 and every [unchecked list read and dict entry](../tools/lean_boundary/ACCESS.md) in
-bounds and live, followed by `make check-lean-int` for promoting-integer
+bounds and live, followed in `gc-jit-1` by `make check-lean-int` for promoting-integer
 [fit claims](../tools/lean_boundary/INT.md). Reports are uploaded as
 `lean-corpus.json` and `lean-int.json`. Full-run x86 `scaling`
 runs `make check-lean-storage` for [storage guards](../tools/lean_boundary/STORAGE.md),
@@ -1171,7 +1177,7 @@ report when it changes; `python3.13 tools/lean_report.py --status` names the inp
 changed since. Arithmetic reports separately
 count actual checked overflow reconstructions and other observed arithmetic.
 All sweeps use two local processes within existing jobs and their 15-minute limits.
-On full runs, the corpus and integer proofs start after `gc-jit-1` finishes;
+On full runs, the corpus and integer proofs start after the verify group finishes;
 runtime-cache and program-cache probes retain their own job. This keeps those
 cache checks from sharing a time budget with the complete Lean corpora.
 Lint runs none of these corpora. The bridge's Python tests also run in

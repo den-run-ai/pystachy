@@ -1,0 +1,3 @@
+3 -3
+NotImplementedError calling <function first> bound to a 'H' object (a function that a class attribute holds, which CPython binds) is not supported here
+[exit 0]

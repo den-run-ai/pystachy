@@ -1,11 +1,11 @@
 """Expressions component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER, BREV, BTRUTH, bborrow, bparameter
+from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER, BREV, BTRUTH, bborrow, bfamily, bparameter
 from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
-from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_names
+from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, kept_remainder, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_names
 from src.pystachy_compiler.diagnostics import DYNPRAGMA, LINES, dynamic_program, int_lists, shown, where
-from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
+from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_memo, dyn_memo_of, dyn_narrowing, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
 from src.pystachy_compiler.frames import FmtArgs, IterArg
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname, one_num
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
@@ -13,6 +13,7 @@ from src.pystachy_compiler.names import ENUMCLASSES, NESTED, own_name, owner, sh
 from src.pystachy_compiler.patterns import pattern_expr, pattern_static
 from src.pystachy_compiler.reflection import VARS_USES, enum_type_of, has_hook, hook_missing, hook_of, hook_read, hook_reads, refl_annotated, refl_body, refl_fold, refl_reflective
 from src.pystachy_compiler.specs import (
+    ARITH_OPS,
     ABC_BASES,
     ABC_METHODS,
     ABC_NOMINAL,
@@ -214,6 +215,37 @@ def gen_narrows(self, n: Node, truth: bool, out: dict[str, str]) -> None:
         nt = self.callable_narrow(t, truth) if is_union(unopt(t)) else ""
         if nt != "":
             out[nm] = nt  # (a union's Callable member, or the others)
+    elif k == "matchclass" and truth:
+        # A class pattern that matched a Protocol subject proved its object of that class, as
+        # isinstance() does: the subject's, and the local it was read from where no earlier case
+        # may have bound that again (=NAME, mark_alias). A value of the class does not go where
+        # one of the Protocol did ([p, q] with q another Reader), so this is an attempt, as for
+        # isinstance() of a class tuple above: made only where the function does not compile
+        # without it, and declined by any error it meets, which a program that compiles without
+        # it never reaches
+        names = ([n.kids[0].s] if n.kids[0].kind == "name" else []) + [w[1:] for w in n.s.split() if w.startswith("=")]
+        hit: list[str] = []
+        for nm in names:
+            t = out[nm] if nm in out else self.now_type(nm) if nm in self.ltype else ""
+            if self.narrowable(nm) and self.is_iface(t):
+                hit.append(nm)
+        nt = self.iface_narrow(n.kids[1]) if len(hit) > 0 else ""
+        if nt == "":
+            return
+        attempt = f"narrow:{self.fnkey(self.curfn)}:{n.line}:{hit[0]}:{nt}"
+        if self.is_declined(attempt) or self.curfn.infer or self.curfn.ret == "" or self.modlevel or (dynamic_program() and self.xtry != "" and not self.xtry.startswith("narrow:")):
+            return
+        if not self.is_wanted(attempt):
+            self.ncand[attempt] = True
+            return
+        for nm in hit:
+            out[nm] = nt
+        self.xtry = attempt
+    elif k == "matchbind" and truth and n.kids[0].kind == "walrus" and n.kids[0].kids[0].kind == "name" and n.kids[0].kids[0].s in out and self.narrowable(n.kids[0].s):
+        # (case C() as q: the capture, and then q, of a subject that the class test narrowed)
+        t = self.ltype[n.kids[0].s]
+        if self.is_iface(t) and out[n.kids[0].kids[0].s] in self.classes and not self.is_iface(out[n.kids[0].kids[0].s]):
+            out[n.kids[0].s] = out[n.kids[0].kids[0].s]
     elif len(self.preadn) > 0:
         self.narrows_leaf(n, truth, out)  # (a test of an attribute path the statement has read: unions.py)
 
@@ -1083,9 +1115,21 @@ def gen_scalar_read_value(self, n: Node) -> bool:
         if len(n.kids) != 2 or n.kids[0].kind != "name":
             return False
         callee = n.kids[0].s
+        if callee == "len":
+            # The length of a builtin sequence, set or dict, a plain name or plain field: its
+            # operation is the builtin's, decided by the static type (builtin_bases), and runs
+            # no code of the program
+            return callee not in self.assigned and callee not in self.aliases and callee not in self.fglobals and callee not in self.gtypes and not self.bound(callee) and self.sized_receiver(n.kids[1])
         return callee in ["int", "float", "bool"] and callee not in self.assigned and callee not in self.aliases and callee not in self.fglobals and callee not in self.gtypes and not self.bound(callee) and self.scalar_read_value(n.kids[1])
     allowed = (k == "binop" and n.s in ["+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^"]) or (k == "unary" and n.s in ["+", "-", "~", "not"])
     return allowed and all(self.scalar_read_value(x) for x in n.kids)
+
+
+def gen_sized_receiver(self, n: Node) -> bool:
+    # is n a plain name or plain field (scalar_receiver) of a str, bytes, list, dict, set or tuple,
+    # whose len() runs no code of the program
+    t = self.scalar_receiver(n)
+    return t == "str" or t == "bytes" or is_list(t) or is_dict(t) or is_set(t) or is_tuple(t)
 
 
 def gen_scalar_read_index(self, n: Node) -> bool:
@@ -1156,6 +1200,28 @@ def gen_seq_index(self, n: Node, msg: str, recv: Val | None = None, recvnone: st
 
 
 def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool = False) -> Val:
+    m = dyn_memo_of(self, n) if self.drying > 0 and n.memo > 0 and want == "dyn" and not returnctx and not resultsoft else None
+    if m is None or not m.dried:
+        return gen_expr_now(self, n, want, returnctx, resultsoft)
+    # In a dry run, an item of a display that dyn_mixed has dried (dyn_dry), compiled where an Any
+    # value is expected, as a display of Any values compiles its items: the type the first such
+    # run gave for the statement, where nothing narrows differently (dyn_dried). Each level of a
+    # display nested n deep whose items have no one type dry-runs the levels inside it so, which
+    # took time quadratic in n (#781). The run's blocks are dropped, so the value is never read
+    narrowing = dyn_narrowing(self)
+    if m.anydried and narrowing != "\t" and m.anynarrowing == narrowing:
+        self.line = n.line
+        return Val("undef", m.anydry)
+    v = gen_expr_now(self, n, want, returnctx, resultsoft)
+    m = dyn_memo(self, n)  # (after the run, which may compile a statement that starts dmemo anew)
+    m.anydry = v.t
+    m.anydried = True
+    m.anynarrowing = narrowing
+    return v
+
+
+def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool = False) -> Val:
+    # gen_expr's compilation of n
     self.line = n.line
     want = self.rec_type(want)
     k = n.kind
@@ -1302,18 +1368,31 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
     if k == "binop":
         scalar_fn = self.fn
         scalar_held = scalar_fn.build.scalar_reads
+        quiet_held = scalar_fn.build.idquiet
+        # (x % m may be x itself, as CPython's remainder is: mod_identity. Its left operand is no
+        # operand that only arithmetic reads, unless it is a new number itself)
+        left_kept = kept_remainder(n) and keeps_operand(n.kids[0])
         if not scalar_held and self.idhere() and self.scalar_read_value(n):
             scalar_fn.build.scalar_reads = True
+        elif self.idhere() and n.s in ARITH_OPS and len(n.kids) == 2:
+            # a call beside a proven scalar: only this arithmetic reads its number (idquiet)
+            for j in range(2):
+                if n.kids[j].kind == "call" and self.scalar_read_value(n.kids[1 - j]) and not (left_kept and j == 0):
+                    scalar_fn.build.idquiet = n.kids[j]
+        tree = scalar_fn.build.scalar_reads
         try:
             if n.s == "&" and (wraps(n.kids[0]) or wraps(n.kids[1])) and not self.int_policy(n.line):
                 return self.masked(n, want, resultsoft)
+            scalar_fn.build.scalar_reads = scalar_held if left_kept else tree
             if not operand_held(self, n.s, want):
                 a = self.expr(n.kids[0], want if want != "" else set_beside_any(self, n.kids[0], n.kids[1]), resultsoft=resultsoft)
+                scalar_fn.build.scalar_reads = tree
                 # ({None} | {x}: a set of None alone does not type the display beside it)
                 bw = "" if is_set(a.t) and selem(a.t) == "None" and n.kids[1].kind == "set" else a.t
                 return fresh_arith(self, n.s, want, resultsoft, a, self.expr(n.kids[1], bw, resultsoft=resultsoft))
             ka: list[str] = []
             a = left_operand(self, n.kids[0], want, resultsoft, ka)  # (an operand is not the result)
+            scalar_fn.build.scalar_reads = tree
             if len(ka) == 0:
                 return fresh_arith(self, n.s, want, resultsoft, a, self.expr(n.kids[1], a.t, resultsoft=resultsoft))
             kb: list[str] = []
@@ -1322,6 +1401,7 @@ def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool
             return fresh_arith(self, n.s, want, resultsoft, ab[0], ab[1])
         finally:
             scalar_fn.build.scalar_reads = scalar_held
+            scalar_fn.build.idquiet = quiet_held
     if k == "unary":
         return self.unary(n)
     if k == "boolop":
@@ -1997,6 +2077,8 @@ def gen_class_store(self, ci: ClassInfo, a: str, v: Val, initial: bool = False) 
         # A subsequent store of an unknown callback clears the binding code.
         ft, prefix = self.callback_source(ci, a) if initial else (v.t, "")
         code = self.bound_callback_code(ci.name, ci.ftypes[a], ft, prefix)
+        if code == "null":
+            code = self.unbound_callback_code(ci.name, ci.ftypes[a], ft)  # (one that raises where binding does not compile)
         self.mstore(RTPTR, code, slot + ".bound")
     if numeric_identity(ci.ftypes[a]) and self.class_identity(ci):
         self.dyn_id_store(slot + ".box", v, ci.ftypes[a])
@@ -2898,8 +2980,9 @@ def gen_format_(self, v: Val, spec: Node) -> Val:
                 arm = self.label()
                 self.cbr(self.utest(Val(v.v, unopt(v.t)), [members[i]], False), arm, nxt)
                 self.place(arm)
-            # (an object formats itself; a scalar's box goes whole to the runtime: scalar_view)
-            member = self.uget(Val(v.v, unopt(v.t)), members[i]) if members[i] in self.classes else self.scalar_view(v)
+            # (an object formats itself, and so does a builtin family's plain list or dict, which
+            # is no scalar (#2118); a scalar's box goes whole to the runtime: scalar_view)
+            member = self.uget(Val(v.v, unopt(v.t)), members[i]) if members[i] in self.classes or bfamily(self, v.t) != "" else self.scalar_view(v)
             text = self.format_(member, spec if empty else self.vnode(sv))
             if not self.term:
                 self.incoming(ph, text.v, self.cur)
@@ -4008,12 +4091,14 @@ def gen_argtype(self, t: str, m: str, j: int, missing: str) -> str:
 def gen_slice_written(self, bounds: list[Node]) -> list[Val]:
     # the bounds of a slice as they are written, for a class of lib's that takes them so (a
     # bytearray's _getslice, _setslice and _delslice): start, stop and step, each an int (a bool
-    # or a promoting int as one), or None where it is left out
+    # or a promoting int as one), an int | None, or None where it is left out
     vs: list[Val] = []
     for bx in bounds + [mk("omit", "", self.line, [])] * (3 - len(bounds)):
         bv = self.expr(bx, "int") if bx.kind != "omit" else Val("null", "None")
         if bv.t == "bool" or bv.t == BIG:
             bv = self.as_int(bv)  # (a promoting int is narrowed: past 64 bits, OverflowError)
+        elif bv.t == BIGOPT:
+            bv = self.big_opt_narrow(bv)  # (an int | None of a module that opts in, narrowed so too)
         if bv.t != "int" and bv.t != "None" and unopt(bv.t) != "int":
             self.err("slice indices must be integers or None or have an __index__ method")
         vs.append(bv)
@@ -4288,6 +4373,12 @@ def set_beside_any(self, left: Node, right: Node) -> str:
     if len(rebound) > 0:
         return ""  # (the right operand's dry run would read a name before the left one binds it)
     return "set[dyn]" if self.dyn_dry(right) == "dyn" else ""
+
+
+def keeps_operand(n: Node) -> bool:
+    # may expression n's value be an object that it reads, rather than a new number (a literal's,
+    # an operation's that makes one): the left operand of x % m, whose result may be it
+    return not (n.kind in ["int", "float", "True", "False", "cmp"] or (n.kind == "binop" and n.s != "%") or (n.kind == "unary" and n.s != "+"))
 
 
 def operand_held(self, op: str, want: str) -> bool:
@@ -5958,6 +6049,27 @@ def fresh_arith(self, op: str, want: str, resultsoft: bool, a: Val, b: Val) -> V
         return self.dyn_fresh_items(r)
     return r
 
+def mod_identity(self, x: Val, m: Val, r: Val) -> Val:
+    # x % m of ints (divmod()'s remainder too), r its value: CPython's remainder is x itself where
+    # runtime.py's int_mod_keeps holds (|x| below |m| with its low 30 or 60 bits cleared, compared
+    # unsigned, x taken of m's sign). Where x carries its object, the result is the conditional of
+    # x and r, whose identity joins x's with a new number's, as abs()'s does (a constant m of one
+    # digit, as most are, never keeps x). Where it keeps x, r is x's value: that arm reads r with
+    # x's identity, not x, which may be a union's payload whose tag proof stops at the join
+    if not self.idhere() or (x.idfrom == "" and x.idslot == "" and not x.lit):
+        return r
+    if m.v.lstrip("-").isdigit() and -(1 << 30) < int(m.v) < (1 << 30):
+        return r
+    zero = Val("0", "int")
+    neg = self.num_cmp("<", m, zero).v
+    ux = Val(self.select(neg, Val(self.scalar("sub", [zero, Val(x.v, "int")]), "int"), Val(x.v, "int")), "int")
+    um = Val(self.select(neg, Val(self.scalar("sub", [zero, Val(m.v, "int")]), "int"), Val(m.v, "int")), "int")
+    low = self.select(self.int_ucmp(">", um, Val(str((1 << 60) - 1), "int")).v, Val(str(-(1 << 60)), "int"), Val(str(-(1 << 30)), "int"))
+    keeps = self.int_ucmp("<", ux, Val(self.scalar("and", [um, Val(low, "int")]), "int"))
+    same = x if x.lit else Val(r.v, r.t).identity(x)
+    return self.ifexp(mk("ifexp", "", self.line, [self.vnode(keeps), self.vnode(same), self.vnode(r)]), r.t)
+
+
 def gen_arith(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
     if a.t == EMPTYFS or b.t == EMPTYFS:
         ab = self.emptyfs_pair(a, b)
@@ -6017,7 +6129,8 @@ def gen_arith(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
             # (runtime mode's @_rt.unchecked: by the count modulo 64, the right shift an arithmetic one)
             return Val(self.scalar("shl" if op == "<<" else "ashr", [Val(a.v, "int"), Val(self.scalar("and", [Val(b.v, "int"), Val("63", "int")]), "int")]), "int")
         if op in IRT:
-            return Val(self.rt(IRT[op], "i64", [f"i64 {a.v}", f"i64 {b.v}"]), "int")
+            irem = Val(self.rt(IRT[op], "i64", [f"i64 {a.v}", f"i64 {b.v}"]), "int")
+            return mod_identity(self, a, b, irem) if op == "%" else irem
     if (a.t == "int" or a.t == "float") and (b.t == "int" or b.t == "float"):
         x = self.as_float(a)
         y = self.as_float(b)

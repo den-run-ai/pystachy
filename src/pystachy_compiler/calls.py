@@ -9,9 +9,9 @@ from src.pystachy_compiler.generators import fresh_yield_context
 from src.pystachy_compiler.interfaces import IFACE_CALL, iface_special
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
-from src.pystachy_compiler.names import ENUMCLASSES, owner, short
+from src.pystachy_compiler.names import ENUMCLASSES, short
 from src.pystachy_compiler.reflection import VARS_USES, has_hook, hook_missing, hook_prop, hook_read, refl_attr_fields, refl_formatter
-from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, MODATTRS, OBJECTC, PYBUILTINS, RANGEC, RTPTR, STANDINS
+from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, MODATTRS, OBJECTC, PYBUILTINS, RANGEC, RTPTR
 from src.pystachy_compiler.structs import STRUCT_FNS
 from src.pystachy_compiler.syntax import Node, made_var, mk
 from src.pystachy_compiler.unions import ANNTYPES, ann_open, ann_returns, ann_site, ann_takes, field_value
@@ -19,7 +19,9 @@ from src.pystachy_compiler.variables import inferred_container_arguments, inferr
 from src.pystachy_compiler.utils import (
     is_clsval,
     clsof,
+    lib_file,
     lib_source,
+    lib_standin,
     opaque_class,
     atomic_dict,
     identity_abi,
@@ -57,6 +59,13 @@ from src.pystachy_compiler.utils import (
 )
 
 
+def unreached(want: str) -> Val:
+    # the value of a call that never returns, after its unreachable: of the type its context
+    # expects (return fail("bad") in a function returning int), else None. A promoting int is an
+    # aggregate, so its placeholder cannot be null
+    t = want if want != "" and "?" not in want else "None"
+    return Val("undef" if t == BIG else "0" if t == "int" else fbits("0.0") if t == "float" else "false" if t == "bool" else "null", t)
+
 def call_shadowed_builtin(self, n: Node, base: str, bad: str, want: str, resultsoft: bool) -> Val:
     # Preserve the original call shape even for unannotated functions. Capture
     # the callee before any argument can rebind the name, then evaluate each
@@ -88,6 +97,11 @@ def call_shadowed_builtin(self, n: Node, base: str, bad: str, want: str, results
 def gen_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str = "") -> Val:
     f = n.kids[0]
     args = n.kids[1:]
+    # (an operand that only native arithmetic reads: FnBuild.idquiet, for this node alone, so that
+    # no call nested in it takes it)
+    quiet = self.fn.build.idquiet is n
+    if quiet:
+        self.fn.build.idquiet = None
     if f.kind == "supercallee":
         return self.super_call(f.kids[0], f.s, args, captured=self.expr(f.kids[1], ""))
     if f.kind == "name":
@@ -195,7 +209,7 @@ def gen_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str =
             return Val(self.rt("pys_bytes_scan", "i64", scan_args), "int")
         if f.s in self.funcs:
             self.copy_private(f.s)
-            return self.call_fn(self.funcs[f.s], [], args, want, resultsoft=resultsoft)
+            return self.call_fn(self.funcs[f.s], [], args, want, resultsoft=resultsoft, quietret=quiet)
         if f.s in self.aliases and f.s not in self.gtypes:
             return self.builtin(self.aliases[f.s], args, want, resultsoft)
         if f.s in self.classes:
@@ -270,7 +284,7 @@ def gen_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str =
         if is_clsval(unopt(o.t)) and clsof(unopt(o.t)) == "object" and len([c for c in self.class_value_kinds("object") if f.s in self.classes[c].methods]) > 0 and len(self.class_value_having(f.s, True)) > 0:
             return self.class_value_method(o, f.s, args, want, resultsoft)  # (through any class's class object)
         self.mcall = n
-        r = self.method(o, f.s, args, want, resultsoft)
+        r = self.method(o, f.s, args, want, resultsoft, quiet)
         if f.s != "close" and r.t != BFILE:  # (__enter__() and __iter__() return the file: it stays open)
             self.close_temp(receiver, o)
         return r
@@ -684,6 +698,7 @@ def gen_instance_callback(self, o: Val, name: str, v: Val) -> Val:
     # A class function binds its object until an instance assignment shadows
     # it, even if that assignment stores the very same function. A saved
     # read keeps the adapter. Only a call, after its arguments, can raise.
+    # A subclass's own function binds where a base's object reads it too.
     ci = self.classes[o.t]
     if self.is_dc(ci.name):
         return v
@@ -691,10 +706,49 @@ def gen_instance_callback(self, o: Val, name: str, v: Val) -> Val:
     t = bstorage_callable(self, v.t)
     if ft == "" or is_callable(ft) or callback_needs_env(self, ft):
         return self.callback_dispatch(o, Val(v.v, t))
-    if not self.set_elsewhere(ci, name):
+    if not (self.set_elsewhere(ci, name) or self.class_override(ci, name)):
         return v
     code = self.bound_callback_code(o.t, t, ft, prefix)
+    if code == "null":
+        code = self.unbound_callback_code(o.t, t, ft)
     return v if code == "null" else callable_with_env(self, o, t, code)
+
+
+def gen_unbound_callback_code(self, cls: str, t: str, ft: str, captured: bool = False) -> str:
+    # The code of a Callable of type t, for an object of cls holding function ft, that CPython
+    # binds to the object (a def's function, a closure, an unbound method) but whose bound call
+    # does not compile (bound_callback_code is null: neg(*args: int) cannot take the object). Its
+    # call raises NotImplementedError where the plain function would run unbound (#2073).
+    binds = (ft.startswith("fn[f:") and not lib_standin(ft[5:-1], self.funcs, self.libdir)) or ft.startswith("fn[c:") or ft.startswith("fn[u:")
+    # (not where the program binds NotImplementedError where the adapter's raise would read it: a
+    # def, class or module-level variable. A local here is not in the adapter's scope)
+    if not binds or "NotImplementedError" in self.funcs or "NotImplementedError" in self.classes or "NotImplementedError" in self.mvars:
+        return "null"
+    # A closure needing its own env keeps it in a (receiver, closure) pair, as bound_callback_code
+    # does: two closures of one factory bound to one object must not compare equal before the call
+    # raises. Only callback_body, which reads the closure, can build that pair.
+    if not captured and callback_needs_env(self, ft):
+        return "null"
+    env = self.ctype("tuple", [cls, ft]) if captured else cls
+    # (keyed "FT T" as every adapter is, with a source type no function value has: callback_body
+    # skips it, callback_identity reads it as bound_callback_code's, and refl_callable_source
+    # reads it as a method)
+    key = f"fn[m:{cls}.<{ft[3:-1]}>!] {t}"
+    error = f"calling {typestr(ft)} bound to a '{short(cls)}' object (a function that a class attribute holds, which CPython binds) is not supported here"
+    return callable_adapter(self, env, t, key, error, "", "NotImplementedError")
+
+
+def gen_instance_bound(self, ci: ClassInfo, name: str) -> bool:
+    # do ci's objects hold the function in class attribute name bound to them, as
+    # instance_callback stores it where an instance assignment or a subclass's own function
+    # needs it: through callback_dispatch, or an adapter that compiles
+    t = ci.ftypes.get(name, "")
+    if self.is_dc(ci.name) or not is_callable(t):
+        return False
+    ft, prefix = self.callback_source(ci, name)
+    if ft == "" or is_callable(ft) or callback_needs_env(self, ft):
+        return True
+    return self.bound_callback_code(ci.name, bstorage_callable(self, t), ft, prefix) != "null"
 
 
 def gen_callback_dispatch(self, o: Val, v: Val, equality: bool = False) -> Val:
@@ -735,6 +789,9 @@ def gen_callback_body(self, o: Val, v: Val, equality: bool) -> None:
         captured = callback_needs_env(self, ft)
         target = self.bound_callback_code(o.t, v.t, ft, "", captured)
         if target == "null":
+            # (a function CPython binds whose bound call does not compile: one that raises)
+            target = self.unbound_callback_code(o.t, v.t, ft, captured)
+        if target == "null":
             continue
         hit = self.label()
         miss = self.label()
@@ -761,10 +818,13 @@ def callback_identity(self, v: Val) -> list[Val]:
     parts = [Ins("phi", "%ptr", "") for i in range(3)]
     end = self.label()
     for key in self.adapters:
-        # bound_callback_code keys a method by its class and <source>.
-        if not key.startswith("fn[m:") or ".<" not in key or not key.endswith(">] " + v.t):
+        # bound_callback_code keys a method by its class and <source>, unbound_callback_code a
+        # raising one by its class and <source>! (the same function bound to the same object).
+        if not key.startswith("fn[m:") or ".<" not in key or not (key.endswith(">] " + v.t) or key.endswith(">!] " + v.t)):
             continue
-        source = key[key.find(".<"):]
+        source = key[key.find(".<") :]
+        if source.endswith(">!] " + v.t):
+            source = source[: -len(v.t) - 3] + "] " + v.t
         ll = self.adapters[key]
         if source not in first:
             first[source] = ll
@@ -804,7 +864,7 @@ def gen_bound_callback_code(self, cls: str, t: str, ft: str, prefix: str, captur
     # Builtins and callbacks already bound to an object keep their original env.
     given = len(targs(t))  # receiver plus each argument of the Callable
     offset = 0
-    if ft.startswith("fn[f:") and owner(ft[5:-1]) not in STANDINS:
+    if ft.startswith("fn[f:") and not lib_standin(ft[5:-1], self.funcs, self.libdir):
         f = self.funcs[ft[5:-1]]
     elif ft.startswith("fn[c:"):
         c = self.closures[int(ft[5 : ft.find(":", 5)])]
@@ -927,7 +987,7 @@ def gen_adapter(self, ft: str, t: str) -> str:
     return callable_adapter(self, ft, t, ft + " " + t, "")
 
 
-def callable_adapter(self, ft: str, t: str, key: str, error: str, target: str = "") -> str:
+def callable_adapter(self, ft: str, t: str, key: str, error: str, target: str = "", exc: str = "TypeError") -> str:
     if key in self.adapters:
         return self.adapters[key]
     ts = targs(t)
@@ -958,8 +1018,8 @@ def callable_adapter(self, ft: str, t: str, key: str, error: str, target: str = 
     call = mk("call", "", line, args)
     body = [mk("return", "", line, [call]) if ts[0] != "None" else mk("expr", "", line, [call])]
     if error != "":
-        exc = mk("call", "", line, [mk("name", "TypeError", line, []), mk("str", error, line, [])])
-        body = [mk("raise", "", line, [exc])]
+        raised = mk("call", "", line, [mk("name", exc, line, []), mk("str", error, line, [])])
+        body = [mk("raise", "", line, [raised])]
     f.node.kids = [mk("params", "-1,-1", line, []), mk("noann", "", line, []), mk("block", "", line, body)]
     self.making.append(f"making a {typestr(t)} of {typestr(ft)} at {where(line)}")
     fr = self.save()
@@ -1270,7 +1330,7 @@ def gen_open_(self, args: list[Node]) -> Val:
     return Val(self.rt("pys_open", "ptr", [f"ptr {vals['file']}", f"ptr {vals['mode']}", f"ptr {vals['encoding']}", f"ptr {vals['newline']}",
                                            f"i64 {vals['buffering']}"]), "file")
 
-def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsoft: bool = False, special: bool = False) -> Val:
+def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsoft: bool = False, quiet: bool = False, special: bool = False) -> Val:
     if (m == "keys" or m == "values" or m == "items") and len(args) == 0 and want != "" and not resultsoft and is_dict(unopt(o.t)):
         # (the new list of a dict's keys, values or items, which a typed list expected of it takes
         # with its items unboxed where the dict holds boxes, as list(d) does: typed_list; not where
@@ -1347,6 +1407,12 @@ def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsof
                 self.err(f"a call of __init__ on an object of {short(o.t)} is not supported where {short(c.name)}, deriving from it, defines __init__ again (calls are not dispatched on the object's class)")
     if o.t in self.classes:
         ci = self.classes[o.t]
+        if m.startswith("__r") and m not in ci.methods and m in ["__radd__", "__rsub__", "__rmul__", "__rmatmul__", "__rtruediv__", "__rfloordiv__", "__rmod__", "__rdivmod__", "__rpow__", "__rlshift__", "__rrshift__", "__rand__", "__rxor__", "__ror__"] and lib_file(self.line, self.libdir) and (m in ci.ftypes or (has_hook(self, o.t) and hook_missing(self, o.t, m))):
+            # o.__radd__(x) in lib/ is an operator's reflected call (lib/fractions.py's, after the
+            # class declines): CPython looks the method up on o's class and raises TypeError
+            # where it has none, never calling a field's callable or what __getattr__ gives (#2071)
+            got = f"the callable in field {short(o.t)}.{m}" if m in ci.ftypes else f"what {short(o.t)}.__getattr__() gives for '{m}'"
+            self.err(f"{short(o.t)} has no method {m}(), which the operator's reflected call needs: CPython looks it up on the class and raises TypeError, where this would call {got} (define a method {m}())")
         if m == "__call__" and self.cached_wrapper(o.t):
             self.notnone(o, "AttributeError: 'NoneType' object has no attribute '__call__'")
             return self.call_cache(o, args, want, resultsoft)
@@ -1387,7 +1453,7 @@ def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsof
         self.cls_bound(ci.methods[m], o.t, True)
         # Only user calls consume the result context; builtin methods retain their
         # normal argument contexts, including when forwarding an open empty result.
-        return self.call_fn(ci.methods[m], [o] if ci.methods[m].deco == "" else [], args, want, resultsoft=resultsoft, attribute=not special)  # (a static or class method gets no o)
+        return self.call_fn(ci.methods[m], [o] if ci.methods[m].deco == "" else [], args, want, resultsoft=resultsoft, quietret=quiet, attribute=not special)  # (a static or class method gets no o)
     if self.curfn.cls in self.classes and "<factory>(" in self.classes[self.curfn.cls].speckey:
         base = "list" if is_list(o.t) else "dict" if is_dict(o.t) else "tuple" if is_tuple(o.t) else "int" if o.t in ["bool", BIG] else o.t
         if base in HASATTR and m not in HASATTR["any"].split() + HASATTR[base].split():
@@ -1548,6 +1614,8 @@ def gen_method_value(self, o: Val, name: str, dropped: bool = False) -> Val:
             key = "read|" if dropped else "value|"
             self.iface_op(Val(o.v, t), key + name, [], "None", read, name, [])
             self.iface_early(t, name)
+        if t not in self.ifaces and f.name != name and ci.methods.get(f.name, None) is f:
+            name = f.name  # (another name of the method, name = m in the class body: m's, so c.m == c.name)
         return Val(o.v, f"fn[m:{t}.{name}]")
     base = "list" if is_list(t) else "dict" if is_dict(t) else "frozenset" if is_fset(t) else "set" if is_set(t) else t
     if has_method(base, name) and (t == "str" or t == "file" or is_list(t) or is_dict(t) or is_set(t)):
@@ -1847,7 +1915,10 @@ def gen_virtual_call(self, f: FnInfo, pre: list[Val], args: list[Node], want: st
         self.incoming(ph, r.v, self.convedge)
     self.place(end)
     if len(vals) == 0:
+        # no override returns: as a direct call of one that never returns (call_fn), so that
+        # return o.fail() joins nothing into what its function returns
         self.unreachable()
+        return unreached(want)
     result = Val("null", "None") if t == "None" else Val(self.phi(ph), t)
     if self.idhere() and numeric_identity(t):
         identity = Ins("phi", "dyn", "")
@@ -1976,11 +2047,13 @@ def ann_param(self, f: FnInfo, j: int, t: str) -> bool:
     return f.cls == "" or not (f.name.startswith("__") and f.name.endswith("__")) or (f.name == "__init__" and f.node.kids[0].kind != "noann")
 
 
-def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "", none: str = "", cache: Val | None = None, direct: bool = False, resultsoft: bool = False, typeargs: str = "", unbound: bool = False, got: list[FnInfo] | None = None, attribute: bool = False) -> Val:
+def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "", none: str = "", cache: Val | None = None, direct: bool = False, resultsoft: bool = False, typeargs: str = "", unbound: bool = False, got: list[FnInfo] | None = None, quietret: bool = False, attribute: bool = False) -> Val:
     # f(pre + args); none: the error where pre[0], an object called (o(args)), is None; got: of
     # a comparison, which reads whether its method returned NotImplemented (concrete_cmp), and
     # takes the functions called. Any other call takes the result as it is, so that a method
-    # which may return NotImplemented to it is rejected (here, or by decline where compiled later)
+    # which may return NotImplemented to it is rejected (here, or by decline where compiled later).
+    # quietret: only native arithmetic reads the result (FnBuild.idquiet), so the callee need
+    # not snapshot the object it returns (dyn_id_read)
     if f.pyexport:
         self.err(f"{f.name}() is @export, so Pystachy code may not call it (under CPython each call goes through the export's checks and conversions): call a private function that both use")
     inferred_container_signature(self, f)
@@ -2252,7 +2325,13 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
     idresult = ""
     if identity_abi(f):
         c.a.extend([self.dyn_id_arg(vals[j]) if self.idhere() and self.fn_identity(f) and (not f.scalar_args or f.params[j] in f.idnames) else Val("null", "dyn") for j in range(np) if numeric_identity(f.ptypes[j])])
-        if numeric_identity(f.ret):
+        if numeric_identity(f.ret) and quietret:
+            # only native arithmetic reads the result: a buffer that holds None's box, which no
+            # number has, says so to the callee (gen_ret_), and nothing here reads it back
+            quietslot = self.alloca("dyn", "")
+            self.mem_store(Val(quietslot, "&dyn"), Val(self.rtdata("pys_dyn_none_box"), "dyn"))
+            c.a.append(Val(quietslot, "&dyn"))
+        elif numeric_identity(f.ret):
             idresult = self.alloca("dyn", "")
             self.mem_store(Val(idresult, "&dyn"), Val("null", "dyn"))
             c.a.append(Val(idresult, "&dyn"))
@@ -2269,9 +2348,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         # type its context expects (return fail("bad") in a function returning int)
         self.add(c)
         self.unreachable()
-        t = want if want != "" and "?" not in want else "None"
-        # A promoting int is an aggregate, so the unreachable placeholder cannot be null.
-        return Val("undef" if t == BIG else "0" if t == "int" else fbits("0.0") if t == "float" else "false" if t == "bool" else "null", t)
+        return unreached(want)
     if f.ret == "None":
         self.add(c)
         v = Val("null", "None")

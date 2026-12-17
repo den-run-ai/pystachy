@@ -16,7 +16,7 @@ the program's classes, functions the compiler writes once every class that is bo
 (dyn_dispatchers): each tests the box's DynType for those classes and calls the class's own code.
 """
 from __future__ import annotations
-from src.pystachy_compiler.analysis import bind_count, comp_vars, deleted, globals_in, lazy_block, lazy_sites, local_names, name_bits, nonlocal_decls, targets, walrus_names
+from src.pystachy_compiler.analysis import ID_SEQ, bind_count, bound_in, comp_vars, deleted, globals_in, id_block, id_num, lazy_block, lazy_sites, local_names, name_bits, nonlocal_decls, targets, walrus_names
 from src.pystachy_compiler.bigints import held
 from src.pystachy_compiler.builtin_bases import bfamily_unboxed, bstorage_join
 from src.pystachy_compiler.class_values import boxed_class_record
@@ -44,6 +44,9 @@ DYNTESTED = "dyn[tested]"  # (an object local that an isinstance() test narrowed
 NTBOX = "%namedtuple"
 NOTYPE = "%notatype"
 # runtime.c's DynType kinds (DK_*) and the flags of a class's (DF_*)
+DK_STR = 4
+DK_LIST = 5
+DK_TUPLE = 7
 DK_OBJ = 8
 DK_FUNC = 9
 DK_GEN = 11
@@ -2067,6 +2070,29 @@ def gen_dyn_id_read(self, v: Val, slot: str) -> None:
         # Initialization guards precede this read; dyn_id_store made its box ready.
         v.idfrom = v.idheld
         v.idslot = ""
+    elif not local and self.fn.build.iddefer and (v.t == "int" or v.t == "float") and v.t == self.ret:
+        # a read of return x or o.x's value (FnBuild.iddefer), of the function's return type,
+        # whose object only the result holds. A caller that only computes with the result passes
+        # a buffer holding None's box, which no number has (gen_call_fn's quietret): this read
+        # then makes no snapshot (as the next branch does), since nothing can observe its object,
+        # and leaves it to the next read that needs one. Each read decides so for itself, as those
+        # of a dispatch on the receiver's class, whose results join, do
+        start = self.cur
+        give = self.label()
+        end = self.label()
+        quiet = self.ptr_cmp("==", self.mem_load(Val("%idret", "&" + DYN)), Val(self.rtdata("pys_dyn_none_box"), DYN)).v
+        self.cbr(quiet, end, give)
+        self.place(give)
+        box = self.rt("pys_dyn_int_box", "ptr", [f"i64 {v.v}", f"ptr {v.idheld}"]) if v.t == "int" else self.rt("pys_dyn_float_box", "ptr", [f"double {v.v}", f"ptr {v.idheld}"])
+        self.mem_store(Val(slot, "&" + DYN), Val(box, DYN))
+        gave = self.cur
+        self.br(end)
+        self.place(end)
+        ph = Ins("phi", DYN, "")
+        self.incoming(ph, v.idheld, start)
+        self.incoming(ph, box, gave)
+        v.idfrom = self.phi(ph)
+        v.idslot = ""
     elif not local:
         # Another operand can call code that rebinds a global or a shared closure cell,
         # beyond idstores' local view.
@@ -2235,11 +2261,14 @@ def gen_lazy_fields(self, f: FnInfo, body: list[Node]) -> None:
     lazy_block(body, bits, 0, 0, 0, fn.build.lazylines, fn.build.lazymasks, True)
     for x in names + movers:
         fn.build.movebit[x] = bits[x]
+    self.id_live(f, body, odd)
     for x in names:
         fn.build.lazyobj[x] = keys[x][: keys[x].find(".")]
         fn.build.lazyfield[x] = keys[x][keys[x].find(".") + 1:]
         fn.build.lazybit[x] = bits[x]
         fn.build.lazyflag[x] = self.alloca("bool", "")  # (false where the function begins)
+        fn.build.lazyrev[x] = self.alloca("int", "")
+        fn.build.lazygen[x] = self.alloca("int", "")
     fn.build.lazyreads = [st for st in reads if st.kids[0].s in fn.build.lazyobj]
     fn.build.lazywbs = [st for st in wbs if st.kids[1].s in fn.build.lazyobj and st.kids[0].kids[0].s == fn.build.lazyobj[st.kids[1].s] and st.kids[0].s == fn.build.lazyfield[st.kids[1].s]]
 
@@ -2267,8 +2296,8 @@ def gen_id_move(self, e: Node) -> bool:
     for j in range(len(ns)):
         if ns[j] is n:
             out = fn.build.lazymasks[n.line][2 * j + 1]
-    if (out & fn.build.movebit[x]) != 0:
-        return False
+    if (out & fn.build.movebit[x]) != 0 and not self.id_dead(n, x, False):
+        return False  # (still read, and its object may still be observed: Gen.id_live)
     path: list[Node] = []
     if not id_path(n, e, path):
         return False
@@ -2290,6 +2319,116 @@ def gen_id_move(self, e: Node) -> bool:
             if name_bits(kid, bits) != 0:
                 return False
     return True
+
+
+def gen_id_live(self, f: FnInfo, body: list[Node], odd: dict[str, bool]) -> None:
+    # Identity liveness (analysis.id_block) for the function being compiled, f's body, where
+    # lazy_fields found locals to share or move (odd: the names it binds otherwise than by
+    # assignment statements). Its types come from bindings alone, as none is inferred yet: an
+    # int or float local is one that each assignment gives an int or float (analysis.id_num),
+    # with no other binding; a sequence local only ever reads one plain field. Then a copy into
+    # a local whose object is not observed needs no box (id_quiet_copy), nor a last observable
+    # read (id_move), nor a lazy local only read as a number (lazy_barrier)
+    fn = self.fn
+    ty: dict[str, str] = {}
+    if "len" not in self.assigned and "len" not in self.aliases and "len" not in self.fglobals and "len" not in self.gtypes and not self.bound("len"):
+        ty["len()"] = "builtin"
+    other: dict[str, bool] = {}
+    for x in odd:
+        other[x] = True
+    for x in self.cells:
+        other[x] = True
+    binds: dict[str, list[Node]] = {}  # (each local's x = e and x op= e statements)
+    for st in body:
+        bound_in(st, other)
+    pending = [x for x in body]
+    while len(pending) > 0:
+        st = pending.pop()
+        k = st.kind
+        if k == "def" or k == "class" or k == "subclass" or k == "lambda":
+            if k != "lambda":
+                other[st.s] = True
+            continue
+        if k == "name" and st.s in ["locals", "vars", "eval", "exec", "breakpoint"]:
+            return  # (code that may read the frame's locals)
+        if (k == "assign" or k == "augassign") and len(st.kids) == 2 and st.kids[0].kind == "name":
+            if st.kids[0].s not in binds:
+                binds[st.kids[0].s] = []
+            binds[st.kids[0].s].append(st)
+        else:
+            targets(st, other, False)  # (and := everywhere: bound_in)
+            if k == "except" and st.s != "":
+                other[st.s] = True
+        if k == "attr" and len(st.kids) == 1 and st.kids[0].kind == "name":
+            o = st.kids[0].s
+            if o in f.params and o not in self.assigned and o not in other and o in self.ltype:
+                t = self.plain_field(st)
+                if t == "int" or t == "float" or t in ID_SEQ:
+                    ty[o + "." + st.s] = t
+        pending.extend(st.kids)
+    for j in range(len(f.params)):
+        p = f.params[j]
+        if p not in other and p not in binds and j < len(f.ptypes) and f.ptypes[j] in ID_SEQ:
+            ty[p] = f.ptypes[j]
+    for x in binds:
+        sts = binds[x]
+        t = ""
+        if x not in other and x not in f.params and sts[0].kind == "assign" and sts[0].kids[1].kind == "attr":
+            v = sts[0].kids[1]
+            t = ty.get(v.kids[0].s + "." + v.s, "") if len(v.kids) == 1 and v.kids[0].kind == "name" else ""
+        if t in ID_SEQ and all(st.kind == "assign" and st.kids[1].kind == "attr" and len(st.kids[1].kids) == 1 and st.kids[1].kids[0].kind == "name" and ty.get(st.kids[1].kids[0].s + "." + st.kids[1].s, "") == t for st in sts):
+            ty[x] = t
+    nums: list[str] = []
+    for j in range(len(f.params)):
+        p = f.params[j]
+        if p not in other and j < len(f.ptypes) and (f.ptypes[j] == "int" or f.ptypes[j] == "float"):
+            nums.append(p)
+    for x in binds:
+        if x not in other and x not in f.params and x not in ty:
+            nums.append(x)
+    for x in nums:
+        ty[x] = "int"  # (an int or float, until a binding shows otherwise)
+    while True:
+        dropped = False
+        for x in nums:
+            if x in ty and not all((st.kind == "assign" or st.s in ["+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^"]) and id_num(st.kids[1], ty) for st in binds.get(x, [])):
+                del ty[x]
+                dropped = True
+        if not dropped:
+            break
+    bits: dict[str, int] = {}
+    for x in nums:
+        if x in ty and len(bits) < 62:
+            bits[x] = 1 << len(bits)
+    if len(bits) == 0:
+        return
+    id_block(body, bits, ty, 0, 0, 0, fn.build.idlines, fn.build.idmasks, True)
+    fn.build.idbit = bits
+
+
+def gen_id_dead(self, n: Node, x: str, start: bool) -> bool:
+    # is local x's object observed nowhere after statement n of the function being compiled
+    # starts (start), or after it ends, before x is assigned again (id_live)
+    fn = self.fn
+    if x not in fn.build.idbit or n.line not in fn.build.idlines:
+        return False
+    ns = fn.build.idlines[n.line]
+    for j in range(len(ns)):
+        if ns[j] is n:
+            return (fn.build.idmasks[n.line][2 * j + (0 if start else 1)] & fn.build.idbit[x]) == 0
+    return False
+
+
+def gen_id_quiet_copy(self, n: Node) -> bool:
+    # is statement n a copy x = y of numbers whose object no read of x observes (id_dead): y's
+    # read then makes no box (scalar_reads), and x has none yet, a new object
+    fn = self.fn
+    if n.kind != "assign" or len(n.kids) != 2 or n.kids[0].kind != "name" or n.kids[1].kind != "name" or fn.build.idstmt is not n:
+        return False
+    x = n.kids[0].s
+    y = n.kids[1].s
+    t = self.ltype.get(y, "")
+    return (t == "int" or t == "float") and self.ltype.get(x, t) == t and y in self.idbox and x not in self.cells and y not in self.cells and self.id_dead(n, x, False)
 
 
 def id_path(n: Node, e: Node, path: list[Node]) -> bool:
@@ -2326,11 +2465,7 @@ def gen_lazy_value(self, e: Node) -> bool:
         return (t == "bytes" or t == "str" or is_list(t)) and self.scalar_read_index(e.kids[1])
     if k == "call" and self.proven_call(e):
         return True
-    if k == "call" and len(e.kids) == 2 and e.kids[0].kind == "name" and e.kids[0].s == "len" and e.kids[1].kind == "name":
-        callee = "len"
-        t = self.qtype(e.kids[1].s)
-        return (t == "str" or t == "bytes" or is_list(t) or is_dict(t) or is_set(t) or is_tuple(t)) and callee not in self.assigned and callee not in self.aliases and callee not in self.fglobals and callee not in self.gtypes and not self.bound(callee)
-    return self.lazy_test(e)
+    return self.lazy_test(e)  # (also len() of a builtin's plain name or field: scalar_read_value)
 
 
 def gen_proven_call(self, e: Node) -> bool:
@@ -2410,7 +2545,8 @@ def gen_lazy_barrier(self, n: Node) -> None:
             if ns[j] is n:
                 mask = fn.build.lazymasks[n.line][2 * j]
     for x in [y for y in fn.build.lazyobj]:
-        if (mask & fn.build.lazybit[x]) == 0:
+        if (mask & fn.build.lazybit[x]) == 0 or self.id_dead(n, x, True):
+            # (not read later, or read only as a number: id_live)
             self.mem_store(Val(fn.build.lazyflag[x], "&bool"), Val("false", "bool"))
         elif x not in self.idbox or self.ltype.get(x, "") not in ["int", "float"]:
             # (read later, but no store has given it a slot yet: no sharing starts from here)
@@ -2433,7 +2569,7 @@ def gen_lazy_resolve(self, x: str) -> None:
     ci = self.classes[self.ltype[o]]
     res = self.label()
     end = self.label()
-    self.cbr(self.mem_load(flag).v, res, end)
+    self.cbr(self.lazy_on(x).v, res, end)
     self.place(res)
     slot = Val(self.fgep(self.mem_load(Val(self.lreg[o], "&" + self.ltype[o])), ci.fbox[fn.build.lazyfield[x]]), "&" + DYN)
     held = self.mem_load(slot)
@@ -2457,7 +2593,7 @@ def gen_lazy_store(self, o: Val, box: str, name: str) -> bool:
     old = self.mem_load(Val(box, "&" + DYN))
     keep = Val("false", "bool")
     if wb != "":
-        keep = self.mem_load(Val(fn.build.lazyflag[wb], "&bool"))  # (x already is the field's object)
+        keep = self.lazy_on(wb)  # (x already is the field's object)
     for y in fn.build.lazyflag:
         oy = fn.build.lazyobj.get(y, "")
         if y == wb or fn.build.lazyfield.get(y, "") != name or y not in self.idbox or oy == "" or self.ltype.get(oy, "") not in self.classes:
@@ -2465,7 +2601,7 @@ def gen_lazy_store(self, o: Val, box: str, name: str) -> bool:
         if name not in self.classes[self.ltype[oy]].fbox:
             continue
         flag = Val(fn.build.lazyflag[y], "&bool")
-        on = self.mem_load(flag)
+        on = self.lazy_on(y)
         same = self.ptr_cmp("==", self.mem_load(Val(self.lreg[oy], "&" + self.ltype[oy])), Val(obj.v, obj.t))
         cond = Val(self.scalar("and", [on, same]), "bool")
         cond = Val(self.scalar("and", [cond, Val(self.scalar("xor", [keep, Val("true", "bool")]), "bool")]), "bool")
@@ -2476,8 +2612,24 @@ def gen_lazy_store(self, o: Val, box: str, name: str) -> bool:
         return False
     mine = self.mem_load(Val(self.idbox[wb], "&" + DYN))
     self.mem_store(Val(box, "&" + DYN), Val(self.select(keep.v, old, mine), DYN))
-    self.mem_store(Val(fn.build.lazyflag[wb], "&bool"), Val("true", "bool"))
+    self.lazy_share(wb)
     return True
+
+
+def gen_lazy_on(self, x: str) -> Val:
+    # does lazy local x share its field's object: its flag, and no binding of x since sharing
+    # began (FnBuild.lazyrev)
+    fn = self.fn
+    on = self.mem_load(Val(fn.build.lazyflag[x], "&bool"))
+    same = self.num_cmp("==", self.mem_load(Val(fn.build.lazyrev[x], "&int")), self.mem_load(Val(fn.build.lazygen[x], "&int")))
+    return Val(self.scalar("and", [on, same]), "bool")
+
+
+def gen_lazy_share(self, x: str) -> None:
+    # lazy local x shares its field's object from here (lazy_on)
+    fn = self.fn
+    self.mem_store(Val(fn.build.lazyflag[x], "&bool"), Val("true", "bool"))
+    self.mem_store(Val(fn.build.lazygen[x], "&int"), self.mem_load(Val(fn.build.lazyrev[x], "&int")))
 
 
 def gen_lazy_assign(self, n: Node) -> bool:
@@ -2507,7 +2659,7 @@ def gen_lazy_assign(self, n: Node) -> bool:
             self.assign(n.kids[0], v)
         self.joinsrc = src
         if x in self.idbox and self.ltype.get(x, "") == t and not self.term:
-            self.mem_store(Val(fn.build.lazyflag[x], "&bool"), Val("true", "bool"))
+            self.lazy_share(x)
         return True
     if len([st for st in fn.build.lazywbs if st is n]) > 0:
         x = n.kids[1].s
@@ -3720,13 +3872,14 @@ def index_value(self, v: Val) -> Val:
     return self.dyn_call(self.dyn_dispatcher("index", [DYN], DYN, "__index__"), [v])
 
 
-def gen_dyn_index(self, v: Val, none: str, wide: bool = False) -> Val:
+def gen_dyn_index(self, v: Val, none: str, wide: bool = False, keep: bool = False) -> Val:
     # an Any value where a typed sequence's subscript or range() takes an index: an int's value,
     # a bool's 0 or 1 and an object's __index__(), as CPython's index protocol gives them (no
     # annotation is checked here); any other value raises CPython's TypeError, none's ("Kind:
     # text", the one for None) with the value's type where that names NoneType. wide: as a
     # promoting int where a module of the program promotes ints (an Any value can then hold one
-    # past 64 bits, which chr() and hex() take as they are)
+    # past 64 bits, which chr() and hex() take as they are). keep: the int keeps its object (an
+    # exact int's, or __index__()'s result), which range() holds as CPython's does
     big = wide and int_program()
     unbox = self.label()
     convert = self.label()
@@ -3764,7 +3917,8 @@ def gen_dyn_index(self, v: Val, none: str, wide: bool = False) -> Val:
     ph = Ins("phi", BIG if big else "int", "")
     self.incoming(ph, number.v, numbered)
     self.incoming(ph, flag.v, flagged)
-    return Val(self.phi(ph), BIG if big else "int")
+    r = Val(self.phi(ph), BIG if big else "int")
+    return self.numeric_phi(r, [number, flag], [numbered, flagged]) if keep else r
 
 
 def numeric_result(self, r: Val, method: str, owner: str) -> Val:
@@ -3900,6 +4054,89 @@ def index_bound(self, v: Val, bound: bool) -> str:
     self.br(end)
     self.place(end)
     return self.phi(ph)
+
+
+def written_bound(self, v: Val, bound: bool) -> Val:
+    # Any value v as a bound (or, not bound, the step) of a slice that a class of lib's takes as
+    # written (a bytearray's _getslice): None stays None; an int, a bool or an object's
+    # __index__() is an int; any other value raises CPython's TypeError, and a zero step its
+    # ValueError
+    c = index_value(self, v)
+    n = Val(index_bound(self, c, bound), "int")
+    if not bound:
+        self.guard(self.num_cmp("==", n, Val("0", "int")).v, "ValueError: slice step cannot be zero")
+    some = self.label()
+    end = self.label()
+    start = self.cur
+    self.cbr(self.dyn_test(c, ["None"]), end, some)
+    self.place(some)
+    x = self.coerce(n, "opt[int]")
+    got = self.cur
+    self.br(end)
+    self.place(end)
+    ph = Ins("phi", "opt[int]", "")
+    self.incoming(ph, "null", start)
+    self.incoming(ph, x.v, got)
+    return Val(self.phi(ph), "opt[int]")
+
+
+def dyn_sequence(self, v: Val) -> str:
+    # i1: does box v hold a str, a list or a tuple (runtime.py's dseq: the builtin sequences that
+    # repeat)
+    kind = Val(self.mload("int", self.dyn_typeof(v)), "int")
+    text = self.scalar("or", [self.num_cmp("==", kind, Val(str(DK_STR), "int")), self.num_cmp("==", kind, Val(str(DK_LIST), "int"))])
+    return self.scalar("or", [Val(text, "bool"), self.num_cmp("==", kind, Val(str(DK_TUPLE), "int"))])
+
+
+def repeat_count(self, v: Val) -> Val:
+    # object v's __index__() as a repeat count: past 64 bits (a promoting program's), CPython's
+    # OverflowError names v's own type, as PyNumber_AsSsize_t does, not int's
+    c = index_value(self, v)
+    if int_program():
+        wide = self.label()
+        fits = self.label()
+        self.cbr(self.ptr_cmp("==", Val(self.dyn_typeof(c), "dyntype"), Val(self.rtdata("pys_dyntype_bigint"), "dyntype")).v, wide, fits)
+        self.place(wide)
+        msg = self.concat([Val(self.sconst("cannot fit '"), "str"), self.dyn_type_name(v), Val(self.sconst("' into an index-sized integer"), "str")])
+        self.raise_("OverflowError", msg.v)
+        self.place(fits)
+    return c
+
+
+def repeat_counts(self, a: Val, b: Val, inplace: bool) -> list[Val]:
+    # a * b where no class's method took it: CPython's sequence_repeat, whose count is the other
+    # operand's __index__() where one operand is a str, a list or a tuple and the other an object
+    # (one with no __index__ stays as it is, for the runtime's TypeError). In place only the right
+    # operand counts: an object on the left has sequence methods but no repeat, and so raises
+    # (PyNumber_InPlaceMultiply)
+    left = self.label()
+    other = self.label()
+    end = self.label()
+    pa = Ins("phi", DYN, "")
+    pb = Ins("phi", DYN, "")
+    obj = Val(str(DK_OBJ), "int")
+    self.cbr(self.scalar("and", [Val(dyn_sequence(self, a), "bool"), self.num_cmp("==", Val(self.mload("int", self.dyn_typeof(b)), "int"), obj)]), left, other)
+    self.place(left)
+    nb = repeat_count(self, b)
+    self.incoming(pa, a.v, self.cur)
+    self.incoming(pb, nb.v, self.cur)
+    self.br(end)
+    self.place(other)
+    if not inplace:
+        right = self.label()
+        rest = self.label()
+        self.cbr(self.scalar("and", [Val(dyn_sequence(self, b), "bool"), self.num_cmp("==", Val(self.mload("int", self.dyn_typeof(a)), "int"), obj)]), right, rest)
+        self.place(right)
+        na = repeat_count(self, a)
+        self.incoming(pa, na.v, self.cur)
+        self.incoming(pb, b.v, self.cur)
+        self.br(end)
+        self.place(rest)
+    self.incoming(pa, a.v, self.cur)
+    self.incoming(pb, b.v, self.cur)
+    self.br(end)
+    self.place(end)
+    return [Val(self.phi(pa), DYN), Val(self.phi(pb), DYN)]
 
 
 def gen_dyn_slice(self, o: Val, bs: list[Node]) -> Val:
@@ -5142,6 +5379,14 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
             r = self.expr(mk("call", "", line, [mk("attr", key[5 : key.rfind(".")], line, [xn])] + an), "")
     elif key == "callable":
         r = Val("true", "bool")
+    elif key == "slice" and x.t == BYTEARRAYC:
+        # a bytearray's slice: lib/_pystachy_bytearray.py's _getslice, of its bounds converted as
+        # CPython's PySlice_Unpack converts them: the step first (a zero step's ValueError before
+        # either bound), then start and stop, None where one was left out
+        st = written_bound(self, args[2], False)
+        lo = written_bound(self, args[0], True)
+        hi = written_bound(self, args[1], True)
+        r = self.protocol(x, "_getslice", [lo, hi, st])
     elif key == "slice":
         self.raise_("TypeError", self.sconst(f"slicing an object is not supported: {short(x.t)}.__getitem__ would take a slice object, which Pystachy does not have"))
         return
@@ -6199,7 +6444,10 @@ def gen_dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
         fn = "pys_dyn_binop" if key.startswith("op") else "pys_dyn_inplace"
         if promote:
             fn = "pys_dyn_binop_promote" if key.startswith("op") else "pys_dyn_inplace_promote"
-        self.ret_(Val(self.rt(fn, "ptr", [f"ptr {o.v}", f"ptr {ps[1].v}", f"i64 {n}"]), DYN))
+        operands = [o, ps[1]]
+        if n == str(BINOPS["*"]) and any("__index__" in self.classes[c].methods for c in self.dynclasses):
+            operands = repeat_counts(self, o, ps[1], key.startswith("iop"))
+        self.ret_(Val(self.rt(fn, "ptr", [f"ptr {operands[0].v}", f"ptr {operands[1].v}", f"i64 {n}"]), DYN))
     elif key.startswith("un"):
         self.ret_(Val(self.rt("pys_dyn_unary_promote" if promote else "pys_dyn_unary", "ptr", [f"ptr {o.v}", f"i64 {key[2:]}"]), DYN))
     elif key == "round" or key == "roundn":

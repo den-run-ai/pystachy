@@ -30,7 +30,7 @@
 # PYSTACHY_CASE_TIMES=FILE appends a line "MILLISECONDS CASE" as each case finishes, so a run that is
 # killed keeps the times of the cases it finished: the wall-clock time its worker took (needs GNU date's
 # %N; tools/case_weights.py turns such files into the weights that balance tests/corpus.sh's shards).
-# Mode wasm (experimental, wasm/README.md) builds each program for wasm32-wasi through LLVM and runs it
+# Mode wasm (wasm/README.md) builds each program for wasm32-wasi through LLVM and runs it
 # under Node's WASI; mode wasm-tir emits it from its typed IR module without LLVM (wasm/tir_wasm.py),
 # through LLVM where the emitter refuses it (WASM_TIR_LOG names which).
 # usage: tests/run.sh [COMPILER [MODES [FILE...]]]   (default: ./pystachy "jit aot" and every case;

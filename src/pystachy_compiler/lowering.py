@@ -422,6 +422,8 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
         v = i.a[0]
         c = f"bitcast double {v.v} to i64" if v.t == "float" else f"zext i1 {v.v} to i64" if v.t == "bool" else f"bitcast i64 {v.v} to i64" if v.t == "int" else f"ptrtoint ptr {v.v} to i64"
         o.append(f"  {tmpname(i.r[0])} = {c}")
+        if v.t == "str" and v.v.startswith("@s."):
+            self.llvm.function.strconsts[tmpname(i.r[0])] = True
     elif op == "slot.unpack":
         v = i.a[0]
         c = f"bitcast i64 {v.v} to double" if i.t == "float" else f"trunc i64 {v.v} to i1" if i.t == "bool" else f"bitcast i64 {v.v} to i64" if i.t == "int" else f"inttoptr i64 {v.v} to ptr"
@@ -528,7 +530,15 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
             # as Gen.key_kinds resolved it
             h = self.holes[i.k]
             vs[0] = f"i64 {self.keykinds[h] if h != '' else '0'}"
-        c = self.invoke(f"call {ll[0]} @{f.sym}({', '.join(vs)})", i)
+        sym = f.sym
+        if i.s == "eq" and i.x == "s" and not self.rtmode and (i.a[0].v in self.llvm.function.strconsts or i.a[1].v in self.llvm.function.strconsts):
+            # str == str against a str constant (packed in this function before, as gen_cmp3 packs
+            # it): pys.streq (lower_module's streq_ir), which LLVM's inliners take, finds most such
+            # strs unequal by their lengths without calling pys_eq. The typed IR keeps the call,
+            # which charslots may rewrite
+            sym = "pys.streq"
+            self.llvm.streq = True
+        c = self.invoke(f"call {ll[0]} @{sym}({', '.join(vs)})", i)
         o.append("  " + c if ll[0] == "void" else f"  {tmpname(i.r[0])} = {c}")
     elif op == "call" and i.s in self.rdpass and fn.f.ll in self.rdpass:
         # (closed recursion: a call within the cycle gives the callee's body this function's depth)

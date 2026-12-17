@@ -40,6 +40,7 @@ from src.pystachy_compiler.specs import (
     RTPTR,
     RTRECORDS,
     RTSYM,
+    builtin_standin,
 )
 from src.pystachy_compiler.syntax import LEAVES, NOKIDS, Node, put_s
 
@@ -140,6 +141,13 @@ def lib_file(line: int, libdir: str) -> bool:
     # is line in a file of Pystachy's own lib/, any of its modules (as lib_source)
     lib = libdir[2:] if libdir.startswith("./") else libdir
     return lib != "" and FILES[line // LINES].startswith(lib + "/")
+
+
+def lib_standin(fname: str, funcs: dict[str, FnInfo], libdir: str) -> bool:
+    # is the function of qualified name fname one of lib/'s that stands in for one CPython never
+    # binds to an object it is read through (specs.builtin_standin): a program's own module of that
+    # name (its heapq.py, found before lib/'s) defines Python functions, which bind as in CPython
+    return builtin_standin(fname) and (fname not in funcs or lib_file(funcs[fname].node.line, libdir))
 
 
 def opaque_class(ci: ClassInfo, libdir: str) -> bool:
@@ -1524,9 +1532,10 @@ def template_ok(name: str) -> bool:
     # object for the other: a template's parameter types each call's result.
     # A reflected operator's method is called with the left operand, as its forward method is
     # with the right one: a number on the left types its parameter.
-    if name in "__radd__ __rsub__ __rmul__ __rtruediv__ __rfloordiv__ __rmod__ __rmatmul__ __rand__ __ror__ __rxor__ __rlshift__ __rrshift__".split():
+    if name in "__radd__ __rsub__ __rmul__ __rtruediv__ __rfloordiv__ __rmod__ __rmatmul__ __rand__ __ror__ __rxor__ __rlshift__ __rrshift__ __rpow__ __rdivmod__".split():
         return True
-    return name in "__call__ __getitem__ __setitem__ __delitem__ __contains__ __enter__ __exit__ __pow__ __ipow__ __deepcopy__ __round__".split() or (name in SPECIAL and SPECIAL[name].startswith("2:"))
+    # divmod(o, x) calls __divmod__ as written, as round() calls __round__
+    return name in "__call__ __getitem__ __setitem__ __delitem__ __contains__ __enter__ __exit__ __pow__ __ipow__ __deepcopy__ __round__ __divmod__".split() or (name in SPECIAL and SPECIAL[name].startswith("2:"))
 
 
 def takes_self(f: FnInfo) -> bool:

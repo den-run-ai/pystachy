@@ -10,7 +10,7 @@ This is a guide to known limits, not a guarantee that every other Python program
 | Supported language rules | [Types](typing.md), [execution](semantics.md), [modules](modules.md) |
 | Module-specific APIs and gaps | [Library compatibility](../../lib/compatibility.md) |
 | Experimental opt-ins | [Dynamic `Any`](../dynamic-any.md), [promoting ints](../python-int.md) |
-| WebAssembly exception handling and host limits | [Experimental Wasm backend](../../wasm/README.md#what-differs-from-a-native-build) |
+| WebAssembly exception handling and host limits | [Wasm backend](../../wasm/README.md#what-differs-from-a-native-build) |
 | How compatibility is checked | [Testing](../testing.md) |
 
 ## Deviations from CPython
@@ -43,12 +43,13 @@ raises only after the whole expression is evaluated
 **bytearray:** a class of the subset (`lib/_pystachy_bytearray.py`) whose buffer no other code
 holds: `bytes(b)`, a slice and a method's result are copies, and two names of one bytearray share
 its changes. It has CPython's constructor forms, items, slices (read, assigned and deleted, with
-steps), `append`, `extend`, `insert`, `pop`, `remove`, `reverse`, `+`, `+=`, `*`, comparisons with
-`bytes` and bytearrays on either side, and the methods `bytes` has here. Rejected as the program
-compiles: `bytes + bytearray` and `int * bytearray` (reflected operators),
-`bytes | bytearray` annotations, `%` formatting, `title()`, `istitle()` and `expandtabs()` (which
-`bytes` lacks too), a `range(...)` passed to `extend()` (pass `list(range(...))`), and a bytearray
-given to `struct`, a file or another library function, which take `bytes(b)`. There is no
+steps; a generator assigned to one is read as CPython reads it), `append`, `extend`, `insert`,
+`pop`, `remove`, `reverse`, `+`, `+=`, `*`, comparisons with `bytes` and bytearrays on either side,
+and the methods `bytes` has here. Rejected as the program compiles: `bytes + bytearray` and
+`int * bytearray` (reflected operators), `bytes | bytearray` annotations, `%` formatting, `title()`,
+`istitle()` and `expandtabs()` (which `bytes` lacks too), a `range(...)` passed to `extend()` and a
+`range()`, `map()`, `filter()` or `reversed()` assigned to a slice (pass `list(...)`), and a
+bytearray given to `struct`, a file or another library function, which take `bytes(b)`. There is no
 `memoryview`.
 
 ### Text and file positions
@@ -143,8 +144,9 @@ applies. Bytes case methods remain ASCII-only.
   A stored `dict.keys()` or `dict.items()` view also has list storage, but CPython hashes
   the key. When the container might be a view (including a parameter or a reassigned
   variable), membership still raises `TypeError` for a class instance, a list, or a tuple
-  containing one or more than 64 boxed values. Other list item types (including classes,
-  bytes and nested lists) and direct tests of `d.keys()` or `d.items()` still convert the
+  containing one or more than 64 boxed values. Lists of `list[int]` items compare each item
+  with the value in all four operations. Other list item types (including classes, bytes
+  and other nested lists) and direct tests of `d.keys()` or `d.items()` still convert the
   value to the item type and may raise `TypeError` instead of comparing it
   ([deviation](../../tests/deviations/object_search_other_items.py)).
 - **Set order differs.** String hashes are not CPython's randomized hashes;
@@ -209,7 +211,22 @@ applies. Bytes case methods remain ASCII-only.
   when widened to optional items; the outer tuple can still be a new object.
 - **Callables:** `is` compares the function and its environment/bound object, as
   `==` does. Two reads of `o.m` converted to `Callable` compare identical; CPython
-  creates separate bound-method objects.
+  creates separate bound-method objects
+  ([test](../../tests/deviations/classvar_bound_read_is.py)).
+- **Functions bound through a class attribute:** a function that a class attribute holds is
+  bound to the object it is read through, as in CPython, where its bound call compiles. Where
+  it does not, as for `def neg(*args: int)`, which cannot take the object, calling it through
+  such a read raises `NotImplementedError`. This covers a subclass's replacement read through
+  a base class, a default kept beside another object's own assignment, a class store and a
+  default made by a call. CPython passes the object as the first argument. Such a read
+  compares with `==` as CPython's bound function does, closures included; `is` follows the
+  Callables entry above, except that reads of a closure a `ClassVar` holds through different
+  objects, or after a store to the class attribute, are distinct, as in CPython. Two reads
+  through one object otherwise compare identical. Reads through the replacing class itself are
+  rejected at compile time
+  ([test](../../tests/deviations/classvar_unbindable_subclass.py),
+  [test](../../tests/deviations/classvar_unbindable_factory.py),
+  [test](../../tests/deviations/classvar_unbindable_closure.py)).
 - **Missing return:** a value-returning function reaching its end raises
   `RuntimeError`. Supported optional returns and templates returning objects or
   optional values return `None`; see [typing](typing.md#function-and-method-templates).
@@ -734,7 +751,8 @@ See [fields and records](typing.md#fields-dataclasses-and-namedtuples) and
   nonconstant defaults; changing field types; derived-only fields without supported narrowing;
   `super` outside supported instance-method contexts, with an unrelated class or a different receiver.
 - **Methods and hooks:** assigning `cls`; static/class decorators on special
-  methods; `C.__init__(o)` outside ordinary inheritance; decorators beyond staticmethod, classmethod,
+  methods; a class-body alias of a decorated method or property, and a subclass defining
+  either name of a [method alias](typing.md#fields-dataclasses-and-namedtuples) again; `C.__init__(o)` outside ordinary inheritance; decorators beyond staticmethod, classmethod,
   property/setter/deleter, abstractmethod, contextmanager, functools.cached_property,
   functools.total_ordering, dataclass and overload. Defining or inheriting `__new__` (but in an
   [enum class](../../lib/compatibility.md#enum), in the form CPython's documentation gives),

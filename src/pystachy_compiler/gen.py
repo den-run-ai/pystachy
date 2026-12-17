@@ -191,6 +191,9 @@ from src.pystachy_compiler.dynamic import (
     gen_lazy_field as dynamic_lazy_field,
     gen_proven_call as dynamic_proven_call,
     gen_id_move as dynamic_id_move,
+    gen_id_live as dynamic_id_live,
+    gen_id_dead as dynamic_id_dead,
+    gen_id_quiet_copy as dynamic_id_quiet_copy,
     gen_id_stmt as dynamic_id_stmt,
     gen_lazy_fields as dynamic_lazy_fields,
     gen_lazy_test as dynamic_lazy_test,
@@ -200,6 +203,8 @@ from src.pystachy_compiler.dynamic import (
     gen_lazy_resolve as dynamic_lazy_resolve,
     gen_lazy_store as dynamic_lazy_store,
     gen_lazy_assign as dynamic_lazy_assign,
+    gen_lazy_on as dynamic_lazy_on,
+    gen_lazy_share as dynamic_lazy_share,
     gen_lazy_while as dynamic_lazy_while,
     gen_dyn_id_read as dynamic_dyn_id_read,
     gen_dyn_id_fresh as dynamic_dyn_id_fresh,
@@ -566,9 +571,11 @@ from src.pystachy_compiler.builtins import (
 from src.pystachy_compiler.calls import (
     gen_adapter as calls_adapter,
     gen_instance_callback as calls_instance_callback,
+    gen_instance_bound as calls_instance_bound,
     gen_callback_dispatch as calls_callback_dispatch,
     gen_callback_body as calls_callback_body,
     gen_bound_callback_code as calls_bound_callback_code,
+    gen_unbound_callback_code as calls_unbound_callback_code,
     gen_bind_callback as calls_bind_callback,
     gen_method_family as calls_method_family,
     gen_adapter_ret as calls_adapter_ret,
@@ -803,6 +810,7 @@ from src.pystachy_compiler.declarations import (
     gen_fgep as declarations_fgep,
     gen_fn_attr_read as declarations_fn_attr_read,
     gen_callback_source as declarations_callback_source,
+    gen_class_override as declarations_class_override,
     gen_glue_field as declarations_glue_field,
     gen_field as declarations_field,
     gen_field_early as declarations_field_early,
@@ -1093,6 +1101,7 @@ from src.pystachy_compiler.expressions import (
     gen_plain_field as expressions_plain_field,
     gen_class_field as expressions_class_field,
     gen_scalar_receiver as expressions_scalar_receiver,
+    gen_sized_receiver as expressions_sized_receiver,
     gen_seq_index as expressions_seq_index,
     gen_fmt_error as expressions_fmt_error,
     gen_fmt_raise as expressions_fmt_raise,
@@ -1484,6 +1493,7 @@ from src.pystachy_compiler.statements import (
     gen_objlen as statements_objlen,
     gen_owns as statements_owns,
     gen_range_args as statements_range_args,
+    gen_range_vals as statements_range_vals,
     gen_reopt as statements_reopt,
     gen_scan_imports as statements_scan_imports,
     gen_seq_start as statements_seq_start,
@@ -2558,6 +2568,15 @@ class Gen:
     def id_move(self, e: Node) -> bool:
         return dynamic_id_move(self, e)
 
+    def id_live(self, f: FnInfo, body: list[Node], odd: dict[str, bool]) -> None:
+        return dynamic_id_live(self, f, body, odd)
+
+    def id_dead(self, n: Node, x: str, start: bool) -> bool:
+        return dynamic_id_dead(self, n, x, start)
+
+    def id_quiet_copy(self, n: Node) -> bool:
+        return dynamic_id_quiet_copy(self, n)
+
     def id_stmt(self, n: Node) -> None:
         return dynamic_id_stmt(self, n)
 
@@ -2584,6 +2603,12 @@ class Gen:
 
     def lazy_assign(self, n: Node) -> bool:
         return dynamic_lazy_assign(self, n)
+
+    def lazy_on(self, x: str) -> Val:
+        return dynamic_lazy_on(self, x)
+
+    def lazy_share(self, x: str) -> None:
+        return dynamic_lazy_share(self, x)
 
     def lazy_while(self, n: Node) -> None:
         return dynamic_lazy_while(self, n)
@@ -2916,8 +2941,8 @@ class Gen:
     def dyn_bound(self, v: Val, bound: bool) -> str:
         return dynamic_dyn_bound(self, v, bound)
 
-    def dyn_index(self, v: Val, none: str, wide: bool = False) -> Val:
-        return dynamic_dyn_index(self, v, none, wide)
+    def dyn_index(self, v: Val, none: str, wide: bool = False, keep: bool = False) -> Val:
+        return dynamic_dyn_index(self, v, none, wide, keep)
 
     def dyn_slice(self, o: Val, bs: list[Node]) -> Val:
         return dynamic_dyn_slice(self, o, bs)
@@ -3907,6 +3932,9 @@ class Gen:
 
     def callback_source(self, ci: ClassInfo, field: str) -> tuple[str, str]:
         return declarations_callback_source(self, ci, field)
+
+    def class_override(self, ci: ClassInfo, name: str) -> bool:
+        return declarations_class_override(self, ci, name)
 
     def glue_field(self, o: Val, name: str) -> None:
         return declarations_glue_field(self, o, name)
@@ -5008,8 +5036,8 @@ class Gen:
     def hash_helper(self, c: str) -> None:
         return statements_hash_helper(self, c)
 
-    def check_special(self, f: FnInfo) -> None:
-        return statements_check_special(self, f)
+    def check_special(self, f: FnInfo, name: str) -> None:
+        return statements_check_special(self, f, name)
 
     def scan_imports(self, body: list[Node]) -> None:
         return statements_scan_imports(self, body)
@@ -5341,6 +5369,9 @@ class Gen:
     def range_args(self, args: list[Node]) -> list[str]:
         return statements_range_args(self, args)
 
+    def range_vals(self, args: list[Node]) -> list[Val]:
+        return statements_range_vals(self, args)
+
     def for_range(self, tgt: Node, start: str, stop: str, step: str, body: list[Node], hide: list[str], arg: IterArg | None=None, check: bool=True) -> None:
         return statements_for_range(self, tgt, start, stop, step, body, hide, arg, check)
 
@@ -5483,6 +5514,9 @@ class Gen:
 
     def scalar_receiver(self, n: Node) -> str:
         return expressions_scalar_receiver(self, n)
+
+    def sized_receiver(self, n: Node) -> bool:
+        return expressions_sized_receiver(self, n)
 
     def seq_index(self, n: Node, msg: str, recv: Val | None=None, recvnone: str='') -> Val:
         return expressions_seq_index(self, n, msg, recv, recvnone)
@@ -6048,6 +6082,9 @@ class Gen:
     def instance_callback(self, o: Val, name: str, v: Val) -> Val:
         return calls_instance_callback(self, o, name, v)
 
+    def instance_bound(self, ci: ClassInfo, name: str) -> bool:
+        return calls_instance_bound(self, ci, name)
+
     def callback_dispatch(self, o: Val, v: Val, equality: bool = False) -> Val:
         return calls_callback_dispatch(self, o, v, equality)
 
@@ -6056,6 +6093,9 @@ class Gen:
 
     def bound_callback_code(self, cls: str, t: str, ft: str, prefix: str, captured: bool = False) -> str:
         return calls_bound_callback_code(self, cls, t, ft, prefix, captured)
+
+    def unbound_callback_code(self, cls: str, t: str, ft: str, captured: bool = False) -> str:
+        return calls_unbound_callback_code(self, cls, t, ft, captured)
 
     def bind_callback(self, o: Val, t: str, own: str, code: str, raw: str) -> str:
         return calls_bind_callback(self, o, t, own, code, raw)
@@ -6210,8 +6250,8 @@ class Gen:
     def open_(self, args: list[Node]) -> Val:
         return calls_open_(self, args)
 
-    def method(self, o: Val, m: str, args: list[Node], want: str='', resultsoft: bool = False, special: bool = False) -> Val:
-        return calls_method(self, o, m, args, want, resultsoft, special)
+    def method(self, o: Val, m: str, args: list[Node], want: str='', resultsoft: bool = False, quiet: bool = False, special: bool = False) -> Val:
+        return calls_method(self, o, m, args, want, resultsoft, quiet, special)
 
     def unbound_call(self, tn: str, m: str, args: list[Node], want: str = "") -> Val:
         return calls_unbound_call(self, tn, m, args, want)
@@ -6264,8 +6304,8 @@ class Gen:
     def scalar_call_types(self, f: FnInfo, args: list[Node]) -> list[str]:
         return calls_scalar_call_types(self, f, args)
 
-    def call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str='', none: str='', cache: Val | None=None, direct: bool=False, resultsoft: bool = False, typeargs: str = "", unbound: bool = False, got: list[FnInfo] | None = None, attribute: bool = False) -> Val:
-        return calls_call_fn(self, f, pre, args, want, none, cache, direct, resultsoft, typeargs, unbound, got, attribute)
+    def call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str='', none: str='', cache: Val | None=None, direct: bool=False, resultsoft: bool = False, typeargs: str = "", unbound: bool = False, got: list[FnInfo] | None = None, quietret: bool = False, attribute: bool = False) -> Val:
+        return calls_call_fn(self, f, pre, args, want, none, cache, direct, resultsoft, typeargs, unbound, got, quietret, attribute)
 
     def virtual_call(self, f: FnInfo, pre: list[Val], args: list[Node], want: str, none: str, resultsoft: bool = False, got: list[FnInfo] | None = None) -> Val:
         return calls_virtual_call(self, f, pre, args, want, none, resultsoft, got)

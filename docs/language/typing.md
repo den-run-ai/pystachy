@@ -1328,7 +1328,8 @@ Ordinary methods with unannotated parameters, `*args` or `**kwargs` also special
 `self` or `cls`. A parameter annotated `object` is such a parameter too, as in
 `def __eq__(self, other: object) -> bool`, which `isinstance()` narrows; a class template's
 `__init__` can take one too. Other non-template methods cannot. The supported binary operator, comparison, `__call__`,
-`__getitem__`, `__setitem__`, `__delitem__`, `__contains__` and `__round__` methods can be templates.
+`__getitem__`, `__setitem__`, `__delitem__`, `__contains__`, `__round__`, `__divmod__`, `__rdivmod__` and
+`__rpow__` methods can be templates.
 `__iter__` and `__next__` also infer omitted return annotations; other special methods require
 concrete annotations. `__init__` is handled by class specialization below. A template method cannot change a field's
 established type, and comparison methods must return `bool`.
@@ -2075,16 +2076,34 @@ or method default may read a name the body binds once to a constant (`op_str = {
 as CPython reads the class namespace; lambdas and comprehensions past their first iterable
 do not see it.
 
+A class-body assignment of a method defined earlier in the same body (`__rmul__ = __mul__`,
+`grow = scale`) names that method twice: either name calls it, through the class, an object or
+`Any` ([test](../../tests/programs/classes/method_alias.py)). The method must be a plain instance
+method (no decorator or property). A subclass that defines either name again is rejected, as
+CPython would look each name up by itself
+([rejection](../../tests/errors/classes/method_alias_override_source.py)).
+
 A class attribute may hold a function (`encode = enc`, as CPython's `encodings` modules bind
 their codec functions). It is read and called through its class or a subclass
 (`Codec.encode(s)`, `f = Codec.encode`). Through an object, a builtin function that a class
 attribute holds (`size = len`) is read as itself, as in CPython, and so is a function of a
-module that `lib/` stands in for a C module (`dec = codecs.utf_8_decode`), CPython's builtin.
+module that `lib/` stands in for a C module (`dec = codecs.utf_8_decode`), CPython's builtin,
+and one of `lib/` whose CPython counterpart is a builtin or a class (`step = operator.add`,
+`locate = bisect.bisect_left`): `NOBIND` in `specs.py` lists them, checked against CPython by
+`tools/test_nobind.py`. A program's own module of such a name (a `heapq.py` found before `lib/`'s)
+defines Python functions, which bind as in CPython.
 
 CPython binds Python functions and lambdas to the object as methods. Pystachy rejects
 that read for inferred function attributes and for a known Python function or lambda
 stored as a `Callable`, including `ClassVar[Callable[...]]`, when no other
-assignment can change the attribute.
+assignment can change the attribute. The same holds for an unbound `str`, `list` or
+`dict` method (`low = str.lower`). Where a [subclass binds the attribute
+again](../../tests/programs/classes/classvar_callable_override_binds.py) to such a
+function, its objects hold that function bound to them, so a read through them or through a
+base class's object binds as in CPython. Where that binding does not compile, such as for a
+function taking `*args`, the subclass's objects hold the function unbound, and a read through
+a base class's object is not checked
+([#2073](https://github.com/den-run-ai/pystachy/issues/2073)).
 
 When an instance can override an annotated callback, assigning `obj.go = f` stores
 the plain function. A [callback saved before that assignment](../../tests/programs/classes/classvar_callable_shadow.py)

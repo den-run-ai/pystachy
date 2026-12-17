@@ -44,7 +44,6 @@ from src.pystachy_compiler.specs import (
     RANGES,
     RTPTR,
     SPECIAL,
-    STANDINS,
     STUB,
     TYPEARGS,
     TYPEMODS,
@@ -65,12 +64,14 @@ from src.pystachy_compiler.utils import (
     clsof,
     opaque_class,
     lib_source,
+    lib_standin,
     clone,
     elem,
     empty_display,
     gelem,
     any_item,
     gsend,
+    has_method,
     is_callable,
     is_const,
     is_dict,
@@ -2259,6 +2260,10 @@ def gen_class_fields(self, ci: ClassInfo) -> None:
             ci.bad = ci.bad if ci.bad != "" else f"class {shown(ci.name)} is not supported: {why}"
         if st.kind in ["assign", "annassign"] and st.kids[0].kind == "name" and st.kids[0].s == "__slots__":
             continue
+        if st.kind == "assign" and len(st.kids) == 2 and st.kids[0].kind == "name" and st.kids[1].kind == "name" and ci.aliases.get(st.kids[0].s, "") == st.kids[1].s:
+            # (name = m that method_alias made another name of method m: not f = f, nor g = f of an
+            # inherited f, where CPython reads f from the module and binds a class attribute)
+            continue
         if dc and st.kind == "annassign" and st.kids[0].kind == "name" and self.imported_ref(st.kids[1]) == "dataclasses.KW_ONLY":
             # _: KW_ONLY is no field: the fields after it are keyword-only parameters of __init__
             if kwseen:
@@ -3846,8 +3851,8 @@ def gen_glue_field(self, o: Val, name: str) -> None:
         tshown = TYPEMODS[ci.mod] + "." + short(ci.name) if TYPEMODS.get(ci.mod, "builtins") != "builtins" else short(ci.name)
         self.err(f"'{tshown}' object has no attribute '{name}'")
 
-def binds_receiver(t: str) -> bool:
-    return (t.startswith("fn[f:") and owner(t[5:-1]) not in STANDINS) or t.startswith("fn[c:") or t.startswith("fn[u:")
+def binds_receiver(self, t: str) -> bool:
+    return (t.startswith("fn[f:") and not lib_standin(t[5:-1], self.funcs, self.libdir)) or t.startswith("fn[c:") or t.startswith("fn[u:")
 
 
 def gen_callback_source(self, ci: ClassInfo, field: str) -> tuple[str, str]:
@@ -3863,6 +3868,9 @@ def gen_callback_source(self, ci: ClassInfo, field: str) -> tuple[str, str]:
         if e.kind == "attr":
             c = e.kids[0].s
             key = c + "." + name
+            if e.kids[0].kind == "name" and (c == "str" or c == "list" or c == "dict") and c not in self.classes and c not in self.globvalues and c not in self.gtypes and c not in h.fdefault and has_method(c, name):
+                # str.lower: a method descriptor, which binds as a function does (method_value's fn[u:])
+                return f"fn[u:{c}.{name}]", ""
             if e.kids[0].kind != "name" or c not in self.classes or name not in self.classes[c].fdefault or key in self.cvars or key in seen:
                 return "", ""
             seen[key] = True
@@ -3902,19 +3910,56 @@ def gen_fn_attr_read(self, o: Val, name: str) -> None:
     # (name = f): CPython binds o to the function's first parameter there, as for a method, which
     # is not supported. A builtin function (fn[b:...]) or a bound method that a class attribute
     # holds is read as itself through an object, as in CPython, and so is a function of a
-    # stand-in for a C module (STANDINS: encodings.utf_8's _buffer_decode = codecs.utf_8_decode),
-    # which is CPython's builtin
+    # stand-in for a C module (STANDINS: encodings.utf_8's _buffer_decode = codecs.utf_8_decode)
+    # or one of NOBIND (operator.add), which are CPython's builtins (lib_standin: those of lib/, not of
+    # a program's own module of that name)
     ci = self.classes[o.t]
     if name not in ci.fdefault:
         return
-    t = ci.ftypes.get(name, "")
-    binds = binds_receiver(t)
-    if is_callable(t) and not self.is_dc(ci.name):
-        # Instance assignments shadow the descriptor (instance_callback).
-        source, _ = self.callback_source(ci, name)
-        binds = (source == "lambda" or binds_receiver(source)) and not self.set_elsewhere(ci, name)
-    if binds:
+    if not default_binds(self, ci, name):
+        return
+    # (an object of a subclass whose class body binds name again holds that subclass's function
+    # bound to it where the binding compiles: instance_callback. Where it does not, such as a
+    # function taking *args, a read through a base's object is not checked here: that object may
+    # never be one of the subclass's)
+    source, _ = self.callback_source(ci, name)
+    held = source[5:-1].split(".") if source.startswith("fn[u:") else []
+    if len(held) == 2 and held[0] == self.bkind(o.t):
+        # (list.append in a class deriving from list: CPython's method descriptor applies to the
+        # object, which it binds as for a method; not supported here, as such an object is not
+        # passed as its base yet, so neither is a read through the class)
+        self.err(f"class attribute '{name}' of '{short(o.t)}' holds a method of its base {held[0]} ({name} = {held[0]}.{held[1]}): reading it through an object is not supported (CPython binds the object to the method, as for a method defined with def); call the method itself (x.{held[1]}(...))")
+    elif source.startswith("fn[u:"):
+        # (str.lower: CPython's method descriptor, which raises where an object of another class
+        # reads it, and there is no def to suggest)
+        self.err(f"class attribute '{name}' of '{short(o.t)}' holds an unbound method ({name} = {source[5:-1]}): reading it through an object is not supported (CPython raises TypeError, as the method does not apply to a '{short(o.t)}' object); read it through the class ({short(o.t)}.{name})")
+    else:
         self.err(f"class attribute '{name}' of '{short(o.t)}' holds a function ({name} = ...): reading it through an object is not supported (CPython binds the object to the function's first parameter, as for a method); read it through the class ({short(o.t)}.{name}), or define {name} with def")
+
+
+def gen_class_override(self, ci: ClassInfo, name: str) -> bool:
+    # does the class body that binds class attribute name of ci (default_home) bind it over a
+    # base's: an object read through that base finds this class's value
+    h = self.default_home(ci, name)
+    b = h.base if h.base != "" else self.tbases.get(h.name, "")
+    while b in self.classes:
+        x = self.classes[b]
+        if name in x.fdefault:
+            return True
+        b = x.base if x.base != "" else self.tbases.get(x.name, "")
+    return False
+
+
+def default_binds(self, ci: ClassInfo, name: str) -> bool:
+    # does the class attribute name that ci's class body binds hold a function that CPython binds
+    # to an object read through (gen_fn_attr_read), which ci's objects do not hold bound to them
+    t = ci.ftypes.get(name, "")
+    if is_callable(t) and not self.is_dc(ci.name):
+        # Instance assignments shadow the descriptor (instance_callback). Objects of a class
+        # whose function replaces a base's hold it bound to them where the binding compiles.
+        source, _ = self.callback_source(ci, name)
+        return (source == "lambda" or binds_receiver(self, source)) and not self.set_elsewhere(ci, name) and not (self.class_override(ci, name) and self.instance_bound(ci, name))
+    return binds_receiver(self, t)
 
 
 def gen_fgep(self, o: Val, i: int) -> str:

@@ -574,5 +574,97 @@ class CompareReportsTests(unittest.TestCase):
                 comparison.qualified_methods(report)
 
 
+class BaselineGateTests(unittest.TestCase):
+    ROWS = [("test_b.py", "B.pass", "match"), ("test_a.py", "A.wide", "match-python-int"),
+            ("test_a.py", "A.differs", "differs"), ("test_a.py", "A.rejected", "compile-error"),
+            ("test_a.py", "A.slow", "timeout"), ("test_a.py", "A.unqualified", "cpython-fail")]
+
+    @staticmethod
+    def report(rows, prefix="/cpython/"):
+        return {"records": [{"file": prefix + "Lib/test/" + file, "test": name, "status": status}
+                            for file, name, status in rows]}
+
+    def test_write_baseline_keeps_passing_and_differing_methods_in_order(self):
+        text = comparison.write_baseline(self.report(self.ROWS), ["CPython method baseline", ""])
+        self.assertEqual(text, "# CPython method baseline\n#\n"
+                               "PASS Lib/test/test_a.py A.wide\nPASS Lib/test/test_b.py B.pass\n"
+                               "DIFFERS Lib/test/test_a.py A.differs\n")
+        self.assertEqual(comparison.read_baseline(text), {("Lib/test/test_a.py", "A.wide"): "PASS",
+                                                          ("Lib/test/test_b.py", "B.pass"): "PASS",
+                                                          ("Lib/test/test_a.py", "A.differs"): "DIFFERS"})
+
+    def test_read_baseline_rejects_malformed_duplicate_or_empty_baselines(self):
+        for text, message in [("PASS Lib/test/test_a.py\n", "line 1"), ("SKIP Lib/test/test_a.py A.a\n", "line 1"),
+                              ("PASS f A.a\nDIFFERS f A.a\n", "duplicate"), ("# only\nDIFFERS f A.a\n", "no passing")]:
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, message):
+                comparison.read_baseline(text)
+
+    def test_gate_fails_on_lost_matches_and_new_differences_only(self):
+        baseline = comparison.read_baseline(comparison.write_baseline(self.report(self.ROWS), []))
+        self.assertTrue(comparison.gate(baseline, self.report(self.ROWS, "C:\\other\\"))["passed"])
+        lost, new, gained, left = "no_longer_matching", "newly_differing", "newly_matching", "no_longer_differing"
+        cases = [  # method, its new status, whether the gate passes, the lists that name the method
+            ("B.pass", "match-python-int", True, ()), ("B.pass", "compile-error", False, (lost,)),
+            ("B.pass", "differs", False, (lost, new)), ("B.pass", "timeout", False, (lost,)),
+            ("A.differs", "differs", True, ()), ("A.differs", "match", True, (gained, left)),
+            ("A.differs", "compile-error", True, (left,)), ("A.rejected", "differs", False, (new,)),
+            ("A.rejected", "match", True, (gained,)), ("A.slow", "differs", False, (new,))]
+        for method, status, passes, lists in cases:
+            with self.subTest(method=method, status=status):
+                rows = [(f, n, status if n == method else s) for f, n, s in self.ROWS]
+                result = comparison.gate(baseline, self.report(rows))
+                self.assertEqual(result["passed"], passes)
+                for name in (lost, new, gained, left):
+                    self.assertEqual([c["test"] for c in result[name]], [method] if name in lists else [], name)
+
+    def test_unstable_methods_are_listed_but_never_gated(self):
+        text = comparison.write_baseline(self.report(self.ROWS), [], unstable=[("Lib/test/test_b.py", "B.pass")])
+        self.assertEqual(text, "PASS Lib/test/test_a.py A.wide\nDIFFERS Lib/test/test_a.py A.differs\n"
+                               "UNSTABLE Lib/test/test_b.py B.pass\n")
+        baseline = comparison.read_baseline(text)
+        for status in ("match", "compile-error", "differs", "timeout"):
+            with self.subTest(status=status):
+                rows = [(f, n, status if n == "B.pass" else s) for f, n, s in self.ROWS]
+                result = comparison.gate(baseline, self.report(rows))
+                self.assertTrue(result["passed"])
+                self.assertEqual([(c["test"], c["after"]) for c in result["unstable"]], [("B.pass", status)])
+                for name in ("no_longer_matching", "newly_differing", "newly_matching", "no_longer_differing"):
+                    self.assertEqual(result[name], [], name)
+        with self.assertRaisesRegex(ValueError, "unstable methods not in the report: Lib/test/test_b.py B.gone"):
+            comparison.write_baseline(self.report(self.ROWS), [], unstable=[("Lib/test/test_b.py", "B.gone")])
+        with self.assertRaisesRegex(ValueError, "candidate lacks 1 qualified methods"):
+            comparison.gate(baseline, self.report([r for r in self.ROWS if r[1] != "B.pass"]))
+
+    def test_gate_requires_every_baseline_method(self):
+        baseline = comparison.read_baseline(comparison.write_baseline(self.report(self.ROWS), []))
+        with self.assertRaisesRegex(ValueError, "candidate lacks 1 qualified methods"):
+            comparison.gate(baseline, self.report([r for r in self.ROWS if r[1] != "A.differs"]))
+        with self.assertRaisesRegex(ValueError, "candidate lacks 1 qualified methods"):
+            comparison.gate(baseline, self.report([r if r[1] != "B.pass" else (r[0], r[1], "cpython-fail") for r in self.ROWS]))
+
+    def test_command_exits_3_when_the_gate_fails(self):
+        tool = Path(__file__).resolve().parent / "compare_cpython_methods.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            good, bad, baseline = (Path(tmp, name) for name in ("good.json", "bad.json", "baseline.txt"))
+            good.write_text(json.dumps(self.report(self.ROWS)))
+            bad.write_text(json.dumps(self.report([(f, n, "compile-error" if n == "B.pass" else s) for f, n, s in self.ROWS])))
+
+            def run(*args):
+                return subprocess.run([sys.executable, str(tool), *map(str, args)], capture_output=True, text=True)
+
+            self.assertEqual(run("--write-baseline", baseline, good, "--header", "test").returncode, 0)
+            self.assertTrue(baseline.read_text().startswith("# test\nPASS "))
+            self.assertEqual(run("--baseline", baseline, good).returncode, 0)
+            failed = run("--baseline", baseline, bad)
+            self.assertEqual(failed.returncode, 3)
+            self.assertIn("1 baseline methods no longer match", failed.stderr)
+            self.assertEqual(json.loads(failed.stdout)["no_longer_matching"][0]["test"], "B.pass")
+            self.assertEqual(run("--baseline", baseline, good, bad).returncode, 2)
+            self.assertEqual(run("--baseline", baseline, good, "--unstable", "f", "t").returncode, 2)
+            self.assertEqual(run("--write-baseline", baseline, good, "--unstable", "Lib/test/test_b.py", "B.pass").returncode, 0)
+            self.assertTrue(baseline.read_text().endswith("UNSTABLE Lib/test/test_b.py B.pass\n"))
+            self.assertEqual(run("--baseline", baseline, bad).returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -165,6 +165,8 @@ jobs:
           python3 -m unittest discover -s tools -p test_dynany_fuzz.py
           # Dynamic Any builtin call binding tests
           python3 -m unittest discover -s tools -p test_dynany_calls.py
+          # lib/ functions standing in for ones CPython never binds through an object (specs.NOBIND)
+          python3 -m unittest discover -s tools -p test_nobind.py
           # Dynamic Any nested display compile work grows linearly with depth
           python3 -m unittest discover -s tools -p test_dynany_displays.py
           # Nested issubclass() of enum classes: compile work grows linearly with depth
