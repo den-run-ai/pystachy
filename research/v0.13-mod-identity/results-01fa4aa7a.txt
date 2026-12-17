@@ -1,0 +1,32 @@
+== j04_mod.py jit=ok aot=ok gc=ok v0120=ok
+== j05_shift.py jit=ok aot=ok gc=ok v0120=ok
+== j06_unary.py jit=ok aot=ok gc=ok v0120=ok
+== j17_bitor.py jit=ok aot=ok gc=ok v0120=ok
+== m01_grid.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: 223372036854775807 nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn KKK|-9223372036854775808 nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn|[exit 0]
+   got: 6e1022/scratchpad/sp.5lK9/m01_grid.py", line 28, in <module>|    row.append(keep(x, m))|  File "/tmp/claude-0/-home-user-pystachy/f4b44ad3-2276-588f-9479-9c5df06e1022/scratchpad/sp.5lK9/m01_grid.py", line 13, in keep|    q = divmod(x, m)|OverflowError: integer result does not fit in 64 bits|[exit 1]
+== m02_any.py jit=ok aot=ok gc=ok v0120=DIFF
+== m03_range.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: e -|False 6 False False|True True|True True True True True|True True False True -|True 14 False True|True True|True True True True True|False False False False -|False 6 False False|True True|[exit 0]
+   got: m03_range.py:12: error: reversed() is only supported in a for loop, after 'in', or as the argument of list(), tuple() (with scalar or optional scalar items), bytes(), sorted(), sum(), min(), max(), any(), all(), math.fsum(), math.prod() or str.join()|[exit 1]
+== m04_order.py jit=ok aot=ok gc=ok v0120=DIFF
+== m05_divmod_eq.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: True True|[exit 0]
+   got: False True|[exit 0]
+== m06_mutate_rhs.py jit=ok aot=ok gc=ok v0120=DIFF
+== m07_range_down.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: True True True|False False False False|False False False|False|[exit 0]
+   got: m07_range_down.py:12: error: reversed() is only supported in a for loop, after 'in', or as the argument of list(), tuple() (with scalar or optional scalar items), bytes(), sorted(), sum(), min(), max(), any(), all(), math.fsum(), math.prod() or str.join()|[exit 1]
+== m08_bigunion.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: True True|False True|True True|[exit 0]
+   got: ost recent call last):|  File "/tmp/claude-0/-home-user-pystachy/f4b44ad3-2276-588f-9479-9c5df06e1022/scratchpad/sp.TdNK/m08_bigunion.py", line 14, in <module>|    check(int("1180591620717411303424"), int("1208925819614629174706176"))|OverflowError: Python int too large to convert to C long|[exit 1]
+== m09_literal_rem.py jit=ok aot=ok gc=ok v0120=DIFF
+== m10_walrus_nested.py jit=ok aot=ok gc=ok v0120=DIFF
+== m11_float_bool.py jit=ok aot=ok gc=ok v0120=ok
+== m12_index.py jit=ok aot=ok gc=ok v0120=DIFF
+== m13_min.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: 0 0 0|[exit 0]
+   got: min.py", line 8, in <module>|    print(x % m, a % b, divmod(a, b)[1])|  File "/tmp/claude-0/-home-user-pystachy/f4b44ad3-2276-588f-9479-9c5df06e1022/scratchpad/sp.TNLc/m13_min.py", line 8, in op12|    print(x % m, a % b, divmod(a, b)[1])|OverflowError: integer result does not fit in 64 bits|[exit 1]
+== m14_longrange.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: True False|[exit 0]
+   got: False False|[exit 0]

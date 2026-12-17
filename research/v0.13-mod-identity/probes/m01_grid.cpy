@@ -1,0 +1,21 @@
+0 KKK KKK KKK KKK KKK KKK KKK KKK KKK KKK KKK KKK KKK KKK KKK KKK KKK KKK KKK
+1 nnn nnn KKK nnn KKK nnn KKK KKK nnn KKK KKK KKK KKK nnn KKK KKK KKK nnn nnn
+-1 nnn nnn nnn KKK nnn KKK nnn nnn KKK nnn nnn nnn nnn KKK nnn nnn nnn KKK KKK
+7 nnn nnn nnn nnn KKK nnn KKK KKK nnn KKK KKK KKK KKK nnn KKK KKK KKK nnn nnn
+-7 nnn nnn nnn nnn nnn nnn nnn nnn KKK nnn nnn nnn nnn KKK nnn nnn nnn KKK KKK
+1000 nnn nnn nnn nnn nnn nnn nnn KKK nnn KKK KKK KKK KKK nnn KKK KKK KKK nnn nnn
+-1000 nnn nnn nnn nnn nnn nnn nnn nnn KKK nnn nnn nnn nnn KKK nnn nnn nnn KKK KKK
+1073741823 nnn nnn nnn nnn nnn nnn nnn KKK nnn KKK KKK KKK KKK nnn KKK KKK KKK nnn nnn
+1073741824 nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn KKK KKK KKK nnn KKK KKK KKK nnn nnn
+-1073741824 nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn KKK nnn nnn nnn KKK KKK
+1073741825 nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn KKK KKK KKK nnn KKK KKK KKK nnn nnn
+2147483648 nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn KKK KKK nnn KKK KKK KKK nnn nnn
+1152921504606846975 nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn KKK nnn KKK KKK KKK nnn nnn
+1152921504606846976 nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn KKK KKK nnn nnn
+-1152921504606846976 nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn KKK KKK
+1152921504606846977 nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn KKK KKK nnn nnn
+4611686018427387904 nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn KKK nnn nnn
+9223372036854775807 nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn
+-9223372036854775807 nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn KKK
+-9223372036854775808 nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn nnn
+[exit 0]
