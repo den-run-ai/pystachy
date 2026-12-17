@@ -180,9 +180,9 @@ class FreshenCallableVisitor(mypy.type_visitor.TypeTranslator):
 class ExpandTypeVisitor(TrivialSyntheticTypeTranslator):
     """Visitor that substitutes type variables with values."""
 
-    variables: Mapping[TypeVarId, Type]  # TypeVar id -> TypeVar value
+    variables: dict[TypeVarId, Type]  # TypeVar id -> TypeVar value
 
-    def __init__(self, variables: Mapping[TypeVarId, Type]) -> None:
+    def __init__(self, variables: dict[TypeVarId, Type]) -> None:
         super().__init__()
         self.variables = variables
 
