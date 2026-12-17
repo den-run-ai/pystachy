@@ -538,13 +538,14 @@ def gen_inherit(self, ci: ClassInfo) -> None:
             self.err(f"method '{m}' of '{short(ci.name)}' overrides that of '{short(b.methods[m].cls)}': only __init__, __str__ and __repr__ may be overridden")
     for m in b.methods:
         f = b.methods[m]
-        if f.name != m and f.acc == "" and not f.synthetic and (ci.methods.get(m, None) is not f or ci.methods.get(f.name, None) is not b.methods.get(f.name, None)):
+        name = f.name  # (read before the identity tests below, by which mypy would narrow f)
+        if name != m and f.acc == "" and not f.synthetic and (ci.methods.get(m, None) is not f or ci.methods.get(name, None) is not b.methods.get(name, None)):
             # (another name of a method, m = f in the base's class body: a call dispatches on the
             # function's own name, where CPython looks each name up by itself, so a class that
             # defines either of them again is not supported)
             self.line = ci.node.line
-            again = m if ci.methods.get(m, None) is not f else f.name
-            self.bad_class(ci, f"defining '{again}' again in a class deriving from '{short(b.name)}', whose body binds {m} = {f.name}, is not supported")
+            again = m if ci.methods.get(m, None) is not f else name
+            self.bad_class(ci, f"defining '{again}' again in a class deriving from '{short(b.name)}', whose body binds {m} = {name}, is not supported")
     seen: dict[str, str] = {}  # (the secondary base whose method of each name comes first)
     order = self.mro(ci.name) if len(ci.roles) > 0 else []  # (CPython's method resolution order)
     if len(ci.roles) > 0 and len(order) == 0:
