@@ -1050,6 +1050,8 @@ def gen_stmt_main(self, n: Node) -> None:
             # the first return of a template's function with a value decides what the function
             # returns; a return of None before it is lowered from what that decided
             v = self.retval(n.kids[0], "") if len(n.kids) > 0 else Val("null", "None")
+            # (what a call of the function, made inside the value or before it, took it to return)
+            used = self.curfn.ret if self.curfn.ll in self.retseen else ""
             if self.curfn.ret == "None" and v.t != "None":
                 # Compiling the expression may have recursively called this
                 # instance and fixed its old void ABI, including via another function.
@@ -1064,6 +1066,9 @@ def gen_stmt_main(self, n: Node) -> None:
                 t = v.t
                 if self.optional(t) != t and self.optional(t) != "" and self.returned_none():
                     t = self.optional(t)  # after a return of None: T | None (before it calls itself)
+                if used != "" and used != t and not self.rtmode and "?" not in t:
+                    v = self.recursed(v, t, used)
+                    t = used
                 self.ret = t
                 self.curfn.ret = t
                 v = self.coerce(v, t)
@@ -1472,6 +1477,20 @@ def gen_nonemix(self, f: FnInfo, t: str) -> str:
         k = tname(t)
         return f"{short(f.name)}() returns None and an empty {k} whose items' type it does not show; annotate its return type (-> {k}[{'T' if k == 'list' else 'K, V'}] | None)"
     return f"{short(f.name)}() returns both None and {typestr(t)}, and None/Optional is only supported for {OPTTYPES}"
+
+def gen_recursed(self, v: Val, t: str, used: str) -> Val:
+    # the first return with a value of a template's function, v as a t, where a call of the
+    # function made before that value was returned already took it to return used (templates.py's
+    # instance: the annotation, in an instance whose argument is an int for a float parameter, a
+    # member or a container subclass). The code of that call reads a used, so no return may give
+    # it another type: the next pass compiles the function with t, as if annotated, before any
+    # call reads what it returns (a join's hint: see join_hint), and this return is dropped
+    if self.last_pass() or "?" in used:
+        self.err(f"cannot infer what {short(self.curfn.name)}() returns: recursion already used {typestr(used)}, and it returns {typestr(t)}; annotate its return type")
+    key = f"{self.fnkey(self.curfn)}|return"
+    if key not in self.newhints:
+        self.newhints[key] = t
+    return Val("undef", used)
 
 def gen_reopt(self, t: str) -> None:
     # the template's function being compiled, which returned a T, returns None too: T | None

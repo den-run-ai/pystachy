@@ -1429,9 +1429,15 @@ print(half(3), keep(3), keep(3.0))  # 1.5 3 3.0
 
 Where the return annotation is `float`, that compilation infers its result from its returns,
 so `keep(3)` is the `int` `3`. It has a template's limits: an augmented or conditional store
-of a `float` to the parameter, a store of the `int` into a `list[float]` and a recursive call
-before a return statement that returns the `int` are errors, which name the call and the
-parameter. Pass a `float` to compile the function as annotated. An `int | float` argument,
+of a `float` to the parameter, a store of the `int` into a `list[float]` and a first return
+statement that joins the `int` with a recursive call's result are errors, which name the call
+and the parameter. A recursive call before the first return statement is taken to return the
+annotation's `float`; where the function then returns the `int`, it is compiled again
+returning it, so the call's result is that `int`
+([test](../../tests/programs/numbers/int_for_float_recursive_use.py); a list subclass for a
+`list[float]` parameter likewise,
+[test](../../tests/programs/classes/builtin_subclass_recursive_result.py)).
+Pass a `float` to compile the function as annotated. An `int | float` argument,
 as a `float` field that was [given an `int`](#int-values-in-float-locations) is, compiles
 the function for the union in the same way.
 

@@ -1503,6 +1503,7 @@ from src.pystachy_compiler.statements import (
     gen_owns as statements_owns,
     gen_range_args as statements_range_args,
     gen_range_vals as statements_range_vals,
+    gen_recursed as statements_recursed,
     gen_reopt as statements_reopt,
     gen_scan_imports as statements_scan_imports,
     gen_seq_start as statements_seq_start,
@@ -5357,6 +5358,9 @@ class Gen:
 
     def nonemix(self, f: FnInfo, t: str) -> str:
         return statements_nonemix(self, f, t)
+
+    def recursed(self, v: Val, t: str, used: str) -> Val:
+        return statements_recursed(self, v, t, used)
 
     def reopt(self, t: str) -> None:
         return statements_reopt(self, t)
