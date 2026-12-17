@@ -288,10 +288,14 @@ CAPTURED: list[Diagnostic] = []
 # (Loader.keeps): an error there is no diagnostic, as driver.compile_program then compiles the
 # program again without them, which reports what it finds
 TRIAL = False
+# a compilation that checks the IR it builds (PYSTACHY_IRCHECK=1, which tests and verification set:
+# driver.compile_program): a trial's internal error is reported, not taken as the trial's failure,
+# so that a compiler bug that only a trial reaches fails them rather than compiling without the trial
+STRICT_TRIALS = False
 
 
 class Untried(Exception):
-    # fail() while TRIAL
+    # fail() while TRIAL (but not an internal error while STRICT_TRIALS)
     pass
 
 
@@ -323,7 +327,7 @@ def fallback_file(line: int) -> str:
 def fail(msg: str, line: int, context: list[str] | None = None, cause: int = 0) -> None:
     # (cause: the line of the declaration whose error code reports at line, where it uses it: the
     # module that would opt in is the declaration's, where it can, else line's)
-    if TRIAL:
+    if TRIAL and not (STRICT_TRIALS and msg.startswith("internal error")):
         raise Untried()
     fell = fallback_file(cause) if cause > 0 else ""
     fell = fell if fell != "" else fallback_file(line)
