@@ -322,6 +322,7 @@ def gen_specialize(self, c: str, ts: list[str], given: dict[str, str], named: bo
             self.dc_methods(s)  # (its __repr__)
         for f in s.methods.values():
             self.check_special(f)
+        self.late_fields(s)  # (the fields its other methods assign first: after its key, as each such layout has them)
         self.fl_fields(s)
         if self.dyn_policy(s.node.line):
             comparison_properties(s)

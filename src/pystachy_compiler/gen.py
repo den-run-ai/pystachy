@@ -818,6 +818,10 @@ from src.pystachy_compiler.declarations import (
     gen_none_field_store as declarations_none_field_store,
     gen_deferred_field_store as declarations_deferred_field_store,
     gen_deferred_field as declarations_deferred_field,
+    gen_late_absent as declarations_late_absent,
+    gen_late_fields as declarations_late_fields,
+    gen_late_state as declarations_late_state,
+    gen_late_store as declarations_late_store,
     gen_hole_field as declarations_hole_field,
     gen_hole_early as declarations_hole_early,
     gen_field_lookahead as declarations_field_lookahead,
@@ -1898,6 +1902,9 @@ class Gen:
         self.lklog_old: list[str] = []
         self.fklog_key: list[str] = []  # fields whose holes' tokens changed (fkk), and what they held ("\x00": none; set_fkk)
         self.fklog_old: list[str] = []
+        self.latelog_ci: list[ClassInfo] = []  # late fields whose state changed (flate), and what it was (late_state)
+        self.latelog_key: list[str] = []
+        self.latelog_old: list[str] = []
         # reflection records whose name or field table was attached, with the slots it held (set_refl)
         self.rflog_d: list[Data] = []
         self.rflog_ref: list[int] = []
@@ -3922,6 +3929,18 @@ class Gen:
 
     def deferred_field(self, cls: str, name: str) -> None:
         return declarations_deferred_field(self, cls, name)
+
+    def late_fields(self, ci: ClassInfo) -> None:
+        return declarations_late_fields(self, ci)
+
+    def late_absent(self, ci: ClassInfo, name: str) -> bool:
+        return declarations_late_absent(self, ci, name)
+
+    def late_store(self, ci: ClassInfo, name: str) -> None:
+        return declarations_late_store(self, ci, name)
+
+    def late_state(self, ci: ClassInfo, name: str, state: str) -> None:
+        return declarations_late_state(self, ci, name, state)
 
     def hole_field(self, x: Node) -> str:
         return declarations_hole_field(self, x)

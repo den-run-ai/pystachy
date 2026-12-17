@@ -2032,24 +2032,24 @@ false where it raises `AttributeError`, as in CPython.
 
 ## Fields, dataclasses and NamedTuples
 
-Fields come from class-body annotations or assignments to `self` in `__init__`. Their types can
-be inferred from parameters, literals, constructors, declared function or method results,
-function values, and supported container displays and operations, also through `and` and `or`
-when both operands have one type, or `a` without `None` has `b`'s or `b` is an empty list or
-dict display (`self.dirs = dirs or []`), and from a module global that one annotated assignment
-binds (`TABLE: Final[dict[str, Kind]] = {...}`), also through an item of one (`TABLE[key]`, a
-dict's value or a list's item). They can also come from the fields and properties of a
-parameter's object, or `self`'s, read through attributes (`arg.variable.name`),
+Fields come from class-body annotations or assignments to `self` in `__init__` (or, as below, in
+another method). Their types can be inferred from parameters, literals, constructors, declared
+function or method results, function values, and supported container displays and operations,
+also through `and` and `or` when both operands have one type, or `a` without `None` has `b`'s or
+`b` is an empty list or dict display (`self.dirs = dirs or []`), and from a module global that
+one annotated assignment binds (`TABLE: Final[dict[str, Kind]] = {...}`), also through an item
+of one (`TABLE[key]`, a dict's value or a list's item). They can also come from the fields and
+properties of a parameter's object, or `self`'s, read through attributes (`arg.variable.name`),
 `None if c else v`, and list comprehensions without conditions
 ([test](../../tests/programs/inference/field_comprehensions.py)). A tuple or list target in
 `__init__` (`self.a, self.b = v`) types its fields by the items of `v`, unless a method of the
 class assigns the field alone, whose value types it then
-([test](../../tests/programs/inference/field_tuple_targets.py)). A field that `__init__` sets
-to `None` takes `T | None` from the first other value the program gives it, or holds only
-`None` (see [optional values](#optional-values-and-narrowing)). When specializing a class
-template, a field can also use an ordinary generic function's inferred return type if its
-positional arguments and omitted defaults have known types. This uses normal function
-specialization and does not execute the helper or its defaults during inference.
+([test](../../tests/programs/inference/field_tuple_targets.py)). A field that `__init__` sets to
+`None` takes `T | None` from the first other value the program gives it, or holds only `None`
+(see [optional values](#optional-values-and-narrowing)). When specializing a class template, a
+field can also use an ordinary generic function's inferred return type if its positional
+arguments and omitted defaults have known types. This uses normal function specialization and
+does not execute the helper or its defaults during inference.
 
 In a class of the main module, a field that no rule here types (a helper called with a keyword
 argument, an operator method's result, a global bound to values of different types) takes the
@@ -2070,6 +2070,23 @@ have a type of its own at that store: a mix of types (`n or s` of an `int` and a
 object whose type only a later use gives (`defaultdict(set)`), is rejected; annotate the field
 then ([rejection](../../tests/errors/inference/field_boolop_mixed.py)). In a class of an
 imported module, such a field needs its annotation.
+
+In an ordinary class of the main module outside a hierarchy (no base class or subclass, and no
+`__slots__`, attribute hooks, dataclass or NamedTuple), a method other than `__init__` can
+assign a field first, as a `reset()` or `setup()` does (`self.score = 0`). The field is typed as
+one that `__init__` assigns, and an object lacks it until such a method runs, so a read before
+then raises `AttributeError`
+([test](../../tests/programs/inference/field_late_setup.py),
+[test](../../tests/programs/inference/field_late_reset.py)). Until the program compiles a
+store of the field, `hasattr()`, `getattr()` with a default, `dir()` and `vars()` read it as
+absent, as for an attribute that no code assigns
+([test](../../tests/programs/inference/field_late_unrun.py)); before they do, the class's
+methods that assign it and that are compiled whether called or not (no parameter or result
+whose type a call decides) are compiled
+([test](../../tests/programs/inference/field_late_rejoin_d3.py)). A store compiled after such
+a read is rejected; declare the field in the class body then (`z: int`)
+([rejection](../../tests/errors/inference/field_late_absent.py)). A store through another
+object (`node.z = v`) declares no field.
 
 A field can also be stored from a module constant: a global that one module-level assignment
 binds (`WIDTH = 8`, `HAVE_IMMORTAL: Final = sys.version_info >= (3, 12)`, or a from-import of

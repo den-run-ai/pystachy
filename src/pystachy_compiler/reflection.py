@@ -1108,6 +1108,8 @@ def gen_refl_has(self, c: str, a: str) -> str:
         ci = self.classes[c]
         if a in ci.methods and ci.methods[a].prop:
             return "p"
+        if self.late_absent(ci, a):
+            return "n"  # (a field no compiled store assigns yet: Gen.late_fields)
         if a in ci.fflag and c + "." + a not in self.cvars:
             return "f"
     h = self.has(c, a)
@@ -1707,6 +1709,8 @@ def gen_refl_names(self, c: str) -> list[list[str]]:
     for fl in ci.ftypes:
         if fl.startswith(" "):
             continue  # (the class tag)
+        if self.late_absent(ci, fl):
+            continue  # (a field no compiled store assigns yet: Gen.late_fields)
         if fl in ci.fdefault and (fl not in ci.fopts or c in self.nts):
             out[fl] = "c"
         elif fl in ci.fflag and c + "." + fl not in self.cvars:
@@ -1849,6 +1853,8 @@ def gen_refl_order(self, c: str) -> tuple[list[str], str]:
     for fl in ci.ftypes:
         if fl.startswith(" ") or fl in out or fl in ci.fextra:
             continue
+        if self.late_absent(ci, fl):
+            continue  # (a field no compiled store assigns yet: Gen.late_fields)
         if fl in ci.fdefault and (fl not in ci.fopts or c in self.nts):
             if self.refl_stored(fl):
                 return out, f" is not supported: its class attribute {fl} may be assigned through an object, which then holds it in its __dict__ (#486)"
