@@ -19,6 +19,10 @@ class FnBuild:
         self.lazyfield: dict[str, str] = {}
         self.lazybit: dict[str, int] = {}
         self.lazyflag: dict[str, str] = {}
+        # its bindings so far (store_name counts them), and their count where it began to share:
+        # a rebinding ends sharing without storing to the flag, which would make a loop peel
+        self.lazyrev: dict[str, str] = {}
+        self.lazygen: dict[str, str] = {}
         self.lazyreads: list[Node] = []  # the x = o.f statements that share without a box
         self.lazywbs: list[Node] = []  # the o.f = x statements that write such a local back
         self.lazylines: dict[int, list[Node]] = {}  # statements by line, and the lazy locals
@@ -28,6 +32,11 @@ class FnBuild:
         self.idmove = False  # a lone assignment stores a call's result (dyn_id_store)
         self.idpass = False  # a copy or argument moves a local (Gen.id_move)
         self.movebit: dict[str, int] = {}  # locals a read may move: their bits in lazymasks
+        # Identity liveness (Gen.id_live): the int and float locals' bits, and where each statement
+        # starts and ends, whose objects may still be observed (analysis.id_block)
+        self.idbit: dict[str, int] = {}
+        self.idlines: dict[int, list[Node]] = {}
+        self.idmasks: dict[int, list[int]] = {}
         self.idstmt: Node | None = None  # the statement being compiled, where movebit has any
         # a call whose numeric result only native arithmetic reads: an operand of a binary
         # operator or augmented assignment whose other operand is a proven scalar
