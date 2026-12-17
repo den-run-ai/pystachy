@@ -88,8 +88,10 @@ A class body rejects a `match` statement as it rejects an `if` statement there. 
 `Any` or [`Protocol` subject](../../tests/programs/language/match_protocol_class.py), a class
 pattern tests `isinstance()` and reads the typed fields of the object it finds. In its case,
 a Protocol subject's local and an `as` capture [narrow](../../tests/programs/language/match_protocol_narrow.py)
-to that class, as after `isinstance()`, until assigned again; an earlier case's capture or guard
-that may bind the local again leaves it unnarrowed. A union
+to that class, as after `isinstance()`, until assigned again, where the function needs that to
+compile; an earlier case's capture or guard that may bind the local again leaves it unnarrowed,
+and a function that [compiles without it](../../tests/programs/language/match_protocol_narrow_joins.py)
+keeps the Protocol's type. A union
 subject or a pattern naming a protocol as its class is rejected.
 A sequence pattern decides a fixed tuple's length during compilation and tests a list's, a
 runtime-length tuple's or a `range`'s where the match runs. `*rest` captures a new list of the items between
