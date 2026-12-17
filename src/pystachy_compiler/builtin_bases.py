@@ -295,6 +295,15 @@ def bstorage_callable(self, t: str) -> str:
     return t
 
 
+def boverrides(self, t: str, methods: list[str]) -> bool:
+    # whether t, or a member of t's union, is a class deriving from a builtin container that
+    # defines one of methods itself (bborrow then dispatches on the member instead)
+    for m in umembers(unopt(t)) if is_union(unopt(t)) else [unopt(t)]:
+        if self.bkind(m) != "" and any(name in self.classes[m].methods for name in methods):
+            return True
+    return False
+
+
 def bborrow(self, v: Val, own: list[str]) -> Val:
     # A default operation on every member of a shared container family borrows the selected
     # member's payload. The union box remains in its original storage, keeping class and
@@ -303,11 +312,9 @@ def bborrow(self, v: Val, own: list[str]) -> Val:
     base = bfamily(self, v.t)
     if base == "":
         return v
-    methods = own + (["__missing__"] if "__getitem__" in own else [])
+    if boverrides(self, v.t, own + (["__missing__"] if "__getitem__" in own else [])):
+        return v
     members = umembers(unopt(v.t))
-    for m in members:
-        if self.bkind(m) != "" and any(name in self.classes[m].methods for name in methods):
-            return v
     t = base if v.v in self.nn else self.optional(base)
     ph = Ins("phi", t, "")
     end = self.label()
