@@ -1084,7 +1084,7 @@ class UnboundType(ProperType):
         if not args:
             args = []
         self.name = name
-        self.args = tuple(args)
+        self.args: tuple[Type, ...] = tuple(args)
         # Should this type be wrapped in an Optional?
         self.optional = optional
         # Special case for X[()]
