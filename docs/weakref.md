@@ -121,7 +121,8 @@ tuple of one, a class with such a field, `Any`, `object`, a callable (its cells)
 and a Protocol value
 ([lib_weakref_bound_holder.py](../tests/programs/library/lib_weakref_bound_holder.py)). Comprehension
 variables, names that `del` or the end of an `except ... as` clause unbinds, and
-a generator function's locals are not kept: once code no longer reads them,
+a generator function's locals
+([#2154](https://github.com/den-run-ai/pystachy/issues/2154)) are not kept: once code no longer reads them,
 their objects may be collected before CPython would collect them. An
 exception's traceback does not keep the frames it left.
 

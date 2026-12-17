@@ -400,7 +400,8 @@ or generator/async initializers retain eager formatting
 - **Locals keep their objects until return** in a program that makes weak
   references or whose own modules take `id()` of an `Any` value. CPython keeps
   them only until the name is rebound or the function returns. Comprehension variables, names unbound
-  by `del` or `except ... as`, and generator locals are not kept and may be
+  by `del` or `except ... as`, and generator locals
+  ([#2154](https://github.com/den-run-ai/pystachy/issues/2154)) are not kept and may be
   collected earlier; see [weak references](../weakref.md#collection-timing).
 - **Close files explicitly.** Dropped files close on collection or exit; buffers
   contribute to collection pressure. Temporary files used in one expression close
