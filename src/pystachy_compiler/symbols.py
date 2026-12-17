@@ -237,6 +237,7 @@ class ClassInfo:
         self.fsure: dict[str, bool] = {}  # the flagged fields that no read finds unassigned (hasattr tests them)
         self.funset: dict[str, bool] = {}  # the fields an object of exactly this class may be read without (fl_fields)
         self.methods: dict[str, FnInfo] = {}
+        self.aliases: dict[str, str] = {}  # name = m of its body that method_alias made another name of method m: name -> m
         self.mod = ""
         self.bad = ""  # why a class of an imported module cannot be compiled: an error where it is used
         self.hook = ""  # the same for a special method Pystachy never calls (UNCALLED): its class statement compiles

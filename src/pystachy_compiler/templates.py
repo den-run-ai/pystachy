@@ -309,6 +309,7 @@ def gen_specialize(self, c: str, ts: list[str], given: dict[str, str], named: bo
                 s.methods[g.name] = g  # (x.setter: a property's setter)
             elif method_alias(s, t.node.kids[0].kids, d):
                 s.methods[d.kids[0].s] = s.methods[d.kids[1].s]  # (another name of the method: program.py's)
+                s.aliases[d.kids[0].s] = d.kids[1].s
         if p != "":
             self.inherit(s)  # (then its base's others, as member_spec's)
         s.hook = t.hook
@@ -567,6 +568,7 @@ def gen_member_spec(self, p: str, m: str) -> str:
                 # (another name of the method, as specialize's: before inherit, else the name
                 # would be the base's method of that name, or no method at all)
                 s.methods[d.kids[0].s] = s.methods[d.kids[1].s]
+                s.aliases[d.kids[0].s] = d.kids[1].s
         self.inherit(s)
         s.hook = t.hook
         for k in s.methods:

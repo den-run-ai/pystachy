@@ -3073,6 +3073,7 @@ def gen_prep_declare(self, mods: list[Mod], tvdefs: list[Node]) -> list[list[Nod
                     elif method_alias(self.classes[st.s], self.classes[st.s].node.kids[0].kids, d):
                         # (name = m after def m: the function object m under another name too)
                         self.classes[st.s].methods[d.kids[0].s] = self.classes[st.s].methods[d.kids[1].s]
+                        self.classes[st.s].aliases[d.kids[0].s] = d.kids[1].s
                 cd = mk("cdefaults", st.s, st.line, [])
                 cd.mchk = (st.kids[0] if st.kind == "subclass" else st).mchk  # (its identity decorators' reads: Loader.identity_decos)
                 top.append(cd)
