@@ -96,7 +96,8 @@ keeps the Protocol's type. A subject read from an [attribute](../../tests/progra
 (`match self.r:`) or, in module code, from a [module variable](../../tests/programs/language/match_protocol_narrow_module.py)
 narrows that attribute's or variable's reads in the case as `isinstance()` of an attribute does, until a
 call, a `yield` or a [store](../../tests/errors/language/match_protocol_path_rebound.py) that may
-change it (in module code, a store to any module variable); code that
+change it (in module code, a store to any module variable), also where the program
+[uses dynamic `Any`](../../tests/programs/language/match_protocol_narrow_dynany.py); code that
 [compiles without it](../../tests/programs/language/match_protocol_narrow_paths_joins.py) keeps the
 Protocol's type there too. A union
 subject or a pattern naming a protocol as its class is rejected.

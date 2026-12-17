@@ -533,6 +533,11 @@ raises CPython's `TypeError` where CPython reaches it
 In a module that opts in, `isinstance()` with a tuple of program classes also narrows an
 object to their union where its function needs it, as it does elsewhere
 (`tests/programs/classes/dynany_isinstance_class_tuples.py`).
+A read of a number from a field or a module variable stores that number's box in the
+[identity](#identity-scope) slot beside it, which is no attribute or variable: what a test of
+an attribute or a class pattern narrowed holds after that read
+(`tests/programs/inference/dynany_narrow_after_snapshot.py`,
+`tests/programs/language/match_protocol_narrow_dynany.py`).
 `isinstance(x, int)` retains the box because a bool also passes that test, but
 proves an int or bool payload for arithmetic and comparisons. Bool `&`, `|` and
 `^` with another bool, and `**`, stay dynamic because their result rules differ
