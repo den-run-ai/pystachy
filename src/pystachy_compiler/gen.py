@@ -695,6 +695,8 @@ from src.pystachy_compiler.containers import (
     gen_hash_classes as containers_hash_classes,
     gen_hash_desc as containers_hash_desc,
     gen_hash_kind as containers_hash_kind,
+    gen_hash_items as containers_hash_items,
+    gen_hash_union as containers_hash_union,
     gen_hash_value as containers_hash_value,
     gen_hashable as containers_hashable,
     gen_iter_elem as containers_iter_elem,
@@ -735,6 +737,7 @@ from src.pystachy_compiler.containers import (
     gen_store_key as containers_store_key,
     gen_supdate as containers_supdate,
     gen_to_str as containers_to_str,
+    gen_union_hash as containers_union_hash,
 )
 from src.pystachy_compiler.conversions import (
     gen_num_cast as conversions_num_cast,
@@ -6801,6 +6804,15 @@ class Gen:
 
     def hashable(self, t: str) -> bool:
         return containers_hashable(self, t)
+
+    def hash_union(self, t: str) -> bool:
+        return containers_hash_union(self, t)
+
+    def hash_items(self, t: str) -> bool:
+        return containers_hash_items(self, t)
+
+    def union_hash(self, v: Val) -> Val:
+        return containers_union_hash(self, v)
 
     def dkey(self, k: Val, kt: str) -> Val:
         return containers_dkey(self, k, kt)

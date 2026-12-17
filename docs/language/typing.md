@@ -99,7 +99,15 @@ typed by their class or the union. An object key may be `None`. Floats, NamedTup
 elements. `hash()` gives CPython's results for ints, floats, `None`, objects with `__hash__`,
 frozensets and tuples and NamedTuples of these; a str's and an object's identity hash differ from CPython's,
 which change from run to run, but are equal for equal strs and for the same object. A union of
-`int`, `float`, `bool` and `str` members hashes as its member does, also as a tuple's item.
+`int`, `float`, `bool` and `str` members hashes as its member does, also as a tuple's item. So
+does a union that holds objects of the program's classes, alone or beside those members
+(`Point | int | str`, also one that may be `None`): `hash()` is the object's class's, as for a
+value of that class ([union](../../tests/programs/classes/union_object_hash.py),
+[tuple items](../../tests/programs/classes/union_object_hash_tuple.py),
+[classes alone](../../tests/programs/classes/union_reference_hash.py)). A union that holds a
+NamedTuple, an exception or a `complex` beside an object, and a tuple of such unions that may
+be `None`, need narrowing first
+([error test](../../tests/errors/classes/union_namedtuple_hash.py)).
 
 `Optional[T]`, `None | T` and `Union[T, None]` are equivalent. Repeated members of
 `Union[...]` collapse: `Union[T, T, None]` is optional and `Union[T]` is `T`.
@@ -1055,8 +1063,9 @@ that the tag selects performs it:
 A `None` value raises CPython's `TypeError` there, or is `None`'s own text and truth. A `str`
 member has no arithmetic to select, and members whose results have no union (two differently
 typed tuples from `divmod()`) are rejected: narrow first. So are a method call, an attribute,
-`hash()`, `callable()` where a member's class or one derived from
-it defines `__call__`, and use as a set element, a dict key or in `sorted()`.
+`callable()` where a member's class or one derived from
+it defines `__call__`, and use as a set element, a dict key or in `sorted()`. `hash()` is its
+member's, an object's by its class ([supported types](#supported-types)).
 `is` and `is not` compare such a value with an object, as in `key.fileobj is sock` for a
 `Socket | int` field: the same object or not, and never a number or str. Where both operands
 may hold a number or str, as two `Socket | int` values may, `is` is rejected, because the

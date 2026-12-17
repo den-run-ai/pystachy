@@ -9,7 +9,7 @@ from src.pystachy_compiler.frames import IterArg, SetArg
 from src.pystachy_compiler.ir import Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo
 from src.pystachy_compiler.names import short
-from src.pystachy_compiler.specs import BIG, BIGOPT, EMPTYFS, ITERS, NONE_ITEM, NONEVAR, OBJECTC, OPTTYPES, TYPEMODS, VTUPLE_ITEMS
+from src.pystachy_compiler.specs import BIG, BIGOPT, COMPLEXC, EMPTYFS, ITERS, NONE_ITEM, NONEVAR, OBJECTC, OPTTYPES, TYPEMODS, VTUPLE_ITEMS
 from src.pystachy_compiler.syntax import Node, made_var, mentions, mk
 from src.pystachy_compiler.utils import (
     is_clsval,
@@ -1694,9 +1694,64 @@ def gen_hash_value(self, v: Val) -> Val:
         return self.hash_value(self.ntup(v))
     if t in self.nts:
         return self.obj_hash(v)  # (its class's own __hash__)
+    if self.hash_union(t):
+        return self.union_hash(v)  # (its member's, an object's among them, by the box's tag)
+    if is_tuple(t) and not self.hashable(t) and self.hash_items(t):
+        return self.big_tuple_hash(v)  # (CPython's tuplehash of its items' hashes, such a union's among them)
     if not self.hashable(t):
         self.err(f"hash() of {typestr(t)} is not supported")
     return Val(self.rt("pys_hash", "i64", ["i64 " + self.to_slot(v), f"ptr {self.sconst(self.hash_desc(t))}"]), "int")
+
+def gen_hash_union(self, t: str) -> bool:
+    # is t a union (or one | None) that holds objects, alone or beside numbers and strs, whose
+    # members hash() takes each: its hash is its member's (union_hash). Not a complex number's
+    # union, nor one that holds a NamedTuple, an exception or an interface's object
+    u = unopt(t)
+    if not is_union(u) or self.scalar_union(u):
+        return False
+    return all([m in ["int", "float", "bool", "str"] or (m != COMPLEXC and self.key_class(m)) for m in umembers(u)])
+
+def gen_hash_items(self, t: str) -> bool:
+    # does hash() take each item of tuple t, a union that holds objects (hash_union) among them,
+    # also in a tuple among them: items that runtime.c's walk of a descriptor does not hash
+    return is_tuple(t) and all([self.hashable(x) or self.hash_union(x) or self.hash_items(x) for x in targs(t)])
+
+def gen_union_hash(self, v: Val) -> Val:
+    # hash(v) of a union that holds objects (hash_union): the hash of the value its box holds,
+    # chosen by the tag as usplit chooses a builtin's call, so an object's is its class's
+    # (obj_hash) and a number's or a str's is what hash() of it alone gives; None's where the
+    # box is null, as it is for an object that is None
+    u = Val(v.v, unopt(v.t)).identity(v) if is_opt(v.t) else v
+    members = umembers(u.t)
+    end = self.label()
+    ph = Ins("phi", "int", "")
+    if is_opt(v.t) or v.v not in self.nn:
+        some = self.label()
+        self.incoming(ph, str(0xFCA86420), self.cur)
+        self.cbr(self.ptr_cmp('==', v, Val('null', 'None')).v, end, some)
+        self.place(some)
+    narrow = dict(self.narrowed)
+    for j in range(len(members)):
+        hit = self.label()
+        miss = self.label() if j + 1 < len(members) else ""
+        if miss == "":
+            self.br(hit)
+        else:
+            self.cbr(self.utest(u, [members[j]], False), hit, miss)
+        self.place(hit)
+        self.narrowed = dict(narrow)
+        r = self.hash_value(self.uget(u, members[j]))
+        if not self.term:
+            self.incoming(ph, r.v, self.cur)
+            self.br(end)
+        if miss != "":
+            self.place(miss)
+    self.narrowed = narrow
+    self.place(end)
+    if len(ph.a) == 0:
+        self.unreachable()
+        return Val("0", "int")
+    return Val(self.phi(ph), "int")
 
 def gen_hashable(self, t: str) -> bool:
     # can hash() take a value of type t (but an object's, obj_hash): a number, a str, None, an
