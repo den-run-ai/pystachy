@@ -325,7 +325,7 @@ jobs:
       # Each proof command uses two local processes and finishes before the next begins.
       # The pinned release archive is for x86_64 Linux.
       - name: Cache the pinned Lean release archive
-        if: matrix.machine == 'x86_64' && (matrix.group == 'gc-jit-1' || matrix.group == 'scaling' || matrix.group == 'native-aot-1' || github.event_name != 'pull_request' && contains(fromJSON('["backout-0","backout-1","dynany-optin-2","gc-aot-1","gc-ir-0","gc-ir-1","gc-ir-2","hosted","hosted-1","native-0","native-1","opt-off-2","python-free-1","python-int-optin-0","ubsan-1","ubsan-2"]'), matrix.group))
+        if: matrix.machine == 'x86_64' && (matrix.group == 'gc-jit-1' || matrix.group == 'scaling' || matrix.group == 'native-aot-1')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         timeout-minutes: 3
         with:
@@ -361,39 +361,16 @@ jobs:
       # The Lean ratchet (tools/lean_ratchet.py): every Lean check of tools/lean_report.py, which
       # no other job runs on the whole corpus, against the functions tools/lean_boundary/BASELINE.json
       # lists as left unproved; another, a program that does not compile or a check that does not
-      # complete fails. Full runs check the corpus in sixteen shards, on the x86-64 groups with the
-      # most time to spare (each shard adds two to four minutes); a PR checks its sample's programs in
-      # native-aot-1.
+      # complete fails. A PR checks its sample's programs here; full runs check the whole corpus in
+      # the qualification job's six lean-ratchet rows.
       - name: Lean ratchet
-        if: matrix.machine == 'x86_64' && (github.event_name == 'pull_request' && matrix.group == 'native-aot-1' || github.event_name != 'pull_request' && contains(fromJSON('["backout-0","backout-1","dynany-optin-2","gc-aot-1","gc-ir-0","gc-ir-1","gc-ir-2","hosted","hosted-1","native-0","native-1","opt-off-2","python-free-1","python-int-optin-0","ubsan-1","ubsan-2"]'), matrix.group))
-        env:
-          VERIFY_GROUP: ${{ matrix.group }}
+        if: matrix.machine == 'x86_64' && github.event_name == 'pull_request' && matrix.group == 'native-aot-1'
         run: |
           lean_boundary_dir=$(mktemp -d)
           trap 'rm -rf "$lean_boundary_dir"' EXIT
           lean_bin=$(python3 tools/setup_lean.py --output "$lean_boundary_dir")
-          case "$VERIFY_GROUP" in
-            native-aot-1) select='--cases build/verify/pr-cases.log' ;;
-            backout-0) shard=0/16 ;;
-            backout-1) shard=1/16 ;;
-            dynany-optin-2) shard=2/16 ;;
-            gc-aot-1) shard=3/16 ;;
-            gc-ir-0) shard=4/16 ;;
-            gc-ir-1) shard=5/16 ;;
-            gc-ir-2) shard=6/16 ;;
-            hosted) shard=7/16 ;;
-            hosted-1) shard=8/16 ;;
-            native-0) shard=9/16 ;;
-            native-1) shard=10/16 ;;
-            opt-off-2) shard=11/16 ;;
-            python-free-1) shard=12/16 ;;
-            python-int-optin-0) shard=13/16 ;;
-            ubsan-1) shard=14/16 ;;
-            ubsan-2) shard=15/16 ;;
-            *) echo "Lean ratchet: no shard for $VERIFY_GROUP" >&2; exit 1 ;;
-          esac
           PATH="$lean_bin:$PATH" \
-            make lean-ratchet LEAN_RATCHET_FLAGS="${select:---shard $shard} --jobs 4 --report build/verify/lean-ratchet.json"
+            make lean-ratchet LEAN_RATCHET_FLAGS="--cases build/verify/pr-cases.log --jobs 4 --report build/verify/lean-ratchet.json"
 
       - name: Require C, embedding and extension FFI coverage
         if: matrix.group == 'contracts'
@@ -615,12 +592,20 @@ jobs:
           retention-days: 7
           overwrite: true
 
+  # Full runs' checks outside the verify groups, one row each (a PR's skipped job is one check
+  # row however many rows it has): the bootstrap tier and native archive, and the Lean ratchet
+  # over the whole corpus in six shards (about six minutes each, by sixteen shards' 1.7 to 4.1 in
+  # verify groups). The ratchet compiles with the hosted compiler, without the bootstrap.
   qualification:
-    name: Bootstrap tier and native archive qualification
+    name: Full-run qualification (${{ matrix.task }})
     if: github.event_name != 'pull_request'
     needs: bootstrap
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [archive, lean-ratchet-0, lean-ratchet-1, lean-ratchet-2, lean-ratchet-3, lean-ratchet-4, lean-ratchet-5]
     env:
       PYSTACHY_LLVM: /usr/lib/llvm-18/bin
     steps:
@@ -631,17 +616,48 @@ jobs:
         with:
           python-version-file: .python-version
       - run: tools/setup.sh --minimal
+      - name: Cache the pinned Lean release archive
+        if: startsWith(matrix.task, 'lean-ratchet-')
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        timeout-minutes: 3
+        with:
+          path: ~/.cache/pystachy/lean
+          key: lean-${{ runner.os }}-${{ runner.arch }}-7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d
+      - name: Lean ratchet
+        if: startsWith(matrix.task, 'lean-ratchet-')
+        env:
+          TASK: ${{ matrix.task }}
+        run: |
+          lean_boundary_dir=$(mktemp -d)
+          trap 'rm -rf "$lean_boundary_dir"' EXIT
+          lean_bin=$(python3 tools/setup_lean.py --output "$lean_boundary_dir")
+          mkdir -p build/verify
+          PATH="$lean_bin:$PATH" \
+            make lean-ratchet LEAN_RATCHET_FLAGS="--shard ${TASK#lean-ratchet-}/6 --jobs 4 --report build/verify/lean-ratchet.json"
+      - name: Upload Lean ratchet report
+        if: ${{ !cancelled() && startsWith(matrix.task, 'lean-ratchet-') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ${{ matrix.task }}
+          path: build/verify/lean-ratchet.json
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        if: matrix.task == 'archive'
         with:
           name: verified-bootstrap-x86_64
           path: build/ci-bootstrap
       - name: Restore the verified producer and its report
+        if: matrix.task == 'archive'
         run: |
           python3 tools/verification_bootstrap.py restore build/ci-bootstrap
           cp build/ci-bootstrap/verification.json build/verification.json
       - name: Compare O0 temporary compiler with verified O2 bootstrap
+        if: matrix.task == 'archive'
         run: python3 tools/check_bootstrap_tier.py build/ci-bootstrap
       - name: Native release archive smoke
+        if: matrix.task == 'archive'
         run: |
           cp build/verify/pystachy2 pystachy
           python3 -m unittest discover -s tools -p 'test_release*.py'
@@ -650,7 +666,7 @@ jobs:
           python3 tools/release.py --version "$release_version" --target linux-x86_64 --output-dir build/release-smoke
           python3 tools/release_smoke.py "build/release-smoke/pystachy-$release_version-linux-x86_64.tar.gz"
       - name: Upload qualification evidence
-        if: always()
+        if: ${{ always() && matrix.task == 'archive' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: bootstrap-tier-and-archive

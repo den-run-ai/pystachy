@@ -1183,11 +1183,11 @@ change that proves functions outside a PR's sample does not fail main; `--update
 rewrites a program's entries, and `--from-records build/lean-report.jsonl` rewrites the
 whole baseline after a complete `make lean-report` of the same compiler and checkers, whose
 commit has the same corpus programs and files they import (`.path` directories included).
-Full runs check the corpus in sixteen shards (`--shard I/16`), each after the verify
-group of one of the x86-64 workers with the most time to spare, and adds two to four minutes
-to it: `backout-0` and `-1`, `dynany-optin-2`, `gc-aot-1`, `gc-ir-0` to `-2`, `hosted`,
-`hosted-1`, `native-0`, `native-1`, `opt-off-2`, `python-free-1`, `python-int-optin-0`,
-`ubsan-1` and `ubsan-2`. A PR's x86 `native-aot-1` checks the programs of its sample
+Full runs check the corpus in six shards (`--shard I/6`), in the `lean-ratchet-0` to `-5`
+rows of the full-run `qualification` job, beside its `archive` row; a PR skips that job as
+one check row. The ratchet compiles with the hosted compiler, so the rows need no bootstrap.
+Sixteen shards added 1.7 to 4.1 minutes each to verify groups (34 minutes of checks in all),
+so each row should take about six minutes. A PR's x86 `native-aot-1` checks the programs of its sample
 (`--cases build/verify/pr-cases.log`). Each uploads `lean-ratchet.json`. Arithmetic reports separately
 count actual checked overflow reconstructions and other observed arithmetic.
 All sweeps use two local processes within existing jobs and their 15-minute limits.

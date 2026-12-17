@@ -224,28 +224,30 @@ class CommittedTests(unittest.TestCase):
         self.assertEqual(sorted(set(data["programs"]) - set(corpus.corpus())), [])
 
     def test_full_runs_check_each_shard_once_and_prs_their_sample(self):
-        workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
-        job = workflow["jobs"]["verification"]
-        full = set(json.loads(re.search(r"\|\|\s*'(\[[^']*\])'", job["strategy"]["matrix"]["group"]).group(1)))
-        steps = {step.get("name"): step for step in job["steps"]}
+        jobs = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
+        # (a PR's x86 native-aot-1 checks the PR sample, which every PR group writes)
+        steps = {step.get("name"): step for step in jobs["verification"]["steps"]}
         step = steps["Lean ratchet"]
-        listed = json.loads(re.search(r"fromJSON\('(\[[^']*\])'\)", step["if"]).group(1))
-        shards = dict(re.findall(r"^\s*([\w-]+)\) shard=(\d+)/", step["run"], re.M))
-        counts = set(re.findall(r"shard=\d+/(\d+)", step["run"]))
-        self.assertEqual(len(counts), 1, counts)
-        self.assertEqual(sorted(map(int, shards.values())), list(range(int(counts.pop()))))
-        # (full runs' groups, on x86-64 alone, where the pinned Lean archive runs; a PR's native-aot-1
-        # checks the PR sample, which every PR group writes)
-        self.assertEqual(set(shards), set(listed))
-        self.assertLessEqual(set(listed), full)
-        for condition in ("matrix.machine == 'x86_64'", "github.event_name != 'pull_request'",
-                          "github.event_name == 'pull_request' && matrix.group == 'native-aot-1'"):
+        for condition in ("matrix.machine == 'x86_64'", "github.event_name == 'pull_request'",
+                          "matrix.group == 'native-aot-1'"):
             self.assertIn(condition, step["if"])
         self.assertIn("--cases build/verify/pr-cases.log", step["run"])
-        # (the Lean archive's cache serves every job that runs the ratchet)
-        cache = steps["Cache the pinned Lean release archive"]["if"]
-        self.assertEqual(json.loads(re.search(r"fromJSON\('(\[[^']*\])'\)", cache).group(1)), listed)
-        self.assertIn("matrix.group == 'native-aot-1'", cache)
+        self.assertNotIn("--shard", step["run"])
+        self.assertIn("matrix.group == 'native-aot-1'", steps["Cache the pinned Lean release archive"]["if"])
+        # (full runs check the whole corpus in rows of their own, in the qualification job that PRs
+        # skip as one check row: lean-ratchet-I checks shard I of N, each once)
+        job = jobs["qualification"]
+        self.assertEqual(job["if"], "github.event_name != 'pull_request'")
+        tasks = job["strategy"]["matrix"]["task"]
+        shards = [int(task.removeprefix("lean-ratchet-")) for task in tasks if task.startswith("lean-ratchet-")]
+        steps = {step.get("name"): step for step in job["steps"]}
+        run = steps["Lean ratchet"]["run"]
+        count = re.search(r"--shard \$\{TASK#lean-ratchet-\}/(\d+) ", run)
+        self.assertIsNotNone(count, run)
+        self.assertEqual(shards, list(range(int(count.group(1)))))
+        self.assertEqual(steps["Lean ratchet"]["env"]["TASK"], "${{ matrix.task }}")
+        for name in ("Cache the pinned Lean release archive", "Lean ratchet", "Upload Lean ratchet report"):
+            self.assertIn("startsWith(matrix.task, 'lean-ratchet-')", steps[name]["if"])
 
 if __name__ == "__main__":
     unittest.main()
