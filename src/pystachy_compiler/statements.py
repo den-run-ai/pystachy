@@ -1479,10 +1479,10 @@ def gen_recursed(self, v: Val, t: str, used: str) -> Val:
     # function made before that value was returned already took it to return used (templates.py's
     # instance: the annotation, in an instance whose argument is an int for a float parameter, a
     # member or a container subclass; or what the receiver's class binds its generic class's type
-    # variable to, tv_self). The code of that call reads a used, so no return may give it another
-    # type: v as a used where the class's binding takes it as it is or boxed, as an annotation
-    # would; else the next pass compiles the function with t, as if annotated, before any call
-    # reads what it returns (a join's hint: see join_hint), and this return is dropped
+    # variable to, tv_self). The code of that call reads a used, so no return may give it
+    # another type: v as a used where the class's binding takes it as it is or boxed, as an
+    # annotation would; else the next pass compiles the function with t, as if annotated, before
+    # any call reads what it returns (a join's hint: see join_hint), and this return is dropped
     if used == self.tv_self(self.curfn, self.curfn.ptypes) and (self.widens(t, used) or self.boxes(t, used) or ("?" in t and same_kind(t, used))):
         return self.coerce(v, used)
     if self.last_pass() or "?" in t or "?" in used:
