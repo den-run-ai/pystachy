@@ -1,0 +1,36 @@
+== m01_name.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: scale scale scale|6.0 6.0|[exit 0]
+   got: m01_name.py:12: error: method 'W.grow' cannot be used as a value (call it)|[exit 1]
+== m02_identity.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: True True False|10 True|[exit 0]
+   got: m02_identity.py:9: error: method 'W.grow' cannot be used as a value (call it)|[exit 1]
+== m03_chain.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: 2 3 4|[exit 0]
+   got: m03_chain.py:6: error: cannot infer the type of class attribute 'enlarge'; annotate it (enlarge: T = ...)|[exit 1]
+== m04_rebind.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: 9 11|[exit 0]
+   got: m04_rebind.py:8: error: cannot infer the type of class attribute 'grow'; annotate it (grow: T = ...)|[exit 1]
+== m05_inherit.py jit=ok aot=ok gc=ok v0120=DIFF
+== m06_subclass_override.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: -6.0 6.0|[exit 0]
+   got: m06_subclass_override.py:11: error: defining '__mul__' again in a class deriving from 'V', whose body binds __rmul__ = __mul__, is not supported|[exit 1]
+== m07_getattr.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: 6 True True True|[exit 0]
+   got: m07_getattr.py:10: error: hasattr() of 'grow' on a type is not supported|[exit 1]
+== m08_class_level_use.py jit=ok aot=ok gc=ok v0120=DIFF
+== m09_equality.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: True False False 6 True f|[exit 0]
+   got: m09_equality.py:13: error: 'is' between bound methods is not supported: CPython makes a new method object each time one is read (compare them with ==)|[exit 1]
+== m10_source_after.py jit=ok aot=ok gc=ok v0120=DIFF
+== m11_sub_override.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: B.f A.f A.f|[exit 0]
+   got: m11_sub_override.py:8: error: defining 'f' again in a class deriving from 'A', whose body binds g = f, is not supported|[exit 1]
+== m12_rmul.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: V(3.0, 6.0) V(3.0, 6.0) V(2.0, 4.0) V(2.0, 4.0)|[exit 0]
+   got: m12_rmul.py:21: error: expected float, got int (write a float literal like 1.0, or use float())|[exit 1]
+== m13_two_aliases.py jit=ok aot=ok gc=ok v0120=DIFF
+== m09b_equality.py jit=ok aot=ok gc=ok v0120=DIFF
+== m11_sub_override.py jit=DIFF aot=DIFF gc=DIFF v0120=DIFF
+   cpy: B.f A.f A.f|[exit 0]
+   got: m11_sub_override.py:8: error: defining 'f' again in a class deriving from 'A', whose body binds g = f, is not supported|[exit 1]
+== m12b_rmul.py jit=ok aot=ok gc=ok v0120=DIFF
