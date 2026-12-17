@@ -774,7 +774,9 @@ class Fraction:
 
     def __radd__(b, a):
         """a + b"""
-        if isinstance(a, int):  # numbers.Rational: an int or a bool
+        if isinstance(a, Fraction):  # numbers.Rational: Fraction(a) would copy a's value
+            return Fraction._add(a, b)
+        elif isinstance(a, int):  # numbers.Rational: an int or a bool
             return Fraction._add(Fraction(a), b)
         elif isinstance(a, float):  # numbers.Real
             return float(a) + float(b)
@@ -817,7 +819,9 @@ class Fraction:
 
     def __rsub__(b, a):
         """a - b"""
-        if isinstance(a, int):  # numbers.Rational: an int or a bool
+        if isinstance(a, Fraction):  # numbers.Rational: Fraction(a) would copy a's value
+            return Fraction._sub(a, b)
+        elif isinstance(a, int):  # numbers.Rational: an int or a bool
             return Fraction._sub(Fraction(a), b)
         elif isinstance(a, float):  # numbers.Real
             return float(a) - float(b)
@@ -860,7 +864,9 @@ class Fraction:
 
     def __rmul__(b, a):
         """a * b"""
-        if isinstance(a, int):  # numbers.Rational: an int or a bool
+        if isinstance(a, Fraction):  # numbers.Rational: Fraction(a) would copy a's value
+            return Fraction._mul(a, b)
+        elif isinstance(a, int):  # numbers.Rational: an int or a bool
             return Fraction._mul(Fraction(a), b)
         elif isinstance(a, float):  # numbers.Real
             return float(a) * float(b)
@@ -909,7 +915,9 @@ class Fraction:
 
     def __rtruediv__(b, a):
         """a / b"""
-        if isinstance(a, int):  # numbers.Rational: an int or a bool
+        if isinstance(a, Fraction):  # numbers.Rational: Fraction(a) would copy a's value
+            return Fraction._div(a, b)
+        elif isinstance(a, int):  # numbers.Rational: an int or a bool
             return Fraction._div(Fraction(a), b)
         elif isinstance(a, float):  # numbers.Real
             return float(a) / float(b)
@@ -940,7 +948,9 @@ class Fraction:
 
     def __rfloordiv__(b, a):
         """a // b"""
-        if isinstance(a, int):  # numbers.Rational: an int or a bool
+        if isinstance(a, Fraction):  # numbers.Rational: Fraction(a) would copy a's value
+            return Fraction._floordiv(a, b)
+        elif isinstance(a, int):  # numbers.Rational: an int or a bool
             return Fraction._floordiv(Fraction(a), b)
         elif isinstance(a, float):  # numbers.Real
             return float(a) // float(b)
@@ -971,7 +981,9 @@ class Fraction:
 
     def __rdivmod__(b, a):
         """(a // b, a % b)"""
-        if isinstance(a, int):  # numbers.Rational: an int or a bool
+        if isinstance(a, Fraction):  # numbers.Rational: Fraction(a) would copy a's value
+            return Fraction._divmod(a, b)
+        elif isinstance(a, int):  # numbers.Rational: an int or a bool
             return Fraction._divmod(Fraction(a), b)
         elif isinstance(a, float):  # numbers.Real
             return divmod(float(a), float(b))
@@ -1001,7 +1013,9 @@ class Fraction:
 
     def __rmod__(b, a):
         """a % b"""
-        if isinstance(a, int):  # numbers.Rational: an int or a bool
+        if isinstance(a, Fraction):  # numbers.Rational: Fraction(a) would copy a's value
+            return Fraction._mod(a, b)
+        elif isinstance(a, int):  # numbers.Rational: an int or a bool
             return Fraction._mod(Fraction(a), b)
         elif isinstance(a, float):  # numbers.Real
             return float(a) % float(b)
