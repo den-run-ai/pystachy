@@ -250,7 +250,7 @@ Some of these boundaries reject values CPython accepts. The
 |---|---|
 | Closed unions other than scalar `int \| None` | Int members stay 64-bit, including inferred bool/int joins, mixed int/float/bool/str container displays, [recursive alias values](../tests/deviations/python_int_recursive_union_width.py) at the root or in lists and dicts, and a location annotated `float` that was [given an `int`](language/typing.md#int-values-in-float-locations) ([deviation](../tests/deviations/python_int_float_store.py)). Arithmetic on such a union that could yield an `int` is rejected. |
 | Unsupported list items, dict keys/values and set elements | Int storage promotes only in the supported integer and tuple forms above. An `int \| None` inside a list or tuple remains 64-bit, including nested tuple items. |
-| Optional tuple results | Dict `get()`/`pop()` results that may be `None`, such as `d.get(k)` for tuple values, retain the 64-bit tuple boundary. |
+| Optional tuple results | Dict `get()`/`pop()` results that may be `None`, such as `d.get(k)` for tuple values, retain the 64-bit tuple boundary, as does a function without a return annotation that returns a tuple of ints and `None` ([deviation](../tests/deviations/python_int_optional_tuple_return.py)). |
 | Runtime-length tuples | `tuple[int, ...]` items, including a tuple sliced by a variable, stay 64-bit. |
 | Optional NamedTuple operations | Hashing and argument unpacking of a NamedTuple that may be `None`, such as a parameter's, use the 64-bit tuple-or-None representation. Comparison, tuple search and `%` formatting test it for `None` first and keep its promoting ints. |
 | `dataclasses.astuple()` | Has the same optional-tuple boundary. |
@@ -273,6 +273,7 @@ these closed-union limits do not apply to them.
 | Library and builtin inputs | `range()`, indexes, slices and integer-taking methods/math/library calls outside the supported APIs above; list ints consumed by `tuple()`, `math.prod()`, `math.fsum()` and FFI. |
 | `round()` | An `ndigits` past 64 bits raises `OverflowError`; CPython returns `x` for a positive one and rounds a float to zero for a negative one. With `ndigits`, a closed union of an int and a float rounds its int to a 64-bit result. |
 | Mixed numeric `sum()` | Ints in an `int \| float` list, ints added to a float start, or a large integer start with float items. |
+| Object operators | An `int` operand of a class's arithmetic operator method, as in `o + n`, `n * o`, `o += n`, `divmod(o, n)` and `o ** n`, is 64-bit, whatever the method's module ([fractions deviation](../tests/deviations/lib_fractions_big_int_operand.py)). Comparisons keep it. |
 | Tuple consumers | `sum()`, `min()`, `max()`, `any()`, `all()`, `sorted()` and `list()` use the corresponding list-item representation and its limits. |
 | Fixed-width `Any` unboxing | Assigning to an explicit fixed-width `int` or `int \| None` in a module without the opt-in. Passing the value through `Any` itself preserves it. |
 | Some non-integer container searches | Searching `list[float]` can narrow even when a float equals the large int. Fixed-tuple, generator and iterator searches compare items individually and can compare large ints with floats exactly. |

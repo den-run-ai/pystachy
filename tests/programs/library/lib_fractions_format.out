@@ -1,0 +1,14 @@
+2/3        2/3 2/3           2/3     ********+2/3 3/1
+10,000,000,000/3 10_000_000_000/3 -  1234567/1000 -1234567/1000
+0.667 -1234.57 -1,234.57 -000,001,234.57 66.666667% 66.7%
+6.666667e-01 -1.235E+03 0.666667 1e-07 1.42857E+14
+0.00 -0.00 2 4
+0. 0.333333 0.000000e+00 0
+0.125000 -1.2e-01 1e+05 _100.00%_
+      0.6667|     -1.235e+03     |Fraction(2, 3)|2/3|2/3|-0001234.6
+ValueError Invalid format specifier 'x' for object of type 'Fraction'
+ValueError Invalid format specifier '.2' for object of type 'Fraction'
+0000000.67
+ValueError Invalid format specifier '<010.2f' for object of type 'Fraction'
+ValueError Invalid format specifier '10.2d' for object of type 'Fraction'
+[exit 0]

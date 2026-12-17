@@ -1,0 +1,4 @@
+30000000000000000000000001/3 10000000000000000000000000/3 True
+Fraction + int: Python int too large to convert to C long
+int * Fraction: Python int too large to convert to C long
+[exit 0]

@@ -141,10 +141,12 @@ if sys.implementation.name == "cpython":
     import random
     _random = random
 
-try:
-    from fractions import Fraction
-except ImportError:
-    pass
+# Pystachy port: Fraction data is not accepted natively yet either (mean() and variance() stop at
+# _sum()), so only CPython loads fractions here (CPython: from fractions import Fraction), as
+# decimal below: a program that imports statistics does not compile fractions, and the re module
+# that fractions imports.
+if sys.implementation.name == "cpython":
+    Fraction = __import__("fractions").Fraction
 # Pystachy port: Decimal data is not accepted natively yet, so only CPython loads decimal here
 # (CPython: from decimal import Decimal). Natively the name stays unbound, as when decimal was
 # not shipped, and a program that imports statistics does not compile decimal. It is not spelled

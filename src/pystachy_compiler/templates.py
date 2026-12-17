@@ -5,7 +5,7 @@ from src.pystachy_compiler.builtin_bases import bparameter
 from src.pystachy_compiler.diagnostics import int_lists, shown, where
 from src.pystachy_compiler.dynamic import comparison_aliases, comparison_properties, comparison_rebinds, comparison_reserve_fields
 from src.pystachy_compiler.generators import fresh_yield_context
-from src.pystachy_compiler.symbols import ClassInfo, FnInfo
+from src.pystachy_compiler.symbols import ClassInfo, FnInfo, method_alias
 from src.pystachy_compiler.names import retoken, short
 from src.pystachy_compiler.specs import (
     BIG,
@@ -315,13 +315,16 @@ def gen_specialize(self, c: str, ts: list[str], given: dict[str, str], named: bo
                     g.node = Node(d.kind, d.s, d.line, [body if i == 2 else d.kids[i] for i in range(len(d.kids))])
                 cls_shared(t, g)
                 s.methods[g.name] = g  # (x.setter: a property's setter)
+            elif method_alias(s, t.node.kids[0].kids, d):
+                s.methods[d.kids[0].s] = s.methods[d.kids[1].s]  # (another name of the method: program.py's)
+                s.aliases[d.kids[0].s] = d.kids[1].s
         if p != "":
             self.inherit(s)  # (then its base's others, as member_spec's)
         s.hook = t.hook
         if c in self.cnts:
             self.dc_methods(s)  # (its __repr__)
-        for f in s.methods.values():
-            self.check_special(f)
+        for k in s.methods:
+            self.check_special(s.methods[k], k)
         self.late_fields(s)  # (the fields its other methods assign first: after its key, as each such layout has them)
         self.fl_fields(s)
         if self.dyn_policy(s.node.line):
@@ -570,10 +573,15 @@ def gen_member_spec(self, p: str, m: str) -> str:
                 g.mod = s.mod
                 cls_shared(t, g)
                 s.methods[g.name] = g
+            elif method_alias(s, t.node.kids[0].kids, d):
+                # (another name of the method, as specialize's: before inherit, else the name
+                # would be the base's method of that name, or no method at all)
+                s.methods[d.kids[0].s] = s.methods[d.kids[1].s]
+                s.aliases[d.kids[0].s] = d.kids[1].s
         self.inherit(s)
         s.hook = t.hook
-        for f in s.methods.values():
-            self.check_special(f)
+        for k in s.methods:
+            self.check_special(s.methods[k], k)
         self.fl_fields(s)
         if self.dyn_policy(s.node.line):
             comparison_properties(s)
@@ -1328,9 +1336,12 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
     self.lenient = False
     self.function(g, g.node.kids[2].kids)
     self.restore(fr)
-    ret = SPECIAL[f.name][SPECIAL[f.name].find(":") + 1 :] if f.cls != "" and f.name in SPECIAL and not raw_hint else ""
-    if ret != "" and g.ret != ret and not ((f.name == "__len__" or f.name == "__hash__") and g.ret == "bool") and not (ret == "int" and g.ret == BIG):
-        self.err(f"{f.name} must return {ret}, and {shown(f.cls)}.{f.name}() returns {typestr(g.ret)}")
+    # (under each name its class gives it: name = f in the class body asks of it what a def name
+    # would, method_alias)
+    for k in [f.name] + ([n for n in self.classes[f.cls].methods if n != f.name and self.classes[f.cls].methods[n] is f] if f.cls in self.classes else []):
+        ret = SPECIAL[k][SPECIAL[k].find(":") + 1 :] if f.cls != "" and k in SPECIAL and not raw_hint else ""
+        if ret != "" and g.ret != ret and not ((k == "__len__" or k == "__hash__") and g.ret == "bool") and not (ret == "int" and g.ret == BIG):
+            self.err(f"{k} must return {ret}, and {shown(f.cls)}.{f.name}() returns {typestr(g.ret)}")
     self.making.pop()
     self.template_bytes -= size
     self.set_lastikey(f, key)
