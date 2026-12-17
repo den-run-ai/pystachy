@@ -1,28 +1,28 @@
+# pystachy: python-int
 # Originally contributed by Sjoerd Mullender.
 # Significantly modified by Jeffrey Yasskin <jyasskin at gmail.com>.
 
 """Fraction, infinite-precision, rational numbers."""
 
-from decimal import Decimal
-import functools
+# Pystachy port: no decimal, so that a program that imports fractions (statistics does) does not
+# compile it: a Decimal is told by its methods instead (see Fraction()); no functools (lru_cache),
+# numbers, operator or sys (see their uses below)
 import math
-import numbers
-import operator
 import re
-import sys
 
 __all__ = ['Fraction']
 
 
 # Constants related to the hash implementation;  hash(x) is based
 # on the reduction of x modulo the prime _PyHASH_MODULUS.
-_PyHASH_MODULUS = sys.hash_info.modulus
+# Pystachy port: sys.hash_info's values on 64-bit platforms, which Pystachy's sys does not have
+_PyHASH_MODULUS = (1 << 61) - 1
 # Value to be used for rationals that reduce to infinity modulo
 # _PyHASH_MODULUS.
-_PyHASH_INF = sys.hash_info.inf
+_PyHASH_INF = 314159
 
-@functools.lru_cache(maxsize = 1 << 14)
-def _hash_algorithm(numerator, denominator):
+# Pystachy port: no functools.lru_cache(maxsize = 1 << 14), which caches the hashes
+def _hash_algorithm(numerator: int, denominator: int) -> int:
 
     # To make sure that the hash of a Fraction agrees with the hash
     # of a numerically equal integer, float or Decimal instance, we
@@ -54,6 +54,68 @@ def _hash_algorithm(numerator, denominator):
     result = hash_ if numerator >= 0 else -hash_
     return -2 if result == -1 else result
 
+
+# Pystachy port: _gcd() for ints of any size, as Pystachy's takes 64-bit ints only
+def _gcd(a: int, b: int) -> int:
+    a = abs(a)
+    b = abs(b)
+    while b:
+        a, b = b, a % b
+    return a
+
+
+# Pystachy port: float.as_integer_ratio(), which Pystachy's float does not have
+def _float_as_integer_ratio(x: float) -> tuple[int, int]:
+    if math.isnan(x):
+        raise ValueError("cannot convert NaN to integer ratio")
+    if math.isinf(x):
+        raise OverflowError("cannot convert Infinity to integer ratio")
+    m, e = math.frexp(x)
+    for _ in range(300):
+        if m == math.floor(m):
+            break
+        m *= 2.0
+        e -= 1
+    n = int(m)
+    d = 1
+    if e > 0:
+        n <<= e
+    else:
+        d <<= -e
+    return n, d
+
+# Pystachy port: the numerator and denominator of a numbers.Rational: a Fraction, an int or a bool
+def _numerator_of(x) -> int:
+    if isinstance(x, Fraction):
+        return x._numerator
+    return int(x)
+
+
+def _denominator_of(x) -> int:
+    if isinstance(x, Fraction):
+        return x._denominator
+    return 1
+
+
+# Pystachy port: the TypeError of an arithmetic operator whose operands do not support it, which
+# CPython raises when Fraction's method returns NotImplemented and the other operand's does too
+def _operand_error(op: str, a, b) -> TypeError:
+    return TypeError(f"unsupported operand type(s) for {op}: "
+                     f"'{type(a).__name__}' and '{type(b).__name__}'")
+
+
+# Pystachy port: operator.lt(x, y), operator.gt(x, y), operator.le(x, y) or operator.ge(x, y),
+# as op names the comparison (see Fraction._richcmp())
+def _compare(x, y, op: str) -> bool:
+    if op == '<':
+        return x < y
+    elif op == '>':
+        return x > y
+    elif op == '<=':
+        return x <= y
+    else:
+        return x >= y
+
 _RATIONAL_FORMAT = re.compile(r"""
     \A\s*                                  # optional whitespace at the start,
     (?P<sign>[-+]?)                        # an optional sign, then
@@ -71,7 +133,7 @@ _RATIONAL_FORMAT = re.compile(r"""
 
 # Helpers for formatting
 
-def _round_to_exponent(n, d, exponent, no_neg_zero=False):
+def _round_to_exponent(n: int, d: int, exponent: int, no_neg_zero: bool = False) -> tuple[bool, int]:  # Pystachy port: annotated
     """Round a rational number to the nearest multiple of a given power of 10.
 
     Rounds the rational number n/d to the nearest integer multiple of
@@ -100,7 +162,7 @@ def _round_to_exponent(n, d, exponent, no_neg_zero=False):
     return sign, abs(q)
 
 
-def _round_to_figures(n, d, figures):
+def _round_to_figures(n: int, d: int, figures: int) -> tuple[bool, int, int]:  # Pystachy port: annotated
     """Round a rational number to a given number of significant figures.
 
     Rounds the rational number n/d to the given number of significant figures
@@ -176,7 +238,9 @@ _FLOAT_FORMAT_SPECIFICATION_MATCHER = re.compile(r"""
 """, re.DOTALL | re.VERBOSE).fullmatch
 
 
-class Fraction(numbers.Rational):
+# Pystachy port: no numbers.Rational base, as Pystachy has no numbers module; the methods
+# Fraction has from it are written out below
+class Fraction:
     """This class implements rational numbers.
 
     In the two-argument form of the constructor, Fraction(8, 6) will
@@ -197,10 +261,15 @@ class Fraction(numbers.Rational):
 
     """
 
-    __slots__ = ('_numerator', '_denominator')
+    # Pystachy port: the fields as annotations (CPython: __slots__ = ('_numerator', '_denominator')),
+    # and the methods whose parameters are all annotated (which are not templates) have return
+    # annotations
+    _numerator: int
+    _denominator: int
 
-    # We're immutable, so use __new__ not __init__
-    def __new__(cls, numerator=0, denominator=None):
+    # Pystachy port: __init__, as Pystachy classes have no __new__ (CPython: "We're immutable, so
+    # use __new__ not __init__")
+    def __init__(self, numerator=0, denominator=None):
         """Constructs a Rational.
 
         Takes a string like '3/2' or '1.5', another Rational instance, a
@@ -231,23 +300,27 @@ class Fraction(numbers.Rational):
         Fraction(147, 100)
 
         """
-        self = super(Fraction, cls).__new__(cls)
+        # Pystachy port: no super().__new__(cls), and no return of self below. The numerator and
+        # the denominator are kept in new variables, n and d, as a variable has one type; the
+        # numbers.Rational instances are Fractions, ints and bools (which have no numerator
+        # and denominator attributes in Pystachy), and isinstance() tests an int, as each call
+        # compiles only the branches that its arguments' types can take (CPython: type(x) is int)
 
         if denominator is None:
-            if type(numerator) is int:
-                self._numerator = numerator
+            if isinstance(numerator, int):
+                self._numerator = int(numerator)
                 self._denominator = 1
-                return self
+                return
 
-            elif isinstance(numerator, numbers.Rational):
+            elif isinstance(numerator, Fraction):
                 self._numerator = numerator.numerator
                 self._denominator = numerator.denominator
-                return self
+                return
 
-            elif isinstance(numerator, (float, Decimal)):
+            elif isinstance(numerator, float):
                 # Exact conversion
-                self._numerator, self._denominator = numerator.as_integer_ratio()
-                return self
+                self._numerator, self._denominator = _float_as_integer_ratio(numerator)
+                return
 
             elif isinstance(numerator, str):
                 # Handle construction from strings.
@@ -255,55 +328,63 @@ class Fraction(numbers.Rational):
                 if m is None:
                     raise ValueError('Invalid literal for Fraction: %r' %
                                      numerator)
-                numerator = int(m.group('num') or '0')
+                n = int(m.group('num') or '0')
                 denom = m.group('denom')
                 if denom:
-                    denominator = int(denom)
+                    d = int(denom)
                 else:
-                    denominator = 1
+                    d = 1
                     decimal = m.group('decimal')
                     if decimal:
                         decimal = decimal.replace('_', '')
                         scale = 10**len(decimal)
-                        numerator = numerator * scale + int(decimal)
-                        denominator *= scale
+                        n = n * scale + int(decimal)
+                        d *= scale
                     exp = m.group('exp')
                     if exp:
-                        exp = int(exp)
-                        if exp >= 0:
-                            numerator *= 10**exp
+                        e = int(exp)
+                        if e >= 0:
+                            n *= 10**e
                         else:
-                            denominator *= 10**-exp
+                            d *= 10**-e
                 if m.group('sign') == '-':
-                    numerator = -numerator
+                    n = -n
 
             else:
+                # Pystachy port: a Decimal (CPython: with float above) is an object with the methods
+                # quantize() and as_integer_ratio(), which a number of another type does not have
+                # (see above); as each call compiles the branches its argument's type can take,
+                # one hasattr() at a time
+                if hasattr(numerator, "quantize"):
+                    if hasattr(numerator, "as_integer_ratio"):
+                        # Exact conversion
+                        self._numerator, self._denominator = numerator.as_integer_ratio()
+                        return
                 raise TypeError("argument should be a string "
                                 "or a Rational instance")
 
-        elif type(numerator) is int is type(denominator):
-            pass # *very* normal case
+        elif isinstance(numerator, int) and isinstance(denominator, int):
+            n, d = int(numerator), int(denominator) # *very* normal case
 
-        elif (isinstance(numerator, numbers.Rational) and
-            isinstance(denominator, numbers.Rational)):
-            numerator, denominator = (
-                numerator.numerator * denominator.denominator,
-                denominator.numerator * numerator.denominator
+        elif (isinstance(numerator, (Fraction, int)) and
+            isinstance(denominator, (Fraction, int))):
+            n, d = (
+                _numerator_of(numerator) * _denominator_of(denominator),
+                _numerator_of(denominator) * _denominator_of(numerator)
                 )
         else:
             raise TypeError("both arguments should be "
                             "Rational instances")
 
-        if denominator == 0:
-            raise ZeroDivisionError('Fraction(%s, 0)' % numerator)
-        g = math.gcd(numerator, denominator)
-        if denominator < 0:
+        if d == 0:
+            raise ZeroDivisionError('Fraction(%s, 0)' % n)
+        g = _gcd(n, d)
+        if d < 0:
             g = -g
-        numerator //= g
-        denominator //= g
-        self._numerator = numerator
-        self._denominator = denominator
-        return self
+        n //= g
+        d //= g
+        self._numerator = n
+        self._denominator = d
 
     @classmethod
     def from_float(cls, f):
@@ -312,42 +393,44 @@ class Fraction(numbers.Rational):
         Beware that Fraction.from_float(0.3) != Fraction(3, 10).
 
         """
-        if isinstance(f, numbers.Integral):
+        if isinstance(f, int):  # Pystachy port: numbers.Integral
             return cls(f)
         elif not isinstance(f, float):
             raise TypeError("%s.from_float() only takes floats, not %r (%s)" %
                             (cls.__name__, f, type(f).__name__))
-        return cls._from_coprime_ints(*f.as_integer_ratio())
+        return cls._from_coprime_ints(*_float_as_integer_ratio(f))  # Pystachy port: see above
 
     @classmethod
     def from_decimal(cls, dec):
         """Converts a finite Decimal instance to a rational number, exactly."""
-        from decimal import Decimal
-        if isinstance(dec, numbers.Integral):
-            dec = Decimal(int(dec))
-        elif not isinstance(dec, Decimal):
-            raise TypeError(
-                "%s.from_decimal() only takes Decimals, not %r (%s)" %
-                (cls.__name__, dec, type(dec).__name__))
-        return cls._from_coprime_ints(*dec.as_integer_ratio())
+        # Pystachy port: no decimal import (see above): numbers.Integral is int, whose Decimal's
+        # ratio is (int(dec), 1), and a Decimal is told as in __init__()
+        if isinstance(dec, int):
+            return cls._from_coprime_ints(int(dec), 1)
+        if hasattr(dec, "quantize"):
+            if hasattr(dec, "as_integer_ratio"):
+                return cls._from_coprime_ints(*dec.as_integer_ratio())
+        raise TypeError(
+            "%s.from_decimal() only takes Decimals, not %r (%s)" %
+            (cls.__name__, dec, type(dec).__name__))
 
     @classmethod
-    def _from_coprime_ints(cls, numerator, denominator, /):
+    def _from_coprime_ints(cls, numerator: int, denominator: int, /) -> 'Fraction':  # Pystachy port: annotated
         """Convert a pair of ints to a rational number, for internal use.
 
         The ratio of integers should be in lowest terms and the denominator
         should be positive.
         """
-        obj = super(Fraction, cls).__new__(cls)
+        obj = cls()  # Pystachy port: CPython: super(Fraction, cls).__new__(cls)
         obj._numerator = numerator
         obj._denominator = denominator
         return obj
 
-    def is_integer(self):
+    def is_integer(self) -> bool:
         """Return True if the Fraction is an integer."""
         return self._denominator == 1
 
-    def as_integer_ratio(self):
+    def as_integer_ratio(self) -> tuple[int, int]:
         """Return a pair of integers, whose ratio is equal to the original Fraction.
 
         The ratio is in lowest terms and has a positive denominator.
@@ -412,19 +495,19 @@ class Fraction(numbers.Rational):
             return Fraction._from_coprime_ints(p0+k*p1, q0+k*q1)
 
     @property
-    def numerator(a):
+    def numerator(a) -> int:
         return a._numerator
 
     @property
-    def denominator(a):
+    def denominator(a) -> int:
         return a._denominator
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         """repr(self)"""
         return '%s(%s, %s)' % (self.__class__.__name__,
                                self._numerator, self._denominator)
 
-    def __str__(self):
+    def __str__(self) -> str:
         """str(self)"""
         if self._denominator == 1:
             return str(self._numerator)
@@ -582,117 +665,14 @@ class Fraction(numbers.Rational):
             f"for object of type {type(self).__name__!r}"
         )
 
-    def _operator_fallbacks(monomorphic_operator, fallback_operator,
-                            handle_complex=True):
-        """Generates forward and reverse operators given a purely-rational
-        operator and a function from the operator module.
-
-        Use this like:
-        __op__, __rop__ = _operator_fallbacks(just_rational_op, operator.op)
-
-        In general, we want to implement the arithmetic operations so
-        that mixed-mode operations either call an implementation whose
-        author knew about the types of both arguments, or convert both
-        to the nearest built in type and do the operation there. In
-        Fraction, that means that we define __add__ and __radd__ as:
-
-            def __add__(self, other):
-                # Both types have numerators/denominator attributes,
-                # so do the operation directly
-                if isinstance(other, (int, Fraction)):
-                    return Fraction(self.numerator * other.denominator +
-                                    other.numerator * self.denominator,
-                                    self.denominator * other.denominator)
-                # float and complex don't have those operations, but we
-                # know about those types, so special case them.
-                elif isinstance(other, float):
-                    return float(self) + other
-                elif isinstance(other, complex):
-                    return complex(self) + other
-                # Let the other type take over.
-                return NotImplemented
-
-            def __radd__(self, other):
-                # radd handles more types than add because there's
-                # nothing left to fall back to.
-                if isinstance(other, numbers.Rational):
-                    return Fraction(self.numerator * other.denominator +
-                                    other.numerator * self.denominator,
-                                    self.denominator * other.denominator)
-                elif isinstance(other, Real):
-                    return float(other) + float(self)
-                elif isinstance(other, Complex):
-                    return complex(other) + complex(self)
-                return NotImplemented
-
-
-        There are 5 different cases for a mixed-type addition on
-        Fraction. I'll refer to all of the above code that doesn't
-        refer to Fraction, float, or complex as "boilerplate". 'r'
-        will be an instance of Fraction, which is a subtype of
-        Rational (r : Fraction <: Rational), and b : B <:
-        Complex. The first three involve 'r + b':
-
-            1. If B <: Fraction, int, float, or complex, we handle
-               that specially, and all is well.
-            2. If Fraction falls back to the boilerplate code, and it
-               were to return a value from __add__, we'd miss the
-               possibility that B defines a more intelligent __radd__,
-               so the boilerplate should return NotImplemented from
-               __add__. In particular, we don't handle Rational
-               here, even though we could get an exact answer, in case
-               the other type wants to do something special.
-            3. If B <: Fraction, Python tries B.__radd__ before
-               Fraction.__add__. This is ok, because it was
-               implemented with knowledge of Fraction, so it can
-               handle those instances before delegating to Real or
-               Complex.
-
-        The next two situations describe 'b + r'. We assume that b
-        didn't know about Fraction in its implementation, and that it
-        uses similar boilerplate code:
-
-            4. If B <: Rational, then __radd_ converts both to the
-               builtin rational type (hey look, that's us) and
-               proceeds.
-            5. Otherwise, __radd__ tries to find the nearest common
-               base ABC, and fall back to its builtin type. Since this
-               class doesn't subclass a concrete type, there's no
-               implementation to fall back to, so we need to try as
-               hard as possible to return an actual value, or the user
-               will get a TypeError.
-
-        """
-        def forward(a, b):
-            if isinstance(b, Fraction):
-                return monomorphic_operator(a, b)
-            elif isinstance(b, int):
-                return monomorphic_operator(a, Fraction(b))
-            elif isinstance(b, float):
-                return fallback_operator(float(a), b)
-            elif handle_complex and isinstance(b, complex):
-                return fallback_operator(complex(a), b)
-            else:
-                return NotImplemented
-        forward.__name__ = '__' + fallback_operator.__name__ + '__'
-        forward.__doc__ = monomorphic_operator.__doc__
-
-        def reverse(b, a):
-            if isinstance(a, numbers.Rational):
-                # Includes ints.
-                return monomorphic_operator(Fraction(a), b)
-            elif isinstance(a, numbers.Real):
-                return fallback_operator(float(a), float(b))
-            elif handle_complex and isinstance(a, numbers.Complex):
-                return fallback_operator(complex(a), complex(b))
-            else:
-                return NotImplemented
-        reverse.__name__ = '__r' + fallback_operator.__name__ + '__'
-        reverse.__doc__ = monomorphic_operator.__doc__
-
-        return forward, reverse
+    # Pystachy port: no _operator_fallbacks(), which makes each forward and reverse operator
+    # from a function and an operator function as the class body runs (see CPython's
+    # explanation of the mixed-mode rules there); the operators are written out after each
+    # algorithm below, and an operand of another type raises the TypeError that CPython raises
+    # when both operands return NotImplemented (see _operand_error())
 
     # Rational arithmetic algorithms: Knuth, TAOCP, Volume 2, 4.5.1.
+    # (Pystachy port: _gcd() for math.gcd(), as above)
     #
     # Assume input fractions a and b are normalized.
     #
@@ -764,49 +744,130 @@ class Fraction(numbers.Rational):
         """a + b"""
         na, da = a._numerator, a._denominator
         nb, db = b._numerator, b._denominator
-        g = math.gcd(da, db)
+        g = _gcd(da, db)
         if g == 1:
             return Fraction._from_coprime_ints(na * db + da * nb, da * db)
         s = da // g
         t = na * (db // g) + nb * s
-        g2 = math.gcd(t, g)
+        g2 = _gcd(t, g)
         if g2 == 1:
             return Fraction._from_coprime_ints(t, s * db)
         return Fraction._from_coprime_ints(t // g2, s * (db // g2))
 
-    __add__, __radd__ = _operator_fallbacks(_add, operator.add)
+    # Pystachy port: CPython: __add__, __radd__ = _operator_fallbacks(_add, operator.add)
+    def __add__(a, b):
+        """a + b"""
+        if isinstance(b, Fraction):
+            return Fraction._add(a, b)
+        elif isinstance(b, int):
+            return Fraction._add(a, Fraction(b))
+        elif isinstance(b, float):
+            return float(a) + b
+        elif isinstance(b, complex):
+            return complex(float(a)) + b  # Pystachy port: complex(a) (see __complex__)
+        elif hasattr(b, "__radd__"):
+            # Pystachy port: b's reflected method, which CPython calls when this one returns
+            # NotImplemented (see _operand_error())
+            return b.__radd__(a)
+        else:
+            raise _operand_error('+', a, b)
+
+    def __radd__(b, a):
+        """a + b"""
+        if isinstance(a, int):  # numbers.Rational: an int or a bool
+            return Fraction._add(Fraction(a), b)
+        elif isinstance(a, float):  # numbers.Real
+            return float(a) + float(b)
+        elif isinstance(a, complex):  # numbers.Complex
+            return complex(a) + complex(float(b))  # Pystachy port: complex(b) (see __complex__)
+        else:
+            raise _operand_error('+', a, b)
 
     def _sub(a, b):
         """a - b"""
         na, da = a._numerator, a._denominator
         nb, db = b._numerator, b._denominator
-        g = math.gcd(da, db)
+        g = _gcd(da, db)
         if g == 1:
             return Fraction._from_coprime_ints(na * db - da * nb, da * db)
         s = da // g
         t = na * (db // g) - nb * s
-        g2 = math.gcd(t, g)
+        g2 = _gcd(t, g)
         if g2 == 1:
             return Fraction._from_coprime_ints(t, s * db)
         return Fraction._from_coprime_ints(t // g2, s * (db // g2))
 
-    __sub__, __rsub__ = _operator_fallbacks(_sub, operator.sub)
+    # Pystachy port: CPython: __sub__, __rsub__ = _operator_fallbacks(_sub, operator.sub)
+    def __sub__(a, b):
+        """a - b"""
+        if isinstance(b, Fraction):
+            return Fraction._sub(a, b)
+        elif isinstance(b, int):
+            return Fraction._sub(a, Fraction(b))
+        elif isinstance(b, float):
+            return float(a) - b
+        elif isinstance(b, complex):
+            return complex(float(a)) - b  # Pystachy port: complex(a) (see __complex__)
+        elif hasattr(b, "__rsub__"):
+            # Pystachy port: b's reflected method, which CPython calls when this one returns
+            # NotImplemented (see _operand_error())
+            return b.__rsub__(a)
+        else:
+            raise _operand_error('-', a, b)
+
+    def __rsub__(b, a):
+        """a - b"""
+        if isinstance(a, int):  # numbers.Rational: an int or a bool
+            return Fraction._sub(Fraction(a), b)
+        elif isinstance(a, float):  # numbers.Real
+            return float(a) - float(b)
+        elif isinstance(a, complex):  # numbers.Complex
+            return complex(a) - complex(float(b))  # Pystachy port: complex(b) (see __complex__)
+        else:
+            raise _operand_error('-', a, b)
 
     def _mul(a, b):
         """a * b"""
         na, da = a._numerator, a._denominator
         nb, db = b._numerator, b._denominator
-        g1 = math.gcd(na, db)
+        g1 = _gcd(na, db)
         if g1 > 1:
             na //= g1
             db //= g1
-        g2 = math.gcd(nb, da)
+        g2 = _gcd(nb, da)
         if g2 > 1:
             nb //= g2
             da //= g2
         return Fraction._from_coprime_ints(na * nb, db * da)
 
-    __mul__, __rmul__ = _operator_fallbacks(_mul, operator.mul)
+    # Pystachy port: CPython: __mul__, __rmul__ = _operator_fallbacks(_mul, operator.mul)
+    def __mul__(a, b):
+        """a * b"""
+        if isinstance(b, Fraction):
+            return Fraction._mul(a, b)
+        elif isinstance(b, int):
+            return Fraction._mul(a, Fraction(b))
+        elif isinstance(b, float):
+            return float(a) * b
+        elif isinstance(b, complex):
+            return complex(float(a)) * b  # Pystachy port: complex(a) (see __complex__)
+        elif hasattr(b, "__rmul__"):
+            # Pystachy port: b's reflected method, which CPython calls when this one returns
+            # NotImplemented (see _operand_error())
+            return b.__rmul__(a)
+        else:
+            raise _operand_error('*', a, b)
+
+    def __rmul__(b, a):
+        """a * b"""
+        if isinstance(a, int):  # numbers.Rational: an int or a bool
+            return Fraction._mul(Fraction(a), b)
+        elif isinstance(a, float):  # numbers.Real
+            return float(a) * float(b)
+        elif isinstance(a, complex):  # numbers.Complex
+            return complex(a) * complex(float(b))  # Pystachy port: complex(b) (see __complex__)
+        else:
+            raise _operand_error('*', a, b)
 
     def _div(a, b):
         """a / b"""
@@ -815,11 +876,11 @@ class Fraction(numbers.Rational):
         if nb == 0:
             raise ZeroDivisionError('Fraction(%s, 0)' % db)
         na, da = a._numerator, a._denominator
-        g1 = math.gcd(na, nb)
+        g1 = _gcd(na, nb)
         if g1 > 1:
             na //= g1
             nb //= g1
-        g2 = math.gcd(db, da)
+        g2 = _gcd(db, da)
         if g2 > 1:
             da //= g2
             db //= g2
@@ -828,13 +889,63 @@ class Fraction(numbers.Rational):
             n, d = -n, -d
         return Fraction._from_coprime_ints(n, d)
 
-    __truediv__, __rtruediv__ = _operator_fallbacks(_div, operator.truediv)
+    # Pystachy port: CPython: __truediv__, __rtruediv__ = _operator_fallbacks(_div, operator.truediv)
+    def __truediv__(a, b):
+        """a / b"""
+        if isinstance(b, Fraction):
+            return Fraction._div(a, b)
+        elif isinstance(b, int):
+            return Fraction._div(a, Fraction(b))
+        elif isinstance(b, float):
+            return float(a) / b
+        elif isinstance(b, complex):
+            return complex(float(a)) / b  # Pystachy port: complex(a) (see __complex__)
+        elif hasattr(b, "__rtruediv__"):
+            # Pystachy port: b's reflected method, which CPython calls when this one returns
+            # NotImplemented (see _operand_error())
+            return b.__rtruediv__(a)
+        else:
+            raise _operand_error('/', a, b)
+
+    def __rtruediv__(b, a):
+        """a / b"""
+        if isinstance(a, int):  # numbers.Rational: an int or a bool
+            return Fraction._div(Fraction(a), b)
+        elif isinstance(a, float):  # numbers.Real
+            return float(a) / float(b)
+        elif isinstance(a, complex):  # numbers.Complex
+            return complex(a) / complex(float(b))  # Pystachy port: complex(b) (see __complex__)
+        else:
+            raise _operand_error('/', a, b)
 
     def _floordiv(a, b):
         """a // b"""
         return (a.numerator * b.denominator) // (a.denominator * b.numerator)
 
-    __floordiv__, __rfloordiv__ = _operator_fallbacks(_floordiv, operator.floordiv, False)
+    # Pystachy port: CPython: __floordiv__, __rfloordiv__ = _operator_fallbacks(_floordiv, operator.floordiv, False)
+    def __floordiv__(a, b):
+        """a // b"""
+        if isinstance(b, Fraction):
+            return Fraction._floordiv(a, b)
+        elif isinstance(b, int):
+            return Fraction._floordiv(a, Fraction(b))
+        elif isinstance(b, float):
+            return float(a) // b
+        elif hasattr(b, "__rfloordiv__"):
+            # Pystachy port: b's reflected method, which CPython calls when this one returns
+            # NotImplemented (see _operand_error())
+            return b.__rfloordiv__(a)
+        else:
+            raise _operand_error('//', a, b)
+
+    def __rfloordiv__(b, a):
+        """a // b"""
+        if isinstance(a, int):  # numbers.Rational: an int or a bool
+            return Fraction._floordiv(Fraction(a), b)
+        elif isinstance(a, float):  # numbers.Real
+            return float(a) // float(b)
+        else:
+            raise _operand_error('//', a, b)
 
     def _divmod(a, b):
         """(a // b, a % b)"""
@@ -842,14 +953,60 @@ class Fraction(numbers.Rational):
         div, n_mod = divmod(a.numerator * db, da * b.numerator)
         return div, Fraction(n_mod, da * db)
 
-    __divmod__, __rdivmod__ = _operator_fallbacks(_divmod, divmod, False)
+    # Pystachy port: CPython: __divmod__, __rdivmod__ = _operator_fallbacks(_divmod, divmod, False)
+    def __divmod__(a, b):
+        """(a // b, a % b)"""
+        if isinstance(b, Fraction):
+            return Fraction._divmod(a, b)
+        elif isinstance(b, int):
+            return Fraction._divmod(a, Fraction(b))
+        elif isinstance(b, float):
+            return divmod(float(a), b)
+        elif hasattr(b, "__rdivmod__"):
+            # Pystachy port: b's reflected method, which CPython calls when this one returns
+            # NotImplemented (see _operand_error())
+            return b.__rdivmod__(a)
+        else:
+            raise _operand_error('divmod()', a, b)
+
+    def __rdivmod__(b, a):
+        """(a // b, a % b)"""
+        if isinstance(a, int):  # numbers.Rational: an int or a bool
+            return Fraction._divmod(Fraction(a), b)
+        elif isinstance(a, float):  # numbers.Real
+            return divmod(float(a), float(b))
+        else:
+            raise _operand_error('divmod()', a, b)
 
     def _mod(a, b):
         """a % b"""
         da, db = a.denominator, b.denominator
         return Fraction((a.numerator * db) % (b.numerator * da), da * db)
 
-    __mod__, __rmod__ = _operator_fallbacks(_mod, operator.mod, False)
+    # Pystachy port: CPython: __mod__, __rmod__ = _operator_fallbacks(_mod, operator.mod, False)
+    def __mod__(a, b):
+        """a % b"""
+        if isinstance(b, Fraction):
+            return Fraction._mod(a, b)
+        elif isinstance(b, int):
+            return Fraction._mod(a, Fraction(b))
+        elif isinstance(b, float):
+            return float(a) % b
+        elif hasattr(b, "__rmod__"):
+            # Pystachy port: b's reflected method, which CPython calls when this one returns
+            # NotImplemented (see _operand_error())
+            return b.__rmod__(a)
+        else:
+            raise _operand_error('%', a, b)
+
+    def __rmod__(b, a):
+        """a % b"""
+        if isinstance(a, int):  # numbers.Rational: an int or a bool
+            return Fraction._mod(Fraction(a), b)
+        elif isinstance(a, float):  # numbers.Real
+            return float(a) % float(b)
+        else:
+            raise _operand_error('%', a, b)
 
     def __pow__(a, b):
         """a ** b
@@ -859,75 +1016,97 @@ class Fraction(numbers.Rational):
         result will be rational.
 
         """
-        if isinstance(b, numbers.Rational):
+        # Pystachy port: numbers.Rational is an int (whose denominator is 1) or a Fraction, whose
+        # power is a Fraction | float, held in a variable so annotated, as a function has one
+        # return type; the rational power is _int_power() (below); and an operand of another
+        # type raises CPython's TypeError (see _operand_error())
+        if isinstance(b, int):
+            return Fraction._int_power(a, int(b))
+        elif isinstance(b, Fraction):
+            result: Fraction | float
             if b.denominator == 1:
-                power = b.numerator
-                if power >= 0:
-                    return Fraction._from_coprime_ints(a._numerator ** power,
-                                                       a._denominator ** power)
-                elif a._numerator > 0:
-                    return Fraction._from_coprime_ints(a._denominator ** -power,
-                                                       a._numerator ** -power)
-                elif a._numerator == 0:
-                    raise ZeroDivisionError('Fraction(%s, 0)' %
-                                            a._denominator ** -power)
-                else:
-                    return Fraction._from_coprime_ints((-a._denominator) ** -power,
-                                                       (-a._numerator) ** -power)
+                result = Fraction._int_power(a, b.numerator)
             else:
                 # A fractional power will generally produce an
                 # irrational number.
-                return float(a) ** float(b)
+                result = float(a) ** float(b)
+            return result
         elif isinstance(b, (float, complex)):
             return float(a) ** b
+        elif hasattr(b, "__rpow__"):
+            # Pystachy port: b's reflected method, as in __add__()
+            return b.__rpow__(a)
         else:
-            return NotImplemented
+            raise _operand_error('** or pow()', a, b)
+
+    # Pystachy port: __pow__()'s rational power (CPython's code there)
+    def _int_power(a, power: int) -> 'Fraction':
+        if power >= 0:
+            return Fraction._from_coprime_ints(a._numerator ** power,
+                                               a._denominator ** power)
+        elif a._numerator > 0:
+            return Fraction._from_coprime_ints(a._denominator ** -power,
+                                               a._numerator ** -power)
+        elif a._numerator == 0:
+            raise ZeroDivisionError('Fraction(%s, 0)' %
+                                    a._denominator ** -power)
+        else:
+            return Fraction._from_coprime_ints((-a._denominator) ** -power,
+                                               (-a._numerator) ** -power)
 
     def __rpow__(b, a):
         """a ** b"""
-        if b._denominator == 1 and b._numerator >= 0:
-            # If a is an int, keep it that way if possible.
-            return a ** b._numerator
+        # Pystachy port: an int a (a numbers.Rational: a Fraction a calls __pow__) apart, whose
+        # power is an int | Fraction | float, held in a variable so annotated, as a function has
+        # one return type (its int member is 64-bit, as in each such union)
+        if isinstance(a, int):
+            result: int | Fraction | float
+            if b._denominator == 1 and b._numerator >= 0:
+                # If a is an int, keep it that way if possible.
+                result = a ** b._numerator
+            else:
+                result = Fraction(a) ** b
+            return result
 
-        if isinstance(a, numbers.Rational):
-            return Fraction(a.numerator, a.denominator) ** b
+        if b._denominator == 1 and b._numerator >= 0:
+            return a ** b._numerator
 
         if b._denominator == 1:
             return a ** b._numerator
 
         return a ** float(b)
 
-    def __pos__(a):
+    def __pos__(a) -> 'Fraction':
         """+a: Coerces a subclass instance to Fraction"""
         return Fraction._from_coprime_ints(a._numerator, a._denominator)
 
-    def __neg__(a):
+    def __neg__(a) -> 'Fraction':
         """-a"""
         return Fraction._from_coprime_ints(-a._numerator, a._denominator)
 
-    def __abs__(a):
+    def __abs__(a) -> 'Fraction':
         """abs(a)"""
         return Fraction._from_coprime_ints(abs(a._numerator), a._denominator)
 
-    def __int__(a, _index=operator.index):
+    def __int__(a) -> int:  # Pystachy port: no _index=operator.index (an int's index is itself)
         """int(a)"""
         if a._numerator < 0:
-            return _index(-(-a._numerator // a._denominator))
+            return -(-a._numerator // a._denominator)
         else:
-            return _index(a._numerator // a._denominator)
+            return a._numerator // a._denominator
 
-    def __trunc__(a):
+    def __trunc__(a) -> int:
         """math.trunc(a)"""
         if a._numerator < 0:
             return -(-a._numerator // a._denominator)
         else:
             return a._numerator // a._denominator
 
-    def __floor__(a):
+    def __floor__(a) -> int:
         """math.floor(a)"""
         return a._numerator // a._denominator
 
-    def __ceil__(a):
+    def __ceil__(a) -> int:
         """math.ceil(a)"""
         # The negations cleverly convince floordiv to return the ceiling.
         return -(-a._numerator // a._denominator)
@@ -949,16 +1128,19 @@ class Fraction(numbers.Rational):
                 return floor
             else:
                 return floor + 1
-        shift = 10**abs(ndigits)
-        # See _operator_fallbacks.forward to check that the results of
-        # these operations will always be Fraction and therefore have
-        # round().
-        if ndigits > 0:
-            return Fraction(round(self * shift), shift)
-        else:
-            return Fraction(round(self / shift) * shift)
+        else:  # Pystachy port: an else, so that a call with None does not compile this branch
+            shift = 10**abs(ndigits)
+            # See _operator_fallbacks.forward to check that the results of
+            # these operations will always be Fraction and therefore have
+            # round().
+            # Pystachy port: Fraction(shift), as the int operand of an object's operator is
+            # 64-bit (see docs/python-int.md), and shift is 10**19 or more past 18 digits
+            if ndigits > 0:
+                return Fraction(round(self * Fraction(shift)), shift)
+            else:
+                return Fraction(round(self / Fraction(shift)) * shift)
 
-    def __hash__(self):
+    def __hash__(self) -> int:
         """hash(self)"""
         return _hash_algorithm(self._numerator, self._denominator)
 
@@ -966,18 +1148,22 @@ class Fraction(numbers.Rational):
         """a == b"""
         if type(b) is int:
             return a._numerator == b and a._denominator == 1
-        if isinstance(b, numbers.Rational):
-            return (a._numerator == b.numerator and
-                    a._denominator == b.denominator)
-        if isinstance(b, numbers.Complex) and b.imag == 0:
-            b = b.real
+        if isinstance(b, (Fraction, int)):  # Pystachy port: numbers.Rational
+            return (a._numerator == _numerator_of(b) and
+                    a._denominator == _denominator_of(b))
+        # Pystachy port: a complex b's real part is compared in a call, as a variable has one
+        # type (the numbers.Complex instances that are not Rational are floats and complexes)
+        if isinstance(b, complex):
+            if b.imag == 0:
+                return a == b.real
+            return NotImplemented
         if isinstance(b, float):
             if math.isnan(b) or math.isinf(b):
                 # comparisons with an infinity or nan should behave in
                 # the same way for any finite a, so treat a as zero.
                 return 0.0 == b
             else:
-                return a == a.from_float(b)
+                return a == Fraction.from_float(b)  # Pystachy port: CPython: a.from_float(b)
         else:
             # Since a doesn't know how to compare with b, let's give b
             # a chance to compare itself with a.
@@ -993,46 +1179,96 @@ class Fraction(numbers.Rational):
         comparison operators.
 
         """
+        # Pystachy port: op is the operator's text, '<', '>', '<=' or '>=', for _compare(), as
+        # CPython's operator functions (operator.lt and the others) take operands of any types
         # convert other to a Rational instance where reasonable.
-        if isinstance(other, numbers.Rational):
-            return op(self._numerator * other.denominator,
-                      self._denominator * other.numerator)
+        if isinstance(other, (Fraction, int)):  # Pystachy port: numbers.Rational
+            return _compare(self._numerator * _denominator_of(other),
+                            self._denominator * _numerator_of(other), op)
         if isinstance(other, float):
             if math.isnan(other) or math.isinf(other):
-                return op(0.0, other)
+                return _compare(0.0, other, op)
             else:
-                return op(self, self.from_float(other))
+                return _compare(self, Fraction.from_float(other), op)  # Pystachy port: self.from_float()
         else:
-            return NotImplemented
+            # Pystachy port: the comparison methods return the NotImplemented of an other of
+            # another type (CPython's here) before they call _richcmp(), as only a comparison
+            # method may return it
+            raise TypeError("'%s' not supported between instances of '%s' and '%s'" %
+                            (op, type(self).__name__, type(other).__name__))
 
     def __lt__(a, b):
         """a < b"""
-        return a._richcmp(b, operator.lt)
+        # Pystachy port: CPython: a._richcmp(b, operator.lt), which returns NotImplemented
+        if not isinstance(b, (Fraction, int, float)):
+            return NotImplemented
+        return a._richcmp(b, '<')
 
     def __gt__(a, b):
         """a > b"""
-        return a._richcmp(b, operator.gt)
+        # Pystachy port: CPython: a._richcmp(b, operator.gt), which returns NotImplemented
+        if not isinstance(b, (Fraction, int, float)):
+            return NotImplemented
+        return a._richcmp(b, '>')
 
     def __le__(a, b):
         """a <= b"""
-        return a._richcmp(b, operator.le)
+        # Pystachy port: CPython: a._richcmp(b, operator.le), which returns NotImplemented
+        if not isinstance(b, (Fraction, int, float)):
+            return NotImplemented
+        return a._richcmp(b, '<=')
 
     def __ge__(a, b):
         """a >= b"""
-        return a._richcmp(b, operator.ge)
+        # Pystachy port: CPython: a._richcmp(b, operator.ge), which returns NotImplemented
+        if not isinstance(b, (Fraction, int, float)):
+            return NotImplemented
+        return a._richcmp(b, '>=')
 
-    def __bool__(a):
+    def __bool__(a) -> bool:
         """a != 0"""
         # bpo-39274: Use bool() because (a._numerator != 0) can return an
         # object which is not a bool.
         return bool(a._numerator)
+
+    # Pystachy port: the methods Fraction has from numbers.Rational and numbers.Real in CPython
+
+    def __float__(self) -> float:
+        """float(self) = self.numerator / self.denominator
+
+        It's important that this conversion use the integer's "true"
+        division rather than casting one side to float before dividing
+        so that ratios of huge integers convert without overflowing.
+
+        """
+        return int(self.numerator) / int(self.denominator)
+
+    # (complex(self) does not call this method in Pystachy, so the operators above call
+    # complex(float(...)), its value)
+    def __complex__(self) -> complex:
+        """complex(self) == complex(float(self), 0)"""
+        return complex(float(self))
+
+    @property
+    def real(self) -> 'Fraction':
+        """Real numbers are their real component."""
+        return +self
+
+    @property
+    def imag(self) -> int:
+        """Real numbers have no imaginary component."""
+        return 0
+
+    def conjugate(self) -> 'Fraction':
+        """Conjugate is a no-op for Reals."""
+        return +self
 
     # support for pickling, copy, and deepcopy
 
     def __reduce__(self):
         return (self.__class__, (self._numerator, self._denominator))
 
-    def __copy__(self):
+    def __copy__(self) -> 'Fraction':
         if type(self) == Fraction:
             return self     # I'm immutable; therefore I am my own clone
         return self.__class__(self._numerator, self._denominator)
