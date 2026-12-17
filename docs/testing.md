@@ -750,7 +750,7 @@ benchmark correctness, and Lint checks CPython port preservation. The full group
 | `python-free-0`, `python-free-1`, `python-free-2`, `python-free-3` | Rebuild with no Python on `PATH`; four disjoint quarters of the suite with that compiler. |
 | `ubsan-0`, `ubsan-1`, `ubsan-2`, `ubsan-3`, `ubsan-4` | Sanitized compiler/runtime; five disjoint fifths of the JIT/AOT suite. |
 | `gc-self` | Collector-stressed self-compilation and identical-IR check. |
-| `gc-ir-0`, `gc-ir-1`, `gc-ir-2` | Three disjoint thirds of the corpus: the compiler collecting every 1,000 allocations gives stage 2's IR, messages and exit status for every case and stage 2's `check` results. Each third also compares `runtime.py`. The x86-64 `gc-ir-0` job then checks half of the Lean corpus. |
+| `gc-ir-0`, `gc-ir-1`, `gc-ir-2` | Three disjoint thirds of the corpus: the compiler collecting every 1,000 allocations gives stage 2's IR, messages and exit status for every case and stage 2's `check` results. Each third also compares `runtime.py`. The x86-64 `gc-ir-0` and `gc-ir-1` jobs then each check a third of the Lean corpus. |
 | `gc-jit-0`, `gc-jit-1` | Two disjoint halves of the JIT suite with program GC stress, one case in 16 of each half with the compiler stressed too. Execution uses its own weighted partition, independently of the identity thirds. The x86-64 `gc-jit-0` job then runs runtime ABI, cache, GC and generated-code ASan controls. |
 | `gc-aot-0`, `gc-aot-1`, `gc-aot-2` | Three disjoint thirds of the AOT suite with program GC stress, one case in 16 of each third with the compiler stressed too. |
 | `dynany-optin-0` through `dynany-optin-2` | Three disjoint thirds of `tests/programs/`, opted into dynamic `Any`, compared with a fresh pinned-CPython oracle in JIT and AOT. |
@@ -1151,9 +1151,10 @@ Lint and verification cache only the pinned release archive. `tools/setup_lean.p
 its SHA-256 on every restore, downloads a verified replacement for a missing or corrupt
 archive, and extracts a fresh toolchain. Compiled checkers and proof results are not cached.
 
-Complete Lean corpus sweeps run on main and manual CI. The x86-64 `gc-jit-1` and `gc-ir-0`
-groups each run half of `make check-lean-corpus` (`--shard 0/2` and `1/2`, alternate programs
-of one sorted selection) in four workers after their verify groups: the corpus tool's tests
+Complete Lean corpus sweeps run on main and manual CI. The x86-64 `gc-jit-1`, `gc-ir-0` and
+`gc-ir-1` groups each run a third of `make check-lean-corpus` (`--shard 0/3`, `1/3` and `2/3`,
+every third program of one sorted selection) in four workers after their verify groups: the
+corpus tool's tests
 (`tools/test_lean_corpus.py`), then each dynamic-`Any` test program compiled by
 the hosted compiler, failing unless Lean proves every dynamic payload read guarded
 and every [unchecked list read and dict entry](../tools/lean_boundary/ACCESS.md) in
