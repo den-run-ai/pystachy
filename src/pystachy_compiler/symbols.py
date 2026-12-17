@@ -19,6 +19,10 @@ class FnBuild:
         self.lazyfield: dict[str, str] = {}
         self.lazybit: dict[str, int] = {}
         self.lazyflag: dict[str, str] = {}
+        # its bindings so far (store_name counts them), and their count where it began to share:
+        # a rebinding ends sharing without storing to the flag, which would make a loop peel
+        self.lazyrev: dict[str, str] = {}
+        self.lazygen: dict[str, str] = {}
         self.lazyreads: list[Node] = []  # the x = o.f statements that share without a box
         self.lazywbs: list[Node] = []  # the o.f = x statements that write such a local back
         self.lazylines: dict[int, list[Node]] = {}  # statements by line, and the lazy locals

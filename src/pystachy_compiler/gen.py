@@ -203,6 +203,8 @@ from src.pystachy_compiler.dynamic import (
     gen_lazy_resolve as dynamic_lazy_resolve,
     gen_lazy_store as dynamic_lazy_store,
     gen_lazy_assign as dynamic_lazy_assign,
+    gen_lazy_on as dynamic_lazy_on,
+    gen_lazy_share as dynamic_lazy_share,
     gen_lazy_while as dynamic_lazy_while,
     gen_dyn_id_read as dynamic_dyn_id_read,
     gen_dyn_id_fresh as dynamic_dyn_id_fresh,
@@ -2600,6 +2602,12 @@ class Gen:
 
     def lazy_assign(self, n: Node) -> bool:
         return dynamic_lazy_assign(self, n)
+
+    def lazy_on(self, x: str) -> Val:
+        return dynamic_lazy_on(self, x)
+
+    def lazy_share(self, x: str) -> None:
+        return dynamic_lazy_share(self, x)
 
     def lazy_while(self, n: Node) -> None:
         return dynamic_lazy_while(self, n)

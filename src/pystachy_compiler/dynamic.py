@@ -2267,6 +2267,8 @@ def gen_lazy_fields(self, f: FnInfo, body: list[Node]) -> None:
         fn.build.lazyfield[x] = keys[x][keys[x].find(".") + 1:]
         fn.build.lazybit[x] = bits[x]
         fn.build.lazyflag[x] = self.alloca("bool", "")  # (false where the function begins)
+        fn.build.lazyrev[x] = self.alloca("int", "")
+        fn.build.lazygen[x] = self.alloca("int", "")
     fn.build.lazyreads = [st for st in reads if st.kids[0].s in fn.build.lazyobj]
     fn.build.lazywbs = [st for st in wbs if st.kids[1].s in fn.build.lazyobj and st.kids[0].kids[0].s == fn.build.lazyobj[st.kids[1].s] and st.kids[0].s == fn.build.lazyfield[st.kids[1].s]]
 
@@ -2567,7 +2569,7 @@ def gen_lazy_resolve(self, x: str) -> None:
     ci = self.classes[self.ltype[o]]
     res = self.label()
     end = self.label()
-    self.cbr(self.mem_load(flag).v, res, end)
+    self.cbr(self.lazy_on(x).v, res, end)
     self.place(res)
     slot = Val(self.fgep(self.mem_load(Val(self.lreg[o], "&" + self.ltype[o])), ci.fbox[fn.build.lazyfield[x]]), "&" + DYN)
     held = self.mem_load(slot)
@@ -2591,7 +2593,7 @@ def gen_lazy_store(self, o: Val, box: str, name: str) -> bool:
     old = self.mem_load(Val(box, "&" + DYN))
     keep = Val("false", "bool")
     if wb != "":
-        keep = self.mem_load(Val(fn.build.lazyflag[wb], "&bool"))  # (x already is the field's object)
+        keep = self.lazy_on(wb)  # (x already is the field's object)
     for y in fn.build.lazyflag:
         oy = fn.build.lazyobj.get(y, "")
         if y == wb or fn.build.lazyfield.get(y, "") != name or y not in self.idbox or oy == "" or self.ltype.get(oy, "") not in self.classes:
@@ -2599,7 +2601,7 @@ def gen_lazy_store(self, o: Val, box: str, name: str) -> bool:
         if name not in self.classes[self.ltype[oy]].fbox:
             continue
         flag = Val(fn.build.lazyflag[y], "&bool")
-        on = self.mem_load(flag)
+        on = self.lazy_on(y)
         same = self.ptr_cmp("==", self.mem_load(Val(self.lreg[oy], "&" + self.ltype[oy])), Val(obj.v, obj.t))
         cond = Val(self.scalar("and", [on, same]), "bool")
         cond = Val(self.scalar("and", [cond, Val(self.scalar("xor", [keep, Val("true", "bool")]), "bool")]), "bool")
@@ -2610,8 +2612,24 @@ def gen_lazy_store(self, o: Val, box: str, name: str) -> bool:
         return False
     mine = self.mem_load(Val(self.idbox[wb], "&" + DYN))
     self.mem_store(Val(box, "&" + DYN), Val(self.select(keep.v, old, mine), DYN))
-    self.mem_store(Val(fn.build.lazyflag[wb], "&bool"), Val("true", "bool"))
+    self.lazy_share(wb)
     return True
+
+
+def gen_lazy_on(self, x: str) -> Val:
+    # does lazy local x share its field's object: its flag, and no binding of x since sharing
+    # began (FnBuild.lazyrev)
+    fn = self.fn
+    on = self.mem_load(Val(fn.build.lazyflag[x], "&bool"))
+    same = self.num_cmp("==", self.mem_load(Val(fn.build.lazyrev[x], "&int")), self.mem_load(Val(fn.build.lazygen[x], "&int")))
+    return Val(self.scalar("and", [on, same]), "bool")
+
+
+def gen_lazy_share(self, x: str) -> None:
+    # lazy local x shares its field's object from here (lazy_on)
+    fn = self.fn
+    self.mem_store(Val(fn.build.lazyflag[x], "&bool"), Val("true", "bool"))
+    self.mem_store(Val(fn.build.lazygen[x], "&int"), self.mem_load(Val(fn.build.lazyrev[x], "&int")))
 
 
 def gen_lazy_assign(self, n: Node) -> bool:
@@ -2641,7 +2659,7 @@ def gen_lazy_assign(self, n: Node) -> bool:
             self.assign(n.kids[0], v)
         self.joinsrc = src
         if x in self.idbox and self.ltype.get(x, "") == t and not self.term:
-            self.mem_store(Val(fn.build.lazyflag[x], "&bool"), Val("true", "bool"))
+            self.lazy_share(x)
         return True
     if len([st for st in fn.build.lazywbs if st is n]) > 0:
         x = n.kids[1].s
