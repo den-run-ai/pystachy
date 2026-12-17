@@ -108,10 +108,14 @@ Documented deviations, gaps that predate the alphas, and performance or CI work 
 it. A fix found after the second candidate ships in the stable release, which passes the
 same gates. New features wait for the next minor version's alphas.
 
-For release-candidate compatibility evidence, compare the previous release and candidate
-using the [pinned CPython method census](../tests/upstream/core-sweep.md#repeat-the-144-file-census).
+For release-candidate and stable compatibility evidence, compare the previous release and
+candidate using the [pinned CPython method census](../tests/upstream/core-sweep.md#repeat-the-144-file-census).
 Record the common denominator, outcome counts and the names of methods that gained or lost a match.
 Review the census's newly differing methods too, including previously rejected or timed-out cases.
+Then [gate the candidate](../tests/upstream/core-sweep.md#gate-a-release-on-the-baseline) on
+the committed baseline. A candidate that stops matching a baseline method, or runs a method with
+a result that differs from CPython's without a `DIFFERS` line, fails until the change is fixed or
+the release pull request explains it. The stable release raises the baseline to its own census.
 
 ## Publish a version
 

@@ -193,6 +193,39 @@ needs triage against documented deviations; it does not by itself establish a ne
 compiler bug. Both reports must qualify every method selected by the file. Without
 `--qualification`, the two reports must qualify exactly the same method identities.
 
+### Gate a release on the baseline
+
+[core-baseline.txt](core-baseline.txt) names the methods of the 5,905-method selection that the
+last stable release passed (`PASS`, a match or a promoting-integer match) and those it ran with
+a different result (`DIFFERS`). Gate a candidate's census report on it:
+
+```sh
+python3 tools/compare_cpython_methods.py --baseline tests/upstream/core-baseline.txt \
+    build/candidate-triage.json --qualification qualified.json >build/method-gate.json
+```
+
+Exit status 3 means `no_longer_matching` or `newly_differing` is not empty. A rejection,
+timeout or difference in place of a `PASS` method is a regression until shown otherwise.
+`newly_matching` and `no_longer_differing` list what the baseline can gain. After a stable
+release, write the baseline from that release's census, with comment lines naming the
+release, its commit, the interpreter and the qualification file:
+
+```sh
+python3 tools/compare_cpython_methods.py --write-baseline tests/upstream/core-baseline.txt \
+    build/stable-triage.json --qualification qualified.json --header "..."
+```
+
+Review the diff of the baseline like code: every removed `PASS` line needs a reason.
+Name a method whose outcome varies between runs of one compiler with `--unstable FILE TEST`.
+It gets an `UNSTABLE` line, and the gate reports its outcome under `unstable` without failing.
+The baseline's only such method is the unseeded
+`MersenneTwister_TestBasicOps.test_randrange_bug_1590891`; add another only with runs that
+show it varying.
+
+The [v0.12.0 baseline](core-baseline.txt) holds 701 `PASS`, 26 `DIFFERS` and one `UNSTABLE`
+method. Its gate passes the v0.12.0 and v0.12.0-rc.2 census reports and fails v0.11.0's
+(exit status 3), which lacks the 12 mapping-pattern matches.
+
 ### v0.6.0-alpha.2 to v0.7.0-alpha.1
 
 The checksum-verified Linux x86_64 release binaries at `e2b97bb4` and `41dffd36`
@@ -379,6 +412,30 @@ runs, its promoting-integer retry matched on v0.10.0 and differed on rc.1. In ei
 more runs of that method on each binary, the retry matched once on rc.1 and never on
 v0.10.0, so it is not a change. Without it, both releases match 682 of 5,904 methods
 directly and 7 more with promoting integers.
+
+### v0.11.0 to v0.12.0
+
+The checksum-verified Linux x86-64 release binaries at `6a1ba2fd` (v0.11.0) and
+`537f0765` (v0.12.0), each with its shipped library, ran in JIT mode with LLVM 18.1.3.
+The extractor ran only the 5,905 methods of the qualification file, through
+`--selection`, and reproduced every one of them. All 5,905 still passed CPython 3.13.18.
+
+| JIT outcome on the same 5,905 methods | v0.11.0 | v0.12.0 |
+| --- | ---: | ---: |
+| Matching, including promoting integers | 689 | 702 |
+| Matching only with promoting integers | 7 | 8 |
+| Compile rejection | 5,190 | 5,177 |
+| Runtime difference | 26 | 26 |
+| Timeout | 0 | 0 |
+
+No method stopped matching or started to differ, and the 26 runtime differences are
+those of the [v0.7.0-alpha.1 list](core-differences-v0.7.0-alpha.1.txt). Twelve gains
+in `test_patma` (`test_patma_023`, `025` to `028`, `034`, `035`, `136` to `138`, `245`
+and `250`) were rejected as mapping patterns before
+[#2076](https://github.com/den-run-ai/pystachy/pull/2076). The thirteenth is the
+unseeded `MersenneTwister_TestBasicOps.test_randrange_bug_1590891`, whose
+promoting-integer retry matched on v0.12.0. The v0.12.0-rc.2 binary at `8965d0df`
+gave the same outcomes except that method, which it rejected.
 
 ### Delivered programs
 
