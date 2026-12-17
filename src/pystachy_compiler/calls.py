@@ -254,9 +254,11 @@ def gen_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str =
             return self.fromkeys(args, want, resultsoft)
         if f.kids[0].kind == "name" and "?" in self.rtype(f.kids[0].s):
             return self.fill(f.kids[0], f.s, args, want)
-        if f.kids[0].kind == "attr" and self.hole_field(f.kids[0]) != "" and f.s not in HOLE_FILLS:
-            self.hole_early(self.hole_field(f.kids[0]), f.kids[0].s)  # (o.name.items() and the like: a fill compiled now may decide it)
-        if f.kids[0].kind == "attr" and self.hole_field(f.kids[0]) != "":
+        hc = self.hole_field(f.kids[0]) if f.kids[0].kind == "attr" else ""
+        if hc != "" and f.s not in HOLE_FILLS:
+            self.hole_early(hc, f.kids[0].s)  # (o.name.items() and the like: a fill compiled now may decide it)
+            hc = hc if "?" in self.classes[hc].ftypes.get(f.kids[0].s, "") else ""
+        if hc != "":
             return self.field_hole_fill(f.kids[0], f.s, args)
         if f.kids[0].kind == "name" and f.kids[0].s in self.nts and f.kids[0].s not in self.ltype and f.s == "_make":
             self.class_ready(f.kids[0])
