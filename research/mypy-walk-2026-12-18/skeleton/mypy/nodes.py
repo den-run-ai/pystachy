@@ -5341,14 +5341,7 @@ def get_member_expr_fullname(expr: MemberExpr) -> str | None:
     return f"{initial}.{expr.name}"
 
 
-deserialize_map: Final = {
-    key: obj.deserialize
-    for key, obj in globals().items()
-    if type(obj) is not FakeInfo
-    and isinstance(obj, type)
-    and issubclass(obj, SymbolNode)
-    and obj is not SymbolNode
-}
+deserialize_map: Final[dict[str, Callable[[JsonDict], SymbolNode]]] = {}
 
 
 def check_arg_kinds(
