@@ -30,6 +30,15 @@ class Val:
         self.idexact = source.idexact
         return self
 
+    def renamed(self, v: str) -> Val:
+        # the operand as value v, a new Val: an op may read one that others read too
+        # (OPERANDS), which no pass changes in place
+        x = Val(v, self.t)
+        x.identity(self)
+        x.lit = self.lit
+        x.infer_from = self.infer_from
+        return x
+
 
 # What an operand's value (Val.v) may be, by kind (operand_kind): a value an instruction of the
 # function defines (%t<n>), a parameter (%a<n>, its numeric identity companion %aid<n>, or the
@@ -222,6 +231,56 @@ def one_nums_intact() -> bool:
     for n in range(len(ONENUMS)):
         if len(ONENUMS[n]) != 1 or ONENUMS[n][0] != n:
             return False
+    return True
+
+
+def plain_operand(v: Val) -> bool:
+    # v holds only its value and type: none of the facts that gen_expr and dynamic Any give a Val
+    return not v.lit and not v.idexact and v.idgen == 0 and v.infer_from == "" and v.idslot == "" and v.idheld == "" and v.idcounter == "" and v.idversion == "" and v.idfrom == ""
+
+
+# The plain operands (plain_operand) of the functions the frontend completed, one Val for each
+# type and value, which every op that reads it shares (share_operands). The program's IR stays
+# until it is lowered and each collection marks all of it: one Val each time an op read a value
+# made operands the largest set of objects that gc-self marks (#1181). Passes that change an
+# operand make a new Val (Val.renamed, emission.retyped); operands_intact checks that they did
+OPERANDS: dict[str, dict[str, Val]] = {}
+
+
+def share_operands(fn: IFn) -> None:
+    for b in fn.blocks:
+        for i in b.code:
+            a = i.a
+            for j in range(len(a)):
+                v = a[j]
+                if not plain_operand(v):
+                    continue
+                if v.t not in OPERANDS:
+                    OPERANDS[v.t] = {}
+                byv = OPERANDS[v.t]
+                if v.v not in byv:
+                    byv[v.v] = Val(v.v, v.t)
+                a[j] = byv[v.v]
+
+
+def rename_loops(fn: IFn, names: dict[str, str]) -> None:
+    # fn's loop records (Loop.stop, seqs) read the values names renames, as its ops do now
+    for lp in fn.loops:
+        if lp.stop.v in names:
+            lp.stop = lp.stop.renamed(names[lp.stop.v])
+        for k in range(len(lp.seqs)):
+            if lp.seqs[k].v in names:
+                lp.seqs[k] = lp.seqs[k].renamed(names[lp.seqs[k].v])
+
+
+def operands_intact() -> bool:
+    # (what Gen.program checks once the program is lowered: no pass changed a shared operand)
+    for t in OPERANDS:
+        byv = OPERANDS[t]
+        for v in byv:
+            w = byv[v]
+            if w.t != t or w.v != v or not plain_operand(w):
+                return False
     return True
 
 

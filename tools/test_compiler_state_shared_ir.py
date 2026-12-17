@@ -3,8 +3,9 @@
 A collection marks every live object, and the program's IR stays live until it is lowered, so
 the compiler shares a value's name %t<n> (ir.tmpname), a block's label L<n> (ir.labelname) and a
 block's predecessor lists of no block and of one block (optimizations.gen_preds), and reads a
-value's number from its name without slicing it (ir.tmp_number) (#1181). These tests hold each
-to what the code it replaced computed, and hold the shared lists to staying as they are.
+value's number from its name without slicing it (ir.tmp_number) (#1181). The ops of a function the
+frontend completed share one Val for each plain operand (ir.share_operands). These tests hold each
+to what the code it replaced computed, and hold the shared lists and operands to staying as they are.
 """
 import sys
 import unittest
@@ -13,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from src.pystachy_compiler import ir, optimizations  # noqa: E402
-from src.pystachy_compiler.ir import Blk, Ins  # noqa: E402
+from src.pystachy_compiler.ir import Blk, Ins, Loop, Val  # noqa: E402
 
 
 def old_tmp_number(v: str) -> int:
@@ -33,6 +34,13 @@ def block(label: str, targets: list[str], handler: str = "") -> Blk:
 class Fn:
     def __init__(self, blocks: list[Blk]):
         self.blocks = blocks
+        self.loops: list[Loop] = []
+
+
+def op(name: str, operands: list[Val]) -> Ins:
+    i = Ins(name, "", "")
+    i.a = operands
+    return i
 
 
 def old_preds(fn: Fn) -> dict[str, list[int]]:
@@ -97,6 +105,83 @@ class SharedIrTest(unittest.TestCase):
         self.assertEqual(pl["L3"], [0, 1, 2])
         self.assertEqual(ir.NONUMS, [])
         self.assertTrue(ir.one_nums_intact())
+
+    def tearDown(self):
+        ir.OPERANDS.clear()
+
+    def test_plain_operands_are_shared_across_ops_and_functions(self):
+        x, y = Val("%t1", "int"), Val("%t1", "int")
+        lit = Val("1", "int")
+        lit.lit = True
+        held = Val("%t2", "int")
+        held.idslot = "%x.box.0"
+        b1 = Blk("entry")
+        b1.code = [op("add", [x, Val("1", "int")]), op("add", [y, lit]), op("ret", [held])]
+        b2 = Blk("entry")
+        b2.code = [op("add", [Val("%t1", "int"), Val("%t1", "float")])]
+        f1, f2 = Fn([b1]), Fn([b2])
+        ir.share_operands(f1)
+        ir.share_operands(f2)
+        first, second, third = b1.code[0].a, b1.code[1].a, b2.code[0].a
+        self.assertIs(first[0], second[0])
+        self.assertIs(first[0], third[0])
+        # (a Val of the table's own, which no caller holds)
+        self.assertIsNot(first[0], x)
+        self.assertIsNot(first[0], y)
+        self.assertEqual((first[0].v, first[0].t), ("%t1", "int"))
+        self.assertIsNot(third[1], third[0])
+        self.assertEqual((third[1].v, third[1].t), ("%t1", "float"))
+        # (a literal and an identity snapshot keep Vals of their own)
+        self.assertIs(second[1], lit)
+        self.assertIs(b1.code[2].a[0], held)
+        self.assertIsNot(first[1], lit)
+        self.assertTrue(ir.operands_intact())
+
+    def test_renaming_makes_new_vals_and_leaves_shared_ones(self):
+        b = Blk("entry")
+        b.code = [op("add", [Val("%t-1", "int"), Val("%t3", "int")]), op("ret", [Val("%t-1", "int")])]
+        fn = Fn([b])
+        lp = Loop("range", "L1", "L2", "L3", "L4")
+        lp.stop = Val("%t-1", "int")
+        lp.seqs = [Val("%t3", "list[int]"), Val("%t-1", "list[int]")]
+        fn.loops = [lp]
+        ir.share_operands(fn)
+        shared = b.code[0].a[0]
+        names = {"%t-1": "%t9"}
+        for i in b.code:
+            for j in range(len(i.a)):
+                if i.a[j].v in names:
+                    i.a[j] = i.a[j].renamed(names[i.a[j].v])
+        ir.rename_loops(fn, names)
+        self.assertEqual([i.a[0].v for i in b.code], ["%t9", "%t9"])
+        self.assertEqual(shared.v, "%t-1")
+        self.assertEqual((lp.stop.v, lp.stop.t), ("%t9", "int"))
+        self.assertEqual([(v.v, v.t) for v in lp.seqs], [("%t3", "list[int]"), ("%t9", "list[int]")])
+        self.assertTrue(ir.operands_intact())
+
+    def test_renamed_keeps_the_facts(self):
+        v = Val("%t4", "int")
+        v.lit, v.infer_from = True, "f"
+        v.idslot, v.idheld, v.idgen, v.idcounter = "%x.box.1", "%t2", 3, "%c.0"
+        v.idversion, v.idexact, v.idfrom = "%t5", True, "%t6"
+        w = v.renamed("%t7")
+        self.assertIsNot(w, v)
+        facts = ["t", "lit", "infer_from", "idslot", "idheld", "idgen", "idcounter", "idversion", "idexact", "idfrom"]
+        self.assertEqual([getattr(w, f) for f in facts], [getattr(v, f) for f in facts])
+        self.assertEqual((v.v, w.v), ("%t4", "%t7"))
+
+    def test_a_shared_operand_changed_in_place_is_caught(self):
+        b = Blk("entry")
+        b.code = [op("add", [Val("%t1", "int"), Val("%t2", "int")])]
+        ir.share_operands(Fn([b]))
+        for change in ("v", "t", "lit", "idslot"):
+            with self.subTest(change=change):
+                a = b.code[0].a[0]
+                old = getattr(a, change)
+                setattr(a, change, True if change == "lit" else "%t8")
+                self.assertFalse(ir.operands_intact())
+                setattr(a, change, old)
+                self.assertTrue(ir.operands_intact())
 
 
 if __name__ == "__main__":
