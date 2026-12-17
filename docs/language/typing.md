@@ -413,6 +413,13 @@ type before any code fills the field, or a fill with an empty display, is reject
 field then (`self.items: list[int] = []`)
 ([test](../../tests/programs/classes/field_empty_list_fill.py),
 [rejection](../../tests/errors/inference/field_empty_list_unfilled.py)).
+A fill whose own operands fill the field first is checked against the type that inner fill gave
+it ([rejection](../../tests/errors/inference/field_empty_fill_nested.py)). These do not type a
+field yet, and need its annotation: a fill through an alias (`xs = self.xs`), a chained
+assignment, a nested function or a comprehension; `extend` of a tuple or generator; `.get()`,
+`.clear()` and other methods before the first fill; and an empty display stored in it
+(`self.by[k] = []`, as for a local). A field belongs to the class that assigns it, so subclasses
+that fill it with different types are rejected.
 
 A global container can be typed by a function's first use, including a function in another
 module. From-imports and module-level aliases share that inferred type. Explicit annotations
