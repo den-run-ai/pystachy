@@ -1,0 +1,35 @@
+zero ZeroDivisionError Fraction(1, 0)
+strzero ZeroDivisionError Fraction(1, 0)
+bad ValueError Invalid literal for Fraction: '1/2/3'
+blank ValueError Invalid literal for Fraction: ' '
+decimal/ ValueError Invalid literal for Fraction: '1.5/2'
+inf ValueError Invalid literal for Fraction: 'inf'
+nanfloat ValueError cannot convert NaN to integer ratio
+inffloat OverflowError cannot convert Infinity to integer ratio
+div0 ZeroDivisionError Fraction(1, 0)
+div0int ZeroDivisionError Fraction(1, 0)
+rdiv0 ZeroDivisionError Fraction(1, 0)
+floordiv0 ZeroDivisionError integer division or modulo by zero
+mod0 ZeroDivisionError integer modulo by zero
+pow0 ZeroDivisionError Fraction(1, 0)
+list TypeError argument should be a string or a Rational instance
+twofloat TypeError both arguments should be Rational instances
+twostr TypeError both arguments should be Rational instances
+from_float TypeError Fraction.from_float() only takes floats, not 'x' (str)
+from_float_inf OverflowError cannot convert Infinity to integer ratio
+from_decimal TypeError Fraction.from_decimal() only takes Decimals, not 1.5 (float)
+from_decimal_obj TypeError Fraction.from_decimal() only takes Decimals, not Fraction(1, 2) (Fraction)
+limit ValueError max_denominator should be at least 1
+add_str TypeError unsupported operand type(s) for +: 'Fraction' and 'str'
+sub_list TypeError unsupported operand type(s) for -: 'Fraction' and 'list'
+floordiv_complex TypeError unsupported operand type(s) for //: 'Fraction' and 'complex'
+divmod_complex TypeError unsupported operand type(s) for divmod(): 'Fraction' and 'complex'
+lt_str TypeError '<' not supported between instances of 'Fraction' and 'str'
+gt_str TypeError '>' not supported between instances of 'str' and 'Fraction'
+eq_str False
+ne_str True
+radd Meters.__radd__(1/2)
+rdivmod (4, 0)
+rpow 0.25
+rsub TypeError unsupported operand type(s) for -: 'Fraction' and 'Meters'
+[exit 0]

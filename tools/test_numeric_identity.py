@@ -199,6 +199,8 @@ class NumericCallIdentityTests(unittest.TestCase):
             ("alias = x\nreturn alias", {"x", "alias"}),
             ("alias = x\nwhile alias < 1002:\n    alias += 1\nreturn alias", {"x", "alias"}),
             ("return int(x)", {"x"}),
+            ("return x % 1099511627776", {"x"}),
+            ("alias = x % (1 << 40)\nreturn alias", {"x", "alias"}),
         ]:
             with self.subTest(body=body):
                 fn, _ = self.signature(body)
@@ -206,7 +208,7 @@ class NumericCallIdentityTests(unittest.TestCase):
                 self.assertEqual(set(fn.f.idnames), names)
 
     def test_fresh_arithmetic_keeps_argument_boxing_elided(self):
-        for body in ["return x + 1", "copy = x\nreturn copy + 1"]:
+        for body in ["return x + 1", "copy = x\nreturn copy + 1", "return x % 1000", "return 1099511627776 % x"]:
             fn, ir = self.signature(body)
             self.assertTrue(fn.f.scalar_args)
             self.assertFalse(fn.f.idnames)

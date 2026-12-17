@@ -1493,6 +1493,7 @@ from src.pystachy_compiler.statements import (
     gen_objlen as statements_objlen,
     gen_owns as statements_owns,
     gen_range_args as statements_range_args,
+    gen_range_vals as statements_range_vals,
     gen_reopt as statements_reopt,
     gen_scan_imports as statements_scan_imports,
     gen_seq_start as statements_seq_start,
@@ -2940,8 +2941,8 @@ class Gen:
     def dyn_bound(self, v: Val, bound: bool) -> str:
         return dynamic_dyn_bound(self, v, bound)
 
-    def dyn_index(self, v: Val, none: str, wide: bool = False) -> Val:
-        return dynamic_dyn_index(self, v, none, wide)
+    def dyn_index(self, v: Val, none: str, wide: bool = False, keep: bool = False) -> Val:
+        return dynamic_dyn_index(self, v, none, wide, keep)
 
     def dyn_slice(self, o: Val, bs: list[Node]) -> Val:
         return dynamic_dyn_slice(self, o, bs)
@@ -5035,8 +5036,8 @@ class Gen:
     def hash_helper(self, c: str) -> None:
         return statements_hash_helper(self, c)
 
-    def check_special(self, f: FnInfo) -> None:
-        return statements_check_special(self, f)
+    def check_special(self, f: FnInfo, name: str) -> None:
+        return statements_check_special(self, f, name)
 
     def scan_imports(self, body: list[Node]) -> None:
         return statements_scan_imports(self, body)
@@ -5367,6 +5368,9 @@ class Gen:
 
     def range_args(self, args: list[Node]) -> list[str]:
         return statements_range_args(self, args)
+
+    def range_vals(self, args: list[Node]) -> list[Val]:
+        return statements_range_vals(self, args)
 
     def for_range(self, tgt: Node, start: str, stop: str, step: str, body: list[Node], hide: list[str], arg: IterArg | None=None, check: bool=True) -> None:
         return statements_for_range(self, tgt, start, stop, step, body, hide, arg, check)

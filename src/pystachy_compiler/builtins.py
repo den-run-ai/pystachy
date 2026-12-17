@@ -561,9 +561,9 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         for a in args:
             if a.kind == "kw" or a.kind == "dstar":
                 self.err("range() takes no keyword arguments")
-        vs = self.range_args(args)
+        rvs = self.range_vals(args)
         o = self.new_obj(RANGEC)
-        self.call_fn(self.classes[RANGEC].methods["__init__"], [o], [self.vnode(Val(x, "int")) for x in vs], direct=True)
+        self.call_fn(self.classes[RANGEC].methods["__init__"], [o], [self.vnode(x) for x in rvs], direct=True)
         return o
     if name == "complex" and COMPLEXC in self.classes:
         return self.complex_new(args)

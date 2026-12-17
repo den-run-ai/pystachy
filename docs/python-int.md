@@ -273,6 +273,7 @@ these closed-union limits do not apply to them.
 | Library and builtin inputs | `range()`, indexes, slices and integer-taking methods/math/library calls outside the supported APIs above; list ints consumed by `tuple()`, `math.prod()`, `math.fsum()` and FFI. |
 | `round()` | An `ndigits` past 64 bits raises `OverflowError`; CPython returns `x` for a positive one and rounds a float to zero for a negative one. With `ndigits`, a closed union of an int and a float rounds its int to a 64-bit result. |
 | Mixed numeric `sum()` | Ints in an `int \| float` list, ints added to a float start, or a large integer start with float items. |
+| Object operators | An `int` operand of a class's arithmetic operator method, as in `o + n`, `n * o`, `o += n`, `divmod(o, n)` and `o ** n`, is 64-bit, whatever the method's module ([fractions deviation](../tests/deviations/lib_fractions_big_int_operand.py)). Comparisons keep it. |
 | Tuple consumers | `sum()`, `min()`, `max()`, `any()`, `all()`, `sorted()` and `list()` use the corresponding list-item representation and its limits. |
 | Fixed-width `Any` unboxing | Assigning to an explicit fixed-width `int` or `int \| None` in a module without the opt-in. Passing the value through `Any` itself preserves it. |
 | Some non-integer container searches | Searching `list[float]` can narrow even when a float equals the large int. Fixed-tuple, generator and iterator searches compare items individually and can compare large ints with floats exactly. |
