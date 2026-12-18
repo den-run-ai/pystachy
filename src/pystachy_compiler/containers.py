@@ -8,7 +8,7 @@ from src.pystachy_compiler.diagnostics import dynamic_program, int_lists, shown
 from src.pystachy_compiler.frames import IterArg, SetArg
 from src.pystachy_compiler.ir import Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo
-from src.pystachy_compiler.names import short
+from src.pystachy_compiler.names import own_name, short
 from src.pystachy_compiler.specs import BIG, BIGOPT, EMPTYFS, ITERS, NONE_ITEM, NONEVAR, OBJECTC, OPTTYPES, TYPEMODS, VTUPLE_ITEMS
 from src.pystachy_compiler.syntax import Node, made_var, mentions, mk
 from src.pystachy_compiler.utils import (
@@ -1647,7 +1647,7 @@ def gen_obj_hash(self, v: Val) -> Val:
             h = self.big_hashed(h) if h.t == BIG else self.as_int(h)
             r = Val(self.select(self.num_cmp('==', h, Val('-1', 'int')).v, Val('-2', 'int'), h), "int")
         else:
-            self.raise_("TypeError", self.sconst(f"unhashable type: '{short(c.name)}'"))
+            self.raise_("TypeError", self.sconst(f"unhashable type: '{own_name(c.name)}'"))
             r = Val("0", "int")
         if not self.term:
             self.incoming(ph, r.v, self.cur)

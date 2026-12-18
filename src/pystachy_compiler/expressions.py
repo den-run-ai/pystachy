@@ -1281,7 +1281,7 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
         # field. Evaluate the read's operand before raising; earlier exceptions,
         # untaken branches and cleanup retain their normal control flow.
         o = self.expr(n.kids[0], "")
-        self.raise_("AttributeError", self.sconst(f"'{short(o.t)}' object has no attribute '{n.kids[1].s}'"))
+        self.raise_("AttributeError", self.sconst(f"'{own_name(o.t)}' object has no attribute '{n.kids[1].s}'"))
         return Val("undef", n.s)
     if k == "val":
         return self.vnodes[int(n.s)]  # (a value computed already: see vnode)
@@ -1508,7 +1508,7 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
                     missingtype = comparison_property_type(self, canonical, n.s)
                 if missingtype != "":
                     self.notnone(o, f"AttributeError: 'NoneType' object has no attribute '{n.s}'")
-                    self.raise_("AttributeError", self.sconst(f"'{short(o.t)}' object has no attribute '{n.s}'"))
+                    self.raise_("AttributeError", self.sconst(f"'{own_name(o.t)}' object has no attribute '{n.s}'"))
                     return Val("undef", missingtype)
         if o.t == "dyn":
             return self.dyn_getattr(o, n.s)  # (its box's class's attribute: dynamic.py)
@@ -5732,14 +5732,14 @@ def gen_inherit_contains(self, op: str, a: Val, b: Val) -> Val:
             hit = self.truth(self.call_fn(ci.methods["__contains__"], [obj, a], [], direct=True))
             result = Val(hit if op == "in" else self.scalar('xor', [Val(hit, 'bool'), Val('true', 'bool')]), "bool")
         elif "__iter__" in ci.methods or "__getitem__" in ci.methods:
-            items = self.obj_iterator(obj, "TypeError: argument of type 'NoneType' is not iterable", f"argument of type '{short(ci.name)}' is not iterable")
+            items = self.obj_iterator(obj, "TypeError: argument of type 'NoneType' is not iterable", f"argument of type '{own_name(ci.name)}' is not iterable")
             if is_gen(items.t):
                 hit = self.gen_contains(a, items).v  # (an __iter__ that yields)
                 result = Val(hit if op == "in" else self.scalar('xor', [Val(hit, 'bool'), Val('true', 'bool')]), "bool")
             else:
                 result = self.cmp2(op, a, items) if is_list(items.t) else self.iter_in(op, a, items)
         else:
-            self.raise_("TypeError", self.sconst(f"argument of type '{short(ci.name)}' is not iterable"))
+            self.raise_("TypeError", self.sconst(f"argument of type '{own_name(ci.name)}' is not iterable"))
         if not self.term:
             self.incoming(ph, result.v, self.cur)
             self.br(end)

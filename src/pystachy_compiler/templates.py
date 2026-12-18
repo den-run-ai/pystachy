@@ -6,7 +6,7 @@ from src.pystachy_compiler.diagnostics import int_lists, shown, where
 from src.pystachy_compiler.dynamic import comparison_aliases, comparison_properties, comparison_rebinds, comparison_reserve_fields
 from src.pystachy_compiler.generators import fresh_yield_context
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo, method_alias
-from src.pystachy_compiler.names import retoken, short
+from src.pystachy_compiler.names import own_name, retoken, short
 from src.pystachy_compiler.specs import (
     BIG,
     SPECIAL,
@@ -467,7 +467,7 @@ def gen_new_tag(self, s: ClassInfo) -> None:
         if d.kind == "fieldnames":
             while len(d.refs) <= s.tag:
                 d.refs.append("null")
-            d.refs[s.tag] = self.sconst(short(s.name))
+            d.refs[s.tag] = self.sconst(own_name(s.name))
 
 
 def cls_shared(t: ClassInfo, g: FnInfo) -> None:
