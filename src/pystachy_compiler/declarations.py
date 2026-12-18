@@ -3708,8 +3708,10 @@ def gen_field_early(self, root: ClassInfo, name: str) -> str:
     return root.ftypes[name] if root.ftypes[name] != pending else ""
 
 def gen_field_type(self, c: str, name: str) -> str:
-    # the type that field name of class c is read as here: none_field's, where only None has
-    # been given to it so far
+    # the type that field name of class c is read as here: deferred_field's, where no store has
+    # typed it yet, and none_field's, where only None has been given to it so far
+    if self.classes[c].ftypes[name] == FIELDVAR:
+        self.deferred_field(c, name)
     t = self.classes[c].ftypes[name]
     return self.none_field(c, name, False) if t == NONEVAR else t
 
