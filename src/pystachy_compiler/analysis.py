@@ -1475,21 +1475,22 @@ def iter_fields(body: Node) -> bool:
     iters = [k for k in names if names[k] == "Iterable"]
     for st in body.kids:
         v = st.kids[-1] if (st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3) else None
-        if v is not None and st.kids[0].kind == "name" and (mentions(v, iters) or iterable_named(v)):
+        if v is not None and st.kids[0].kind == "name" and (mentions(v, iters) or iterable_named(v, iters)):
             iters.append(st.kids[0].s)
         if st.kind == "class" or st.kind == "subclass":
             for d in (st.kids[0] if st.kind == "subclass" else st).kids[0].kids:
-                if d.kind == "annassign" and d.kids[0].kind == "name" and (mentions(d.kids[1], iters) or iterable_named(d.kids[1])):
+                if d.kind == "annassign" and d.kids[0].kind == "name" and (mentions(d.kids[1], iters) or iterable_named(d.kids[1], iters)):
                     return True
     return False
 
 
-def iterable_named(n: Node) -> bool:
+def iterable_named(n: Node, iters: list[str]) -> bool:
     # does code n name Iterable as a module's attribute (typing.Iterable[int]) or in a string
-    # annotation
-    if (n.kind == "attr" and n.s == "Iterable") or (n.kind == "str" and "Iterable" in n.s):
+    # annotation, where a name of iters stands for it too (from typing import Iterable as It:
+    # "It[int]"; any string that holds the name counts)
+    if (n.kind == "attr" and n.s == "Iterable") or (n.kind == "str" and any([k in n.s for k in iters])):
         return True
-    return any([iterable_named(k) for k in n.kids])
+    return any([iterable_named(k, iters) for k in n.kids])
 
 
 def typing_aliases(n: Node, out: dict[str, str]) -> None:
