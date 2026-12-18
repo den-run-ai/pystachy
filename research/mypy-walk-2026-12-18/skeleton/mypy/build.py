@@ -387,7 +387,8 @@ def build(
     workers = []
     connect_threads = []
     # A quasi-unique ID for this specific mypy invocation.
-    build_id = os.urandom(4).hex()
+    with open("/dev/urandom", "rb") as _rnd:
+        build_id = _rnd.read(4).hex()
     options_data = None
     if options.num_workers > 0:
         os.makedirs(options.cache_dir, exist_ok=True)
