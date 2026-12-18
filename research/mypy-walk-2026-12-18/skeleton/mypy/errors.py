@@ -1329,15 +1329,13 @@ def report_internal_error(
     line: int,
     errors: Errors | None,
     options: Options,
-    stdout: TextIO | None = None,
-    stderr: TextIO | None = None,
+    stdout: TextIO = sys.stdout,
+    stderr: TextIO = sys.stderr,
 ) -> NoReturn:
     """Report internal error and exit.
 
     This optionally starts pdb or shows a traceback.
     """
-    stdout = stdout or sys.stdout
-    stderr = stderr or sys.stderr
     # Dump out errors so far, they often provide a clue.
     # But catch unexpected errors rendering them.
     if errors:
