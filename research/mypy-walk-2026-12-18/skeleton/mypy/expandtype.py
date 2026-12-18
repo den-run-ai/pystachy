@@ -316,12 +316,14 @@ class ExpandTypeVisitor(TrivialSyntheticTypeTranslator):
                 else:
                     optional_posargs.append(UnpackType(Instance(tuple_type.type, [type])))
                 break
-        return UnionType.make_union(
+        made = UnionType.make_union(
             [
                 TupleType(required_posargs + optional_posargs[:i], fallback=tuple_type)
                 for i in range(len(optional_posargs) + 1)
             ]
         )
+        assert isinstance(made, ProperType)
+        return made
 
     @classmethod
     def _possible_callable_kwargs(cls, repl: Parameters, dict_type: Instance) -> ProperType:
