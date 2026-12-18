@@ -5507,7 +5507,7 @@ class GraphMessage(IPCMessage):
         self.graph = graph
         self.missing_modules = missing_modules
         # Send this data separately as it will be lost during state serialization.
-        self.from_cache = {mod_id for mod_id in graph if graph[mod_id].meta}
+        self.from_cache: set[str] = {mod_id for mod_id in graph if graph[mod_id].meta}
 
     @classmethod
     def read(cls, buf: ReadBuffer, manager: BuildManager | None = None) -> GraphMessage:
