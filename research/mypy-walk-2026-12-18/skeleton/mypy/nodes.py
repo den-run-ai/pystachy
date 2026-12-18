@@ -319,12 +319,7 @@ class SymbolNode(Node):
 Definition: _TypeAlias = tuple[str, "SymbolTableNode", Optional["TypeInfo"]]
 
 
-class ParseError(TypedDict):
-    line: int
-    column: int
-    message: str
-    blocker: NotRequired[bool]
-    code: NotRequired[str]
+ParseError: _TypeAlias = dict[str, int | str | bool]
 
 
 def write_parse_error(data: WriteBuffer, err: ParseError) -> None:

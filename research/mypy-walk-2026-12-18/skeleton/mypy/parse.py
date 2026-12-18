@@ -104,17 +104,25 @@ def load_from_raw(
 
 def report_parse_error(error: ParseError, errors: Errors) -> None:
     message = error["message"]
+    assert isinstance(message, str)
     # Standardize error message by capitalizing the first word
     message = re.sub(r"^(\s*\w)", lambda m: m.group(1).upper(), message)
     # Respect blocker status from error, default to True for syntax errors
-    is_blocker = error.get("blocker", True)
-    error_code = error.get("code")
-    if error_code is None:
-        error_code = codes.SYNTAX
-    else:
+    is_blocker = True
+    if "blocker" in error:
+        blocker_value = error["blocker"]
+        assert isinstance(blocker_value, bool)
+        is_blocker = blocker_value
+    error_code = codes.SYNTAX
+    if "code" in error:
+        code_value = error["code"]
+        assert isinstance(code_value, str)
         # Fallback to [syntax] for backwards compatibility.
-        error_code = codes.error_codes.get(error_code) or codes.SYNTAX
-    errors.report(error["line"], error["column"], message, blocker=is_blocker, code=error_code)
+        error_code = codes.error_codes.get(code_value) or codes.SYNTAX
+    line_value = error["line"]
+    column_value = error["column"]
+    assert isinstance(line_value, int) and isinstance(column_value, int)
+    errors.report(line_value, column_value, message, blocker=is_blocker, code=error_code)
 
 
 def parse_type_string(expr: StrExpr, options: Options) -> ProperType:
