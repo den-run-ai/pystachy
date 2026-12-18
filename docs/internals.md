@@ -594,14 +594,11 @@ with closed operations (`docs/typed-ir.md`): `gen.start` ends the entry block (`
 `coro.alloc`, a frame from `pys_alloc` that the collector scans, the promise, and the initial
 suspend that makes a call run none of the body), `gen.yield` and `gen.ret` suspend it (all
 returns share the one final suspend), `gen.promise` addresses a promise, `gen.resume` resumes
-a handle (an `invoke` in a `try`), and `gen.drop` closes and destroys a generator a loop owns.
+a handle (an `invoke` in a `try`), and `gen.drop` closes and destroys a generator a loop owns
+(and one that `close()` or `throw()` finishes without resuming it).
 `coro.free` frees nothing: the collector reclaims an unreachable frame, and an elided frame
 lives in a scanned stack frame. A finished generator's frame stays while its object is
-reachable, with each slot LLVM left in memory (at `-O0`, all of them): in a program that can
-observe when an object dies (a weak reference or an `id()` of an `Any` value, the programs
-[`keep`](typed-ir.md#binding-lifetime) serves), `gen.ret` zeroes the slots before the final
-suspend, as CPython's finished frame holds no local, and the promise's last yielded value
-(with its promoting int's pointer and identity box), which nothing reads once it is finished.
+reachable, holding nothing (below).
 
 A generator object is the coroutine's handle, so every generator that yields `Y` has the type
 `gen[Y]` (shown as `Generator[Y]`), whatever function made it; one whose function takes `S` from
@@ -632,6 +629,15 @@ depth where it was last resumed, and the exception it handles in an
 handled as it starts as null where it is the resumer's (`exc_mark`), and the end of its clauses
 restores the resumer's of the current resume for null (`exc_back`), as CPython's generator
 falls back on its caller's exception state.
+
+A generator that finishes holds none of its frame's objects, as CPython clears a finished frame,
+though the generator object may stay reachable. `gen.ret`, and a `raise` or `throw` that leaves
+its landing block (immediate `finished`), clear the value it yielded last and every frame word
+past the promise up to `coro.size` (LLVM's spills and the slots kept there), addressed from the
+handle. Destroying one that has not finished (`gen.drop`) goes through `coro.release`, which
+clears the same words, then `coro.cleanup`. Wasm-TIR clears its frame words at the same points,
+and its `gen.drop` resumes the generator at position 0, which releases its frame. The iterators
+of `lib/_pystachy_iterators.py` likewise drop their list, tuple, str, dict or set once exhausted.
 
 `close()` resumes a generator suspended where closing it runs its code with the `close()`
 command, under which its landing block leaves what it raises for `close()` (`pys_gen_unraisable`

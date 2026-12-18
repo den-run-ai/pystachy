@@ -33,6 +33,7 @@ from src.pystachy_compiler.lowering import (
     gen_lower as lowering_lower,
     gen_lower_ins as lowering_lower_ins,
     gen_lower_scalar as lowering_lower_scalar,
+    gen_release_frame as lowering_release_frame,
 )
 from src.pystachy_compiler.machine_ir import (
     gen_erase_casts as machine_ir_erase_casts,
@@ -107,6 +108,9 @@ class IRModule:
 
     def invoke(self, c: str, i: Ins) -> str:
         return lowering_invoke(self, c, i)
+
+    def release_frame(self, fn: IFn, o: list[str], name: str) -> None:
+        return lowering_release_frame(self, fn, o, name)
 
     def alloc_call(self, size: str, t: str) -> str:
         return lowering_alloc_call(self, size, t)

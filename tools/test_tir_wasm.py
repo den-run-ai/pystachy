@@ -295,7 +295,8 @@ final:
 
     def test_finished_generator_clears_its_slots(self):
         # A finished generator's frame holds none of its locals (CPython's finished frame holds
-        # none), though the generator object stays bound: each slot's words are zeroed at gen.ret
+        # none), though the generator object stays bound: at gen.ret, once it is GENDONE, its
+        # frame's words from the slots on are zeroed (release_generator_frame)
         source = """module complete plain=[gen[int]] {
   const @name kind=string text=gen
 }
@@ -321,9 +322,11 @@ final:
                                                  and i.args[1].v == str(T.GENDONE) for i in b.code)]
         self.assertEqual(len(done), 1)
         stores = [(i.args[0].v, i.args[1].v) for i in done[0].code if i.op == "mach.store"]
-        self.assertLess(stores.index(("%a.1", "0")), stores.index(("%wasm.state", str(T.GENDONE))))
+        released = stores[stores.index(("%wasm.state", str(T.GENDONE))):]
+        words = {int(a.rsplit(".", 1)[1]) for a, v in released if a.startswith("%wasm.release.") and v == "0"}
+        self.assertIn(T.promise_words(m) + 2, words)  # (%a.1's word, the first slot's)
         # (nor the value it yielded last, which the frame keeps)
-        self.assertLess(stores.index(("%wasm.value", "0")), stores.index(("%wasm.state", str(T.GENDONE))))
+        self.assertIn(("%wasm.value", "0"), released)
         self.assertIn(b"__indirect_function_table", emit(source))
 
     def test_generator_drops_call_a_closing_helper_where_cleanup_can_run(self):
@@ -366,6 +369,122 @@ entry:
         self.assertEqual(drops(plain), (["call@left", "call@wasm.gen.drop"], ["@wasm.gen.drop"]))
         with self.assertRaisesRegex(T.Refused, "counted generator drop without exceptions"):
             emit(mixed.replace("module complete exceptions", "module complete"))
+
+    def test_a_finished_generator_releases_its_frame(self):
+        # (release_generator_frame, as lowering's release_frame: gen.ret and a raise that leaves
+        # the generator's landing, finished, clear the value it yielded last and every word past
+        # the resume address, its slots and saved values; position 0, which no resume edge takes,
+        # releases a generator that gen.drop resumes there)
+        source = """module complete plain=[gen[int]] {
+  const @name kind=string text=gen
+}
+function @main.init() -> None kind=block {
+entry:
+  ret
+}
+function @generator() -> gen[int] coroutine {
+  %a.1 = slot : str
+entry:
+  gen.start (str @name) -> initial
+initial:
+  mem.store (&str %a.1, str @name)
+  ~%t1 ~%t2 = gen.yield (%slot 1) -> final
+final:
+  ~%t3 ~%t4 = gen.ret (%slot 4)
+}
+"""
+        m = T.parse(source)
+        promise = T.promise_words(m)
+        resume = [fn for fn in T.generator_functions(m, {}, set()) if fn.name.startswith("@wasm.resume.")][0]
+
+        def cleared(b):
+            words = {i.res[0]: int(i.args[1].v) for i in b.code if i.op == "mach.addr" and i.args[0].v == "%wasm.frame"}
+            return {words.get(i.args[0].v, i.args[0].v) for i in b.code if i.op == "mach.store" and i.args[1].v == "0"}
+
+        done = [b for b in resume.blocks if any(i.op == "mach.store" and i.args[0].v == "%wasm.state"
+                                                 and i.args[1].v == str(T.GENDONE) for i in b.code)]
+        self.assertEqual(len(done), 1)
+        self.assertLessEqual({"%wasm.value", promise + 2}, cleared(done[0]))
+        release = [b for b in resume.blocks if b.label == "wasm.release"]
+        self.assertEqual(len(release), 1)
+        self.assertLessEqual({"%wasm.value", promise + 2}, cleared(release[0]))
+        switch = resume.blocks[0].code[-1]
+        self.assertEqual((switch.args[-1].v, switch.targets[-1]), ("0", "wasm.release"))
+        raising = source.replace("  ~%t3 ~%t4 = gen.ret (%slot 4)", "  raise exception=ValueError finished=1 (str @name, str @name)")
+        resume = [fn for fn in T.generator_functions(T.parse(raising), {}, set()) if fn.name.startswith("@wasm.resume.")][0]
+        final = [b for b in resume.blocks if b.code and b.code[-1].op == "raise"]
+        self.assertEqual(len(final), 1)
+        self.assertLessEqual({"%wasm.value", promise + 2}, cleared(final[0]))
+        self.assertIn(b"__indirect_function_table", emit(source))
+
+    @unittest.skipUnless(shutil.which("node"), "node runs the module")
+    def test_a_dropped_generator_releases_its_frame(self):
+        # gen.drop marks a generator finished and resumes it at position 0, which clears its frame
+        # past the resume address and the value it yielded last, with or without the closing helper
+        dropped = """module complete exceptions plain=[gen[int]] {
+  global @kept type=int
+  global @yielded type=int
+  const @name kind=string text=gen
+}
+function @main.init() -> None kind=block {
+entry:
+  %t0 = call callee=@values : gen[int]
+  gen.resume (gen[int] %t0)
+  gen.drop (gen[int] %t0)
+  %t1 = gen.promise (gen[int] %t0) : %ptr
+  %t2 = mach.addr element=int (%ptr %t1, int WORD) : %ptr
+  %t3 = mach.load (%ptr %t2) : int
+  mem.store (&int @kept, int %t3)
+  %t4 = mach.load (%ptr %t1) : int
+  mem.store (&int @yielded, int %t4)
+  ret
+}
+function @values() -> gen[int] coroutine {
+  %a.1 = slot : int
+entry:
+  gen.start (str @name) -> initial
+initial:
+  mem.store (&int %a.1, int 42)
+  ~%t1 ~%t2 = gen.yield (int 7) -> after
+after:
+  ~%t9 ~%t10 = gen.ret
+}
+"""
+        script = r"""
+const mod = new WebAssembly.Module(require('node:fs').readFileSync(process.argv[1]));
+const memory = new WebAssembly.Memory({initial: 1});
+const tag = new WebAssembly.Tag({parameters: ['i32']});
+const view = new DataView(memory.buffer);
+const state = 3072;
+view.setBigInt64(state, 5n, true);
+view.setBigInt64(state + 8, 1000n, true);
+let heap = 4096;
+const rt = {
+  __stack_pointer: new WebAssembly.Global({value: 'i32', mutable: true}, 2048),
+  __indirect_function_table: new WebAssembly.Table({initial: 1, element: 'anyfunc'}),
+  pys_recursion_state: state,
+  pys_alloc(size) { const base = heap; heap += Number(size); return base; },
+  pys_exc_handled() { return 11; },
+  pys_exc_restore(x) {},
+  pys_gen_ignored() {},
+  pys_recursion_error() { throw new WebAssembly.Exception(tag, [99]); },
+  pys_recursion_stack_error() { throw new WebAssembly.Exception(tag, [98]); },
+};
+const instance = new WebAssembly.Instance(mod, {env: {memory, data: 0, pystachy_exception: tag}, rt});
+instance.exports.init();
+console.log(JSON.stringify([Number(view.getBigInt64(Number(process.argv[2]), true)),
+                            Number(view.getBigInt64(Number(process.argv[3]), true))]));
+"""
+        word = T.promise_words(T.parse(dropped.replace("WORD", "0"))) + 2
+        source = dropped.replace("WORD", str(word))
+        for name, text in (("plain", source), ("closing helper", source.replace("gen.yield (", "gen.yield cleanup=1 ("))):
+            emitter = T.Emitter(T.parse(text))
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as d:
+                path = Path(d) / "drop.wasm"
+                path.write_bytes(emitter.module())
+                out = subprocess.run(["node", "-e", script, str(path), str(emitter.addr["@kept"]), str(emitter.addr["@yielded"])],
+                                     check=True, capture_output=True, text=True, timeout=10)
+                self.assertEqual(json.loads(out.stdout), [0, 0])
 
     @unittest.skipUnless(shutil.which("node"), "node runs the module")
     def test_generator_drops_close_generators_suspended_where_cleanup_runs(self):
