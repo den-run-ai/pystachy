@@ -1,7 +1,9 @@
 # A ClassVar holding a builtin method descriptor that a call made (str.lower), read through an
-# object of a class that is no str without calling it: CPython raises TypeError at the read,
-# Pystachy when the method read is called, after its arguments, with CPython's message; see
-# docs/language/compatibility.md ("Functions bound through a class attribute").
+# object of a class that is no str without calling it. CPython raises TypeError at the read, so
+# it prints only "TypeError descriptor 'lower' for 'str' objects doesn't apply to a 'C' object";
+# Pystachy raises the same TypeError when the method read is called, after its arguments, and so
+# prints "read" first; see docs/language/compatibility.md ("Functions bound through a class
+# attribute").
 from typing import Callable, ClassVar
 
 
