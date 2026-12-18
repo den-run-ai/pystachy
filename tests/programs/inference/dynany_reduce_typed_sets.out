@@ -1,0 +1,11 @@
+float 1
+RuntimeError Set changed size during iteration
+2
+float 2
+RuntimeError dictionary changed size during iteration
+3
+4.0 3.75
+7.0 12.0
+4.0
+3.0 2.0
+[exit 0]
