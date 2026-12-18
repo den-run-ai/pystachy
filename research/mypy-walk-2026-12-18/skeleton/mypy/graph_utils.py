@@ -29,15 +29,16 @@ def strongly_connected_components(
     stack: list[T] = []
     index: dict[T, int] = {}
     boundaries: list[int] = []
+    out: list[set[T]] = []
 
-    def dfs(v: T) -> Iterator[set[T]]:
+    def dfs(v: T) -> None:
         index[v] = len(stack)
         stack.append(v)
         boundaries.append(index[v])
 
         for w in edges[v]:
             if w not in index:
-                yield from dfs(w)
+                dfs(w)
             elif w not in identified:
                 while index[w] < boundaries[-1]:
                     boundaries.pop()
@@ -47,11 +48,12 @@ def strongly_connected_components(
             scc = set(stack[index[v] :])
             del stack[index[v] :]
             identified.update(scc)
-            yield scc
+            out.append(scc)
 
     for v in vertices:
         if v not in index:
-            yield from dfs(v)
+            dfs(v)
+    yield from out
 
 
 def prepare_sccs(
