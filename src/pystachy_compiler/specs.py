@@ -910,7 +910,9 @@ SETMETHODS: list[str] = FSETMETHODS + "add clear difference_update discard inter
 #             tags; element and inbounds, mach.addr's element type and inbounds flag; item and
 #             index, a tuple slot's native item type and index, and a field.addr's member index;
 #             member and type, the union member or dynamic payload type a payload read takes;
-#             cleanup, whether closing a generator at its gen.yield runs code (GENCLEAN). An
+#             cleanup, whether closing a generator at its gen.yield runs code (GENCLEAN);
+#             finished, whether a raise or throw leaves a generator that has finished (its
+#             landing's, gen_end: its frame is cleared first, as gen.ret's is). An
 #             operator selects an arithmetic, conversion or comparison op's computation (ovf's +
 #             - *, scalar.bin's opcode, num.cmp's comparison); the text writes it bare after the
 #             op, as LLVM and MLIR write a comparison's predicate
@@ -926,7 +928,7 @@ OPS: dict[str, str] = {
     "slot": "E|0|1|0|t s:name k:kind|0|-> any",
     "rt": "*|0+|?|i|t s:entry k:hole x:descriptor|1|*", "call": "*|0+|?|i|t s:callee x:hint|0|*", "icall": "*|1+|?|i|t|0|*", "init": "*|0|0|i|s:module|0|*",
     "br": "T|0|0|1||0|", "cbr": "T|1|0|2||0|bool", "switch": "T|2+|0|a||0|int, int", "check": "T R|1|0|1|s:message x:key|0|bool",
-    "ret": "T|0-1|0|0||0|return", "ret.none": "T|0|0|0||0|", "raise": "T R N|2|0|0|s:exception|0|str, str", "unreachable": "T|0|0|0||0|",
+    "ret": "T|0-1|0|0||0|return", "ret.none": "T|0|0|0||0|", "raise": "T R N|2|0|0|s:exception k:finished|0|str, str", "unreachable": "T|0|0|0||0|",
     "phi": "|1+|1|a|t|0|$T -> $T", "select": "|3|1|0|t|1|bool, $T:scalar, $T -> $T", "ovf": "|2|.vv|0|t s:operator|0|int, int -> int",
     "list.load": "rL|2|v...|0|t|0|list[$E:item], int -> *$E", "list.store": "rL wL|3|...|0||0|list[$E:item], int, *$E", "list.len": "rL|1|1|0|t|1|list[$E:item] -> int",
     "alloc.fixed": "A|0|1|0|t|0|-> layout", "vtuple.make": "A|0+|1|0|t|0|$E:velem -> vtuple[$E]",
@@ -942,7 +944,7 @@ OPS: dict[str, str] = {
     "union.tag": "rL rD rO|1|1|0|t|0|union -> int", "union.payload": "rL rD rO|1|.v|0|t s:member|2|union -> packed", "union.raw": "rL rD rO|1|.v|0|t|2|union -> %slot",
     "dyn.type": "|1|1|0|t|1|dyn -> dyntype", "dyn.payload": "|1|.v|0|t s:type|2|dyn -> packed", "dyn.raw": "|1|.v|0|t|2|dyn -> %slot",
     "big.make": "|2|.v|0|t|2|int, %ptr -> int+", "big.lo": "|1|1|0|t|1|int+ -> int", "big.hi": "|1|1|0|t|1|int+ -> %ptr",
-    "landing": "T|1|..|1|t|0|%addr -> exc", "throw": "T R N|1|0|0||0|exc", "exc.match": "|2|.v|0|t|0|exc, str -> bool",
+    "landing": "T|1|..|1|t|0|%addr -> exc", "throw": "T R N|1|0|0|k:finished|0|exc", "exc.match": "|2|.v|0|t|0|exc, str -> bool",
     # generators (LLVM switched-resume coroutines, docs/internals.md#generators): gen.start ends a
     # generator function's entry block (the frame, its promise and the initial suspend), gen.yield
     # and gen.ret suspend it (gen.ret finally); gen.promise is the address of its promise (of the
