@@ -3,9 +3,9 @@ from __future__ import annotations
 from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER, BREV, BTRUTH, bborrow, bfamily, bparameter
 from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
-from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, kept_remainder, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_names
+from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, kept_remainder, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_changes, walrus_names
 from src.pystachy_compiler.diagnostics import DYNPRAGMA, LINES, dynamic_program, int_lists, shown, where
-from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_memo, dyn_memo_of, dyn_narrowing, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
+from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_key_hash, dyn_memo, dyn_memo_of, dyn_narrowing, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
 from src.pystachy_compiler.frames import FmtArgs, IterArg
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname, one_num
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
@@ -271,17 +271,25 @@ def gen_callable_narrow(self, t: str, truth: bool) -> str:
     nt = self.union_type(keep)
     return nt if not nt.startswith("!") and nt != t else ""
 
-def gen_forget_walrus(self, pre: dict[str, str], es: list[Node]) -> dict[str, str]:
+def gen_forget_walrus(self, pre: dict[str, str], es: list[Node], guarded: bool = False) -> dict[str, str]:
     # narrowed as it was before expressions es that may not run, or run in a loop, and whose
-    # narrowing is not kept (pre), less the names a := in them may have bound since
+    # narrowing is not kept (pre), less the names a := in them may have bound since. With
+    # guarded, such a name keeps a fact that says only that an object of its class or protocol
+    # is not None: each use of that value tests None at run time and raises as CPython does, so
+    # the programs that read the name there before es were looked at compile as they did; and a
+    # name that each := binds to itself (x := x) keeps its fact, as it keeps its value
     w: dict[str, bool] = {}
     for e in es:
-        walrus_names(e, w)
+        if guarded:
+            walrus_changes(e, w)
+        else:
+            walrus_names(e, w)
     if len(w) == 0:
         return pre
     out: dict[str, str] = {}
     for nm in pre:
-        if nm not in w:
+        t = self.ltype.get(nm, "")
+        if nm not in w or (guarded and is_opt(t) and unopt(t) == pre[nm] and (pre[nm] in self.classes or self.is_iface(pre[nm]))):
             out[nm] = pre[nm]
     return out
 
@@ -7357,6 +7365,23 @@ def gen_cmp3(self, op: str, a: Val, b: Val, scan: bool = True) -> Val:
         elif is_set(b.t):
             if selem(b.t) == "int" and a.t == "dyn":
                 return self.num_cmp(">=" if op == "in" else "<", Val(self.int_key_entry(b, a), "int"), Val("0", "int"))
+            if a.t == "dyn" and selem(b.t) in ["str", "float", "bytes"]:
+                # (a set held in Any, which CPython looks up as the frozenset of its items: no str,
+                # float or bytes key, where dkey would hash it and raise its unhashable TypeError)
+                isset = self.label()
+                other = self.label()
+                end = self.label()
+                ph = Ins("phi", "int", "")
+                self.cbr(self.dyn_test(a, ["set[dyn]"]), isset, other)
+                self.place(isset)
+                self.incoming(ph, "0", self.cur)
+                self.br(end)
+                self.place(other)
+                s = self.to_slot(self.dkey(a, selem(b.t)))
+                self.incoming(ph, self.rt("pys_set_has", "i64", [f"ptr {b.v}", f"i64 {s}"], self.key_fx(selem(b.t))), self.cur)
+                self.br(end)
+                self.place(end)
+                return self.num_cmp('!=' if op == 'in' else '==', Val(self.phi(ph), "int"), Val('0', "int"))
             s = self.to_slot(self.dkey(a, selem(b.t)))
             r = self.rt("pys_set_has", "i64", [f"ptr {b.v}", f"i64 {s}"], self.key_fx(selem(b.t)))
         else:
@@ -7709,6 +7734,8 @@ def gen_dict_view_has(self, op: str, view: str, a: Val, n: Node) -> Val:
     if view == "keys" or not pair or BIG in kt or held(d.t) != d.t or self.dict_bigkey(d.t):
         # (an Any value is converted to the item type as before, not compared with each item:
         # CPython looks a key up by its hash, and an item only where it is a pair, #2052)
+        if view == "keys" and a.t == "dyn" and kt in ["str", "float", "bytes"]:
+            dyn_key_hash(self, a, kt)
         return self.cmp2(op, a, self.method(d, view, [], resultsoft=True), a.t != "dyn")
     k = self.tget(a, 0)
     v = self.tget(a, 1)

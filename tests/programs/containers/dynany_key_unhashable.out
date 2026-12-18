@@ -1,0 +1,31 @@
+in TypeError unhashable type: 'list'
+not in TypeError unhashable type: 'list'
+keys TypeError unhashable type: 'list'
+get TypeError unhashable type: 'list'
+set TypeError unhashable type: 'list'
+item TypeError unhashable type: 'list'
+in TypeError unhashable type: 'dict'
+not in TypeError unhashable type: 'dict'
+keys TypeError unhashable type: 'dict'
+get TypeError unhashable type: 'dict'
+set TypeError unhashable type: 'dict'
+item TypeError unhashable type: 'dict'
+in TypeError unhashable type: 'set'
+not in TypeError unhashable type: 'set'
+keys TypeError unhashable type: 'set'
+get TypeError unhashable type: 'set'
+set False
+item TypeError unhashable type: 'set'
+in True
+not in False
+keys True
+get 1
+set True
+item 1
+in False
+not in True
+keys False
+get None
+set False
+item KeyError 'b'
+[exit 0]

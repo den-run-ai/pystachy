@@ -1,0 +1,10 @@
+DictKey.__index__ 65
+dict RuntimeError dictionary changed size during iteration bytearray(b'xyz') 3
+SetItem.__index__ 67
+set RuntimeError Set changed size during iteration bytearray(b'xyz') 2
+DictKey.__index__ 68
+DictKey.__index__ 69
+bytearray(b'DEyz')
+SetItem.__index__ 70
+bytearray(b'FEyz')
+[exit 0]
