@@ -5002,9 +5002,10 @@ def sorted_components_inner(
     """
     edges = {id: deps_filtered(graph, vertices, id, pri_max) for id in vertices}
     sccs = list(strongly_connected_components(vertices, edges))
-    res = []
+    res: list[AbstractSet[str]] = []
     for ready in topsort(prepare_sccs(sccs, edges)):
-        res.extend(sorted(ready, key=lambda scc: -min(graph[id].order for id in scc)))
+        for box in sorted(ready, key=lambda scc: -min(graph[id].order for id in scc.items)):
+            res.append(box.items)
     return res
 
 

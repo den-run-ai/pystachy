@@ -148,7 +148,7 @@ def solve_with_dependent(
     sccs = list(strongly_connected_components(set(vars), dmap))
     if not all(check_linear(scc, lowers, uppers) for scc in sccs):
         return {}, []
-    raw_batches = list(topsort(prepare_sccs(sccs, dmap)))
+    raw_batches = [[box.items for box in batch] for batch in topsort(prepare_sccs(sccs, dmap))]
 
     free_vars = []
     free_solutions = {}

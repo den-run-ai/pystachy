@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Set as AbstractSet
-from typing import TypeVar
+from typing import Generic, TypeVar
 
 T = TypeVar("T")
 
@@ -56,21 +56,26 @@ def strongly_connected_components(
     yield from out
 
 
-def prepare_sccs(
-    sccs: list[set[T]], edges: dict[T, list[T]]
-) -> dict[AbstractSet[T], set[AbstractSet[T]]]:
+class SccBox(Generic[T]):
+    """Stand-in: one SCC's vertices, hashed by identity (a frozenset cannot be a set element)."""
+
+    def __init__(self, items: set[T]) -> None:
+        self.items = items
+
+
+def prepare_sccs(sccs: list[set[T]], edges: dict[T, list[T]]) -> dict[SccBox[T], set[SccBox[T]]]:
     """Use original edges to organize SCCs in a graph by dependencies between them."""
-    sccsmap = {}
-    for scc in sccs:
-        scc_frozen = frozenset(scc)
-        for v in scc:
-            sccsmap[v] = scc_frozen
-    data: dict[AbstractSet[T], set[AbstractSet[T]]] = {}
-    for scc in sccs:
-        deps: set[AbstractSet[T]] = set()
-        for v in scc:
+    boxes = [SccBox(scc) for scc in sccs]
+    sccsmap: dict[T, SccBox[T]] = {}
+    for box in boxes:
+        for v in box.items:
+            sccsmap[v] = box
+    data: dict[SccBox[T], set[SccBox[T]]] = {}
+    for box in boxes:
+        deps: set[SccBox[T]] = set()
+        for v in box.items:
             deps.update(sccsmap[x] for x in edges[v])
-        data[frozenset(scc)] = deps
+        data[box] = deps
     return data
 
 
