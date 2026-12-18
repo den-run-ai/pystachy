@@ -101,6 +101,18 @@ def unused_generator(p=None) -> None:
     print("unused generator", p)
 
 
+def consume(x, y):
+    return 0
+
+
+def star_first(p=None) -> None:
+    # a starred argument runs before a keyword argument written ahead of it
+    n = 0
+    while [consume(y=print(p), *((p := n + 1),)), n][0] == 0 and n < 2:
+        n += 1
+    print("star first", p)
+
+
 def closure(p=None) -> None:
     n = 0
     while (p := n + 1) and (lambda: p)() < 3:
@@ -161,6 +173,7 @@ dead_clause()
 generator_filter()
 literal_values()
 unused_generator()
+star_first()
 closure()
 stays_none()
 narrowed()

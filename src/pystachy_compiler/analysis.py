@@ -307,6 +307,9 @@ def reads_before(e: Node, x: str, unused: bool) -> int:
     maybe: list[Node] = []
     if k == "lambda":
         always = [p.kids[1] for p in e.kids[0].kids]
+    elif k == "call":
+        # (the function, then the positional arguments, starred ones too, then the keyword ones)
+        always = [c for c in e.kids if c.kind != "kw" and c.kind != "dstar"] + [c for c in e.kids if c.kind == "kw" or c.kind == "dstar"]
     elif k == "boolop":
         t = literal_truth(e.kids[0])
         if t < 0:
