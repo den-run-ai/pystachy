@@ -2810,6 +2810,7 @@ def gen_scan_fields(self, ci: ClassInfo, f: FnInfo, body: list[Node], known: dic
                     # program compiles, which types its value, gives the field its type
                     # (deferred_field_store)
                     t = FIELDVAR
+                    ci.fdeferred[name] = True
                 if t == "" and why == "":
                     why = f"cannot infer the type of field '{name}'; annotate it (self.{name}: T = ...)"
                 if t == "" and ci.mod == "":

@@ -226,6 +226,7 @@ class ClassInfo:
         self.fdefault: dict[str, Node] = {}
         self.fnone: dict[str, Node] = {}  # field -> the value of __init__ that gave it its first value, None (Gen.none_field)
         self.fguess: dict[str, bool] = {}  # the fields whose type __init__'s values gave them (not annotations: Gen.join_hint)
+        self.fdeferred: dict[str, bool] = {}  # the fields that their first compiled store types (FIELDVAR: Gen.deferred_field_store)
         self.flate: dict[str, str] = {}  # the fields a method other than __init__ assigns first: "" until a store of one is compiled, "s" then, else where a reflection read it as absent (Gen.late_fields)
         self.fann: dict[str, bool] = {}  # the fields annotated float, int or str, which hold an int or an enum member too once given one (unions.ann_takes)
         self.slots: list[str] = []  # literal __slots__, including inherited slots

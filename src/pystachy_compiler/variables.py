@@ -27,7 +27,7 @@ from src.pystachy_compiler.analysis import (
     walrus_values,
 )
 from src.pystachy_compiler.diagnostics import FILES, LINES, MODDUNDERS, Rejoin, dynamic_program, where
-from src.pystachy_compiler.dynamic import XCMP, boxed_list_items, comparison_record_write, comparison_storage_key
+from src.pystachy_compiler.dynamic import DYN, XCMP, boxed_list_items, comparison_record_write, comparison_storage_key
 from src.pystachy_compiler.frames import Frame, IterArg
 from src.pystachy_compiler.ir import Blk, Ins, Val, tmpname, one_num
 from src.pystachy_compiler.symbols import Closure, FnInfo
@@ -2638,6 +2638,10 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
         self.glue_field(o, t.s)
         self.deferred_field_store(o, t.s, v)
         self.none_field_store(o, t.s, v)
+        if v.t == DYN and o.t in self.classes and t.s in self.classes[o.t].ftypes and self.classes[o.t].ftypes[t.s] != DYN and t.s in self.field_root(self.classes[o.t], t.s).fdeferred:
+            # (a dynamic value for a field that an earlier store typed, which only a method of its
+            # class makes dynamic from the start: dyn_fields; as before deferred fields, an error)
+            self.err(f"cannot infer the type of field '{t.s}': a store typed it {typestr(self.classes[o.t].ftypes[t.s])}, and this one assigns it a dynamic value; annotate it (self.{t.s}: Any = ...)")
         p = self.field(o, t.s, True)
         self.frozen(o.t, t.s)
         if not self.frozen_store(o, t.s):
