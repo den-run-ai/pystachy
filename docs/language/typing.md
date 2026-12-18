@@ -1286,6 +1286,7 @@ that class's `__init__`, and of a subclass's, take the interface too, so the cla
 [class template](#class-templates), annotations can name it and it keeps its base
 ([inheritance](../../tests/programs/classes/class_iterable_field_inherit.py),
 [bases](../../tests/programs/classes/class_iterable_field_base.py),
+[secondary bases](../../tests/programs/classes/class_iterable_field_secondary.py),
 [imported](../../tests/programs/classes/class_iterable_field_import.py)). Such a field was an
 unsupported annotation, so it is read this way only in a second compilation, which a program
 that declares one and was rejected gets: a program that compiled is compiled once, as

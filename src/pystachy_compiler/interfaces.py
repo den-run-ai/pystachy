@@ -233,13 +233,20 @@ def gen_iter_field_class(self, st: Node) -> None:
         if b.kind != "name" or b.s not in self.classes or self.classes[b.s].exc != "":
             return
     declares = False
-    c = st.kids[1].s if st.kind == "subclass" else ""
-    while c in self.classes:
+    # its bases, each with its own: the first one's chain (a class template under an ordinary
+    # class has its base in tbases) and the secondary ones (roles)
+    todo = [b.s for b in st.kids[1:]] if st.kind == "subclass" else []
+    seen: dict[str, bool] = {}
+    while len(todo) > 0:
+        c = todo.pop()
+        if c in seen or c not in self.classes:
+            continue
+        seen[c] = True
         for d in self.classes[c].node.kids[0].kids:
             if d.kind == "annassign" and iface_in(d.kids[1]):
                 declares = True
-        # (a class template under an ordinary class has its base in tbases)
-        c = self.classes[c].base if self.classes[c].base != "" else self.tbases.get(c, "")
+        todo.append(self.classes[c].base if self.classes[c].base != "" else self.tbases.get(c, ""))
+        todo += self.classes[c].roles
     for d in node.kids[0].kids:
         if d.kind == "annassign" and d.kids[0].kind == "name":
             if iface_in(d.kids[1]):
