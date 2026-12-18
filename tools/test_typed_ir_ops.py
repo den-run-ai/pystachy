@@ -430,7 +430,7 @@ class ShapeCheckTests(unittest.TestCase):
                 (ins("ret", operands=2), False, "ret with 2 operands, where the operation table has 0-1"),
                 (ins("br", s="text", labels=1), False, "br sets s, where its row of the operation table names no field"),
                 (ins("br", "int", labels=1), False, "br sets t, where its row of the operation table names no field"),
-                (ins("throw", operands=1, k=1), False, "throw sets k, where its row of the operation table names no field"),
+                (ins("unreachable", k=1), False, "unreachable sets k, where its row of the operation table names no field"),
                 (ins("icall", "int", operands=1, x="inline"), False, "icall sets x, where its row of the operation table names t"),
                 (ins("num.cmp", "bool", "<", operands=2, k=1), False,
                  "num.cmp sets k, where its row of the operation table names t, s:operator"),
@@ -459,6 +459,22 @@ class ShapeCheckTests(unittest.TestCase):
                 with redirect_stderr(errors), self.assertRaises(SystemExit):
                     Gen().verify(function(code), False)
                 self.assertIn(expected, errors.getvalue())
+
+    def test_verifier_takes_finished_only_where_a_generator_raises_out_of_itself(self):
+        # (finished: a raise or throw that leaves a generator's landing, where no handler covers;
+        # lowering releases its frame first, so nothing else may claim it)
+        for op, k, coro, handler in (("throw", 1, False, ""), ("raise", 1, False, ""), ("throw", 2, True, ""), ("throw", 1, True, "L1")):
+            with self.subTest(op=op, k=k, coro=coro, handler=handler):
+                i = ins(op, operands=1 if op == "throw" else 2, k=k)
+                for a in i.a:
+                    a.t = "exc" if op == "throw" else "str"
+                fn = function([i])
+                fn.coro = coro
+                fn.blocks[0].handler = handler
+                errors = StringIO()
+                with redirect_stderr(errors), self.assertRaises(SystemExit):
+                    Gen().verify(fn, False)
+                self.assertIn(f"{op} with finished {k}, where it is 0, or 1 in a generator outside any handler", errors.getvalue())
 
     def test_verifier_rejects_an_operand_that_names_a_lowering_temporary(self):
         for temporary, value in (("%t3", "%t4"), ("%t5", "%t4")):

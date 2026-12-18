@@ -9822,8 +9822,9 @@ def type_letter(v: int, d: _rt.Ptr) -> int:
 
 
 @_rt.unchecked
-def list_order(x: _rt.Ptr, y: _rt.Ptr, e: _rt.Ptr, op: int) -> bool:
+def list_order(x: _rt.Ptr, y: _rt.Ptr, e: _rt.Ptr, op: int, depth: int) -> bool:
     # x OP y of lists of item descriptor e: the first pair of items that are not equal decides
+    # (depth: opv_walk's)
     i = 0
     while i < _rt.get(x, "List.len") and i < _rt.get(y, "List.len") and list_item_eq(x, i, y, i, e):
         i += 1
@@ -9833,7 +9834,7 @@ def list_order(x: _rt.Ptr, y: _rt.Ptr, e: _rt.Ptr, op: int) -> bool:
         if not _rt.null(mx) or not _rt.null(my):
             # (an int past 64 bits)
             return cmpop(pys_big_cmp(0 if not _rt.null(mx) else _rt.word(_rt.getp(x, "List.a"), i), mx, 0 if not _rt.null(my) else _rt.word(_rt.getp(y, "List.a"), i), my), op)
-        return opv(_rt.word(_rt.getp(x, "List.a"), i), _rt.word(_rt.getp(y, "List.a"), i), e, op)
+        return opv_walk(_rt.word(_rt.getp(x, "List.a"), i), _rt.word(_rt.getp(y, "List.a"), i), e, op, depth)
     return cmpop(sign(_rt.get(x, "List.len"), _rt.get(y, "List.len")), op)
 
 
@@ -9843,6 +9844,15 @@ def opv(a: int, b: int, d: _rt.Ptr, op: int) -> bool:
     # first pair of items that are not equal (identity, then ==) and apply OP to that pair only,
     # else compare lengths; objects go through the program's rich comparison (reflection,
     # TypeError)
+    return opv_walk(a, b, d, op, 0)
+
+
+@_rt.unchecked
+def opv_walk(a: int, b: int, d: _rt.Ptr, op: int, depth: int) -> bool:
+    # opv's a OP b, depth the recursive alias edges (R) followed to it: a recursive value can
+    # hold itself, and ordering two such values follows their first unequal items without end
+    # where equality stops early (lists of other lengths), so the 513th edge raises CPython's
+    # RecursionError, as eqpair_walk's and repr_walk's do
     c = _rt.byte_at(d, 0)
     e = _rt.offset(d, 1)
     if c == ord("f"):
@@ -9850,7 +9860,7 @@ def opv(a: int, b: int, d: _rt.Ptr, op: int) -> bool:
     if c == ord("s"):
         return cmpop(pys_str_cmp(_rt.as_str(_rt.ptr(a)), _rt.as_str(_rt.ptr(b))), op)
     if c == ord("L"):
-        return list_order(_rt.ptr(a), _rt.ptr(b), e, op)
+        return list_order(_rt.ptr(a), _rt.ptr(b), e, op, depth)
     if c == ord("J"):
         pys_rt_opt_in()
         return cmpop(pys_big_cmp(jbig_lo(a), jbig_hi(a), jbig_lo(b), jbig_hi(b)), op)
@@ -9871,7 +9881,7 @@ def opv(a: int, b: int, d: _rt.Ptr, op: int) -> bool:
                 p = tuple_item(x, n, i, e, wx)
                 q = tuple_item(y, n, i, e, wy)
                 if not eqitem(p, q, e):
-                    return opv(p, q, e, op)
+                    return opv_walk(p, q, e, op, depth)
             e = desc_next(e)
             i += 1
         return cmpop(0, op)
@@ -9884,7 +9894,7 @@ def opv(a: int, b: int, d: _rt.Ptr, op: int) -> bool:
         while i < _rt.get(x, "VTuple.len") and i < _rt.get(y, "VTuple.len") and (vtuple_same(x, y, i) or eqitem(_rt.word(vtuple_items(x), i), _rt.word(vtuple_items(y), i), e)):
             i += 1
         if i < _rt.get(x, "VTuple.len") and i < _rt.get(y, "VTuple.len"):
-            return opv(_rt.word(vtuple_items(x), i), _rt.word(vtuple_items(y), i), e, op)
+            return opv_walk(_rt.word(vtuple_items(x), i), _rt.word(vtuple_items(y), i), e, op, depth)
         return cmpop(sign(_rt.get(x, "VTuple.len"), _rt.get(y, "VTuple.len")), op)
     if c == ord("S") or c == ord("F"):
         return pys_set_cmp(_rt.ptr(a), _rt.ptr(b), op) != 0  # (subsets)
@@ -9894,25 +9904,47 @@ def opv(a: int, b: int, d: _rt.Ptr, op: int) -> bool:
         return pys_dyn_cmp(_rt.ptr(a), _rt.ptr(b), op) != 0
     if c == ord("K"):
         # key='s records {key, value}: their keys
-        return opv(_rt.word(_rt.ptr(a), 0), _rt.word(_rt.ptr(b), 0), e, op)
+        return opv_walk(_rt.word(_rt.ptr(a), 0), _rt.word(_rt.ptr(b), 0), e, op, depth)
     if c == ord("U"):
-        # numbers of a union (the compiler orders no other): an int and a float exactly, as CPython
+        # the members a union's two values hold (the compiler orders a union of numbers, a str, a
+        # list and a dict, one of each kind at most: conversions.py's union_ordering). Two numbers
+        # compare their values, an int and a float exactly, as CPython; two values of one other
+        # member, as that member orders them; any other pair raises CPython's TypeError
         r = _rt.words(2)
-        fx = _rt.byte_at(eq_resolve(a, d, r), 0) == ord("f")
+        x = eq_resolve(a, d, r)
         va = _rt.word(r, 0)
-        fy = _rt.byte_at(eq_resolve(b, d, r), 0) == ord("f")
+        edge = _rt.word(r, 1)
+        y = eq_resolve(b, d, r)
         vb = _rt.word(r, 0)
-        if not fx and not fy:
-            return cmpop(sign(va, vb), op)
-        if fx and fy:
-            return float_op(_rt.bits_float(va), _rt.bits_float(vb), op)
-        k = pys_cmp_if(va, _rt.bits_float(vb)) if not fx else pys_cmp_if(vb, _rt.bits_float(va))
-        return k != 2 and cmpop(k if not fx else 0 - k, op)  # (2: a NaN, for which no ordering holds)
+        edge = edge | _rt.word(r, 1)
+        ca = _rt.byte_at(x, 0)
+        cb = _rt.byte_at(y, 0)
+        if (ca == ord("i") or ca == ord("b") or ca == ord("f")) and (cb == ord("i") or cb == ord("b") or cb == ord("f")):
+            fx = ca == ord("f")
+            fy = cb == ord("f")
+            if not fx and not fy:
+                return cmpop(sign(va, vb), op)
+            if fx and fy:
+                return float_op(_rt.bits_float(va), _rt.bits_float(vb), op)
+            k = pys_cmp_if(va, _rt.bits_float(vb)) if not fx else pys_cmp_if(vb, _rt.bits_float(va))
+            return k != 2 and cmpop(k if not fx else 0 - k, op)  # (2: a NaN, for which no ordering holds)
+        if ca != cb or ca == ord("n"):
+            pys_rt_order_error(op, ca, cb, _rt.nil(), _rt.nil())
+        if edge != 0:
+            if depth >= 512:
+                pys_rt_rec_deep(1)
+            depth += 1
+        return opv_walk(va, vb, x, op, depth)
+    if c == ord("R"):
+        # (a recursive alias's edge: a list's item of a JSONValue)
+        if depth >= 512:
+            pys_rt_rec_deep(1)
+        return opv_walk(a, b, recdesc(d), op, depth + 1)
     if c == ord("D"):
         pys_rt_order_error(op, c, c, _rt.nil(), _rt.nil())
     if c == ord("?"):
         if a != 0 and b != 0:
-            return opv(unbox(a, e), unbox(b, e), e, op)
+            return opv_walk(unbox(a, e), unbox(b, e), e, op, depth)
         pys_rt_order_error(op, type_letter(a, e) if a != 0 else ord("n"), type_letter(b, e) if b != 0 else ord("n"), _rt.nil(), _rt.nil())
     if c == ord("C") or c == ord("Y"):
         pys_rt_order_error(op, ord("C"), ord("C"), _rt.nil(), _rt.nil())

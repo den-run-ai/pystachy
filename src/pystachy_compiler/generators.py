@@ -14,7 +14,7 @@ from __future__ import annotations
 from src.pystachy_compiler.analysis import closure_free, comp_shared, comp_unbound, globals_in, loads_name, walrus_names
 from src.pystachy_compiler.diagnostics import FILES, dynamic_program, int_program
 from src.pystachy_compiler.frames import Exit, IterArg, SeqStart
-from src.pystachy_compiler.ir import Ins, Try, Val, tmpname
+from src.pystachy_compiler.ir import Blk, Ins, Try, Val, tmpname
 from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.specs import (
@@ -112,6 +112,13 @@ def reads_cause(n: Node) -> bool:
         if reads_cause(k):
             return True
     return False
+
+
+def finished_exit(b: Blk) -> None:
+    # (the raise or throw that ends block b leaves a generator that has finished: lowering releases
+    # its frame first, as at gen.ret)
+    if len(b.code) > 0 and (b.code[len(b.code) - 1].op == "raise" or b.code[len(b.code) - 1].op == "throw"):
+        b.code[len(b.code) - 1].k = 1
 
 
 def gen_pep479(self, e: Val) -> None:
@@ -378,7 +385,8 @@ def gen_gen_end(self, f: FnInfo) -> None:
     # (exceptions on): an exception that leaves its body finishes it too. Closed by its loop (a
     # command, gen.drop), the GeneratorExit raised at its yield ends it, and anything else is
     # reported as CPython reports an exception it ignores; else the exception goes on, a
-    # StopIteration as RuntimeError (PEP 479)
+    # StopIteration as RuntimeError (PEP 479), by a raise or throw that the generator has finished
+    # (finished: lowering clears its frame first, as at gen.ret, which nothing reads after)
     fn = self.fn
     if not self.term:
         self.gen_none_end()
@@ -418,8 +426,10 @@ def gen_gen_end(self, f: FnInfo) -> None:
         self.cbr(self.exc_match(e, self.builtin_catch("StopIteration")), ls, lo)
         self.place(ls)
         self.pep479(e)
+        finished_exit(self.blk)
         self.place(lo)
         self.throw(e)
+        finished_exit(self.blk)
     f.noret = False
 
 
@@ -1236,12 +1246,14 @@ def gen_gen_close(self, h: Val) -> None:
         self.raise_("RuntimeError", self.sconst("generator ignored GeneratorExit"))
         self.place(fin)
         self.mstore("int", str(GENDONE), st)
+        self.gen_drop(h)  # (finished: destroying it releases its frame, as finishing does)
         self.br(end)
         self.place(end)
         return
     self.br(fin)
     self.place(fin)
     self.mstore("int", str(GENDONE), st)
+    self.gen_drop(h)
 
 
 def gen_exc_operand(self, e: Node) -> Val:
@@ -1282,9 +1294,11 @@ def gen_gen_throw_into(self, h: Val, e: Val, done: str) -> str:
     self.cbr(self.num_cmp("==", Val(s0, "int"), Val("0", "int")).v, lsusp, lraw)
     self.place(lsusp)
     self.mstore("int", str(GENDONE), st)
+    self.gen_drop(h)  # (finished: destroying it releases its frame, as finishing does)
     self.gen_raised(e)
     self.place(lraw)
     self.mstore("int", str(GENDONE), st)
+    self.gen_drop(h)
     self.throw(e)
     self.place(go)
     resumed = self.gen_resume_enter(st)
