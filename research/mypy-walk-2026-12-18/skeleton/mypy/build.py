@@ -2563,7 +2563,7 @@ class State:
         self.dep_line_map = dep_line_map
         self.dep_hashes = dep_hashes
         self.error_lines = error_lines
-        self.per_line_checking_time_ns = collections.defaultdict[int, int](int)
+        self.per_line_checking_time_ns = {}
         self.early_errors = []
         self._type_checker = None
         self.add_ancestors()

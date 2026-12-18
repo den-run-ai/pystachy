@@ -6275,7 +6275,9 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
         else:
             result = typ
         if record_time:
-            self.per_line_checking_time_ns[node.line] += time.perf_counter_ns() - t0
+            self.per_line_checking_time_ns[node.line] = (
+                self.per_line_checking_time_ns.get(node.line, 0) + time.perf_counter_ns() - t0
+            )
             self.in_expression = False
         return result
 
