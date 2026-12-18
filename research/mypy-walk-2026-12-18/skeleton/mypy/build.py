@@ -1578,21 +1578,7 @@ def invert_deps(deps: dict[str, set[str]], graph: Graph) -> dict[str, dict[str, 
     fake module FAKE_ROOT_MODULE if none are.
     """
     # Lazy import to speed up startup
-    from mypy.server.target import trigger_to_target
-
-    # Prepopulate the map for all the modules that have been processed,
-    # so that we always generate files for processed modules (even if
-    # there aren't any dependencies to them.)
-    rdeps: dict[str, dict[str, set[str]]] = {id: {} for id, st in graph.items() if st.tree}
-    for trigger, targets in deps.items():
-        module = module_prefix(graph, trigger_to_target(trigger))
-        if not module or not graph[module].tree:
-            module = FAKE_ROOT_MODULE
-
-        mod_rdeps = rdeps.setdefault(module, {})
-        mod_rdeps.setdefault(trigger, set()).update(targets)
-
-    return rdeps
+    raise NotImplementedError('fine-grained dependencies')
 
 
 def generate_deps_for_cache(manager: BuildManager, graph: Graph) -> dict[str, dict[str, set[str]]]:
@@ -1608,19 +1594,7 @@ def generate_deps_for_cache(manager: BuildManager, graph: Graph) -> dict[str, di
     associated with the nearest parent module that is in the build, or the
     fake module FAKE_ROOT_MODULE if none are.
     """
-    from mypy.server.deps import merge_dependencies  # Lazy import to speed up startup
-
-    # Split the dependencies out into based on the module that is depended on.
-    rdeps = invert_deps(manager.fg_deps, graph)
-
-    # We can't just clobber existing dependency information, so we
-    # load the deps for every module we've generated new dependencies
-    # to and merge the new deps into them.
-    for module, mdeps in rdeps.items():
-        old_deps = manager.load_fine_grained_deps(module)
-        merge_dependencies(old_deps, mdeps)
-
-    return rdeps
+    raise NotImplementedError('fine-grained dependencies')
 
 
 PLUGIN_SNAPSHOT_FILE: Final = "@plugins_snapshot.json"
@@ -3461,32 +3435,10 @@ class State:
             self.priorities[dep] = PRI_INDIRECT
 
     def compute_fine_grained_deps(self) -> dict[str, set[str]]:
-        assert self.tree is not None
-        if self.id in ("builtins", "typing", "types", "sys", "_typeshed"):
-            # We don't track changes to core parts of typeshed -- the
-            # assumption is that they are only changed as part of mypy
-            # updates, which will invalidate everything anyway. These
-            # will always be processed in the initial non-fine-grained
-            # build. Other modules may be brought in as a result of an
-            # fine-grained increment, and we may need these
-            # dependencies then to handle cyclic imports.
-            return {}
-        from mypy.server.deps import get_dependencies  # Lazy import to speed up startup
-
-        return get_dependencies(
-            target=self.tree,
-            type_map=self.type_map(),
-            python_version=self.options.python_version,
-            options=self.manager.options,
-        )
+        raise NotImplementedError('fine-grained dependencies')
 
     def update_fine_grained_deps(self, deps: dict[str, set[str]]) -> None:
-        options = self.manager.options
-        if options.cache_fine_grained or options.fine_grained_incremental:
-            from mypy.server.deps import merge_dependencies  # Lazy import to speed up startup
-
-            merge_dependencies(self.compute_fine_grained_deps(), deps)
-            type_state.update_protocol_deps(deps)
+        raise NotImplementedError('fine-grained dependencies')
 
     def suppressed_deps_opts(self) -> bytes:
         if not self.suppressed:
