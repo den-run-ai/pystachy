@@ -83,13 +83,17 @@ def run() -> None:
         print("typed complex ok", ba)
     except TypeError as e:
         print("typed complex TypeError", e)
-    for n in [0, 1]:
-        try:
-            ba[0:1] = pick(n)
-            print("union", n, "ok", ba)
-        except TypeError as e:
-            print("union", n, "TypeError", e)
+    union_store(ba, 0)
+    union_store(ba, 1)
     print(ba)
+
+
+def union_store(ba: Any, n: int) -> None:
+    try:
+        ba[0:1] = pick(n)
+        print("union", n, "ok", ba)
+    except TypeError as e:
+        print("union", n, "TypeError", e)
 
 
 class Later:
