@@ -8348,7 +8348,7 @@ def gen_tried(self) -> Tried:
                len(self.bsub), len(self.adapters), len(self.wide), len(self.dynrets), len(self.dynrline), len(self.dynseen), len(self.dynwlog),
                len(self.reclog_f), len(self.clslog_ci), len(self.pendlog_key), len(self.scalog_f), len(self.ftlog_ci),
                len(self.lklog_f), len(self.rflog_d), len(self.hintread), len(self.hintscan), len(self.joinspans),
-               len(self.nonereads), len(self.attrvals), len(self.itabs), len(self.fklog_key)]
+               len(self.nonereads), len(self.attrvals), len(self.itabs), len(self.fklog_key), len(self.latelog_ci)]
     t.counts = [self.template_instances, self.template_retained, self.pdry, self.ncasts, self.template_bytes, self.ngenexp, 1 if self.fieldnames else 0,
                 self.pseq, self.pcall, self.ncv]
     t.soft = self.soft
@@ -8577,6 +8577,8 @@ def gen_tried_back(self, t: Tried) -> None:
         ci.ftypes[self.ftlog_key.pop()] = self.ftlog_old.pop()
     while len(self.lklog_f) > z[80]:
         self.lklog_f.pop().lastikey = self.lklog_old.pop()
+    while len(self.latelog_ci) > z[89]:
+        self.latelog_ci.pop().flate[self.latelog_key.pop()] = self.latelog_old.pop()
     while len(self.fklog_key) > z[88]:
         key = self.fklog_key.pop()
         was = self.fklog_old.pop()

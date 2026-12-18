@@ -526,6 +526,8 @@ def gen_has(self, t: str, a: str) -> int:
             self.err(f"hasattr() of '{a}' on an object of a class deriving from a class of collections.abc is not supported (ABCMeta gives it attributes of its own)")
         if opaque_class(ci, self.libdir) and self.curfn.mod != ci.mod and a not in ci.methods and (a in ci.ftypes or a in HASATTR["obj"].split() or a in ["__orig_bases__", "__parameters__", "__type_params__"]):
             return 0  # (the module's own fields: CPython's object has none, nor a __dict__ or the attributes of a Python class)
+        if self.late_absent(ci, a):
+            return 0  # (a field no compiled store assigns yet: Gen.late_fields)
         if a in ci.fflag and t + "." + a not in self.cvars:
             return -2
         if a in ci.methods or a in ci.ftypes:

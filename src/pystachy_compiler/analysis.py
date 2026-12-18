@@ -397,13 +397,17 @@ def attr_values(n: Node, cls: Node, me: str, out: dict[str, list[Node]], owners:
         attr_values(kid, cls, me, out, owners, none)
 
 
-def attr_fills(body: list[Node], name: str, out: list[Node]) -> None:
+def attr_fills(body: list[Node], name: str, out: list[Node], ann: bool = False) -> None:
     # the assignments to attribute name in body (into blocks, in order, not into the functions
     # and classes it defines): the object and the value of each, in pairs; for an item of a,
-    # o.name = e, the item of a display e, else an index node of e (as Gen.none_values has it)
+    # o.name = e, the item of a display e, else an index node of e (as Gen.none_values has it).
+    # ann: o.name: T = e too (a late field's, Gen.field_early)
     for st in body:
         if st.kind == "def" or st.kind == "class" or st.kind == "subclass":
             continue
+        if ann and st.kind == "annassign" and len(st.kids) == 3 and st.kids[0].kind == "attr" and st.kids[0].s == name:
+            out.append(st.kids[0].kids[0])
+            out.append(st.kids[2])
         e = st.kids[-1] if st.kind == "assign" else st
         for t in st.kids[:-1] if st.kind == "assign" else NOKIDS:
             if t.kind == "attr" and t.s == name:
@@ -417,9 +421,9 @@ def attr_fills(body: list[Node], name: str, out: list[Node]) -> None:
                         out.append(e.kids[i] if disp else mk("index", "", e.line, [e, mk("int", str(i), e.line, [])]))
         for kid in st.kids:
             if kid.kind == "block":
-                attr_fills(kid.kids, name, out)
+                attr_fills(kid.kids, name, out, ann)
             elif kid.kind == "except":
-                attr_fills(kid.kids[1].kids, name, out)
+                attr_fills(kid.kids[1].kids, name, out, ann)
 
 
 def ann_target(body: list[Node], name: str) -> bool:

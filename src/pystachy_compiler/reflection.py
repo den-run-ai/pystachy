@@ -1108,6 +1108,8 @@ def gen_refl_has(self, c: str, a: str) -> str:
         ci = self.classes[c]
         if a in ci.methods and ci.methods[a].prop:
             return "p"
+        if self.late_absent(ci, a):
+            return "n"  # (a field no compiled store assigns yet: Gen.late_fields)
         if a in ci.fflag and c + "." + a not in self.cvars:
             return "f"
     h = self.has(c, a)
@@ -1707,6 +1709,8 @@ def gen_refl_names(self, c: str) -> list[list[str]]:
     for fl in ci.ftypes:
         if fl.startswith(" "):
             continue  # (the class tag)
+        if self.late_absent(ci, fl):
+            continue  # (a field no compiled store assigns yet: Gen.late_fields)
         if fl in ci.fdefault and (fl not in ci.fopts or c in self.nts):
             out[fl] = "c"
         elif fl in ci.fflag and c + "." + fl not in self.cvars:
@@ -1849,6 +1853,8 @@ def gen_refl_order(self, c: str) -> tuple[list[str], str]:
     for fl in ci.ftypes:
         if fl.startswith(" ") or fl in out or fl in ci.fextra:
             continue
+        if self.late_absent(ci, fl):
+            continue  # (a field no compiled store assigns yet: Gen.late_fields)
         if fl in ci.fdefault and (fl not in ci.fopts or c in self.nts):
             if self.refl_stored(fl):
                 return out, f" is not supported: its class attribute {fl} may be assigned through an object, which then holds it in its __dict__ (#486)"
@@ -3406,8 +3412,8 @@ def gen_copy_clone(self, o: Val) -> Val:
             numbox[ci.fbox[fl]] = fl
     slots = [i for i in range(len(ci.fields))] + sorted(ci.fflag.values()) + sorted(ci.fbox.values())
     for i in slots:
-        if i in numbox:
-            continue
+        if i in numbox or (i < len(ci.fields) and self.late_absent(ci, ci.fields[i])):
+            continue  # (a field no compiled store assigns yet stays unassigned, as its flag says)
         t = ci.ftypes[ci.fields[i]] if i < len(ci.fields) else "dyn" if i in ci.fbox.values() else "bool"
         v = self.mem_load(Val(self.fgep(o, i), "&" + t))
         self.mem_store(Val(self.fgep(y, i), "&" + t), v)
@@ -3418,9 +3424,10 @@ def gen_copy_clone(self, o: Val) -> Val:
 
 def copy_typed(self, ci: ClassInfo) -> None:
     # the fields of class ci that no store has typed yet (FIELDVAR) typed before an object's
-    # copy reads them by their types, as a read of one is (deferred_field)
+    # copy reads them by their types, as a read of one is (deferred_field), but those that a
+    # method other than __init__ assigns first, which no object has until one is (late_absent)
     for fl in ci.fields:
-        if ci.ftypes[fl] == FIELDVAR:
+        if ci.ftypes[fl] == FIELDVAR and not self.late_absent(ci, fl):
             self.deferred_field(ci.name, fl)
 
 
@@ -3458,7 +3465,8 @@ def gen_copy_fields(self, y: Val, x: Val, memo: Val) -> None:
     # copyreg._slotnames's order (the derived class's first), which y holds
     ci = self.classes[y.t]
     copy_typed(self, ci)
-    fields = [fl for fl in ci.fields if not fl.startswith(" ")]
+    # (not a field no compiled store assigns yet, which no object has: Gen.late_fields)
+    fields = [fl for fl in ci.fields if not fl.startswith(" ") and not self.late_absent(ci, fl)]
     hooks = False
     for fl in fields:
         if self.copy_own(ci.ftypes[fl], True) != 1 and self.copy_hooks(ci.ftypes[fl], {}):
@@ -3546,7 +3554,8 @@ def gen_copy_hooks(self, t: str, seen: dict[str, bool]) -> bool:
             if "__deepcopy__" in k.methods:
                 return True
             for fl in k.fields:
-                if not fl.startswith(" ") and self.copy_hooks(k.ftypes[fl], seen):
+                # (not a field that no object has: late_absent, as gen_copy_fields skips it)
+                if not fl.startswith(" ") and not self.late_absent(k, fl) and self.copy_hooks(k.ftypes[fl], seen):
                     return True
     return False
 

@@ -155,6 +155,7 @@
   "tests/programs/inference/field_deferred_nested_store.py": {"union": [["@main.init", "rejected"]]},
   "tests/programs/inference/field_deferred_nested_widen.py": {"union": [["@main.init", "rejected"]]},
   "tests/programs/inference/field_global_branches_differ.py": {"union": [["@main.init", "rejected"]]},
+  "tests/programs/inference/field_late_setup.py": {"union": [["@main.init", "rejected"]]},
   "tests/programs/inference/mixed_union_display.py": {"union": [["@f.check", "unsupported"]]},
   "tests/programs/inference/narrow_nonlocal_closure.py": {"union": [["@f.union", "rejected"]]},
   "tests/programs/inference/object_narrowing.py": {"null": [["@f.describe", "rejected"]]},

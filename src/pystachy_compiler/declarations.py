@@ -5,7 +5,7 @@ from src.pystachy_compiler.analysis import READS_ONLY_FNS, attr_fills, attr_valu
 from src.pystachy_compiler.bigints import PROMOTES, callable_ints, narrow_type, narrowed
 from src.pystachy_compiler.builtin_bases import BFAMILY_OFF, bstorage_callable
 from src.pystachy_compiler.class_values import enum_meta
-from src.pystachy_compiler.diagnostics import LINES, OBJSTORE, Rejoin, int_lists, shown, static_file, where
+from src.pystachy_compiler.diagnostics import LINES, OBJSTORE, Rejoin, Unmade, int_lists, shown, static_file, where
 from src.pystachy_compiler.dynamic import STATICMOD, comparison_record_write, comparison_storage_key
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
@@ -1127,8 +1127,10 @@ def gen_alias_ann(self, n: Node) -> str:
         return self.rec_instance(name, xs)
     self.resolving.append(name)
     self.unaliased = 0
-    t = self.ann(self.unalias(clone(n), []))
-    self.resolving.pop()
+    try:
+        t = self.ann(self.unalias(clone(n), []))
+    finally:
+        self.resolving.pop()  # (also where Unmade unwinds: gen_late_fields)
     if t.startswith("!") and not t.startswith("!type alias") and not t.startswith("!recursive type aliases") and not t.startswith("!generic type alias"):
         return f"!type alias '{short(name)}': {t[1:]}"
     return t
@@ -2445,6 +2447,8 @@ def gen_class_fields(self, ci: ClassInfo) -> None:
             f = ci.methods["__init__"]
             self.scan_fields(ci, f, f.node.kids[2].kids, {})
             self.dyn_fields(ci)  # (those an Any value is assigned later: dynamic.py)
+    if ci.origin == "" and ci.name not in self.tmpl and ("__init__" not in ci.methods or ci.methods["__init__"].cls == ci.name):
+        self.late_fields(ci)  # (then those its other methods assign first)
     if ci.tag > 0:
         for name in ci.ftypes:
             if name in ci.methods:
@@ -2927,6 +2931,205 @@ def gen_scan_target(self, ci: ClassInfo, f: FnInfo, x: Node, t: str) -> None:
     if t != "" and t != "None" and t != NONEVAR and not t.startswith("!") and "?" not in t and ci.origin not in self.cnts:
         ci.fguess[x.s] = True  # (inferred, as join_hint may widen it)
         self.add_field(ci, x.s, t)
+
+LATEHOOKS = ["__getattr__", "__getattribute__", "__setattr__", "__delattr__"]
+
+
+def gen_late_fields(self, ci: ClassInfo) -> None:
+    # the fields that a method other than __init__ assigns first, self.x = v among its own
+    # statements, which CPython's object has once that method runs: declared as __init__'s are
+    # (scan_fields), and flagged, as __init__ leaves them unassigned (fl_fields), so that a read
+    # before the first assignment raises AttributeError. Until the program compiles a store of
+    # one (late_store), a reflection that asks whether an object has it (hasattr(), getattr()
+    # with a default, dir(), vars()) reads it as absent, as for an attribute no code assigns,
+    # which no store compiled after that may contradict (late_absent). Only for an ordinary class
+    # of the program outside a hierarchy whose objects keep their attributes in their fields
+    t = self.classes[ci.origin] if ci.origin != "" else ci
+    if t.mod != "" or t.exc != "" or self.is_dc(t.name) or t.name in self.nts or t.name in self.cnts or t.name in self.tparams:
+        return
+    if ci.specnamed or "<factory>(" in ci.speckey or self.dyn_policy(t.node.line) or t.node.line in ENUMCLASSES:
+        return
+    if t.slotlimit or len(t.slots) > 0 or t.hook != "" or len([m for m in LATEHOOKS if m in t.methods]) > 0:
+        return
+    if t.base != "" or ci.base != "" or len(t.roles) > 0 or t.name in self.tbases:
+        return
+    for c in self.classes.values():
+        if c.base == t.name or c.base == ci.name or t.name in c.roles or self.tbases.get(c.name, "") == t.name:
+            return
+    fs: list[FnInfo] = []
+    sts: list[Node] = []
+    for d in t.node.kids[0].kids:
+        if d.kind != "def" or d.s in ["__init__", "__new__", "__init_subclass__", "__class_getitem__"] or d.s not in ci.methods:
+            continue
+        f = ci.methods[d.s]
+        if f.node is not d or f.cls != ci.name or not takes_self(f) or f.prop or len(f.params) == 0 or late_rebinds(d.kids[2].kids, f.params[0]):
+            continue
+        mine: list[Node] = []
+        late_stores(d.kids[2].kids, f.params[0], mine)
+        for st in mine:
+            fs.append(f)
+            sts.append(st)
+    # (typed by their syntax, as a class's that no template makes, with no code compiled for
+    # them: a helper's or a template's value leaves its field to the first store compiled,
+    # deferred_field_store, as a method that the program never calls compiles nothing)
+    was = self.compiling
+    self.compiling = False
+    try:
+        for known in [True, False]:
+            # (the stores whose values show their types first: a parameter's, one store of
+            # several, leaves the field's type to the first store compiled, deferred_field_store)
+            for i in range(len(sts)):
+                f = fs[i]
+                st = sts[i]
+                # (a store whose annotation names a class template's specialization that no code has
+                # made yet, Box[int], makes none, as a method that the program never calls makes
+                # nothing: its field is left to the store, when compiled, as a helper's value is)
+                unmade = False
+                self.lazyspec = True
+                try:
+                    if st.kind == "annassign" and self.ann_problem(st.kids[1], False) != "":
+                        st = mk("assign", "", st.line, [st.kids[0], st.kids[2]])  # (an annotation Pystachy cannot read: its store's error, if compiled)
+                    g = self.guess(st.kids[-1], f)
+                except Unmade:
+                    st = mk("assign", "", st.line, [st.kids[0], st.kids[-1]])
+                    g = "!"
+                    unmade = True
+                finally:
+                    self.lazyspec = False
+                if known != (st.kind == "annassign" or (g != "" and not g.startswith("!") and g != "None" and "?" not in g)):
+                    continue
+                names: list[str] = []
+                for tg in st.kids[:1] if st.kind == "annassign" else st.kids[:-1]:
+                    late_targets(tg, f.params[0], names)
+                if len([x for x in names if x in t.methods or (x.startswith("__") and x.endswith("__"))]) > 0:
+                    continue  # (a property's, whose setter the store runs, or a method's name)
+                had = [x for x in names if x in ci.ftypes]
+                if g.startswith("!"):
+                    for nm in names:
+                        if nm not in ci.ftypes:
+                            if not unmade:
+                                ci.fguess[nm] = True  # (an annotation's type is no guess, as scan_fields has it)
+                            self.add_field(ci, nm, FIELDVAR)  # (a value of a call Pystachy cannot compile: its store's error, if compiled)
+                else:
+                    self.lazyspec = True
+                    try:
+                        self.scan_fields(ci, f, [st], {})
+                    except Unmade:
+                        for nm in names:
+                            if nm not in ci.ftypes:
+                                self.add_field(ci, nm, FIELDVAR)  # (x: dict[K, V] = Counter(): see above)
+                    finally:
+                        self.lazyspec = False
+                for nm in names:
+                    if nm in ci.ftypes and nm not in had and nm not in ci.flate:
+                        ci.flate[nm] = ""
+    finally:
+        self.compiling = was
+
+
+def late_stores(ns: list[Node], me: str, out: list[Node]) -> None:
+    # the assignments self.x = v (also through a tuple or list target) and self.x: T = v among
+    # statements ns, but those of the functions and classes they define
+    for st in ns:
+        if st.kind == "def" or st.kind == "lambda" or st.kind == "class" or st.kind == "subclass":
+            continue
+        if st.kind == "assign" and len([x for x in st.kids[:-1] if self_target(x, me)]) > 0:
+            out.append(st)
+        elif st.kind == "annassign" and len(st.kids) == 3 and self_target(st.kids[0], me):
+            out.append(st)
+        for k in st.kids:
+            if k.kind == "block":
+                late_stores(k.kids, me, out)
+            elif k.kind == "except":
+                late_stores(k.kids[1].kids, me, out)
+
+
+def late_targets(x: Node, me: str, out: list[str]) -> None:
+    if x.kind == "attr" and x.kids[0].kind == "name" and x.kids[0].s == me:
+        out.append(x.s)
+    elif x.kind == "tuple" or x.kind == "list":
+        for k in x.kids:
+            late_targets(k, me, out)
+
+
+def late_rebinds(ns: list[Node], me: str) -> bool:
+    # does a statement of ns (but of a function or class it defines) bind name me
+    for st in ns:
+        if st.kind == "def" or st.kind == "lambda" or st.kind == "class" or st.kind == "subclass":
+            if st.s == me:
+                return True
+            continue
+        if (st.kind == "assign" or st.kind == "annassign" or st.kind == "augassign" or st.kind == "for") and mentions_name(st.kids[0] if st.kind != "assign" else mk("tuple", "", st.line, st.kids[:-1]), me):
+            return True
+        if st.kind == "withitem" and len(st.kids) == 2 and mentions_name(st.kids[1], me):
+            return True
+        if late_rebinds(st.kids, me):
+            return True
+    return False
+
+
+def mentions_name(x: Node, me: str) -> bool:
+    # is me among the names target x binds
+    if x.kind == "name":
+        return x.s == me
+    return (x.kind == "tuple" or x.kind == "list" or x.kind == "starred") and len([k for k in x.kids if mentions_name(k, me)]) > 0
+
+
+def gen_late_absent(self, ci: ClassInfo, name: str) -> bool:
+    # is field name of class ci one that a method other than __init__ assigns first, of which
+    # the program has compiled no store (late_fields): a reflection reads it as absent then, and
+    # it stays so (logged, late_state), so that no store compiled later contradicts that read.
+    # The methods of the class that assign it and that the program compiles whether called or
+    # not (not generic: no parameter or result whose type a call decides) are compiled first
+    if name not in ci.flate or ci.flate[name] == "s":
+        return False
+    key = "late " + ci.name + "." + name
+    if ci.flate[name] == "" and ci.origin == "" and key not in self.fieldbusy:
+        self.fieldbusy[key] = True
+        for m in list(ci.methods.values()):
+            if ci.flate[name] != "":
+                break
+            if m.cls != ci.name or m.generic or m.bad != "" or m.ll in self.compiled or m.node.kind != "def" or not takes_self(m) or m.prop or len(m.params) == 0:
+                continue
+            sts: list[Node] = []
+            late_stores(m.node.kids[2].kids, m.params[0], sts)
+            names: list[str] = []
+            for st in sts:
+                for tg in st.kids[:1] if st.kind == "annassign" else st.kids[:-1]:
+                    late_targets(tg, m.params[0], names)
+            if name not in names or self.unready(m.node.kids[2], m.mod, {}):
+                continue
+            self.making.append(f"compiling {short(ci.name)}.{m.name}() for field '{name}' at {where(self.line)}")
+            fr = self.save()
+            self.nonecmp = False
+            self.modlevel = False
+            self.lenient = False
+            self.function(m, m.node.kids[2].kids)
+            self.restore(fr)
+            self.making.pop()
+        del self.fieldbusy[key]
+    if ci.flate[name] == "s":
+        return False
+    if ci.flate[name] == "":
+        self.late_state(ci, name, where(self.line))
+    return True
+
+
+def gen_late_store(self, ci: ClassInfo, name: str) -> None:
+    # a store of field name of class ci, a late field (late_fields), compiled here
+    if name not in ci.flate or ci.flate[name] == "s":
+        return
+    if ci.flate[name] != "":
+        self.err(f"'{shown(ci.name)}' object has no attribute '{name}' (a reflection at {ci.flate[name]} read it as absent, before any store of it: declare it in the class body, {name}: T)")
+    self.late_state(ci, name, "s")
+
+
+def gen_late_state(self, ci: ClassInfo, name: str, state: str) -> None:
+    self.latelog_ci.append(ci)
+    self.latelog_key.append(name)
+    self.latelog_old.append(ci.flate[name])
+    ci.flate[name] = state
+
 
 def gen_guess_args(self, init: FnInfo, args: list[Node], f: FnInfo) -> list[str]:
     # the types of the arguments (but self) that the call of class template __init__ init with
@@ -3715,7 +3918,9 @@ def gen_field_early(self, root: ClassInfo, name: str) -> str:
         if (m.generic and len(spec) == 0) or m.bad != "" or m.ll in self.compiled or m.node.kind != "def":
             continue
         found: list[Node] = []
-        attr_fills(m.node.kids[2].kids, name, found)
+        # (a late field's annotated store too, whose annotation no class it names was made for:
+        # gen_late_fields)
+        attr_fills(m.node.kids[2].kids, name, found, pending == FIELDVAR and name in root.flate)
         me = m.params[0] if takes_self(m) and len(m.params) > 0 and m.cls not in rel else ""
         if len([i for i in range(1, len(found), 2) if found[i].kind != "None" and not empty_display(found[i]) and not (found[i - 1].kind == "name" and found[i - 1].s == me)]) == 0 or self.unready(m.node.kids[2], m.mod, {}):
             continue
@@ -4277,6 +4482,8 @@ def gen_field(self, o: Val, name: str, store: bool = False) -> Val:
             self.err("rebinding __slots__ through an instance is not supported")
         self.class_default(ci, name)
         return Val(ci.fglob[name], ci.ftypes[name])
+    if store and name in ci.flate:
+        self.late_store(ci, name)
     if not store and ci.ftypes[name] == FIELDVAR:
         self.deferred_field(o.t, name)
     if not store and ci.ftypes[name] == NONEVAR:
