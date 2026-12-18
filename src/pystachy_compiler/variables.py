@@ -2649,13 +2649,13 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
         if is_dict(o.t):
             kval = self.expr(t.kids[1], "")
             self.refine(t.kids[0].s, self.ctype("dict", [kval.t, v.t], NONE_ITEM not in o.t))
-            if NONE_ITEM in o.t:
-                v = self.coerce(v, targs(self.qtype(t.kids[0].s))[1])  # (into a dict of None values: T | None)
-            elif self.qtype(t.kids[0].s) == "dict[dyn,dyn]":
-                kval = self.store_key(kval, "dyn")  # (a dict of Any containers holds boxes, keys too: ctype)
-                v = self.coerce(v, "dyn")
-            ks = self.to_slot(kval)
-            self.dict_store(o.v, ks, v, targs(self.qtype(t.kids[0].s)))
+            dt = self.qtype(t.kids[0].s)
+            kv = targs(dt)
+            # (k and v as the dict holds them, as d[k] = v stores them where d's type is known: a
+            # promoting int key by its entry, a tuple of ints in the held layout, T | None into a
+            # dict of None values, an Any container's boxes, keys too: key_coerce, list_hold)
+            kc = self.key_coerce(kval, kv[0])
+            self.dict_put(Val(o.v, dt), kc, self.key_slot(kc), self.list_hold(v, kv[1]), kv)
         else:
             ix = self.ival(t.kids[1])
             self.refine(t.kids[0].s, self.ctype("list", [v.t], NONE_ITEM not in o.t))
