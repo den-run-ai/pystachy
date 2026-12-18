@@ -3005,9 +3005,12 @@ def bytearray_items(self, v: Val) -> Val:
     # the bytes of iterable v as a new list[int], as CPython's bytearray(v) takes them: its items
     # one at a time, each by its __index__() (TypeError: 'str' object cannot be interpreted as an
     # integer) and checked to be a byte (ValueError) before the next is asked for. A typed v is
-    # boxed first (which does not resume a generator: dyn_type); one that cannot be an Any value is
-    # made a list first, as dyn_slice_source makes it (a dict's or a set's copy read while the
-    # original's size is checked before each next item, as CPython's iterator checks it)
+    # boxed first (which does not resume a generator: dyn_type); a dict or a set that cannot be an
+    # Any value read from itself as it changes (bytearray_walk); another value that cannot be one
+    # made a list first, as dyn_slice_source makes it (a dict's or a set's whose keys no box can
+    # hold as well, its size checked before each next item, as CPython's iterator checks it)
+    if v.t != "dyn" and self.dyn_boxable(v.t) != "" and (is_dict(v.t) or is_set(v.t)) and self.dyn_boxable(self.rec_type(targs(v.t)[0] if is_dict(v.t) else selem(v.t))) == "":
+        return bytearray_walk(self, v)
     sized = Val("", "")
     if v.t != "dyn":
         if self.dyn_boxable(v.t) != "":
@@ -3037,6 +3040,44 @@ def bytearray_items(self, v: Val) -> Val:
     self.cbr(self.ptr_cmp("==", item, Val("null", "dyn")).v, end, body)
     self.place(body)
     x = bytearray_byte(self, self.dyn_index(item, "TypeError: 'NoneType' object cannot be interpreted as an integer", True))
+    self.list_store(result, x, "append")
+    self.br(head)
+    self.place(end)
+    return result
+
+def bytearray_walk(self, v: Val) -> Val:
+    # the bytes of dict v's keys or set v's elements as a new list[int], read as CPython's
+    # iterators read them (dict_keyiterator, set_iterator: lib/_pystachy_iterators.py): entry by
+    # entry from v as it is then, its size checked before each (RuntimeError), and no more of a
+    # dict's keys than it had ("dictionary keys changed during iteration"); each boxed and
+    # converted as bytearray_items converts an item, which may change v
+    result = Val(self.rt("pys_list_new", "ptr", ["i64 0"], t="list[int]"), "list[int]")
+    used = self.mload("int", v.v)
+    at = self.alloca("int", "")
+    self.mstore("int", "0", at)
+    count = self.alloca("int", "")
+    self.mstore("int", "0", count)
+    head = self.label()
+    body = self.label()
+    end = self.label()
+    self.br(head)
+    self.place(head)
+    changed = self.num_cmp("!=", Val(self.mload("int", v.v), "int"), Val(used, "int")).v
+    self.guard(changed, "RuntimeError: dictionary changed size during iteration" if is_dict(v.t) else "RuntimeError: Set changed size during iteration")
+    a = self.mload("int", at)
+    if is_dict(v.t):
+        j = self.rt("pys_dict_next", "i64", [f"ptr {v.v}", f"i64 {a}", f"i64 {used}", "i64 -1"])
+    else:
+        j = self.rt("pys_set_next", "i64", [f"ptr {v.v}", f"i64 {a}", f"i64 {used}"])
+    self.cbr(self.num_cmp("<", Val(j, "int"), Val("0", "int")).v, end, body)
+    self.place(body)
+    if is_dict(v.t):
+        c = self.mload("int", count)
+        self.guard(self.num_cmp(">=", Val(c, "int"), Val(used, "int")).v, "RuntimeError: dictionary keys changed during iteration")
+        self.mstore("int", self.scalar("add", [Val(c, "int"), Val("1", "int")]), count)
+    self.mstore("int", self.scalar("add", [Val(j, "int"), Val("1", "int")]), at)
+    key = self.dict_key(v, j) if is_dict(v.t) else self.set_value(v, j)
+    x = bytearray_byte(self, self.dyn_index(self.dyn_box(key), "TypeError: 'NoneType' object cannot be interpreted as an integer", True))
     self.list_store(result, x, "append")
     self.br(head)
     self.place(end)
