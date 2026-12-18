@@ -2831,13 +2831,15 @@ def gen_scan_fields(self, ci: ClassInfo, f: FnInfo, body: list[Node], known: dic
             # self.a = self.b = v (#757): each target, left to right as CPython stores them,
             # declares its field as self.b = v alone would (the first attribute target is declared
             # above). Fields that one empty container or list of None items would give holes stay
-            # untyped: a fill through one would decide the type of the object the other holds too
+            # untyped: a fill through one would decide the type of the object the other holds too.
+            # A property target is no field: its setter takes the value, as for self.b = v alone
             v = st.kids[-1]
-            fs = [y.s for y in st.kids[:-1] if y.kind == "attr" and self_target(y, f.params[0])]
+            ms = self.classes[ci.origin].methods if ci.origin != "" else ci.methods
+            fs = [y.s for y in st.kids[:-1] if y.kind == "attr" and self_target(y, f.params[0]) and not (y.s in ms and ms[y.s].prop)]
             ek = self.empty_of(v) if len(fs) > 1 else ""
             ek = ek if ek != "" or len(fs) < 2 or (none_display(v) != "list" and not none_comp(v)) else "list of None items"
             for y in st.kids[:-1]:
-                mine = y.kind == "attr" and self_target(y, f.params[0])
+                mine = y.kind == "attr" and self_target(y, f.params[0]) and y.s in fs
                 if mine and y.s in ci.ftypes or y.kind == "name":
                     continue
                 if mine and ek != "":
