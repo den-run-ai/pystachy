@@ -1975,9 +1975,12 @@ returns then give that type as an annotation would, each subclass its own
 ([forwarded](../../tests/programs/classes/generic_self_typevar_forwarded.py),
 [optional and union bindings](../../tests/programs/classes/generic_self_typevar_optional.py)).
 A class that binds one type and returns another is compiled again returning what it returns,
-and a later return of another type joins the first
+and a later return of another type joins the first; one that binds `bool` or `None` is not, and
+such a method needs a return annotation
 ([rebound](../../tests/programs/classes/generic_self_typevar_rebound.py),
-[later return](../../tests/programs/classes/generic_self_typevar_later_return.py)). An object of the generic
+[later return](../../tests/programs/classes/generic_self_typevar_later_return.py),
+[`bool`](../../tests/errors/classes/generic_self_typevar_bool.py),
+[`None`](../../tests/errors/classes/generic_self_typevar_none.py)). An object of the generic
 class itself binds nothing, so such a method needs a return statement before it calls itself
 ([error test](../../tests/errors/classes/generic_self_typevar_unbound.py)).
 
