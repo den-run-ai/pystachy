@@ -1374,10 +1374,7 @@ def report_internal_error(
 
     # If requested, drop into pdb. This overrides show_tb.
     if options.pdb:
-        print("Dropping into pdb", file=stderr)
-        import pdb
-
-        pdb.post_mortem(sys.exc_info()[2])
+        raise NotImplementedError("pdb")
 
     # If requested, print traceback, else print note explaining how to get one.
     if options.raise_exceptions:
