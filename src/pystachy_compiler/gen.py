@@ -695,6 +695,8 @@ from src.pystachy_compiler.containers import (
     gen_hash_classes as containers_hash_classes,
     gen_hash_desc as containers_hash_desc,
     gen_hash_kind as containers_hash_kind,
+    gen_hash_items as containers_hash_items,
+    gen_hash_union as containers_hash_union,
     gen_hash_value as containers_hash_value,
     gen_hashable as containers_hashable,
     gen_iter_elem as containers_iter_elem,
@@ -735,6 +737,7 @@ from src.pystachy_compiler.containers import (
     gen_store_key as containers_store_key,
     gen_supdate as containers_supdate,
     gen_to_str as containers_to_str,
+    gen_union_hash as containers_union_hash,
 )
 from src.pystachy_compiler.conversions import (
     gen_num_cast as conversions_num_cast,
@@ -821,6 +824,17 @@ from src.pystachy_compiler.declarations import (
     gen_field_type as declarations_field_type,
     gen_none_field as declarations_none_field,
     gen_none_field_store as declarations_none_field_store,
+    gen_deferred_field_store as declarations_deferred_field_store,
+    gen_deferred_field as declarations_deferred_field,
+    gen_hole_field as declarations_hole_field,
+    gen_hole_early as declarations_hole_early,
+    gen_field_lookahead as declarations_field_lookahead,
+    gen_field_fills as declarations_field_fills,
+    gen_set_fkk as declarations_set_fkk,
+    gen_field_empty as declarations_field_empty,
+    gen_refine_field_hole as declarations_refine_field_hole,
+    gen_field_hole_fill as declarations_field_hole_fill,
+    gen_field_hole_store as declarations_field_hole_store,
     gen_refine_field as declarations_refine_field,
     gen_holds_union as declarations_holds_union,
     gen_set_elsewhere as declarations_set_elsewhere,
@@ -879,6 +893,7 @@ from src.pystachy_compiler.declarations import (
     gen_typing_forms as declarations_typing_forms,
     gen_typing_name as declarations_typing_name,
     gen_typing_ref as declarations_typing_ref,
+    gen_seq_ann as declarations_seq_ann,
     gen_seq_default as declarations_seq_default,
     gen_unalias as declarations_unalias,
     gen_unalias_all as declarations_unalias_all,
@@ -1284,6 +1299,8 @@ from src.pystachy_compiler.generators import (
     gen_gen_value as generators_gen_value,
     gen_gen_value_type as generators_gen_value_type,
     gen_gen_returned as generators_gen_returned,
+    gen_gen_forget as generators_gen_forget,
+    gen_gen_finished as generators_gen_finished,
     gen_gen_stop as generators_gen_stop,
     gen_gen_raised as generators_gen_raised,
     gen_gen_close as generators_gen_close,
@@ -1453,7 +1470,7 @@ from src.pystachy_compiler.pipeline import (
     gen_typed_program as pipeline_typed_program,
     gen_program as pipeline_program,
 )
-from src.pystachy_compiler.specs import IROPS
+from src.pystachy_compiler.specs import FIELDVAR, IROPS
 from src.pystachy_compiler.statements import (
     gen_augassign as statements_augassign,
     gen_callable_guard as statements_callable_guard,
@@ -1649,6 +1666,7 @@ from src.pystachy_compiler.variables import (
     gen_scope_names as variables_scope_names,
     gen_sets as variables_sets,
     gen_slice_assign as variables_slice_assign,
+    gen_slice_change as variables_slice_change,
     gen_slice_check as variables_slice_check,
     gen_slice_store as variables_slice_store,
     gen_slice_target as variables_slice_target,
@@ -1895,6 +1913,8 @@ class Gen:
         self.ftlog_old: list[str] = []
         self.lklog_f: list[FnInfo] = []  # templates whose last instance key changed, and what it was (set_lastikey)
         self.lklog_old: list[str] = []
+        self.fklog_key: list[str] = []  # fields whose holes' tokens changed (fkk), and what they held ("\x00": none; set_fkk)
+        self.fklog_old: list[str] = []
         # reflection records whose name or field table was attached, with the slots it held (set_refl)
         self.rflog_d: list[Data] = []
         self.rflog_ref: list[int] = []
@@ -1982,6 +2002,15 @@ class Gen:
         # Program-wide names only: retained by fresh-Gen retries, never speculative layouts.
         self.hierarchies: dict[str, bool] = {}
         self.deferred_hierarchies: dict[str, bool] = {}
+        # the classes that wait for a class that an import cycle's module declares first, their
+        # base or a generic base's type argument, or for a class that waits so, with the name
+        # that reads it in their bases: left out until a use requests them (program.late_chain),
+        # then admitted after it (program.late_classes); prep_admit's, as unsupported is
+        self.latebase: dict[str, Node] = {}
+        # the imported modules' classes whose statements check the classes their bases name
+        # where they run, with those names' nodes (statements' base_bound): all of them, in a
+        # program where prep_admit admitted a class of latebase; prep_admit's too
+        self.basereads: dict[str, list[Node]] = {}
         # admit_named_hierarchies: whether an earlier attempt's admissions failed (then it admits
         # nothing), and whether this pass admitted (the driver then compiles the passes after it
         # as a trial)
@@ -2117,6 +2146,8 @@ class Gen:
         self.allowq = False  # the read being compiled may see such a type (len(), a truth test)
         self.lkk: dict[str, str] = {}  # a local's holes, space-separated
         self.gkk: dict[str, str] = {}  # a global's
+        self.fkk: dict[str, str] = {}  # a field's (its root class's "Class.name": Gen.field_root)
+        self.fholes: dict[str, bool] = {}  # the names of fields that held no type yet (scan_fields)
         self.holes: list[str] = [""]  # each hole's type, "" until a use shows it (0: no hole)
         # the op that holds each hole (Gen.hole's rt op, typed_empty's empty.kind), which Gen.decide_hole
         # gives the hole's type as it is decided; like holes, it only grows (dry() and a discarded
@@ -3740,6 +3771,9 @@ class Gen:
     def typing_ref(self, n: Node) -> str:
         return declarations_typing_ref(self, n)
 
+    def seq_ann(self, a: Node) -> bool:
+        return declarations_seq_ann(self, a)
+
     def seq_default(self, p: Node, d: Node) -> bool:
         return declarations_seq_default(self, p, d)
 
@@ -3885,7 +3919,8 @@ class Gen:
         return declarations_guess_args(self, init, args, f)
 
     def guess(self, e: Node, f: FnInfo) -> str:
-        return declarations_guess(self, e, f)
+        t = declarations_guess(self, e, f)
+        return "" if FIELDVAR in t else t  # (a field whose type no store has decided yet: unknown here)
 
     def guess_iter(self, a: Node, f: FnInfo) -> str:
         return declarations_guess_iter(self, a, f)
@@ -3928,6 +3963,39 @@ class Gen:
 
     def none_field_store(self, o: Val, name: str, v: Val) -> None:
         return declarations_none_field_store(self, o, name, v)
+
+    def deferred_field_store(self, o: Val, name: str, v: Val) -> None:
+        return declarations_deferred_field_store(self, o, name, v)
+
+    def deferred_field(self, cls: str, name: str) -> None:
+        return declarations_deferred_field(self, cls, name)
+
+    def hole_field(self, x: Node) -> str:
+        return declarations_hole_field(self, x)
+
+    def hole_early(self, cls: str, name: str) -> None:
+        return declarations_hole_early(self, cls, name)
+
+    def field_lookahead(self, cls: str, name: str) -> None:
+        return declarations_field_lookahead(self, cls, name)
+
+    def field_fills(self, body: list[Node], name: str, out: list[Node]) -> bool:
+        return declarations_field_fills(self, body, name, out)
+
+    def set_fkk(self, key: str, toks: str) -> None:
+        return declarations_set_fkk(self, key, toks)
+
+    def field_empty(self, x: Node, val: Node) -> Val:
+        return declarations_field_empty(self, x, val)
+
+    def refine_field_hole(self, c: str, name: str, t: str) -> None:
+        return declarations_refine_field_hole(self, c, name, t)
+
+    def field_hole_fill(self, x: Node, m: str, args: list[Node]) -> Val:
+        return declarations_field_hole_fill(self, x, m, args)
+
+    def field_hole_store(self, t: Node, v: Val) -> None:
+        return declarations_field_hole_store(self, t, v)
 
     def fgep(self, o: Val, i: int) -> str:
         return declarations_fgep(self, o, i)
@@ -4412,6 +4480,9 @@ class Gen:
     def slice_store(self, o: Val, bnd: list[str], v: Val) -> None:
         return variables_slice_store(self, o, bnd, v)
 
+    def slice_change(self, o: Val, bnd: list[str], written: list[Val], v: Val | None) -> None:
+        return variables_slice_change(self, o, bnd, written, v)
+
     def slice_assign(self, t: Node, g: Node) -> None:
         return variables_slice_assign(self, t, g)
     def star_assign(self, t: Node, v: Val) -> None:
@@ -4491,8 +4562,11 @@ class Gen:
     def gen_standins(self) -> dict[str, str]:
         return generators_gen_standins(self)
 
-    def gen_next(self, h: Val, done: str) -> str:
-        return generators_gen_next(self, h, done)
+    def gen_next(self, h: Val, done: str, returned: bool = False) -> str:
+        return generators_gen_next(self, h, done, returned)
+
+    def gen_finished(self, p: str, st: str, done: str, returned: bool) -> None:
+        return generators_gen_finished(self, p, st, done, returned)
 
     def gen_resume_enter(self, st: str) -> str:
         return generators_gen_resume_enter(self, st)
@@ -4561,14 +4635,17 @@ class Gen:
     def gen_returned(self, h: Val, r: str) -> Val:
         return generators_gen_returned(self, h, r)
 
+    def gen_forget(self, p: str) -> None:
+        return generators_gen_forget(self, p)
+
     def gen_stop(self) -> None:
         return generators_gen_stop(self)
 
     def gen_raised(self, e: Val) -> None:
         return generators_gen_raised(self, e)
 
-    def gen_close(self, h: Val) -> None:
-        return generators_gen_close(self, h)
+    def gen_close(self, h: Val, returned: bool = False) -> None:
+        return generators_gen_close(self, h, returned)
 
     def exc_mark(self) -> str:
         return generators_exc_mark(self)
@@ -4582,8 +4659,8 @@ class Gen:
     def exc_operand(self, e: Node) -> Val:
         return generators_exc_operand(self, e)
 
-    def gen_throw_into(self, h: Val, e: Val, done: str) -> str:
-        return generators_gen_throw_into(self, h, e, done)
+    def gen_throw_into(self, h: Val, e: Val, done: str, returned: bool = False) -> str:
+        return generators_gen_throw_into(self, h, e, done, returned)
 
     def gen_throw(self, g: Val, args: list[Node]) -> Val:
         return generators_gen_throw(self, g, args)
@@ -5425,8 +5502,8 @@ class Gen:
     def narrow_by(self, test: Node, truth: bool) -> dict[str, str]:
         return expressions_narrow_by(self, test, truth)
 
-    def forget_walrus(self, pre: dict[str, str], es: list[Node]) -> dict[str, str]:
-        return expressions_forget_walrus(self, pre, es)
+    def forget_walrus(self, pre: dict[str, str], es: list[Node], guarded: bool = False) -> dict[str, str]:
+        return expressions_forget_walrus(self, pre, es, guarded)
 
     def forget(self, body: list[Node], tgt: Node) -> dict[str, str]:
         return expressions_forget(self, body, tgt)
@@ -6813,6 +6890,15 @@ class Gen:
 
     def hashable(self, t: str) -> bool:
         return containers_hashable(self, t)
+
+    def hash_union(self, t: str) -> bool:
+        return containers_hash_union(self, t)
+
+    def hash_items(self, t: str) -> bool:
+        return containers_hash_items(self, t)
+
+    def union_hash(self, v: Val) -> Val:
+        return containers_union_hash(self, v)
 
     def dkey(self, k: Val, kt: str) -> Val:
         return containers_dkey(self, k, kt)

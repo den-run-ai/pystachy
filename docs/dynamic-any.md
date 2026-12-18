@@ -533,6 +533,11 @@ raises CPython's `TypeError` where CPython reaches it
 In a module that opts in, `isinstance()` with a tuple of program classes also narrows an
 object to their union where its function needs it, as it does elsewhere
 (`tests/programs/classes/dynany_isinstance_class_tuples.py`).
+A read of a number from a field or a module variable stores that number's box in the
+[identity](#identity-scope) slot beside it, which is no attribute or variable: what a test of
+an attribute or a class pattern narrowed holds after that read
+(`tests/programs/inference/dynany_narrow_after_snapshot.py`,
+`tests/programs/language/match_protocol_narrow_dynany.py`).
 `isinstance(x, int)` retains the box because a bool also passes that test, but
 proves an int or bool payload for arithmetic and comparisons. Bool `&`, `|` and
 `^` with another bool, and `**`, stay dynamic because their result rules differ
@@ -761,7 +766,7 @@ cleanup and yielded mutable values.
 | `next()` | Advances the original state; evaluates its default before advancement. |
 | `for`, membership fallback, `any()`, `all()` and reductions | Consume items lazily. `__contains__` takes precedence over iteration. |
 | `zip()` | Takes one item of each argument in turn, as CPython does: a `__next__` cannot change an item already taken from an earlier argument. Stops at the first exhausted argument without advancing later ones. |
-| Builtin iterators | Retain their containers and observe mutations as they advance. They stay exhausted after first exhaustion; user iterators may resume after `StopIteration`. |
+| Builtin iterators | Retain their containers and observe mutations as they advance. They stay exhausted after first exhaustion and then, as CPython's do, hold no container; user iterators may resume after `StopIteration`. |
 | `reversed()` | Supports boxed lists, tuples, dicts, strings and ranges, and objects defining `__reversed__`. A NamedTuple whose class defines `__len__` but not `__reversed__` follows CPython's sequence protocol: that length, then its fields from the last of them ([test](../tests/programs/inference/dynany_namedtuple_reversed_len.py)). |
 | Range iteration | Uses constant storage even when the range is too large to materialize. |
 
@@ -1317,7 +1322,8 @@ rejects: no method can return `NotImplemented`, so the first one that runs gives
   comparison/hash callbacks and observe their mutations. Dictionary/set stores still check
   the declared element type; a query that equals an existing int need not be an int itself.
   Other typed container queries may still unbox the item as the container's item type,
-  raising `TypeError` where CPython would answer `False`.
+  raising `TypeError` where CPython would answer `False`. An unhashable query of `str`, `float`
+  or `bytes` keys is hashed first, as CPython's, which raises its `unhashable type` error.
 
 - `dict.keys()`, `values()` and `items()` of an `Any` dict give lists, as the typed ones do.
 
@@ -1475,8 +1481,15 @@ can still need an explicit `list[Any]` destination.
 
 - A slice of an object through an `Any` value raises `TypeError`: its `__getitem__` would take a
   slice object, which Pystachy does not have (typed code rejects the slice at compile time). A
-  bytearray's slice reads its bytes, but assigning to or deleting a slice of a bytearray held in
-  `Any` raises `TypeError`, as for any value but a list.
+  slice of a list or a bytearray held in `Any` is read, assigned and deleted as CPython's is: a
+  bytearray's bounds are converted again after it copies the value (any value but another
+  bytearray) and checks each item, one at a time, as CPython converts them; a number (a class
+  with `__index__`, `__int__` or `__float__` too) raises CPython's `TypeError`. An object held in
+  `Any` whose class can neither be iterated nor taken as a number raises `TypeError: 'C' object
+  is not iterable` there, where CPython says `cannot convert 'C' object to bytearray`, and the
+  items of `map()` or `filter()` are all taken before the first is checked, where CPython stops
+  at the first that is not a byte.
+  Assigning to or deleting another value's slice raises `TypeError`.
 
 - A static or class method read through an object or class held in `Any` is its value, as
   CPython's is: a static method's function (`o.sm is C.sm`), a class method bound to the
@@ -1907,9 +1920,10 @@ Coverage: [dynany_identity_folded_ints.py](../tests/programs/inference/dynany_id
 
 A closed function with explicit numeric parameters and return type can omit local
 box slots unrelated to return identity when its entire body uses only scalar
-arithmetic, comparisons, control flow, `range` and numeric conversions. A backward
-alias proof keeps slots and argument boxes for names returned unchanged; arithmetic
-breaks that dependency.
+arithmetic, comparisons, control flow, `range`, numeric conversions and tuple
+assignments of numeric names (`a, b = b, a + b`). A backward alias proof keeps slots
+and argument boxes for names returned unchanged, pairing each tuple target with its
+item; arithmetic breaks that dependency.
 
 A separate numeric-body proof can omit unreturned argument boxes through explicitly
 annotated numeric/union locals. Functions proven to return only `None`, including
@@ -1946,6 +1960,8 @@ that keeps the result, are unchanged.
 Coverage: [dynany_identity_quiet_results.py](../tests/programs/inference/dynany_identity_quiet_results.py),
 [dynany_identity_scalar_expressions.py](../tests/ir/dynany_identity_scalar_expressions.py),
 [dynany_numeric_locals.py](../tests/ir/dynany_numeric_locals.py),
+[dynany_numeric_tuple_assign.py](../tests/ir/dynany_numeric_tuple_assign.py),
+[dynany_identity_tuple_assign.py](../tests/programs/inference/dynany_identity_tuple_assign.py),
 [dynany_numeric_lists.py](../tests/ir/dynany_numeric_lists.py),
 [dynany_identity_list_numeric_proof.py](../tests/programs/inference/dynany_identity_list_numeric_proof.py),
 [dynany_dict_store_values.py](../tests/ir/dynany_dict_store_values.py),

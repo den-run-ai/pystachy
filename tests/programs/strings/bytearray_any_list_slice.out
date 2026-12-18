@@ -1,0 +1,13 @@
+bytearray(b'a\x01\x02\x03\x04c')
+TypeError 'str' object cannot be interpreted as an integer
+TypeError can assign only bytes, buffers, or iterables of ints in range(0, 256)
+bytearray(b'\x07\x08\x01\x02\x03\x04c')
+[0, 1, 2, 3, 4, 3, 4, 5]
+['a', 'b', 2, 3, 4, 3, 4, 5]
+['a', 'b', 'p', 'q', 4, 3, 4, 5]
+[7, 8, 'b', 'p', 'q', 4, 3, 4, 5]
+[7, 8, 'b', 'p', 'q', 4, 3, 4, 'x', 'y']
+[7, 65, 66, 'b', 'p', 'q', 4, 3, 4, 'x', 'y']
+[7, 'b', 'p', 'q', 4, 3, 4, 'x', 'y']
+['b', 'q', 3, 'x']
+[exit 0]

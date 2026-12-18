@@ -84,6 +84,10 @@ def numeric_statement(n: Node, names: dict[str, bool], blocked: dict[str, bool],
             elif a.kind != "name" or a.s not in ["int", "float", "bool"] or a.s in blocked:
                 valid = False
         return valid and len(n.kids) == 3 and n.kids[0].kind == "name" and n.kids[0].s in names and numeric_value(n.kids[2], names, blocked, own)
+    if k == "assign" and len(n.kids) == 2 and n.kids[0].kind == "tuple" and n.kids[1].kind == "tuple" and len(n.kids[0].kids) == len(n.kids[1].kids):
+        # a, b = b, a + b: every item is evaluated before any store, and a store to a
+        # numeric local runs no code. numeric_return_names pairs each target with its item
+        return all(x.kind == "name" and x.s in names for x in n.kids[0].kids) and all(numeric_value(x, names, blocked, own) for x in n.kids[1].kids)
     if k in ["assign", "augassign"]:
         if len(n.kids) != 2 or n.kids[0].kind != "name" or n.kids[0].s not in names:
             return False
@@ -177,6 +181,15 @@ def numeric_return_names(body: list[Node]) -> dict[str, bool]:
     while changed:
         before = len(out)
         for n in stores:
+            if n.kind == "assign" and n.kids[0].kind == "tuple":
+                # (a, b = b, a: each target takes its own item's object; any other value of
+                # a tuple target is outside the proof, so all of its aliases may leave)
+                v = n.kids[-1]
+                paired = v.kind == "tuple" and len(v.kids) == len(n.kids[0].kids)
+                for j in range(len(n.kids[0].kids)):
+                    if n.kids[0].kids[j].kind == "name" and n.kids[0].kids[j].s in out:
+                        numeric_aliases(v.kids[j] if paired else v, out)
+                continue
             name = n.s if n.kind == "walrus" else n.kids[0].s
             if name in out:
                 numeric_aliases(n.kids[0] if n.kind == "walrus" else n.kids[-1], out)
@@ -204,6 +217,18 @@ def walrus_names(e: Node, out: dict[str, bool]) -> None:
     else:
         for k in e.kids:
             walrus_names(k, out)
+
+
+def walrus_changes(e: Node, out: dict[str, bool]) -> None:
+    # walrus_names(), less those that only x := x binds: x is then the value it was
+    if e.kind == "walrus" and not (e.kids[0].kind == "name" and e.kids[0].s == e.s):
+        out[e.s] = True
+    if e.kind == "lambda":
+        for p in e.kids[0].kids:
+            walrus_changes(p.kids[1], out)
+    else:
+        for k in e.kids:
+            walrus_changes(k, out)
 
 
 def genexp_walrus(n: Node, out: dict[str, bool]) -> None:

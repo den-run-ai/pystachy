@@ -1112,12 +1112,12 @@ def abc_classes(n: Node, names: dict[str, str]) -> None:
 
 
 def dotted(n: Node) -> str:
-    # the dotted name expression n is (enum.Enum), or ""
+    # the dotted name expression n is (enum.Enum), or "" (each attribute's base once: a chain of
+    # n attributes takes n calls, not 2 ** n)
     if n.kind == "name":
         return n.s
-    if n.kind == "attr" and len(n.kids) == 1 and dotted(n.kids[0]) != "":
-        return dotted(n.kids[0]) + "." + n.s
-    return ""
+    base = dotted(n.kids[0]) if n.kind == "attr" and len(n.kids) == 1 else ""
+    return base + "." + n.s if base != "" else ""
 
 
 def enum_literal(e: Node) -> list[str]:
@@ -3164,6 +3164,9 @@ class Loader:
 
     def load(self, name: str, path: str, pdir: str) -> Mod:
         m = Mod(name, path, pdir)
+        for o in self.mods.values():
+            if not o.done and o.at > 0 and o.name != "":
+                m.midway[o.name] = o.at  # (its code runs this import: imports())
         self.mods[name] = m
         m.body = self.parse(path, name)
         del self.parsed[module_package(name, path) + ":" + path]  # (m rewrites its tree: the file imported under another name is parsed again)

@@ -1,0 +1,40 @@
+bytearray(b'aXYZdef')
+index lo
+index hi
+bytearray(b'QXYZdef')
+index lo
+index hi
+items
+index lo
+index hi
+bytearray(b'QQRZdef')
+index lo
+index lo
+bytearray(b'QQRZAB')
+index st
+index st
+bytearray(b'wQxZyB')
+bytearray(b'12QxZyB')
+index lo
+index hi
+index lo
+index hi
+bytearray(b'12QxZyB2QxZyB')
+ValueError slice step cannot be zero
+ValueError attempt to assign bytes of size 1 to extended slice of size 7
+TypeError can assign only bytes, buffers, or iterables of ints in range(0, 256)
+TypeError can assign only bytes, buffers, or iterables of ints in range(0, 256)
+TypeError can assign only bytes, buffers, or iterables of ints in range(0, 256)
+ValueError byte must be in range(0, 256)
+TypeError 'str' object cannot be interpreted as an integer
+index lo
+index hi
+bytearray(b'QxZyB2QxZyB')
+bytearray(b'xy2xy')
+5 bytearray(b'xy2xy')
+TypeError 'str' object cannot be interpreted as an integer
+index item
+bytearray(b'FGy2xy')
+ValueError byte must be in range(0, 256)
+TypeError 'str' object cannot be interpreted as an integer
+[exit 0]

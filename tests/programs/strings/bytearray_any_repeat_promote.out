@@ -1,0 +1,6 @@
+bytearray(b'ab') bytearray(b'') bytearray(b'ababab')
+bytearray(b'ab') bytearray(b'') bytearray(b'ababab')
+bytearray(b'xy')
+bytearray(b'xyxyxy')
+bytearray(b'')
+[exit 0]

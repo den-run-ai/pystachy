@@ -1,0 +1,4 @@
+leaf leaf | node leaf | leaf node | leaf leaf
+leaf leaf leaf [3, 3, 1] True True
+3 True 2 True False
+[exit 0]

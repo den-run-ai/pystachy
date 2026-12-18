@@ -44,9 +44,9 @@ raises only after the whole expression is evaluated
 holds: `bytes(b)`, a slice and a method's result are copies, and two names of one bytearray share
 its changes. It has CPython's constructor forms, items, slices (read, assigned and deleted, with
 steps; a generator assigned to one is read as CPython reads it), `append`, `extend`, `insert`,
-`pop`, `remove`, `reverse`, `+`, `+=`, `*`, comparisons with `bytes` and bytearrays on either side,
-and the methods `bytes` has here. Rejected as the program compiles: `bytes + bytearray` and
-`int * bytearray` (reflected operators), `bytes | bytearray` annotations, `%` formatting, `title()`,
+`pop`, `remove`, `reverse`, `+`, `+=`, `*` (`int * bytearray` too), comparisons with `bytes` and
+bytearrays on either side, and the methods `bytes` has here. Rejected as the program compiles:
+`bytes + bytearray` (a reflected operator), `bytes | bytearray` annotations, `%` formatting, `title()`,
 `istitle()` and `expandtabs()` (which `bytes` lacks too), a `range(...)` passed to `extend()` and a
 `range()`, `map()`, `filter()` or `reversed()` assigned to a slice (pass `list(...)`), and a
 bytearray given to `struct`, a file or another library function, which take `bytes(b)`. There is no
@@ -227,6 +227,11 @@ applies. Bytes case methods remain ASCII-only.
   ([test](../../tests/deviations/classvar_unbindable_subclass.py),
   [test](../../tests/deviations/classvar_unbindable_factory.py),
   [test](../../tests/deviations/classvar_unbindable_closure.py)).
+  A builtin method descriptor such as `str.lower`, made by a call and read through an object
+  whose class is not a `str`: CPython raises `TypeError` (descriptor 'lower' for 'str' objects
+  doesn't apply to a 'C' object) at the read itself, so code between the read and a call does not
+  run. Pystachy raises the same `TypeError` only when the method read is called, after its
+  arguments ([test](../../tests/deviations/classvar_descriptor_read.py)).
 - **Missing return:** a value-returning function reaching its end raises
   `RuntimeError`. Supported optional returns and templates returning objects or
   optional values return `None`; see [typing](typing.md#function-and-method-templates).
@@ -632,9 +637,11 @@ Diagnostics summarize large types; retained-size errors name the largest templat
 Other rejections:
 
 - **Empty containers:** first filling one with `[]` / `{}` (`d[k] = []`); unresolved empty
-  literals; empty template returns whose default `list[int]` / `dict[int, int]` type does not
-  fit and whose context supplies none. See [inference](typing.md#variables-and-empty-containers)
-  and [contextual results](typing.md#contextual-template-results).
+  literals; an empty field of a class in an imported module, or one read
+  before code that fills it; empty template returns whose default `list[int]` /
+  `dict[int, int]` type does not fit and whose context supplies none. See
+  [inference](typing.md#variables-and-empty-containers) and
+  [contextual results](typing.md#contextual-template-results).
 - **Type joins:** incompatible storage/return types, a joined union used where it is not
   accepted, `None` joined with an unfilled empty container, or a chain of joins longer than
   the eight passes allow (the error names the union to annotate). Returns that a parameter's
@@ -948,7 +955,8 @@ See [user exception classes](semantics.md#user-exception-classes) and
 ### Builtins
 
 - **Iterator wrappers:** nested `enumerate`, `zip` or `reversed` wrappers; `zip(strict=...)`.
-  Materialize the inner iterator first. `reversed(range(...))` works.
+  Materialize the inner iterator first. `reversed(range(...))` works, and so does
+  `enumerate(zip(...))` in a `for` loop or a comprehension.
 - **Ranges:** ordering, attribute assignment, non-int/bool membership, non-int indexing /
   `index` / `count`, equality with optional nonranges, `dir` and `vars`.
 - **Sentinels:** `object()` arguments, attribute assignment, equality with user/exception

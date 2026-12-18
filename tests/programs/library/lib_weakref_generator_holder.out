@@ -1,0 +1,12 @@
+raised raised
+raised [True] True True
+returned [True, True] True True
+suspended [False, False, False] False True
+closed [True, True, True] True True
+closed new [True] True True
+thrown thrown
+thrown [True, True, True] True True
+thrown thrown new
+thrown new [True] True True
+closed guarded [True, True, True] True True
+[exit 0]

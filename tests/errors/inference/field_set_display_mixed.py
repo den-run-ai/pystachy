@@ -1,4 +1,4 @@
-# error: cannot infer the type of field 'items'; annotate it (self.items: T = ...)
+# error: expected int, got str (compiling Seen.__init__() for the type of field 'items'
 # A set display types its field only where all its items have one type.
 class Seen:
     def __init__(self) -> None:

@@ -400,7 +400,7 @@ one, whatever block defines it.
 | `check` | ends its block, `R` | 1 | 0 | 1 | `s:message`, `x:key` | none | `bool` |
 | `ret` | ends its block | 0 to 1 | 0 | 0 | none | none | `return` |
 | `ret.none` | ends its block | 0 | 0 | 0 | none | none | none |
-| `raise` | ends its block, `R`, `N` | 2 | 0 | 0 | `s:exception` | none | `str, str` |
+| `raise` | ends its block, `R`, `N` | 2 | 0 | 0 | `s:exception`, `k:finished` | none | `str, str` |
 | `unreachable` | ends its block | 0 | 0 | 0 | none | none | none |
 | `phi` | none | 1 or more | 1 | one per operand | `t` | none | `$T -> $T` |
 | `select` | none | 3 | 1 | 0 | `t` | first | `bool, $T:scalar, $T -> $T` |
@@ -439,7 +439,7 @@ one, whatever block defines it.
 | `big.lo` | none | 1 | 1 | 0 | `t` | first | `int+ -> int` |
 | `big.hi` | none | 1 | 1 | 0 | `t` | first | `int+ -> %ptr` |
 | `landing` | ends its block | 1 | 2: temporary, temporary | 1 | `t` | none | `%addr -> exc` |
-| `throw` | ends its block, `R`, `N` | 1 | 0 | 0 | none | none | `exc` |
+| `throw` | ends its block, `R`, `N` | 1 | 0 | 0 | `k:finished` | none | `exc` |
 | `exc.match` | none | 2 | 2: temporary, value | 0 | `t` | none | `exc, str -> bool` |
 | `gen.start` | ends its block, `A` | 1 | 0 | 1 | none | none | `str` |
 | `gen.yield` | ends its block, `U` | 1 to 3 | 2: temporary, temporary | 1 | `k:cleanup` | none | `%slot, %ptr, dyn` |
