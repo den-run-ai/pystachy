@@ -384,41 +384,11 @@ def build(
 
     # Create metastore before workers to avoid race conditions.
     metastore = create_metastore(options, parallel_worker=False)
-    workers = []
-    connect_threads = []
-    # A quasi-unique ID for this specific mypy invocation.
-    with open("/dev/urandom", "rb") as _rnd:
-        build_id = _rnd.read(4).hex()
-    options_data = None
+    workers: list[WorkerClient] = []
+    connect_threads: list[Thread] = []
+    options_data: str | None = None
     if options.num_workers > 0:
-        os.makedirs(options.cache_dir, exist_ok=True)
-        options_data = os_path_join(options.cache_dir, f".worker_options.{build_id}.data")
-        with open(options_data, "wb") as f:
-            f.write(options.to_bytes())
-        workers = [
-            WorkerClient(
-                f".mypy_worker.{build_id}.{idx}.json", options_data, worker_env or os.environ
-            )
-            for idx in range(options.num_workers)
-        ]
-        sources_message = SourcesDataMessage(sources=sources)
-        buf = WriteBuffer()
-        sources_message.write(buf)
-        sources_data = buf.getvalue()
-
-        def connect(wc: WorkerClient, data: bytes) -> None:
-            # Start loading sources in each worker as soon as it is up.
-            wc.connect()
-            if not wc.connected:
-                # Caller should detect this and fail gracefully.
-                return
-            wc.conn.write_bytes(data)
-
-        # We don't wait for workers to be ready until they are actually needed.
-        for worker in workers:
-            thread = Thread(target=connect, args=(worker, sources_data))
-            thread.start()
-            connect_threads.append(thread)
+        raise NotImplementedError("parallel build workers")
 
     try:
         result = build_inner(
