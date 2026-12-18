@@ -331,13 +331,7 @@ class TraverserVisitor(NodeVisitor[None]):
             v.accept(self)
 
     def visit_template_str_expr(self, o: TemplateStrExpr, /) -> None:
-        for item in o.items:
-            if isinstance(item, tuple):
-                item[0].accept(self)
-                if item[3] is not None:
-                    item[3].accept(self)
-            else:
-                item.accept(self)
+        raise NotImplementedError('t-strings')
 
     def visit_set_expr(self, o: SetExpr, /) -> None:
         for item in o.items:
