@@ -441,6 +441,19 @@ def nested_bound(self, c: str) -> None:
             self.mstore('bool', 'true', f'@g.{x}.def')
 
 
+def base_bound(self, n: Node) -> None:
+    # class statement n's, in a program where a class was admitted after the class that its
+    # bases name (Gen.basereads, of prep_admit: an import cycle's, #2152): CPython reads the
+    # bases where n runs, and finds a class unbound where the modules' code ran in another order
+    # than the loader read their imports in (a function's import, an import in a branch not
+    # taken). Each name of a compiled class, checked as a read of the class is (class_ready)
+    for b in self.basereads.get(n.s, []):
+        if b.s in self.classes:
+            self.modchk(b)
+            if (b.chk or self.foreign(b.s)) and b.s in self.gflag:
+                self.guard(self.scalar('xor', [Val(self.mload('bool', f'@g.{b.s}.def'), 'bool'), Val('true', 'bool')]), self.unbound(b.s))
+
+
 def gen_hoist_class(self, ci: ClassInfo) -> None:
     # class-body defaults are evaluated once, when the class statement runs, in body order,
     # and shared. Pystachy has no class scope: names bound earlier in the body are rejected.
@@ -1410,6 +1423,7 @@ def gen_stmt_main(self, n: Node) -> None:
                 self.rt("pys_c_bind", "void", [f"ptr @ffi.fp.{xs}", f"ptr @ffi.lib.{xs}", f"ptr @ffi.sym.{xs}"])
         else:
             self.modchk(n)  # (CPython reads its identity decorators before its body runs: Loader.identity_decos)
+            base_bound(self, n)
             self.hoist_class(self.classes[n.s])
         if n.s in self.gflag and (k != "cdefaults" or "." not in n.s[n.s.rfind("$") + 1 :] or local_class(n.s)):
             self.mstore('bool', 'true', f'@g.{n.s}.def')
