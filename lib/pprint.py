@@ -38,9 +38,9 @@ saferepr()
 # "Pystachy port". CPython's PrettyPrinter looks type(object).__repr__ up in a table of its
 # methods. A compiled program has no class objects as values, so the static type of each value
 # selects its method here: isinstance() of a type that rules the value's out is decided as the
-# program compiles, as in lib/copy.py. Dicts, lists, tuples, sets, frozensets, strs and bytes are
-# wrapped as CPython wraps them, at any nesting; every other value is written as its repr()
-# (lib/compatibility.md#pprint).
+# program compiles, as in lib/copy.py. Dicts, lists, tuples, sets, frozensets, strs, bytes and
+# bytearrays are wrapped as CPython wraps them, at any nesting; every other value is written as
+# its repr() (lib/compatibility.md#pprint).
 
 # Pystachy port: no collections, dataclasses, re or types. Their classes are written as their
 # repr(), and _split_spaces() below is the one regex. enum's classes name their members' types
@@ -247,6 +247,12 @@ class PrettyPrinter:
             if isinstance(object, bytes):
                 self._pprint_bytes(object, stream, indent, allowance, context, level + 1)
                 return
+            # Pystachy port: a bytearray, but no subclass, whose __repr__ may be its own:
+            # type(object) is tested as the program runs
+            if isinstance(object, bytearray):
+                if type(object) is bytearray:
+                    self._pprint_bytearray(object, stream, indent, allowance, context, level + 1)
+                    return
             # Pystachy port: a str by type(object), tested as the program runs, and str(object),
             # the same str (isinstance() of a StrEnum member and str does not compile)
             if type(object) is str:
@@ -367,6 +373,13 @@ class PrettyPrinter:
                 delim = '\n' + ' '*indent
         if parens:
             write(')')
+
+    def _pprint_bytearray(self, object: bytearray, stream, indent: int, allowance: int, context: dict[int, int], level: int) -> None:
+        write = stream.write
+        write('bytearray(')
+        self._pprint_bytes(bytes(object), stream, indent + 10,
+                           allowance + 1, context, level + 1)
+        write(')')
 
     def _format_dict_items(self, items, stream, indent: int, allowance: int, context: dict[int, int],
                            level: int) -> None:

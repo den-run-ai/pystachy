@@ -203,8 +203,9 @@ and `underscore_numbers`, on `sys.stdout` or a stream with `write()`
 ([test](../tests/programs/library/lib_pprint.py)).
 
 CPython chooses how to write a value by `type(value).__repr__`. Here the value's static type
-chooses, as in [`copy`](#copy). Dicts, lists, tuples, sets, frozensets, strs and bytes are wrapped as
-CPython wraps them, at any nesting ([strs and bytes](../tests/programs/library/lib_pprint_text.py)),
+chooses, as in [`copy`](#copy). Dicts, lists, tuples, sets, frozensets, strs, bytes and bytearrays are
+wrapped as CPython wraps them, at any nesting ([strs and bytes](../tests/programs/library/lib_pprint_text.py),
+[bytearrays](../tests/programs/library/lib_pprint_bytearray.py)),
 also as members of a union or an optional type. Every other value is written as its `repr()`:
 numbers, `None`, enum members, NamedTuples and objects of classes
 ([test](../tests/programs/library/lib_pprint_values.py)). Selected methods of CPython's
