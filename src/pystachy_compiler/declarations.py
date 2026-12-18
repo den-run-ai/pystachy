@@ -2950,17 +2950,23 @@ def stmts_after(order: list[Node], st: Node) -> list[Node]:
 
 def declares_field(st: Node, me: str, name: str, ms: dict[str, FnInfo], seen: list[str]) -> bool:
     # does statement st declare field name of me as scan_fields reads it: me.name = v, alone,
-    # chained or in a tuple target, me.name: T = v, or me.p = v of a property whose setter does
+    # chained or in a tuple target, me.name: T = v, or me.p = v of a property whose setter does.
+    # seen: the properties whose setters this search has entered, each once (one searched
+    # already declares no name, or the search would have ended), or setters that each store
+    # through the next property twice would double the search at each level
     xs = st.kids[:-1] if st.kind == "assign" else st.kids[:1] if st.kind == "annassign" else []
     for x in xs:
         if attr_named(x, me, name):
             return True
         if x.kind == "attr" and x.kids[0].kind == "name" and x.kids[0].s == me and x.s in ms and ms[x.s].prop and x.s + ".setter" in ms and x.s not in seen:
+            seen.append(x.s)
             g = ms[x.s + ".setter"]
             body: list[Node] = []
             scan_order(g.node.kids[2].kids, body)
-            if len(g.params) > 0 and len([y for y in body if declares_field(y, g.params[0], name, ms, seen + [x.s])]) > 0:
-                return True
+            if len(g.params) > 0:
+                for y in body:
+                    if declares_field(y, g.params[0], name, ms, seen):
+                        return True
     return False
 
 def setter_fields(g: FnInfo, ms: dict[str, FnInfo], owner: str, seen: list[str], out: list[str]) -> None:

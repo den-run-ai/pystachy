@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from src.pystachy_compiler import declarations
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.loader import Loader
 
@@ -38,6 +39,32 @@ def scans(n, **shape):
     return len(calls)
 
 
+def lookahead(n):
+    # self.a = self.b = 1 before a store through nested setters that each store through the next
+    # property twice, and a later annotation of b: the chain's target b looks for that declaration
+    lines = ["class C:", "    def __init__(self) -> None:", "        self.a = self.b = 1",
+             "        self.p0 = 1", "        self.b: int = 2"]
+    for i in range(n):
+        lines += ["    @property", f"    def p{i}(self) -> int:", "        return 0",
+                  f"    @p{i}.setter", f"    def p{i}(self, v: int) -> None:",
+                  f"        self.p{i + 1} = self.p{i + 1} = v" if i + 1 < n else "        pass"]
+    lines += ["c = C()", "print(c.a, c.b)", ""]
+    return "\n".join(lines)
+
+
+def searches(n):
+    calls = []
+    real = declarations.declares_field
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    with patch.object(declarations, "declares_field", counted):
+        Gen().program(Loader([]).program("chain_lookahead.py", lookahead(n)))
+    return len(calls)
+
+
 class ChainScanTests(unittest.TestCase):
     def test_nested_setter_chains_scan_linearly(self):
         # The first target's setter is scanned where the store is declared, not again by the
@@ -58,6 +85,14 @@ class ChainScanTests(unittest.TestCase):
         # once, not once for each target whose setter reaches it.
         small = scans(6, chain="self.p{j} = self.q{j} = v", names=("p", "q"))
         large = scans(12, chain="self.p{j} = self.q{j} = v", names=("p", "q"))
+        self.assertLess(large, small * 3)
+
+
+    def test_declaration_lookahead_searches_each_setter_once(self):
+        # A setter that two stores reach is searched for the later declaration once, not once
+        # for each store: the search doubled at each level.
+        small = searches(6)
+        large = searches(12)
         self.assertLess(large, small * 3)
 
 
