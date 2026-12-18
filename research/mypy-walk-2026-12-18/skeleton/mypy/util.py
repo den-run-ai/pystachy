@@ -41,7 +41,7 @@ T = TypeVar("T")
 
 TYPESHED_DIR: Final = str(importlib_resources.files("mypy") / "typeshed")
 
-ENCODING_RE: Final = re.compile(rb"([ \t\v]*#.*(\r\n?|\n))??[ \t\v]*#.*coding[:=][ \t]*([-\w.]+)")
+ENCODING_RE: Final = re.compile(r"([ \t\v]*#.*(\r\n?|\n))??[ \t\v]*#.*coding[:=][ \t]*([-\w.]+)", re.ASCII)
 
 DEFAULT_SOURCE_OFFSET: Final = 4
 CODE_START: Final = " " * DEFAULT_SOURCE_OFFSET
@@ -124,10 +124,10 @@ def short_type(obj: object) -> str:
 
 def find_python_encoding(text: bytes) -> tuple[str, int]:
     """PEP-263 for detecting Python file encoding"""
-    result = ENCODING_RE.match(text)
+    result = ENCODING_RE.match(text.decode("latin-1"))
     if result:
         line = 2 if result.group(1) else 1
-        encoding = result.group(3).decode("ascii")
+        encoding = result.group(3)
         # Handle some aliases that Python is happy to accept and that are used in the wild.
         if encoding.startswith(("iso-latin-1-", "latin-1-")) or encoding == "iso-latin-1":
             encoding = "latin-1"
