@@ -3016,14 +3016,23 @@ def bytearray_items(self, v: Val) -> Val:
     item = Val(self.rt("pys_dyn_next", "ptr", [f"ptr {it.v}"]), "dyn")
     self.cbr(self.ptr_cmp("==", item, Val("null", "dyn")).v, end, body)
     self.place(body)
-    x = self.dyn_index(item, "TypeError: 'NoneType' object cannot be interpreted as an integer")
-    low = self.num_cmp("<", x, Val("0", "int")).v
-    high = self.num_cmp(">", x, Val("255", "int")).v
-    self.guard(self.scalar("or", [Val(low, "bool"), Val(high, "bool")]), "ValueError: byte must be in range(0, 256)")
+    x = bytearray_byte(self, self.dyn_index(item, "TypeError: 'NoneType' object cannot be interpreted as an integer", True))
     self.list_store(result, x, "append")
     self.br(head)
     self.place(end)
     return result
+
+def bytearray_byte(self, x: Val) -> Val:
+    # int x checked to be a byte (ValueError), as CPython's _getbytevalue checks it: a promoting
+    # int (where the program's ints promote) before it is narrowed, so that one past 64 bits is
+    # out of range too rather than an OverflowError
+    if x.t == BIG:
+        self.guard(self.scalar("xor", [Val(self.big_fits([x]), "bool"), Val("true", "bool")]), "ValueError: byte must be in range(0, 256)")
+        x = self.big_lo(x)
+    low = self.num_cmp("<", x, Val("0", "int")).v
+    high = self.num_cmp(">", x, Val("255", "int")).v
+    self.guard(self.scalar("or", [Val(low, "bool"), Val(high, "bool")]), "ValueError: byte must be in range(0, 256)")
+    return x
 
 def bytearray_bytes(self, items: Val) -> Val:
     # the ints of list[int] items as a new list[int], as CPython's bytearray takes a list's items:
@@ -3039,10 +3048,7 @@ def bytearray_bytes(self, items: Val) -> Val:
     i = self.mload("int", ctr)
     self.cbr(self.num_cmp("<", Val(i, "int"), Val(self.mload("int", items.v), "int")).v, body, end)
     self.place(body)
-    x = self.list_item(items, Val(i, "int"), True)
-    low = self.num_cmp("<", x, Val("0", "int")).v
-    high = self.num_cmp(">", x, Val("255", "int")).v
-    self.guard(self.scalar("or", [Val(low, "bool"), Val(high, "bool")]), "ValueError: byte must be in range(0, 256)")
+    x = bytearray_byte(self, self.list_item(items, Val(i, "int"), True))
     self.list_store(result, x, "append")
     self.mstore("int", self.scalar("add", [Val(i, "int"), Val("1", "int")]), ctr)
     self.br(head)
