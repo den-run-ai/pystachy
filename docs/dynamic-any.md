@@ -1006,7 +1006,9 @@ them (`tests/programs/strings/bytearray_any_slice.py`). A bytearray's `+` and `+
 bytearray, typed or held in `Any`, and a typed `bytes`, and raise CPython's `TypeError` for
 other operands (`tests/programs/strings/bytearray_any_concat.py`). Its `join` and `extend` of an
 `Any` value give CPython's results and its errors, which name the item's or value's type
-(`tests/programs/strings/bytearray_any_join_extend.py`).
+(`tests/programs/strings/bytearray_any_join_extend.py`); `extend` acquires an iterator once and
+takes each item by the index protocol, as CPython does
+(`tests/programs/strings/bytearray_any_extend_iterator.py`).
 
 A call shape records the positional count and keyword names: `2-sep-end` means two
 positional arguments followed by `sep=` and `end=`. Method and callable-field

@@ -258,7 +258,16 @@ class bytearray:
                 it = iter(iterable_of_ints)
             except TypeError:
                 raise TypeError(f"can't extend bytearray with {type(iterable_of_ints).__name__}") from None
-            _append(self, _items(it))
+            # (the items of the iterator just acquired, by next(): a for loop would call its
+            # __iter__() again, which CPython does not)
+            t = bytearray()
+            while True:
+                try:
+                    x = next(it)
+                except StopIteration:
+                    break
+                t.append(_byte(x))
+            _append(self, _bytes(t, 0, t._n))
         else:
             _append(self, _items(iterable_of_ints))
 
@@ -581,6 +590,18 @@ def _ordered(x, op: str) -> bytes:
     if isinstance(x, bytearray):
         return _bytes(x, 0, x._n)
     raise TypeError(f"'{op}' not supported between instances of 'bytearray' and '{type(x).__name__}'")
+
+
+def _byte(x) -> int:
+    # an item of an Any iterable as CPython's _getbytevalue() takes it: an int, else what its
+    # __index__() gives, else CPython's TypeError (append() checks the range)
+    if isinstance(x, bool):
+        return 1 if x else 0
+    if isinstance(x, int):
+        return x
+    if hasattr(x, "__index__"):
+        return x.__index__()
+    raise TypeError(f"'{type(x).__name__}' object cannot be interpreted as an integer")
 
 
 def _items(source) -> bytes:
