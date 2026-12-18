@@ -594,7 +594,8 @@ def gen_while_(self, n: Node) -> None:
         # once): it starts from what holds at each pass (after), without what the first copy
         # read or remembered of its nodes (stmt_main), and gives no other parameter that is
         # None its first value (branch). The body follows either copy, so it starts with what
-        # both leave (meet_copies)
+        # both leave (meet_copies); only the first, where the static types make the second
+        # false (static): its code never goes on to the body
         self.narrow_by(n.kids[0], True)
         first = self.narrowed
         lp.head = l2
@@ -607,10 +608,11 @@ def gen_while_(self, n: Node) -> None:
         self.preadb = []
         self.dmemo = []
         self.branch += 1
+        never = self.static(n.kids[0]) == 0
         self.cbr(self.cond(n.kids[0]), l2, l3)
         self.branch -= 1
         self.narrow_by(n.kids[0], True)
-        self.narrowed = meet_copies(first, self.narrowed)
+        self.narrowed = first if never else meet_copies(first, self.narrowed)
         self.place(l2)
     else:
         self.place(l2)

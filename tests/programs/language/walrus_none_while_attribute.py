@@ -67,7 +67,7 @@ def flag(b: Box, p=None) -> None:
 def subclass(h: Holder, p=None) -> None:
     # an attribute that both copies narrow to a class; the body replaces the object
     n = 0
-    while [print("was", p), (p := n + 1)] and isinstance(h.s, Square) and n < 4:
+    while [print("was", p), (p := n + 1)] and n < 4 and isinstance(h.s, Square):
         print(grow(h.s), h.s.sides)
         n += 1
         if n == 2:

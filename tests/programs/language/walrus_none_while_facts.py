@@ -37,7 +37,7 @@ def leaves(p=None) -> None:
     # a break carries what the body knows past the loop
     y: int | str = 0
     n = 0
-    while not ((y := (p if p is not None else "s")), (p := n + 1)) or n < 5 or not isinstance(y, str):
+    while not [(y := (p if p is not None else "s")), (p := n + 1)] or n < 5 or not isinstance(y, str):
         n += 1
         if n == 2:
             break
