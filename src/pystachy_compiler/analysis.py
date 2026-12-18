@@ -349,7 +349,7 @@ def reads_before(e: Node, x: str, unused: bool) -> int:
                 return 1 if r == 1 else 0
             if (c.kind == "compfor" and no_items(part)) or (c.kind != "compfor" and literal_truth(part) == 0):
                 return 0
-        return 1 if reads_before(e.kids[0], x, False) == 1 else 0
+        return 1 if reads_before(e.kids[0], x, unused) == 1 else 0  # (an unused list's items are unused)
     # do the operands' values stay unused: those of not, and of an unused and, or, tuple or list
     sub = (k == "unary" and e.s == "not") or (unused and k in ["boolop", "tuple", "list"])
     for c in always:

@@ -101,6 +101,29 @@ def unused_generator(p=None) -> None:
     print("unused generator", p)
 
 
+def unused_items(p=None) -> None:
+    # nor do the generator expressions that an unused list holds
+    n = 0
+    while ([(print(p) for j in range(1)) for i in range(1)], (p := n + 1)) and n < 2:
+        n += 1
+    print("unused items", p)
+
+
+def runs_once(p=None) -> None:
+    # a test that a literal makes false runs once, so its read is of None
+    while [print(p), (p := 1)] and False:
+        pass
+    print("runs once", p)
+
+
+def leaves_once(p=None) -> None:
+    # as it does where the body ends in a break and has no continue
+    while [print(p), (p := 2)]:
+        print("body", p)
+        break
+    print("leaves once", p)
+
+
 def consume(x, y):
     return 0
 
@@ -173,6 +196,9 @@ dead_clause()
 generator_filter()
 literal_values()
 unused_generator()
+unused_items()
+runs_once()
+leaves_once()
 star_first()
 closure()
 stays_none()
