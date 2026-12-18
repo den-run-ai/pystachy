@@ -378,7 +378,7 @@ _NONTYPE_CHARS: Final = tuple("!:/<>@%$^?;&~`\\")
 
 
 class SemanticAnalyzer(
-    NodeVisitor[None], SemanticAnalyzerInterface, SemanticAnalyzerPluginInterface, SplittingVisitor
+    NodeVisitor[None], SemanticAnalyzerInterface, SplittingVisitor
 ):
     """Semantically analyze parsed mypy files.
 

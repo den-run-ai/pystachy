@@ -66,7 +66,7 @@ PRIORITY_FALLBACKS: Final = 1
 
 
 @trait
-class SemanticAnalyzerCoreInterface:
+class SemanticAnalyzerCoreInterface(SemanticAnalyzerPluginInterface):
     """A core abstract interface to generic semantic analyzer functionality.
 
     This is implemented by both semantic analyzer passes 2 and 3.
