@@ -99,7 +99,15 @@ typed by their class or the union. An object key may be `None`. Floats, NamedTup
 elements. `hash()` gives CPython's results for ints, floats, `None`, objects with `__hash__`,
 frozensets and tuples and NamedTuples of these; a str's and an object's identity hash differ from CPython's,
 which change from run to run, but are equal for equal strs and for the same object. A union of
-`int`, `float`, `bool` and `str` members hashes as its member does, also as a tuple's item.
+`int`, `float`, `bool` and `str` members hashes as its member does, also as a tuple's item. So
+does a union that holds objects of the program's classes, alone or beside those members
+(`Point | int | str`, also one that may be `None`): `hash()` is the object's class's, as for a
+value of that class ([union](../../tests/programs/classes/union_object_hash.py),
+[tuple items](../../tests/programs/classes/union_object_hash_tuple.py),
+[classes alone](../../tests/programs/classes/union_reference_hash.py)). A union that holds a
+NamedTuple, an exception or a `complex` beside an object, and a tuple of such unions that may
+be `None`, need narrowing first
+([error test](../../tests/errors/classes/union_namedtuple_hash.py)).
 
 `Optional[T]`, `None | T` and `Union[T, None]` are equivalent. Repeated members of
 `Union[...]` collapse: `Union[T, T, None]` is optional and `Union[T]` is `T`.
@@ -128,9 +136,44 @@ The supported `collections.abc` annotations use concrete container types:
 | `Set[T]` | `set[T]`, or an abstract set (below) once the program gives one a frozenset |
 | `Callable[[A, B], R]` | The same `Callable` as `typing` |
 
-These types are invariant: a tuple or string is not a `Sequence` here. `isinstance()` and
+These types are invariant: a string is not a `Sequence` here, and a tuple is one only as a
+call's argument (below). `isinstance()` and
 `issubclass()` with `collections.abc`'s classes answer as CPython's do, by the value's type
-([`collections.abc`](../../lib/compatibility.md#collectionsabc)). A `Sequence[T]` parameter's
+([`collections.abc`](../../lib/compatibility.md#collectionsabc)).
+
+A call may give a `Sequence[T]` parameter (also `Sequence[T] | None`) a tuple of `T`s, of a fixed
+or a run-time length, or a list of objects of a subclass of `T`. The function then compiles
+again for that argument, as a function without annotations does for its argument types, so its
+body reads the argument itself: `tuple(xs)` is the tuple, `isinstance(xs, tuple)` is true and a
+list stays the caller's list
+([tuples](../../tests/programs/generics/sequence_tuple_argument.py),
+[constructors](../../tests/programs/generics/sequence_tuple_constructor.py),
+[subclass lists](../../tests/programs/generics/sequence_subclass_list.py),
+[nested functions](../../tests/programs/generics/sequence_tuple_nested.py)).
+A fixed tuple of objects of different classes converts to a `tuple[T, ...]`, a
+[new object](compatibility.md#functions-and-object-identity). Code that needs the list is a
+compile-time error naming the call: storing the tuple in a field that also holds a list,
+returning it as a `Sequence[T]`, or adding a `T` to a subclass's list
+([stored](../../tests/errors/generics/sequence_tuple_argument_stored.py),
+[returned](../../tests/errors/generics/sequence_tuple_argument_returned.py),
+[appended](../../tests/errors/generics/sequence_subclass_list_append.py),
+[extended](../../tests/errors/generics/sequence_subclass_list_extend.py)).
+Functions, constructors, nested functions and the methods of a class that has no base or
+subclass among the program's classes compile again, also as a bound method's or a `partial`'s
+value ([values](../../tests/programs/generics/sequence_tuple_values.py)). The list only is taken
+by the methods of a class in a hierarchy, static and class methods, generators, operators
+(`v == (1, 2)`), a default other than the empty tuple below, `Union[Sequence[T], None]` and a
+value typed `Callable[[Sequence[T]], R]`
+([overridden](../../tests/errors/generics/sequence_tuple_argument_virtual.py),
+[static](../../tests/errors/generics/sequence_tuple_argument_static.py),
+[`Callable`](../../tests/errors/generics/sequence_tuple_argument_callable.py),
+[default](../../tests/errors/generics/sequence_tuple_argument_default.py),
+[`Union`](../../tests/errors/generics/sequence_tuple_argument_union.py)).
+A call through an [`Any` value](../dynamic-any.md#the-typeddynamic-contract) converts its
+argument to the list, so a tuple raises the annotation's `TypeError` there
+([test](../../tests/deviations/sequence_tuple_argument_any.py)).
+
+A `Sequence[T]` parameter's
 empty tuple default, `= ()`, is an empty list where the function only reads the parameter's
 items: it loops over it, tests membership (last in a chain) or truth, or passes it as the
 iterable that `len()`, `sorted()`, `sum()` and similar builtins read, but never indexes, compares,
@@ -603,7 +646,8 @@ functions with a scalar-union argument (`abs()`, `round()`, `int()`, `float()`, 
 the tag. Each operand and argument is evaluated once, in CPython's order. Unions with a str
 member order, add and call methods by the member too
 ([operations on closed unions](#operations-on-closed-unions)); lists of numeric union items
-also order and sum, as described above. Recursive JSON-shaped types use the
+also order and sum, as described above, and so do lists of a union of numbers, a str, one list
+type and one dict type. Recursive JSON-shaped types use the
 [bounded recursive alias form](#recursive-value-aliases-prototype). Arbitrary `Any`,
 runtime compilation and speculative type assumptions are out of scope.
 Boxing may allocate; this feature expands supported programs and makes no performance
@@ -878,7 +922,8 @@ doc["count"] = 2
 | `for k, x in v.items()`, `keys()`, `values()` | the dict | `AttributeError` |
 | `v.method(...)` | each member whose type has the method | `AttributeError: 'int' object has no attribute 'upper'` |
 | `+ - * / // %`, unary `+ -`, `x += y`, `o[k] *= n` | each pair of types that has the operation | `TypeError: unsupported operand type(s) for +: 'int' and 'str'` |
-| `< <= > >=` | numbers with numbers, strs with strs | `TypeError: '<' not supported between instances of 'str' and 'int'` |
+| `< <= > >=`, `min()`, `max()`, `sorted()` | numbers with numbers, strs with strs, lists with lists (item by item) | `TypeError: '<' not supported between instances of 'str' and 'int'` |
+| `sum()` of such values | the numbers | `TypeError: unsupported operand type(s) for +: 'int' and 'str'` |
 | `x in v`, `x not in v` | list, dict or str | `TypeError: argument of type 'int' is not iterable` |
 | `int(v)`, `float(v)`, `abs(v)`, `round(v)`, `ord(v)`, `chr(v)` | the types the builtin takes | the builtin's `TypeError` |
 
@@ -901,10 +946,11 @@ or a str, raise CPython's error for arguments the selected type does not take.
 
 Narrowing is still needed for:
 
-- the ordering of two values that may both be lists, whose items are the union's;
+- orderings, and `min()`, `max()` and `sorted()` of the union's values, where the union holds
+  two list types, two dict types, or a member that is no number, str, list or dict;
 - `**`, bit operations and shifts;
-- `reversed()`, `str.join()` of a union value, and `sum()`, `min()`, `max()` and
-  `sorted()` of the union's values;
+- `reversed()`, `str.join()` of a union value, and `sum()` of the union's values where no
+  member is a number;
 - `is` where both operands may hold a number or a str (`held is rows` is compiled for a list
   `rows`: a number or str is never that list);
 - methods of unions that hold two list types or two dict types, objects or tuples.
@@ -1072,8 +1118,9 @@ that the tag selects performs it:
 A `None` value raises CPython's `TypeError` there, or is `None`'s own text and truth. A `str`
 member has no arithmetic to select, and members whose results have no union (two differently
 typed tuples from `divmod()`) are rejected: narrow first. So are a method call, an attribute,
-`hash()`, `callable()` where a member's class or one derived from
-it defines `__call__`, and use as a set element, a dict key or in `sorted()`.
+`callable()` where a member's class or one derived from
+it defines `__call__`, and use as a set element, a dict key or in `sorted()`. `hash()` is its
+member's, an object's by its class ([supported types](#supported-types)).
 `is` and `is not` compare such a value with an object, as in `key.fileobj is sock` for a
 `Socket | int` field: the same object or not, and never a number or str. Where both operands
 may hold a number or str, as two `Socket | int` values may, `is` is rejected, because the
@@ -1106,6 +1153,10 @@ class Square:
 shapes: list[Shape] = [Square(2.0), Circle(1.0)]  # Circle defines area() too
 print(sum(s.area() for s in shapes))
 ```
+
+Where a protocol is expected, a conditional expression may give objects of such classes
+(`return Square(2.0) if big else Circle(1.0)` in a function that returns `Shape`): each arm's
+object becomes the protocol's value ([test](../../tests/programs/classes/protocol_ifexp_arms.py)).
 
 A protocol's methods and properties need annotated parameters and results. Calls through the
 protocol pass and return these types for every implementation. A protocol method passes an
@@ -1955,7 +2006,12 @@ as visitors are written (`def accept(self, visitor: RTypeVisitor[T]) -> T`), ret
 an argument whose class derives from `RTypeVisitor[str]`. That is decided before its body
 compiles, so a visitor's methods may call `accept()` again, and a field stored from
 `self.accept(TupleNameVisitor())` takes it too
-([test](../../tests/programs/classes/generic_visitor_postponed.py)). A variable annotated with
+([test](../../tests/programs/classes/generic_visitor_postponed.py)). A local of that method
+annotated with the type variable, `ret: T = visitor.visit_rtuple(self)`, is a `str` there as
+well ([test](../../tests/programs/classes/generic_visitor_local.py),
+[optional and union bindings](../../tests/programs/classes/generic_visitor_local_optional.py)); a visitor whose class
+binds nothing gives such a local no type
+([error test](../../tests/errors/classes/generic_visitor_local_unbound.py)). A variable annotated with
 the base holds any visitor, whose methods then dispatch to every visitor class and need one
 return type ([error test](../../tests/errors/classes/generic_visitor_base_variable.py)). A class
 derives from one specialization of a generic class whose `__init__` binds its type variables,
@@ -2261,7 +2317,9 @@ CPython's class scope does ([scope](../../tests/programs/classes/class_nested_sc
 `Outer.Inner` raises NameError until the outer class statement ends, as CPython's attribute is
 unbound until then ([test](../../tests/programs/classes/class_nested_unbound.py)). Under a
 private name, `__Inner`, the outer class binds `_Outer__Inner`, as CPython mangles it
-([test](../../tests/programs/classes/class_nested_private.py)). It may
+([test](../../tests/programs/classes/class_nested_private.py)). Errors about its objects name it
+`Inner`, as CPython's do, also through `Any` and protocols, while its repr and a property's
+errors give `Outer.Inner` ([test](../../tests/programs/classes/class_nested_names.py)). It may
 nest classes itself, name itself in a quoted annotation, be a dataclass, a `NamedTuple`, an
 enum class or an exception class, and other classes may derive from it
 ([test](../../tests/programs/classes/class_nested.py),

@@ -1,0 +1,8 @@
+sub+mid1+base:s mid2+mid1+base:t
+base:b False False Base
+mid1+base:m True False Mid
+mid2+mid1+base:n True False Mid2
+sub+mid1+base:s True True Sub
+mid2+mid1+base:t True False Sub2
+x 1 True
+[exit 0]

@@ -1105,6 +1105,9 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                     self.bad_ir(fn, b, f"a branch to the landing block {i.b[x]}, which only unwind edges may reach")
             if eh and b.handler != "" and (i.op == "raise" or i.op == "throw" or (not inv and (i.op == "rt" or i.op == "call" or i.op == "icall" or i.op == "init" or i.op == "gen.resume") and self.opfx(i, fn.fa) & FXBIT["R"] != 0)):
                 self.bad_ir(fn, b, f"{i.op} {i.s} may raise, in a block {b.handler} covers, but goes to no landing block")
+            if (i.op == "raise" or i.op == "throw") and (i.k < 0 or i.k > 1 or (i.k == 1 and (not fn.coro or b.handler != ""))):
+                # (finished: a generator's own landing raises out of it, where no handler covers)
+                self.bad_ir(fn, b, f"{i.op} with finished {i.k}, where it is 0, or 1 in a generator outside any handler")
             if i.op == "phi" and j > 0 and b.code[j - 1].op != "phi":
                 self.bad_ir(fn, b, "a phi after other ops")
             if i.op == "rt":

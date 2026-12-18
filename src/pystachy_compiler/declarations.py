@@ -1586,6 +1586,21 @@ def gen_seq_default(self, p: Node, d: Node) -> bool:
     fns = [x for x in READS_ONLY_FNS if not self.bound(x) and x not in params and called_only(d.kids[2], x)]
     return only_reads_items(d.kids[2], p.s, fns)
 
+def gen_seq_ann(self, a: Node) -> bool:
+    # is annotation a Sequence[T], or that | None (Optional[Sequence[T]]), in a string too: the
+    # list[T] it compiles to (ann_base) is then what a call's list is, and a tuple of T's is the
+    # other Sequence[T] that a call may give (builtin_bases.py's seq_parameter)
+    if a.kind == "str":
+        return self.seq_ann(self.parse_expr(a.s))
+    if a.kind == "binop" and a.s == "|":
+        ms = [m for m in self.union_members(a, []) if m.kind != "None"]
+        return len(ms) == 1 and self.seq_ann(ms[0])
+    if a.kind != "index" or (a.kids[0].kind != "name" and a.kids[0].kind != "attr"):
+        return False
+    if self.typing_ref(a.kids[0]) == "Optional":
+        return self.seq_ann(a.kids[1])
+    return self.typing_ref(a.kids[0]) == "Sequence"
+
 def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
     # a function or method. A module-level function with a parameter that has no annotation
     # is a template: a call compiles it, once per list of argument types, for those types
@@ -1858,6 +1873,8 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
             f.ptypes.append("")  # (any type: the def statement evaluates its default, see hoist)
         else:
             f.ptypes.append(self.vtype(p.kids[0]))
+            if is_list(unopt(f.ptypes[-1])) and self.seq_ann(p.kids[0]):
+                f.seqs.append(p.s)  # (see seq_parameter)
     if int(marks[0]) == len(ps) and len(ps) > 0:
         f.posonly = len(f.params)  # def f(a, b, /)
     if (f.export or f.extern) and f.generic:
@@ -3418,6 +3435,8 @@ def gen_guess(self, e: Node, f: FnInfo) -> str:
         return "" if "__call__" not in ms else ms["__call__"].ret if ms["__call__"].bad == "" else "!" + ms["__call__"].bad
     if k == "call" and len(e.kids) == 2 and (self.imported_ref(e.kids[0]) == "os.fspath" or self.imported_ref(e.kids[0]) == "os.path.normcase") and unopt(self.guess(e.kids[1], f)) == "str":
         return "str"  # (a str path is its own file system path, and its own posixpath normcase())
+    if k == "call" and len(e.kids) == 2 and (self.imported_ref(e.kids[0]) == "os.fsdecode" or self.imported_ref(e.kids[0]) == "os.fsencode") and unopt(self.guess(e.kids[1], f)) in ["str", "bytes"]:
+        return "str" if self.imported_ref(e.kids[0]) == "os.fsdecode" else "bytes"
     if k == "call" and e.kids[0].kind == "name":
         c = e.kids[0].s
         if c in ["__pys_mpz_from_int", "__pys_mpz_from_str", "__pys_mpz_binop", "__pys_mpz_unary", "__pys_mpz_shift", "__pys_mpz_pow"] and f.mod == "mpz" and lib_source(f.node.line, self.libdir, "mpz.py"):
@@ -4114,7 +4133,15 @@ def gen_field_lookahead(self, cls: str, name: str) -> None:
         if v.kind == "lambda":
             return  # (a comprehension's fill, or one in a branch that types not known yet decide)
         if s.kind == "call" and s.kids[0].s == "extend" and v.kind == "attr" and v.s == name:
-            continue  # (o.name.extend(o.name) adds items of the type it holds)
+            # (o.name.extend(o.name) adds items of the type it holds; p.name of an object of
+            # another class family, whose field has its type, adds items of that type)
+            vc = ""
+            if hole_receiver(v.kids[0]) and self.typed_now(v.kids[0]):
+                self.fieldbusy[key] = True
+                vc = unopt(self.dry(v.kids[0]))
+                del self.fieldbusy[key]
+            if vc not in self.classes or name not in self.classes[vc].ftypes or "?" in self.classes[vc].ftypes[name] or self.field_root(self.classes[vc], name) is root:
+                continue
         if empty_display(v) or v.kind == "None" or not self.typed_now(v) or self.calls_open(v, {}) or (s.kind == "index" and (not self.typed_now(s.kids[1]) or self.calls_open(s.kids[1], {}))):
             return
         self.fieldbusy[key] = True
@@ -4697,7 +4724,7 @@ def gen_getfield(self, o: Val, p: Val, name: str, plain: bool = False) -> Val:
                         if sub.tag > 0:
                             while len(d.refs) <= sub.tag:
                                 d.refs.append("null")
-                            d.refs[sub.tag] = self.sconst(short(sub.name))
+                            d.refs[sub.tag] = self.sconst(own_name(sub.name))
                     self.consts.append(d)
                     self.fieldnames = True
                 c = self.mload("str", self.maddr("%ptr", "@pys.field.names", tag))

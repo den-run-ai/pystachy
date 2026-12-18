@@ -695,6 +695,8 @@ from src.pystachy_compiler.containers import (
     gen_hash_classes as containers_hash_classes,
     gen_hash_desc as containers_hash_desc,
     gen_hash_kind as containers_hash_kind,
+    gen_hash_items as containers_hash_items,
+    gen_hash_union as containers_hash_union,
     gen_hash_value as containers_hash_value,
     gen_hashable as containers_hashable,
     gen_iter_elem as containers_iter_elem,
@@ -735,6 +737,7 @@ from src.pystachy_compiler.containers import (
     gen_store_key as containers_store_key,
     gen_supdate as containers_supdate,
     gen_to_str as containers_to_str,
+    gen_union_hash as containers_union_hash,
 )
 from src.pystachy_compiler.conversions import (
     gen_num_cast as conversions_num_cast,
@@ -893,6 +896,7 @@ from src.pystachy_compiler.declarations import (
     gen_typing_forms as declarations_typing_forms,
     gen_typing_name as declarations_typing_name,
     gen_typing_ref as declarations_typing_ref,
+    gen_seq_ann as declarations_seq_ann,
     gen_seq_default as declarations_seq_default,
     gen_unalias as declarations_unalias,
     gen_unalias_all as declarations_unalias_all,
@@ -2001,6 +2005,15 @@ class Gen:
         # Program-wide names only: retained by fresh-Gen retries, never speculative layouts.
         self.hierarchies: dict[str, bool] = {}
         self.deferred_hierarchies: dict[str, bool] = {}
+        # the classes that wait for a class that an import cycle's module declares first, their
+        # base or a generic base's type argument, or for a class that waits so, with the name
+        # that reads it in their bases: left out until a use requests them (program.late_chain),
+        # then admitted after it (program.late_classes); prep_admit's, as unsupported is
+        self.latebase: dict[str, Node] = {}
+        # the imported modules' classes whose statements check the classes their bases name
+        # where they run, with those names' nodes (statements' base_bound): all of them, in a
+        # program where prep_admit admitted a class of latebase; prep_admit's too
+        self.basereads: dict[str, list[Node]] = {}
         # admit_named_hierarchies: whether an earlier attempt's admissions failed (then it admits
         # nothing), and whether this pass admitted (the driver then compiles the passes after it
         # as a trial)
@@ -3760,6 +3773,9 @@ class Gen:
 
     def typing_ref(self, n: Node) -> str:
         return declarations_typing_ref(self, n)
+
+    def seq_ann(self, a: Node) -> bool:
+        return declarations_seq_ann(self, a)
 
     def seq_default(self, p: Node, d: Node) -> bool:
         return declarations_seq_default(self, p, d)
@@ -6877,6 +6893,15 @@ class Gen:
 
     def hashable(self, t: str) -> bool:
         return containers_hashable(self, t)
+
+    def hash_union(self, t: str) -> bool:
+        return containers_hash_union(self, t)
+
+    def hash_items(self, t: str) -> bool:
+        return containers_hash_items(self, t)
+
+    def union_hash(self, v: Val) -> Val:
+        return containers_union_hash(self, v)
 
     def dkey(self, k: Val, kt: str) -> Val:
         return containers_dkey(self, k, kt)
