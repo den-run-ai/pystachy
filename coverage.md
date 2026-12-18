@@ -5,28 +5,14 @@ The statements and branches of `src/pystachy_compiler/`, run by CPython; not `ru
 
 | Suite | Runs | Checks | Processes | Time | Statements | Branches |
 |---|---|---|---:|---:|---:|---:|
-| corpus | `tests/run.sh`, JIT and AOT (16 shards) | 11077 passed, 0 failed | 11093 | 8681 s | 93.2% | 89.0% |
-| ffi | `tests/ffi/run.sh`, JIT and AOT | 198 passed, 0 failed; skipped: py_coerce (the CPython-hosted compiler's own locale coercion reaches the program) | 179 | 235 s | 44.6% | 37.2% |
-| cache | `tests/cache.sh` | 99 passed, 0 failed | 53 | 563 s | 30.6% | 21.4% |
-| unit | `tools/test_typed*.py`, `tools/test_function_summaries.py`, the native program cache's, `--emit-ir`'s, the C runtime cache's, `ctypes_schema.py`'s and `source_lines.py`'s | 753 tests, OK | 9 | 111 s | 49.4% | 42.8% |
-| ir | `tools/check_ir.sh`: `pystachy.py`, `runtime.py`, `bench/`, the `tests/ir/` contracts | the IR check and llvm-as accept the IR of 123 programs | 123 | 327 s | 57.4% | 51.3% |
+| corpus | `tests/run.sh`, JIT and AOT (16 shards) | 11077 passed, 0 failed | 11093 | 8744 s | 93.2% | 89.0% |
+| ffi | `tests/ffi/run.sh`, JIT and AOT | 198 passed, 0 failed; skipped: py_coerce (the CPython-hosted compiler's own locale coercion reaches the program) | 179 | 276 s | 44.6% | 37.2% |
+| cache | `tests/cache.sh` | 99 passed, 0 failed | 53 | 548 s | 30.6% | 21.4% |
+| unit | `tools/test_typed*.py`, `tools/test_function_summaries.py`, the native program cache's, `--emit-ir`'s, the C runtime cache's, `ctypes_schema.py`'s and `source_lines.py`'s | 753 tests, OK | 9 | 114 s | 49.4% | 42.8% |
+| ir | `tools/check_ir.sh`: `pystachy.py`, `runtime.py`, `bench/`, the `tests/ir/` contracts | the IR check and llvm-as accept the IR of 123 programs | 123 | 295 s | 57.4% | 51.3% |
 | **all** | | | **11457** | | **95.6%** | **91.8%** |
 
 The other suites run 1727 statements and 1107 branches that the corpus does not.
-
-### Changed since 610280146e97e137899d382802548dbed880f142 (merge base `610280146e97`)
-
-Changed statements: 451 of 463 run (97.4%); their branches: 239 of 256 taken (93.4%).
-
-| File | Statements not run | Branches not taken |
-|---|---|---|
-| `src/pystachy_compiler/builtins.py` | - | 2331->2332 |
-| `src/pystachy_compiler/containers.py` | 1752-1753 | 1728->1733, 1744->1747, 1751->1752 |
-| `src/pystachy_compiler/conversions.py` | - | 560->561 |
-| `src/pystachy_compiler/declarations.py` | 1594, 3258, 3745, 4166, 4168, 4174 | 1593->1594, 3257->3258, 3744->3745, 3958->3962, 4165->4166, 4167->4168, 4173->4174 |
-| `src/pystachy_compiler/dynamic.py` | 6157, 7945 | - |
-| `src/pystachy_compiler/generators.py` | - | 120->exit |
-| `src/pystachy_compiler/program.py` | 2850, 2878 | 2825->2824, 2849->2850, 2877->2878, 3056->3055 |
 
 | Module | Statements | Missed | Statements % | Branches | Missed | Branches % | Total | Corpus alone |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
