@@ -256,15 +256,19 @@ def consider_sys_platform(expr: Expression, platform: str) -> int:
             result = not result
         return ALWAYS_TRUE if result else ALWAYS_FALSE
     elif isinstance(expr, CallExpr):
-        if not isinstance(expr.callee, MemberExpr):
+        callee_expr = expr.callee
+        if not isinstance(callee_expr, MemberExpr):
             return TRUTH_VALUE_UNKNOWN
-        if len(expr.args) != 1 or not isinstance(expr.args[0], StrExpr):
+        if len(expr.args) != 1:
             return TRUTH_VALUE_UNKNOWN
-        if not is_sys_attr(expr.callee.expr, "platform"):
+        arg0_expr = expr.args[0]
+        if not isinstance(arg0_expr, StrExpr):
             return TRUTH_VALUE_UNKNOWN
-        if expr.callee.name != "startswith":
+        if not is_sys_attr(callee_expr.expr, "platform"):
             return TRUTH_VALUE_UNKNOWN
-        if platform.startswith(expr.args[0].value):
+        if callee_expr.name != "startswith":
+            return TRUTH_VALUE_UNKNOWN
+        if platform.startswith(arg0_expr.value):
             return ALWAYS_TRUE
         else:
             return ALWAYS_FALSE
