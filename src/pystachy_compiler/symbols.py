@@ -228,6 +228,7 @@ class ClassInfo:
         self.fnone: dict[str, Node] = {}  # field -> the value of __init__ that gave it its first value, None (Gen.none_field)
         self.fguess: dict[str, bool] = {}  # the fields whose type __init__'s values gave them (not annotations: Gen.join_hint)
         self.fdeferred: dict[str, Node] = {}  # field -> the value of __init__ whose syntax shows no type: its first compiled store types it (FIELDVAR: Gen.deferred_field_store)
+        self.setscans: dict[str, bool] = {}  # the properties whose setters scan_fields has scanned for these fields: a chained target of one is not scanned again
         self.fann: dict[str, bool] = {}  # the fields annotated float, int or str, which hold an int or an enum member too once given one (unions.ann_takes)
         self.slots: list[str] = []  # literal __slots__, including inherited slots
         self.slotlimit = False  # every ordinary base and this class omit an instance dict

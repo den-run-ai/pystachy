@@ -1,4 +1,6 @@
 """A chained assignment through nested property setters scans each setter once (#2191)."""
+import contextlib
+import io
 from pathlib import Path
 import sys
 import unittest
@@ -26,7 +28,7 @@ def setters(n, chain="self.p{j} = self.b{i} = v", names=("p",)):
     return "\n".join(lines)
 
 
-def scans(n, **shape):
+def scans(n, rejected=False, **shape):
     calls = []
     real = Gen.scan_fields
 
@@ -35,7 +37,13 @@ def scans(n, **shape):
         return real(self, *args, **kwargs)
 
     with patch.object(Gen, "scan_fields", counted):
-        Gen().program(Loader([]).program("chain_scans.py", setters(n, **shape)))
+        if rejected:
+            # (the scan comes first; the program's error after it, kept off the test's output)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                with unittest.TestCase().assertRaises(SystemExit):
+                    Gen().program(Loader([]).program("chain_scans.py", setters(n, **shape)))
+        else:
+            Gen().program(Loader([]).program("chain_scans.py", setters(n, **shape)))
     return len(calls)
 
 
@@ -87,6 +95,14 @@ class ChainScanTests(unittest.TestCase):
         large = scans(12, chain="self.p{j} = self.q{j} = v", names=("p", "q"))
         self.assertLess(large, small * 3)
 
+
+    def test_undeclared_setter_fields_scan_linearly(self):
+        # A field the scan of a setter never declares (a tuple target's None item) leaves the
+        # setter with a field to declare: it is still not scanned again for the repeated target.
+        chain = "self.b{i}, self.n{i} = v, None\n        self.p{j} = self.p{j} = v"
+        small = scans(6, rejected=True, chain=chain)
+        large = scans(12, rejected=True, chain=chain)
+        self.assertLess(large, small * 3)
 
     def test_declaration_lookahead_searches_each_setter_once(self):
         # A setter that two stores reach is searched for the later declaration once, not once

@@ -2864,6 +2864,7 @@ def gen_scan_fields(self, ci: ClassInfo, f: FnInfo, body: list[Node], known: dic
                     del self.scanning[ci.name + "." + name]
                     self.scanlater = self.scanlater[:at]
                     self.scanme = self.scanme[:at]
+                ci.setscans[name] = True
                 self.line = st.line
         if k == "assign" and len(st.kids) > 2:
             # self.a = self.b = v (#757): each target, left to right as CPython stores them,
@@ -2890,18 +2891,19 @@ def gen_scan_fields(self, ci: ClassInfo, f: FnInfo, body: list[Node], known: dic
                 if mine and len([i for i in range(len(self.scanlater)) if declares_field(self.scanlater[i], self.scanme[i], y.s, ms, [])]) > 0:
                     continue  # (or to one that runs after the store whose setter this is)
                 if not mine and y.kind == "attr" and self_target(y, f.params[0]) and y.s in ms and ms[y.s].prop and y.s + ".setter" in ms:
-                    # (a property target is left unscanned, as on main, where every field that its
-                    # setter, or a setter that one runs, assigns is declared: a scan would declare
-                    # nothing, and a target repeated in the chain, or a property that two targets'
-                    # setters both assign, would be scanned again at each level of nested setters.
-                    # So is one whose setter assigns a field that such a statement declares: that
-                    # statement types the field)
+                    # (a property target is left unscanned, as on main, where its setter has been
+                    # scanned for this class already, or every field that it, or a setter that one
+                    # runs, assigns is declared: a target repeated in the chain, or a property that
+                    # two targets' setters both assign, would be scanned again at each level of
+                    # nested setters, also where a field they assign is never declared. So is one
+                    # whose setter assigns a field that such a statement declares: that statement
+                    # types the field)
                     owner = ci.origin if ci.origin != "" else ci.name
                     sets: list[str] = []
                     if ms[y.s + ".setter"].cls == owner:
                         setter_fields(ms[y.s + ".setter"], ms, owner, [y.s], sets)
                     undeclared = [n for n in sets if n not in ci.ftypes]
-                    if len(undeclared) == 0 or len([n for n in undeclared if len([x for x in later if declares_field(x, f.params[0], n, ms, [])]) > 0 or len([i for i in range(len(self.scanlater)) if declares_field(self.scanlater[i], self.scanme[i], n, ms, [])]) > 0]) > 0:
+                    if y.s in ci.setscans or len(undeclared) == 0 or len([n for n in undeclared if len([x for x in later if declares_field(x, f.params[0], n, ms, [])]) > 0 or len([i for i in range(len(self.scanlater)) if declares_field(self.scanlater[i], self.scanme[i], n, ms, [])]) > 0]) > 0:
                         continue
                 if mine and ek != "":
                     ns = ", ".join(["'" + n + "'" for n in fs[:-1]]) + " and '" + fs[-1] + "'"
