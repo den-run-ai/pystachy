@@ -674,6 +674,22 @@
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     },
     {
+      "case": "tests/programs/numbers/int_for_float_recursive_use.py",
+      "mode": "jit",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/numbers/int_for_float_recursive_use.py:19: error: expected !int in a closed union is not supported (use scalar, list/dict or native class/file types), got float (compiling total(int, int+) for the call at tests/programs/numbers/int_for_float_recursive_use.py:42, which passes an int for the float parameter x: pass a float, as in 1.0 or float(x), to compile it as annotated)",
+      "reason": "An int passed for a float parameter stays a fixed-width int beside float; adding the recursive call's result to it can yield a promoting int, which that closed int | float union cannot hold, as for a location annotated float that is given an int.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/numbers/int_for_float_recursive_use.py",
+      "mode": "aot",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/numbers/int_for_float_recursive_use.py:19: error: expected !int in a closed union is not supported (use scalar, list/dict or native class/file types), got float (compiling total(int, int+) for the call at tests/programs/numbers/int_for_float_recursive_use.py:42, which passes an int for the float parameter x: pass a float, as in 1.0 or float(x), to compile it as annotated)",
+      "reason": "An int passed for a float parameter stays a fixed-width int beside float; adding the recursive call's result to it can yield a promoting int, which that closed int | float union cannot hold, as for a location annotated float that is given an int.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
       "case": "tests/programs/reflection/reflect_asdict_tuple_union.py",
       "mode": "jit",
       "category": "unsupported-storage",
