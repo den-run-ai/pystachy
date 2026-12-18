@@ -35,6 +35,27 @@ import stat
 
 from mypy_extensions import mypyc_attr
 
+
+class StatResult:
+    """Stand-in for the result of a stat call, which is not supported: the mode, size and mtime
+    are put together from the tests of os.path."""
+
+    def __init__(self, path: str, st_mode: int, st_size: int, st_mtime: float) -> None:
+        self.path = path
+        self.st_mode = st_mode
+        self.st_size = st_size
+        self.st_mtime = st_mtime
+
+
+def os_stat(path: str) -> StatResult:
+    if os.path.isdir(path):
+        return StatResult(path, stat.S_IFDIR | 0o755, os.path.getsize(path), os.path.getmtime(path))
+    if os.path.isfile(path):
+        return StatResult(path, stat.S_IFREG | 0o644, os.path.getsize(path), os.path.getmtime(path))
+    if os.path.exists(path):
+        return StatResult(path, 0o644, os.path.getsize(path), os.path.getmtime(path))
+    raise FileNotFoundError(2, "No such file or directory", path)
+
 from mypy.util import hash_digest
 
 
@@ -51,7 +72,7 @@ class FileSystemCache:
 
     def flush(self) -> None:
         """Start another transaction and empty all caches."""
-        self.stat_or_none_cache: dict[str, os.stat_result | None] = {}
+        self.stat_or_none_cache: dict[str, StatResult | None] = {}
 
         self.listdir_cache: dict[str, list[str]] = {}
         self.listdir_error_cache: dict[str, OSError] = {}
@@ -62,13 +83,13 @@ class FileSystemCache:
         self.hash_cache: dict[str, str] = {}
         self.fake_package_cache: set[str] = set()
 
-    def stat_or_none(self, path: str) -> os.stat_result | None:
+    def stat_or_none(self, path: str) -> StatResult | None:
         if path in self.stat_or_none_cache:
             return self.stat_or_none_cache[path]
 
         st = None
         try:
-            st = os.stat(path)
+            st = os_stat(path)
         except OSError:
             if self.init_under_package_root(path):
                 try:
@@ -136,7 +157,7 @@ class FileSystemCache:
                     ok = True
         return ok
 
-    def _fake_init(self, path: str) -> os.stat_result:
+    def _fake_init(self, path: str) -> StatResult:
         """Prime the cache with a fake __init__.py file.
 
         This makes code that looks for path believe an empty file by
@@ -147,14 +168,8 @@ class FileSystemCache:
         assert basename == "__init__.py", path
         assert not os.path.exists(path), path  # Not cached!
         dirname = os.path.normpath(dirname)
-        st = os.stat(dirname)  # May raise OSError
-        # Get stat result as a list so we can modify it.
-        seq: list[float] = list(st)
-        seq[stat.ST_MODE] = stat.S_IFREG | 0o444
-        seq[stat.ST_INO] = 1
-        seq[stat.ST_NLINK] = 1
-        seq[stat.ST_SIZE] = 0
-        st = os.stat_result(seq)
+        dst = os_stat(dirname)  # May raise OSError
+        st = StatResult(path, stat.S_IFREG | 0o444, 0, dst.st_mtime)
         # Make listdir() and read() also pretend this file exists.
         self.fake_package_cache.add(dirname)
         return st
@@ -299,7 +314,7 @@ class FileSystemCache:
         s2 = self.stat_or_none(f2)
         if s1 is None or s2 is None:
             return False
-        return os.path.samestat(s1, s2)
+        return os.path.samefile(s1.path, s2.path)
 
 
 def copy_os_error(e: OSError) -> OSError:

@@ -147,7 +147,7 @@ from mypy import errorcodes as codes
 from mypy.config_parser import get_config_module_names, parse_mypy_comments
 from mypy.fixup import NodeFixer
 from mypy.freetree import free_tree
-from mypy.fscache import FileSystemCache
+from mypy.fscache import FileSystemCache, StatResult
 from mypy.known_modules import get_known_modules, reset_known_modules_cache
 from mypy.messages import best_matches, pretty_seq
 from mypy.metastore import FilesystemMetadataStore, MetadataStore, SqliteMetadataStore
@@ -1125,7 +1125,7 @@ class BuildManager:
         shadow_file = self.shadow_equivalence_map.get(path)
         return shadow_file if shadow_file else path
 
-    def get_stat(self, path: str) -> os.stat_result | None:
+    def get_stat(self, path: str) -> StatResult | None:
         return self.fscache.stat_or_none(self.maybe_swap_for_shadow_path(path))
 
     def getmtime(self, path: str) -> int:
