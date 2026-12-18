@@ -1,0 +1,39 @@
+('', '/a/b') ('', 'a') ('', '') ('', 'c:/x') ('', '//host/share/x')
+'' True
+[('', 'a'), ('', '/b')]
+['/a/b/c', '/a/b/d'] '/a/b'
+['/a/b/c', '/a/b'] '/a/b'
+['/a/b', '/a/bc'] '/a'
+['/', '/'] '/'
+['/a', '/b'] '/'
+['a/b', 'a/b/c'] 'a/b'
+['a', 'b'] ''
+['', ''] ''
+[''] ''
+['a/./b', 'a/b/./c'] 'a/b'
+['a//b/', 'a/b//c'] 'a/b'
+['/a/../b', '/a/../c'] '/a/..'
+['//a//b', '/a/b/c'] '/a/b'
+['é/ü', 'é/ü/x'] 'é/ü'
+['é/ü', 'é/u'] 'é'
+['abc'] 'abc'
+['/x/y/', '/x/y'] '/x/y'
+['./a', 'a'] 'a'
+['a/b/c', 'a/b/c', 'a/b'] 'a/b'
+['a/b', 'a/c', 'a/b/d'] 'a'
+['..', '../a'] '..'
+['/.', '/a'] '/'
+['a/b', 'a/b'] 'a/b'
+['a/b/c', 'a'] 'a'
+['///', '/'] '/'
+'/usr' 'a' '/usr/l'
+'/a/b' '/a/b/'
+ValueError: commonpath() arg is an empty sequence
+ValueError: Can't mix absolute and relative paths
+ValueError: Can't mix absolute and relative paths
+ValueError: Can't mix absolute and relative paths
+x
+TypeError: expected str, bytes or os.PathLike object, not NoneType
+''
+/a/b ['/a/b/c', '/a/b']
+[exit 0]
