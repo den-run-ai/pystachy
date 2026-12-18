@@ -58,6 +58,20 @@
       "issue": "https://github.com/den-run-ai/pystachy/issues/118"
     },
     {
+      "case": "tests/programs/inference/field_late_generic_ann_read.py",
+      "mode": "jit",
+      "diagnostic": "tests/programs/inference/field_late_generic_ann_read.py:26: error: 'P' object has no attribute 'q' (compiling P.put_q(Q-1) for the call at tests/programs/inference/field_late_generic_ann_read.py:33)",
+      "reason": "A field that only a method other than __init__ assigns is declared only for a class of a module that does not opt into dynamic Any; under the opt-in its store is rejected, as on main.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/118"
+    },
+    {
+      "case": "tests/programs/inference/field_late_generic_ann_read.py",
+      "mode": "aot",
+      "diagnostic": "tests/programs/inference/field_late_generic_ann_read.py:26: error: 'P' object has no attribute 'q' (compiling P.put_q(Q-1) for the call at tests/programs/inference/field_late_generic_ann_read.py:33)",
+      "reason": "A field that only a method other than __init__ assigns is declared only for a class of a module that does not opt into dynamic Any; under the opt-in its store is rejected, as on main.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/118"
+    },
+    {
       "case": "tests/programs/inference/field_late_helper_unrun.py",
       "mode": "jit",
       "diagnostic": "tests/programs/inference/field_late_helper_unrun.py:31: error: 'Q' object has no attribute 'm' (compiling Q.later() for the call at tests/programs/inference/field_late_helper_unrun.py:37)",

@@ -9,7 +9,7 @@ their table entry with the object, as a Callable's call calls its code with its 
 calls through the interface use (iface_finish): an implementation needs only what is called.
 """
 from __future__ import annotations
-from src.pystachy_compiler.diagnostics import where
+from src.pystachy_compiler.diagnostics import Unmade, where
 from src.pystachy_compiler.ir import Data, Ins, Val
 from src.pystachy_compiler.names import own_name, short
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
@@ -266,6 +266,8 @@ def gen_iface_of(self, c: str, ts: list[str]) -> str:
     key = c + "[" + ",".join(ts) + "]"
     if key in self.ifmade:
         return self.ifmade[key]
+    if self.lazyspec:
+        raise Unmade()  # (a late store's annotation: gen_late_fields, before any of it is recorded)
     self.fact_read("ifspecs")
     if key not in self.ifspecs:
         self.ifspecs[key] = [f"{c}-i{len(self.ifspecs) + 1}", c] + ts

@@ -3918,7 +3918,9 @@ def gen_field_early(self, root: ClassInfo, name: str) -> str:
         if (m.generic and len(spec) == 0) or m.bad != "" or m.ll in self.compiled or m.node.kind != "def":
             continue
         found: list[Node] = []
-        attr_fills(m.node.kids[2].kids, name, found)
+        # (a late field's annotated store too, whose annotation no class it names was made for:
+        # gen_late_fields)
+        attr_fills(m.node.kids[2].kids, name, found, pending == FIELDVAR and name in root.flate)
         me = m.params[0] if takes_self(m) and len(m.params) > 0 and m.cls not in rel else ""
         if len([i for i in range(1, len(found), 2) if found[i].kind != "None" and not empty_display(found[i]) and not (found[i - 1].kind == "name" and found[i - 1].s == me)]) == 0 or self.unready(m.node.kids[2], m.mod, {}):
             continue

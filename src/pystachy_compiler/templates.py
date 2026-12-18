@@ -499,6 +499,8 @@ def gen_member_spec(self, p: str, m: str) -> str:
     key = m + "@" + p
     if key in self.specdone:
         return self.specdone[key]
+    if self.lazyspec:
+        raise Unmade()  # (as specialize: gen_late_fields)
     t = self.classes[m]
     pc = self.classes[p]
     if not pc.flowed:
