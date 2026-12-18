@@ -2904,8 +2904,11 @@ def gen_slice_change(self, o: Val, bnd: list[str], written: list[Val], v: Val | 
 def bytearray_slice_set(self, x: Val, written: list[Val], v: Val, end: str) -> None:
     # x[lo:hi:st] = v for a bytearray x held in Any (slice_change), every path then to end, as
     # CPython's bytearray_ass_subscript assigns: another bytearray's bytes by the bounds as converted
-    # (written[:3]); any other value, x itself too, copied first and the bounds converted again
-    # (its recursive call, which calls a bound's __index__() a second time: bytearray_rebound)
+    # (written[:3]); any other value, x itself too, copied first (bytearray(v), every byte checked)
+    # and the bounds converted only then again (its recursive call, which calls a bound's
+    # __index__() a second time: bytearray_rebound), so that those calls change no byte assigned
+    if v.t != "dyn" and v.t != BYTEARRAYC:
+        v = self.unwrap(v, "TypeError: cannot convert 'NoneType' object to bytearray")
     other = self.label() if v.t == "dyn" else ""
     if v.t == BYTEARRAYC or v.t == "dyn":
         y = v
@@ -2921,7 +2924,8 @@ def bytearray_slice_set(self, x: Val, written: list[Val], v: Val, end: str) -> N
         self.protocol(x, "_setslice", written[:3] + [y])
         self.br(end)
         self.place(itself)
-        self.protocol(x, "_setslice", bytearray_rebound(self, written) + [y])  # (which copies x's bytes)
+        copied = self.protocol(x, "copy", [])  # (before the bounds' calls, which may change x)
+        self.protocol(x, "_setslice", bytearray_rebound(self, written) + [copied])
         self.br(end)
         if other == "":
             return
@@ -2964,29 +2968,66 @@ def dyn_slice_source(self, v: Val) -> Val:
     return self.dyn_call(self.dyn_dispatcher("slice_source", ["dyn"], "dyn", ""), [v])
 
 def bytearray_slice_value(self, v: Val) -> Val:
-    # v assigned to a slice of a bytearray held in Any, as _setslice takes it, whatever v's type (so
-    # that no program the list's case compiles for fails to compile for this one): a bytearray, a
-    # bytes or a list of ints as it is; a number or a str CPython's TypeError; another value's
-    # items as Any values (dyn_slice_source), each then converted as CPython's bytearray converts
-    # it (bytearray_bytes). An Any value that holds a bytearray is taken by the caller (slice_change)
-    if v.t in [BYTEARRAYC, "bytes", "list[int]"]:
+    # v (not a bytearray) assigned to a slice of a bytearray held in Any, as CPython's
+    # bytearray_ass_subscript copies it before it converts the bounds again (bytearray(v):
+    # PyByteArray_FromObject), whatever v's type (so that no program the list's case compiles for
+    # fails to compile for this one): a bytes as it is; a list of ints copied, each item checked to
+    # be a byte (bytearray_bytes); a number or a str CPython's TypeError; None, or an object of a
+    # class that cannot be iterated, its "cannot convert" TypeError; another value's items one at a
+    # time (bytearray_items). An Any value that holds a bytearray is taken by the caller
+    # (slice_change)
+    if v.t == "bytes":
         return v
+    if v.t == "list[int]":
+        return bytearray_bytes(self, v)
     if v.t in ["int", "bool", "float", "str"]:
         self.raise_("TypeError", self.sconst("can assign only bytes, buffers, or iterables of ints in range(0, 256)"))
         return Val("undef", "list[int]")
+    if v.t == "None" or (v.t in self.classes and "__iter__" not in self.classes[v.t].methods and "__getitem__" not in self.classes[v.t].methods):
+        self.raise_("TypeError", self.sconst(f"cannot convert '{tname(v.t)}' object to bytearray"))
+        return Val("undef", "list[int]")
     if v.t == "dyn":
         self.guard(self.dyn_test(v, ["int", "bool", "float", "str"]), "TypeError: can assign only bytes, buffers, or iterables of ints in range(0, 256)")
-    items = self.as_list(dyn_slice_source(self, v), "")
-    if items.t == "list[int]":
-        return items
-    if items.t != "list[dyn]":
-        items = self.as_list(self.dyn_box(items), "")
-    return bytearray_bytes(self, items)
+        self.guard(self.dyn_test(v, ["None"]), "TypeError: cannot convert 'NoneType' object to bytearray")
+    return bytearray_items(self, v)
+
+def bytearray_items(self, v: Val) -> Val:
+    # the bytes of iterable v as a new list[int], as CPython's bytearray(v) takes them: its items
+    # one at a time, each by its __index__() (TypeError: 'str' object cannot be interpreted as an
+    # integer) and checked to be a byte (ValueError) before the next is asked for. A typed v is
+    # boxed first (which does not resume a generator: dyn_type); one that cannot be an Any value is
+    # made a list first, as dyn_slice_source makes it
+    if v.t != "dyn":
+        if self.dyn_boxable(v.t) != "":
+            if not is_list(v.t):
+                v = self.as_list(v, "slice")
+            if is_list(v.t) and self.dyn_boxable(self.rec_type(elem(v.t))) == "":
+                v = boxed_list_items(self, [v])
+            else:
+                v = self.dyn_fresh(v)
+        v = self.dyn_box(v)
+    it = Val(self.rt("pys_dyn_iter", "ptr", [f"ptr {v.v}"]), "dyniter")  # (as the slice_source dispatcher, no module's code)
+    result = Val(self.rt("pys_list_new", "ptr", ["i64 0"], t="list[int]"), "list[int]")
+    head = self.label()
+    body = self.label()
+    end = self.label()
+    self.br(head)
+    self.place(head)
+    item = Val(self.rt("pys_dyn_next", "ptr", [f"ptr {it.v}"]), "dyn")
+    self.cbr(self.ptr_cmp("==", item, Val("null", "dyn")).v, end, body)
+    self.place(body)
+    x = self.dyn_index(item, "TypeError: 'NoneType' object cannot be interpreted as an integer")
+    low = self.num_cmp("<", x, Val("0", "int")).v
+    high = self.num_cmp(">", x, Val("255", "int")).v
+    self.guard(self.scalar("or", [Val(low, "bool"), Val(high, "bool")]), "ValueError: byte must be in range(0, 256)")
+    self.list_store(result, x, "append")
+    self.br(head)
+    self.place(end)
+    return result
 
 def bytearray_bytes(self, items: Val) -> Val:
-    # the bytes of list[dyn] items as a new list[int], as CPython's bytearray takes an iterable's
-    # items: in order, each by its __index__() (TypeError: 'str' object cannot be interpreted as an
-    # integer) and then checked to be a byte (ValueError), the list's length read again after each
+    # the ints of list[int] items as a new list[int], as CPython's bytearray takes a list's items:
+    # in order, each checked to be a byte (ValueError), the list's length read again after each
     result = Val(self.rt("pys_list_new", "ptr", ["i64 0"], t="list[int]"), "list[int]")
     ctr = self.alloca("int", "")
     self.mstore("int", "0", ctr)
@@ -2998,7 +3039,7 @@ def bytearray_bytes(self, items: Val) -> Val:
     i = self.mload("int", ctr)
     self.cbr(self.num_cmp("<", Val(i, "int"), Val(self.mload("int", items.v), "int")).v, body, end)
     self.place(body)
-    x = self.dyn_index(self.list_item(items, Val(i, "int"), True), "TypeError: 'NoneType' object cannot be interpreted as an integer")
+    x = self.list_item(items, Val(i, "int"), True)
     low = self.num_cmp("<", x, Val("0", "int")).v
     high = self.num_cmp(">", x, Val("255", "int")).v
     self.guard(self.scalar("or", [Val(low, "bool"), Val(high, "bool")]), "ValueError: byte must be in range(0, 256)")

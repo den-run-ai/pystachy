@@ -1482,9 +1482,11 @@ can still need an explicit `list[Any]` destination.
 - A slice of an object through an `Any` value raises `TypeError`: its `__getitem__` would take a
   slice object, which Pystachy does not have (typed code rejects the slice at compile time). A
   slice of a list or a bytearray held in `Any` is read, assigned and deleted as CPython's is: a
-  bytearray's bounds are converted again where it copies the value first (any value but another
-  bytearray), as CPython converts them; assigning to or deleting another value's slice raises
-  `TypeError`.
+  bytearray's bounds are converted again after it copies the value (any value but another
+  bytearray) and checks each item, one at a time, as CPython converts them. An object held in
+  `Any` whose class cannot be iterated raises `TypeError: 'C' object is not iterable` there, where
+  CPython says `cannot convert 'C' object to bytearray`. Assigning to or deleting another value's
+  slice raises `TypeError`.
 
 - A static or class method read through an object or class held in `Any` is its value, as
   CPython's is: a static method's function (`o.sm is C.sm`), a class method bound to the
