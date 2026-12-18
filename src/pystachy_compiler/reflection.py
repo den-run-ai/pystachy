@@ -15,7 +15,7 @@ from src.pystachy_compiler.bigints import converts
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, own_name, short
-from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, EMPTYFS, GLUE, HASATTR, ITERS, NONEVAR, OBJECTC, RANGEC, STANDIN_TYPES, TYPEMODS, is_excname
+from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, EMPTYFS, FIELDVAR, GLUE, HASATTR, ITERS, NONEVAR, OBJECTC, RANGEC, STANDIN_TYPES, TYPEMODS, is_excname
 from src.pystachy_compiler.syntax import Node, mk
 from src.pystachy_compiler.utils import (
     elem,
@@ -1266,7 +1266,7 @@ def gen_refl_getattr(self, args: list[Node], want: str, split: bool = False) -> 
                 self.br(end)
             continue
         if d.t == "" and (h == "n" or lf.c == "None"):
-            cn = "NoneType" if lf.c == "None" else short(lf.c)
+            cn = "NoneType" if lf.c == "None" else own_name(lf.c)
             self.raise_("AttributeError", self.sconst(f"'{cn}' object has no attribute '{a}'"))
             continue
         if d.t == "" and (h == "p" or h == "f"):
@@ -3120,7 +3120,7 @@ def gen_refl_lookup(self, n: Node) -> RText:
         if d.t != "":
             self.mstore('int', '0', r.sel)
         else:
-            cn = "NoneType" if lf.c == "None" else short(lf.c)
+            cn = "NoneType" if lf.c == "None" else own_name(lf.c)
             m = self.rt("pys_str_add", "ptr", [f"ptr {self.sconst(chr(39) + cn + chr(39) + ' object has no attribute ' + chr(39))}", f"ptr {nv.v}"])
             m = self.rt("pys_str_add", "ptr", [f"ptr {m}", f"ptr {self.sconst(chr(39))}"])
             self.raise_("AttributeError", m)
@@ -3187,7 +3187,7 @@ def gen_refl_arm_text(self, r: RText, arm: RArm, conv: str) -> Val:
         q = short(f.cls if f.cls in self.classes else c)
         return Val(self.sconst(f"<bound method {q}.{arm.name} of <class '{self.refl_type_name(c, '__module__')}.{short(c)}'>>"), "str")
     how = self.refl_otext(c, arm.name)
-    cn = "NoneType" if c == "None" else short(c)
+    cn = "NoneType" if c == "None" else own_name(c)
     if how.startswith("="):
         text = how[1:]
         if conv == "repr" and (arm.name == "__module__" or arm.name == "__doc__") and text != "None":
@@ -3237,7 +3237,7 @@ def gen_refl_setattr_runtime(self, args: list[Node]) -> Val:
             self.err("setattr() of a run-time name on a frozen dataclass is not supported (#489)")
         names = self.refl_names(lf.c)
         idx = self.refl_find(lf.c, nv)
-        cn = short(lf.c)
+        cn = own_name(lf.c)
         for j in range(len(names)):
             nm = names[j][0]
             kind = names[j][1]
@@ -3396,6 +3396,7 @@ def gen_copy_clone(self, o: Val) -> Val:
     # none yet, as an assignment gives a binding's object to another (dyn_id_store: copying a
     # null box would let the two objects' crossings into Any make two objects of one value)
     ci = self.classes[o.t]
+    copy_typed(self, ci)
     self.fl_fields(ci)
     y = self.alloc_fixed(o.t)
     self.nn[y.v] = True
@@ -3413,6 +3414,14 @@ def gen_copy_clone(self, o: Val) -> Val:
     for i in sorted(numbox):
         self.copy_share(o, y, numbox[i])
     return y
+
+
+def copy_typed(self, ci: ClassInfo) -> None:
+    # the fields of class ci that no store has typed yet (FIELDVAR) typed before an object's
+    # copy reads them by their types, as a read of one is (deferred_field)
+    for fl in ci.fields:
+        if ci.ftypes[fl] == FIELDVAR:
+            self.deferred_field(ci.name, fl)
 
 
 def gen_copy_share(self, o: Val, y: Val, fl: str) -> None:
@@ -3448,6 +3457,7 @@ def gen_copy_fields(self, y: Val, x: Val, memo: Val) -> None:
     # attribute; an object of __slots__ only gives a dict made first, of its assigned slots in
     # copyreg._slotnames's order (the derived class's first), which y holds
     ci = self.classes[y.t]
+    copy_typed(self, ci)
     fields = [fl for fl in ci.fields if not fl.startswith(" ")]
     hooks = False
     for fl in fields:

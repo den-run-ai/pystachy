@@ -1,0 +1,7 @@
+list 42 [True, True] True
+tuple 42 [True, True] True
+dict values 42 [True, True] True
+dict keys 42 [True, True] True
+set 42 [True, True] True
+frozenset 42 [True, True] True
+[exit 0]

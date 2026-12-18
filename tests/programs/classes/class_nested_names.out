@@ -1,0 +1,12 @@
+10
+'D' object has no attribute 'x'
+10
+'E' object has no attribute 'x'
+unhashable type: 'H'
+2
+'S' object has no attribute 'b' and no __dict__ for setting new attributes
+property 'p' of 'Outer.P' object has no setter
+Can't instantiate abstract class Abs without an implementation for abstract method 'f'
+D Outer.D <class '__main__.Outer.D'>
+<__main__.Outer.D
+[exit 0]

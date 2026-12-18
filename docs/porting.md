@@ -147,17 +147,17 @@ python3 tools/rejection_survey.py --compiler ./pystachy --path upstream/src --js
 compiler is faster. `--path` lists module directories as `PYSTACHY_PATH` does and
 defaults to it. `--max N` bounds the rejections (default 20), `--timeout S` each
 compilation (default 120 seconds), and `--keep DIR` saves the stubbed copy. For a program
-whose `Box.__init__` assigns `self.size = size + "px"`, whose `Box.area()` returns
-`self.size * 2` and whose `total()` adds `"1"` to the sum of a list of `int`s, the report
-is as follows; a last line, not shown, restates the first limit below.
+whose `Box.__init__` assigns `self.size = size + "px"` with an `int` parameter `size`, whose
+`Box.area()` returns `self.size * 2` and whose `total()` adds `"1"` to the sum of a list of
+`int`s, the report is as follows; a last line, not shown, restates the first limit below.
 
 ```text
-1. example.py:3: error: cannot infer the type of field 'size'; annotate it (self.size: T = ...)
-   in Box.__init__
-2. example.py:10: error: unsupported operand type(s) for +: 'int' and 'str' (compiling total(list[int]) for the call at example.py:13)
+1. example.py:10: error: unsupported operand type(s) for +: 'int' and 'str' (compiling total(list[int]) for the call at example.py:13)
    in total
-3. example.py:6: error: 'Box' object has no attribute 'size'
-   in Box.area; may follow from the stub of Box.__init__ (rejection 1)
+2. example.py:3: error: unsupported operand type(s) for +: 'int' and 'str' (compiling Box.__init__() for the type of field 'size' at example.py:6; compiling Box.area() for the call at example.py:13)
+   in Box.__init__; may follow from the stub of total (rejection 1)
+3. example.py:6: error: 'Box' object has no attribute 'size' (compiling Box.area() for the call at example.py:13)
+   in Box.area; may follow from the stub of total (rejection 1), Box.__init__ (rejection 2)
 3 rejections in 4 compilations of example.py. With 3 functions stubbed, the copy compiles.
 ```
 
