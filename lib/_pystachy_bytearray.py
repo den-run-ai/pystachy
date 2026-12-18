@@ -593,20 +593,10 @@ def _ordered(x, op: str) -> bytes:
 
 
 def _byte(x) -> int:
-    # an item of an Any iterable as CPython's _getbytevalue() takes it: an int, else what its
-    # __index__() gives, else CPython's TypeError, and CPython's ValueError outside
-    # range(0, 256), checked before a promoting int past 64 bits narrows to the int returned
-    if isinstance(x, bool):
-        return 1 if x else 0
-    if isinstance(x, int):
-        n = x
-    elif hasattr(x, "__index__"):
-        n = x.__index__()
-    else:
-        raise TypeError(f"'{type(x).__name__}' object cannot be interpreted as an integer")
-    if n < 0 or n > 255:
-        raise ValueError("byte must be in range(0, 256)")
-    return n
+    # an item of an Any iterable as CPython's _getbytevalue() takes it (__pys_ba_byte): an int,
+    # else what the __index__() of its class gives, else CPython's TypeError, and CPython's
+    # ValueError outside range(0, 256), checked before a promoting int past 64 bits is narrowed
+    return __pys_ba_byte(x)
 
 
 def _items(source) -> bytes:

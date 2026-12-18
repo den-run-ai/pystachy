@@ -4,7 +4,7 @@ import os
 from src.pystachy_compiler.builtin_bases import BITER, bfamily
 from src.pystachy_compiler.utils import clsof, is_union, umembers
 from src.pystachy_compiler.diagnostics import int_lists
-from src.pystachy_compiler.dynamic import enum_class_derives
+from src.pystachy_compiler.dynamic import bytearray_byte, enum_class_derives
 from src.pystachy_compiler.class_values import ISSUB_ARG1, ISSUB_ARG2, class_tuple_isinst, enum_meta, enum_meta_value, issub_nonnull, issub_nullable
 from src.pystachy_compiler.frames import IterArg, Reduce
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname
@@ -3096,11 +3096,19 @@ def gen_ba_prim(self, name: str, args: list[Node]) -> Val:
     # src[lo:lo + n], which may overlap; __pys_ba_same(a, i, b, j, n), whether a[i:i + n] is
     # b[j:j + n]; __pys_ba_find_byte(b, x, lo, hi) and __pys_ba_find(b, sub, lo, hi), the first
     # index of byte x or of sub's bytes in b[lo:hi], or -1. An index outside the bytes raises
-    # IndexError
+    # IndexError. __pys_ba_byte(x), an Any value x as CPython's _getbytevalue() takes it, as a
+    # bytearray store through Any converts it (dyn_index: the __index__() of x's class, a bool
+    # result as its int, another result's TypeError; then bytearray_byte's ValueError outside
+    # range(0, 256), checked before a promoting int past 64 bits is narrowed)
     ops = {"__pys_ba_new": "str_new", "__pys_ba_get": "byte", "__pys_ba_put": "str_put", "__pys_ba_copy": "copy",
-           "__pys_ba_same": "same", "__pys_ba_find_byte": "find_byte", "__pys_ba_find": "find_sub"}
+           "__pys_ba_same": "same", "__pys_ba_find_byte": "find_byte", "__pys_ba_find": "find_sub", "__pys_ba_byte": ""}
     if self.curfn.mod != BYTEARRAYS or name not in ops or len([a for a in args if a.kind == "kw" or a.kind == "starred" or a.kind == "dstar"]) > 0:
         self.err(f"name '{name}' is not defined")
+    if name == "__pys_ba_byte":
+        if len(args) != 1:
+            self.err(f"name '{name}' is not defined")
+        x = self.dyn_box(self.expr(args[0], ""))
+        return bytearray_byte(self, self.dyn_index(x, "TypeError: 'NoneType' object cannot be interpreted as an integer", True))
     vals: list[Val] = []
     for a in args:
         v = self.expr(a, "")
