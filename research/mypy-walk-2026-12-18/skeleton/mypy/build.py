@@ -5027,7 +5027,7 @@ def transitive_dep_hash(scc: SCC, graph: Graph) -> bytes:
     if len(mod_ids) == 1:
         # Fast path: State.dependencies is already deduped and never contains
         # self.id, so we can skip the dedupe set and the self-membership check.
-        (only_id,) = mod_ids
+        only_id = next(iter(mod_ids))
         st = graph[only_id]
         priorities = st.priorities
         all_direct_deps = sorted(
