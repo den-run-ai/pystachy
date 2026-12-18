@@ -636,8 +636,12 @@ its landing block (immediate `finished`), clear the value it yielded last and ev
 past the promise up to `coro.size` (LLVM's spills and the slots kept there), addressed from the
 handle. Destroying one that has not finished (`gen.drop`) goes through `coro.release`, which
 clears the same words, then `coro.cleanup`. Wasm-TIR clears its frame words at the same points,
-and its `gen.drop` resumes the generator at position 0, which releases its frame. The iterators
-of `lib/_pystachy_iterators.py` likewise drop their list, tuple, str, dict or set once exhausted.
+and its `gen.drop` resumes the generator at position 0, which releases its frame. Nor does it
+keep the value it returned: CPython gives that only to the `StopIteration` of the step that
+finished it, so the consumer of that step clears the promise's return words (`gen_forget`), after
+reading them where that value is a `yield from`'s or that of `close()` of a generator in `Any`.
+The iterators of `lib/_pystachy_iterators.py` likewise drop their list, tuple, str, dict or set
+once exhausted.
 
 `close()` resumes a generator suspended where closing it runs its code with the `close()`
 command, under which its landing block leaves what it raises for `close()` (`pys_gen_unraisable`
