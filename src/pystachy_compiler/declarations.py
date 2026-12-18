@@ -2880,6 +2880,8 @@ def gen_scan_fields(self, ci: ClassInfo, f: FnInfo, body: list[Node], known: dic
             later = stmts_after(order, st)
             for y in st.kids[:-1]:
                 mine = y.kind == "attr" and self_target(y, f.params[0]) and y.s in fs
+                if y is st.kids[0] and y.kind == "attr" and y.kids[0].kind == "name" and y.kids[0].s == f.params[0]:
+                    continue  # (declared above, or its setter scanned there: once, or nested setters would double the scans at each level)
                 if mine and y.s in ci.ftypes or y.kind == "name":
                     continue
                 if mine and len([x for x in later if declares_field(x, f.params[0], y.s, ms, [])]) > 0:
