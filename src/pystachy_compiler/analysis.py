@@ -222,18 +222,26 @@ def walrus_names(e: Node, out: dict[str, bool]) -> None:
 def reads_before(e: Node, x: str) -> int:
     # as expression e runs: 1 where it may read variable x before a := of x has run, 2 where a
     # := of x always runs before any read of it, else 0. A := in an operand that may not run
-    # (of and, or, a conditional expression or a chained comparison, or inside a comprehension)
-    # binds nothing for the reads after that operand. A lambda's body runs later
+    # (of and, or or a chained comparison, or inside a comprehension) binds nothing for the
+    # reads after that operand; a conditional expression binds x where both its arms do. A
+    # lambda's body runs later
     k = e.kind
     if k == "name":
         return 1 if e.s == x else 0
     if k == "walrus" and e.s == x:
         return 1 if reads_before(e.kids[0], x) == 1 else 2
+    if k == "ifexp":
+        r = reads_before(e.kids[0], x)
+        if r != 0:
+            return r
+        a = reads_before(e.kids[1], x)
+        b = reads_before(e.kids[2], x)
+        return 1 if a == 1 or b == 1 else 2 if a == 2 and b == 2 else 0
     always = e.kids  # (the operands that always run, in the order they do; then the others)
     maybe: list[Node] = []
     if k == "lambda":
         always = [p.kids[1] for p in e.kids[0].kids]
-    elif k == "boolop" or k == "ifexp":
+    elif k == "boolop":
         always = e.kids[:1]
         maybe = e.kids[1:]
     elif k == "cmp":

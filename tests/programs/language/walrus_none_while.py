@@ -50,6 +50,13 @@ def cleared(p=None) -> None:
     print("cleared", p)
 
 
+def both_arms(p=None) -> None:
+    n = 0
+    while [(p := None) if n % 2 else (p := None), print(p), (p := n + 1)] and n < 2:
+        n += 1
+    print("both arms", p)
+
+
 def closure(p=None) -> None:
     n = 0
     while (p := n + 1) and (lambda: p)() < 3:
@@ -103,6 +110,7 @@ condition_first()
 with_else()
 display()
 cleared()
+both_arms()
 closure()
 stays_none()
 narrowed()
