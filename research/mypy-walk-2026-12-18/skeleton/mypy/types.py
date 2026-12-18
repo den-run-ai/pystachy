@@ -3689,6 +3689,7 @@ class TypeType(ProperType):
                 )
                 assert isinstance(made, ProperType)
                 return made
+        assert isinstance(item, ProperType)
         return TypeType(item, line=line, column=column, is_type_form=is_type_form)  # type: ignore[arg-type]
 
     def accept(self, visitor: TypeVisitor[T]) -> T:
