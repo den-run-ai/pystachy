@@ -790,11 +790,14 @@ def gen_fl_stmt(self, fl: Flow, n: Node) -> None:
         self.fl_stmts(fl, n.kids[2].kids)
         fl.join(then, mark)
     elif k == "while" or k == "for":
-        self.fl_expr(fl, n.kids[0] if k == "while" else n.kids[1])
+        if k == "for":
+            self.fl_expr(fl, n.kids[1])  # (evaluated once, before the body runs)
         dels: dict[str, bool] = {}
         deleted(n.kids[2 if k == "for" else 1].kids, dels)
         for nm in dels:
             fl.drop(nm)  # (a del in the body may run before a read in the next pass)
+        if k == "while":
+            self.fl_expr(fl, n.kids[0])  # (evaluated before each pass, so after the body's del)
         mark = len(fl.log)
         btrue = fl.btrue
         bjoin = fl.bjoin
@@ -821,6 +824,10 @@ def gen_fl_stmt(self, fl: Flow, n: Node) -> None:
         fl.bwas = bwas
         fl.bnew = bnew
         fl.unb = unb
+        if k == "while":
+            for nm in dels:
+                fl.drop(nm)  # (a break may follow the body's del of a name that the test's := bound)
+            mark = len(fl.log)
         if n.kids[-1].s == "else":
             # (after the loop only what was assigned before it is surely assigned, less what
             # the else block unbinds: the loop is left at its end or, from a break, in a state
