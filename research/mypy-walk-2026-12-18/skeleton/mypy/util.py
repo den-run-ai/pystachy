@@ -11,7 +11,7 @@ import shutil
 import sys
 import time
 from collections.abc import Callable, Container, Iterable, Sequence, Sized
-from importlib import resources as importlib_resources
+
 from typing import IO, Any, Final, Literal, TypeVar
 
 from mypy_extensions import i64
@@ -39,7 +39,7 @@ except ImportError:
 
 T = TypeVar("T")
 
-TYPESHED_DIR: Final = str(importlib_resources.files("mypy") / "typeshed")
+TYPESHED_DIR: Final = os.path.join(os.path.dirname(__file__), "typeshed")
 
 ENCODING_RE: Final = re.compile(r"([ \t\v]*#.*(\r\n?|\n))??[ \t\v]*#.*coding[:=][ \t]*([-\w.]+)", re.ASCII)
 
