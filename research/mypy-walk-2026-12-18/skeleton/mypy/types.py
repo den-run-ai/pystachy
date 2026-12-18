@@ -3682,11 +3682,13 @@ class TypeType(ProperType):
             pass
         else:
             if isinstance(item, UnionType):
-                return UnionType.make_union(
+                made = UnionType.make_union(
                     [TypeType.make_normalized(union_item) for union_item in item.items],
                     line=line,
                     column=column,
                 )
+                assert isinstance(made, ProperType)
+                return made
         return TypeType(item, line=line, column=column, is_type_form=is_type_form)  # type: ignore[arg-type]
 
     def accept(self, visitor: TypeVisitor[T]) -> T:
