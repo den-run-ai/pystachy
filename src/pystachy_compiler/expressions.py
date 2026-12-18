@@ -304,16 +304,18 @@ def gen_narrow_by(self, test: Node, truth: bool) -> dict[str, str]:
 def gen_forget(self, body: list[Node], tgt: Node) -> dict[str, str]:
     # a loop: what it binds (in body, and its target tgt) may be None on its later passes, and
     # after it; a copy of the state after it is returned. (An attribute's fact does not outlast
-    # the loop's start: its body runs again after what it does: unions.py's path_void.)
+    # the loop's start: its body runs again after what it does: unions.py's path_void.) A def or
+    # class statement binds its name too, and so does a := in the target (for d[(x := v)] in ...)
     self.path_void()
     if len(self.narrowed) > 0:
         names: dict[str, bool] = {}
         collect(body, names)
-        deleted(body, names)
+        deleted(body, names, True)
         tn: list[str] = []
         names_in(tgt, tn)
         for nm in tn:
             names[nm] = True
+        walrus_names(tgt, names)
         self.narrowed = dict(self.narrowed)
         for nm in names:
             if nm in self.narrowed:
@@ -4264,7 +4266,9 @@ def gen_listcomp(self, n: Node, want: str, mode: str = "", into: str = "", arg: 
     self.lcs.append(res)
     self.lct.append(elem(want) if is_list(want) and kind == "list" and "?" not in want else want if is_dict(want) and kind == "dict" and "?" not in want else selem(want) if is_set(want) and kind != "list" and kind != "dict" and "?" not in want else "")
     self.lcsoft.append(resultsoft)
-    pre = self.narrowed  # (its variables are its own: the loop binds no outer local, but by :=)
+    # (its variables are its own: the loop binds no outer local, but by :=. A copy: what the loop
+    # learns of its variables goes to the dict it has, which is this one where it holds no fact)
+    pre = dict(self.narrowed)
     share = self.compshare
     self.compshare = {}
     own: list[str] = []
