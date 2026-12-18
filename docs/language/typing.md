@@ -377,7 +377,12 @@ these, or a string, which is not evaluated and may name what is not bound yet. A
 statement has not run raises `NameError`, as `isinstance()`'s does
 ([test](../../tests/programs/inference/typing_cast_target.py)). What would run the program's
 code or raise is rejected: a variable or a call as `T`, a string inside a `|`, the wrong
-number of arguments for one of typing's generics. The arguments are positional.
+number of arguments for one of typing's generics, and what CPython 3.13 takes as no type
+argument: a special form without a subscript (`List[Optional]`), `Final[...]` or `ClassVar[...]`
+inside another form. Subscripts of typing's other names (`TypeGuard[int]`,
+`Generator[int, None, None]`) are supported quoted only
+([forms](../../tests/programs/inference/typing_cast_forms.py),
+[error](../../tests/errors/inference/typing_cast_final_arity.py)). The arguments are positional.
 
 ### Recursive value aliases (prototype)
 

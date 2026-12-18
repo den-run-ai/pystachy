@@ -2890,12 +2890,17 @@ def gen_reverse_val(self, r: Val, name: str) -> str:
 
 CASTBUILTINS = "int float bool str bytes list dict set frozenset tuple type object complex bytearray range".split()
 # typing's generics that take one argument, and two: CPython raises TypeError for another number
-CASTONE = "Optional List Set FrozenSet Sequence MutableSequence Iterable Iterator Collection Deque Type AbstractSet MutableSet Reversible Container".split()
+CASTONE = "Optional List Set FrozenSet Sequence MutableSequence Iterable Iterator Collection Deque Type AbstractSet MutableSet Reversible Container Final ClassVar".split()
 CASTTWO = "Dict Mapping MutableMapping DefaultDict OrderedDict Callable".split()
+# typing's names that are no type argument of typing's generics, nor a member of a union, where
+# CPython checks that each is a type (TypeError)
+CASTBARE = "ClassVar Final Union Optional Concatenate TypeGuard TypeIs Unpack Required NotRequired ReadOnly Literal Annotated Generic Protocol TYPE_CHECKING".split()
 CASTUSE = "typing.cast() is only supported with a type as its first argument: a class, a builtin type, typing's names, their subscripts and '|' of them, or a string"
 
-def cast_form(self, n: Node) -> str:
+def cast_form(self, n: Node, arg: bool = False) -> str:
     # why Pystachy does not compile n, typing.cast()'s first argument or a part of it, or "".
+    # With arg, n is an argument of one of typing's generics or a member of a union, which
+    # CPython checks is a type (CASTBARE, and Final[...] and ClassVar[...], are none).
     # CPython builds it when the call runs, before it reads the value: the names of types that
     # are bound there, their subscripts and their unions, which run none of the program's code.
     # A string is not evaluated (Loader.qcast keeps the type it spells as its kid)
@@ -2917,13 +2922,14 @@ def cast_form(self, n: Node) -> str:
             return ""
         t = self.typing_name(s)
         if t != "" and not t.startswith("!"):
-            return ""
+            return f"typing.{t} is no type argument: CPython raises TypeError where typing.cast() builds it" if arg and t in CASTBARE else ""
         if s in self.tmpl or s in self.unsupported:
             return f"typing.cast() to class {short(s)}, which Pystachy does not compile as a class of one layout, is only supported quoted: cast(\"{short(s)}\", v)"
         return f"{CASTUSE} (not '{short(s)}')"
     if k == "attr":
-        if self.typing_attr(n) != "":
-            return ""
+        t = self.typing_attr(n)
+        if t != "":
+            return f"typing.{t} is no type argument: CPython raises TypeError where typing.cast() builds it" if arg and t in CASTBARE else ""
         t = self.ann(n)
         return "" if not t.startswith("!") else f"{CASTUSE} ({t[1:]})"
     if k == "index" and (n.kids[0].kind == "name" or n.kids[0].kind == "attr"):
@@ -2933,12 +2939,38 @@ def cast_form(self, n: Node) -> str:
         if tn == "Literal":
             return "" if all([is_const(x) or x.kind == "None" for x in xs]) else f"{CASTUSE} (Literal[...] of what is no constant)"
         builtin = b.kind == "name" and b.s in ["list", "dict", "set", "frozenset", "tuple", "type"] and not self.bound(b.s) and self.imported(b.s) == ""
-        if builtin or tn != "":
-            if (tn in CASTONE and len(xs) != 1) or (tn in CASTTWO and len(xs) != 2):
-                return f"typing.{tn}[...] takes {'one argument' if tn in CASTONE else 'two arguments'}: CPython raises TypeError where typing.cast() builds it"
+        if builtin:
+            # (a builtin's subscript checks nothing: list[int, str] and tuple[..., int] are built)
             for x in xs:
                 for y in x.kids if x.kind == "list" else [x]:
                     why = "" if y.kind == "ellipsis" else cast_form(self, y)
+                    if why != "":
+                        return why
+            return ""
+        if tn != "":
+            # one of typing's generics, which checks the number of its arguments and that each is
+            # a type: only those whose rules are known here are built unquoted
+            raises = "CPython raises TypeError where typing.cast() builds it"
+            if (tn in CASTONE and len(xs) != 1) or (tn in CASTTWO and len(xs) != 2):
+                return f"typing.{tn}[...] takes {'one argument' if tn in CASTONE else 'two arguments'}: {raises}"
+            if tn == "Annotated":
+                # (a type and metadata, which is any value: constants run no code)
+                if len(xs) < 2:
+                    return f"typing.Annotated[...] takes a type and metadata: {raises}"
+                if not all([is_const(x) or x.kind == "None" for x in xs[1:]]):
+                    return f"{CASTUSE} (Annotated[...] metadata that is no constant)"
+                return cast_form(self, xs[0], True)
+            if tn not in CASTONE and tn not in CASTTWO and tn != "Tuple" and tn != "Union":
+                return f"typing.cast() to typing.{tn}[...] is only supported quoted, as CPython may raise TypeError where typing.cast() builds it: cast(\"{tn}[...]\", v)"
+            if tn == "Union" and len(xs) == 0:
+                return f"typing.Union[()] has no types: {raises}"
+            if arg and (tn == "Final" or tn == "ClassVar"):
+                return f"typing.{tn}[...] is no type argument: {raises}"
+            for i in range(len(xs)):
+                # (CPython 3.13 checks each argument but Callable's first: no special form bare,
+                # no Final[...] or ClassVar[...]; ... and a list of types are taken anywhere)
+                for y in xs[i].kids if xs[i].kind == "list" else [xs[i]]:
+                    why = "" if y.kind == "ellipsis" else cast_form(self, y, xs[i].kind != "list" and not (tn == "Callable" and i == 0))
                     if why != "":
                         return why
             return ""
@@ -2950,7 +2982,7 @@ def cast_form(self, n: Node) -> str:
         for x in n.kids:
             if x.kind == "str":
                 return "a string in a union raises TypeError where typing.cast() builds it: quote the whole type"
-            why = cast_form(self, x)
+            why = cast_form(self, x, True)
             if why != "":
                 return why
         return ""
