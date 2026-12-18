@@ -1,0 +1,17 @@
+arg c//d
+b a a/b c/d
+d b'e'
+arg x/y
+TypeError basename() takes 1 positional argument but 2 were given
+arg x/y
+TypeError dirname() takes 1 positional argument but 2 were given
+arg .
+arg .
+TypeError samefile() takes 2 positional arguments but 3 were given
+arg d
+TypeError _fscodec.<locals>.fsdecode() takes 1 positional argument but 2 were given
+arg e
+TypeError _fscodec.<locals>.fsencode() takes 1 positional argument but 2 were given
+read
+TypeError basename() takes 1 positional argument but 2 were given
+[exit 0]

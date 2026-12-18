@@ -1,0 +1,21 @@
+index
+mul bytearray(b'zzz')
+index
+rmul bytearray(b'zzz')
+mul int bytearray(b'zz')
+rmul int bytearray(b'zz')
+rmul true bytearray(b'z')
+mul neg bytearray(b'')
+str TypeError can't multiply sequence by non-int of type 'bytearray'
+list TypeError can't multiply sequence by non-int of type 'bytearray'
+itself TypeError can't multiply sequence by non-int of type 'bytearray'
+float TypeError can't multiply sequence by non-int of type 'float'
+none TypeError can't multiply sequence by non-int of type 'NoneType'
+mul float TypeError can't multiply sequence by non-int of type 'float'
+mul str TypeError can't multiply sequence by non-int of type 'str'
+mul R R.__rmul__
+index
+imul bytearray(b'ababab')
+R.__rmul__
+bytearray(b'abab') bytearray(b'') bytearray(b'') bytearray(b'Zbabab') bytearray(b'ab') True
+[exit 0]

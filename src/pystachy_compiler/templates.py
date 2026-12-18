@@ -1,14 +1,15 @@
 """Templates component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
 from src.pystachy_compiler.analysis import local_names, nonlocal_decls, read_names
-from src.pystachy_compiler.builtin_bases import bparameter
+from src.pystachy_compiler.builtin_bases import bparameter, seq_parameter
 from src.pystachy_compiler.diagnostics import int_lists, shown, where
 from src.pystachy_compiler.dynamic import comparison_aliases, comparison_properties, comparison_rebinds, comparison_reserve_fields
 from src.pystachy_compiler.generators import fresh_yield_context
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo, method_alias
-from src.pystachy_compiler.names import retoken, short
+from src.pystachy_compiler.names import own_name, retoken, short
 from src.pystachy_compiler.specs import (
     BIG,
+    FIELDVAR,
     SPECIAL,
     SPECSHOW,
     TEMPLATE_BYTES,
@@ -248,6 +249,11 @@ def gen_specialize(self, c: str, ts: list[str], given: dict[str, str], named: bo
         key += "".join([f";{x}={retoken(s.tvars[x], name, '@')}" for x in self.tparams.get(c, [])])
         key += "".join([f";{x}={lit_key(lits[x])}" for x in init.params if x in lits])  # (its __init__ reads them)
         key += f";base={p}" if p != "" else ""
+        deferred = any(s.ftypes[x] == FIELDVAR for x in s.fields)
+        if deferred:
+            # (a field whose type the __init__ instance for these argument types decides,
+            # deferred_field_store: not the same layout as another call's)
+            key += ";args=" + ",".join(recorded)
         if key in t.specs:
             del self.classes[name]
             self.nts.pop(name, False)
@@ -278,6 +284,8 @@ def gen_specialize(self, c: str, ts: list[str], given: dict[str, str], named: bo
             for x in self.tparams[c]:
                 shown_ts.extend([typestr(y) for y in targs(s.tvars[x])] if x in self.tvtuples else [typestr(s.tvars[x])])
         SPECSHOW[name] = f"{short(c)}[{', '.join(shown_ts)}]"
+        if deferred and c not in self.tparams:
+            SPECSHOW[name] = f"{short(c)}({args})"  # (named, as its key, by its arguments' types)
         if len(lits) > 0:
             # (one of a class that specializes on literals: its arguments, or their types)
             shown_args: list[str] = []
@@ -467,7 +475,7 @@ def gen_new_tag(self, s: ClassInfo) -> None:
         if d.kind == "fieldnames":
             while len(d.refs) <= s.tag:
                 d.refs.append("null")
-            d.refs[s.tag] = self.sconst(short(s.name))
+            d.refs[s.tag] = self.sconst(own_name(s.name))
 
 
 def cls_shared(t: ClassInfo, g: FnInfo) -> None:
@@ -1243,6 +1251,7 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
     g.dtypes = f.dtypes
     g.sentinels = f.sentinels
     g.sentann = f.sentann
+    g.seqs = f.seqs
     g.uflags = f.uflags
     g.mod = f.mod
     g.tvnames = f.tvnames
@@ -1257,6 +1266,8 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
         # body runs, so that a recursive call knows it: tv_bound)
         g.ret = self.tv_bound(f, ts)
         g.infer = g.ret == ""
+        if g.ret != "":
+            g.tvars[f.tvret] = g.ret  # (a local annotated with it too, ret: T = visitor.visit(self): fn_typevar)
     g.rctx = "" if yield_context else want
     g.rsoft = resultsoft and want != ""
     g.rlocals = locals if want != "" else []
@@ -1277,7 +1288,7 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
         missing = {a: self.classes[cmpfields].ftypes[a] for a in self.classes[cmpfields].ftypes if a not in actual.ftypes and a not in actual.methods}
         if g.cmprebind == "":
             comparison_missing(g.node.kids[2], comparison_aliases(g.node.kids[2], f.params[1]), missing)
-    late = [j for j in range(len(ts)) if j < len(f.ptypes) and ((f.ptypes[j] in ANNTYPES and ts[j] != f.ptypes[j] and ann_takes(self, f.ptypes[j], ts[j])) or bparameter(self, f, j, ts[j]))]
+    late = [j for j in range(len(ts)) if j < len(f.ptypes) and ((f.ptypes[j] in ANNTYPES and ts[j] != f.ptypes[j] and ann_takes(self, f.ptypes[j], ts[j])) or bparameter(self, f, j, ts[j]) or seq_parameter(self, f, j, ts[j]))]
     if len(late) > 0 and cmpfields == "":
         # an int for a float parameter, an enum member for an int or str one, or a list/dict
         # subclass for its container annotation (see ann_param): in
@@ -1316,6 +1327,8 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
     if len(nums) > 0 and cmpfields == "":
         why += f", which passes an int for the float parameter {' and '.join(nums)}: pass a float, as in 1.0 or float(x), to compile it as annotated"
     for j in late if cmpfields == "" else []:
+        if seq_parameter(self, f, j, ts[j]):
+            why += f", which passes a {typestr(ts[j]) if size <= 256 else 'tuple'} for the Sequence parameter {f.params[j]}: pass a {typestr(unopt(f.ptypes[j]))} to compile it as annotated"
         if f.ptypes[j] in ANNTYPES and f.ptypes[j] != "float":
             # (an enum member for an int or str parameter: ann_param)
             why += f", which passes a member of {short(ts[j]) if ts[j] in self.classes else typestr(ts[j])} for the {f.ptypes[j]} parameter {f.params[j]}: pass its .value to compile it as annotated"

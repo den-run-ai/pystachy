@@ -1,4 +1,4 @@
-# error: cannot infer the type of field 'extra'
+# error: unsupported operand type(s) for +: 'int' and 'str' (compiling Sub.__init__(int)
 # A failed subclass factory body must not fall back to constructing Base.
 class Base:
     def __init__(self, x):

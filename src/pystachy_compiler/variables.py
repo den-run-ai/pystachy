@@ -27,11 +27,11 @@ from src.pystachy_compiler.analysis import (
     walrus_values,
 )
 from src.pystachy_compiler.diagnostics import FILES, LINES, MODDUNDERS, Rejoin, dynamic_program, where
-from src.pystachy_compiler.dynamic import XCMP, boxed_list_items, comparison_record_write, comparison_storage_key
+from src.pystachy_compiler.dynamic import DYN, XCMP, boxed_list_items, bytearray_byte, comparison_record_write, comparison_storage_key, dyn_number, number_type, written_bound
 from src.pystachy_compiler.frames import Frame, IterArg
 from src.pystachy_compiler.ir import Blk, Ins, Val, tmpname, one_num
 from src.pystachy_compiler.symbols import Closure, FnInfo
-from src.pystachy_compiler.names import ENUMCLASSES, local_class, owner, short
+from src.pystachy_compiler.names import ENUMCLASSES, local_class, own_name, owner, short
 from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, INERT_DECOS, NONEVAR, NONE_ITEM, OPTTYPES, PYBUILTINS, RANGEC, RANGES, UNSUPPORTED, is_excname
 from src.pystachy_compiler.syntax import NOKIDS, Node, comp_names, made_var, mk, name_targets, starred_target
 from src.pystachy_compiler.unions import global_fact
@@ -2559,7 +2559,7 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
         # has already run; evaluate the target and raise at the actual store.
         o = self.expr(t.kids[0], "")
         if not self.frozen_store(o, t.kids[1].s):
-            self.raise_("AttributeError", self.sconst(f"'{short(o.t)}' object has no attribute '{t.kids[1].s}'"))
+            self.raise_("AttributeError", self.sconst(f"'{own_name(o.t)}' object has no attribute '{t.kids[1].s}'"))
         return
     if starred_target(t):
         self.star_assign(t, v)
@@ -2598,7 +2598,7 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
                         if not self.frozen_store(lf.v, t.s):
                             if not self.classes[lf.c].slotlimit:
                                 self.err(f"type {typestr(o.t)} has no attribute '{t.s}'")
-                            self.raise_("AttributeError", self.sconst(f"'{short(lf.c)}' object has no attribute '{t.s}' and no __dict__ for setting new attributes"))
+                            self.raise_("AttributeError", self.sconst(f"'{own_name(lf.c)}' object has no attribute '{t.s}' and no __dict__ for setting new attributes"))
                     elif self.curfn.cmprebind != "" and actual != v.t and ((is_list(actual) and is_list(v.t)) or (is_dict(actual) and is_dict(v.t)) or (is_set(actual) and is_set(v.t))):
                         # A runtime-selected typed boundary must not suppress
                         # a valid store through another member of this union.
@@ -2636,7 +2636,12 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
                     comparison_record_write(self, t.s, ty)
                     raise Rejoin()
         self.glue_field(o, t.s)
+        self.deferred_field_store(o, t.s, v)
         self.none_field_store(o, t.s, v)
+        if v.t == DYN and o.t in self.classes and t.s in self.classes[o.t].ftypes and self.classes[o.t].ftypes[t.s] != DYN and t.s in self.field_root(self.classes[o.t], t.s).fdeferred:
+            # (a dynamic value for a field that an earlier store typed, which only a method of its
+            # class makes dynamic from the start: dyn_fields; as before deferred fields, an error)
+            self.err(f"cannot infer the type of field '{t.s}': a store typed it {typestr(self.classes[o.t].ftypes[t.s])}, and this one assigns it a dynamic value; annotate it (self.{t.s}: Any = ...)")
         p = self.field(o, t.s, True)
         self.frozen(o.t, t.s)
         if not self.frozen_store(o, t.s):
@@ -2716,7 +2721,7 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
         written: list[Val] = []
         o = self.slice_target(t, bnd, "TypeError: 'NoneType' object does not support item assignment", None, None, written)
         if len(written) > 0:
-            self.protocol(o, "_setslice", written + [v])
+            self.slice_change(o, bnd, written, v)  # (a bytearray's, or an Any value's by its box)
         else:
             self.slice_store(o, bnd, v)
     elif (k == "tuple" or k == "list") and v.t == "dyn" and not starred_target(t):
@@ -2800,6 +2805,8 @@ def gen_slice_target(self, t: Node, bnd: list[str], nosub: str, raw: list[str] |
         if values is not None:
             values.extend(dvs)
         operation = 0 if "subscriptable" in nosub else 2 if "deletion" in nosub else 1
+        if written is not None and operation > 0 and BYTEARRAYC in self.classes:
+            return dyn_bytearray_slice(self, o, bnd, dvs, written, operation)
         self.rt("pys_dyn_list_check", "void", [f"ptr {o.v}", f"i64 {operation}"])
         self.slice_dyn(bnd, dvs)
         return o
@@ -2830,10 +2837,277 @@ def gen_slice_target(self, t: Node, bnd: list[str], nosub: str, raw: list[str] |
     self.err(f"'{tname(o.t)}' object does not support item {what}")
     return o
 
+def dyn_bytearray_slice(self, o: Val, bnd: list[str], dvs: list[Val], written: list[Val], operation: int) -> Val:
+    # the bounds dvs of a slice of Any value o that is assigned to or deleted, in a program that has
+    # bytearrays (slice_target): a bytearray's as written, converted as CPython's PySlice_Unpack
+    # converts them (the step first, then start and stop: written_bound), into written; a list's as
+    # before (pys_dyn_list_check, slice_dyn), into bnd. written[3] is the test of o's box, by which
+    # slice_change stores or deletes, and written[4:] are the bounds as evaluated; the other kind's
+    # bounds are values it does not read
+    isba = self.dyn_test(o, [BYTEARRAYC])
+    ba = self.label()
+    lst = self.label()
+    end = self.label()
+    self.cbr(isba, ba, lst)
+    self.place(ba)
+    st = written_bound(self, dvs[2], False)
+    lo = written_bound(self, dvs[0], True)
+    hi = written_bound(self, dvs[1], True)
+    fromba = self.cur
+    self.br(end)
+    self.place(lst)
+    self.rt("pys_dyn_list_check", "void", [f"ptr {o.v}", f"i64 {operation}"])
+    self.slice_dyn(bnd, dvs)
+    fromlst = self.cur
+    self.br(end)
+    self.place(end)
+    for w in [lo, hi, st]:
+        pw = Ins("phi", "opt[int]", "")
+        self.incoming(pw, w.v, fromba)
+        self.incoming(pw, "null", fromlst)
+        written.append(Val(self.phi(pw), "opt[int]"))
+    for j in range(3):
+        pb = Ins("phi", "int", "")
+        self.incoming(pb, "1" if j == 2 else "0", fromba)  # (a step of 1, which slice_check passes)
+        self.incoming(pb, bnd[j], fromlst)
+        bnd[j] = self.phi(pb)
+    written.append(Val(isba, "bool"))
+    written.extend(dvs)  # (as evaluated, which a bytearray's store converts again: bytearray_slice_set)
+    return o
+
+def gen_slice_change(self, o: Val, bnd: list[str], written: list[Val], v: Val | None) -> None:
+    # o[lo:hi:st] = v, or del o[lo:hi:st] where v is None, once slice_target has evaluated o and the
+    # bounds (written, as a bytearray's methods take them): a bytearray's _setslice or _delslice; an
+    # Any o's by its box's type (written[3]: dyn_bytearray_slice), a list's store or deletion else
+    if len(written) == 3:
+        if v is None:
+            self.protocol(o, "_delslice", written)
+        else:
+            self.protocol(o, "_setslice", written + [v])
+        return
+    ba = self.label()
+    lst = self.label()
+    end = self.label()
+    self.cbr(written[3].v, ba, lst)
+    self.place(ba)
+    x = self.dyn_payload(o, BYTEARRAYC)
+    if v is None:
+        self.protocol(x, "_delslice", written[:3])
+        if not self.term:
+            self.br(end)
+    else:
+        bytearray_slice_set(self, x, written, v, end)
+    self.place(lst)
+    if v is None:
+        self.rt("pys_dyn_list_del_slice", "void", [f"ptr {o.v}", f"i64 {bnd[0]}", f"i64 {bnd[1]}", f"i64 {bnd[2]}"])
+    else:
+        self.slice_store(o, bnd, v)
+    if not self.term:
+        self.br(end)
+    self.place(end)
+
+def bytearray_slice_set(self, x: Val, written: list[Val], v: Val, end: str) -> None:
+    # x[lo:hi:st] = v for a bytearray x held in Any (slice_change), every path then to end, as
+    # CPython's bytearray_ass_subscript assigns: another bytearray's bytes by the bounds as converted
+    # (written[:3]); any other value, x itself too, copied first (bytearray(v), every byte checked)
+    # and the bounds converted only then again (its recursive call, which calls a bound's
+    # __index__() a second time: bytearray_rebound), so that those calls change no byte assigned
+    if v.t != "dyn" and v.t != BYTEARRAYC:
+        v = self.unwrap(v, "TypeError: cannot convert 'NoneType' object to bytearray")
+    other = self.label() if v.t == "dyn" else ""
+    if v.t == BYTEARRAYC or v.t == "dyn":
+        y = v
+        if v.t == "dyn":
+            held = self.label()
+            self.cbr(self.dyn_test(v, [BYTEARRAYC]), held, other)
+            self.place(held)
+            y = self.dyn_payload(v, BYTEARRAYC)
+        direct = self.label()
+        itself = self.label()
+        self.cbr(self.ptr_cmp("==", y, x).v, itself, direct)
+        self.place(direct)
+        self.protocol(x, "_setslice", written[:3] + [y])
+        self.br(end)
+        self.place(itself)
+        copied = self.protocol(x, "copy", [])  # (before the bounds' calls, which may change x)
+        self.protocol(x, "_setslice", bytearray_rebound(self, written) + [copied])
+        self.br(end)
+        if other == "":
+            return
+        self.place(other)
+    items = bytearray_slice_value(self, v)
+    if not self.term:
+        self.protocol(x, "_setslice", bytearray_rebound(self, written) + [items])
+    if not self.term:
+        self.br(end)
+
+def bytearray_rebound(self, written: list[Val]) -> list[Val]:
+    # the bounds of a bytearray's slice converted again from their values as evaluated (written[4:],
+    # dyn_bytearray_slice), in CPython's order: the step, then start and stop
+    st = written_bound(self, written[6], False)
+    lo = written_bound(self, written[4], True)
+    hi = written_bound(self, written[5], True)
+    return [lo, hi, st]
+
 def gen_slice_check(self, step: str) -> None:
     # a slice's step that is 0 raises CPython's ValueError, here before code that would run later
     if step.startswith("%") or step == "0":
         self.guard(self.num_cmp('==', Val(step, "int"), Val('0', "int")).v, "ValueError: slice step cannot be zero")
+
+def dyn_slice_source(self, v: Val) -> Val:
+    # v assigned to a slice of an Any value: its items, as an Any value's list (the slice_source
+    # dispatcher's), each boxed as it is
+    v = self.unwrap(v, "TypeError: must assign iterable to extended slice")
+    if self.dyn_boxable(v.t) != "":
+        if v.t == "bytes":
+            v = Val(self.rt("pys_bytes_list", "ptr", [f"ptr {v.v}"]), "list[int]")
+        elif not is_list(v.t):
+            v = self.as_list(v, "slice")
+        # Copy source slots, boxing each supported item with its own layout.
+        # An unsupported item still fails only when the source actually holds one.
+        if is_list(v.t) and self.dyn_boxable(self.rec_type(elem(v.t))) == "":
+            v = boxed_list_items(self, [v])
+        else:
+            v = self.dyn_fresh(v)
+    v = self.dyn_box(v)
+    return self.dyn_call(self.dyn_dispatcher("slice_source", ["dyn"], "dyn", ""), [v])
+
+def bytearray_slice_value(self, v: Val) -> Val:
+    # v (not a bytearray) assigned to a slice of a bytearray held in Any, as CPython's
+    # bytearray_ass_subscript copies it before it converts the bounds again (bytearray(v):
+    # PyByteArray_FromObject), whatever v's type (so that no program the list's case compiles for
+    # fails to compile for this one): a bytes as it is; a list of ints, or one of items a box can
+    # hold, read item by item, each checked to be a byte (bytearray_bytes); a str or a number, as
+    # CPython's PyNumber_Check takes one (an object of a class with __index__, __int__ or
+    # __float__ too, also one that can be iterated: number_type), CPython's TypeError; None, or an
+    # object of a class that cannot be iterated, its "cannot convert" TypeError; another value's
+    # items one at a time (bytearray_items). An Any value that holds a bytearray is taken by the
+    # caller (slice_change)
+    if v.t == "bytes":
+        return v
+    if v.t == "list[int]" or (is_list(v.t) and self.dyn_boxable(v.t) != "" and self.dyn_boxable(self.rec_type(elem(v.t))) == ""):
+        return bytearray_bytes(self, v)  # (a list no box can hold as it is: read as it changes)
+    if v.t == "str" or number_type(self, v.t):
+        self.raise_("TypeError", self.sconst("can assign only bytes, buffers, or iterables of ints in range(0, 256)"))
+        return Val("undef", "list[int]")
+    if v.t == "None" or (v.t in self.classes and "__iter__" not in self.classes[v.t].methods and "__getitem__" not in self.classes[v.t].methods):
+        self.raise_("TypeError", self.sconst(f"cannot convert '{tname(v.t)}' object to bytearray"))
+        return Val("undef", "list[int]")
+    if is_union(v.t) and self.dyn_boxable(v.t) == "":
+        v = self.dyn_box(v)  # (a union's value by its member, as an Any value's: below)
+    if v.t == "dyn":
+        self.guard(self.dyn_test(v, ["str"]), "TypeError: can assign only bytes, buffers, or iterables of ints in range(0, 256)")
+        self.guard(dyn_number(self, v), "TypeError: can assign only bytes, buffers, or iterables of ints in range(0, 256)")
+        self.guard(self.dyn_test(v, ["None"]), "TypeError: cannot convert 'NoneType' object to bytearray")
+    return bytearray_items(self, v)
+
+def bytearray_items(self, v: Val) -> Val:
+    # the bytes of iterable v as a new list[int], as CPython's bytearray(v) takes them: its items
+    # one at a time, each by its __index__() (TypeError: 'str' object cannot be interpreted as an
+    # integer) and checked to be a byte (ValueError) before the next is asked for. A typed v is
+    # boxed first (which does not resume a generator: dyn_type); a dict or a set that cannot be an
+    # Any value read from itself as it changes (bytearray_walk); another value that cannot be one
+    # made a list first, as dyn_slice_source makes it (a dict's or a set's whose keys no box can
+    # hold as well, its size checked before each next item, as CPython's iterator checks it)
+    if v.t != "dyn" and self.dyn_boxable(v.t) != "" and (is_dict(v.t) or is_set(v.t)) and self.dyn_boxable(self.rec_type(targs(v.t)[0] if is_dict(v.t) else selem(v.t))) == "":
+        return bytearray_walk(self, v)
+    sized = Val("", "")
+    if v.t != "dyn":
+        if self.dyn_boxable(v.t) != "":
+            if is_dict(v.t) or is_set(v.t):
+                sized = v
+            if not is_list(v.t):
+                v = self.as_list(v, "slice")
+            if is_list(v.t) and self.dyn_boxable(self.rec_type(elem(v.t))) == "":
+                v = boxed_list_items(self, [v])
+            else:
+                v = self.dyn_fresh(v)
+        v = self.dyn_box(v)
+    it = Val(self.rt("pys_dyn_iter", "ptr", [f"ptr {v.v}"]), "dyniter")  # (as the slice_source dispatcher, no module's code)
+    result = Val(self.rt("pys_list_new", "ptr", ["i64 0"], t="list[int]"), "list[int]")
+    size = self.mload("int", sized.v) if sized.v != "" else ""
+    head = self.label()
+    body = self.label()
+    end = self.label()
+    self.br(head)
+    self.place(head)
+    if sized.v != "":
+        # (an item's __index__() that added to or removed from the dict or set: CPython's
+        # RuntimeError, at the next item it asks for)
+        changed = self.num_cmp("!=", Val(self.mload("int", sized.v), "int"), Val(size, "int")).v
+        self.guard(changed, "RuntimeError: dictionary changed size during iteration" if is_dict(sized.t) else "RuntimeError: Set changed size during iteration")
+    item = Val(self.rt("pys_dyn_next", "ptr", [f"ptr {it.v}"]), "dyn")
+    self.cbr(self.ptr_cmp("==", item, Val("null", "dyn")).v, end, body)
+    self.place(body)
+    x = bytearray_byte(self, self.dyn_index(item, "TypeError: 'NoneType' object cannot be interpreted as an integer", True))
+    self.list_store(result, x, "append")
+    self.br(head)
+    self.place(end)
+    return result
+
+def bytearray_walk(self, v: Val) -> Val:
+    # the bytes of dict v's keys or set v's elements as a new list[int], read as CPython's
+    # iterators read them (dict_keyiterator, set_iterator: lib/_pystachy_iterators.py): entry by
+    # entry from v as it is then, its size checked before each (RuntimeError), and no more of a
+    # dict's keys than it had ("dictionary keys changed during iteration"); each boxed and
+    # converted as bytearray_items converts an item, which may change v
+    result = Val(self.rt("pys_list_new", "ptr", ["i64 0"], t="list[int]"), "list[int]")
+    used = self.mload("int", v.v)
+    at = self.alloca("int", "")
+    self.mstore("int", "0", at)
+    count = self.alloca("int", "")
+    self.mstore("int", "0", count)
+    head = self.label()
+    body = self.label()
+    end = self.label()
+    self.br(head)
+    self.place(head)
+    changed = self.num_cmp("!=", Val(self.mload("int", v.v), "int"), Val(used, "int")).v
+    self.guard(changed, "RuntimeError: dictionary changed size during iteration" if is_dict(v.t) else "RuntimeError: Set changed size during iteration")
+    a = self.mload("int", at)
+    if is_dict(v.t):
+        j = self.rt("pys_dict_next", "i64", [f"ptr {v.v}", f"i64 {a}", f"i64 {used}", "i64 -1"])
+    else:
+        j = self.rt("pys_set_next", "i64", [f"ptr {v.v}", f"i64 {a}", f"i64 {used}"])
+    self.cbr(self.num_cmp("<", Val(j, "int"), Val("0", "int")).v, end, body)
+    self.place(body)
+    if is_dict(v.t):
+        c = self.mload("int", count)
+        self.guard(self.num_cmp(">=", Val(c, "int"), Val(used, "int")).v, "RuntimeError: dictionary keys changed during iteration")
+        self.mstore("int", self.scalar("add", [Val(c, "int"), Val("1", "int")]), count)
+    self.mstore("int", self.scalar("add", [Val(j, "int"), Val("1", "int")]), at)
+    key = self.dict_key(v, j) if is_dict(v.t) else self.set_value(v, j)
+    x = bytearray_byte(self, self.dyn_index(self.dyn_box(key), "TypeError: 'NoneType' object cannot be interpreted as an integer", True))
+    self.list_store(result, x, "append")
+    self.br(head)
+    self.place(end)
+    return result
+
+def bytearray_bytes(self, items: Val) -> Val:
+    # the bytes of list items as a new list[int], as CPython's bytearray takes a list's items: in
+    # order, each read only when it is converted (an int as it is, any other item boxed and
+    # converted by its __index__(), which may change the list) and checked to be a byte
+    # (ValueError), the list's length read again after each
+    result = Val(self.rt("pys_list_new", "ptr", ["i64 0"], t="list[int]"), "list[int]")
+    ctr = self.alloca("int", "")
+    self.mstore("int", "0", ctr)
+    head = self.label()
+    body = self.label()
+    end = self.label()
+    self.br(head)
+    self.place(head)
+    i = self.mload("int", ctr)
+    self.cbr(self.num_cmp("<", Val(i, "int"), Val(self.mload("int", items.v), "int")).v, body, end)
+    self.place(body)
+    item = self.list_item(items, Val(i, "int"), True)
+    if item.t != "int" and item.t != BIG:
+        item = self.dyn_index(self.dyn_box(item), "TypeError: 'NoneType' object cannot be interpreted as an integer", True)
+    x = bytearray_byte(self, item)
+    self.list_store(result, x, "append")
+    self.mstore("int", self.scalar("add", [Val(i, "int"), Val("1", "int")]), ctr)
+    self.br(head)
+    self.place(end)
+    return result
 
 def gen_slice_store(self, o: Val, bnd: list[str], v: Val) -> None:
     # o[lo:hi:st] = v for list o and its slice's bounds bnd (slice_target): v's items, taken as
@@ -2844,20 +3118,7 @@ def gen_slice_store(self, o: Val, bnd: list[str], v: Val) -> None:
         o = self.dyn_box(o)  # use checked slice replacement for an Any iterable
     if o.t == "dyn":
         self.slice_check(st)
-        v = self.unwrap(v, "TypeError: must assign iterable to extended slice")
-        if self.dyn_boxable(v.t) != "":
-            if v.t == "bytes":
-                v = Val(self.rt("pys_bytes_list", "ptr", [f"ptr {v.v}"]), "list[int]")
-            elif not is_list(v.t):
-                v = self.as_list(v, "slice")
-            # Copy source slots, boxing each supported item with its own layout.
-            # An unsupported item still fails only when the source actually holds one.
-            if is_list(v.t) and self.dyn_boxable(self.rec_type(elem(v.t))) == "":
-                v = boxed_list_items(self, [v])
-            else:
-                v = self.dyn_fresh(v)
-        v = self.dyn_box(v)
-        v = self.dyn_call(self.dyn_dispatcher("slice_source", ["dyn"], "dyn", ""), [v])
+        v = dyn_slice_source(self, v)
         self.rt("pys_dyn_list_set_slice", "void", [f"ptr {o.v}", f"i64 {bnd[0]}", f"i64 {bnd[1]}", f"i64 {st}", f"ptr {v.v}"])
         return
     if not is_list(v.t):
@@ -2878,6 +3139,30 @@ def gen_slice_store(self, o: Val, bnd: list[str], v: Val) -> None:
     v = self.coerce(v, o.t)
     self.rt("pys_list_set_slice", "void", [f"ptr {o.v}", f"i64 {bnd[0]}", f"i64 {bnd[1]}", f"i64 {st}", f"ptr {v.v}"])
 
+def slice_takes_iterator(self, o: Node, g: Node) -> bool:
+    # whether o[a:b] = g, an iterator call, map() or a generator expression, gives o's store the
+    # iterator itself (slice_iterator) rather than a list of its items (slice_assign): a
+    # bytearray's, whose _setslice stops at its first item that is not a byte, as CPython's
+    # bytearray(v) does, and an Any value's where the program has bytearrays (bytearray_items takes
+    # the items one at a time). An Any value's map() or filter() is taken whole, as before: the
+    # function it evaluates now cannot be held by a generator (a deviation, tests/deviations)
+    t = unopt(self.target_type(o, True))
+    if t == BYTEARRAYC:
+        return True
+    if BYTEARRAYC not in self.classes or is_list(t):
+        return False
+    if t == "":
+        t = unopt(self.dry(o))
+    return t == BYTEARRAYC or (t == "dyn" and not self.is_mapcall(g))
+
+def slice_iterator(self, g: Node) -> Node:
+    # g assigned to a slice whose store takes the iterator itself (slice_takes_iterator), as the
+    # value to evaluate: range(), reversed(), enumerate() or zip() as (x for x in it), which makes
+    # it as CPython does, now, as that generator's first iterable; anything else as it is
+    if self.iterator_call(g):
+        return mk("listcomp", "gen", g.line, [mk("name", "__item", g.line, []), made_var("__item", g.line), g])
+    return g
+
 def gen_slice_assign(self, t: Node, g: Node) -> None:
     # t[lo:hi:st] = g, an iterator call (range(), zip(), ...), map(), filter() or a generator
     # expression, as CPython runs it: its iterator is made, then the target and the bounds are
@@ -2889,11 +3174,16 @@ def gen_slice_assign(self, t: Node, g: Node) -> None:
     self.br(back)
     self.place(arg.split)
     bnd: list[str] = []
-    o = self.slice_target(t, bnd, "TypeError: 'NoneType' object does not support item assignment")
-    self.slice_check(bnd[2])
+    written: list[Val] = []
+    o = self.slice_target(t, bnd, "TypeError: 'NoneType' object does not support item assignment", None, None, written)
+    if len(bnd) == 3:
+        self.slice_check(bnd[2])  # (a typed bytearray's bounds are its _setslice's: slice_target)
     self.br(arg.trav)
     self.place(back)
-    self.slice_store(o, bnd, v)
+    if len(written) > 0:
+        self.slice_change(o, bnd, written, v)  # (an Any value's by its box: a bytearray's or a list's)
+    else:
+        self.slice_store(o, bnd, v)
 def gen_walrus(self, n: Node, want: str) -> Val:
     # (x := v): v, assigned to x as x = v assigns it, in the function or module code around the
     # expression (also from a comprehension, as PEP 572 has it); its value is v. While dry()
